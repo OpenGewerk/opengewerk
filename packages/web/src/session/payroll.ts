@@ -1,0 +1,105 @@
+import type { PayrollLine, PayrollProgram, PayrollSettings } from '@opengewerk/domain'
+import { request } from '@opengewerk/platform-web/sync'
+
+/** The payroll of a month (#348), as the server works it out and keeps it. */
+
+export interface PayrollMember {
+  readonly personId: string
+  readonly name: string
+  readonly personnelNumber: number | null
+  readonly salaried: boolean
+  readonly businessIsFirstWorkplace: boolean
+}
+
+export interface PayrollSetup {
+  readonly settings: PayrollSettings | null
+  readonly people: readonly PayrollMember[]
+}
+
+export interface PayrollMonthPerson extends PayrollMember {
+  readonly balanceMinutes: number | null
+  readonly payoutMinutes: number
+  readonly lines: readonly PayrollLine[]
+  readonly corrections: readonly {
+    readonly month: string
+    readonly lines: readonly PayrollLine[]
+  }[]
+}
+
+export interface PayrollMonth {
+  readonly month: string
+  readonly program: PayrollProgram | null
+  readonly gaps: readonly string[]
+  readonly notes: readonly string[]
+  readonly blocked: string | null
+  readonly unfiled: readonly { readonly name: string; readonly minutes: number }[]
+  /** What the month says now: a handover goes out only as it was looked at. */
+  readonly version: string
+  readonly exported: {
+    readonly at: string
+    readonly last: boolean
+    /** Whether overtime may still be paid out of it, as a change to it. */
+    readonly payable: boolean
+    readonly files: readonly string[]
+  } | null
+  readonly people: readonly PayrollMonthPerson[]
+}
+
+export const payrollKey = ['payroll'] as const
+
+export function payrollSetup(): Promise<PayrollSetup> {
+  return request('/payroll/settings')
+}
+
+export function savePayrollSettings(settings: PayrollSettings): Promise<unknown> {
+  return request('/payroll/settings', { method: 'PUT', body: JSON.stringify(settings) })
+}
+
+export function savePayrollPerson(
+  personId: string,
+  values: Pick<PayrollMember, 'personnelNumber' | 'salaried' | 'businessIsFirstWorkplace'>,
+): Promise<unknown> {
+  return request(`/payroll/people/${encodeURIComponent(personId)}`, {
+    method: 'PUT',
+    body: JSON.stringify(values),
+  })
+}
+
+export function payrollMonth(month: string): Promise<PayrollMonth> {
+  return request(`/payroll/months/${month}`)
+}
+
+/**
+ * Pays overtime of a month out; nothing leaves all of it on the account. `seen` is
+ * the minutes the page showed, so that nothing set meanwhile is set over.
+ */
+export function setPayout(
+  month: string,
+  personId: string,
+  minutes: number,
+  seen: number,
+): Promise<unknown> {
+  return request(`/payroll/months/${month}/people/${encodeURIComponent(personId)}/payout`, {
+    method: 'PUT',
+    body: JSON.stringify({ minutes, seen }),
+  })
+}
+
+export function exportPayroll(month: string, version: string): Promise<unknown> {
+  return request(`/payroll/months/${month}/export`, {
+    method: 'POST',
+    body: JSON.stringify({ version }),
+  })
+}
+
+export function withdrawPayroll(month: string, at: string): Promise<unknown> {
+  return request(`/payroll/months/${month}/export`, {
+    method: 'DELETE',
+    body: JSON.stringify({ at }),
+  })
+}
+
+/** Where a file of a month that went out is, a download of the handover the page shows. */
+export function payrollFileAddress(month: string, name: string, at: string): string {
+  return `/payroll/months/${month}/files/${encodeURIComponent(name)}?at=${encodeURIComponent(at)}`
+}

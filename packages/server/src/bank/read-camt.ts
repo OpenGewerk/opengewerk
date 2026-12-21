@@ -1,0 +1,317 @@
+import { batchPurpose, ibanIsValid, type IsoDate, isCalendarDay } from '@opengewerk/domain'
+import { centsOfAmount } from '@opengewerk/domain/received-invoice'
+import { isZip, unzip, ZipRefused } from '@opengewerk/platform-server'
+
+import { Part, UnreadableInvoice, withInvoiceXml } from '../purchase/invoice-xml.js'
+
+/**
+ * The statements in a file a bank offers for download (#333): CAMT.053, the
+ * statement of a day, and CAMT.052, what moved so far, as every German bank
+ * writes them (ISO 20022, versions 2 and 8 differ in where a name stands).
+ * One file, or a ZIP with one for each day. Read as untrusted as an e-invoice.
+ */
+
+/** A file that holds no statement OpenGewerk can read, with the sentence that says why. */
+export class UnreadableStatement extends Error {}
+
+export interface ReadTransaction {
+  readonly bookedOn: IsoDate
+  readonly valueOn: IsoDate | null
+  /** Below nothing where money went out. */
+  readonly amountCents: number
+  readonly partnerName: string | null
+  readonly partnerIban: string | null
+  readonly purpose: string
+  /** The bank's own number for it, which another statement over the same day repeats, or null. */
+  readonly reference: string | null
+  /** Which of several it is that its statement says the very same about, from 1 on. */
+  readonly occurrence: number
+}
+
+export interface ReadStatement {
+  readonly iban: string
+  readonly bank: string | null
+  readonly transactions: readonly ReadTransaction[]
+}
+
+/** The most a ZIP may unpack to, and the most transactions one upload may bring. */
+const largestUnpacked = 100_000_000
+const mostTransactions = 50_000
+const mostFiles = 1_000
+
+const statementNamespace = /^urn:iso:std:iso:20022:tech:xsd:camt\.05[23]\.001\.\d{2}$/
+
+const noStatement =
+  'Die Datei ist kein Kontoauszug im Format CAMT. Die Bank bietet ihn zum Herunterladen an, oft als „CAMT.053“ oder „CAMT.052“.'
+
+/** One transaction a day never has two of: what the database takes as whole cents. */
+const largestCents = 2_000_000_000
+
+const inOneLine = (text: string, most: number): string =>
+  [...text.replace(/[\s\p{C}]+/gu, ' ').trim()].slice(0, most).join('')
+
+const lineOrNull = (text: string | null, most: number): string | null => {
+  const line = inOneLine(text ?? '', most)
+
+  return line === '' ? null : line
+}
+
+function dayOf(part: Part): IsoDate | null {
+  const day = (part.text('Dt') ?? part.text('DtTm') ?? '').slice(0, 10)
+
+  return isCalendarDay(day) ? (day as IsoDate) : null
+}
+
+/** The signed cents of an amount, with the side it stands on. */
+function centsOf(amount: Part, side: string | null): number | null {
+  const cents = centsOfAmount(amount.text() ?? '')
+
+  return cents === null || (side !== 'CRDT' && side !== 'DBIT')
+    ? null
+    : side === 'CRDT'
+      ? cents
+      : -cents
+}
+
+/** Who is on the other side, and what is written about it. */
+function partyOf(details: Part, incoming: boolean) {
+  const parties = details.at('RltdPties')
+  const role = incoming ? 'Dbtr' : 'Cdtr'
+  const party = parties.at(role)
+
+  return {
+    // Version 8 puts the name one level deeper, into `Pty`.
+    partnerName: lineOrNull(party.text('Nm') ?? party.text('Pty', 'Nm'), 200),
+    partnerIban: lineOrNull(parties.text(`${role}Acct`, 'Id', 'IBAN'), 34),
+  }
+}
+
+/**
+ * What an entry says for all of its details, read once: a file may have
+ * thousands of them in one entry, and each would look through all the others.
+ */
+interface Said {
+  readonly about: string
+  readonly reference: string | null
+}
+
+function purposeOf(details: Part, entry: Said): string {
+  const about = details.at('RmtInf')
+  const said = [
+    ...about.all('Ustrd').map((part) => part.text() ?? ''),
+    ...about.all('Strd').map((part) => part.text('CdtrRefInf', 'Ref') ?? ''),
+  ]
+    .filter((each) => each !== '')
+    .join(' ')
+
+  return inOneLine(said === '' ? (details.text('AddtlTxInf') ?? entry.about) : said, 1_000)
+}
+
+/** What banks write where they have no number for a transaction. */
+const noReference = /^(KREF\+)?(NONREF|NOTPROVIDED)$/i
+
+function numberIn(written: string | null): string | null {
+  const line = lineOrNull(written, 100)
+
+  return line === null || noReference.test(line) ? null : line
+}
+
+/** The number at the details, or where they have none that of the whole entry. */
+function referenceOf(details: Part, entry: Said): string | null {
+  return numberIn(details.text('Refs', 'AcctSvcrRef')) ?? entry.reference
+}
+
+/**
+ * Numbers those a statement says the very same about, each from 1 on. By what
+ * the key of a transaction has in it, and so without the day of its value:
+ * two that differ in nothing else are two.
+ */
+function counted(transactions: readonly Omit<ReadTransaction, 'occurrence'>[]): ReadTransaction[] {
+  const alike = new Map<string, number>()
+
+  return transactions.map((each) => {
+    const said = JSON.stringify({ ...each, valueOn: null })
+    const occurrence = (alike.get(said) ?? 0) + 1
+
+    alike.set(said, occurrence)
+
+    return { ...each, occurrence }
+  })
+}
+
+/** The transactions of one entry: one, or each of a batch that names its amounts. */
+function transactionsOf(entry: Part): Omit<ReadTransaction, 'occurrence'>[] {
+  // What is only announced is not on the account yet.
+  if (entry.text('Sts') !== 'BOOK') {
+    return []
+  }
+
+  const amount = entry.at('Amt')
+  const side = entry.text('CdtDbtInd')
+  const cents = centsOf(amount, side)
+  const bookedOn = dayOf(entry.at('BookgDt'))
+
+  if (cents === null || bookedOn === null) {
+    throw new UnreadableStatement(
+      'Im Kontoauszug steht ein Umsatz ohne lesbaren Betrag oder Tag. Er wird nicht eingelesen.',
+    )
+  }
+
+  if (Math.abs(cents) > largestCents) {
+    throw new UnreadableStatement('Im Kontoauszug steht ein Umsatz über 20 Millionen Euro.')
+  }
+
+  if ((amount.attribute('Ccy') ?? 'EUR') !== 'EUR') {
+    throw new UnreadableStatement('OpenGewerk liest nur Konten, die in Euro geführt werden.')
+  }
+
+  const valueOn = dayOf(entry.at('ValDt'))
+  const details = entry.all('NtryDtls').flatMap((each) => each.all('TxDtls'))
+  const parts = details.map((each) => {
+    const own = each.at('Amt').exists ? each.at('Amt') : each.at('AmtDtls', 'TxAmt', 'Amt')
+
+    // Parts in another currency are not parts of these euros, even where the numbers add up.
+    return (own.attribute('Ccy') ?? 'EUR') === 'EUR'
+      ? centsOf(own, each.text('CdtDbtInd') ?? side)
+      : null
+  })
+  const splits =
+    details.length > 1 &&
+    parts.every((part) => part !== null && part !== 0 && Math.abs(part) <= largestCents) &&
+    parts.reduce<number>((sum, part) => sum + (part ?? 0), 0) === cents
+  const said: Said = {
+    about: entry.text('AddtlNtryInf') ?? '',
+    reference: numberIn(entry.text('AcctSvcrRef')),
+  }
+  const one = (about: Part, amountCents: number) => ({
+    bookedOn,
+    valueOn,
+    amountCents,
+    ...partyOf(about, amountCents > 0),
+    purpose: purposeOf(about, said),
+    reference: referenceOf(about, said),
+  })
+
+  if (cents === 0) {
+    return []
+  }
+
+  if (splits) {
+    return details.map((each, index) => one(each, parts[index] ?? 0))
+  }
+
+  // Of several payers whose parts are not all of it, the whole is nobody's.
+  return details.length > 1
+    ? [
+        {
+          ...one(new Part(null), cents),
+          purpose: inOneLine(
+            `${batchPurpose}: ${
+              details
+                .map((each) => purposeOf(each, { about: '', reference: null }))
+                .filter((each) => each !== '')
+                .join('; ') || said.about
+            }`,
+            1_000,
+          ),
+        },
+      ]
+    : [one(details[0] ?? new Part(null), cents)]
+}
+
+function statementsOf(root: Part): ReadStatement[] {
+  const reports = [
+    ...root.all('BkToCstmrStmt').flatMap((each) => each.all('Stmt')),
+    ...root.all('BkToCstmrAcctRpt').flatMap((each) => each.all('Rpt')),
+  ]
+
+  if (reports.length === 0) {
+    throw new UnreadableStatement(noStatement)
+  }
+
+  return reports.map((report) => {
+    const iban = (report.text('Acct', 'Id', 'IBAN') ?? '').replaceAll(/\s/g, '').toUpperCase()
+
+    if (!ibanIsValid(iban)) {
+      throw new UnreadableStatement('Im Kontoauszug steht keine gültige IBAN.')
+    }
+
+    return {
+      iban,
+      bank: lineOrNull(report.text('Acct', 'Svcr', 'FinInstnId', 'Nm'), 80),
+      transactions: counted(report.all('Ntry').flatMap(transactionsOf)),
+    }
+  })
+}
+
+function readXml(bytes: Uint8Array): ReadStatement[] {
+  try {
+    return withInvoiceXml(bytes, (element) => {
+      const namespace = element.namespaceUri
+
+      if (!statementNamespace.test(namespace)) {
+        throw new UnreadableStatement(noStatement)
+      }
+
+      return statementsOf(new Part(element, new Set([namespace])))
+    })
+  } catch (error) {
+    if (error instanceof UnreadableInvoice) {
+      throw new UnreadableStatement(noStatement)
+    }
+
+    throw error
+  }
+}
+
+/** Everything a file says, the statements of one account put together. */
+export function readStatements(bytes: Uint8Array): readonly ReadStatement[] {
+  let documents: Uint8Array[]
+
+  if (isZip(bytes)) {
+    try {
+      documents = unzip(bytes, largestUnpacked, {
+        wanted: (path) => path.toLowerCase().endsWith('.xml'),
+      }).map((entry) => entry.bytes)
+    } catch (error) {
+      if (error instanceof ZipRefused) {
+        throw new UnreadableStatement(error.message)
+      }
+
+      throw error
+    }
+  } else {
+    documents = [bytes]
+  }
+
+  if (documents.length === 0 || documents.length > mostFiles) {
+    throw new UnreadableStatement(
+      documents.length === 0 ? noStatement : 'Das Archiv enthält zu viele Dateien.',
+    )
+  }
+
+  const byAccount = new Map<string, { bank: string | null; transactions: ReadTransaction[] }>()
+  let count = 0
+
+  for (const document of documents) {
+    for (const statement of readXml(document)) {
+      const account = byAccount.get(statement.iban) ?? { bank: statement.bank, transactions: [] }
+
+      count += statement.transactions.length
+
+      if (count > mostTransactions) {
+        throw new UnreadableStatement(
+          'Die Datei enthält mehr als 50.000 Umsätze. Bitte einen kürzeren Zeitraum herunterladen.',
+        )
+      }
+
+      for (const each of statement.transactions) {
+        account.transactions.push(each)
+      }
+
+      byAccount.set(statement.iban, account)
+    }
+  }
+
+  return [...byAccount].map(([iban, account]) => ({ iban, ...account }))
+}

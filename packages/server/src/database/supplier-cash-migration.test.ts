@@ -1,16 +1,12 @@
-import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
-
 import { newId } from '@opengewerk/platform-server'
 import type { Pool } from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
-import { migrationsFolder } from './migrations.js'
-import { connect, resetToMigrated } from './test-database.js'
+import { connect, resetToMigrated, rollbackTo } from './test-database.js'
 
 /** The rollback of 0200 (#1324), with and without a payment out of the cash in the book. */
 
-const rollback = readFileSync(join(migrationsFolder, 'down', '0200_supplier_cash.sql'), 'utf8')
+const rollback = rollbackTo('0200_supplier_cash.sql')
 const tenant = newId<'tenant'>()
 
 let admin: Pool

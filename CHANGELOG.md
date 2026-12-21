@@ -15,10 +15,68 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   keinen Zuschlag. Jetzt übernimmt der Import eine Staffel in Cent, und eine Position nimmt den Betrag der Zeile, in
   die der Metallpreis des Lieferanten am Tag fällt. Gelesen ist die Staffel aus den Katalogen von vier
   Großhändlern und einer Rechnung, eine Beschreibung der Felder gibt es nicht. Einschränkungen: Eine Staffel in
-  Prozent übernimmt der Import weiter nicht, weil nicht belegt ist, worauf sich der Prozentsatz bezieht; die
-  Vorschau zählt sie. Die Artikelseite zeigt die Staffel noch nicht. Basis und Gewicht, die das Büro für dasselbe
+  Prozent übernimmt der Import weiter nicht, weil nicht belegt ist, worauf sich der Prozentsatz bezieht
+  (#1354); die Vorschau zählt sie. Die Artikelseite zeigt die Staffel noch nicht. Basis und Gewicht, die das Büro für dasselbe
   Metall einträgt, gehen ihr vor, bis der nächste Import das Metall neu schreibt. Der Metallpreis gilt auch für
-  Silber je 100 kg, also das Hundertfache des Preises je Kilogramm. Die Migration 0202 bringt eine Tabelle.
+  Silber je 100 kg, also das Hundertfache des Preises je Kilogramm. Die Migration 0205 bringt eine Tabelle.
+- Kontoauszug einlesen und Umsätze buchen (#333). Unter „Buchhaltung“, „Bank“ liest das Büro den Kontoauszug im Format
+  CAMT ein, wie ihn die Bank im Online-Banking anbietet. Zu jedem Umsatz schlägt OpenGewerk vor, wohin er gehört: zu
+  einer offenen Rechnung, auch abzüglich Skonto, zu einer Eingangsrechnung, zu einer Zahlung, die schon von Hand erfasst
+  ist, zur Einzahlung aus der Kasse oder nach einer eigenen Regel auf ein Konto. Dabei steht der Grund, und gebucht wird
+  erst mit einem Klick. In der EÜR zählt der Tag der Bank, auch wenn der Monat schon festgeschrieben ist und das Journal
+  den Umsatz später führt. Bisher verglich das Büro Kontoauszug und offene Posten von Hand. Einschränkungen: Umsätze direkt
+  von der Bank abrufen kann OpenGewerk noch nicht (#332), und ein Umsatz mit Umsatzsteuer gehört zuerst unter
+  „Eingangsrechnungen“. Gelöscht werden Kontoauszüge nach Ablauf der Aufbewahrungsfrist noch nicht (#1331). Die
+  Migration 0204 bringt fünf Tabellen.
+- Monat an die Lohnabrechnung übergeben, für DATEV LODAS, DATEV Lohn und Gehalt und als Tabelle (#348). Unter
+  „Lohnvorbereitung“ steht je Mitarbeiter, was hinausgeht: Arbeitszeit, ausgezahlte Überstunden, Urlaub, Krankheit,
+  Feiertage, Zuschläge und Auslöse. Bisher musste das Büro die Zahlen abtippen. Ein übergebener Monat steht fest, auch
+  seine Dateien, wenn das Programm oder eine Personalnummer später wechselt. Was sich danach ändert, kommt als Nachtrag
+  mit dem nächsten. Überstunden bleiben auf dem Zeitkonto, bis sie jemand auszahlt; dann verlassen sie es zum
+  Monatsende. Programm, Lohnarten und Personalnummern stehen unter „Einstellungen“,
+  „Lohnabrechnung“. Einschränkungen: Gebaut sind die Dateien nach den Beschreibungen von DATEV (LODAS Juni 2026),
+  eingelesen hat sie noch keine Kanzlei. Vor dem ersten echten Monat bitte einen Probeimport machen. Wird der Zugang
+  einer Akte nach einer Übergabe entfernt oder gewechselt, nimmt der nächste Nachtrag ihre Zuschläge und ihre Auslöse
+  zurück, ohne vereinbarte Arbeitszeit auch die erfassten Stunden (#1351). Ist von einem Jahr nur noch das
+  Änderungsprotokoll da, etwa weil alle Monate einer Akte ohne Zugang zurückgenommen sind, gehen seine Werte erst mit
+  dem Namen (#1352). Fällt in einem
+  übergebenen Monat eine Abwesenheit weg, nennt die Seite den Tag, denn die Datei für Lohn und Gehalt kann ihn im
+  Kalender nicht leeren. Die Dateien von DATEV nennen je Lohnart nur die Stunden; hat ein Zuschlag zwei Sätze oder
+  zwei steuerfreie Anteile oder teilen sich zwei Zuschläge eine Lohnart, sagt es die Seite, und die CSV-Tabelle nennt
+  beides je Zeile. Ein Nachtrag rundet so wie die Datei des Monats, damit beide zusammen aufgehen. Krankheitstage
+  bleiben in den Lohnzeilen eines übergebenen Monats als Lohnunterlage und gehen erst mit dem Jahr dieses Monats,
+  frühestens acht Jahre nach seinem Ende; das sagen jetzt auch Löschkonzept, Auskunft und Verzeichnis der Verarbeitungstätigkeiten. Ein Nachtrag nimmt unter
+  der Lohnart zurück, unter der eine Art für seinen Monat zuerst hinausging, ob mit ihm oder mit einem früheren
+  Nachtrag, solange das Programm dasselbe ist; hat sich seitdem eine Personal-, Berater- oder Mandantennummer
+  geändert, sagt die Seite das. Zeit ohne Mitarbeiterakte nennt sie auch, wenn die Person vor dem Monat ausgetreten ist. Geht ein
+  Monat erst mehr als ein Jahr nach seinem Beginn zum ersten Mal hinaus, können Krankheiten daraus schon gelöscht sein
+  und als Arbeitszeit darin stehen; die Seite weist vor der Übergabe darauf hin. Übergeben, zurückgenommen, ausgezahlt und
+  heruntergeladen wird nur der Stand, den die Seite zeigte, und eine Auszahlung, die erst nach Ablauf des Jahres als
+  Nachtrag hinausginge, nimmt die Seite nicht an. Auszahlen, übergeben und zurücknehmen darf nur, wer auch die
+  Arbeitszeiten der anderen sieht. Einen Monat, der zu lange her ist, um ihn neu zu übergeben, nimmt die Seite nicht
+  mehr zurück, und während ein Monat hinausgeht, wartet jede Änderung an Personalnummer und erster Tätigkeitsstätte.
+  Eine Auszahlung aus einem Monat, der noch nicht übergeben ist, hält jeden späteren
+  Monat auf, bis er hinausgeht; liegt er bis zum Ende des folgenden Jahres, geht er nicht mehr hinaus, und die
+  Auszahlung muss das Büro der Kanzlei selbst sagen. Ebenso eine Auszahlung aus einem übergebenen Monat, wenn der nächste Monat so lange liegen
+  bleibt, dass ihr Nachtrag erst mehr als ein Jahr nach dem Beginn ihres Monats hinausginge. Die
+  Migration 0203 bringt fünf Tabellen. Werden die Daten eines Mitarbeiters nach dem Löschkonzept gelöscht, verschwinden auch
+  zurückgenommene Monate, Auszahlungen und Übernachtungen aus dem Änderungsprotokoll.
+- Lohnvorbereitung: Zuschläge, Auslöse und Verpflegung aus der Zeiterfassung (#347). Unter „Lohnvorbereitung“ stehen
+  für jeden Monat und jeden Mitarbeiter die Stunden mit Nacht-, Sonntags-, Feiertags- und Notdienstzuschlag und die
+  Tage auswärts, dazu jeweils, was davon steuerfrei bleibt. Bisher musste das Büro sie aus den Arbeitszeiten
+  heraussuchen. Wie viel der Betrieb zahlt, trägt er unter „Einstellungen“, „Lohnzuschläge“ ein, ab einem Tag und so,
+  wie es der Arbeits- oder Tarifvertrag sagt. Was steuerfrei ist, steht mit Fundstelle in einem neuen Regelpaket (§ 3b
+  und § 9 Abs. 4a EStG), auch die Grenze von drei Monaten am selben Ort. Übernachtungen trägt das Büro ein, denn aus
+  der Zeiterfassung gehen sie nicht hervor. Ob ein Tag Feiertag ist, sagt das Bundesland des Objekts; ein gewöhnlicher
+  Sonntag bleibt auch in Hessen ein Sonntag. Je Person steht
+  unter „Lohnabrechnung“, ob der Betrieb ihre erste Tätigkeitsstätte ist, vorbelegt mit Ja; dann zählt die Zeit dort
+  nicht als Abwesenheit, samt einer Pause direkt davor oder danach. Die Auslöse ohne Übernachtung gibt es wie die Pauschale erst ab mehr als acht Stunden
+  auswärts, und fällt ein Feiertag auf einen Sonntag, zählt der höhere der beiden Zuschläge. Ein übergebener Monat behält die Angabe von seiner Übergabe, wie das Gehalt. Eine Schicht über Mitternacht zählt für die drei Tage in der Woche an einem Ort an beiden
+  Tagen. Einschränkungen:
+  Örtliche Feiertage des Betriebs zählen im ganzen eigenen Bundesland, auch wo sie nicht gelten. Für Tage im Ausland
+  nennt OpenGewerk keine Pauschale. Den Stundenlohn kennt OpenGewerk nicht, die Grenzen dafür prüft die
+  Lohnabrechnung. Stellt der Betrieb das Essen, kürzt sie auch die Pauschale. Fachlich abgenommen ist das Regelpaket
+  noch nicht. Die Migration 0202 bringt die Tabelle `nights_away` und läuft nach ihrer Rücknahme auch erneut.
 - Einkäufe in der EU mit der Steuer, die der Betrieb selbst schuldet (#1325). Eine Eingangsrechnung kennt jetzt
   „EU-Einkauf“ zu 19 % und 7 % für Ware und „EU-Leistung“ für Software, Werbung und Ähnliches. OpenGewerk bucht die
   Steuer auf beiden Seiten, als Schuld und als Vorsteuer, und beim Kleinunternehmer als Teil des Aufwands. In der
@@ -376,6 +434,8 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Behoben
 
+- Ein halber Tag Urlaub und ein halber Tag Krankheit am selben Tag nehmen im Zeitkonto jetzt den ganzen Tag vom Soll (#348).
+  Bisher zählte nur einer der beiden, und es fehlten vier Stunden.
 - Abwesenheiten einer Person bieten auf dem Telefon dieselben Handlungen an wie die Tabelle: Freigeben und Ablehnen an
   einem Antrag, Ändern und Entfernen an einem Eintrag (#1334). Warum: auf den Karten fehlten die Knöpfe, und für Ändern
   und Entfernen gab es dort keinen anderen Weg.

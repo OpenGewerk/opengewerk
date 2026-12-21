@@ -1,0 +1,119 @@
+import type { BankProposal, BankRule, Chart, IsoDate } from '@opengewerk/domain'
+import { request } from '@opengewerk/platform-web/sync'
+
+/** The bank account against the books (#333), as the server keeps it. */
+
+export interface BankLink {
+  readonly id: string
+  readonly kind: 'payment' | 'refund' | 'incoming_payment' | 'entry'
+  readonly amountCents: number
+  readonly label: string
+  readonly made: boolean
+}
+
+export interface BankTransactionRow {
+  readonly id: string
+  readonly accountId: string
+  readonly bookedOn: IsoDate
+  readonly amountCents: number
+  readonly partnerName: string | null
+  readonly partnerIban: string | null
+  readonly purpose: string
+  readonly ignored: boolean
+  readonly openCents: number
+  readonly links: readonly BankLink[]
+  readonly proposals: readonly BankProposal[]
+}
+
+export interface BankView {
+  readonly accounts: readonly {
+    readonly id: string
+    readonly name: string
+    readonly iban: string
+  }[]
+  readonly transactions: readonly BankTransactionRow[]
+  readonly total: number
+  readonly openTotal: number
+  readonly rules: readonly BankRule[]
+  readonly chart: Chart | null
+}
+
+export const bankKey = ['bank'] as const
+
+/** How many transactions one page of the list has, as the server counts them. */
+export const bankPageSize = 50
+
+export function bank(show: 'open' | 'all', page: number): Promise<BankView> {
+  return request(`/bank?show=${show}&page=${String(page)}`)
+}
+
+export function readStatement(
+  file: File,
+): Promise<{ readonly added: number; readonly known: number }> {
+  return request('/bank/statements', {
+    method: 'POST',
+    body: file,
+    headers: {
+      'Content-Type': 'application/octet-stream',
+      'X-File-Name': encodeURIComponent(file.name),
+    },
+  })
+}
+
+const one = (id: string) => `/bank/transactions/${encodeURIComponent(id)}`
+
+const post = (path: string, body: object): Promise<unknown> =>
+  request(path, { method: 'POST', body: JSON.stringify(body) })
+
+/** Books a transaction as its proposal says. */
+export function bookProposal(id: string, proposal: BankProposal): Promise<unknown> {
+  switch (proposal.kind) {
+    case 'recorded':
+      return post(`${one(id)}/links`, { kind: proposal.recorded.kind, id: proposal.recorded.id })
+    case 'receivables':
+      return post(`${one(id)}/receivables`, {
+        customerId: proposal.customerId,
+        shares: proposal.shares.map(({ documentId, amountCents, discountCents }) => ({
+          documentId,
+          amountCents,
+          discountCents,
+        })),
+      })
+    case 'payables':
+      return post(`${one(id)}/payables`, {
+        payments: proposal.payments.map(({ invoiceId, amountCents, discountCents }) => ({
+          invoiceId,
+          amountCents,
+          discountCents,
+        })),
+      })
+    case 'account':
+      return post(`${one(id)}/booking`, { account: proposal.account, text: proposal.text })
+  }
+}
+
+export function bookOnAccount(
+  id: string,
+  booking: { readonly account: string; readonly text: string; readonly remember: string | null },
+): Promise<unknown> {
+  return post(`${one(id)}/booking`, booking)
+}
+
+export function setIgnored(id: string, ignored: boolean): Promise<unknown> {
+  return request(`${one(id)}/ignored`, { method: ignored ? 'PUT' : 'DELETE', body: '{}' })
+}
+
+export function letGo(id: string, linkId: string): Promise<unknown> {
+  return request(`${one(id)}/links/${encodeURIComponent(linkId)}`, { method: 'DELETE', body: '{}' })
+}
+
+export function renameBankAccount(id: string, name: string): Promise<unknown> {
+  return request(`/bank/accounts/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    body: JSON.stringify({ name }),
+  })
+}
+
+export function removeBankRule(id: string): Promise<unknown> {
+  return request(`/bank/rules/${encodeURIComponent(id)}`, { method: 'DELETE', body: '{}' })
+}

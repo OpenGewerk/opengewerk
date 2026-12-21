@@ -78,6 +78,10 @@ const auditParts: Readonly<Record<string, readonly AuditPart[]>> = {
     { table: 'absences', column: 'person_id' },
     { table: 'leave_entitlements', column: 'person_id' },
     { table: 'person_work_states', column: 'person_id' },
+    { table: 'nights_away', column: 'person_id' },
+    { table: 'payroll_people', column: 'person_id' },
+    { table: 'overtime_payouts', column: 'person_id' },
+    { table: 'payroll_lines', column: 'person_id' },
   ],
   // A store with what it keeps and its bookings (#298).
   stores: [
@@ -261,6 +265,20 @@ const titleFieldsByTable: Readonly<Record<string, readonly string[]>> = {
   leave_entitlements: ['year'],
   holiday_settings: ['state'],
   person_work_states: ['state'],
+  // A night away by its day (#347).
+  nights_away: ['night_of'],
+  // What goes to the payroll (#348), each by its month.
+  payroll_settings: ['program'],
+  payroll_people: ['personnel_number'],
+  overtime_payouts: ['month'],
+  payroll_exports: ['month'],
+  payroll_lines: ['for_month', 'kind'],
+  // The bank (#333): an account by its name, a transaction by its day and amount.
+  bank_accounts: ['name'],
+  bank_statements: ['file_name'],
+  bank_transactions: ['booked_on', 'amount_cents'],
+  bank_links: ['amount_cents'],
+  bank_rules: ['contains'],
   // A store by its name, what it keeps by the article, a booking by its kind (#298).
   stores: ['name'],
   store_articles: ['article_id'],

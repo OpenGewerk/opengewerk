@@ -1,0 +1,1021 @@
+import {
+  type AccountDay,
+  addDays,
+  balanceOf,
+  correctionOf,
+  type IsoDate,
+  isPayrollProgram,
+  monthAfter,
+  paidWorkMinutes,
+  payoutProblem,
+  type PayrollFile,
+  payrollFiles,
+  payrollGaps,
+  payrollKinds,
+  type PayrollLine,
+  payrollLinesOf,
+  payrollNotes,
+  type PayrollPerson,
+  type PayrollSettings,
+  payrollSettingsProblem,
+  standingLines,
+  type PersonId,
+  type TenantId,
+  type WageTypes,
+} from '@opengewerk/domain'
+import { createHash } from 'node:crypto'
+
+import { isUuid, type TenantTransaction } from '@opengewerk/platform-server'
+import { and, asc, desc, eq, gte, inArray, isNull, lte, ne, sql } from 'drizzle-orm'
+
+import { absencesBetween, holidaySettingOf, holidaysOf, timesOf } from '../absences/absences.js'
+import {
+  overtimePayouts,
+  payrollExports,
+  payrollLines,
+  payrollPeople,
+  payrollSettings,
+  people,
+} from '../database/schema/index.js'
+import { accountOfFile } from '../time-account/time-account.js'
+import { daysOfMonth, wageMonth, wageVisits } from '../wages/wages.js'
+import { todayInGermany } from '../today.js'
+
+/**
+ * A month for the payroll (#348, Feature-Gliederung 4.4 and 4.9): worked out
+ * anew as long as it is open, and kept line by line once it went out. What
+ * changes in a month that went out is told with the next one, as a
+ * difference. What a line is, `domain` says; here it meets the time account,
+ * the absences, the supplements and what was paid out.
+ */
+
+/** Something the request cannot have, with the sentence that says why. */
+export class PayrollRefused extends Error {}
+
+/**
+ * Whether a change in a month is still told later: for a year from its first
+ * day. A sickness is deleted from then on under the deletion concept, and
+ * that is no change to the month.
+ */
+const stillTold = (month: string, today: IsoDate): boolean =>
+  `${String(Number(month.slice(0, 4)) + 1)}${month.slice(4, 10)}` > today
+
+const monthName = (month: string): string =>
+  new Date(`${month}-01T00:00:00Z`).toLocaleDateString('de-DE', {
+    month: 'long',
+    year: 'numeric',
+    timeZone: 'UTC',
+  })
+
+const beforeFirst =
+  'Ein späterer Monat ist schon übergeben. Was sich hier noch ändert, erfährt die Lohnabrechnung nicht.'
+
+const longAgo = 'Dieser Monat ist zu lange her. Übergeben wird ab dem Januar des letzten Jahres.'
+
+/** Before the last year, whose time may be deleted already under the deletion concept. */
+const tooLongAgo = (month: string, today: IsoDate): boolean =>
+  Number(month.slice(0, 4)) < Number(today.slice(0, 4)) - 1
+
+const sicknessGone =
+  'Dieser Monat begann vor mehr als einem Jahr. Krankheiten daraus können nach dem Löschkonzept schon gelöscht sein, ihre Stunden stehen dann als Arbeitszeit darin. Bitte vor der Übergabe prüfen.'
+
+const firstDay = (month: string): IsoDate => `${month}-01` as IsoDate
+
+/**
+ * Why no overtime is paid out of a month, or null. What is paid out has to go
+ * out: with its own month, or as a change to it with the next one, and then
+ * only while this one is still told when that can go out.
+ */
+function payoutRefusal(
+  month: string,
+  today: IsoDate,
+  wentOut: boolean,
+  last: string | undefined,
+): string | null {
+  const from = firstDay(month)
+
+  if (daysOfMonth(month).to >= today) {
+    return 'Dieser Monat läuft noch. Ausgezahlt wird, wenn er vorbei ist.'
+  }
+
+  if (tooLongAgo(month, today)) {
+    return longAgo
+  }
+
+  if (last === undefined || last < from) {
+    return null
+  }
+
+  if (!wentOut || !stillTold(from, today)) {
+    return beforeFirst
+  }
+
+  const next = monthAfter(last.slice(0, 7))
+  const goesOut = firstDay(monthAfter(next))
+
+  return stillTold(from, goesOut > today ? goesOut : today)
+    ? null
+    : `Eine Auszahlung aus ${monthName(month)} käme erst mit ${monthName(next)} hinaus, und dann ist ${monthName(month)} für einen Nachtrag zu lange her.`
+}
+
+/** Somebody with a file, as the payroll program knows them. */
+export interface PayrollMember {
+  readonly personId: string
+  readonly name: string
+  readonly personnelNumber: number | null
+  readonly salaried: boolean
+  /** Whether the business is the first place of work, for the days away. */
+  readonly businessIsFirstWorkplace: boolean
+}
+
+export interface PayrollSetup {
+  readonly settings: PayrollSettings | null
+  readonly people: readonly PayrollMember[]
+}
+
+async function settingsOf(tx: TenantTransaction): Promise<PayrollSettings | null> {
+  const [row] = await tx.select().from(payrollSettings)
+
+  return row === undefined || !isPayrollProgram(row.program)
+    ? null
+    : {
+        program: row.program,
+        adviserNumber: row.adviserNumber,
+        clientNumber: row.clientNumber,
+        wageTypes: row.wageTypes,
+      }
+}
+
+/**
+ * Everybody with a file who was here on a day or after it, by name, and
+ * whoever something was delivered for, whatever became of their file.
+ */
+async function membersOf(
+  tx: TenantTransaction,
+  since: IsoDate,
+  delivered: ReadonlySet<string> = new Set(),
+) {
+  const rows = await tx
+    .select({
+      personId: people.id,
+      name: people.name,
+      userId: people.userId,
+      joinedOn: people.joinedOn,
+      leftOn: people.leftOn,
+      deletedAt: people.deletedAt,
+      personnelNumber: payrollPeople.personnelNumber,
+      salaried: payrollPeople.salaried,
+      businessIsFirstWorkplace: payrollPeople.businessIsFirstWorkplace,
+    })
+    .from(people)
+    .leftJoin(payrollPeople, eq(payrollPeople.personId, people.id))
+    .orderBy(asc(people.name), asc(people.id))
+
+  return rows
+    .filter(
+      (row) =>
+        delivered.has(row.personId) ||
+        (row.deletedAt === null && (row.leftOn === null || row.leftOn >= since)),
+    )
+    .map((row) => ({
+      ...row,
+      salaried: row.salaried ?? false,
+      businessIsFirstWorkplace: row.businessIsFirstWorkplace ?? true,
+    }))
+}
+
+export async function payrollSetup(tx: TenantTransaction, today: IsoDate): Promise<PayrollSetup> {
+  return {
+    settings: await settingsOf(tx),
+    people: (await membersOf(tx, addDays(today, -400))).map(
+      ({ personId, name, personnelNumber, salaried, businessIsFirstWorkplace }) => ({
+        personId,
+        name,
+        personnelNumber,
+        salaried,
+        businessIsFirstWorkplace,
+      }),
+    ),
+  }
+}
+
+/** Keeps the program, the numbers of the tax firm and those of the kinds of pay. */
+export async function setPayrollSettings(
+  tx: TenantTransaction,
+  tenantId: TenantId,
+  input: {
+    readonly program?: unknown
+    readonly adviserNumber?: unknown
+    readonly clientNumber?: unknown
+    readonly wageTypes?: unknown
+  },
+): Promise<void> {
+  if (!isPayrollProgram(input.program)) {
+    throw new PayrollRefused('Dieses Lohnprogramm gibt es hier nicht.')
+  }
+
+  const number = (value: unknown) => (value === undefined || value === null ? null : Number(value))
+  const given = input.wageTypes ?? {}
+
+  if (typeof given !== 'object' || Array.isArray(given)) {
+    throw new PayrollRefused('Die Lohnarten fehlen.')
+  }
+
+  const wageTypes: Partial<Record<(typeof payrollKinds)[number], number>> = {}
+
+  for (const [kind, value] of Object.entries(given)) {
+    const known = payrollKinds.find((each) => each === kind)
+
+    if (known === undefined) {
+      throw new PayrollRefused('Eine Lohnart gehört zu nichts, was OpenGewerk übergibt.')
+    }
+
+    if (value !== null) {
+      wageTypes[known] = value as number
+    }
+  }
+
+  const values: PayrollSettings = {
+    program: input.program,
+    adviserNumber: number(input.adviserNumber),
+    clientNumber: number(input.clientNumber),
+    wageTypes: wageTypes satisfies WageTypes,
+  }
+  const problem = payrollSettingsProblem(values)
+
+  if (problem !== null) {
+    throw new PayrollRefused(problem)
+  }
+
+  // Before the write, whose log waits for its turn in the business: an export
+  // and a payout hold the settings first and wait for that turn after.
+  await holdExports(tx)
+  await tx
+    .insert(payrollSettings)
+    .values({ tenantId, ...values })
+    .onConflictDoUpdate({ target: payrollSettings.tenantId, set: values })
+}
+
+async function personHere(
+  tx: TenantTransaction,
+  personId: string,
+  hold: 'key share' | 'no key update' = 'key share',
+) {
+  const [person] = isUuid(personId)
+    ? await tx
+        .select({
+          id: people.id,
+          userId: people.userId,
+          joinedOn: people.joinedOn,
+          leftOn: people.leftOn,
+        })
+        .from(people)
+        .where(and(eq(people.id, personId as PersonId), isNull(people.deletedAt)))
+        .for(hold)
+    : []
+
+  if (!person) {
+    throw new PayrollRefused('Diese Person gibt es hier nicht.')
+  }
+
+  return person
+}
+
+/** Keeps the number somebody has in the payroll program, and whether a salary is paid. */
+export async function setPayrollPerson(
+  tx: TenantTransaction,
+  tenantId: TenantId,
+  personId: string,
+  input: {
+    readonly personnelNumber?: unknown
+    readonly salaried?: unknown
+    readonly businessIsFirstWorkplace?: unknown
+  },
+): Promise<void> {
+  const person = await personHere(tx, personId)
+
+  // Not between what a handover reads of the person twice, its number and its first place of work.
+  await holdExports(tx)
+
+  const number = input.personnelNumber ?? null
+
+  for (const [value, problem] of [
+    [input.salaried, 'Ob jemand Gehalt bekommt, ist ein Ja oder ein Nein.'],
+    [
+      input.businessIsFirstWorkplace,
+      'Ob der Betrieb die erste Tätigkeitsstätte ist, ist ein Ja oder ein Nein.',
+    ],
+  ] as const) {
+    if (value !== undefined && typeof value !== 'boolean') {
+      throw new PayrollRefused(problem)
+    }
+  }
+
+  if (
+    number !== null &&
+    (typeof number !== 'number' || !Number.isInteger(number) || number < 1 || number > 99_999)
+  ) {
+    throw new PayrollRefused('Eine Personalnummer ist eine Zahl von 1 bis 99999.')
+  }
+
+  const [taken] =
+    number === null
+      ? []
+      : await tx
+          .select({ name: people.name })
+          .from(payrollPeople)
+          .innerJoin(people, eq(people.id, payrollPeople.personId))
+          .where(
+            and(eq(payrollPeople.personnelNumber, number), ne(payrollPeople.personId, person.id)),
+          )
+
+  if (taken) {
+    throw new PayrollRefused(`Die Personalnummer ${String(number)} hat schon ${taken.name}.`)
+  }
+
+  // Not said, the business is the first place of work: the careful answer for what stays free of tax.
+  const values = {
+    personnelNumber: number,
+    salaried: input.salaried === true,
+    businessIsFirstWorkplace: input.businessIsFirstWorkplace !== false,
+  }
+
+  await tx
+    .insert(payrollPeople)
+    .values({ tenantId, personId: person.id, ...values })
+    .onConflictDoUpdate({ target: [payrollPeople.tenantId, payrollPeople.personId], set: values })
+}
+
+/** One person in a month of the payroll. */
+export interface PayrollMonthPerson extends PayrollMember {
+  /** Where the account of time stands at the end of the month, or null without one. */
+  readonly balanceMinutes: number | null
+  readonly payoutMinutes: number
+  readonly lines: readonly PayrollLine[]
+  /** What changed in months that went out before, told with this one. */
+  readonly corrections: readonly {
+    readonly month: string
+    readonly lines: readonly PayrollLine[]
+  }[]
+}
+
+export interface PayrollMonth {
+  readonly month: string
+  /** What the month says now, short: a handover goes out only as it was looked at. */
+  readonly version: string
+  readonly program: PayrollSettings['program'] | null
+  /** What is missing before it can go out. */
+  readonly gaps: readonly string[]
+  /** What its file cannot say and somebody has to tell the tax firm. */
+  readonly notes: readonly string[]
+  /** Why it cannot go out, whatever is missing, or null. */
+  readonly blocked: string | null
+  /** Who recorded time and is in no file, so that it goes to nobody's pay: the owner, or somebody by mistake. */
+  readonly unfiled: readonly { readonly userId: string; readonly minutes: number }[]
+  readonly exported: {
+    readonly at: string
+    /** Whether it may be taken back: the last month that went out, while it could go out again. */
+    readonly last: boolean
+    /** Whether overtime may still be paid out of it, or that be put right, as a change to it. */
+    readonly payable: boolean
+    readonly files: readonly string[]
+  } | null
+  readonly people: readonly PayrollMonthPerson[]
+}
+
+type Kept = typeof payrollLines.$inferSelect
+
+/** The line a kept row is, or none for the one that only says somebody was here. */
+const linesIn = (rows: readonly Kept[]): PayrollLine[] =>
+  rows.flatMap((row) => (row.kind === 'person' ? [] : [lineOf({ ...row, kind: row.kind })]))
+
+const lineOf = (row: Kept & { readonly kind: PayrollLine['kind'] }): PayrollLine => ({
+  kind: row.kind,
+  on: row.onDay as IsoDate | null,
+  basisPoints: row.basisPoints,
+  taxFreeBasisPoints: row.taxFreeBasisPoints,
+  minutes: row.minutes,
+  halfDays: row.halfDays,
+  cents: row.amountCents,
+  count: row.count,
+})
+
+type WorkedOut = PayrollMonthPerson & {
+  readonly corrections: PayrollPerson['corrections']
+}
+
+interface Worked {
+  readonly view: PayrollMonth
+  readonly people: readonly WorkedOut[]
+  /** Everybody who was here in the month, also with nothing to tell. */
+  readonly here: readonly Omit<PayrollMember, 'name'>[]
+  readonly settings: PayrollSettings | null
+  /** Whether the business was the first place of work of somebody in a month, as it was counted. */
+  readonly firstWorkplaceIn: (personId: string, of: string) => boolean
+}
+
+/** The time of a month that belongs to no file, or to one that had left before it, by its account. */
+async function timeWithoutFile(
+  tx: TenantTransaction,
+  days: { readonly from: IsoDate; readonly to: IsoDate },
+): Promise<PayrollMonth['unfiled']> {
+  const { rows } = await tx.execute<{ user_id: string; minutes: number }>(sql`
+    select t.user_id, round(sum(extract(epoch from t.ended_at - t.started_at)) / 60)::int as minutes
+      from time_entries t
+     where t.kind <> 'break' and not t.withdrawn and t.deleted_at is null
+       and (t.started_at at time zone 'Europe/Berlin')::date between ${days.from} and ${days.to}
+       and not exists (select 1 from time_entries c
+                        where c.tenant_id = t.tenant_id and c.corrects_entry_id = t.id)
+       and not exists (select 1 from people p
+                        where p.tenant_id = t.tenant_id and p.user_id = t.user_id and p.deleted_at is null
+                          and (p.left_on is null or p.left_on >= ${days.from}))
+     group by t.user_id
+     order by t.user_id`)
+
+  return rows.map((row) => ({ userId: row.user_id, minutes: row.minutes }))
+}
+
+/** A month as it stands: as it went out, or worked out from what is recorded now. */
+async function workedOut(tx: TenantTransaction, month: string, today: IsoDate): Promise<Worked> {
+  const days = daysOfMonth(month)
+  const [last] = await tx.select().from(payrollExports).orderBy(desc(payrollExports.month)).limit(1)
+  // Its own handover and those before it, however many came after: what went
+  // out with it was told against them, a year kept for an audit included.
+  const exports = await tx
+    .select()
+    .from(payrollExports)
+    .where(lte(payrollExports.month, days.from))
+    .orderBy(desc(payrollExports.month))
+    .limit(120)
+  const own = exports.find((each) => each.month === days.from)
+  // A month that went out keeps what its files were written with.
+  const settings = own?.settings ?? (await settingsOf(tx))
+  // The months that went out before, as far back as a change is still told.
+  const before = exports
+    // A month that went out shows what went out with it, however long ago.
+    .filter((each) => each.month < days.from && (own !== undefined || stillTold(each.month, today)))
+    .slice(0, 12)
+    .map((each) => each.month.slice(0, 7))
+    .toReversed()
+  const earliest = firstDay(before[0] ?? month)
+  const kept = await tx
+    .select()
+    .from(payrollLines)
+    .where(gte(payrollLines.forMonth, earliest))
+    .orderBy(asc(payrollLines.id))
+  const payouts = await tx
+    .select()
+    .from(overtimePayouts)
+    .where(gte(overtimePayouts.month, earliest))
+  const members = await membersOf(
+    tx,
+    earliest,
+    new Set([...kept, ...payouts].map((row) => row.personId)),
+  )
+  const payoutOf = (personId: string, of: string) =>
+    payouts.find((each) => each.personId === personId && each.month === firstDay(of))?.minutes ?? 0
+  const holiday = holidaysOf(await holidaySettingOf(tx))
+  const ids = members.map((each) => each.personId)
+  const times = await timesOf(tx, ids)
+  const away = ids.length === 0 ? [] : await absencesBetween(tx, ids, earliest, days.to)
+  const wages = new Map<string, Awaited<ReturnType<typeof wageMonth>>>()
+  // The visits once for all the months, each a month looks at only up to its own days.
+  const visits = await wageVisits(tx, days.to)
+
+  for (const each of [...before, month]) {
+    wages.set(each, await wageMonth(tx, each, visits))
+  }
+
+  const found: WorkedOut[] = []
+
+  for (const member of members) {
+    const account = await accountOfFile(
+      tx,
+      {
+        id: member.personId,
+        joinedOn: member.joinedOn as IsoDate | null,
+        leftOn: member.leftOn as IsoDate | null,
+      },
+      member.userId,
+      earliest,
+      days.to,
+      today,
+    )
+    const within = (each: AccountDay, from: IsoDate, to: IsoDate) =>
+      each.on >= from && each.on <= to
+    const deliveredFor = (of: string) =>
+      kept.filter((row) => row.personId === member.personId && row.forMonth === firstDay(of))
+    // A month that went out keeps how the person was paid then.
+    const salariedIn = (of: string) => deliveredFor(of)[0]?.salaried ?? member.salaried
+    const linesFor = (of: string): PayrollLine[] => {
+      const span = daysOfMonth(of)
+      const from =
+        member.joinedOn !== null && member.joinedOn > span.from ? member.joinedOn : span.from
+      const to = member.leftOn !== null && member.leftOn < span.to ? member.leftOn : span.to
+      const wage = wages.get(of)?.people.find((each) => each.personId === member.personId)
+
+      return payrollLinesOf({
+        days: { from: from as IsoDate, to: to as IsoDate },
+        salaried: salariedIn(of),
+        times: times.get(member.personId) ?? [],
+        away: away.filter((each) => each.personId === member.personId),
+        isHoliday: holiday,
+        workMinutes: paidWorkMinutes(
+          account.days.filter((each) => within(each, span.from, span.to)),
+          (wage?.workMinutes ?? 0) + (wage?.travelMinutes ?? 0),
+        ),
+        payoutMinutes: payoutOf(member.personId, of),
+        supplements: wage?.supplements ?? [],
+        daysAway: wage?.daysAway ?? [],
+      })
+    }
+    const ownRow =
+      own && kept.find((row) => row.personId === member.personId && row.exportId === own.id)
+    // What went out for a month up to now, with it and with later changes, the oldest first.
+    const toldFor = (of: string) =>
+      exports.toReversed().flatMap((each) => {
+        const rows = deliveredFor(of).filter((row) => row.exportId === each.id)
+
+        return rows.length === 0 ? [] : [{ rows, settings: each.settings }]
+      })
+    // The numbers it went out under, for a note where they are others now: one of
+    // several that is not today's, wherever it was told under it. A table goes
+    // out without any, and that is no number to tell of.
+    const wentOutWithOf = (of: string) => {
+      const told = toldFor(of)
+      const notNow = (values: readonly (number | null)[], now: number | null) =>
+        values.find((each) => each !== null && each !== now) ?? now
+
+      return told.length === 0
+        ? undefined
+        : {
+            personnelNumber: notNow(
+              told.flatMap(({ rows }) => rows.map((row) => row.personnelNumber)),
+              (ownRow ?? member).personnelNumber,
+            ),
+            adviserNumber: notNow(
+              told.map((each) => each.settings.adviserNumber),
+              settings?.adviserNumber ?? null,
+            ),
+            clientNumber: notNow(
+              told.map((each) => each.settings.clientNumber),
+              settings?.clientNumber ?? null,
+            ),
+          }
+    }
+    // The number each kind of pay was first told under for the month, in this
+    // program: what is booked there is taken back there. One never told goes out
+    // under today's, or where there is none any more under the one of its month.
+    const wageTypesOf = (of: string): WageTypes => {
+      const types: Partial<Record<(typeof payrollKinds)[number], number>> = {}
+      const same = (then: PayrollSettings) => then.program === settings?.program
+      const ofMonth =
+        exports.find((each) => each.month === firstDay(of) && same(each.settings))?.settings
+          .wageTypes ?? {}
+      const say = (kind: (typeof payrollKinds)[number], number: number | undefined) => {
+        if (types[kind] === undefined && number !== undefined) {
+          types[kind] = number
+        }
+      }
+
+      for (const told of toldFor(of).filter((each) => same(each.settings))) {
+        for (const { kind } of linesIn(told.rows)) {
+          // A change without a number of its own went out under the one of the month, too.
+          say(kind, told.settings.wageTypes[kind] ?? ofMonth[kind])
+        }
+      }
+
+      for (const kind of payrollKinds) {
+        if (settings?.wageTypes[kind] === undefined) {
+          say(kind, ofMonth[kind])
+        }
+      }
+
+      return types
+    }
+    // What went out with this month stands as it went out, whatever came after. Of a
+    // file that is deleted nothing is left to compare with, and nothing is taken back.
+    const corrections =
+      own === undefined
+        ? (member.deletedAt === null ? before : []).flatMap((of) => {
+            const now = linesFor(of)
+            const lines = correctionOf(now, linesIn(deliveredFor(of)))
+
+            return lines.length === 0
+              ? []
+              : [
+                  {
+                    month: of,
+                    salaried: salariedIn(of),
+                    lines,
+                    now,
+                    wageTypes: wageTypesOf(of),
+                    wentOutWith: wentOutWithOf(of),
+                  },
+                ]
+          })
+        : before.flatMap((of) => {
+            const upTo = deliveredFor(of).filter((row) =>
+              exports.some((each) => each.id === row.exportId && each.month <= days.from),
+            )
+            const lines = linesIn(upTo.filter((row) => row.exportId === own.id))
+
+            return lines.length === 0
+              ? []
+              : [
+                  {
+                    month: of,
+                    salaried: salariedIn(of),
+                    lines,
+                    now: standingLines(linesIn(upTo)),
+                    wageTypes: wageTypesOf(of),
+                    wentOutWith: wentOutWithOf(of),
+                  },
+                ]
+          })
+    const balance =
+      member.userId === null || account.startsOn === null || account.startsOn > days.to
+        ? null
+        : account.balanceBeforeMinutes +
+          balanceOf(account.days.filter((each) => each.on <= days.to)).balanceMinutes -
+          [...payouts]
+            .filter((each) => each.personId === member.personId && each.month <= days.from)
+            .reduce((sum, each) => sum + each.minutes, 0)
+
+    found.push({
+      personId: member.personId,
+      name: member.name,
+      personnelNumber: (ownRow ?? member).personnelNumber,
+      salaried: salariedIn(month),
+      businessIsFirstWorkplace: member.businessIsFirstWorkplace,
+      balanceMinutes: balance,
+      payoutMinutes: payoutOf(member.personId, month),
+      lines:
+        own === undefined
+          ? linesFor(month)
+          : linesIn(deliveredFor(month).filter((row) => row.exportId === own.id)),
+      corrections,
+    })
+  }
+
+  const listed = found.filter(
+    (each) =>
+      each.lines.length > 0 ||
+      each.corrections.length > 0 ||
+      (each.balanceMinutes !== null && each.balanceMinutes !== 0),
+  )
+
+  // Months go out one after the other: one left out would never be told. The
+  // first may be any, but not one after a month overtime was paid out of.
+  const since = `${String(Number(today.slice(0, 4)) - 1)}-01`
+  const [waiting] =
+    last === undefined
+      ? await tx
+          .select({ month: overtimePayouts.month })
+          .from(overtimePayouts)
+          .where(gte(overtimePayouts.month, firstDay(since)))
+          .orderBy(asc(overtimePayouts.month))
+          .limit(1)
+      : []
+  const next =
+    last === undefined
+      ? waiting?.month.slice(0, 7)
+      : [monthAfter(last.month.slice(0, 7)), since].toSorted().at(-1)
+
+  // Read once, for the page and for what it says: new time without a file is a change too.
+  const unfiled = await timeWithoutFile(tx, days)
+  // Part of the version as well: one that came up since is seen before the month goes out.
+  const notes = [
+    ...(own === undefined && !tooLongAgo(month, today) && !stillTold(days.from, today)
+      ? [sicknessGone]
+      : []),
+    ...payrollNotes(settings, listed),
+  ]
+
+  return {
+    settings,
+    people: listed,
+    firstWorkplaceIn: (personId, of) =>
+      wages.get(of)?.people.find((each) => each.personId === personId)?.businessIsFirstWorkplace ??
+      members.find((each) => each.personId === personId)?.businessIsFirstWorkplace ??
+      true,
+    here: members
+      .filter(
+        // A deleted file is in no month any more: a line of it would keep its name for good.
+        (each) =>
+          each.deletedAt === null &&
+          (each.joinedOn === null || each.joinedOn <= days.to) &&
+          (each.leftOn === null || each.leftOn >= days.from),
+      )
+      .map(({ personId, personnelNumber, salaried, businessIsFirstWorkplace }) => ({
+        personId,
+        personnelNumber,
+        salaried,
+        businessIsFirstWorkplace,
+      })),
+    view: {
+      month,
+      version: createHash('sha256')
+        .update(JSON.stringify({ settings, listed, unfiled, notes }))
+        .digest('hex'),
+      program: settings?.program ?? null,
+      gaps: payrollGaps(settings, listed),
+      notes,
+      unfiled,
+      blocked:
+        own !== undefined
+          ? null
+          : days.to >= today
+            ? 'Dieser Monat läuft noch. Übergeben wird er, wenn er vorbei ist.'
+            : tooLongAgo(month, today)
+              ? longAgo
+              : last !== undefined && last.month > days.from
+                ? beforeFirst
+                : next !== undefined && next < month
+                  ? `Zuerst ist ${monthName(next)} an der Reihe.`
+                  : last === undefined && listed.length === 0
+                    ? 'In diesem Monat gibt es nichts zu übergeben.'
+                    : null,
+      exported:
+        own === undefined
+          ? null
+          : {
+              at: own.createdAt.toISOString(),
+              last: own.id === last?.id && !tooLongAgo(month, today),
+              payable: payoutRefusal(month, today, true, last?.month) === null,
+              files:
+                settings === null || payrollGaps(settings, listed).length > 0
+                  ? []
+                  : payrollFiles(settings, month, listed).map((each) => each.name),
+            },
+      people: listed.map((each) => ({
+        ...each,
+        corrections: each.corrections.map(({ month: of, lines }) => ({ month: of, lines })),
+      })),
+    },
+  }
+}
+
+export async function payrollMonth(
+  tx: TenantTransaction,
+  month: string,
+  today: IsoDate,
+): Promise<PayrollMonth> {
+  return (await workedOut(tx, month, today)).view
+}
+
+/** One of the files of a month that went out, by its name. */
+export async function payrollFileOf(
+  tx: TenantTransaction,
+  month: string,
+  name: string,
+  today: IsoDate,
+  /** The handover the page showed: one taken back and made anew meanwhile is another, and a link without it finds nothing. */
+  at: unknown,
+): Promise<PayrollFile | null> {
+  const { view, settings, people: listed } = await workedOut(tx, month, today)
+
+  return settings === null ||
+    view.exported?.files.includes(name) !== true ||
+    at !== view.exported.at
+    ? null
+    : (payrollFiles(settings, month, listed).find((each) => each.name === name) ?? null)
+}
+
+/** One at a time for a business: what goes out and what is taken back follow each other. */
+export async function holdExports(tx: TenantTransaction): Promise<void> {
+  // A lock of its own, so that it holds also before the settings have a row.
+  await tx.execute(
+    sql`select pg_advisory_xact_lock(hashtextextended('payroll:' || current_setting('app.tenant_id'), 0))`,
+  )
+}
+
+/** Keeps a month as it goes out, with what changed in the months before. */
+export async function exportPayroll(
+  tx: TenantTransaction,
+  tenantId: TenantId,
+  month: string,
+  /** What the page showed before it was handed over, or nothing from elsewhere. */
+  version?: unknown,
+): Promise<void> {
+  await holdExports(tx)
+
+  // The day is read once the lock is held, which may have taken past midnight.
+  const today = todayInGermany()
+
+  const {
+    view,
+    settings,
+    people: listed,
+    here,
+    firstWorkplaceIn,
+  } = await workedOut(tx, month, today)
+
+  if (view.exported !== null) {
+    throw new PayrollRefused('Dieser Monat ist schon übergeben.')
+  }
+
+  const reason = view.blocked ?? view.gaps[0]
+
+  if (reason !== undefined) {
+    throw new PayrollRefused(reason)
+  }
+
+  // Changed meanwhile, by somebody else or by a late entry: it is looked at again first.
+  if (version !== view.version) {
+    throw new PayrollRefused(
+      'Der Monat hat sich geändert, seit er geladen wurde. Bitte noch einmal ansehen und dann übergeben.',
+    )
+  }
+
+  if (settings === null) {
+    throw new Error('A month goes out with settings, the gaps were empty.')
+  }
+
+  const [made] = await tx
+    .insert(payrollExports)
+    .values({ tenantId, month: firstDay(month), settings })
+    .returning({ id: payrollExports.id })
+
+  if (made === undefined) {
+    throw new Error('The export of the payroll was not written.')
+  }
+
+  const rows: (typeof payrollLines.$inferInsert)[] = here.map((member) => ({
+    tenantId,
+    exportId: made.id,
+    personId: member.personId as PersonId,
+    forMonth: firstDay(month),
+    kind: 'person',
+    count: 1,
+    salaried: member.salaried,
+    businessIsFirstWorkplace: firstWorkplaceIn(member.personId, month),
+    personnelNumber: member.personnelNumber,
+  }))
+
+  for (const person of listed) {
+    for (const each of [{ ...person, month }, ...person.corrections]) {
+      rows.push(
+        ...each.lines.map((line) => ({
+          tenantId,
+          exportId: made.id,
+          personId: person.personId as PersonId,
+          forMonth: firstDay(each.month),
+          kind: line.kind,
+          onDay: line.on,
+          basisPoints: line.basisPoints,
+          taxFreeBasisPoints: line.taxFreeBasisPoints,
+          minutes: line.minutes,
+          halfDays: line.halfDays,
+          amountCents: line.cents,
+          count: line.count,
+          salaried: each.salaried,
+          businessIsFirstWorkplace: firstWorkplaceIn(person.personId, each.month),
+          personnelNumber: person.personnelNumber,
+        })),
+      )
+    }
+  }
+
+  for (let start = 0; start < rows.length; start += 1_000) {
+    await tx.insert(payrollLines).values(rows.slice(start, start + 1_000))
+  }
+}
+
+/** Takes the last month back that went out, as long as nobody read it in. */
+export async function withdrawPayroll(
+  tx: TenantTransaction,
+  month: string,
+  /** When the handover went out that is taken back, as the page showed it. */
+  at?: unknown,
+): Promise<void> {
+  const days = daysOfMonth(month)
+
+  await holdExports(tx)
+
+  // Once a month cannot go out again, its handover is the only one there is;
+  // the day is read once the lock is held, which may have taken past midnight.
+  if (tooLongAgo(month, todayInGermany())) {
+    throw new PayrollRefused(
+      'Dieser Monat ist zu lange her, um ihn zurückzunehmen: Übergeben ließe er sich danach nicht mehr.',
+    )
+  }
+
+  const [last] = await tx
+    .select({ id: payrollExports.id, month: payrollExports.month, at: payrollExports.createdAt })
+    .from(payrollExports)
+    .orderBy(desc(payrollExports.month))
+    .limit(1)
+
+  if (last?.month !== days.from) {
+    throw new PayrollRefused('Zurücknehmen lässt sich nur der zuletzt übergebene Monat.')
+  }
+
+  // Taken back and handed over anew by somebody else meanwhile, the new one stays.
+  if (at !== last.at.toISOString()) {
+    throw new PayrollRefused(
+      'Dieser Monat ist inzwischen neu übergeben worden. Bitte die Seite neu laden.',
+    )
+  }
+
+  await tx.delete(payrollLines).where(eq(payrollLines.exportId, last.id))
+  await tx.delete(payrollExports).where(inArray(payrollExports.id, [last.id]))
+}
+
+/** Pays overtime of a month out, or leaves it all on the account where it is nothing. */
+export async function setPayout(
+  tx: TenantTransaction,
+  tenantId: TenantId,
+  month: string,
+  personId: string,
+  minutes: unknown,
+  /** The minutes the page showed paid out: what another set meanwhile is not set over. */
+  seen: unknown,
+): Promise<void> {
+  const days = daysOfMonth(month)
+  // Two payouts of one person follow each other; a row that only points to the
+  // person, an export or a leave, waits for neither.
+  const person = await personHere(tx, personId, 'no key update')
+
+  // The day is read once the lock is held, which may have taken past midnight.
+  await holdExports(tx)
+
+  const today = todayInGermany()
+  const wentOut = await tx
+    .select({ month: payrollExports.month })
+    .from(payrollExports)
+    .where(gte(payrollExports.month, days.from))
+    .orderBy(asc(payrollExports.month))
+  const refusal = payoutRefusal(
+    month,
+    today,
+    wentOut[0]?.month === days.from,
+    wentOut.at(-1)?.month,
+  )
+
+  if (refusal !== null) {
+    throw new PayrollRefused(refusal)
+  }
+
+  const own = and(eq(overtimePayouts.personId, person.id), eq(overtimePayouts.month, days.from))
+  const [kept] = await tx
+    .select({ minutes: overtimePayouts.minutes })
+    .from(overtimePayouts)
+    .where(own)
+
+  if (seen !== (kept?.minutes ?? 0)) {
+    throw new PayrollRefused('Die Auszahlung wurde inzwischen geändert. Bitte die Seite neu laden.')
+  }
+
+  const paid = await tx
+    .select({ month: overtimePayouts.month, minutes: overtimePayouts.minutes })
+    .from(overtimePayouts)
+    .where(and(eq(overtimePayouts.personId, person.id), gte(overtimePayouts.month, days.from)))
+  const months = [days.from, ...paid.map((each) => each.month)].toSorted()
+  const until = addDays(firstDay(monthAfter((months.at(-1) ?? days.from).slice(0, 7))), -1)
+  const account =
+    person.userId === null
+      ? null
+      : await accountOfFile(
+          tx,
+          {
+            id: person.id,
+            joinedOn: person.joinedOn as IsoDate | null,
+            leftOn: person.leftOn as IsoDate | null,
+          },
+          person.userId,
+          days.from,
+          until,
+          today,
+        )
+  // What may still go at the end of this month, and of each later one something
+  // was paid out of already, without what this replaces.
+  const left = months.map((each) => {
+    const end = addDays(firstDay(monthAfter(each.slice(0, 7))), -1)
+
+    return (
+      (account?.balanceBeforeMinutes ?? 0) +
+      balanceOf((account?.days ?? []).filter((day) => day.on <= end)).balanceMinutes -
+      paid
+        .filter((other) => other.month > days.from && other.month <= each)
+        .reduce((sum, other) => sum + other.minutes, 0)
+    )
+  })
+  const problem = payoutProblem(minutes, Math.min(...left))
+
+  if (problem !== null) {
+    throw new PayrollRefused(problem)
+  }
+
+  if (minutes === 0) {
+    await tx.delete(overtimePayouts).where(own)
+  } else {
+    await tx
+      .insert(overtimePayouts)
+      .values({ tenantId, personId: person.id, month: days.from, minutes: minutes as number })
+      .onConflictDoUpdate({
+        target: [overtimePayouts.tenantId, overtimePayouts.personId, overtimePayouts.month],
+        set: { minutes: minutes as number },
+      })
+  }
+}

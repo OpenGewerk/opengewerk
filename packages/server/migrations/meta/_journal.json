@@ -1419,8 +1419,29 @@
     {
       "idx": 202,
       "version": "7",
-      "when": 1797877622274,
-      "tag": "0202_metal_scales",
+      "when": 1797726073672,
+      "tag": "0202_wage_supplements",
+      "breakpoints": true
+    },
+    {
+      "idx": 203,
+      "version": "7",
+      "when": 1797728116682,
+      "tag": "0203_payroll",
+      "breakpoints": true
+    },
+    {
+      "idx": 204,
+      "version": "7",
+      "when": 1797729821302,
+      "tag": "0204_bank",
+      "breakpoints": true
+    },
+    {
+      "idx": 205,
+      "version": "7",
+      "when": 1797895400440,
+      "tag": "0205_metal_scales",
       "breakpoints": true
     }
   ]

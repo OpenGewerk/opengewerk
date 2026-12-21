@@ -1,0 +1,613 @@
+import { berlinInstant, type IsoDate } from '@opengewerk/platform-domain'
+import { describe, expect, it } from 'vitest'
+
+import { shippedRules } from '../rules/shipped.js'
+import {
+  awayDaysOf,
+  mealLimitOver,
+  supplementsOf,
+  wageParameterProblem,
+  type SiteVisit,
+  type WageEntry,
+  type WagePolicy,
+} from './wage-month.js'
+
+/**
+ * Supplements and days away (#347) against what section 3b and section 9 (4a)
+ * EStG say, case by case. October 2026 is a month with a holiday on a
+ * Saturday, the 3rd; the 4th is a Sunday.
+ */
+
+const day = (on: string) => on as IsoDate
+const at = (on: string, clock: string) => {
+  const [hour = 0, minute = 0] = clock.split(':').map(Number)
+
+  return berlinInstant(day(on), hour * 60 + minute)
+}
+const holidays = new Set(['2026-10-03', '2026-12-25', '2026-12-26', '2027-01-01', '2026-05-01'])
+const isHoliday = (on: IsoDate) => holidays.has(on)
+
+const none: WagePolicy = {
+  nightBasisPoints: 0,
+  nightLateBasisPoints: 0,
+  sundayBasisPoints: 0,
+  holidayBasisPoints: 0,
+  highHolidayBasisPoints: 0,
+  emergencyBasisPoints: 0,
+  nightFrom: 1200,
+  nightUntil: 360,
+  onlyHighest: false,
+  awayDayCents: 0,
+  awayNightCents: 0,
+}
+const usual: WagePolicy = {
+  ...none,
+  nightBasisPoints: 2_500,
+  nightLateBasisPoints: 4_000,
+  sundayBasisPoints: 5_000,
+  holidayBasisPoints: 12_500,
+  highHolidayBasisPoints: 15_000,
+}
+
+let count = 0
+const work = (
+  from: readonly [string, string],
+  to: readonly [string, string],
+  change: Partial<WageEntry> = {},
+): WageEntry => ({
+  id: `e-${String(++count)}`,
+  kind: 'work',
+  startedAt: at(...from),
+  endedAt: at(...to),
+  correctsEntryId: null,
+  withdrawn: false,
+  jobId: 'j-1',
+  siteId: 's-1',
+  emergency: false,
+  ...change,
+})
+
+const year = { from: day('2026-01-01'), to: day('2027-12-31') }
+const paid = (
+  entries: readonly WageEntry[],
+  policy: WagePolicy = usual,
+  days = year,
+  holiday: (on: IsoDate) => boolean = isHoliday,
+) =>
+  supplementsOf(entries, days, () => policy, shippedRules, holiday).map((row) => [
+    row.kind,
+    row.basisPoints,
+    row.taxFreeBasisPoints,
+    row.minutes,
+  ])
+
+describe('a setting of the wage', () => {
+  it('ends no night in the hour the clocks change, there twice in October and not at all in March', () => {
+    expect(wageParameterProblem('wage.night_until_minute', 120)).toContain('Zeitumstellung')
+    expect(wageParameterProblem('wage.night_until_minute', 150)).toContain('Zeitumstellung')
+    expect(wageParameterProblem('wage.night_until_minute', 180)).toBeNull()
+    expect(wageParameterProblem('wage.night_until_minute', 360)).toBeNull()
+  })
+})
+
+describe('the supplements', () => {
+  it('are none for a day of work on a weekday, and none the business does not pay', () => {
+    expect(paid([work(['2026-10-06', '07:00'], ['2026-10-06', '16:00'])])).toEqual([])
+    expect(paid([work(['2026-10-04', '07:00'], ['2026-10-04', '16:00'])], none)).toEqual([])
+  })
+
+  it('are for the night from 20 to 6, more from midnight to four where it began before', () => {
+    // Monday 18:00 to Tuesday 07:00.
+    expect(paid([work(['2026-10-05', '18:00'], ['2026-10-06', '07:00'])])).toEqual([
+      ['night', 2_500, 2_500, 4 * 60 + 2 * 60],
+      ['night_late', 4_000, 4_000, 4 * 60],
+    ])
+    // Begun at two in the morning, the hours up to four are a night like any other.
+    expect(paid([work(['2026-10-06', '02:00'], ['2026-10-06', '08:00'])])).toEqual([
+      ['night', 2_500, 2_500, 4 * 60],
+    ])
+  })
+
+  it('let a break begin no work: the night after it is neither a late one nor the Sunday before', () => {
+    // A break from Sunday 23:30 into Monday, and the work only after it.
+    expect(
+      paid([
+        work(['2026-10-04', '23:30'], ['2026-10-05', '00:30'], { kind: 'break' }),
+        work(['2026-10-05', '00:30'], ['2026-10-05', '03:00']),
+      ]),
+    ).toEqual([['night', 2_500, 2_500, 150]])
+  })
+
+  it('know the work that began before midnight, also where it is written in two entries', () => {
+    expect(
+      paid([
+        work(['2026-10-05', '21:00'], ['2026-10-05', '23:30']),
+        work(['2026-10-06', '00:15'], ['2026-10-06', '02:15']),
+      ]),
+    ).toEqual([
+      ['night', 2_500, 2_500, 150],
+      ['night_late', 4_000, 4_000, 120],
+    ])
+    // Home in between for more than two hours: begun anew.
+    expect(
+      paid([
+        work(['2026-10-05', '20:00'], ['2026-10-05', '21:00']),
+        work(['2026-10-06', '01:00'], ['2026-10-06', '02:00']),
+      ]),
+    ).toEqual([['night', 2_500, 2_500, 120]])
+  })
+
+  it('take a holiday before a Sunday, and the night before and after with it', () => {
+    // Saturday the 3rd of October is a holiday, Sunday follows.
+    expect(paid([work(['2026-10-03', '22:00'], ['2026-10-04', '05:00'])])).toEqual(
+      [
+        ['night', 2_500, 2_500, 2 * 60 + 60],
+        ['night_late', 4_000, 4_000, 4 * 60],
+        // Up to four the work of the holiday, which began on it; then the Sunday.
+        ['holiday', 12_500, 12_500, 2 * 60 + 4 * 60],
+        ['sunday', 5_000, 5_000, 60],
+      ].toSorted((left, right) => order(left[0]) - order(right[0])),
+    )
+    // Monday up to four still belongs to the Sunday it began on.
+    expect(paid([work(['2026-10-04', '23:00'], ['2026-10-05', '04:30'])])).toEqual([
+      ['night', 2_500, 2_500, 60 + 30],
+      ['night_late', 4_000, 4_000, 4 * 60],
+      ['sunday', 5_000, 5_000, 5 * 60],
+    ])
+  })
+
+  it('pay a holiday on a Sunday at least as the Sunday, free of tax as the holiday', () => {
+    const only = { ...none, sundayBasisPoints: 6_000 }
+    const onSunday = [work(['2026-11-01', '08:00'], ['2026-11-01', '11:00'])]
+    const allSaints = (on: IsoDate) => on === '2026-11-01'
+    const less = { ...only, holidayBasisPoints: 2_500 }
+
+    expect(paid(onSunday, only, year, allSaints)).toEqual([['sunday', 6_000, 6_000, 180]])
+    expect(paid(onSunday, less, year, allSaints)).toEqual([['sunday', 6_000, 6_000, 180]])
+    expect(paid(onSunday, { ...only, holidayBasisPoints: 10_000 }, year, allSaints)).toEqual([
+      ['holiday', 10_000, 10_000, 180],
+    ])
+    // Christmas Eve of 2028 is a Sunday, in its afternoon as before.
+    expect(
+      paid([work(['2028-12-24', '12:00'], ['2028-12-24', '16:00'])], only, {
+        from: day('2028-12-01'),
+        to: day('2028-12-31'),
+      }),
+    ).toEqual([
+      ['sunday', 6_000, 6_000, 120],
+      ['sunday', 6_000, 5_000, 120],
+    ])
+    // A holiday on another day has nothing of a Sunday.
+    expect(paid([work(['2026-10-03', '08:00'], ['2026-10-03', '09:00'])], less)).toEqual([
+      ['holiday', 2_500, 2_500, 60],
+    ])
+  })
+
+  it('pay the hours after midnight as the Sunday before, also where the Monday is a holiday', () => {
+    const easter = [work(['2026-04-05', '22:00'], ['2026-04-06', '05:00'])]
+    const only = { ...none, sundayBasisPoints: 5_000 }
+
+    // Up to four of the Sunday; the hour after it of the Monday, which has nothing.
+    expect(paid(easter, only, year, (on) => on === '2026-04-06')).toEqual([
+      ['sunday', 5_000, 5_000, 6 * 60],
+    ])
+  })
+
+  it('are higher at Christmas and on the 1st of May, from the afternoon of the eves on', () => {
+    expect(paid([work(['2026-12-24', '12:00'], ['2026-12-24', '16:00'])])).toEqual([
+      ['high_holiday', 15_000, 15_000, 120],
+    ])
+    expect(paid([work(['2026-12-31', '12:00'], ['2026-12-31', '16:00'])])).toEqual([
+      ['holiday', 12_500, 12_500, 120],
+    ])
+    expect(paid([work(['2026-05-01', '08:00'], ['2026-05-01', '10:00'])])).toEqual([
+      ['high_holiday', 15_000, 15_000, 120],
+    ])
+  })
+
+  it('stay free of tax up to the shares of the law, also where one of two is paid alone', () => {
+    const sunday = [work(['2026-10-04', '08:00'], ['2026-10-04', '09:00'])]
+
+    expect(paid(sunday, { ...none, sundayBasisPoints: 7_000 })).toEqual([
+      ['sunday', 7_000, 5_000, 60],
+    ])
+    // Easter Sunday and Whit Sunday are free like a holiday, also where they are none.
+    for (const on of ['2026-04-05', '2026-05-24']) {
+      expect(
+        paid([work([on, '08:00'], [on, '09:00'])], { ...none, sundayBasisPoints: 13_000 }),
+      ).toEqual([['sunday', 13_000, 12_500, 60]])
+    }
+
+    // At night on a Sunday 50 and 25 are free together, whatever it is called.
+    expect(
+      paid([work(['2026-10-04', '21:00'], ['2026-10-04', '22:00'])], {
+        ...none,
+        sundayBasisPoints: 8_000,
+      }),
+    ).toEqual([['sunday', 8_000, 7_500, 60]])
+  })
+
+  it('pay the highest alone, where the business agreed so', () => {
+    expect(
+      paid([work(['2026-10-04', '21:00'], ['2026-10-04', '22:00'])], {
+        ...usual,
+        onlyHighest: true,
+      }),
+    ).toEqual([['sunday', 5_000, 5_000, 60]])
+  })
+
+  it('begin the night when the business says, and count only its hours', () => {
+    expect(
+      paid([work(['2026-10-06', '20:00'], ['2026-10-06', '23:00'])], {
+        ...usual,
+        nightFrom: 22 * 60,
+      }),
+    ).toEqual([['night', 2_500, 2_500, 60]])
+  })
+
+  it('tax the one for an emergency call, and leave breaks and withdrawn entries out', () => {
+    expect(
+      paid(
+        [
+          work(['2026-10-06', '08:00'], ['2026-10-06', '10:00'], { emergency: true }),
+          work(['2026-10-04', '08:00'], ['2026-10-04', '09:00'], { kind: 'break' }),
+          work(['2026-10-04', '10:00'], ['2026-10-04', '11:00'], { withdrawn: true }),
+        ],
+        { ...usual, emergencyBasisPoints: 3_000 },
+      ),
+    ).toEqual([['emergency', 3_000, 0, 120]])
+    // Also at night, where a supplement for the night would be free: it is for the call.
+    expect(
+      paid([work(['2026-10-06', '20:00'], ['2026-10-06', '22:00'], { emergency: true })], {
+        ...none,
+        emergencyBasisPoints: 3_000,
+      }),
+    ).toEqual([['emergency', 3_000, 0, 120]])
+  })
+
+  it('count the hour twice that a change of time gives twice, and the days asked for alone', () => {
+    // The 25th of October 2026, a Sunday: from 02:00 to 03:00 twice.
+    const night = [work(['2026-10-24', '23:00'], ['2026-10-25', '05:00'])]
+
+    expect(paid(night, { ...none, nightLateBasisPoints: 4_000 })).toEqual([
+      ['night_late', 4_000, 4_000, 5 * 60],
+    ])
+    expect(
+      paid(
+        night,
+        { ...none, nightBasisPoints: 2_500 },
+        { from: day('2026-10-24'), to: day('2026-10-24') },
+      ),
+    ).toEqual([['night', 2_500, 2_500, 60]])
+  })
+})
+
+const order = (kind: unknown) =>
+  ['night', 'night_late', 'sunday', 'holiday', 'high_holiday', 'emergency'].indexOf(String(kind))
+
+describe('the days away', () => {
+  const october = { from: day('2026-10-01'), to: day('2026-10-31') }
+  const away = (
+    entries: readonly WageEntry[],
+    nights: readonly string[] = [],
+    policy: Partial<WagePolicy> = {},
+    visits: readonly SiteVisit[] = entries.map((entry) => ({
+      siteId: 's-1',
+      on: new Date(entry.startedAt).toISOString().slice(0, 10) as IsoDate,
+    })),
+    businessIsFirstWorkplace = true,
+  ) =>
+    awayDaysOf(
+      entries,
+      new Set(nights.map(day)),
+      visits,
+      october,
+      () => ({ ...none, ...policy }),
+      shippedRules,
+      businessIsFirstWorkplace,
+    )
+
+  it('are those of more than eight hours, breaks and gaps included', () => {
+    expect(away([work(['2026-10-06', '07:00'], ['2026-10-06', '15:00'])])).toEqual([])
+    expect(
+      away([
+        work(['2026-10-06', '07:00'], ['2026-10-06', '12:00']),
+        work(['2026-10-06', '12:30'], ['2026-10-06', '15:01']),
+      ]),
+    ).toMatchObject([{ on: '2026-10-06', minutes: 481, stay: 'none', allowanceCents: 1_400 }])
+    // At the business first and at a site then: the business is the first place of
+    // work, and only the five hours at the site count; it is none, and from home
+    // all nine (section 9 (4a) sentence 3 EStG).
+    const morning = [
+      work(['2026-10-06', '06:00'], ['2026-10-06', '10:00'], { jobId: null, siteId: null }),
+      work(['2026-10-06', '10:00'], ['2026-10-06', '15:00']),
+    ]
+
+    expect(away(morning)).toEqual([])
+    expect(away(morning, [], {}, undefined, false)).toMatchObject([
+      { on: '2026-10-06', minutes: 540 },
+    ])
+    // Back at the business in between, that time is none away either; a journey is.
+    expect(
+      away([
+        work(['2026-10-06', '06:00'], ['2026-10-06', '11:00']),
+        work(['2026-10-06', '11:00'], ['2026-10-06', '12:00'], { jobId: null, siteId: null }),
+        work(['2026-10-06', '12:00'], ['2026-10-06', '15:30'], {
+          jobId: null,
+          siteId: null,
+          kind: 'travel',
+        }),
+        work(['2026-10-06', '15:30'], ['2026-10-06', '16:00']),
+      ]),
+    ).toMatchObject([{ on: '2026-10-06', minutes: 540 }])
+    // A break names no job. Beside work at the business it was there, too; between two
+    // times at a site it was out there, and counts.
+    const pause = { jobId: null, siteId: null, kind: 'break' } as const
+    const noon = (before: boolean) => [
+      work(['2026-10-06', '07:00'], ['2026-10-06', '11:00']),
+      work(['2026-10-06', before ? '11:00' : '11:30'], ['2026-10-06', before ? '11:30' : '12:00'], {
+        jobId: null,
+        siteId: null,
+      }),
+      work(
+        ['2026-10-06', before ? '11:30' : '11:00'],
+        ['2026-10-06', before ? '12:00' : '11:30'],
+        pause,
+      ),
+      work(['2026-10-06', '12:00'], ['2026-10-06', '16:00']),
+    ]
+
+    expect(away(noon(true))).toEqual([])
+    expect(away(noon(false))).toEqual([])
+    expect(
+      away([
+        work(['2026-10-06', '07:00'], ['2026-10-06', '11:00']),
+        work(['2026-10-06', '11:00'], ['2026-10-06', '12:00'], pause),
+        work(['2026-10-06', '12:00'], ['2026-10-06', '16:00']),
+      ]),
+    ).toMatchObject([{ on: '2026-10-06', minutes: 540, allowanceCents: 1_400 }])
+    // The journey from the business to the site is away already.
+    expect(
+      away([
+        work(['2026-10-06', '06:00'], ['2026-10-06', '07:00'], { jobId: null, siteId: null }),
+        work(['2026-10-06', '07:00'], ['2026-10-06', '08:30'], {
+          jobId: null,
+          siteId: null,
+          kind: 'travel',
+        }),
+        work(['2026-10-06', '08:30'], ['2026-10-06', '16:00']),
+      ]),
+    ).toMatchObject([{ on: '2026-10-06', minutes: 540 }])
+    // In the workshop all day, nobody was away.
+    expect(
+      away([work(['2026-10-06', '07:00'], ['2026-10-06', '17:00'], { jobId: null, siteId: null })]),
+    ).toEqual([])
+  })
+
+  it('give a stretch over midnight to the day with the greater part', () => {
+    expect(away([work(['2026-10-06', '20:00'], ['2026-10-07', '05:00'])])).toMatchObject([
+      { on: '2026-10-07', minutes: 540 },
+    ])
+  })
+
+  it('are whole between two nights away, and half on the days before and after', () => {
+    expect(
+      away(
+        [work(['2026-10-06', '13:00'], ['2026-10-06', '17:00'])],
+        ['2026-10-06', '2026-10-07'],
+      ).map((each) => [each.on, each.stay, each.allowanceCents]),
+    ).toEqual([
+      ['2026-10-06', 'edge', 1_400],
+      ['2026-10-07', 'whole', 2_800],
+      ['2026-10-08', 'edge', 1_400],
+    ])
+  })
+
+  it('pay what the business agreed, free of tax up to the allowance', () => {
+    const policy = { awayDayCents: 1_000, awayNightCents: 4_000 }
+
+    expect(
+      away([work(['2026-10-06', '07:00'], ['2026-10-06', '17:00'])], [], policy),
+    ).toMatchObject([{ paidCents: 1_000, taxFreeCents: 1_000 }])
+    expect(away([], ['2026-10-06'], policy)).toMatchObject([
+      { stay: 'edge', paidCents: 4_000, taxFreeCents: 1_400 },
+      { stay: 'edge', paidCents: 4_000, taxFreeCents: 1_400 },
+    ])
+  })
+
+  // Days at the site s-1: so many of each week from a Monday on.
+  const there = (from: string, weeks: number, daysAWeek: number) =>
+    Array.from({ length: weeks * daysAWeek }, (_, index) => ({
+      siteId: 's-1',
+      on: new Date(
+        Date.parse(`${from}T00:00:00Z`) +
+          (Math.floor(index / daysAWeek) * 7 + (index % daysAWeek)) * 86_400_000,
+      )
+        .toISOString()
+        .slice(0, 10) as IsoDate,
+    }))
+
+  it('bring no allowance any more once the three months at one place are over', () => {
+    const entries = ['2026-10-05', '2026-10-06', '2026-10-07'].map((on) =>
+      work([on, '07:00'], [on, '17:00']),
+    )
+
+    // There since the 6th of July: over from the 6th of October on.
+    expect(
+      away(entries, [], { awayDayCents: 1_400 }, there('2026-07-06', 14, 3)).map((each) => [
+        each.on,
+        each.limited,
+        each.allowanceCents,
+        each.taxFreeCents,
+      ]),
+    ).toEqual([
+      ['2026-10-05', false, 1_400, 1_400],
+      ['2026-10-06', true, 0, 0],
+      ['2026-10-07', true, 0, 0],
+    ])
+  })
+
+  it('count the three months from the first week of three days, and end them by four weeks away', () => {
+    const over = (visits: ReturnType<typeof there>, on: string) =>
+      mealLimitOver(visits, 's-1', day(on), shippedRules)
+
+    // Once a week since January is no place of work yet; three days a week make it one.
+    expect(over([...there('2026-01-05', 39, 1), ...there('2026-10-05', 1, 4)], '2026-10-08')).toBe(
+      false,
+    )
+    // Begun, a week with two days does not stop it.
+    expect(over([...there('2026-06-01', 18, 5), ...there('2026-10-05', 1, 2)], '2026-10-06')).toBe(
+      true,
+    )
+    // Four weeks elsewhere do.
+    expect(over([...there('2026-04-06', 20, 5), ...there('2026-10-05', 1, 5)], '2026-10-09')).toBe(
+      false,
+    )
+    // The days after the one asked for count for its week and no further.
+    expect(over(there('2026-07-06', 13, 5), '2026-10-01')).toBe(false)
+    expect(over([...there('2026-06-01', 18, 5), ...there('2026-11-09', 2, 5)], '2026-10-02')).toBe(
+      true,
+    )
+  })
+
+  it('take off the time at a place whose three months are over, and count what is left', () => {
+    const since = there('2026-05-04', 24, 5)
+    const split = (until: string) =>
+      away(
+        [
+          work(['2026-10-12', '07:00'], ['2026-10-12', '11:00']),
+          work(['2026-10-12', '11:00'], ['2026-10-12', until], { siteId: 's-2' }),
+        ],
+        [],
+        { awayDayCents: 1_400 },
+        since,
+      ).map((each) => [each.minutes, each.limited, each.taxFreeCents])
+
+    // Five hours at the new place are not more than eight, nine are.
+    expect(split('16:00')).toEqual([[540, true, 0]])
+    expect(split('20:00')).toEqual([[780, false, 1_400]])
+  })
+
+  it('give each day its own part of a stretch over midnight with a night away in it', () => {
+    expect(
+      away([work(['2026-10-06', '23:00'], ['2026-10-07', '01:00'])], ['2026-10-06']).map((each) => [
+        each.on,
+        each.minutes,
+      ]),
+    ).toEqual([
+      ['2026-10-06', 60],
+      ['2026-10-07', 60],
+    ])
+  })
+
+  it('know where somebody was since before the month, and name no allowance abroad', () => {
+    const before = there('2026-05-04', 21, 5)
+    const days = (visits: readonly SiteVisit[]) =>
+      away([], ['2026-09-30', '2026-10-01'], { awayNightCents: 3_000 }, [...visits]).map((each) => [
+        each.on,
+        each.limited,
+        each.abroad,
+        each.taxFreeCents,
+      ])
+
+    // The last entry was on Friday the 25th of September, at a place since May.
+    expect(days(before)).toEqual([
+      ['2026-10-01', true, false, 0],
+      ['2026-10-02', true, false, 0],
+    ])
+    // An hour abroad on the last day, and the rest of it at home: it goes on at home.
+    expect(
+      away(
+        [
+          work(['2026-09-30', '07:00'], ['2026-09-30', '08:00'], { siteId: 's-9' }),
+          work(['2026-09-30', '09:00'], ['2026-09-30', '16:00']),
+        ],
+        ['2026-09-30', '2026-10-01'],
+        {},
+        [
+          { siteId: 's-9', on: day('2026-09-30'), abroad: true },
+          { siteId: 's-1', on: day('2026-09-30') },
+        ],
+      ).map((each) => each.abroad),
+    ).toEqual([false, false])
+    // The other way round it goes on abroad, over the turn of the month and within it,
+    // and a day without an entry before the first place is at that place already.
+    const crossed = (on: string) => [
+      work([on, '07:00'], [on, '14:00']),
+      work([on, '15:00'], [on, '16:00'], { siteId: 's-9' }),
+    ]
+    const abroadOn = (on: string) => [
+      { siteId: 's-9', on: day(on), abroad: true },
+      { siteId: 's-1', on: day(on) },
+    ]
+
+    expect(
+      away(crossed('2026-09-30'), ['2026-09-30', '2026-10-01'], {}, abroadOn('2026-09-30')).map(
+        (each) => [each.on, each.abroad],
+      ),
+    ).toEqual([
+      ['2026-10-01', true],
+      ['2026-10-02', true],
+    ])
+    expect(
+      away(crossed('2026-10-06'), ['2026-10-05', '2026-10-06'], {}, abroadOn('2026-10-06')).map(
+        (each) => [each.on, each.abroad],
+      ),
+    ).toEqual([
+      ['2026-10-05', false],
+      ['2026-10-06', true],
+      ['2026-10-07', true],
+    ])
+    // Read out of the visits alone, the place abroad counts, in whatever order they come.
+    for (const visits of [abroadOn('2026-09-29'), abroadOn('2026-09-29').toReversed()]) {
+      expect(days(visits).map(([on, , elsewhere]) => [on, elsewhere])).toEqual([
+        ['2026-10-01', true],
+        ['2026-10-02', true],
+      ])
+    }
+
+    // On that day itself an hour of work abroad decides, also where the day ends at home.
+    expect(
+      away(
+        [
+          work(['2026-10-06', '06:00'], ['2026-10-06', '07:00'], { siteId: 's-9' }),
+          work(['2026-10-06', '08:00'], ['2026-10-06', '16:00']),
+        ],
+        [],
+        {},
+        [
+          { siteId: 's-9', on: day('2026-10-06'), abroad: true },
+          { siteId: 's-1', on: day('2026-10-06') },
+        ],
+      ).map((each) => [each.on, each.abroad, each.allowanceCents]),
+    ).toEqual([['2026-10-06', true, 0]])
+    expect(days([{ siteId: 's-9', on: day('2026-09-29'), abroad: true }])).toEqual([
+      ['2026-10-01', false, true, 0],
+      ['2026-10-02', false, true, 0],
+    ])
+  })
+
+  it('know the place of a night shift, and of a day without an entry between two nights', () => {
+    const since = there('2026-05-04', 24, 5)
+
+    // From Monday evening to Tuesday noon: the shift is Tuesday's, and so is its place.
+    expect(
+      away([work(['2026-10-12', '20:00'], ['2026-10-13', '11:00'])], [], {}, since).map((each) => [
+        each.on,
+        each.limited,
+      ]),
+    ).toEqual([['2026-10-13', true]])
+    expect(
+      away(
+        [work(['2026-10-12', '07:00'], ['2026-10-12', '17:00'])],
+        ['2026-10-12', '2026-10-13'],
+        {},
+        since,
+      ).map((each) => [each.on, each.stay, each.limited]),
+    ).toEqual([
+      ['2026-10-12', 'edge', true],
+      ['2026-10-13', 'whole', true],
+      ['2026-10-14', 'edge', true],
+    ])
+  })
+})

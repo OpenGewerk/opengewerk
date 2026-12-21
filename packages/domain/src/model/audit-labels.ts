@@ -875,6 +875,104 @@ export const auditTables: Readonly<Record<string, AuditTableWords>> = {
       carried_half_days: 'Übertrag in halben Tagen',
     },
   },
+  bank_accounts: {
+    label: 'Bankkonto',
+    fields: { name: 'Name', iban: 'IBAN' },
+  },
+  bank_statements: {
+    label: 'Kontoauszug',
+    fields: { file_sha256: 'Datei', file_name: 'Dateiname' },
+  },
+  bank_transactions: {
+    label: 'Bankumsatz',
+    fields: {
+      account_id: 'Bankkonto',
+      statement_id: 'Kontoauszug',
+      key: 'Kennzeichen',
+      booked_on: 'Buchungstag',
+      value_on: 'Wertstellung',
+      amount_cents: 'Betrag',
+      partner_name: 'Name der Gegenseite',
+      partner_iban: 'IBAN der Gegenseite',
+      purpose: 'Verwendungszweck',
+      ignored: 'Ohne Buchung',
+    },
+  },
+  bank_links: {
+    label: 'Zuordnung eines Bankumsatzes',
+    fields: {
+      transaction_id: 'Bankumsatz',
+      amount_cents: 'Betrag',
+      payment_id: 'Zahlung',
+      allocation_id: 'Rückzahlung',
+      incoming_payment_id: 'Zahlung an einen Lieferanten',
+      journal_entry_id: 'Buchung',
+      made: 'Daraus gebucht',
+    },
+  },
+  bank_rules: {
+    label: 'Regel für Bankumsätze',
+    fields: { contains: 'Enthält', direction: 'Richtung', account: 'Konto', text: 'Text' },
+  },
+  payroll_settings: {
+    label: 'Einstellungen für die Lohnabrechnung',
+    fields: {
+      program: 'Lohnprogramm',
+      adviser_number: 'Beraternummer',
+      client_number: 'Mandantennummer',
+      wage_types: 'Lohnarten',
+    },
+  },
+  payroll_people: {
+    label: 'Angaben für die Lohnabrechnung',
+    fields: {
+      person_id: 'Person',
+      personnel_number: 'Personalnummer',
+      salaried: 'Gehalt statt Stundenlohn',
+      business_is_first_workplace: 'Erste Tätigkeitsstätte ist der Betrieb',
+    },
+  },
+  overtime_payouts: {
+    label: 'Ausgezahlte Überstunden',
+    fields: {
+      person_id: 'Person',
+      month: 'Monat',
+      minutes: 'Minuten',
+    },
+  },
+  payroll_exports: {
+    label: 'Monat an die Lohnabrechnung',
+    fields: {
+      month: 'Monat',
+      settings: 'Angaben für das Programm',
+    },
+  },
+  payroll_lines: {
+    label: 'Zeile für die Lohnabrechnung',
+    fields: {
+      export_id: 'Übergabe',
+      person_id: 'Person',
+      for_month: 'Für den Monat',
+      kind: 'Art',
+      on_day: 'Tag',
+      basis_points: 'Zuschlag',
+      tax_free_basis_points: 'Davon steuerfrei',
+      minutes: 'Minuten',
+      half_days: 'Halbe Tage',
+      amount_cents: 'Betrag',
+      count: 'Anzahl',
+      salaried: 'Gehalt statt Stundenlohn',
+      business_is_first_workplace: 'Erste Tätigkeitsstätte war der Betrieb',
+      personnel_number: 'Personalnummer',
+    },
+  },
+  nights_away: {
+    label: 'Übernachtung auswärts',
+    fields: {
+      person_id: 'Person',
+      night_of: 'Nacht vom',
+    },
+  },
   person_work_states: {
     label: 'Land der Arbeit',
     fields: {

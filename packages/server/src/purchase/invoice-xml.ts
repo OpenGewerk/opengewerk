@@ -113,7 +113,11 @@ const valueNamespaces = new Set([
 export class Part {
   private byName: ReadonlyMap<string, readonly Part[]> | undefined
 
-  constructor(private readonly element: XmlElement | null) {}
+  constructor(
+    private readonly element: XmlElement | null,
+    /** The namespaces its values stand in: those of an invoice, unless another file is read (#333). */
+    private readonly namespaces: ReadonlySet<string> = valueNamespaces,
+  ) {}
 
   get exists(): boolean {
     return this.element !== null
@@ -133,13 +137,13 @@ export class Part {
       const byName = new Map<string, Part[]>()
 
       for (let node = this.element?.firstChild ?? null; node !== null; node = node.next) {
-        if (isPart(node)) {
+        if (this.isPart(node)) {
           const named = byName.get(node.name)
 
           if (named === undefined) {
-            byName.set(node.name, [new Part(node)])
+            byName.set(node.name, [new Part(node, this.namespaces)])
           } else {
-            named.push(new Part(node))
+            named.push(new Part(node, this.namespaces))
           }
         }
       }
@@ -156,7 +160,11 @@ export class Part {
   }
 
   private first(name: string): Part {
-    return this.children().get(name)?.[0] ?? new Part(null)
+    return this.children().get(name)?.[0] ?? new Part(null, this.namespaces)
+  }
+
+  private isPart(node: XmlNode): node is XmlElement {
+    return node instanceof XmlElement && this.namespaces.has(node.namespaceUri)
   }
 
   /** The text along a way of names, trimmed, or null where there is none. */
@@ -172,9 +180,6 @@ export class Part {
     return value === undefined || value === '' ? null : value
   }
 }
-
-const isPart = (node: XmlNode): node is XmlElement =>
-  node instanceof XmlElement && valueNamespaces.has(node.namespaceUri)
 
 /**
  * The values of one file, with what could not be read kept by its business

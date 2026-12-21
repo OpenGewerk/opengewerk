@@ -1,0 +1,723 @@
+import type { BankProposal, BankRule } from '@opengewerk/domain'
+import {
+  Button,
+  Dialog,
+  DialogActions,
+  Field,
+  Panel,
+  SelectField,
+  Status,
+} from '@opengewerk/platform-web'
+import { date, euros } from '@opengewerk/platform-web/format'
+import { Empty, NoteBox, PageHead, Screen } from '@opengewerk/platform-web/office'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { Link } from '@tanstack/react-router'
+import { Check, Plus } from 'lucide-react'
+import { type FormEvent, useRef, useState } from 'react'
+
+import { useMay } from '../../app/queries.js'
+import {
+  bank,
+  bankKey,
+  bankPageSize,
+  type BankTransactionRow,
+  type BankView,
+  bookOnAccount,
+  bookProposal,
+  letGo,
+  readStatement,
+  removeBankRule,
+  renameBankAccount,
+  setIgnored,
+} from '../../session/bank.js'
+import { incomingInvoicesKey, paymentProposal } from '../../session/incoming-invoices.js'
+import { openItems } from '../../session/open-items.js'
+import { incomingChanged } from './incoming-invoices.js'
+import { openItemsKey, paymentsChanged } from './open-items.js'
+import { sentenceOf } from './received-invoices.js'
+
+/**
+ * The bank account against the books (#333): statements read in, and each
+ * transaction booked with a click on its proposal or by hand. Board "Bank" of
+ * the canvas.
+ */
+
+/** A proposal in words: what it books, without why. */
+export function proposalText(proposal: BankProposal): string {
+  switch (proposal.kind) {
+    case 'recorded':
+      return `${proposal.recorded.label}, schon gebucht`
+    case 'receivables': {
+      const shares = proposal.shares.map(
+        (share) =>
+          `${share.number} ${euros(share.amountCents)}${share.discountCents === 0 ? '' : `, Skonto ${euros(share.discountCents)}`}`,
+      )
+
+      return `Zahlung von ${proposal.customerName}: ${shares.join('; ')}${proposal.restCents === 0 ? '' : `; Guthaben ${euros(proposal.restCents)}`}`
+    }
+    case 'payables':
+      return `Zahlung an ${proposal.supplierName}: ${proposal.payments
+        .map(
+          (payment) =>
+            `${payment.number} ${euros(payment.amountCents)}${payment.discountCents === 0 ? '' : `, Skonto ${euros(payment.discountCents)}`}`,
+        )
+        .join('; ')}`
+    case 'account':
+      return `Konto ${proposal.account}, ${proposal.text}`
+  }
+}
+
+const linkText = {
+  payment: 'Zahlung von',
+  refund: 'Rückzahlung an',
+  incoming_payment: 'Eingangsrechnung',
+  entry: 'Buchung',
+} as const
+
+export function BankScreen() {
+  const mayRead = useMay('journal.read')
+  const mayWrite = useMay('journal.write')
+  const queries = useQueryClient()
+  const chooser = useRef<HTMLInputElement>(null)
+  const [show, setShow] = useState<'open' | 'all'>('open')
+  const [page, setPage] = useState(0)
+  const [reading, setReading] = useState(false)
+  const [told, setTold] = useState<readonly string[]>([])
+  const asked = useQuery({
+    queryKey: [...bankKey, show, page],
+    queryFn: () => bank(show, page),
+    enabled: mayRead,
+  })
+  const view = mayRead ? asked.data : undefined
+
+  async function takeIn(files: readonly File[]) {
+    setReading(true)
+    setTold([])
+
+    const said: string[] = []
+
+    for (const file of files) {
+      try {
+        const { added, known } = await readStatement(file)
+
+        said.push(
+          `„${file.name}“: ${added === 1 ? '1 neuer Umsatz' : `${String(added)} neue Umsätze`}${known === 0 ? '' : `, ${String(known)} waren schon da`}.`,
+        )
+      } catch (error) {
+        said.push(`„${file.name}“: ${sentenceOf(error)}`)
+      }
+    }
+
+    setTold(said)
+    setReading(false)
+    setShow('open')
+    setPage(0)
+    await queries.invalidateQueries({ queryKey: bankKey })
+  }
+
+  const pages = Math.ceil(
+    (view === undefined ? 0 : show === 'open' ? view.openTotal : view.total) / bankPageSize,
+  )
+
+  // The last one of the last page is booked: what is left is on the page before.
+  if (view !== undefined && page > 0 && page >= pages) {
+    setPage(Math.max(0, pages - 1))
+  }
+
+  return (
+    <Screen>
+      <PageHead
+        title="Bank"
+        sub="Umsätze aus dem Kontoauszug, jeder mit einem Vorschlag zum Buchen"
+        actions={
+          mayWrite ? (
+            <>
+              <input
+                ref={chooser}
+                type="file"
+                multiple
+                accept=".xml,.zip,application/xml,text/xml,application/zip"
+                aria-label="Kontoauszüge auswählen"
+                className="sr-only"
+                tabIndex={-1}
+                onChange={(event) => {
+                  const files = [...(event.target.files ?? [])]
+
+                  event.target.value = ''
+
+                  if (files.length > 0) {
+                    void takeIn(files)
+                  }
+                }}
+              />
+              <Button
+                tone="primary"
+                icon={Plus}
+                disabled={reading}
+                onClick={() => {
+                  chooser.current?.click()
+                }}
+              >
+                {reading ? 'Wird gelesen' : 'Kontoauszug einlesen'}
+              </Button>
+            </>
+          ) : null
+        }
+      />
+      {told.length === 0 ? null : (
+        <NoteBox tone="neutral">
+          <span role="status">{told.join(' ')}</span>
+        </NoteBox>
+      )}
+      {!mayRead ? (
+        <Empty>Die Bank sieht, wer das Journal ansehen darf.</Empty>
+      ) : asked.isPending ? (
+        <p className="m-0 text-[13px] text-ink-muted">Wird geladen.</p>
+      ) : view === undefined ? (
+        <Empty>{sentenceOf(asked.error)}</Empty>
+      ) : view.total === 0 ? (
+        <Empty>
+          Noch kein Umsatz. Die Bank bietet den Kontoauszug im Format CAMT zum Herunterladen an, als
+          XML oder als ZIP.
+        </Empty>
+      ) : (
+        <>
+          {view.chart !== null ? null : (
+            <NoteBox tone="waiting">
+              Gebucht wird erst, wenn der Betrieb seinen Kontenrahmen gewählt hat. Das geht unter{' '}
+              <Link to="/einstellungen/kontenrahmen">Einstellungen, Kontenrahmen</Link>.
+            </NoteBox>
+          )}
+          <div className="flex flex-wrap gap-1.5" role="group" aria-label="Anzeigen">
+            {(
+              [
+                ['open', `Offen (${String(view.openTotal)})`],
+                ['all', `Alle (${String(view.total)})`],
+              ] as const
+            ).map(([which, label]) => (
+              <Button
+                key={which}
+                size="small"
+                tone={show === which ? 'dark' : 'secondary'}
+                aria-pressed={show === which}
+                onClick={() => {
+                  setShow(which)
+                  setPage(0)
+                }}
+              >
+                {label}
+              </Button>
+            ))}
+          </div>
+          {view.transactions.length === 0 ? (
+            <Empty>Alles gebucht. Offen ist kein Umsatz mehr.</Empty>
+          ) : (
+            <Panel title="Umsätze">
+              <ul className="m-0 flex list-none flex-col p-0">
+                {view.transactions.map((row) => (
+                  <Transaction
+                    key={row.id}
+                    row={row}
+                    account={
+                      view.accounts.length > 1
+                        ? (view.accounts.find((each) => each.id === row.accountId)?.name ?? null)
+                        : null
+                    }
+                    mayBook={mayWrite && view.chart !== null}
+                  />
+                ))}
+              </ul>
+            </Panel>
+          )}
+          {pages <= 1 ? null : (
+            <div className="flex items-center gap-2.5">
+              <Button
+                size="small"
+                disabled={page === 0}
+                onClick={() => {
+                  setPage(page - 1)
+                }}
+              >
+                Neuere
+              </Button>
+              <span className="text-[13px] text-ink-muted">{`Seite ${String(page + 1)} von ${String(pages)}`}</span>
+              <Button
+                size="small"
+                disabled={page + 1 >= pages}
+                onClick={() => {
+                  setPage(page + 1)
+                }}
+              >
+                Ältere
+              </Button>
+            </div>
+          )}
+          {mayWrite ? <Setup view={view} /> : null}
+        </>
+      )}
+    </Screen>
+  )
+}
+
+/** Sends a change of the bank and loads again what it touches. */
+function useBankChange() {
+  const queries = useQueryClient()
+  const [problem, setProblem] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+
+  async function change(work: () => Promise<unknown>): Promise<boolean> {
+    setBusy(true)
+    setProblem(null)
+
+    try {
+      await work()
+
+      return true
+    } catch (error) {
+      setProblem(sentenceOf(error))
+
+      return false
+    } finally {
+      setBusy(false)
+
+      // Booked or let go of, and refused as well: what is open may be something else by now.
+      void queries.invalidateQueries({ queryKey: bankKey }).catch(() => undefined)
+      paymentsChanged(queries)
+      incomingChanged(queries)
+    }
+  }
+
+  return { problem, setProblem, busy, change }
+}
+
+function Problem({ text }: { readonly text: string | null }) {
+  return text === null ? null : (
+    <p role="alert" className="m-0 text-[13px] font-semibold text-conflict">
+      {text}
+    </p>
+  )
+}
+
+function Transaction({
+  row,
+  account,
+  mayBook,
+}: {
+  readonly row: BankTransactionRow
+  readonly account: string | null
+  readonly mayBook: boolean
+}) {
+  const { problem, busy, change } = useBankChange()
+  const [byHand, setByHand] = useState(false)
+  const name = row.partnerName ?? 'Ohne Namen'
+  const what = `${name}, ${euros(row.amountCents)} am ${date(row.bookedOn)}`
+
+  return (
+    <li
+      aria-label={what}
+      className="flex flex-col gap-2 border-t border-row py-3 first:border-t-0 first:pt-0 last:pb-0"
+    >
+      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+        <p className="m-0 min-w-0 text-[14px]">
+          <strong className="font-semibold">{name}</strong>
+          <span className="ml-2 text-ink-muted">
+            {date(row.bookedOn)}
+            {account === null ? '' : `, ${account}`}
+          </span>
+        </p>
+        <span
+          className={`numeric text-[15px] font-semibold ${row.amountCents > 0 ? 'text-done' : ''}`}
+        >
+          {euros(row.amountCents)}
+        </span>
+      </div>
+      {row.purpose === '' ? null : (
+        <p className="m-0 text-[13px] wrap-anywhere text-ink-muted">{row.purpose}</p>
+      )}
+      {row.ignored ? (
+        <div className="flex flex-wrap items-center gap-3">
+          <Status tone="neutral">Ohne Buchung</Status>
+          {mayBook ? (
+            <Button
+              size="small"
+              disabled={busy}
+              onClick={() => void change(() => setIgnored(row.id, false))}
+            >
+              Wieder öffnen
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
+      {row.links.map((link) => (
+        <div key={link.id} className="flex flex-wrap items-center gap-3 text-[13px]">
+          <Status tone="done">{link.made ? 'Gebucht' : 'Zugeordnet'}</Status>
+          <span>{`${linkText[link.kind]} ${link.label}, ${euros(link.amountCents)}`}</span>
+          {mayBook && !link.made ? (
+            <Button
+              size="small"
+              disabled={busy}
+              aria-label={`Zuordnung zu ${link.label} lösen`}
+              onClick={() => void change(() => letGo(row.id, link.id))}
+            >
+              Lösen
+            </Button>
+          ) : null}
+        </div>
+      ))}
+      {row.links.length > 0 && row.openCents !== 0 ? (
+        <p className="m-0 text-[13px] text-waiting">{`Noch offen ${euros(row.openCents)}`}</p>
+      ) : null}
+      {row.openCents === 0 || !mayBook ? null : (
+        <>
+          {row.proposals.map((proposal, index) => (
+            <div
+              key={`${proposal.kind} ${String(index)}`}
+              className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-control border border-line bg-surface-sunken px-3 py-2"
+            >
+              <p className="m-0 min-w-0 text-[13px]">
+                {proposalText(proposal)}
+                <span
+                  className={`block text-[12px] ${proposal.exact ? 'text-ink-muted' : 'text-waiting'}`}
+                >
+                  {proposal.reason}
+                </span>
+              </p>
+              <Button
+                size="small"
+                tone={index === 0 && proposal.exact ? 'primary' : 'secondary'}
+                icon={Check}
+                disabled={busy}
+                onClick={() => void change(() => bookProposal(row.id, proposal))}
+              >
+                {proposal.kind === 'recorded' ? 'Zuordnen' : 'Buchen'}
+              </Button>
+            </div>
+          ))}
+          <div className="flex flex-wrap gap-2">
+            <Button
+              size="small"
+              disabled={busy}
+              onClick={() => {
+                setByHand(true)
+              }}
+            >
+              Von Hand buchen
+            </Button>
+            {row.links.length === 0 ? (
+              <Button
+                size="small"
+                disabled={busy}
+                onClick={() => void change(() => setIgnored(row.id, true))}
+              >
+                Ohne Buchung
+              </Button>
+            ) : null}
+          </div>
+        </>
+      )}
+      <Problem text={problem} />
+      {byHand ? (
+        <ByHand
+          row={row}
+          what={what}
+          onClose={() => {
+            setByHand(false)
+          }}
+        />
+      ) : null}
+    </li>
+  )
+}
+
+/** Books a transaction on an invoice somebody picks, or on an account. */
+function ByHand({
+  row,
+  what,
+  onClose,
+}: {
+  readonly row: BankTransactionRow
+  readonly what: string
+  readonly onClose: () => void
+}) {
+  const incoming = row.openCents > 0
+  const amount = Math.abs(row.openCents)
+  const { problem, setProblem, busy, change } = useBankChange()
+  const [on, setOn] = useState<'invoice' | 'account'>('account')
+  const [invoice, setInvoice] = useState('')
+  const [account, setAccount] = useState('')
+  const [text, setText] = useState('')
+  const [remember, setRemember] = useState(false)
+  const [contains, setContains] = useState(row.partnerName ?? '')
+  const customers = useQuery({
+    queryKey: [...openItemsKey, 'bank'],
+    queryFn: () => openItems(),
+    enabled: on === 'invoice' && incoming,
+  })
+  const suppliers = useQuery({
+    queryKey: [...incomingInvoicesKey, 'bank'],
+    queryFn: paymentProposal,
+    enabled: on === 'invoice',
+  })
+  const choices: readonly (readonly [string, string, BankProposal])[] = [
+    ...(incoming ? (customers.data?.invoices ?? []) : []).map((each) => {
+      const paid = Math.min(each.openCents, amount)
+
+      return [
+        `c ${each.documentId}`,
+        `${each.number ?? ''}, ${each.customerName}, offen ${euros(each.openCents)}`,
+        {
+          kind: 'receivables',
+          customerId: each.customerId,
+          customerName: each.customerName,
+          shares: [
+            {
+              documentId: each.documentId,
+              number: each.number ?? '',
+              amountCents: paid,
+              discountCents: 0,
+            },
+          ],
+          restCents: amount - paid,
+          reason: '',
+          exact: false,
+        },
+      ] as const
+    }),
+    ...(suppliers.data ?? [])
+      .filter((each) => each.creditNote === incoming)
+      .map(
+        (each) =>
+          [
+            `s ${each.id}`,
+            `${each.number}, ${each.supplierName}, offen ${euros(each.openCents)}`,
+            {
+              kind: 'payables',
+              supplierName: each.supplierName,
+              payments: [
+                {
+                  invoiceId: each.id,
+                  number: each.number,
+                  amountCents: Math.min(each.openCents, amount),
+                  discountCents: 0,
+                },
+              ],
+              reason: '',
+              exact: false,
+            },
+          ] as const,
+      ),
+  ]
+
+  async function submit(event: FormEvent) {
+    event.preventDefault()
+
+    if (busy) {
+      return
+    }
+
+    const chosen = choices.find(([key]) => key === invoice)?.[2]
+
+    if (on === 'invoice' && chosen === undefined) {
+      setProblem('Bitte eine Rechnung wählen.')
+
+      return
+    }
+
+    if (on === 'account' && (account.trim() === '' || text.trim() === '')) {
+      setProblem('Bitte Konto und Text eintragen.')
+
+      return
+    }
+
+    const done = await change(() =>
+      on === 'invoice' && chosen !== undefined
+        ? bookProposal(row.id, chosen)
+        : bookOnAccount(row.id, {
+            account: account.trim(),
+            text: text.trim(),
+            remember: remember ? contains.trim() : null,
+          }),
+    )
+
+    if (done) {
+      onClose()
+    }
+  }
+
+  return (
+    <Dialog title="Umsatz buchen" width={520} onClose={busy ? () => undefined : onClose}>
+      <form noValidate className="flex flex-col gap-3" onSubmit={(event) => void submit(event)}>
+        <p className="m-0 text-[14px] leading-normal">{what}</p>
+        <SelectField
+          label="Buchen auf"
+          value={on}
+          options={[
+            { value: 'account', label: 'ein Konto' },
+            {
+              value: 'invoice',
+              label: incoming ? 'eine offene Rechnung' : 'eine Eingangsrechnung',
+            },
+          ]}
+          onChange={(value) => {
+            setOn(value === 'invoice' ? 'invoice' : 'account')
+            setProblem(null)
+          }}
+        />
+        {on === 'invoice' ? (
+          <SelectField
+            label="Rechnung"
+            value={invoice}
+            options={[
+              { value: '', label: choices.length === 0 ? 'Keine offen' : 'Bitte wählen' },
+              ...choices.map(([value, label]) => ({ value, label })),
+            ]}
+            hint={
+              incoming
+                ? 'Was mehr eingegangen ist als offen, wird Guthaben des Kunden.'
+                : 'Bezahlt wird höchstens, was offen ist. Der Rest des Umsatzes bleibt offen.'
+            }
+            onChange={(value) => {
+              setInvoice(value)
+              setProblem(null)
+            }}
+          />
+        ) : (
+          <>
+            <Field
+              label="Konto"
+              numeric
+              starred
+              value={account}
+              hint="Etwa 4970 für Bankgebühren. Was Umsatzsteuer enthält, gehört zu einer Eingangsrechnung."
+              onChange={(event) => {
+                setAccount(event.target.value)
+                setProblem(null)
+              }}
+            />
+            <Field
+              label="Text"
+              starred
+              value={text}
+              onChange={(event) => {
+                setText(event.target.value)
+                setProblem(null)
+              }}
+            />
+            <label className="flex items-center gap-2.5 text-[14px]">
+              <input
+                type="checkbox"
+                className="size-4 accent-copper-solid"
+                checked={remember}
+                onChange={(event) => {
+                  setRemember(event.target.checked)
+                }}
+              />
+              Beim nächsten Mal genauso vorschlagen
+            </label>
+            {remember ? (
+              <Field
+                label="Wenn Name oder Verwendungszweck enthält"
+                value={contains}
+                onChange={(event) => {
+                  setContains(event.target.value)
+                  setProblem(null)
+                }}
+              />
+            ) : null}
+          </>
+        )}
+        <Problem text={problem} />
+        <DialogActions>
+          <Button onClick={onClose} disabled={busy}>
+            Abbrechen
+          </Button>
+          <Button type="submit" tone="primary" icon={Check} disabled={busy}>
+            Buchen
+          </Button>
+        </DialogActions>
+      </form>
+    </Dialog>
+  )
+}
+
+/** The accounts by their names, and the rules of the business. */
+function Setup({ view }: { readonly view: BankView }) {
+  return (
+    <>
+      <Panel title="Konten">
+        <ul className="m-0 flex list-none flex-col gap-3 p-0">
+          {view.accounts.map((account) => (
+            <AccountName key={account.id} account={account} />
+          ))}
+        </ul>
+      </Panel>
+      {view.rules.length === 0 ? null : (
+        <Panel title="Regeln">
+          <ul className="m-0 flex list-none flex-col gap-2 p-0">
+            {view.rules.map((rule) => (
+              <Rule key={rule.id} rule={rule} />
+            ))}
+          </ul>
+        </Panel>
+      )}
+    </>
+  )
+}
+
+function AccountName({ account }: { readonly account: BankView['accounts'][number] }) {
+  const { problem, setProblem, busy, change } = useBankChange()
+  const [name, setName] = useState(account.name)
+
+  return (
+    <li>
+      <form
+        noValidate
+        aria-label={account.name}
+        className="flex flex-wrap items-end gap-3"
+        onSubmit={(event) => {
+          event.preventDefault()
+          void change(() => renameBankAccount(account.id, name))
+        }}
+      >
+        <div className="w-full max-w-[280px]">
+          <Field
+            label="Name"
+            value={name}
+            onChange={(event) => {
+              setName(event.target.value)
+              setProblem(null)
+            }}
+          />
+        </div>
+        <Button type="submit" size="small" disabled={busy || name === account.name}>
+          Umbenennen
+        </Button>
+        <span className="text-[13px] text-ink-muted">
+          {account.iban.replaceAll(/(.{4})(?=.)/g, '$1 ')}
+        </span>
+        <Problem text={problem} />
+      </form>
+    </li>
+  )
+}
+
+function Rule({ rule }: { readonly rule: BankRule }) {
+  const { problem, busy, change } = useBankChange()
+
+  return (
+    <li className="flex flex-wrap items-center justify-between gap-3 text-[13px]">
+      <span>
+        {`Enthält „${rule.contains}“, ${rule.direction === 'in' ? 'Geld kommt herein' : 'Geld geht hinaus'}: Konto ${rule.account}, ${rule.text}`}
+      </span>
+      <Button
+        size="small"
+        disabled={busy}
+        aria-label={`Regel „${rule.contains}“ entfernen`}
+        onClick={() => void change(() => removeBankRule(rule.id))}
+      >
+        Entfernen
+      </Button>
+      <Problem text={problem} />
+    </li>
+  )
+}

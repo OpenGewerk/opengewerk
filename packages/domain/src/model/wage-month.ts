@@ -1,0 +1,706 @@
+import {
+  addDays,
+  berlinClock,
+  berlinInstant,
+  type IsoDate,
+  ruleDayIn,
+  type RuleSet,
+} from '@opengewerk/platform-domain'
+
+import { effectiveEntries, type TimeEntryKind } from './time-entry.js'
+
+/**
+ * What a month of somebody's recorded time brings beside the wage itself
+ * (#347, Feature-Gliederung 4.4): the supplements for nights, Sundays, public
+ * holidays and emergency calls, and the days away with the allowance for meals
+ * and what the business pays for them. Prepared here and paid by the payroll
+ * of whoever does it (#348).
+ *
+ * The business says what it pays (`WagePolicy`); the law says how much of it
+ * stays free of tax (rule package "wage-supplements"). How much somebody earns
+ * OpenGewerk does not know, so the limits on the hourly wage are for the
+ * payroll to keep.
+ */
+
+/** What the business pays, as it is set on a day. Nothing set is nothing paid. */
+export interface WagePolicy {
+  readonly nightBasisPoints: number
+  /** From midnight to four, where the work began before midnight. */
+  readonly nightLateBasisPoints: number
+  readonly sundayBasisPoints: number
+  readonly holidayBasisPoints: number
+  /** Christmas from the afternoon of the 24th on, and the 1st of May. */
+  readonly highHolidayBasisPoints: number
+  readonly emergencyBasisPoints: number
+  /** The night of the business, which an agreement may begin later than the law. */
+  readonly nightFrom: number
+  readonly nightUntil: number
+  /** Where several fall together, the highest alone rather than their sum. */
+  readonly onlyHighest: boolean
+  /** For a day away without a night there, and for each day of a journey with one. */
+  readonly awayDayCents: number
+  readonly awayNightCents: number
+}
+
+/** What is wrong with a setting of the supplements, as a sentence, or null. */
+export function wageParameterProblem(key: string, value: number): string | null {
+  if (!Number.isInteger(value) || value < 0) {
+    return 'Ein Zuschlag und eine Auslöse sind ganze Zahlen ab null.'
+  }
+
+  // The night goes over midnight; the hours between are found by that.
+  if (key === 'wage.night_from_minute' && (value < 12 * 60 || value >= 24 * 60)) {
+    return 'Die Nacht beginnt zwischen 12:00 und 23:59 Uhr.'
+  }
+
+  if (key === 'wage.night_until_minute' && value > 12 * 60) {
+    return 'Die Nacht endet spätestens um 12:00 Uhr.'
+  }
+
+  // The hour from two to three is there twice in October and not at all in March.
+  if (key === 'wage.night_until_minute' && value >= 2 * 60 && value < 3 * 60) {
+    return 'Die Nacht endet nicht zwischen 2:00 und 3:00 Uhr, diese Stunde gibt es bei der Zeitumstellung doppelt oder gar nicht.'
+  }
+
+  if (key.endsWith('_basis_points') && value > 50_000) {
+    return 'Ein Zuschlag liegt zwischen 0 und 500 %.'
+  }
+
+  if (key.endsWith('_cents') && value > 100_000) {
+    return 'Eine Auslöse liegt bei höchstens 1.000 € am Tag.'
+  }
+
+  return null
+}
+
+export const supplementKinds = [
+  'night',
+  'night_late',
+  'sunday',
+  'holiday',
+  'high_holiday',
+  'emergency',
+] as const
+
+export type SupplementKind = (typeof supplementKinds)[number]
+
+export const supplementLabels: Readonly<Record<SupplementKind, string>> = {
+  night: 'Nacht',
+  night_late: 'Nacht, 0 bis 4 Uhr',
+  sunday: 'Sonntag',
+  holiday: 'Feiertag',
+  high_holiday: 'Weihnachten und 1. Mai',
+  emergency: 'Notdienst',
+}
+
+/** Time with one supplement: what it pays on top of the wage, and how much of that is free of tax. */
+export interface SupplementRow {
+  readonly kind: SupplementKind
+  readonly basisPoints: number
+  readonly taxFreeBasisPoints: number
+  readonly minutes: number
+}
+
+/** An entry as the month reads it, with what its job says. */
+export interface WageEntry {
+  readonly id?: unknown
+  readonly kind: TimeEntryKind
+  readonly startedAt: Date | string
+  readonly endedAt: Date | string
+  readonly correctsEntryId?: unknown
+  readonly withdrawn?: unknown
+  /** The job it was for, which is away from the business. */
+  readonly jobId: string | null
+  /** Where the job is, for the three months at one place. */
+  readonly siteId: string | null
+  /** Whether the job was an emergency call (#293). */
+  readonly emergency: boolean
+}
+
+/**
+ * The longest gap that still belongs to one stretch of work. Longer, and
+ * somebody was at home in between: the next entry begins anew.
+ */
+export const longestGapMinutes = 120
+
+interface Span {
+  readonly start: number
+  readonly end: number
+}
+
+interface Stretch extends Span {
+  readonly entries: readonly WageEntry[]
+}
+
+const minuteMs = 60_000
+
+/** The entries that count, joined where less than `longestGapMinutes` lies between them. */
+function stretchesOf(entries: readonly WageEntry[]): Stretch[] {
+  const joined: Stretch[] = []
+
+  for (const entry of effectiveEntries(entries).toSorted(
+    (left, right) => new Date(left.startedAt).getTime() - new Date(right.startedAt).getTime(),
+  )) {
+    const start = new Date(entry.startedAt).getTime()
+    const end = new Date(entry.endedAt).getTime()
+    const last = joined.at(-1)
+
+    if (last !== undefined && start - last.end <= longestGapMinutes * minuteMs) {
+      joined[joined.length - 1] = {
+        start: last.start,
+        end: Math.max(last.end, end),
+        entries: [...last.entries, entry],
+      }
+    } else {
+      joined.push({ start, end, entries: [entry] })
+    }
+  }
+
+  return joined
+}
+
+const dayOf = (at: number): IsoDate => berlinClock(new Date(at)).day
+
+/** The days a span touches, its last moment not counted as a day of its own. */
+function daysOf({ start, end }: Span): IsoDate[] {
+  const days: IsoDate[] = []
+
+  for (let on = dayOf(start); on <= dayOf(end - 1); on = addDays(on, 1)) {
+    days.push(on)
+  }
+
+  return days
+}
+
+const feastSundays = new Set(['holiday.easter_sunday', 'holiday.whit_sunday'])
+
+/**
+ * Easter Sunday and Whit Sunday: holidays of the law only in Brandenburg, and
+ * for what is free of tax everywhere (R 3b (3) LStR).
+ */
+function isFeastSunday(rules: RuleSet, on: IsoDate): boolean {
+  return rules
+    .all()
+    .some(
+      (record) => feastSundays.has(record.key) && ruleDayIn(record, Number(on.slice(0, 4))) === on,
+    )
+}
+
+type DayKind = 'sunday' | 'holiday' | 'high_holiday'
+
+const weekdayOf = (on: IsoDate): number => new Date(`${on}T00:00:00Z`).getUTCDay()
+
+/**
+ * The supplements of the time recorded, by what they pay and what of it is
+ * free of tax, for the days asked for. A break is no work and gets none.
+ */
+export function supplementsOf(
+  entries: readonly WageEntry[],
+  days: { readonly from: IsoDate; readonly to: IsoDate },
+  policyOn: (on: IsoDate) => WagePolicy,
+  rules: RuleSet,
+  /** Whether a day is a holiday where an entry was worked (section 3b (2) sentence 4 EStG). */
+  isHoliday: (on: IsoDate, entry: WageEntry) => boolean,
+): SupplementRow[] {
+  const found = new Map<string, SupplementRow>()
+  // The marks of a day are the same for each of its entries, and worked out once.
+  const instants = new Map<string, number>()
+  const instantOf = (on: IsoDate, minute: number): number => {
+    const key = `${on} ${String(minute)}`
+    const known = instants.get(key) ?? berlinInstant(on, minute).getTime()
+
+    instants.set(key, known)
+
+    return known
+  }
+
+  for (const stretch of stretchesOf(entries)) {
+    // The work began with its first entry that is no break (section 3b (3) EStG).
+    const worked = stretch.entries.filter((entry) => entry.kind !== 'break')
+
+    if (worked.length === 0) {
+      continue
+    }
+
+    const began = dayOf(Math.min(...worked.map((entry) => new Date(entry.startedAt).getTime())))
+
+    for (const entry of stretch.entries) {
+      if (entry.kind === 'break') {
+        continue
+      }
+
+      const span = {
+        start: new Date(entry.startedAt).getTime(),
+        end: new Date(entry.endedAt).getTime(),
+      }
+
+      for (const on of daysOf(span)) {
+        if (on < days.from || on > days.to) {
+          continue
+        }
+
+        for (const part of partsOf(
+          span,
+          on,
+          policyOn(on),
+          rules,
+          (day) => isHoliday(day, entry),
+          began < on,
+          instantOf,
+        )) {
+          for (const row of rowsOf(part, entry.emergency, policyOn(on))) {
+            const key = [row.kind, row.basisPoints, row.taxFreeBasisPoints].join(' ')
+
+            found.set(key, {
+              ...row,
+              minutes: (found.get(key)?.minutes ?? 0) + part.minutes,
+            })
+          }
+        }
+      }
+    }
+  }
+
+  return [...found.values()].toSorted(
+    (left, right) =>
+      supplementKinds.indexOf(left.kind) - supplementKinds.indexOf(right.kind) ||
+      right.basisPoints - left.basisPoints ||
+      right.taxFreeBasisPoints - left.taxFreeBasisPoints,
+  )
+}
+
+/** A part of a day in which nothing changes: what the business pays by, and what the law takes as free. */
+interface Part {
+  readonly minutes: number
+  readonly night: 'night' | 'night_late' | null
+  /** All the day is, a holiday on a Sunday both: the one that pays more counts. */
+  readonly dayKinds: readonly DayKind[]
+  readonly freeNight: number
+  readonly freeDay: number
+}
+
+function partsOf(
+  span: Span,
+  on: IsoDate,
+  policy: WagePolicy,
+  rules: RuleSet,
+  isHoliday: (on: IsoDate) => boolean,
+  begunBefore: boolean,
+  instantOf: (on: IsoDate, minute: number) => number,
+): Part[] {
+  const rule = (key: string, unit: 'minutes' | 'basis_points') =>
+    Number(rules.valueAt(`wage.${key}`, unit, on))
+  const lawNight = { from: rule('night_from', 'minutes'), until: rule('night_until', 'minutes') }
+  const lateUntil = rule('night_late_until', 'minutes')
+  const eve = rule('eve_from', 'minutes')
+  const within = (minute: number, night: { from: number; until: number }) =>
+    minute >= night.from || minute < night.until
+  const kindAt = (day: IsoDate, minute: number): DayKind | null => {
+    const date = day.slice(5)
+
+    return date === '12-25' ||
+      date === '12-26' ||
+      date === '05-01' ||
+      (date === '12-24' && minute >= eve)
+      ? 'high_holiday'
+      : isHoliday(day) || (date === '12-31' && minute >= eve)
+        ? 'holiday'
+        : weekdayOf(day) === 0
+          ? 'sunday'
+          : null
+  }
+  // A Sunday stays one where it is a holiday too, for a business that pays less for those.
+  const kindsAt = (day: IsoDate, minute: number): readonly DayKind[] => {
+    const kind = kindAt(day, minute)
+
+    return kind === null
+      ? []
+      : weekdayOf(day) === 0 && kind !== 'sunday'
+        ? [kind, 'sunday']
+        : [kind]
+  }
+  // Paid as a Sunday where no state has it as a holiday, and free of tax as one.
+  const freeOf = (kind: DayKind | null, day: IsoDate) =>
+    kind === null
+      ? 0
+      : rule(
+          `tax_free_${kind === 'sunday' && isFeastSunday(rules, day) ? 'holiday' : kind}`,
+          'basis_points',
+        )
+  const marks = [
+    0,
+    lateUntil,
+    lawNight.until,
+    policy.nightUntil,
+    eve,
+    lawNight.from,
+    policy.nightFrom,
+    1440,
+  ]
+    .filter((minute, index, all) => all.indexOf(minute) === index)
+    .toSorted((left, right) => left - right)
+
+  return marks.slice(0, -1).flatMap((minute, index) => {
+    const start = Math.max(span.start, instantOf(on, minute))
+    const until = marks[index + 1] ?? 1440
+    const end = Math.min(
+      span.end,
+      until === 1440 ? instantOf(addDays(on, 1), 0) : instantOf(on, until),
+    )
+    const minutes = Math.round((end - start) / minuteMs)
+
+    if (minutes <= 0) {
+      return []
+    }
+
+    // Begun before midnight, the work up to four still belongs to the day before.
+    const late = begunBefore && minute < lateUntil
+    const own = kindsAt(on, minute)
+    const dayBefore = addDays(on, -1)
+    const before = late ? kindsAt(dayBefore, 1439) : []
+    const freeBefore = freeOf(before[0] ?? null, dayBefore)
+    const freeOwn = freeOf(own[0] ?? null, on)
+
+    return [
+      {
+        minutes,
+        night: within(minute, { from: policy.nightFrom, until: policy.nightUntil })
+          ? late
+            ? ('night_late' as const)
+            : ('night' as const)
+          : null,
+        // The one with the higher share free of tax first, which is the one where both pay the same.
+        dayKinds: freeBefore > freeOwn ? [...before, ...own] : [...own, ...before],
+        freeNight: within(minute, lawNight)
+          ? rule(late ? 'tax_free_night_late' : 'tax_free_night', 'basis_points')
+          : 0,
+        freeDay: Math.max(freeBefore, freeOwn),
+      },
+    ]
+  })
+}
+
+/**
+ * What one part pays. Night and Sunday or holiday add up, and so do the
+ * shares of them free of tax, also where one of the two alone is paid
+ * (R 3b (3) LStR). A supplement for an emergency call is for the call and not
+ * for the hour, and is taxed.
+ */
+function rowsOf(
+  part: Part,
+  emergency: boolean,
+  policy: WagePolicy,
+): Omit<SupplementRow, 'minutes'>[] {
+  const paidFor: Readonly<Record<SupplementKind, number>> = {
+    night: policy.nightBasisPoints,
+    night_late: policy.nightLateBasisPoints,
+    sunday: policy.sundayBasisPoints,
+    holiday: policy.holidayBasisPoints,
+    high_holiday: policy.highHolidayBasisPoints,
+    emergency: policy.emergencyBasisPoints,
+  }
+  const [dayKind = null] = part.dayKinds.toSorted((left, right) => paidFor[right] - paidFor[left])
+  const kinds = [part.night, dayKind, emergency ? ('emergency' as const) : null].filter(
+    (kind) => kind !== null && paidFor[kind] > 0,
+  ) as SupplementKind[]
+  const highest = Math.max(0, ...kinds.map((kind) => paidFor[kind]))
+  const paid = policy.onlyHighest
+    ? kinds.filter((kind) => paidFor[kind] === highest).slice(0, 1)
+    : kinds
+  let free = part.freeNight + part.freeDay
+  const freeOf = new Map<SupplementKind, number>()
+
+  // Each by its own limit first, and what one leaves over then goes to the other.
+  for (const pass of ['own', 'rest'] as const) {
+    for (const kind of paid) {
+      if (kind === 'emergency') {
+        continue
+      }
+
+      const taken = freeOf.get(kind) ?? 0
+      const own = kind === part.night ? part.freeNight : part.freeDay
+      const more = Math.min(paidFor[kind] - taken, free, pass === 'own' ? own : free)
+
+      freeOf.set(kind, taken + more)
+      free -= more
+    }
+  }
+
+  return paid.map((kind) => ({
+    kind,
+    basisPoints: paidFor[kind],
+    taxFreeBasisPoints: freeOf.get(kind) ?? 0,
+  }))
+}
+
+// --- Days away -----------------------------------------------------------------------------
+
+/** A day away from the business and from home, with the allowance and what the business pays. */
+export interface AwayDay {
+  readonly on: IsoDate
+  readonly minutes: number
+  /** A whole day between two nights away, the day before or after one, or a day without. */
+  readonly stay: 'whole' | 'edge' | 'none'
+  /** Free of tax for meals at most, nothing once the three months at one place are over. */
+  readonly allowanceCents: number
+  readonly limited: boolean
+  /** Abroad, where an allowance of its own holds that is not kept here: none is named. */
+  readonly abroad: boolean
+  readonly paidCents: number
+  readonly taxFreeCents: number
+}
+
+/** Somebody was at a site on a day, for the three months at one place. */
+export interface SiteVisit {
+  readonly siteId: string
+  readonly on: IsoDate
+  readonly abroad?: boolean
+}
+
+/** The day so many months later, or the last one of that month where it has no such day. */
+function addMonths(on: IsoDate, months: number): IsoDate {
+  const [year = 0, month = 1, day = 1] = on.split('-').map(Number)
+  const last = new Date(Date.UTC(year, month - 1 + months + 1, 0)).getUTCDate()
+
+  return new Date(Date.UTC(year, month - 1 + months, Math.min(day, last)))
+    .toISOString()
+    .slice(0, 10) as IsoDate
+}
+
+/** The Monday of the week of a day. */
+const mondayOf = (on: IsoDate): IsoDate => addDays(on, -((weekdayOf(on) + 6) % 7))
+
+/** The days somebody was at a place, in order, each with the day the three months run from, or null. */
+type MealRuns = readonly { readonly on: IsoDate; readonly since: IsoDate | null }[]
+
+function mealRunsAt(visits: readonly SiteVisit[], siteId: string, restart: number): MealRuns {
+  const there = [
+    ...new Set(visits.filter((each) => each.siteId === siteId).map((each) => each.on)),
+  ].toSorted()
+  const perWeek = new Map<IsoDate, number>()
+
+  for (const day of there) {
+    perWeek.set(mondayOf(day), (perWeek.get(mondayOf(day)) ?? 0) + 1)
+  }
+
+  let since: IsoDate | null = null
+  let before: IsoDate | null = null
+
+  return there.map((day) => {
+    if (before !== null && addDays(before, restart) < day) {
+      since = null
+    }
+
+    if (since === null && (perWeek.get(mondayOf(day)) ?? 0) >= 3) {
+      since = day
+    }
+
+    before = day
+
+    return { on: day, since }
+  })
+}
+
+/**
+ * Whether the three months of meals at one place are over on a day (section 9
+ * (4a) sentences 6 and 7 EStG). They begin in the first week with at least
+ * three days there (BMF of 25 November 2020, no. 55), and once begun only
+ * four weeks without the place end them, not a week with fewer days.
+ */
+export function mealLimitOver(
+  visits: readonly SiteVisit[],
+  siteId: string,
+  on: IsoDate,
+  rules: RuleSet,
+  /** Kept by whoever asks for many days: the visits of years are gone through once for each place. */
+  known = new Map<string, MealRuns>(),
+): boolean {
+  const restart = Number(rules.valueAt('wage.meal_restart', 'days', on))
+  const months = Number(rules.valueAt('wage.meal_months', 'months', on))
+  const key = `${siteId} ${String(restart)}`
+  const runs = known.get(key) ?? mealRunsAt(visits, siteId, restart)
+
+  known.set(key, runs)
+
+  const since = runs.findLast((each) => each.on <= on)?.since ?? null
+
+  return since !== null && on >= addMonths(since, months)
+}
+
+/**
+ * The days away of the days asked for. How long somebody was away runs from
+ * the first entry to the last, breaks and gaps included, over every stretch
+ * of the day with a job in it; a stretch over midnight without a night away
+ * counts for the day with the greater part (sentence 3 no. 3), one with a
+ * night away in it for each of its days. Which nights somebody spent away the
+ * office says.
+ *
+ * Where the business is the first place of work of the person (section 9 (4)
+ * EStG, set for each person), the time there is no time away (section 9 (4a)
+ * sentence 3): an entry without a job that is no journey, before the first
+ * job or journey of a stretch, after the last, and in between. A break names
+ * no job; in between it was at the business where the work before or after it was.
+ */
+export function awayDaysOf(
+  entries: readonly WageEntry[],
+  nightsAway: ReadonlySet<IsoDate>,
+  visits: readonly SiteVisit[],
+  days: { readonly from: IsoDate; readonly to: IsoDate },
+  policyOn: (on: IsoDate) => WagePolicy,
+  rules: RuleSet,
+  businessIsFirstWorkplace: boolean,
+): AwayDay[] {
+  const minutes = new Map<IsoDate, number>()
+  const places = new Map<IsoDate, Map<string, number>>()
+  // The places of a day in the order somebody got there and left.
+  const stops = new Map<IsoDate, { siteId: string; from: number; until: number }[]>()
+
+  for (const stretch of stretchesOf(entries)) {
+    if (!stretch.entries.some((entry) => entry.jobId !== null)) {
+      continue
+    }
+
+    const at = (when: Date | string) => new Date(when).getTime()
+    const atBusiness = (entry: WageEntry) =>
+      businessIsFirstWorkplace && entry.jobId === null && entry.kind !== 'travel'
+    const out = stretch.entries.filter((entry) => !atBusiness(entry))
+    const away = {
+      start: Math.min(...out.map((entry) => at(entry.startedAt))),
+      end: Math.max(...out.map((entry) => at(entry.endedAt))),
+    }
+    const worked = stretch.entries.filter((entry) => entry.kind !== 'break')
+    const besideBusiness = (pause: WageEntry) =>
+      [
+        worked.findLast((entry) => at(entry.startedAt) <= at(pause.startedAt)),
+        worked.find((entry) => at(entry.startedAt) > at(pause.startedAt)),
+      ].some((entry) => entry !== undefined && atBusiness(entry))
+    const inside = stretch.entries.filter(
+      (entry) =>
+        atBusiness(entry) &&
+        (entry.kind === 'work' || besideBusiness(entry)) &&
+        at(entry.startedAt) < away.end,
+    )
+    const shares = daysOf(away).map((on) => {
+      const from = berlinInstant(on, 0).getTime()
+      const until = berlinInstant(addDays(on, 1), 0).getTime()
+      const within = (start: number, end: number) =>
+        Math.max(0, Math.round((Math.min(end, until) - Math.max(start, from)) / minuteMs))
+      const there = inside.reduce(
+        (sum, entry) =>
+          sum +
+          within(Math.max(at(entry.startedAt), away.start), Math.min(at(entry.endedAt), away.end)),
+        0,
+      )
+
+      return { on, within, minutes: within(away.start, away.end) - there }
+    })
+    const most = shares.reduce((left, right) => (right.minutes > left.minutes ? right : left))
+    const slept = shares.slice(0, -1).some((share) => nightsAway.has(share.on))
+
+    for (const share of shares) {
+      const on = slept ? share.on : most.on
+      const there = places.get(on) ?? new Map<string, number>()
+
+      minutes.set(on, (minutes.get(on) ?? 0) + share.minutes)
+
+      for (const entry of stretch.entries) {
+        const spent = share.within(
+          new Date(entry.startedAt).getTime(),
+          new Date(entry.endedAt).getTime(),
+        )
+
+        if (entry.siteId !== null && spent > 0) {
+          there.set(entry.siteId, (there.get(entry.siteId) ?? 0) + spent)
+          stops.set(on, [
+            ...(stops.get(on) ?? []),
+            { siteId: entry.siteId, from: at(entry.startedAt), until: at(entry.endedAt) },
+          ])
+        }
+      }
+
+      places.set(on, there)
+    }
+  }
+
+  // Where most of a day was spent, or null.
+  const placeOf = (on: IsoDate): string | null =>
+    [...(places.get(on) ?? [])].toSorted((left, right) => right[1] - left[1])[0]?.[0] ?? null
+  // Where a day began, and where it ended, which is where somebody stays for the night.
+  const firstOf = (on: IsoDate): string | null =>
+    (stops.get(on) ?? []).toSorted((left, right) => left.from - right.from)[0]?.siteId ?? null
+  const lastOf = (on: IsoDate): string | null =>
+    (stops.get(on) ?? []).toSorted((left, right) => right.until - left.until)[0]?.siteId ?? null
+  const abroad = new Set(visits.filter((each) => each.abroad).map((each) => each.siteId))
+  const runs = new Map<string, MealRuns>()
+  const found: AwayDay[] = []
+  // Away since before the first day: where the day before ended, or where somebody
+  // was last, in the month before at most, of several places that day the one abroad.
+  let stayedAt =
+    lastOf(addDays(days.from, -1)) ??
+    visits
+      .filter((each) => each.on < days.from && each.on >= addDays(days.from, -31))
+      .toSorted(
+        (left, right) =>
+          right.on.localeCompare(left.on) ||
+          Number(right.abroad ?? false) - Number(left.abroad ?? false),
+      )[0]?.siteId ??
+    null
+
+  for (let on = days.from; on <= days.to; on = addDays(on, 1)) {
+    const policy = policyOn(on)
+    const before = nightsAway.has(addDays(on, -1))
+    const after = nightsAway.has(on)
+    const stay = before && after ? 'whole' : before || after ? 'edge' : 'none'
+    const gone = minutes.get(on) ?? 0
+
+    // Nothing recorded between two nights: somebody was where they were before, or goes to.
+    const place =
+      placeOf(on) ?? (before ? stayedAt : null) ?? (after ? firstOf(addDays(on, 1)) : null)
+
+    stayedAt = lastOf(on) ?? place
+
+    const enough = Number(rules.valueAt('wage.meal_part_day_after', 'minutes', on))
+
+    if (stay === 'none' && gone <= enough) {
+      continue
+    }
+
+    const over = (siteId: string) => mealLimitOver(visits, siteId, on, rules, runs)
+    const there = [...(places.get(on) ?? [])]
+    // Within a day, the time at a place whose three months are over is no time away (no. 56).
+    const limited =
+      stay === 'none'
+        ? gone - there.reduce((sum, [site, spent]) => sum + (over(site) ? spent : 0), 0) <= enough
+        : place !== null && over(place)
+    // Abroad as soon as any work of the day was: the rate is that of the place reached last
+    // before midnight, and where that is at home, of the last place of work abroad (section 9
+    // (4a) sentence 5 EStG). A day with no entry between two nights is where somebody was.
+    const elsewhere = [place, ...there.map(([site]) => site)].some(
+      (site) => site !== null && abroad.has(site),
+    )
+    const allowanceCents =
+      limited || elsewhere
+        ? 0
+        : Number(
+            rules.valueAt(
+              stay === 'whole' ? 'wage.meal_full_day' : 'wage.meal_part_day',
+              'cents',
+              on,
+            ),
+          )
+    const paidCents = stay === 'none' ? policy.awayDayCents : policy.awayNightCents
+
+    found.push({
+      on,
+      minutes: gone,
+      stay,
+      allowanceCents,
+      limited,
+      abroad: elsewhere,
+      paidCents,
+      taxFreeCents: Math.min(paidCents, allowanceCents),
+    })
+  }
+
+  return found
+}

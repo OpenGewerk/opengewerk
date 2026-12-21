@@ -1,5 +1,5 @@
 {
-  "id": "c04130c4-c10f-4752-b7d9-6fa764e0855d",
+  "id": "454e1112-cdf0-46ec-99c5-2d78cd86e57c",
   "prevId": "b6aca25c-5310-41c4-8556-852bd5177c85",
   "version": "7",
   "dialect": "postgresql",
@@ -5028,6 +5028,167 @@
           "value": "\"leave_entitlements\".\"entitled_half_days\" between 0 and 732\n        and \"leave_entitlements\".\"carried_half_days\" between 0 and 732"
         }
       },
+      "isRLSEnabled": false
+    },
+    "public.nights_away": {
+      "name": "nights_away",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "uuidv7()"
+        },
+        "tenant_id": {
+          "name": "tenant_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "person_id": {
+          "name": "person_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "night_of": {
+          "name": "night_of",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "version": {
+          "name": "version",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 1
+        },
+        "updated_by": {
+          "name": "updated_by",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "device_id": {
+          "name": "device_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "deleted_at": {
+          "name": "deleted_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "change_sequence": {
+          "name": "change_sequence",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        }
+      },
+      "indexes": {
+        "nights_away_once": {
+          "name": "nights_away_once",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "person_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "night_of",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "nights_away_tenant_id_tenants_id_fk": {
+          "name": "nights_away_tenant_id_tenants_id_fk",
+          "tableFrom": "nights_away",
+          "tableTo": "tenants",
+          "columnsFrom": [
+            "tenant_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "nights_away_of_somebody_here": {
+          "name": "nights_away_of_somebody_here",
+          "tableFrom": "nights_away",
+          "tableTo": "people",
+          "columnsFrom": [
+            "tenant_id",
+            "person_id"
+          ],
+          "columnsTo": [
+            "tenant_id",
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "nights_away_tenant_id_key": {
+          "name": "nights_away_tenant_id_key",
+          "nullsNotDistinct": false,
+          "columns": [
+            "tenant_id",
+            "id"
+          ]
+        }
+      },
+      "policies": {
+        "tenant_isolation": {
+          "name": "tenant_isolation",
+          "as": "PERMISSIVE",
+          "for": "ALL",
+          "to": [
+            "opengewerk_app"
+          ],
+          "using": "\"nights_away\".\"tenant_id\" = nullif(current_setting('app.tenant_id', true), '')::uuid",
+          "withCheck": "\"nights_away\".\"tenant_id\" = nullif(current_setting('app.tenant_id', true), '')::uuid"
+        }
+      },
+      "checkConstraints": {},
       "isRLSEnabled": false
     },
     "public.person_work_states": {
@@ -18756,153 +18917,6 @@
       },
       "isRLSEnabled": false
     },
-    "public.supplier_article_metal_scales": {
-      "name": "supplier_article_metal_scales",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true,
-          "default": "uuidv7()"
-        },
-        "tenant_id": {
-          "name": "tenant_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "supplier_article_id": {
-          "name": "supplier_article_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "metal": {
-          "name": "metal",
-          "type": "metal",
-          "typeSchema": "public",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "kilograms": {
-          "name": "kilograms",
-          "type": "smallint",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "per": {
-          "name": "per",
-          "type": "smallint",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "from_euros": {
-          "name": "from_euros",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "to_euros": {
-          "name": "to_euros",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "cents": {
-          "name": "cents",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {
-        "supplier_article_metal_scales_tenant_id_tenants_id_fk": {
-          "name": "supplier_article_metal_scales_tenant_id_tenants_id_fk",
-          "tableFrom": "supplier_article_metal_scales",
-          "tableTo": "tenants",
-          "columnsFrom": [
-            "tenant_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
-        },
-        "supplier_article_metal_scales_link_in_tenant": {
-          "name": "supplier_article_metal_scales_link_in_tenant",
-          "tableFrom": "supplier_article_metal_scales",
-          "tableTo": "supplier_articles",
-          "columnsFrom": [
-            "tenant_id",
-            "supplier_article_id"
-          ],
-          "columnsTo": [
-            "tenant_id",
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {
-        "supplier_article_metal_scales_tenant_id_key": {
-          "name": "supplier_article_metal_scales_tenant_id_key",
-          "nullsNotDistinct": false,
-          "columns": [
-            "tenant_id",
-            "id"
-          ]
-        },
-        "supplier_article_metal_scales_once": {
-          "name": "supplier_article_metal_scales_once",
-          "nullsNotDistinct": false,
-          "columns": [
-            "tenant_id",
-            "supplier_article_id",
-            "metal",
-            "from_euros"
-          ]
-        }
-      },
-      "policies": {
-        "tenant_isolation": {
-          "name": "tenant_isolation",
-          "as": "PERMISSIVE",
-          "for": "ALL",
-          "to": [
-            "opengewerk_app"
-          ],
-          "using": "\"supplier_article_metal_scales\".\"tenant_id\" = nullif(current_setting('app.tenant_id', true), '')::uuid",
-          "withCheck": "\"supplier_article_metal_scales\".\"tenant_id\" = nullif(current_setting('app.tenant_id', true), '')::uuid"
-        }
-      },
-      "checkConstraints": {
-        "supplier_article_metal_scales_in_range": {
-          "name": "supplier_article_metal_scales_in_range",
-          "value": "\"supplier_article_metal_scales\".\"kilograms\" in (1, 100) and \"supplier_article_metal_scales\".\"per\" in (1, 10, 100, 1000) and \"supplier_article_metal_scales\".\"from_euros\" >= 0 and \"supplier_article_metal_scales\".\"from_euros\" < \"supplier_article_metal_scales\".\"to_euros\" and \"supplier_article_metal_scales\".\"to_euros\" <= 999999 and \"supplier_article_metal_scales\".\"cents\" between 0 and 9999999"
-        }
-      },
-      "isRLSEnabled": false
-    },
     "public.supplier_article_metals": {
       "name": "supplier_article_metals",
       "schema": "",
@@ -20803,7 +20817,7 @@
       "checkConstraints": {
         "incoming_invoice_positions_tax_known": {
           "name": "incoming_invoice_positions_tax_known",
-          "value": "\"incoming_invoice_positions\".\"tax\" in ('standard', 'reduced', 'reverse_charge', 'eu_standard', 'eu_reduced', 'eu_zero', 'eu_service', 'none')"
+          "value": "\"incoming_invoice_positions\".\"tax\" in ('standard', 'reduced', 'reverse_charge', 'eu_standard', 'eu_reduced', 'eu_service', 'none')"
         },
         "incoming_invoice_positions_account_shaped": {
           "name": "incoming_invoice_positions_account_shaped",
@@ -28058,7 +28072,18 @@
         "service_call.mail_on_receipt",
         "customer_reminder.mail",
         "emergency.night_from_minute",
-        "emergency.night_until_minute"
+        "emergency.night_until_minute",
+        "wage.night_basis_points",
+        "wage.night_late_basis_points",
+        "wage.sunday_basis_points",
+        "wage.holiday_basis_points",
+        "wage.high_holiday_basis_points",
+        "wage.emergency_basis_points",
+        "wage.night_from_minute",
+        "wage.night_until_minute",
+        "wage.only_highest",
+        "wage.away_day_cents",
+        "wage.away_night_cents"
       ]
     },
     "public.push_entry": {

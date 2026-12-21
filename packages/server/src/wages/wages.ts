@@ -1,0 +1,435 @@
+import {
+  addDays,
+  type AwayDay,
+  awayDaysOf,
+  berlinDay,
+  effectiveEntries,
+  type HolidaySetting,
+  isCalendarDay,
+  type IsoDate,
+  minutesBetween,
+  type PersonId,
+  shippedRules,
+  type SiteVisit,
+  type SupplementRow,
+  supplementsOf,
+  type TenantId,
+  type TenantParameterKey,
+  type WageEntry,
+  type WagePolicy,
+} from '@opengewerk/domain'
+import { siteFederalState } from '@opengewerk/domain/state-duty'
+import { isUuid, type TenantTransaction } from '@opengewerk/platform-server'
+import { and, asc, eq, gte, inArray, isNotNull, isNull, lt, lte, sql } from 'drizzle-orm'
+
+import { holidaySettingOf, feastsOf } from '../absences/absences.js'
+import { parameterHistory } from '../database/parameters.js'
+import {
+  jobs,
+  nightsAway,
+  payrollLines,
+  payrollPeople,
+  people,
+  sites,
+  timeEntries,
+} from '../database/schema/index.js'
+
+/**
+ * A month of wages as far as OpenGewerk knows it (#347, Feature-Gliederung
+ * 4.4): what each person recorded, the supplements on it and the days away.
+ * How it is worked out is in `domain`; here it meets the recorded time, the
+ * holidays and what the business pays. No wage is in it, because none is kept.
+ */
+
+/** Something the request cannot have, with the sentence that says why. */
+export class WagesRefused extends Error {}
+
+/** One person in a month of wages. */
+export interface PersonWages {
+  readonly personId: string
+  readonly name: string
+  readonly workMinutes: number
+  readonly travelMinutes: number
+  readonly supplements: readonly SupplementRow[]
+  readonly daysAway: readonly AwayDay[]
+  /** Whether the business is the first place of work, as the days away were counted with it. */
+  readonly businessIsFirstWorkplace: boolean
+  /** The nights away entered, each by the day it began, from the one before the month on. */
+  readonly nights: readonly IsoDate[]
+}
+
+export interface WageMonth {
+  readonly month: string
+  /** Whether the business pays anything on top, at the end of the month. */
+  readonly policySet: boolean
+  /** Where its holidays are from, or null: without it no day is one. */
+  readonly state: HolidaySetting['state'] | null
+  readonly people: readonly PersonWages[]
+}
+
+/** The first and the last day of a month, `YYYY-MM`, or a refusal. */
+export function daysOfMonth(month: string): { readonly from: IsoDate; readonly to: IsoDate } {
+  if (!/^20\d{2}-(0[1-9]|1[0-2])$/.test(month)) {
+    throw new WagesRefused('Ein Monat ist Jahr und Monat, etwa 2026-10.')
+  }
+
+  // The rules on supplements and meals begin here, and nothing counts a month without them.
+  if (month < '2020-01') {
+    throw new WagesRefused('Vor Januar 2020 rechnet OpenGewerk keine Löhne.')
+  }
+
+  const from = `${month}-01` as IsoDate
+  const [year = 0, number = 1] = month.split('-').map(Number)
+
+  return { from, to: new Date(Date.UTC(year, number, 0)).toISOString().slice(0, 10) as IsoDate }
+}
+
+/** What the business pays on each day, out of its settings with their periods. */
+async function policiesOf(tx: TenantTransaction): Promise<(on: IsoDate) => WagePolicy> {
+  const rows = (await parameterHistory(tx)).filter((row) => row.key.startsWith('wage.'))
+  const known = new Map<IsoDate, WagePolicy>()
+
+  return (on) => {
+    const found = known.get(on)
+
+    if (found !== undefined) {
+      return found
+    }
+
+    const at = (key: TenantParameterKey, otherwise = 0) =>
+      rows.find(
+        (row) =>
+          row.key === key &&
+          row.validFrom <= on &&
+          (row.validUntil === null || row.validUntil >= on),
+      )?.value ?? otherwise
+    const night = at('wage.night_basis_points')
+    const holiday = at('wage.holiday_basis_points')
+    const policy: WagePolicy = {
+      nightBasisPoints: night,
+      // Nothing of its own, never set or emptied, is what the night and the holiday pay.
+      nightLateBasisPoints: at('wage.night_late_basis_points') || night,
+      sundayBasisPoints: at('wage.sunday_basis_points'),
+      holidayBasisPoints: holiday,
+      highHolidayBasisPoints: at('wage.high_holiday_basis_points') || holiday,
+      emergencyBasisPoints: at('wage.emergency_basis_points'),
+      nightFrom: at(
+        'wage.night_from_minute',
+        shippedRules.valueAt('wage.night_from', 'minutes', on),
+      ),
+      nightUntil: at(
+        'wage.night_until_minute',
+        shippedRules.valueAt('wage.night_until', 'minutes', on),
+      ),
+      onlyHighest: at('wage.only_highest') === 1,
+      awayDayCents: at('wage.away_day_cents'),
+      awayNightCents: at('wage.away_night_cents'),
+    }
+
+    known.set(on, policy)
+
+    return policy
+  }
+}
+
+/** The days each account was at each site, out of the entries that count. */
+async function visitsOf(
+  tx: TenantTransaction,
+  userIds: readonly string[],
+  until: IsoDate,
+): Promise<ReadonlyMap<string, readonly SiteVisit[]>> {
+  // Also for who was nowhere, so that a later month does not read them again.
+  const found = new Map<string, SiteVisit[]>(userIds.map((id) => [id, []]))
+
+  if (userIds.length === 0) {
+    return found
+  }
+
+  const { rows } = await tx.execute<{
+    user_id: string
+    site_id: string
+    on: IsoDate
+    abroad: boolean
+  }>(sql`
+    select distinct t.user_id, j.site_id, d."on" as "on", s.country <> 'DE' as abroad
+      from time_entries t
+      join jobs j on j.tenant_id = t.tenant_id and j.id = t.job_id
+      join sites s on s.tenant_id = j.tenant_id and s.id = j.site_id
+      -- Every day somebody worked there, a shift past midnight on both of its
+      -- days: the three days in a week count the days of work at the place.
+      cross join lateral (
+        select g::date::text as "on"
+          from generate_series(
+            (t.started_at at time zone 'Europe/Berlin')::date,
+            (coalesce(t.ended_at - interval '1 microsecond', t.started_at) at time zone 'Europe/Berlin')::date,
+            interval '1 day'
+          ) g
+      ) d
+     where t.user_id in (${sql.join(
+       userIds.map((id) => sql`${id}`),
+       sql`, `,
+     )})
+       and j.site_id is not null and not t.withdrawn and t.deleted_at is null and t.kind <> 'break'
+       -- To the end of the week the month ends in: its days there count together.
+       and t.started_at < ${until}::date + 8
+       and not exists (select 1 from time_entries c
+                        where c.tenant_id = t.tenant_id and c.corrects_entry_id = t.id)`)
+
+  for (const row of rows) {
+    const visits = found.get(row.user_id) ?? []
+
+    visits.push({ siteId: row.site_id, on: row.on, abroad: row.abroad })
+    found.set(row.user_id, visits)
+  }
+
+  return found
+}
+
+/** The visits of everybody to the sites, read once for many months: up to a day, all of them before it. */
+export type WageVisits = ReadonlyMap<string, readonly SiteVisit[]>
+
+/** The visits up to the end of the week a day is in, for every month up to it. */
+export async function wageVisits(tx: TenantTransaction, until: IsoDate): Promise<WageVisits> {
+  const accounts = await tx
+    .select({ userId: people.userId })
+    .from(people)
+    .where(and(isNull(people.deletedAt), isNotNull(people.userId)))
+
+  return visitsOf(
+    tx,
+    accounts.flatMap((each) => (each.userId === null ? [] : [each.userId])),
+    until,
+  )
+}
+
+/** The month for everybody with a file and an account, by name. */
+export async function wageMonth(
+  tx: TenantTransaction,
+  month: string,
+  /** Read once for several months; a month only looks at the days up to it. */
+  known?: WageVisits,
+): Promise<WageMonth> {
+  const days = daysOfMonth(month)
+  const somebody = (
+    await tx
+      .select({
+        id: people.id,
+        name: people.name,
+        userId: people.userId,
+        leftOn: people.leftOn,
+        businessIsFirstWorkplace: payrollPeople.businessIsFirstWorkplace,
+      })
+      .from(people)
+      .leftJoin(payrollPeople, eq(payrollPeople.personId, people.id))
+      .where(and(isNull(people.deletedAt), isNotNull(people.userId)))
+      .orderBy(asc(people.name), asc(people.id))
+  ).filter((person) => person.leftOn === null || person.leftOn >= days.from)
+  const userIds = somebody.flatMap((person) => (person.userId === null ? [] : [person.userId]))
+  // A month that went out keeps whether the business was the first place of
+  // work then, as it keeps the salary: its first line tells (#348).
+  const kept = new Map<string, boolean>()
+
+  for (const row of await tx
+    .select({ personId: payrollLines.personId, at: payrollLines.businessIsFirstWorkplace })
+    .from(payrollLines)
+    .where(eq(payrollLines.forMonth, days.from))
+    .orderBy(asc(payrollLines.id))) {
+    if (!kept.has(row.personId)) {
+      kept.set(row.personId, row.at)
+    }
+  }
+  const setting = await holidaySettingOf(tx)
+  const policyOn = await policiesOf(tx)
+  const entries = new Map<string, WageEntry[]>()
+  // The holidays of the sites in another state than the business, without the
+  // local ones, which nobody set there.
+  const elsewhere = new Map<string, (on: IsoDate) => boolean>()
+
+  // A day more on both sides: a night over the turn of the month, and a
+  // correction that moved an entry into it.
+  for (const row of userIds.length === 0
+    ? []
+    : await tx
+        .select({
+          userId: timeEntries.userId,
+          id: timeEntries.id,
+          kind: timeEntries.kind,
+          startedAt: timeEntries.startedAt,
+          endedAt: timeEntries.endedAt,
+          correctsEntryId: timeEntries.correctsEntryId,
+          withdrawn: timeEntries.withdrawn,
+          jobId: timeEntries.jobId,
+          siteId: jobs.siteId,
+          emergencyAt: jobs.emergencyAt,
+          federalState: sites.federalState,
+          postalCode: sites.postalCode,
+          country: sites.country,
+          corrected: sql<boolean>`exists (select 1 from time_entries c where c.tenant_id = ${timeEntries.tenantId} and c.corrects_entry_id = ${timeEntries.id})`,
+        })
+        .from(timeEntries)
+        .leftJoin(jobs, eq(jobs.id, timeEntries.jobId))
+        .leftJoin(sites, eq(sites.id, jobs.siteId))
+        .where(
+          and(
+            inArray(timeEntries.userId, userIds),
+            isNull(timeEntries.deletedAt),
+            gte(timeEntries.startedAt, sql`${addDays(days.from, -2)}::date`),
+            lt(timeEntries.startedAt, sql`${addDays(days.to, 2)}::date`),
+          ),
+        )) {
+    const { userId, emergencyAt, corrected, federalState, postalCode, country, ...entry } = row
+
+    if (entry.siteId !== null) {
+      const there = siteFederalState({ federalState, postalCode, country })?.state
+
+      if (there !== undefined && there !== setting?.state) {
+        elsewhere.set(entry.siteId, feastsOf({ state: there, local: [] }))
+      }
+    }
+
+    if (!corrected) {
+      const own = entries.get(userId) ?? []
+
+      own.push({ ...entry, emergency: emergencyAt !== null })
+      entries.set(userId, own)
+    }
+  }
+
+  // Read once for several months; an account linked meanwhile is read anew.
+  const missing = known === undefined ? userIds : userIds.filter((each) => !known.has(each))
+  const visits = new Map([
+    ...(known ?? []),
+    ...(missing.length === 0 ? [] : await visitsOf(tx, missing, days.to)),
+  ])
+  const nights = new Map<string, IsoDate[]>()
+
+  for (const row of somebody.length === 0
+    ? []
+    : await tx
+        .select({ personId: nightsAway.personId, nightOf: nightsAway.nightOf })
+        .from(nightsAway)
+        .where(
+          and(
+            inArray(
+              nightsAway.personId,
+              somebody.map((person) => person.id),
+            ),
+            isNull(nightsAway.deletedAt),
+            gte(nightsAway.nightOf, addDays(days.from, -1)),
+            lte(nightsAway.nightOf, days.to),
+          ),
+        )
+        .orderBy(asc(nightsAway.nightOf))) {
+    nights.set(row.personId, [...(nights.get(row.personId) ?? []), row.nightOf as IsoDate])
+  }
+
+  const last = policyOn(days.to)
+  const atHome = feastsOf(setting)
+
+  return {
+    month,
+    policySet: Object.entries(last).some(
+      ([key, value]) =>
+        !key.startsWith('nightFrom') &&
+        !key.startsWith('nightUntil') &&
+        // Which of several counts pays nothing by itself.
+        typeof value === 'number' &&
+        value > 0,
+    ),
+    state: setting?.state ?? null,
+    people: somebody.map((person) => {
+      const own = entries.get(person.userId ?? '') ?? []
+      const away = nights.get(person.id) ?? []
+      // Not said yet, the business is: the careful answer for what stays free of tax.
+      const atBusiness = kept.get(person.id) ?? person.businessIsFirstWorkplace ?? true
+      const minutesOf = (kind: 'work' | 'travel') =>
+        effectiveEntries(own)
+          .filter((entry) => entry.kind === kind)
+          .reduce((sum, entry) => {
+            const on = berlinDay(entry.startedAt)
+
+            return on < days.from || on > days.to
+              ? sum
+              : sum + minutesBetween(entry.startedAt, entry.endedAt)
+          }, 0)
+
+      return {
+        personId: person.id,
+        name: person.name,
+        workMinutes: minutesOf('work'),
+        travelMinutes: minutesOf('travel'),
+        supplements: supplementsOf(own, days, policyOn, shippedRules, (on, entry) =>
+          (elsewhere.get(entry.siteId ?? '') ?? atHome)(on),
+        ),
+        daysAway: awayDaysOf(
+          own,
+          new Set(away),
+          visits.get(person.userId ?? '') ?? [],
+          days,
+          policyOn,
+          shippedRules,
+          atBusiness,
+        ),
+        businessIsFirstWorkplace: atBusiness,
+        nights: away,
+      }
+    }),
+  }
+}
+
+/** Enters a night away, or takes it out again. Twice the same is the same. */
+export async function setNightAway(
+  tx: TenantTransaction,
+  tenantId: TenantId,
+  personId: string,
+  nightOf: unknown,
+  away: boolean,
+  today: IsoDate,
+): Promise<void> {
+  if (!isCalendarDay(nightOf)) {
+    throw new WagesRefused('Die Nacht ist kein Datum.')
+  }
+
+  // From the year before to the next one: a mistyped year would come into one
+  // that was deleted long ago and could not be deleted again.
+  if (away && Math.abs(Number(nightOf.slice(0, 4)) - Number(today.slice(0, 4))) > 1) {
+    throw new WagesRefused(
+      'Eine Übernachtung lässt sich nur vom letzten bis zum nächsten Jahr eintragen.',
+    )
+  }
+
+  const [person] = isUuid(personId)
+    ? await tx
+        .select({ id: people.id, leftOn: people.leftOn, userId: people.userId })
+        .from(people)
+        .where(and(eq(people.id, personId as PersonId), isNull(people.deletedAt)))
+        .for('key share')
+    : []
+
+  if (!person) {
+    throw new WagesRefused('Diese Person gibt es hier nicht.')
+  }
+
+  if (away && person.leftOn !== null && nightOf > person.leftOn) {
+    throw new WagesRefused('In dieser Nacht war die Person schon ausgetreten.')
+  }
+
+  // The month reads only files with an access, as their time is theirs; a
+  // night of one without would count nowhere, or alone as a day away.
+  if (away && person.userId === null) {
+    throw new WagesRefused(
+      'Eine Übernachtung gibt es nur für eine Akte mit Zugang, denn nur sie hat Zeiten.',
+    )
+  }
+
+  if (away) {
+    await tx
+      .insert(nightsAway)
+      .values({ tenantId, personId: person.id, nightOf })
+      .onConflictDoNothing()
+  } else {
+    await tx
+      .delete(nightsAway)
+      .where(and(eq(nightsAway.personId, person.id), eq(nightsAway.nightOf, nightOf)))
+  }
+}

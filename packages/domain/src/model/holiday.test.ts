@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest'
 import { shippedRules } from '../rules/shipped.js'
 import {
   daysFrom,
+  feastCalendar,
   holidayCalendar,
   holidaysIn,
   localHolidaysOf,
@@ -134,6 +135,15 @@ describe('the public holidays of a business (#288)', () => {
     expect(hessen('2026-11-08')).toBe(true)
     expect(hessen('2026-11-09')).toBe(false)
     expect(bavaria('2026-11-08')).toBe(false)
+  })
+
+  it('are named without those Sundays, for whoever pays a Sunday as one', () => {
+    const hessen = feastCalendar(shippedRules, of('DE-HE'))
+
+    expect(hessen('2026-11-08')).toBe(false)
+    // The day of unity was a Sunday in 2021, and is the holiday all the same.
+    expect(hessen('2021-10-03')).toBe(true)
+    expect(hessen('2026-12-25')).toBe(true)
   })
 })
 

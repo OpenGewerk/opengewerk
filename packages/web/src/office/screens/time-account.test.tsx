@@ -74,6 +74,7 @@ describe('the time account in the office', () => {
       countedUntil: '2026-11-04',
       state: 'DE-BW',
       balanceBeforeMinutes: 390,
+      paidOut: [],
       balanceMinutes: 1485,
       days: year(),
     })
@@ -100,6 +101,7 @@ describe('the time account in the office', () => {
       countedUntil: null,
       state: 'DE-BW',
       balanceBeforeMinutes: 0,
+      paidOut: [],
       balanceMinutes: 0,
       days: [],
     })

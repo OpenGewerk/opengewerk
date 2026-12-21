@@ -1505,6 +1505,78 @@ const crossings: readonly {
       sql`insert into leave_entitlements (tenant_id, person_id, year) values (${own.tenant}, ${other.person}, 2026)`,
   },
   {
+    key: 'nights_away_of_somebody_here',
+    write: (own, other) =>
+      sql`insert into nights_away (tenant_id, person_id, night_of) values (${own.tenant}, ${other.person}, '2026-09-01')`,
+  },
+  {
+    key: 'bank_statements_file_in_tenant',
+    write: (own, other) =>
+      sql`insert into bank_statements (tenant_id, file_sha256, file_name) values (${own.tenant}, ${other.fileHash}, 'auszug.xml')`,
+  },
+  {
+    key: 'bank_transactions_on_an_account_here',
+    write: (own, other) =>
+      sql`insert into bank_transactions (tenant_id, account_id, statement_id, key, booked_on, amount_cents, purpose)
+            values (${own.tenant}, ${other.bankAccount}, ${own.bankStatement}, 'k-2', '2026-09-01', 100, '')`,
+  },
+  {
+    key: 'bank_transactions_of_a_statement_here',
+    write: (own, other) =>
+      sql`insert into bank_transactions (tenant_id, account_id, statement_id, key, booked_on, amount_cents, purpose)
+            values (${own.tenant}, ${own.bankAccount}, ${other.bankStatement}, 'k-2', '2026-09-01', 100, '')`,
+  },
+  {
+    key: 'bank_links_of_a_transaction_here',
+    write: (own, other) =>
+      sql`insert into bank_links (tenant_id, transaction_id, amount_cents, payment_id, made)
+            values (${own.tenant}, ${other.bankTransaction}, 100, ${own.payment}, true)`,
+  },
+  {
+    key: 'bank_links_to_a_payment_here',
+    write: (own, other) =>
+      sql`insert into bank_links (tenant_id, transaction_id, amount_cents, payment_id, made)
+            values (${own.tenant}, ${own.bankTransaction}, 100, ${other.payment}, true)`,
+  },
+  {
+    key: 'bank_links_to_a_refund_here',
+    write: (own, other) =>
+      sql`insert into bank_links (tenant_id, transaction_id, amount_cents, allocation_id, made)
+            values (${own.tenant}, ${own.bankTransaction}, 100, ${other.allocation}, true)`,
+  },
+  {
+    key: 'bank_links_to_an_incoming_payment_here',
+    write: (own, other) =>
+      sql`insert into bank_links (tenant_id, transaction_id, amount_cents, incoming_payment_id, made)
+            values (${own.tenant}, ${own.bankTransaction}, 100, ${other.incomingPayment}, true)`,
+  },
+  {
+    key: 'bank_links_to_a_booking_here',
+    write: (own, other) =>
+      sql`insert into bank_links (tenant_id, transaction_id, amount_cents, journal_entry_id, made)
+            values (${own.tenant}, ${own.bankTransaction}, 100, ${other.journalEntry}, true)`,
+  },
+  {
+    key: 'payroll_people_is_somebody_here',
+    write: (own, other) =>
+      sql`insert into payroll_people (tenant_id, person_id) values (${own.tenant}, ${other.person})`,
+  },
+  {
+    key: 'overtime_payouts_to_somebody_here',
+    write: (own, other) =>
+      sql`insert into overtime_payouts (tenant_id, person_id, month, minutes) values (${own.tenant}, ${other.person}, '2026-09-01', 60)`,
+  },
+  {
+    key: 'payroll_lines_of_an_export_here',
+    write: (own, other) =>
+      sql`insert into payroll_lines (tenant_id, export_id, person_id, for_month, kind, count, salaried) values (${own.tenant}, ${other.payrollExport}, ${own.person}, '2026-09-01', 'work', 1, false)`,
+  },
+  {
+    key: 'payroll_lines_of_somebody_here',
+    write: (own, other) =>
+      sql`insert into payroll_lines (tenant_id, export_id, person_id, for_month, kind, count, salaried) values (${own.tenant}, ${own.payrollExport}, ${other.person}, '2026-09-01', 'work', 1, false)`,
+  },
+  {
     key: 'person_work_states_of_somebody_here',
     write: (own, other) =>
       sql`insert into person_work_states (tenant_id, person_id, state) values (${own.tenant}, ${other.person}, 'DE-NW')`,
@@ -1965,6 +2037,10 @@ interface Planted {
   readonly incomingInvoice: string
   readonly approvedInvoice: string
   readonly incomingPayment: string
+  readonly payrollExport: string
+  readonly bankAccount: string
+  readonly bankStatement: string
+  readonly bankTransaction: string
   readonly invitation: string
   readonly task: string
   readonly mail: string
@@ -2205,6 +2281,14 @@ async function plant(tenant: TenantId, slug: string): Promise<Planted> {
       [tenant, supplier, number, state, booking],
     )
 
+  const bankAccount = await one(
+    "insert into bank_accounts (tenant_id, name, iban) values ($1, 'Girokonto', 'DE02120300000000202051')",
+    [tenant],
+  )
+  const bankStatement = await one(
+    "insert into bank_statements (tenant_id, file_sha256, file_name) values ($1, $2, 'auszug.xml')",
+    [tenant, fileHash],
+  )
   const approvedInvoice = await entered('E-2', 'approved', journalEntry)
 
   return {
@@ -2263,6 +2347,17 @@ async function plant(tenant: TenantId, slug: string): Promise<Planted> {
     ),
     incomingInvoice: await entered('E-1', 'entered', null),
     approvedInvoice,
+    bankAccount,
+    bankStatement,
+    bankTransaction: await one(
+      `insert into bank_transactions (tenant_id, account_id, statement_id, key, booked_on, amount_cents, purpose)
+         values ($1, $2, $3, 'k-1', '2026-09-01', 100, 'RE-1')`,
+      [tenant, bankAccount, bankStatement],
+    ),
+    payrollExport: await one(
+      "insert into payroll_exports (tenant_id, month, settings) values ($1, '2026-09-01', '{}')",
+      [tenant],
+    ),
     incomingPayment: await one(
       `insert into incoming_payments (tenant_id, invoice_id, paid_on, amount_cents, discount_cents, journal_entry_id)
          values ($1, $2, '2026-09-02', 100, 0, $3)`,

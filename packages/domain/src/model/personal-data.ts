@@ -352,6 +352,45 @@ export const personalDataCatalogue: Readonly<Record<string, PersonalData>> = {
   },
   payments: { about: ['customer'], columns: ['customer_id', 'amount_cents', 'received_on'] },
   people: ofPerson('name', 'user_id', 'joined_on', 'left_on'),
+  // Where somebody slept on a job away (#347), for the allowance of those days.
+  nights_away: ofPerson('person_id', 'night_of'),
+  // What the bank told (#333). The account is the business's own. A transaction
+  // has the name and the account of whoever paid, and is reached from a
+  // customer through the payment it was booked as, by a way of its own in the
+  // answer: the link names the transaction, and not the other way round.
+  bank_accounts: business('name', 'iban'),
+  bank_statements: business('file_name'),
+  bank_transactions: {
+    about: ['customer'],
+    columns: ['partner_name', 'partner_iban', 'purpose', 'booked_on', 'amount_cents'],
+  },
+  bank_links: { about: ['customer'], columns: ['payment_id', 'allocation_id', 'amount_cents'] },
+  bank_rules: business('contains', 'text'),
+  // What went to the payroll about somebody (#348), and the number there.
+  payroll_settings: business('program', 'adviser_number', 'client_number'),
+  payroll_people: ofPerson(
+    'person_id',
+    'personnel_number',
+    'salaried',
+    'business_is_first_workplace',
+  ),
+  overtime_payouts: ofPerson('person_id', 'month', 'minutes'),
+  payroll_exports: none,
+  payroll_lines: ofPerson(
+    'person_id',
+    'for_month',
+    'kind',
+    'on_day',
+    'basis_points',
+    'tax_free_basis_points',
+    'minutes',
+    'half_days',
+    'amount_cents',
+    'count',
+    'salaried',
+    'business_is_first_workplace',
+    'personnel_number',
+  ),
   person_work_states: ofPerson('person_id', 'state'),
   // What the record of the processing says (#319): the business, its data
   // protection officer and its own words on the activities, no subject.

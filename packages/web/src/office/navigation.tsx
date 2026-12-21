@@ -11,13 +11,14 @@ import {
   Clock,
   Download,
   Euro,
-  Mail,
   File,
   FileClock,
   Funnel,
   HandCoins,
   House,
   IdCard,
+  Landmark,
+  Mail,
   Package,
   SquareCheck,
   TextAlignStart,
@@ -198,6 +199,8 @@ export function useNavigation(): readonly NavigationGroup[] {
               },
             ]
           : []),
+        // What a month brings beside the wage (#347).
+        ...(readsTime ? [{ to: '/lohn', label: 'Lohnvorbereitung', icon: HandCoins }] : []),
       ],
     },
     // The journal of #321 and the open items of #327, the module "Finance" of the concept.
@@ -205,6 +208,8 @@ export function useNavigation(): readonly NavigationGroup[] {
       title: 'Buchhaltung',
       entries: [
         ...(readsJournal ? [{ to: '/buchungen', label: 'Journal', icon: BookOpen }] : []),
+        // The bank account (#333), for whoever keeps the books.
+        ...(readsJournal ? [{ to: '/bankkonto', label: 'Bank', icon: Landmark }] : []),
         // What others invoice the business for (#337), for whoever may read it.
         ...(readsIncoming
           ? [

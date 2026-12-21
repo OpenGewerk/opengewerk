@@ -7,6 +7,7 @@ import {
   type IsoDate,
   type JobId,
   type JournalEntryId,
+  type OpenPayable,
   shippedNumbers,
   type SupplierId,
   type TenantId,
@@ -1243,6 +1244,47 @@ export async function incomingInvoice(tx: TenantTransaction, id: string, today: 
       invoice.taxCents > 0 &&
       (await taxationOf(tx, row.invoice)).deducts,
   }
+}
+
+/**
+ * Every approved invoice with something open, and every credit note of a
+ * supplier, as a transaction of the bank is matched with them (#333): with
+ * the discount that pays all of it on a day.
+ */
+export async function openPayables(tx: TenantTransaction): Promise<OpenPayable[]> {
+  const settled = sql<string>`coalesce((select sum(p.amount_cents + p.discount_cents) from incoming_payments p
+    where p.invoice_id = ${incomingInvoices.id} and p.cancelled_at is null), 0)`
+  const rows = await tx
+    .select({ ...listed, settled })
+    .from(incomingInvoices)
+    .innerJoin(suppliers, eq(suppliers.id, incomingInvoices.supplierId))
+    .where(
+      and(eq(incomingInvoices.state, 'approved'), sql`${incomingInvoices.grossCents} > ${settled}`),
+    )
+  const holiday = holidaysOf(await holidaySettingOf(tx))
+  const paid = await livingPaymentsBy(
+    tx,
+    rows.map((row) => row.id),
+  )
+
+  return rows.map((row) => {
+    const openCents = row.grossCents - Number(row.settled)
+    const steps = row.creditNote ? [] : incomingDiscountSteps(row, holiday)
+
+    return {
+      invoiceId: row.id,
+      number: row.number,
+      supplierName: row.supplierName,
+      creditNote: row.creditNote,
+      openCents,
+      discountOn: (day) =>
+        discountWithin(
+          { grossCents: row.grossCents, steps, payments: paid.get(row.id) ?? [] },
+          day,
+          openCents,
+        ),
+    }
+  })
 }
 
 /**

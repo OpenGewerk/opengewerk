@@ -50,4 +50,22 @@ describe('the value of a setting a business makes', () => {
     expect(tenantParameterProblem('vat_return.special_prepayment_cents', 114_000)).toBeNull()
     expect(tenantParameterProblem('vat_return.special_prepayment_cents', -1)).toContain('ab null')
   })
+
+  it('is a percentage, a time of the night or an amount for what is paid on top of the wage', () => {
+    for (const [key, value] of [
+      ['wage.night_basis_points', 2_500],
+      ['wage.night_from_minute', 1_320],
+      ['wage.away_day_cents', 1_400],
+    ] as const) {
+      expect(tenantParameterProblem(key, value)).toBeNull()
+    }
+
+    for (const [key, value] of [
+      ['wage.night_basis_points', 60_000],
+      ['wage.night_from_minute', 300],
+      ['wage.away_day_cents', 200_000],
+    ] as const) {
+      expect(tenantParameterProblem(key, value)).not.toBeNull()
+    }
+  })
 })

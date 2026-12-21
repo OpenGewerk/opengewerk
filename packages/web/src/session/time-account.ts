@@ -14,6 +14,8 @@ export interface TimeAccount {
   readonly state: FederalState | null
   readonly balanceBeforeMinutes: number
   readonly balanceMinutes: number
+  /** Overtime paid out of the months that end in the days asked for (#348). */
+  readonly paidOut: readonly { readonly month: string; readonly minutes: number }[]
   readonly days: readonly AccountDay[]
 }
 

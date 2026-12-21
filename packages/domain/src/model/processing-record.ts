@@ -186,9 +186,9 @@ export const processingActivities = [
     key: 'staff',
     title: 'Mitarbeiterakte, Urlaub und Krankheit',
     subjects: 'Beschäftigte',
-    data: 'Akte mit Eintritt und Austritt, vereinbarter Arbeitszeit und Qualifikationen mit Zertifikat, Urlaub, Urlaubsanspruch, Krankheit nur in ihrer Dauer',
+    data: 'Akte mit Eintritt und Austritt, vereinbarter Arbeitszeit und Qualifikationen mit Zertifikat, Urlaub, Urlaubsanspruch, Krankheit nur in ihrer Dauer, Übernachtungen auswärts, Personalnummer und die Lohnzeilen der Monate, die an die Lohnabrechnung gingen, mit ausgezahlten Überstunden und Krankheitstagen',
     deletion:
-      'Krankheit zwölf Monate nach ihrem letzten Tag, Urlaub mit den Arbeitszeiten seines Jahres, die Akte drei Jahre nach dem Ende des Austrittsjahres',
+      'Krankheit zwölf Monate nach ihrem letzten Tag, ihre Tage in den Lohnzeilen eines übergebenen Monats mit deren Jahr; Urlaub, Übernachtungen, ausgezahlte Überstunden und Lohnzeilen samt der Personalnummer darin mit den Arbeitszeiten ihres Jahres, die Akte mit ihrer Personalnummer drei Jahre nach dem Ende des Austrittsjahres',
     purpose:
       'Das Beschäftigungsverhältnis führen, Qualifikationen nachhalten, Urlaub und Krankheit erfassen',
     legalBasis:

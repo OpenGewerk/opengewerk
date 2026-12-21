@@ -1,0 +1,799 @@
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+import type { INestApplication } from '@nestjs/common'
+import { Test } from '@nestjs/testing'
+import type { BankProposal, TenantId } from '@opengewerk/domain'
+import { invoiceParticulars } from '@opengewerk/domain/incoming-invoice'
+import { Database, FileStore, newId, type Renderer } from '@opengewerk/platform-server'
+import type { Pool } from 'pg'
+import request from 'supertest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+
+import { type CamtEntry, camtStatement } from '../bank/test-camt.js'
+import { applicationDatabaseUrl, connect, resetToMigrated } from '../database/test-database.js'
+import { zipBytes } from '../privacy/zip.js'
+import { ApiModule } from './api.module.js'
+import { waitingFor } from './test-hold.js'
+import { as, testIdentities as identities } from './test-identity.js'
+import { invoiceable, readyToInvoice } from './test-invoice.js'
+
+/**
+ * The bank account against the books (#333), through HTTP: a statement read in
+ * once however often it comes, a transaction booked from its proposal or by
+ * hand, never twice, open again when its payment is reversed, and nothing of
+ * it for whoever has no business in the books. The tests go on from one
+ * another, as a month does.
+ */
+
+const north = { id: newId<'tenant'>() as TenantId, name: 'Elektro Nord GmbH' }
+const south = { id: newId<'tenant'>() as TenantId, name: 'Elektro Süd GmbH' }
+const owner = as(north.id, 'owner')
+const bookkeeping = as(north.id, 'bookkeeping')
+const office = as(north.id, 'office')
+const reader = JSON.stringify({
+  userId: 'test',
+  tenantId: north.id,
+  roles: ['reader'],
+  rights: ['journal.read'],
+})
+const elsewhere = as(south.id, 'owner')
+const iban = 'DE02120300000000202051'
+
+let admin: Pool
+let database: Database
+let app: INestApplication
+let storageRoot: string
+let berg = ''
+let lang = ''
+let supplier = ''
+
+const standIn: Renderer = () => Promise.resolve(new TextEncoder().encode('%PDF-1.7 Probedruck'))
+
+type Body = Record<string, unknown>
+
+async function call(
+  method: 'get' | 'post' | 'put' | 'patch' | 'delete',
+  path: string,
+  status: number,
+  body: Body = {},
+  who = bookkeeping,
+): Promise<Body> {
+  const answer = await request(app.getHttpServer())
+    [method](path)
+    .set('x-test-identity', who)
+    .send(method === 'get' ? undefined : body)
+
+  expect([answer.status, path, answer.body]).toEqual([status, path, expect.anything()])
+
+  return answer.body as Body
+}
+
+/** Sends a statement in as the screen does. */
+async function send(entries: readonly CamtEntry[], who = bookkeeping, status = 201): Promise<Body> {
+  const answer = await request(app.getHttpServer())
+    .post('/bank/statements')
+    .set('x-test-identity', who)
+    .set('content-type', 'application/octet-stream')
+    .set('x-file-name', 'auszug.xml')
+    .send(Buffer.from(camtStatement(iban, entries)))
+
+  expect([answer.status, answer.body]).toEqual([status, expect.anything()])
+
+  return answer.body as Body
+}
+
+interface Row {
+  id: string
+  bookedOn: string
+  amountCents: number
+  openCents: number
+  purpose: string
+  ignored: boolean
+  links: { id: string; kind: string; amountCents: number; label: string; made: boolean }[]
+  proposals: BankProposal[]
+}
+
+async function bank(show: 'open' | 'all' = 'all', who = bookkeeping) {
+  return (await call('get', `/bank?show=${show}`, 200, {}, who)) as unknown as {
+    accounts: { id: string; name: string; iban: string }[]
+    transactions: Row[]
+    total: number
+    openTotal: number
+    rules: { id: string; contains: string }[]
+  }
+}
+
+/** The transaction whose text says this. */
+async function about(text: string): Promise<Row> {
+  const found = (await bank()).transactions.find((each) => each.purpose.includes(text))
+
+  if (found === undefined) {
+    throw new Error(`No transaction says ${text}`)
+  }
+
+  return found
+}
+
+/** An invoice over an amount in cents, net, with 19 % on it. */
+async function issued(
+  customerId: string,
+  netCents: number,
+): Promise<{ id: string; number: string }> {
+  const { id } = await call(
+    'post',
+    '/documents',
+    201,
+    {
+      customerId,
+      kind: 'final_invoice',
+      documentDate: '2026-11-03',
+      serviceFrom: '2026-10-01',
+      serviceUntil: '2026-10-30',
+    },
+    office,
+  )
+
+  await call(
+    'post',
+    `/documents/${String(id)}/lines`,
+    201,
+    {
+      designation: 'Zählerschrank setzen',
+      quantityMilli: 1000,
+      unit: 'flat_rate',
+      unitPriceCents: netCents,
+    },
+    office,
+  )
+
+  const { number } = await call('post', `/documents/${String(id)}/issue`, 201, {}, office)
+
+  return { id: String(id), number: String(number) }
+}
+
+async function approved(number: string, netCents: number): Promise<string> {
+  const { id } = await call(
+    'post',
+    '/incoming-invoices',
+    201,
+    {
+      supplierId: supplier,
+      number,
+      issuedOn: '2026-11-02',
+      creditNote: false,
+      suppliedOn: '2026-11-02',
+      receivedOn: '2026-11-03',
+      dueOn: '2026-11-30',
+      discounts: [],
+      particulars: [...invoiceParticulars],
+      positions: [
+        {
+          account: '3400',
+          tax: 'standard',
+          netCents,
+          taxCents: Math.round(netCents * 0.19),
+          jobId: null,
+        },
+      ],
+    },
+    owner,
+  )
+
+  await call('post', `/incoming-invoices/${String(id)}/approval`, 200, { version: 1 }, owner)
+
+  return String(id)
+}
+
+/** Debit less credit of an account in the journal of the business. */
+async function balance(account: string): Promise<number> {
+  const { rows } = await admin.query<{ cents: string }>(
+    `select coalesce(sum(case side when 'debit' then amount_cents else -amount_cents end), 0) as cents
+       from journal_lines where tenant_id = $1 and account = $2`,
+    [north.id, account],
+  )
+
+  return Number(rows[0]?.cents)
+}
+
+beforeAll(async () => {
+  vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-11-25T10:00:00Z') })
+  admin = await connect()
+  await resetToMigrated()
+  storageRoot = mkdtempSync(join(tmpdir(), 'bank-'))
+  database = Database.connect(applicationDatabaseUrl())
+
+  const built = await Test.createTestingModule({
+    imports: [
+      ApiModule.create(database, identities, {
+        files: new FileStore(storageRoot),
+        renderer: standIn,
+      }),
+    ],
+  }).compile()
+
+  app = built.createNestApplication({ rawBody: true })
+  await app.init()
+
+  for (const each of [north, south]) {
+    await admin.query('insert into tenants (id, name) values ($1, $2)', [each.id, each.name])
+    await readyToInvoice(admin, each.id)
+    await admin.query("insert into chart_choices (tenant_id, chart) values ($1, 'skr03')", [
+      each.id,
+    ])
+  }
+
+  const customer = async (name: string) =>
+    String(
+      (await call('post', '/customers', 201, { kind: 'private', name, ...invoiceable }, office)).id,
+    )
+
+  berg = await customer('Familie Berg')
+  lang = await customer('Familie Lang')
+  supplier = String(
+    (
+      await call(
+        'post',
+        '/suppliers',
+        201,
+        { country: 'DE', name: 'Großhandel Müller GmbH' },
+        office,
+      )
+    ).id,
+  )
+})
+
+afterAll(async () => {
+  vi.useRealTimers()
+  await app.close()
+  await database.close()
+  await admin.end()
+  rmSync(storageRoot, { recursive: true, force: true })
+})
+
+const fee: CamtEntry = { on: '2026-11-20', cents: -890, purpose: 'Kontoführung November' }
+
+describe('a statement', () => {
+  it('brings its account and each transaction once, also when a later one overlaps', async () => {
+    expect(await send([fee])).toEqual({ added: 1, known: 0 })
+    // The same file again, and one that begins with what is there, twice on that day now.
+    expect(await send([fee])).toEqual({ added: 0, known: 1 })
+    expect(await send([fee, fee, { ...fee, on: '2026-11-21' }])).toEqual({ added: 2, known: 1 })
+
+    const { accounts, total, openTotal } = await bank()
+
+    expect(accounts).toMatchObject([{ iban, name: 'Volksbank Musterstadt …2051' }])
+    expect([total, openTotal]).toEqual([3, 3])
+    await call('patch', `/bank/accounts/${accounts[0]?.id ?? ''}`, 204, { name: 'Girokonto' })
+    await send([{ ...fee, purpose: 'Porto' }])
+    expect((await bank()).accounts).toMatchObject([{ name: 'Girokonto' }])
+  })
+
+  it('tells two alike of one day apart by the number of the bank, and the same one is one', async () => {
+    const coffee = { on: '2026-11-19', cents: -350, purpose: 'Parkhaus' }
+    const before = (await bank()).total
+
+    expect(await send([{ ...coffee, reference: 'B-1' }])).toEqual({ added: 1, known: 0 })
+    expect(await send([{ ...coffee, reference: 'B-2' }])).toEqual({ added: 1, known: 0 })
+    // Two statements in one archive that overlap.
+    const packed = await zipBytes(
+      ['a.xml', 'b.xml'].map((name, index) => ({
+        name,
+        bytes: () =>
+          Promise.resolve(
+            Buffer.from(
+              camtStatement(iban, [
+                { ...coffee, reference: 'B-3' },
+                ...(index === 0 ? [] : [{ ...coffee, on: '2026-11-18' }]),
+              ]),
+            ),
+          ),
+      })),
+      { time: 0, date: 33 },
+    )
+    const answer = await request(app.getHttpServer())
+      .post('/bank/statements')
+      .set('x-test-identity', bookkeeping)
+      .set('content-type', 'application/octet-stream')
+      .set('x-file-name', 'umsaetze.zip')
+      .send(Buffer.from(packed))
+
+    expect(answer.body).toEqual({ added: 2, known: 1 })
+    expect((await bank()).total).toBe(before + 4)
+  })
+
+  it('is none without a transaction, or of another kind', async () => {
+    const answer = await request(app.getHttpServer())
+      .post('/bank/statements')
+      .set('x-test-identity', bookkeeping)
+      .set('content-type', 'application/octet-stream')
+      .set('x-file-name', 'umsaetze.csv')
+      .send(Buffer.from('Datum;Betrag'))
+
+    expect(answer.status).toBe(422)
+    expect((answer.body as Body).message).toContain('CAMT')
+  })
+})
+
+describe('money that came in', () => {
+  it('is booked on the invoice it names with a click, and never twice', async () => {
+    const invoice = await issued(berg, 100_000)
+
+    await send([
+      {
+        on: '2026-11-18',
+        cents: 119_000,
+        name: 'Thomas Berg',
+        iban: 'DE89370400440532013000',
+        purpose: `Rg ${invoice.number}`,
+      },
+    ])
+
+    const row = await about(invoice.number)
+    const [proposal] = row.proposals
+
+    expect(proposal).toMatchObject({
+      kind: 'receivables',
+      customerId: berg,
+      shares: [{ documentId: invoice.id, amountCents: 119_000, discountCents: 0 }],
+      exact: true,
+    })
+    await call('post', `/bank/transactions/${row.id}/receivables`, 204, proposal as never)
+    expect(await about(invoice.number)).toMatchObject({
+      openCents: 0,
+      proposals: [],
+      links: [{ kind: 'payment', amountCents: 119_000, label: 'Familie Berg', made: true }],
+    })
+    expect(await balance('1200')).toBe(119_000)
+
+    const again = await call(
+      'post',
+      `/bank/transactions/${row.id}/receivables`,
+      422,
+      proposal as never,
+    )
+
+    expect(again['message']).toBe('Dieser Umsatz ist schon erledigt.')
+    expect(await balance('1200')).toBe(119_000)
+
+    // What the transaction booked itself is reversed where it stands, not let go.
+    const [link] = (await about(invoice.number)).links
+
+    await call('delete', `/bank/transactions/${row.id}/links/${link?.id ?? ''}`, 422)
+    expect((await about(invoice.number)).openCents).toBe(0)
+  })
+
+  it('pays two invoices at once, and what is over is credit of the customer', async () => {
+    const [one, two] = [await issued(lang, 10_000), await issued(lang, 20_000)]
+
+    await send([
+      { on: '2026-11-19', cents: 36_000, name: 'Lang', purpose: `${one.number} ${two.number}` },
+    ])
+
+    const row = await about(one.number)
+
+    expect(row.proposals).toMatchObject([{ restCents: 300, exact: false }])
+    await call('post', `/bank/transactions/${row.id}/receivables`, 204, row.proposals[0] as never)
+
+    const { rows } = await admin.query<{ n: string; cents: string }>(
+      `select count(*) as n, sum(amount_cents) as cents from payment_allocations
+        where document_id = any($1::uuid[])`,
+      [[one.id, two.id]],
+    )
+
+    expect(rows[0]).toEqual({ n: '2', cents: '35700' })
+
+    const { rows: kept } = await admin.query<{ cents: number }>(
+      `select p.amount_cents::int as cents from payments p join bank_links l on l.payment_id = p.id
+        where l.transaction_id = $1`,
+      [row.id],
+    )
+
+    // All of it came in, and the three euros over stay with the customer.
+    expect(kept).toEqual([{ cents: 36_000 }])
+  })
+
+  it('is open again once its payment is reversed, and gets its proposal back', async () => {
+    const invoice = await issued(berg, 5_000)
+
+    await send([{ on: '2026-11-19', cents: 5_950, purpose: invoice.number }])
+
+    const row = await about(invoice.number)
+
+    await call('post', `/bank/transactions/${row.id}/receivables`, 204, row.proposals[0] as never)
+
+    const { rows } = await admin.query<{ id: string }>(
+      'select payment_id as id from bank_links where transaction_id = $1',
+      [row.id],
+    )
+
+    await call(
+      'post',
+      `/payments/${rows[0]?.id ?? ''}/reversal`,
+      200,
+      { reversedOn: '2026-11-24' },
+      owner,
+    )
+    expect(await about(invoice.number)).toMatchObject({
+      openCents: 5_950,
+      links: [],
+      proposals: [{ kind: 'receivables' }],
+    })
+  })
+
+  it('somebody entered by hand already is only put to it, and can be let go again', async () => {
+    const invoice = await issued(lang, 7_000)
+
+    await call(
+      'post',
+      '/payments',
+      201,
+      {
+        customerId: lang,
+        amountCents: 8_330,
+        receivedOn: '2026-11-20',
+        shares: [{ documentId: invoice.id, amountCents: 8_330 }],
+      },
+      owner,
+    )
+
+    const before = await balance('1200')
+
+    await send([{ on: '2026-11-21', cents: 8_330, name: 'Lang', purpose: 'Schon erfasst' }])
+
+    const row = await about('Schon erfasst')
+
+    expect(row.proposals).toMatchObject([{ kind: 'recorded', recorded: { label: 'Familie Lang' } }])
+
+    const proposal = row.proposals[0] as Extract<BankProposal, { kind: 'recorded' }>
+
+    // A transaction of another amount is not this payment.
+    await send([{ on: '2026-11-21', cents: 8_331, purpose: 'Ein Cent mehr' }])
+    await call(
+      'post',
+      `/bank/transactions/${(await about('Ein Cent mehr')).id}/links`,
+      422,
+      proposal.recorded,
+    )
+    await call('post', `/bank/transactions/${row.id}/links`, 204, proposal.recorded)
+    expect(await balance('1200')).toBe(before)
+
+    const [link] = (await about('Schon erfasst')).links
+
+    expect(link).toMatchObject({ kind: 'payment', made: false })
+    // Put to one transaction, it is proposed to no other.
+    await send([{ on: '2026-11-22', cents: 8_330, purpose: 'Noch einmal' }])
+    expect((await about('Noch einmal')).proposals).toEqual([])
+    await call('delete', `/bank/transactions/${row.id}/links/${link?.id ?? ''}`, 204)
+    expect((await about('Schon erfasst')).openCents).toBe(8_330)
+  })
+})
+
+describe('what is not to be shown or not booked any more', () => {
+  it('names no customer who is restricted, and none of what the bank said about them', async () => {
+    const { id } = await about('Schon erfasst')
+
+    // What the transaction before was put to is booked as a payment of Lang.
+    const row = (await bank()).transactions.find((each) =>
+      each.links.some((link) => link.label === 'Familie Berg'),
+    )
+
+    expect(row).toMatchObject({
+      partnerName: 'Thomas Berg',
+      partnerIban: 'DE89370400440532013000',
+      purpose: expect.stringContaining('Rg ') as string,
+    })
+
+    await admin.query(
+      `begin; set local app.user_id = 'test';
+       insert into erasure_requests (tenant_id, customer_id, received_on, channel, status, restricted_at, answer_due_on)
+         values ('${north.id}', '${berg}', '2026-11-24', 'email', 'restricted', now(), '2026-12-24');
+       commit;`,
+    )
+
+    const shown = (await bank()).transactions
+
+    expect(shown.find((each) => each.id === row?.id)).toMatchObject({
+      partnerName: null,
+      partnerIban: null,
+      purpose: '',
+    })
+    expect(JSON.stringify(shown)).not.toContain('Familie Berg')
+    expect(shown.find((each) => each.id === id)).toBeDefined()
+    await admin.query('delete from erasure_requests where customer_id = $1', [berg])
+  })
+
+  it('is refused with a sentence where a request brings nothing along', async () => {
+    const { id } = await about('Ein Cent mehr')
+    const [account] = (await bank()).accounts
+
+    for (const [method, path] of [
+      ['post', `/bank/transactions/${id}/receivables`],
+      ['post', `/bank/transactions/${id}/payables`],
+      ['post', `/bank/transactions/${id}/booking`],
+      ['post', `/bank/transactions/${id}/links`],
+      ['patch', `/bank/accounts/${account?.id ?? ''}`],
+    ] as const) {
+      const answer = await request(app.getHttpServer())
+        [method](path)
+        .set('x-test-identity', bookkeeping)
+
+      expect([path, answer.status]).toEqual([path, 422])
+    }
+  })
+
+  it('proposes no refund that was reversed with its payment', async () => {
+    const payment = newId<'payment'>()
+
+    await admin.query(
+      `insert into payments (id, tenant_id, customer_id, amount_cents, received_on, journal)
+         values ($1, $2, $3, 3300, '2026-11-20', 'outside')`,
+      [payment, north.id, lang],
+    )
+    await admin.query(
+      `insert into payment_allocations (tenant_id, payment_id, kind, amount_cents, allocated_on)
+         values ($1, $2, 'refund', 3300, '2026-11-21')`,
+      [north.id, payment],
+    )
+    await send([{ on: '2026-11-21', cents: -3_300, purpose: 'Rückzahlung Lang' }])
+    expect((await about('Rückzahlung Lang')).proposals).toMatchObject([{ kind: 'recorded' }])
+    await admin.query(
+      "update payments set reversed_on = '2026-11-22', reversed_at = now() where id = $1",
+      [payment],
+    )
+    expect((await about('Rückzahlung Lang')).proposals).toEqual([])
+  })
+
+  it('says who was faster where two put the same payment to a transaction at once', async () => {
+    const payment = newId<'payment'>()
+
+    await admin.query(
+      `insert into payments (id, tenant_id, customer_id, amount_cents, received_on, journal)
+         values ($1, $2, $3, 4400, '2026-11-20', 'outside')`,
+      [payment, north.id, lang],
+    )
+    await send([
+      { on: '2026-11-20', cents: 4_400, purpose: 'Doppelt eins' },
+      { on: '2026-11-20', cents: 4_400, purpose: 'Doppelt zwei' },
+    ])
+
+    const rows = [await about('Doppelt eins'), await about('Doppelt zwei')]
+    const answers = await Promise.all(
+      rows.map((row) =>
+        request(app.getHttpServer())
+          .post(`/bank/transactions/${row.id}/links`)
+          .set('x-test-identity', bookkeeping)
+          .send({ kind: 'payment', id: payment }),
+      ),
+    )
+    const [won, lost] = answers.toSorted((left, right) => left.status - right.status)
+
+    expect([won?.status, lost?.status]).toEqual([204, 422])
+    expect((lost?.body as Body).message).toMatch(/anderen Umsatz zugeordnet|passt nicht mehr/)
+  })
+})
+
+describe('money that went out', () => {
+  it('pays the invoice of a supplier, and more than the transaction has it pays not', async () => {
+    const id = await approved('RG-88123', 10_000)
+
+    await send([{ on: '2026-11-20', cents: -11_900, name: 'Müller', purpose: 'RG-88123' }])
+
+    const row = await about('RG-88123')
+
+    expect(row.proposals).toMatchObject([{ kind: 'payables', payments: [{ invoiceId: id }] }])
+
+    const before = await balance('1200')
+    const other = await approved('RG-88124', 10_000)
+
+    await call('post', `/bank/transactions/${row.id}/payables`, 422, {
+      payments: [
+        { invoiceId: id, amountCents: 11_900 },
+        { invoiceId: other, amountCents: 100 },
+      ],
+    })
+    expect(await balance('1200')).toBe(before)
+
+    const received = await call('post', `/bank/transactions/${row.id}/receivables`, 422, {
+      customerId: berg,
+      shares: [],
+    })
+
+    expect(received['message']).toBe('Geld, das hinausging, ist keine Zahlung eines Kunden.')
+    await call('post', `/bank/transactions/${row.id}/payables`, 204, row.proposals[0] as never)
+    expect(await balance('1200')).toBe(before - 11_900)
+    expect(await call('get', `/incoming-invoices/${id}`, 200, {}, owner)).toMatchObject({
+      openCents: 0,
+    })
+
+    // Booked in part, what is left over is still to be booked, and not set aside.
+    await send([{ on: '2026-11-21', cents: -12_000, name: 'Müller', purpose: 'Zu viel' }])
+
+    const much = await about('Zu viel')
+
+    await call('post', `/bank/transactions/${much.id}/payables`, 204, {
+      payments: [{ invoiceId: other, amountCents: 11_900 }],
+    })
+    expect((await about('Zu viel')).openCents).toBe(-100)
+    await call('put', `/bank/transactions/${much.id}/ignored`, 422)
+  })
+
+  it('pays several invoices without a circle with somebody who pays one of them', async () => {
+    const first = await approved('RG-90001', 10_000)
+    const second = await approved('RG-90002', 10_000)
+
+    await send([{ on: '2026-11-21', cents: -23_800, name: 'Müller', purpose: 'Sammelzahlung' }])
+
+    const row = await about('Sammelzahlung')
+    const paying = await admin.connect()
+
+    try {
+      // As a payment goes: it holds its invoice, and then writes, which takes the chain of the log.
+      await paying.query('begin')
+      await paying.query("select set_config('app.tenant_id', $1, true)", [north.id])
+      await paying.query('select id from incoming_invoices where id = $1 for update', [second])
+
+      const beside = call('post', `/bank/transactions/${row.id}/payables`, 204, {
+        payments: [
+          { invoiceId: first, amountCents: 11_900 },
+          { invoiceId: second, amountCents: 11_900 },
+        ],
+      })
+
+      await waitingFor(admin, paying, beside)
+      await paying.query('select file_naming_lock($1)', [north.id])
+      await paying.query('commit')
+      await beside
+    } finally {
+      await paying.query('rollback')
+      paying.release()
+    }
+  })
+
+  it('goes on an account, and a rule of the business proposes the same the next time', async () => {
+    const row = await about('Kontoführung November')
+    const before = await balance('1200')
+
+    await call('post', `/bank/transactions/${row.id}/booking`, 422, {
+      account: '1200',
+      text: 'Bank',
+    })
+    await call('post', `/bank/transactions/${row.id}/booking`, 422, {
+      account: '1400',
+      text: 'Nein',
+    })
+    await call('post', `/bank/transactions/${row.id}/booking`, 422, {
+      account: '4970',
+      text: 'Kontoführung',
+      remember: 'ab',
+    })
+    // Refused with its rule, it booked nothing either.
+    expect(await balance('4970')).toBe(0)
+    await call('post', `/bank/transactions/${row.id}/booking`, 204, {
+      account: '4970',
+      text: 'Kontoführung',
+      remember: 'Kontoführung',
+    })
+    expect([await balance('4970'), await balance('1200')]).toEqual([890, before - 890])
+    await send([{ ...fee, on: '2026-11-23', purpose: 'KONTOFÜHRUNG DEZEMBER' }])
+    expect((await about('DEZEMBER')).proposals).toEqual([
+      {
+        kind: 'account',
+        account: '4970',
+        text: 'Kontoführung',
+        reason: 'Regel „Kontoführung“',
+        exact: true,
+      },
+    ])
+
+    const { rules } = await bank()
+
+    await call('delete', `/bank/rules/${rules[0]?.id ?? ''}`, 204)
+    expect((await about('DEZEMBER')).proposals).toEqual([])
+  })
+
+  it('counts in the year the money moved, also once its month is closed (#341)', async () => {
+    const expenses = async () => {
+      const { statement } = (await call('get', '/income-statements/2026', 200, {}, owner)) as {
+        statement: { expenseCents: number }
+      }
+
+      return statement.expenseCents
+    }
+    const before = await expenses()
+
+    await send([{ on: '2025-12-30', cents: -4_200, name: 'Bank', purpose: 'Jahresgebühr 2025' }])
+    await admin.query(
+      'insert into journal_periods (tenant_id, year, month) values ($1, 2025, 12)',
+      [north.id],
+    )
+
+    const row = await about('Jahresgebühr 2025')
+
+    await call('post', `/bank/transactions/${row.id}/booking`, 204, {
+      account: '4970',
+      text: 'Jahresgebühr',
+    })
+
+    const { rows } = await admin.query<{ booked: string; day: string }>(
+      "select booked_on::text as booked, document_date::text as day from journal_entries where tenant_id = $1 and text = 'Jahresgebühr'",
+      [north.id],
+    )
+
+    expect(rows).toEqual([{ booked: '2026-01-01', day: '2025-12-30' }])
+    expect(await expenses()).toBe(before)
+
+    // And of this year it counts once, whichever month took it.
+    await send([{ on: '2026-01-20', cents: -1_300, name: 'Bank', purpose: 'Gebühr Januar' }])
+    await admin.query('insert into journal_periods (tenant_id, year, month) values ($1, 2026, 1)', [
+      north.id,
+    ])
+
+    const january = await about('Gebühr Januar')
+
+    await call('post', `/bank/transactions/${january.id}/booking`, 204, {
+      account: '4970',
+      text: 'Gebühr',
+    })
+    expect(await expenses()).toBe(before + 1_300)
+  })
+
+  it('may book nothing at all, such as a transfer to another account of the business', async () => {
+    const row = await about('Porto')
+
+    await call('put', `/bank/transactions/${row.id}/ignored`, 204)
+    expect(await about('Porto')).toMatchObject({ ignored: true, openCents: 0 })
+    expect((await bank('open')).transactions.map((each) => each.purpose)).not.toContain('Porto')
+    await call('post', `/bank/transactions/${row.id}/booking`, 422, {
+      account: '4970',
+      text: 'Porto',
+    })
+    await call('delete', `/bank/transactions/${row.id}/ignored`, 204)
+    expect(await about('Porto')).toMatchObject({ ignored: false, openCents: -890 })
+  })
+})
+
+describe('who may', () => {
+  it('see and book the bank: the owner and the bookkeeping, not the office', async () => {
+    const { id } = await about('Porto')
+
+    await call('get', '/bank', 200, {}, owner)
+    await call('get', '/bank', 403, {}, office)
+    await send([fee], office, 403)
+    // Whoever only reads the books sees the bank, and books nothing.
+    await call('get', '/bank', 200, {}, reader)
+    await send([fee], reader, 403)
+
+    for (const [method, path] of [
+      ['post', `transactions/${id}/receivables`],
+      ['post', `transactions/${id}/payables`],
+      ['post', `transactions/${id}/booking`],
+      ['post', `transactions/${id}/links`],
+      ['put', `transactions/${id}/ignored`],
+      ['delete', `transactions/${id}/ignored`],
+      ['delete', `transactions/${id}/links/${id}`],
+      ['delete', `rules/${id}`],
+      ['patch', `accounts/${id}`],
+    ] as const) {
+      await call(method, `/bank/${path}`, 403, {}, office)
+      await call(method, `/bank/${path}`, 403, {}, reader)
+    }
+  })
+
+  it('sees nothing of another business, and books nothing there', async () => {
+    const { id } = await about('Porto')
+
+    expect(await bank('all', elsewhere)).toMatchObject({ accounts: [], transactions: [], total: 0 })
+    await call(
+      'post',
+      `/bank/transactions/${id}/booking`,
+      422,
+      { account: '4970', text: 'Fremd' },
+      elsewhere,
+    )
+    await call('put', `/bank/transactions/${id}/ignored`, 422, {}, elsewhere)
+    // The same file is read in there as well, as a statement of its own.
+    expect(await send([fee], elsewhere)).toEqual({ added: 1, known: 0 })
+  })
+})

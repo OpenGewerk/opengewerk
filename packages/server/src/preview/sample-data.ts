@@ -13,6 +13,7 @@ import {
 import { inForce, shippedStateLaw } from '@opengewerk/domain/state-duty'
 import { newId } from '@opengewerk/platform-server'
 
+import { type CamtEntry, camtStatement } from '../bank/test-camt.js'
 import { ublCreditNote, ublInvoice } from '../purchase/test-received.js'
 import { previewColleagues, previewUser } from './preview-database.js'
 
@@ -44,9 +45,9 @@ async function send(base: string, method: string, path: string, body?: unknown):
   return answer
 }
 
-/** An e-invoice as the office takes one in, the file itself with its name (#337). */
-async function receivedInvoice(base: string, name: string, xml: string): Promise<string> {
-  const response = await fetch(new URL('/received-invoices', base), {
+/** A file the office reads in, as its bytes with its name. */
+async function takenIn(base: string, path: string, name: string, xml: string): Promise<Answer> {
+  const response = await fetch(new URL(path, base), {
     method: 'POST',
     headers: {
       'Content-Type': 'application/octet-stream',
@@ -56,10 +57,15 @@ async function receivedInvoice(base: string, name: string, xml: string): Promise
   })
 
   if (!response.ok) {
-    throw new Error(`The sample data broke at POST /received-invoices: ${String(response.status)}`)
+    throw new Error(`The sample data broke at POST ${path}: ${String(response.status)}`)
   }
 
-  return idOf((await response.json()) as Answer)
+  return (await response.json()) as Answer
+}
+
+/** An e-invoice as the office takes one in (#337). */
+async function receivedInvoice(base: string, name: string, xml: string): Promise<string> {
+  return idOf(await takenIn(base, '/received-invoices', name, xml))
 }
 
 /**
@@ -1659,6 +1665,89 @@ export async function plantSampleData(base: string, today: IsoDate): Promise<voi
   await plantByHand(base, today)
   // Last, because a return that was handed in closes its month.
   await plantVatReturns(base, today)
+  await plantWages(base, today, renewal)
+  await plantBank(base, today)
+}
+
+/**
+ * The bank account of the board "Bank" (#333): a statement with one transaction
+ * for each way the office books one, with the numbers and the open amounts the
+ * preview has by now. The fee of last month is booked and left a rule, so the
+ * fee of this one is proposed.
+ */
+async function plantBank(base: string, today: IsoDate): Promise<void> {
+  const iban = 'DE02120300000000202051'
+  const { invoices } = (await send(base, 'GET', '/payments/open-items')) as unknown as {
+    invoices: { number: string; customerName: string; openCents: number }[]
+  }
+  const owed = (await send(base, 'GET', '/incoming-invoices/proposal')) as unknown as {
+    number: string
+    supplierName: string
+    openCents: number
+    creditNote: boolean
+  }[]
+  const on = (daysAgo: number) => addDays(today, -daysAgo)
+  const [first, second] = invoices
+  const bill = owed.find((each) => !each.creditNote)
+  const fee = (daysAgo: number): CamtEntry => ({
+    on: on(daysAgo),
+    cents: -1_290,
+    purpose: 'Entgelt für Kontoführung',
+  })
+  const read = (entries: readonly CamtEntry[]) =>
+    takenIn(base, '/bank/statements', 'Kontoauszug.xml', camtStatement(iban, entries))
+
+  await read([fee(33)])
+
+  const { transactions } = (await send(base, 'GET', '/bank?show=open&page=0')) as unknown as {
+    transactions: { id: string }[]
+  }
+
+  await send(base, 'POST', `/bank/transactions/${transactions[0]?.id ?? ''}/booking`, {
+    account: '4970',
+    text: 'Kontoführung',
+    remember: 'Kontoführung',
+  })
+  await read([
+    ...(first === undefined
+      ? []
+      : [
+          {
+            on: on(1),
+            cents: first.openCents,
+            name: first.customerName,
+            iban: 'DE89370400440532013000',
+            purpose: `Rechnung ${first.number}`,
+          },
+        ]),
+    ...(second === undefined
+      ? []
+      : [
+          {
+            on: on(1),
+            cents: second.openCents,
+            name: 'Immobilien Schneider',
+            purpose: 'Danke für die schnelle Arbeit',
+          },
+        ]),
+    ...(bill === undefined
+      ? []
+      : [
+          {
+            on: on(2),
+            cents: -bill.openCents,
+            name: bill.supplierName,
+            purpose: `RG ${bill.number}`,
+          },
+        ]),
+    fee(3),
+    {
+      on: on(4),
+      cents: -64_000,
+      name: 'Finanzkasse Musterstadt',
+      purpose: 'Einkommensteuer Vorauszahlung',
+    },
+  ])
 }
 
 /**
@@ -2341,6 +2430,99 @@ async function plantAppointments(
     exdates: [addDays(monday, 14)],
     userIds: [lena],
   })
+}
+
+/**
+ * A month of wages (#347) for the board "Lohnvorbereitung": what the business
+ * pays on top, and in the month that is over a call on a Saturday night that
+ * went on past midnight, and two nights of the preview's own account away.
+ */
+async function plantWages(base: string, today: IsoDate, jobId: string): Promise<void> {
+  const first = addDays(`${today.slice(0, 7)}-01` as IsoDate, -20).slice(0, 7)
+  const weekdayOf = (on: IsoDate) => new Date(`${on}T00:00:00Z`).getUTCDay()
+  const nth = (weekday: number, from: number): IsoDate => {
+    let on = addDays(`${first}-01` as IsoDate, from)
+
+    while (weekdayOf(on) !== weekday) {
+      on = addDays(on, 1)
+    }
+
+    return on
+  }
+
+  for (const [key, value] of [
+    ['wage.night_basis_points', 2_500],
+    ['wage.night_late_basis_points', 4_000],
+    ['wage.sunday_basis_points', 5_000],
+    ['wage.holiday_basis_points', 12_500],
+    ['wage.high_holiday_basis_points', 15_000],
+    ['wage.away_day_cents', 1_000],
+    ['wage.away_night_cents', 3_000],
+  ] as const) {
+    await send(base, 'POST', '/settings/parameters', { key, from: `${first}-01`, value })
+  }
+
+  const saturday = nth(6, 7)
+  const values = {
+    kind: 'work',
+    jobId,
+    startedAt: berlinInstant(saturday, 20 * 60 + 30).toISOString(),
+    endedAt: berlinInstant(addDays(saturday, 1), 2 * 60).toISOString(),
+  }
+
+  const recorded = await send(base, 'POST', '/sync', {
+    deviceId: 'vorschau-telefon',
+    operations: [
+      {
+        id: newId<'operation'>(),
+        entity: 'time_entries',
+        recordId: newId<'time-entry'>(),
+        kind: 'create',
+        baseVersion: null,
+        patches: Object.entries(values).map(([field, to]) => ({ field, from: null, to })),
+        recordedAt: new Date().toISOString(),
+      },
+    ],
+  })
+
+  if ((recorded['receipts'] as { outcome?: string }[] | undefined)?.[0]?.outcome !== 'applied') {
+    throw new Error(`The sample night was not taken: ${JSON.stringify(recorded)}`)
+  }
+
+  const own = (
+    (await send(base, 'GET', '/people')) as unknown as { id: string; name: string }[]
+  ).find((person) => person.name === 'Anna Weber')
+
+  for (const night of [nth(2, 14), addDays(nth(2, 14), 1)]) {
+    await send(base, 'PUT', `/wages/people/${own?.id ?? ''}/nights/${night}`, {})
+  }
+
+  // What the payroll program knows the business by (#348); one number is missing on purpose.
+  await send(base, 'PUT', '/payroll/settings', {
+    program: 'lodas',
+    adviserNumber: 28547,
+    clientNumber: 17,
+    wageTypes: {
+      work: 440,
+      overtime: 441,
+      vacation: 450,
+      sickness: 451,
+      public_holiday: 452,
+      night: 460,
+      night_late: 461,
+      sunday: 462,
+      allowance_free: 470,
+    },
+  })
+
+  for (const [index, person] of (
+    (await send(base, 'GET', '/people')) as unknown as { id: string; name: string }[]
+  ).entries()) {
+    await send(base, 'PUT', `/payroll/people/${person.id}`, {
+      personnelNumber: 1001 + index,
+      salaried: person.name === 'Britta Kohm',
+    })
+  }
 }
 
 /**

@@ -71,6 +71,9 @@ import { IncomingInvoicesController } from './incoming-invoices.controller.js'
 import { IncomeStatementsController } from './income-statements.controller.js'
 import { MonthlyAnalysesController } from './monthly-analyses.controller.js'
 import { VatReturnsController } from './vat-returns.controller.js'
+import { BankController } from './bank.controller.js'
+import { PayrollController } from './payroll.controller.js'
+import { WagesController } from './wages.controller.js'
 import { ReceivedInvoicesController } from './received-invoices.controller.js'
 import { OpenPaymentsController, PaymentsController } from './payments.controller.js'
 import { DocumentLinesController, DocumentTotalsController } from './document-lines.controller.js'
@@ -413,6 +416,9 @@ export class ApiModule {
         IncomeStatementsController,
         MonthlyAnalysesController,
         VatReturnsController,
+        WagesController,
+        PayrollController,
+        BankController,
         ...syncing.controllers,
         SettingsController,
         ReportFieldsController,

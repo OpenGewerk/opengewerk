@@ -353,6 +353,8 @@ describe('what each entry hands to the foundation', () => {
       'mahnwesen',
       'aufschlag',
       'notdienst',
+      'lohnzuschlaege',
+      'lohnabrechnung',
       'tags',
       'fristen',
       'feiertage',

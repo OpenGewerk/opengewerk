@@ -138,11 +138,11 @@ export function localHolidaysOf(rules: RuleSet, state: FederalState): readonly L
 }
 
 /**
- * Whether a day is a public holiday where the business is: one of its
- * holidays, or a Sunday in a state where every Sunday is one. The days of a
- * year are worked out once and kept, because leave asks about every day.
+ * Whether a day is one of the holidays where the business is, without the
+ * Sundays a state has as holidays too: for the wages those are Sundays. The
+ * days of a year are worked out once and kept, because it is asked for every day.
  */
-export function holidayCalendar(rules: RuleSet, setting: HolidaySetting): (on: IsoDate) => boolean {
+export function feastCalendar(rules: RuleSet, setting: HolidaySetting): (on: IsoDate) => boolean {
   const years = new Map<number, ReadonlySet<IsoDate>>()
 
   return (on) => {
@@ -154,7 +154,19 @@ export function holidayCalendar(rules: RuleSet, setting: HolidaySetting): (on: I
       years.set(year, days)
     }
 
-    if (days.has(on)) {
+    return days.has(on)
+  }
+}
+
+/**
+ * Whether a day is a public holiday where the business is: one of its
+ * holidays, or a Sunday in a state where every Sunday is one.
+ */
+export function holidayCalendar(rules: RuleSet, setting: HolidaySetting): (on: IsoDate) => boolean {
+  const isFeast = feastCalendar(rules, setting)
+
+  return (on) => {
+    if (isFeast(on)) {
       return true
     }
 

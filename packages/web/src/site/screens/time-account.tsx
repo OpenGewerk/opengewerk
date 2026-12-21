@@ -12,7 +12,13 @@ import { SiteLink, SiteScreen, SiteText } from '@opengewerk/platform-web/site'
 import { RequestRefused } from '@opengewerk/platform-web/sync'
 import { useQuery } from '@tanstack/react-query'
 
-import { countedText, countingText, monthsOf, weekBalanceText } from '../../app/time-account.js'
+import {
+  countedText,
+  countingText,
+  monthsOf,
+  paidOutText,
+  weekBalanceText,
+} from '../../app/time-account.js'
 import { ownTimeAccount, type TimeAccount } from '../../session/time-account.js'
 import { SiteHeader } from '../header.js'
 
@@ -258,7 +264,7 @@ export function OwnTimeAccount() {
                 <Line
                   key={row.label}
                   title={row.label}
-                  sub={`Soll ${hoursText(row.targetMinutes)} · Ist ${hoursText(row.workedMinutes)}`}
+                  sub={`Soll ${hoursText(row.targetMinutes)} · Ist ${hoursText(row.workedMinutes)}${paidOutText(row)}`}
                   right={balanceText(row.balanceMinutes)}
                   short={row.balanceMinutes < 0}
                 />

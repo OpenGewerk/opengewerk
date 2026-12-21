@@ -141,6 +141,9 @@ async function kraft(withLaterYears = true): Promise<Fixture> {
      insert into working_times (tenant_id, person_id, valid_from, monday_minutes, tuesday_minutes)
        values ('${north}', '${id}', '${String(oldYear - 3)}-03-01', 480, 480);
      insert into person_work_states (tenant_id, person_id, state) values ('${north}', '${id}', 'DE-NW');
+     insert into nights_away (tenant_id, person_id, night_of, created_at)
+       values ('${north}', '${id}', '${String(oldYear)}-05-04', '${String(oldYear)}-05-05 09:00+02');
+     insert into payroll_people (tenant_id, person_id, personnel_number) values ('${north}', '${id}', 4711);
      insert into files (tenant_id, sha256, size_bytes, media_type)
        values ('${north}', '${certificate}', 12, 'application/pdf'),
               ('${north}', '${earlierCertificate}', 12, 'application/pdf');
@@ -181,6 +184,7 @@ async function kraft(withLaterYears = true): Promise<Fixture> {
      set local session_replication_role = replica;
      update absences set updated_at = created_at where person_id = '${id}';
      update leave_entitlements set updated_at = created_at where person_id = '${id}';
+     update nights_away set updated_at = created_at where person_id = '${id}';
      update time_entries set updated_at = created_at where tenant_id = '${north}' and user_id = 'kurt';
      update on_call_shifts set updated_at = created_at where tenant_id = '${north}' and user_id = 'kurt';
      commit;`,
@@ -406,7 +410,8 @@ beforeEach(async () => {
      delete from deadlines; delete from tasks; delete from time_entries; delete from on_call_shifts;
      delete from absences; delete from leave_entitlements; delete from location_consents;
      delete from replaced_certificates; delete from qualifications; delete from working_times;
-     delete from person_work_states; delete from people; delete from files;
+     delete from person_work_states; delete from nights_away; delete from payroll_people;
+     delete from overtime_payouts; delete from payroll_lines; delete from payroll_exports; delete from people; delete from files;
      delete from document_snapshots; delete from documents; delete from customers;
      delete from article_imports; delete from suppliers;
      commit;`,
@@ -2533,6 +2538,81 @@ describe('the file of somebody who left', () => {
     expect(
       await count(`select count(*) as n from files where sha256 = $1`, [dennis.earlierCertificate]),
     ).toBe(1)
+  })
+
+  it('takes out of the log what went before it: a month taken back, a payout and a night taken out again (#348)', async () => {
+    const dennis = await kraft(false)
+    const rows = { old: newId<'person'>(), other: newId<'person'>() }
+    // As the application does it, with the log: written, and gone again.
+    const passing = async (key: string, year: number) => {
+      await admin.query(
+        `insert into payroll_exports (id, tenant_id, month, settings) values ($1, $2, $3, '{}')`,
+        [key, north, `${String(year)}-03-01`],
+      )
+      await admin.query(
+        `insert into payroll_lines (id, tenant_id, export_id, person_id, for_month, kind, on_day, minutes, count, salaried, personnel_number)
+           values ($1, $2, $1, $3, $4, 'sickness', $5, 480, 1, false, 4711)`,
+        [key, north, dennis.person, `${String(year)}-03-01`, `${String(year)}-03-09`],
+      )
+      await admin.query(
+        'insert into overtime_payouts (id, tenant_id, person_id, month, minutes) values ($1, $2, $3, $4, 90)',
+        [key, north, dennis.person, `${String(year)}-03-01`],
+      )
+      await admin.query(
+        'insert into nights_away (id, tenant_id, person_id, night_of) values ($1, $2, $3, $4)',
+        [key, north, dennis.person, `${String(year)}-03-10`],
+      )
+
+      // In one transaction, as the application takes a month back: a line goes only with it.
+      const client = await admin.connect()
+
+      try {
+        await client.query('begin')
+
+        for (const table of [
+          'payroll_lines',
+          'payroll_exports',
+          'overtime_payouts',
+          'nights_away',
+        ]) {
+          await client.query(`delete from ${table} where id = $1`, [key])
+        }
+
+        await client.query('commit')
+      } finally {
+        client.release()
+      }
+    }
+    // By table, so that none covers for another.
+    const said = async (key: string) => {
+      const { rows: found } = await admin.query<{ table_name: string; n: number }>(
+        `select table_name, count(*)::int as n from audit_entries
+          where table_name in ('payroll_lines', 'overtime_payouts', 'nights_away') and record_id = $1
+            and (old_value is not null or new_value is not null)
+          group by table_name order by table_name`,
+        [key],
+      )
+
+      return found
+    }
+
+    await passing(rows.old, oldYear)
+    // Of a year nothing is left of, so that it is never due itself.
+    await passing(rows.other, oldYear - 1)
+
+    const other = await said(rows.other)
+
+    expect(await said(rows.old)).toHaveLength(3)
+    expect(other).toHaveLength(3)
+
+    await pass()
+    await erase('staff_year', [staffYearKey(dennis.person, oldYear)]).expect(201)
+    expect(await said(rows.old)).toEqual([])
+    expect(await said(rows.other)).toEqual(other)
+
+    await pass()
+    await erase('person', [dennis.person]).expect(201)
+    expect(await said(rows.other)).toEqual([])
   })
 
   it('loses the name with the last year, and with it the answer about the place and the name of the account; nothing of the person is left', async () => {
