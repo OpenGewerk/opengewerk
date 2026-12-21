@@ -416,6 +416,28 @@ describe('somebody who left', () => {
     expect(person?.balanceMinutes).toBe(0)
   })
 
+  it('of somebody who left keep a month that went out with only their change, without their number of today', async () => {
+    const of = await business({ from: '2026-09-28' })
+
+    await of.worked('2026-09-28 08:00', '2026-09-28 16:00')
+    await left(of, '2026-09-30')
+    await of.out('2026-09')
+    // A sickness entered late: October tells it, and nothing else of the person.
+    await of.absent('sickness', '2026-09-29')
+    await of.out('2026-10')
+
+    const name = 'LODAS_17_2026-10.txt'
+    const before = await of.file('2026-10', name)
+
+    // Its change to September, under the number it went out with.
+    expect(before.filter((line) => line.includes(';01.09.2026;1001;'))).not.toEqual([])
+
+    // The number goes from the file of today; the handover keeps the one it went out with.
+    await of.call('put', `/payroll/people/${of.person}`, 204, { personnelNumber: null })
+    expect((await of.month('2026-10')).gaps).toEqual([])
+    expect(await of.file('2026-10', name)).toEqual(before)
+  })
+
   it('before the first month that went out takes all of it back, and the month stays', async () => {
     const of = await business()
 
