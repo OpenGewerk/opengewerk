@@ -629,7 +629,7 @@ Mit #348.
 
 Mit #347.
 
-- Präzisiert: Zuschläge, Auslöse und Verpflegungsmehraufwand (4.4). Festgelegt ist, woraus sie entstehen, dass der Betrieb die Höhe einstellt und das Regelpaket nur sagt, was steuerfrei bleibt, dass ein Tag auswärts an den Einträgen mit Auftrag hängt dass der Betrieb je Person festlegt, ob er ihre erste Tätigkeitsstätte ist, dass es die Auslöse ohne Übernachtung wie die Pauschale erst ab mehr als acht Stunden auswärts gibt und dass an einem Feiertag, der auf einen Sonntag fällt, der höhere der beiden Zuschläge zählt.
+- Präzisiert: Zuschläge, Auslöse und Verpflegungsmehraufwand (4.4). Festgelegt ist, woraus sie entstehen, dass der Betrieb die Höhe einstellt und das Regelpaket nur sagt, was steuerfrei bleibt, dass ein Tag auswärts an den Einträgen mit Auftrag hängt, dass der Betrieb je Person festlegt, ob er ihre erste Tätigkeitsstätte ist, dass es die Auslöse ohne Übernachtung wie die Pauschale erst ab mehr als acht Stunden auswärts gibt und dass an einem Feiertag, der auf einen Sonntag fällt, der höhere der beiden Zuschläge zählt.
 
 ## Änderungsprotokoll v2.119 → v2.120
 

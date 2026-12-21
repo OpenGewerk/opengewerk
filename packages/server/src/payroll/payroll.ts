@@ -76,6 +76,9 @@ const longAgo = 'Dieser Monat ist zu lange her. Übergeben wird ab dem Januar de
 const tooLongAgo = (month: string, today: IsoDate): boolean =>
   Number(month.slice(0, 4)) < Number(today.slice(0, 4)) - 1
 
+const sicknessGone =
+  'Dieser Monat begann vor mehr als einem Jahr. Krankheiten daraus können nach dem Löschkonzept schon gelöscht sein, ihre Stunden stehen dann als Arbeitszeit darin. Bitte vor der Übergabe prüfen.'
+
 const firstDay = (month: string): IsoDate => `${month}-01` as IsoDate
 
 /**
@@ -536,11 +539,12 @@ async function workedOut(tx: TenantTransaction, month: string, today: IsoDate): 
         return rows.length === 0 ? [] : [{ rows, settings: each.settings }]
       })
     // The numbers it went out under, for a note where they are others now: one of
-    // several that is not today's, wherever it was told under it.
+    // several that is not today's, wherever it was told under it. A table goes
+    // out without any, and that is no number to tell of.
     const wentOutWithOf = (of: string) => {
       const told = toldFor(of)
-      const notNow = <T>(values: readonly T[], now: T): T | null =>
-        values.find((each) => each !== now) ?? values[0] ?? null
+      const notNow = (values: readonly (number | null)[], now: number | null) =>
+        values.find((each) => each !== null && each !== now) ?? now
 
       return told.length === 0
         ? undefined
@@ -564,37 +568,36 @@ async function workedOut(tx: TenantTransaction, month: string, today: IsoDate): 
     // under today's, or where there is none any more under the one of its month.
     const wageTypesOf = (of: string): WageTypes => {
       const types: Partial<Record<(typeof payrollKinds)[number], number>> = {}
-      const ofMonth = exports.find((each) => each.month === firstDay(of))?.settings
-      const say = (then: PayrollSettings, kinds: readonly (typeof payrollKinds)[number][]) => {
-        for (const kind of then.program === settings?.program ? kinds : []) {
-          const number = types[kind] ?? then.wageTypes[kind]
-
-          if (number !== undefined) {
-            types[kind] = number
-          }
+      const same = (then: PayrollSettings) => then.program === settings?.program
+      const ofMonth =
+        exports.find((each) => each.month === firstDay(of) && same(each.settings))?.settings
+          .wageTypes ?? {}
+      const say = (kind: (typeof payrollKinds)[number], number: number | undefined) => {
+        if (types[kind] === undefined && number !== undefined) {
+          types[kind] = number
         }
       }
 
-      for (const told of toldFor(of)) {
-        say(
-          told.settings,
-          linesIn(told.rows).map((own) => own.kind),
-        )
+      for (const told of toldFor(of).filter((each) => same(each.settings))) {
+        for (const { kind } of linesIn(told.rows)) {
+          // A change without a number of its own went out under the one of the month, too.
+          say(kind, told.settings.wageTypes[kind] ?? ofMonth[kind])
+        }
       }
 
-      if (ofMonth !== undefined) {
-        say(
-          ofMonth,
-          payrollKinds.filter((kind) => settings?.wageTypes[kind] === undefined),
-        )
+      for (const kind of payrollKinds) {
+        if (settings?.wageTypes[kind] === undefined) {
+          say(kind, ofMonth[kind])
+        }
       }
 
       return types
     }
-    // What went out with this month stands as it went out, whatever came after.
+    // What went out with this month stands as it went out, whatever came after. Of a
+    // file that is deleted nothing is left to compare with, and nothing is taken back.
     const corrections =
       own === undefined
-        ? before.flatMap((of) => {
+        ? (member.deletedAt === null ? before : []).flatMap((of) => {
             const now = linesFor(of)
             const lines = correctionOf(now, linesIn(deliveredFor(of)))
 
@@ -691,7 +694,9 @@ async function workedOut(tx: TenantTransaction, month: string, today: IsoDate): 
       true,
     here: members
       .filter(
+        // A deleted file is in no month any more: a line of it would keep its name for good.
         (each) =>
+          each.deletedAt === null &&
           (each.joinedOn === null || each.joinedOn <= days.to) &&
           (each.leftOn === null || each.leftOn >= days.from),
       )
@@ -708,7 +713,12 @@ async function workedOut(tx: TenantTransaction, month: string, today: IsoDate): 
         .digest('hex'),
       program: settings?.program ?? null,
       gaps: payrollGaps(settings, listed),
-      notes: payrollNotes(settings, listed),
+      notes: [
+        ...(own === undefined && !tooLongAgo(month, today) && !stillTold(days.from, today)
+          ? [sicknessGone]
+          : []),
+        ...payrollNotes(settings, listed),
+      ],
       unfiled,
       blocked:
         own !== undefined

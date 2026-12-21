@@ -184,7 +184,6 @@ async function visitsOf(
   return found
 }
 
-/** The month for everybody with a file and an account, by name. */
 /** The visits of everybody to the sites, read once for many months: up to a day, all of them before it. */
 export type WageVisits = ReadonlyMap<string, readonly SiteVisit[]>
 
@@ -202,6 +201,7 @@ export async function wageVisits(tx: TenantTransaction, until: IsoDate): Promise
   )
 }
 
+/** The month for everybody with a file and an account, by name. */
 export async function wageMonth(
   tx: TenantTransaction,
   month: string,

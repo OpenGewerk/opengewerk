@@ -170,6 +170,27 @@ async function business(
         client.release()
       }
     },
+    /** Leaves the file as the run of the deletion concept does. */
+    async fileGone() {
+      const client = await admin.connect()
+
+      try {
+        await client.query('begin')
+        await client.query('set local session_replication_role = replica')
+
+        for (const table of ['working_times', 'payroll_people']) {
+          await client.query(`delete from ${table} where person_id = $1`, [person])
+        }
+
+        await client.query(
+          'update people set user_id = null, joined_on = null, left_on = null, deleted_at = now() where id = $1',
+          [person],
+        )
+        await client.query('commit')
+      } finally {
+        client.release()
+      }
+    },
     async month(of: string) {
       const answer = (await call('get', `/payroll/months/${of}`, 200)) as unknown as Month
 
@@ -554,6 +575,46 @@ describe('a sickness', () => {
     ])
   })
 
+  it('told of a month that went out as a table names no number it did not have', async () => {
+    const of = await business()
+    const numbered = (adviserNumber: number, personnelNumber: number | null) =>
+      of
+        .call('put', '/payroll/settings', 204, { ...numbers, adviserNumber })
+        .then(() => of.call('put', `/payroll/people/${of.person}`, 204, { personnelNumber }))
+
+    await of.call('put', '/payroll/settings', 204, { program: 'csv', wageTypes: {} })
+    await of.call('put', `/payroll/people/${of.person}`, 204, { personnelNumber: null })
+    await of.out('2026-09')
+    await numbered(28_547, 1_001)
+    await of.absent('vacation', '2026-09-08')
+    expect((await of.month('2026-10')).notes).toEqual([])
+    // And what it was told under later is not hidden by that.
+    await of.out('2026-10')
+    await numbered(99_999, 1_002)
+    await of.absent('vacation', '2026-09-09')
+    expect((await of.month('2026-11')).notes).toEqual([
+      'Für 09/2026 ging Jonas Monteur schon unter der Personalnummer 1001 hinaus, heute gilt 1002. Der Nachtrag steht unter der heutigen, bitte der Kanzlei dazu sagen.',
+      '09/2026 ging an Beraternummer 28547 und Mandantennummer 17. Sein Nachtrag steht unter den heutigen Nummern, bitte der Kanzlei dazu sagen.',
+    ])
+  })
+
+  it('of a file that is deleted there are none, nor a line that keeps its name', async () => {
+    const of = await business()
+
+    await of.out('2026-10')
+    await of.fileGone()
+    expect(await of.month('2026-11')).toMatchObject({ people: [], gaps: [] })
+    await of.out('2026-11')
+    expect(
+      (
+        await admin.query<{ on: string }>(
+          'select distinct for_month::text as on from payroll_lines where person_id = $1',
+          [of.person],
+        )
+      ).rows,
+    ).toEqual([{ on: '2026-10-01' }])
+  })
+
   it('taken back is taken back under the number a later change was told under', async () => {
     const of = await business()
     const withVacation = (vacation?: number) =>
@@ -579,6 +640,38 @@ describe('a sickness', () => {
 
     expect(later).toContain('2;01.11.2026;01.09.2026;1001;450;1;-8,00;')
     expect(later.filter((line) => line.includes(';555;'))).toEqual([])
+  })
+
+  it('told under the number of its month, for want of one, is taken back there as well', async () => {
+    const of = await business({ from: '2026-10-26' })
+    const { overtime, ...others } = numbers.wageTypes
+    const payout = (minutes: number, seen: number) =>
+      of.call('put', `/payroll/months/2026-10/people/${of.person}/payout`, 204, { minutes, seen })
+    const later = async (month: string) =>
+      (await of.file(month, `LODAS_17_${month}.txt`)).filter((line) => line.startsWith('2;01.'))
+
+    for (const on of ['26', '27', '28', '29', '30']) {
+      await of.worked(`2026-10-${on} 07:00`, `2026-10-${on} 17:00`)
+    }
+
+    await of.out('2026-10')
+    // No number for overtime any more: the hours paid out later take the one of October.
+    await of.call('put', '/payroll/settings', 204, { ...numbers, wageTypes: others })
+    await payout(120, 0)
+    await of.out('2026-11')
+    expect(await later('2026-11')).toEqual([
+      `2;01.11.2026;01.10.2026;1001;${String(overtime)};1;2,00;`,
+    ])
+    await of.call('put', '/payroll/settings', 204, {
+      ...numbers,
+      wageTypes: { ...others, overtime: 600 },
+    })
+    await payout(0, 120)
+    vi.setSystemTime(new Date('2027-01-09T10:00:00Z'))
+    await of.out('2026-12')
+    expect(await later('2026-12')).toEqual([
+      `2;01.12.2026;01.10.2026;1001;${String(overtime)};1;-2,00;`,
+    ])
   })
 
   it('told first after its month has the number of today, not one put right since', async () => {
@@ -677,7 +770,12 @@ describe('the months', () => {
     await of.out('2024-05')
     vi.setSystemTime(new Date('2026-12-09T10:00:00Z'))
     expect((await of.out('2025-02', 422)).message).toBe('Zuerst ist Januar 2025 an der Reihe.')
+    // Its sicknesses may be deleted by now, and the page says so as long as it can go out.
+    expect((await of.month('2025-01')).notes).toEqual([expect.stringContaining('Krankheiten')])
     await of.out('2025-01')
+    expect((await of.month('2025-01')).notes).toEqual([])
+    expect((await of.month('2025-12')).notes).toEqual([expect.stringContaining('Krankheiten')])
+    expect((await of.month('2026-01')).notes).toEqual([])
   })
 })
 

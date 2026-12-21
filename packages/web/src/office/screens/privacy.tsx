@@ -497,7 +497,7 @@ const automaticWords: Readonly<Record<ErasureKind, string>> = {
   customer:
     'Eingeschaltet löscht der Lauf jeden fälligen Kunden von selbst, wie die Leads; die auf eine Löschanfrage eingeschlossen.',
   sickness:
-    'Eingeschaltet löscht der Lauf jede Krankheit zwölf Monate nach ihrem letzten Tag von selbst. Danach zählt ein Tag darin, der in einem Urlaub lag, wieder als Urlaub. Die Krankheitstage in den Lohnzeilen eines Monats, der an die Lohnabrechnung ging, bleiben als Lohnunterlage und gehen erst mit dem Jahr dieses Monats, acht Jahre nach seinem Ende.',
+    'Eingeschaltet löscht der Lauf jede Krankheit zwölf Monate nach ihrem letzten Tag von selbst. Danach zählt ein Tag darin, der in einem Urlaub lag, wieder als Urlaub. Die Krankheitstage in den Lohnzeilen eines Monats, der an die Lohnabrechnung ging, bleiben als Lohnunterlage und gehen erst mit dem Jahr dieses Monats, frühestens acht Jahre nach seinem Ende.',
   staff_year:
     'Eingeschaltet löscht der Lauf die Arbeitszeiten, die Rufbereitschaft, den Urlaub, den Urlaubsanspruch, die Übernachtungen, die ausgezahlten Überstunden und die Lohnzeilen eines Jahres von selbst, sobald sie als Lohnunterlage nicht mehr aufzubewahren sind. Ob die Rentenversicherung das Jahr bis dahin geprüft hat (§ 28f Abs. 1 SGB IV), weiß der Lauf nicht.',
   person:
