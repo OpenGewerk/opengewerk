@@ -127,9 +127,6 @@ async function policiesOf(tx: TenantTransaction): Promise<(on: IsoDate) => WageP
   }
 }
 
-/** How long back the visits to a site are read for the three months there. */
-const visitMonths = 18
-
 /** The days each account was at each site, out of the entries that count. */
 async function visitsOf(
   tx: TenantTransaction,
@@ -167,7 +164,6 @@ async function visitsOf(
        sql`, `,
      )})
        and j.site_id is not null and not t.withdrawn and t.deleted_at is null and t.kind <> 'break'
-       and t.started_at >= ${until}::date - make_interval(months => ${visitMonths})
        -- To the end of the week the month ends in: its days there count together.
        and t.started_at < ${until}::date + 8
        and not exists (select 1 from time_entries c
@@ -184,7 +180,29 @@ async function visitsOf(
 }
 
 /** The month for everybody with a file and an account, by name. */
-export async function wageMonth(tx: TenantTransaction, month: string): Promise<WageMonth> {
+/** The visits of everybody to the sites, read once for many months: up to a day, all of them before it. */
+export type WageVisits = ReadonlyMap<string, readonly SiteVisit[]>
+
+/** The visits up to the end of the week a day is in, for every month up to it. */
+export async function wageVisits(tx: TenantTransaction, until: IsoDate): Promise<WageVisits> {
+  const accounts = await tx
+    .select({ userId: people.userId })
+    .from(people)
+    .where(and(isNull(people.deletedAt), isNotNull(people.userId)))
+
+  return visitsOf(
+    tx,
+    accounts.flatMap((each) => (each.userId === null ? [] : [each.userId])),
+    until,
+  )
+}
+
+export async function wageMonth(
+  tx: TenantTransaction,
+  month: string,
+  /** Read once for several months; a month only looks at the days up to it. */
+  known?: WageVisits,
+): Promise<WageMonth> {
   const days = daysOfMonth(month)
   const somebody = (
     await tx
@@ -271,7 +289,12 @@ export async function wageMonth(tx: TenantTransaction, month: string): Promise<W
     }
   }
 
-  const visits = await visitsOf(tx, userIds, days.to)
+  // Read once for several months; an account linked meanwhile is read anew.
+  const missing = known === undefined ? userIds : userIds.filter((each) => !known.has(each))
+  const visits = new Map([
+    ...(known ?? []),
+    ...(missing.length === 0 ? [] : await visitsOf(tx, missing, days.to)),
+  ])
   const nights = new Map<string, IsoDate[]>()
 
   for (const row of somebody.length === 0
@@ -371,7 +394,7 @@ export async function setNightAway(
 
   const [person] = isUuid(personId)
     ? await tx
-        .select({ id: people.id, leftOn: people.leftOn })
+        .select({ id: people.id, leftOn: people.leftOn, userId: people.userId })
         .from(people)
         .where(and(eq(people.id, personId as PersonId), isNull(people.deletedAt)))
         .for('key share')
@@ -379,6 +402,14 @@ export async function setNightAway(
 
   if (!person) {
     throw new WagesRefused('Diese Person gibt es hier nicht.')
+  }
+
+  // The month reads only files with an access, as their time is theirs; a
+  // night of one without would count nowhere, or alone as a day away.
+  if (away && person.userId === null) {
+    throw new WagesRefused(
+      'Eine Übernachtung gibt es nur für eine Akte mit Zugang, denn nur sie hat Zeiten.',
+    )
   }
 
   if (away) {

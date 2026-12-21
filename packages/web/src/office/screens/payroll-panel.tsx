@@ -83,15 +83,18 @@ export function payrollTexts(lines: readonly PayrollLine[], signed = false): str
 
 /** Minutes out of hours as typed, "12:30" or "12,5", or null. */
 export function typedMinutes(text: string): number | null {
-  const clock = /^(\d{1,3}):([0-5]\d)$/.exec(text.trim())
+  const clock = /^(\d+):([0-5]\d)$/.exec(text.trim())
+
+  // A number too large to say exactly is no number of hours.
+  const exact = (minutes: number) => (Number.isSafeInteger(minutes) ? minutes : null)
 
   if (clock !== null) {
-    return Number(clock[1]) * 60 + Number(clock[2])
+    return exact(Number(clock[1]) * 60 + Number(clock[2]))
   }
 
-  const decimal = /^\d{1,3}(?:[,.]\d{1,2})?$/.test(text.trim())
+  const decimal = /^\d+(?:[,.]\d{1,2})?$/.test(text.trim())
 
-  return decimal ? Math.round(Number(text.trim().replace(',', '.')) * 60) : null
+  return decimal ? exact(Math.round(Number(text.trim().replace(',', '.')) * 60)) : null
 }
 
 export function PayrollPanel({ month }: { readonly month: string }) {
@@ -118,7 +121,13 @@ export function PayrollPanel({ month }: { readonly month: string }) {
 
 function MonthOut({ view }: { readonly view: PayrollMonth }) {
   const queries = useQueryClient()
-  const [asking, setAsking] = useState<'export' | 'withdraw' | null>(null)
+  // What the dialog asks about, held from when it opened: a month read anew
+  // meanwhile is not what was confirmed.
+  const [asking, setAsking] = useState<{
+    readonly action: 'export' | 'withdraw'
+    readonly version: string
+    readonly at: string
+  } | null>(null)
   const [problem, setProblem] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const { exported } = view
@@ -142,7 +151,7 @@ function MonthOut({ view }: { readonly view: PayrollMonth }) {
     <>
       {exported !== null ? (
         <NoteBox tone="neutral">
-          {`Übergeben am ${date(exported.at.slice(0, 10))}. Was sich seitdem ändert, kommt als Nachtrag in den nächsten Monat.`}
+          {`Übergeben am ${date(exported.at)}. Was sich seitdem ändert, kommt als Nachtrag in den nächsten Monat.`}
         </NoteBox>
       ) : view.blocked !== null ? (
         <NoteBox tone="neutral">{view.blocked}</NoteBox>
@@ -185,7 +194,7 @@ function MonthOut({ view }: { readonly view: PayrollMonth }) {
             disabled={view.blocked !== null || view.gaps.length > 0}
             onClick={() => {
               setProblem(null)
-              setAsking('export')
+              setAsking({ action: 'export', version: view.version, at: '' })
             }}
           >
             Monat übergeben
@@ -195,7 +204,7 @@ function MonthOut({ view }: { readonly view: PayrollMonth }) {
             {exported.files.map((name) => (
               <ButtonLink
                 key={name}
-                href={payrollFileAddress(view.month, name)}
+                href={payrollFileAddress(view.month, name, exported.at)}
                 download
                 icon={Download}
               >
@@ -207,7 +216,11 @@ function MonthOut({ view }: { readonly view: PayrollMonth }) {
                 icon={Undo2}
                 onClick={() => {
                   setProblem(null)
-                  setAsking('withdraw')
+                  setAsking({
+                    action: 'withdraw',
+                    version: view.version,
+                    at: view.exported?.at ?? '',
+                  })
                 }}
               >
                 Übergabe zurücknehmen
@@ -218,7 +231,7 @@ function MonthOut({ view }: { readonly view: PayrollMonth }) {
       </div>
       {asking === null ? null : (
         <Dialog
-          title={asking === 'export' ? 'Monat übergeben' : 'Übergabe zurücknehmen'}
+          title={asking.action === 'export' ? 'Monat übergeben' : 'Übergabe zurücknehmen'}
           width={520}
           onClose={
             busy
@@ -229,7 +242,7 @@ function MonthOut({ view }: { readonly view: PayrollMonth }) {
           }
         >
           <p className="m-0 text-[14px] leading-normal">
-            {asking === 'export'
+            {asking.action === 'export'
               ? `${monthLabel(view.month)} wird so festgehalten, wie er jetzt ist, und die Datei für die Lohnabrechnung steht bereit. Was sich danach ändert, kommt als Nachtrag in den nächsten Monat.`
               : `Nur sinnvoll, solange die Datei für ${monthLabel(view.month)} noch niemand eingelesen hat. Danach lässt sich der Monat neu übergeben.`}
           </p>
@@ -249,15 +262,17 @@ function MonthOut({ view }: { readonly view: PayrollMonth }) {
             </Button>
             <Button
               tone="primary"
-              icon={asking === 'export' ? Check : Undo2}
+              icon={asking.action === 'export' ? Check : Undo2}
               disabled={busy}
               onClick={() => {
                 void go(() =>
-                  asking === 'export' ? exportPayroll(view.month) : withdrawPayroll(view.month),
+                  asking.action === 'export'
+                    ? exportPayroll(view.month, asking.version)
+                    : withdrawPayroll(view.month, asking.at),
                 )
               }}
             >
-              {asking === 'export' ? 'Übergeben' : 'Zurücknehmen'}
+              {asking.action === 'export' ? 'Übergeben' : 'Zurücknehmen'}
             </Button>
           </DialogActions>
         </Dialog>
@@ -340,7 +355,7 @@ function Payout({
     setProblem(null)
 
     try {
-      await setPayout(month, person.personId, minutes)
+      await setPayout(month, person.personId, minutes, person.payoutMinutes)
       // The field waits for the month read anew, which shows the value kept,
       // so that nothing typed in the meantime is taken over by it.
       await Promise.all([

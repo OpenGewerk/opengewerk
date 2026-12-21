@@ -1,14 +1,15 @@
 import type { INestApplication } from '@nestjs/common'
 import { Test } from '@nestjs/testing'
-import type { IsoDate, TenantId } from '@opengewerk/domain'
+import type { TenantId } from '@opengewerk/domain'
 import { Database, newId } from '@opengewerk/platform-server'
 import type { Pool } from 'pg'
 import request from 'supertest'
+import { sql } from 'drizzle-orm'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import { applicationDatabaseUrl, connect, resetToMigrated } from '../database/test-database.js'
 import { heldOpen, untilWaiting } from '../database/test-locks.js'
-import { setPayout } from '../payroll/payroll.js'
+import { holdExports, setPayout } from '../payroll/payroll.js'
 import { ApiModule } from './api.module.js'
 import { binary } from './test-binary.js'
 import { as, testIdentities as identities } from './test-identity.js'
@@ -46,6 +47,7 @@ interface Person {
 
 interface Month {
   gaps: string[]
+  notes: string[]
   blocked: string | null
   unfiled: { name: string; minutes: number }[]
   exported: { files: string[] } | null
@@ -88,6 +90,15 @@ async function business(
 
     return { ...(answer.body as Body), text: answer.text }
   }
+
+  /** When the handover of a month was, as the page shows it and its links name it. */
+  const shownAt = async (of: string): Promise<string> =>
+    encodeURIComponent(
+      String(
+        ((await call('get', `/payroll/months/${of}`, 200)) as { exported?: { at?: string } })
+          .exported?.at,
+      ),
+    )
 
   await admin.query('insert into tenants (id, name) values ($1, $2)', [id, 'Elektro Nord GmbH'])
   await admin.query('insert into auth_users (id, name, email) values ($1, $2, $3)', [
@@ -164,13 +175,26 @@ async function business(
 
       return { ...answer, person: answer.people.find((each) => each.name === 'Jonas Monteur') }
     },
-    out: (of: string, status = 204) => call('post', `/payroll/months/${of}/export`, status),
+    /** Handed over as the page shows it. */
+    out: async (of: string, status = 204) =>
+      call('post', `/payroll/months/${of}/export`, status, {
+        version: (await call('get', `/payroll/months/${of}`, 200)).version,
+      }),
+    /** Taken back as the page shows it. */
+    back: async (of: string, status = 204) =>
+      call('delete', `/payroll/months/${of}/export`, status, {
+        at: ((await call('get', `/payroll/months/${of}`, 200)) as { exported?: { at?: string } })
+          .exported?.at,
+      }),
     file: async (of: string, name: string) =>
-      String((await call('get', `/payroll/months/${of}/files/${name}`, 200)).text).split('\r\n'),
+      String(
+        (await call('get', `/payroll/months/${of}/files/${name}?at=${await shownAt(of)}`, 200))
+          .text,
+      ).split('\r\n'),
     /** A file as its bytes, for the code page it goes out in. */
     bytes: async (of: string, name: string): Promise<Buffer> => {
       const answer = await request(app.getHttpServer())
-        .get(`/payroll/months/${of}/files/${name}`)
+        .get(`/payroll/months/${of}/files/${name}?at=${await shownAt(of)}`)
         .set('x-test-identity', owner)
         .buffer(true)
         .parse(binary)
@@ -267,7 +291,31 @@ describe('a change to how somebody is paid', () => {
   it('that went out stays in the database too: no line and no month goes but with the last', async () => {
     const of = await business()
 
-    await of.out('2026-09')
+    // Handed over only as the page showed it: changed meanwhile, it is looked at again.
+    await of.call('post', '/payroll/months/2026-09/export', 422, { version: 'earlier' })
+    // Without what the page showed, nothing goes out either.
+    await of.call('post', '/payroll/months/2026-09/export', 422)
+    const looked = String((await of.call('get', '/payroll/months/2026-09', 200)).version)
+    // Time without a file comes in meanwhile: the page says so, and it is looked at again.
+    const client = await admin.connect()
+
+    try {
+      await client.query('begin')
+      await client.query("select set_config('app.user_id', 'test', true)")
+      await client.query(
+        `insert into time_entries (tenant_id, user_id, kind, started_at, ended_at)
+           values ($1, 'test', 'work', '2026-09-08 08:00+02', '2026-09-08 12:00+02')`,
+        [of.id],
+      )
+      await client.query('commit')
+    } finally {
+      client.release()
+    }
+
+    await of.call('post', '/payroll/months/2026-09/export', 422, { version: looked })
+    await of.call('post', '/payroll/months/2026-09/export', 204, {
+      version: (await of.call('get', '/payroll/months/2026-09', 200)).version,
+    })
     await of.out('2026-10')
 
     const september = `select id from payroll_exports where tenant_id = $1 and month = '2026-09-01'`
@@ -286,9 +334,15 @@ describe('a change to how somebody is paid', () => {
     await expect(
       admin.query(`delete from payroll_exports where id = (${september})`, [of.id]),
     ).rejects.toThrow(/nur der zuletzt übergebene Monat/)
+    // Taken back as the page showed it: one handed over anew meanwhile stays.
+    await of.call('delete', '/payroll/months/2026-10/export', 422, {
+      at: '2026-11-01T00:00:00.000Z',
+    })
     // The last one is taken back, lines and all, and then the one before.
-    await of.call('delete', '/payroll/months/2026-10/export', 204)
-    await of.call('delete', '/payroll/months/2026-09/export', 204)
+    // Without the handover the page showed, nothing is taken back.
+    await of.call('delete', '/payroll/months/2026-10/export', 422)
+    await of.back('2026-10')
+    await of.back('2026-09')
   })
 
   it('keeps the share of a supplement free of tax with it, so that the month after tells nothing anew', async () => {
@@ -321,9 +375,10 @@ describe('a change to how somebody is paid', () => {
       salaried: true,
     })
     await of.absent('vacation', '2026-10-06')
-    // Now a salary needs no kind of pay for a leave, and that month still does.
+    // Now a salary needs no kind of pay for a leave, and that month went out with one:
+    // its change is told under the kinds of pay of then.
     await of.call('put', '/payroll/settings', 204, { ...numbers, wageTypes: { work: 440 } })
-    expect((await of.month('2026-11')).gaps).toEqual(['Ohne Lohnart: Urlaub.'])
+    expect((await of.month('2026-11')).gaps).toEqual([])
     await of.call('put', '/payroll/settings', 204, { ...numbers })
     await of.out('2026-11')
 
@@ -352,12 +407,76 @@ describe('somebody who left', () => {
     await of.out('2026-09')
     await of.call('put', `/payroll/months/2026-10/people/${of.person}/payout`, 204, {
       minutes: 360,
+      seen: 0,
     })
 
     const { person } = await of.month('2026-10')
 
     expect(short(person?.lines)).toEqual([['overtime', null, 360, 0]])
     expect(person?.balanceMinutes).toBe(0)
+  })
+
+  it('of somebody who left keep a month that went out with only their change, without their number of today', async () => {
+    const of = await business({ from: '2026-09-28' })
+
+    await of.worked('2026-09-28 08:00', '2026-09-28 16:00')
+    await left(of, '2026-09-30')
+    await of.out('2026-09')
+    // A sickness entered late: October tells it, and nothing else of the person.
+    await of.absent('sickness', '2026-09-29')
+    await of.out('2026-10')
+
+    const name = 'LODAS_17_2026-10.txt'
+    const before = await of.file('2026-10', name)
+
+    // Its change to September, under the number it went out with, and no line of October.
+    expect(before.filter((line) => line.includes(';01.09.2026;1001;'))).not.toEqual([])
+    expect(before.filter((line) => line.includes(';01.10.2026;1001;'))).toEqual([])
+    expect((await of.month('2026-10')).person?.lines).toEqual([])
+
+    // The number goes from the file of today; the handover keeps the one it went out with.
+    await of.call('put', `/payroll/people/${of.person}`, 204, { personnelNumber: null })
+    expect((await of.month('2026-10')).gaps).toEqual([])
+    expect(await of.file('2026-10', name)).toEqual(before)
+  })
+
+  it('that went out long ago shows what went out with it, also before the newest 120', async () => {
+    const of = await business({ from: '2014-12-01' })
+
+    vi.setSystemTime(new Date('2015-01-09T10:00:00Z'))
+    await of.worked('2014-12-01 08:00', '2014-12-01 16:00')
+    await of.out('2014-12')
+    // A sickness entered late goes out with January.
+    await of.absent('sickness', '2014-12-02')
+    vi.setSystemTime(new Date('2015-02-09T10:00:00Z'))
+    await of.out('2015-01')
+
+    const name = 'LODAS_17_2015-01.txt'
+    const before = await of.file('2015-01', name)
+
+    // Handovers after it, as a year kept for an audit may see: 119, with
+    // January the last of the newest 120 and December before them, then 126.
+    const after = (from: number, to: number) =>
+      admin.query(
+        `insert into payroll_exports (tenant_id, month, settings)
+           select $1, (date '2015-02-01' + make_interval(months => n))::date,
+                  (select settings from payroll_exports where tenant_id = $1 and month = '2015-01-01')
+             from generate_series($2::int, $3::int) n`,
+        [of.id, from, to],
+      )
+
+    vi.setSystemTime(new Date('2026-12-09T10:00:00Z'))
+
+    for (const [from, to] of [
+      [0, 118],
+      [119, 125],
+    ] as const) {
+      await after(from, to)
+      expect((await of.month('2015-01')).person?.corrections.map((each) => each.month)).toEqual([
+        '2014-12',
+      ])
+      expect(await of.file('2015-01', name)).toEqual(before)
+    }
   })
 
   it('before the first month that went out takes all of it back, and the month stays', async () => {
@@ -414,6 +533,36 @@ describe('a sickness', () => {
     // Told once, it is not told again.
     vi.setSystemTime(new Date('2027-01-05T10:00:00Z'))
     expect((await of.month('2026-12')).person?.corrections).toEqual([])
+  })
+
+  it('told anew under a personnel number changed since says so', async () => {
+    const of = await business()
+
+    await of.out('2026-10')
+    await of.call('put', `/payroll/people/${of.person}`, 204, { personnelNumber: 1_002 })
+    await of.absent('vacation', '2026-10-06')
+
+    expect((await of.month('2026-11')).notes).toContain(
+      'Jonas Monteur hatte 10/2026 die Personalnummer 1001, heute 1002. Der Nachtrag steht unter der heutigen, bitte der Kanzlei dazu sagen.',
+    )
+  })
+
+  it('told anew after a change of program takes the numbers of the program it goes to', async () => {
+    const of = await business()
+
+    await of.out('2026-10')
+    await of.call('put', '/payroll/settings', 204, {
+      ...numbers,
+      program: 'lohn_und_gehalt',
+      wageTypes: { work: 1_440, vacation: 1_450, sickness: 1_451, public_holiday: 1_452 },
+    })
+    await of.absent('vacation', '2026-10-06')
+    await of.out('2026-11')
+
+    const later = (await of.file('2026-11', 'LohnUndGehalt_17_2026-10_Nachtrag.txt')).join('\n')
+
+    expect(later).toContain(';1450;')
+    expect(later).not.toMatch(/;4[45]\d;/)
   })
 
   it('on the one half of a day and leave on the other make one day', async () => {
@@ -490,7 +639,10 @@ describe('the hours', () => {
 
     expect(short(person?.lines)).toEqual([['work', null, 22 * 480, 0]])
     expect(person?.balanceMinutes).toBeNull()
-    await of.call('put', `/payroll/months/2026-10/people/${of.person}/payout`, 422, { minutes: 60 })
+    await of.call('put', `/payroll/months/2026-10/people/${of.person}/payout`, 422, {
+      minutes: 60,
+      seen: 0,
+    })
   })
 
   it('of the account are paid out once, also in an earlier month after a later one', async () => {
@@ -509,8 +661,11 @@ describe('the hours', () => {
       }
     }
 
-    const payout = (month: string, minutes: number, status = 204) =>
-      of.call('put', `/payroll/months/${month}/people/${of.person}/payout`, status, { minutes })
+    const payout = (month: string, minutes: number, status = 204, seen = 0) =>
+      of.call('put', `/payroll/months/${month}/people/${of.person}/payout`, status, {
+        minutes,
+        seen,
+      })
 
     await payout('2026-10', 300)
     await payout('2026-09', 61, 422)
@@ -519,11 +674,11 @@ describe('the hours', () => {
     // At the same time only one of two gets the same hours, also where no
     // settings are there that would hold them apart.
     await admin.query('delete from payroll_settings where tenant_id = $1', [of.id])
-    await payout('2026-09', 0)
-    await payout('2026-10', 0)
+    await payout('2026-09', 0, 204, 60)
+    await payout('2026-10', 0, 204, 300)
 
     const first = heldOpen(database, of.id, (tx) =>
-      setPayout(tx, of.id, '2026-09', of.person, 360, '2026-12-09' as IsoDate),
+      setPayout(tx, of.id, '2026-09', of.person, 360, 0),
     )
 
     await first.open
@@ -541,10 +696,83 @@ describe('the hours', () => {
     await second
   })
 
+  it('of a person wait while a month goes out, which reads them twice', async () => {
+    const of = await business({ from: '2026-09-01' })
+    // What a handover holds before it reads anything; nothing else is locked or written.
+    let holder = 0
+    const first = heldOpen(database, of.id, async (tx) => {
+      holder = Number((await tx.execute(sql`select pg_backend_pid() as pid`)).rows[0]?.['pid'])
+      await holdExports(tx)
+    })
+
+    await first.open
+
+    let answered = false
+    const second = of
+      .call('put', `/payroll/people/${of.person}`, 204, {
+        personnelNumber: 1_002,
+        businessIsFirstWorkplace: false,
+      })
+      .finally(() => {
+        answered = true
+      })
+
+    // Let go also where the wait fails, so that no transaction stays open.
+    try {
+      // The change waits for the handover's lock, and is not answered before it lets go.
+      await expect
+        .poll(
+          async () =>
+            (
+              await admin.query<{ n: number }>(
+                'select count(*)::int as n from pg_stat_activity where $1::int = any(pg_blocking_pids(pid))',
+                [holder],
+              )
+            ).rows[0]?.n,
+          { timeout: 2000 },
+        )
+        .toBe(1)
+      expect(answered).toBe(false)
+    } finally {
+      first.release()
+    }
+
+    await first.done
+    await second
+  })
+
+  it('is not taken back once its month is too long ago to go out again', async () => {
+    const of = await business({ from: '2025-11-01' })
+
+    vi.setSystemTime(new Date('2025-12-09T10:00:00Z'))
+    await of.worked('2025-11-06 08:00', '2025-11-06 16:00')
+    await of.out('2025-11')
+    vi.setSystemTime(new Date('2027-01-05T10:00:00Z'))
+    // The page offers it no more, and a request is refused.
+    expect(
+      ((await of.call('get', '/payroll/months/2025-11', 200)) as { exported?: { last?: boolean } })
+        .exported?.last,
+    ).toBe(false)
+    expect(String((await of.back('2025-11', 422)).message)).toBe(
+      'Dieser Monat ist zu lange her, um ihn zurückzunehmen: Übergeben ließe er sich danach nicht mehr.',
+    )
+    expect(
+      (
+        await admin.query<{ n: number }>(
+          'select count(*)::int as n from payroll_lines where tenant_id = $1',
+          [of.id],
+        )
+      ).rows[0]?.n,
+    ).toBeGreaterThan(0)
+  })
+
   it('paid out of a month go out with it, before any later month', async () => {
     const of = await business({ from: '2026-09-28' })
     const payout = (month: string, minutes: number, status = 204) =>
-      of.call('put', `/payroll/months/${month}/people/${of.person}/payout`, status, { minutes })
+      of.call('put', `/payroll/months/${month}/people/${of.person}/payout`, status, {
+        minutes,
+        seen: 0,
+      })
 
     for (const day of ['28', '29', '30']) {
       await of.worked(`2026-09-${day} 07:00`, `2026-09-${day} 17:00`)
@@ -568,14 +796,42 @@ describe('the hours', () => {
     await of.worked('2026-06-06 08:00', '2026-06-06 18:00')
     await of.absent('vacation', '2026-06-01', '2026-06-30')
     await admin.query("update people set left_on = '2026-06-30' where id = $1", [of.person])
-    await of.call('put', `/payroll/months/2026-10/people/${of.person}/payout`, 204, { minutes: 60 })
+    await of.call('put', `/payroll/months/2026-10/people/${of.person}/payout`, 204, {
+      minutes: 60,
+      seen: 0,
+    })
     expect(short((await of.month('2026-10')).person?.lines)).toEqual([['overtime', null, 60, 0]])
+  })
+
+  it('are not paid out of a month that went out, where its change would only go out too late', async () => {
+    const of = await business()
+
+    await admin.query(
+      `insert into payroll_exports (tenant_id, month, settings)
+         values ($1, '2026-01-01', '{}'), ($1, '2026-11-01', '{}')`,
+      [of.id],
+    )
+    // On New Year's Eve December has not gone out, and January is a year ago then.
+    vi.setSystemTime(new Date('2026-12-31T10:00:00Z'))
+    expect(
+      String(
+        (
+          await of.call('put', `/payroll/months/2026-01/people/${of.person}/payout`, 422, {
+            minutes: 60,
+            seen: 0,
+          })
+        ).message,
+      ),
+    ).toContain('für einen Nachtrag zu lange her')
   })
 
   it('are not paid out of a month the payroll hears nothing of any more', async () => {
     const of = await business({ from: '2025-09-01' })
-    const payout = (month: string, status: number) =>
-      of.call('put', `/payroll/months/${month}/people/${of.person}/payout`, status, { minutes: 60 })
+    const payout = (month: string, status: number, seen = 0) =>
+      of.call('put', `/payroll/months/${month}/people/${of.person}/payout`, status, {
+        minutes: 60,
+        seen,
+      })
 
     await of.worked('2025-09-06 08:00', '2025-09-06 18:00')
     await admin.query(
@@ -591,6 +847,6 @@ describe('the hours', () => {
     await payout('2025-11', 204)
     // And a year after its month went out.
     vi.setSystemTime(new Date('2026-11-01T10:00:00Z'))
-    await payout('2025-11', 422)
+    await payout('2025-11', 422, 60)
   })
 })

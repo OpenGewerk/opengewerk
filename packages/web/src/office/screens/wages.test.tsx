@@ -165,7 +165,7 @@ describe('the wages of a month', () => {
     expect(screen.getByRole('alert').textContent).toContain('wer auswärts übernachtet hat')
     await user.selectOptions(screen.getByLabelText('Person'), 'Lena Planung')
     await user.click(add)
-    expect(screen.getByRole('alert').textContent).toBe('Die Abreise liegt nach der Anreise.')
+    expect(screen.getByRole('alert').textContent).toBe('Die Abreise muss nach der Anreise liegen.')
     await user.clear(screen.getByLabelText('Abreise'))
     await user.type(screen.getByLabelText('Abreise'), '2026-11-19')
     const read = payrollReads()

@@ -39,6 +39,17 @@ export interface PayrollPerson {
     readonly lines: readonly PayrollLine[]
     /** What the month is now in all, for a program that wants its days anew. */
     readonly now: readonly PayrollLine[]
+    /**
+     * The kinds of pay the month went out with: a difference takes back under
+     * the number it was told under, also once the business numbers it anew.
+     */
+    readonly wageTypes?: PayrollSettings['wageTypes']
+    /** The numbers the month went out under, for a note where they are others now. */
+    readonly wentOutWith?: {
+      readonly personnelNumber: number | null
+      readonly adviserNumber: number | null
+      readonly clientNumber: number | null
+    }
   }[]
 }
 
@@ -123,6 +134,12 @@ function needsWageType(salaried: boolean, kind: PayrollKind): boolean {
   return !(salaried && dayKinds.has(kind))
 }
 
+/** The kinds of pay of a correction: those its month went out with, and today's for the rest. */
+const typesOf = (
+  settings: PayrollSettings,
+  correction: PayrollPerson['corrections'][number],
+): PayrollSettings['wageTypes'] => ({ ...settings.wageTypes, ...correction.wageTypes })
+
 const linesOf = (person: PayrollPerson): readonly PayrollLine[] => [
   ...person.lines,
   ...person.corrections.flatMap((each) => each.lines),
@@ -147,22 +164,22 @@ export function payrollGaps(
   // Where a day off changed, Lohn und Gehalt takes all the days of the month anew.
   const writtenOf = (correction: PayrollPerson['corrections'][number]) => ({
     salaried: correction.salaried,
+    types: typesOf(settings, correction),
     lines:
       settings.program === 'lohn_und_gehalt' &&
       correction.lines.some((own) => calendarKeys[own.kind] !== undefined)
         ? [...correction.lines, ...correction.now.filter((own) => calendarKeys[own.kind])]
         : correction.lines,
   })
-  const without = payrollKinds.filter(
-    (kind) =>
-      settings.wageTypes[kind] === undefined &&
-      told.some((person) =>
-        [person, ...person.corrections.map(writtenOf)].some(
-          (each) =>
-            needsWageType(each.salaried, kind) &&
-            each.lines.some((own) => own.kind === kind && (own.minutes !== 0 || own.cents !== 0)),
-        ),
+  const without = payrollKinds.filter((kind) =>
+    told.some((person) =>
+      [{ ...person, types: settings.wageTypes }, ...person.corrections.map(writtenOf)].some(
+        (each) =>
+          each.types[kind] === undefined &&
+          needsWageType(each.salaried, kind) &&
+          each.lines.some((own) => own.kind === kind && (own.minutes !== 0 || own.cents !== 0)),
       ),
+    ),
   )
 
   if (settings.adviserNumber === null || settings.clientNumber === null) {
@@ -207,8 +224,27 @@ export function payrollNotes(
   settings: PayrollSettings | null,
   people: readonly PayrollPerson[],
 ): string[] {
-  if (settings === null || settings.program === 'csv') {
+  if (settings === null) {
     return []
+  }
+
+  // Told under today's numbers: where they were others then, somebody says so.
+  const shown = (month: string) => `${month.slice(5)}/${month.slice(0, 4)}`
+  const renumbered = people.flatMap((person) =>
+    person.corrections.flatMap((correction) => {
+      const then = correction.wentOutWith?.personnelNumber ?? null
+
+      return then === null || then === person.personnelNumber
+        ? []
+        : [
+            `${person.name} hatte ${shown(correction.month)} die Personalnummer ${String(then)}, heute ${person.personnelNumber === null ? 'keine' : String(person.personnelNumber)}. Der Nachtrag steht unter der heutigen, bitte der Kanzlei dazu sagen.`,
+          ]
+    }),
+  )
+
+  // A table names every line with its share and its number, the rest is for DATEV.
+  if (settings.program === 'csv') {
+    return renumbered
   }
 
   const cleared =
@@ -223,14 +259,26 @@ export function payrollNotes(
                 `${person.name} hat an diesen Tagen nicht mehr Urlaub, Krankheit oder Feiertag: ${days.map(germanDay).join(', ')}. Die Datei kann einen Tag im Kalender von Lohn und Gehalt nicht leeren, bitte der Kanzlei dazu sagen.`,
               ]
         })
-  // Two kinds with the same number go into one sum in the program.
-  const together = new Map<string, PayrollKind[]>()
+  // Lines under one number go into one sum in the program: the month under
+  // today's numbers, a correction under those its month went out with.
+  const together = new Map<string, PayrollLine[]>()
+  const put = (types: PayrollSettings['wageTypes'], lines: readonly PayrollLine[]) => {
+    for (const each of lines) {
+      if (each.basisPoints !== null) {
+        const number = types[each.kind]
+        const key = number === undefined ? each.kind : String(number)
 
-  for (const kind of payrollKinds) {
-    const number = settings.wageTypes[kind]
-    const key = number === undefined ? kind : String(number)
+        together.set(key, [...(together.get(key) ?? []), each])
+      }
+    }
+  }
 
-    together.set(key, [...(together.get(key) ?? []), kind])
+  for (const person of people) {
+    put(settings.wageTypes, person.lines)
+
+    for (const correction of person.corrections) {
+      put(typesOf(settings, correction), correction.lines)
+    }
   }
 
   const percents = (values: ReadonlySet<number>) =>
@@ -238,11 +286,8 @@ export function payrollNotes(
       .toSorted((left, right) => left - right)
       .map((each) => `${String(each / 100).replace('.', ',')} %`)
       .join(', ')
-  const shared = [...together.values()].flatMap((kinds) => {
-    const own = people.flatMap((person) =>
-      linesOf(person).filter((each) => kinds.includes(each.kind) && each.basisPoints !== null),
-    )
-    const named = kinds.filter((kind) => own.some((each) => each.kind === kind))
+  const shared = [...together.values()].flatMap((own) => {
+    const named = payrollKinds.filter((kind) => own.some((each) => each.kind === kind))
     const label = `${named.map((kind) => payrollKindLabel[kind]).join(' und ')} ${named.length > 1 ? 'stehen' : 'steht'}`
     const rates = new Set(own.map((each) => each.basisPoints ?? 0))
     const free = new Set(own.map((each) => each.taxFreeBasisPoints ?? 0))
@@ -261,7 +306,30 @@ export function payrollNotes(
     ]
   })
 
-  return [...shared, ...cleared]
+  const moved = new Map<string, string>()
+
+  for (const correction of people.flatMap((person) => person.corrections)) {
+    const then = correction.wentOutWith
+
+    if (
+      then !== undefined &&
+      (then.adviserNumber !== settings.adviserNumber || then.clientNumber !== settings.clientNumber)
+    ) {
+      moved.set(
+        correction.month,
+        `${shown(correction.month)} ging an Beraternummer ${String(then.adviserNumber)} und Mandantennummer ${String(then.clientNumber)}. Sein Nachtrag steht unter den heutigen Nummern, bitte der Kanzlei dazu sagen.`,
+      )
+    }
+  }
+
+  return [
+    ...shared,
+    ...cleared,
+    ...renumbered,
+    ...[...moved.entries()]
+      .toSorted(([left], [right]) => left.localeCompare(right))
+      .map(([, text]) => text),
+  ]
 }
 
 /** The minutes of a kind in lines, for the hours a difference adds. */
@@ -326,10 +394,11 @@ function lodasFile(
     person: PayrollPerson,
     { salaried, lines }: Pick<PayrollPerson, 'salaried' | 'lines'>,
     now?: readonly PayrollLine[],
+    types: PayrollSettings['wageTypes'] = settings.wageTypes,
   ) =>
     sumsOf(lines).flatMap((sum) => {
       const number = String(person.personnelNumber)
-      const wageType = String(settings.wageTypes[sum.kind] ?? '')
+      const wageType = String(types[sum.kind] ?? '')
       const days = lodasDays[sum.kind]
       const told =
         now === undefined
@@ -351,7 +420,7 @@ function lodasFile(
   )
   const later = people.flatMap((person) =>
     person.corrections.flatMap((correction) =>
-      valuesOf(person, correction, correction.now).map(
+      valuesOf(person, correction, correction.now, typesOf(settings, correction)).map(
         (each) => `2;${monthStart(month)};${monthStart(correction.month)};${each}`,
       ),
     ),
@@ -415,6 +484,7 @@ function wageAndSalaryFiles(
     salaried: boolean,
     own: readonly PayrollLine[],
     now?: readonly PayrollLine[],
+    types: PayrollSettings['wageTypes'] = settings.wageTypes,
   ) =>
     sumsOf(
       own.filter(
@@ -425,7 +495,7 @@ function wageAndSalaryFiles(
         String(person.personnelNumber),
         '',
         '',
-        String(settings.wageTypes[sum.kind]),
+        String(types[sum.kind]),
         '',
         '',
         amountKinds.has(sum.kind)
@@ -435,7 +505,12 @@ function wageAndSalaryFiles(
             : hoursOfChange(minutesOf(now, sum.kind), sum.minutes),
       ),
     )
-  const calendar = (person: PayrollPerson, salaried: boolean, own: readonly PayrollLine[]) =>
+  const calendar = (
+    person: PayrollPerson,
+    salaried: boolean,
+    own: readonly PayrollLine[],
+    types: PayrollSettings['wageTypes'] = settings.wageTypes,
+  ) =>
     own
       .filter((each) => each.on !== null && calendarKeys[each.kind] !== undefined)
       .toSorted((left, right) => String(left.on).localeCompare(String(right.on)))
@@ -448,7 +523,7 @@ function wageAndSalaryFiles(
           ...(each.halfDays === 0
             ? []
             : [
-                needsWageType(salaried, each.kind) ? String(settings.wageTypes[each.kind]) : '',
+                needsWageType(salaried, each.kind) ? String(types[each.kind]) : '',
                 hours(each.minutes),
                 decimal(each.halfDays / 2),
               ]),
@@ -486,9 +561,9 @@ function wageAndSalaryFiles(
             .filter((each) => each.month === before)
             .flatMap((each) => [
               ...(each.lines.some((own) => calendarKeys[own.kind] !== undefined)
-                ? calendar(person, each.salaried, each.now)
+                ? calendar(person, each.salaried, each.now, typesOf(settings, each))
                 : []),
-              ...monthly(person, each.salaried, each.lines, each.now),
+              ...monthly(person, each.salaried, each.lines, each.now, typesOf(settings, each)),
             ]),
         ),
       ),
@@ -527,6 +602,7 @@ function tableFile(
     of: string,
     each: PayrollLine,
     now?: readonly PayrollLine[],
+    types: PayrollSettings['wageTypes'] = settings.wageTypes,
   ) =>
     [
       String(person.personnelNumber ?? ''),
@@ -539,7 +615,7 @@ function tableFile(
         : each.count < 0 && each.minutes === 0 && each.halfDays === 0 && each.cents === 0
           ? 'Nachtrag, entfällt'
           : 'Nachtrag',
-      String(settings.wageTypes[each.kind] ?? ''),
+      String(types[each.kind] ?? ''),
       payrollKindLabel[each.kind],
       day(each.on),
       each.minutes === 0
@@ -562,7 +638,9 @@ function tableFile(
       ...people.flatMap((person) => [
         ...person.lines.map((each) => row(person, month, each)),
         ...person.corrections.flatMap((correction) =>
-          correction.lines.map((each) => row(person, correction.month, each, correction.now)),
+          correction.lines.map((each) =>
+            row(person, correction.month, each, correction.now, typesOf(settings, correction)),
+          ),
         ),
       ]),
     ]),

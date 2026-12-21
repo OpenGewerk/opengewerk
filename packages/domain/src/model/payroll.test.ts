@@ -322,6 +322,32 @@ describe('the file for LODAS', () => {
     ])
   })
 
+  it('takes a month back under the kinds of pay it went out with', () => {
+    // The work went out under 439 and is numbered 440 today: what is taken back is 439.
+    const later = {
+      ...anna,
+      lines: [],
+      corrections: [
+        {
+          month: '2026-10',
+          salaried: false,
+          lines: [of('work', { minutes: -60 })],
+          now: [],
+          wageTypes: { work: 439 },
+        },
+      ],
+    }
+    const text = (program: PayrollSettings['program']) =>
+      payrollFiles({ ...settings, program }, '2026-11', [later])
+        .map((each) => each.text)
+        .join('')
+
+    expect(text('lodas')).toContain('2;01.11.2026;01.10.2026;1001;439;1;-1,00;')
+    expect(text('lohn_und_gehalt')).toContain('1001;;;439;;;-1,00;')
+    expect(text('csv')).toContain(';Nachtrag;439;Arbeitszeit;;-1,00;')
+    expect(text('lodas')).not.toContain(';440;')
+  })
+
   it('tells a difference as the rounded month now less the rounded month that went out', () => {
     // 61 minutes went out as 1,02 hours; 62 are 1,03, so one minute more adds 0,01.
     const later = {
@@ -490,6 +516,58 @@ describe('what is missing before a month goes out', () => {
       expect.stringContaining('Zuschlag Nacht steht mit mehreren Sätzen darin (25 %, 30 %)'),
     ])
     expect(payrollNotes({ ...settings, program: 'csv' }, [two])).toEqual([])
+    // A personnel number changed since is told for a table as well.
+    expect(
+      payrollNotes({ ...settings, program: 'csv' }, [
+        {
+          ...anna,
+          corrections: anna.corrections.map((each) => ({
+            ...each,
+            wentOutWith: { personnelNumber: 1_000, adviserNumber: null, clientNumber: null },
+          })),
+        },
+      ]),
+    ).toEqual([expect.stringContaining('hatte 10/2026 die Personalnummer 1000, heute 1001')])
+  })
+
+  it('is no share of two kinds under the number their month went out with, nor a number changed since', () => {
+    const night = of('night', { basisPoints: 2_500, taxFreeBasisPoints: 2_500, minutes: 60 })
+    const sunday = of('sunday', { basisPoints: 5_000, taxFreeBasisPoints: 5_000, minutes: -60 })
+    const today = { ...settings, wageTypes: { ...settings.wageTypes, night: 443, sunday: 444 } }
+    const correction = {
+      month: '2026-10',
+      salaried: false,
+      lines: [night, sunday],
+      now: [],
+      wageTypes: { night: 442, sunday: 442 },
+      wentOutWith: { personnelNumber: 1_000, adviserNumber: 28_547, clientNumber: 90_909 },
+    }
+
+    expect(payrollNotes(today, [{ ...anna, lines: [], corrections: [correction] }])).toEqual([
+      expect.stringContaining(
+        'Zuschlag Nacht und Zuschlag Sonntag stehen mit mehreren Sätzen darin',
+      ),
+      expect.stringContaining('Zuschlag Nacht und Zuschlag Sonntag stehen mit verschiedenen'),
+      'Anna Weber hatte 10/2026 die Personalnummer 1000, heute 1001. Der Nachtrag steht unter der heutigen, bitte der Kanzlei dazu sagen.',
+    ])
+    expect(
+      payrollNotes({ ...settings, clientNumber: 17 }, [
+        {
+          ...anna,
+          lines: [],
+          corrections: [
+            {
+              ...correction,
+              wageTypes: {},
+              lines: [night],
+              wentOutWith: { ...correction.wentOutWith, personnelNumber: 1_001 },
+            },
+          ],
+        },
+      ]),
+    ).toEqual([
+      '10/2026 ging an Beraternummer 28547 und Mandantennummer 90909. Sein Nachtrag steht unter den heutigen Nummern, bitte der Kanzlei dazu sagen.',
+    ])
   })
 
   it('is no share of two kinds of supplement on one kind of pay, nor two shares free of tax', () => {

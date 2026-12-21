@@ -16,6 +16,7 @@ import { type FormEvent, useState } from 'react'
 
 import { useMay } from '../../app/queries.js'
 import { type ParameterPeriod, parameterHistory, setParameter } from '../../session/parameters.js'
+import { payrollKey } from '../../session/payroll.js'
 import { wagesKey } from '../../session/wages.js'
 import { latestPeriod, proposedFrom } from './taxes.js'
 
@@ -199,9 +200,14 @@ function Form({
 
       setTrouble(error instanceof RequestRefused ? error.message : 'Das ließ sich nicht speichern.')
     } finally {
+      // Saving again waits for the history read anew, so that what was kept
+      // already is not sent a second time from the same day.
+      await Promise.all([
+        queries.invalidateQueries({ queryKey: ['parameters'] }),
+        queries.invalidateQueries({ queryKey: wagesKey }),
+        queries.invalidateQueries({ queryKey: payrollKey }),
+      ]).catch(() => undefined)
       setBusy(false)
-      void queries.invalidateQueries({ queryKey: ['parameters'] }).catch(() => undefined)
-      void queries.invalidateQueries({ queryKey: wagesKey }).catch(() => undefined)
     }
   }
 

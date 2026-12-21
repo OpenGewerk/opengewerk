@@ -346,6 +346,44 @@ describe('a holiday', () => {
     expect(await april()).toEqual([])
   })
 
+  it('keep the three months at a place running from a start long ago', async () => {
+    const site = await planted(
+      `insert into sites (tenant_id, customer_id, designation)
+         select tenant_id, id, 'Klinikum Süd' from customers where tenant_id = $1 limit 1`,
+      [north.id],
+    )
+    const works = await planted(
+      `insert into jobs (tenant_id, customer_id, site_id, kind, designation)
+         select tenant_id, customer_id, id, 'project', 'Notstrom erweitern' from sites where id = $1`,
+      [site],
+    )
+    const dayOf = (days: number) => new Date(Date.UTC(2023, 0, 2 + days)).toISOString().slice(0, 10)
+
+    // Three days in the first week of 2023, then every Monday, never four weeks away.
+    for (const on of [0, 1, 2]) {
+      await recorded('jonas', `${dayOf(on)} 07:00`, `${dayOf(on)} 16:30`, { jobId: works })
+    }
+
+    for (let week = 1; dayOf(week * 7) < '2024-10-01'; week += 1) {
+      await recorded('jonas', `${dayOf(week * 7)} 07:00`, `${dayOf(week * 7)} 16:30`, {
+        jobId: works,
+      })
+    }
+
+    const september = ((await month('2024-09')).person?.daysAway ?? []) as unknown as {
+      on: string
+      limited: boolean
+    }[]
+
+    expect(
+      september.filter((each) => ['2024-09-16', '2024-09-23', '2024-09-30'].includes(each.on)),
+    ).toEqual([
+      expect.objectContaining({ on: '2024-09-16', limited: true }),
+      expect.objectContaining({ on: '2024-09-23', limited: true }),
+      expect.objectContaining({ on: '2024-09-30', limited: true }),
+    ])
+  })
+
   it('count a shift past midnight for both of its days at a place, for the three months there', async () => {
     const site = await planted(
       `insert into sites (tenant_id, customer_id, designation)
@@ -438,5 +476,14 @@ describe('who may', () => {
 
     expect(answer.people.map((each) => each.name)).toEqual(['Frida Fremd'])
     await call('put', `/wages/people/${foreign}/nights/2026-11-10`, 422)
+    // A file without an access has no time, and so no night away either.
+    const unlinked = await planted(
+      "insert into people (tenant_id, name) values ($1, 'Ohne Zugang')",
+      [north.id],
+    )
+
+    expect(
+      String((await call('put', `/wages/people/${unlinked}/nights/2026-11-10`, 422)).message),
+    ).toContain('nur für eine Akte mit Zugang')
   })
 })

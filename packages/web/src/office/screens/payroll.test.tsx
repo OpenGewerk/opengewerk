@@ -32,6 +32,7 @@ const line = (kind: string, change: object = {}) =>
 
 const open: PayrollMonth = {
   month: '2026-11',
+  version: 'v-1',
   program: 'lodas',
   gaps: [],
   blocked: null,
@@ -94,10 +95,12 @@ function signedInAs(rights: readonly string[]) {
   answers.set('/auth/tenants', [aTenantChoice(['office'], { rights: [...rights] })])
 }
 
+let client: QueryClient
+
 const shown = (what: React.ReactNode) =>
   render(
     <QueryClientProvider
-      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+      client={(client = new QueryClient({ defaultOptions: { queries: { retry: false } } }))}
     >
       <InRouter>{what}</InRouter>
     </QueryClientProvider>,
@@ -165,6 +168,15 @@ describe('what a month tells the payroll', () => {
     expect(
       payrollTexts([line, { ...line, basisPoints: 5_000, minutes: 60, count: 1 }], true),
     ).toEqual([expect.stringMatching(/^Zuschlag .* zu einem anderen Satz$/)])
+    // More than a thousand hours are hours too, the server holds them to the account.
+    expect(typedMinutes('1000:00')).toBe(60_000)
+    expect(typedMinutes('1000,5')).toBe(60_030)
+    expect(typedMinutes('100000:00')).toBe(6_000_000)
+    expect(typedMinutes('9'.repeat(400))).toBeNull()
+    expect(typedMinutes(`${'9'.repeat(400)}:00`)).toBeNull()
+    // Finite, but no longer exact: just above the largest safe number of minutes.
+    expect(typedMinutes('150119987579016:59')).toBeNull()
+    expect(typedMinutes('150119987579017')).toBeNull()
     // The same rate with another share free of tax is another line as well.
     expect(
       payrollTexts([line, { ...line, taxFreeBasisPoints: 0, minutes: 60, count: 1 }], true),
@@ -197,10 +209,14 @@ describe('what a month tells the payroll', () => {
     await user.click(screen.getByRole('button', { name: 'Abbrechen' }))
     expect(sent()).toEqual([])
     await user.click(screen.getByRole('button', { name: 'Monat übergeben' }))
+    // Read anew while the dialog is open: what goes out is what was confirmed.
+    answers.set('/payroll/months/2026-11', { ...open, version: 'v-2' })
+    await client.refetchQueries()
     await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Übergeben' }))
     await waitFor(() => {
-      expect(sent().map((call) => [call.method, call.path])).toEqual([
-        ['POST', '/payroll/months/2026-11/export'],
+      // With what the page showed, so that a month changed meanwhile is not handed over.
+      expect(sent().map((call) => [call.method, call.path, call.body])).toEqual([
+        ['POST', '/payroll/months/2026-11/export', { version: 'v-1' }],
       ])
     })
   })
@@ -250,7 +266,7 @@ describe('what a month tells the payroll', () => {
     shown(<PayrollPanel month="2026-11" />)
     expect(
       (await screen.findByRole('link', { name: 'LODAS_17_2026-11.txt' })).getAttribute('href'),
-    ).toBe('/payroll/months/2026-11/files/LODAS_17_2026-11.txt')
+    ).toBe('/payroll/months/2026-11/files/LODAS_17_2026-11.txt?at=2026-12-02T09%3A00%3A00Z')
     expect(screen.queryByLabelText(/Überstunden von/)).toBeNull()
     expect(screen.queryByRole('button', { name: 'Übergabe zurücknehmen' })).toBeNull()
     cleanup()
@@ -264,8 +280,9 @@ describe('what a month tells the payroll', () => {
       within(screen.getByRole('dialog')).getByRole('button', { name: 'Zurücknehmen' }),
     )
     await waitFor(() => {
-      expect(sent().map((call) => [call.method, call.path])).toEqual([
-        ['DELETE', '/payroll/months/2026-11/export'],
+      // With the handover the page showed, so that one made anew meanwhile stays.
+      expect(sent().map((call) => [call.method, call.path, call.body])).toEqual([
+        ['DELETE', '/payroll/months/2026-11/export', { at: '2026-12-02T09:00:00Z' }],
       ])
     })
   })
@@ -293,19 +310,60 @@ describe('overtime', () => {
     await user.click(screen.getByRole('button', { name: 'Übernehmen' }))
     expect((await screen.findByRole('alert')).textContent).toContain('12:30')
     expect(sent()).toEqual([])
+    // Read anew after it is kept, the month shows what was paid out.
+    answers.set('/payroll/months/2026-11', {
+      ...open,
+      people: open.people.map((each) => ({ ...each, payoutMinutes: 270 })),
+    })
     await user.clear(field)
     await user.type(field, '4:30')
     await user.click(screen.getByRole('button', { name: 'Übernehmen' }))
     await waitFor(() => {
       expect(sent()).toHaveLength(1)
     })
-    await user.clear(field)
+
+    // Read anew, the field is another one.
+    await waitFor(() => {
+      expect(field.isConnected).toBe(false)
+    })
+
+    const kept = await screen.findByLabelText('Überstunden von Jonas Monteur auszahlen')
+
+    expect(kept).toHaveProperty('value', '4:30')
+    // Emptied and read anew, the month shows nothing paid out.
+    answers.set('/payroll/months/2026-11', open)
+    await user.clear(kept)
     await user.click(screen.getByRole('button', { name: 'Übernehmen' }))
     await waitFor(() => {
       expect(sent().map((call) => [call.path, call.body])).toEqual([
-        ['/payroll/months/2026-11/people/p-1/payout', { minutes: 270 }],
-        ['/payroll/months/2026-11/people/p-1/payout', { minutes: 0 }],
+        ['/payroll/months/2026-11/people/p-1/payout', { minutes: 270, seen: 0 }],
+        ['/payroll/months/2026-11/people/p-1/payout', { minutes: 0, seen: 270 }],
       ])
+    })
+    await waitFor(() => {
+      expect(kept.isConnected).toBe(false)
+    })
+    expect(await screen.findByLabelText('Überstunden von Jonas Monteur auszahlen')).toHaveProperty(
+      'value',
+      '',
+    )
+  })
+
+  it('names the payout it showed, so that one set meanwhile is not set over', async () => {
+    answers.set('/payroll/months/2026-11', {
+      ...open,
+      people: open.people.map((each) => ({ ...each, payoutMinutes: 90 })),
+    })
+    shown(<PayrollPanel month="2026-11" />)
+
+    const user = userEvent.setup()
+    const field = await screen.findByLabelText('Überstunden von Jonas Monteur auszahlen')
+
+    await user.clear(field)
+    await user.type(field, '2')
+    await user.click(screen.getByRole('button', { name: 'Übernehmen' }))
+    await waitFor(() => {
+      expect(sent().map((call) => call.body)).toEqual([{ minutes: 120, seen: 90 }])
     })
   })
 })

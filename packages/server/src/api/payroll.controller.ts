@@ -9,6 +9,7 @@ import {
   Param,
   Post,
   Put,
+  Query,
   Res,
   UnprocessableEntityException,
 } from '@nestjs/common'
@@ -128,9 +129,12 @@ export class PayrollController {
     @Param('personId') personId: string,
     @Body() body: Readonly<Record<string, unknown>>,
   ) {
+    // Paid out is out of the hours of others, which this reads.
+    readsTime(identity)
+
     await answered(() =>
       this.database.forTenant(identity, (tx) =>
-        setPayout(tx, identity.tenantId, month, personId, body['minutes'], todayInGermany()),
+        setPayout(tx, identity.tenantId, month, personId, body['minutes'], body['seen']),
       ),
     )
   }
@@ -138,10 +142,16 @@ export class PayrollController {
   @Post('months/:month/export')
   @HttpCode(204)
   @RequiresPermission('absence.write')
-  async export(@CurrentIdentity() identity: RequestIdentity, @Param('month') month: string) {
+  async export(
+    @CurrentIdentity() identity: RequestIdentity,
+    @Param('month') month: string,
+    @Body() body: Readonly<Record<string, unknown>> | undefined,
+  ) {
+    readsTime(identity)
+
     await answered(() =>
       this.database.forTenant(identity, (tx) =>
-        exportPayroll(tx, identity.tenantId, month, todayInGermany()),
+        exportPayroll(tx, identity.tenantId, month, body?.version),
       ),
     )
   }
@@ -149,8 +159,16 @@ export class PayrollController {
   @Delete('months/:month/export')
   @HttpCode(204)
   @RequiresPermission('absence.write')
-  async withdraw(@CurrentIdentity() identity: RequestIdentity, @Param('month') month: string) {
-    await answered(() => this.database.forTenant(identity, (tx) => withdrawPayroll(tx, month)))
+  async withdraw(
+    @CurrentIdentity() identity: RequestIdentity,
+    @Param('month') month: string,
+    @Body() body: Readonly<Record<string, unknown>> | undefined,
+  ) {
+    readsTime(identity)
+
+    await answered(() =>
+      this.database.forTenant(identity, (tx) => withdrawPayroll(tx, month, body?.at)),
+    )
   }
 
   @Get('months/:month/files/:name')
@@ -159,13 +177,14 @@ export class PayrollController {
     @CurrentIdentity() identity: RequestIdentity,
     @Param('month') month: string,
     @Param('name') name: string,
+    @Query('at') at: unknown,
     @Res() response: Response,
   ) {
     readsTime(identity)
 
     const file = await answered(() =>
       this.database.readingTenant(identity, (tx) =>
-        payrollFileOf(tx, month, name, todayInGermany()),
+        payrollFileOf(tx, month, name, todayInGermany(), at),
       ),
     )
 

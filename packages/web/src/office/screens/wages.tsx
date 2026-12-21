@@ -354,7 +354,7 @@ function EnterNights({
     } else if (from === '' || until === '') {
       setProblem('Bitte den Tag der Anreise und den der Abreise eintragen.')
     } else if (nights.length === 0) {
-      setProblem('Die Abreise liegt nach der Anreise.')
+      setProblem('Die Abreise muss nach der Anreise liegen.')
     } else if (nights.length > 31) {
       setProblem('Höchstens ein Monat auf einmal.')
     } else if (!busy && (await change(person, nights, true))) {

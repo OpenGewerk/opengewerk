@@ -24,6 +24,7 @@ import {
   savePayrollPerson,
   savePayrollSettings,
 } from '../../session/payroll.js'
+import { wagesKey } from '../../session/wages.js'
 import { sentenceOf } from './received-invoices.js'
 
 /**
@@ -216,6 +217,8 @@ function PersonRow({ person }: { readonly person: PayrollMember }) {
       })
       setSaved(true)
       void queries.invalidateQueries({ queryKey: payrollKey }).catch(() => undefined)
+      // The first place of work changes the days away of the month as well.
+      void queries.invalidateQueries({ queryKey: wagesKey }).catch(() => undefined)
     } catch (error) {
       setProblem(sentenceOf(error))
     } finally {

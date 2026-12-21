@@ -33,6 +33,8 @@ export interface PayrollMonth {
   readonly notes: readonly string[]
   readonly blocked: string | null
   readonly unfiled: readonly { readonly name: string; readonly minutes: number }[]
+  /** What the month says now: a handover goes out only as it was looked at. */
+  readonly version: string
   readonly exported: {
     readonly at: string
     readonly last: boolean
@@ -66,22 +68,34 @@ export function payrollMonth(month: string): Promise<PayrollMonth> {
 }
 
 /** Pays overtime of a month out; nothing leaves all of it on the account. */
-export function setPayout(month: string, personId: string, minutes: number): Promise<unknown> {
+/** Paid out as the page showed it: `seen` is the minutes it showed, so nothing set meanwhile is set over. */
+export function setPayout(
+  month: string,
+  personId: string,
+  minutes: number,
+  seen: number,
+): Promise<unknown> {
   return request(`/payroll/months/${month}/people/${encodeURIComponent(personId)}/payout`, {
     method: 'PUT',
-    body: JSON.stringify({ minutes }),
+    body: JSON.stringify({ minutes, seen }),
   })
 }
 
-export function exportPayroll(month: string): Promise<unknown> {
-  return request(`/payroll/months/${month}/export`, { method: 'POST', body: '{}' })
+export function exportPayroll(month: string, version: string): Promise<unknown> {
+  return request(`/payroll/months/${month}/export`, {
+    method: 'POST',
+    body: JSON.stringify({ version }),
+  })
 }
 
-export function withdrawPayroll(month: string): Promise<unknown> {
-  return request(`/payroll/months/${month}/export`, { method: 'DELETE', body: '{}' })
+export function withdrawPayroll(month: string, at: string): Promise<unknown> {
+  return request(`/payroll/months/${month}/export`, {
+    method: 'DELETE',
+    body: JSON.stringify({ at }),
+  })
 }
 
-/** Where a file of a month that went out is, a download. */
-export function payrollFileAddress(month: string, name: string): string {
-  return `/payroll/months/${month}/files/${encodeURIComponent(name)}`
+/** Where a file of a month that went out is, a download of the handover the page shows. */
+export function payrollFileAddress(month: string, name: string, at: string): string {
+  return `/payroll/months/${month}/files/${encodeURIComponent(name)}?at=${encodeURIComponent(at)}`
 }

@@ -23,8 +23,10 @@ import {
   type TenantId,
   type WageTypes,
 } from '@opengewerk/domain'
+import { createHash } from 'node:crypto'
+
 import { isUuid, type TenantTransaction } from '@opengewerk/platform-server'
-import { and, asc, desc, eq, gte, inArray, isNull, ne, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, gte, inArray, isNull, lte, ne, sql } from 'drizzle-orm'
 
 import { absencesBetween, holidaySettingOf, holidaysOf, timesOf } from '../absences/absences.js'
 import {
@@ -36,7 +38,8 @@ import {
   people,
 } from '../database/schema/index.js'
 import { accountOfFile } from '../time-account/time-account.js'
-import { daysOfMonth, wageMonth } from '../wages/wages.js'
+import { daysOfMonth, wageMonth, wageVisits } from '../wages/wages.js'
+import { todayInGermany } from '../today.js'
 
 /**
  * A month for the payroll (#348, Feature-Gliederung 4.4 and 4.9): worked out
@@ -250,6 +253,10 @@ export async function setPayrollPerson(
   },
 ): Promise<void> {
   const person = await personHere(tx, personId)
+
+  // Not between what a handover reads of the person twice, its number and its first place of work.
+  await holdExports(tx)
+
   const number = input.personnelNumber ?? null
 
   for (const [value, problem] of [
@@ -314,6 +321,8 @@ export interface PayrollMonthPerson extends PayrollMember {
 
 export interface PayrollMonth {
   readonly month: string
+  /** What the month says now, short: a handover goes out only as it was looked at. */
+  readonly version: string
   readonly program: PayrollSettings['program'] | null
   /** What is missing before it can go out. */
   readonly gaps: readonly string[]
@@ -325,7 +334,7 @@ export interface PayrollMonth {
   readonly unfiled: readonly { readonly userId: string; readonly minutes: number }[]
   readonly exported: {
     readonly at: string
-    /** Whether it is the last month that went out, and may be taken back. */
+    /** Whether it may be taken back: the last month that went out, while it could go out again. */
     readonly last: boolean
     readonly files: readonly string[]
   } | null
@@ -386,13 +395,16 @@ async function timeWithoutFile(
 /** A month as it stands: as it went out, or worked out from what is recorded now. */
 async function workedOut(tx: TenantTransaction, month: string, today: IsoDate): Promise<Worked> {
   const days = daysOfMonth(month)
+  const [last] = await tx.select().from(payrollExports).orderBy(desc(payrollExports.month)).limit(1)
+  // Its own handover and those before it, however many came after: what went
+  // out with it was told against them, a year kept for an audit included.
   const exports = await tx
     .select()
     .from(payrollExports)
+    .where(lte(payrollExports.month, days.from))
     .orderBy(desc(payrollExports.month))
     .limit(120)
   const own = exports.find((each) => each.month === days.from)
-  const last = exports[0]
   // A month that went out keeps what its files were written with.
   const settings = own?.settings ?? (await settingsOf(tx))
   // The months that went out before, as far back as a change is still told.
@@ -424,9 +436,11 @@ async function workedOut(tx: TenantTransaction, month: string, today: IsoDate): 
   const times = await timesOf(tx, ids)
   const away = ids.length === 0 ? [] : await absencesBetween(tx, ids, earliest, days.to)
   const wages = new Map<string, Awaited<ReturnType<typeof wageMonth>>>()
+  // The visits once for all the months, each a month looks at only up to its own days.
+  const visits = await wageVisits(tx, days.to)
 
   for (const each of [...before, month]) {
-    wages.set(each, await wageMonth(tx, each))
+    wages.set(each, await wageMonth(tx, each, visits))
   }
 
   const found: WorkedOut[] = []
@@ -472,6 +486,26 @@ async function workedOut(tx: TenantTransaction, month: string, today: IsoDate): 
         daysAway: wage?.daysAway ?? [],
       })
     }
+    // A month told anew takes back under the kinds of pay it went out with.
+    // The numbers the month went out under, for a note where they are others now.
+    const wentOutWithOf = (of: string) => {
+      const row = deliveredFor(of)[0]
+      const then = exports.find((each) => each.month === firstDay(of))?.settings
+
+      return row === undefined || then === undefined
+        ? undefined
+        : {
+            personnelNumber: row.personnelNumber,
+            adviserNumber: then.adviserNumber,
+            clientNumber: then.clientNumber,
+          }
+    }
+    // In the program it went to; after a change of program, today's numbers.
+    const wageTypesOf = (of: string) => {
+      const then = exports.find((each) => each.month === firstDay(of))?.settings
+
+      return then?.program === settings?.program ? then?.wageTypes : undefined
+    }
     const ownRow =
       own && kept.find((row) => row.personId === member.personId && row.exportId === own.id)
     // What went out with this month stands as it went out, whatever came after.
@@ -481,7 +515,18 @@ async function workedOut(tx: TenantTransaction, month: string, today: IsoDate): 
             const now = linesFor(of)
             const lines = correctionOf(now, linesIn(deliveredFor(of)))
 
-            return lines.length === 0 ? [] : [{ month: of, salaried: salariedIn(of), lines, now }]
+            return lines.length === 0
+              ? []
+              : [
+                  {
+                    month: of,
+                    salaried: salariedIn(of),
+                    lines,
+                    now,
+                    wageTypes: wageTypesOf(of),
+                    wentOutWith: wentOutWithOf(of),
+                  },
+                ]
           })
         : before.flatMap((of) => {
             const upTo = deliveredFor(of).filter((row) =>
@@ -497,6 +542,8 @@ async function workedOut(tx: TenantTransaction, month: string, today: IsoDate): 
                     salaried: salariedIn(of),
                     lines,
                     now: standingLines(linesIn(upTo)),
+                    wageTypes: wageTypesOf(of),
+                    wentOutWith: wentOutWithOf(of),
                   },
                 ]
           })
@@ -549,6 +596,9 @@ async function workedOut(tx: TenantTransaction, month: string, today: IsoDate): 
       ? waiting?.month.slice(0, 7)
       : [monthAfter(last.month.slice(0, 7)), since].toSorted().at(-1)
 
+  // Read once, for the page and for what it says: new time without a file is a change too.
+  const unfiled = await timeWithoutFile(tx, days)
+
   return {
     settings,
     people: listed,
@@ -570,10 +620,13 @@ async function workedOut(tx: TenantTransaction, month: string, today: IsoDate): 
       })),
     view: {
       month,
+      version: createHash('sha256')
+        .update(JSON.stringify({ settings, listed, unfiled }))
+        .digest('hex'),
       program: settings?.program ?? null,
       gaps: payrollGaps(settings, listed),
       notes: payrollNotes(settings, listed),
-      unfiled: await timeWithoutFile(tx, days),
+      unfiled,
       blocked:
         own !== undefined
           ? null
@@ -593,7 +646,7 @@ async function workedOut(tx: TenantTransaction, month: string, today: IsoDate): 
           ? null
           : {
               at: own.createdAt.toISOString(),
-              last: own.id === last?.id,
+              last: own.id === last?.id && !tooLongAgo(month, today),
               files:
                 settings === null || payrollGaps(settings, listed).length > 0
                   ? []
@@ -621,17 +674,24 @@ export async function payrollFileOf(
   month: string,
   name: string,
   today: IsoDate,
+  /** The handover the page showed: one taken back and made anew meanwhile is another, and a link without it finds nothing. */
+  at: unknown,
 ): Promise<PayrollFile | null> {
   const { view, settings, people: listed } = await workedOut(tx, month, today)
 
-  return settings === null || view.exported?.files.includes(name) !== true
+  return settings === null ||
+    view.exported?.files.includes(name) !== true ||
+    at !== view.exported.at
     ? null
     : (payrollFiles(settings, month, listed).find((each) => each.name === name) ?? null)
 }
 
 /** One at a time for a business: what goes out and what is taken back follow each other. */
-async function holdExports(tx: TenantTransaction): Promise<void> {
-  await tx.select({ id: payrollSettings.id }).from(payrollSettings).for('update')
+export async function holdExports(tx: TenantTransaction): Promise<void> {
+  // A lock of its own, so that it holds also before the settings have a row.
+  await tx.execute(
+    sql`select pg_advisory_xact_lock(hashtextextended('payroll:' || current_setting('app.tenant_id'), 0))`,
+  )
 }
 
 /** Keeps a month as it goes out, with what changed in the months before. */
@@ -639,9 +699,13 @@ export async function exportPayroll(
   tx: TenantTransaction,
   tenantId: TenantId,
   month: string,
-  today: IsoDate,
+  /** What the page showed before it was handed over, or nothing from elsewhere. */
+  version?: unknown,
 ): Promise<void> {
   await holdExports(tx)
+
+  // The day is read once the lock is held, which may have taken past midnight.
+  const today = todayInGermany()
 
   const {
     view,
@@ -659,6 +723,13 @@ export async function exportPayroll(
 
   if (reason !== undefined) {
     throw new PayrollRefused(reason)
+  }
+
+  // Changed meanwhile, by somebody else or by a late entry: it is looked at again first.
+  if (version !== view.version) {
+    throw new PayrollRefused(
+      'Der Monat hat sich geändert, seit er geladen wurde. Bitte noch einmal ansehen und dann übergeben.',
+    )
   }
 
   if (settings === null) {
@@ -716,19 +787,39 @@ export async function exportPayroll(
 }
 
 /** Takes the last month back that went out, as long as nobody read it in. */
-export async function withdrawPayroll(tx: TenantTransaction, month: string): Promise<void> {
+export async function withdrawPayroll(
+  tx: TenantTransaction,
+  month: string,
+  /** When the handover went out that is taken back, as the page showed it. */
+  at?: unknown,
+): Promise<void> {
   const days = daysOfMonth(month)
 
   await holdExports(tx)
 
+  // Once a month cannot go out again, its handover is the only one there is;
+  // the day is read once the lock is held, which may have taken past midnight.
+  if (tooLongAgo(month, todayInGermany())) {
+    throw new PayrollRefused(
+      'Dieser Monat ist zu lange her, um ihn zurückzunehmen: Übergeben ließe er sich danach nicht mehr.',
+    )
+  }
+
   const [last] = await tx
-    .select({ id: payrollExports.id, month: payrollExports.month })
+    .select({ id: payrollExports.id, month: payrollExports.month, at: payrollExports.createdAt })
     .from(payrollExports)
     .orderBy(desc(payrollExports.month))
     .limit(1)
 
   if (last?.month !== days.from) {
     throw new PayrollRefused('Zurücknehmen lässt sich nur der zuletzt übergebene Monat.')
+  }
+
+  // Taken back and handed over anew by somebody else meanwhile, the new one stays.
+  if (at !== last.at.toISOString()) {
+    throw new PayrollRefused(
+      'Dieser Monat ist inzwischen neu übergeben worden. Bitte die Seite neu laden.',
+    )
   }
 
   await tx.delete(payrollLines).where(eq(payrollLines.exportId, last.id))
@@ -742,12 +833,19 @@ export async function setPayout(
   month: string,
   personId: string,
   minutes: unknown,
-  today: IsoDate,
+  /** The minutes the page showed paid out: what another set meanwhile is not set over. */
+  seen: unknown,
 ): Promise<void> {
   const days = daysOfMonth(month)
   // Two payouts of one person follow each other; a row that only points to the
   // person, an export or a leave, waits for neither.
   const person = await personHere(tx, personId, 'no key update')
+
+  // What is paid out has to go out: with its own month, or as a change to it.
+  // The day is read once the lock is held, which may have taken past midnight.
+  await holdExports(tx)
+
+  const today = todayInGermany()
 
   if (days.to >= today) {
     throw new PayrollRefused('Dieser Monat läuft noch. Ausgezahlt wird, wenn er vorbei ist.')
@@ -756,9 +854,6 @@ export async function setPayout(
   if (tooLongAgo(month, today)) {
     throw new PayrollRefused(longAgo)
   }
-
-  // What is paid out has to go out: with its own month, or as a change to it.
-  await holdExports(tx)
 
   const later = await tx
     .select({ month: payrollExports.month })
@@ -769,6 +864,34 @@ export async function setPayout(
 
   if (later[0] !== undefined && (later[0].month !== days.from || !stillTold(days.from, today))) {
     throw new PayrollRefused(beforeFirst)
+  }
+
+  // Out of a month that went out, it goes with the next month as a change, and
+  // only while this one is still told when that can go out.
+  if (later[0] !== undefined) {
+    const [last] = await tx
+      .select({ month: payrollExports.month })
+      .from(payrollExports)
+      .orderBy(desc(payrollExports.month))
+      .limit(1)
+    const next = monthAfter(String(last?.month ?? days.from).slice(0, 7))
+    const goesOut = firstDay(monthAfter(next))
+
+    if (!stillTold(days.from, goesOut > today ? goesOut : today)) {
+      throw new PayrollRefused(
+        `Eine Auszahlung aus ${monthName(month)} käme erst mit ${monthName(next)} hinaus, und dann ist ${monthName(month)} für einen Nachtrag zu lange her.`,
+      )
+    }
+  }
+
+  const own = and(eq(overtimePayouts.personId, person.id), eq(overtimePayouts.month, days.from))
+  const [kept] = await tx
+    .select({ minutes: overtimePayouts.minutes })
+    .from(overtimePayouts)
+    .where(own)
+
+  if (seen !== (kept?.minutes ?? 0)) {
+    throw new PayrollRefused('Die Auszahlung wurde inzwischen geändert. Bitte die Seite neu laden.')
   }
 
   const paid = await tx
@@ -805,7 +928,6 @@ export async function setPayout(
         .reduce((sum, other) => sum + other.minutes, 0)
     )
   })
-  const own = and(eq(overtimePayouts.personId, person.id), eq(overtimePayouts.month, days.from))
   const problem = payoutProblem(minutes, Math.min(...left))
 
   if (problem !== null) {
