@@ -21,6 +21,7 @@ import {
 } from 'drizzle-orm/pg-core'
 
 import { customers } from './customers.js'
+import { incomingPayments } from './incoming-invoices.js'
 import { jobs } from './jobs.js'
 import { journalEntries } from './journal.js'
 import { payments } from './payments.js'
@@ -72,7 +73,9 @@ export const cashNotes = pgTable(
  * An invoice paid in cash is a payment on the cash account (`payment_id`); it
  * books as that payment. Money from a technician is a payment on money in
  * transit, made when the office takes the note (`note_id`), and the line books
- * it from transit into the cash. Every other kind books on its own.
+ * it from transit into the cash. An invoice of a supplier paid in cash
+ * (#1324) books as its payment as well (`incoming_payment_id`); a credit note
+ * brings money in. Every other kind books on its own.
  *
  * A line without an invoice may name the customer it is about (#1291): its
  * text is tied to nobody otherwise, and an answer under Art. 15 DSGVO would
@@ -91,6 +94,7 @@ export const cashEntries = pgTable(
     tax: text('tax'),
     paymentId: reference<'payment'>('payment_id'),
     noteId: reference<'cash-note'>('note_id'),
+    incomingPaymentId: reference<'incoming-payment'>('incoming_payment_id'),
     customerId: reference<'customer'>('customer_id'),
     reversesId: uuid('reverses_id'),
     /** The booking the line made on its own; null for an invoice paid in cash, which books as its payment. */
@@ -104,6 +108,7 @@ export const cashEntries = pgTable(
     unique('cash_entries_number').on(table.tenantId, table.number),
     // A line is cancelled once.
     unique('cash_entries_reversal').on(table.tenantId, table.reversesId),
+    unique('cash_entries_incoming_payment').on(table.tenantId, table.incomingPaymentId),
     foreignKey({
       columns: [table.tenantId, table.paymentId],
       foreignColumns: [payments.tenantId, payments.id],
@@ -113,6 +118,11 @@ export const cashEntries = pgTable(
       columns: [table.tenantId, table.noteId],
       foreignColumns: [cashNotes.tenantId, cashNotes.id],
       name: 'cash_entries_note_in_tenant',
+    }).onDelete('restrict'),
+    foreignKey({
+      columns: [table.tenantId, table.incomingPaymentId],
+      foreignColumns: [incomingPayments.tenantId, incomingPayments.id],
+      name: 'cash_entries_incoming_payment_in_tenant',
     }).onDelete('restrict'),
     foreignKey({
       columns: [table.tenantId, table.journalEntryId],
@@ -131,15 +141,16 @@ export const cashEntries = pgTable(
     }).onDelete('restrict'),
     check(
       'cash_entries_kind_known',
-      sql`${table.kind} in ('invoice', 'receipt', 'contribution', 'withdrawal', 'from_bank', 'to_bank', 'handover', 'reversal')`,
+      sql`${table.kind} in ('invoice', 'receipt', 'contribution', 'withdrawal', 'from_bank', 'to_bank', 'handover', 'supplier', 'reversal')`,
     ),
     check('cash_entries_number_positive', sql`${table.number} > 0`),
     check('cash_entries_amount_not_nothing', sql`${table.amountCents} <> 0`),
     // Which way the money goes is the kind's; a reversal goes the other way
-    // of what it cancels, which the service writes.
+    // of what it cancels, and the money of a credit note comes in. Both the
+    // service writes.
     check(
       'cash_entries_direction',
-      sql`${table.kind} = 'reversal'
+      sql`${table.kind} in ('supplier', 'reversal')
         or (${table.kind} in ('withdrawal', 'to_bank') and ${table.amountCents} < 0)
         or (${table.kind} in ('invoice', 'receipt', 'contribution', 'from_bank', 'handover') and ${table.amountCents} > 0)`,
     ),
@@ -153,6 +164,10 @@ export const cashEntries = pgTable(
       sql`(${table.kind} in ('invoice', 'handover')) = (${table.paymentId} is not null)`,
     ),
     check('cash_entries_note', sql`(${table.kind} = 'handover') = (${table.noteId} is not null)`),
+    check(
+      'cash_entries_supplier',
+      sql`(${table.kind} = 'supplier') = (${table.incomingPaymentId} is not null)`,
+    ),
     check(
       'cash_entries_reverses',
       sql`(${table.kind} = 'reversal') = (${table.reversesId} is not null)`,

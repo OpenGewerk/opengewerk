@@ -138,6 +138,7 @@ export const auditTables: Readonly<Record<string, AuditTableWords>> = {
       tax: 'Umsatzsteuer',
       payment_id: 'Zahlungseingang',
       note_id: 'Vermerk vom Monteur',
+      incoming_payment_id: 'Zahlung an den Lieferanten',
       customer_id: 'Kunde',
       reverses_id: 'Storniert die Zeile',
       journal_entry_id: 'Buchung',

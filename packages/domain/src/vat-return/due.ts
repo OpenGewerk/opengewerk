@@ -11,6 +11,7 @@ import {
 import type { JournalLine } from '../journal/journal.js'
 import type { AllocationBooking } from '../journal/payment-posting.js'
 import type { DocumentContent } from '../model/document-content.js'
+import { type OwnTax, ownTaxRates } from '../purchase/incoming-invoice.js'
 import { type BilledAmount, deductedPart } from '../rules/invoice.js'
 import type { VatRate } from '../rules/tax.js'
 import type { ReturnedTurnover, VatPeriodAmounts } from './vat-return.js'
@@ -72,10 +73,20 @@ export type VatSource =
       readonly candidates: readonly ByRate[]
     }
   | {
-      /** An invoice of a supplier: what of it falls under section 13b, taken back below nothing. */
+      /** An invoice of a supplier: what of it the business owes the tax for itself, taken back below nothing. */
       readonly kind: 'purchase'
-      readonly recipientNetCents: number
+      readonly own: readonly OwnPart[]
     }
+
+/**
+ * A position with a tax the business owes itself (#1325). One by one, because
+ * each was booked with its own tax, rounded by itself.
+ */
+export interface OwnPart {
+  /** Goods at the zero rate owe nothing, and the return asks for their base all the same. */
+  readonly tax: OwnTax | 'eu_zero'
+  readonly netCents: number
+}
 
 /** A booking as the return reads it. */
 export interface VatBooking {
@@ -272,12 +283,7 @@ function wholeWork(
 }
 
 /** The groups of the chart whose field the booking alone does not tell. */
-const withoutField: readonly VatPosition[] = [
-  'turnover_other_rates',
-  'tax_free',
-  'not_taxable',
-  'intra_community_acquisition',
-]
+const withoutField: readonly VatPosition[] = ['turnover_other_rates', 'tax_free', 'not_taxable']
 
 /** The rates of the period, in hundredths of a percent. */
 export interface VatRatesOfPeriod {
@@ -299,7 +305,13 @@ export function vatAmountsOf(
 ): VatPeriodAmounts {
   const turnover: Partial<Record<ReturnedTurnover, number>> = {}
   const unplaced: Partial<Record<VatPosition, number>> = {}
-  const sums = { output: 0, rounded: 0, owedNet: 0, owed: 0, input: 0, owedInput: 0 }
+  const sums = { output: 0, rounded: 0, input: 0, owedInput: 0, acquiredInput: 0 }
+  // What the business owes the tax for itself, by the lines of the form.
+  const owed = {
+    service: { netCents: 0, taxCents: 0 },
+    recipient: { netCents: 0, taxCents: 0 },
+    acquired: { standard: 0, reduced: 0, zero: 0 },
+  }
   const add = (group: ReturnedTurnover, cents: number) => {
     if (cents !== 0) {
       turnover[group] = (turnover[group] ?? 0) + cents
@@ -319,13 +331,48 @@ export function vatAmountsOf(
     add('reverse_charge_supplier', wholeWork(chart, booking, 'revenue_reverse_charge'))
     add('small_business', wholeWork(chart, booking, 'revenue_small_business'))
 
-    const owed = movedOn(chart, booking, 'output_vat_reverse_charge')
+    const back = booking.reversal ? -1 : 1
+    const own = booking.source?.kind === 'purchase' ? booking.source.own : null
+    const ownTax = movedOn(chart, booking, 'output_vat_reverse_charge')
+    const partsOf = (tax: OwnPart['tax']) => (own ?? []).filter((part) => part.tax === tax)
+    const netOf = (tax: OwnTax, moved: number) =>
+      own === null
+        ? Math.round((moved * 10_000) / rates[ownTaxRates[tax]])
+        : back * partsOf(tax).reduce((sum, { netCents }) => sum + netCents, 0) || 0
+    // Both kinds of section 13b book to one account, and the form has a line
+    // for each: the tax on the services is theirs, the rest is the other's.
+    const services = partsOf('eu_service')
+    const serviceNet = own === null ? 0 : netOf('eu_service', 0)
+    const serviceTax =
+      services.length !== 0 && partsOf('reverse_charge').length === 0
+        ? ownTax
+        : // Rounded as booked, each by itself, and without its sign, so that a
+          // cancellation takes back the same.
+          back *
+            services.reduce(
+              (sum, { netCents }) =>
+                sum +
+                Math.sign(netCents) * Math.round((Math.abs(netCents) * rates.standard) / 10_000),
+              0,
+            ) || 0
 
-    sums.owed += owed
-    sums.owedNet +=
-      booking.source?.kind === 'purchase'
-        ? (booking.reversal ? -1 : 1) * booking.source.recipientNetCents
-        : Math.round((owed * 10_000) / rates.standard)
+    owed.service.netCents += serviceNet
+    owed.service.taxCents += serviceTax
+    owed.recipient.netCents += netOf('reverse_charge', ownTax)
+    owed.recipient.taxCents += ownTax - serviceTax
+    owed.acquired.standard += netOf(
+      'eu_standard',
+      movedOn(chart, booking, 'output_vat_acquisition_standard'),
+    )
+    owed.acquired.reduced += netOf(
+      'eu_reduced',
+      movedOn(chart, booking, 'output_vat_acquisition_reduced'),
+    )
+    // Nothing is booked for it to be found by: the base is the parts' alone.
+    owed.acquired.zero +=
+      back * partsOf('eu_zero').reduce((sum, { netCents }) => sum + netCents, 0) || 0
+    sums.acquiredInput -= movedOn(chart, booking, 'input_vat_acquisition_standard')
+    sums.acquiredInput -= movedOn(chart, booking, 'input_vat_acquisition_reduced')
     sums.input -= movedOn(chart, booking, 'input_vat_standard')
     sums.input -= movedOn(chart, booking, 'input_vat_reduced')
     sums.owedInput -= movedOn(chart, booking, 'input_vat_reverse_charge')
@@ -334,10 +381,8 @@ export function vatAmountsOf(
       const group = vatPositionOf(automaticOf(chart, line.account, booking.bookedOn))
 
       if (group !== null && withoutField.includes(group)) {
-        const up = group === 'intra_community_acquisition' ? 'debit' : 'credit'
-
         unplaced[group] =
-          (unplaced[group] ?? 0) + (line.side === up ? line.amountCents : -line.amountCents)
+          (unplaced[group] ?? 0) + (line.side === 'credit' ? line.amountCents : -line.amountCents)
       }
     }
   }
@@ -352,8 +397,11 @@ export function vatAmountsOf(
     turnover,
     outputTaxCents: sums.output,
     roundedTaxes: sums.rounded,
-    recipient: { netCents: sums.owedNet, taxCents: sums.owed },
+    recipient: owed.recipient,
+    service: owed.service,
+    acquired: owed.acquired,
     inputTaxCents: sums.input || 0,
+    acquiredInputTaxCents: sums.acquiredInput || 0,
     recipientInputTaxCents: sums.owedInput || 0,
     specialPrepaymentCents,
     unplaced,

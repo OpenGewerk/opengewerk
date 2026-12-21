@@ -24,6 +24,8 @@ export interface CashBookLine {
   readonly tax: CashReceiptTax | null
   readonly paymentId: string | null
   readonly noteId: string | null
+  /** The supplier whose invoice the line paid (#1324), or null. */
+  readonly supplierName: string | null
   /** The customer a line without an invoice is about (#1291), as long as he is in the lists. */
   readonly customerId: string | null
   readonly reverses: string | null

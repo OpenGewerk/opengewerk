@@ -62,6 +62,7 @@ const line = {
   reverses: null,
   reversedBy: null,
   invoiceNumber: null,
+  supplierName: null,
 } as const
 
 const october: CashBookMonth = {

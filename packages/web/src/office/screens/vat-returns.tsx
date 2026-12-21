@@ -246,7 +246,7 @@ function wordsOf(view: VatReturnView): string | null {
 
   if (view.smallBusiness) {
     return view.owesAsRecipient
-      ? 'Ein Kleinunternehmer gibt keine Voranmeldung ab. Für diesen Zeitraum schuldet der Betrieb aber Steuer nach § 13b UStG, und dafür ist eine abzugeben (§ 18 Abs. 4a UStG).'
+      ? 'Ein Kleinunternehmer gibt keine Voranmeldung ab. Für diesen Zeitraum schuldet der Betrieb aber selbst Steuer, nach § 13b UStG oder für einen Einkauf in der EU, und dafür ist eine abzugeben (§ 18 Abs. 4a UStG).'
       : 'Ein Kleinunternehmer gibt keine Voranmeldung ab (§ 18 Abs. 4a UStG). Er hat nach § 19 UStG keine Umsatzsteuer zu melden und keine Vorsteuer abzuziehen.'
   }
 

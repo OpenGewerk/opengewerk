@@ -1,5 +1,6 @@
 import {
   accountFor,
+  amountTooLarge,
   berlinClock,
   type CashEntry,
   type CashEntryKind,
@@ -11,9 +12,10 @@ import {
   ChartError,
   type CashReceiptTax,
   type Chart,
-  firstDayBelowNothing,
+  firstBelowNothing,
   type IsoDate,
   type JournalEntryId,
+  largestPaymentCents,
   type PaymentAccount,
   shippedRules,
   type TenantId,
@@ -35,8 +37,11 @@ import {
   journalLines,
   paymentAllocations,
   payments,
+  suppliers,
 } from '../database/schema/index.js'
+import { incomingInvoices, incomingPayments } from '../database/schema/incoming-invoices.js'
 import {
+  euros,
   type OpenInvoice,
   openItems,
   PaymentRefused,
@@ -46,6 +51,12 @@ import {
   reversePayment,
   setOffClaim,
 } from '../payments/payments.js'
+import {
+  approveIncomingInvoice,
+  cancelIncomingPayment,
+  IncomingInvoiceRefused,
+  payIncomingInvoice,
+} from '../purchase/incoming-invoices.js'
 import {
   customerRestricted,
   inTheLists,
@@ -173,7 +184,7 @@ async function balanceOrRefuse(
     return
   }
 
-  const below = firstDayBelowNothing(
+  const below = firstBelowNothing(
     addedAs === 'opening'
       ? [...openings, ...added, ...written]
       : [...openings, ...written, ...added],
@@ -182,7 +193,8 @@ async function balanceOrRefuse(
 
   if (below !== null) {
     throw new CashBookRefused(
-      `Der Bestand der Kasse fiele am ${dayInWords(below)} unter null. Eine Kasse mit Minusbestand gibt es nicht; ` +
+      `Der Bestand der Kasse fiele am ${dayInWords(below.on)} unter null. Ohne diesen Eintrag sind dann ` +
+        `${euros(below.withoutCents)} darin. Eine Kasse mit Minusbestand gibt es nicht; ` +
         'fehlt eine Einlage oder Abhebung, zuerst sie eintragen.',
     )
   }
@@ -246,6 +258,7 @@ function asEntry(row: EntryRow, reversedBy: string | null): CashEntry {
     tax: (row.tax as CashReceiptTax | null) ?? null,
     paymentId: row.paymentId ?? null,
     noteId: row.noteId ?? null,
+    incomingPaymentId: row.incomingPaymentId ?? null,
     customerId: row.customerId ?? null,
     reverses: row.reversesId ?? null,
     reversedBy,
@@ -265,6 +278,7 @@ async function writeLine(
     readonly tax?: CashReceiptTax | null
     readonly paymentId?: string | null
     readonly noteId?: string | null
+    readonly incomingPaymentId?: string | null
     readonly customerId?: string | null
     readonly reversesId?: string | null
     readonly journalEntryId?: string | null
@@ -284,6 +298,7 @@ async function writeLine(
       tax: line.tax ?? null,
       paymentId: (line.paymentId ?? null) as never,
       noteId: (line.noteId ?? null) as never,
+      incomingPaymentId: (line.incomingPaymentId ?? null) as never,
       customerId: (line.customerId ?? null) as never,
       reversesId: line.reversesId ?? null,
       journalEntryId: line.journalEntryId ?? null,
@@ -560,18 +575,90 @@ export async function writeCashEntry(
 }
 
 /**
+ * Pays an invoice of a supplier out of the cash (#1324): the payment, its
+ * booking and the line of the book in one transaction. With `approve` the
+ * invoice is let through in the same step, for a purchase at a counter. The
+ * cash book is held before the invoice is locked, as the reversal of a line
+ * does it, so that neither waits for the other.
+ */
+export async function payIncomingInvoiceInCash(
+  tx: TenantTransaction,
+  identity: { readonly tenantId: TenantId; readonly userId: string },
+  invoiceId: string,
+  input: Readonly<Record<string, unknown>>,
+  today: IsoDate,
+  approve: boolean,
+): Promise<{ readonly id: string } | null> {
+  const { tenantId } = identity
+  const chart = await chartOrRefuse(tx)
+
+  // An invoice may ask for more than a line of the cash book holds.
+  if ((input['amountCents'] as number) > largestPaymentCents) {
+    throw new CashBookRefused(amountTooLarge)
+  }
+
+  await holdCashBook(tx, tenantId)
+
+  if (
+    approve &&
+    (await approveIncomingInvoice(
+      tx,
+      identity,
+      invoiceId,
+      { version: input['version'] },
+      today,
+    )) === null
+  ) {
+    return null
+  }
+
+  const payment = await payIncomingInvoice(
+    tx,
+    tenantId,
+    invoiceId,
+    // Let through, the invoice counts one up.
+    approve ? { ...input, version: (input['version'] as number) + 1 } : input,
+    today,
+    'cash',
+  )
+
+  if (payment === null) {
+    return null
+  }
+
+  // Both checked by the payment.
+  const on = input['paidOn'] as IsoDate
+  const amountCents = (payment.creditNote ? 1 : -1) * (input['amountCents'] as number)
+
+  await balanceOrRefuse(tx, chart, [{ on, amountCents }])
+  await writeLine(tx, tenantId, {
+    kind: 'supplier',
+    on,
+    amountCents,
+    text: '',
+    incomingPaymentId: payment.id,
+    number: await nextNumber(tx),
+  })
+
+  return { id: payment.id }
+}
+
+/**
  * Cancels a line with a line of its own, on a day, that names it, takes the
  * opposite amount and reverses what it booked: the payment of an invoice paid
  * in cash with all of its bookings, the booking of every other kind. Money
  * from a technician goes back with its payment, and the note stands open
  * again, as money the technician still holds. What the payment paid back of
- * its credit stays (#1318): the customer owes it from then on.
+ * its credit stays (#1318): the customer owes it from then on. The invoice of
+ * a supplier is open again (#1324).
  */
 export async function reverseCashEntry(
   tx: TenantTransaction,
   tenantId: TenantId,
   entryId: string,
   today: IsoDate,
+  /** Who cancels it, kept with the payment of a supplier's invoice. */
+  userId: string | null = null,
   /** Whether a note the line took stays taken, by a line written in its place. */
   noteStays = false,
 ): Promise<CashEntry> {
@@ -618,6 +705,36 @@ export async function reverseCashEntry(
       await reversePayment(tx, tenantId, found.paymentId, today, {}, true, !noteStays, noteStays)
     } catch (error) {
       if (error instanceof PaymentRefused) {
+        throw new CashBookRefused(error.message)
+      }
+
+      throw error
+    }
+  }
+
+  if (found.incomingPaymentId !== null) {
+    const [payment] = await tx
+      .select({ invoiceId: incomingPayments.invoiceId })
+      .from(incomingPayments)
+      .where(eq(incomingPayments.id, found.incomingPaymentId))
+
+    try {
+      const cancelled =
+        payment === undefined
+          ? null
+          : await cancelIncomingPayment(
+              tx,
+              { tenantId, userId },
+              payment.invoiceId,
+              found.incomingPaymentId,
+              today,
+            )
+
+      if (cancelled === null) {
+        throw new Error('The payment of a line of the cash book is gone.')
+      }
+    } catch (error) {
+      if (error instanceof IncomingInvoiceRefused) {
         throw new CashBookRefused(error.message)
       }
 
@@ -792,7 +909,7 @@ export async function rebookCashPayment(
     journalEntryId,
     number,
   })
-  await reverseCashEntry(tx, tenantId, line.id, today, true)
+  await reverseCashEntry(tx, tenantId, line.id, today, null, true)
 
   try {
     for (const claim of claimed) {
@@ -1039,6 +1156,8 @@ export interface CashBookLine extends CashEntry {
   readonly label: string
   /** The number of the invoice a line paid, or null. */
   readonly invoiceNumber: string | null
+  /** The supplier whose invoice a line paid (#1324), or null. */
+  readonly supplierName: string | null
   /** The balance after the line, counting every line and opening before it. */
   readonly balanceCents: number
 }
@@ -1161,6 +1280,25 @@ export async function cashBookOf(
             .where(and(inArray(customers.id, named), inTheLists(customers.id)))
         ).map((row) => row.id as string),
   )
+  const incomingIds = ofMonth.flatMap((row) =>
+    row.incomingPaymentId === null ? [] : [row.incomingPaymentId],
+  )
+  const bought = new Map(
+    incomingIds.length === 0
+      ? []
+      : (
+          await tx
+            .select({
+              id: incomingPayments.id,
+              number: incomingInvoices.number,
+              supplier: suppliers.name,
+            })
+            .from(incomingPayments)
+            .innerJoin(incomingInvoices, eq(incomingInvoices.id, incomingPayments.invoiceId))
+            .innerJoin(suppliers, eq(suppliers.id, incomingInvoices.supplierId))
+            .where(inArray(incomingPayments.id, incomingIds))
+        ).map((row) => [row.id, row] as const),
+  )
   const textOf = (row: EntryRow) =>
     row.paymentId !== null &&
     restricted.has(row.paymentId) &&
@@ -1199,7 +1337,14 @@ export async function cashBookOf(
     customerId: row.customerId !== null && shown.has(row.customerId) ? row.customerId : null,
     text: textOf(row),
     label: cashEntryKindLabels[row.kind as CashEntryKind],
-    invoiceNumber: row.paymentId === null ? null : (invoiceOf.get(row.paymentId) ?? null),
+    invoiceNumber:
+      row.incomingPaymentId !== null
+        ? (bought.get(row.incomingPaymentId)?.number ?? null)
+        : row.paymentId === null
+          ? null
+          : (invoiceOf.get(row.paymentId) ?? null),
+    supplierName:
+      row.incomingPaymentId === null ? null : (bought.get(row.incomingPaymentId)?.supplier ?? null),
     balanceCents: after.get(row) ?? 0,
   }))
   const notes = await tx

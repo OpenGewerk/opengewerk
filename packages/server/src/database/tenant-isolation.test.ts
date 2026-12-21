@@ -798,6 +798,13 @@ const crossings: readonly {
             values (${own.tenant}, 90, 'invoice', '2026-09-01', 100, ${other.payment})`,
   },
   {
+    // What a supplier got out of the cash (#1324) names a payment of its own business.
+    key: 'cash_entries_incoming_payment_in_tenant',
+    write: (own, other) =>
+      sql`insert into cash_entries (tenant_id, number, kind, "on", amount_cents, incoming_payment_id)
+            values (${own.tenant}, 95, 'supplier', '2026-09-02', -100, ${other.incomingPayment})`,
+  },
+  {
     key: 'cash_entries_note_in_tenant',
     write: (own, other) =>
       sql`insert into cash_entries (tenant_id, number, kind, "on", amount_cents, payment_id, note_id)
@@ -871,7 +878,7 @@ const crossings: readonly {
     key: 'incoming_payments_invoice_in_tenant',
     write: (own, other) =>
       sql`insert into incoming_payments (tenant_id, invoice_id, paid_on, amount_cents, discount_cents, journal_entry_id)
-            values (${own.tenant}, ${other.approvedInvoice}, '2026-09-02', 100, 0, ${own.journalEntry})`,
+            values (${own.tenant}, ${other.approvedInvoice}, '2026-09-02', 100, 0, ${own.freeEntry})`,
   },
   {
     key: 'incoming_payments_booking_in_tenant',
@@ -1950,6 +1957,7 @@ interface Planted {
   readonly receivedInvoice: string
   readonly incomingInvoice: string
   readonly approvedInvoice: string
+  readonly incomingPayment: string
   readonly invitation: string
   readonly task: string
   readonly mail: string
@@ -2190,6 +2198,8 @@ async function plant(tenant: TenantId, slug: string): Promise<Planted> {
       [tenant, supplier, number, state, booking],
     )
 
+  const approvedInvoice = await entered('E-2', 'approved', journalEntry)
+
   return {
     tenant,
     user,
@@ -2245,7 +2255,12 @@ async function plant(tenant: TenantId, slug: string): Promise<Planted> {
       [tenant, fileHash],
     ),
     incomingInvoice: await entered('E-1', 'entered', null),
-    approvedInvoice: await entered('E-2', 'approved', journalEntry),
+    approvedInvoice,
+    incomingPayment: await one(
+      `insert into incoming_payments (tenant_id, invoice_id, paid_on, amount_cents, discount_cents, journal_entry_id)
+         values ($1, $2, '2026-09-02', 100, 0, $3)`,
+      [tenant, approvedInvoice, journalEntry],
+    ),
     allocation: await one(
       `insert into payment_allocations (tenant_id, payment_id, kind, document_id, amount_cents, allocated_on)
          values ($1, $2, 'invoice', $3, 100, '2026-09-01')`,

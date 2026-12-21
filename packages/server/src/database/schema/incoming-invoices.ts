@@ -193,8 +193,9 @@ export const incomingInvoicePositions = pgTable(
 )
 
 /**
- * The payment of an approved invoice out of the bank (#338), with the cash
- * discount taken. Written once and booked with it; a wrong one is cancelled as
+ * The payment of an approved invoice (#338), with the cash discount taken:
+ * out of the bank, or out of the cash where a line of the cash book names it
+ * (#1324). Written once and booked with it; a wrong one is cancelled as
  * a whole, which reverses the booking.
  */
 export const incomingPayments = pgTable(
@@ -224,6 +225,7 @@ export const incomingPayments = pgTable(
       foreignColumns: [journalEntries.tenantId, journalEntries.id],
       name: 'incoming_payments_booking_in_tenant',
     }).onDelete('restrict'),
+    unique('incoming_payments_tenant_id_key').on(table.tenantId, table.id),
     unique('incoming_payments_booking').on(table.tenantId, table.journalEntryId),
     index('incoming_payments_invoice_idx').on(table.tenantId, table.invoiceId),
     check(

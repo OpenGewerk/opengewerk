@@ -32,6 +32,7 @@ import {
   invoiceParticulars,
   missingParticulars,
   openOfIncoming,
+  ownTaxCents,
   ownTaxDay,
   positionProblem,
   proposedAccount,
@@ -52,6 +53,7 @@ import {
   incomingPayments,
 } from '../database/schema/incoming-invoices.js'
 import {
+  cashEntries,
   deadlines,
   jobs,
   journalEntries,
@@ -65,7 +67,7 @@ import { incomingPaymentKind } from '../deadlines/may-answer.js'
 
 /**
  * Incoming invoices (#338): entered from an e-invoice or a paper, approved and
- * booked with that, paid out of the bank, each step in one transaction. What
+ * booked with that, paid out of the bank or the cash, each step in one transaction. What
  * an invoice asks for and how it books is in `domain`; here it meets the
  * supplier, the jobs, the chart and the books of the business.
  */
@@ -601,7 +603,7 @@ async function positionsOfInvoice(
 
 /**
  * How the business stands to the tax of an invoice it approves: whether it
- * deducts it, and the rate it owes itself.
+ * deducts it, and the rates of what it owes itself.
  */
 async function taxationOf(tx: TenantTransaction, row: InvoiceRow) {
   const day = incomingTaxDay({
@@ -611,7 +613,7 @@ async function taxationOf(tx: TenantTransaction, row: InvoiceRow) {
 
   return {
     deducts: (await parameterAt(tx, 'small_business.claimed', day))?.value !== 1,
-    reverseChargeBasisPoints: incomingRates(day).standard,
+    rates: incomingRates(day),
   }
 }
 
@@ -633,8 +635,8 @@ const taxWithheld = (
  * Approves an invoice and books it, in one transaction: no approved invoice
  * without its booking. The day it counts from is the first on which the supply
  * is made and the invoice is there, or the first after it in an open month.
- * The tax under section 13b arises with the invoice and not when it came: on
- * another day, it gets a booking of its own (`ownTaxDay`).
+ * The tax the business owes itself arises with the invoice and not when it
+ * came: on another day, it gets a booking of its own (`ownTaxDay`).
  */
 export async function approveIncomingInvoice(
   tx: TenantTransaction,
@@ -676,12 +678,11 @@ export async function approveIncomingInvoice(
   const taxation = await taxationOf(tx, row)
   const withheld = taxWithheld(row, positions)
   const bookedOn = await firstOpenDayFrom(tx, chart, day)
-  const taxedOn = await firstOpenDayFrom(tx, chart, ownTaxDay(days))
-  const owesTax = positions.some(
-    (each) =>
-      each.tax === 'reverse_charge' &&
-      Math.round((each.netCents * taxation.reverseChargeBasisPoints) / 10_000) > 0,
-  )
+  // A credit note lessens the tax where it changes the price (section 17 (1) UStG).
+  const taxedOn = row.creditNote
+    ? bookedOn
+    : await firstOpenDayFrom(tx, chart, ownTaxDay(days, positions))
+  const owesTax = positions.some((each) => ownTaxCents(each, taxation.rates) > 0)
   const apart = owesTax && taxedOn !== bookedOn
 
   await accountsChecked(tx, chart, positions, day)
@@ -758,7 +759,12 @@ export async function rejectIncomingInvoice(
   return { id: row.id }
 }
 
-async function reversed(tx: TenantTransaction, tenantId: TenantId, entryId: string): Promise<void> {
+async function reversed(
+  tx: TenantTransaction,
+  tenantId: TenantId,
+  entryId: string,
+  on?: IsoDate,
+): Promise<void> {
   const chart = await chosenChartOf(tx)
   const original = await bookingOf(tx, entryId as JournalEntryId)
 
@@ -771,7 +777,7 @@ async function reversed(tx: TenantTransaction, tenantId: TenantId, entryId: stri
     tenantId,
     original,
     chart,
-    await firstOpenDayFrom(tx, chart, original.bookedOn as IsoDate),
+    await firstOpenDayFrom(tx, chart, on ?? (original.bookedOn as IsoDate)),
   )
 }
 
@@ -880,8 +886,9 @@ async function livingPaymentsBy(tx: TenantTransaction, invoiceIds: readonly stri
 }
 
 /**
- * Records what was paid out of the bank on an approved invoice, with the
- * discount taken, and books it. `version` is that of the invoice the form
+ * Records what was paid on an approved invoice, with the discount taken, and
+ * books it: out of the bank, or out of the cash for `payIncomingInvoiceInCash`,
+ * which writes the line of the cash book to it. `version` is that of the invoice the form
  * showed: every payment counts it up, so that the same payment sent twice, or
  * two people paying at once, pay once.
  */
@@ -891,7 +898,8 @@ export async function payIncomingInvoice(
   id: string,
   input: Readonly<Record<string, unknown>>,
   today: IsoDate,
-): Promise<{ readonly id: string } | null> {
+  from: 'bank' | 'cash' = 'bank',
+): Promise<{ readonly id: string; readonly creditNote: boolean } | null> {
   const row = await held(tx, id, input['version'])
 
   if (row === null) {
@@ -969,7 +977,7 @@ export async function payIncomingInvoice(
       creditNote: row.creditNote,
       amountCents,
       discountCents,
-      from: 'bank',
+      from,
       positions: await positionsOfInvoice(tx, row.id),
       ...(await taxationOf(tx, row)),
       ...(await wasDeducted(tx, chart, row)),
@@ -993,7 +1001,7 @@ export async function payIncomingInvoice(
 
   await counted(tx, row.id)
 
-  return written
+  return { id: written.id, creditNote: row.creditNote }
 }
 
 /** Counts the invoice up: a form that showed it before shows another one. */
@@ -1004,12 +1012,17 @@ async function counted(tx: TenantTransaction, invoiceId: string): Promise<void> 
     .where(eq(incomingInvoices.id, invoiceId as never))
 }
 
-/** Cancels a payment as a whole, with its discount and its booking. */
+/**
+ * Cancels a payment as a whole, with its discount and its booking. One out of
+ * the cash is cancelled by the reversal of its line alone (#1324), and then
+ * booked on the day of that reversal, so that the account follows the book.
+ */
 export async function cancelIncomingPayment(
   tx: TenantTransaction,
-  identity: { readonly tenantId: TenantId; readonly userId: string },
+  identity: { readonly tenantId: TenantId; readonly userId: string | null },
   invoiceId: string,
   paymentId: string,
+  reversedLineOn?: IsoDate,
 ): Promise<{ readonly id: string } | null> {
   // The invoice first, as paying it and cancelling it lock it.
   const [invoice] = isUuid(invoiceId)
@@ -1040,6 +1053,19 @@ export async function cancelIncomingPayment(
     throw new IncomingInvoiceRefused('Diese Zahlung ist schon storniert.')
   }
 
+  if (reversedLineOn === undefined) {
+    const [line] = await tx
+      .select({ number: cashEntries.number })
+      .from(cashEntries)
+      .where(eq(cashEntries.incomingPaymentId, payment.id))
+
+    if (line) {
+      throw new IncomingInvoiceRefused(
+        `Diese Zahlung kam aus der Kasse. Storniert wird sie im Kassenbuch, mit der Zeile Nr. ${String(line.number)}.`,
+      )
+    }
+  }
+
   // One paid later may have taken the discount this one earned and left out.
   // Where that fitted no more before, after the holidays were set anew, either goes.
   const payments = await livingPayments(tx, [invoice.id])
@@ -1066,7 +1092,7 @@ export async function cancelIncomingPayment(
         eq(deadlines.status, 'done'),
       ),
     )
-  await reversed(tx, identity.tenantId, payment.journalEntryId)
+  await reversed(tx, identity.tenantId, payment.journalEntryId, reversedLineOn)
   await tx
     .update(incomingPayments)
     .set({ cancelledAt: new Date(), cancelledBy: identity.userId })
@@ -1185,8 +1211,11 @@ export async function incomingInvoice(tx: TenantTransaction, id: string, today: 
       createdBy: incomingPayments.createdBy,
       cancelledAt: incomingPayments.cancelledAt,
       cancelledBy: incomingPayments.cancelledBy,
+      /** The line of the cash book, for one that was paid out of the cash (#1324). */
+      cashNumber: cashEntries.number,
     })
     .from(incomingPayments)
+    .leftJoin(cashEntries, eq(cashEntries.incomingPaymentId, incomingPayments.id))
     .where(eq(incomingPayments.invoiceId, row.invoice.id))
     .orderBy(asc(incomingPayments.paidOn), asc(incomingPayments.createdAt))
 

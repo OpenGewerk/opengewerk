@@ -10,7 +10,9 @@ import { connect, resetToMigrated } from './test-database.js'
 
 /** The rollback of 0197 (#338), on a business with and without an invoice of a supplier. */
 
-const rollback = readFileSync(join(migrationsFolder, 'down', '0197_incoming_invoices.sql'), 'utf8')
+const down = (name: string) => readFileSync(join(migrationsFolder, 'down', name), 'utf8')
+// The cash book of #1324 points at the payments, and is taken back before them.
+const rollback = `${down('0200_supplier_cash.sql')}\n${down('0197_incoming_invoices.sql')}`
 const tenant = newId<'tenant'>()
 const supplier = newId<'supplier'>()
 

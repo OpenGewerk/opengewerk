@@ -78,6 +78,8 @@ describe('an incoming invoice', () => {
     [{ positions: [{ ...position, taxCents: -1 }] }, /ab null/],
     [{ positions: [{ ...position, taxCents: 700 }] }, /passt nicht zum Satz/],
     [{ positions: [{ ...position, tax: 'reverse_charge' }] }, /keine Umsatzsteuer aus/],
+    [{ positions: [{ ...position, tax: 'eu_standard' }] }, /gehört diese Auswahl nicht dazu/],
+    [{ positions: [{ ...position, tax: 'eu_zero' }] }, /Nullsteuersatz weist/],
     [{ positions: [{ ...position, tax: 'none' }] }, /steht auch keine/],
     [{ discounts: [{ until: '2026-10-01', hundredths: 200, baseCents: null }] }, /Skontofrist/],
     [
@@ -145,7 +147,7 @@ describe('the account of a part', () => {
   })
 
   it('is none of those OpenGewerk books itself', () => {
-    for (const account of ['1000', '1200', '1360', '1400', '1571', '1576', '1577']) {
+    for (const account of ['1000', '1200', '1360', '1400', '1571', '1574', '1576', '1577']) {
       expect(refused(account, 'standard'), account).not.toBeNull()
     }
   })
@@ -191,6 +193,21 @@ describe('the account of a part', () => {
     expect(refused('3120', 'reverse_charge')).toBeNull()
     expect(refused('3120', 'standard')).toMatch(/rechnet seine Steuer selbst/)
     expect(refused('3100', 'reverse_charge')).toBeNull()
+    expect(refused('3425', 'eu_standard')).toBeNull()
+    expect(refused('3420', 'eu_reduced')).toBeNull()
+    expect(refused('3123', 'eu_service')).toBeNull()
+    // At the zero rate no account reckons a tax: one for goods from the EU would book 19 %.
+    expect(refused('3100', 'eu_zero')).toBeNull()
+    expect(refused('3425', 'eu_zero')).toMatch(/rechnet seine Steuer selbst/)
+    expect(refused('3120', 'eu_service')).toMatch(/rechnet seine Steuer selbst/)
+    expect(refused('3123', 'reverse_charge')).toMatch(/rechnet seine Steuer selbst/)
+    // Both accounts for goods from the EU reckon one kind of tax, each at its own rate.
+    expect(refused('3420', 'eu_standard')).toMatch(/rechnet seine Steuer selbst/)
+    expect(refused('3425', 'eu_reduced')).toMatch(/rechnet seine Steuer selbst/)
+    expect(refused('3425', 'standard')).toMatch(/rechnet seine Steuer selbst/)
+    // An own account within the numbers for the other rate.
+    expect(refused('3421', 'eu_standard', ['3421'])).toMatch(/rechnet seine Steuer selbst/)
+    expect(refused('3421', 'eu_reduced', ['3421'])).toBeNull()
   })
 })
 
@@ -483,6 +500,17 @@ describe('what an e-invoice brings along', () => {
       )
 
     expect(of('AE').positions).toEqual([{ tax: 'reverse_charge', netCents: 10_000, taxCents: 0 }])
+    // Software from Ireland: a service from the EU has a line of its own in the return.
+    const abroad = of('AE', { seller: { ...received.seller, country: 'IE' } })
+
+    expect(abroad.positions).toEqual([{ tax: 'eu_service', netCents: 10_000, taxCents: 0 }])
+    // Work at a building here is no such service, which the file does not tell.
+    const building = expect.stringMatching(
+      /Geht es um Arbeiten an einem Gebäude oder Grundstück in Deutschland, bitte „§ 13b UStG“ wählen/,
+    )
+
+    expect(abroad.notes).toContainEqual(building)
+    expect(of('AE').notes).not.toContainEqual(building)
     expect(of('E').positions).toEqual([{ tax: 'none', netCents: 10_000, taxCents: 0 }])
     expect(of('E', { type: '381' }).creditNote).toBe(true)
   })
@@ -543,7 +571,7 @@ describe('what an e-invoice brings along', () => {
     expect(notes.at(-1)).toContain('über 119,00\u00a0Franken, zu zahlen')
   })
 
-  it('leaves a supply from another country of the EU open, and says whose tax it is', () => {
+  it('proposes the usual rate for goods from another country of the EU, and says whose tax it is', () => {
     const { positions, notes } = suggestionOf(
       {
         ...received,
@@ -553,7 +581,7 @@ describe('what an e-invoice brings along', () => {
       rates,
     )
 
-    expect(positions).toEqual([])
+    expect(positions).toEqual([{ tax: 'eu_standard', netCents: 10_000, taxCents: 0 }])
     expect(notes).toEqual([expect.stringMatching(/Erwerbsteuer \(§ 1a UStG\) schuldet ihr selbst/)])
   })
 })
@@ -598,5 +626,7 @@ describe('the particulars of an invoice (section 14 (4) UStG)', () => {
       'supplied_on',
     ])
     expect(missingParticulars(shown, 25_000, [{ tax: 'reverse_charge' }])).toHaveLength(4)
+    expect(missingParticulars(shown, 25_000, [{ tax: 'eu_standard' }])).toHaveLength(4)
+    expect(missingParticulars(shown, 25_000, [{ tax: 'eu_zero' }])).toHaveLength(4)
   })
 })

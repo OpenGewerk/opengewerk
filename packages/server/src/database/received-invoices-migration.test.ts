@@ -12,8 +12,9 @@ import { connect, resetToMigrated } from './test-database.js'
 
 const down = (name: string) => readFileSync(join(migrationsFolder, 'down', name), 'utf8')
 const rollback = down('0196_received_invoices.sql')
-// The invoices of #338 point at what came in, and are taken back before it.
-const later = down('0197_incoming_invoices.sql')
+// The invoices of #338 point at what came in, and the cash book of #1324 at
+// their payments: both are taken back before it, the newest first.
+const later = `${down('0200_supplier_cash.sql')}\n${down('0197_incoming_invoices.sql')}`
 const tenant = newId<'tenant'>()
 
 let admin: Pool

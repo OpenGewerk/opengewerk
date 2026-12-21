@@ -101,7 +101,7 @@ export class CashBookController {
   reverse(@CurrentIdentity() identity: RequestIdentity, @Param('entryId') entryId: string) {
     return refusedAsAnswer(() =>
       this.database.forTenant(identity, (tx) =>
-        reverseCashEntry(tx, identity.tenantId, entryId, todayInGermany()),
+        reverseCashEntry(tx, identity.tenantId, entryId, todayInGermany(), identity.userId),
       ),
     )
   }

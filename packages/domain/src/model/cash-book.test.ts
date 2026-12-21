@@ -8,6 +8,7 @@ import {
   cashNoteProblem,
   type CashMovement,
   cashReceivedProblem,
+  firstBelowNothing,
   firstDayBelowNothing,
 } from './cash-book.js'
 
@@ -46,6 +47,21 @@ describe('the balance of the cash book', () => {
         { on: day('2026-10-08'), amountCents: -10_000 },
       ]),
     ).toBeNull()
+  })
+
+  it('says what the cash holds at that moment without what is added (#1324)', () => {
+    // 30,00 € are there when the line stands; 100,00 € come in after it on the same day.
+    const out: CashMovement = { on: day('2026-10-02'), amountCents: -5_000 }
+    const order: CashMovement[] = [
+      { on: day('2026-10-01'), amountCents: 3_000 },
+      out,
+      { on: day('2026-10-02'), amountCents: 10_000 },
+    ]
+
+    expect(firstBelowNothing(order, new Set([out]))).toEqual({
+      on: '2026-10-02',
+      withoutCents: 3_000,
+    })
   })
 
   it('judges a line written for an earlier day by every day after it', () => {

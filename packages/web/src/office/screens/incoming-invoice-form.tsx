@@ -136,6 +136,9 @@ const hundredthsOf = (typed: string) => scaledNumber(typed, 2)
 const rateAsInput = (hundredths: number) =>
   (hundredths / 100).toLocaleString('de-DE', { maximumFractionDigits: 2 })
 
+/** Whether the invoice shows a tax for the part: at the two rates only. */
+const shownTax = (tax: IncomingTax) => tax === 'standard' || tax === 'reduced'
+
 let drawn = 0
 /** A key for a line that has none of its own yet. */
 const draw = () => (drawn += 1)
@@ -145,7 +148,14 @@ function partsOf(start: IncomingInvoiceForm, before: IncomingInvoiceView | null)
     key: draw(),
     tax: position.tax,
     net: position.netCents === null ? '' : centsAsInput(position.netCents),
-    taxed: position.taxCents === null ? '' : centsAsInput(position.taxCents),
+    // Only the two rates show a tax; for every other there is none to type, also
+    // where the suggestion leaves its amounts open, as one in another currency does.
+    taxed:
+      position.taxCents !== null
+        ? centsAsInput(position.taxCents)
+        : shownTax(position.tax)
+          ? ''
+          : centsAsInput(0),
     // As the invoice shows it.
     proposed: false,
   })
@@ -524,7 +534,7 @@ function InvoiceForm({
                     label="Steuer"
                     numeric
                     inputMode="decimal"
-                    disabled={part.tax === 'reverse_charge' || part.tax === 'none'}
+                    disabled={!shownTax(part.tax)}
                     value={part.taxed}
                     onChange={(event) => {
                       change(part.key, { taxed: event.target.value, proposed: false })

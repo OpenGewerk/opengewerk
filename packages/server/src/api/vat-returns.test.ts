@@ -261,6 +261,55 @@ describe('the fields of a VAT return', () => {
     expect(await fields(of, '2026-08')).toEqual({ 84: 500, 85: 9_510, 67: 9_510, 83: 0 })
     expect(await fields(of, '2026-09')).toEqual({ 66: 19_000, 83: -19_000 })
 
+    // From the EU (#1325): goods with the invoice, a service with the month it was for.
+    await bill('EU-1', {
+      discounts: [],
+      positions: [
+        { account: '3425', tax: 'eu_standard', netCents: 20_000, taxCents: 0, jobId: null },
+        { account: '3420', tax: 'eu_reduced', netCents: 10_000, taxCents: 0, jobId: null },
+        // Modules for a system the business runs itself (#1347): no tax, the base in field 90.
+        { account: '3100', tax: 'eu_zero', netCents: 30_000, taxCents: 0, jobId: null },
+      ],
+    })
+    await bill('EU-2', {
+      discounts: [],
+      suppliedOn: '2026-07-31',
+      positions: [
+        { account: '3123', tax: 'eu_service', netCents: 5_900, taxCents: 0, jobId: null },
+      ],
+    })
+    expect(await fields(of, '2026-07')).toEqual({ 46: 59, 47: 1_121, 67: 1_121, 83: 0 })
+    // A credit note lessens the tax in the month it comes, not in the one of the service.
+    await bill('EU-3', {
+      creditNote: true,
+      discounts: [],
+      issuedOn: '2026-09-05',
+      receivedOn: '2026-09-05',
+      dueOn: null,
+      suppliedOn: '2026-07-31',
+      positions: [
+        { account: '3123', tax: 'eu_service', netCents: 1_000, taxCents: 0, jobId: null },
+      ],
+    })
+    expect(await fields(of, '2026-07')).toEqual({ 46: 59, 47: 1_121, 67: 1_121, 83: 0 })
+    expect(await fields(of, '2026-09')).toEqual({
+      46: -10,
+      47: -190,
+      66: 19_000,
+      67: -190,
+      83: -19_000,
+    })
+    expect(await fields(of, '2026-08')).toEqual({
+      84: 500,
+      85: 9_510,
+      89: 200,
+      93: 100,
+      90: 300,
+      61: 4_500,
+      67: 9_510,
+      83: 0,
+    })
+
     // A discount taken lessens the input tax.
     await call('post', `/incoming-invoices/${goods}/payments`, of.owner, 201, {
       version: 2,
@@ -268,7 +317,13 @@ describe('the fields of a VAT return', () => {
       amountCents: 116_620,
       discountCents: 2_380,
     })
-    expect(await fields(of, '2026-09')).toEqual({ 66: 18_620, 83: -18_620 })
+    expect(await fields(of, '2026-09')).toEqual({
+      46: -10,
+      47: -190,
+      66: 18_620,
+      67: -190,
+      83: -18_620,
+    })
   })
 
   it('go by what came in, where the tax office permitted that', async () => {

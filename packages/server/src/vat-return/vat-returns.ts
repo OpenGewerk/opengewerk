@@ -389,7 +389,14 @@ export async function vatReturnOn(tx: TenantTransaction, period: VatReturnPeriod
     smallBusiness: await flagOn(tx, 'small_business.claimed', until),
     cashAccounting: await flagOn(tx, 'cash_accounting.permitted', until),
     /** Tax the business owes itself, which a small business returns as well (section 18 (4a) UStG). */
-    owesAsRecipient: amounts !== null && amounts.recipient.taxCents !== 0,
+    owesAsRecipient:
+      amounts !== null &&
+      [
+        amounts.recipient.taxCents,
+        amounts.service.taxCents,
+        amounts.acquired.standard,
+        amounts.acquired.reduced,
+      ].some((cents) => cents !== 0),
     /** Whether it would set the special prepayment of the year off, and none is entered. */
     /** Whether the business returns this period at all, as the list has it: the server takes no other. */
     due,

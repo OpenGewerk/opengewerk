@@ -22,6 +22,6 @@ Hier steht der Gewinn des Betriebs für ein Jahr als Einnahmenüberschussrechnun
 - Zahlt ein Kunde zu viel oder ohne Rechnung, steht dieses Guthaben hier erst, wenn es einer Rechnung zugeordnet ist, denn erst sie nennt den Steuersatz. Dann zählt es an dem Tag, an dem das Geld kam, auch wenn das im alten Jahr war. Vor der Abgabe in ELSTER deshalb bitte nachsehen, ob unter „Offene Posten“ noch Guthaben stehen.
 - Entsteht das Guthaben durch eine Rechnungskorrektur, bleibt das Geld Einnahme, bis es zurückgezahlt wird. Wird es mit einer anderen Rechnung verrechnet, zählt es dort weiter.
 - Was storniert ist, zählt in keinem Jahr, auch wenn das Storno erst im neuen Jahr kommt. Das gilt für Zahlungen, Zeilen im Kassenbuch und Buchungen von Hand. Ein Storno ist für falsch Erfasstes da; Geld, das wirklich zurückgeht, bitte als Rückzahlung erfassen.
-- Ausgaben aus der Kasse und die private Nutzung eines Firmenwagens bucht OpenGewerk noch nicht. Beides fehlt hier und gehört von Hand in ELSTER.
+- Eine bar bezahlte Ausgabe steht hier, sobald ihre Rechnung unter [Eingangsrechnungen](/eingangsrechnungen) aus der Kasse bezahlt ist. Die private Nutzung eines Firmenwagens bucht OpenGewerk noch nicht; sie gehört von Hand in ELSTER.
 - Steht über den Zahlen, dass Zahlungen von früher noch nicht vollständig nachgebucht sind, können Beträge hier fehlen. OpenGewerk versucht es bei jedem Start des Servers. Bleibt der Hinweis nach einem Neustart stehen, nennt das Protokoll des Servers den Grund.
 - Eine GmbH gibt keine EÜR ab, sie bilanziert.

@@ -10,12 +10,17 @@ import {
   type DocumentContent,
   type IsoDate,
   type JournalLine,
+  type OwnPart,
   supplyDateOf,
   type VatBooking,
   type VatSource,
   withoutTaxOf,
 } from '@opengewerk/domain'
-import { discountShares, type IncomingPosition } from '@opengewerk/domain/incoming-invoice'
+import {
+  discountShares,
+  type IncomingPosition,
+  isOwnTax,
+} from '@opengewerk/domain/incoming-invoice'
 import type { TenantTransaction } from '@opengewerk/platform-server'
 import { auditEntries } from '@opengewerk/platform-server/schema'
 import { and, asc, eq, gte, isNotNull, isNull, lte, or, type SQL, sql } from 'drizzle-orm'
@@ -377,12 +382,12 @@ export async function givenBackOf(
   return found
 }
 
-/** What falls under section 13b in the bookings of incoming invoices, by booking. */
-async function recipientNetOf(
+/** What the business owes the tax for itself in the bookings of incoming invoices, by booking. */
+async function ownPartsOf(
   tx: TenantTransaction,
   entryIds: Ids,
-): Promise<ReadonlyMap<string, number>> {
-  const found = new Map<string, number>()
+): Promise<ReadonlyMap<string, readonly OwnPart[]>> {
+  const found = new Map<string, readonly OwnPart[]>()
 
   if (entryIds.size === 0) {
     return found
@@ -433,17 +438,17 @@ async function recipientNetOf(
     positions.set(invoiceId, [...(positions.get(invoiceId) ?? []), position])
   }
 
-  const owedOn = (parts: readonly IncomingPosition[]) =>
-    parts
-      .filter((each) => each.tax === 'reverse_charge')
-      .reduce((sum, each) => sum + each.netCents, 0)
+  const owedOn = (parts: readonly IncomingPosition[], sign: 1 | -1): readonly OwnPart[] =>
+    parts.flatMap(({ tax, netCents }) =>
+      isOwnTax(tax) || tax === 'eu_zero' ? [{ tax, netCents: sign * netCents }] : [],
+    )
 
   for (const invoice of invoices) {
-    const owed = owedOn(positions.get(invoice.id) ?? []) * (invoice.creditNote ? -1 : 1)
+    const owed = owedOn(positions.get(invoice.id) ?? [], invoice.creditNote ? -1 : 1)
 
     // The base goes with the tax, where that has a booking of its own.
     if (invoice.journalEntryId !== null) {
-      found.set(invoice.journalEntryId, invoice.ownTaxEntryId === null ? owed : 0)
+      found.set(invoice.journalEntryId, invoice.ownTaxEntryId === null ? owed : [])
     }
 
     if (invoice.ownTaxEntryId !== null) {
@@ -454,7 +459,7 @@ async function recipientNetOf(
   for (const payment of paid) {
     const taken = discountShares(positions.get(payment.invoiceId) ?? [], payment.discountCents)
 
-    found.set(payment.journalEntryId, -owedOn(taken) || 0)
+    found.set(payment.journalEntryId, owedOn(taken, -1))
   }
 
   return found
@@ -565,7 +570,7 @@ export async function vatBookingsOf(
   )
   const outside = await outsideJournalOf(tx, booked.values())
   const late = await lateOf(tx, new Set(booked.keys()))
-  const purchases = await recipientNetOf(
+  const purchases = await ownPartsOf(
     tx,
     given(
       read
@@ -598,7 +603,7 @@ export async function vatBookingsOf(
     const purchase = purchases.get(original.id)
 
     if (purchase !== undefined) {
-      return { kind: 'purchase', recipientNetCents: purchase }
+      return { kind: 'purchase', own: purchase }
     }
 
     const document = original.documentId === null ? undefined : booked.get(original.documentId)

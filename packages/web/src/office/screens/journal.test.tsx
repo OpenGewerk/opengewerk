@@ -294,13 +294,22 @@ describe('the journal', () => {
     const day = `${String(thisMonth.year)}-${String(thisMonth.month).padStart(2, '0')}-01`
     const path = `/journal?year=${String(thisMonth.year)}&month=${String(thisMonth.month)}`
     const booked = monthView(thisMonth, {
-      entries: monthView(thisMonth).entries.map((entry) => ({
-        ...entry,
-        id: 'm-1',
-        kind: 'manual' as const,
-        kindLabel: 'Buchung von Hand',
-      })),
+      entries: [
+        {
+          ...monthView(thisMonth).entries[0]!,
+          id: 'm-1',
+          kind: 'manual',
+          kindLabel: 'Buchung von Hand',
+        },
+      ],
     })
+    const cancelled = {
+      ...booked,
+      entries: booked.entries.map((entry) => ({
+        ...entry,
+        reversedBy: { year: thisMonth.year, number: 8 },
+      })),
+    }
 
     signedInAs()
     serverSays('POST', '/journal/manual', booked)
@@ -339,8 +348,9 @@ describe('the journal', () => {
       },
     })
 
-    serverSays('POST', '/journal/m-1/reversal', booked)
+    serverSays('POST', '/journal/m-1/reversal', cancelled)
     await userEvent.click(await screen.findByRole('button', { name: 'Stornieren' }))
+    serverSays('GET', path, cancelled)
 
     const reversing = within(await screen.findByRole('dialog', { name: 'Buchung stornieren' }))
     // Another day than the booking's, and that one goes out.
@@ -356,6 +366,8 @@ describe('the journal', () => {
       ])
     })
     expect(calls.filter((call) => call.method === 'POST')[1]?.body).toEqual({ bookedOn: other })
+    expect(await screen.findByText('Storniert mit 8')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Stornieren' })).toBeNull()
   })
 
   it('keeps the dialog open with the sentence of the server when it refuses', async () => {
