@@ -15,8 +15,9 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   seine Dateien, wenn das Programm oder eine Personalnummer später wechselt. Was sich danach ändert, kommt als Nachtrag
   mit dem nächsten. Überstunden bleiben auf dem Zeitkonto, bis sie jemand auszahlt; dann verlassen sie es zum
   Monatsende. Programm, Lohnarten und Personalnummern stehen unter „Einstellungen“,
-  „Lohnabrechnung“. Einschränkung: Gebaut sind die Dateien nach den Beschreibungen von DATEV (LODAS Juni 2026),
-  eingelesen hat sie noch keine Kanzlei. Vor dem ersten echten Monat bitte einen Probeimport machen. Fällt in einem
+  „Lohnabrechnung“. Einschränkungen: Gebaut sind die Dateien nach den Beschreibungen von DATEV (LODAS Juni 2026),
+  eingelesen hat sie noch keine Kanzlei. Vor dem ersten echten Monat bitte einen Probeimport machen. Wird der Zugang
+  einer Akte nach einer Übergabe entfernt, nimmt der nächste Nachtrag ihre Zuschläge und ihre Auslöse zurück (#1351). Fällt in einem
   übergebenen Monat eine Abwesenheit weg, nennt die Seite den Tag, denn die Datei für Lohn und Gehalt kann ihn im
   Kalender nicht leeren. Die Dateien von DATEV nennen je Lohnart nur die Stunden; hat ein Zuschlag zwei Sätze oder
   zwei steuerfreie Anteile oder teilen sich zwei Zuschläge eine Lohnart, sagt es die Seite, und die CSV-Tabelle nennt
