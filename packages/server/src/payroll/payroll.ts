@@ -26,7 +26,7 @@ import {
 import { createHash } from 'node:crypto'
 
 import { isUuid, type TenantTransaction } from '@opengewerk/platform-server'
-import { and, asc, desc, eq, gte, inArray, isNull, ne, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, gte, inArray, isNull, lte, ne, sql } from 'drizzle-orm'
 
 import { absencesBetween, holidaySettingOf, holidaysOf, timesOf } from '../absences/absences.js'
 import {
@@ -395,16 +395,23 @@ async function timeWithoutFile(
 /** A month as it stands: as it went out, or worked out from what is recorded now. */
 async function workedOut(tx: TenantTransaction, month: string, today: IsoDate): Promise<Worked> {
   const days = daysOfMonth(month)
-  const exports = await tx
+  const newest = await tx
     .select()
     .from(payrollExports)
     .orderBy(desc(payrollExports.month))
     .limit(120)
-  // Its own handover also where it lies before the newest 120, which a year kept for an audit may.
-  const own =
-    exports.find((each) => each.month === days.from) ??
-    (await tx.select().from(payrollExports).where(eq(payrollExports.month, days.from)))[0]
-  const last = exports[0]
+  // Its own handover and those before it also where they lie before the newest 120,
+  // which a year kept for an audit may: what went out with it was told against them.
+  const exports = newest.some((each) => each.month === days.from)
+    ? newest
+    : await tx
+        .select()
+        .from(payrollExports)
+        .where(lte(payrollExports.month, days.from))
+        .orderBy(desc(payrollExports.month))
+        .limit(120)
+  const own = exports.find((each) => each.month === days.from)
+  const last = newest[0]
   // A month that went out keeps what its files were written with.
   const settings = own?.settings ?? (await settingsOf(tx))
   // The months that went out before, as far back as a change is still told.

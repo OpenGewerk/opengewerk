@@ -440,21 +440,33 @@ describe('somebody who left', () => {
     expect(await of.file('2026-10', name)).toEqual(before)
   })
 
-  it('that went out long ago is known as gone out, also before the newest 120', async () => {
-    const of = await business()
+  it('that went out long ago shows what went out with it, also before the newest 120', async () => {
+    const of = await business({ from: '2014-12-01' })
 
-    // One handover as it goes out, and 130 before it with its settings.
-    await of.out('2026-11')
+    vi.setSystemTime(new Date('2015-01-09T10:00:00Z'))
+    await of.worked('2014-12-01 08:00', '2014-12-01 16:00')
+    await of.out('2014-12')
+    // A sickness entered late goes out with January.
+    await of.absent('sickness', '2014-12-02')
+    vi.setSystemTime(new Date('2015-02-09T10:00:00Z'))
+    await of.out('2015-01')
+
+    const name = 'LODAS_17_2015-01.txt'
+    const before = await of.file('2015-01', name)
+
+    // 126 handovers after it, as a year kept for an audit may see.
     await admin.query(
       `insert into payroll_exports (tenant_id, month, settings)
-         select $1, (date '2015-01-01' + make_interval(months => n))::date,
-                (select settings from payroll_exports where tenant_id = $1)
-           from generate_series(0, 130) n`,
+         select $1, (date '2015-02-01' + make_interval(months => n))::date,
+                (select settings from payroll_exports where tenant_id = $1 and month = '2015-01-01')
+           from generate_series(0, 125) n`,
       [of.id],
     )
-    expect(
-      ((await of.call('get', '/payroll/months/2015-01', 200)) as { exported?: unknown }).exported,
-    ).not.toBeNull()
+    vi.setSystemTime(new Date('2026-12-09T10:00:00Z'))
+    expect((await of.month('2015-01')).person?.corrections.map((each) => each.month)).toEqual([
+      '2014-12',
+    ])
+    expect(await of.file('2015-01', name)).toEqual(before)
   })
 
   it('before the first month that went out takes all of it back, and the month stays', async () => {
