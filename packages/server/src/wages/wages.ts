@@ -27,6 +27,7 @@ import { parameterHistory } from '../database/parameters.js'
 import {
   jobs,
   nightsAway,
+  payrollLines,
   payrollPeople,
   people,
   sites,
@@ -51,6 +52,8 @@ export interface PersonWages {
   readonly travelMinutes: number
   readonly supplements: readonly SupplementRow[]
   readonly daysAway: readonly AwayDay[]
+  /** Whether the business is the first place of work, as the days away were counted with it. */
+  readonly businessIsFirstWorkplace: boolean
   /** The nights away entered, each by the day it began, from the one before the month on. */
   readonly nights: readonly IsoDate[]
 }
@@ -198,6 +201,19 @@ export async function wageMonth(tx: TenantTransaction, month: string): Promise<W
       .orderBy(asc(people.name), asc(people.id))
   ).filter((person) => person.leftOn === null || person.leftOn >= days.from)
   const userIds = somebody.flatMap((person) => (person.userId === null ? [] : [person.userId]))
+  // A month that went out keeps whether the business was the first place of
+  // work then, as it keeps the salary: its first line tells (#348).
+  const kept = new Map<string, boolean>()
+
+  for (const row of await tx
+    .select({ personId: payrollLines.personId, at: payrollLines.businessIsFirstWorkplace })
+    .from(payrollLines)
+    .where(eq(payrollLines.forMonth, days.from))
+    .orderBy(asc(payrollLines.id))) {
+    if (!kept.has(row.personId)) {
+      kept.set(row.personId, row.at)
+    }
+  }
   const setting = await holidaySettingOf(tx)
   const policyOn = await policiesOf(tx)
   const entries = new Map<string, WageEntry[]>()
@@ -295,6 +311,8 @@ export async function wageMonth(tx: TenantTransaction, month: string): Promise<W
     people: somebody.map((person) => {
       const own = entries.get(person.userId ?? '') ?? []
       const away = nights.get(person.id) ?? []
+      // Not said yet, the business is: the careful answer for what stays free of tax.
+      const atBusiness = kept.get(person.id) ?? person.businessIsFirstWorkplace ?? true
       const minutesOf = (kind: 'work' | 'travel') =>
         effectiveEntries(own)
           .filter((entry) => entry.kind === kind)
@@ -321,9 +339,9 @@ export async function wageMonth(tx: TenantTransaction, month: string): Promise<W
           days,
           policyOn,
           shippedRules,
-          // Not said yet, the business is: the careful answer for what stays free of tax.
-          person.businessIsFirstWorkplace ?? true,
+          atBusiness,
         ),
+        businessIsFirstWorkplace: atBusiness,
         nights: away,
       }
     }),

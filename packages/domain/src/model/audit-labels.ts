@@ -923,6 +923,7 @@ export const auditTables: Readonly<Record<string, AuditTableWords>> = {
       amount_cents: 'Betrag',
       count: 'Anzahl',
       salaried: 'Gehalt statt Stundenlohn',
+      business_is_first_workplace: 'Erste Tätigkeitsstätte war der Betrieb',
       personnel_number: 'Personalnummer',
     },
   },

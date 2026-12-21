@@ -502,6 +502,9 @@ describe('what is missing before a month goes out', () => {
       expect.stringContaining(
         'Zuschlag Nacht und Zuschlag Sonntag stehen mit mehreren Sätzen darin (25 %, 50 %)',
       ),
+      expect.stringContaining(
+        'Zuschlag Nacht und Zuschlag Sonntag stehen mit verschiedenen steuerfreien Anteilen darin (25 %, 50 %)',
+      ),
     ])
     expect(
       payrollNotes(settings, [

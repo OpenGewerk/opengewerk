@@ -21,7 +21,8 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   Kalender nicht leeren. Die Dateien von DATEV nennen je Lohnart nur die Stunden; hat ein Zuschlag zwei Sätze oder
   zwei steuerfreie Anteile oder teilen sich zwei Zuschläge eine Lohnart, sagt es die Seite, und die CSV-Tabelle nennt
   beides je Zeile. Ein Nachtrag rundet so wie die Datei des Monats, damit beide zusammen aufgehen. Krankheitstage
-  bleiben in den Lohnzeilen eines übergebenen Monats als Lohnunterlage, bis das Jahr nach acht Jahren gelöscht wird;
+  bleiben in den Lohnzeilen eines übergebenen Monats als Lohnunterlage und gehen erst mit dem Jahr dieses Monats,
+  acht Jahre nach seinem Ende;
   das sagen jetzt auch Löschkonzept, Auskunft und Verzeichnis der Verarbeitungstätigkeiten. Die Migration 0203
   bringt fünf Tabellen. Werden die Daten eines Mitarbeiters nach dem Löschkonzept gelöscht, verschwinden auch
   zurückgenommene Monate, Auszahlungen und Übernachtungen aus dem Änderungsprotokoll.
@@ -33,7 +34,7 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   und § 9 Abs. 4a EStG), auch die Grenze von drei Monaten am selben Ort. Übernachtungen trägt das Büro ein, denn aus
   der Zeiterfassung gehen sie nicht hervor. Ob ein Tag Feiertag ist, sagt das Bundesland des Objekts. Je Person steht
   unter „Lohnabrechnung“, ob der Betrieb ihre erste Tätigkeitsstätte ist, vorbelegt mit Ja; dann zählt die Zeit dort
-  nicht als Abwesenheit. Eine Schicht über Mitternacht zählt für die drei Tage in der Woche an einem Ort an beiden
+  nicht als Abwesenheit. Ein übergebener Monat behält die Angabe von seiner Übergabe, wie das Gehalt. Eine Schicht über Mitternacht zählt für die drei Tage in der Woche an einem Ort an beiden
   Tagen. Einschränkungen:
   Örtliche Feiertage des Betriebs zählen im ganzen eigenen Bundesland, auch wo sie nicht gelten. Für Tage im Ausland
   nennt OpenGewerk keine Pauschale. Den Stundenlohn kennt OpenGewerk nicht, die Grenzen dafür prüft die

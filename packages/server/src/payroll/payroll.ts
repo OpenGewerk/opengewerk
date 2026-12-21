@@ -252,6 +252,18 @@ export async function setPayrollPerson(
   const person = await personHere(tx, personId)
   const number = input.personnelNumber ?? null
 
+  for (const [value, problem] of [
+    [input.salaried, 'Ob jemand Gehalt bekommt, ist ein Ja oder ein Nein.'],
+    [
+      input.businessIsFirstWorkplace,
+      'Ob der Betrieb die erste Tätigkeitsstätte ist, ist ein Ja oder ein Nein.',
+    ],
+  ] as const) {
+    if (value !== undefined && typeof value !== 'boolean') {
+      throw new PayrollRefused(problem)
+    }
+  }
+
   if (
     number !== null &&
     (typeof number !== 'number' || !Number.isInteger(number) || number < 1 || number > 99_999)
@@ -347,6 +359,8 @@ interface Worked {
   /** Everybody who was here in the month, also with nothing to tell. */
   readonly here: readonly Omit<PayrollMember, 'name'>[]
   readonly settings: PayrollSettings | null
+  /** Whether the business was the first place of work of somebody in a month, as it was counted. */
+  readonly firstWorkplaceIn: (personId: string, of: string) => boolean
 }
 
 /** The time of a month that belongs to no file, by its account. */
@@ -538,6 +552,10 @@ async function workedOut(tx: TenantTransaction, month: string, today: IsoDate): 
   return {
     settings,
     people: listed,
+    firstWorkplaceIn: (personId, of) =>
+      wages.get(of)?.people.find((each) => each.personId === personId)?.businessIsFirstWorkplace ??
+      members.find((each) => each.personId === personId)?.businessIsFirstWorkplace ??
+      true,
     here: members
       .filter(
         (each) =>
@@ -625,7 +643,13 @@ export async function exportPayroll(
 ): Promise<void> {
   await holdExports(tx)
 
-  const { view, settings, people: listed, here } = await workedOut(tx, month, today)
+  const {
+    view,
+    settings,
+    people: listed,
+    here,
+    firstWorkplaceIn,
+  } = await workedOut(tx, month, today)
 
   if (view.exported !== null) {
     throw new PayrollRefused('Dieser Monat ist schon übergeben.')
@@ -658,6 +682,7 @@ export async function exportPayroll(
     kind: 'person',
     count: 1,
     salaried: member.salaried,
+    businessIsFirstWorkplace: firstWorkplaceIn(member.personId, month),
     personnelNumber: member.personnelNumber,
   }))
 
@@ -678,6 +703,7 @@ export async function exportPayroll(
           amountCents: line.cents,
           count: line.count,
           salaried: each.salaried,
+          businessIsFirstWorkplace: firstWorkplaceIn(person.personId, each.month),
           personnelNumber: person.personnelNumber,
         })),
       )

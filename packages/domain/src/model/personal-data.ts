@@ -376,6 +376,7 @@ export const personalDataCatalogue: Readonly<Record<string, PersonalData>> = {
     'amount_cents',
     'count',
     'salaried',
+    'business_is_first_workplace',
     'personnel_number',
   ),
   person_work_states: ofPerson('person_id', 'state'),

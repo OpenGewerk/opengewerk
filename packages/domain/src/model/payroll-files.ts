@@ -253,8 +253,7 @@ export function payrollNotes(
         : [
             `${label} mit mehreren Sätzen darin (${percents(rates)}). Die Datei nennt je Lohnart nur die Stunden, bitte der Kanzlei dazu sagen.`,
           ]),
-      // Two rates are told already, and with them that the share free of tax differs.
-      ...(free.size < 2 || rates.size > 1
+      ...(free.size < 2
         ? []
         : [
             `${label} mit verschiedenen steuerfreien Anteilen darin (${percents(free)}). Die Datei nennt je Lohnart nur die Stunden, bitte der Kanzlei dazu sagen.`,

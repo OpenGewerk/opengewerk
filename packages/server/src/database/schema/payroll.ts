@@ -177,6 +177,8 @@ export const payrollLines = pgTable(
     count: integer('count').notNull(),
     /** How the person was paid when it went out, so that a change to it is none to this month. */
     salaried: boolean('salaried').notNull(),
+    /** Whether the business was the first place of work then, kept as the salary is. */
+    businessIsFirstWorkplace: boolean('business_is_first_workplace').notNull().default(true),
     /** The number the person had in the program then, for the same reason. */
     personnelNumber: integer('personnel_number'),
     ...timestamps,

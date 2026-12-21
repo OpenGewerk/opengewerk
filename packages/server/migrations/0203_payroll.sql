@@ -62,6 +62,7 @@ CREATE TABLE "payroll_lines" (
 	"amount_cents" integer DEFAULT 0 NOT NULL,
 	"count" integer NOT NULL,
 	"salaried" boolean NOT NULL,
+	"business_is_first_workplace" boolean DEFAULT true NOT NULL,
 	"personnel_number" integer,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
@@ -171,17 +172,15 @@ CREATE FUNCTION "payroll_line_goes_with_its_month_or_year"() RETURNS trigger
 	SET search_path = pg_catalog, public, pg_temp
 AS $$
 BEGIN
-	-- With the month that went out last, taken back, or with the year of its
-	-- person under the deletion concept (#348).
-	IF NOT EXISTS (
-		SELECT 1 FROM public.payroll_exports own
-		  JOIN public.payroll_exports later ON later.tenant_id = own.tenant_id AND later.month > own.month
-		 WHERE own.id = old.export_id)
+	-- Asked when the transaction ends (#348): its month went as well, which only
+	-- the last can, or the year of its person went under the deletion concept.
+	-- A line alone never goes, also not one of the last month.
+	IF NOT EXISTS (SELECT 1 FROM public.payroll_exports own WHERE own.id = old.export_id)
 	   OR public.staff_year_erasing(old.person_id, extract(year FROM old.for_month)::integer) THEN
-		RETURN old;
+		RETURN NULL;
 	END IF;
 
-	RAISE EXCEPTION 'Eine Zeile für die Lohnabrechnung geht nur mit dem zuletzt übergebenen Monat oder nach dem Löschkonzept mit dem Jahr ihrer Person.'
+	RAISE EXCEPTION 'Eine Zeile für die Lohnabrechnung geht nur mit ihrem Monat, wenn er als letzter zurückgenommen wird, oder nach dem Löschkonzept mit dem Jahr ihrer Person.'
 		USING ERRCODE = 'OG001';
 END;
 $$;--> statement-breakpoint
@@ -203,7 +202,8 @@ END;
 $$;--> statement-breakpoint
 REVOKE EXECUTE ON FUNCTION "payroll_line_goes_with_its_month_or_year"() FROM PUBLIC;--> statement-breakpoint
 REVOKE EXECUTE ON FUNCTION "payroll_export_goes_last_first"() FROM PUBLIC;--> statement-breakpoint
-CREATE TRIGGER "payroll_lines_go_with_their_month_or_year" BEFORE DELETE ON "payroll_lines"
+CREATE CONSTRAINT TRIGGER "payroll_lines_go_with_their_month_or_year" AFTER DELETE ON "payroll_lines"
+	DEFERRABLE INITIALLY DEFERRED
 	FOR EACH ROW EXECUTE FUNCTION "payroll_line_goes_with_its_month_or_year"();--> statement-breakpoint
 CREATE TRIGGER "payroll_exports_go_last_first" BEFORE DELETE ON "payroll_exports"
 	FOR EACH ROW EXECUTE FUNCTION "payroll_export_goes_last_first"();

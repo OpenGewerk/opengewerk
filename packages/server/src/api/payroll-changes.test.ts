@@ -119,16 +119,16 @@ async function business(
     person,
     call,
     /** Records a span of time, in the clock of Germany. */
-    async worked(from: string, until: string) {
+    async worked(from: string, until: string, jobId: string | null = null) {
       const client = await admin.connect()
 
       try {
         await client.query('begin')
         await client.query("select set_config('app.user_id', $1, true)", [user])
         await client.query(
-          `insert into time_entries (tenant_id, user_id, kind, started_at, ended_at)
-             values ($1, $2, 'work', $3::timestamp at time zone 'Europe/Berlin', $4::timestamp at time zone 'Europe/Berlin')`,
-          [id, user, from, until],
+          `insert into time_entries (tenant_id, user_id, kind, job_id, started_at, ended_at)
+             values ($1, $2, 'work', $5, $3::timestamp at time zone 'Europe/Berlin', $4::timestamp at time zone 'Europe/Berlin')`,
+          [id, user, from, until, jobId],
         )
         await client.query('commit')
       } finally {
@@ -230,6 +230,40 @@ describe('a change to how somebody is paid', () => {
     expect(short(person?.lines)).toEqual([['work', null, 21 * 480, 0]])
   })
 
+  it('that went out keeps whether the business was the first place of work, as it keeps the salary', async () => {
+    const of = await business()
+    const planted = async (statement: string, values: unknown[]) =>
+      String((await admin.query<{ id: string }>(`${statement} returning id`, values)).rows[0]?.id)
+    const customer = await planted(
+      "insert into customers (tenant_id, kind, name) values ($1, 'private', 'Familie Berg')",
+      [of.id],
+    )
+    const site = await planted(
+      "insert into sites (tenant_id, customer_id, designation) values ($1, $2, 'Haus Berg')",
+      [of.id, customer],
+    )
+    const job = await planted(
+      `insert into jobs (tenant_id, customer_id, site_id, kind, designation)
+         values ($1, $2, $3, 'project', 'Zählerschrank erneuern')`,
+      [of.id, customer, site],
+    )
+
+    await of.call('post', '/settings/parameters', 201, {
+      key: 'wage.away_day_cents',
+      from: '2025-01-01',
+      value: 1_400,
+    })
+    // Four hours at the business and five at the site: away only without it.
+    await of.worked('2026-10-06 06:00', '2026-10-06 10:00')
+    await of.worked('2026-10-06 10:00', '2026-10-06 15:00', job)
+    await of.out('2026-10')
+    await of.call('put', `/payroll/people/${of.person}`, 204, {
+      personnelNumber: 1_001,
+      businessIsFirstWorkplace: false,
+    })
+    expect((await of.month('2026-11')).person?.corrections).toEqual([])
+  })
+
   it('that went out stays in the database too: no line and no month goes but with the last', async () => {
     const of = await business()
 
@@ -240,7 +274,15 @@ describe('a change to how somebody is paid', () => {
 
     await expect(
       admin.query(`delete from payroll_lines where export_id = (${september})`, [of.id]),
-    ).rejects.toThrow(/nur mit dem zuletzt übergebenen Monat/)
+    ).rejects.toThrow(/geht nur mit ihrem Monat/)
+    // A line of the last month alone does not go either.
+    await expect(
+      admin.query(
+        `delete from payroll_lines where id = (select id from payroll_lines where tenant_id = $1
+           and for_month = '2026-10-01' order by id limit 1)`,
+        [of.id],
+      ),
+    ).rejects.toThrow(/geht nur mit ihrem Monat/)
     await expect(
       admin.query(`delete from payroll_exports where id = (${september})`, [of.id]),
     ).rejects.toThrow(/nur der zuletzt übergebene Monat/)
