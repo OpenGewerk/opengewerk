@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { InRouter } from '../../app/in-router.js'
+import { useMay } from '../../app/queries.js'
 import { aTenantChoice } from '../../session/test-tenants.js'
 import type { VatReturnsOfYear, VatReturnView } from '../../session/vat-returns.js'
 import { csvOf, VatReturnScreen, VatReturnsScreen } from './vat-returns.js'
@@ -190,6 +191,11 @@ function signedInAs(rights: readonly string[]) {
   serverSays('GET', '/auth/tenants', [aTenantChoice(['bookkeeping'], { rights: [...rights] })])
 }
 
+/** Says when the rights came in: the screen renders with them in the same pass. */
+function RightsIn() {
+  return useMay('payment.read') ? <span>Rechte da</span> : null
+}
+
 function shown(
   screenOf: React.ReactNode,
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } }),
@@ -264,10 +270,17 @@ describe('the VAT returns of a year', () => {
 
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
 
-    shown(<VatReturnsScreen />, client)
+    shown(
+      <>
+        <VatReturnsScreen />
+        <RightsIn />
+      </>,
+      client,
+    )
     expect(await screen.findByText(/Sehen können sie Inhaber und Buchhaltung/)).toBeTruthy()
-    // The sentence stands before the rights came in: once they did and every query rests,
-    // whatever they let ask would have asked.
+    // The sentence stands before the rights came in. Once they did, the screen has them as
+    // well, and whatever they let ask has asked by the time every query rests.
+    expect(await screen.findByText('Rechte da')).toBeTruthy()
     await waitFor(() => {
       expect(calls.some((call) => call.path === '/auth/tenants')).toBe(true)
       expect(client.isFetching()).toBe(0)
