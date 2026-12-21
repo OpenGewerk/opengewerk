@@ -4,6 +4,7 @@ import type { IsoDate, TenantId } from '@opengewerk/domain'
 import { Database, newId } from '@opengewerk/platform-server'
 import type { Pool } from 'pg'
 import request from 'supertest'
+import { sql } from 'drizzle-orm'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import { applicationDatabaseUrl, connect, resetToMigrated } from '../database/test-database.js'
@@ -635,7 +636,11 @@ describe('the hours', () => {
   it('of a person wait while a month goes out, which reads them twice', async () => {
     const of = await business({ from: '2026-09-01' })
     // What a handover holds before it reads anything; nothing else is locked or written.
-    const first = heldOpen(database, of.id, (tx) => holdExports(tx))
+    let holder = 0
+    const first = heldOpen(database, of.id, async (tx) => {
+      holder = Number((await tx.execute(sql`select pg_backend_pid() as pid`)).rows[0]?.['pid'])
+      await holdExports(tx)
+    })
 
     await first.open
 
@@ -651,8 +656,19 @@ describe('the hours', () => {
 
     // Let go also where the wait fails, so that no transaction stays open.
     try {
-      await untilWaiting(admin, second)
-      // It waits, and is not answered before the handover lets go.
+      // The change waits for the handover's lock, and is not answered before it lets go.
+      await expect
+        .poll(
+          async () =>
+            (
+              await admin.query<{ n: number }>(
+                'select count(*)::int as n from pg_stat_activity where $1::int = any(pg_blocking_pids(pid))',
+                [holder],
+              )
+            ).rows[0]?.n,
+          { timeout: 2000 },
+        )
+        .toBe(1)
       expect(answered).toBe(false)
     } finally {
       first.release()
@@ -669,6 +685,11 @@ describe('the hours', () => {
     await of.worked('2025-11-06 08:00', '2025-11-06 16:00')
     await of.out('2025-11')
     vi.setSystemTime(new Date('2027-01-05T10:00:00Z'))
+    // The page offers it no more, and a request is refused.
+    expect(
+      ((await of.call('get', '/payroll/months/2025-11', 200)) as { exported?: { last?: boolean } })
+        .exported?.last,
+    ).toBe(false)
     expect(String((await of.back('2025-11', 422)).message)).toBe(
       'Dieser Monat ist zu lange her, um ihn zurückzunehmen: Übergeben ließe er sich danach nicht mehr.',
     )

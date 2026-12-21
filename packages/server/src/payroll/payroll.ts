@@ -333,7 +333,7 @@ export interface PayrollMonth {
   readonly unfiled: readonly { readonly userId: string; readonly minutes: number }[]
   readonly exported: {
     readonly at: string
-    /** Whether it is the last month that went out, and may be taken back. */
+    /** Whether it may be taken back: the last month that went out, while it could go out again. */
     readonly last: boolean
     readonly files: readonly string[]
   } | null
@@ -642,7 +642,7 @@ async function workedOut(tx: TenantTransaction, month: string, today: IsoDate): 
           ? null
           : {
               at: own.createdAt.toISOString(),
-              last: own.id === last?.id,
+              last: own.id === last?.id && !tooLongAgo(month, today),
               files:
                 settings === null || payrollGaps(settings, listed).length > 0
                   ? []
