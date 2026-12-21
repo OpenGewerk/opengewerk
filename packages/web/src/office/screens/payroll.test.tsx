@@ -171,6 +171,7 @@ describe('what a month tells the payroll', () => {
     // More than a thousand hours are hours too, the server holds them to the account.
     expect(typedMinutes('1000:00')).toBe(60_000)
     expect(typedMinutes('1000,5')).toBe(60_030)
+    expect(typedMinutes('100000:00')).toBe(6_000_000)
     // The same rate with another share free of tax is another line as well.
     expect(
       payrollTexts([line, { ...line, taxFreeBasisPoints: 0, minutes: 60, count: 1 }], true),

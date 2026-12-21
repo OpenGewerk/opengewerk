@@ -394,7 +394,7 @@ export async function setNightAway(
 
   const [person] = isUuid(personId)
     ? await tx
-        .select({ id: people.id, leftOn: people.leftOn })
+        .select({ id: people.id, leftOn: people.leftOn, userId: people.userId })
         .from(people)
         .where(and(eq(people.id, personId as PersonId), isNull(people.deletedAt)))
         .for('key share')
@@ -402,6 +402,14 @@ export async function setNightAway(
 
   if (!person) {
     throw new WagesRefused('Diese Person gibt es hier nicht.')
+  }
+
+  // The month reads only files with an access, as their time is theirs; a
+  // night of one without would count nowhere, or alone as a day away.
+  if (away && person.userId === null) {
+    throw new WagesRefused(
+      'Eine Übernachtung gibt es nur für eine Akte mit Zugang, denn nur sie hat Zeiten.',
+    )
   }
 
   if (away) {

@@ -476,5 +476,14 @@ describe('who may', () => {
 
     expect(answer.people.map((each) => each.name)).toEqual(['Frida Fremd'])
     await call('put', `/wages/people/${foreign}/nights/2026-11-10`, 422)
+    // A file without an access has no time, and so no night away either.
+    const unlinked = await planted(
+      "insert into people (tenant_id, name) values ($1, 'Ohne Zugang')",
+      [north.id],
+    )
+
+    expect(
+      String((await call('put', `/wages/people/${unlinked}/nights/2026-11-10`, 422)).message),
+    ).toContain('nur für eine Akte mit Zugang')
   })
 })
