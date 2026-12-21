@@ -400,7 +400,10 @@ async function workedOut(tx: TenantTransaction, month: string, today: IsoDate): 
     .from(payrollExports)
     .orderBy(desc(payrollExports.month))
     .limit(120)
-  const own = exports.find((each) => each.month === days.from)
+  // Its own handover also where it lies before the newest 120, which a year kept for an audit may.
+  const own =
+    exports.find((each) => each.month === days.from) ??
+    (await tx.select().from(payrollExports).where(eq(payrollExports.month, days.from)))[0]
   const last = exports[0]
   // A month that went out keeps what its files were written with.
   const settings = own?.settings ?? (await settingsOf(tx))

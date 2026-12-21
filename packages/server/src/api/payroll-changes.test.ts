@@ -429,13 +429,32 @@ describe('somebody who left', () => {
     const name = 'LODAS_17_2026-10.txt'
     const before = await of.file('2026-10', name)
 
-    // Its change to September, under the number it went out with.
+    // Its change to September, under the number it went out with, and no line of October.
     expect(before.filter((line) => line.includes(';01.09.2026;1001;'))).not.toEqual([])
+    expect(before.filter((line) => line.includes(';01.10.2026;1001;'))).toEqual([])
+    expect((await of.month('2026-10')).person?.lines).toEqual([])
 
     // The number goes from the file of today; the handover keeps the one it went out with.
     await of.call('put', `/payroll/people/${of.person}`, 204, { personnelNumber: null })
     expect((await of.month('2026-10')).gaps).toEqual([])
     expect(await of.file('2026-10', name)).toEqual(before)
+  })
+
+  it('that went out long ago is known as gone out, also before the newest 120', async () => {
+    const of = await business()
+
+    // One handover as it goes out, and 130 before it with its settings.
+    await of.out('2026-11')
+    await admin.query(
+      `insert into payroll_exports (tenant_id, month, settings)
+         select $1, (date '2015-01-01' + make_interval(months => n))::date,
+                (select settings from payroll_exports where tenant_id = $1)
+           from generate_series(0, 130) n`,
+      [of.id],
+    )
+    expect(
+      ((await of.call('get', '/payroll/months/2015-01', 200)) as { exported?: unknown }).exported,
+    ).not.toBeNull()
   })
 
   it('before the first month that went out takes all of it back, and the month stays', async () => {
