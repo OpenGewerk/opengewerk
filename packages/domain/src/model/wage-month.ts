@@ -642,7 +642,10 @@ interface DayParts {
    * nothing of the day, but somebody was there all the same.
    */
   readonly there: readonly AwayPart[]
-  /** What is on the day after by the clock, the first of which says where somebody went to. */
+  /**
+   * What is by the clock on the next day that names a place, the first of which says where
+   * somebody went to: over every night away until then, however many there are.
+   */
   readonly next: readonly AwayPart[]
   /** Whether a stretch over midnight counts for it that has 24 hours. */
   readonly whole: boolean
@@ -716,6 +719,18 @@ function countedDays(
     ].flatMap(({ part, own }) =>
       part !== undefined && on === (own ? part.on : part.countsOn) ? [{ part, own }] : [],
     )
+  /** What names the next place after a day, as long as somebody is away every night until there. */
+  const nextOf = (on: IsoDate): readonly AwayPart[] => {
+    for (let night = on; nightsAway.has(night); night = addDays(night, 1)) {
+      const there = byClock.get(addDays(night, 1)) ?? []
+
+      if (there.some((part) => part.stops.length > 0)) {
+        return there
+      }
+    }
+
+    return []
+  }
   /** What a day comes to after the days before it, once the midnight at its end is settled. */
   const resultOf = (on: IsoDate, before: Counting, ownAfter: boolean): DayResult => {
     const sure = certain.get(on) ?? []
@@ -730,7 +745,7 @@ function countedDays(
       on,
       given,
       there: byClock.get(on) ?? [],
-      next: byClock.get(addDays(on, 1)) ?? [],
+      next: nextOf(on),
       stayedAt: before.endedAt,
     }
     const byGreater = {
