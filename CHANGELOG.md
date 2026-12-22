@@ -48,7 +48,9 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   Änderungsprotokoll da, etwa weil alle Monate einer Akte ohne Zugang zurückgenommen sind, gehen seine Werte erst mit
   dem Namen (#1352). Fällt in einem
   übergebenen Monat eine Abwesenheit weg, nennt die Seite den Tag, denn die Datei für Lohn und Gehalt kann ihn im
-  Kalender nicht leeren. Die Dateien von DATEV nennen je Lohnart nur die Stunden; hat ein Zuschlag zwei Sätze oder
+  Kalender nicht leeren. Ein Feiertag in einer Krankheit steht dort als „Krank am Feiertag“, sonst hätte die Krankheit
+  eine Lücke. Haben zwei Personen die Seite „Lohnabrechnung“ offen, lehnt der Server ab, was eine Änderung am
+  Lohnprogramm zurücksetzen würde. Die Dateien von DATEV nennen je Lohnart nur die Stunden; hat ein Zuschlag zwei Sätze oder
   zwei steuerfreie Anteile oder teilen sich zwei Zuschläge eine Lohnart, sagt es die Seite, und die CSV-Tabelle nennt
   beides je Zeile. Ein Nachtrag rundet so wie die Datei des Monats, damit beide zusammen aufgehen. Krankheitstage
   bleiben in den Lohnzeilen eines übergebenen Monats als Lohnunterlage und gehen erst mit dem Jahr dieses Monats,

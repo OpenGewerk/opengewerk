@@ -142,23 +142,32 @@ function Form({
 }) {
   const queries = useQueryClient()
   const own = periods.filter((period) => period.key.startsWith('wage.'))
-  const standing = (key: TenantParameterKey) =>
-    latestPeriod(own.filter((period) => period.key === key))?.value
+  const periodOf = (key: TenantParameterKey) =>
+    latestPeriod(own.filter((period) => period.key === key))
+  const standing = (key: TenantParameterKey) => periodOf(key)?.value
   // The first time it holds for the month that is over, whose wages are due now.
   const month = `${today().slice(0, 7)}-01` as IsoDate
   const from = proposedFrom(
     own,
     own.length === 0 ? (`${addDays(month, -1).slice(0, 7)}-01` as IsoDate) : month,
   )
-  const [typed, setTyped] = useState<Readonly<Record<string, string>>>(() =>
-    Object.fromEntries([
-      ...supplements.map(([key]) => [key, shown(key, standing(key))]),
-      ...hours.map(([key]) => [key, shown(key, standing(key) ?? lawOf(key) ?? undefined)]),
-      ...days.map(([key]) => [key, shown(key, standing(key))]),
-    ]),
-  )
-  const [highest, setHighest] = useState(standing('wage.only_highest') === 1)
-  const [eves, setEves] = useState(standing('wage.eves') === 1)
+  // Only what was changed here, with what stood when it was: once something else
+  // stands, saved here or by somebody else, that is shown, and not written over.
+  const [changed, setChanged] = useState<
+    Readonly<Record<string, { readonly to: string | boolean; readonly over: string }>>
+  >({})
+  // By its day as well, so that a value that comes back is not the one before.
+  const stateOf = (key: TenantParameterKey) =>
+    `${periodOf(key)?.validFrom ?? ''} ${String(standing(key))}`
+  const change = (key: TenantParameterKey, to: string | boolean) => {
+    setChanged((all) => ({ ...all, [key]: { to, over: stateOf(key) } }))
+  }
+  const changedTo = (key: TenantParameterKey) =>
+    changed[key]?.over === stateOf(key) ? changed[key].to : undefined
+  const textOf = (key: TenantParameterKey) =>
+    String(changedTo(key) ?? shown(key, standing(key) ?? lawOf(key) ?? undefined))
+  const ticked = (key: TenantParameterKey) => changedTo(key) ?? standing(key) === 1
+  const [highest, eves] = [ticked('wage.only_highest'), ticked('wage.eves')]
   const [trouble, setTrouble] = useState<string | null>(null)
   const [saved, setSaved] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -173,7 +182,7 @@ function Form({
     const wanted: [TenantParameterKey, number][] = []
 
     for (const [key, label] of [...supplements, ...hours, ...days]) {
-      const value = valueOf(key, typed[key] ?? '')
+      const value = valueOf(key, textOf(key))
 
       if (value === undefined) {
         setTrouble(
@@ -241,10 +250,10 @@ function Form({
       numeric
       // What is typed while it is being saved would not be, and still stand there as saved.
       disabled={!mayWrite || busy}
-      value={typed[key] ?? ''}
+      value={textOf(key)}
       {...(hint === undefined ? {} : { hint })}
       onChange={(event) => {
-        setTyped((all) => ({ ...all, [key]: event.target.value }))
+        change(key, event.target.value)
       }}
     />
   )
@@ -263,9 +272,9 @@ function Form({
             type="checkbox"
             className="mt-0.5 size-4 shrink-0 accent-copper-solid"
             disabled={!mayWrite || busy}
-            checked={highest}
+            checked={highest === true}
             onChange={(event) => {
-              setHighest(event.target.checked)
+              change('wage.only_highest', event.target.checked)
             }}
           />
           Treffen mehrere Zuschläge zusammen, zählt nur der höchste
@@ -275,9 +284,9 @@ function Form({
             type="checkbox"
             className="mt-0.5 size-4 shrink-0 accent-copper-solid"
             disabled={!mayWrite || busy}
-            checked={eves}
+            checked={eves === true}
             onChange={(event) => {
-              setEves(event.target.checked)
+              change('wage.eves', event.target.checked)
             }}
           />
           Am 24. Dezember ab 14 Uhr wie an Weihnachten und am 31. Dezember ab 14 Uhr wie an einem

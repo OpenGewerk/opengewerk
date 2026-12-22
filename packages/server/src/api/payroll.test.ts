@@ -209,6 +209,24 @@ describe('the numbers of the payroll', () => {
     })
   })
 
+  it('are not set back to what a page still shows, after somebody else changed them', async () => {
+    const seen = { ...settings, clientNumber: null }
+    const theirs = { ...seen, wageTypes: { ...seen.wageTypes, work: 999 } }
+    const mine = { ...seen, adviserNumber: 28_999 }
+
+    await call('put', '/payroll/settings', 422, { ...theirs, seen: null }, owner)
+    await call('put', '/payroll/settings', 204, { ...theirs, seen }, owner)
+    expect(await call('put', '/payroll/settings', 422, { ...mine, seen }, owner)).toMatchObject({
+      message: expect.stringContaining('inzwischen geändert') as string,
+    })
+    await call('put', '/payroll/settings', 422, { ...mine, seen: 'x' }, owner)
+    await call('put', '/payroll/settings', 422, { ...mine, seen: { program: 'lodas' } }, owner)
+    // An answer that got lost: the same again is kept already.
+    await call('put', '/payroll/settings', 204, { ...theirs, seen }, owner)
+    expect(await call('get', '/payroll/settings', 200)).toMatchObject({ settings: theirs })
+    await call('put', '/payroll/settings', 204, { ...seen, seen: theirs }, owner)
+  })
+
   it('of a person are theirs alone', async () => {
     await call('put', `/payroll/people/${jonas}`, 422, { personnelNumber: 100_000 })
     await call('put', `/payroll/people/${jonas}`, 204, { personnelNumber: 1_001 })
