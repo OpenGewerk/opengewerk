@@ -106,7 +106,9 @@ function lostWithout(
   const stays = `Zurücknehmen lässt sich der Monat deshalb nicht mehr.${
     told ? ' Was sich an ihm ändert, kommt als Nachtrag mit dem nächsten.' : ''
   }`
-  const months = [...new Set(lines.map((each) => each.forMonth))]
+  // The line that only says somebody was here is no pay, and no change either.
+  const pay = lines.filter((each) => each.kind !== 'person')
+  const months = [...new Set(pay.map((each) => each.forMonth))]
     .filter((each) => each < handover && !stillTold(each, today))
     .toSorted()
 
@@ -116,12 +118,11 @@ function lostWithout(
       .join(' und ')} hinaus, und der ist zu lange her, um ihn noch einmal zu übergeben. ${stays}`
   }
 
-  if (!told && lines.some((each) => each.kind === 'sickness')) {
+  if (!told && pay.some((each) => each.kind === 'sickness')) {
     return `Dieser Monat begann vor mehr als einem Jahr, und mit ihm gingen Krankheitstage hinaus. Die Krankheiten können nach dem Löschkonzept schon gelöscht sein und fehlten dann in der neuen Übergabe. ${stays}`
   }
 
-  // The line that only says somebody was here is no pay.
-  if (lines.some((each) => each.gone && each.kind !== 'person')) {
+  if (pay.some((each) => each.gone)) {
     return `Mit diesem Monat gingen Angaben zu einer Person hinaus, deren Akte inzwischen gelöscht ist. Neu übergeben ließen sie sich nicht. ${stays}`
   }
 
@@ -550,8 +551,12 @@ type WorkedOut = PayrollMonthPerson & Pick<PayrollPerson, 'corrections' | 'witho
 interface Worked {
   readonly view: PayrollMonth
   readonly people: readonly WorkedOut[]
-  /** Everybody who was here in the month, also with nothing to tell. */
-  readonly here: readonly Omit<PayrollMember, 'name'>[]
+  /**
+   * Everybody who was here in the month, also with nothing to tell, and in a
+   * month before it whoever no handover knows there yet: a file made since, or
+   * a day of joining put right.
+   */
+  readonly here: readonly (Omit<PayrollMember, 'name'> & { readonly month: string })[]
   readonly settings: PayrollSettings | null
   /** Whether the business was the first place of work of somebody in a month, as it was counted. */
   readonly firstWorkplaceIn: (personId: string, of: string) => boolean
@@ -677,7 +682,11 @@ async function workedOut(tx: TenantTransaction, month: string, today: IsoDate): 
     // What went out for a month up to now, with it and with later changes, the oldest first.
     const toldFor = (of: string) =>
       exports.toReversed().flatMap((each) => {
-        const rows = deliveredFor(of).filter((row) => row.exportId === each.id)
+        // That somebody was here is told of a month with itself; said later, it told nothing.
+        const rows = deliveredFor(of).filter(
+          (row) =>
+            row.exportId === each.id && (row.kind !== 'person' || each.month === firstDay(of)),
+        )
 
         return rows.length === 0 ? [] : [{ rows, settings: each.settings }]
       })
@@ -851,20 +860,33 @@ async function workedOut(tx: TenantTransaction, month: string, today: IsoDate): 
       wages.get(of)?.people.find((each) => each.personId === personId)?.businessIsFirstWorkplace ??
       members.find((each) => each.personId === personId)?.businessIsFirstWorkplace ??
       true,
-    here: members
-      .filter(
-        // A deleted file is in no month any more: a line of it would keep its name for good.
-        (each) =>
-          each.deletedAt === null &&
-          (each.joinedOn === null || each.joinedOn <= days.to) &&
-          (each.leftOn === null || each.leftOn >= days.from),
+    here: [month, ...before].flatMap((of) => {
+      const span = daysOfMonth(of)
+      const known = new Set(
+        of === month
+          ? []
+          : kept
+              .filter((row) => row.forMonth === firstDay(of))
+              .map((row) => row.personId as string),
       )
-      .map(({ personId, personnelNumber, salaried, businessIsFirstWorkplace }) => ({
-        personId,
-        personnelNumber,
-        salaried,
-        businessIsFirstWorkplace,
-      })),
+
+      return members
+        .filter(
+          // A deleted file is in no month any more: a line of it would keep its name for good.
+          (each) =>
+            each.deletedAt === null &&
+            !known.has(each.personId) &&
+            (each.joinedOn === null || each.joinedOn <= span.to) &&
+            (each.leftOn === null || each.leftOn >= span.from),
+        )
+        .map(({ personId, personnelNumber, salaried, businessIsFirstWorkplace }) => ({
+          personId,
+          personnelNumber,
+          salaried,
+          businessIsFirstWorkplace,
+          month: of,
+        }))
+    }),
     view: {
       month,
       version: createHash('sha256')
@@ -1029,11 +1051,11 @@ export async function exportPayroll(
     tenantId,
     exportId: made.id,
     personId: member.personId as PersonId,
-    forMonth: firstDay(month),
+    forMonth: firstDay(member.month),
     kind: 'person',
     count: 1,
     salaried: member.salaried,
-    businessIsFirstWorkplace: firstWorkplaceIn(member.personId, month),
+    businessIsFirstWorkplace: firstWorkplaceIn(member.personId, member.month),
     personnelNumber: member.personnelNumber,
   }))
 

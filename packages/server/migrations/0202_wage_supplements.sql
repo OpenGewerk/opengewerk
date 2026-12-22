@@ -1,6 +1,6 @@
 -- What the business pays on top of the wage, and the nights its people spent
 -- away (opengewerk#347): eleven settings and one small table, written by
--- whoever keeps absences and gone with the file of the person.
+-- whoever keeps absences and gone with the year of the person they are in.
 --
 -- **Fits the version before it**, which reads neither the settings nor the
 -- table.
