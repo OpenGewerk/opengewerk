@@ -1,12 +1,12 @@
 -- What the business pays on top of the wage, and the nights its people spent
--- away (opengewerk#347): eleven settings and one small table, written by
+-- away (opengewerk#347): twelve settings and one small table, written by
 -- whoever keeps absences and gone with the year of the person they are in.
 --
 -- **Fits the version before it**, which reads neither the settings nor the
 -- table.
 --
 -- PostgreSQL cannot take a value of an enum back, so its rollback keeps the
--- eleven; IF NOT EXISTS lets this migration run again after it.
+-- twelve; IF NOT EXISTS lets this migration run again after it.
 ALTER TYPE "public"."tenant_parameter_key" ADD VALUE IF NOT EXISTS 'wage.night_basis_points';--> statement-breakpoint
 ALTER TYPE "public"."tenant_parameter_key" ADD VALUE IF NOT EXISTS 'wage.night_late_basis_points';--> statement-breakpoint
 ALTER TYPE "public"."tenant_parameter_key" ADD VALUE IF NOT EXISTS 'wage.sunday_basis_points';--> statement-breakpoint
@@ -16,6 +16,7 @@ ALTER TYPE "public"."tenant_parameter_key" ADD VALUE IF NOT EXISTS 'wage.emergen
 ALTER TYPE "public"."tenant_parameter_key" ADD VALUE IF NOT EXISTS 'wage.night_from_minute';--> statement-breakpoint
 ALTER TYPE "public"."tenant_parameter_key" ADD VALUE IF NOT EXISTS 'wage.night_until_minute';--> statement-breakpoint
 ALTER TYPE "public"."tenant_parameter_key" ADD VALUE IF NOT EXISTS 'wage.only_highest';--> statement-breakpoint
+ALTER TYPE "public"."tenant_parameter_key" ADD VALUE IF NOT EXISTS 'wage.eves';--> statement-breakpoint
 ALTER TYPE "public"."tenant_parameter_key" ADD VALUE IF NOT EXISTS 'wage.away_day_cents';--> statement-breakpoint
 ALTER TYPE "public"."tenant_parameter_key" ADD VALUE IF NOT EXISTS 'wage.away_night_cents';--> statement-breakpoint
 CREATE TABLE "nights_away" (

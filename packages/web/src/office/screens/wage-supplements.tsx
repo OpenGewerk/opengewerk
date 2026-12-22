@@ -42,12 +42,17 @@ const supplements = [
     'wage.tax_free_sunday',
     '. Gilt mindestens auch an einem Feiertag, der auf einen Sonntag fällt.',
   ],
-  ['wage.holiday_basis_points', 'Feiertag', 'wage.tax_free_holiday', '.'],
+  [
+    'wage.holiday_basis_points',
+    'Feiertag',
+    'wage.tax_free_holiday',
+    '. Mit dem Häkchen unten auch am 31. Dezember ab 14 Uhr.',
+  ],
   [
     'wage.high_holiday_basis_points',
     'Weihnachten und 1. Mai',
     'wage.tax_free_high_holiday',
-    '. Leer: wie Feiertag.',
+    '. Leer: wie Feiertag. Mit dem Häkchen unten auch am 24. Dezember ab 14 Uhr.',
   ],
   ['wage.emergency_basis_points', 'Notdiensteinsatz', null, 'Immer steuerpflichtig.'],
 ] as const satisfies readonly (readonly [TenantParameterKey, string, string | null, string])[]
@@ -153,6 +158,7 @@ function Form({
     ]),
   )
   const [highest, setHighest] = useState(standing('wage.only_highest') === 1)
+  const [eves, setEves] = useState(standing('wage.eves') === 1)
   const [trouble, setTrouble] = useState<string | null>(null)
   const [saved, setSaved] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -185,6 +191,10 @@ function Form({
 
     if (highest !== (standing('wage.only_highest') === 1)) {
       wanted.push(['wage.only_highest', highest ? 1 : 0])
+    }
+
+    if (eves !== (standing('wage.eves') === 1)) {
+      wanted.push(['wage.eves', eves ? 1 : 0])
     }
 
     const since = begun ?? from
@@ -259,6 +269,19 @@ function Form({
             }}
           />
           Treffen mehrere Zuschläge zusammen, zählt nur der höchste
+        </label>
+        <label className="mt-2.5 flex items-start gap-2.5 text-[14px] leading-[1.4]">
+          <input
+            type="checkbox"
+            className="mt-0.5 size-4 shrink-0 accent-copper-solid"
+            disabled={!mayWrite || busy}
+            checked={eves}
+            onChange={(event) => {
+              setEves(event.target.checked)
+            }}
+          />
+          Am 24. Dezember ab 14 Uhr wie an Weihnachten und am 31. Dezember ab 14 Uhr wie an einem
+          Feiertag
         </label>
       </Panel>
       <Panel title="Auslöse" roomy>

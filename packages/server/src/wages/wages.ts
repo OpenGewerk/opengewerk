@@ -122,6 +122,7 @@ async function policiesOf(tx: TenantTransaction): Promise<(on: IsoDate) => WageP
         shippedRules.valueAt('wage.night_until', 'minutes', on),
       ),
       onlyHighest: at('wage.only_highest') === 1,
+      eves: at('wage.eves') === 1,
       awayDayCents: at('wage.away_day_cents'),
       awayNightCents: at('wage.away_night_cents'),
     }

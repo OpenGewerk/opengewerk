@@ -180,6 +180,13 @@ export async function payoutsWaiting(
   )
 }
 
+/** Whether a change in a month is still told with the one after the last that went out, which waits for its own end. */
+function toldAfter(month: string, today: IsoDate, last: string): boolean {
+  const goesOut = firstDay(monthAfter(monthAfter(last.slice(0, 7))))
+
+  return stillTold(firstDay(month), goesOut > today ? goesOut : today)
+}
+
 /**
  * Why no overtime is paid out of a month, or null. What is paid out has to go
  * out: with its own month, or as a change to it with the next one, and then
@@ -213,12 +220,9 @@ function payoutRefusal(
     return `${monthName(month)} begann vor mehr als einem Jahr. Was sich daran noch ändert, geht nicht mehr als Nachtrag hinaus.`
   }
 
-  const next = monthAfter(last.slice(0, 7))
-  const goesOut = firstDay(monthAfter(next))
-
-  return stillTold(from, goesOut > today ? goesOut : today)
+  return toldAfter(month, today, last)
     ? null
-    : `Eine Auszahlung aus ${monthName(month)} käme erst mit ${monthName(next)} hinaus, und dann ist ${monthName(month)} für einen Nachtrag zu lange her.`
+    : `Eine Auszahlung aus ${monthName(month)} käme erst mit ${monthName(monthAfter(last.slice(0, 7)))} hinaus, und dann ist ${monthName(month)} für einen Nachtrag zu lange her.`
 }
 
 /** Somebody with a file, as the payroll program knows them. */
@@ -516,6 +520,8 @@ export interface PayrollMonth {
   readonly notes: readonly string[]
   /** Why it cannot go out, whatever is missing, or null. */
   readonly blocked: string | null
+  /** Whether a change is told with a later month, once this one went out. */
+  readonly changesTold: boolean
   /** Who recorded time and is in no file, so that it goes to nobody's pay: the owner, or somebody by mistake. */
   readonly unfiled: readonly { readonly userId: string; readonly minutes: number }[]
   readonly exported: {
@@ -895,6 +901,11 @@ async function workedOut(tx: TenantTransaction, month: string, today: IsoDate): 
       program: settings?.program ?? null,
       gaps: payrollGaps(settings, listed),
       notes,
+      changesTold: toldAfter(
+        month,
+        today,
+        last !== undefined && last.month > days.from ? last.month : days.from,
+      ),
       unfiled,
       blocked:
         own !== undefined
