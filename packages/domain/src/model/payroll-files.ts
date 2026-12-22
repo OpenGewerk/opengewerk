@@ -186,13 +186,18 @@ function writtenLines(
             : correction.lines,
       })),
     ])
-    .flatMap(({ salaried, types, lines }) =>
-      lines
+    .flatMap(({ salaried, types, lines }) => {
+      // As the files write it: the calendar of Lohn und Gehalt has each day for itself, the
+      // rest is one sum of a kind, and two shares that cancel each other out leave none.
+      const byDay = (own: PayrollLine) =>
+        settings.program === 'lohn_und_gehalt' && calendarKeys[own.kind] !== undefined
+
+      return [...lines.filter(byDay), ...sumsOf(lines.filter((own) => !byDay(own)))]
         .filter(
           (own) => needsWageType(salaried, own.kind) && (own.minutes !== 0 || own.cents !== 0),
         )
-        .map(({ kind }) => ({ kind, wageType: types[kind] })),
-    )
+        .map(({ kind }) => ({ kind, wageType: types[kind] }))
+    })
 }
 
 /**

@@ -1180,7 +1180,9 @@ niemand bekommt, und der Nachtrag fehlt.
 
 Zwei Dinge lassen sich so nicht nachholen: eine vereinbarte Arbeitszeit, deren Beginn
 schon vorbei ist, denn OpenGewerk nimmt sie nur ab dem heutigen Tag an, und ein Monat
-vor dem Januar des letzten Jahres, denn der geht nicht mehr hinaus. Je eher das
+vor dem Januar des letzten Jahres, denn der geht nicht mehr hinaus. Eine Ausnahme ist
+die erste Arbeitszeit, die mit einer neuen Mitarbeiterakte angelegt wird: Sie darf
+früher beginnen, dafür „Gültig ab“ gleich auf den alten Tag setzen. Je eher das
 nächste Update kommt, desto weniger ist davon betroffen. Für einen übergebenen Monat,
 den es trifft, gilt die gespeicherte Datei, und OpenGewerk rechnet seine Nachträge
 falsch oder gar nicht: Was sich an ihm noch ändert, gehört unmittelbar an die Kanzlei.

@@ -675,6 +675,20 @@ async function workedOut(tx: TenantTransaction, month: string, today: IsoDate): 
     .from(payrollLines)
     .where(gte(payrollLines.forMonth, earliest))
     .orderBy(asc(payrollLines.id))
+  // Looked up for each person and month many times over, so sorted out once.
+  const keptOf = new Map<string, typeof kept>()
+
+  for (const row of kept) {
+    const key = `${row.personId} ${row.forMonth}`
+    const own = keptOf.get(key)
+
+    if (own === undefined) {
+      keptOf.set(key, [row])
+    } else {
+      own.push(row)
+    }
+  }
+
   const payouts = await tx
     .select()
     .from(overtimePayouts)
@@ -720,8 +734,7 @@ async function workedOut(tx: TenantTransaction, month: string, today: IsoDate): 
     )
     const within = (each: AccountDay, from: IsoDate, to: IsoDate) =>
       each.on >= from && each.on <= to
-    const deliveredFor = (of: string) =>
-      kept.filter((row) => row.personId === member.personId && row.forMonth === firstDay(of))
+    const deliveredFor = (of: string) => keptOf.get(`${member.personId} ${firstDay(of)}`) ?? []
     // A month that went out keeps how the person was paid then.
     const salariedIn = (of: string) => deliveredFor(of)[0]?.salaried ?? member.salaried
     const linesFor = (of: string): PayrollLine[] => {

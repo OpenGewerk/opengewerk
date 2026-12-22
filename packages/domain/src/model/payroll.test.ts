@@ -790,6 +790,43 @@ describe('what is missing before a month goes out', () => {
     ).toEqual([])
   })
 
+  it('is no kind of pay for what cancels out in the file, but for each day in a calendar', () => {
+    const { night: _, vacation: __, ...without } = settings.wageTypes
+    const changed = (...lines: readonly PayrollLine[]) => [
+      {
+        ...anna,
+        lines: [],
+        corrections: [{ month: '2026-10', salaried: false, lines, now: [] }],
+      },
+    ]
+    const gaps = (program: 'lodas' | 'lohn_und_gehalt', people: ReturnType<typeof changed>) =>
+      payrollGaps({ ...settings, program, wageTypes: without }, people)
+    // The share changed, and the hours did not.
+    const share = [
+      of('night', { minutes: 60, basisPoints: 3_000 }),
+      of('night', { minutes: -60, basisPoints: 2_500 }),
+    ]
+    // A day off moved by one.
+    const moved = [
+      of('vacation', { on: day('2026-10-06'), minutes: 480, halfDays: 2 }),
+      of('vacation', { on: day('2026-10-05'), minutes: -480, halfDays: -2 }),
+    ]
+
+    for (const program of ['lodas', 'lohn_und_gehalt'] as const) {
+      expect(gaps(program, changed(...share))).toEqual([])
+      expect(
+        gaps(program, changed(...share, of('night', { minutes: 30, basisPoints: 2_500 }))),
+      ).toEqual(['Ohne Lohnart: Zuschlag Nacht.'])
+    }
+
+    expect(gaps('lodas', changed(...moved))).toEqual([])
+    expect(gaps('lohn_und_gehalt', changed(...moved))).toEqual(['Ohne Lohnart: Urlaub.'])
+    // It is still told that the share changed, for the file says nothing of it.
+    expect(payrollNotes(settings, changed(...share))).toEqual([
+      expect.stringContaining('Zuschlag Nacht steht mit mehreren Sätzen darin (25 %, 30 %)'),
+    ])
+  })
+
   it('is no share of a supplement: two of them are told, for the file has one', () => {
     const night = anna.lines.filter((each) => each.kind === 'night')
     const two = {

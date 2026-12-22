@@ -336,14 +336,17 @@ describe('the record of the processing', () => {
     expect(((await keep(earlier).expect(400)).body as { message: string }).message).toMatch(
       /^Der Zweck ist der Vorschlag einer früheren Fassung/,
     )
-    await confirmedBefore('purpose', earlier)
-    expect(
+
+    const shown = async () =>
       activityOf(
         (await http().get('/privacy/record').set('x-test-identity', owner).expect(200))
           .body as RecordShown,
         'staff',
-      ),
-    ).toMatchObject({ purpose: null, legalBasis: 'Art. 88 DSGVO' })
+      )
+
+    expect(await shown()).toMatchObject({ purpose: `${earlier}, Schulungen` })
+    await confirmedBefore('purpose', earlier)
+    expect(await shown()).toMatchObject({ purpose: null, legalBasis: 'Art. 88 DSGVO' })
   })
 
   it('asks the same of the legal basis, and counts neither as confirmed', async () => {
