@@ -160,6 +160,22 @@ describe('the cards of the documents on "Datenschutz"', () => {
 })
 
 describe('the page of the record', () => {
+  it('calls an activity a proposal as long as one of its two texts is one', async () => {
+    const [customers, ...others] = aRecord(true).activities
+
+    serverSays('GET', '/privacy/record', {
+      ...aRecord(true),
+      activities: [{ ...customers, legalBasis: null }, ...others],
+    })
+    render(inQueries(<ProcessingRecordScreen />))
+
+    const table = await screen.findByRole('table', { name: 'Tätigkeiten im Verzeichnis' })
+
+    expect(within(table).getAllByText('Vorschlag')).toHaveLength(2)
+    expect(within(table).queryByText('Bestätigt')).toBeNull()
+    expect(screen.getByText(/^0 bestätigt, 2 als Vorschlag\./)).toBeTruthy()
+  })
+
   it('lists the activities in use with their state, and those not used with why', async () => {
     serverSays('GET', '/privacy/record', aRecord(true))
     render(inQueries(<ProcessingRecordScreen />))

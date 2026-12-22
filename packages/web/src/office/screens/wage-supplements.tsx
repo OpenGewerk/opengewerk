@@ -19,6 +19,7 @@ import { readAnew } from '../../app/read-anew.js'
 import { type ParameterPeriod, parameterHistory, setParameter } from '../../session/parameters.js'
 import { payrollKey } from '../../session/payroll.js'
 import { wagesKey } from '../../session/wages.js'
+import { FromBefore, missing } from '../from-before.js'
 import { latestPeriod, proposedFrom } from './taxes.js'
 
 /**
@@ -213,26 +214,26 @@ function Form({
 
       return value !== before && !(before === undefined && value === lawOf(key))
     })
-    // From its own day on after all where a value kept already was typed anew:
-    // two from the same day are refused.
-    const since =
-      begun !== null && changes.every(([key]) => (periodOf(key)?.validFrom ?? '') < begun)
-        ? begun
-        : from
+    const since = begun ?? from
+    // One kept already and typed anew is from its own day on after all: two
+    // from the same day are refused. The rest stays with the day it began with.
+    const dayOf = (key: TenantParameterKey) =>
+      (periodOf(key)?.validFrom ?? '') < since ? since : from
+    const later = changes.filter(([key]) => dayOf(key) !== since)
 
     setBusy(true)
     setBegun(since)
 
     try {
       for (const [key, value] of changes) {
-        await setParameter({ key, from: since, value, note: null })
+        await setParameter({ key, from: dayOf(key), value, note: null })
       }
 
       setBegun(null)
       setSaved(
         changes.length === 0
           ? 'Es gilt schon alles so, zu ändern gab es nichts.'
-          : `Gespeichert, gilt ab dem ${date(since)}.`,
+          : `Gespeichert, gilt ab dem ${date(later.length < changes.length ? since : from)}.${later.length > 0 && later.length < changes.length ? ` Was ab dann schon gespeichert war, ändert sich ab dem ${date(from)}.` : ''}`,
       )
     } catch (error) {
       setTrouble(error instanceof RequestRefused ? error.message : 'Das ließ sich nicht speichern.')
@@ -340,12 +341,15 @@ export function WageSupplementsScreen() {
         sagt. Daraus rechnet „Lohnvorbereitung“ für jeden Monat die Stunden und Tage. Ein leeres
         Feld heißt kein Zuschlag, wenn dort nichts anderes steht.
       </SettingsText>
-      {history.isPending ? (
-        <SettingsText muted>Wird geladen.</SettingsText>
-      ) : history.isError ? (
-        <SettingsText muted>Die Einstellungen kamen nicht an.</SettingsText>
+      {history.data === undefined || missing(history) ? (
+        <SettingsText muted>
+          {history.isError ? 'Die Einstellungen kamen nicht an.' : 'Wird geladen.'}
+        </SettingsText>
       ) : (
-        <Form periods={history.data} mayWrite={mayWrite} />
+        <>
+          <FromBefore asked={history} />
+          <Form periods={history.data} mayWrite={mayWrite} />
+        </>
       )}
     </SettingsPage>
   )

@@ -31,6 +31,7 @@ import {
   vatReturnsKey,
   vatReturnsOf,
 } from '../../session/vat-returns.js'
+import { FromBefore, missing } from '../from-before.js'
 
 /** The claim of section 27 (38) number 2 UStG, the transition of 2027. */
 const transitionKey = 'e_invoice.transition_claimed'
@@ -373,12 +374,13 @@ export function TaxScreen() {
 
       {history.isPending ? (
         <SettingsText muted>Wird geladen.</SettingsText>
-      ) : history.isError ? (
+      ) : missing(history) ? (
         <SettingsText muted>
           {saidWhy(history.error, 'Die Erklärungen kamen nicht an.')}
         </SettingsText>
       ) : (
         <>
+          <FromBefore asked={history} />
           {mayWrite ? null : (
             <p className="text-[14px] font-semibold">Erklären kann das nur der Inhaber.</p>
           )}
@@ -763,8 +765,7 @@ function ExtensionForm({
               : `Die Voranmeldungen für ${String(year)} werden noch geladen.`
             : null
   const saving = useSaving(
-    (changes: readonly ParameterSetting[]) =>
-      changes.length === 0 ? Promise.resolve() : setParametersTogether(changes),
+    (changes: readonly ParameterSetting[]) => setParametersTogether(changes),
     (kept) => {
       setBusy(false)
 
@@ -810,9 +811,18 @@ function ExtensionForm({
       onSubmit={(event) => {
         event.preventDefault()
 
-        if (!busy && problem === null && dayProblem === null) {
+        if (busy || problem !== null || dayProblem !== null) {
+          return
+        }
+
+        const changes = changesHere()
+
+        // Nothing to save, nothing to wait for: emptied, a field shows again what stands.
+        if (changes.length === 0) {
+          setEntered(null)
+        } else {
           setBusy(true)
-          saving.mutate(changesHere())
+          saving.mutate(changes)
         }
       }}
     >

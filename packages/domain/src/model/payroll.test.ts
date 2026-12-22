@@ -790,6 +790,23 @@ describe('what is missing before a month goes out', () => {
     ).toEqual([
       '10/2026 ging an Beraternummer 28547 und Mandantennummer 90909. Sein Nachtrag steht unter den heutigen Nummern, bitte der Kanzlei dazu sagen.',
     ])
+    // It went out as a table, for which nobody needs the two.
+    expect(
+      payrollNotes(settings, [
+        {
+          ...anna,
+          lines: [],
+          corrections: [
+            {
+              ...correction,
+              wageTypes: {},
+              lines: [night],
+              wentOutWith: { personnelNumber: 1_001, adviserNumber: null, clientNumber: null },
+            },
+          ],
+        },
+      ]),
+    ).toEqual([])
   })
 
   it('is no worth of a day off without agreed hours, in any program', () => {

@@ -1173,6 +1173,46 @@ describe('the VAT return in advance', () => {
       expect(field().value).toBe(shown)
     })
 
+    it.each([
+      ['is saved', [], 201, '950,00'],
+      ['is refused', { message: 'Geht nicht.' }, 400, '950'],
+    ] as const)(
+      'keeps the form where the change %s and what stands does not load',
+      async (...of) => {
+        const [, said, status, shown] = of
+        const { section, person, enter, save, locked, unlocked, field } = await open()
+        const again = () => screen.findByRole('button', { name: 'Noch einmal laden' })
+
+        serverSays('POST', '/settings/parameters/together', said, status)
+        await enter('950')
+        await save(1)
+        serverSays('GET', '/settings/parameters', { message: 'Gerade nicht.' }, 503)
+        answer()
+        expect((await screen.findByText(/ließ sich nicht laden/)).textContent).toContain(
+          'was zuletzt geladen wurde',
+        )
+        expect(locked()).toEqual([true, true])
+        expect(field().value).toBe('950')
+        serverSays('GET', '/settings/parameters', [
+          ...now.slice(0, 2),
+          { ...period(amount, 95_000), id: 'saved' },
+        ])
+        await person.click(await again())
+        await unlocked()
+        expect(field().value).toBe(shown)
+        expect(screen.queryByRole('button', { name: 'Noch einmal laden' })).toBeNull()
+        expect(section.queryByText('Geht nicht.') === null).toBe(status === 201)
+      },
+    )
+
+    it('shows no form any more to whom the server says no by now', async () => {
+      await open()
+      serverSays('GET', '/settings/parameters', { message: 'Dafür fehlt das Recht.' }, 403)
+      await act(() => queries.invalidateQueries({ queryKey: ['parameters'] }))
+      expect(await screen.findByText('Dafür fehlt das Recht.')).toBeTruthy()
+      expect(screen.queryByRole('region', { name })).toBeNull()
+    })
+
     it('goes on to this year once the amount of the year before is in', async () => {
       itIs('2027-01-20')
 
@@ -1612,6 +1652,7 @@ describe('the VAT return in advance', () => {
     ])
     render(inQueries(<TaxScreen />))
     await screen.findByRole('region', { name })
+    await returnsRead(2026)
 
     const section = within(region(name))
     const person = userEvent.setup()
@@ -1619,8 +1660,12 @@ describe('the VAT return in advance', () => {
 
     expect(section.getByText(/^Jeden Monat, ab dem 01\.01\.2026\. Mit Dauer/)).toBeTruthy()
 
-    // Left empty it is no answer, and none is sent.
+    // Left empty it is no answer: none is sent, and the form waits for nothing.
+    const asked = () => calls.filter(({ path }) => path === '/settings/parameters').length
+    const before = asked()
+
     await person.click(save)
+    expect(asked()).toBe(before)
     await person.type(section.getByLabelText(/^Sondervorauszahlung 2026/), '0')
     await person.click(save)
     await waitFor(() => {

@@ -371,6 +371,9 @@ export function payrollNotes(
 
     if (
       then !== undefined &&
+      // A table may have gone out with neither: it named no office.
+      then.adviserNumber !== null &&
+      then.clientNumber !== null &&
       (then.adviserNumber !== settings.adviserNumber || then.clientNumber !== settings.clientNumber)
     ) {
       moved.set(
