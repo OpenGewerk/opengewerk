@@ -239,9 +239,16 @@ describe('what a month tells the payroll', () => {
     expect((await screen.findByText(/keine Mitarbeiterakte/)).textContent).toContain(
       'Moritz Kohm (12:00 Std.). Wer Lohn bekommt, braucht eine unter Mitarbeiter, und die Tage liegen zwischen Eintritt und Austritt darin.',
     )
-    expect(
-      screen.getByRole<HTMLButtonElement>('button', { name: 'Monat übergeben' }).disabled,
-    ).toBe(false)
+
+    const user = userEvent.setup()
+
+    await user.click(screen.getByRole('button', { name: 'Monat übergeben' }))
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Übergeben' }))
+    await waitFor(() => {
+      expect(sent().map((call) => [call.method, call.path, call.body])).toEqual([
+        ['POST', '/payroll/months/2026-11/export', { version: 'v-1' }],
+      ])
+    })
   })
 
   it('goes out also where no file has an access any more', async () => {

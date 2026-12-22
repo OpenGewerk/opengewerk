@@ -357,10 +357,13 @@ describe('what the business pays on top', () => {
     })
     await save()
     await screen.findByRole('status')
-    expect([standsThere('Nacht'), standsThere(/^Auslöse ohne Übernachtung/)]).toEqual([
-      '30',
-      '13,00',
-    ])
+    // Read anew after it is said to be saved.
+    await waitFor(() => {
+      expect([standsThere('Nacht'), standsThere(/^Auslöse ohne Übernachtung/)]).toEqual([
+        '30',
+        '13,00',
+      ])
+    })
     expect(
       screen.getByRole<HTMLInputElement>('checkbox', { name: /nur der höchste/ }).checked,
     ).toBe(true)
