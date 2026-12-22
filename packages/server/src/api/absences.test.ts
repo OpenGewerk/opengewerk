@@ -219,6 +219,20 @@ describe('the kind of an absence', () => {
     expect(asOwner.map((entry) => entry['kind'])).toEqual(['sickness'])
   })
 
+  it('is not planned over a day the calendar does not have', async () => {
+    for (const [from, to] of [
+      ['2026-02-30', '2026-05-31'],
+      ['2026-02-01', '2026-02-30'],
+      ['2026-05-01', '2026-13-01'],
+    ] as const) {
+      const refused = await get(`/absences/planning?from=${from}&to=${to}`, planner, 400)
+
+      expect(refused['message']).toBe(
+        'Von und bis sind Tage, geschrieben 2026-10-03, bis nicht vor von.',
+      )
+    }
+  })
+
   it('is not planned by whoever plans nothing', async () => {
     await get('/absences/planning?from=2026-05-01&to=2026-05-31', technician, 403)
   })

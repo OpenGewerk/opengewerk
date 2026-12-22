@@ -18,6 +18,7 @@ import {
   type DocumentId,
   endAfterNotice,
   type InstallationId,
+  isCalendarDay,
   type IsoDate,
   type MaintenanceContractId,
   maintenanceContractProblems,
@@ -212,15 +213,11 @@ async function checkInstallations(
 function receivedOn(body: unknown): IsoDate {
   const value = (body as { receivedOn?: unknown } | null)?.receivedOn
 
-  if (
-    typeof value !== 'string' ||
-    !/^\d{4}-\d{2}-\d{2}$/.test(value) ||
-    Number.isNaN(Date.parse(`${value}T00:00:00Z`))
-  ) {
+  if (!isCalendarDay(value)) {
     throw new UnprocessableEntityException('Der Tag, an dem die Kündigung kam, fehlt.')
   }
 
-  return value as IsoDate
+  return value
 }
 
 /**

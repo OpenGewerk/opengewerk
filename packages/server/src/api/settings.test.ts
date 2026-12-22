@@ -155,6 +155,68 @@ describe('a setting a business makes', () => {
       .expect(403)
   })
 
+  it('sets together only what belongs to the VAT return, and by the owner alone', async () => {
+    const extension = { key: 'vat_return.extension', from: '2031-01-01', value: 1 }
+    const together = (who: string, settings: unknown) =>
+      http().post('/settings/parameters/together').set('x-test-identity', who).send({ settings })
+
+    await together(office(), [extension]).expect(403)
+
+    for (const settings of [
+      undefined,
+      extension,
+      [],
+      [extension, { key: 'invoice.payment_term_days', from: '2031-01-01', value: 14 }],
+      [extension, { ...extension, key: 'vat.standard' }],
+    ]) {
+      await together(owner(), settings).expect(400)
+    }
+
+    // Each of them would do by itself.
+    const many = ['2031', '2032', '2033', '2034'].map((year) => ({
+      ...extension,
+      from: `${year}-01-01`,
+    }))
+    const refused = await together(owner(), many).expect(400)
+
+    expect(refused.body).toMatchObject({
+      message: 'Zusammen lassen sich höchstens 3 Einstellungen speichern.',
+    })
+
+    // No text at all, and none that could be written into a sentence.
+    for (const key of [undefined, 7, { toString: 1 }]) {
+      const unnamed = await together(owner(), [{ ...extension, key }]).expect(400)
+
+      expect(unnamed.body.message).toBe('Es fehlt, welche Einstellung gemeint ist.')
+    }
+
+    const kept = await http()
+      .get('/settings/parameters')
+      .set('x-test-identity', owner())
+      .expect(200)
+
+    expect(JSON.stringify(kept.body)).not.toContain('2031-01-01')
+  })
+
+  it('refuses a day the calendar does not have, alone and together', async () => {
+    for (const from of ['2032-02-30', '2032-13-01']) {
+      const setting = { key: 'vat_return.extension', from, value: 1 }
+
+      for (const [path, body] of [
+        ['/settings/parameters', setting],
+        ['/settings/parameters/together', { settings: [setting] }],
+      ] as const) {
+        const refused = await http()
+          .post(path)
+          .set('x-test-identity', owner())
+          .send(body)
+          .expect(400)
+
+        expect(refused.body.message).toBe('Der Beginn muss ein Datum der Form 2026-01-01 sein.')
+      }
+    }
+  })
+
   it('refuses a value that is not a whole number', async () => {
     await http()
       .post('/settings/parameters')
