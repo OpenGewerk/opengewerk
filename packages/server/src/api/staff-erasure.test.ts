@@ -279,6 +279,13 @@ function reasonsOf(error: unknown): unknown[] {
   return error instanceof AggregateError ? error.errors : [error]
 }
 
+/** Whether a pass failed, and for no other reason than that something else was under way. */
+function onlyBusy(error: unknown): boolean {
+  const reasons = reasonsOf(error)
+
+  return reasons.length > 0 && reasons.every((reason) => reason instanceof ErasureBusy)
+}
+
 /** The line of the protocol a deletion writes first, as drizzle sends it. */
 const protocolLine = /^insert into "erasures"/i
 
@@ -1917,7 +1924,7 @@ describe('what of the staff is due (#846)', () => {
     }
 
     expect(reasonsOf(failed).length).toBe(2)
-    expect(reasonsOf(failed).every((reason) => reason instanceof ErasureBusy)).toBe(true)
+    expect(onlyBusy(failed)).toBe(true)
     expect((await asked).status).toBe(201)
     expect(
       await count(`select count(*) as n from absences where id = any($1)`, [
@@ -2001,7 +2008,7 @@ describe('what of the staff is due (#846)', () => {
 
       const failed = await run
 
-      expect(reasonsOf(failed).every((reason) => reason instanceof ErasureBusy)).toBe(true)
+      expect(onlyBusy(failed)).toBe(true)
     })
   }
 
@@ -2287,7 +2294,7 @@ describe('what of the staff is due (#846)', () => {
         (error: unknown) => error,
       )
 
-      expect(reasonsOf(failed).every((reason) => reason instanceof ErasureBusy)).toBe(true)
+      expect(onlyBusy(failed)).toBe(true)
     })
     expect(
       await count(`select count(*) as n from working_times where person_id = $1`, [dennis.person]),
