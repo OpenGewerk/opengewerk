@@ -719,16 +719,6 @@ function ExtensionForm({
   // Once chosen or typed for, a year stays, also where the list comes late and
   // says that it takes none: said beside it, not turned to the other in silence.
   const [chosenYear, setChosenYear] = useState<number | null>(null)
-  // Left open over New Year, one of two years ago is none to choose any more.
-  const year =
-    chosenYear !== null && chosenYear >= thisYear - 1
-      ? chosenYear
-      : lastFirst
-        ? thisYear - 1
-        : thisYear
-  const lastYearToo = lastOpen || year === thisYear - 1
-  // Paid anew every year, so the one of the year before is none for this.
-  const paid = prepaymentOf(prepayment, year)
   // With the year it was typed for, so that it never counts for another, and
   // with the amount it was typed over.
   const [entered, setEntered] = useState<{
@@ -736,6 +726,22 @@ function ExtensionForm({
     readonly text: string
     readonly over: number | null
   } | null>(null)
+  // Left open over New Year, one of two years ago is none to choose any more.
+  // Only an amount typed for it stays in sight, and is not left out in silence.
+  const isOver = (of: number) => of < thisYear - 1
+  const typedFor = (of: number) =>
+    entered?.year === of &&
+    entered.text.trim() !== '' &&
+    parseEuros(entered.text) !== prepaymentOf(prepayment, of)
+  const year =
+    chosenYear !== null && (!isOver(chosenYear) || typedFor(chosenYear))
+      ? chosenYear
+      : lastFirst
+        ? thisYear - 1
+        : thisYear
+  const lastYearToo = lastOpen || year === thisYear - 1
+  // Paid anew every year, so the one of the year before is none for this.
+  const paid = prepaymentOf(prepayment, year)
   const typed = entered?.year === year ? entered.text : paid === null ? '' : centsAsInput(paid)
   const dayProblem = !changing
     ? null
@@ -745,7 +751,7 @@ function ExtensionForm({
         ? `Frühestens ab dem ${date(earliest)}, davor gilt, was zuletzt eingetragen wurde.`
         : null
   const listing = year === thisYear ? listings.thisYear : listings.lastYear
-  const setOffOn = setOffDayOf(year)
+  const setOffOn = isOver(year) ? null : setOffDayOf(year)
   const withPrepayment = setOffOn !== null
   const prepaidFrom = proposedFrom(prepayment, `${String(year)}-01-01` as IsoDate)
   const proposed = useQuery({
@@ -761,7 +767,9 @@ function ExtensionForm({
   const entering = withPrepayment && answered && (cents ?? 0) !== paid
   const none = withPrepayment
     ? null
-    : `Für ${String(year)} rechnet keine Voranmeldung eine Sondervorauszahlung an.`
+    : isOver(year)
+      ? `Für ${String(year)} lässt sich keine Sondervorauszahlung mehr eintragen.`
+      : `Für ${String(year)} rechnet keine Voranmeldung eine Sondervorauszahlung an.`
   // An amount typed before that was known stays in sight, and is not left out in silence.
   const leftOver = none !== null && entered?.year === year && answered
   const problem = leftOver
@@ -896,7 +904,7 @@ function ExtensionForm({
             label="Vorauszahlung für das Jahr"
             value={String(year)}
             disabled={busy}
-            options={[thisYear, thisYear - 1].map((each) => ({
+            options={[thisYear, thisYear - 1, ...(isOver(year) ? [year] : [])].map((each) => ({
               value: String(each),
               label: String(each),
             }))}

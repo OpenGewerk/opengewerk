@@ -3,7 +3,7 @@ import { NoteBox } from '@opengewerk/platform-web/office'
 import { isRefusedForGood } from '@opengewerk/platform-web/sync'
 import type { UseQueryResult } from '@tanstack/react-query'
 import { TriangleAlert } from 'lucide-react'
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 
 /**
  * Whether a screen has nothing to show of what it asked for: it never came, or
@@ -41,6 +41,26 @@ export function FromBefore({
       setLeft(document.activeElement)
     }
   }
+
+  // Whoever clicks somewhere else meanwhile left the field, also where nothing
+  // there takes the focus.
+  useEffect(() => {
+    if (!failed) {
+      return
+    }
+
+    const went = (event: Event) => {
+      if (!(event.target instanceof Node && notice.current?.contains(event.target))) {
+        setLeft(null)
+      }
+    }
+
+    document.addEventListener('pointerdown', went)
+
+    return () => {
+      document.removeEventListener('pointerdown', went)
+    }
+  }, [failed])
 
   useLayoutEffect(() => {
     if (!(left instanceof HTMLElement)) {

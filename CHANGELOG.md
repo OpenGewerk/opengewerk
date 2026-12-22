@@ -396,8 +396,9 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   etwas geändert haben, das ein Speichern aus dem alten Stand wieder ablöste. Wer gerade in einem Feld steht, landet
   solange im Hinweis und danach wieder im Feld, auch ohne Maus.
 - Bleibt „Steuern“ über den Jahreswechsel offen, springt das Formular für die Sondervorauszahlung von einem Jahr weg, das
-  sich nicht mehr eintragen lässt (#1348). Warum: Es prüfte den getippten Betrag sonst an den Voranmeldungen eines anderen
-  Jahres.
+  sich nicht mehr eintragen lässt (#1348). Ein dafür getippter Betrag bleibt stehen, und das Formular speichert erst, wenn
+  das Feld leer ist. Warum: Es prüfte den Betrag sonst an den Voranmeldungen eines anderen Jahres oder ließe ihn weg,
+  während es die Dauerfristverlängerung daneben speichert.
 - Einen Tag, den es nicht gibt, etwa den 30. Februar, lehnt der Server jetzt auch beim Beginn einer Einstellung, in den
   Abwesenheiten der Plantafel, beim Eingang einer Kündigung am Wartungsvertrag und bei der Grundlage für Erinnerungen
   mit einem Satz ab, und einen 13. Monat auch bei den ausgenommenen Tagen einer Terminserie (#1362). Warum: Statt des

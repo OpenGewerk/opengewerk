@@ -1232,8 +1232,10 @@ describe('the VAT return in advance', () => {
     })
 
     it.each([
-      ['back into the field', false],
-      ['not away from where somebody went meanwhile', true],
+      ['back into the field', 'key'],
+      ['back into the field after a click on the way to load it again', 'click'],
+      ['not away from where somebody went meanwhile', 'field'],
+      ['not back where somebody clicked on the page meanwhile', 'page'],
     ])('takes the focus along while the field is locked, and %s', async (_, went) => {
       const { person, enter, field } = await open()
       const { setAttribute } = Element.prototype
@@ -1268,18 +1270,22 @@ describe('the VAT return in advance', () => {
 
       serverSays('GET', '/settings/parameters', now)
 
-      if (went) {
-        elsewhere.focus()
-        await act(() => queries.invalidateQueries({ queryKey: ['parameters'] }))
-      } else {
+      if (went === 'key') {
         await person.tab()
         await person.keyboard('{Enter}')
+      } else if (went === 'click') {
+        await person.click(screen.getByRole('button', { name: 'Noch einmal laden' }))
+      } else {
+        await person.click(went === 'field' ? elsewhere : document.body)
+        await act(() => queries.invalidateQueries({ queryKey: ['parameters'] }))
       }
 
       await waitFor(() => {
         expect(screen.queryByText(/ließ sich nicht laden/)).toBeNull()
       })
-      expect(document.activeElement).toBe(went ? elsewhere : field())
+      expect(document.activeElement).toBe(
+        went === 'field' ? elsewhere : went === 'page' ? document.body : field(),
+      )
       elsewhere.remove()
     })
 
@@ -1325,14 +1331,41 @@ describe('the VAT return in advance', () => {
     it('goes by no year any more that is over for good, where it stays open over New Year', async () => {
       itIs('2027-01-20')
 
-      const { section, field, enter } = await open(now.slice(0, 2))
+      const { section, person, field } = await open(now.slice(0, 2))
 
-      await enter('950')
-      expect(field().value).toBe('950')
+      await person.selectOptions(section.getByLabelText('Vorauszahlung für das Jahr'), '2026')
+      expect(field().value).toBe('')
       itIs('2028-01-03')
       await readAnew(now.slice(0, 2).map((each) => ({ ...each, note: 'Bescheid vom 03.01.2028' })))
       expect(section.queryByLabelText(/^Sondervorauszahlung 2026/)).toBeNull()
       expect(field(2027).value).toBe('')
+    })
+
+    it('leaves out no amount in silence that was typed for a year that is over for good meanwhile', async () => {
+      itIs('2027-01-20')
+
+      const { section, person, choice, field, enter, save } = await open(now.slice(0, 2))
+      const button = () =>
+        section.getByRole<HTMLButtonElement>('button', {
+          name: 'Dauerfristverlängerung speichern',
+        })
+
+      await person.selectOptions(choice(), 'Nein')
+      await enter('950')
+      itIs('2028-01-03')
+      await readAnew(now.slice(0, 2).map((each) => ({ ...each, note: 'Bescheid vom 03.01.2028' })))
+      expect(field().value).toBe('950')
+      expect(
+        section.getByText(
+          'Für 2026 lässt sich keine Sondervorauszahlung mehr eintragen. Zum Speichern das Feld bitte leeren.',
+        ),
+      ).toBeTruthy()
+      expect(button().disabled).toBe(true)
+      // Given up, the change of the extension goes by itself.
+      await person.clear(field())
+      expect(section.queryByLabelText(/^Sondervorauszahlung 2026/)).toBeNull()
+      expect(button().disabled).toBe(false)
+      await save(1)
     })
 
     it('keeps what was entered where it is refused', async () => {
