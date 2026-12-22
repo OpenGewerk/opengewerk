@@ -1,5 +1,5 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
+import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -7,7 +7,7 @@ import { InRouter } from '../../app/in-router.js'
 import { aTenantChoice } from '../../session/test-tenants.js'
 import type { WageMonth } from '../../session/wages.js'
 import { WageSupplementsScreen } from './wage-supplements.js'
-import { WagesScreen } from './wages.js'
+import { nightsBetween, WagesScreen } from './wages.js'
 
 /** The wages of a month and what the business pays on top (#347), on the screen. */
 
@@ -70,6 +70,8 @@ let calls: { readonly method: string; readonly path: string; readonly body: unkn
 let answers: Map<string, unknown>
 /** The settings the server does not take just now. */
 let refused: Set<string>
+/** What is sent arrives, and its answer does not: without a connection, or from a proxy whose server is gone. */
+let lost: boolean | 'server'
 
 function signedInAs(rights: readonly string[]) {
   answers.set('/api/auth/get-session', {
@@ -95,6 +97,7 @@ const sent = (method: string) => calls.filter((call) => call.method === method)
 beforeEach(() => {
   calls = []
   refused = new Set()
+  lost = false
   answers = new Map<string, unknown>([
     ['/wages/2026-11', november],
     ['/settings/parameters', []],
@@ -108,6 +111,12 @@ beforeEach(() => {
       path,
       body: typeof init?.body === 'string' ? (JSON.parse(init.body) as unknown) : undefined,
     })
+
+    if (lost && method !== 'GET') {
+      return lost === 'server'
+        ? Promise.resolve(new Response('<h1>502 Bad Gateway</h1>', { status: 502 }))
+        : Promise.reject(new TypeError('Failed to fetch'))
+    }
 
     const body: { readonly key?: string } =
       typeof init?.body === 'string' ? (JSON.parse(init.body) as { key?: string }) : {}
@@ -130,6 +139,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup()
+  onlineManager.setOnline(true)
   vi.useRealTimers()
   vi.unstubAllGlobals()
 })
@@ -167,6 +177,10 @@ describe('the wages of a month', () => {
     await user.click(add)
     expect(screen.getByRole('alert').textContent).toBe('Die Abreise muss nach der Anreise liegen.')
     await user.clear(screen.getByLabelText('Abreise'))
+    await user.click(add)
+    expect(screen.getByRole('alert').textContent).toBe(
+      'Bitte den Tag der Anreise und den der Abreise eintragen.',
+    )
     await user.type(screen.getByLabelText('Abreise'), '2026-11-19')
     const read = payrollReads()
 
@@ -189,6 +203,103 @@ describe('the wages of a month', () => {
         '/wages/people/p-1/nights/2026-11-10',
       ])
     })
+  })
+
+  it('say nothing of a failure where only the answer got lost', async () => {
+    signedInAs(['time.read', 'absence.write'])
+    shown(<WagesScreen />)
+
+    const user = userEvent.setup()
+    const with1 = (nights: readonly string[]) => {
+      answers.set('/wages/2026-11', {
+        ...november,
+        people: november.people.map((each, at) => (at === 1 ? { ...each, nights } : each)),
+      })
+    }
+    const enter = async () => {
+      await user.selectOptions(await screen.findByLabelText('Person'), 'Lena Planung')
+      await user.clear(screen.getByLabelText('Anreise'))
+      await user.type(screen.getByLabelText('Anreise'), '2026-11-17')
+      await user.clear(screen.getByLabelText('Abreise'))
+      await user.type(screen.getByLabelText('Abreise'), '2026-11-19')
+      await user.click(screen.getByRole('button', { name: 'Eintragen' }))
+    }
+
+    lost = true
+    // One of the two did not arrive.
+    with1(['2026-11-17'])
+    await enter()
+    await screen.findByRole('button', { name: 'Übernachtung vom 17.11.2026 entfernen' })
+    expect(screen.getByRole('alert').textContent).toContain('Verbindung')
+    with1(['2026-11-17', '2026-11-18'])
+    await enter()
+    await screen.findByRole('button', { name: 'Übernachtung vom 18.11.2026 entfernen' })
+    expect(screen.queryByRole('alert')).toBeNull()
+    with1(['2026-11-17'])
+    await user.click(screen.getByRole('button', { name: 'Übernachtung vom 18.11.2026 entfernen' }))
+    await waitFor(() => {
+      expect(
+        screen.queryByRole('button', { name: 'Übernachtung vom 18.11.2026 entfernen' }),
+      ).toBeNull()
+    })
+    expect(screen.queryByRole('alert')).toBeNull()
+    // Nothing was read of this one that tells it had arrived.
+    await user.click(screen.getByRole('button', { name: 'Übernachtung vom 17.11.2026 entfernen' }))
+    expect((await screen.findByRole('alert')).textContent).toContain('Verbindung')
+  })
+
+  it('are entered where the month shows them, and not without a word in another', async () => {
+    signedInAs(['time.read', 'absence.write'])
+    shown(<WagesScreen />)
+    await screen.findByRole('region', { name: 'Jonas Monteur' })
+
+    const user = userEvent.setup()
+    const enter = async (from: string, until: string) => {
+      await user.selectOptions(screen.getByLabelText('Person'), 'Lena Planung')
+      await user.clear(screen.getByLabelText('Anreise'))
+      await user.type(screen.getByLabelText('Anreise'), from)
+      await user.clear(screen.getByLabelText('Abreise'))
+      await user.type(screen.getByLabelText('Abreise'), until)
+      await user.click(screen.getByRole('button', { name: 'Eintragen' }))
+    }
+
+    for (const [from, until] of [
+      ['2026-10-05', '2026-10-07'],
+      ['2026-10-29', '2026-10-31'],
+      ['2026-12-01', '2026-12-03'],
+    ] as const) {
+      await enter(from, until)
+      expect(screen.getByRole('alert').textContent).toBe(
+        'Diese Nächte liegen nicht im November 2026. Bitte den Monat wechseln.',
+      )
+    }
+
+    expect(sent('PUT')).toEqual([])
+    // The night into the first and the one into the next month stand here.
+    await enter('2026-10-31', '2026-11-01')
+    await waitFor(() => {
+      expect(sent('PUT').map((call) => call.path)).toEqual(['/wages/people/p-2/nights/2026-10-31'])
+    })
+    await waitFor(() => {
+      expect(screen.getByLabelText<HTMLInputElement>('Anreise').value).toBe('')
+    })
+    await enter('2026-11-30', '2026-12-02')
+    await waitFor(() => {
+      expect(sent('PUT').map((call) => call.path)).toEqual([
+        '/wages/people/p-2/nights/2026-10-31',
+        '/wages/people/p-2/nights/2026-11-30',
+        '/wages/people/p-2/nights/2026-12-01',
+      ])
+    })
+  })
+
+  it('are none between days nobody can reckon with', () => {
+    expect(nightsBetween('2026-12-31', '2027-01-02')).toEqual(['2026-12-31', '2027-01-01'])
+    expect(nightsBetween('2026-11-18', '2026-11-18')).toEqual([])
+    // A browser takes a year of six digits.
+    expect(nightsBetween('202026-11-18', '202026-11-19')).toBeNull()
+    expect(nightsBetween('2026-11-18', '202026-11-19')).toBeNull()
+    expect(nightsBetween('', '2026-11-19')).toBeNull()
   })
 
   it('show the nights to whoever may only read them, and nothing to nobody else', async () => {
@@ -279,6 +390,53 @@ describe('what the business pays on top', () => {
     })
   })
 
+  it('waits for the connection where it goes once the change is saved', async () => {
+    signedInAs(['settings.read', 'settings.write'])
+    shown(<WageSupplementsScreen />)
+
+    const user = userEvent.setup()
+    const night = await screen.findByLabelText<HTMLInputElement>('Nacht')
+    const kept = (value: number) => {
+      answers.set('/settings/parameters', [
+        {
+          key: 'wage.night_basis_points',
+          value,
+          validFrom: '2026-11-01',
+          validUntil: null,
+          note: null,
+        },
+      ])
+    }
+
+    await user.type(night, '25')
+
+    const button = screen.getByRole('button', { name: 'Speichern' })
+    const answered = globalThis.fetch
+
+    vi.stubGlobal('fetch', async (path: string, init?: RequestInit) => {
+      const answer = await answered(path, init)
+
+      if (init?.method === 'POST') {
+        onlineManager.setOnline(false)
+      }
+
+      return answer
+    })
+    // As it stands once it is read: somebody else put it right by then.
+    kept(3_000)
+    await user.click(button)
+    await screen.findByRole('status')
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)))
+    expect(night.disabled).toBe(true)
+    act(() => {
+      onlineManager.setOnline(true)
+    })
+    await waitFor(() => {
+      expect(night.disabled).toBe(false)
+    })
+    expect(night.value).toBe('30')
+  })
+
   it('goes on from the same day where it broke off halfway', async () => {
     signedInAs(['settings.read', 'settings.write'])
     shown(<WageSupplementsScreen />)
@@ -315,6 +473,188 @@ describe('what the business pays on top', () => {
       { key: 'wage.night_basis_points', from: '2026-11-01' },
       { key: 'wage.away_day_cents', from: '2026-11-01' },
       { key: 'wage.away_day_cents', from: '2026-11-01' },
+    ])
+  })
+
+  it.each([
+    ['the connection is lost', true],
+    ['the server cannot answer', 'server'],
+  ] as const)('goes on from the same day also where %s twice', async (_, gone) => {
+    signedInAs(['settings.read', 'settings.write'])
+    shown(<WageSupplementsScreen />)
+
+    const user = userEvent.setup()
+    const save = async (times: number) => {
+      await user.click(screen.getByRole('button', { name: 'Speichern' }))
+      await waitFor(() => {
+        expect(sent('POST')).toHaveLength(times)
+        expect(screen.getByLabelText('Nacht')).toHaveProperty('disabled', false)
+      })
+    }
+
+    await user.type(await screen.findByLabelText('Nacht'), '25')
+    await user.type(screen.getByLabelText(/^Auslöse ohne Übernachtung/), '14,00')
+    // The first one is kept, and its answer does not arrive.
+    answers.set('/settings/parameters', [
+      {
+        key: 'wage.night_basis_points',
+        value: 2_500,
+        validFrom: '2026-11-01',
+        validUntil: null,
+        note: null,
+      },
+    ])
+    lost = gone
+    await save(1)
+    await save(2)
+    lost = false
+    await save(3)
+    expect(sent('POST').map((call) => call.body)).toMatchObject([
+      { key: 'wage.night_basis_points', from: '2026-11-01' },
+      { key: 'wage.away_day_cents', from: '2026-11-01' },
+      { key: 'wage.away_day_cents', from: '2026-11-01' },
+    ])
+  })
+
+  it('goes on from the same day also where a value is refused twice, and put right then', async () => {
+    signedInAs(['settings.read', 'settings.write'])
+    shown(<WageSupplementsScreen />)
+
+    const user = userEvent.setup()
+    const save = async (times: number) => {
+      await user.click(screen.getByRole('button', { name: 'Speichern' }))
+      await waitFor(() => {
+        expect(sent('POST')).toHaveLength(times)
+        expect(screen.getByLabelText('Nacht')).toHaveProperty('disabled', false)
+      })
+    }
+
+    await user.type(await screen.findByLabelText('Nacht'), '25')
+    await user.type(screen.getByLabelText(/^Auslöse ohne Übernachtung/), '14,00')
+    answers.set('/settings/parameters', [
+      {
+        key: 'wage.night_basis_points',
+        value: 2_500,
+        validFrom: '2026-11-01',
+        validUntil: null,
+        note: null,
+      },
+    ])
+    refused.add('wage.away_day_cents')
+    await save(2)
+    await save(3)
+    refused.clear()
+    await user.clear(screen.getByLabelText(/^Auslöse ohne Übernachtung/))
+    await user.type(screen.getByLabelText(/^Auslöse ohne Übernachtung/), '12,00')
+    await save(4)
+    expect(sent('POST').map((call) => call.body)).toMatchObject([
+      { key: 'wage.night_basis_points', from: '2026-11-01' },
+      { key: 'wage.away_day_cents', from: '2026-11-01', value: 1_400 },
+      { key: 'wage.away_day_cents', from: '2026-11-01', value: 1_400 },
+      { key: 'wage.away_day_cents', from: '2026-11-01', value: 1_200 },
+    ])
+  })
+
+  it.each([
+    [
+      'cannot answer',
+      () => Promise.resolve(new Response('<h1>502 Bad Gateway</h1>', { status: 502 })),
+    ],
+    ['is not there', () => Promise.reject(new TypeError('Failed to fetch'))],
+  ] as const)(
+    'goes on from the same day also where the server %s for a while',
+    async (_, answer) => {
+      signedInAs(['settings.read', 'settings.write'])
+      shown(<WageSupplementsScreen />)
+
+      const user = userEvent.setup()
+      const night = await screen.findByLabelText('Nacht')
+      const away = () => screen.getByLabelText<HTMLInputElement>(/^Auslöse ohne Übernachtung/)
+      const answered = globalThis.fetch
+      let gone = false
+
+      await user.type(night, '25')
+      await user.type(away(), '14,00')
+      // The first one is kept, and from then on nothing answers, reading neither.
+      answers.set('/settings/parameters', [
+        {
+          key: 'wage.night_basis_points',
+          value: 2_500,
+          validFrom: '2026-11-01',
+          validUntil: null,
+          note: null,
+        },
+      ])
+      vi.stubGlobal('fetch', async (path: string, init?: RequestInit) => {
+        if (gone) {
+          return answer()
+        }
+
+        const said = await answered(path, init)
+
+        gone = init?.method === 'POST'
+
+        return said
+      })
+      await user.click(screen.getByRole('button', { name: 'Speichern' }))
+
+      const again = await screen.findByRole('button', { name: 'Noch einmal laden' })
+
+      expect(away().value).toBe('14,00')
+      expect(away().disabled).toBe(true)
+      vi.stubGlobal('fetch', answered)
+      await user.click(again)
+      await waitFor(() => {
+        expect(away().disabled).toBe(false)
+      })
+      await user.click(screen.getByRole('button', { name: 'Speichern' }))
+      expect((await screen.findByRole('status')).textContent).toContain('01.11.2026')
+      expect(sent('POST').map((call) => call.body)).toMatchObject([
+        { key: 'wage.night_basis_points', from: '2026-11-01' },
+        { key: 'wage.away_day_cents', from: '2026-11-01', value: 1_400 },
+      ])
+    },
+  )
+
+  it('begins with this month only for a value kept already that is typed once more', async () => {
+    signedInAs(['settings.read', 'settings.write'])
+    shown(<WageSupplementsScreen />)
+
+    const user = userEvent.setup()
+    const night = await screen.findByLabelText('Nacht')
+
+    await user.type(night, '25')
+    await user.type(screen.getByLabelText(/^Auslöse ohne Übernachtung/), '14,00')
+    answers.set('/settings/parameters', [
+      {
+        key: 'wage.night_basis_points',
+        value: 2_500,
+        validFrom: '2026-11-01',
+        validUntil: null,
+        note: null,
+      },
+    ])
+    refused.add('wage.away_day_cents')
+    await user.click(screen.getByRole('button', { name: 'Speichern' }))
+    await waitFor(() => {
+      expect(sent('POST')).toHaveLength(2)
+      expect(night).toHaveProperty('disabled', false)
+    })
+    refused.clear()
+    await user.clear(night)
+    await user.type(night, '30')
+    await user.click(screen.getByRole('button', { name: 'Speichern' }))
+    expect((await screen.findByRole('status')).textContent).toBe(
+      'Gespeichert, gilt ab dem 01.11.2026. Was ab dann schon gespeichert war, ändert sich ab dem 01.12.2026.',
+    )
+    // The server refuses a second value for the night from the same day.
+    expect(
+      sent('POST')
+        .slice(2)
+        .map((call) => call.body),
+    ).toMatchObject([
+      { key: 'wage.night_basis_points', from: '2026-12-01', value: 3_000 },
+      { key: 'wage.away_day_cents', from: '2026-11-01', value: 1_400 },
     ])
   })
 
@@ -357,10 +697,13 @@ describe('what the business pays on top', () => {
     })
     await save()
     await screen.findByRole('status')
-    expect([standsThere('Nacht'), standsThere(/^Auslöse ohne Übernachtung/)]).toEqual([
-      '30',
-      '13,00',
-    ])
+    // Read anew after it is said to be saved.
+    await waitFor(() => {
+      expect([standsThere('Nacht'), standsThere(/^Auslöse ohne Übernachtung/)]).toEqual([
+        '30',
+        '13,00',
+      ])
+    })
     expect(
       screen.getByRole<HTMLInputElement>('checkbox', { name: /nur der höchste/ }).checked,
     ).toBe(true)
@@ -403,6 +746,16 @@ describe('what the business pays on top', () => {
       { key: 'wage.night_late_basis_points', from: '2026-12-01', value: 0, note: null },
       { key: 'wage.night_until_minute', from: '2026-12-01', value: 360, note: null },
     ])
+  })
+
+  it('says that nothing changed, where nothing was', async () => {
+    signedInAs(['settings.read', 'settings.write'])
+    shown(<WageSupplementsScreen />)
+    await userEvent.setup().click(await screen.findByRole('button', { name: 'Speichern' }))
+    expect((await screen.findByRole('status')).textContent).toBe(
+      'Es gilt schon alles so, zu ändern gab es nichts.',
+    )
+    expect(sent('POST')).toEqual([])
   })
 
   it('says which field it cannot read, and sends nothing then', async () => {

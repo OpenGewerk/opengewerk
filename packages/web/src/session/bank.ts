@@ -65,13 +65,21 @@ const one = (id: string) => `/bank/transactions/${encodeURIComponent(id)}`
 const post = (path: string, body: object): Promise<unknown> =>
   request(path, { method: 'POST', body: JSON.stringify(body) })
 
+/** With what of it was open there, so that nothing is booked over a change since. */
+type Seen = Pick<BankTransactionRow, 'id' | 'openCents'>
+
 /** Books a transaction as its proposal says. */
-export function bookProposal(id: string, proposal: BankProposal): Promise<unknown> {
+export function bookProposal({ id, openCents }: Seen, proposal: BankProposal): Promise<unknown> {
   switch (proposal.kind) {
     case 'recorded':
-      return post(`${one(id)}/links`, { kind: proposal.recorded.kind, id: proposal.recorded.id })
+      return post(`${one(id)}/links`, {
+        openCents,
+        kind: proposal.recorded.kind,
+        id: proposal.recorded.id,
+      })
     case 'receivables':
       return post(`${one(id)}/receivables`, {
+        openCents,
         customerId: proposal.customerId,
         shares: proposal.shares.map(({ documentId, amountCents, discountCents }) => ({
           documentId,
@@ -81,6 +89,7 @@ export function bookProposal(id: string, proposal: BankProposal): Promise<unknow
       })
     case 'payables':
       return post(`${one(id)}/payables`, {
+        openCents,
         payments: proposal.payments.map(({ invoiceId, amountCents, discountCents }) => ({
           invoiceId,
           amountCents,
@@ -89,6 +98,7 @@ export function bookProposal(id: string, proposal: BankProposal): Promise<unknow
       })
     case 'account':
       return post(`${one(id)}/booking`, {
+        openCents,
         account: proposal.account,
         text: proposal.text,
         ...(proposal.cashEntryId === undefined ? {} : { cashEntryId: proposal.cashEntryId }),
@@ -97,10 +107,10 @@ export function bookProposal(id: string, proposal: BankProposal): Promise<unknow
 }
 
 export function bookOnAccount(
-  id: string,
+  { id, openCents }: Seen,
   booking: { readonly account: string; readonly text: string; readonly remember: string | null },
 ): Promise<unknown> {
-  return post(`${one(id)}/booking`, booking)
+  return post(`${one(id)}/booking`, { openCents, ...booking })
 }
 
 export function setIgnored(id: string, ignored: boolean): Promise<unknown> {

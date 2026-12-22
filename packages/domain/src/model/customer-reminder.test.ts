@@ -135,6 +135,15 @@ describe('the ground of a customer', () => {
     ).toBeNull()
   })
 
+  it('has a ground with a day of the calendar alone', () => {
+    const missing = 'Zur Grundlage für Erinnerungen gehört der Tag, seit dem sie gilt.'
+
+    expect(reminderGroundProblem('consent', '2028-02-29', null)).toBeNull()
+    expect(reminderGroundProblem('consent', '2026-02-30', null)).toBe(missing)
+    expect(reminderGroundProblem('consent', '2026-13-01', null)).toBe(missing)
+    expect(reminderGroundProblem('consent', null, null)).toBe(missing)
+  })
+
   /**
    * The confirmation names the address it was given for (#1026): it holds
    * while that is the address the customer has, without case or space, and

@@ -4,7 +4,9 @@ import { describe, expect, it } from 'vitest'
 import { type DeletionSettings, describeDeletion, erasureWhen } from './deletion-concept.js'
 import { describeMeasures, measuresPartA, MeasuresTemplateError } from './measures-document.js'
 import {
+  confirmedTexts,
   describeRecord,
+  isActivityConfirmed,
   type ProcessingActivityKey,
   processingActivities,
   type ProcessingRecordInputs,
@@ -64,6 +66,34 @@ describe('the record of the processing', () => {
     expect(made).toContain('- **Datenschutzbeauftragter:** keiner angegeben')
     expect(made).toContain('(Vorschlag der Anwendung, nicht bestätigt)')
     expect(made).not.toContain('## 4. Verarbeitungen außerhalb von OpenGewerk')
+  })
+
+  it('asks anew for what was confirmed as an earlier version proposed it, and keeps the rest', () => {
+    const earlier = {
+      purpose:
+        'Das Beschäftigungsverhältnis führen, Qualifikationen nachhalten, Urlaub und Krankheit erfassen',
+      legalBasis:
+        'Art. 6 Abs. 1 Buchst. b und c DSGVO; für Krankheiten Art. 9 Abs. 2 Buchst. b DSGVO',
+    }
+    const own = { purpose: 'Eigener Zweck', legalBasis: 'Art. 88 DSGVO' }
+
+    expect(confirmedTexts('staff', earlier)).toEqual({ purpose: null, legalBasis: null })
+    expect(confirmedTexts('staff', { ...own, purpose: earlier.purpose })).toEqual({
+      ...own,
+      purpose: null,
+    })
+    expect(confirmedTexts('staff', { ...own, legalBasis: earlier.legalBasis })).toEqual({
+      ...own,
+      legalBasis: null,
+    })
+    expect(confirmedTexts('staff', own)).toEqual(own)
+    // The same words for another activity were written by the owner.
+    expect(confirmedTexts('time', earlier)).toEqual(earlier)
+
+    expect(isActivityConfirmed(own)).toBe(true)
+    expect(isActivityConfirmed({ ...own, purpose: null })).toBe(false)
+    expect(isActivityConfirmed({ ...own, legalBasis: null })).toBe(false)
+    expect(isActivityConfirmed(undefined)).toBe(false)
   })
 
   it('prints what the owner typed as text, never as Markdown', () => {

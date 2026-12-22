@@ -103,6 +103,7 @@ const view: VatReturnView = {
 const year: VatReturnsOfYear = {
   year: 2026,
   chart: 'skr03',
+  prepays: false,
   periods: [
     {
       key: '2026-04',

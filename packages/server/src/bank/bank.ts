@@ -14,7 +14,7 @@ import {
   type TenantId,
 } from '@opengewerk/domain'
 import { databaseCode, isUuid, type TenantTransaction } from '@opengewerk/platform-server'
-import { and, asc, desc, eq, gte, inArray, isNull, or, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, gte, inArray, isNull, ne, or, sql } from 'drizzle-orm'
 
 import { chosenChartOf, firstOpenDayFrom } from '../database/document-bookings.js'
 import { book, BookingRefused } from '../database/journal.js'
@@ -608,8 +608,15 @@ export async function bankView(
 
 // --- Booking a transaction ---------------------------------------------------
 
-/** Holds a transaction and says what of it is still open; everything that books it goes through here. */
-async function heldOpen(tx: TenantTransaction, id: string) {
+const outdated = 'Das passt nicht mehr zu diesem Umsatz. Bitte die Liste neu laden.'
+const settledElsewhere = 'Das ist inzwischen einem anderen Umsatz zugeordnet.'
+
+/**
+ * Holds a transaction and says what of it is still open; everything that books
+ * it goes through here. `asked` is what was open where somebody chose what to
+ * book: with another amount since, it is not what they saw.
+ */
+async function heldOpen(tx: TenantTransaction, id: string, asked?: unknown) {
   const [row] = isUuid(id)
     ? await tx
         .select()
@@ -630,6 +637,10 @@ async function heldOpen(tx: TenantTransaction, id: string) {
 
   if (row.ignored || openCents === 0) {
     throw new BankRefused('Dieser Umsatz ist schon erledigt.')
+  }
+
+  if (asked !== undefined && asked !== openCents) {
+    throw new BankRefused(outdated)
   }
 
   return { ...row, bookedOn: row.bookedOn as IsoDate, openCents }
@@ -656,6 +667,26 @@ async function link(
     made,
     ...(target as object),
   })
+
+  if ('cashEntryId' in target && target.cashEntryId !== null) {
+    // Asked after it is written, which waits for everybody who writes in this
+    // business: of two who settle one line at the same moment, one is told.
+    const [other] = await tx
+      .select({ id: bankTransactions.id })
+      .from(bankTransactions)
+      .where(
+        and(
+          ne(bankTransactions.id, transactionId as never),
+          sql`exists (select 1 from bank_links l where l.transaction_id = bank_transactions.id
+            and l.cash_entry_id = ${target.cashEntryId} and ${counts})`,
+        ),
+      )
+      .limit(1)
+
+    if (other !== undefined) {
+      throw new BankRefused(settledElsewhere)
+    }
+  }
 }
 
 /**
@@ -666,10 +697,10 @@ export async function bookReceivables(
   tx: TenantTransaction,
   tenantId: TenantId,
   id: string,
-  input: { readonly customerId?: unknown; readonly shares?: unknown },
+  input: { readonly customerId?: unknown; readonly shares?: unknown; readonly openCents?: unknown },
   today: IsoDate,
 ): Promise<void> {
-  const row = await heldOpen(tx, id)
+  const row = await heldOpen(tx, id, input.openCents)
 
   if (row.openCents < 0) {
     throw new BankRefused('Geld, das hinausging, ist keine Zahlung eines Kunden.')
@@ -699,10 +730,10 @@ export async function bookPayables(
   tx: TenantTransaction,
   tenantId: TenantId,
   id: string,
-  input: { readonly payments?: unknown },
+  input: { readonly payments?: unknown; readonly openCents?: unknown },
   today: IsoDate,
 ): Promise<void> {
-  const row = await heldOpen(tx, id)
+  const row = await heldOpen(tx, id, input.openCents)
   const wanted = Array.isArray(input.payments) ? (input.payments as readonly unknown[]) : []
 
   if (wanted.length === 0 || wanted.length > 100) {
@@ -816,7 +847,7 @@ async function cashSettledBy(
   const line = lines.find((each) => each.id === asked)
 
   if (line === undefined) {
-    throw new BankRefused('Das passt nicht mehr zu diesem Umsatz. Bitte die Liste neu laden.')
+    throw new BankRefused(outdated)
   }
 
   return line.id
@@ -836,9 +867,10 @@ export async function bookOnAccount(
     readonly text?: unknown
     readonly remember?: unknown
     readonly cashEntryId?: unknown
+    readonly openCents?: unknown
   },
 ): Promise<void> {
-  const row = await heldOpen(tx, id)
+  const row = await heldOpen(tx, id, input.openCents)
   const chart = await chosenChartOf(tx)
   const account = typeof input.account === 'string' ? input.account.trim() : ''
   const text = typeof input.text === 'string' ? input.text.trim() : ''
@@ -921,10 +953,10 @@ export async function linkRecorded(
   tx: TenantTransaction,
   tenantId: TenantId,
   id: string,
-  input: { readonly kind?: unknown; readonly id?: unknown },
+  input: { readonly kind?: unknown; readonly id?: unknown; readonly openCents?: unknown },
   today: IsoDate,
 ): Promise<void> {
-  const row = await heldOpen(tx, id)
+  const row = await heldOpen(tx, id, input.openCents)
   const chart = await chosenChartOf(tx)
 
   if (chart === null) {
@@ -936,7 +968,7 @@ export async function linkRecorded(
   )
 
   if (found?.amountCents !== row.openCents) {
-    throw new BankRefused('Das passt nicht mehr zu diesem Umsatz. Bitte die Liste neu laden.')
+    throw new BankRefused(outdated)
   }
 
   await link(
@@ -957,9 +989,7 @@ export async function linkRecorded(
     false,
   ).catch((error: unknown) => {
     // `unique_violation`: somebody put it to another transaction at the same moment.
-    throw databaseCode(error) === '23505'
-      ? new BankRefused('Das ist inzwischen einem anderen Umsatz zugeordnet.')
-      : error
+    throw databaseCode(error) === '23505' ? new BankRefused(settledElsewhere) : error
   })
 }
 

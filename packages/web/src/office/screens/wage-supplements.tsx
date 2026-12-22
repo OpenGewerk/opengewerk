@@ -15,9 +15,11 @@ import { Check } from 'lucide-react'
 import { type FormEvent, useState } from 'react'
 
 import { useMay } from '../../app/queries.js'
+import { readAnew } from '../../app/read-anew.js'
 import { type ParameterPeriod, parameterHistory, setParameter } from '../../session/parameters.js'
 import { payrollKey } from '../../session/payroll.js'
 import { wagesKey } from '../../session/wages.js'
+import { FromBefore, missing } from '../from-before.js'
 import { latestPeriod, proposedFrom } from './taxes.js'
 
 /**
@@ -206,39 +208,39 @@ function Form({
       wanted.push(['wage.eves', eves ? 1 : 0])
     }
 
+    // What applies already is not written again, nor the night of the law.
+    const changes = wanted.filter(([key, value]) => {
+      const before = standing(key)
+
+      return value !== before && !(before === undefined && value === lawOf(key))
+    })
     const since = begun ?? from
+    // One kept already and typed anew is from its own day on after all: two
+    // from the same day are refused. The rest stays with the day it began with.
+    const dayOf = (key: TenantParameterKey) =>
+      (periodOf(key)?.validFrom ?? '') < since ? since : from
+    const later = changes.filter(([key]) => dayOf(key) !== since)
 
     setBusy(true)
     setBegun(since)
 
     try {
-      for (const [key, value] of wanted) {
-        const before = standing(key)
-
-        // What applies already is not written again, nor the night of the law.
-        if (value !== before && !(before === undefined && value === lawOf(key))) {
-          await setParameter({ key, from: since, value, note: null })
-        }
+      for (const [key, value] of changes) {
+        await setParameter({ key, from: dayOf(key), value, note: null })
       }
 
       setBegun(null)
-      setSaved(`Gespeichert, gilt ab dem ${date(since)}.`)
+      setSaved(
+        changes.length === 0
+          ? 'Es gilt schon alles so, zu ändern gab es nichts.'
+          : `Gespeichert, gilt ab dem ${date(later.length < changes.length ? since : from)}.${later.length > 0 && later.length < changes.length ? ` Was ab dann schon gespeichert war, ändert sich ab dem ${date(from)}.` : ''}`,
+      )
     } catch (error) {
-      // Broken off again: a value kept already may have been typed anew, and
-      // two from the same day are refused. The next one is from its own day on.
-      if (begun !== null) {
-        setBegun(null)
-      }
-
       setTrouble(error instanceof RequestRefused ? error.message : 'Das ließ sich nicht speichern.')
     } finally {
       // Saving again waits for the history read anew, so that what was kept
       // already is not sent a second time from the same day.
-      await Promise.all([
-        queries.invalidateQueries({ queryKey: ['parameters'] }),
-        queries.invalidateQueries({ queryKey: wagesKey }),
-        queries.invalidateQueries({ queryKey: payrollKey }),
-      ]).catch(() => undefined)
+      await readAnew(queries, ['parameters'], wagesKey, payrollKey)
       setBusy(false)
     }
   }
@@ -337,14 +339,17 @@ export function WageSupplementsScreen() {
       <SettingsText>
         Nacht, Sonntag, Feiertag, Notdienst und Auslöse, so wie es der Arbeits- oder Tarifvertrag
         sagt. Daraus rechnet „Lohnvorbereitung“ für jeden Monat die Stunden und Tage. Ein leeres
-        Feld heißt kein Zuschlag.
+        Feld heißt kein Zuschlag, wenn dort nichts anderes steht.
       </SettingsText>
-      {history.isPending ? (
-        <SettingsText muted>Wird geladen.</SettingsText>
-      ) : history.isError ? (
-        <SettingsText muted>Die Einstellungen kamen nicht an.</SettingsText>
+      {history.data === undefined || missing(history) ? (
+        <SettingsText muted>
+          {history.isError ? 'Die Einstellungen kamen nicht an.' : 'Wird geladen.'}
+        </SettingsText>
       ) : (
-        <Form periods={history.data} mayWrite={mayWrite} />
+        <>
+          <FromBefore asked={history} />
+          <Form periods={history.data} mayWrite={mayWrite} />
+        </>
       )}
     </SettingsPage>
   )

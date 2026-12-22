@@ -272,7 +272,7 @@ describe('a month', () => {
 
     expect(short(september.person?.lines)).toEqual([['work', null, 1_920, 0]])
     expect(september.person?.balanceMinutes).toBe(240)
-    expect(september.gaps).toEqual(['Es fehlen Beraternummer und Mandantennummer.'])
+    expect(september.gaps).toEqual(['Es fehlt die Mandantennummer.'])
 
     const payout = `/payroll/months/2026-09/people/${jonas}/payout`
 
@@ -282,7 +282,7 @@ describe('a month', () => {
     await call('put', payout, 204, { minutes: 180, seen: 240 })
     // A page that showed what was before is not set over what was set meanwhile, nor one that says nothing.
     expect(sentence(await call('put', payout, 422, { minutes: 120, seen: 240 }))).toBe(
-      'Die Auszahlung wurde inzwischen geändert. Bitte die Seite neu laden.',
+      'Die Auszahlung wurde inzwischen geändert. Bitte prüfen und noch einmal eintragen.',
     )
     await call('put', payout, 422, { minutes: 120 })
     await call('put', payout, 422, null)
@@ -307,7 +307,7 @@ describe('a month', () => {
 
   it('goes out once, complete, and only when it is over', async () => {
     expect(sentence(await call('post', '/payroll/months/2026-09/export', 422))).toContain(
-      'Beraternummer',
+      'Es fehlt die Mandantennummer.',
     )
     await call('put', '/payroll/settings', 204, settings, owner)
 
@@ -519,7 +519,13 @@ describe('who may', () => {
       exported: null,
       people: [],
     })
-    await call('delete', '/payroll/months/2026-09/export', 422, {}, elsewhere)
+
+    // With what its page shows, which is refused only because it is not theirs.
+    const own = (await month('2026-09')).exported
+
+    expect(own).toMatchObject({ last: true })
+    await call('delete', '/payroll/months/2026-09/export', 422, { at: own?.at }, elsewhere)
+    expect((await month('2026-09')).exported?.at).toBe(own?.at)
     await call('put', `/payroll/people/${jonas}`, 422, { personnelNumber: 5 }, elsewhere)
   })
 })

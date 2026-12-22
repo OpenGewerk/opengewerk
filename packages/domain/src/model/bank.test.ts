@@ -206,14 +206,31 @@ describe('money that came in', () => {
       ['RG-88123', 10_000],
       ['RG-88123A', 20_000],
     ])
+    // However the bank breaks it, as long as the two stay together where the shorter one ends.
+    for (const text of ['RG88123A', 'RG 88123A', 'RG-88 123A']) {
+      expect(paid(20_000, text)).toEqual([['RG-88123A', 20_000]])
+    }
+
     // Somebody called A. or the invoice A: the person booking it sees both.
     expect(paid(10_000, 'RG-88123 A. Berg')).toEqual([['RG-88123', 10_000]])
+    expect(paid(30_000, 'RG-88123 A')).toHaveLength(2)
     expect(
       bankProposals(came(20_000, 'RE-7001-B'), {
         ...nothing,
         receivables: [receivable('RE-7001', 10_000), receivable('RE-7001-B', 20_000)],
       }),
     ).toMatchObject([{ shares: [{ documentId: 'd-RE-7001-B', amountCents: 20_000 }], exact: true }])
+  })
+
+  it('means both of two numbers with the same letters, which nothing tells apart', () => {
+    expect(
+      bankProposals(came(30_000, 'Rechnung RE1234'), {
+        ...nothing,
+        receivables: [receivable('RE-1-234', 10_000), receivable('RE-12-34', 20_000)],
+      }),
+    ).toMatchObject([
+      { shares: [{ documentId: 'd-RE-1-234' }, { documentId: 'd-RE-12-34' }], exact: true },
+    ])
   })
 
   it('goes by the name and the amount without a number, and by the amount alone only once', () => {
@@ -394,6 +411,17 @@ describe('what is booked already', () => {
     expect(order(['RE-2026-0042'])).toEqual([
       ['receivables', true, `${named}der Betrag stimmt`],
       ['recorded', false, 'Schon gebucht für eine andere Rechnung, bitte prüfen'],
+    ])
+    // Its number stands inside that of the one the bank names.
+    expect(
+      bankProposals(came(10_000, 'RE-7001-B'), {
+        ...nothing,
+        recorded: [recorded('p-1', { numbers: ['RE-7001'] })],
+        receivables: [receivable('RE-7001-B', 10_000)],
+      }).map((each) => [each.kind, each.exact]),
+    ).toEqual([
+      ['receivables', true],
+      ['recorded', false],
     ])
     // Paid in part before the statement came: the bank names just that one.
     expect(order(['RE-2026-0043'])[0]).toEqual([

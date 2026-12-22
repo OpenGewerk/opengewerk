@@ -70,6 +70,8 @@ export interface ProcessingActivity {
   readonly earlierPurposes?: readonly string[]
   /** The legal basis the application proposes. */
   readonly legalBasis: string
+  /** What it proposed before, as for the purpose. */
+  readonly earlierLegalBases?: readonly string[]
   readonly uses: ProcessingUse
   /** The kinds of person whose answer to a request for access names the recipients of the activity (#318). */
   readonly answers: readonly PersonalSubject[]
@@ -198,7 +200,10 @@ export const processingActivities = [
       'Das Beschäftigungsverhältnis führen, Qualifikationen nachhalten, Urlaub und Krankheit erfassen',
     ],
     legalBasis:
+      'Art. 6 Abs. 1 Buchst. b und c DSGVO mit § 147 AO; für Krankheiten Art. 9 Abs. 2 Buchst. b DSGVO',
+    earlierLegalBases: [
       'Art. 6 Abs. 1 Buchst. b und c DSGVO; für Krankheiten Art. 9 Abs. 2 Buchst. b DSGVO',
+    ],
     uses: 'staff',
     answers: ['person'],
   },
@@ -275,20 +280,30 @@ export interface ProcessingActivityEntry {
   readonly recipients: string | null
 }
 
+/** Purpose and legal basis of an activity, as the owner confirmed them. */
+export type ConfirmedTexts = Pick<ProcessingActivityEntry, 'purpose' | 'legalBasis'>
+
 /**
- * The purpose as the owner confirmed it, or null where that was the proposal of
+ * The two as the owner confirmed them, each null where that was the proposal of
  * an earlier version, taken as it was: the application proposes another by now,
  * and that is to be confirmed. What the owner wrote stays.
  */
-export function confirmedPurpose(
-  key: ProcessingActivityKey,
-  purpose: string | null,
-): string | null {
+export function confirmedTexts(key: ProcessingActivityKey, kept: ConfirmedTexts): ConfirmedTexts {
   const activity: ProcessingActivity | undefined = processingActivities.find(
     (each) => each.key === key,
   )
+  const unless = (earlier: readonly string[] | undefined, text: string | null) =>
+    text !== null && earlier?.includes(text) === true ? null : text
 
-  return purpose !== null && activity?.earlierPurposes?.includes(purpose) === true ? null : purpose
+  return {
+    purpose: unless(activity?.earlierPurposes, kept.purpose),
+    legalBasis: unless(activity?.earlierLegalBases, kept.legalBasis),
+  }
+}
+
+/** Whether nothing of an activity is a proposal any more. */
+export function isActivityConfirmed(kept: ConfirmedTexts | undefined): boolean {
+  return kept !== undefined && kept.purpose !== null && kept.legalBasis !== null
 }
 
 /** What the owner wrote for the whole record. */
