@@ -216,7 +216,11 @@ describe('the wages of a month', () => {
         'href',
       ),
     ).toBe('/einstellungen/lohnzuschlaege')
-    expect(screen.getByText(/Ohne Bundesland des Betriebs zählt ein Feiertag nur/)).toBeTruthy()
+    expect(
+      screen.getByText(
+        /^Ohne Bundesland des Betriebs zählt ein Feiertag nur an Objekten, deren Bundesland OpenGewerk kennt\./,
+      ),
+    ).toBeTruthy()
   })
 })
 

@@ -25,7 +25,7 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   mit dem nächsten. Überstunden bleiben auf dem Zeitkonto, bis sie jemand auszahlt; dann verlassen sie es zum
   Monatsende. Programm, Lohnarten und Personalnummern stehen unter „Einstellungen“,
   „Lohnabrechnung“. Einschränkungen: Gebaut sind die Dateien nach den Beschreibungen von DATEV (LODAS Juni 2026),
-  eingelesen hat sie noch keine Kanzlei. Vor dem ersten echten Monat bitte einen Probeimport machen. Wird der Zugang
+  eingelesen hat sie noch keine Kanzlei. Vor dem ersten echten Monat bitte einen Probeimport machen (#1356). Wird der Zugang
   einer Akte nach einer Übergabe entfernt oder gewechselt, nimmt der nächste Nachtrag ihre Zuschläge und ihre Auslöse
   zurück, ohne vereinbarte Arbeitszeit auch die erfassten Stunden (#1351). Ist keine Arbeitszeit vereinbart, gehen
   Urlaub, Krankheit und Feiertage ohne Stunden hinaus, und die Seite nennt Name und Tage. Löscht das Löschkonzept
