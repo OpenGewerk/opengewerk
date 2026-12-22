@@ -395,9 +395,11 @@ describe('what is booked already', () => {
       [false, 'Schon gebucht, durch ein Storno neu erfasst, nur der Betrag passt, bitte prüfen'],
     ])
     // Near the day itself it is said as ever.
-    expect(told('Thomas Berg', '2026-11-22', '2026-11-10')).toEqual([
-      [true, 'Schon gebucht, Betrag und Tag passen'],
-    ])
+    for (const from of ['2026-11-10', '2026-11-21']) {
+      expect(told('Thomas Berg', '2026-11-22', from)).toEqual([
+        [true, 'Schon gebucht, Betrag und Tag passen'],
+      ])
+    }
     expect(told('Thomas Berg', '2026-12-04')).toEqual([])
     // Before the customer paid, nothing of it was paid back, nor after the day it is recorded on.
     expect(told('Thomas Berg', '2026-12-04', '2026-11-21')).toEqual([])
