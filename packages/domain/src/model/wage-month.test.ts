@@ -635,20 +635,14 @@ describe('a month with a great many entries', () => {
     endedAt: new Date(from + (index + 60) * 1_000),
     ...(index % 16 < 14 ? {} : { jobId: null, siteId: null }),
   }))
-  const within = (run: () => unknown) => {
-    const started = Date.now()
 
-    run()
-
-    return Date.now() - started
-  }
-
+  // About half a second, and it has three: once for each other entry took far longer.
   it('takes time by their number, not by its square', () => {
     const days = { from: day('2026-10-01'), to: day('2026-10-31') }
 
-    expect(
-      within(() => awayDaysOf(many, new Set(), [], days, () => usual, shippedRules, true)),
-    ).toBeLessThan(1_500)
-    expect(within(() => paid(many, usual, days))).toBeLessThan(1_500)
-  }, 120_000)
+    // The minutes at the business overlap, and are more than the day has.
+    expect(awayDaysOf(many, new Set(), [], days, () => usual, shippedRules, true)).toEqual([])
+    // A minute for each that works after eight, and for 15 the greater part of one.
+    expect(paid(many, usual, days)).toEqual([['night', 2_500, 2_500, 4_815]])
+  }, 3_000)
 })
