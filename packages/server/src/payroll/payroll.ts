@@ -626,7 +626,6 @@ interface Worked {
  * day it began, as the hours of everybody with a file do. A file deleted since has
  * it where the month went out with the person: nobody makes another one for it.
  */
- */
 async function timeWithoutFile(
   tx: TenantTransaction,
   days: { readonly from: IsoDate; readonly to: IsoDate },
