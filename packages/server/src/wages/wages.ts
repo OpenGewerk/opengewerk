@@ -279,7 +279,10 @@ export async function wageMonth(
       .leftJoin(payrollPeople, eq(payrollPeople.personId, people.id))
       .where(and(isNull(people.deletedAt), isNotNull(people.userId)))
       .orderBy(asc(people.name), asc(people.id))
-  ).filter((person) => person.leftOn === null || person.leftOn >= days.from)
+  )
+    // Who left the day before is still looked at: the last shift may go past midnight, and
+    // the way home from the last night away is a day of this month.
+    .filter((person) => person.leftOn === null || person.leftOn >= addDays(days.from, -1))
   const userIds = somebody.flatMap((person) => (person.userId === null ? [] : [person.userId]))
   // A month that went out keeps whether the business was the first place of
   // work then, as it keeps the salary: its first line tells (#348).
@@ -367,6 +370,9 @@ export async function wageMonth(
 
   const last = policyOn(days.to)
   const atHome = feastsOf(setting)
+  const left = new Set(
+    somebody.flatMap(({ id, leftOn }) => (leftOn !== null && leftOn < days.from ? [id] : [])),
+  )
 
   return {
     month,
@@ -379,50 +385,56 @@ export async function wageMonth(
         value > 0,
     ),
     state: setting?.state ?? null,
-    people: somebody.map((person) => {
-      // Only what was worked for the business: the account of time ends with the
-      // last day too, and `timeWithoutFile` names the rest. By the day it began.
-      const employedOn = (on: IsoDate) =>
-        (person.joinedOn === null || on >= person.joinedOn) &&
-        (person.leftOn === null || on <= person.leftOn)
-      const own = (entries.get(person.userId ?? '') ?? []).filter((entry) =>
-        employedOn(berlinDay(entry.startedAt)),
-      )
-      const away = nights.get(person.id) ?? []
-      // Not said yet, the business is: the careful answer for what stays free of tax.
-      const atBusiness = kept.get(person.id) ?? person.businessIsFirstWorkplace ?? true
-      const minutesOf = (kind: 'work' | 'travel') =>
-        effectiveEntries(own)
-          .filter((entry) => entry.kind === kind)
-          .reduce((sum, entry) => {
-            const on = berlinDay(entry.startedAt)
+    people: somebody
+      .map((person) => {
+        // Only what was worked for the business: the account of time ends with the
+        // last day too, and `timeWithoutFile` names the rest. By the day it began.
+        const employedOn = (on: IsoDate) =>
+          (person.joinedOn === null || on >= person.joinedOn) &&
+          (person.leftOn === null || on <= person.leftOn)
+        const own = (entries.get(person.userId ?? '') ?? []).filter((entry) =>
+          employedOn(berlinDay(entry.startedAt)),
+        )
+        const away = nights.get(person.id) ?? []
+        // Not said yet, the business is: the careful answer for what stays free of tax.
+        const atBusiness = kept.get(person.id) ?? person.businessIsFirstWorkplace ?? true
+        const minutesOf = (kind: 'work' | 'travel') =>
+          effectiveEntries(own)
+            .filter((entry) => entry.kind === kind)
+            .reduce((sum, entry) => {
+              const on = berlinDay(entry.startedAt)
 
-            return on < days.from || on > days.to
-              ? sum
-              : sum + minutesBetween(entry.startedAt, entry.endedAt)
-          }, 0)
+              return on < days.from || on > days.to
+                ? sum
+                : sum + minutesBetween(entry.startedAt, entry.endedAt)
+            }, 0)
 
-      return {
-        personId: person.id,
-        name: person.name,
-        workMinutes: minutesOf('work'),
-        travelMinutes: minutesOf('travel'),
-        supplements: supplementsOf(own, days, policyOn, shippedRules, (on, entry) =>
-          (elsewhere.get(entry.siteId ?? '') ?? atHome)(on),
-        ),
-        daysAway: awayDaysOf(
-          own,
-          new Set(away.filter(employedOn)),
-          visits.get(person.userId ?? '') ?? [],
-          days,
-          policyOn,
-          shippedRules,
-          atBusiness,
-        ),
-        businessIsFirstWorkplace: atBusiness,
-        nights: away.filter((night) => night >= addDays(days.from, -1) && night <= days.to),
-      }
-    }),
+        return {
+          personId: person.id,
+          name: person.name,
+          workMinutes: minutesOf('work'),
+          travelMinutes: minutesOf('travel'),
+          supplements: supplementsOf(own, days, policyOn, shippedRules, (on, entry) =>
+            (elsewhere.get(entry.siteId ?? '') ?? atHome)(on),
+          ),
+          daysAway: awayDaysOf(
+            own,
+            new Set(away.filter(employedOn)),
+            visits.get(person.userId ?? '') ?? [],
+            days,
+            policyOn,
+            shippedRules,
+            atBusiness,
+          ),
+          businessIsFirstWorkplace: atBusiness,
+          nights: away.filter((night) => night >= addDays(days.from, -1) && night <= days.to),
+        }
+      })
+      // Gone before the month, somebody is in it only with what their last day left to it.
+      .filter(
+        (person) =>
+          !left.has(person.personId) || person.supplements.length > 0 || person.daysAway.length > 0,
+      ),
   }
 }
 

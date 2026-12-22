@@ -484,7 +484,7 @@ export function payrollNotes(
     each.today
       ? []
       : [
-          `${each.sentence} Der Nachtrag für ${each.months.map(shown).join(', ')} behält die Lohnart von damals, bitte der Kanzlei dazu sagen.`,
+          `${each.sentence} Nachträge für ${each.months.map(shown).join(', ')} behalten die Lohnart von damals, bitte der Kanzlei dazu sagen.`,
         ],
   )
 
@@ -555,6 +555,13 @@ export function payrollFiles(
   }
 }
 
+/**
+ * From this number on LODAS keeps what is paid beside the wages, the net pay, each
+ * number with its own meaning: 9979 is the allowance for meals free of tax. Its kinds
+ * of pay end before (DATEV, documents 9244013 and 5303223).
+ */
+const firstNetNumber = 9_000
+
 /** The keys of LODAS for days: those of leave taken and of a sickness. */
 const lodasDays: Readonly<Partial<Record<PayrollKind, number>>> = { vacation: 71, sickness: 72 }
 
@@ -563,7 +570,7 @@ function lodasFile(
   month: string,
   people: readonly PayrollPerson[],
 ): PayrollFile {
-  // Key 1 is hours and 2 an amount, each with a kind of pay.
+  // Key 1 is hours and 2 an amount, each with a kind of pay; 3 is an amount of net pay.
   const valuesOf = (
     person: PayrollPerson,
     { salaried, lines }: Pick<PayrollPerson, 'salaried' | 'lines'>,
@@ -583,7 +590,11 @@ function lodasFile(
         ...(sum.minutes !== 0 && needsWageType(salaried, sum.kind)
           ? [`${number};${wageType};1;${told};`]
           : []),
-        ...(sum.cents === 0 ? [] : [`${number};${wageType};2;${amount(sum.cents)};`]),
+        ...(sum.cents === 0
+          ? []
+          : [
+              `${number};${wageType};${Number(wageType) >= firstNetNumber ? '3' : '2'};${amount(sum.cents)};`,
+            ]),
         ...(days === undefined || sum.halfDays === 0
           ? []
           : [`${number};;${String(days)};${decimal(sum.halfDays / 2, 1)};`]),

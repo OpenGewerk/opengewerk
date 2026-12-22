@@ -534,7 +534,10 @@ describe('somebody who left', () => {
     await left(of, '2025-01-01')
     expect((await of.month('2025-01')).gaps).toContain('Ohne Personalnummer: Jonas Monteur.')
     expect(await listed()).toEqual([of.person])
+    // The last shift may go past midnight into it.
     await left(of, '2024-12-31')
+    expect(await listed()).toEqual([of.person])
+    await left(of, '2024-12-30')
     expect(await listed()).toEqual([])
 
     // Overtime of before, paid out in a month that still goes out, and what went out.
@@ -547,6 +550,41 @@ describe('somebody who left', () => {
       of.person,
     ])
     expect(await listed()).toEqual([])
+  })
+
+  it('is in the month after with what the last shift left to it, and only with that', async () => {
+    const of = await business()
+
+    await of.call('post', '/settings/parameters', 201, {
+      key: 'wage.sunday_basis_points',
+      from: '2025-01-01',
+      value: 5_000,
+    })
+    await of.call('put', '/payroll/settings', 204, {
+      ...numbers,
+      wageTypes: { ...numbers.wageTypes, sunday: 462 },
+    })
+    // The 31st of October is a Saturday.
+    await left(of, '2026-10-31')
+    expect((await of.month('2026-11')).person).toBeUndefined()
+    await of.worked('2026-10-31 22:00', '2026-11-01 02:00')
+    expect((await of.month('2026-10')).person?.lines.map((each) => each.kind)).not.toContain(
+      'sunday',
+    )
+    // November is the first month to go out, so that nothing went out for the person before.
+    expect(short((await of.month('2026-11')).person?.lines)).toEqual([['sunday', null, 120, 0]])
+    // Named in the file, so the number is needed, and the settings still offer it.
+    await of.call('put', `/payroll/people/${of.person}`, 204, { personnelNumber: null })
+    expect((await of.month('2026-11')).gaps).toEqual(['Ohne Personalnummer: Jonas Monteur.'])
+    await of.call('put', `/payroll/people/${of.person}`, 204, { personnelNumber: 1_001 })
+    await of.out('2026-11')
+    expect(
+      (await of.file('2026-11', 'LODAS_17_2026-11.txt')).filter((each) => /^[12];01/.test(each)),
+    ).toEqual(['1;01.11.2026;1001;462;1;2,00;'])
+    // It stands as it went out, and December has nothing of the person.
+    vi.setSystemTime(new Date('2027-01-05T10:00:00Z'))
+    expect((await of.month('2026-12')).person?.lines ?? []).toEqual([])
+    expect((await of.month('2026-12')).person?.corrections ?? []).toEqual([])
   })
 
   it('is still paid overtime in a month after, and the payroll hears of it', async () => {

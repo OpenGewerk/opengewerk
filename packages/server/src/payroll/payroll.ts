@@ -318,7 +318,8 @@ async function membersOf(
  * How the business does its payroll. The people are all a month that can
  * still go out may name: without their number it would not, and every later
  * month waits for it. Somebody who left before is one of them, too, where
- * overtime was paid out in such a month.
+ * overtime was paid out in such a month, and who left the day before it, whose
+ * last shift may go past midnight into it.
  */
 export async function payrollSetup(tx: TenantTransaction, today: IsoDate): Promise<PayrollSetup> {
   const since = stillGoesOut(today)
@@ -330,7 +331,11 @@ export async function payrollSetup(tx: TenantTransaction, today: IsoDate): Promi
     .selectDistinct({ personId: payrollLines.personId })
     .from(payrollLines)
     .where(gte(payrollLines.forMonth, since))
-  const members = await membersOf(tx, since, new Set([...paid, ...told].map((row) => row.personId)))
+  const members = await membersOf(
+    tx,
+    addDays(since, -1),
+    new Set([...paid, ...told].map((row) => row.personId)),
+  )
 
   return {
     settings: await settingsOf(tx),
@@ -693,17 +698,6 @@ async function workedOut(tx: TenantTransaction, month: string, today: IsoDate): 
     .select()
     .from(overtimePayouts)
     .where(gte(overtimePayouts.month, earliest))
-  const members = await membersOf(
-    tx,
-    earliest,
-    new Set([...kept, ...payouts].map((row) => row.personId)),
-  )
-  const payoutOf = (personId: string, of: string) =>
-    payouts.find((each) => each.personId === personId && each.month === firstDay(of))?.minutes ?? 0
-  const holiday = holidaysOf(await holidaySettingOf(tx))
-  const ids = members.map((each) => each.personId)
-  const times = await timesOf(tx, ids)
-  const away = ids.length === 0 ? [] : await absencesBetween(tx, ids, earliest, days.to)
   const wages = new Map<string, Awaited<ReturnType<typeof wageMonth>>>()
   // The visits once for all the months, each a month looks at only up to its own days.
   const visits = await wageVisits(tx, days.to)
@@ -711,6 +705,21 @@ async function workedOut(tx: TenantTransaction, month: string, today: IsoDate): 
   for (const each of [...before, month]) {
     wages.set(each, await wageMonth(tx, each, visits))
   }
+
+  // Whoever has wages in one of the months is in it, too: a last shift past midnight
+  // leaves some to the month after the last day.
+  const waged = [...wages.values()].flatMap((each) => each.people)
+  const members = await membersOf(
+    tx,
+    earliest,
+    new Set([...kept, ...payouts, ...waged].map((row) => row.personId)),
+  )
+  const payoutOf = (personId: string, of: string) =>
+    payouts.find((each) => each.personId === personId && each.month === firstDay(of))?.minutes ?? 0
+  const holiday = holidaysOf(await holidaySettingOf(tx))
+  const ids = members.map((each) => each.personId)
+  const times = await timesOf(tx, ids)
+  const away = ids.length === 0 ? [] : await absencesBetween(tx, ids, earliest, days.to)
 
   /** As a month was worked out: one that went out keeps the answer it went out with. */
   const firstWorkplaceIn = (personId: string, of: string): boolean =>

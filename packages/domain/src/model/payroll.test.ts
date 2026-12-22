@@ -458,6 +458,51 @@ describe('the file for LODAS', () => {
     ])
   })
 
+  it('tells an amount under a number of net pay with the key of its own', () => {
+    // DATEV books the allowance for meals free of tax as net pay 9979 with key 3, also
+    // for a month before. A number below 9000 is a kind of pay, whose key is 2.
+    const away = {
+      ...anna,
+      lines: [
+        of('work', { minutes: 60 }),
+        of('allowance_free', { cents: 5_600 }),
+        of('allowance_taxed', { cents: 600 }),
+      ],
+      corrections: [
+        {
+          month: '2026-10',
+          salaried: false,
+          lines: [of('allowance_free', { cents: -1_400 })],
+          now: [],
+        },
+      ],
+    }
+    const told = (free: number, taxed: number) =>
+      payrollFiles(
+        {
+          ...settings,
+          wageTypes: { ...settings.wageTypes, allowance_free: free, allowance_taxed: taxed },
+        },
+        '2026-11',
+        [away],
+      )
+        .flatMap((each) => each.text.split('\r\n'))
+        .filter((each) => /^[12];01/.test(each))
+
+    expect(told(9_979, 8_999)).toEqual([
+      '1;01.11.2026;1001;440;1;1,00;',
+      '1;01.11.2026;1001;9979;3;56,00;',
+      '1;01.11.2026;1001;8999;2;6,00;',
+      '2;01.11.2026;01.10.2026;1001;9979;3;-14,00;',
+    ])
+    // The first of the numbers a business gives itself.
+    expect(told(460, 9_000).slice(1)).toEqual([
+      '1;01.11.2026;1001;460;2;56,00;',
+      '1;01.11.2026;1001;9000;3;6,00;',
+      '2;01.11.2026;01.10.2026;1001;460;2;-14,00;',
+    ])
+  })
+
   it('takes a month back under the kinds of pay it went out with', () => {
     // The work went out under 439 and is numbered 440 today: what is taken back is 439.
     const later = {
@@ -752,7 +797,7 @@ describe('what is missing before a month goes out', () => {
 
     expect(payrollGaps(since, [swapped])).toEqual([])
     expect(payrollNotes(since, [swapped])).toEqual([
-      `${sentence} Der Nachtrag für 10/2026 behält die Lohnart von damals, bitte der Kanzlei dazu sagen.`,
+      `${sentence} Nachträge für 10/2026 behalten die Lohnart von damals, bitte der Kanzlei dazu sagen.`,
     ])
     expect(payrollNotes({ ...since, wageTypes: shared }, [anna])).toEqual([])
     // Two amounts under one, and hours that share theirs, go out as a sum.
