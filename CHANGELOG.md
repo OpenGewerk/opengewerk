@@ -486,9 +486,10 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   Warum: Was in dieser Zeit eingegeben wurde, verschwand mit der Antwort des Servers, ohne gespeichert zu sein. Scheitert
   das Laden, bleiben die Formulare unter „Steuern“ mit dem zuletzt geladenen Stand und der Eingabe stehen, und ein Hinweis
   darüber bietet an, es noch einmal zu versuchen. Bis das gelingt, sind sie gesperrt, denn jemand anderes kann inzwischen
-  etwas geändert haben, das ein Speichern aus dem alten Stand wieder ablöste.
+  etwas geändert haben, das ein Speichern aus dem alten Stand wieder ablöste. Wer gerade in einem Feld steht, landet
+  solange im Hinweis und danach wieder im Feld, auch ohne Maus.
 - Bleibt „Steuern“ über den Jahreswechsel offen, springt das Formular für die Sondervorauszahlung von einem Jahr weg, das
-  sich nicht mehr eintragen lässt (#347). Warum: Es prüfte den getippten Betrag sonst an den Voranmeldungen eines anderen
+  sich nicht mehr eintragen lässt (#1348). Warum: Es prüfte den getippten Betrag sonst an den Voranmeldungen eines anderen
   Jahres.
 - Einen Tag, den es nicht gibt, etwa den 30. Februar, lehnt der Server jetzt auch beim Beginn einer Einstellung, in den
   Abwesenheiten der Plantafel, beim Eingang einer Kündigung am Wartungsvertrag und bei der Grundlage für Erinnerungen
