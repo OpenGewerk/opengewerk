@@ -318,6 +318,62 @@ describe('what the business pays on top', () => {
     ])
   })
 
+  it('writes nothing back that somebody else changed since the page was opened', async () => {
+    const stand = (validFrom: string, values: Readonly<Record<string, number>>) => {
+      answers.set(
+        '/settings/parameters',
+        Object.entries(values).map(([key, value]) => ({
+          key,
+          value,
+          validFrom,
+          validUntil: null,
+          note: null,
+        })),
+      )
+    }
+
+    signedInAs(['settings.read', 'settings.write'])
+    stand('2026-01-01', { 'wage.night_basis_points': 2_500, 'wage.away_day_cents': 1_300 })
+    shown(<WageSupplementsScreen />)
+
+    const user = userEvent.setup()
+    const type = async (label: string | RegExp, text: string) => {
+      const field = await screen.findByLabelText(label)
+
+      await user.clear(field)
+      await user.type(field, text)
+    }
+    const save = () => user.click(screen.getByRole('button', { name: 'Speichern' }))
+    const standsThere = (label: string | RegExp) =>
+      screen.getByLabelText<HTMLInputElement>(label).value
+
+    await type(/^Auslöse ohne Übernachtung/, '14,00')
+    // While this is saved, somebody else raises the night, has the highest alone
+    // count, and sets the allowance back to what it was.
+    stand('2026-10-01', {
+      'wage.night_basis_points': 3_000,
+      'wage.only_highest': 1,
+      'wage.away_day_cents': 1_300,
+    })
+    await save()
+    await screen.findByRole('status')
+    expect([standsThere('Nacht'), standsThere(/^Auslöse ohne Übernachtung/)]).toEqual([
+      '30',
+      '13,00',
+    ])
+    expect(
+      screen.getByRole<HTMLInputElement>('checkbox', { name: /nur der höchste/ }).checked,
+    ).toBe(true)
+    await type('Sonntag', '50')
+    await save()
+    await waitFor(() => {
+      expect(sent('POST').map((call) => call.body)).toMatchObject([
+        { key: 'wage.away_day_cents', value: 1_400 },
+        { key: 'wage.sunday_basis_points', value: 5_000 },
+      ])
+    })
+  })
+
   it('is emptied as nothing paid, and a time as the night of the law, from this month on', async () => {
     signedInAs(['settings.read', 'settings.write'])
     answers.set(
@@ -367,11 +423,10 @@ describe('what the business pays on top', () => {
     signedInAs(['settings.read'])
     shown(<WageSupplementsScreen />)
     expect((await screen.findByLabelText<HTMLInputElement>('Sonntag')).disabled).toBe(true)
-    expect(
-      screen.getByLabelText<HTMLInputElement>(
-        'Treffen mehrere Zuschläge zusammen, zählt nur der höchste',
-      ).disabled,
-    ).toBe(true)
+    expect(screen.getAllByRole<HTMLInputElement>('checkbox').map((each) => each.disabled)).toEqual([
+      true,
+      true,
+    ])
     expect(screen.queryByRole('button', { name: 'Speichern' })).toBeNull()
   })
 })

@@ -62,10 +62,7 @@ function ProgramForm({ setup }: { readonly setup: PayrollSetup }) {
   const [adviser, setAdviser] = useState(shown(setup.settings?.adviserNumber))
   const [client, setClient] = useState(shown(setup.settings?.clientNumber))
   // What the server keeps, also while the answer with it is still on its way.
-  const [kept, setKept] = useState<Pick<PayrollSettings, 'adviserNumber' | 'clientNumber'>>({
-    adviserNumber: setup.settings?.adviserNumber ?? null,
-    clientNumber: setup.settings?.clientNumber ?? null,
-  })
+  const [kept, setKept] = useState<PayrollSettings | null>(setup.settings)
   const [types, setTypes] = useState<Readonly<Partial<Record<PayrollKind, string>>>>(() =>
     Object.fromEntries(payrollKinds.map((kind) => [kind, shown(setup.settings?.wageTypes[kind])])),
   )
@@ -87,8 +84,8 @@ function ProgramForm({ setup }: { readonly setup: PayrollSetup }) {
     const values = {
       program,
       // A table goes by neither, and shows neither to put right.
-      adviserNumber: program === 'csv' ? kept.adviserNumber : numberOf(adviser),
-      clientNumber: program === 'csv' ? kept.clientNumber : numberOf(client),
+      adviserNumber: program === 'csv' ? (kept?.adviserNumber ?? null) : numberOf(adviser),
+      clientNumber: program === 'csv' ? (kept?.clientNumber ?? null) : numberOf(client),
       wageTypes,
     }
     const found = payrollSettingsProblem(values)
@@ -102,7 +99,7 @@ function ProgramForm({ setup }: { readonly setup: PayrollSetup }) {
     setBusy(true)
 
     try {
-      await savePayrollSettings(values)
+      await savePayrollSettings(values, kept)
       setKept(values)
       setSaved(true)
       void queries.invalidateQueries({ queryKey: payrollKey }).catch(() => undefined)
