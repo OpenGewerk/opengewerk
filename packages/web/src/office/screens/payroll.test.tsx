@@ -623,16 +623,20 @@ describe('overtime', () => {
 
     it.each([
       ['stands as taken back', { payoutMinutes: 0 }, false],
-      ['is not told of a person the month does not name', null, true],
-    ])('says nothing of one taken back only where it %s', async (_, person, says) => {
+      // The month names everybody something is paid out to.
+      ['left nothing the month would name the person for', null, false],
+      ['stands as it was', {}, true],
+    ])('says nothing of one taken back once it %s', async (_, person, says) => {
       november({ payoutMinutes: 90 })
       shown(<PayrollPanel month="2026-11" />)
       await screen.findByDisplayValue('1:30')
-      november(person)
+      november(person === null ? null : { payoutMinutes: 90, ...person })
       lost = true
       await enter('0')
       await waitFor(() => {
-        expect(screen.queryByDisplayValue('0')).toBeNull()
+        const field = screen.queryByLabelText('Überstunden von Jonas Monteur auszahlen')
+
+        expect(field === null || !(field as HTMLInputElement).disabled).toBe(true)
       })
       expect(screen.queryByRole('alert') !== null).toBe(says)
     })

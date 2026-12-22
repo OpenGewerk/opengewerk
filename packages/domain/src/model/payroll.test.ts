@@ -790,6 +790,54 @@ describe('what is missing before a month goes out', () => {
     ).toEqual([])
   })
 
+  it('is no number of a person the file has nothing of', () => {
+    const gaps = (
+      program: 'lodas' | 'lohn_und_gehalt',
+      salaried: boolean,
+      own: Pick<PayrollPerson, 'lines' | 'corrections'>,
+    ) =>
+      payrollGaps({ ...settings, program }, [
+        { ...anna, salaried, personnelNumber: null, ...own },
+      ]).filter((each) => each.startsWith('Ohne Personalnummer'))
+    const missing = ['Ohne Personalnummer: Anna Weber.']
+    const month = (...lines: readonly PayrollLine[]) => ({ lines, corrections: [] })
+    // Sick on a Sunday, which is a day of the calendar and of nothing else.
+    const sunday = of('sickness', { on: day('2026-11-08') })
+    const holiday = of('public_holiday', { on: day('2026-11-02'), minutes: 480, halfDays: 2 })
+    const leave = of('vacation', { on: day('2026-11-03'), minutes: 480, halfDays: 2 })
+
+    expect(gaps('lodas', false, month(sunday))).toEqual([])
+    expect(gaps('lohn_und_gehalt', false, month(sunday))).toEqual(missing)
+    // On a salary a holiday has no hours of its own, and leave has its days alone.
+    expect(gaps('lodas', true, month(holiday))).toEqual([])
+    expect(gaps('lodas', false, month(holiday))).toEqual(missing)
+    expect(gaps('lohn_und_gehalt', true, month(holiday))).toEqual(missing)
+    expect(gaps('lodas', true, month(leave))).toEqual(missing)
+
+    // Leave of the month before that is none any more: hours go off, or nothing can say so.
+    const gone = {
+      lines: [],
+      corrections: [
+        {
+          month: '2026-10',
+          salaried: false,
+          lines: [of('vacation', { on: day('2026-10-05'), minutes: -480, halfDays: -2 })],
+          now: [],
+        },
+      ],
+    }
+
+    expect(gaps('lodas', false, gone)).toEqual(missing)
+    expect(gaps('lohn_und_gehalt', false, gone)).toEqual([])
+    expect(
+      payrollFiles({ ...settings, program: 'lohn_und_gehalt' }, '2026-11', [
+        { ...anna, personnelNumber: null, ...gone },
+      ])
+        .map((file) => file.text)
+        .join(''),
+    ).not.toContain('null')
+  })
+
   it('is no kind of pay for what cancels out in the file, but for each day in a calendar', () => {
     const { night: _, vacation: __, ...without } = settings.wageTypes
     const changed = (lines: readonly PayrollLine[], now: readonly PayrollLine[] = []) => [

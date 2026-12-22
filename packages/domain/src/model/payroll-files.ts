@@ -162,43 +162,56 @@ const typesOf = (
   correction: PayrollPerson['corrections'][number],
 ): PayrollSettings['wageTypes'] => ({ ...settings.wageTypes, ...correction.wageTypes })
 
-const linesOf = (person: PayrollPerson): readonly PayrollLine[] => [
-  ...person.lines,
-  ...person.corrections.flatMap((each) => each.lines),
-]
-
-/** What goes out under a number: a month under today's, a correction under those of its month. */
-function writtenLines(
-  settings: PayrollSettings,
-  people: readonly PayrollPerson[],
-): readonly { readonly kind: PayrollKind; readonly wageType: number | undefined }[] {
-  return people
-    .flatMap((person) => [
-      { ...person, types: settings.wageTypes },
-      ...person.corrections.map((correction) => ({
-        salaried: correction.salaried,
-        types: typesOf(settings, correction),
-        // Where a day off changed, Lohn und Gehalt takes all the days of the month
-        // anew, and none that is no day off any more.
-        lines:
-          settings.program === 'lohn_und_gehalt' &&
-          correction.lines.some((own) => calendarKeys[own.kind] !== undefined)
-            ? [
-                ...correction.lines.filter((own) => calendarKeys[own.kind] === undefined),
-                ...correction.now.filter((own) => calendarKeys[own.kind] !== undefined),
-              ]
-            : correction.lines,
-      })),
-    ])
-    .flatMap(({ salaried, types, lines }) =>
-      // One sum of a kind, as the files write it: two shares that cancel each other out leave none.
-      sumsOf(lines)
-        .filter(
-          (own) => needsWageType(salaried, own.kind) && (own.minutes !== 0 || own.cents !== 0),
-        )
-        .map(({ kind }) => ({ kind, wageType: types[kind] })),
-    )
+/**
+ * What a file has of somebody: a month under today's numbers, a correction under
+ * those of its month. One sum of a kind, as the files write it, so that two
+ * shares that cancel each other out leave none.
+ */
+function sumsOut(settings: PayrollSettings, person: PayrollPerson) {
+  return [
+    { ...person, types: settings.wageTypes },
+    ...person.corrections.map((correction) => ({
+      salaried: correction.salaried,
+      types: typesOf(settings, correction),
+      // Where a day off changed, Lohn und Gehalt takes all the days of the month
+      // anew, and none that is no day off any more.
+      lines:
+        settings.program === 'lohn_und_gehalt' &&
+        correction.lines.some((own) => calendarKeys[own.kind] !== undefined)
+          ? [
+              ...correction.lines.filter((own) => calendarKeys[own.kind] === undefined),
+              ...correction.now.filter((own) => calendarKeys[own.kind] !== undefined),
+            ]
+          : correction.lines,
+    })),
+  ].flatMap(({ salaried, types, lines }) =>
+    sumsOf(lines).map((sum) => ({
+      kind: sum.kind,
+      halfDays: sum.halfDays,
+      wageType: types[sum.kind],
+      /** Whether it goes out under a number: nothing does that comes to nothing. */
+      numbered: needsWageType(salaried, sum.kind) && (sum.minutes !== 0 || sum.cents !== 0),
+    })),
+  )
 }
+
+/** What goes out under a number of a kind of pay. */
+const writtenLines = (settings: PayrollSettings, people: readonly PayrollPerson[]) =>
+  people.flatMap((person) => sumsOut(settings, person).filter((sum) => sum.numbered))
+
+/**
+ * Whether the file names somebody at all, by the number of the person. Beside
+ * what is paid it is days: LODAS takes how many were leave or a sickness, and
+ * Lohn und Gehalt each day off with its key, one nobody works as well.
+ */
+const isNamed = (settings: PayrollSettings, person: PayrollPerson): boolean =>
+  sumsOut(settings, person).some(
+    (sum) =>
+      sum.numbered ||
+      (settings.program === 'lodas'
+        ? lodasDays[sum.kind] !== undefined && sum.halfDays !== 0
+        : calendarKeys[sum.kind] !== undefined),
+  )
 
 /**
  * The numbers that stand for hours and for an amount in what goes out. LODAS tells of
@@ -247,14 +260,15 @@ export function payrollGaps(
   }
 
   const gaps: string[] = []
-  const told = people.filter((person) => linesOf(person).length > 0)
-  const unnumbered = told.filter((person) => person.personnelNumber === null)
-  const written = writtenLines(settings, told)
+  const unnumbered = people.filter(
+    (person) => person.personnelNumber === null && isNamed(settings, person),
+  )
+  const written = writtenLines(settings, people)
   const without = payrollKinds.filter((kind) =>
     written.some((each) => each.kind === kind && each.wageType === undefined),
   )
   // Only what the settings can take apart holds a month back: the number of a correction stays.
-  const mixed = mixedNumbers(settings, told).filter((each) => each.today)
+  const mixed = mixedNumbers(settings, people).filter((each) => each.today)
 
   const numbers = [
     ...(settings.adviserNumber === null ? ['Beraternummer'] : []),

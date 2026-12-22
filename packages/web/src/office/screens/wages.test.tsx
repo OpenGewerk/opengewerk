@@ -732,6 +732,34 @@ describe('what the business pays on top', () => {
     expect(screen.queryByRole('status')).toBeNull()
   })
 
+  it('begins with the month for one never set, also where another is kept from its first already', async () => {
+    signedInAs(['settings.read', 'settings.write'])
+    answers.set(
+      '/settings/parameters',
+      [
+        ['wage.night_basis_points', '2026-12-01'],
+        // Changed again since, and not now.
+        ['wage.holiday_basis_points', '2026-12-04'],
+      ].map(([key, validFrom]) => ({ key, value: 2_500, validFrom, validUntil: null, note: null })),
+    )
+    shown(<WageSupplementsScreen />)
+
+    const user = userEvent.setup()
+    const night = await screen.findByLabelText('Nacht')
+
+    await user.type(screen.getByLabelText('Sonntag'), '50')
+    await user.clear(night)
+    await user.type(night, '30')
+    await user.click(screen.getByRole('button', { name: 'Speichern' }))
+    expect((await screen.findByRole('status')).textContent).toBe(
+      'Gespeichert, gilt ab dem 01.12.2026. Was ab dann schon gespeichert war, ändert sich ab dem 02.12.2026.',
+    )
+    expect(sent('POST').map((call) => call.body)).toEqual([
+      { key: 'wage.night_basis_points', from: '2026-12-02', value: 3_000, note: null },
+      { key: 'wage.sunday_basis_points', from: '2026-12-01', value: 5_000, note: null },
+    ])
+  })
+
   it('writes nothing back that somebody else changed since the page was opened', async () => {
     const stand = (validFrom: string, values: Readonly<Record<string, number>>) => {
       answers.set(

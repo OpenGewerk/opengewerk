@@ -1190,9 +1190,16 @@ falsch oder gar nicht: Was sich an ihm noch ändert, gehört unmittelbar an die 
 Nach der letzten erneuten Übergabe, und bevor etwas Neues eingetragen wird, die neuen
 Dateien mit den gespeicherten vergleichen. Was damals als Nachtrag in einem späteren
 Monat stand, etwa eine nachgereichte Krankmeldung, kann jetzt im Monat selbst stehen,
-und einzelne Dateien weichen dann ab. Gleich sein muss je Person und Lohnart die Summe
-für jeden Monat, seine Nachträge in allen Dateien mitgezählt. Ist sie es nicht, zuerst
-mit der Kanzlei klären, was sie eingelesen hat.
+und einzelne Dateien weichen dann ab. Gleich sein muss, was nach allen Dateien zusammen
+für jede Person und jeden Monat gilt:
+
+- in LODAS und in der CSV-Tabelle die Summe je Lohnart, Nachträge mitgezählt;
+- in Lohn und Gehalt dieselbe Summe für Zeilen ohne Kalendertag. Urlaub, Krankheit und
+  Feiertage nennt ein Nachtrag dort für den ganzen Monat neu, es gilt also die letzte
+  Datei, die sie nennt. Dass ein solcher Tag weggefallen ist, steht in keiner Datei,
+  sondern nur als Hinweis auf der Seite.
+
+Bleibt eine Abweichung, zuerst mit der Kanzlei klären, was sie eingelesen hat.
 
 Zurück geht es in dieser Reihenfolge: zuerst die neue Fassung anhalten,
 
