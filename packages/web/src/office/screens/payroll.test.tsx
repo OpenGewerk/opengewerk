@@ -407,6 +407,19 @@ describe('overtime', () => {
     expect(screen.getByText(/Nachtrag für Oktober 2026: Urlaub \+1 Tag ohne Stunden/)).toBeTruthy()
   })
 
+  it('says how far the account is counted in a month that is not over', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-11-12T10:00:00Z') })
+
+    try {
+      answers.set('/payroll/months/2026-11', { ...open, blocked: 'Dieser Monat läuft noch.' })
+      shown(<PayrollPanel month="2026-11" />)
+      expect(await screen.findByText(/^Zeitkonto bis gestern \+4:30 Std\./)).toBeTruthy()
+      expect(screen.queryByText(/zum Monatsende/)).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('names no balance of an account there is none of, once the month went out', async () => {
     answers.set('/payroll/months/2026-11', {
       ...open,
@@ -493,12 +506,19 @@ describe('the numbers of the payroll program', () => {
     await user.click(row.getByRole('checkbox', { name: 'Erste Tätigkeitsstätte ist der Betrieb' }))
     await user.click(row.getByRole('button', { name: 'Speichern' }))
     expect((await row.findByRole('status')).textContent).toBe('Gespeichert.')
-    expect(sent().map((call) => [call.path, call.body])).toEqual([
-      [
-        '/payroll/people/p-1',
-        { personnelNumber: 1_001, salaried: true, businessIsFirstWorkplace: false },
-      ],
-    ])
+    // Only what was changed, now and after: what somebody else set meanwhile stays.
+    await user.click(row.getByRole('button', { name: 'Speichern' }))
+    await user.click(row.getByRole('checkbox', { name: 'Gehalt statt Stundenlohn' }))
+    await user.click(row.getByRole('button', { name: 'Speichern' }))
+    await waitFor(() => {
+      expect(sent().map((call) => [call.path, call.body])).toEqual([
+        [
+          '/payroll/people/p-1',
+          { personnelNumber: 1_001, salaried: true, businessIsFirstWorkplace: false },
+        ],
+        ['/payroll/people/p-1', { salaried: false }],
+      ])
+    })
   })
 
   it('that a table does not show keep no table from being saved', async () => {

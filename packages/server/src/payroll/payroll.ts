@@ -117,8 +117,12 @@ function payoutRefusal(
     return null
   }
 
-  if (!wentOut || !stillTold(from, today)) {
+  if (!wentOut) {
     return beforeFirst
+  }
+
+  if (!stillTold(from, today)) {
+    return `${monthName(month)} begann vor mehr als einem Jahr. Was sich daran noch ändert, geht nicht mehr als Nachtrag hinaus.`
   }
 
   const next = monthAfter(last.slice(0, 7))
