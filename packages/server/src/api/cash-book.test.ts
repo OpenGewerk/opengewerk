@@ -11,6 +11,7 @@ import type { Pool } from 'pg'
 import request from 'supertest'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
+import { camtStatement } from '../bank/test-camt.js'
 import { applicationDatabaseUrl, connect, resetToMigrated } from '../database/test-database.js'
 import { heldOpen, untilWaiting } from '../database/test-locks.js'
 import { todayInGermany } from '../today.js'
@@ -1009,13 +1010,56 @@ describe('cash noted at a job', () => {
         .send({ documentId: final.id, amountCents: 5_000, on: today })
         .expect(201)
 
-      // The rest of the credit paid back: that money left the bank.
+      // The rest of the credit paid back, in two: that money left the bank,
+      // and its statement says so.
+      const atTheBank = async () =>
+        (
+          (await http().get('/bank?show=all').set('x-test-identity', of.owner).expect(200))
+            .body as {
+            transactions: {
+              id: string
+              amountCents: number
+              openCents: number
+              links: { kind: string }[]
+            }[]
+          }
+        ).transactions.toSorted((left, right) => left.amountCents - right.amountCents)
+
       if (kind === 'refunded') {
+        const refunds: string[] = []
+
+        for (const amountCents of [4_000, 2_400]) {
+          const { body } = await http()
+            .post(`/payments/${paymentId}/refunds`)
+            .set('x-test-identity', of.office)
+            .send({ amountCents, on: today })
+            .expect(201)
+
+          refunds.push((body as { id: string }).id)
+        }
+
         await http()
-          .post(`/payments/${paymentId}/refunds`)
-          .set('x-test-identity', of.office)
-          .send({ amountCents: 6_400, on: today })
+          .post('/bank/statements')
+          .set('x-test-identity', of.owner)
+          .set('content-type', 'application/octet-stream')
+          .set('x-file-name', 'auszug.xml')
+          .send(
+            Buffer.from(
+              camtStatement('DE02120300000000202051', [
+                { on: today, cents: -4_000, purpose: 'Rückzahlung eins' },
+                { on: today, cents: -2_400, purpose: 'Rückzahlung zwei' },
+              ]),
+            ),
+          )
           .expect(201)
+
+        for (const [index, { id }] of (await atTheBank()).entries()) {
+          await http()
+            .post(`/bank/transactions/${id}/links`)
+            .set('x-test-identity', of.owner)
+            .send({ kind: 'refund', id: refunds[index] })
+            .expect(204)
+        }
       }
 
       // The money went to the bank since: the cash holds nothing.
@@ -1126,6 +1170,14 @@ describe('cash noted at a job', () => {
       )
 
       expect(Number(credit[0]?.cents)).toBe(kind === 'refunded' ? 23_600 : 30_000)
+
+      // It left the bank once: open again, it would be booked a second time by hand.
+      if (kind === 'refunded') {
+        expect(await atTheBank()).toMatchObject([
+          { amountCents: -4_000, openCents: 0, links: [{ kind: 'refund' }] },
+          { amountCents: -2_400, openCents: 0, links: [{ kind: 'refund' }] },
+        ])
+      }
 
       // The payment in its place came in when the customer paid, which a
       // discount asks about later, and is booked today, with the reversal.

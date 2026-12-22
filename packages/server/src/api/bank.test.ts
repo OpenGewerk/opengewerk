@@ -640,6 +640,31 @@ describe('what is not to be shown or not booked any more', () => {
     ])
   })
 
+  it.each([
+    ['skr03', '4970'],
+    ['skr04', '6855'],
+    [null, null],
+  ])('names the account its chart has for the charges of the bank: %s', async (chart, account) => {
+    const tenant = newId<'tenant'>()
+
+    await admin.query('insert into tenants (id, name) values ($1, $2)', [
+      tenant,
+      `Elektro ${chart ?? 'ohne Rahmen'} GmbH`,
+    ])
+
+    if (chart !== null) {
+      await admin.query('insert into chart_choices (tenant_id, chart) values ($1, $2)', [
+        tenant,
+        chart,
+      ])
+    }
+
+    expect(await bank('all', as(tenant as TenantId, 'owner'))).toMatchObject({
+      chart,
+      chargesAccount: account,
+    })
+  })
+
   it('is refused with a sentence where a request brings nothing along', async () => {
     const { id } = await about('Ein Cent mehr')
     const [account] = (await bank()).accounts
