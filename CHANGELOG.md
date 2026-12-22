@@ -385,6 +385,8 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 - Ein getippter Betrag verschwindet dort nicht mehr, wenn für sein Jahr doch keine Voranmeldung eine Sondervorauszahlung
   anrechnet (#1348). Das Formular sagt es und speichert erst, wenn das Feld leer ist. Warum: Es sprang bisher ohne
   Hinweis auf das andere Jahr oder ließ den Betrag beim Speichern weg.
+- Beendet jemand anderes die Dauerfristverlängerung, während das Formular offen ist, zeigt es das jetzt an (#1348).
+  Warum: Es behielt „Ja“, und wer danach nur den Betrag berichtigte, trug die Verlängerung wieder ein.
 - Einen Tag, den es nicht gibt, etwa den 30. Februar, lehnt der Server jetzt auch beim Beginn einer Einstellung, in den
   Abwesenheiten der Plantafel, beim Eingang einer Kündigung am Wartungsvertrag und bei der Grundlage für Erinnerungen
   mit einem Satz ab (#1362). Warum: Dort zählte nur die Schreibweise, und statt des Satzes kam ein Fehler 500. Über die

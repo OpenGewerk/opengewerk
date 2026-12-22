@@ -943,6 +943,60 @@ describe('the VAT return in advance', () => {
     expect(calls.filter(({ method }) => method !== 'GET')).toEqual([])
   })
 
+  it('goes along with an extension somebody else changed, unless it was chosen here', async () => {
+    const saidNow = async (extension: object) => {
+      serverSays('GET', '/settings/parameters', [
+        period('vat_return.months', 1),
+        { ...period('vat_return.extension', 1), validUntil: '2026-06-30' },
+        extension,
+        period('vat_return.special_prepayment_cents', 90_000),
+      ])
+      await act(() => queries.invalidateQueries())
+    }
+
+    signedInAs('owner')
+    serverSays('POST', '/settings/parameters/together', [])
+    serverSays('GET', '/settings/parameters', [
+      period('vat_return.months', 1),
+      period('vat_return.extension', 1),
+      period('vat_return.special_prepayment_cents', 90_000),
+    ])
+    render(inQueries(<TaxScreen />))
+    await screen.findByRole('region', { name })
+
+    const section = within(region(name))
+    const person = userEvent.setup()
+    const choice = () => section.getByLabelText<HTMLSelectElement>('Dauerfristverlängerung')
+    const amount = section.getByLabelText<HTMLInputElement>(/^Sondervorauszahlung 2026/)
+
+    await person.clear(amount)
+    await person.type(amount, '950')
+    await saidNow(period('vat_return.extension', 0, '2026-07-01'))
+    await waitFor(() => {
+      expect(choice().value).toBe('no')
+    })
+    expect(section.getByLabelText<HTMLInputElement>(/^Sondervorauszahlung 2026/).value).toBe('950')
+    await person.click(section.getByRole('button', { name: 'Dauerfristverlängerung speichern' }))
+    await waitFor(() => {
+      expect(set()).toMatchObject([{ key: 'vat_return.special_prepayment_cents', value: 95_000 }])
+    })
+
+    // Chosen here, it stays what it is, also where another period is read.
+    await person.selectOptions(choice(), 'Ja')
+    await saidNow(period('vat_return.extension', 0, '2026-08-01'))
+    await returnsRead(2026)
+    expect(choice().value).toBe('yes')
+    // Until the settings say the same: from then on it goes along with them again.
+    await saidNow(period('vat_return.extension', 1, '2026-09-01'))
+    await waitFor(() => {
+      expect(section.queryByLabelText('Dauerfristverlängerung gilt ab')).toBeNull()
+    })
+    await saidNow(period('vat_return.extension', 0, '2026-10-01'))
+    await waitFor(() => {
+      expect(choice().value).toBe('no')
+    })
+  })
+
   it('saves no 0 where somebody only empties the field', async () => {
     signedInAs('owner')
     serverSays('GET', '/settings/parameters', [

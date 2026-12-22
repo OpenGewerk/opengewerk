@@ -646,8 +646,19 @@ function ExtensionForm({
 }) {
   const extended = latestPeriod(extension)?.value === 1
   const thisYear = Number(now.slice(0, 4))
-  const [wanted, setWanted] = useState(extended ? 'yes' : 'no')
+  const stands = extended ? 'yes' : 'no'
+  // What was chosen here, until the settings say the same. Not chosen, it goes
+  // along with them: ended by somebody else, the extension is not saved anew
+  // with an amount.
+  const [chosen, setChosen] = useState<string | null>(null)
   const [chosenDay, setChosenDay] = useState<string | null>(null)
+
+  if (chosen === stands) {
+    setChosen(null)
+    setChosenDay(null)
+  }
+
+  const wanted = chosen ?? stands
   const changing = (wanted === 'yes') !== extended
   const earliest = earliestFrom(extension)
   // Granted for a whole year as a rule, and given up from a month on.
@@ -794,7 +805,7 @@ function ExtensionForm({
             { value: 'yes', label: 'Ja' },
           ]}
           onChange={(next) => {
-            setWanted(next)
+            setChosen(next)
             setChosenDay(null)
           }}
         />
