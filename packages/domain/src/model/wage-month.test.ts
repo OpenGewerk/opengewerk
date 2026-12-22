@@ -951,6 +951,64 @@ describe('the days away', () => {
     ])
   })
 
+  it('know where somebody went days before the first entry there', () => {
+    // Away since Friday the 9th, and at work from Monday on.
+    const days = (
+      siteId: string,
+      nights: readonly string[],
+      visits: readonly SiteVisit[],
+      ...before: Parameters<typeof away>[0]
+    ) =>
+      away(
+        [...before, work(['2026-10-12', '08:00'], ['2026-10-12', '16:00'], { siteId })],
+        [...nights],
+        {},
+        [...visits],
+      ).map((each) => [each.on, each.limited, each.abroad, each.allowanceCents])
+    const nights = ['2026-10-09', '2026-10-10', '2026-10-11']
+    const abroad = [{ siteId: 's-9', on: day('2026-10-12'), abroad: true }]
+
+    expect(days('s-9', nights, abroad)).toEqual([
+      ['2026-10-09', false, true, 0],
+      ['2026-10-10', false, true, 0],
+      ['2026-10-11', false, true, 0],
+      ['2026-10-12', false, true, 0],
+    ])
+    expect(days('s-1', nights, there('2026-05-04', 22, 5))).toEqual([
+      ['2026-10-09', true, false, 0],
+      ['2026-10-10', true, false, 0],
+      ['2026-10-11', true, false, 0],
+      ['2026-10-12', true, false, 0],
+    ])
+    expect(days('s-2', nights, there('2026-05-04', 22, 5))).toEqual([
+      ['2026-10-09', false, false, 1_400],
+      ['2026-10-10', false, false, 2_800],
+      ['2026-10-11', false, false, 2_800],
+      ['2026-10-12', false, false, 1_400],
+    ])
+    // Also over a day on the road that names no place.
+    expect(
+      days(
+        's-9',
+        nights,
+        abroad,
+        work(['2026-10-10', '10:00'], ['2026-10-10', '14:00'], { kind: 'travel', siteId: null }),
+      ),
+    ).toEqual([
+      ['2026-10-09', false, true, 0],
+      ['2026-10-10', false, true, 0],
+      ['2026-10-11', false, true, 0],
+      ['2026-10-12', false, true, 0],
+    ])
+    // A night at home between them, and nothing says where the first ones were.
+    expect(days('s-9', ['2026-10-09', '2026-10-11'], abroad)).toEqual([
+      ['2026-10-09', false, false, 1_400],
+      ['2026-10-10', false, false, 1_400],
+      ['2026-10-11', false, true, 0],
+      ['2026-10-12', false, true, 0],
+    ])
+  })
+
   it('see work abroad on a day beside a night away, though it counts for the day beside it', () => {
     // Another day's visit abroad would tell where the night was, and there is none.
     const eighth = (night: string, ...entries: Parameters<typeof away>[0]) =>
