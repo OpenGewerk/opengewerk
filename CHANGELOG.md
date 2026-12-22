@@ -366,6 +366,12 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Behoben
 
+- „Einstellungen“, „Steuern“ zeigt das Feld für die Sondervorauszahlung jetzt nach der Liste der Voranmeldungen (#1348).
+  Warum: Das Formular rechnete selbst nach und lag in zwei seltenen Fällen daneben. Hat ein Betrieb nur noch Quartale
+  und steht für das Jahr trotzdem ein Betrag da, rechnet ihn das letzte Quartal mit Dauerfristverlängerung an, aber zu
+  sehen und zu berichtigen war er nicht, im neuen Jahr auch der vom Vorjahr nicht. Und wechselte der Betrieb mitten im
+  Quartal an dem Tag zu Quartalen, an dem die Verlängerung endete, nahm das Formular einen Betrag, den keine
+  Voranmeldung anrechnet.
 - Abwesenheiten einer Person bieten auf dem Telefon dieselben Handlungen an wie die Tabelle: Freigeben und Ablehnen an
   einem Antrag, Ändern und Entfernen an einem Eintrag (#1334). Warum: auf den Karten fehlten die Knöpfe, und für Ändern
   und Entfernen gab es dort keinen anderen Weg.

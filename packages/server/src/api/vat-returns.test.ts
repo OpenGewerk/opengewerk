@@ -647,10 +647,13 @@ describe('the periods of a business', () => {
       })
     }
 
-    const { periods } = (await call('get', '/vat-returns?year=2026', of.owner, 200)) as {
+    const { periods, prepays } = (await call('get', '/vat-returns?year=2026', of.owner, 200)) as {
       periods: { key: string; setOff: boolean }[]
+      prepays: boolean
     }
 
+    // Months returned with the extension: the page of the settings asks for an amount.
+    expect(prepays).toBe(true)
     // Handed in so, the amount of the year stays as it was set off; the next year's goes.
     expect(
       said(
@@ -761,15 +764,16 @@ describe('the periods of a business', () => {
     expect(await fields(of, '2026-Q2')).toEqual({ 83: 0 })
     await set(of, 'vat_return.special_prepayment_cents', 90_000)
     expect(await fields(of, '2026-Q2')).toEqual({ 39: 90_000, 83: -90_000 })
-    expect(
-      (
-        (await call('get', '/vat-returns?year=2026', of.owner, 200)) as {
-          periods: { key: string; setsOff: boolean }[]
-        }
-      ).periods
-        .filter(({ setsOff }) => setsOff)
-        .map(({ key }) => key),
-    ).toEqual(['2026-Q2'])
+
+    const listed = (await call('get', '/vat-returns?year=2026', of.owner, 200)) as {
+      prepays: boolean
+      periods: { key: string; setsOff: boolean }[]
+    }
+
+    expect(listed.periods.filter(({ setsOff }) => setsOff).map(({ key }) => key)).toEqual([
+      '2026-Q2',
+    ])
+    expect(listed.prepays).toBe(false)
   })
 
   it('ask no special prepayment of whom returns every quarter, also in months kept one by one', async () => {

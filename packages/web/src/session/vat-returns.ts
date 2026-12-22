@@ -25,6 +25,8 @@ interface PeriodView {
 export interface VatReturnsOfYear {
   readonly year: number
   readonly chart: Chart | null
+  /** Whether a month with the extension is returned by itself: only then is a special prepayment paid. */
+  readonly prepays: boolean
   readonly periods: readonly (PeriodView & {
     readonly filedOn: IsoDate | null
     /** What was to be paid, once it was handed in; below nothing what came back. */
