@@ -358,6 +358,12 @@ async function recordedSince(
     .select({
       id: paymentAllocations.id,
       on: paymentAllocations.allocatedOn,
+      // Of a payment in the place of one a cancellation took back that day
+      // (`rebookCashPayment`), which brought its refunds along.
+      from: sql<string | null>`case when exists (select 1 from payments gone
+        where gone.customer_id = ${payments.customerId} and gone.amount_cents = ${payments.amountCents}
+          and gone.received_on = ${payments.receivedOn} and gone.id <> ${payments.id}
+          and gone.reversed_on = ${paymentAllocations.allocatedOn}) then ${payments.receivedOn} end`,
       cents: paymentAllocations.amountCents,
       label: shownName,
       partner: payments.customerId,
@@ -431,6 +437,7 @@ async function recordedSince(
       kind: 'refund' as const,
       id: row.id,
       on: row.on as IsoDate,
+      ...(row.from !== null && { from: row.from as IsoDate }),
       amountCents: -row.cents,
       label: row.label,
       partner: row.partner,
