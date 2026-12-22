@@ -12,6 +12,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { type ProbeFoundation, probeFoundation } from '../authentication/probe-application.js'
 import { Database, type TenantTransaction } from '../database/database.js'
 import { newId } from '../database/identifier.js'
+import { asSomebodyElse } from '../database/one-connection.js'
 import { type ProbeDeadlineColumns, probeDeadlines } from '../database/probe-schema.js'
 import { deadlineSettings } from '../database/schema/deadline-settings.js'
 import {
@@ -459,11 +460,13 @@ describe('a source the application has', () => {
         door: doorSource,
         // Asked after the pass read the deadlines: a person marks it done meanwhile.
         parcel: async (tx) => {
-          await database.forTenant({ tenantId: north.id, userId: 'tom' }, (other) =>
-            other
-              .update(probeDeadlines)
-              .set({ status: 'done', closedAt: new Date(), closedBy: 'tom' })
-              .where(eq(probeDeadlines.sourceId, parcelOne)),
+          await asSomebodyElse(() =>
+            database.forTenant({ tenantId: north.id, userId: 'tom' }, (other) =>
+              other
+                .update(probeDeadlines)
+                .set({ status: 'done', closedAt: new Date(), closedBy: 'tom' })
+                .where(eq(probeDeadlines.sourceId, parcelOne)),
+            ),
           )
 
           return parcelSource(tx)

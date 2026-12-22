@@ -276,9 +276,10 @@ function pushController<Right extends string>(rights: PushRights<Right>): Type<u
         // their own; the same person again keeps theirs. The write locks of
         // the tenant come first: the messages go before the deletion is
         // logged, and a pass over them holds the locks first (opengewerk#1176).
-        // Before them the membership the key of the new row checks: a change
-        // of roles locks the memberships before it writes, and the two would
-        // wait for each other with the write locks taken first.
+        // Before them the membership the key of the new row checks, in the order
+        // every change to a person takes: their rows, then the write locks. A
+        // change of roles does not keep the key from anybody (opengewerk#1368),
+        // and whatever comes to do so finds the order kept here.
         await tx
           .select({ userId: memberships.userId })
           .from(memberships)
