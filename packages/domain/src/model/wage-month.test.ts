@@ -594,6 +594,46 @@ describe('the days away', () => {
     ])
   })
 
+  it('count shift after shift so that most days have an allowance, the three months in mind', () => {
+    const at = (siteId: string, ...times: [readonly [string, string], readonly [string, string]]) =>
+      work(...times, { siteId })
+    const hours = (visits: readonly SiteVisit[], ...entries: Parameters<typeof away>[0]) =>
+      away(entries, [], {}, visits).map((each) => [each.on, each.minutes, each.allowanceCents])
+    const late = at('s-1', ['2026-10-06', '18:00'], ['2026-10-07', '00:00'])
+    const after = [
+      at('s-2', ['2026-10-07', '00:00'], ['2026-10-07', '03:00']),
+      at('s-2', ['2026-10-07', '12:00'], ['2026-10-07', '18:00']),
+    ]
+
+    // Either way one of the days has nine hours: the first one, with the greater part,
+    // and the second one where the three months at the place of the first are over.
+    expect(hours([], late, ...after)).toEqual([['2026-10-06', 540, 1_400]])
+    expect(hours(there('2026-07-06', 14, 3), late, ...after)).toEqual([['2026-10-07', 540, 1_400]])
+    // Over on the day it counts for, though not yet on the day it was.
+    expect(
+      hours(
+        there('2026-07-06', 14, 3),
+        at('s-1', ['2026-10-05', '20:00'], ['2026-10-06', '00:00']),
+        at('s-2', ['2026-10-06', '00:00'], ['2026-10-06', '05:00']),
+      ),
+    ).toEqual([['2026-10-06', 540, 0]])
+
+    const since = there('2026-05-04', 24, 5)
+    const shifts = (site: string) => [
+      at('s-1', ['2026-10-05', '19:00'], ['2026-10-06', '01:30']),
+      at(site, ['2026-10-06', '09:00'], ['2026-10-06', '15:00']),
+      at(site, ['2026-10-06', '22:00'], ['2026-10-07', '02:00']),
+      at('s-1', ['2026-10-07', '10:00'], ['2026-10-07', '17:30']),
+    ]
+
+    // One day with an allowance goes before two without, and two without before one.
+    expect(hours(since, ...shifts('s-2'))).toEqual([['2026-10-06', 600, 1_400]])
+    expect(hours(since, ...shifts('s-1'))).toEqual([
+      ['2026-10-06', 570, 0],
+      ['2026-10-07', 570, 0],
+    ])
+  })
+
   it('are whole between two nights away, and half on the days before and after', () => {
     expect(
       away(

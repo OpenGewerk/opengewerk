@@ -195,6 +195,9 @@ describe('the wages of a month', () => {
     await waitFor(() => {
       expect(payrollReads()).toBeGreaterThan(read)
     })
+
+    const again = payrollReads()
+
     await user.click(
       await person.findByRole('button', { name: 'Übernachtung vom 10.11.2026 entfernen' }),
     )
@@ -202,6 +205,10 @@ describe('the wages of a month', () => {
       expect(sent('DELETE').map((call) => call.path)).toEqual([
         '/wages/people/p-1/nights/2026-11-10',
       ])
+    })
+    // One less changes it as well.
+    await waitFor(() => {
+      expect(payrollReads()).toBeGreaterThan(again)
     })
   })
 

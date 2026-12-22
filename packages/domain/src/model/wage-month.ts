@@ -608,16 +608,28 @@ interface AwayPart {
   readonly on: IsoDate
   readonly countsOn: IsoDate
   readonly gone: number
-  readonly there: readonly Span[]
+  /** What of it counts for the allowance of a day: not the time at a place whose three months are over then. */
+  readonly meals: ReadonlyMap<IsoDate, number>
   readonly within: (span: Span) => Span
   readonly entries: readonly WageEntry[]
 }
+
+interface Lengths {
+  readonly gone: number
+  readonly meals: number
+}
+
+const lengthsOf = (parts: readonly AwayPart[], on: IsoDate): Lengths => ({
+  gone: parts.reduce((sum, part) => sum + part.gone, 0),
+  meals: parts.reduce((sum, part) => sum + (part.meals.get(on) ?? 0), 0),
+})
 
 /** The best way found so far to count the parts of the days up to one, and which it left to their own day. */
 interface Counting {
   readonly on: IsoDate | null
   /** Whether the part at the end of the day counts for the day it is on. */
   readonly own: boolean
+  readonly granted: number
   readonly days: number
   readonly owns: number
   readonly before: Counting | null
@@ -625,10 +637,10 @@ interface Counting {
 
 /**
  * The day each part of a stretch over midnight counts for, so that most days
- * come out: a day has the whole of the stretches with their greater part on it,
- * or else what is on itself, never some of both, and no part counts for two.
- * Where both ways bring as many days, the greater part decides, as the law
- * has it.
+ * with an allowance come out, and of those ways the one with most days away: a
+ * day has the whole of the stretches with their greater part on it, or else what
+ * is on itself, never some of both, and no part counts for two. Where both ways
+ * bring as many days, the greater part decides, as the law has it.
  */
 function daysOfParts(
   parts: readonly AwayPart[],
@@ -638,14 +650,17 @@ function daysOfParts(
   readonly countsOn: (part: AwayPart) => IsoDate
   readonly byItself: (on: IsoDate) => boolean
 } {
-  const certain = new Map<IsoDate, number>()
+  const certain = new Map<IsoDate, AwayPart[]>()
   // What counts for the day beside its own one, by the day the midnight between them ends.
   // Somebody is out over a midnight in one stretch only, and that has one such part there.
   const over = new Map<IsoDate, AwayPart>()
 
   for (const part of parts) {
     if (part.on === part.countsOn) {
-      certain.set(part.on, (certain.get(part.on) ?? 0) + part.gone)
+      const own = certain.get(part.on) ?? []
+
+      own.push(part)
+      certain.set(part.on, own)
     } else {
       over.set(part.on < part.countsOn ? part.on : part.countsOn, part)
     }
@@ -653,41 +668,72 @@ function daysOfParts(
 
   // Beside a night away a day is one away without any hours.
   const besideNight = (on: IsoDate) => nightsAway.has(on) || nightsAway.has(addDays(on, -1))
-  /** How a day has more than eight hours, with whether the parts at its two midnights count for their own day. */
+  const lengths = new Map<IsoDate, Lengths>()
+  const certainOf = (on: IsoDate): Lengths => {
+    const known = lengths.get(on) ?? lengthsOf(certain.get(on) ?? [], on)
+
+    lengths.set(on, known)
+
+    return known
+  }
+  /**
+   * How a day has more than eight hours, and whether also for an allowance, with
+   * whether the parts at its two midnights count for their own day.
+   */
   const wayOf = (on: IsoDate, ownBefore: boolean, ownAfter: boolean) => {
+    if (besideNight(on)) {
+      return { by: 'greater', granted: true } as const
+    }
+
     const beside = [
       { part: over.get(addDays(on, -1)), own: ownBefore },
       { part: over.get(on), own: ownAfter },
     ]
-    const sum = (which: (part: AwayPart, own: boolean) => boolean) =>
-      beside.reduce(
-        (gone, { part, own }) => (part !== undefined && which(part, own) ? gone + part.gone : gone),
-        certain.get(on) ?? 0,
+    const enough = enoughOn(on)
+    const ways = (['greater', 'itself'] as const).flatMap((by) => {
+      const more = lengthsOf(
+        beside.flatMap(({ part, own }) =>
+          part !== undefined && own === (by === 'itself') && on === (own ? part.on : part.countsOn)
+            ? [part]
+            : [],
+        ),
+        on,
       )
+      const sure = certainOf(on)
 
-    return besideNight(on) || sum((part, own) => part.countsOn === on && !own) > enoughOn(on)
-      ? 'greater'
-      : sum((part, own) => part.on === on && own) > enoughOn(on)
-        ? 'itself'
-        : null
+      return sure.gone + more.gone > enough
+        ? [{ by, granted: sure.meals + more.meals > enough }]
+        : []
+    })
+
+    return ways.find((way) => way.granted) ?? ways[0] ?? null
   }
   const better = (left: Counting, right: Counting) =>
-    right.days > left.days || (right.days === left.days && right.owns < left.owns) ? right : left
+    (right.granted - left.granted || right.days - left.days || left.owns - right.owns) > 0
+      ? right
+      : left
   // One for each of what may become of the part at the last midnight looked at.
-  let ways: readonly Counting[] = [{ on: null, own: false, days: 0, owns: 0, before: null }]
+  let ways: readonly Counting[] = [
+    { on: null, own: false, granted: 0, days: 0, owns: 0, before: null },
+  ]
 
   for (const on of [
     ...new Set([...over.keys()].flatMap((midnight) => [midnight, addDays(midnight, 1)])),
   ].toSorted()) {
     ways = (over.has(on) ? [false, true] : [false]).map((own) =>
       ways
-        .map((before): Counting => ({
-          on,
-          own,
-          days: before.days + (wayOf(on, before.own, own) === null ? 0 : 1),
-          owns: before.owns + (own ? 1 : 0),
-          before,
-        }))
+        .map((before): Counting => {
+          const way = wayOf(on, before.own, own)
+
+          return {
+            on,
+            own,
+            granted: before.granted + (way?.granted === true ? 1 : 0),
+            days: before.days + (way === null ? 0 : 1),
+            owns: before.owns + (own ? 1 : 0),
+            before,
+          }
+        })
         .reduce(better),
     )
   }
@@ -703,7 +749,7 @@ function daysOfParts(
   return {
     countsOn: (part) =>
       own.has(part.on < part.countsOn ? part.on : part.countsOn) ? part.on : part.countsOn,
-    byItself: (on) => wayOf(on, own.has(addDays(on, -1)), own.has(on)) === 'itself',
+    byItself: (on) => wayOf(on, own.has(addDays(on, -1)), own.has(on))?.by === 'itself',
   }
 }
 
@@ -718,7 +764,8 @@ function daysOfParts(
  * A day that has more than eight hours of its own is one away all the same,
  * whatever of it belongs to such a stretch: the tax office takes either way of
  * counting (example 31 of its letter of 25 November 2020). No time counts for
- * two days, and of the ways to count, the one with the most days is taken.
+ * two days, and of the ways to count, the one with the most days that have an
+ * allowance is taken, then the one with the most days.
  *
  * Where the business is the first place of work of the person (section 9 (4)
  * EStG, set for each person), the time there is no time away (section 9 (4a)
@@ -737,8 +784,8 @@ export function awayDaysOf(
 ): AwayDay[] {
   // Every length in milliseconds: more than eight hours is more by a second, too.
   const timeAway = new Map<IsoDate, number>()
-  // When somebody was at the business of a day away, which `timeAway` leaves out already.
-  const inBetween = new Map<IsoDate, readonly Span[]>()
+  // What of it counts for an allowance.
+  const mealTime = new Map<IsoDate, number>()
   const places = new Map<IsoDate, Map<string, Span[]>>()
   // The places of a day in the order somebody got there and left.
   const stops = new Map<IsoDate, { siteId: string; from: number; until: number }[]>()
@@ -760,6 +807,8 @@ export function awayDaysOf(
   const at = (when: Date | string) => new Date(when).getTime()
   const enoughOn = (on: IsoDate) =>
     Number(rules.valueAt('wage.meal_part_day_after', 'minutes', on)) * minuteMs
+  const runs = new Map<string, MealRuns>()
+  const over = (siteId: string, on: IsoDate) => mealLimitOver(visits, siteId, on, rules, runs)
   const parts: AwayPart[] = []
 
   for (const stretch of stretchesOf(entries)) {
@@ -818,12 +867,30 @@ export function awayDaysOf(
     })
     const most = shares.reduce((left, right) => (right.gone > left.gone ? right : left))
     const slept = shares.slice(0, -1).some((share) => nightsAway.has(share.on))
+    const sites = [...new Set(stretch.entries.flatMap(({ siteId }) => siteId ?? []))]
 
-    for (const share of shares) {
+    for (const { there, ...share } of shares) {
+      // The law gives the greater part of two days, not of more.
+      const countsOn = slept || shares.length > 2 ? share.on : most.on
+      // The time at a place whose three months are over is no time away (no. 56). Where it
+      // overlaps with time at the business, that is out of `gone` already.
+      const mealsOn = (on: IsoDate): number => {
+        const limited = new Set(sites.filter((site) => over(site, on)))
+        const limitedThere = stretch.entries.flatMap((entry) =>
+          entry.siteId !== null && limited.has(entry.siteId)
+            ? [share.within({ start: at(entry.startedAt), end: at(entry.endedAt) })]
+            : [],
+        )
+
+        return limited.size === 0
+          ? share.gone
+          : share.gone + coveredBy(there) - coveredBy(there.concat(limitedThere))
+      }
+
       parts.push({
         ...share,
-        // The law gives the greater part of two days, not of more.
-        countsOn: slept || shares.length > 2 ? share.on : most.on,
+        countsOn,
+        meals: new Map([share.on, countsOn].map((on) => [on, mealsOn(on)])),
         entries: stretch.entries,
       })
     }
@@ -840,7 +907,7 @@ export function awayDaysOf(
 
     if (counts) {
       timeAway.set(on, (timeAway.get(on) ?? 0) + part.gone)
-      inBetween.set(on, (inBetween.get(on) ?? []).concat(part.there))
+      mealTime.set(on, (mealTime.get(on) ?? 0) + (part.meals.get(on) ?? 0))
     }
 
     for (const entry of part.entries) {
@@ -877,7 +944,6 @@ export function awayDaysOf(
   const lastOf = (on: IsoDate): string | null =>
     (stops.get(on) ?? []).toSorted((left, right) => right.until - left.until)[0]?.siteId ?? null
   const abroad = new Set(visits.filter((each) => each.abroad).map((each) => each.siteId))
-  const runs = new Map<string, MealRuns>()
   const found: AwayDay[] = []
   // Away since before the first day: where the day before ended, or where somebody
   // was last, in the month before at most. Where nothing tells the last of several
@@ -914,24 +980,14 @@ export function awayDaysOf(
       continue
     }
 
-    const over = (siteId: string) => mealLimitOver(visits, siteId, on, rules, runs)
-    const there = [...(places.get(on) ?? [])]
-    // Within a day, the time at a place whose three months are over is no time away (no. 56).
-    // Where it overlaps with time at the business, that is out of `gone` already.
-    const still = () => {
-      const inside = inBetween.get(on) ?? []
-      const limitedThere = there.flatMap(([site, spans]) => (over(site) ? spans : []))
-
-      return gone + coveredBy(inside) - coveredBy(inside.concat(limitedThere))
-    }
-    const limited = stay === 'none' ? still() <= enough : place !== null && over(place)
+    const there = [...(places.get(on)?.keys() ?? [])]
+    const limited =
+      stay === 'none' ? (mealTime.get(on) ?? 0) <= enough : place !== null && over(place, on)
     // Abroad as soon as any work of the day was, or the night before it: the rate is that of
     // the place reached last before midnight, and where that is at home, of the last place of
     // work abroad (section 9 (4a) sentence 5 EStG). So is the day of the journey back, also
     // with a job at home on it. A day with no entry between two nights is where somebody was.
-    const elsewhere = [place, wokeAt, ...there.map(([site]) => site)].some(
-      (site) => site !== null && abroad.has(site),
-    )
+    const elsewhere = [place, wokeAt, ...there].some((site) => site !== null && abroad.has(site))
     const allowanceCents =
       limited || elsewhere
         ? 0

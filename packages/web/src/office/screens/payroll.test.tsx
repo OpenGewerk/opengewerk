@@ -733,6 +733,36 @@ describe('overtime', () => {
       expect(sent().map((call) => call.body)).toEqual([{ minutes: 120, seen: 90 }])
     })
   })
+
+  it('shows one set meanwhile instead of what is typed, and goes by it from then on', async () => {
+    const set = (payoutMinutes: number) => {
+      answers.set('/payroll/months/2026-11', {
+        ...open,
+        people: open.people.map((each) => ({ ...each, payoutMinutes })),
+      })
+    }
+
+    set(90)
+    shown(<PayrollPanel month="2026-11" />)
+
+    const user = userEvent.setup()
+    const field = await screen.findByLabelText('Überstunden von Jonas Monteur auszahlen')
+
+    await user.clear(field)
+    await user.type(field, '2')
+    // Read anew, as on the way back to the window.
+    set(45)
+    await act(() => client.invalidateQueries())
+    await waitFor(() => {
+      expect(field).toHaveProperty('value', '0:45')
+    })
+    await user.clear(field)
+    await user.type(field, '3')
+    await user.click(screen.getByRole('button', { name: 'Übernehmen' }))
+    await waitFor(() => {
+      expect(sent().map((call) => call.body)).toEqual([{ minutes: 180, seen: 45 }])
+    })
+  })
 })
 
 describe('the numbers of the payroll program', () => {
