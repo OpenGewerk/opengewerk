@@ -267,6 +267,70 @@ describe('the wages of a month', () => {
     expect((await month('2027-01')).person?.daysAway).toMatchObject([{ on: '2027-01-01' }])
   })
 
+  it('leave out a night after the last day or before the first, entered before that was said', async () => {
+    const nights = ['2026-06-04', '2026-06-10', '2026-06-11']
+    const june = async () => {
+      const { person } = await month('2026-06')
+
+      // The office still sees every one of them, to take it out.
+      expect(person?.nights).toEqual(nights)
+
+      return person?.daysAway.map((each) => each.on)
+    }
+
+    for (const night of nights) {
+      await call('put', `/wages/people/${jonas}/nights/${night}`, 204)
+    }
+
+    await admin.query("update people set left_on = '2026-06-05' where id = $1", [jonas])
+    expect(await june()).toEqual(['2026-06-04', '2026-06-05'])
+    await admin.query("update people set left_on = null, joined_on = '2026-06-10' where id = $1", [
+      jonas,
+    ])
+    expect(await june()).toEqual(['2026-06-10', '2026-06-11', '2026-06-12'])
+    await admin.query('update people set joined_on = null where id = $1', [jonas])
+
+    for (const night of nights) {
+      await call('delete', `/wages/people/${jonas}/nights/${night}`, 204)
+    }
+  })
+
+  it('wait for the deletion of a file, and leave no night behind it', async () => {
+    const client = await admin.connect()
+    const waiting = async () =>
+      Number(
+        (
+          await admin.query<{ waiting: string }>(
+            `select count(*) as waiting from pg_stat_activity
+              where wait_event_type = 'Lock' and datname = current_database()`,
+          )
+        ).rows[0]?.waiting,
+      )
+
+    try {
+      await client.query('begin')
+      await client.query('update people set deleted_at = now() where id = $1', [jonas])
+
+      let answered = false
+      const night = call('put', `/wages/people/${jonas}/nights/2026-06-20`, 422).finally(() => {
+        answered = true
+      })
+      // Its failure is awaited below.
+      night.catch(() => undefined)
+
+      while (!answered && (await waiting()) === 0) {
+        await new Promise((resolve) => setTimeout(resolve, 20))
+      }
+
+      await client.query('commit')
+      expect((await night)['message']).toBe('Diese Person gibt es hier nicht.')
+    } finally {
+      client.release()
+      await admin.query('update people set deleted_at = null where id = $1', [jonas])
+      await admin.query("delete from nights_away where night_of = '2026-06-20'")
+    }
+  })
+
   it('refuse a month and a night that are none, and a setting out of its range', async () => {
     await call('get', '/wages/2026-13', 422)
     // Before the rules on supplements and meals begin there is a sentence, too.
@@ -479,7 +543,14 @@ describe('a holiday', () => {
         }[]
       ).map((each) => [each.on, each.limited])
 
-    expect(await limited('2026-03')).not.toContainEqual([expect.any(String), true])
+    // Each shift counts for the day with its greater part, the one after midnight.
+    // On the 1st a journey back from the nights of February is there as well.
+    expect((await limited('2026-03')).filter(([on]) => on !== '2026-03-01')).toEqual(
+      ['03', '05', '10', '12', '17', '19', '24', '26', '31'].map((day) => [
+        `2026-03-${day}`,
+        false,
+      ]),
+    )
     expect((await limited('2026-06')).filter(([on]) => String(on) > '2026-06-05')).toEqual([
       ['2026-06-09', true],
       ['2026-06-11', true],

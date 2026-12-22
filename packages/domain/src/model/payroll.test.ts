@@ -157,14 +157,14 @@ describe('the payroll lines of a month', () => {
 
     expect(short(lines)).toEqual([
       ['work', null, 10_000, 0, 0],
-      ['public_holiday', '2026-10-02', 0, 0, 0],
-      ['vacation', '2026-10-08', 0, 0, 0],
-      ['public_holiday', '2026-10-09', 0, 0, 0],
+      ['public_holiday', '2026-10-02', 0, 2, 0],
+      ['vacation', '2026-10-08', 0, 2, 0],
+      ['public_holiday', '2026-10-09', 0, 2, 0],
       // Not on Sunday the 11th, which is no day of leave for anybody.
-      ['vacation', '2026-10-10', 0, 0, 0],
-      ['vacation', '2026-10-12', 0, 0, 0],
-      ['sickness', '2026-10-16', 0, 0, 0],
-      ['public_holiday', '2026-10-17', 0, 0, 0],
+      ['vacation', '2026-10-10', 0, 2, 0],
+      ['vacation', '2026-10-12', 0, 2, 0],
+      ['sickness', '2026-10-16', 0, 2, 0],
+      ['public_holiday', '2026-10-17', 0, 2, 0],
       ['sickness', '2026-10-17', 0, 0, 0],
       ['sickness', '2026-10-18', 0, 0, 0],
       ['sickness', '2026-10-19', 480, 2, 0],
@@ -208,6 +208,44 @@ describe('the payroll lines of a month', () => {
     expect(later(lines, once)).toEqual(['2026-10-12', '2026-10-16', '2026-10-17'])
     expect(later(lines, lines)).toEqual([])
     expect(later([], lines)).toEqual([])
+  })
+
+  it('tell half a day off without agreed hours as one, and that a whole one became half', () => {
+    const leave = (startsAtNoon: boolean) =>
+      payrollLinesOf({
+        ...october,
+        workMinutes: 0,
+        times: [],
+        away: [away('vacation', '2026-10-12', '2026-10-12', { startsAtNoon })],
+      })
+    const half = of('vacation', { on: day('2026-10-12'), halfDays: 1 })
+
+    expect(leave(false)).toEqual([{ ...half, halfDays: 2 }])
+    expect(leave(true)).toEqual([half])
+
+    const changed = correctionOf(leave(true), leave(false))
+
+    expect(changed).toEqual([{ ...half, halfDays: -1, count: 0 }])
+
+    const texts = (program: PayrollSettings['program']) =>
+      payrollFiles({ ...settings, program }, '2026-11', [
+        {
+          ...anna,
+          lines: [of('vacation', { on: day('2026-11-05'), halfDays: 2 })],
+          corrections: [{ month: '2026-10', salaried: false, lines: changed, now: leave(true) }],
+        },
+      ])
+        .map((each) => each.text)
+        .join('')
+
+    // The days, and no hours: none would say that the day is worth nothing.
+    expect(texts('lodas')).toContain('1;01.11.2026;1001;;71;1,0;')
+    expect(texts('lodas')).toContain('2;01.11.2026;01.10.2026;1001;;71;-0,5;')
+    expect(texts('lodas')).not.toContain(';1;0,00;')
+    expect(texts('lohn_und_gehalt')).toContain('1001;5;U;;;1,00;;;;;;')
+    expect(texts('lohn_und_gehalt')).toContain('1001;12;U;;;0,50;;;;;;')
+    expect(texts('csv')).toMatch(/;Urlaub;05\.11\.2026;;1,0;/)
+    expect(texts('csv')).toMatch(/;Nachtrag;[^;]*;Urlaub;12\.10\.2026;;-0,5;/)
   })
 
   it('give a sickness its half before leave, and its days without work as well', () => {
@@ -649,9 +687,15 @@ describe('what is missing before a month goes out', () => {
         { ...anna, name: 'Ohne Zeit', personnelNumber: null, lines: [], corrections: [] },
       ]),
     ).toEqual([
-      'Es fehlen Beraternummer und Mandantennummer.',
+      'Es fehlt die Mandantennummer.',
       'Ohne Personalnummer: Anna Weber.',
       'Ohne Lohnart: Krankheit, Zuschlag Nacht, Auslöse, steuerfrei.',
+    ])
+    expect(payrollGaps({ ...settings, adviserNumber: null }, [anna])).toEqual([
+      'Es fehlt die Beraternummer.',
+    ])
+    expect(payrollGaps({ ...settings, adviserNumber: null, clientNumber: null }, [anna])).toEqual([
+      'Es fehlen Beraternummer und Mandantennummer.',
     ])
     expect(payrollGaps({ ...settings, program: 'csv', wageTypes: {} }, [anna])).toEqual([])
   })
@@ -682,6 +726,15 @@ describe('what is missing before a month goes out', () => {
 
     expect(payrollNotes(settings, [anna])).toEqual([])
     expect(payrollNotes(settings, [two])).toEqual([
+      expect.stringContaining('Zuschlag Nacht steht mit mehreren Sätzen darin (25 %, 30 %)'),
+    ])
+    // Told for two people as well: the number is one kind of pay in the program, with one share.
+    expect(
+      payrollNotes(settings, [
+        anna,
+        { ...anna, lines: night.map((each) => ({ ...each, basisPoints: 3_000 })) },
+      ]),
+    ).toEqual([
       expect.stringContaining('Zuschlag Nacht steht mit mehreren Sätzen darin (25 %, 30 %)'),
     ])
     expect(payrollNotes({ ...settings, program: 'csv' }, [two])).toEqual([])
@@ -737,6 +790,23 @@ describe('what is missing before a month goes out', () => {
     ).toEqual([
       '10/2026 ging an Beraternummer 28547 und Mandantennummer 90909. Sein Nachtrag steht unter den heutigen Nummern, bitte der Kanzlei dazu sagen.',
     ])
+    // It went out as a table, for which nobody needs the two.
+    expect(
+      payrollNotes(settings, [
+        {
+          ...anna,
+          lines: [],
+          corrections: [
+            {
+              ...correction,
+              wageTypes: {},
+              lines: [night],
+              wentOutWith: { personnelNumber: 1_001, adviserNumber: null, clientNumber: null },
+            },
+          ],
+        },
+      ]),
+    ).toEqual([])
   })
 
   it('is no worth of a day off without agreed hours, in any program', () => {

@@ -344,6 +344,35 @@ describe('the record of the processing', () => {
     ).toMatchObject({ purpose: null, legalBasis: 'Art. 88 DSGVO' })
   })
 
+  it('asks the same of the legal basis, and counts neither as confirmed', async () => {
+    // Counted are the activities the business uses, this one with its first file.
+    await admin.query('insert into people (tenant_id, name) values ($1, $2)', [north, 'Bruno Büro'])
+
+    const counted = async () =>
+      (
+        (await http().get('/privacy/documents').set('x-test-identity', owner).expect(200)).body as {
+          record: { confirmed: number }
+        }
+      ).record.confirmed
+    const keep = async (legalBasis: string) =>
+      activityOf(
+        (await keepActivity('staff', { purpose: 'Eigener Zweck', legalBasis }).expect(200))
+          .body as RecordShown,
+        'staff',
+      )
+
+    expect(await keep('Art. 88 DSGVO')).toMatchObject({ legalBasis: 'Art. 88 DSGVO' })
+
+    const whole = await counted()
+
+    expect(
+      await keep(
+        'Art. 6 Abs. 1 Buchst. b und c DSGVO; für Krankheiten Art. 9 Abs. 2 Buchst. b DSGVO',
+      ),
+    ).toMatchObject({ purpose: 'Eigener Zweck', legalBasis: null })
+    expect(await counted()).toBe(whole - 1)
+  })
+
   it('stays in its business', async () => {
     await http()
       .put('/privacy/record')

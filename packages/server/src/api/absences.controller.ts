@@ -14,7 +14,7 @@ import {
   Put,
   Query,
 } from '@nestjs/common'
-import { addDays, isAllowed, type IsoDate } from '@opengewerk/domain'
+import { addDays, isAllowed, isCalendarDay } from '@opengewerk/domain'
 import { Database, pick } from '@opengewerk/platform-server'
 
 import {
@@ -134,15 +134,7 @@ export class AbsencesController {
     @Query('from') from: unknown,
     @Query('to') to: unknown,
   ) {
-    const day = /^\d{4}-\d{2}-\d{2}$/
-
-    if (
-      typeof from !== 'string' ||
-      typeof to !== 'string' ||
-      !day.test(from) ||
-      !day.test(to) ||
-      to < from
-    ) {
+    if (!isCalendarDay(from) || !isCalendarDay(to) || to < from) {
       throw new BadRequestException(
         'Von und bis sind Tage, geschrieben 2026-10-03, bis nicht vor von.',
       )
@@ -154,9 +146,7 @@ export class AbsencesController {
 
     const seesKinds = isAllowed(identity, 'absence.write')
 
-    return this.database.forTenant(identity, (tx) =>
-      planning(tx, from as IsoDate, to as IsoDate, seesKinds),
-    )
+    return this.database.forTenant(identity, (tx) => planning(tx, from, to, seesKinds))
   }
 
   /** How a span of leave would count for whoever asks, with what is left after it. */

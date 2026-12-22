@@ -2695,13 +2695,17 @@ describe('the file of somebody who left', () => {
         client.release()
       }
     }
-    // By table, so that none covers for another.
+    // By table and by what was done, so that none covers for another.
     const said = async (key: string) => {
-      const { rows: found } = await admin.query<{ table_name: string; n: number }>(
-        `select table_name, count(*)::int as n from audit_entries
+      const { rows: found } = await admin.query<{
+        table_name: string
+        operation: string
+        n: number
+      }>(
+        `select table_name, operation, count(*)::int as n from audit_entries
           where table_name in ('payroll_lines', 'overtime_payouts', 'nights_away') and record_id = $1
             and (old_value is not null or new_value is not null)
-          group by table_name order by table_name`,
+          group by table_name, operation order by table_name, operation::text`,
         [key],
       )
 
@@ -2714,8 +2718,15 @@ describe('the file of somebody who left', () => {
 
     const other = await said(rows.other)
 
-    expect(await said(rows.old)).toHaveLength(3)
-    expect(other).toHaveLength(3)
+    const both = ['nights_away', 'overtime_payouts', 'payroll_lines'].flatMap((table) => [
+      [table, 'delete'],
+      [table, 'insert'],
+    ])
+    const told = (found: typeof other) =>
+      found.map(({ table_name, operation }) => [table_name, operation])
+
+    expect(told(await said(rows.old))).toEqual(both)
+    expect(told(other)).toEqual(both)
 
     await pass()
     await erase('staff_year', [staffYearKey(dennis.person, oldYear)]).expect(201)
@@ -2774,6 +2785,15 @@ describe('the file of somebody who left', () => {
     ]
 
     expect(await left()).toEqual([2, 1, 1, expect.any(Number)])
+    // Each row was written with its entries: with none, the last line would prove nothing.
+    expect(
+      await count(
+        `select count(distinct record_id) as n from audit_entries
+          where table_name in ('payroll_lines', 'overtime_payouts') and record_id = any($1)
+            and operation = 'insert' and new_value is not null`,
+        [rows.map((row) => row.id)],
+      ),
+    ).toBe(3)
     await pass()
     await erase('staff_year', [staffYearKey(dennis.person, oldYear)]).expect(201)
     expect(await left()).toEqual([0, 0, 1, 0])

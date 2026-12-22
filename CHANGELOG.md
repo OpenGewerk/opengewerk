@@ -42,7 +42,8 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   seit dem Monatsende Stunden abgefeiert, steht neben dem Feld für die Auszahlung auch der Stand bis gestern (#1358). Wird der Zugang
   einer Akte nach einer Übergabe entfernt oder gewechselt, nimmt der nächste Nachtrag ihre Zuschläge und ihre Auslöse
   zurück, ohne vereinbarte Arbeitszeit auch die erfassten Stunden (#1351). Ist keine Arbeitszeit vereinbart, gehen
-  Urlaub, Krankheit und Feiertage ohne Stunden hinaus, und die Seite nennt Name und Tage. Löscht das Löschkonzept
+  Urlaub, Krankheit und Feiertage ohne Stunden hinaus, nur als ganzer oder halber Tag, und die Seite nennt Name und
+  Tage. Löscht das Löschkonzept
   eine Krankheit, sinkt der Stand des Zeitkontos um ihre Stunden, und Überstunden lassen sich dann womöglich nicht mehr
   ganz auszahlen (#1329). Ist von einem Jahr nur noch das
   Änderungsprotokoll da, etwa weil alle Monate einer Akte ohne Zugang zurückgenommen sind, gehen seine Werte erst mit
@@ -92,7 +93,7 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   den Satz für Weihnachten und für Feiertage gibt, sagt der Betrieb mit einem Häkchen, denn Feiertage sind beide nicht. Ein übergebener Monat behält die Angabe von seiner Übergabe, wie das Gehalt. Eine Schicht über Mitternacht zählt für die drei Tage in der Woche an einem Ort an beiden
   Tagen. Einschränkungen:
   Örtliche Feiertage des Betriebs zählen im ganzen eigenen Bundesland, auch wo sie nicht gelten. Für Tage im Ausland
-  nennt OpenGewerk keine Pauschale. Den Stundenlohn kennt OpenGewerk nicht, die Grenzen dafür prüft die
+  und für die Rückreise von dort nennt OpenGewerk keine Pauschale. Den Stundenlohn kennt OpenGewerk nicht, die Grenzen dafür prüft die
   Lohnabrechnung. Stellt der Betrieb das Essen, kürzt sie auch die Pauschale. Fachlich abgenommen ist das Regelpaket
   noch nicht. Die Migration 0202 bringt die Tabelle `nights_away` und läuft nach ihrer Rücknahme auch erneut.
 - Einkäufe in der EU mit der Steuer, die der Betrieb selbst schuldet (#1325). Eine Eingangsrechnung kennt jetzt
@@ -454,6 +455,36 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 - Ein halber Tag Urlaub und ein halber Tag Krankheit am selben Tag nehmen im Zeitkonto jetzt den ganzen Tag vom Soll (#348).
   Bisher zählte nur einer der beiden, und es fehlten vier Stunden.
+- „Einstellungen“, „Steuern“ zeigt das Feld für die Sondervorauszahlung jetzt nach der Liste der Voranmeldungen (#1348).
+  Warum: Das Formular rechnete selbst nach und lag in zwei seltenen Fällen daneben. Hat ein Betrieb nur noch Quartale
+  und steht für das Jahr trotzdem ein Betrag da, rechnet ihn die letzte Voranmeldung mit Verlängerung an, aber zu
+  sehen und zu berichtigen war er nicht, im neuen Jahr auch der vom Vorjahr nicht. Und wechselte der Betrieb mitten im
+  Quartal an dem Tag zu Quartalen, an dem die Verlängerung endete, und hatte sie erst in diesem Quartal begonnen, nahm
+  das Formular einen Betrag, den keine Voranmeldung anrechnet.
+- Der Satz über diesem Formular nennt die Sondervorauszahlung jetzt genau dann, wenn eine eingetragen ist oder noch
+  fehlt, auch wenn die Verlängerung inzwischen aufgegeben ist, und im Januar bietet das Formular das Vorjahr an, sobald
+  die Verlängerung ab dem Vorjahr gewählt ist (#1359). Warum: „Noch nicht eingetragen“ stand auch da, wenn es kein Feld
+  dafür gab, ohne laufende Verlängerung stand nie ein Betrag da, und wer die Verlängerung im Januar rückwirkend eintrug,
+  sah nicht, dass sich die Sondervorauszahlung für das Vorjahr danach nicht mehr eintragen lässt. Dass eine fehlt, liest
+  nur, wer die Voranmeldungen sehen darf, und erst, wenn sie geladen sind.
+- Wer unter „Einstellungen“, „Steuern“ die Dauerfristverlängerung ändert und dabei die Sondervorauszahlung einträgt oder
+  berichtigt, speichert beides zusammen: Lehnt der Server das eine ab, gilt auch das andere nicht (#1348). Warum: Bisher
+  ging erst die Verlängerung hinaus und dann der Betrag. Wurde dazwischen eine Voranmeldung vermerkt, rechnete sie den
+  alten Betrag an, und berichtigen ließ er sich danach nicht mehr.
+- Ein getippter Betrag verschwindet dort nicht mehr, wenn für sein Jahr doch keine Voranmeldung eine Sondervorauszahlung
+  anrechnet (#1348). Das Formular sagt es und speichert erst, wenn das Feld leer ist. Warum: Es sprang bisher ohne
+  Hinweis auf das andere Jahr oder ließ den Betrag beim Speichern weg.
+- Beendet jemand anderes die Dauerfristverlängerung, während das Formular offen ist, zeigt es das jetzt an (#1348).
+  Warum: Es behielt „Ja“, und wer danach nur den Betrag berichtigte, trug die Verlängerung wieder ein.
+- Während dieses Formular speichert, sind seine Felder gesperrt, bis der neue Stand geladen ist, auch wenn die Verbindung
+  dazwischen abbricht, und eine Auswahl bleibt jetzt auch dann stehen, wenn jemand anderes den Betrag berichtigt (#1364).
+  Warum: Was in dieser Zeit eingegeben wurde, verschwand mit der Antwort des Servers, ohne gespeichert zu sein. Scheitert
+  das Laden, bleiben die Formulare unter „Steuern“ mit dem zuletzt geladenen Stand und der Eingabe stehen, und ein Hinweis
+  darüber bietet an, es noch einmal zu versuchen.
+- Einen Tag, den es nicht gibt, etwa den 30. Februar, lehnt der Server jetzt auch beim Beginn einer Einstellung, in den
+  Abwesenheiten der Plantafel, beim Eingang einer Kündigung am Wartungsvertrag und bei der Grundlage für Erinnerungen
+  mit einem Satz ab, und einen 13. Monat auch bei den ausgenommenen Tagen einer Terminserie (#1362). Warum: Statt des
+  Satzes kam dort ein Fehler 500. Über die Datumsfelder der Oberfläche kam so ein Tag nicht zustande.
 - Abwesenheiten einer Person bieten auf dem Telefon dieselben Handlungen an wie die Tabelle: Freigeben und Ablehnen an
   einem Antrag, Ändern und Entfernen an einem Eintrag (#1334). Warum: auf den Karten fehlten die Knöpfe, und für Ändern
   und Entfernen gab es dort keinen anderen Weg.

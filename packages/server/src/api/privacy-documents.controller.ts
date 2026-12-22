@@ -16,6 +16,7 @@ import {
 import {
   berlinClock,
   erasureKinds,
+  isActivityConfirmed,
   type IsoDate,
   isPrivacyDocumentKind,
   isProcessingActivity,
@@ -169,7 +170,9 @@ export class PrivacyDocumentsController {
       const used = await usedActivitiesOf(tx)
       const keeper = await keeperOf(tx)
       const deletion = await deletionSettingsOf(tx)
-      const confirmed = [...used].filter((key) => inputs.activities[key]?.purpose != null).length
+      const confirmed = [...used].filter((key) =>
+        isActivityConfirmed(inputs.activities[key]),
+      ).length
 
       return {
         record: {

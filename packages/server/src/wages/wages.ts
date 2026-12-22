@@ -220,6 +220,7 @@ export async function wageMonth(
         id: people.id,
         name: people.name,
         userId: people.userId,
+        joinedOn: people.joinedOn,
         leftOn: people.leftOn,
         businessIsFirstWorkplace: payrollPeople.businessIsFirstWorkplace,
       })
@@ -342,7 +343,14 @@ export async function wageMonth(
     ),
     state: setting?.state ?? null,
     people: somebody.map((person) => {
-      const own = entries.get(person.userId ?? '') ?? []
+      // Only what was worked for the business: the account of time ends with the
+      // last day too, and `timeWithoutFile` names the rest. By the day it began.
+      const employedOn = (on: IsoDate) =>
+        (person.joinedOn === null || on >= person.joinedOn) &&
+        (person.leftOn === null || on <= person.leftOn)
+      const own = (entries.get(person.userId ?? '') ?? []).filter((entry) =>
+        employedOn(berlinDay(entry.startedAt)),
+      )
       const away = nights.get(person.id) ?? []
       // Not said yet, the business is: the careful answer for what stays free of tax.
       const atBusiness = kept.get(person.id) ?? person.businessIsFirstWorkplace ?? true
@@ -367,7 +375,7 @@ export async function wageMonth(
         ),
         daysAway: awayDaysOf(
           own,
-          new Set(away),
+          new Set(away.filter(employedOn)),
           visits.get(person.userId ?? '') ?? [],
           days,
           policyOn,
@@ -412,7 +420,8 @@ export async function setNightAway(
         })
         .from(people)
         .where(and(eq(people.id, personId as PersonId), isNull(people.deletedAt)))
-        .for('key share')
+        // Against the deletion of the file, which would leave the night behind.
+        .for('share')
     : []
 
   if (!person) {

@@ -250,15 +250,41 @@ function stayOf(each: PersonWages['daysAway'][number]): string {
       : hoursText(each.minutes)
 }
 
-/** Changes nights of somebody one after the other, and says what went wrong. */
-function useNights() {
+/** Nights entered for somebody, or taken out again. */
+interface NightChange {
+  readonly personId: string
+  readonly nights: readonly IsoDate[]
+  readonly away: boolean
+}
+
+/**
+ * Changes nights of somebody one after the other, and says what went wrong,
+ * unless the month read anew shows that it arrived and only the answer got lost.
+ */
+function useNights(people: readonly PersonWages[]) {
   const queries = useQueryClient()
   const [problem, setProblem] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  // What failed, until the month read anew says the same.
+  const [failed, setFailed] = useState<NightChange | null>(null)
+  const stands = ({ personId, nights, away }: NightChange) => {
+    const entered = people.find((each) => each.personId === personId)?.nights ?? []
 
-  async function change(personId: string, nights: readonly string[], away: boolean) {
+    return nights.every((night) => entered.includes(night) === away)
+  }
+
+  if (failed !== null && stands(failed)) {
+    setFailed(null)
+    setProblem(null)
+  }
+
+  async function change(personId: string, nights: readonly IsoDate[], away: boolean) {
+    const wanted = { personId, nights, away }
+    const already = stands(wanted)
+
     setBusy(true)
     setProblem(null)
+    setFailed(null)
 
     try {
       for (const night of nights) {
@@ -268,6 +294,7 @@ function useNights() {
       return true
     } catch (error) {
       setProblem(sentenceOf(error))
+      setFailed(already ? null : wanted)
 
       return false
     } finally {
@@ -278,7 +305,12 @@ function useNights() {
     }
   }
 
-  return { busy, problem, setProblem, change }
+  const say = (why: string | null) => {
+    setProblem(why)
+    setFailed(null)
+  }
+
+  return { busy, problem, say, change }
 }
 
 function Problem({ text }: { readonly text: string | null }) {
@@ -292,7 +324,7 @@ function Problem({ text }: { readonly text: string | null }) {
 /** The nights somebody spent away, each to take out again. */
 function Nights({ person }: { readonly person: PersonWages }) {
   const mayWrite = useMay('absence.write')
-  const { busy, problem, change } = useNights()
+  const { busy, problem, change } = useNights([person])
 
   return (
     <div>
@@ -328,6 +360,27 @@ function Nights({ person }: { readonly person: PersonWages }) {
   )
 }
 
+const isoDay = /^\d{4}-\d{2}-\d{2}$/
+
+/**
+ * The nights from an arrival to a departure as typed, at most one more than a
+ * month has. Null where one of the days is none: empty, or with a year of six
+ * digits, which a browser takes and nothing can reckon with.
+ */
+export function nightsBetween(from: string, until: string): readonly IsoDate[] | null {
+  if (!isoDay.test(from) || !isoDay.test(until)) {
+    return null
+  }
+
+  const nights: IsoDate[] = []
+
+  for (let on = from as IsoDate; on < until && nights.length <= 31; on = addDays(on, 1)) {
+    nights.push(on)
+  }
+
+  return nights
+}
+
 /** Enters the nights of a job away: the office knows them, the recorded time does not. */
 function EnterNights({
   people,
@@ -336,7 +389,9 @@ function EnterNights({
   readonly people: readonly PersonWages[]
   readonly month: string
 }) {
-  const { busy, problem, setProblem, change } = useNights()
+  const { busy, problem, say, change } = useNights(people)
+  // The night before the first belongs to the first as well.
+  const earliest = addDays(`${month}-01` as IsoDate, -1)
   const [person, setPerson] = useState('')
   const [from, setFrom] = useState('')
   const [until, setUntil] = useState('')
@@ -344,24 +399,19 @@ function EnterNights({
   async function add(event: FormEvent) {
     event.preventDefault()
 
-    const nights: string[] = []
-
-    for (
-      let on = from as IsoDate;
-      from !== '' && on < until && nights.length <= 31;
-      on = addDays(on, 1)
-    ) {
-      nights.push(on)
-    }
+    const nights = nightsBetween(from, until)
 
     if (person === '') {
-      setProblem('Bitte wählen, wer auswärts übernachtet hat.')
-    } else if (from === '' || until === '') {
-      setProblem('Bitte den Tag der Anreise und den der Abreise eintragen.')
+      say('Bitte wählen, wer auswärts übernachtet hat.')
+    } else if (nights === null) {
+      say('Bitte den Tag der Anreise und den der Abreise eintragen.')
     } else if (nights.length === 0) {
-      setProblem('Die Abreise muss nach der Anreise liegen.')
+      say('Die Abreise muss nach der Anreise liegen.')
     } else if (nights.length > 31) {
-      setProblem('Höchstens ein Monat auf einmal.')
+      say('Höchstens ein Monat auf einmal.')
+    } else if (!nights.some((night) => night >= earliest && night.slice(0, 7) <= month)) {
+      // They would be entered, and stand nowhere on this page.
+      say(`Diese Nächte liegen nicht im ${monthLabel(month)}. Bitte den Monat wechseln.`)
     } else if (!busy && (await change(person, nights, true))) {
       setFrom('')
       setUntil('')
@@ -370,7 +420,7 @@ function EnterNights({
 
   const typed = (set: (value: string) => void) => (value: string) => {
     set(value)
-    setProblem(null)
+    say(null)
   }
 
   return (
@@ -395,7 +445,7 @@ function EnterNights({
         <Field
           label="Anreise"
           type="date"
-          min={addDays(`${month}-01` as IsoDate, -1)}
+          min={earliest}
           value={from}
           disabled={busy}
           onChange={(event) => {

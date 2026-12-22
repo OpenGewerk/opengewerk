@@ -418,7 +418,7 @@ export async function setPayrollSettings(
       !samePayrollSettings(standing, input.seen as Partial<PayrollSettings> | null))
   ) {
     throw new PayrollRefused(
-      'Jemand hat das Lohnprogramm inzwischen geändert. Bitte die Seite neu laden und die eigene Änderung noch einmal eintragen.',
+      'Jemand hat das Lohnprogramm inzwischen geändert. Bitte die Angaben prüfen und noch einmal speichern.',
     )
   }
 
@@ -619,9 +619,9 @@ interface Worked {
 }
 
 /**
- * The time of a month that belongs to no file, or to one that had left before
- * it, by its account. A file deleted since has it where the month went out
- * with the person: nobody makes another one for it.
+ * The time of a month that belongs to no file, or lies before its first or after
+ * its last day, by its account. A file deleted since has it where the month went
+ * out with the person: nobody makes another one for it.
  */
 async function timeWithoutFile(
   tx: TenantTransaction,
@@ -637,7 +637,8 @@ async function timeWithoutFile(
        and not exists (select 1 from people p
                         where p.tenant_id = t.tenant_id and p.user_id = t.user_id
                           and case when p.deleted_at is null
-                                then p.left_on is null or p.left_on >= ${days.from}
+                                then (p.joined_on is null or p.joined_on <= (t.started_at at time zone 'Europe/Berlin')::date)
+                                 and (p.left_on is null or p.left_on >= (t.started_at at time zone 'Europe/Berlin')::date)
                                 else exists (select 1 from payroll_lines l
                                               where l.tenant_id = p.tenant_id and l.person_id = p.id
                                                 and l.for_month = ${days.from})
@@ -1285,7 +1286,9 @@ export async function setPayout(
     .where(own)
 
   if (seen !== (kept?.minutes ?? 0)) {
-    throw new PayrollRefused('Die Auszahlung wurde inzwischen geändert. Bitte die Seite neu laden.')
+    throw new PayrollRefused(
+      'Die Auszahlung wurde inzwischen geändert. Bitte prüfen und noch einmal eintragen.',
+    )
   }
 
   const paid = await tx
