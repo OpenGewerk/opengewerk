@@ -706,6 +706,46 @@ describe('what is not to be shown or not booked any more', () => {
     expect((await about('Rückzahlung Lang')).proposals).toEqual([])
   })
 
+  it('looks for a refund before its day only where a cancellation recorded it anew', async () => {
+    const received = async () => {
+      const id = newId<'payment'>()
+
+      await admin.query(
+        `insert into payments (id, tenant_id, customer_id, amount_cents, received_on, journal)
+           values ($1, $2, $3, 5500, '2026-11-20', 'outside')`,
+        [id, north.id, lang],
+      )
+
+      return id
+    }
+    const payment = await received()
+    const reasons = async () =>
+      (await about('Rückzahlung vorab')).proposals.map((each) => each.reason)
+
+    await admin.query(
+      `insert into payment_allocations (tenant_id, payment_id, kind, amount_cents, allocated_on)
+         values ($1, $2, 'refund', 5500, '2026-12-05')`,
+      [north.id, payment],
+    )
+    await send([{ on: '2026-11-24', cents: -5_500, purpose: 'Rückzahlung vorab' }])
+    // Entered by hand on a day of its own, which is no neighbour of the bank's.
+    expect(await reasons()).toEqual([])
+
+    for (const [on, found] of [
+      ['2026-12-04', []],
+      [
+        '2026-12-05',
+        ['Schon gebucht, durch ein Storno neu erfasst, nur der Betrag passt, bitte prüfen'],
+      ],
+    ] as const) {
+      await admin.query('update payments set reversed_on = $2, reversed_at = now() where id = $1', [
+        await received(),
+        on,
+      ])
+      expect(await reasons()).toEqual(found)
+    }
+  })
+
   it('says who was faster where two put the same payment to a transaction at once', async () => {
     const payment = newId<'payment'>()
 
