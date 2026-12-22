@@ -150,8 +150,10 @@ async function visitsOf(
     site_id: string
     on: IsoDate
     abroad: boolean
+    until: number
   }>(sql`
-    select distinct t.user_id, j.site_id, d."on" as "on", s.country <> 'DE' as abroad
+    select t.user_id, j.site_id, d."on" as "on", s.country <> 'DE' as abroad,
+           extract(epoch from max(coalesce(t.ended_at, t.started_at)))::float8 as until
       from time_entries t
       join jobs j on j.tenant_id = t.tenant_id and j.id = t.job_id
       join sites s on s.tenant_id = j.tenant_id and s.id = j.site_id
@@ -173,12 +175,13 @@ async function visitsOf(
        -- To the end of the week the month ends in: its days there count together.
        and t.started_at < ${until}::date + 8
        and not exists (select 1 from time_entries c
-                        where c.tenant_id = t.tenant_id and c.corrects_entry_id = t.id)`)
+                        where c.tenant_id = t.tenant_id and c.corrects_entry_id = t.id)
+     group by t.user_id, j.site_id, d."on", s.country`)
 
   for (const row of rows) {
     const visits = found.get(row.user_id) ?? []
 
-    visits.push({ siteId: row.site_id, on: row.on, abroad: row.abroad })
+    visits.push({ siteId: row.site_id, on: row.on, abroad: row.abroad, until: row.until })
     found.set(row.user_id, visits)
   }
 

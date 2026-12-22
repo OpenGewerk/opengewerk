@@ -1,4 +1,4 @@
-import type { IsoDate } from '@opengewerk/platform-domain'
+import { addDays, type IsoDate } from '@opengewerk/platform-domain'
 
 import {
   type PayrollKind,
@@ -32,6 +32,8 @@ export interface PayrollPerson {
   readonly personnelNumber: number | null
   readonly salaried: boolean
   readonly lines: readonly PayrollLine[]
+  /** The days off in any of its lines that no hours were agreed for, by `daysWithoutAgreedHours`. */
+  readonly withoutAgreedHours?: readonly IsoDate[]
   readonly corrections: readonly {
     readonly month: string
     /** How the person was paid in that month, which may not be as now. */
@@ -216,10 +218,32 @@ function clearedDays({
   return [...new Set(daysOf(lines))].filter((day) => !standing.has(day)).toSorted()
 }
 
+/** Days in words, those that follow each other as a span. */
+function spansOf(days: readonly IsoDate[]): string {
+  const spans: { from: IsoDate; to: IsoDate }[] = []
+
+  for (const day of days) {
+    const last = spans.at(-1)
+
+    if (last !== undefined && addDays(last.to, 1) === day) {
+      last.to = day
+    } else {
+      spans.push({ from: day, to: day })
+    }
+  }
+
+  return spans
+    .map(({ from, to }) =>
+      from === to ? germanDay(from) : `${germanDay(from)} bis ${germanDay(to)}`,
+    )
+    .join(', ')
+}
+
 /**
- * What the files of DATEV cannot say, and somebody has to: a kind of pay has
- * one share there, and the hours of two would go into one sum. And a day that
- * is none off any more, for Lohn und Gehalt.
+ * What somebody has to tell the payroll, because no file can. For every
+ * program: days off without agreed hours, and a number that changed. For
+ * DATEV: a kind of pay has one share there, and the hours of two would go into
+ * one sum. And a day that is none off any more, for Lohn und Gehalt.
  */
 export function payrollNotes(
   settings: PayrollSettings | null,
@@ -243,9 +267,17 @@ export function payrollNotes(
     }),
   )
 
+  const unagreed = people.flatMap(({ name, withoutAgreedHours = [] }) =>
+    withoutAgreedHours.length === 0
+      ? []
+      : [
+          `Für ${name} ist an diesen Tagen keine Arbeitszeit vereinbart: ${spansOf(withoutAgreedHours)}. Urlaub, Krankheit und Feiertage gehen dafür ohne Stunden hinaus. Bitte die Arbeitszeit bei „Mitarbeiter“ eintragen oder der Kanzlei die Stunden sagen.`,
+        ],
+  )
+
   // A table names every line with its share and its number, the rest is for DATEV.
   if (settings.program === 'csv') {
-    return renumbered
+    return [...unagreed, ...renumbered]
   }
 
   const cleared =
@@ -324,6 +356,7 @@ export function payrollNotes(
   }
 
   return [
+    ...unagreed,
     ...shared,
     ...cleared,
     ...renumbered,

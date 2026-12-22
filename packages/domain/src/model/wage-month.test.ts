@@ -585,6 +585,18 @@ describe('the days away', () => {
       ['2026-10-01', false, true, 0],
       ['2026-10-02', false, true, 0],
     ])
+
+    // Of two places on the last day, the one the work ended at.
+    const both = (home: number, abroad: number) =>
+      days([
+        { siteId: 's-9', on: day('2026-09-29'), abroad: true, until: abroad },
+        { siteId: 's-1', on: day('2026-09-29'), abroad: false, until: home },
+      ]).map((each) => each[2])
+
+    expect([both(2, 1), both(1, 2)]).toEqual([
+      [false, false],
+      [true, true],
+    ])
   })
 
   it('know the place of a night shift, and of a day without an entry between two nights', () => {

@@ -3,6 +3,7 @@ import {
   addDays,
   balanceOf,
   correctionOf,
+  daysWithoutAgreedHours,
   type IsoDate,
   isPayrollProgram,
   monthAfter,
@@ -322,7 +323,7 @@ export async function setPayrollPerson(
     number === null
       ? []
       : await tx
-          .select({ name: people.name })
+          .select({ name: people.name, leftOn: people.leftOn })
           .from(payrollPeople)
           .innerJoin(people, eq(people.id, payrollPeople.personId))
           .where(
@@ -330,7 +331,11 @@ export async function setPayrollPerson(
           )
 
   if (taken) {
-    throw new PayrollRefused(`Die Personalnummer ${String(number)} hat schon ${taken.name}.`)
+    // Who left long ago is not in the list any more, and keeps the number all the same.
+    const left =
+      taken.leftOn === null ? '' : `, ausgetreten am ${taken.leftOn.split('-').reverse().join('.')}`
+
+    throw new PayrollRefused(`Die Personalnummer ${String(number)} hat schon ${taken.name}${left}.`)
   }
 
   // Not said, the business is the first place of work: the careful answer for what stays free of tax.
@@ -400,9 +405,7 @@ const lineOf = (row: Kept & { readonly kind: PayrollLine['kind'] }): PayrollLine
   count: row.count,
 })
 
-type WorkedOut = PayrollMonthPerson & {
-  readonly corrections: PayrollPerson['corrections']
-}
+type WorkedOut = PayrollMonthPerson & Pick<PayrollPerson, 'corrections' | 'withoutAgreedHours'>
 
 interface Worked {
   readonly view: PayrollMonth
@@ -642,6 +645,11 @@ async function workedOut(tx: TenantTransaction, month: string, today: IsoDate): 
             .filter((each) => each.personId === member.personId && each.month <= days.from)
             .reduce((sum, each) => sum + each.minutes, 0)
 
+    const lines =
+      own === undefined
+        ? linesFor(month)
+        : linesIn(deliveredFor(month).filter((row) => row.exportId === own.id))
+
     found.push({
       personId: member.personId,
       name: member.name,
@@ -650,10 +658,11 @@ async function workedOut(tx: TenantTransaction, month: string, today: IsoDate): 
       businessIsFirstWorkplace: member.businessIsFirstWorkplace,
       balanceMinutes: balance,
       payoutMinutes: payoutOf(member.personId, month),
-      lines:
-        own === undefined
-          ? linesFor(month)
-          : linesIn(deliveredFor(month).filter((row) => row.exportId === own.id)),
+      lines,
+      withoutAgreedHours: daysWithoutAgreedHours(times.get(member.personId) ?? [], [
+        ...lines,
+        ...corrections.flatMap((each) => each.lines),
+      ]),
       corrections,
     })
   }
@@ -748,7 +757,7 @@ async function workedOut(tx: TenantTransaction, month: string, today: IsoDate): 
                   ? []
                   : payrollFiles(settings, month, listed).map((each) => each.name),
             },
-      people: listed.map((each) => ({
+      people: listed.map(({ withoutAgreedHours: _, ...each }) => ({
         ...each,
         corrections: each.corrections.map(({ month: of, lines }) => ({ month: of, lines })),
       })),
