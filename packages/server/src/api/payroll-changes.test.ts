@@ -851,10 +851,12 @@ describe('a sickness', () => {
     vi.setSystemTime(new Date('2027-01-09T10:00:00Z'))
     await of.out('2026-12')
 
-    const again = (await of.file('2026-12', 'LohnUndGehalt_17_2026-10_Nachtrag.txt')).join('\n')
-
-    expect(again).toContain(';1440;')
-    expect(again).not.toContain(';2440;')
+    // The leave is gone without a line of its own: the days off of the month are sent anew, and none is left.
+    expect(
+      (await of.file('2026-12', 'LohnUndGehalt_17_2026-10_Nachtrag.txt')).filter(
+        (line) => line !== '',
+      ),
+    ).toEqual(['28547;17;10/2026', '1001;;;1440;;;8,00;;;;;'])
   })
 
   it('on the one half of a day and leave on the other make one day', async () => {

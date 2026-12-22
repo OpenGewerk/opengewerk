@@ -328,6 +328,27 @@ function Nights({ person }: { readonly person: PersonWages }) {
   )
 }
 
+const isoDay = /^\d{4}-\d{2}-\d{2}$/
+
+/**
+ * The nights from an arrival to a departure as typed, at most one more than a
+ * month has. Null where one of the days is none: empty, or with a year of six
+ * digits, which a browser takes and nothing can reckon with.
+ */
+export function nightsBetween(from: string, until: string): readonly IsoDate[] | null {
+  if (!isoDay.test(from) || !isoDay.test(until)) {
+    return null
+  }
+
+  const nights: IsoDate[] = []
+
+  for (let on = from as IsoDate; on < until && nights.length <= 31; on = addDays(on, 1)) {
+    nights.push(on)
+  }
+
+  return nights
+}
+
 /** Enters the nights of a job away: the office knows them, the recorded time does not. */
 function EnterNights({
   people,
@@ -344,19 +365,11 @@ function EnterNights({
   async function add(event: FormEvent) {
     event.preventDefault()
 
-    const nights: string[] = []
-
-    for (
-      let on = from as IsoDate;
-      from !== '' && on < until && nights.length <= 31;
-      on = addDays(on, 1)
-    ) {
-      nights.push(on)
-    }
+    const nights = nightsBetween(from, until)
 
     if (person === '') {
       setProblem('Bitte wählen, wer auswärts übernachtet hat.')
-    } else if (from === '' || until === '') {
+    } else if (nights === null) {
       setProblem('Bitte den Tag der Anreise und den der Abreise eintragen.')
     } else if (nights.length === 0) {
       setProblem('Die Abreise muss nach der Anreise liegen.')

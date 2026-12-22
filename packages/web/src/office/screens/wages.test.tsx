@@ -7,7 +7,7 @@ import { InRouter } from '../../app/in-router.js'
 import { aTenantChoice } from '../../session/test-tenants.js'
 import type { WageMonth } from '../../session/wages.js'
 import { WageSupplementsScreen } from './wage-supplements.js'
-import { WagesScreen } from './wages.js'
+import { nightsBetween, WagesScreen } from './wages.js'
 
 /** The wages of a month and what the business pays on top (#347), on the screen. */
 
@@ -167,6 +167,10 @@ describe('the wages of a month', () => {
     await user.click(add)
     expect(screen.getByRole('alert').textContent).toBe('Die Abreise muss nach der Anreise liegen.')
     await user.clear(screen.getByLabelText('Abreise'))
+    await user.click(add)
+    expect(screen.getByRole('alert').textContent).toBe(
+      'Bitte den Tag der Anreise und den der Abreise eintragen.',
+    )
     await user.type(screen.getByLabelText('Abreise'), '2026-11-19')
     const read = payrollReads()
 
@@ -189,6 +193,15 @@ describe('the wages of a month', () => {
         '/wages/people/p-1/nights/2026-11-10',
       ])
     })
+  })
+
+  it('are none between days nobody can reckon with', () => {
+    expect(nightsBetween('2026-12-31', '2027-01-02')).toEqual(['2026-12-31', '2027-01-01'])
+    expect(nightsBetween('2026-11-18', '2026-11-18')).toEqual([])
+    // A browser takes a year of six digits.
+    expect(nightsBetween('202026-11-18', '202026-11-19')).toBeNull()
+    expect(nightsBetween('2026-11-18', '202026-11-19')).toBeNull()
+    expect(nightsBetween('', '2026-11-19')).toBeNull()
   })
 
   it('show the nights to whoever may only read them, and nothing to nobody else', async () => {

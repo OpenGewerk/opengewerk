@@ -43,6 +43,11 @@ function numberOf(text: string): number | null {
 const shown = (value: number | null | undefined) =>
   value === null || value === undefined ? '' : String(value)
 
+/** A field as it stands: what the server has now, unless something else was typed than it had. */
+const takenOver =
+  (before: number | null | undefined, now: number | null | undefined) => (typed: string) =>
+    typed === shown(before) ? shown(now) : typed
+
 function Said({ problem, saved }: { readonly problem: string | null; readonly saved: boolean }) {
   return problem !== null ? (
     <p role="alert" className="m-0 text-[13px] font-semibold text-conflict">
@@ -69,6 +74,26 @@ function ProgramForm({ setup }: { readonly setup: PayrollSetup }) {
   const [problem, setProblem] = useState<string | null>(null)
   const [saved, setSaved] = useState(false)
   const [busy, setBusy] = useState(false)
+  const [read, setRead] = useState(setup.settings)
+
+  // Somebody else saved meanwhile: what was not changed here is shown as it is now.
+  if (read !== setup.settings) {
+    const now = setup.settings
+
+    setRead(now)
+    setKept(now)
+    setProgram((was) => (was === (kept?.program ?? 'lodas') ? (now?.program ?? 'lodas') : was))
+    setAdviser(takenOver(kept?.adviserNumber, now?.adviserNumber))
+    setClient(takenOver(kept?.clientNumber, now?.clientNumber))
+    setTypes((was) =>
+      Object.fromEntries(
+        payrollKinds.map((kind) => [
+          kind,
+          takenOver(kept?.wageTypes[kind], now?.wageTypes[kind])(was[kind] ?? ''),
+        ]),
+      ),
+    )
+  }
 
   async function save(event: FormEvent) {
     event.preventDefault()
@@ -197,6 +222,26 @@ function PersonRow({ person }: { readonly person: PayrollMember }) {
   const [problem, setProblem] = useState<string | null>(null)
   const [saved, setSaved] = useState(false)
   const [busy, setBusy] = useState(false)
+  const [read, setRead] = useState(person)
+
+  // As in the form above. What was sent and never answered stays as it was typed.
+  if (read !== person) {
+    setRead(person)
+    setKept({
+      personnelNumber: person.personnelNumber,
+      salaried: person.salaried,
+      businessIsFirstWorkplace: person.businessIsFirstWorkplace,
+    })
+
+    if (kept.personnelNumber !== undefined) {
+      setNumber(takenOver(kept.personnelNumber, person.personnelNumber))
+    }
+
+    setSalaried((was) => (was === kept.salaried ? person.salaried : was))
+    setAtBusiness((was) =>
+      was === kept.businessIsFirstWorkplace ? person.businessIsFirstWorkplace : was,
+    )
+  }
 
   async function save(event: FormEvent) {
     event.preventDefault()

@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -611,6 +611,95 @@ describe('the numbers of the payroll program', () => {
     await user.click(row.getByRole('button', { name: 'Speichern' }))
     expect((await row.findByRole('status')).textContent).toBe('Gespeichert.')
     expect(sent().map((call) => call.body)).toEqual([{ salaried: true }, { salaried: false }])
+  })
+
+  it('of a person stay emptied where the answer to it got lost', async () => {
+    const person = { ...setup.people[0], personnelNumber: 7 }
+
+    answers.set('/payroll/settings', { ...setup, people: [person] })
+    shown(<PayrollSettingsScreen />)
+
+    const user = userEvent.setup()
+    const row = within(await screen.findByRole('form', { name: 'Jonas Monteur' }))
+    const number = row.getByLabelText<HTMLInputElement>('Personalnummer')
+
+    lost = true
+    await user.clear(number)
+    await user.click(row.getByRole('button', { name: 'Speichern' }))
+    await row.findByRole('alert')
+    lost = false
+    // It never arrived, and somebody else changed the pay meanwhile.
+    answers.set('/payroll/settings', { ...setup, people: [{ ...person, salaried: true }] })
+    await act(() => client.invalidateQueries())
+    await waitFor(() => {
+      expect(
+        row.getByRole<HTMLInputElement>('checkbox', { name: 'Gehalt statt Stundenlohn' }).checked,
+      ).toBe(true)
+    })
+    expect(number.value).toBe('')
+    await user.click(row.getByRole('button', { name: 'Speichern' }))
+    await row.findByRole('status')
+    expect(sent().map((call) => call.body)).toEqual([
+      { personnelNumber: null },
+      { personnelNumber: null },
+    ])
+  })
+
+  it('show what somebody else saved meanwhile, and keep what is typed here', async () => {
+    shown(<PayrollSettingsScreen />)
+
+    const user = userEvent.setup()
+    const field = (label: string) => screen.getByLabelText<HTMLInputElement>(label)
+    const row = within(await screen.findByRole('form', { name: 'Jonas Monteur' }))
+    const box = (name: string) => row.getByRole<HTMLInputElement>('checkbox', { name })
+    const now = {
+      program: 'lohn_und_gehalt',
+      adviserNumber: 30_000,
+      clientNumber: 17,
+      wageTypes: { work: 1_440 },
+    }
+
+    await user.clear(field('Beraternummer'))
+    await user.type(field('Beraternummer'), '4711')
+    await user.type(field('Urlaub'), '450')
+    await user.type(row.getByLabelText('Personalnummer'), '1001')
+    answers.set('/payroll/settings', {
+      settings: now,
+      people: [
+        {
+          ...setup.people[0],
+          personnelNumber: 7,
+          salaried: true,
+          businessIsFirstWorkplace: false,
+        },
+      ],
+    })
+    await act(() => client.invalidateQueries())
+    await waitFor(() => {
+      expect(box('Gehalt statt Stundenlohn').checked).toBe(true)
+    })
+    expect(box('Erste Tätigkeitsstätte ist der Betrieb').checked).toBe(false)
+    expect(
+      ['Programm', 'Beraternummer', 'Mandantennummer', 'Arbeitszeit', 'Urlaub'].map(
+        (label) => field(label).value,
+      ),
+    ).toEqual(['lohn_und_gehalt', '4711', '17', '1440', '450'])
+    expect(row.getByLabelText<HTMLInputElement>('Personalnummer').value).toBe('1001')
+
+    // Saved over what is there now, with the changes made here alone.
+    await user.click(row.getByRole('button', { name: 'Speichern' }))
+    await waitFor(() => {
+      expect(sent().map((call) => call.body)).toEqual([{ personnelNumber: 1_001 }])
+    })
+    await user.click(screen.getAllByRole('button', { name: 'Speichern' })[0] as HTMLElement)
+    await waitFor(() => {
+      expect(sent()[1]?.body).toEqual({
+        ...now,
+        adviserNumber: 4_711,
+        wageTypes: { work: 1_440, vacation: 450 },
+        seen: now,
+      })
+    })
   })
 
   it('that a table does not show keep no table from being saved', async () => {
