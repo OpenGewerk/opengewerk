@@ -24,6 +24,7 @@ import {
   wageMonth,
   wagesKey,
 } from '../../session/wages.js'
+import { FromBefore, missing } from '../from-before.js'
 import { monthLabel, PayrollPanel } from './payroll-panel.js'
 import { sentenceOf } from './received-invoices.js'
 
@@ -82,12 +83,17 @@ export function WagesScreen() {
       />
       {!mayRead ? (
         <Empty>Die Lohnvorbereitung kommt aus den Arbeitszeiten aller Mitarbeiter.</Empty>
-      ) : asked.isPending ? (
-        <p className="m-0 text-[13px] text-ink-muted">Wird geladen.</p>
-      ) : asked.isError ? (
-        <Empty>{sentenceOf(asked.error)}</Empty>
+      ) : asked.data === undefined || missing(asked) ? (
+        asked.isError ? (
+          <Empty>{sentenceOf(asked.error)}</Empty>
+        ) : (
+          <p className="m-0 text-[13px] text-ink-muted">Wird geladen.</p>
+        )
       ) : (
-        <Month key={month} view={asked.data} />
+        <>
+          <FromBefore asked={asked} />
+          <Month key={month} view={asked.data} />
+        </>
       )}
     </Screen>
   )

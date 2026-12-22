@@ -278,8 +278,9 @@ export async function wageMonth(
           and(
             inArray(timeEntries.userId, userIds),
             isNull(timeEntries.deletedAt),
-            gte(timeEntries.startedAt, sql`${addDays(days.from, -2)}::date`),
-            lt(timeEntries.startedAt, sql`${addDays(days.to, 2)}::date`),
+            // A shift over midnight counts for one of its days by what the days beside it have.
+            gte(timeEntries.startedAt, sql`${addDays(days.from, -3)}::date`),
+            lt(timeEntries.startedAt, sql`${addDays(days.to, 3)}::date`),
           ),
         )) {
     const { userId, emergencyAt, corrected, federalState, postalCode, country, ...entry } = row

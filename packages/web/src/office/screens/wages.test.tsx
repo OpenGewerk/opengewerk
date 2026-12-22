@@ -248,6 +248,41 @@ describe('the wages of a month', () => {
     expect((await screen.findByRole('alert')).textContent).toContain('Verbindung')
   })
 
+  it('stay with what is typed where the month does not load anew', async () => {
+    signedInAs(['time.read', 'absence.write'])
+    shown(<WagesScreen />)
+
+    const user = userEvent.setup()
+    const field = await screen.findByLabelText('Anreise')
+    const answered = globalThis.fetch
+
+    await user.selectOptions(screen.getByLabelText('Person'), 'Lena Planung')
+    await user.type(field, '2026-11-17')
+    await user.type(screen.getByLabelText('Abreise'), '2026-11-19')
+    vi.stubGlobal('fetch', () => Promise.reject(new TypeError('Failed to fetch')))
+    await user.click(screen.getByRole('button', { name: 'Eintragen' }))
+
+    // The night did not arrive, and nor did the month asked for after it.
+    const [again] = await screen.findAllByRole('button', { name: 'Noch einmal laden' })
+
+    expect(screen.getByLabelText('Anreise')).toBe(field)
+    expect(field).toHaveProperty('value', '2026-11-17')
+    expect(screen.getByRole('alert').textContent).toContain('Verbindung')
+    vi.stubGlobal('fetch', answered)
+    await user.click(again as HTMLElement)
+    await waitFor(() => {
+      expect(client.getQueryState(['wages', '2026-11'])?.status).toBe('success')
+    })
+    expect(screen.getByLabelText('Anreise')).toBe(field)
+
+    // Whom the server refuses it now sees nothing of it any more.
+    answers.delete('/wages/2026-11')
+    await act(() => client.invalidateQueries())
+    await waitFor(() => {
+      expect(screen.queryByLabelText('Anreise')).toBeNull()
+    })
+  })
+
   it('are entered where the month shows them, and not without a word in another', async () => {
     signedInAs(['time.read', 'absence.write'])
     shown(<WagesScreen />)

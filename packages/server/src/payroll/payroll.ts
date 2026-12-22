@@ -694,6 +694,11 @@ async function workedOut(tx: TenantTransaction, month: string, today: IsoDate): 
     wages.set(each, await wageMonth(tx, each, visits))
   }
 
+  /** As a month was worked out: one that went out keeps the answer it went out with. */
+  const firstWorkplaceIn = (personId: string, of: string): boolean =>
+    wages.get(of)?.people.find((each) => each.personId === personId)?.businessIsFirstWorkplace ??
+    members.find((each) => each.personId === personId)?.businessIsFirstWorkplace ??
+    true
   const found: WorkedOut[] = []
 
   for (const member of members) {
@@ -864,7 +869,7 @@ async function workedOut(tx: TenantTransaction, month: string, today: IsoDate): 
       name: member.name,
       personnelNumber: (ownRow ?? member).personnelNumber,
       salaried: salariedIn(month),
-      businessIsFirstWorkplace: member.businessIsFirstWorkplace,
+      businessIsFirstWorkplace: firstWorkplaceIn(member.personId, month),
       balanceMinutes: balance,
       payoutMinutes: payoutOf(member.personId, month),
       lines,
@@ -951,10 +956,7 @@ async function workedOut(tx: TenantTransaction, month: string, today: IsoDate): 
   return {
     settings,
     people: listed,
-    firstWorkplaceIn: (personId, of) =>
-      wages.get(of)?.people.find((each) => each.personId === personId)?.businessIsFirstWorkplace ??
-      members.find((each) => each.personId === personId)?.businessIsFirstWorkplace ??
-      true,
+    firstWorkplaceIn,
     here,
     view: {
       month,
