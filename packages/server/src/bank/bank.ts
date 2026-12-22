@@ -325,14 +325,22 @@ async function recordedSince(
 ): Promise<RecordedOnBank[]> {
   const free = (column: string, id: typeof payments.id | typeof paymentAllocations.id) =>
     sql`not exists (select 1 from bank_links l where l.${sql.raw(column)} = ${id})`
-  const shownName = sql<string>`case when ${customers.deletedAt} is null and ${notRestricted(customers.id)} then ${customers.name}
-    else ${hiddenName} end`
+  // Null for whom the name is not to be used, not even to compare it (Art. 18 DSGVO).
+  const usableName = sql<
+    string | null
+  >`case when ${customers.deletedAt} is null and ${notRestricted(customers.id)} then ${customers.name} end`
+  const shownName = sql<string>`coalesce(${usableName}, ${hiddenName})`
   const received = await tx
     .select({
       id: payments.id,
       on: payments.receivedOn,
       cents: payments.amountCents,
       label: shownName,
+      partner: payments.customerId,
+      partnerName: usableName,
+      numbers: sql<string[]>`array(
+        select d.number from payment_allocations a join documents d on d.id = a.document_id
+         where a.payment_id = ${payments.id} and a.kind = 'invoice' and d.number is not null)`,
     })
     .from(payments)
     .innerJoin(customers, eq(customers.id, payments.customerId))
@@ -350,6 +358,8 @@ async function recordedSince(
       on: paymentAllocations.allocatedOn,
       cents: paymentAllocations.amountCents,
       label: shownName,
+      partner: payments.customerId,
+      partnerName: usableName,
     })
     .from(paymentAllocations)
     .innerJoin(payments, eq(payments.id, paymentAllocations.paymentId))
@@ -411,6 +421,9 @@ async function recordedSince(
       on: row.on as IsoDate,
       amountCents: row.cents,
       label: row.label,
+      partner: row.partner,
+      partnerName: row.partnerName,
+      numbers: row.numbers,
     })),
     ...refunds.map((row) => ({
       kind: 'refund' as const,
@@ -418,6 +431,9 @@ async function recordedSince(
       on: row.on as IsoDate,
       amountCents: -row.cents,
       label: row.label,
+      partner: row.partner,
+      partnerName: row.partnerName,
+      numbers: [],
     })),
     ...paid.map((row) => ({
       kind: 'incoming_payment' as const,
@@ -425,6 +441,9 @@ async function recordedSince(
       on: row.on as IsoDate,
       amountCents: row.creditNote ? row.cents : -row.cents,
       label: `${row.number}, ${row.label}`,
+      partner: row.label,
+      partnerName: row.label,
+      numbers: [row.number],
     })),
     ...entries.map((row) => ({
       kind: 'entry' as const,
@@ -432,6 +451,9 @@ async function recordedSince(
       on: row.on as IsoDate,
       amountCents: Number(row.cents),
       label: row.label,
+      partner: null,
+      partnerName: null,
+      numbers: [],
     })),
   ]
 }
@@ -765,7 +787,8 @@ async function cashSettledBy(
   tx: TenantTransaction,
   chart: Chart,
   row: { readonly bookedOn: IsoDate; readonly openCents: number },
-  entryId: string,
+  /** Its own day tells the account: that of the bank may lie before the chart begins. */
+  entry: { readonly id: string; readonly on: IsoDate },
   asked?: unknown,
 ): Promise<string | null> {
   const [inTransit] = await tx
@@ -773,8 +796,8 @@ async function cashSettledBy(
     .from(journalLines)
     .where(
       and(
-        eq(journalLines.entryId, entryId as never),
-        eq(journalLines.account, accountFor(chart, 'transit', row.bookedOn).number),
+        eq(journalLines.entryId, entry.id as never),
+        eq(journalLines.account, accountFor(chart, 'transit', entry.on).number),
       ),
     )
     .limit(1)
@@ -786,7 +809,7 @@ async function cashSettledBy(
           await cashSince(tx, addDays(row.bookedOn, -10)),
         )
 
-  if (asked === undefined) {
+  if (asked === undefined || asked === null) {
     return lines[0]?.id ?? null
   }
 
@@ -856,7 +879,13 @@ export async function bookOnAccount(
 
     // Asked after the booking, which waits for everybody who books in this
     // business: of two who settle one line at the same moment, one is told.
-    const cashEntryId = await cashSettledBy(tx, chart, row, entry.id, input.cashEntryId)
+    const cashEntryId = await cashSettledBy(
+      tx,
+      chart,
+      row,
+      { id: entry.id, on: bookedOn },
+      input.cashEntryId,
+    )
 
     await link(tx, tenantId, row.id, row.openCents, { journalEntryId: entry.id, cashEntryId }, true)
   } catch (error) {
@@ -870,7 +899,10 @@ export async function bookOnAccount(
   if (input.remember !== undefined && input.remember !== null && input.remember !== '') {
     const contains = typeof input.remember === 'string' ? input.remember.trim() : ''
 
-    if (contains.length < 3 || contains.length > 100) {
+    // Counted as the database does, whatever the characters.
+    const long = [...contains].length
+
+    if (long < 3 || long > 100) {
       throw new BankRefused('Woran die Regel den Umsatz erkennt, hat 3 bis 100 Zeichen.')
     }
 
@@ -920,7 +952,7 @@ export async function linkRecorded(
           ? { incomingPaymentId: found.id }
           : {
               journalEntryId: found.id,
-              cashEntryId: await cashSettledBy(tx, chart, row, found.id),
+              cashEntryId: await cashSettledBy(tx, chart, row, found),
             },
     false,
   ).catch((error: unknown) => {

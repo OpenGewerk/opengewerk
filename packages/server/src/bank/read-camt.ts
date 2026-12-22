@@ -125,7 +125,14 @@ function purposeOf(details: Part, entry: Said): string {
     .filter((each) => each !== '')
     .join(' ')
 
-  return inOneLine(said === '' ? (details.text('AddtlTxInf') ?? entry.about) : said, 1_000)
+  if (said !== '') {
+    return inOneLine(said, 1_000)
+  }
+
+  const told = details.text('AddtlTxInf')
+
+  // What the entry says is cut already, once for all of its details.
+  return told === null ? entry.about : inOneLine(told, 1_000)
 }
 
 /** What banks write where they have no number for a transaction. */
@@ -195,7 +202,23 @@ interface ToldEntry {
 
 const nothingTold: ToldEntry = { said: null, transactions: [] }
 
-function entryOf(entry: Part): ToldEntry {
+/** How many transactions a file may still tell, for all of its statements together. */
+interface Room {
+  transactions: number
+}
+
+/** Takes room for transactions before they are built: an upload that is refused costs no more than its reading. */
+function takeRoom(room: Room, transactions: number): void {
+  room.transactions -= transactions
+
+  if (room.transactions < 0) {
+    throw new UnreadableStatement(
+      'Die Datei enthält mehr als 50.000 Umsätze. Bitte einen kürzeren Zeitraum herunterladen.',
+    )
+  }
+}
+
+function entryOf(entry: Part, room: Room): ToldEntry {
   // What is only announced is not on the account yet.
   if (entry.text('Sts') !== 'BOOK') {
     return nothingTold
@@ -251,6 +274,8 @@ function entryOf(entry: Part): ToldEntry {
     return nothingTold
   }
 
+  takeRoom(room, splits ? details.length : 1)
+
   const told = (transactions: readonly ToldTransaction[]): ToldEntry => ({
     said: said.reference === null ? null : JSON.stringify([bookedOn, cents, said.reference]),
     transactions,
@@ -287,7 +312,7 @@ interface ToldStatement {
   readonly transactions: readonly Omit<ReadTransaction, 'statement'>[]
 }
 
-function statementsOf(root: Part): ToldStatement[] {
+function statementsOf(root: Part, room: Room): ToldStatement[] {
   const reports = [
     ...root.all('BkToCstmrStmt').flatMap((each) => each.all('Stmt')),
     ...root.all('BkToCstmrAcctRpt').flatMap((each) => each.all('Rpt')),
@@ -307,12 +332,12 @@ function statementsOf(root: Part): ToldStatement[] {
     return {
       iban,
       bank: lineOrNull(report.text('Acct', 'Svcr', 'FinInstnId', 'Nm'), 80),
-      transactions: counted(report.all('Ntry').map(entryOf)),
+      transactions: counted(report.all('Ntry').map((entry) => entryOf(entry, room))),
     }
   })
 }
 
-function readXml(bytes: Uint8Array, budget: TagBudget): ToldStatement[] {
+function readXml(bytes: Uint8Array, budget: TagBudget, room: Room): ToldStatement[] {
   try {
     return withInvoiceXml(
       bytes,
@@ -323,7 +348,7 @@ function readXml(bytes: Uint8Array, budget: TagBudget): ToldStatement[] {
           throw new UnreadableStatement(noStatement)
         }
 
-        return statementsOf(new Part(element, new Set([namespace])))
+        return statementsOf(new Part(element, new Set([namespace])), room)
       },
       budget,
     )
@@ -370,20 +395,12 @@ export function readStatements(bytes: Uint8Array): readonly ReadStatement[] {
 
   const byAccount = new Map<string, { bank: string | null; transactions: ReadTransaction[] }>()
   const budget: TagBudget = { tags: mostTags }
-  let count = 0
+  const room: Room = { transactions: mostTransactions }
   let read = 0
 
   for (const document of documents) {
-    for (const statement of readXml(document, budget)) {
+    for (const statement of readXml(document, budget, room)) {
       const account = byAccount.get(statement.iban) ?? { bank: statement.bank, transactions: [] }
-
-      count += statement.transactions.length
-
-      if (count > mostTransactions) {
-        throw new UnreadableStatement(
-          'Die Datei enthält mehr als 50.000 Umsätze. Bitte einen kürzeren Zeitraum herunterladen.',
-        )
-      }
 
       read += 1
 

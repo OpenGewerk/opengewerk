@@ -7,6 +7,7 @@ import {
   namesNumber,
   type OpenPayable,
   type OpenReceivable,
+  type RecordedOnBank,
   sameName,
 } from './bank.js'
 
@@ -29,6 +30,17 @@ const payable = (number: string, openCents: number, change: Partial<OpenPayable>
   creditNote: false,
   openCents,
   discountOn: () => 0,
+  ...change,
+})
+const recorded = (id: string, change: Partial<RecordedOnBank> = {}): RecordedOnBank => ({
+  kind: 'payment',
+  id,
+  on: day('2026-11-17'),
+  amountCents: 10_000,
+  label: 'Familie Berg',
+  partner: 'c-berg',
+  partnerName: 'Familie Berg',
+  numbers: [],
   ...change,
 })
 const nothing = {
@@ -295,32 +307,125 @@ describe('money that went out', () => {
 
 describe('what is booked already', () => {
   it('is not booked again: the payment somebody entered comes first', () => {
-    const recorded = [
-      {
-        kind: 'payment' as const,
-        id: 'p-1',
-        on: day('2026-11-17'),
-        amountCents: 10_000,
-        label: 'Familie Berg',
-      },
-      {
-        kind: 'payment' as const,
-        id: 'p-2',
-        on: day('2026-11-01'),
-        amountCents: 10_000,
-        label: 'Familie Berg',
-      },
-    ]
+    const known = [recorded('p-1'), recorded('p-2', { on: day('2026-11-01') })]
     const found = bankProposals(came(10_000, 'RE-2026-0042'), {
       ...nothing,
-      recorded,
+      recorded: known,
       receivables: [receivable('RE-2026-0042', 10_000)],
     })
 
-    expect(found.map((each) => each.kind)).toEqual(['recorded', 'receivables'])
+    // On their account so far, and the bank names an open invoice of theirs.
+    expect(found.map((each) => [each.kind, each.exact])).toEqual([
+      ['recorded', true],
+      ['receivables', true],
+    ])
     expect(found[0]).toMatchObject({ recorded: { id: 'p-1' } })
     // The same amount the other way is another thing.
-    expect(bankProposals(came(-10_000, ''), { ...nothing, recorded })).toEqual([])
+    expect(bankProposals(came(-10_000, ''), { ...nothing, recorded: known })).toEqual([])
+  })
+
+  it('is for certain where the bank names its partner or its invoice, and else asks for a look', () => {
+    const told = (purpose: string, name: string | null, change: Partial<RecordedOnBank> = {}) =>
+      bankProposals(came(10_000, purpose, name), {
+        ...nothing,
+        recorded: [recorded('p-1', change)],
+      }).map((each) => [each.exact, each.reason])
+    const certain = [[true, 'Schon gebucht, Betrag und Tag passen']]
+    const unsure = [[false, 'Schon gebucht, nur Betrag und Tag passen, bitte prüfen']]
+
+    expect(told('Danke', 'Thomas Berg')).toEqual(certain)
+    expect(told('RE-2026- 0042', 'Sabine Lang', { numbers: ['RE-2026-0042'] })).toEqual(certain)
+    expect(told('Danke', 'Sabine Lang')).toEqual(unsure)
+    expect(told('Danke', null)).toEqual(unsure)
+    // Whose name is not to be used is compared with nobody.
+    expect(told('Danke', 'Thomas Berg', { partnerName: null })).toEqual(unsure)
+    // A booking by hand has nobody to compare.
+    expect(
+      told('Danke', 'Sabine Lang', { kind: 'entry', partner: null, partnerName: null }),
+    ).toEqual(certain)
+  })
+
+  it('stands behind the invoice of somebody else the bank names', () => {
+    const order = (change: Partial<RecordedOnBank>, purpose: string, name: string | null = null) =>
+      bankProposals(came(10_000, purpose, name), {
+        ...nothing,
+        recorded: [recorded('p-1', change)],
+        receivables: [
+          receivable('RE-2026-0002', 10_000, {
+            customerId: 'c-lang',
+            customerName: 'Familie Lang',
+          }),
+        ],
+        cash: [{ id: 'k-1', number: 1, on: day('2026-11-20'), amountCents: 10_000 }],
+      }).map((each) => [each.kind, each.exact])
+    const last = [
+      ['receivables', true],
+      ['account', true],
+      ['recorded', false],
+    ]
+
+    expect(order({}, 'Rechnung RE-2026-0002', 'Sabine Lang')).toEqual(last)
+    expect(order({}, 'Danke', 'Sabine Lang')).toEqual(last)
+    // A booking by hand comes before cash, so that it is not booked again.
+    expect(
+      order({ kind: 'entry', partner: null, partnerName: null }, 'Rechnung RE-2026-0002'),
+    ).toEqual([
+      ['receivables', true],
+      ['recorded', true],
+      ['account', true],
+    ])
+    // The amount alone speaks for the invoice, and the day as well for the payment.
+    expect(order({}, 'Danke', 'Otto Krause')).toEqual([
+      ['account', true],
+      ['recorded', false],
+      ['receivables', false],
+    ])
+  })
+
+  it('stands behind another invoice of the same customer the bank names', () => {
+    const order = (numbers: readonly string[], openCents = 10_000) =>
+      bankProposals(came(10_000, 'RE-2026-0043', 'Thomas Berg'), {
+        ...nothing,
+        recorded: [recorded('p-1', { numbers })],
+        receivables: [receivable('RE-2026-0043', openCents)],
+      }).map((each) => [each.kind, each.exact, each.reason])
+    const named = 'Rechnung RE-2026-0043 im Verwendungszweck, '
+
+    expect(order(['RE-2026-0042'])).toEqual([
+      ['receivables', true, `${named}der Betrag stimmt`],
+      ['recorded', false, 'Schon gebucht für eine andere Rechnung, bitte prüfen'],
+    ])
+    // Paid in part before the statement came: the bank names just that one.
+    expect(order(['RE-2026-0043'])[0]).toEqual([
+      'recorded',
+      true,
+      'Schon gebucht, Betrag und Tag passen',
+    ])
+    // Named, and another amount: the payment on their account is the likelier one.
+    expect(order(['RE-2026-0042'], 12_000)[0]?.slice(0, 2)).toEqual(['recorded', true])
+  })
+
+  it('is the payment to a supplier the bank names, not that to another', () => {
+    const paid = recorded('i-1', {
+      kind: 'incoming_payment',
+      amountCents: -10_000,
+      label: 'RG-88123, Großhandel Nord',
+      partner: 'Großhandel Nord',
+      partnerName: 'Großhandel Nord',
+      numbers: ['RG-88123'],
+    })
+    const kinds = (purpose: string) =>
+      bankProposals(came(-10_000, purpose), {
+        ...nothing,
+        recorded: [paid],
+        payables: [payable('ER-5005', 10_000)],
+      }).map((each) => [each.kind, each.exact])
+
+    expect(kinds('RG-88123')[0]).toEqual(['recorded', true])
+    expect(kinds('ER-5005')).toEqual([
+      ['payables', true],
+      ['recorded', false],
+    ])
   })
 
   it('is cash on its way, which the cash book left in transit', () => {

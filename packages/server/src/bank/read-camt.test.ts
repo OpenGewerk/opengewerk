@@ -178,6 +178,28 @@ describe('a statement', () => {
     expect(found[399]?.purpose).toHaveLength(1_000)
   }, 5_000)
 
+  it('has no more than 50,000, counted over all of its entries and files', async () => {
+    const batch = (count: number): CamtEntry => ({
+      on: '2026-11-20',
+      cents: count,
+      parts: Array.from({ length: count }, () => ({ cents: 1 })),
+    })
+    const file = (...counts: readonly number[]) => bytes(camtStatement(iban, counts.map(batch)))
+    const packed = await zipBytes(
+      [30_000, 20_001].map((count) => ({
+        name: `${String(count)}.xml`,
+        bytes: () => Promise.resolve(file(count)),
+      })),
+      { time: 0, date: 33 },
+    )
+
+    expect(readStatements(file(30_000, 20_000))[0]?.transactions).toHaveLength(50_000)
+
+    for (const many of [file(50_001), file(30_000, 20_001), packed]) {
+      expect(() => readStatements(many)).toThrow(/mehr als 50\.000 Umsätze/)
+    }
+  })
+
   it('leaves out what is only announced', () => {
     expect(
       read([{ ...came, cents: 700, status: 'PDNG' }, came]).map((each) => each.amountCents),

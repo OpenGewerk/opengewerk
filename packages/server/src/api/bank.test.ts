@@ -367,6 +367,9 @@ describe('a statement', () => {
     expect((await sum('S-4'))[1]).toBe(30_000)
     // The same number on another day, or for another amount, is another booking.
     expect(await send([batch('S-1', '2026-11-18')])).toEqual({ added: 1, known: 0 })
+    expect(await sum('S-1')).toEqual([2, 60_000])
+    expect(await send([{ ...first, cents: 40_000 }])).toEqual({ added: 1, known: 0 })
+    expect(await sum('S-1')).toEqual([3, 100_000])
   })
 
   it('brings nothing where nothing moved, and is refused where it is something else', async () => {
@@ -539,6 +542,41 @@ describe('money that came in', () => {
     await call('delete', `/bank/transactions/${row.id}/links/${link?.id ?? ''}`, 204)
     expect((await about('Schon erfasst')).openCents).toBe(8_330)
   })
+
+  it('goes on the invoice it names, not to what somebody else paid in the same week', async () => {
+    const [paid, open] = [await issued(berg, 11_100), await issued(lang, 11_100)]
+
+    await call(
+      'post',
+      '/payments',
+      201,
+      {
+        customerId: berg,
+        amountCents: 13_209,
+        receivedOn: '2026-11-18',
+        shares: [{ documentId: paid.id, amountCents: 13_209 }],
+      },
+      owner,
+    )
+    await send([
+      { on: '2026-11-20', cents: 13_209, name: 'Sabine Lang', purpose: `Rechnung ${open.number}` },
+      { on: '2026-11-19', cents: 13_209, name: 'Unbekannt', purpose: `Zu ${paid.number}` },
+    ])
+
+    const proposed = async (text: string) =>
+      (await about(text)).proposals.map((each) => [
+        each.kind,
+        each.exact,
+        each.kind === 'recorded' ? each.recorded.label : '',
+      ])
+
+    expect(await proposed(`Rechnung ${open.number}`)).toEqual([
+      ['receivables', true, ''],
+      ['recorded', false, 'Familie Berg'],
+    ])
+    // Known by the invoice that was paid, whoever the bank says it came from.
+    expect((await proposed(`Zu ${paid.number}`))[0]).toEqual(['recorded', true, 'Familie Berg'])
+  })
 })
 
 describe('what is not to be shown or not booked any more', () => {
@@ -589,13 +627,16 @@ describe('what is not to be shown or not booked any more', () => {
          values ($1, $2, 7700, '2026-11-20', 'outside')`,
       [north.id, id],
     )
-    await send([{ on: '2026-11-20', cents: 7_700, purpose: 'Vor dem Auszug' }])
+    await send([
+      { on: '2026-11-20', cents: 7_700, name: 'Ute Verborgen', purpose: 'Vor dem Auszug' },
+    ])
     expect((await about('Vor dem Auszug')).proposals).toMatchObject([
-      { kind: 'recorded', recorded: { label: 'Familie Verborgen' } },
+      { kind: 'recorded', recorded: { label: 'Familie Verborgen' }, exact: true },
     ])
     await admin.query('update customers set deleted_at = now() where id = $1', [id])
+    // Nor is their name compared with that of the bank any more.
     expect((await about('Vor dem Auszug')).proposals).toMatchObject([
-      { kind: 'recorded', recorded: { label: 'gesperrter oder gelöschter Kunde' } },
+      { kind: 'recorded', recorded: { label: 'gesperrter oder gelöschter Kunde' }, exact: false },
     ])
   })
 
@@ -786,6 +827,69 @@ describe('money that went out', () => {
 
     await call('delete', `/bank/rules/${rules[0]?.id ?? ''}`, 204)
     expect((await about('DEZEMBER')).proposals).toEqual([])
+    // Two characters are two, also where a computer counts one of them double.
+    expect(
+      await call('post', `/bank/transactions/${(await about('DEZEMBER')).id}/booking`, 422, {
+        account: '4970',
+        text: 'Kontoführung',
+        remember: '😀a',
+      }),
+    ).toMatchObject({ message: expect.stringContaining('3 bis 100 Zeichen') as string })
+  })
+
+  it('goes on an account, or to a booking by hand, from before the chart of accounts begins', async () => {
+    const before = await balance('4970')
+
+    await send([
+      { on: '2023-12-29', cents: -1_230, purpose: 'Gebühr aus dem alten Jahr' },
+      { on: '2023-12-28', cents: 45_600, purpose: 'Umbuchung aus dem alten Jahr' },
+      { on: '2023-12-30', cents: -780, purpose: 'Von Hand aus dem alten Jahr' },
+    ])
+
+    for (const [text, account] of [
+      ['Gebühr aus', '4970'],
+      ['Umbuchung aus', '1360'],
+    ] as const) {
+      const { id } = await about(text)
+
+      // None of the lines of the cash book is asked for, which is no line that is gone.
+      await call('post', `/bank/transactions/${id}/booking`, 204, {
+        account,
+        text,
+        cashEntryId: null,
+      })
+      expect((await about(text)).openCents).toBe(0)
+    }
+
+    expect(await balance('4970')).toBe(before + 1_230)
+
+    await call(
+      'post',
+      '/journal/manual',
+      201,
+      {
+        bookedOn: '2024-01-02',
+        text: 'Gebühr von Hand',
+        chart: 'skr03',
+        lines: [
+          { account: '4970', side: 'debit', amountCents: 780 },
+          { account: '1200', side: 'credit', amountCents: 780 },
+        ],
+      },
+      owner,
+    )
+
+    const row = await about('Von Hand aus')
+    const [proposal] = row.proposals
+
+    expect(proposal).toMatchObject({ kind: 'recorded', recorded: { label: 'Gebühr von Hand' } })
+    await call(
+      'post',
+      `/bank/transactions/${row.id}/links`,
+      204,
+      (proposal as Extract<BankProposal, { kind: 'recorded' }>).recorded,
+    )
+    expect((await about('Von Hand aus')).openCents).toBe(0)
   })
 
   it('counts in the year the money moved, also once its month is closed (#341)', async () => {

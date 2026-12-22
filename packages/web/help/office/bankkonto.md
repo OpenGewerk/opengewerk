@@ -13,7 +13,7 @@ Hier stehen die Umsätze der Bankkonten. Zu jedem macht OpenGewerk einen Vorschl
 - Überschneiden sich zwei Auszüge, kommt ein Umsatz nur einmal hinein. OpenGewerk erkennt ihn an der Nummer, die ihm die Bank gegeben hat. Fehlt sie, zählen Tag, Betrag, Name und Verwendungszweck: Schreibt die Bank später etwas anderes dazu, steht der Umsatz zweimal da, bitte dann einen davon „Ohne Buchung“ stellen. Zwei ganz gleiche Umsätze eines Tages in zwei Dateien zählen ohne Nummer als einer.
 - Nennt ein Auszug eine Sammelbuchung als Ganzes und ein anderer ihre einzelnen Teile, bleibt stehen, was zuerst eingelesen wurde.
 - Ein Vorschlag kommt zustande, wenn die Rechnungsnummer im Verwendungszweck steht, wenn Name und Betrag passen oder wenn eine Regel greift. Steht „bitte prüfen“ dabei, passt nur der Betrag.
-- **Schon gebucht:** Hat jemand die Zahlung vorher von Hand erfasst, schlägt OpenGewerk vor, den Umsatz nur zuzuordnen. So wird nichts doppelt gebucht.
+- **Schon gebucht:** Hat jemand die Zahlung vorher von Hand erfasst, schlägt OpenGewerk vor, den Umsatz nur zuzuordnen. So wird nichts doppelt gebucht. Nennt die Bank dabei weder den Kunden noch die Rechnung, steht „bitte prüfen“ dabei, denn zwei Kunden können in derselben Woche denselben Betrag überweisen.
 - **Von Hand buchen** geht auf eine offene Rechnung oder auf ein Konto, etwa für Bankgebühren, Steuern oder Privatentnahmen. Mit „Beim nächsten Mal genauso vorschlagen“ wird daraus eine Regel.
 - Was Umsatzsteuer enthält, gehört zuerst unter [Eingangsrechnungen](/eingangsrechnungen). Danach passt der Umsatz zur Rechnung.
 - **Ohne Buchung** ist für Umsätze, die nichts buchen, etwa Geld von einem eigenen Konto auf ein anderes.
