@@ -707,6 +707,8 @@ describe('the VAT return in advance', () => {
         },
       ])
     })
+    // Both at once, so that no return is noted between them.
+    expect(calls.filter((call) => call.method === 'POST')).toHaveLength(1)
   })
 
   it('proposes the next year for another rhythm, and asks from when the extension is given up', async () => {
@@ -1072,6 +1074,160 @@ describe('the VAT return in advance', () => {
     })
     await person.type(field, '200')
     expect(field.value).toBe('1200')
+  })
+
+  describe('while a change is on its way to the server', () => {
+    const amount = 'vat_return.special_prepayment_cents'
+    const now = [
+      period('vat_return.months', 1),
+      period('vat_return.extension', 1),
+      period(amount, 90_000),
+    ]
+    const ended = [
+      { ...period('vat_return.extension', 1), validUntil: '2026-10-31' },
+      period('vat_return.extension', 0, '2026-11-01'),
+    ]
+    let answer = () => {}
+
+    /** The settings say this from now on, and the form has read it. */
+    async function readAnew(settings: readonly object[]) {
+      serverSays('GET', '/settings/parameters', settings)
+      await act(async () => {
+        await queries.invalidateQueries()
+        // What was read is told a moment after it came in.
+        await new Promise((resolve) => setTimeout(resolve, 20))
+      })
+    }
+
+    /** The form as it stands, with a save that waits for `answer`. */
+    async function open(settings: readonly object[] = now) {
+      late.set(
+        'POST /settings/parameters/together',
+        new Promise((resolve) => {
+          answer = resolve
+        }),
+      )
+      signedInAs('owner')
+      serverSays('POST', '/settings/parameters/together', [])
+      serverSays('GET', '/settings/parameters', settings)
+      render(inQueries(<TaxScreen />))
+      await screen.findByRole('region', { name })
+      await returnsRead(2026)
+
+      const section = within(region(name))
+      const person = userEvent.setup()
+      const field = (year = 2026) =>
+        section.getByLabelText<HTMLInputElement>(new RegExp(`^Sondervorauszahlung ${String(year)}`))
+
+      return {
+        section,
+        person,
+        field,
+        choice: () => section.getByLabelText<HTMLSelectElement>('Dauerfristverlängerung'),
+        enter: async (text: string, year = 2026) => {
+          await person.clear(field(year))
+          await person.type(field(year), text)
+        },
+        save: async (sent: number) => {
+          await person.click(
+            section.getByRole('button', { name: 'Dauerfristverlängerung speichern' }),
+          )
+          await waitFor(() => {
+            expect(set()).toHaveLength(sent)
+          })
+        },
+        /** The save is answered, and the settings read anew say this. */
+        saying: async (after: readonly object[]) => {
+          serverSays('GET', '/settings/parameters', after)
+          answer()
+          await waitFor(() => {
+            expect(queries.isMutating()).toBe(0)
+          })
+          await readAnew(after)
+        },
+      }
+    }
+
+    it('keeps another amount typed since, and shows the saved one where none was', async () => {
+      const { enter, save, saying, field } = await open()
+      const saved = (cents: number) => [
+        ...now.slice(0, 2),
+        { ...period(amount, cents), id: `saved-${String(cents)}` },
+      ]
+
+      await enter('950')
+      await save(1)
+      await enter('1200')
+      await saying(saved(95_000))
+      expect(field().value).toBe('1200')
+      // Answered at once this time.
+      serverSays('GET', '/settings/parameters', saved(120_000))
+      await save(2)
+      await saying(saved(120_000))
+      expect(set()).toMatchObject([{ value: 95_000 }, { value: 120_000 }])
+      expect(field().value).toBe('1.200,00')
+    })
+
+    it('goes on to this year once the amount of the year before is in', async () => {
+      itIs('2027-01-20')
+
+      const { section, field, enter, save, saying } = await open(now.slice(0, 2))
+      const year = () =>
+        section.getByLabelText<HTMLSelectElement>('Vorauszahlung für das Jahr').value
+
+      expect(year()).toBe('2026')
+      await enter('950')
+      await save(1)
+      expect(year()).toBe('2026')
+      expect(field().value).toBe('950')
+      await saying([...now.slice(0, 2), { ...period(amount, 95_000), id: 'saved' }])
+      expect(year()).toBe('2027')
+    })
+
+    it('keeps a choice turned back since', async () => {
+      const { person, choice, save, saying } = await open()
+
+      await person.selectOptions(choice(), 'Nein')
+      await save(1)
+      await person.selectOptions(choice(), 'Ja')
+      await saying([period('vat_return.months', 1), ...ended, period(amount, 90_000)])
+      expect(choice().value).toBe('yes')
+    })
+
+    it('goes by the settings again once it was refused', async () => {
+      const { person, choice, save, saying } = await open()
+
+      serverSays('POST', '/settings/parameters/together', { message: 'Geht nicht.' }, 400)
+      await person.selectOptions(choice(), 'Nein')
+      await save(1)
+      await person.selectOptions(choice(), 'Ja')
+      await saying(now)
+      expect(choice().value).toBe('yes')
+      // Ended by somebody else after that: nothing is chosen here any more.
+      await readAnew([period('vat_return.months', 1), ...ended, period(amount, 90_000)])
+      expect(choice().value).toBe('no')
+    })
+
+    it('goes by the settings again where somebody else changed them right after', async () => {
+      const { person, choice, save, saying } = await open()
+
+      await person.selectOptions(choice(), 'Nein')
+      await save(1)
+      // Theirs is read, ours never is.
+      await saying(now)
+      await person.selectOptions(choice(), 'Ja')
+      await readAnew([period('vat_return.months', 1), ...ended, period(amount, 90_000)])
+      expect(choice().value).toBe('no')
+    })
+
+    it('keeps the choice where somebody else puts the amount right', async () => {
+      const { person, choice, field } = await open()
+
+      await person.selectOptions(choice(), 'Nein')
+      await readAnew([...now.slice(0, 2), { ...period(amount, 95_000), id: 'theirs' }])
+      expect(choice().value).toBe('no')
+      expect(field().value).toBe('950,00')
+    })
   })
 
   it('takes no amount while nobody knows whether a return of the year set one off', async () => {

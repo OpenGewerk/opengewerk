@@ -193,8 +193,14 @@ export class SettingsController {
   async together(@CurrentIdentity() identity: RequestIdentity, @Body() body: unknown) {
     const settings = ((body ?? {}) as Record<string, unknown>)['settings']
 
-    if (!Array.isArray(settings) || settings.length === 0 || settings.length > ofVatReturn.length) {
+    if (!Array.isArray(settings) || settings.length === 0) {
       throw new BadRequestException('Es fehlt, was eingestellt werden soll.')
+    }
+
+    if (settings.length > ofVatReturn.length) {
+      throw new BadRequestException(
+        `Zusammen lassen sich höchstens ${String(ofVatReturn.length)} Einstellungen speichern.`,
+      )
     }
 
     const wanted = settings.map(asWanted)
