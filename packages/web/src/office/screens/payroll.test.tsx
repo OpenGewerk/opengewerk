@@ -793,6 +793,39 @@ describe('overtime', () => {
       expect(sent().map((call) => call.body)).toEqual([{ minutes: 180, seen: 45, exported: false }])
     })
   })
+
+  it('drops what was typed into a month handed over meanwhile, which it was not meant for', async () => {
+    const people = open.people.map((each) => ({ ...each, payoutMinutes: 90 }))
+
+    answers.set('/payroll/months/2026-11', { ...open, people })
+    shown(<PayrollPanel month="2026-11" />)
+
+    const user = userEvent.setup()
+    const field = await screen.findByLabelText('Überstunden von Jonas Monteur auszahlen')
+
+    await user.clear(field)
+    await user.type(field, 'zwei')
+    await user.click(screen.getByRole('button', { name: 'Übernehmen' }))
+    expect((await screen.findByRole('alert')).textContent).toContain('Bitte Stunden eintragen')
+    // Handed over by somebody else, and read anew here: nothing else about the payout changed.
+    answers.set('/payroll/months/2026-11', {
+      ...open,
+      exported: { at: '2026-12-02T09:00:00Z', last: false, payable: true, files: [] },
+      people,
+    })
+    await act(() => client.invalidateQueries())
+    await waitFor(() => {
+      expect(field).toHaveProperty('value', '1:30')
+    })
+    // What was wrong with it is gone with it.
+    expect(screen.queryByRole('alert')).toBeNull()
+    await user.clear(field)
+    await user.type(field, '3')
+    await user.click(screen.getByRole('button', { name: 'Übernehmen' }))
+    await waitFor(() => {
+      expect(sent().map((call) => call.body)).toEqual([{ minutes: 180, seen: 90, exported: true }])
+    })
+  })
 })
 
 describe('the numbers of the payroll program', () => {

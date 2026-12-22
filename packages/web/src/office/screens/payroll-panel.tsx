@@ -148,6 +148,8 @@ interface Failure {
   readonly wanted: number | null
   /** What stood when it was sent. */
   readonly seen: number
+  /** Whether the month had gone out then. */
+  readonly exported: boolean
   readonly why: string
 }
 
@@ -177,11 +179,11 @@ function MonthOut({ view }: { readonly view: PayrollMonth }) {
   const mayBePaid = (id: string) =>
     open && view.people.some((each) => each.personId === id && hasHoursToPay(each))
   // It had arrived, and only the answer got lost; or what nobody could read is
-  // gone with the field, for somebody else entered hours meanwhile or nothing
-  // is left to pay out.
-  const settled = Object.entries(failures).filter(([id, { wanted, seen }]) =>
+  // gone with the field, for somebody else entered hours or handed the month
+  // over meanwhile, or nothing is left to pay out.
+  const settled = Object.entries(failures).filter(([id, { wanted, seen, exported: wasOut }]) =>
     wanted === null
-      ? paidOutTo(id) !== seen || !mayBePaid(id)
+      ? paidOutTo(id) !== seen || wasOut !== (exported !== null) || !mayBePaid(id)
       : wanted !== seen && wanted === paidOutTo(id),
   )
 
@@ -439,14 +441,15 @@ function Payout({
   readonly onFailure: (failure: Failure | null) => void
 }) {
   const queries = useQueryClient()
-  const [stands, setStands] = useState(person.payoutMinutes)
-  const [typed, setTyped] = useState(paidOutText(stands))
+  const [stands, setStands] = useState({ minutes: person.payoutMinutes, exported })
+  const [typed, setTyped] = useState(paidOutText(stands.minutes))
   const [busy, setBusy] = useState(false)
   const wanted = typed.trim() === '' ? 0 : typedMinutes(typed)
 
   // Kept here, or by somebody else: what stands now is shown, and the next try goes by it.
-  if (stands !== person.payoutMinutes) {
-    setStands(person.payoutMinutes)
+  // Also where the month went out or was taken back: what was typed was meant to go the other way.
+  if (stands.minutes !== person.payoutMinutes || stands.exported !== exported) {
+    setStands({ minutes: person.payoutMinutes, exported })
     setTyped(paidOutText(person.payoutMinutes))
   }
 
@@ -461,7 +464,7 @@ function Payout({
   const left = balanceText(person.balanceMinutes ?? 0)
 
   const fail = (why: string) => {
-    onFailure({ name: person.name, wanted, seen: person.payoutMinutes, why })
+    onFailure({ name: person.name, wanted, seen: person.payoutMinutes, exported, why })
   }
 
   async function save(event: FormEvent) {

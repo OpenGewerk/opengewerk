@@ -1162,9 +1162,10 @@ Datei aber vielleicht schon eingelesen. Vor dem Weg zurück deshalb:
 
 - die Dateien jedes übergebenen Monats speichern und notieren, welche davon die
   Kanzlei schon hat. Fehlt ihr eine, bekommt sie später die gespeicherte;
-- notieren, womit die Monate hinausgingen: ausgezahlte Überstunden, Übernachtungen,
-  Lohnzuschläge, Lohnarten, Personalnummern, wer ab wann Gehalt bekommt und für wen
-  der Betrieb die erste Tätigkeitsstätte ist;
+- notieren, womit die Monate hinausgingen: vereinbarte Arbeitszeiten mit ihrem
+  Beginn, ausgezahlte Überstunden, Übernachtungen, Lohnzuschläge, Lohnarten,
+  Personalnummern, wer ab wann Gehalt bekommt und für wen der Betrieb die erste
+  Tätigkeitsstätte ist;
 - notieren, was sich erst nach der letzten Übergabe geändert hat, etwa eine
   nachgereichte Krankmeldung.
 
@@ -1172,8 +1173,17 @@ Nach dem nächsten Update, und bevor ein weiterer Monat hinausgeht, zuerst alles
 eintragen, wie es bei den Übergaben galt, auch fehlende Stunden und Abwesenheiten.
 Dann dieselben Monate in derselben Reihenfolge noch einmal übergeben, **ohne** die
 neuen Dateien weiterzugeben: Erst damit hat OpenGewerk wieder den Stand, gegen den
-es Nachträge rechnet. Erst danach eintragen, was seit der letzten Übergabe dazukam,
-sonst steht es in einer Datei, die niemand bekommt, und der Nachtrag fehlt.
+es Nachträge rechnet. Galt zwischen zwei Übergaben etwas anderes, etwa Gehalt statt
+Stundenlohn oder eine andere Lohnart, erst nach der früheren umstellen. Was seit der
+letzten Übergabe dazukam, kommt ganz zum Schluss, sonst steht es in einer Datei, die
+niemand bekommt, und der Nachtrag fehlt.
+
+Zwei Dinge lassen sich so nicht nachholen: eine vereinbarte Arbeitszeit, deren Beginn
+schon vorbei ist, denn OpenGewerk nimmt sie nur ab dem heutigen Tag an, und ein Monat
+vor dem Januar des letzten Jahres, denn der geht nicht mehr hinaus. Je eher das
+nächste Update kommt, desto weniger ist davon betroffen. Für einen übergebenen Monat,
+den es trifft, gilt die gespeicherte Datei, und OpenGewerk rechnet seine Nachträge
+falsch oder gar nicht: Was sich an ihm noch ändert, gehört unmittelbar an die Kanzlei.
 
 Zum Schluss die neuen Dateien mit den gespeicherten vergleichen. Was damals als
 Nachtrag in einem späteren Monat stand, steht jetzt im Monat selbst; in der Summe
