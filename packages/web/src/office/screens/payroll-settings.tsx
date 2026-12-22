@@ -191,6 +191,12 @@ function PersonRow({ person }: { readonly person: PayrollMember }) {
   const [number, setNumber] = useState(shown(person.personnelNumber))
   const [salaried, setSalaried] = useState(person.salaried)
   const [atBusiness, setAtBusiness] = useState(person.businessIsFirstWorkplace)
+  // What the fields began with, or were saved with last.
+  const [kept, setKept] = useState({
+    personnelNumber: person.personnelNumber,
+    salaried: person.salaried,
+    businessIsFirstWorkplace: person.businessIsFirstWorkplace,
+  })
   const [problem, setProblem] = useState<string | null>(null)
   const [saved, setSaved] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -206,15 +212,29 @@ function PersonRow({ person }: { readonly person: PayrollMember }) {
       return
     }
 
-    setBusy(true)
+    const now = { personnelNumber: value, salaried, businessIsFirstWorkplace: atBusiness }
+    // Only what was changed here, so that nothing somebody else set meanwhile is set back.
+    const changed = {
+      ...(now.personnelNumber !== kept.personnelNumber && { personnelNumber: value }),
+      ...(now.salaried !== kept.salaried && { salaried }),
+      ...(now.businessIsFirstWorkplace !== kept.businessIsFirstWorkplace && {
+        businessIsFirstWorkplace: atBusiness,
+      }),
+    }
+
     setProblem(null)
 
+    if (Object.keys(changed).length === 0) {
+      setSaved(true)
+
+      return
+    }
+
+    setBusy(true)
+
     try {
-      await savePayrollPerson(person.personId, {
-        personnelNumber: value,
-        salaried,
-        businessIsFirstWorkplace: atBusiness,
-      })
+      await savePayrollPerson(person.personId, changed)
+      setKept(now)
       setSaved(true)
       void queries.invalidateQueries({ queryKey: payrollKey }).catch(() => undefined)
       // The first place of work changes the days away of the month as well.

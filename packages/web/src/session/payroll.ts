@@ -55,9 +55,10 @@ export function savePayrollSettings(settings: PayrollSettings): Promise<unknown>
   return request('/payroll/settings', { method: 'PUT', body: JSON.stringify(settings) })
 }
 
+/** What is not sent of a person stays as it is. */
 export function savePayrollPerson(
   personId: string,
-  values: Pick<PayrollMember, 'personnelNumber' | 'salaried' | 'businessIsFirstWorkplace'>,
+  values: Partial<Pick<PayrollMember, 'personnelNumber' | 'salaried' | 'businessIsFirstWorkplace'>>,
 ): Promise<unknown> {
   return request(`/payroll/people/${encodeURIComponent(personId)}`, {
     method: 'PUT',

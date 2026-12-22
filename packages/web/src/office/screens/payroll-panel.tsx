@@ -8,7 +8,7 @@ import {
   type PayrollLine,
 } from '@opengewerk/domain'
 import { Button, ButtonLink, Dialog, DialogActions, Field, Panel } from '@opengewerk/platform-web'
-import { date, euros } from '@opengewerk/platform-web/format'
+import { date, euros, today } from '@opengewerk/platform-web/format'
 import { NoteBox } from '@opengewerk/platform-web/office'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
@@ -319,7 +319,8 @@ function PersonOut({
         <Payout key={person.payoutMinutes} person={person} month={month} />
       ) : person.balanceMinutes === null ? null : (
         <p className="m-0 text-[13px] text-ink-muted">
-          {`Zeitkonto zum Monatsende ${balanceText(person.balanceMinutes)}`}
+          {/* The day itself is not counted before it is over. */}
+          {`Zeitkonto ${month < today().slice(0, 7) ? 'zum Monatsende' : 'bis gestern'} ${balanceText(person.balanceMinutes)}`}
         </p>
       )}
     </li>

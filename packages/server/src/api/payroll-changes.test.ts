@@ -811,6 +811,16 @@ describe('the months', () => {
     expect((await of.month('2026-11')).person?.corrections.map((each) => each.month)).toContain(
       '2026-01',
     )
+    expect(
+      String(
+        (
+          await of.call('put', `/payroll/months/2026-01/people/${of.person}/payout`, 422, {
+            minutes: 0,
+            seen: 60,
+          })
+        ).message,
+      ),
+    ).toMatch(/^Januar 2026 begann vor mehr als einem Jahr\./)
   })
 
   it('go out one after the other, so that none is forgotten', async () => {
