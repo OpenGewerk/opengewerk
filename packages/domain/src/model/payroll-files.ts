@@ -77,6 +77,8 @@ const calendarKeys: Readonly<Partial<Record<PayrollKind, string>>> = {
   sickness: 'K',
   public_holiday: 'F',
 }
+/** Its key for a holiday in a sickness, which goes on over it (DATEV document 9222265). */
+const sickOnHoliday = 'KF'
 
 /** A number as DATEV writes it: a comma, two places, no point for thousands. */
 const decimal = (value: number, places = 2): string => value.toFixed(places).replace('.', ',')
@@ -130,6 +132,23 @@ export function payrollSettingsProblem(settings: PayrollSettings): string | null
   }
 
   return null
+}
+
+/** Whether the settings kept are the ones somebody names, which may leave anything out. */
+export function samePayrollSettings(
+  kept: PayrollSettings | null,
+  named: Partial<PayrollSettings> | null,
+): boolean {
+  if (kept === null || named === null) {
+    return kept === named
+  }
+
+  return (
+    kept.program === named.program &&
+    kept.adviserNumber === named.adviserNumber &&
+    kept.clientNumber === named.clientNumber &&
+    payrollKinds.every((kind) => kept.wageTypes[kind] === named.wageTypes?.[kind])
+  )
 }
 
 /** Whether a line needs a number of a kind of pay: the days of a salary do not. */
@@ -405,11 +424,17 @@ export function payrollFiles(
   month: string,
   people: readonly PayrollPerson[],
 ): PayrollFile[] {
+  // Those for DATEV name nobody but by number, and a number stays as it went
+  // out. By the names, a month fetched again would differ once one changed.
+  const byNumber = people.toSorted(
+    (left, right) => (left.personnelNumber ?? 0) - (right.personnelNumber ?? 0),
+  )
+
   switch (settings.program) {
     case 'lodas':
-      return [lodasFile(settings, month, people)]
+      return [lodasFile(settings, month, byNumber)]
     case 'lohn_und_gehalt':
-      return wageAndSalaryFiles(settings, month, people)
+      return wageAndSalaryFiles(settings, month, byNumber)
     case 'csv':
       return [tableFile(settings, month, people)]
   }
@@ -547,15 +572,22 @@ function wageAndSalaryFiles(
     salaried: boolean,
     own: readonly PayrollLine[],
     types: PayrollSettings['wageTypes'] = settings.wageTypes,
-  ) =>
-    own
+  ) => {
+    const daysOf = (kind: PayrollKind) =>
+      new Set(own.flatMap((each) => (each.kind === kind ? [each.on] : [])))
+    const [sick, holidays] = [daysOf('sickness'), daysOf('public_holiday')]
+
+    return own
       .filter((each) => each.on !== null && calendarKeys[each.kind] !== undefined)
+      .filter((each) => each.kind !== 'sickness' || !holidays.has(each.on))
       .toSorted((left, right) => String(left.on).localeCompare(String(right.on)))
       .map((each) =>
         record(
           String(person.personnelNumber),
           String(Number(String(each.on).slice(8))),
-          calendarKeys[each.kind] ?? '',
+          each.kind === 'public_holiday' && sick.has(each.on)
+            ? sickOnHoliday
+            : (calendarKeys[each.kind] ?? ''),
           // A day nobody works, in the middle of a sickness, has its key alone.
           ...(each.halfDays === 0
             ? []
@@ -566,6 +598,7 @@ function wageAndSalaryFiles(
               ]),
         ),
       )
+  }
   const file = (of: string, suffix: string, records: readonly string[]): PayrollFile => ({
     name: `LohnUndGehalt_${String(settings.clientNumber)}_${of}${suffix}.txt`,
     encoding: 'windows-1252',

@@ -20,6 +20,7 @@ import {
   uniqueIndex,
 } from 'drizzle-orm/pg-core'
 
+import { cashEntries } from './cash-book.js'
 import { journalEntries } from './journal.js'
 import { incomingPayments } from './incoming-invoices.js'
 import { paymentAllocations, payments } from './payments.js'
@@ -75,7 +76,9 @@ export const bankStatements = pgTable(
  * A transaction as the bank told it, never changed. Whether it is booked
  * follows from its links. `key` is made of what the bank says about it, with
  * a number where a day has two alike, so that a statement that overlaps an
- * earlier one brings nothing twice. `ignored` marks what books nothing, such
+ * earlier one brings nothing twice. `entryKey` is made of the number, the day
+ * and the full amount of the booking it is, or is a part of: one statement
+ * names a batch as a whole and another each of its parts. `ignored` marks what books nothing, such
  * as a transfer between two accounts of the business.
  */
 export const bankTransactions = pgTable(
@@ -86,6 +89,7 @@ export const bankTransactions = pgTable(
     accountId: reference<'bank-account'>('account_id').notNull(),
     statementId: reference<'bank-statement'>('statement_id').notNull(),
     key: text('key').notNull(),
+    entryKey: text('entry_key'),
     bookedOn: date('booked_on').notNull(),
     valueOn: date('value_on'),
     amountCents: integer('amount_cents').notNull(),
@@ -111,6 +115,7 @@ export const bankTransactions = pgTable(
       name: 'bank_transactions_of_a_statement_here',
     }),
     index('bank_transactions_by_day').on(table.tenantId, table.bookedOn),
+    index('bank_transactions_by_entry').on(table.tenantId, table.accountId, table.entryKey),
     check('bank_transactions_moves_money', sql`${table.amountCents} <> 0`),
   ],
 )
@@ -119,7 +124,9 @@ export const bankTransactions = pgTable(
  * What a transaction is booked as: a payment of a customer, a refund to one,
  * a payment to a supplier or a booking by hand. One of them each, and each of
  * them belongs to one transaction. A payment that is reversed counts no more,
- * and its transaction is open again.
+ * and its transaction is open again. A booking of money in transit names the
+ * line of the cash book it settles; that is no key, because the line is free
+ * again for another booking once this one is reversed.
  */
 export const bankLinks = pgTable(
   'bank_links',
@@ -132,6 +139,7 @@ export const bankLinks = pgTable(
     allocationId: reference<'payment-allocation'>('allocation_id'),
     incomingPaymentId: reference<'incoming-payment'>('incoming_payment_id'),
     journalEntryId: reference<'journal-entry'>('journal_entry_id'),
+    cashEntryId: reference<'cash-entry'>('cash_entry_id'),
     /** Whether the transaction made it, rather than found it booked already. */
     made: boolean('made').notNull(),
     ...timestamps,
@@ -165,16 +173,26 @@ export const bankLinks = pgTable(
       foreignColumns: [journalEntries.tenantId, journalEntries.id],
       name: 'bank_links_to_a_booking_here',
     }),
+    foreignKey({
+      columns: [table.tenantId, table.cashEntryId],
+      foreignColumns: [cashEntries.tenantId, cashEntries.id],
+      name: 'bank_links_to_a_cash_entry_here',
+    }),
     uniqueIndex('bank_links_payment_once').on(table.tenantId, table.paymentId),
     uniqueIndex('bank_links_refund_once').on(table.tenantId, table.allocationId),
     uniqueIndex('bank_links_incoming_once').on(table.tenantId, table.incomingPaymentId),
     uniqueIndex('bank_links_booking_once').on(table.tenantId, table.journalEntryId),
     index('bank_links_by_transaction').on(table.tenantId, table.transactionId),
+    index('bank_links_by_cash_entry').on(table.tenantId, table.cashEntryId),
     check(
       'bank_links_to_one',
       sql`num_nonnulls(${table.paymentId}, ${table.allocationId}, ${table.incomingPaymentId}, ${table.journalEntryId}) = 1`,
     ),
     check('bank_links_amount', sql`${table.amountCents} <> 0`),
+    check(
+      'bank_links_cash_by_booking',
+      sql`${table.cashEntryId} is null or ${table.journalEntryId} is not null`,
+    ),
   ],
 )
 

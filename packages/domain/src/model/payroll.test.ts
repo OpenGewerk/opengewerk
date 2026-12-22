@@ -102,7 +102,7 @@ describe('the payroll lines of a month', () => {
     ])
   })
 
-  it('pay a holiday as one, also to who is sick, and nothing on a day nobody works', () => {
+  it('pay a holiday as one, also to who is sick, who still is that day, and nothing on a day nobody works', () => {
     expect(
       short(
         payrollLinesOf({
@@ -112,7 +112,10 @@ describe('the payroll lines of a month', () => {
           away: [away('sickness', '2026-10-06', '2026-10-06')],
         }),
       ),
-    ).toEqual([['public_holiday', '2026-10-06', 480, 2, 0]])
+    ).toEqual([
+      ['public_holiday', '2026-10-06', 480, 2, 0],
+      ['sickness', '2026-10-06', 0, 0, 0],
+    ])
   })
 
   it('leave no gap in a sickness on a salary, where a holiday is none to tell', () => {
@@ -162,6 +165,7 @@ describe('the payroll lines of a month', () => {
       ['vacation', '2026-10-12', 0, 0, 0],
       ['sickness', '2026-10-16', 0, 0, 0],
       ['public_holiday', '2026-10-17', 0, 0, 0],
+      ['sickness', '2026-10-17', 0, 0, 0],
       ['sickness', '2026-10-18', 0, 0, 0],
       ['sickness', '2026-10-19', 480, 2, 0],
       ['public_holiday', '2026-10-23', 360, 2, 0],
@@ -524,6 +528,39 @@ describe('the file for LODAS', () => {
 describe('the files for Lohn und Gehalt', () => {
   const program = { ...settings, program: 'lohn_und_gehalt' } as const
 
+  it('go on with a sickness over a holiday, which is paid as one', () => {
+    const lines = [
+      of('sickness', { on: day('2026-12-24'), minutes: 480, halfDays: 2 }),
+      of('public_holiday', { on: day('2026-12-25'), minutes: 480, halfDays: 2 }),
+      of('sickness', { on: day('2026-12-25') }),
+      of('sickness', { on: day('2026-12-26') }),
+    ]
+    const later = {
+      month: '2026-12',
+      salaried: false,
+      lines: [of('sickness', { on: day('2026-12-25') })],
+      now: lines,
+    }
+    const textsOf = (person: PayrollPerson) =>
+      payrollFiles(
+        { ...program, wageTypes: { ...settings.wageTypes, public_holiday: 452 } },
+        '2027-01',
+        [person],
+      ).map((each) => each.text.split('\r\n').slice(1, -1))
+    const days = [
+      '1001;24;K;451;8,00;1,00;;;;;;',
+      '1001;25;KF;452;8,00;1,00;;;;;;',
+      '1001;26;K;;;;;;;;;',
+    ]
+
+    expect(textsOf({ ...anna, lines, corrections: [] })[0]).toEqual(days)
+    // The sickness came to light after the month went out with the holiday alone.
+    expect(textsOf({ ...anna, lines: [], corrections: [later] })[1]).toEqual(days)
+    expect(textsOf({ ...anna, lines: lines.slice(1, 2), corrections: [] })[0]).toEqual([
+      '1001;25;F;452;8,00;1,00;;;;;;',
+    ])
+  })
+
   it('have each day off, sums for the rest, and the month before in a file of its own', () => {
     const files = payrollFiles(program, '2026-11', [anna])
 
@@ -568,6 +605,21 @@ describe('the files for Lohn und Gehalt', () => {
       '',
     ])
   })
+})
+
+describe('a file for DATEV fetched again', () => {
+  it.each(['lodas', 'lohn_und_gehalt'] as const)(
+    'is the same after somebody was renamed: %s',
+    (program) => {
+      const bernd = { ...anna, name: 'Bernd Vogt', personnelNumber: 1_000 }
+      const texts = (people: readonly PayrollPerson[]) =>
+        payrollFiles({ ...settings, program }, '2026-11', people).map((each) => each.text)
+
+      // As the people come, by their names: Bernd Vogt is Aaron Vogt now.
+      expect(texts([{ ...bernd, name: 'Aaron Vogt' }, anna])).toEqual(texts([anna, bernd]))
+      expect(texts([anna, bernd])[0]).toMatch(/1000;[^]*1001;/)
+    },
+  )
 })
 
 describe('the table', () => {

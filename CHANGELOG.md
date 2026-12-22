@@ -32,7 +32,9 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   einer offenen Rechnung, auch abzüglich Skonto, zu einer Eingangsrechnung, zu einer Zahlung, die schon von Hand erfasst
   ist, zur Einzahlung aus der Kasse oder nach einer eigenen Regel auf ein Konto. Dabei steht der Grund, und gebucht wird
   erst mit einem Klick. In der EÜR zählt der Tag der Bank, auch wenn der Monat schon festgeschrieben ist und das Journal
-  den Umsatz später führt. Bisher verglich das Büro Kontoauszug und offene Posten von Hand. Einschränkungen: Umsätze direkt
+  den Umsatz später führt. Überschneiden sich zwei Auszüge, erkennt OpenGewerk einen Umsatz an der Nummer der Bank wieder,
+  auch eine Sammelbuchung, die der eine als Ganzes und der andere in Teilen nennt; ohne Nummer nur, wenn auch Name und
+  Verwendungszweck gleich geblieben sind. Bisher verglich das Büro Kontoauszug und offene Posten von Hand. Einschränkungen: Umsätze direkt
   von der Bank abrufen kann OpenGewerk noch nicht (#332), und ein Umsatz mit Umsatzsteuer gehört zuerst unter
   „Eingangsrechnungen“. Gelöscht werden Kontoauszüge nach Ablauf der Aufbewahrungsfrist noch nicht (#1331). Die
   Migration 0204 bringt fünf Tabellen.
@@ -52,7 +54,9 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   Änderungsprotokoll da, etwa weil alle Monate einer Akte ohne Zugang zurückgenommen sind, gehen seine Werte erst mit
   dem Namen (#1352). Fällt in einem
   übergebenen Monat eine Abwesenheit weg, nennt die Seite den Tag, denn die Datei für Lohn und Gehalt kann ihn im
-  Kalender nicht leeren. Die Dateien von DATEV nennen je Lohnart nur die Stunden; hat ein Zuschlag zwei Sätze oder
+  Kalender nicht leeren. Ein Feiertag in einer Krankheit steht dort als „Krank am Feiertag“, sonst hätte die Krankheit
+  eine Lücke. Haben zwei Personen die Seite „Lohnabrechnung“ offen, lehnt der Server ab, was eine Änderung am
+  Lohnprogramm zurücksetzen würde. Die Dateien von DATEV nennen je Lohnart nur die Stunden; hat ein Zuschlag zwei Sätze oder
   zwei steuerfreie Anteile oder teilen sich zwei Zuschläge eine Lohnart, sagt es die Seite, und die CSV-Tabelle nennt
   beides je Zeile. Ein Nachtrag rundet so wie die Datei des Monats, damit beide zusammen aufgehen. Krankheitstage
   bleiben in den Lohnzeilen eines übergebenen Monats als Lohnunterlage und gehen erst mit dem Jahr dieses Monats,
@@ -67,7 +71,9 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   Arbeitszeiten der anderen sieht. Einen Monat, der zu lange her ist, um ihn neu zu übergeben, nimmt die Seite nicht
   mehr zurück. Ebenso wenig einen, mit dem etwas hinausging, das danach fehlen würde: ein Nachtrag für einen Monat,
   der inzwischen vor mehr als einem Jahr begann, eigene Krankheitstage, wenn er selbst so lange her ist, oder Angaben
-  zu einer Person, deren Akte inzwischen gelöscht ist. Eine Akte, die zum Löschen fällig ist, bleibt, bis eine
+  zu einer Person, deren Akte inzwischen gelöscht ist. Vor dem Zurücknehmen nennt die
+  Seite den Tag, bis zu dem er vollständig neu hinausgeht. Die Dateien von
+  DATEV ordnen die Personen nach der Personalnummer, damit ein Monat nach einer Namensänderung unverändert herunterkommt. Eine Akte, die zum Löschen fällig ist, bleibt, bis eine
   Auszahlung von Überstunden übergeben ist, sonst fehlte dem Monat ihre Personalnummer und kein Monat ginge mehr
   hinaus; ist deren Monat zu lange her, um noch hinauszugehen, wird die Akte trotz offener Auszahlung gelöscht. Während ein Monat hinausgeht, wartet jede Änderung an Personalnummer und erster Tätigkeitsstätte.
   Eine Auszahlung aus einem Monat, der noch nicht übergeben ist, hält jeden späteren
@@ -75,7 +81,9 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   Auszahlung muss das Büro der Kanzlei selbst sagen. Ebenso eine Auszahlung aus einem übergebenen Monat, wenn der nächste Monat so lange liegen
   bleibt, dass ihr Nachtrag erst mehr als ein Jahr nach dem Beginn ihres Monats hinausginge. Die
   Migration 0203 bringt fünf Tabellen. Werden die Daten eines Mitarbeiters nach dem Löschkonzept gelöscht, verschwinden auch
-  zurückgenommene Monate, Auszahlungen und Übernachtungen aus dem Änderungsprotokoll.
+  zurückgenommene Monate, Auszahlungen und Übernachtungen aus dem Änderungsprotokoll. Der vorgeschlagene Zweck der
+  Mitarbeiterakte im Verzeichnis der Verarbeitungstätigkeiten nennt jetzt den Lohn; wer den alten unverändert bestätigt
+  hatte, bestätigt ihn unter „Einstellungen, Datenschutz“ bitte neu.
 - Lohnvorbereitung: Zuschläge, Auslöse und Verpflegung aus der Zeiterfassung (#347). Unter „Lohnvorbereitung“ stehen
   für jeden Monat und jeden Mitarbeiter die Stunden mit Nacht-, Sonntags-, Feiertags- und Notdienstzuschlag und die
   Tage auswärts, dazu jeweils, was davon steuerfrei bleibt. Bisher musste das Büro sie aus den Arbeitszeiten
