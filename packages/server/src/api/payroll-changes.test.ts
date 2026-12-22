@@ -833,6 +833,56 @@ describe('the months', () => {
     await of.out('2026-11')
   })
 
+  it('stay handed over with a sickness in them, once it may be deleted', async () => {
+    const of = await business({ from: '2026-01-01' })
+    const last = async () =>
+      ((await of.month('2026-01')) as { exported?: { last?: boolean } }).exported?.last
+
+    await of.absent('sickness', '2026-01-14')
+    await of.out('2026-01')
+    vi.setSystemTime(new Date('2026-12-31T10:00:00Z'))
+    expect(await last()).toBe(true)
+    await of.back('2026-01')
+    await of.out('2026-01')
+
+    // A year after the month began, its sickness is not sure to be there any more.
+    vi.setSystemTime(new Date('2027-01-01T10:00:00Z'))
+    expect(await last()).toBe(false)
+    expect(String((await of.back('2026-01', 422)).message)).toMatch(
+      /^Dieser Monat begann vor mehr als einem Jahr, und mit ihm gingen Krankheitstage hinaus\..*nicht mehr\.$/,
+    )
+    expect(short((await of.month('2026-01')).person?.lines)).toContainEqual([
+      'sickness',
+      '2026-01-14',
+      480,
+      2,
+    ])
+  })
+
+  it('stay handed over with the pay of somebody whose file is deleted since', async () => {
+    const of = await business({ from: '2026-10-01' })
+    const last = async () =>
+      ((await of.month('2026-10')) as { exported?: { last?: boolean } }).exported?.last
+
+    // Nothing but that somebody was here is told of a salary, and nothing is lost with it.
+    await of.call('put', `/payroll/people/${of.person}`, 204, { salaried: true })
+    await of.out('2026-10')
+    await of.fileGone()
+    expect(await last()).toBe(true)
+    await of.back('2026-10')
+
+    const other = await business({ from: '2026-10-01' })
+
+    await other.out('2026-10')
+    await other.fileGone()
+    expect(
+      ((await other.month('2026-10')) as { exported?: { last?: boolean } }).exported?.last,
+    ).toBe(false)
+    expect(String((await other.back('2026-10', 422)).message)).toMatch(
+      /^Mit diesem Monat gingen Angaben zu einer Person hinaus, deren Akte inzwischen gelöscht ist\..*Nachtrag mit dem nächsten\.$/,
+    )
+  })
+
   it('after a long time begin with January of last year, and nothing stands in the way', async () => {
     const of = await business()
 

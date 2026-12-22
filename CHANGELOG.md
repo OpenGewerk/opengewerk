@@ -38,8 +38,11 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   heruntergeladen wird nur der Stand, den die Seite zeigte, und eine Auszahlung, die erst nach Ablauf des Jahres als
   Nachtrag hinausginge, nimmt die Seite nicht an. Auszahlen, übergeben und zurücknehmen darf nur, wer auch die
   Arbeitszeiten der anderen sieht. Einen Monat, der zu lange her ist, um ihn neu zu übergeben, nimmt die Seite nicht
-  mehr zurück, ebenso wenig einen, mit dem ein Nachtrag für einen Monat hinausging, der inzwischen vor mehr als einem
-  Jahr begann, denn der Nachtrag wäre dann verloren. Während ein Monat hinausgeht, wartet jede Änderung an Personalnummer und erster Tätigkeitsstätte.
+  mehr zurück. Ebenso wenig einen, mit dem etwas hinausging, das danach fehlen würde: ein Nachtrag für einen Monat,
+  der inzwischen vor mehr als einem Jahr begann, eigene Krankheitstage, wenn er selbst so lange her ist, oder Angaben
+  zu einer Person, deren Akte inzwischen gelöscht ist. Eine Akte, die zum Löschen fällig ist, bleibt, bis eine
+  Auszahlung von Überstunden übergeben ist, sonst fehlte dem Monat ihre Personalnummer und kein Monat ginge mehr
+  hinaus. Während ein Monat hinausgeht, wartet jede Änderung an Personalnummer und erster Tätigkeitsstätte.
   Eine Auszahlung aus einem Monat, der noch nicht übergeben ist, hält jeden späteren
   Monat auf, bis er hinausgeht; liegt er bis zum Ende des folgenden Jahres, geht er nicht mehr hinaus, und die
   Auszahlung muss das Büro der Kanzlei selbst sagen. Ebenso eine Auszahlung aus einem übergebenen Monat, wenn der nächste Monat so lange liegen
