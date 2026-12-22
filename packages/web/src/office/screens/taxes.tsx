@@ -765,8 +765,7 @@ function ExtensionForm({
               : `Die Voranmeldungen für ${String(year)} werden noch geladen.`
             : null
   const saving = useSaving(
-    (changes: readonly ParameterSetting[]) =>
-      changes.length === 0 ? Promise.resolve() : setParametersTogether(changes),
+    (changes: readonly ParameterSetting[]) => setParametersTogether(changes),
     (kept) => {
       setBusy(false)
 
@@ -812,9 +811,18 @@ function ExtensionForm({
       onSubmit={(event) => {
         event.preventDefault()
 
-        if (!busy && problem === null && dayProblem === null) {
+        if (busy || problem !== null || dayProblem !== null) {
+          return
+        }
+
+        const changes = changesHere()
+
+        // Nothing to save, nothing to wait for: emptied, a field shows again what stands.
+        if (changes.length === 0) {
+          setEntered(null)
+        } else {
           setBusy(true)
-          saving.mutate(changesHere())
+          saving.mutate(changes)
         }
       }}
     >

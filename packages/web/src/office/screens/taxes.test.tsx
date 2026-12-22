@@ -1660,16 +1660,13 @@ describe('the VAT return in advance', () => {
 
     expect(section.getByText(/^Jeden Monat, ab dem 01\.01\.2026\. Mit Dauer/)).toBeTruthy()
 
-    // Left empty it is no answer, and none is sent.
+    // Left empty it is no answer: none is sent, and the form waits for nothing.
+    const asked = () => calls.filter(({ path }) => path === '/settings/parameters').length
+    const before = asked()
+
     await person.click(save)
-
-    const field = section.getByLabelText<HTMLInputElement>(/^Sondervorauszahlung 2026/)
-
-    // Locked until the settings are read anew, also where nothing was sent.
-    await waitFor(() => {
-      expect(field.disabled).toBe(false)
-    })
-    await person.type(field, '0')
+    expect(asked()).toBe(before)
+    await person.type(section.getByLabelText(/^Sondervorauszahlung 2026/), '0')
     await person.click(save)
     await waitFor(() => {
       expect(set()).toEqual([
