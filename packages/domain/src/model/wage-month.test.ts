@@ -951,6 +951,40 @@ describe('the days away', () => {
     ])
   })
 
+  it('see work abroad on a day beside a night away, though it counts for the day beside it', () => {
+    // Another day's visit abroad would tell where the night was, and there is none.
+    const eighth = (night: string, ...entries: Parameters<typeof away>[0]) =>
+      away(
+        entries,
+        [night],
+        {},
+        ['2026-10-08', night === '2026-10-07' ? '2026-10-09' : '2026-10-07'].map((on) => ({
+          siteId: 's-9',
+          on: day(on),
+          abroad: true,
+        })),
+      )
+        .filter((each) => each.on === '2026-10-08')
+        .map((each) => [each.minutes, each.abroad, each.allowanceCents])
+
+    // At home in the morning, abroad from the evening on, into the 9th.
+    expect(
+      eighth(
+        '2026-10-07',
+        work(['2026-10-08', '08:00'], ['2026-10-08', '12:00'], { siteId: 's-2' }),
+        work(['2026-10-08', '21:00'], ['2026-10-09', '06:00'], { siteId: 's-9' }),
+      ),
+    ).toEqual([[240, true, 0]])
+    // And the other way round: abroad since the 7th until the early morning, then at home.
+    expect(
+      eighth(
+        '2026-10-08',
+        work(['2026-10-07', '18:00'], ['2026-10-08', '05:00'], { siteId: 's-9' }),
+        work(['2026-10-08', '12:00'], ['2026-10-08', '16:00'], { siteId: 's-2' }),
+      ),
+    ).toEqual([[240, true, 0]])
+  })
+
   it('know where a day beside a night away ended, though its evening counts for the day after', () => {
     // There since the 7th without an entry, and at work from the evening of the 8th on. The
     // shift counts for the 9th, but the 8th was at its place, and so was the 7th.

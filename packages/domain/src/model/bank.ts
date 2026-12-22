@@ -47,7 +47,9 @@ export interface RecordedOnBank {
   readonly on: IsoDate
   /**
    * Recorded anew by a cancellation, on the day of that: the money itself
-   * moved before, on this day at the earliest.
+   * moved before, on this day at the earliest. It adds these days to the ones
+   * near the recorded one and takes none of them away: a day typed by hand may
+   * be off, that of the payment as well as that of the refund.
    */
   readonly from?: IsoDate
   /** Signed as the transaction: below nothing where money went out. */

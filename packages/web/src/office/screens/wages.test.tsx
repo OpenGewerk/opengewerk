@@ -725,6 +725,9 @@ describe('what the business pays on top', () => {
       { key: 'wage.night_basis_points', from: '2026-12-01', value: 3_000 },
       { key: 'wage.away_day_cents', from: '2026-11-01', value: 1_400 },
     ])
+    // Typed anew, it is not saved.
+    await user.type(night, '5')
+    expect(screen.queryByRole('status')).toBeNull()
   })
 
   it('writes nothing back that somebody else changed since the page was opened', async () => {

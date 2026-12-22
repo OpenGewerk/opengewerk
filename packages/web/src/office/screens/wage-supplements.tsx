@@ -165,6 +165,8 @@ function Form({
     `${periodOf(key)?.validFrom ?? ''} ${String(standing(key))}`
   const change = (key: TenantParameterKey, to: string | boolean) => {
     setChanged((all) => ({ ...all, [key]: { to, over: stateOf(key) } }))
+    // What it said is not true of what is typed since.
+    setSaved(null)
   }
   const changedTo = (key: TenantParameterKey) =>
     changed[key]?.over === stateOf(key) ? changed[key].to : undefined
