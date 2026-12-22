@@ -264,6 +264,15 @@ describe('a record of DATANORM 4', () => {
       line: 7,
       reason: 'Ein Zuschlag von 1059899 nennt kein bekanntes Metall.',
     })
+    // Taken back by the supplier, it is no metal of the article.
+    for (const form of ['4;CU;000150;000010;000960;000100;', '3;CU;3;082;525;575;10;']) {
+      expect(recordOf(`Z;L;1059899;1;${form}`, 9)).toEqual({
+        line: 9,
+        reason:
+          'Der Katalog löscht einen Zuschlag von 1059899. Die Metallangabe bleibt, bitte am Artikel prüfen.',
+      })
+    }
+
     expect(recordOf('Z;N;1059899;1;5;CU;000150;000010;000960;000100;', 8)).toEqual({
       line: 8,
       reason: 'Ein Zuschlag von 1059899 ist von unbekannter Art.',

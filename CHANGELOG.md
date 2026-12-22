@@ -19,7 +19,8 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   (#1354); die Vorschau zählt sie. Die Artikelseite zeigt die Staffel noch nicht. Basis und Gewicht, die das Büro für dasselbe
   Metall einträgt, gehen ihr vor, bis der nächste Import das Metall neu schreibt. Der Metallpreis gilt auch für
   Silber je 100 kg, also das Hundertfache des Preises je Kilogramm. Eine Staffel mit mehr als 1.000 Zeilen übernimmt
-  der Import nicht. Die Migration 0205 bringt eine Tabelle.
+  der Import nicht. Löscht der Großhändler einen Zuschlag (Z-Satz mit `L`), meldet es die Vorschau; bisher nahm der
+  Import ihn als gültige Angabe. Die Migration 0205 bringt eine Tabelle.
 - Kontoauszug einlesen und Umsätze buchen (#333). Unter „Buchhaltung“, „Bank“ liest das Büro den Kontoauszug im Format
   CAMT ein, wie ihn die Bank im Online-Banking anbietet. Zu jedem Umsatz schlägt OpenGewerk vor, wohin er gehört: zu
   einer offenen Rechnung, auch abzüglich Skonto, zu einer Eingangsrechnung, zu einer Zahlung, die schon von Hand erfasst

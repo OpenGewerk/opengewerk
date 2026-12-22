@@ -475,6 +475,15 @@ export function recordOf(text: string, line: number): DatanormRecord | LineProbl
         return { line, reason: `Ein Zuschlag von ${field(2)} nennt kein bekanntes Metall.` }
       }
 
+      // What it names is what the supplier takes back. Nothing describes whether another
+      // record stands for it from now on, so what is held of the article stays.
+      if (processing === 'delete') {
+        return {
+          line,
+          reason: `Der Katalog löscht einen Zuschlag von ${field(2)}. Die Metallangabe bleibt, bitte am Artikel prüfen.`,
+        }
+      }
+
       if (field(4) === '3') {
         return {
           kind: 'metal-table',

@@ -606,6 +606,28 @@ describe('an article the supplier sells already', () => {
     expect(byEan.links).toEqual([expect.objectContaining({ metals: [] })])
     expect(byEan.summary.metals).toEqual([])
 
+    // Found by its EAN, it is told as well where only a metal is left out, and not where nothing is.
+    const told = (...lines: string[]) =>
+      planImport(
+        delivery(noPrice, 'B;N;1001009; ; ; ;0;;;4006381333931; ;1040;0;0; ; ;', ...lines),
+        holdings({ articles: [{ ...inPieces, ean: '4006381333931' }] }),
+        options(),
+      ).summary.problemLines.length
+
+    expect([told('Z;N;1001009;1;4;CU;000150;000010;000960;000100;'), told()]).toEqual([1, 0])
+
+    // Bringing nothing but what is held already, it counts no metal as coming.
+    const same = planImport(
+      delivery(noPrice, cableCopper),
+      holdings({
+        articles: [inPieces],
+        links: [{ ...cableLink, metals: new Map([['copper', copper]] as const) }],
+      }),
+      options(),
+    )
+
+    expect(same.summary).toMatchObject({ metals: [], problemLines: [] })
+
     // A delivery that says there is no copper, for an article that has none: nothing to leave out.
     const nothing = planImport(
       delivery(noPrice, cableCopper.replace(';1;150;96;', ';0;;;')),
