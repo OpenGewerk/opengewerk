@@ -314,6 +314,36 @@ describe('the record of the processing', () => {
     })
   })
 
+  it('asks for a purpose anew that was confirmed as an earlier version proposed it', async () => {
+    const earlier =
+      'Das Beschäftigungsverhältnis führen, Qualifikationen nachhalten, Urlaub und Krankheit erfassen'
+    const kept = async (purpose: string) =>
+      activityOf(
+        (await keepActivity('staff', { purpose, legalBasis: 'Art. 88 DSGVO' }).expect(200))
+          .body as RecordShown,
+        'staff',
+      )
+
+    expect(await kept(earlier)).toMatchObject({ purpose: null, legalBasis: 'Art. 88 DSGVO' })
+    // What the owner made of it stays.
+    expect(await kept(`${earlier}, Schulungen`)).toMatchObject({
+      purpose: `${earlier}, Schulungen`,
+    })
+    // Confirmed before the update, it was never sent since.
+    await admin.query(
+      `update processing_record_activities set purpose = $2
+        where tenant_id = $1 and activity = 'staff'`,
+      [north, earlier],
+    )
+    expect(
+      activityOf(
+        (await http().get('/privacy/record').set('x-test-identity', owner).expect(200))
+          .body as RecordShown,
+        'staff',
+      ),
+    ).toMatchObject({ purpose: null, legalBasis: 'Art. 88 DSGVO' })
+  })
+
   it('stays in its business', async () => {
     await http()
       .put('/privacy/record')

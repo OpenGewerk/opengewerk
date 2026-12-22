@@ -66,6 +66,8 @@ export interface ProcessingActivity {
   readonly deletion: string
   /** The purpose the application proposes. */
   readonly purpose: string
+  /** What it proposed before, for whoever confirmed that as it was. */
+  readonly earlierPurposes?: readonly string[]
   /** The legal basis the application proposes. */
   readonly legalBasis: string
   readonly uses: ProcessingUse
@@ -191,6 +193,10 @@ export const processingActivities = [
       'Krankheit zwölf Monate nach ihrem letzten Tag, ihre Tage in den Lohnzeilen eines übergebenen Monats mit deren Jahr; Urlaub, Übernachtungen, ausgezahlte Überstunden und Lohnzeilen samt der Personalnummer darin mit den Arbeitszeiten ihres Jahres, die Akte mit ihrer Personalnummer drei Jahre nach dem Ende des Austrittsjahres',
     purpose:
       'Das Beschäftigungsverhältnis führen, Qualifikationen nachhalten, Urlaub und Krankheit erfassen, den Lohn vorbereiten und an die Lohnabrechnung übergeben',
+    // Until 0.11.0, before the wages were prepared here (#347).
+    earlierPurposes: [
+      'Das Beschäftigungsverhältnis führen, Qualifikationen nachhalten, Urlaub und Krankheit erfassen',
+    ],
     legalBasis:
       'Art. 6 Abs. 1 Buchst. b und c DSGVO; für Krankheiten Art. 9 Abs. 2 Buchst. b DSGVO',
     uses: 'staff',
@@ -267,6 +273,22 @@ export interface ProcessingActivityEntry {
   readonly purpose: string | null
   readonly legalBasis: string | null
   readonly recipients: string | null
+}
+
+/**
+ * The purpose as the owner confirmed it, or null where that was the proposal of
+ * an earlier version, taken as it was: the application proposes another by now,
+ * and that is to be confirmed. What the owner wrote stays.
+ */
+export function confirmedPurpose(
+  key: ProcessingActivityKey,
+  purpose: string | null,
+): string | null {
+  const activity: ProcessingActivity | undefined = processingActivities.find(
+    (each) => each.key === key,
+  )
+
+  return purpose !== null && activity?.earlierPurposes?.includes(purpose) === true ? null : purpose
 }
 
 /** What the owner wrote for the whole record. */

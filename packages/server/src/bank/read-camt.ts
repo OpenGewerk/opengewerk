@@ -2,7 +2,13 @@ import { batchPurpose, ibanIsValid, type IsoDate, isCalendarDay } from '@opengew
 import { centsOfAmount } from '@opengewerk/domain/received-invoice'
 import { isZip, unzip, ZipRefused } from '@opengewerk/platform-server'
 
-import { Part, UnreadableInvoice, withInvoiceXml } from '../purchase/invoice-xml.js'
+import {
+  OversizedInvoice,
+  Part,
+  type TagBudget,
+  UnreadableInvoice,
+  withInvoiceXml,
+} from '../purchase/invoice-xml.js'
 
 /**
  * The statements in a file a bank offers for download (#333): CAMT.053, the
@@ -26,7 +32,19 @@ export interface ReadTransaction {
   readonly reference: string | null
   /** Which of several it is that its statement says the very same about, from 1 on. */
   readonly occurrence: number
+  /**
+   * What the whole entry is recognized by that it is, or is a part of: the
+   * number of the bank, the day and the full amount. What moved so far may
+   * name a batch as one, and the statement of the day each of its parts. Null
+   * where the entry has no number.
+   */
+  readonly entry: string | null
+  /** Which statement of the file it stands in, from 1 on. */
+  readonly statement: number
 }
+
+/** What an entry says, before the statement is counted through. */
+type ToldTransaction = Omit<ReadTransaction, 'occurrence' | 'entry' | 'statement'>
 
 export interface ReadStatement {
   readonly iban: string
@@ -37,6 +55,8 @@ export interface ReadStatement {
 /** The most a ZIP may unpack to, and the most transactions one upload may bring. */
 const largestUnpacked = 100_000_000
 const mostTransactions = 50_000
+/** Fifty for each of them, for all files of an upload together: a ZIP packs empty ones to nothing. */
+const mostTags = 50 * mostTransactions
 const mostFiles = 1_000
 
 const statementNamespace = /^urn:iso:std:iso:20022:tech:xsd:camt\.05[23]\.001\.\d{2}$/
@@ -87,8 +107,9 @@ function partyOf(details: Part, incoming: boolean) {
 }
 
 /**
- * What an entry says for all of its details, read once: a file may have
- * thousands of them in one entry, and each would look through all the others.
+ * What an entry says for all of its details, read once and cut to its length
+ * once: a file may have thousands of them in one entry, and each would look
+ * through all the others, or through megabytes of text.
  */
 interface Said {
   readonly about: string
@@ -104,11 +125,18 @@ function purposeOf(details: Part, entry: Said): string {
     .filter((each) => each !== '')
     .join(' ')
 
-  return inOneLine(said === '' ? (details.text('AddtlTxInf') ?? entry.about) : said, 1_000)
+  if (said !== '') {
+    return inOneLine(said, 1_000)
+  }
+
+  const told = details.text('AddtlTxInf')
+
+  // What the entry says is cut already, once for all of its details.
+  return told === null ? entry.about : inOneLine(told, 1_000)
 }
 
 /** What banks write where they have no number for a transaction. */
-const noReference = /^(KREF\+)?(NONREF|NOTPROVIDED)$/i
+const noReference = /^((KREF\+)?(NONREF|NOTPROVIDED)|[^\p{L}1-9]*)$/iu
 
 function numberIn(written: string | null): string | null {
   const line = lineOrNull(written, 100)
@@ -122,28 +150,78 @@ function referenceOf(details: Part, entry: Said): string | null {
 }
 
 /**
- * Numbers those a statement says the very same about, each from 1 on. By what
- * the key of a transaction has in it, and so without the day of its value:
- * two that differ in nothing else are two.
+ * What a transaction is recognized by in another statement. The number the
+ * bank gave it, with its day and amount: what moved so far (CAMT.052) may say
+ * less of the payer and the purpose than the statement of the day does later,
+ * and is the same transaction. Without a number, everything said about it but
+ * the day of its value: two that differ in nothing else are two.
  */
-function counted(transactions: readonly Omit<ReadTransaction, 'occurrence'>[]): ReadTransaction[] {
+export function identityOf(each: ToldTransaction): readonly unknown[] {
+  return each.reference === null
+    ? [each.bookedOn, each.amountCents, each.partnerName, each.partnerIban, each.purpose]
+    : [each.bookedOn, each.amountCents, each.reference]
+}
+
+/** Numbers what is said the very same way, each from 1 on. */
+function counter(): (said: string) => number {
   const alike = new Map<string, number>()
 
-  return transactions.map((each) => {
-    const said = JSON.stringify({ ...each, valueOn: null })
+  return (said) => {
     const occurrence = (alike.get(said) ?? 0) + 1
 
     alike.set(said, occurrence)
 
-    return { ...each, occurrence }
+    return occurrence
+  }
+}
+
+/**
+ * The transactions of one statement. Those recognized by the very same are
+ * numbered: the parts of a batch that have only the number of the whole, say.
+ */
+function counted(entries: readonly ToldEntry[]): Omit<ReadTransaction, 'statement'>[] {
+  const [transaction, whole] = [counter(), counter()]
+
+  return entries.flatMap(({ said, transactions }) => {
+    const entry = said === null ? null : JSON.stringify([said, whole(said)])
+
+    return transactions.map((each) => ({
+      ...each,
+      occurrence: transaction(JSON.stringify(identityOf(each))),
+      entry,
+    }))
   })
 }
 
-/** The transactions of one entry: one, or each of a batch that names its amounts. */
-function transactionsOf(entry: Part): Omit<ReadTransaction, 'occurrence'>[] {
+interface ToldEntry {
+  /** The number, the day and the full amount, or null without a number. */
+  readonly said: string | null
+  /** One, or each of a batch that names its amounts. */
+  readonly transactions: readonly ToldTransaction[]
+}
+
+const nothingTold: ToldEntry = { said: null, transactions: [] }
+
+/** How many transactions a file may still tell, for all of its statements together. */
+interface Room {
+  transactions: number
+}
+
+/** Takes room for transactions before they are built: an upload that is refused costs no more than its reading. */
+function takeRoom(room: Room, transactions: number): void {
+  room.transactions -= transactions
+
+  if (room.transactions < 0) {
+    throw new UnreadableStatement(
+      'Die Datei enthält mehr als 50.000 Umsätze. Bitte einen kürzeren Zeitraum herunterladen.',
+    )
+  }
+}
+
+function entryOf(entry: Part, room: Room): ToldEntry {
   // What is only announced is not on the account yet.
   if (entry.text('Sts') !== 'BOOK') {
-    return []
+    return nothingTold
   }
 
   const amount = entry.at('Amt')
@@ -180,7 +258,7 @@ function transactionsOf(entry: Part): Omit<ReadTransaction, 'occurrence'>[] {
     parts.every((part) => part !== null && part !== 0 && Math.abs(part) <= largestCents) &&
     parts.reduce<number>((sum, part) => sum + (part ?? 0), 0) === cents
   const said: Said = {
-    about: entry.text('AddtlNtryInf') ?? '',
+    about: inOneLine(entry.text('AddtlNtryInf') ?? '', 1_000),
     reference: numberIn(entry.text('AcctSvcrRef')),
   }
   const one = (about: Part, amountCents: number) => ({
@@ -193,33 +271,48 @@ function transactionsOf(entry: Part): Omit<ReadTransaction, 'occurrence'>[] {
   })
 
   if (cents === 0) {
-    return []
+    return nothingTold
   }
 
+  takeRoom(room, splits ? details.length : 1)
+
+  const told = (transactions: readonly ToldTransaction[]): ToldEntry => ({
+    said: said.reference === null ? null : JSON.stringify([bookedOn, cents, said.reference]),
+    transactions,
+  })
+
   if (splits) {
-    return details.map((each, index) => one(each, parts[index] ?? 0))
+    return told(details.map((each, index) => one(each, parts[index] ?? 0)))
   }
 
   // Of several payers whose parts are not all of it, the whole is nobody's.
-  return details.length > 1
-    ? [
-        {
-          ...one(new Part(null), cents),
-          purpose: inOneLine(
-            `${batchPurpose}: ${
-              details
-                .map((each) => purposeOf(each, { about: '', reference: null }))
-                .filter((each) => each !== '')
-                .join('; ') || said.about
-            }`,
-            1_000,
-          ),
-        },
-      ]
-    : [one(details[0] ?? new Part(null), cents)]
+  return told(
+    details.length > 1
+      ? [
+          {
+            ...one(new Part(null), cents),
+            purpose: inOneLine(
+              `${batchPurpose}: ${
+                details
+                  .map((each) => purposeOf(each, { about: '', reference: null }))
+                  .filter((each) => each !== '')
+                  .join('; ') || said.about
+              }`,
+              1_000,
+            ),
+          },
+        ]
+      : [one(details[0] ?? new Part(null), cents)],
+  )
 }
 
-function statementsOf(root: Part): ReadStatement[] {
+interface ToldStatement {
+  readonly iban: string
+  readonly bank: string | null
+  readonly transactions: readonly Omit<ReadTransaction, 'statement'>[]
+}
+
+function statementsOf(root: Part, room: Room): ToldStatement[] {
   const reports = [
     ...root.all('BkToCstmrStmt').flatMap((each) => each.all('Stmt')),
     ...root.all('BkToCstmrAcctRpt').flatMap((each) => each.all('Rpt')),
@@ -239,23 +332,33 @@ function statementsOf(root: Part): ReadStatement[] {
     return {
       iban,
       bank: lineOrNull(report.text('Acct', 'Svcr', 'FinInstnId', 'Nm'), 80),
-      transactions: counted(report.all('Ntry').flatMap(transactionsOf)),
+      transactions: counted(report.all('Ntry').map((entry) => entryOf(entry, room))),
     }
   })
 }
 
-function readXml(bytes: Uint8Array): ReadStatement[] {
+function readXml(bytes: Uint8Array, budget: TagBudget, room: Room): ToldStatement[] {
   try {
-    return withInvoiceXml(bytes, (element) => {
-      const namespace = element.namespaceUri
+    return withInvoiceXml(
+      bytes,
+      (element) => {
+        const namespace = element.namespaceUri
 
-      if (!statementNamespace.test(namespace)) {
-        throw new UnreadableStatement(noStatement)
-      }
+        if (!statementNamespace.test(namespace)) {
+          throw new UnreadableStatement(noStatement)
+        }
 
-      return statementsOf(new Part(element, new Set([namespace])))
-    })
+        return statementsOf(new Part(element, new Set([namespace])), room)
+      },
+      budget,
+    )
   } catch (error) {
+    if (error instanceof OversizedInvoice) {
+      throw new UnreadableStatement(
+        'Der Kontoauszug ist zu groß, um ihn in einem Stück zu lesen. Bitte im Online-Banking einen kürzeren Zeitraum herunterladen, etwa Monat für Monat.',
+      )
+    }
+
     if (error instanceof UnreadableInvoice) {
       throw new UnreadableStatement(noStatement)
     }
@@ -291,22 +394,18 @@ export function readStatements(bytes: Uint8Array): readonly ReadStatement[] {
   }
 
   const byAccount = new Map<string, { bank: string | null; transactions: ReadTransaction[] }>()
-  let count = 0
+  const budget: TagBudget = { tags: mostTags }
+  const room: Room = { transactions: mostTransactions }
+  let read = 0
 
   for (const document of documents) {
-    for (const statement of readXml(document)) {
+    for (const statement of readXml(document, budget, room)) {
       const account = byAccount.get(statement.iban) ?? { bank: statement.bank, transactions: [] }
 
-      count += statement.transactions.length
-
-      if (count > mostTransactions) {
-        throw new UnreadableStatement(
-          'Die Datei enthält mehr als 50.000 Umsätze. Bitte einen kürzeren Zeitraum herunterladen.',
-        )
-      }
+      read += 1
 
       for (const each of statement.transactions) {
-        account.transactions.push(each)
+        account.transactions.push({ ...each, statement: read })
       }
 
       byAccount.set(statement.iban, account)

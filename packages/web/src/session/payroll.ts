@@ -1,4 +1,4 @@
-import type { PayrollLine, PayrollProgram, PayrollSettings } from '@opengewerk/domain'
+import type { IsoDate, PayrollLine, PayrollProgram, PayrollSettings } from '@opengewerk/domain'
 import { request } from '@opengewerk/platform-web/sync'
 
 /** The payroll of a month (#348), as the server works it out and keeps it. */
@@ -43,6 +43,8 @@ export interface PayrollMonth {
   readonly exported: {
     readonly at: string
     readonly last: boolean
+    /** Taken back, until when it goes out again with everything it had. */
+    readonly completeUntil: IsoDate
     /** Whether overtime may still be paid out of it, as a change to it. */
     readonly payable: boolean
     readonly files: readonly string[]
@@ -56,8 +58,15 @@ export function payrollSetup(): Promise<PayrollSetup> {
   return request('/payroll/settings')
 }
 
-export function savePayrollSettings(settings: PayrollSettings): Promise<unknown> {
-  return request('/payroll/settings', { method: 'PUT', body: JSON.stringify(settings) })
+/** With what the page had, so that what somebody else set meanwhile is not set back. */
+export function savePayrollSettings(
+  settings: PayrollSettings,
+  seen: PayrollSettings | null,
+): Promise<unknown> {
+  return request('/payroll/settings', {
+    method: 'PUT',
+    body: JSON.stringify({ ...settings, seen }),
+  })
 }
 
 /** What is not sent of a person stays as it is. */

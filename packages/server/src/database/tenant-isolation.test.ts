@@ -1557,6 +1557,12 @@ const crossings: readonly {
             values (${own.tenant}, ${own.bankTransaction}, 100, ${other.journalEntry}, true)`,
   },
   {
+    key: 'bank_links_to_a_cash_entry_here',
+    write: (own, other) =>
+      sql`insert into bank_links (tenant_id, transaction_id, amount_cents, journal_entry_id, cash_entry_id, made)
+            values (${own.tenant}, ${own.bankTransaction}, 100, ${own.journalEntry}, ${other.cashEntry}, true)`,
+  },
+  {
     key: 'payroll_people_is_somebody_here',
     write: (own, other) =>
       sql`insert into payroll_people (tenant_id, person_id) values (${own.tenant}, ${other.person})`,

@@ -115,13 +115,25 @@ afterEach(() => {
 
 describe('a proposal', () => {
   it('says what it books, with the discount and what is left over', () => {
-    const text = (proposal: BankProposal) => proposalText(proposal).replaceAll('\u00a0', ' ')
+    const text = (proposal: BankProposal, amountCents = 116_620) =>
+      proposalText(proposal, amountCents).replaceAll('\u00a0', ' ')
 
     expect(text(invoice)).toBe('Zahlung von Familie Berg: RE-1 1.166,20 €, Skonto 23,80 €')
     expect(text({ ...invoice, restCents: 500 })).toContain('; Guthaben 5,00 €')
     expect(
       text({ kind: 'account', account: '4970', text: 'Gebühr', reason: '', exact: true }),
     ).toBe('Konto 4970, Gebühr')
+
+    const supplier = {
+      kind: 'payables',
+      supplierName: 'Müller',
+      payments: [{ invoiceId: 'i-1', number: 'RG-7', amountCents: 5_000, discountCents: 0 }],
+      reason: '',
+      exact: true,
+    } as const
+
+    expect(text(supplier, -5_000)).toBe('Zahlung an Müller: RG-7 50,00 €')
+    expect(text(supplier, 5_000)).toBe('Gutschrift von Müller: RG-7 50,00 €')
   })
 
   it('is booked with one click, with its figures and nothing else', async () => {
@@ -244,6 +256,64 @@ describe('by hand', () => {
   })
 })
 
+describe('the open invoices to choose from', () => {
+  const chosen = async () => {
+    answers.set('/bank?show=open&page=0', view([row({ proposals: [] })]))
+    shown()
+
+    const user = userEvent.setup()
+
+    await user.click(await screen.findByRole('button', { name: 'Von Hand buchen' }))
+
+    const dialog = within(screen.getByRole('dialog'))
+
+    await user.selectOptions(dialog.getByLabelText('Buchen auf'), 'eine offene Rechnung')
+
+    return { user, dialog }
+  }
+
+  it('are not said to be none where they could not be read, and are read once more', async () => {
+    answers.set('/payments/open-items', { invoices: [], credits: [] })
+
+    const { user, dialog } = await chosen()
+
+    // Those of the suppliers answered with an error.
+    await user.click(await dialog.findByRole('button', { name: 'Noch einmal laden' }))
+    expect(dialog.queryByRole('option', { name: 'Keine offen' })).toBeNull()
+    answers.set('/incoming-invoices/proposal', [])
+    await user.click(await dialog.findByRole('button', { name: 'Noch einmal laden' }))
+    expect(await dialog.findByRole('option', { name: 'Keine offen' })).toBeTruthy()
+    expect(dialog.queryByRole('status')).toBeNull()
+  })
+
+  it('promise a credit only for what a customer paid', async () => {
+    answers.set('/payments/open-items', {
+      invoices: [
+        {
+          documentId: 'd-1',
+          number: 'RE-1',
+          customerId: 'c-1',
+          customerName: 'Berg',
+          openCents: 5,
+        },
+      ],
+      credits: [],
+    })
+    answers.set('/incoming-invoices/proposal', [
+      { id: 'i-2', number: 'GS-1', supplierName: 'Müller', creditNote: true, openCents: 5_000 },
+    ])
+
+    const { user, dialog } = await chosen()
+
+    await dialog.findByRole('option', { name: /GS-1/ })
+    await user.selectOptions(dialog.getByLabelText(/^Rechnung/), 's i-2')
+    expect(dialog.queryByText(/Guthaben des Kunden/)).toBeNull()
+    expect(dialog.getByText(/bleibt offen/)).toBeTruthy()
+    await user.selectOptions(dialog.getByLabelText(/^Rechnung/), 'c d-1')
+    expect(dialog.getByText(/Guthaben des Kunden/)).toBeTruthy()
+  })
+})
+
 describe('what is done', () => {
   it('offers no booking, and lets only go of what was booked before', async () => {
     answers.set(
@@ -312,11 +382,57 @@ describe('what is done', () => {
 
 describe('who may', () => {
   it('only read books nothing, and who may not read sees nothing and asks for nothing', async () => {
+    answers.set(
+      '/bank?show=open&page=0',
+      view(
+        [
+          row(),
+          row({ id: 't-2', partnerName: 'Ohne Beleg', ignored: true, openCents: 0 }),
+          row({
+            id: 't-3',
+            partnerName: 'Zugeordnet',
+            openCents: 0,
+            links: [
+              { id: 'l-1', kind: 'entry', label: 'Miete', amountCents: 116_620, made: false },
+            ],
+          }),
+        ],
+        {
+          rules: [
+            { id: 'r-1', contains: 'Miete', direction: 'out', account: '4210', text: 'Miete' },
+          ],
+        },
+      ),
+    )
+
+    const changing = [
+      'Kontoauszug einlesen',
+      'Buchen',
+      'Von Hand buchen',
+      'Ohne Buchung',
+      'Wieder öffnen',
+      /lösen$/,
+      'Umbenennen',
+      /^Entfernen|entfernen$/,
+    ]
+
+    // Who may book sees each of them, so that none is missing below for want of data.
+    shown()
+    await screen.findByText('Thomas Berg')
+
+    for (const name of changing) {
+      expect(screen.queryAllByRole('button', { name }), String(name)).not.toEqual([])
+    }
+
+    cleanup()
     signedInAs(['journal.read'])
     shown()
     await screen.findByText('Thomas Berg')
-    expect(screen.queryByRole('button', { name: 'Buchen' })).toBeNull()
-    expect(screen.queryByRole('button', { name: 'Kontoauszug einlesen' })).toBeNull()
+
+    for (const name of changing) {
+      expect(screen.queryAllByRole('button', { name }), String(name)).toEqual([])
+    }
+
     cleanup()
     calls = []
     signedInAs(['payment.read'])
