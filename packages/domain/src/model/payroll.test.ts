@@ -570,6 +570,21 @@ describe('the files for Lohn und Gehalt', () => {
   })
 })
 
+describe('a file for DATEV fetched again', () => {
+  it.each(['lodas', 'lohn_und_gehalt'] as const)(
+    'is the same after somebody was renamed: %s',
+    (program) => {
+      const bernd = { ...anna, name: 'Bernd Vogt', personnelNumber: 1_000 }
+      const texts = (people: readonly PayrollPerson[]) =>
+        payrollFiles({ ...settings, program }, '2026-11', people).map((each) => each.text)
+
+      // As the people come, by their names: Bernd Vogt is Aaron Vogt now.
+      expect(texts([{ ...bernd, name: 'Aaron Vogt' }, anna])).toEqual(texts([anna, bernd]))
+      expect(texts([anna, bernd])[0]).toMatch(/1000;[^]*1001;/)
+    },
+  )
+})
+
 describe('the table', () => {
   it('names every line, and a name is never a formula', () => {
     const [file] = payrollFiles({ ...settings, program: 'csv' }, '2026-11', [

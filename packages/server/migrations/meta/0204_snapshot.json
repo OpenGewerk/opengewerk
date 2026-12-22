@@ -17638,6 +17638,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "cash_entry_id": {
+          "name": "cash_entry_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
         "made": {
           "name": "made",
           "type": "boolean",
@@ -17796,6 +17802,27 @@
           "concurrently": false,
           "method": "btree",
           "with": {}
+        },
+        "bank_links_by_cash_entry": {
+          "name": "bank_links_by_cash_entry",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "cash_entry_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         }
       },
       "foreignKeys": {
@@ -17886,6 +17913,21 @@
           ],
           "onDelete": "no action",
           "onUpdate": "no action"
+        },
+        "bank_links_to_a_cash_entry_here": {
+          "name": "bank_links_to_a_cash_entry_here",
+          "tableFrom": "bank_links",
+          "tableTo": "cash_entries",
+          "columnsFrom": [
+            "tenant_id",
+            "cash_entry_id"
+          ],
+          "columnsTo": [
+            "tenant_id",
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -17919,6 +17961,10 @@
         "bank_links_amount": {
           "name": "bank_links_amount",
           "value": "\"bank_links\".\"amount_cents\" <> 0"
+        },
+        "bank_links_cash_by_booking": {
+          "name": "bank_links_cash_by_booking",
+          "value": "\"bank_links\".\"cash_entry_id\" is null or \"bank_links\".\"journal_entry_id\" is not null"
         }
       },
       "isRLSEnabled": false
@@ -18275,6 +18321,12 @@
           "primaryKey": false,
           "notNull": true
         },
+        "entry_key": {
+          "name": "entry_key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "booked_on": {
           "name": "booked_on",
           "type": "date",
@@ -18377,6 +18429,33 @@
             },
             {
               "expression": "booked_on",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "bank_transactions_by_entry": {
+          "name": "bank_transactions_by_entry",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "account_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "entry_key",
               "isExpression": false,
               "asc": true,
               "nulls": "last"

@@ -20,6 +20,9 @@ import {
 /** A file that is no invoice OpenGewerk can read, with the sentence that says why. */
 export class UnreadableInvoice extends Error {}
 
+/** One too large to be read, whatever is in it: whoever reads something else says so in its own words. */
+export class OversizedInvoice extends UnreadableInvoice {}
+
 /** The most the XML of an invoice may weigh; the parser builds a tree many times its size. */
 export const largestInvoiceXmlBytes = 10_000_000
 
@@ -53,13 +56,13 @@ export function withInvoiceXml<Result>(
   budget: TagBudget = { tags: invoiceTags },
 ): Result {
   if (bytes.byteLength > largestInvoiceXmlBytes) {
-    throw new UnreadableInvoice('Die XML-Datei ist größer als 10 MB und wird nicht gelesen.')
+    throw new OversizedInvoice('Die XML-Datei ist größer als 10 MB und wird nicht gelesen.')
   }
 
   const tags = tagsIn(bytes, budget.tags)
 
   if (tags > budget.tags) {
-    throw new UnreadableInvoice('Die XML-Datei hat mehr Elemente, als eine Rechnung je hat.')
+    throw new OversizedInvoice('Die XML-Datei hat mehr Elemente, als eine Rechnung je hat.')
   }
 
   budget.tags -= tags
