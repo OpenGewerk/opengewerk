@@ -729,22 +729,23 @@ describe('what is missing before a month goes out', () => {
     ).toEqual([sentence])
     // Its values name which of the two they are.
     expect(payrollGaps({ ...settings, program: 'lodas', wageTypes: shared }, [anna])).toEqual([])
-    // Hours of a month before go out under the number they were told by.
-    expect(
-      payrollGaps(
-        {
-          ...settings,
-          program: 'lohn_und_gehalt',
-          wageTypes: { ...settings.wageTypes, work: 460, allowance_free: 440 },
-        },
-        [
-          {
-            ...anna,
-            corrections: anna.corrections.map((each) => ({ ...each, wageTypes: { work: 440 } })),
-          },
-        ],
-      ),
-    ).toEqual([sentence])
+    // Hours of a month before go out under the number they were told by, which no setting
+    // changes any more: that is for the firm to know, and holds no month back.
+    const since: PayrollSettings = {
+      ...settings,
+      program: 'lohn_und_gehalt',
+      wageTypes: { ...settings.wageTypes, work: 460, allowance_free: 440 },
+    }
+    const swapped = {
+      ...anna,
+      corrections: anna.corrections.map((each) => ({ ...each, wageTypes: { work: 440 } })),
+    }
+
+    expect(payrollGaps(since, [swapped])).toEqual([])
+    expect(payrollNotes(since, [swapped])).toEqual([
+      `${sentence} Ein Nachtrag behält die Lohnart, unter der sein Monat hinausging, bitte der Kanzlei dazu sagen.`,
+    ])
+    expect(payrollNotes({ ...since, wageTypes: shared }, [anna])).toEqual([])
     // Two amounts under one, and hours that share theirs, go out as a sum.
     expect(
       payrollGaps(
@@ -755,6 +756,20 @@ describe('what is missing before a month goes out', () => {
         },
         [anna],
       ),
+    ).toEqual([])
+  })
+
+  it('is no kind of pay for a day off that pays nothing', () => {
+    const { sickness: _, ...without } = settings.wageTypes
+    const saturday = {
+      ...anna,
+      corrections: [],
+      lines: [of('sickness', { on: day('2026-11-07') })],
+    }
+
+    expect(payrollGaps({ ...settings, wageTypes: without }, [saturday])).toEqual([])
+    expect(
+      payrollGaps({ ...settings, program: 'lohn_und_gehalt', wageTypes: without }, [saturday]),
     ).toEqual([])
   })
 

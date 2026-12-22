@@ -167,6 +167,67 @@ const linesOf = (person: PayrollPerson): readonly PayrollLine[] => [
   ...person.corrections.flatMap((each) => each.lines),
 ]
 
+/** What goes out under a number: a month under today's, a correction under those of its month. */
+function writtenLines(
+  settings: PayrollSettings,
+  people: readonly PayrollPerson[],
+): readonly { readonly kind: PayrollKind; readonly wageType: number | undefined }[] {
+  return people
+    .flatMap((person) => [
+      { ...person, types: settings.wageTypes },
+      ...person.corrections.map((correction) => ({
+        salaried: correction.salaried,
+        types: typesOf(settings, correction),
+        // Where a day off changed, Lohn und Gehalt takes all the days of the month anew.
+        lines:
+          settings.program === 'lohn_und_gehalt' &&
+          correction.lines.some((own) => calendarKeys[own.kind] !== undefined)
+            ? [...correction.lines, ...correction.now.filter((own) => calendarKeys[own.kind])]
+            : correction.lines,
+      })),
+    ])
+    .flatMap(({ salaried, types, lines }) =>
+      lines
+        .filter(
+          (own) => needsWageType(salaried, own.kind) && (own.minutes !== 0 || own.cents !== 0),
+        )
+        .map(({ kind }) => ({ kind, wageType: types[kind] })),
+    )
+}
+
+/**
+ * The numbers that stand for hours and for an amount in what goes out. LODAS tells of
+ * each value which of the two it is. In Lohn und Gehalt the kind of pay is one of
+ * them, and what shares its number would be booked as the other.
+ */
+function mixedNumbers(settings: PayrollSettings, people: readonly PayrollPerson[]) {
+  if (settings.program !== 'lohn_und_gehalt') {
+    return []
+  }
+
+  const written = writtenLines(settings, people)
+  const both = (kinds: readonly PayrollKind[]) =>
+    new Set(kinds.map((kind) => amountKinds.has(kind))).size > 1
+
+  return [...new Set(written.flatMap((each) => each.wageType ?? []))]
+    .toSorted((left, right) => left - right)
+    .flatMap((wageType) => {
+      const kinds = payrollKinds.filter((kind) =>
+        written.some((each) => each.kind === kind && each.wageType === wageType),
+      )
+
+      return both(kinds)
+        ? [
+            {
+              sentence: `Lohnart ${String(wageType)} steht für Stunden und für einen Betrag: ${kinds.map((kind) => payrollKindLabel[kind]).join('; ')}. In Lohn und Gehalt geht nur eines von beiden.`,
+              /** Whether today's numbers are the same, and not one a month before went out under. */
+              today: both(kinds.filter((kind) => settings.wageTypes[kind] === wageType)),
+            },
+          ]
+        : []
+    })
+}
+
 /** What is missing before a month can go out to the program, as sentences. */
 export function payrollGaps(
   settings: PayrollSettings | null,
@@ -183,48 +244,12 @@ export function payrollGaps(
   const gaps: string[] = []
   const told = people.filter((person) => linesOf(person).length > 0)
   const unnumbered = told.filter((person) => person.personnelNumber === null)
-  // Where a day off changed, Lohn und Gehalt takes all the days of the month anew.
-  const writtenOf = (correction: PayrollPerson['corrections'][number]) => ({
-    salaried: correction.salaried,
-    types: typesOf(settings, correction),
-    lines:
-      settings.program === 'lohn_und_gehalt' &&
-      correction.lines.some((own) => calendarKeys[own.kind] !== undefined)
-        ? [...correction.lines, ...correction.now.filter((own) => calendarKeys[own.kind])]
-        : correction.lines,
-  })
-  const written = told
-    .flatMap((person) => [
-      { ...person, types: settings.wageTypes },
-      ...person.corrections.map(writtenOf),
-    ])
-    .flatMap(({ salaried, types, lines }) =>
-      lines
-        .filter(
-          (own) => needsWageType(salaried, own.kind) && (own.minutes !== 0 || own.cents !== 0),
-        )
-        .map(({ kind }) => ({ kind, wageType: types[kind] })),
-    )
+  const written = writtenLines(settings, told)
   const without = payrollKinds.filter((kind) =>
     written.some((each) => each.kind === kind && each.wageType === undefined),
   )
-  // LODAS tells of each value whether it is hours or an amount. In Lohn und Gehalt the kind of
-  // pay is one of the two, and what shares its number would be booked as the other.
-  const numbered =
-    settings.program === 'lohn_und_gehalt'
-      ? [...new Set(written.flatMap((each) => each.wageType ?? []))].toSorted((a, b) => a - b)
-      : []
-  const mixed = numbered.flatMap((wageType) => {
-    const kinds = payrollKinds.filter((kind) =>
-      written.some((each) => each.kind === kind && each.wageType === wageType),
-    )
-
-    return new Set(kinds.map((kind) => amountKinds.has(kind))).size < 2
-      ? []
-      : [
-          `Lohnart ${String(wageType)} steht für Stunden und für einen Betrag: ${kinds.map((kind) => payrollKindLabel[kind]).join('; ')}. In Lohn und Gehalt geht nur eines von beiden.`,
-        ]
-  })
+  // Only what the settings can take apart holds a month back: the number of a correction stays.
+  const mixed = mixedNumbers(settings, told).filter((each) => each.today)
 
   const numbers = [
     ...(settings.adviserNumber === null ? ['Beraternummer'] : []),
@@ -243,7 +268,7 @@ export function payrollGaps(
     gaps.push(`Ohne Lohnart: ${without.map((kind) => payrollKindLabel[kind]).join(', ')}.`)
   }
 
-  return [...gaps, ...mixed]
+  return [...gaps, ...mixed.map((each) => each.sentence)]
 }
 
 /**
@@ -421,9 +446,18 @@ export function payrollNotes(
     }
   }
 
+  const mixed = mixedNumbers(settings, people).flatMap((each) =>
+    each.today
+      ? []
+      : [
+          `${each.sentence} Ein Nachtrag behält die Lohnart, unter der sein Monat hinausging, bitte der Kanzlei dazu sagen.`,
+        ],
+  )
+
   return [
     ...unagreed,
     ...shared,
+    ...mixed,
     ...cleared,
     ...renumbered,
     ...[...moved.entries()]
