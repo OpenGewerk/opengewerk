@@ -73,6 +73,27 @@ describe('reading anew', () => {
     expect(client.getQueryData(key)).toBe('after')
   })
 
+  it('takes no answer asked for before, also where nothing was read yet', async () => {
+    const answers: ((value: string) => void)[] = []
+
+    client = new QueryClient()
+    answer = () => new Promise((resolve) => answers.push(resolve))
+    looking()
+    await moment()
+    expect(answers).toHaveLength(1)
+
+    const read = readAnew(client, key)
+
+    await moment()
+    answers[0]?.('before')
+    await moment()
+    expect(client.getQueryData(key)).toBeUndefined()
+    expect(answers).toHaveLength(2)
+    answers[1]?.('after')
+    await read
+    expect(client.getQueryData(key)).toBe('after')
+  })
+
   it('ends once nobody looks at it any more', async () => {
     const { start, done, leave } = await begun()
 
