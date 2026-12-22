@@ -518,6 +518,16 @@ describe('the days away', () => {
 
     expect(limited([...twice, at('s-2', '10:00', '19:00')])).toEqual([[720, false]])
     expect(limited([...twice, at('s-2', '10:00', '17:00')])).toEqual([[600, true]])
+
+    // An hour of it told at the business as well: out of the eleven and a half either way, once.
+    const inside = work(['2026-10-06', '08:00'], ['2026-10-06', '09:00'], {
+      jobId: null,
+      siteId: null,
+    })
+
+    expect(limited([...twice, inside, at('s-2', '10:00', '18:30')])).toEqual([[630, false]])
+    // Half an hour less, and what is left is no more than eight hours.
+    expect(limited([...twice, inside, at('s-2', '10:00', '18:00')])).toEqual([[600, true]])
     // With a night after it the day goes by where most of it was: four hours, not three told twice.
     expect(
       away([...twice, at('s-2', '10:00', '14:00')], ['2026-10-06'], {}, visits)[0],

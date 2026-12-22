@@ -89,6 +89,8 @@ let calls: { readonly method: string; readonly path: string; readonly body: unkn
 let answers: Map<string, unknown>
 // What is sent arrives, and its answer does not.
 let lost: boolean
+// What is sent is not answered before this is.
+let held: Promise<void>
 
 function signedInAs(rights: readonly string[]) {
   answers.set('/api/auth/get-session', {
@@ -113,6 +115,7 @@ const sent = () => calls.filter((call) => call.method !== 'GET')
 beforeEach(() => {
   calls = []
   lost = false
+  held = Promise.resolve()
   answers = new Map<string, unknown>([
     ['/payroll/months/2026-11', open],
     ['/payroll/settings', setup],
@@ -136,7 +139,7 @@ beforeEach(() => {
     return Promise.resolve(
       method === 'GET'
         ? new Response(JSON.stringify(answer ?? {}), { status: answer === undefined ? 404 : 200 })
-        : new Response(null, { status: 204 }),
+        : held.then(() => new Response(null, { status: 204 })),
     )
   })
 })
@@ -726,6 +729,50 @@ describe('the numbers of the payroll program', () => {
         wageTypes: { work: 1_440, vacation: 450 },
         seen: now,
       })
+    })
+  })
+
+  it('go by what somebody else saved while the answer to ours was on its way', async () => {
+    let answer = () => {}
+
+    held = new Promise((resolve) => {
+      answer = resolve
+    })
+    shown(<PayrollSettingsScreen />)
+
+    const user = userEvent.setup()
+    const row = within(await screen.findByRole('form', { name: 'Jonas Monteur' }))
+    const save = async () => {
+      await user.click(screen.getAllByRole('button', { name: 'Speichern' })[0] as HTMLElement)
+    }
+    const theirs = { ...(setup.settings as object), clientNumber: 17 }
+
+    await user.type(screen.getByLabelText('Urlaub'), '450')
+    await save()
+    await user.click(row.getByRole('checkbox', { name: 'Gehalt statt Stundenlohn' }))
+    await user.click(row.getByRole('button', { name: 'Speichern' }))
+    answers.set('/payroll/settings', {
+      ...setup,
+      settings: theirs,
+      people: setup.people.map((each) => ({ ...each, personnelNumber: 99 })),
+    })
+    await act(() => client.invalidateQueries())
+    await waitFor(() => {
+      expect(screen.getByLabelText<HTMLInputElement>('Mandantennummer').value).toBe('17')
+      expect(row.getByLabelText<HTMLInputElement>('Personalnummer').value).toBe('99')
+    })
+    answer()
+    await row.findByRole('status')
+    await save()
+    await waitFor(() => {
+      expect(sent()[2]?.body).toMatchObject({ clientNumber: 17, seen: theirs })
+    })
+    // The number is theirs, and not one entered here.
+    await user.click(row.getByRole('checkbox', { name: /^Erste Tätigkeitsstätte/ }))
+    await user.click(row.getByRole('button', { name: 'Speichern' }))
+    await waitFor(() => {
+      expect(Object.keys((sent()[3]?.body ?? {}) as object)).not.toContain('personnelNumber')
+      expect(sent()).toHaveLength(4)
     })
   })
 

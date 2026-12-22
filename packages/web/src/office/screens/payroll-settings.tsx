@@ -125,7 +125,8 @@ function ProgramForm({ setup }: { readonly setup: PayrollSetup }) {
 
     try {
       await savePayrollSettings(values, kept)
-      setKept(values)
+      // Unless a later one was read while the answer was on its way.
+      setKept((was) => (was === kept ? values : was))
       setSaved(true)
     } catch (error) {
       setProblem(sentenceOf(error))
@@ -277,15 +278,15 @@ function PersonRow({ person }: { readonly person: PayrollMember }) {
 
     try {
       await savePayrollPerson(person.personId, changed)
-      setKept(now)
+      setKept((was) => (was === kept ? now : was))
       setSaved(true)
       void queries.invalidateQueries({ queryKey: payrollKey }).catch(() => undefined)
       // The first place of work changes the days away of the month as well.
       void queries.invalidateQueries({ queryKey: wagesKey }).catch(() => undefined)
     } catch (error) {
       // An answer that got lost says nothing of what the server has now: these are sent again.
-      setKept(
-        Object.fromEntries(Object.entries(kept).filter(([name]) => !Object.hasOwn(changed, name))),
+      setKept((was) =>
+        Object.fromEntries(Object.entries(was).filter(([name]) => !Object.hasOwn(changed, name))),
       )
       setProblem(sentenceOf(error))
     } finally {

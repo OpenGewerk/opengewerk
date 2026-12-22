@@ -628,6 +628,8 @@ export function awayDaysOf(
 ): AwayDay[] {
   // Every length in milliseconds: more than eight hours is more by a second, too.
   const timeAway = new Map<IsoDate, number>()
+  // When somebody was at the business of a day away, which `timeAway` leaves out already.
+  const inBetween = new Map<IsoDate, readonly Span[]>()
   const places = new Map<IsoDate, Map<string, Span[]>>()
   // The places of a day in the order somebody got there and left.
   const stops = new Map<IsoDate, { siteId: string; from: number; until: number }[]>()
@@ -699,7 +701,7 @@ export function awayDaysOf(
         }),
       )
 
-      return { on, within, gone: coveredBy([within(away)]) - coveredBy(there) }
+      return { on, within, there, gone: coveredBy([within(away)]) - coveredBy(there) }
     })
     const most = shares.reduce((left, right) => (right.gone > left.gone ? right : left))
     const slept = shares.slice(0, -1).some((share) => nightsAway.has(share.on))
@@ -710,6 +712,7 @@ export function awayDaysOf(
       const along = stops.get(on) ?? []
 
       timeAway.set(on, (timeAway.get(on) ?? 0) + share.gone)
+      inBetween.set(on, (inBetween.get(on) ?? []).concat(share.there))
 
       for (const entry of stretch.entries) {
         const spent = share.within({ start: at(entry.startedAt), end: at(entry.endedAt) })
@@ -782,10 +785,14 @@ export function awayDaysOf(
     const over = (siteId: string) => mealLimitOver(visits, siteId, on, rules, runs)
     const there = [...(places.get(on) ?? [])]
     // Within a day, the time at a place whose three months are over is no time away (no. 56).
-    const limited =
-      stay === 'none'
-        ? gone - coveredBy(there.flatMap(([site, spans]) => (over(site) ? spans : []))) <= enough
-        : place !== null && over(place)
+    // Where it overlaps with time at the business, that is out of `gone` already.
+    const still = () => {
+      const inside = inBetween.get(on) ?? []
+      const limitedThere = there.flatMap(([site, spans]) => (over(site) ? spans : []))
+
+      return gone + coveredBy(inside) - coveredBy(inside.concat(limitedThere))
+    }
+    const limited = stay === 'none' ? still() <= enough : place !== null && over(place)
     // Abroad as soon as any work of the day was: the rate is that of the place reached last
     // before midnight, and where that is at home, of the last place of work abroad (section 9
     // (4a) sentence 5 EStG). A day with no entry between two nights is where somebody was.
