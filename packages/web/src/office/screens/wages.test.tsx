@@ -1,5 +1,5 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
+import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -139,6 +139,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup()
+  onlineManager.setOnline(true)
   vi.useRealTimers()
   vi.unstubAllGlobals()
 })
@@ -389,6 +390,53 @@ describe('what the business pays on top', () => {
     })
   })
 
+  it('waits for the connection where it goes once the change is saved', async () => {
+    signedInAs(['settings.read', 'settings.write'])
+    shown(<WageSupplementsScreen />)
+
+    const user = userEvent.setup()
+    const night = await screen.findByLabelText<HTMLInputElement>('Nacht')
+    const kept = (value: number) => {
+      answers.set('/settings/parameters', [
+        {
+          key: 'wage.night_basis_points',
+          value,
+          validFrom: '2026-11-01',
+          validUntil: null,
+          note: null,
+        },
+      ])
+    }
+
+    await user.type(night, '25')
+
+    const button = screen.getByRole('button', { name: 'Speichern' })
+    const answered = globalThis.fetch
+
+    vi.stubGlobal('fetch', async (path: string, init?: RequestInit) => {
+      const answer = await answered(path, init)
+
+      if (init?.method === 'POST') {
+        onlineManager.setOnline(false)
+      }
+
+      return answer
+    })
+    // As it stands once it is read: somebody else put it right by then.
+    kept(3_000)
+    await user.click(button)
+    await screen.findByRole('status')
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)))
+    expect(night.disabled).toBe(true)
+    act(() => {
+      onlineManager.setOnline(true)
+    })
+    await waitFor(() => {
+      expect(night.disabled).toBe(false)
+    })
+    expect(night.value).toBe('30')
+  })
+
   it('goes on from the same day where it broke off halfway', async () => {
     signedInAs(['settings.read', 'settings.write'])
     shown(<WageSupplementsScreen />)
@@ -468,7 +516,7 @@ describe('what the business pays on top', () => {
     ])
   })
 
-  it('goes on from its own day once the server has refused the first one twice', async () => {
+  it('goes on from the same day also where a value is refused twice, and put right then', async () => {
     signedInAs(['settings.read', 'settings.write'])
     shown(<WageSupplementsScreen />)
 
@@ -496,12 +544,54 @@ describe('what the business pays on top', () => {
     await save(2)
     await save(3)
     refused.clear()
+    await user.clear(screen.getByLabelText(/^Auslöse ohne Übernachtung/))
+    await user.type(screen.getByLabelText(/^Auslöse ohne Übernachtung/), '12,00')
     await save(4)
     expect(sent('POST').map((call) => call.body)).toMatchObject([
       { key: 'wage.night_basis_points', from: '2026-11-01' },
-      { key: 'wage.away_day_cents', from: '2026-11-01' },
-      { key: 'wage.away_day_cents', from: '2026-11-01' },
-      { key: 'wage.away_day_cents', from: '2026-12-01' },
+      { key: 'wage.away_day_cents', from: '2026-11-01', value: 1_400 },
+      { key: 'wage.away_day_cents', from: '2026-11-01', value: 1_400 },
+      { key: 'wage.away_day_cents', from: '2026-11-01', value: 1_200 },
+    ])
+  })
+
+  it('begins anew from this month on where a value kept already is typed once more', async () => {
+    signedInAs(['settings.read', 'settings.write'])
+    shown(<WageSupplementsScreen />)
+
+    const user = userEvent.setup()
+    const night = await screen.findByLabelText('Nacht')
+
+    await user.type(night, '25')
+    await user.type(screen.getByLabelText(/^Auslöse ohne Übernachtung/), '14,00')
+    answers.set('/settings/parameters', [
+      {
+        key: 'wage.night_basis_points',
+        value: 2_500,
+        validFrom: '2026-11-01',
+        validUntil: null,
+        note: null,
+      },
+    ])
+    refused.add('wage.away_day_cents')
+    await user.click(screen.getByRole('button', { name: 'Speichern' }))
+    await waitFor(() => {
+      expect(sent('POST')).toHaveLength(2)
+      expect(night).toHaveProperty('disabled', false)
+    })
+    refused.clear()
+    await user.clear(night)
+    await user.type(night, '30')
+    await user.click(screen.getByRole('button', { name: 'Speichern' }))
+    expect((await screen.findByRole('status')).textContent).toContain('01.12.2026')
+    // The server refuses a second value for the night from the same day.
+    expect(
+      sent('POST')
+        .slice(2)
+        .map((call) => call.body),
+    ).toMatchObject([
+      { key: 'wage.night_basis_points', from: '2026-12-01', value: 3_000 },
+      { key: 'wage.away_day_cents', from: '2026-12-01', value: 1_400 },
     ])
   })
 

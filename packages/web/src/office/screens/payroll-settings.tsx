@@ -43,10 +43,13 @@ function numberOf(text: string): number | null {
 const shown = (value: number | null | undefined) =>
   value === null || value === undefined ? '' : String(value)
 
-/** A field as it stands: what the server has now, unless something else was typed than it had. */
+/**
+ * A field as it stands: what the server has now, unless something else was
+ * typed than it had. By the number, so that 01001 is the 1001 it was saved as.
+ */
 const takenOver =
   (before: number | null | undefined, now: number | null | undefined) => (typed: string) =>
-    typed === shown(before) ? shown(now) : typed
+    numberOf(typed) === (before ?? null) ? shown(now) : typed
 
 function Said({ problem, saved }: { readonly problem: string | null; readonly saved: boolean }) {
   return problem !== null ? (

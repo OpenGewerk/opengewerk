@@ -17,6 +17,7 @@ import { notifyManager, useMutation, useQuery, useQueryClient } from '@tanstack/
 import { type ReactNode, useState } from 'react'
 
 import { useMay } from '../../app/queries.js'
+import { readAnew } from '../../app/read-anew.js'
 import {
   type ParameterPeriod,
   type ParameterSetting,
@@ -549,7 +550,7 @@ function useSaving<Sent = void>(
     mutationFn: work,
     // Also where it was refused: somebody else changed what it goes by.
     onSettled: (_answer, error) => {
-      void queries.invalidateQueries({ queryKey: ['parameters'] }).then(() => {
+      void readAnew(queries, ['parameters']).then(() => {
         // In line behind the queries, which tell the form what they read the same way.
         notifyManager.schedule(() => {
           onRead?.(error === null)

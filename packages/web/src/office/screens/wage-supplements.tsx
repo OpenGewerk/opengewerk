@@ -9,12 +9,13 @@ import {
 import { Button, Field, Panel } from '@opengewerk/platform-web'
 import { centsAsInput, date, euros, parseEuros, today } from '@opengewerk/platform-web/format'
 import { SettingsPage, SettingsText } from '@opengewerk/platform-web/office'
-import { isRefusedForGood, RequestRefused } from '@opengewerk/platform-web/sync'
+import { RequestRefused } from '@opengewerk/platform-web/sync'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Check } from 'lucide-react'
 import { type FormEvent, useState } from 'react'
 
 import { useMay } from '../../app/queries.js'
+import { readAnew } from '../../app/read-anew.js'
 import { type ParameterPeriod, parameterHistory, setParameter } from '../../session/parameters.js'
 import { payrollKey } from '../../session/payroll.js'
 import { wagesKey } from '../../session/wages.js'
@@ -206,48 +207,39 @@ function Form({
       wanted.push(['wage.eves', eves ? 1 : 0])
     }
 
-    const since = begun ?? from
+    // What applies already is not written again, nor the night of the law.
+    const changes = wanted.filter(([key, value]) => {
+      const before = standing(key)
+
+      return value !== before && !(before === undefined && value === lawOf(key))
+    })
+    // From its own day on after all where a value kept already was typed anew:
+    // two from the same day are refused.
+    const since =
+      begun !== null && changes.every(([key]) => (periodOf(key)?.validFrom ?? '') < begun)
+        ? begun
+        : from
 
     setBusy(true)
     setBegun(since)
 
     try {
-      let written = 0
-
-      for (const [key, value] of wanted) {
-        const before = standing(key)
-
-        // What applies already is not written again, nor the night of the law.
-        if (value !== before && !(before === undefined && value === lawOf(key))) {
-          await setParameter({ key, from: since, value, note: null })
-          written += 1
-        }
+      for (const [key, value] of changes) {
+        await setParameter({ key, from: since, value, note: null })
       }
 
       setBegun(null)
       setSaved(
-        written === 0
+        changes.length === 0
           ? 'Es gilt schon alles so, zu ändern gab es nichts.'
           : `Gespeichert, gilt ab dem ${date(since)}.`,
       )
     } catch (error) {
-      // Refused again: a value kept already may have been typed anew, and two
-      // from the same day are refused. The next one is from its own day on.
-      // Without a connection, or from a server that cannot answer just now,
-      // nothing was said about the day.
-      if (begun !== null && isRefusedForGood(error)) {
-        setBegun(null)
-      }
-
       setTrouble(error instanceof RequestRefused ? error.message : 'Das ließ sich nicht speichern.')
     } finally {
       // Saving again waits for the history read anew, so that what was kept
       // already is not sent a second time from the same day.
-      await Promise.all([
-        queries.invalidateQueries({ queryKey: ['parameters'] }),
-        queries.invalidateQueries({ queryKey: wagesKey }),
-        queries.invalidateQueries({ queryKey: payrollKey }),
-      ]).catch(() => undefined)
+      await readAnew(queries, ['parameters'], wagesKey, payrollKey)
       setBusy(false)
     }
   }

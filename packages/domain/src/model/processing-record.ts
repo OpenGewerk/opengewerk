@@ -198,7 +198,7 @@ export const processingActivities = [
       'Das Beschäftigungsverhältnis führen, Qualifikationen nachhalten, Urlaub und Krankheit erfassen',
     ],
     legalBasis:
-      'Art. 6 Abs. 1 Buchst. b und c DSGVO; für Krankheiten Art. 9 Abs. 2 Buchst. b DSGVO',
+      'Art. 6 Abs. 1 Buchst. b und c DSGVO mit § 147 AO; für Krankheiten Art. 9 Abs. 2 Buchst. b DSGVO',
     uses: 'staff',
     answers: ['person'],
   },
