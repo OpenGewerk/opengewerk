@@ -1020,6 +1020,7 @@ describe('cash noted at a job', () => {
             .body as {
             transactions: {
               id: string
+              purpose: string
               amountCents: number
               openCents: number
               links: { kind: string }[]
@@ -1190,10 +1191,16 @@ describe('cash noted at a job', () => {
 
         const late = (await atTheBank()).filter((each) => each.amountCents === -1_000)
 
-        expect(late.map((each) => each.proposals.map(({ reason }) => reason)).toSorted()).toEqual([
-          [],
-          ['Schon gebucht, durch ein Storno neu erfasst, nur der Betrag passt, bitte prüfen'],
-        ])
+        expect(
+          Object.fromEntries(
+            late.map((each) => [each.purpose, each.proposals.map(({ reason }) => reason)]),
+          ),
+        ).toEqual({
+          'Etwas anderes': [],
+          'Rückzahlung drei': [
+            'Schon gebucht, durch ein Storno neu erfasst, nur der Betrag passt, bitte prüfen',
+          ],
+        })
 
         const found = late.find((each) => each.proposals.length > 0)
 

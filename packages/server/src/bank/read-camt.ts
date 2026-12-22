@@ -82,11 +82,11 @@ function dayOf(part: Part): IsoDate | null {
   return isCalendarDay(day) ? (day as IsoDate) : null
 }
 
-/** The signed cents of an amount, with the side it stands on. */
+/** The signed cents of an amount, with the side it stands on. The side is its sign: one with its own says nothing sure. */
 function centsOf(amount: Part, side: string | null): number | null {
   const cents = centsOfAmount(amount.text() ?? '')
 
-  return cents === null || (side !== 'CRDT' && side !== 'DBIT')
+  return cents === null || cents < 0 || (side !== 'CRDT' && side !== 'DBIT')
     ? null
     : side === 'CRDT'
       ? cents

@@ -715,7 +715,13 @@ function Setup({ view }: { readonly view: BankView }) {
 
 function AccountName({ account }: { readonly account: BankView['accounts'][number] }) {
   const { problem, setProblem, busy, change } = useBankChange()
-  const [name, setName] = useState(account.name)
+  // Only what is typed here: a name somebody else gave the account comes in by itself.
+  const [typed, setTyped] = useState<string | null>(null)
+  const name = typed ?? account.name
+
+  if (typed === account.name) {
+    setTyped(null)
+  }
 
   return (
     <li>
@@ -733,7 +739,7 @@ function AccountName({ account }: { readonly account: BankView['accounts'][numbe
             label="Name"
             value={name}
             onChange={(event) => {
-              setName(event.target.value)
+              setTyped(event.target.value)
               setProblem(null)
             }}
           />
