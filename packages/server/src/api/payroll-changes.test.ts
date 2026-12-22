@@ -35,6 +35,7 @@ interface Line {
   minutes: number
   halfDays: number
   count: number
+  cents: number
 }
 
 interface Person {
@@ -388,11 +389,25 @@ describe('a change to how somebody is paid', () => {
     // Four hours at the business and five at the site: away only without it.
     await of.worked('2026-10-06 06:00', '2026-10-06 10:00')
     await of.worked('2026-10-06 10:00', '2026-10-06 15:00', job)
+    // The same in November, which goes by what holds when it goes out.
+    await of.worked('2026-11-03 06:00', '2026-11-03 10:00')
+    await of.worked('2026-11-03 10:00', '2026-11-03 15:00', job)
     await of.out('2026-10')
+
+    const away = async () => {
+      const { person } = await of.month('2026-11')
+
+      return person?.lines.flatMap(({ kind, cents }) =>
+        kind.startsWith('allowance') ? [[kind, cents]] : [],
+      )
+    }
+
+    expect(await away()).toEqual([])
     await of.call('put', `/payroll/people/${of.person}`, 204, {
       personnelNumber: 1_001,
       businessIsFirstWorkplace: false,
     })
+    expect(await away()).toEqual([['allowance_free', 1_400]])
     expect((await of.month('2026-11')).person?.corrections).toEqual([])
   })
 
@@ -800,16 +815,15 @@ describe('a sickness', () => {
     await of.out('2026-11')
 
     const later = (await of.file('2026-11', 'LODAS_17_2026-11.txt')).filter((line) =>
-      line.startsWith('2;'),
+      line.startsWith('2;01.'),
     )
 
     // The work went out under 440 and is taken back there; nobody had been on leave.
-    expect(later).toEqual(
-      expect.arrayContaining([
-        '2;01.11.2026;01.10.2026;1001;440;1;-8,00;',
-        '2;01.11.2026;01.10.2026;1001;555;1;8,00;',
-      ]),
-    )
+    expect(later).toEqual([
+      '2;01.11.2026;01.10.2026;1001;440;1;-8,00;',
+      '2;01.11.2026;01.10.2026;1001;555;1;8,00;',
+      '2;01.11.2026;01.10.2026;1001;;71;1,0;',
+    ])
   })
 
   it('told anew after a change of program takes the numbers of the program it goes to', async () => {
@@ -838,10 +852,12 @@ describe('a sickness', () => {
     vi.setSystemTime(new Date('2027-01-09T10:00:00Z'))
     await of.out('2026-12')
 
-    const again = (await of.file('2026-12', 'LohnUndGehalt_17_2026-10_Nachtrag.txt')).join('\n')
-
-    expect(again).toContain(';1440;')
-    expect(again).not.toContain(';2440;')
+    // The leave is gone without a line of its own: the days off of the month are sent anew, and none is left.
+    expect(
+      (await of.file('2026-12', 'LohnUndGehalt_17_2026-10_Nachtrag.txt')).filter(
+        (line) => line !== '',
+      ),
+    ).toEqual(['28547;17;10/2026', '1001;;;1440;;;8,00;;;;;'])
   })
 
   it('on the one half of a day and leave on the other make one day', async () => {
@@ -1140,12 +1156,13 @@ describe('days off without agreed hours', () => {
 
     expect(november.notes).toEqual([])
     expect(later.filter(([kind]) => kind === 'vacation' || kind === 'sickness')).toEqual([
-      ['vacation', '2026-10-06', 480, 2],
-      ['vacation', '2026-10-07', 480, 2],
-      ['vacation', '2026-10-08', 480, 2],
-      ['vacation', '2026-10-09', 480, 2],
-      ['sickness', '2026-10-12', 480, 2],
-      ['sickness', '2026-10-13', 480, 2],
+      // The days themselves were told, only their hours are new.
+      ['vacation', '2026-10-06', 480, 0],
+      ['vacation', '2026-10-07', 480, 0],
+      ['vacation', '2026-10-08', 480, 0],
+      ['vacation', '2026-10-09', 480, 0],
+      ['sickness', '2026-10-12', 480, 0],
+      ['sickness', '2026-10-13', 480, 0],
     ])
   })
 
@@ -1188,16 +1205,29 @@ describe('the hours', () => {
     expect((await of.month('2026-10')).unfiled).toEqual([])
   })
 
-  it('after somebody has left are named too, in the months the file does not reach', async () => {
+  it('from outside the time of a file are named too, and never paid with it', async () => {
     const of = await business({ from: '2026-12-01' })
 
     await of.worked('2026-10-20 08:00', '2026-10-20 16:00')
     await of.worked('2026-11-10 08:00', '2026-11-10 16:00')
     await admin.query("update people set left_on = '2026-10-15' where id = $1", [of.person])
     expect((await of.month('2026-11')).unfiled).toEqual([{ name: 'Jonas Monteur', minutes: 480 }])
-    // In the month somebody leaves, the file has the time.
-    expect((await of.month('2026-10')).unfiled).toEqual([])
-    expect(short((await of.month('2026-10')).person?.lines)).toEqual([['work', null, 480, 0]])
+    // In the month somebody leaves, up to that day and no longer.
+    await of.worked('2026-10-15 22:00', '2026-10-16 06:00')
+
+    const october = await of.month('2026-10')
+
+    expect(october.unfiled).toEqual([{ name: 'Jonas Monteur', minutes: 480 }])
+    expect(short(october.person?.lines)).toEqual([['work', null, 480, 0]])
+    // Nor before the first day.
+    await admin.query("update people set left_on = null, joined_on = '2026-10-16' where id = $1", [
+      of.person,
+    ])
+
+    const joined = await of.month('2026-10')
+
+    expect(joined.unfiled).toEqual([{ name: 'Jonas Monteur', minutes: 480 }])
+    expect(short(joined.person?.lines)).toEqual([['work', null, 480, 0]])
   })
 
   it('of a file deleted since are named only where the month went out without it', async () => {
@@ -1321,6 +1351,42 @@ describe('the hours', () => {
 
     await first.done
     await second
+  })
+
+  it('wait for one another, with the settings, a month that goes out and one taken back', async () => {
+    const of = await business()
+
+    for (const send of [
+      () => of.call('put', '/payroll/settings', 204, { ...numbers, clientNumber: 18 }),
+      () =>
+        of.call('put', `/payroll/months/2026-10/people/${of.person}/payout`, 204, {
+          minutes: 0,
+          seen: 0,
+        }),
+      () => of.out('2026-10'),
+      () => of.back('2026-10'),
+    ]) {
+      const first = heldOpen(database, of.id, (tx) => holdExports(tx))
+
+      await first.open
+
+      let answered = false
+      const second = send().finally(() => {
+        answered = true
+      })
+
+      // Let go also where the wait fails, so that no transaction stays open.
+      try {
+        await untilWaiting(admin, second)
+        // Without a lock nobody waits, and the answer is there.
+        expect(answered).toBe(false)
+      } finally {
+        first.release()
+      }
+
+      await first.done
+      await second
+    }
   })
 
   it('is not taken back once its month is too long ago to go out again', async () => {

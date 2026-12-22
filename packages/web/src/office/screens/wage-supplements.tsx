@@ -212,21 +212,29 @@ function Form({
     setBegun(since)
 
     try {
+      let written = 0
+
       for (const [key, value] of wanted) {
         const before = standing(key)
 
         // What applies already is not written again, nor the night of the law.
         if (value !== before && !(before === undefined && value === lawOf(key))) {
           await setParameter({ key, from: since, value, note: null })
+          written += 1
         }
       }
 
       setBegun(null)
-      setSaved(`Gespeichert, gilt ab dem ${date(since)}.`)
+      setSaved(
+        written === 0
+          ? 'Es gilt schon alles so, zu ändern gab es nichts.'
+          : `Gespeichert, gilt ab dem ${date(since)}.`,
+      )
     } catch (error) {
-      // Broken off again: a value kept already may have been typed anew, and
-      // two from the same day are refused. The next one is from its own day on.
-      if (begun !== null) {
+      // Refused again: a value kept already may have been typed anew, and two
+      // from the same day are refused. The next one is from its own day on.
+      // Without a connection nothing was said about the day.
+      if (begun !== null && error instanceof RequestRefused) {
         setBegun(null)
       }
 
@@ -337,7 +345,7 @@ export function WageSupplementsScreen() {
       <SettingsText>
         Nacht, Sonntag, Feiertag, Notdienst und Auslöse, so wie es der Arbeits- oder Tarifvertrag
         sagt. Daraus rechnet „Lohnvorbereitung“ für jeden Monat die Stunden und Tage. Ein leeres
-        Feld heißt kein Zuschlag.
+        Feld heißt kein Zuschlag, wenn dort nichts anderes steht.
       </SettingsText>
       {history.isPending ? (
         <SettingsText muted>Wird geladen.</SettingsText>

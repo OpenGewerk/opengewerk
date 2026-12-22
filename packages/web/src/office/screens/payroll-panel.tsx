@@ -52,8 +52,8 @@ export function payrollTexts(lines: readonly PayrollLine[], signed = false): str
       own.reduce((total, each) => total + each[of], 0)
     const [minutes, halfDays, cents] = [sum('minutes'), sum('halfDays'), sum('cents')]
     const sign = (value: number) => (signed ? (value < 0 ? '−' : '+') : '')
-    // Days of a sickness nobody works, or without agreed hours, have none: told in a
-    // difference, and in a month where there is nothing else to tell of the kind.
+    // Days of a sickness nobody works have none: told in a difference, and in a
+    // month where there is nothing else to tell of the kind.
     const free =
       signed || (minutes === 0 && halfDays === 0 && cents === 0)
         ? own.filter((each) => each.minutes === 0 && each.halfDays === 0 && each.cents === 0)
@@ -62,7 +62,10 @@ export function payrollTexts(lines: readonly PayrollLine[], signed = false): str
     const parts = [
       ...(halfDays !== 0 && daysToo.has(kind)
         ? [
-            `${sign(halfDays)}${dayCount(Math.abs(halfDays))} ${Math.abs(halfDays) === 2 ? 'Tag' : 'Tage'}`,
+            `${sign(halfDays)}${dayCount(Math.abs(halfDays))} ${Math.abs(halfDays) === 2 ? 'Tag' : 'Tage'}${
+              // Without agreed hours nobody knows how many they are.
+              own.every((each) => each.minutes === 0) ? ' ohne Stunden' : ''
+            }`,
           ]
         : []),
       ...(minutes === 0 ? [] : [signed ? balanceText(minutes) : hoursText(minutes)]),
@@ -128,6 +131,15 @@ export function PayrollPanel({ month }: { readonly month: string }) {
 const toldNoMore =
   'geht nicht mehr als Nachtrag hinaus, denn der Monat ist dafür zu lange her. Das bitte der Kanzlei selbst sagen.'
 
+/** Why the hours of somebody were not paid out, with what was to be kept. */
+interface Failure {
+  readonly name: string
+  readonly wanted: number | null
+  /** What stood when it was sent. */
+  readonly seen: number
+  readonly why: string
+}
+
 function MonthOut({ view }: { readonly view: PayrollMonth }) {
   const queries = useQueryClient()
   // What the dialog asks about, held from when it opened: a month read anew
@@ -139,7 +151,25 @@ function MonthOut({ view }: { readonly view: PayrollMonth }) {
   } | null>(null)
   const [problem, setProblem] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  // By the person. Kept here, for a month read anew may leave nothing to pay
+  // out, or may not name the person any more, and the reason is said all the same.
+  const [failures, setFailures] = useState<Readonly<Record<string, Failure>>>({})
+  const paidOutTo = (id: string) =>
+    view.people.find((each) => each.personId === id)?.payoutMinutes ?? 0
+  // It had arrived, and only the answer got lost; or what nobody could read is
+  // gone with the field, for somebody else entered hours meanwhile.
+  const settled = Object.entries(failures).filter(([id, { wanted, seen }]) =>
+    wanted === null ? paidOutTo(id) !== seen : wanted !== seen && wanted === paidOutTo(id),
+  )
   const { exported } = view
+
+  if (settled.length > 0) {
+    setFailures(
+      Object.fromEntries(
+        Object.entries(failures).filter(([id]) => !settled.some(([gone]) => gone === id)),
+      ),
+    )
+  }
 
   async function go(work: () => Promise<unknown>) {
     setBusy(true)
@@ -179,11 +209,11 @@ function MonthOut({ view }: { readonly view: PayrollMonth }) {
       {view.notes.length === 0 ? null : <NoteBox tone="waiting">{view.notes.join(' ')}</NoteBox>}
       {view.unfiled.length === 0 ? null : (
         <NoteBox tone="waiting">
-          {`Nicht dabei, weil für diesen Monat keine Mitarbeiterakte zu ihrem Zugang gehört: ${view.unfiled
+          {`Nicht dabei, weil an den Tagen keine Mitarbeiterakte zu ihrem Zugang gehört: ${view.unfiled
             .map((each) => `${each.name} (${hoursText(each.minutes)})`)
             .join(', ')}. Wer Lohn bekommt, braucht eine unter `}
-          <Link to="/mitarbeiter">Mitarbeiter</Link>, und ihr Austritt darf nicht vor dem Monat
-          liegen.
+          <Link to="/mitarbeiter">Mitarbeiter</Link>, und die Tage liegen zwischen Eintritt und
+          Austritt darin.
         </NoteBox>
       )}
       {view.people.length === 0 ? null : (
@@ -195,11 +225,24 @@ function MonthOut({ view }: { readonly view: PayrollMonth }) {
                 person={person}
                 month={view.month}
                 open={exported === null ? view.blocked === null : exported.payable}
+                failure={failures[person.personId]}
+                onFailure={(failure) => {
+                  setFailures(({ [person.personId]: _, ...others }) =>
+                    failure === null ? others : { ...others, [person.personId]: failure },
+                  )
+                }}
               />
             ))}
           </ul>
         </Panel>
       )}
+      {Object.entries(failures)
+        .filter(([id]) => !view.people.some((each) => each.personId === id))
+        .map(([id, { name, why }]) => (
+          <p key={id} role="alert" className="m-0 text-[13px] font-semibold text-conflict">
+            {`Überstunden von ${name}: ${why}`}
+          </p>
+        ))}
       <div className="flex flex-wrap gap-2.5">
         {exported === null ? (
           <Button
@@ -305,10 +348,14 @@ function PersonOut({
   person,
   month,
   open,
+  failure,
+  onFailure,
 }: {
   readonly person: PayrollMonthPerson
   readonly month: string
   readonly open: boolean
+  readonly failure: Failure | undefined
+  readonly onFailure: (failure: Failure | null) => void
 }) {
   return (
     <li className="flex flex-col gap-1.5 border-t border-row py-2.5 first:border-t-0 first:pt-0 last:pb-0">
@@ -329,11 +376,16 @@ function PersonOut({
         </p>
       ))}
       {open && (person.balanceMinutes !== null || person.payoutMinutes !== 0) ? (
-        <Payout key={person.payoutMinutes} person={person} month={month} />
+        <Payout person={person} month={month} onFailure={onFailure} />
       ) : person.balanceMinutes === null ? null : (
         <p className="m-0 text-[13px] text-ink-muted">
           {/* The day itself is not counted before it is over. */}
           {`Zeitkonto ${month < today().slice(0, 7) ? 'zum Monatsende' : 'bis gestern'} ${balanceText(person.balanceMinutes)}`}
+        </p>
+      )}
+      {failure === undefined ? null : (
+        <p role="alert" className="m-0 text-[13px] font-semibold text-conflict">
+          {failure.why}
         </p>
       )}
     </li>
@@ -343,18 +395,30 @@ function PersonOut({
 const clock = (minutes: number): string =>
   `${String(Math.floor(minutes / 60))}:${String(minutes % 60).padStart(2, '0')}`
 
+const paidOutText = (minutes: number): string => (minutes === 0 ? '' : clock(minutes))
+
 /** The overtime somebody is paid out: what is left stays on the account of time. */
 function Payout({
   person,
   month,
+  onFailure,
 }: {
   readonly person: PayrollMonthPerson
   readonly month: string
+  readonly onFailure: (failure: Failure | null) => void
 }) {
   const queries = useQueryClient()
-  const [typed, setTyped] = useState(person.payoutMinutes === 0 ? '' : clock(person.payoutMinutes))
-  const [problem, setProblem] = useState<string | null>(null)
+  const [stands, setStands] = useState(person.payoutMinutes)
+  const [typed, setTyped] = useState(paidOutText(stands))
   const [busy, setBusy] = useState(false)
+  const wanted = typed.trim() === '' ? 0 : typedMinutes(typed)
+
+  // Kept here, or by somebody else: what stands now is shown, and the next try goes by it.
+  if (stands !== person.payoutMinutes) {
+    setStands(person.payoutMinutes)
+    setTyped(paidOutText(person.payoutMinutes))
+  }
+
   const left = balanceText(person.balanceMinutes ?? 0)
   // The limit is the end of the month. What was taken off since is said, not refused.
   const lessNow =
@@ -366,33 +430,36 @@ function Payout({
     return <p className="m-0 text-[13px] text-ink-muted">{`Zeitkonto zum Monatsende ${left}`}</p>
   }
 
+  const fail = (why: string) => {
+    onFailure({ name: person.name, wanted, seen: person.payoutMinutes, why })
+  }
+
   async function save(event: FormEvent) {
     event.preventDefault()
 
-    const minutes = typed.trim() === '' ? 0 : typedMinutes(typed)
-
-    if (minutes === null) {
-      setProblem('Bitte Stunden eintragen, etwa 12:30 oder 12,5.')
+    if (wanted === null) {
+      fail('Bitte Stunden eintragen, etwa 12:30 oder 12,5.')
 
       return
     }
 
     setBusy(true)
-    setProblem(null)
+    onFailure(null)
 
     try {
-      await setPayout(month, person.personId, minutes, person.payoutMinutes)
-      // The field waits for the month read anew, which shows the value kept,
-      // so that nothing typed in the meantime is taken over by it.
-      await Promise.all([
-        queries.invalidateQueries({ queryKey: payrollKey }),
-        queries.invalidateQueries({ queryKey: ['time-account'] }),
-      ]).catch(() => undefined)
+      await setPayout(month, person.personId, wanted, person.payoutMinutes)
     } catch (error) {
-      setProblem(sentenceOf(error))
-    } finally {
-      setBusy(false)
+      fail(sentenceOf(error))
     }
+
+    // The field waits for the month read anew, which shows the value kept, so
+    // that nothing typed in the meantime is taken over by it. After a failure as
+    // well: it may have arrived, or somebody else set another one.
+    await Promise.all([
+      queries.invalidateQueries({ queryKey: payrollKey }),
+      queries.invalidateQueries({ queryKey: ['time-account'] }),
+    ]).catch(() => undefined)
+    setBusy(false)
   }
 
   return (
@@ -411,7 +478,7 @@ function Payout({
           disabled={busy}
           onChange={(event) => {
             setTyped(event.target.value)
-            setProblem(null)
+            onFailure(null)
           }}
         />
       </div>
@@ -425,11 +492,6 @@ function Payout({
             ? `Auf dem Zeitkonto bleiben ${left}`
             : `Auf dem Zeitkonto bleiben zum Monatsende ${left}, bis gestern sind es nur noch ${lessNow}`}
       </p>
-      {problem === null ? null : (
-        <p role="alert" className="m-0 w-full text-[13px] font-semibold text-conflict">
-          {problem}
-        </p>
-      )}
     </form>
   )
 }

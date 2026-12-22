@@ -54,18 +54,30 @@ describe('the value of a setting a business makes', () => {
   it('is a percentage, a time of the night or an amount for what is paid on top of the wage', () => {
     for (const [key, value] of [
       ['wage.night_basis_points', 2_500],
-      ['wage.night_from_minute', 1_320],
+      ['wage.night_from_minute', 720],
+      ['wage.night_from_minute', 1_439],
+      ['wage.night_until_minute', 119],
+      ['wage.night_until_minute', 180],
+      ['wage.night_until_minute', 720],
       ['wage.away_day_cents', 1_400],
+      ['wage.only_highest', 1],
+      ['wage.eves', 0],
     ] as const) {
       expect(tenantParameterProblem(key, value)).toBeNull()
     }
 
-    for (const [key, value] of [
-      ['wage.night_basis_points', 60_000],
-      ['wage.night_from_minute', 300],
-      ['wage.away_day_cents', 200_000],
+    for (const [key, value, problem] of [
+      ['wage.night_basis_points', 60_000, 'zwischen 0 und 500 %'],
+      ['wage.night_from_minute', 719, 'beginnt zwischen 12:00 und 23:59 Uhr'],
+      ['wage.night_until_minute', 120, 'nicht zwischen 2:00 und 3:00 Uhr'],
+      ['wage.night_until_minute', 721, 'spätestens um 12:00 Uhr'],
+      ['wage.away_day_cents', 200_000, 'höchstens 1.000 € am Tag'],
     ] as const) {
-      expect(tenantParameterProblem(key, value)).not.toBeNull()
+      expect(tenantParameterProblem(key, value)).toContain(problem)
     }
+
+    // One or the other, not a share.
+    expect(tenantParameterProblem('wage.only_highest', 2)).not.toBeNull()
+    expect(tenantParameterProblem('wage.eves', 2)).not.toBeNull()
   })
 })

@@ -204,8 +204,13 @@ export function payrollGaps(
     ),
   )
 
-  if (settings.adviserNumber === null || settings.clientNumber === null) {
-    gaps.push('Es fehlen Beraternummer und Mandantennummer.')
+  const numbers = [
+    ...(settings.adviserNumber === null ? ['Beraternummer'] : []),
+    ...(settings.clientNumber === null ? ['Mandantennummer'] : []),
+  ]
+
+  if (numbers.length > 0) {
+    gaps.push(`${numbers.length > 1 ? 'Es fehlen' : 'Es fehlt die'} ${numbers.join(' und ')}.`)
   }
 
   if (unnumbered.length > 0) {
@@ -261,8 +266,9 @@ function spansOf(days: readonly IsoDate[]): string {
 /**
  * What somebody has to tell the payroll, because no file can. For every
  * program: days off without agreed hours, and a number that changed. For
- * DATEV: a kind of pay has one share there, and the hours of two would go into
- * one sum. And a day that is none off any more, for Lohn und Gehalt.
+ * DATEV: a kind of pay has one share there, whoever it is for, and the file
+ * says of hours under it only how many. And a day that is none off any more,
+ * for Lohn und Gehalt.
  */
 export function payrollNotes(
   settings: PayrollSettings | null,
@@ -588,14 +594,17 @@ function wageAndSalaryFiles(
           each.kind === 'public_holiday' && sick.has(each.on)
             ? sickOnHoliday
             : (calendarKeys[each.kind] ?? ''),
-          // A day nobody works, in the middle of a sickness, has its key alone.
+          // A day nobody works, in the middle of a sickness, has its key alone; one
+          // without agreed hours names how much of it is off, and pays nothing.
           ...(each.halfDays === 0
             ? []
-            : [
-                needsWageType(salaried, each.kind) ? String(types[each.kind]) : '',
-                hours(each.minutes),
-                decimal(each.halfDays / 2),
-              ]),
+            : each.minutes === 0
+              ? ['', '', decimal(each.halfDays / 2)]
+              : [
+                  needsWageType(salaried, each.kind) ? String(types[each.kind]) : '',
+                  hours(each.minutes),
+                  decimal(each.halfDays / 2),
+                ]),
         ),
       )
   }
