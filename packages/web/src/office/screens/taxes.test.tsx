@@ -1384,6 +1384,33 @@ describe('the VAT return in advance', () => {
       await save(1)
     })
 
+    it('sends no amount for a year that is over since the page was drawn, and says so', async () => {
+      itIs('2027-01-20')
+
+      const { section, enter, field, save } = await open(now.slice(0, 2))
+      const said =
+        'Für 2026 lässt sich keine Sondervorauszahlung mehr eintragen. Zum Speichern das Feld bitte leeren.'
+
+      await enter('950')
+      // Nothing is typed or read since, so the page still stands as in the old year.
+      itIs('2028-01-03')
+      expect(section.queryByText(said)).toBeNull()
+      await save(0)
+      expect(await section.findByText(said)).toBeTruthy()
+      expect(field().value).toBe('950')
+      expect(set()).toHaveLength(0)
+    })
+
+    it('still takes an amount for the year before in the first days of the next', async () => {
+      itIs('2026-12-31')
+
+      const { enter, save } = await open(now.slice(0, 2))
+
+      await enter('950')
+      itIs('2027-01-02')
+      await save(1)
+    })
+
     it('is done with a year that is over once the amount typed for it is in', async () => {
       itIs('2027-01-20')
 
