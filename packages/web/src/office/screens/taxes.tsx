@@ -451,10 +451,9 @@ function VatReturnSection({
   // year, its last return sets the amount off all the same.
   const amount = paid !== null ? euros(paid) : missing ? 'noch nicht eingetragen' : null
   const prepaid = amount === null ? null : `Sondervorauszahlung ${String(thisYear)}: ${amount}.`
-  // The form something was changed in stays, also where the list comes late and
-  // offers none, until an amount is saved.
-  const lastAmount = latestPeriod(prepayment)?.id ?? ''
-  const [changedForm, setChangedForm] = useState<string | null>(null)
+  // The form something was changed in stays until that is saved, also where the
+  // list comes late and offers none, or somebody else enters an amount meanwhile.
+  const [formChanged, setFormChanged] = useState(false)
 
   return (
     <Panel title="Umsatzsteuer-Voranmeldung">
@@ -497,7 +496,7 @@ function VatReturnSection({
               now={now}
               stands={latest?.value ?? null}
             />
-            {changedForm === lastAmount ||
+            {formChanged ||
             months === 1 ||
             months === 3 ||
             latest?.value === 1 ||
@@ -514,9 +513,7 @@ function VatReturnSection({
                 prepayment={prepayment}
                 listings={listings}
                 now={now}
-                onChanged={() => {
-                  setChangedForm(lastAmount)
-                }}
+                onChanged={setFormChanged}
               />
             ) : null}
           </>
@@ -655,7 +652,8 @@ function ExtensionForm({
   readonly prepayment: readonly ParameterPeriod[]
   readonly listings: { readonly thisYear: Listing; readonly lastYear: Listing }
   readonly now: IsoDate
-  readonly onChanged: () => void
+  /** Whether something here is changed, and false once it is saved. */
+  readonly onChanged: (changed: boolean) => void
 }) {
   const extended = latestPeriod(extension)?.value === 1
   const thisYear = Number(now.slice(0, 4))
@@ -787,6 +785,7 @@ function ExtensionForm({
         setChosenDay(null)
         setChosenYear(null)
         setEntered(null)
+        onChanged(false)
       }
     },
   )
@@ -819,7 +818,9 @@ function ExtensionForm({
   return (
     <form
       className="flex flex-col gap-[11px] border-t border-row pt-[11px]"
-      onChange={onChanged}
+      onChange={() => {
+        onChanged(true)
+      }}
       onSubmit={(event) => {
         event.preventDefault()
 

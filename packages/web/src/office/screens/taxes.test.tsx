@@ -2032,15 +2032,17 @@ describe('the VAT return in advance', () => {
   })
 
   it('keeps the form an amount was typed in, also where the list leaves nothing to enter', async () => {
-    itIs('2026-11-10')
-    signedInAs('owner')
-    serverSays('GET', '/settings/parameters', [
+    const settings = [
       { ...period('vat_return.months', 3), validUntil: '2026-08-14' },
       { ...period('vat_return.months', 1, '2026-08-15'), validUntil: '2026-10-31' },
       period('vat_return.months', 0, '2026-11-01'),
       { ...period('vat_return.extension', 1, '2026-07-01'), validUntil: '2026-08-31' },
       period('vat_return.extension', 0, '2026-09-01'),
-    ])
+    ]
+
+    itIs('2026-11-10')
+    signedInAs('owner')
+    serverSays('GET', '/settings/parameters', settings)
     quarterHandedIn()
 
     let arrive = () => {}
@@ -2055,8 +2057,9 @@ describe('the VAT return in advance', () => {
     await screen.findByRole('region', { name })
 
     const section = within(region(name))
+    const person = userEvent.setup()
 
-    await userEvent.setup().type(await section.findByLabelText(/^Sondervorauszahlung 2026/), '950')
+    await person.type(await section.findByLabelText(/^Sondervorauszahlung 2026/), '950')
     arrive()
     expect(
       await section.findByText(
@@ -2064,7 +2067,36 @@ describe('the VAT return in advance', () => {
       ),
     ).toBeTruthy()
     expect(section.getByLabelText<HTMLInputElement>(/^Sondervorauszahlung 2026/).value).toBe('950')
+
+    // Nor does somebody else's amount take it away, another year's as little as this one's.
+    for (const [day, cents] of [
+      ['2025-01-01', 70_000],
+      ['2026-01-01', 90_000],
+    ] as const) {
+      serverSays('GET', '/settings/parameters', [
+        ...held,
+        { ...period('vat_return.special_prepayment_cents', cents, day), id: `theirs-${day}` },
+      ])
+      await act(() => queries.invalidateQueries({ queryKey: ['parameters'] }))
+      expect(section.getByLabelText<HTMLInputElement>(/^Sondervorauszahlung 2026/).value).toBe(
+        '950',
+      )
+    }
+
+    // Saved, there is nothing left to keep.
+    serverSays('POST', '/settings/parameters/together', {}, 201)
+    await person.clear(section.getByLabelText(/^Sondervorauszahlung 2026/))
+    await person.selectOptions(section.getByLabelText('Dauerfristverlängerung'), 'Ja')
+    fireEvent.change(section.getByLabelText('Dauerfristverlängerung gilt ab'), {
+      target: { value: '2026-11-10' },
+    })
+    await person.click(section.getByRole('button', { name: 'Dauerfristverlängerung speichern' }))
+    await waitFor(() => {
+      expect(section.queryByRole('button', { name: 'Dauerfristverlängerung speichern' })).toBeNull()
+    })
+    expect(set()).toHaveLength(1)
     cleanup()
+    serverSays('GET', '/settings/parameters', settings)
 
     // Untouched, there is nothing to keep, and no form for a business that hands in none.
     render(inQueries(<TaxScreen />))
