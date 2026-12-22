@@ -458,6 +458,7 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   Warum: Es behielt „Ja“, und wer danach nur den Betrag berichtigte, trug die Verlängerung wieder ein.
 - Während dieses Formular speichert, sind seine Felder gesperrt, bis der neue Stand geladen ist, auch wenn die Verbindung
   dazwischen abbricht, und eine Auswahl bleibt jetzt auch dann stehen, wenn jemand anderes den Betrag berichtigt (#1364).
+  Ersetzt der getippte Betrag dabei den eines anderen, steht es vor dem Speichern da.
   Warum: Was in dieser Zeit eingegeben wurde, verschwand mit der Antwort des Servers, ohne gespeichert zu sein. Scheitert
   das Laden, bleiben die Formulare unter „Steuern“ mit dem zuletzt geladenen Stand und der Eingabe stehen, und ein Hinweis
   darüber bietet an, es noch einmal zu versuchen.
