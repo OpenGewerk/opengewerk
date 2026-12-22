@@ -136,7 +136,15 @@ export class PayrollController {
 
     await answered(() =>
       this.database.forTenant(identity, (tx) =>
-        setPayout(tx, identity.tenantId, month, personId, body?.minutes, body?.seen),
+        setPayout(
+          tx,
+          identity.tenantId,
+          month,
+          personId,
+          body?.minutes,
+          body?.seen,
+          body?.exported,
+        ),
       ),
     )
   }

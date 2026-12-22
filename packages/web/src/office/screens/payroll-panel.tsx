@@ -246,6 +246,7 @@ function MonthOut({ view }: { readonly view: PayrollMonth }) {
                 key={person.personId}
                 person={person}
                 month={view.month}
+                exported={exported !== null}
                 open={open}
                 failure={failures[person.personId]}
                 onFailure={(failure) => {
@@ -369,12 +370,14 @@ function MonthOut({ view }: { readonly view: PayrollMonth }) {
 function PersonOut({
   person,
   month,
+  exported,
   open,
   failure,
   onFailure,
 }: {
   readonly person: PayrollMonthPerson
   readonly month: string
+  readonly exported: boolean
   readonly open: boolean
   readonly failure: Failure | undefined
   readonly onFailure: (failure: Failure | null) => void
@@ -398,7 +401,7 @@ function PersonOut({
         </p>
       ))}
       {open && (person.balanceMinutes !== null || person.payoutMinutes !== 0) ? (
-        <Payout person={person} month={month} onFailure={onFailure} />
+        <Payout person={person} month={month} exported={exported} onFailure={onFailure} />
       ) : person.balanceMinutes === null ? null : (
         <p className="m-0 text-[13px] text-ink-muted">
           {accountText(month, person.balanceMinutes)}
@@ -426,10 +429,13 @@ const paidOutText = (minutes: number): string => (minutes === 0 ? '' : clock(min
 function Payout({
   person,
   month,
+  exported,
   onFailure,
 }: {
   readonly person: PayrollMonthPerson
   readonly month: string
+  /** Whether the month has gone out: what is paid out goes with the next one then. */
+  readonly exported: boolean
   readonly onFailure: (failure: Failure | null) => void
 }) {
   const queries = useQueryClient()
@@ -471,7 +477,10 @@ function Payout({
     onFailure(null)
 
     try {
-      await setPayout(month, person.personId, wanted, person.payoutMinutes)
+      await setPayout(month, person.personId, wanted, {
+        minutes: person.payoutMinutes,
+        exported,
+      })
     } catch (error) {
       fail(sentenceOf(error))
     }

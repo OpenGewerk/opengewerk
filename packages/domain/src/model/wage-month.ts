@@ -723,17 +723,36 @@ function countedDays(
     ].flatMap(({ part, own }) =>
       part !== undefined && on === (own ? part.on : part.countsOn) ? [{ part, own }] : [],
     )
+  // Kept for each night passed: a row of them may go on for years, and is walked once.
+  const nextAfter = new Map<IsoDate, readonly AwayPart[]>()
   /** What names the next place after a day, as long as somebody is away every night until there. */
   const nextOf = (on: IsoDate): readonly AwayPart[] => {
+    const passed: IsoDate[] = []
+    let next: readonly AwayPart[] = []
+
     for (let night = on; nightsAway.has(night); night = addDays(night, 1)) {
+      const known = nextAfter.get(night)
+
+      if (known !== undefined) {
+        next = known
+        break
+      }
+
+      passed.push(night)
+
       const there = byClock.get(addDays(night, 1)) ?? []
 
       if (there.some((part) => part.stops.length > 0)) {
-        return there
+        next = there
+        break
       }
     }
 
-    return []
+    for (const night of passed) {
+      nextAfter.set(night, next)
+    }
+
+    return next
   }
   /** What a day comes to after the days before it, once the midnight at its end is settled. */
   const resultOf = (on: IsoDate, before: Counting, ownAfter: boolean): DayResult => {

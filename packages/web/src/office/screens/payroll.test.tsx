@@ -433,8 +433,8 @@ describe('overtime', () => {
     await user.click(screen.getByRole('button', { name: 'Übernehmen' }))
     await waitFor(() => {
       expect(sent().map((call) => [call.path, call.body])).toEqual([
-        ['/payroll/months/2026-11/people/p-1/payout', { minutes: 270, seen: 0 }],
-        ['/payroll/months/2026-11/people/p-1/payout', { minutes: 0, seen: 270 }],
+        ['/payroll/months/2026-11/people/p-1/payout', { minutes: 270, seen: 0, exported: false }],
+        ['/payroll/months/2026-11/people/p-1/payout', { minutes: 0, seen: 270, exported: false }],
       ])
     })
     await waitFor(() => {
@@ -530,8 +530,8 @@ describe('overtime', () => {
     lost = false
     await enter('5:00')
     expect(sent().map((call) => call.body)).toEqual([
-      { minutes: 270, seen: 0 },
-      { minutes: 300, seen: minutes },
+      { minutes: 270, seen: 0, exported: false },
+      { minutes: 300, seen: minutes, exported: false },
     ])
   })
 
@@ -673,7 +673,7 @@ describe('overtime', () => {
     await user.click(screen.getByRole('button', { name: 'Übernehmen' }))
     await waitFor(() => {
       expect(sent().map((call) => [call.path, call.body])).toEqual([
-        ['/payroll/months/2026-11/people/p-1/payout', { minutes: 60, seen: 90 }],
+        ['/payroll/months/2026-11/people/p-1/payout', { minutes: 60, seen: 90, exported: true }],
       ])
     })
   })
@@ -691,7 +691,7 @@ describe('overtime', () => {
     expect(screen.getByText(/Ein Zeitkonto gibt es hier nicht mehr/)).toBeTruthy()
     await user.click(screen.getByRole('button', { name: 'Übernehmen' }))
     await waitFor(() => {
-      expect(sent().map((call) => call.body)).toEqual([{ minutes: 0, seen: 90 }])
+      expect(sent().map((call) => call.body)).toEqual([{ minutes: 0, seen: 90, exported: false }])
     })
   })
 
@@ -760,7 +760,7 @@ describe('overtime', () => {
     await user.type(field, '2')
     await user.click(screen.getByRole('button', { name: 'Übernehmen' }))
     await waitFor(() => {
-      expect(sent().map((call) => call.body)).toEqual([{ minutes: 120, seen: 90 }])
+      expect(sent().map((call) => call.body)).toEqual([{ minutes: 120, seen: 90, exported: false }])
     })
   })
 
@@ -790,7 +790,7 @@ describe('overtime', () => {
     await user.type(field, '3')
     await user.click(screen.getByRole('button', { name: 'Übernehmen' }))
     await waitFor(() => {
-      expect(sent().map((call) => call.body)).toEqual([{ minutes: 180, seen: 45 }])
+      expect(sent().map((call) => call.body)).toEqual([{ minutes: 180, seen: 45, exported: false }])
     })
   })
 })

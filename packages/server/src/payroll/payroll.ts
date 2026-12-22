@@ -1237,6 +1237,8 @@ export async function setPayout(
   minutes: unknown,
   /** The minutes the page showed paid out: what another set meanwhile is not set over. */
   seen: unknown,
+  /** Whether the month had gone out as the page showed it: it says with which one this goes out. */
+  exported: unknown,
 ): Promise<void> {
   const days = daysOfMonth(month)
 
@@ -1253,15 +1255,19 @@ export async function setPayout(
     .from(payrollExports)
     .where(gte(payrollExports.month, days.from))
     .orderBy(asc(payrollExports.month))
-  const refusal = payoutRefusal(
-    month,
-    today,
-    wentOut[0]?.month === days.from,
-    wentOut.at(-1)?.month,
-  )
+  const isOut = wentOut[0]?.month === days.from
+  const refusal = payoutRefusal(month, today, isOut, wentOut.at(-1)?.month)
 
   if (refusal !== null) {
     throw new PayrollRefused(refusal)
+  }
+
+  if (exported !== isOut) {
+    throw new PayrollRefused(
+      isOut
+        ? `${monthName(month)} ist inzwischen übergeben. Die Auszahlung geht jetzt als Nachtrag mit dem nächsten Monat hinaus. Bitte prüfen und noch einmal eintragen.`
+        : `${monthName(month)} ist nicht mehr übergeben. Die Auszahlung geht jetzt mit dem Monat selbst hinaus. Bitte prüfen und noch einmal eintragen.`,
+    )
   }
 
   const own = and(eq(overtimePayouts.personId, person.id), eq(overtimePayouts.month, days.from))
