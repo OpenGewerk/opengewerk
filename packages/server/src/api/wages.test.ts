@@ -279,12 +279,24 @@ describe('the wages of a month', () => {
     await call('put', `/wages/people/${jonas}/nights/2028-01-01`, 422)
     await call('put', `/wages/people/${jonas}/nights/2025-01-01`, 204)
     await call('delete', `/wages/people/${jonas}/nights/2025-01-01`, 204)
+    // An answer alone would not say that the night is gone.
+    const nights = async () =>
+      (
+        await admin.query<{ night: string }>(
+          'select night_of::text as night from nights_away where person_id = $1 and night_of = any($2) order by 1',
+          [jonas, ['2025-01-01', '2026-11-20']],
+        )
+      ).rows.map((row) => row.night)
+
+    expect(await nights()).toEqual([])
     // Who has left spends no night away for the business any more; up to that day it counts.
     await admin.query("update people set left_on = '2026-11-20' where id = $1", [jonas])
     await call('put', `/wages/people/${jonas}/nights/2026-11-21`, 422)
     await call('put', `/wages/people/${jonas}/nights/2026-11-20`, 204)
+    expect(await nights()).toEqual(['2026-11-20'])
     await admin.query("update people set left_on = '2026-11-19' where id = $1", [jonas])
     await call('delete', `/wages/people/${jonas}/nights/2026-11-20`, 204)
+    expect(await nights()).toEqual([])
     await admin.query('update people set left_on = null where id = $1', [jonas])
     // Nor before the first day; one entered before that was put right can go.
     await admin.query("update people set joined_on = '2026-11-20' where id = $1", [jonas])
@@ -292,6 +304,7 @@ describe('the wages of a month', () => {
     await call('put', `/wages/people/${jonas}/nights/2026-11-20`, 204)
     await admin.query("update people set joined_on = '2026-11-21' where id = $1", [jonas])
     await call('delete', `/wages/people/${jonas}/nights/2026-11-20`, 204)
+    expect(await nights()).toEqual([])
     await admin.query('update people set joined_on = null where id = $1', [jonas])
 
     for (const [key, value] of [
