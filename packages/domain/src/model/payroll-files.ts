@@ -204,8 +204,13 @@ export function payrollGaps(
     ),
   )
 
-  if (settings.adviserNumber === null || settings.clientNumber === null) {
-    gaps.push('Es fehlen Beraternummer und Mandantennummer.')
+  const numbers = [
+    ...(settings.adviserNumber === null ? ['Beraternummer'] : []),
+    ...(settings.clientNumber === null ? ['Mandantennummer'] : []),
+  ]
+
+  if (numbers.length > 0) {
+    gaps.push(`${numbers.length > 1 ? 'Es fehlen' : 'Es fehlt die'} ${numbers.join(' und ')}.`)
   }
 
   if (unnumbered.length > 0) {

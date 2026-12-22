@@ -272,7 +272,7 @@ describe('a month', () => {
 
     expect(short(september.person?.lines)).toEqual([['work', null, 1_920, 0]])
     expect(september.person?.balanceMinutes).toBe(240)
-    expect(september.gaps).toEqual(['Es fehlen Beraternummer und Mandantennummer.'])
+    expect(september.gaps).toEqual(['Es fehlt die Mandantennummer.'])
 
     const payout = `/payroll/months/2026-09/people/${jonas}/payout`
 
@@ -307,7 +307,7 @@ describe('a month', () => {
 
   it('goes out once, complete, and only when it is over', async () => {
     expect(sentence(await call('post', '/payroll/months/2026-09/export', 422))).toContain(
-      'Beraternummer',
+      'Es fehlt die Mandantennummer.',
     )
     await call('put', '/payroll/settings', 204, settings, owner)
 

@@ -381,6 +381,10 @@ function partsOf(
     .filter((minute, index, all) => all.indexOf(minute) === index)
     .toSorted((left, right) => left - right)
 
+  // Counted from the beginning of the entry, so that its parts are as long as
+  // it is, also where a mark falls within a minute of it.
+  const minutesTo = (at: number) => Math.round((at - span.start) / minuteMs)
+
   return marks.slice(0, -1).flatMap((minute, index) => {
     const start = Math.max(span.start, instantOf(on, minute))
     const until = marks[index + 1] ?? 1440
@@ -388,9 +392,9 @@ function partsOf(
       span.end,
       until === 1440 ? instantOf(addDays(on, 1), 0) : instantOf(on, until),
     )
-    const minutes = Math.round((end - start) / minuteMs)
+    const minutes = end <= start ? 0 : minutesTo(end) - minutesTo(start)
 
-    if (minutes <= 0) {
+    if (minutes === 0) {
       return []
     }
 
@@ -609,7 +613,7 @@ export function awayDaysOf(
   // On a day somebody was at the business nobody is away for 24 hours, also
   // between two nights (section 9 (4a) sentence 3 no. 1 EStG).
   const backOn = new Set(
-    entries
+    effectiveEntries(entries)
       .filter((entry) => atBusiness(entry) && entry.kind !== 'break')
       .flatMap((entry) =>
         daysOf({

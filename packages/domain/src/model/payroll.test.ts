@@ -687,9 +687,15 @@ describe('what is missing before a month goes out', () => {
         { ...anna, name: 'Ohne Zeit', personnelNumber: null, lines: [], corrections: [] },
       ]),
     ).toEqual([
-      'Es fehlen Beraternummer und Mandantennummer.',
+      'Es fehlt die Mandantennummer.',
       'Ohne Personalnummer: Anna Weber.',
       'Ohne Lohnart: Krankheit, Zuschlag Nacht, Auslöse, steuerfrei.',
+    ])
+    expect(payrollGaps({ ...settings, adviserNumber: null }, [anna])).toEqual([
+      'Es fehlt die Beraternummer.',
+    ])
+    expect(payrollGaps({ ...settings, adviserNumber: null, clientNumber: null }, [anna])).toEqual([
+      'Es fehlen Beraternummer und Mandantennummer.',
     ])
     expect(payrollGaps({ ...settings, program: 'csv', wageTypes: {} }, [anna])).toEqual([])
   })

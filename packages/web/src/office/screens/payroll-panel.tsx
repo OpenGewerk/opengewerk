@@ -182,11 +182,11 @@ function MonthOut({ view }: { readonly view: PayrollMonth }) {
       {view.notes.length === 0 ? null : <NoteBox tone="waiting">{view.notes.join(' ')}</NoteBox>}
       {view.unfiled.length === 0 ? null : (
         <NoteBox tone="waiting">
-          {`Nicht dabei, weil für diesen Monat keine Mitarbeiterakte zu ihrem Zugang gehört: ${view.unfiled
+          {`Nicht dabei, weil an den Tagen keine Mitarbeiterakte zu ihrem Zugang gehört: ${view.unfiled
             .map((each) => `${each.name} (${hoursText(each.minutes)})`)
             .join(', ')}. Wer Lohn bekommt, braucht eine unter `}
-          <Link to="/mitarbeiter">Mitarbeiter</Link>, und ihr Austritt darf nicht vor dem Monat
-          liegen.
+          <Link to="/mitarbeiter">Mitarbeiter</Link>, und die Tage liegen zwischen Eintritt und
+          Austritt darin.
         </NoteBox>
       )}
       {view.people.length === 0 ? null : (

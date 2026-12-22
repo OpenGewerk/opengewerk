@@ -799,16 +799,15 @@ describe('a sickness', () => {
     await of.out('2026-11')
 
     const later = (await of.file('2026-11', 'LODAS_17_2026-11.txt')).filter((line) =>
-      line.startsWith('2;'),
+      line.startsWith('2;01.'),
     )
 
     // The work went out under 440 and is taken back there; nobody had been on leave.
-    expect(later).toEqual(
-      expect.arrayContaining([
-        '2;01.11.2026;01.10.2026;1001;440;1;-8,00;',
-        '2;01.11.2026;01.10.2026;1001;555;1;8,00;',
-      ]),
-    )
+    expect(later).toEqual([
+      '2;01.11.2026;01.10.2026;1001;440;1;-8,00;',
+      '2;01.11.2026;01.10.2026;1001;555;1;8,00;',
+      '2;01.11.2026;01.10.2026;1001;;71;1,0;',
+    ])
   })
 
   it('told anew after a change of program takes the numbers of the program it goes to', async () => {
@@ -1154,16 +1153,29 @@ describe('the hours', () => {
     expect((await of.month('2026-10')).unfiled).toEqual([])
   })
 
-  it('after somebody has left are named too, in the months the file does not reach', async () => {
+  it('from outside the time of a file are named too, and never paid with it', async () => {
     const of = await business({ from: '2026-12-01' })
 
     await of.worked('2026-10-20 08:00', '2026-10-20 16:00')
     await of.worked('2026-11-10 08:00', '2026-11-10 16:00')
     await admin.query("update people set left_on = '2026-10-15' where id = $1", [of.person])
     expect((await of.month('2026-11')).unfiled).toEqual([{ name: 'Jonas Monteur', minutes: 480 }])
-    // In the month somebody leaves, the file has the time.
-    expect((await of.month('2026-10')).unfiled).toEqual([])
-    expect(short((await of.month('2026-10')).person?.lines)).toEqual([['work', null, 480, 0]])
+    // In the month somebody leaves, up to that day and no longer.
+    await of.worked('2026-10-15 22:00', '2026-10-16 06:00')
+
+    const october = await of.month('2026-10')
+
+    expect(october.unfiled).toEqual([{ name: 'Jonas Monteur', minutes: 480 }])
+    expect(short(october.person?.lines)).toEqual([['work', null, 480, 0]])
+    // Nor before the first day.
+    await admin.query("update people set left_on = null, joined_on = '2026-10-16' where id = $1", [
+      of.person,
+    ])
+
+    const joined = await of.month('2026-10')
+
+    expect(joined.unfiled).toEqual([{ name: 'Jonas Monteur', minutes: 480 }])
+    expect(short(joined.person?.lines)).toEqual([['work', null, 480, 0]])
   })
 
   it('agreed with somebody without an access go out as well, and they have no account', async () => {

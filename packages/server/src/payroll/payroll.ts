@@ -613,7 +613,7 @@ interface Worked {
   readonly firstWorkplaceIn: (personId: string, of: string) => boolean
 }
 
-/** The time of a month that belongs to no file, or to one that had left before it, by its account. */
+/** The time of a month that belongs to no file, or lies before its first or after its last day, by its account. */
 async function timeWithoutFile(
   tx: TenantTransaction,
   days: { readonly from: IsoDate; readonly to: IsoDate },
@@ -627,7 +627,8 @@ async function timeWithoutFile(
                         where c.tenant_id = t.tenant_id and c.corrects_entry_id = t.id)
        and not exists (select 1 from people p
                         where p.tenant_id = t.tenant_id and p.user_id = t.user_id and p.deleted_at is null
-                          and (p.left_on is null or p.left_on >= ${days.from}))
+                          and (p.joined_on is null or p.joined_on <= (t.started_at at time zone 'Europe/Berlin')::date)
+                          and (p.left_on is null or p.left_on >= (t.started_at at time zone 'Europe/Berlin')::date))
      group by t.user_id
      order by t.user_id`)
 

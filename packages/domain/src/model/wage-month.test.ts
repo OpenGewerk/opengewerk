@@ -140,6 +140,21 @@ describe('the supplements', () => {
     ])
   })
 
+  it('are as long as the work, also where they change within a minute of it', () => {
+    const at = (time: string) => new Date(`2026-10-06T${time}+02:00`)
+    const over = (from: string, until: string) => ({
+      ...work(['2026-10-06', '03:00'], ['2026-10-06', '05:00']),
+      startedAt: at(from),
+      endedAt: at(until),
+    })
+    const sum = (entry: ReturnType<typeof over>) =>
+      paid([entry]).reduce((minutes, [, , , own]) => minutes + Number(own), 0)
+
+    // Half a minute on either side of four, where the night has another share.
+    expect(sum(over('03:59:30', '04:00:30'))).toBe(1)
+    expect(sum(over('03:00:20', '05:00:20'))).toBe(120)
+  })
+
   it('know the work that began before midnight, also where it is written in two entries', () => {
     expect(
       paid([
@@ -447,6 +462,8 @@ describe('the days away', () => {
     expect(middle(inside(), work(['2026-10-07', '10:00'], ['2026-10-07', '18:00']))).toMatchObject({
       stay: 'edge',
     })
+    // Withdrawn since, nobody was there.
+    expect(middle(inside({ withdrawn: true }))).toMatchObject({ stay: 'whole' })
     // On the way, at a break or for a job nobody is at the business.
     for (const change of [{ kind: 'travel' }, { kind: 'break' }, { jobId: 'job-1' }]) {
       expect(middle(inside(change))).toMatchObject({ stay: 'whole', allowanceCents: 2_800 })
