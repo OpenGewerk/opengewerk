@@ -93,6 +93,18 @@ function shown(screenOf: React.ReactNode) {
   )
 }
 const sent = (method: string) => calls.filter((call) => call.method === method)
+/** Of every field on the screen, whether it takes nothing. */
+const lockedFields = () => {
+  const fields = [
+    ...screen.getAllByRole<HTMLInputElement>('textbox'),
+    ...screen.getAllByRole<HTMLInputElement>('checkbox'),
+  ]
+
+  // The percentages, the hours and what is paid for a day and a night away.
+  expect(fields.length).toBeGreaterThan(10)
+
+  return fields.map((each) => each.disabled)
+}
 
 beforeEach(() => {
   calls = []
@@ -416,19 +428,14 @@ describe('what the business pays on top', () => {
     await user.type(await screen.findByLabelText('Nacht'), '25')
     await user.click(screen.getByRole('button', { name: 'Speichern' }))
 
-    const fields = () => [
-      screen.getByLabelText<HTMLInputElement>('Sonntag').disabled,
-      ...screen.getAllByRole<HTMLInputElement>('checkbox').map((each) => each.disabled),
-    ]
-
     await waitFor(() => {
       expect(waiting).toHaveLength(1)
     })
-    expect(fields()).toEqual([true, true, true])
+    expect(new Set(lockedFields())).toEqual(new Set([true]))
     waiting[0]?.()
     await screen.findByRole('status')
     await waitFor(() => {
-      expect(fields()).toEqual([false, false, false])
+      expect(new Set(lockedFields())).toEqual(new Set([false]))
     })
   })
 
@@ -844,11 +851,8 @@ describe('what the business pays on top', () => {
   it('is read and not changed without the right', async () => {
     signedInAs(['settings.read'])
     shown(<WageSupplementsScreen />)
-    expect((await screen.findByLabelText<HTMLInputElement>('Sonntag')).disabled).toBe(true)
-    expect(screen.getAllByRole<HTMLInputElement>('checkbox').map((each) => each.disabled)).toEqual([
-      true,
-      true,
-    ])
+    await screen.findByLabelText('Sonntag')
+    expect(new Set(lockedFields())).toEqual(new Set([true]))
     expect(screen.queryByRole('button', { name: 'Speichern' })).toBeNull()
   })
 })
