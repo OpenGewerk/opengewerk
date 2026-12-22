@@ -41,7 +41,7 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   der Lohnart zurück, unter der eine Art für seinen Monat zuerst hinausging, ob mit ihm oder mit einem früheren
   Nachtrag, solange das Programm dasselbe ist; hat sich seitdem eine Personal-, Berater- oder Mandantennummer
   geändert, sagt die Seite das. Zeit ohne Mitarbeiterakte nennt sie auch, wenn die Person vor dem Monat ausgetreten ist. Ging die
-  letzte Schicht am letzten Tag eines Monats über Mitternacht, stehen ihre Zuschläge danach im nächsten Monat. Geht ein
+  letzte Schicht am letzten Tag eines Monats über Mitternacht, stehen ihre Zuschläge danach im nächsten Monat, ebenso der Tag der Rückreise nach einer letzten Nacht auswärts. Geht ein
   Monat erst mehr als ein Jahr nach seinem Beginn zum ersten Mal hinaus, können Krankheiten daraus schon gelöscht sein
   und als Arbeitszeit darin stehen; die Seite weist vor der Übergabe darauf hin. Übergeben, zurückgenommen, ausgezahlt und
   heruntergeladen wird nur der Stand, den die Seite zeigte, und eine Auszahlung, die erst nach Ablauf des Jahres als
