@@ -142,46 +142,78 @@ const letters = (text: string): string => text.toUpperCase().replace(/[^\p{L}\p{
  * "RE-2026-004" stands neither in "RE-2026-0042" nor in "RE-2026-004-1".
  */
 export function namesNumber(text: string, number: string): boolean {
-  const own = letters(number)
-
   // Three digits stand in half the texts of a bank.
-  if (own.length < 4) {
-    return false
-  }
-
-  const way = [...own].join('[^\\p{L}\\p{N}]{0,2}')
-  const before = /^\p{N}/u.test(own) ? '(?<![\\p{L}\\p{N}])' : ''
-
-  return new RegExp(`${before}${way}(?!-?\\p{N})`, 'u').test(text.toUpperCase())
+  return (
+    letters(number).length >= 4 &&
+    new RegExp(`${written(number, [])}(?!-?\\p{N})`, 'u').test(text.toUpperCase())
+  )
 }
 
 /**
- * Of the items a text names those it means: where one number stands inside a
- * longer one of the same partner, "RG-88123" in "RG-88123A", and the text has
- * the longer one just as it is written, that one, and the shorter only where
- * it stands a second time. Written another way, "RG-88123 A", it may be
- * either, and both stay.
+ * A number as a bank may write it. Where another one ends inside it, only
+ * what the number has there or nothing: "RG88123A" is RG-88123A, and in
+ * "RG-88123 A" the RG-88123 may be meant.
  */
-function meantIn(text: string, own: readonly Open[]): readonly Open[] {
-  let rest = text.toUpperCase()
-  const meant = new Set<string>()
+function written(number: string, others: readonly string[]): string {
+  const own = letters(number)
+  const ends = new Set(
+    others.map(letters).flatMap((other) => {
+      const at = other === '' ? -1 : own.indexOf(other)
 
-  for (const { number } of own.toSorted((one, other) => other.number.length - one.number.length)) {
-    if (meant.has(number) || !namesNumber(rest, number)) {
+      return at < 0 ? [] : [at + other.length]
+    }),
+  )
+  let way = /^\p{N}/u.test(own) ? '(?<![\\p{L}\\p{N}])' : ''
+  let place = 0
+  let between = ''
+
+  for (const sign of number.toUpperCase()) {
+    if (letters(sign) === '') {
+      between += sign
       continue
     }
 
-    const written = number.toUpperCase().replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')
+    if (place > 0) {
+      way += ends.has(place)
+        ? `(?:${between.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')})?`
+        : '[^\\p{L}\\p{N}]{0,2}'
+    }
+
+    way += sign
+    place += sign.length
+    between = ''
+  }
+
+  return way
+}
+
+/**
+ * Of some numbers those a text means: where one stands inside a longer one,
+ * "RG-88123" in "RG-88123A", and the text has the longer one, that one, and
+ * the shorter only where it stands a second time. "RG-88123 A" may be either,
+ * and both stay.
+ */
+function meantIn(text: string, numbers: readonly string[]): ReadonlySet<string> {
+  let rest = text.toUpperCase()
+  const meant = new Set<string>()
+  const longestFirst = [...new Set(numbers)].toSorted(
+    (one, other) => letters(other).length - letters(one).length,
+  )
+
+  for (const number of longestFirst) {
+    // Two of the same letters, RE-1-23 and RE-12-3, nothing tells apart here.
+    const twin = [...meant].some((each) => letters(each) === letters(number))
+
+    if (!twin && !namesNumber(rest, number)) {
+      continue
+    }
 
     meant.add(number)
     // More between than a bank breaks a number with, so that none grows together here.
-    rest = rest.replace(
-      new RegExp(`(?<![\\p{L}\\p{N}])${written}(?!-?\\p{N}|\\p{L})`, 'gu'),
-      '    ',
-    )
+    rest = rest.replace(new RegExp(`${written(number, numbers)}(?!-?\\p{N}|\\p{L})`, 'gu'), '    ')
   }
 
-  return own.filter((item) => meant.has(item.number))
+  return meant
 }
 
 const fillers = new Set([
@@ -316,10 +348,12 @@ function candidates(transaction: BankTransaction, items: readonly Open[]): Candi
 
   if (hit.length > 0) {
     return partners.map((partner) => {
-      const own = meantIn(
+      const theirs = hit.filter((item) => item.partner === partner)
+      const meant = meantIn(
         text,
-        hit.filter((item) => item.partner === partner),
+        theirs.map((item) => item.number),
       )
+      const own = theirs.filter((item) => meant.has(item.number))
       const spread = spreadOver(own, amount)
 
       return {
@@ -411,20 +445,27 @@ function recordedFor(
   const certain: BankProposal[] = []
   const byHand: BankProposal[] = []
   const unsure: BankProposal[] = []
+  const near = recorded.filter(
+    (each) => each.amountCents === transaction.amountCents && nearby(each.on, transaction.bookedOn),
+  )
+  // Together with the open ones that fit: the number paid already may stand
+  // inside that of the invoice the bank names.
+  const meant = meantIn(text, [
+    ...near.flatMap((each) => each.numbers),
+    ...fitting.flatMap(({ byNumber, spread }) =>
+      byNumber ? spread.items.map((item) => item.number) : [],
+    ),
+  ])
 
-  for (const each of recorded) {
-    if (each.amountCents !== transaction.amountCents || !nearby(each.on, transaction.bookedOn)) {
-      continue
-    }
-
+  for (const each of near) {
     const ofThem = fitting.filter(({ partner }) => partner === each.partner)
 
     if (each.partner === null) {
       byHand.push(proposed(each, fits, true))
-    } else if (each.numbers.some((number) => namesNumber(text, number))) {
+    } else if (each.numbers.some((number) => meant.has(number))) {
       certain.push(proposed(each, fits, true))
-    } else if (each.numbers.length > 0 && fitting.some(({ byNumber }) => byNumber)) {
-      // Paid another invoice than the open one the bank names.
+    } else if (each.numbers.length > 0 && meant.size > 0) {
+      // Paid another invoice than the one the bank names.
       unsure.push(proposed(each, 'Schon gebucht für eine andere Rechnung, bitte prüfen', false))
     } else if (
       ofThem.length > 0 ||

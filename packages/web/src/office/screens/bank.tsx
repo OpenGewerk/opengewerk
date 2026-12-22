@@ -387,7 +387,7 @@ function Transaction({
                 tone={index === 0 && proposal.exact ? 'primary' : 'secondary'}
                 icon={Check}
                 disabled={busy}
-                onClick={() => void change(() => bookProposal(row.id, proposal))}
+                onClick={() => void change(() => bookProposal(row, proposal))}
               >
                 {proposal.kind === 'recorded' ? 'Zuordnen' : 'Buchen'}
               </Button>
@@ -534,8 +534,8 @@ function ByHand({
 
     const done = await change(() =>
       on === 'invoice' && chosen !== undefined
-        ? bookProposal(row.id, chosen)
-        : bookOnAccount(row.id, {
+        ? bookProposal(row, chosen)
+        : bookOnAccount(row, {
             account: account.trim(),
             text: text.trim(),
             remember: remember ? contains.trim() : null,
