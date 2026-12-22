@@ -217,11 +217,13 @@ type Holding = Pick<ParameterPeriod, 'validFrom' | 'validUntil' | 'value'>
  * The last day of the return that sets the special prepayment of a year off:
  * the last one with the extension, a month or, after a change within the year,
  * a quarter. Nothing where no month with it is returned by itself, for only
- * those pay one.
+ * those pay one, unless one is entered for the year all the same: that is set
+ * off as well.
  */
 function lastExtended(
   rhythm: readonly Holding[],
   extension: readonly Holding[],
+  prepayment: readonly ParameterPeriod[],
   year: number,
 ): IsoDate | null {
   const extended = vatPeriodsOf(year, 1)
@@ -235,7 +237,9 @@ function lastExtended(
     ({ month, months }) => months === 1 || (months === 3 && month % 3 === 0),
   )
 
-  return extended.some(({ months }) => months === 1) ? (last?.end ?? null) : null
+  return prepaymentOf(prepayment, year) !== null || extended.some(({ months }) => months === 1)
+    ? (last?.end ?? null)
+    : null
 }
 
 /** The returns of a year as the server lists them, or not yet. */
@@ -259,7 +263,7 @@ function setsOffOn(
   year: number,
 ): IsoDate | null {
   if (data === undefined) {
-    return lastExtended(rhythm, extension, year)
+    return lastExtended(rhythm, extension, prepayment, year)
   }
 
   return data.prepays || prepaymentOf(prepayment, year) !== null
@@ -639,6 +643,7 @@ function ExtensionForm({
               ...extension,
             ]
           : extension,
+        prepayment,
         year,
       )
     : setsOffOn(listing, rhythm, extension, prepayment, year)
