@@ -623,3 +623,32 @@ describe('the days away', () => {
     ])
   })
 })
+
+describe('a month with a great many entries', () => {
+  // Nothing limits how many somebody records, and the server answers nobody while it counts.
+  const from = at('2026-10-05', '06:00').getTime()
+  const many = Array.from({ length: 60_000 }, (_, index) => ({
+    ...work(['2026-10-05', '06:00'], ['2026-10-05', '06:00']),
+    kind: index % 2 === 0 ? ('work' as const) : ('break' as const),
+    // Within one day: every second an entry begins, each of a minute, so that none counts as nothing.
+    startedAt: new Date(from + index * 1_000),
+    endedAt: new Date(from + (index + 60) * 1_000),
+    ...(index % 16 < 14 ? {} : { jobId: null, siteId: null }),
+  }))
+  const within = (run: () => unknown) => {
+    const started = Date.now()
+
+    run()
+
+    return Date.now() - started
+  }
+
+  it('takes time by their number, not by its square', () => {
+    const days = { from: day('2026-10-01'), to: day('2026-10-31') }
+
+    expect(
+      within(() => awayDaysOf(many, new Set(), [], days, () => usual, shippedRules, true)),
+    ).toBeLessThan(1_500)
+    expect(within(() => paid(many, usual, days))).toBeLessThan(1_500)
+  }, 120_000)
+})
