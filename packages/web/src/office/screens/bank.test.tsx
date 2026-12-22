@@ -48,6 +48,7 @@ const view = (transactions: readonly BankTransactionRow[], change: Partial<BankV
   openTotal: transactions.length,
   rules: [],
   chart: 'skr03' as const,
+  chargesAccount: '4970',
   ...change,
 })
 
@@ -192,6 +193,19 @@ describe('a proposal', () => {
 })
 
 describe('by hand', () => {
+  it('a transaction names the account for charges of the chart the business has', async () => {
+    answers.set(
+      '/bank?show=open&page=0',
+      view([row({ amountCents: -890, openCents: -890, proposals: [] })], {
+        chart: 'skr04',
+        chargesAccount: '6855',
+      }),
+    )
+    shown()
+    await userEvent.setup().click(await screen.findByRole('button', { name: 'Von Hand buchen' }))
+    expect(screen.getByText(/^Etwa 6855 für Bankgebühren\./)).toBeTruthy()
+  })
+
   it('a transaction goes on an account, and is remembered only where somebody asks for it', async () => {
     answers.set(
       '/bank?show=open&page=0',

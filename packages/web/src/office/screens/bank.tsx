@@ -229,6 +229,7 @@ export function BankScreen() {
                         : null
                     }
                     mayBook={mayWrite && view.chart !== null}
+                    chargesAccount={view.chargesAccount}
                   />
                 ))}
               </ul>
@@ -307,10 +308,12 @@ function Transaction({
   row,
   account,
   mayBook,
+  chargesAccount,
 }: {
   readonly row: BankTransactionRow
   readonly account: string | null
   readonly mayBook: boolean
+  readonly chargesAccount: string | null
 }) {
   const { problem, busy, change } = useBankChange()
   const [byHand, setByHand] = useState(false)
@@ -425,6 +428,7 @@ function Transaction({
         <ByHand
           row={row}
           what={what}
+          chargesAccount={chargesAccount}
           onClose={() => {
             setByHand(false)
           }}
@@ -438,10 +442,12 @@ function Transaction({
 function ByHand({
   row,
   what,
+  chargesAccount,
   onClose,
 }: {
   readonly row: BankTransactionRow
   readonly what: string
+  readonly chargesAccount: string | null
   readonly onClose: () => void
 }) {
   const incoming = row.openCents > 0
@@ -629,7 +635,9 @@ function ByHand({
               numeric
               starred
               value={account}
-              hint="Etwa 4970 für Bankgebühren. Was Umsatzsteuer enthält, gehört zu einer Eingangsrechnung."
+              hint={`${
+                chargesAccount === null ? '' : `Etwa ${chargesAccount} für Bankgebühren. `
+              }Was Umsatzsteuer enthält, gehört zu einer Eingangsrechnung.`}
               onChange={(event) => {
                 setAccount(event.target.value)
                 setProblem(null)

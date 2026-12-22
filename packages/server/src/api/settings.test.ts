@@ -190,7 +190,10 @@ describe('a setting a business makes', () => {
       expect(unnamed.body.message).toBe('Es fehlt, welche Einstellung gemeint ist.')
     }
 
-    const kept = await http().get('/settings/parameters').set('x-test-identity', owner())
+    const kept = await http()
+      .get('/settings/parameters')
+      .set('x-test-identity', owner())
+      .expect(200)
 
     expect(JSON.stringify(kept.body)).not.toContain('2031-01-01')
   })

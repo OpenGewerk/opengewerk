@@ -93,6 +93,18 @@ function shown(screenOf: React.ReactNode) {
   )
 }
 const sent = (method: string) => calls.filter((call) => call.method === method)
+/** Of every field on the screen, whether it takes nothing. */
+const lockedFields = () => {
+  const fields = [
+    ...screen.getAllByRole<HTMLInputElement>('textbox'),
+    ...screen.getAllByRole<HTMLInputElement>('checkbox'),
+  ]
+
+  // The percentages, the hours and what is paid for a day and a night away.
+  expect(fields.length).toBeGreaterThan(10)
+
+  return fields.map((each) => each.disabled)
+}
 
 beforeEach(() => {
   calls = []
@@ -195,6 +207,9 @@ describe('the wages of a month', () => {
     await waitFor(() => {
       expect(payrollReads()).toBeGreaterThan(read)
     })
+
+    const again = payrollReads()
+
     await user.click(
       await person.findByRole('button', { name: 'Übernachtung vom 10.11.2026 entfernen' }),
     )
@@ -202,6 +217,10 @@ describe('the wages of a month', () => {
       expect(sent('DELETE').map((call) => call.path)).toEqual([
         '/wages/people/p-1/nights/2026-11-10',
       ])
+    })
+    // One less changes it as well.
+    await waitFor(() => {
+      expect(payrollReads()).toBeGreaterThan(again)
     })
   })
 
@@ -409,19 +428,14 @@ describe('what the business pays on top', () => {
     await user.type(await screen.findByLabelText('Nacht'), '25')
     await user.click(screen.getByRole('button', { name: 'Speichern' }))
 
-    const fields = () => [
-      screen.getByLabelText<HTMLInputElement>('Sonntag').disabled,
-      ...screen.getAllByRole<HTMLInputElement>('checkbox').map((each) => each.disabled),
-    ]
-
     await waitFor(() => {
       expect(waiting).toHaveLength(1)
     })
-    expect(fields()).toEqual([true, true, true])
+    expect(new Set(lockedFields())).toEqual(new Set([true]))
     waiting[0]?.()
     await screen.findByRole('status')
     await waitFor(() => {
-      expect(fields()).toEqual([false, false, false])
+      expect(new Set(lockedFields())).toEqual(new Set([false]))
     })
   })
 
@@ -807,14 +821,38 @@ describe('what the business pays on top', () => {
     expect(sent('POST')).toEqual([])
   })
 
+  it('changes nothing out of an old state, and keeps what is typed until it is read anew', async () => {
+    signedInAs(['settings.read', 'settings.write'])
+    shown(<WageSupplementsScreen />)
+
+    const user = userEvent.setup()
+    const night = await screen.findByLabelText<HTMLInputElement>('Nacht')
+    const held = () =>
+      screen.getByRole<HTMLButtonElement>('button', { name: 'Speichern' }).closest('fieldset')
+        ?.disabled
+    const answered = globalThis.fetch
+
+    await user.type(night, '25')
+    expect(held()).toBe(false)
+    vi.stubGlobal('fetch', () => Promise.reject(new TypeError('Failed to fetch')))
+    await act(() => client.invalidateQueries({ queryKey: ['parameters'] }))
+    expect(
+      await screen.findByText(/Ändern lässt es sich erst wieder, wenn er da ist\./),
+    ).toBeTruthy()
+    expect(held()).toBe(true)
+    vi.stubGlobal('fetch', answered)
+    await user.click(screen.getByRole('button', { name: 'Noch einmal laden' }))
+    await waitFor(() => {
+      expect(held()).toBe(false)
+    })
+    expect(night.value).toBe('25')
+  })
+
   it('is read and not changed without the right', async () => {
     signedInAs(['settings.read'])
     shown(<WageSupplementsScreen />)
-    expect((await screen.findByLabelText<HTMLInputElement>('Sonntag')).disabled).toBe(true)
-    expect(screen.getAllByRole<HTMLInputElement>('checkbox').map((each) => each.disabled)).toEqual([
-      true,
-      true,
-    ])
+    await screen.findByLabelText('Sonntag')
+    expect(new Set(lockedFields())).toEqual(new Set([true]))
     expect(screen.queryByRole('button', { name: 'Speichern' })).toBeNull()
   })
 })
