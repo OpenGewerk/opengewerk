@@ -1411,8 +1411,54 @@ describe('the VAT return in advance', () => {
       // Given up, the change of the extension goes by itself.
       await person.clear(field())
       expect(section.queryByLabelText(/^Sondervorauszahlung 2026/)).toBeNull()
+      expect(
+        section.getByLabelText<HTMLSelectElement>('Vorauszahlung für das Jahr').selectedOptions[0]
+          ?.textContent,
+      ).not.toContain('2026')
       expect(button().disabled).toBe(false)
       await save(1)
+      expect(set()).toMatchObject([{ key: 'vat_return.extension' }])
+    })
+
+    it('sends no amount for a year that is over since the page was drawn, and says so', async () => {
+      itIs('2027-01-20')
+
+      const { section, enter, field, save } = await open(now.slice(0, 2))
+      const said =
+        'Für 2026 lässt sich keine Sondervorauszahlung mehr eintragen. Zum Speichern das Feld bitte leeren.'
+
+      await enter('950')
+      // Nothing is typed or read since, so the page still stands as in the old year.
+      itIs('2028-01-03')
+      expect(section.queryByText(said)).toBeNull()
+      await save(0)
+      expect(await section.findByText(said)).toBeTruthy()
+      expect(field().value).toBe('950')
+      expect(set()).toHaveLength(0)
+    })
+
+    it('sends the extension at the first click, where no amount was typed for the year that is over', async () => {
+      itIs('2027-01-20')
+
+      const { person, choice, save } = await open(now.slice(0, 2))
+
+      await person.selectOptions(choice(), 'Nein')
+      itIs('2028-01-03')
+      await save(1)
+      expect(set()).toMatchObject([{ key: 'vat_return.extension', value: 0 }])
+    })
+
+    it('still takes an amount for the year before in the first days of the next', async () => {
+      itIs('2026-12-31')
+
+      const { enter, save } = await open(now.slice(0, 2))
+
+      await enter('950')
+      itIs('2027-01-02')
+      await save(1)
+      expect(set()).toMatchObject([
+        { key: 'vat_return.special_prepayment_cents', from: '2026-01-01', value: 95_000 },
+      ])
     })
 
     it('is done with a year that is over once the amount typed for it is in', async () => {
@@ -2227,18 +2273,19 @@ describe('the VAT return in advance', () => {
     expect(section.queryByText(none)).toBeNull()
   })
 
-  it('keeps the form an amount was typed in, also where the list leaves nothing to enter', async () => {
-    const settings = [
-      { ...period('vat_return.months', 3), validUntil: '2026-08-14' },
-      { ...period('vat_return.months', 1, '2026-08-15'), validUntil: '2026-10-31' },
-      period('vat_return.months', 0, '2026-11-01'),
-      { ...period('vat_return.extension', 1, '2026-07-01'), validUntil: '2026-08-31' },
-      period('vat_return.extension', 0, '2026-09-01'),
-    ]
+  /** A business that hands in none any more, whose returns with an extension are all handed in. */
+  const handsInNoneNow = [
+    { ...period('vat_return.months', 3), validUntil: '2026-08-14' },
+    { ...period('vat_return.months', 1, '2026-08-15'), validUntil: '2026-10-31' },
+    period('vat_return.months', 0, '2026-11-01'),
+    { ...period('vat_return.extension', 1, '2026-07-01'), validUntil: '2026-08-31' },
+    period('vat_return.extension', 0, '2026-09-01'),
+  ]
 
+  it('keeps the form an amount was typed in, also where the list leaves nothing to enter', async () => {
     itIs('2026-11-10')
     signedInAs('owner')
-    serverSays('GET', '/settings/parameters', settings)
+    serverSays('GET', '/settings/parameters', handsInNoneNow)
     quarterHandedIn()
 
     let arrive = () => {}
@@ -2292,7 +2339,7 @@ describe('the VAT return in advance', () => {
     })
     expect(set()).toHaveLength(1)
     cleanup()
-    serverSays('GET', '/settings/parameters', settings)
+    serverSays('GET', '/settings/parameters', handsInNoneNow)
 
     // Untouched, there is nothing to keep, and no form for a business that hands in none.
     render(inQueries(<TaxScreen />))
@@ -2301,6 +2348,35 @@ describe('the VAT return in advance', () => {
     expect(
       within(region(name)).queryByRole('button', { name: 'Dauerfristverlängerung speichern' }),
     ).toBeNull()
+  })
+
+  it('takes the form away again where the amount is given up and leaves nothing to save', async () => {
+    itIs('2026-11-10')
+    signedInAs('owner')
+    serverSays('GET', '/settings/parameters', handsInNoneNow)
+    quarterHandedIn()
+
+    let arrive = () => {}
+
+    late.set(
+      'GET /vat-returns?year=2026',
+      new Promise((resolve) => {
+        arrive = resolve
+      }),
+    )
+    render(inQueries(<TaxScreen />))
+    await screen.findByRole('region', { name })
+
+    const section = within(region(name))
+    const person = userEvent.setup()
+
+    await person.type(await section.findByLabelText(/^Sondervorauszahlung 2026/), '950')
+    arrive()
+    await section.findByText(/Zum Speichern das Feld bitte leeren\./)
+    await person.clear(section.getByLabelText(/^Sondervorauszahlung 2026/))
+    await person.click(section.getByRole('button', { name: 'Dauerfristverlängerung speichern' }))
+    expect(section.queryByLabelText('Dauerfristverlängerung')).toBeNull()
+    expect(calls.filter(({ method }) => method !== 'GET')).toEqual([])
   })
 
   it('does not call one missing where no return of the year would set it off', async () => {

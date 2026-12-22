@@ -1597,8 +1597,8 @@ describe('an import from DATANORM', () => {
     ])
   })
 
-  it('writes a table anew where it changed, and takes it away where base and weight come in its place (#798)', async () => {
-    const read = (day: string, ...lines: readonly string[]) =>
+  describe('a table of a metal (#798)', () => {
+    const contactor = (day: string, ...lines: readonly string[]) =>
       preview([
         {
           name: 'Datanorm.075',
@@ -1610,7 +1610,7 @@ describe('an import from DATANORM', () => {
         },
       ])
     const delivered = async (day: string, ...lines: readonly string[]) => {
-      await takeOver((await read(day, ...lines)).id)
+      await takeOver((await contactor(day, ...lines)).id)
     }
     const held = async () =>
       (
@@ -1627,27 +1627,32 @@ describe('an import from DATANORM', () => {
         )
       ).rows
 
-    await delivered('021026', 'Z;N;6200003;1;3;AG;3;1400;1500;1600;1000;')
-    expect(await held()).toEqual([{ kind: 'table', figures: '1500/1600/1400' }])
-    // The same table again changes nothing.
-    const again = await read('031026', 'Z;N;6200003;1;3;AG;3;1400;1500;1600;1000;')
+    it('changes nothing where it is the same, and gives way to base and weight', async () => {
+      await delivered('021026', 'Z;N;6200003;1;3;AG;3;1400;1500;1600;1000;')
+      expect(await held()).toEqual([{ kind: 'table', figures: '1500/1600/1400' }])
+      // The same table again changes nothing.
+      const again = await contactor('031026', 'Z;N;6200003;1;3;AG;3;1400;1500;1600;1000;')
 
-    expect(again.summary).toMatchObject({ updated: 0 })
-    await send('post', `/suppliers/${hansa}/imports/${again.id}/discard`, {}, 200)
-    await delivered('041026', 'Z;N;6200003;1;4;AG;000001;000010;000256;000001;')
-    expect(await held()).toEqual([{ kind: 'weight', figures: '1/2560' }])
-    await delivered('051026', 'Z;N;6200003;1;3;AG;3;1400;1500;1600;1000;')
-    expect(await held()).toEqual([{ kind: 'table', figures: '1500/1600/1400' }])
-    // Entered by hand, base and weight stand before the table, until the next one comes.
-    await admin.query(
-      `insert into supplier_article_metals
-         (tenant_id, supplier_article_id, metal, base_euros, grams_per_thousand)
-         select tenant_id, id, 'silver', 1, 2560
-           from supplier_articles where supplier_id = $1 and supplier_number = '6200003'`,
-      [hansa],
-    )
-    await delivered('061026', 'Z;N;6200003;1;3;AG;3;1400;1500;1600;1000;')
-    expect(await held()).toEqual([{ kind: 'table', figures: '1500/1600/1400' }])
+      expect(again.summary).toMatchObject({ updated: 0 })
+      await send('post', `/suppliers/${hansa}/imports/${again.id}/discard`, {}, 200)
+      await delivered('041026', 'Z;N;6200003;1;4;AG;000001;000010;000256;000001;')
+      expect(await held()).toEqual([{ kind: 'weight', figures: '1/2560' }])
+    })
+
+    it('comes in the place of base and weight, by a delivery as by hand', async () => {
+      await delivered('051026', 'Z;N;6200003;1;3;AG;3;1400;1500;1600;1000;')
+      expect(await held()).toEqual([{ kind: 'table', figures: '1500/1600/1400' }])
+      // Entered by hand, base and weight stand before the table, until the next one comes.
+      await admin.query(
+        `insert into supplier_article_metals
+           (tenant_id, supplier_article_id, metal, base_euros, grams_per_thousand)
+           select tenant_id, id, 'silver', 1, 2560
+             from supplier_articles where supplier_id = $1 and supplier_number = '6200003'`,
+        [hansa],
+      )
+      await delivered('061026', 'Z;N;6200003;1;3;AG;3;1400;1500;1600;1000;')
+      expect(await held()).toEqual([{ kind: 'table', figures: '1500/1600/1400' }])
+    })
   })
 
   it('leaves the texts of the articles of the business as they are', async () => {

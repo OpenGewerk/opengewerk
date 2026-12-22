@@ -131,8 +131,8 @@ describe('the payroll lines of a month', () => {
 
     expect(lines('sickness')).toEqual([
       ['sickness', '2026-10-05', 480, 2, 0],
-      // Without hours, so that nothing is paid beside the salary.
-      ['public_holiday', '2026-10-06', 0, 0, 0],
+      // With its hours, as each day of a sickness somebody would have worked on.
+      ['public_holiday', '2026-10-06', 480, 2, 0],
       ['sickness', '2026-10-06', 0, 0, 0],
       ['sickness', '2026-10-07', 480, 2, 0],
     ])
@@ -614,7 +614,8 @@ describe('the files for Lohn und Gehalt', () => {
       payrollFiles(program, '2026-10', [{ ...anna, salaried: true, lines, corrections: [] }])[0]
         ?.text.split('\r\n')
         .slice(1, -1),
-    ).toEqual(['1001;5;K;;8,00;1,00;;;;;;', '1001;6;KF;;;;;;;;;'])
+      // No kind of pay with either, so that nothing is paid beside the salary.
+    ).toEqual(['1001;5;K;;8,00;1,00;;;;;;', '1001;6;KF;;8,00;1,00;;;;;;'])
   })
 
   it('have each day off, sums for the rest, and the month before in a file of its own', () => {
@@ -716,6 +717,60 @@ describe('what is missing before a month goes out', () => {
       'Es fehlen Beraternummer und Mandantennummer.',
     ])
     expect(payrollGaps({ ...settings, program: 'csv', wageTypes: {} }, [anna])).toEqual([])
+  })
+
+  it('is a number of its own for an amount where the program takes hours or an amount under one', () => {
+    const shared = { ...settings.wageTypes, allowance_free: 440 }
+    const sentence =
+      'Lohnart 440 steht für Stunden und für einen Betrag: Arbeitszeit; Auslöse, steuerfrei. In Lohn und Gehalt geht nur eines von beiden.'
+
+    expect(
+      payrollGaps({ ...settings, program: 'lohn_und_gehalt', wageTypes: shared }, [anna]),
+    ).toEqual([sentence])
+    // Its values name which of the two they are.
+    expect(payrollGaps({ ...settings, program: 'lodas', wageTypes: shared }, [anna])).toEqual([])
+    // Hours of a month before go out under the number they were told by, which no setting
+    // changes any more: that is for the firm to know, and holds no month back.
+    const since: PayrollSettings = {
+      ...settings,
+      program: 'lohn_und_gehalt',
+      wageTypes: { ...settings.wageTypes, work: 460, allowance_free: 440 },
+    }
+    const swapped = {
+      ...anna,
+      corrections: anna.corrections.map((each) => ({ ...each, wageTypes: { work: 440 } })),
+    }
+
+    expect(payrollGaps(since, [swapped])).toEqual([])
+    expect(payrollNotes(since, [swapped])).toEqual([
+      `${sentence} Ein Nachtrag behält die Lohnart, unter der sein Monat hinausging, bitte der Kanzlei dazu sagen.`,
+    ])
+    expect(payrollNotes({ ...since, wageTypes: shared }, [anna])).toEqual([])
+    // Two amounts under one, and hours that share theirs, go out as a sum.
+    expect(
+      payrollGaps(
+        {
+          ...settings,
+          program: 'lohn_und_gehalt',
+          wageTypes: { ...settings.wageTypes, night: 440, allowance_taxed: 443 },
+        },
+        [anna],
+      ),
+    ).toEqual([])
+  })
+
+  it('is no kind of pay for a day off that pays nothing', () => {
+    const { sickness: _, ...without } = settings.wageTypes
+    const saturday = {
+      ...anna,
+      corrections: [],
+      lines: [of('sickness', { on: day('2026-11-07') })],
+    }
+
+    expect(payrollGaps({ ...settings, wageTypes: without }, [saturday])).toEqual([])
+    expect(
+      payrollGaps({ ...settings, program: 'lohn_und_gehalt', wageTypes: without }, [saturday]),
+    ).toEqual([])
   })
 
   it('is a kind of pay for a day that goes out anew beside the one that changed', () => {

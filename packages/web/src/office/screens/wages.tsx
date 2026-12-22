@@ -472,7 +472,6 @@ function EnterNights({
         <Field
           label="Anreise"
           type="date"
-          min={earliest}
           value={from}
           disabled={busy}
           onChange={(event) => {

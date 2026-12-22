@@ -574,9 +574,13 @@ describe('an article the supplier sells already', () => {
     const inPieces = { ...heldCable, unit: 'piece' as const }
     const scale = 'Z;N;1001009;1;3;CU;3;317;525;575;10;'
 
+    const noPrice = cable.replace(';1418;', ';;')
+
     for (const lines of [
       [cable, cableCopper],
       [cable, scale],
+      // Without a price beside it, too.
+      [noPrice, cableCopper],
     ]) {
       const known = planImport(
         delivery(...lines),
@@ -585,6 +589,7 @@ describe('an article the supplier sells already', () => {
       )
 
       expect(known.metals).toEqual([])
+      expect(known.summary.metals).toEqual([])
       expect(known.summary.problemLines).toEqual([
         expect.objectContaining({
           reason: expect.stringContaining('Seine Preise und Metallangaben bleiben') as string,
@@ -599,6 +604,38 @@ describe('an article the supplier sells already', () => {
     )
 
     expect(byEan.links).toEqual([expect.objectContaining({ metals: [] })])
+    expect(byEan.summary.metals).toEqual([])
+
+    // Found by its EAN, it is told as well where only a metal is left out, and not where nothing is.
+    const told = (...lines: string[]) =>
+      planImport(
+        delivery(noPrice, 'B;N;1001009; ; ; ;0;;;4006381333931; ;1040;0;0; ; ;', ...lines),
+        holdings({ articles: [{ ...inPieces, ean: '4006381333931' }] }),
+        options(),
+      ).summary.problemLines.length
+
+    expect([told('Z;N;1001009;1;4;CU;000150;000010;000960;000100;'), told()]).toEqual([1, 0])
+
+    // Bringing nothing but what is held already, it counts no metal as coming.
+    const same = planImport(
+      delivery(noPrice, cableCopper),
+      holdings({
+        articles: [inPieces],
+        links: [{ ...cableLink, metals: new Map([['copper', copper]] as const) }],
+      }),
+      options(),
+    )
+
+    expect(same.summary).toMatchObject({ metals: [], problemLines: [] })
+
+    // A delivery that says there is no copper, for an article that has none: nothing to leave out.
+    const nothing = planImport(
+      delivery(noPrice, cableCopper.replace(';1;150;96;', ';0;;;')),
+      holdings({ articles: [inPieces], links: [cableLink] }),
+      options(),
+    )
+
+    expect(nothing.summary.problemLines).toEqual([])
   })
 
   it('takes the price of a price file with the price base of the price before it', () => {
