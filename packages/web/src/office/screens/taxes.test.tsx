@@ -1,6 +1,6 @@
 import { type IsoDate, type RoleKey, shippedRules } from '@opengewerk/domain'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
 import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -641,7 +641,15 @@ describe('cash accounting', () => {
 
 describe('the VAT return in advance', () => {
   const name = 'Umsatzsteuer-Voranmeldung'
-  const set = () => calls.filter((call) => call.method === 'POST').map((call) => call.body)
+  /** What was sent to be set, whether alone or together with something else. */
+  const set = () =>
+    calls
+      .filter((call) => call.method === 'POST')
+      .flatMap(({ path, body }) =>
+        path === '/settings/parameters/together'
+          ? (body as { readonly settings: readonly unknown[] }).settings
+          : [body],
+      )
   const period = (key: string, value: number, validFrom = '2026-01-01') => ({
     id: `${key}-${validFrom}`,
     key,
@@ -1424,24 +1432,38 @@ describe('the VAT return in advance', () => {
 
     const from = section.getByLabelText('Dauerfristverlängerung gilt ab')
 
-    // Given up within the first quarter, no return is left that sets it off.
+    const save = section.getByRole<HTMLButtonElement>('button', {
+      name: 'Dauerfristverlängerung speichern',
+    })
+
+    // Given up within the first quarter, no return is left that sets it off: what was
+    // typed is not left out in silence.
     fireEvent.change(from, { target: { value: '2026-02-01' } })
-    expect(section.queryByLabelText(/^Sondervorauszahlung/)).toBeNull()
+    expect(section.getByText(/^Für 2026 rechnet keine Voranmeldung .* leeren\.$/)).toBeTruthy()
+    expect(save.disabled).toBe(true)
     fireEvent.change(from, { target: { value: '2026-07-01' } })
     expect(section.getByLabelText<HTMLInputElement>(/^Sondervorauszahlung 2026/).value).toBe('950')
-    await person.click(section.getByRole('button', { name: 'Dauerfristverlängerung speichern' }))
+    expect(section.queryByText(/^Für 2026 rechnet keine/)).toBeNull()
+    await person.click(save)
+    // In one, so that no return is handed in between the two.
     await waitFor(() => {
-      expect(set()).toEqual(
-        expect.arrayContaining([
-          {
-            key: 'vat_return.special_prepayment_cents',
-            from: '2026-01-02',
-            value: 95_000,
-            note: null,
+      expect(calls.filter(({ method }) => method === 'POST')).toEqual([
+        {
+          path: '/settings/parameters/together',
+          method: 'POST',
+          body: {
+            settings: [
+              { key: 'vat_return.extension', from: '2026-07-01', value: 0, note: null },
+              {
+                key: 'vat_return.special_prepayment_cents',
+                from: '2026-01-02',
+                value: 95_000,
+                note: null,
+              },
+            ],
           },
-          { key: 'vat_return.extension', from: '2026-07-01', value: 0, note: null },
-        ]),
-      )
+        },
+      ])
     })
   })
 
@@ -1612,12 +1634,28 @@ describe('the VAT return in advance', () => {
 
     const section = within(region(name))
 
-    await userEvent.setup().type(section.getByLabelText(/^Sondervorauszahlung 2026/), '950')
+    const person = userEvent.setup()
+    const save = () =>
+      section.getByRole<HTMLButtonElement>('button', { name: 'Dauerfristverlängerung speichern' })
+    const none = 'Für 2026 rechnet keine Voranmeldung eine Sondervorauszahlung an.'
+
+    await person.type(section.getByLabelText(/^Sondervorauszahlung 2026/), '950')
     arrive()
-    await waitFor(() => {
-      expect(section.queryByLabelText(/^Sondervorauszahlung 2026/)).toBeNull()
-    })
+    // It stays where it was typed, and is said to have no place there.
+    expect(await section.findByText(`${none} Zum Speichern das Feld bitte leeren.`)).toBeTruthy()
+
+    const field = section.getByLabelText<HTMLInputElement>(/^Sondervorauszahlung 2026/)
+
+    expect(field.value).toBe('950')
+    expect(save().disabled).toBe(true)
+    // Emptied, the year stays chosen all the same, and says why it asks for nothing.
+    await person.clear(field)
+    expect(section.queryByLabelText(/^Sondervorauszahlung/)).toBeNull()
+    expect(section.getByText(none)).toBeTruthy()
+    expect(save().disabled).toBe(false)
+    await person.selectOptions(section.getByLabelText('Vorauszahlung für das Jahr'), '2027')
     expect(section.getByLabelText<HTMLInputElement>(/^Sondervorauszahlung 2027/).value).toBe('')
+    expect(section.queryByText(none)).toBeNull()
   })
 
   it('does not call one missing where no return of the year would set it off', async () => {
@@ -1789,6 +1827,27 @@ describe('the VAT return in advance', () => {
 
       cleanup()
     }
+  })
+
+  it('calls none missing any more once the right to see the returns is gone', async () => {
+    signedInAs('bookkeeping')
+    serverSays('GET', '/settings/parameters', [
+      period('vat_return.months', 1),
+      period('vat_return.extension', 1),
+    ])
+    render(inQueries(<TaxScreen />))
+    await screen.findByRole('region', { name })
+
+    const section = within(region(name))
+
+    expect(await section.findByText(/noch nicht eingetragen\.$/)).toBeTruthy()
+    // The same person, who is in the office alone by now: the list read before is still there.
+    signedInAs('office')
+    await act(() => queries.invalidateQueries({ refetchType: 'active' }))
+    await waitFor(() => {
+      expect(section.queryByText(/noch nicht eingetragen/)).toBeNull()
+    })
+    expect(section.getByText(/Mit Dauerfristverlängerung\.$/)).toBeTruthy()
   })
 
   it('begins with last year where only that one has an amount to correct', async () => {

@@ -60,6 +60,17 @@ async function set(of: Business, key: string, value: number, from = '2026-01-01'
   await call('post', '/settings/parameters', of.owner, 201, { key, from, value })
 }
 
+/** The days from which something was entered for the extension, the oldest first. */
+async function begun(of: Business): Promise<string[]> {
+  const { rows } = await admin.query<{ from: string }>(
+    `select valid_from::text as from from tenant_parameters
+      where tenant_id = $1 and key = 'vat_return.extension' order by valid_from`,
+    [of.id],
+  )
+
+  return rows.map(({ from }) => from)
+}
+
 async function business(
   name: string,
   setup: { readonly months?: 1 | 3; readonly cash?: boolean; readonly chart?: boolean } = {},
@@ -1122,77 +1133,114 @@ describe('a VAT return handed in', () => {
     expect(await seen()).toBe(true)
   })
 
-  it('takes no special prepayment beside a filing that sets one off', async () => {
-    const of = await business('Elektro Gleichzeitig Angerechnet GmbH')
+  it.each([
+    ['alone', '/settings/parameters', (prepayment: Body) => prepayment],
+    [
+      'with the extension',
+      '/settings/parameters/together',
+      (prepayment: Body) => ({
+        settings: [{ key: 'vat_return.extension', from: '2026-10-01', value: 1 }, prepayment],
+      }),
+    ],
+  ])(
+    'takes no special prepayment %s beside a filing that sets one off',
+    async (how, path, sent) => {
+      const of = await business(`Elektro Gleichzeitig Angerechnet ${how} GmbH`)
 
-    // Given up in the summer: June sets the 900 € off.
-    await set(of, 'vat_return.extension', 1)
-    await set(of, 'vat_return.extension', 0, '2026-07-01')
-    await set(of, 'vat_return.special_prepayment_cents', 90_000)
+      // Given up in the summer: June sets the 900 € off.
+      await set(of, 'vat_return.extension', 1)
+      await set(of, 'vat_return.extension', 0, '2026-07-01')
+      await set(of, 'vat_return.special_prepayment_cents', 90_000)
 
-    const figures = await readOff(of, '2026-06')
-    const holding = await admin.connect()
-    const waiting = async (count: number) => {
-      const { rows } = await holding.query<{ pid: number }>('select pg_backend_pid() as pid')
+      const figures = await readOff(of, '2026-06')
+      const holding = await admin.connect()
+      const waiting = async (count: number) => {
+        const { rows } = await holding.query<{ pid: number }>('select pg_backend_pid() as pid')
 
-      for (let tries = 0; tries < 200; tries += 1) {
-        const { rows: held } = await admin.query<{ waiting: number }>(
-          'select count(*)::int as waiting from pg_stat_activity where $1 = any(pg_blocking_pids(pid))',
-          [rows[0]?.pid],
-        )
+        for (let tries = 0; tries < 200; tries += 1) {
+          const { rows: held } = await admin.query<{ waiting: number }>(
+            'select count(*)::int as waiting from pg_stat_activity where $1 = any(pg_blocking_pids(pid))',
+            [rows[0]?.pid],
+          )
 
-        if ((held[0]?.waiting ?? 0) >= count) {
-          return
+          if ((held[0]?.waiting ?? 0) >= count) {
+            return
+          }
+
+          await new Promise((resolve) => setTimeout(resolve, 50))
         }
 
-        await new Promise((resolve) => setTimeout(resolve, 50))
+        throw new Error(`Not ${String(count)} waiting.`)
       }
 
-      throw new Error(`Not ${String(count)} waiting.`)
-    }
+      try {
+        // The lock both take first, held here until both wait for it: the filing in front.
+        await holding.query('begin')
+        await holding.query('select pg_advisory_xact_lock(hashtextextended($1, 0))', [
+          `vat-return-settings:${of.id}`,
+        ])
 
-    try {
-      // The lock both take first, held here until both wait for it: the filing in front.
-      await holding.query('begin')
-      await holding.query('select pg_advisory_xact_lock(hashtextextended($1, 0))', [
-        `vat-return-settings:${of.id}`,
-      ])
+        const filed = request(app.getHttpServer())
+          .post('/vat-returns/2026-06/filing')
+          .set('x-test-identity', of.owner)
+          .send({ filedOn: '2026-08-10', figures })
+          .then((answer) => answer)
 
-      const filed = request(app.getHttpServer())
-        .post('/vat-returns/2026-06/filing')
-        .set('x-test-identity', of.owner)
-        .send({ filedOn: '2026-08-10', figures })
-        .then((answer) => answer)
+        await waiting(1)
 
-      await waiting(1)
+        const changed = request(app.getHttpServer())
+          .post(path)
+          .set('x-test-identity', of.owner)
+          .send(
+            sent({
+              key: 'vat_return.special_prepayment_cents',
+              from: '2026-08-01',
+              value: 130_000,
+              note: null,
+            }),
+          )
+          .then((answer) => answer)
 
-      const changed = request(app.getHttpServer())
-        .post('/settings/parameters')
-        .set('x-test-identity', of.owner)
-        .send({
-          key: 'vat_return.special_prepayment_cents',
-          from: '2026-08-01',
-          value: 130_000,
-          note: null,
-        })
-        .then((answer) => answer)
+        await waiting(2)
+        await holding.query('commit')
 
-      await waiting(2)
-      await holding.query('commit')
+        expect((await filed).status).toBe(201)
 
-      expect((await filed).status).toBe(201)
+        // Asked behind the filing, it sees June set the amount off.
+        const answer = await changed
 
-      // Asked behind the filing, it sees June set the amount off.
-      const answer = await changed
+        expect([answer.status, said(answer.body as Body)]).toEqual([
+          400,
+          expect.stringContaining('schon angerechnet'),
+        ])
+        // Nor the extension without it.
+        expect(await begun(of)).not.toContain('2026-10-01')
+      } finally {
+        await holding.query('rollback')
+        holding.release()
+      }
+    },
+  )
 
-      expect([answer.status, said(answer.body as Body)]).toEqual([
-        400,
-        expect.stringContaining('schon angerechnet'),
-      ])
-    } finally {
-      await holding.query('rollback')
-      holding.release()
-    }
+  it('takes the end of the extension with its special prepayment at once, or neither', async () => {
+    const of = await business('Elektro Gemeinsam Gespeichert GmbH')
+    const together = (status: number, from: string) =>
+      call('post', '/settings/parameters/together', of.owner, status, {
+        settings: [
+          { key: 'vat_return.extension', from: '2026-07-01', value: 0 },
+          { key: 'vat_return.special_prepayment_cents', from, value: 95_000 },
+        ],
+      })
+
+    await set(of, 'vat_return.extension', 1)
+    await set(of, 'vat_return.special_prepayment_cents', 90_000)
+
+    // The amount is refused for its day, and the extension goes on with it.
+    expect(said(await together(400, '2026-01-01'))).toContain('Ein neuer Wert kann nur später')
+    expect(await begun(of)).toEqual(['2026-01-01'])
+    await together(201, '2026-01-02')
+    expect(await begun(of)).toEqual(['2026-01-01', '2026-07-01'])
+    expect((await readOff(of, '2026-06'))['specialPrepaymentCents']).toBe(95_000)
   })
 
   it('waits for a change of the rhythm that is written beside it', async () => {

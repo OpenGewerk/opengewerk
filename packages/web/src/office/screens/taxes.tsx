@@ -17,7 +17,13 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { type ReactNode, useState } from 'react'
 
 import { useMay } from '../../app/queries.js'
-import { type ParameterPeriod, parameterHistory, setParameter } from '../../session/parameters.js'
+import {
+  type ParameterPeriod,
+  type ParameterSetting,
+  parameterHistory,
+  setParameter,
+  setParametersTogether,
+} from '../../session/parameters.js'
 import {
   proposedPrepayment,
   type VatReturnsOfYear,
@@ -494,7 +500,7 @@ function VatReturnSection({
               prepayment,
             ) ? (
               <ExtensionForm
-                // Not by the extension: saved first, it would take along what was typed after it.
+                // Not by the extension: a change of it by somebody else would take along what was typed.
                 key={`extension-${latestPeriod(prepayment)?.id ?? ''}`}
                 monthly={monthly}
                 rhythm={rhythm}
@@ -519,16 +525,17 @@ function useReturnsOf(year: number, settings: readonly string[], enabled: boolea
     enabled,
   })
 
-  return { data, isError }
+  // What was read before the right to see it was taken away stays in the cache.
+  return enabled ? { data, isError } : { data: undefined, isError: false }
 }
 
-/** A form of the section that saves one thing after the other, and says how it went. */
+/** A form of the section that saves, and says how it went. */
 function useSaving(work: () => Promise<unknown>) {
   const queries = useQueryClient()
 
   return useMutation({
     mutationFn: work,
-    // Also where the second of two was refused: the first one stands.
+    // Also where it was refused: somebody else changed what it goes by.
     onSettled: () => {
       void queries.invalidateQueries({ queryKey: ['parameters'] })
       void queries.invalidateQueries({ queryKey: vatReturnsKey })
@@ -662,21 +669,17 @@ function ExtensionForm({
         )
       : setsOffOn(listing, rhythm, extension, prepayment, of)
   }
-  const lastYearToo = isOpen(setOffDayOf(thisYear - 1), prepayment)
+  const lastOpen = isOpen(setOffDayOf(thisYear - 1), prepayment)
   // Missing, the year before comes first: once this year's is saved, it can no
   // longer be. So does one to correct where this year takes none.
-  const lastMissing = lastYearToo && prepaymentOf(prepayment, thisYear - 1) === null
+  const lastMissing = lastOpen && prepaymentOf(prepayment, thisYear - 1) === null
   const lastFirst =
-    lastMissing ||
-    (lastYearToo && setOffDayOf(thisYear) === null && !setOffAlready(listings.lastYear))
+    lastMissing || (lastOpen && setOffDayOf(thisYear) === null && !setOffAlready(listings.lastYear))
+  // Once chosen or typed for, a year stays, also where the list comes late and
+  // says that it takes none: said beside it, not turned to the other in silence.
   const [chosenYear, setChosenYear] = useState<number | null>(null)
-  // Last year only for as long as it is offered: the list may still say that it takes none.
-  const year =
-    chosenYear === thisYear || (chosenYear !== null && lastYearToo)
-      ? chosenYear
-      : lastFirst
-        ? thisYear - 1
-        : thisYear
+  const year = chosenYear ?? (lastFirst ? thisYear - 1 : thisYear)
+  const lastYearToo = lastOpen || year === thisYear - 1
   // Paid anew every year, so the one of the year before is none for this.
   const paid = prepaymentOf(prepayment, year)
   // With the year it was typed for, so that it never counts for another.
@@ -706,8 +709,14 @@ function ExtensionForm({
   const cents = typed.trim() === '' ? 0 : parseEuros(typed)
   const answered = typed.trim() !== ''
   const entering = withPrepayment && answered && (cents ?? 0) !== paid
-  const problem =
-    withPrepayment && (cents === null || cents < 0)
+  const none = withPrepayment
+    ? null
+    : `Für ${String(year)} rechnet keine Voranmeldung eine Sondervorauszahlung an.`
+  // An amount typed before that was known stays in sight, and is not left out in silence.
+  const leftOver = none !== null && entered?.year === year && answered
+  const problem = leftOver
+    ? `${none} Zum Speichern das Feld bitte leeren.`
+    : withPrepayment && (cents === null || cents < 0)
       ? 'Die Sondervorauszahlung ist ein Betrag in Euro, auf dem Bescheid oder der Anmeldung für dieses Jahr.'
       : entering && prepaidFrom > setOffOn
         ? `Für ${String(year)} nicht mehr möglich: Eine spätere Sondervorauszahlung ist schon eingetragen.`
@@ -720,15 +729,28 @@ function ExtensionForm({
               : `Die Voranmeldungen für ${String(year)} werden noch geladen.`
             : null
   const saving = useSaving(async () => {
-    const set = (key: TenantParameterKey, on: IsoDate, value: number) =>
-      setParameter({ key, from: on, value, note: null })
+    const changes: ParameterSetting[] = []
 
     if (changing) {
-      await set('vat_return.extension', from as IsoDate, wanted === 'yes' ? 1 : 0)
+      changes.push({
+        key: 'vat_return.extension',
+        from: from as IsoDate,
+        value: wanted === 'yes' ? 1 : 0,
+        note: null,
+      })
     }
 
     if (entering) {
-      await set('vat_return.special_prepayment_cents', prepaidFrom, cents ?? 0)
+      changes.push({
+        key: 'vat_return.special_prepayment_cents',
+        from: prepaidFrom,
+        value: cents ?? 0,
+        note: null,
+      })
+    }
+
+    if (changes.length > 0) {
+      await setParametersTogether(changes)
     }
   })
 
@@ -786,13 +808,14 @@ function ExtensionForm({
               value: String(each),
               label: String(each),
             }))}
+            hint={leftOver ? undefined : (none ?? undefined)}
             onChange={(next) => {
               setChosenYear(Number(next))
               setEntered(null)
             }}
           />
         ) : null}
-        {withPrepayment ? (
+        {withPrepayment || leftOver ? (
           <Field
             label={`Sondervorauszahlung ${String(year)} in Euro`}
             numeric

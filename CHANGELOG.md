@@ -378,6 +378,13 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   dafür gab, ohne laufende Verlängerung stand nie ein Betrag da, und wer die Verlängerung im Januar rückwirkend eintrug,
   sah nicht, dass sich die Sondervorauszahlung für das Vorjahr danach nicht mehr eintragen lässt. Dass eine fehlt, liest
   nur, wer die Voranmeldungen sehen darf, und erst, wenn sie geladen sind.
+- Wer unter „Einstellungen“, „Steuern“ die Dauerfristverlängerung ändert und dabei die Sondervorauszahlung einträgt oder
+  berichtigt, speichert beides zusammen: Lehnt der Server das eine ab, gilt auch das andere nicht (#1348). Warum: Bisher
+  ging erst die Verlängerung hinaus und dann der Betrag. Wurde dazwischen eine Voranmeldung vermerkt, rechnete sie den
+  alten Betrag an, und berichtigen ließ er sich danach nicht mehr.
+- Ein getippter Betrag verschwindet dort nicht mehr, wenn für sein Jahr doch keine Voranmeldung eine Sondervorauszahlung
+  anrechnet (#1348). Das Formular sagt es und speichert erst, wenn das Feld leer ist. Warum: Es sprang bisher ohne
+  Hinweis auf das andere Jahr oder ließ den Betrag beim Speichern weg.
 - Abwesenheiten einer Person bieten auf dem Telefon dieselben Handlungen an wie die Tabelle: Freigeben und Ablehnen an
   einem Antrag, Ändern und Entfernen an einem Eintrag (#1334). Warum: auf den Karten fehlten die Knöpfe, und für Ändern
   und Entfernen gab es dort keinen anderen Weg.

@@ -155,6 +155,29 @@ describe('a setting a business makes', () => {
       .expect(403)
   })
 
+  it('sets together only what belongs to the VAT return, and by the owner alone', async () => {
+    const extension = { key: 'vat_return.extension', from: '2031-01-01', value: 1 }
+    const together = (who: string, settings: unknown) =>
+      http().post('/settings/parameters/together').set('x-test-identity', who).send({ settings })
+
+    await together(office(), [extension]).expect(403)
+
+    for (const settings of [
+      undefined,
+      extension,
+      [],
+      [extension, extension, extension, extension],
+      [extension, { key: 'invoice.payment_term_days', from: '2031-01-01', value: 14 }],
+      [extension, { ...extension, key: 'vat.standard' }],
+    ]) {
+      await together(owner(), settings).expect(400)
+    }
+
+    const kept = await http().get('/settings/parameters').set('x-test-identity', owner())
+
+    expect(JSON.stringify(kept.body)).not.toContain('2031-01-01')
+  })
+
   it('refuses a value that is not a whole number', async () => {
     await http()
       .post('/settings/parameters')

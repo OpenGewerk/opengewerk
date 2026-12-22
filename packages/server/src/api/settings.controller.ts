@@ -1,11 +1,12 @@
 import { BadRequestException, Body, Controller, Get, Post, Query } from '@nestjs/common'
 import {
   type IsoDate,
+  type TenantId,
   type TenantParameterKey,
   tenantParameterKeys,
   tenantParameterUnits,
 } from '@opengewerk/domain'
-import { Database, ParameterError } from '@opengewerk/platform-server'
+import { Database, ParameterError, type TenantTransaction } from '@opengewerk/platform-server'
 
 import { parameterAt, parameterHistory, setParameter } from '../database/parameters.js'
 import { SellingPrices } from '../pricing/selling-prices.js'
@@ -19,6 +20,9 @@ import { RequiresPermission } from './authorization.js'
 import { CurrentIdentity, type RequestIdentity } from './identity.js'
 
 const isoDate = /^\d{4}-\d{2}-\d{2}$/
+
+/** The settings of the VAT return, which a filing reads under one lock. */
+const ofVatReturn = tenantParameterKeys.filter((key) => key.startsWith('vat_return.'))
 
 function asKey(value: unknown): TenantParameterKey {
   if (typeof value !== 'string' || !(tenantParameterKeys as readonly string[]).includes(value)) {
@@ -34,6 +38,53 @@ function asDate(value: unknown, what: string): IsoDate {
   }
 
   return value as IsoDate
+}
+
+/** One setting as it was sent. */
+interface Wanted {
+  readonly key: TenantParameterKey
+  readonly from: IsoDate
+  readonly value: number
+  readonly note: string | null
+}
+
+function asWanted(body: unknown): Wanted {
+  const fields = (body ?? {}) as Record<string, unknown>
+  const key = asKey(fields['key'])
+  const from = asDate(fields['from'], 'Der Beginn')
+  const value = fields['value']
+  const note = fields['note']
+
+  if (!Number.isInteger(value)) {
+    throw new BadRequestException(
+      `Der Wert muss eine ganze Zahl sein, gezählt in ${tenantParameterUnits[key]}.`,
+    )
+  }
+
+  // What the value has to be for this setting is asked where it is stored
+  // (`tenantParameterProblem` in `domain`): the payment term has the range a
+  // document may state, a yes or no is a 1 or a 0. The refusal comes back
+  // from there with its sentence.
+  return { key, from, value: value as number, note: typeof note === 'string' ? note : null }
+}
+
+/** Stores one of the VAT return, under the lock its transaction took first. */
+async function setOfVatReturn(tx: TenantTransaction, tenantId: TenantId, wanted: Wanted) {
+  const setOff =
+    wanted.key === 'vat_return.special_prepayment_cents'
+      ? await prepaymentSetOffAlready(tx, wanted.from)
+      : null
+
+  if (setOff !== null) {
+    throw new BadRequestException(setOff)
+  }
+
+  return setParameter(tx, tenantId, wanted)
+}
+
+/** A refusal of the store, said to whoever asked. */
+function refused(error: unknown): unknown {
+  return error instanceof ParameterError ? new BadRequestException(error.message) : error
 }
 
 /**
@@ -85,22 +136,8 @@ export class SettingsController {
   @Post()
   @RequiresPermission('settings.write')
   async set(@CurrentIdentity() identity: RequestIdentity, @Body() body: unknown) {
-    const fields = (body ?? {}) as Record<string, unknown>
-    const key = asKey(fields['key'])
-    const from = asDate(fields['from'], 'Der Beginn')
-    const value = fields['value']
-
-    if (!Number.isInteger(value)) {
-      throw new BadRequestException(
-        `Der Wert muss eine ganze Zahl sein, gezählt in ${tenantParameterUnits[key]}.`,
-      )
-    }
-
-    // What the value has to be for this setting is asked where it is stored
-    // (`tenantParameterProblem` in `domain`): the payment term has the range a
-    // document may state, a yes or no is a 1 or a 0. The refusal comes back
-    // from there with its sentence.
-    const note = fields['note']
+    const wanted = asWanted(body)
+    const { key, from } = wanted
 
     // The markup on material (#463): the selling prices that follow the
     // purchase price are worked out anew from its day on, in the background.
@@ -109,17 +146,10 @@ export class SettingsController {
     try {
       const set = await this.database.forTenant(identity, async (tx) => {
         // Before anything is written: a return handed in at the same moment reads them.
-        if (key.startsWith('vat_return.')) {
+        if (ofVatReturn.includes(key)) {
           await lockVatSettings(tx, identity.tenantId)
-        }
 
-        const setOff =
-          key === 'vat_return.special_prepayment_cents'
-            ? await prepaymentSetOffAlready(tx, from)
-            : null
-
-        if (setOff !== null) {
-          throw new BadRequestException(setOff)
+          return await setOfVatReturn(tx, identity.tenantId, wanted)
         }
 
         // First, before the setting is written and logged (`request`).
@@ -136,12 +166,7 @@ export class SettingsController {
         // (#1087), locked before the setting is written, as issuing locks first.
         const drafts = tariffSettings.has(key) ? await lockSurchargeDrafts(tx) : []
 
-        const stored = await setParameter(tx, identity.tenantId, {
-          key,
-          from,
-          value: value as number,
-          note: typeof note === 'string' ? note : null,
-        })
+        const stored = await setParameter(tx, identity.tenantId, wanted)
 
         await refreshSurchargeLines(tx, drafts)
 
@@ -154,11 +179,48 @@ export class SettingsController {
 
       return set
     } catch (error) {
-      if (error instanceof ParameterError) {
-        throw new BadRequestException(error.message)
-      }
+      throw refused(error)
+    }
+  }
 
-      throw error
+  /**
+   * Sets several of the VAT return, all of them or none: giving the extension
+   * up and correcting its special prepayment is one answer. One after the
+   * other, a return handed in between the two would set off the amount that is
+   * about to be corrected, and it could not be any more.
+   */
+  @Post('together')
+  @RequiresPermission('settings.write')
+  async together(@CurrentIdentity() identity: RequestIdentity, @Body() body: unknown) {
+    const settings = ((body ?? {}) as Record<string, unknown>)['settings']
+
+    if (!Array.isArray(settings) || settings.length === 0 || settings.length > ofVatReturn.length) {
+      throw new BadRequestException('Es fehlt, was eingestellt werden soll.')
+    }
+
+    const wanted = settings.map(asWanted)
+
+    // The others have locks and drafts of their own, which `set` sees to.
+    if (wanted.some(({ key }) => !ofVatReturn.includes(key))) {
+      throw new BadRequestException(
+        'Zusammen lassen sich nur Einstellungen der Voranmeldung speichern.',
+      )
+    }
+
+    try {
+      return await this.database.forTenant(identity, async (tx) => {
+        await lockVatSettings(tx, identity.tenantId)
+
+        const stored = []
+
+        for (const each of wanted) {
+          stored.push(await setOfVatReturn(tx, identity.tenantId, each))
+        }
+
+        return stored
+      })
+    } catch (error) {
+      throw refused(error)
     }
   }
 }
