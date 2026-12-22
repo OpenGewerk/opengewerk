@@ -92,14 +92,9 @@ export class PayrollController {
     @Param('personId') personId: string,
     @Body() body: Readonly<Record<string, unknown>> | undefined,
   ) {
-    // Nothing sent is no word on the person, and would empty the personnel number.
-    if (body === undefined) {
-      throw new UnprocessableEntityException('Es fehlen die Angaben für die Lohnabrechnung.')
-    }
-
     await answered(() =>
       this.database.forTenant(identity, (tx) =>
-        setPayrollPerson(tx, identity.tenantId, personId, body),
+        setPayrollPerson(tx, identity.tenantId, personId, body ?? {}),
       ),
     )
   }

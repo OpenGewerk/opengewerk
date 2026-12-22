@@ -255,21 +255,29 @@ function dayOff(
   // Of somebody who was there that month, or on leave: a file alone is no work to pay for.
   const away = !left.morning || !left.afternoon || input.workMinutes > 0
 
-  return unknown && isHoliday && !input.salaried && away && found.length === 0
-    ? [line('public_holiday', { on })]
-    : found
+  // A holiday in a sickness is one, as it is with agreed hours.
+  return unknown && isHoliday && !input.salaried && away ? [line('public_holiday', { on })] : found
 }
 
 /**
- * The days off in lines that have no hours because none were agreed on them,
- * and not because nobody works on such a day of the week.
+ * The days off of a month that have no hours because none were agreed on them,
+ * and not because nobody works on such a day of the week. Of months before,
+ * those a difference tells something of, by what they are now: agreed hours
+ * that are gone since leave a day without any, though its line was there before.
  */
 export function daysWithoutAgreedHours(
   times: readonly Week[],
   lines: readonly PayrollLine[],
+  corrections: readonly {
+    readonly lines: readonly PayrollLine[]
+    readonly now: readonly PayrollLine[]
+  }[] = [],
 ): IsoDate[] {
-  const days = lines.flatMap(({ on, minutes, count }) =>
-    on !== null && minutes === 0 && count > 0 && workingTimeOn(times, on) === null ? [on] : [],
+  const changed = corrections.flatMap((each) =>
+    each.now.filter((now) => each.lines.some((own) => keyOf(own) === keyOf(now))),
+  )
+  const days = [...lines, ...changed].flatMap(({ on, minutes }) =>
+    on !== null && minutes === 0 && workingTimeOn(times, on) === null ? [on] : [],
   )
 
   return [...new Set(days)].toSorted()

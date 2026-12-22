@@ -268,7 +268,7 @@ describe('a change to how somebody is paid', () => {
     })
     await of.out('2026-10')
     expect((await of.month('2026-10')).person?.lines).toEqual([])
-    await of.call('put', `/payroll/people/${of.person}`, 204, { personnelNumber: 1_001 })
+    await of.call('put', `/payroll/people/${of.person}`, 204, { salaried: false })
 
     const { person } = await of.month('2026-11')
 
@@ -851,6 +851,20 @@ describe('days off without agreed hours', () => {
       ['vacation', '2026-10-07', 480, 2],
       ['vacation', '2026-10-08', 480, 2],
       ['vacation', '2026-10-09', 480, 2],
+    ])
+  })
+
+  it('are named with the next month, where the agreed hours are gone since', async () => {
+    const of = await business({ from: '2026-10-01' })
+
+    await of.absent('vacation', '2026-10-06')
+    await of.absent('vacation', '2026-10-20')
+    await of.out('2026-10')
+    await admin.query(`update working_times set valid_from = '2026-10-19' where person_id = $1`, [
+      of.person,
+    ])
+    expect((await of.month('2026-11')).notes).toEqual([
+      expect.stringContaining('keine Arbeitszeit vereinbart: 06.10.2026. Urlaub'),
     ])
   })
 })
