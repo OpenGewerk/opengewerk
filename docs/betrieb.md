@@ -1197,7 +1197,8 @@ für jede Person und jeden Monat gilt:
 - in Lohn und Gehalt dieselbe Summe für Zeilen ohne Kalendertag. Urlaub, Krankheit und
   Feiertage nennt ein Nachtrag dort für den ganzen Monat neu, es gilt also die letzte
   Datei, die sie nennt. Dass ein solcher Tag weggefallen ist, steht in keiner Datei,
-  sondern nur als Hinweis auf der Seite.
+  sondern nur als Hinweis auf der Seite. Fiel damals der letzte solche Tag eines Monats
+  weg, nennt ihn deshalb die gespeicherte Datei noch und die neue nicht mehr.
 
 Bleibt eine Abweichung, zuerst mit der Kanzlei klären, was sie eingelesen hat.
 

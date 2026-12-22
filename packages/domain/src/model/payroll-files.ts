@@ -169,8 +169,9 @@ const typesOf = (
  */
 function sumsOut(settings: PayrollSettings, person: PayrollPerson) {
   return [
-    { ...person, types: settings.wageTypes },
+    { ...person, month: null, types: settings.wageTypes },
     ...person.corrections.map((correction) => ({
+      month: correction.month,
       salaried: correction.salaried,
       types: typesOf(settings, correction),
       // Where a day off changed, Lohn und Gehalt takes all the days of the month
@@ -184,8 +185,10 @@ function sumsOut(settings: PayrollSettings, person: PayrollPerson) {
             ]
           : correction.lines,
     })),
-  ].flatMap(({ salaried, types, lines }) =>
+  ].flatMap(({ month, salaried, types, lines }) =>
     sumsOf(lines).map((sum) => ({
+      /** The month before that a correction is for. */
+      month,
       kind: sum.kind,
       halfDays: sum.halfDays,
       wageType: types[sum.kind],
@@ -240,6 +243,18 @@ function mixedNumbers(settings: PayrollSettings, people: readonly PayrollPerson[
               sentence: `Lohnart ${String(wageType)} steht für Stunden und für einen Betrag: ${kinds.map((kind) => payrollKindLabel[kind]).join('; ')}. In Lohn und Gehalt geht nur eines von beiden.`,
               /** Whether today's numbers are the same, and not one a month before went out under. */
               today: both(kinds.filter((kind) => settings.wageTypes[kind] === wageType)),
+              /** The months before with something under it that has another number today. */
+              months: [
+                ...new Set(
+                  written.flatMap(({ month, ...each }) =>
+                    month !== null &&
+                    each.wageType === wageType &&
+                    settings.wageTypes[each.kind] !== wageType
+                      ? [month]
+                      : [],
+                  ),
+                ),
+              ].toSorted(),
             },
           ]
         : []
@@ -469,7 +484,7 @@ export function payrollNotes(
     each.today
       ? []
       : [
-          `${each.sentence} Ein Nachtrag behält die Lohnart, unter der sein Monat hinausging, bitte der Kanzlei dazu sagen.`,
+          `${each.sentence} Der Nachtrag für ${each.months.map(shown).join(', ')} behält die Lohnart von damals, bitte der Kanzlei dazu sagen.`,
         ],
   )
 

@@ -738,12 +738,21 @@ describe('what is missing before a month goes out', () => {
     }
     const swapped = {
       ...anna,
-      corrections: anna.corrections.map((each) => ({ ...each, wageTypes: { work: 440 } })),
+      corrections: [
+        ...anna.corrections.map((each) => ({ ...each, wageTypes: { work: 440 } })),
+        // This one went out under the numbers of today, its allowance under the same one.
+        {
+          month: '2026-09',
+          salaried: false,
+          lines: [of('work', { minutes: 60 }), of('allowance_free', { cents: 1_400 })],
+          now: [],
+        },
+      ],
     }
 
     expect(payrollGaps(since, [swapped])).toEqual([])
     expect(payrollNotes(since, [swapped])).toEqual([
-      `${sentence} Ein Nachtrag behält die Lohnart, unter der sein Monat hinausging, bitte der Kanzlei dazu sagen.`,
+      `${sentence} Der Nachtrag für 10/2026 behält die Lohnart von damals, bitte der Kanzlei dazu sagen.`,
     ])
     expect(payrollNotes({ ...since, wageTypes: shared }, [anna])).toEqual([])
     // Two amounts under one, and hours that share theirs, go out as a sum.
