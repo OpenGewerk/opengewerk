@@ -718,10 +718,13 @@ function ExtensionForm({
   const lastYearToo = lastOpen || year === thisYear - 1
   // Paid anew every year, so the one of the year before is none for this.
   const paid = prepaymentOf(prepayment, year)
-  // With the year it was typed for, so that it never counts for another.
-  const [entered, setEntered] = useState<{ readonly year: number; readonly text: string } | null>(
-    null,
-  )
+  // With the year it was typed for, so that it never counts for another, and
+  // with the amount it was typed over.
+  const [entered, setEntered] = useState<{
+    readonly year: number
+    readonly text: string
+    readonly over: number | null
+  } | null>(null)
   const typed = entered?.year === year ? entered.text : paid === null ? '' : centsAsInput(paid)
   const dayProblem = !changing
     ? null
@@ -764,6 +767,15 @@ function ExtensionForm({
               ? `Die Voranmeldungen für ${String(year)} ließen sich nicht laden. Bitte die Seite neu laden.`
               : `Die Voranmeldungen für ${String(year)} werden noch geladen.`
             : null
+  // Somebody else put another in meanwhile: what is typed stays, and not without a
+  // word. Where it can't be saved it replaces nothing, and the field says why.
+  const replaces =
+    problem === null &&
+    dayProblem === null &&
+    entering &&
+    paid !== null &&
+    entered !== null &&
+    entered.over !== paid
   const saving = useSaving(
     (changes: readonly ParameterSetting[]) => setParametersTogether(changes),
     (kept) => {
@@ -817,9 +829,11 @@ function ExtensionForm({
 
         const changes = changesHere()
 
-        // Nothing to save, nothing to wait for: emptied, a field shows again what stands.
+        // Nothing to save, nothing to wait for: emptied, a field shows again what
+        // stands, and why the change given up was refused says nothing any more.
         if (changes.length === 0) {
           setEntered(null)
+          saving.reset()
         } else {
           setBusy(true)
           saving.mutate(changes)
@@ -897,13 +911,22 @@ function ExtensionForm({
             }`}
             problem={problem ?? undefined}
             onChange={(event) => {
-              setEntered({ year, text: event.target.value })
+              setEntered({
+                year,
+                text: event.target.value,
+                over: entered?.year === year ? entered.over : paid,
+              })
               // The list may still come, and does not turn to the other year under the hand.
               setChosenYear(year)
             }}
           />
         ) : null}
       </div>
+      {replaces ? (
+        <p role="status" className="text-[13px] font-semibold text-ink">
+          {`Für ${String(year)} sind inzwischen ${euros(paid)} eingetragen. Speichern ersetzt sie.`}
+        </p>
+      ) : null}
       <div>
         <Button type="submit" disabled={busy || problem !== null || dayProblem !== null}>
           Dauerfristverlängerung speichern
