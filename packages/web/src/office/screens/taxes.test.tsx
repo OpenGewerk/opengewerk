@@ -1662,7 +1662,14 @@ describe('the VAT return in advance', () => {
 
     // Left empty it is no answer, and none is sent.
     await person.click(save)
-    await person.type(section.getByLabelText(/^Sondervorauszahlung 2026/), '0')
+
+    const field = section.getByLabelText<HTMLInputElement>(/^Sondervorauszahlung 2026/)
+
+    // Locked until the settings are read anew, also where nothing was sent.
+    await waitFor(() => {
+      expect(field.disabled).toBe(false)
+    })
+    await person.type(field, '0')
     await person.click(save)
     await waitFor(() => {
       expect(set()).toEqual([
