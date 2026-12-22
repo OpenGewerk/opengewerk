@@ -777,6 +777,42 @@ describe('a sickness', () => {
 })
 
 describe('the months', () => {
+  it('stay handed over, where a change to an old one went out with them that no other would tell', async () => {
+    const of = await business({ from: '2026-01-01' })
+    const last = async (month: string) =>
+      ((await of.month(month)) as { exported?: { last?: boolean } }).exported?.last
+
+    vi.setSystemTime(new Date('2026-12-09T10:00:00Z'))
+    // Off all year, but for a Saturday: two hours to pay out.
+    await of.absent('vacation', '2026-01-01', '2026-12-31')
+    await of.worked('2026-01-10 08:00', '2026-01-10 10:00')
+    // The rest of the months are no matter here, and the page has each for itself.
+    await admin.query(
+      `insert into payroll_exports (tenant_id, month, settings)
+         select $1, month::date, $2 from generate_series('2026-01-01'::date, '2026-10-01', '1 month') month`,
+      [of.id, JSON.stringify(numbers)],
+    )
+    await of.call('put', `/payroll/months/2026-01/people/${of.person}/payout`, 204, {
+      minutes: 60,
+      seen: 0,
+    })
+    await of.out('2026-11')
+    // In the year of January it is told again, and may be taken back.
+    expect(await last('2026-11')).toBe(true)
+    await of.back('2026-11')
+    await of.out('2026-11')
+
+    // A year after January began, no month tells of it any more.
+    vi.setSystemTime(new Date('2027-01-01T10:00:00Z'))
+    expect(await last('2026-11')).toBe(false)
+    expect(String((await of.back('2026-11', 422)).message)).toMatch(
+      /^Mit diesem Monat ging ein Nachtrag für Januar 2026 hinaus, und der ist zu lange her/,
+    )
+    expect((await of.month('2026-11')).person?.corrections.map((each) => each.month)).toContain(
+      '2026-01',
+    )
+  })
+
   it('go out one after the other, so that none is forgotten', async () => {
     const of = await business()
 
@@ -804,6 +840,34 @@ describe('the months', () => {
     expect((await of.month('2025-01')).notes).toEqual([])
     expect((await of.month('2025-12')).notes).toEqual([expect.stringContaining('Krankheiten')])
     expect((await of.month('2026-01')).notes).toEqual([])
+  })
+})
+
+describe('a payout of all there is, out of a month that went out', () => {
+  it('stays on the page of its month, where nothing else tells of the person', async () => {
+    const of = await business({ from: '2026-09-30' })
+
+    await of.call('put', `/payroll/people/${of.person}`, 204, { salaried: true })
+    // With a salary no line for the work: six hours more than agreed are all there is.
+    await of.worked('2026-09-30 06:00', '2026-09-30 20:00')
+    await of.out('2026-09')
+    expect((await of.month('2026-09')).person?.balanceMinutes).toBe(360)
+    await of.call('put', `/payroll/months/2026-09/people/${of.person}/payout`, 204, {
+      minutes: 360,
+      seen: 0,
+    })
+    expect((await of.month('2026-09')).person).toMatchObject({
+      balanceMinutes: 0,
+      payoutMinutes: 360,
+      lines: [],
+      corrections: [],
+    })
+    // Set right there, and gone again with nothing left to tell.
+    await of.call('put', `/payroll/months/2026-09/people/${of.person}/payout`, 204, {
+      minutes: 60,
+      seen: 360,
+    })
+    expect((await of.month('2026-09')).person?.balanceMinutes).toBe(300)
   })
 })
 
@@ -845,6 +909,8 @@ describe('what the page says beside the month', () => {
     await of.call('post', '/payroll/months/2025-12/export', 422, { version: seen.version })
     expect((await of.month('2025-12')).notes).toHaveLength(1)
     await of.out('2025-12')
+    // Itself it may still be taken back, as long as it can go out again.
+    await of.back('2025-12')
   })
 })
 
