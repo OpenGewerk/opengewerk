@@ -131,8 +131,8 @@ describe('the payroll lines of a month', () => {
 
     expect(lines('sickness')).toEqual([
       ['sickness', '2026-10-05', 480, 2, 0],
-      // Without hours, so that nothing is paid beside the salary.
-      ['public_holiday', '2026-10-06', 0, 0, 0],
+      // With its hours, as each day of a sickness somebody would have worked on.
+      ['public_holiday', '2026-10-06', 480, 2, 0],
       ['sickness', '2026-10-06', 0, 0, 0],
       ['sickness', '2026-10-07', 480, 2, 0],
     ])
@@ -614,7 +614,8 @@ describe('the files for Lohn und Gehalt', () => {
       payrollFiles(program, '2026-10', [{ ...anna, salaried: true, lines, corrections: [] }])[0]
         ?.text.split('\r\n')
         .slice(1, -1),
-    ).toEqual(['1001;5;K;;8,00;1,00;;;;;;', '1001;6;KF;;;;;;;;;'])
+      // No kind of pay with either, so that nothing is paid beside the salary.
+    ).toEqual(['1001;5;K;;8,00;1,00;;;;;;', '1001;6;KF;;8,00;1,00;;;;;;'])
   })
 
   it('have each day off, sums for the rest, and the month before in a file of its own', () => {
