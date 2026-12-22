@@ -154,7 +154,7 @@ function coveredBy(spans: readonly Span[]): number {
 }
 
 /**
- * The entries that count, joined where less than `longestGapMinutes` lies
+ * The entries that count, joined where no more than `longestGapMinutes` lies
  * between them, each stretch by when they begin. Nothing limits how many
  * entries a day has: what is asked of them here goes through them once, not
  * once for each of them.
@@ -638,6 +638,11 @@ interface DayParts {
   /** Everything that counts for no other day, which says where somebody was at its end. */
   readonly given: readonly AwayPart[]
   /**
+   * What is on it of a stretch over the midnight it began with. Where that counts for the day
+   * before, it is nothing of the day, but somebody was there all the same.
+   */
+  readonly morning: readonly AwayPart[]
+  /**
    * What the day after has whichever way is taken, the first of which says where somebody went
    * to. A stretch over the midnight between them with a night away in it counts for each day.
    */
@@ -681,7 +686,6 @@ function countedDays(
   parts: readonly AwayPart[],
   days: { readonly from: IsoDate; readonly to: IsoDate },
   nightsAway: ReadonlySet<IsoDate>,
-  stayedAt: string | null,
   dayOf: (day: DayParts) => DayResult,
 ): AwayDay[] {
   const certain = new Map<IsoDate, AwayPart[]>()
@@ -718,9 +722,11 @@ function countedDays(
     const given = [...sure, ...greater, ...itself].toSorted((left, right) =>
       left.on.localeCompare(right.on),
     )
+    const begun = over.get(addDays(on, -1))
     const day = {
       on,
       given,
+      morning: begun?.on === on ? [begun] : [],
       next: certain.get(addDays(on, 1)) ?? [],
       stayedAt: before.endedAt,
     }
@@ -759,7 +765,7 @@ function countedDays(
   let ways: readonly Counting[] = [
     {
       own: false,
-      endedAt: stayedAt,
+      endedAt: null,
       away: null,
       paid: 0,
       granted: 0,
@@ -983,38 +989,41 @@ export function awayDaysOf(
         on,
       ),
     )
-  // Where somebody was last up to a day before those asked for, in the month before it at most.
-  // Where nothing tells the last of several places of a day, the one abroad, which grants no
+  // Where somebody was last on a day: not every entry of those before the days asked for need
+  // be given. Where nothing tells the last of several places, the one abroad, which grants no
   // allowance.
-  const visitedLast = new Map<IsoDate, string | null>()
-  const lastVisit = (on: IsoDate): string | null => {
-    const known = visitedLast.get(on)
-    const last =
+  const visitedLast = new Map<IsoDate, SiteVisit>()
+
+  for (const visit of visits) {
+    const known = visitedLast.get(visit.on)
+    const later =
       known === undefined
-        ? (visits
-            .filter((each) => each.on <= on && each.on >= addDays(on, -30))
-            .toSorted(
-              (left, right) =>
-                right.on.localeCompare(left.on) ||
-                (right.until ?? 0) - (left.until ?? 0) ||
-                Number(right.abroad ?? false) - Number(left.abroad ?? false),
-            )[0]?.siteId ?? null)
-        : known
+        ? 1
+        : (visit.until ?? 0) - (known.until ?? 0) ||
+          Number(visit.abroad ?? false) - Number(known.abroad ?? false)
 
-    visitedLast.set(on, last)
-
-    return last
+    if (later > 0) {
+      visitedLast.set(visit.on, visit)
+    }
   }
 
-  const dayOf = ({ on, counted, seen, given, next, whole, stayedAt }: DayParts): DayResult => {
+  const dayOf = (day: DayParts): DayResult => {
+    const { on, counted, seen, next, whole, stayedAt } = day
+
     const policy = policyOn(on)
     const before = nightsAway.has(addDays(on, -1))
     const after = nightsAway.has(on)
     const stay = before && after && !backOn.has(on) ? 'whole' : before || after ? 'edge' : 'none'
     const gone = lengthOf(counted, (part) => part.gone)
+    // A day whose own hours name no place is where it began.
+    const placed = (those: readonly AwayPart[]) => {
+      const stops = those.flatMap((part) => part.stops)
+
+      return stops.length === 0 ? day.morning.flatMap((part) => part.stops) : stops
+    }
     const spans = new Map<string, Span[]>()
 
-    for (const { siteId, spent } of seen.flatMap((part) => part.stops)) {
+    for (const { siteId, spent } of placed(seen)) {
       const there = spans.get(siteId) ?? []
 
       there.push(spent)
@@ -1036,13 +1045,11 @@ export function awayDaysOf(
         ? (next.flatMap((part) => part.stops).toSorted((left, right) => left.from - right.from)[0]
             ?.siteId ?? null)
         : null)
-    // Where it ended, which is where somebody stays for the night. Of the days before those
-    // asked for not every entry need be given: where nothing else tells it, the last visit.
+    // Where it ended, which is where somebody stays for the night.
     const endedAt =
-      given.flatMap((part) => part.stops).toSorted((left, right) => right.until - left.until)[0]
-        ?.siteId ??
-      place ??
-      (on < days.from ? lastVisit(on) : null)
+      placed(day.given).toSorted((left, right) => right.until - left.until)[0]?.siteId ??
+      visitedLast.get(on)?.siteId ??
+      place
     const enough = enoughOn(on)
 
     if (stay === 'none' && gone <= enough) {
@@ -1080,14 +1087,16 @@ export function awayDaysOf(
 
   // The days beyond those asked for that have entries are counted with them: the month
   // beside this one comes to the same way for a shift between the two, and to the same place.
-  const first = parts.reduce((left, { on }) => (on < left ? on : left), addDays(days.from, -1))
+  // So are those before with a night away after each of them: only over such nights somebody
+  // is still where they were, and at home after any other.
+  let first = parts.reduce((left, { on }) => (on < left ? on : left), addDays(days.from, -1))
   const last = parts.reduce((left, { on }) => (on > left ? on : left), days.to)
 
-  return countedDays(
-    parts,
-    { from: first, to: last },
-    nightsAway,
-    lastVisit(addDays(first, -1)),
-    dayOf,
-  ).filter(({ on }) => on >= days.from && on <= days.to)
+  while (nightsAway.has(addDays(first, -1))) {
+    first = addDays(first, -1)
+  }
+
+  return countedDays(parts, { from: first, to: last }, nightsAway, dayOf).filter(
+    ({ on }) => on >= days.from && on <= days.to,
+  )
 }

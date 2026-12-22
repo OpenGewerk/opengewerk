@@ -1,4 +1,4 @@
-import { berlinInstant, type IsoDate } from '@opengewerk/platform-domain'
+import { addDays, berlinInstant, type IsoDate } from '@opengewerk/platform-domain'
 import { describe, expect, it } from 'vitest'
 
 import { shippedRules } from '../rules/shipped.js'
@@ -107,6 +107,20 @@ describe('the supplements', () => {
     expect(paid([work(['2026-10-06', '02:00'], ['2026-10-06', '08:00'])])).toEqual([
       ['night', 2_500, 2_500, 4 * 60],
     ])
+  })
+
+  it('go on over a gap of two hours, and begin anew after a longer one', () => {
+    const late = (from: string) =>
+      paid([
+        work(['2026-10-05', '18:00'], ['2026-10-05', '22:30']),
+        work(['2026-10-06', from], ['2026-10-06', '03:00']),
+      ])
+
+    expect(late('00:30')).toEqual([
+      ['night', 2_500, 2_500, 150],
+      ['night_late', 4_000, 4_000, 150],
+    ])
+    expect(late('00:31')).toEqual([['night', 2_500, 2_500, 299]])
   })
 
   it('let a break begin no work: the night after it is neither a late one nor the Sunday before', () => {
@@ -865,6 +879,98 @@ describe('the days away', () => {
     ])
   })
 
+  it('know where a day beside a night away began, though its hours count for the day before', () => {
+    const shift = (siteId: string) =>
+      work(['2026-10-08', '15:00'], ['2026-10-09', '05:30'], { siteId })
+    const brief = (rows: ReturnType<typeof away>) =>
+      rows.map((each) => [each.on, each.minutes, each.limited, each.abroad, each.allowanceCents])
+
+    // The whole shift counts for the 8th. The 9th is where it ended all the same, and so is the
+    // morning of the 10th.
+    expect(brief(away([shift('s-1')], ['2026-10-09'], {}, there('2026-05-04', 23, 5)))).toEqual([
+      ['2026-10-08', 870, true, false, 0],
+      ['2026-10-09', 0, true, false, 0],
+      ['2026-10-10', 0, true, false, 0],
+    ])
+    expect(
+      brief(
+        away([shift('s-9')], ['2026-10-09'], {}, [
+          { siteId: 's-9', on: day('2026-10-08'), abroad: true },
+          { siteId: 's-9', on: day('2026-10-09'), abroad: true },
+        ]),
+      ),
+    ).toEqual([
+      ['2026-10-08', 870, false, true, 0],
+      ['2026-10-09', 0, false, true, 0],
+      ['2026-10-10', 0, false, true, 0],
+    ])
+    // Where the day has work of its own, it is there.
+    expect(
+      brief(
+        away(
+          [shift('s-1'), work(['2026-10-09', '10:00'], ['2026-10-09', '14:00'], { siteId: 's-2' })],
+          ['2026-10-09'],
+          {},
+          there('2026-05-04', 23, 5),
+        ),
+      ),
+    ).toEqual([
+      ['2026-10-08', 870, true, false, 0],
+      ['2026-10-09', 240, false, false, 1_400],
+      ['2026-10-10', 0, false, false, 1_400],
+    ])
+    // On the journey back from abroad the hours of the day name no place: it began there.
+    expect(
+      brief(
+        away(
+          [
+            shift('s-9'),
+            work(['2026-10-09', '08:00'], ['2026-10-09', '18:00'], {
+              kind: 'travel',
+              siteId: null,
+            }),
+          ],
+          [],
+          {},
+          [
+            { siteId: 's-9', on: day('2026-10-08'), abroad: true },
+            { siteId: 's-9', on: day('2026-10-09'), abroad: true },
+          ],
+        ),
+      ),
+    ).toEqual([
+      ['2026-10-08', 870, false, true, 0],
+      ['2026-10-09', 600, false, true, 0],
+    ])
+    // A place that is new has its allowances.
+    expect(brief(away([shift('s-2')], ['2026-10-09'], {}, there('2026-05-04', 23, 5)))).toEqual([
+      ['2026-10-08', 870, false, false, 1_400],
+      ['2026-10-09', 0, false, false, 1_400],
+      ['2026-10-10', 0, false, false, 1_400],
+    ])
+  })
+
+  it('keep apart where somebody was at the end of a day, whichever way it is counted', () => {
+    // From s-1, whose three months are over, on a journey over midnight. Counted for the 7th as
+    // a whole, that day would be one at s-1, and so would the morning after the night.
+    const rows = away(
+      [
+        work(['2026-10-06', '10:00'], ['2026-10-06', '20:30']),
+        work(['2026-10-06', '20:30'], ['2026-10-07', '16:00'], { kind: 'travel', siteId: null }),
+      ],
+      ['2026-10-05', '2026-10-07'],
+      {},
+      there('2026-05-04', 22, 5),
+    )
+
+    expect(rows.map((each) => [each.on, each.minutes, each.limited, each.allowanceCents])).toEqual([
+      ['2026-10-05', 0, false, 1_400],
+      ['2026-10-06', 840, true, 0],
+      ['2026-10-07', 960, false, 1_400],
+      ['2026-10-08', 0, false, 1_400],
+    ])
+  })
+
   it('come to the same at the turn of a month as within one', () => {
     const over = there('2026-05-04', 23, 5)
     const brief = (rows: ReturnType<typeof away>) =>
@@ -900,16 +1006,23 @@ describe('the days away', () => {
 
   it('know the place of a day without an entry from the days around it', () => {
     const abroad = [{ siteId: 's-9', on: day('2026-09-21'), abroad: true }]
+    const nightsSince = Array.from({ length: 10 }, (_, n) => addDays(day('2026-09-21'), n))
     const elsewhere = (nights: readonly string[], entry: WageEntry) =>
       away([entry], nights, {}, abroad).map((each) => [each.on, each.abroad])
 
     // Abroad since September, also where the first entry of October is one at home.
-    expect(
-      elsewhere(
-        ['2026-09-29', '2026-09-30'],
-        work(['2026-10-01', '08:00'], ['2026-10-01', '12:00']),
-      ),
-    ).toEqual([['2026-10-01', true]])
+    expect(elsewhere(nightsSince, work(['2026-10-01', '08:00'], ['2026-10-01', '12:00']))).toEqual([
+      ['2026-10-01', true],
+    ])
+    // With a night at home in between nothing says that it was abroad again.
+    for (const home of nightsSince) {
+      expect(
+        elsewhere(
+          nightsSince.filter((night) => night !== home),
+          work(['2026-10-01', '08:00'], ['2026-10-01', '12:00']),
+        ),
+      ).toEqual(home === '2026-09-30' ? [] : [['2026-10-01', false]])
+    }
     // Home since the 6th from a place whose three months are over, and away for a night later
     // on: nothing says that it was there again.
     expect(
@@ -1145,18 +1258,34 @@ describe('the days away', () => {
 
   it('know where somebody was since before the month, and name no allowance abroad', () => {
     const before = there('2026-05-04', 21, 5)
-    const days = (visits: readonly SiteVisit[]) =>
-      away([], ['2026-09-30', '2026-10-01'], { awayNightCents: 3_000 }, [...visits]).map((each) => [
+    const nights = (from: string) => {
+      const all: string[] = []
+
+      for (let on = day(from); on <= '2026-10-01'; on = addDays(on, 1)) {
+        all.push(on)
+      }
+
+      return all
+    }
+    const days = (visits: readonly SiteVisit[], since: string) =>
+      away([], nights(since), { awayNightCents: 3_000 }, [...visits]).map((each) => [
         each.on,
         each.limited,
         each.abroad,
         each.taxFreeCents,
       ])
 
-    // The last entry was on Friday the 25th of September, at a place since May.
-    expect(days(before)).toEqual([
+    // The last entry was on Friday the 25th of September, at a place since May, and nobody
+    // went home since.
+    expect(days(before, '2026-09-25')).toEqual([
       ['2026-10-01', true, false, 0],
       ['2026-10-02', true, false, 0],
+    ])
+    // Home over the weekend, and away again from the 30th on: as within a month nothing says
+    // that it was there again.
+    expect(days(before, '2026-09-30')).toEqual([
+      ['2026-10-01', false, false, 2_800],
+      ['2026-10-02', false, false, 1_400],
     ])
     // An hour abroad on the last day, and the rest of it at home: it goes on at home.
     expect(
@@ -1203,7 +1332,7 @@ describe('the days away', () => {
     ])
     // Read out of the visits alone, the place abroad counts, in whatever order they come.
     for (const visits of [abroadOn('2026-09-29'), abroadOn('2026-09-29').toReversed()]) {
-      expect(days(visits).map(([on, , elsewhere]) => [on, elsewhere])).toEqual([
+      expect(days(visits, '2026-09-29').map(([on, , elsewhere]) => [on, elsewhere])).toEqual([
         ['2026-10-01', true],
         ['2026-10-02', true],
       ])
@@ -1224,7 +1353,7 @@ describe('the days away', () => {
         ],
       ).map((each) => [each.on, each.abroad, each.allowanceCents]),
     ).toEqual([['2026-10-06', true, 0]])
-    expect(days([{ siteId: 's-9', on: day('2026-09-29'), abroad: true }])).toEqual([
+    expect(days([{ siteId: 's-9', on: day('2026-09-29'), abroad: true }], '2026-09-29')).toEqual([
       ['2026-10-01', false, true, 0],
       ['2026-10-02', false, true, 0],
     ])
@@ -1256,10 +1385,13 @@ describe('the days away', () => {
 
     // Of two places on the last day, the one the work ended at.
     const both = (home: number, abroad: number) =>
-      days([
-        { siteId: 's-9', on: day('2026-09-29'), abroad: true, until: abroad },
-        { siteId: 's-1', on: day('2026-09-29'), abroad: false, until: home },
-      ]).map((each) => each[2])
+      days(
+        [
+          { siteId: 's-9', on: day('2026-09-29'), abroad: true, until: abroad },
+          { siteId: 's-1', on: day('2026-09-29'), abroad: false, until: home },
+        ],
+        '2026-09-29',
+      ).map((each) => each[2])
 
     expect([both(2, 1), both(1, 2)]).toEqual([
       [false, false],

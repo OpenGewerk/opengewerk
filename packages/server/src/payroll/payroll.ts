@@ -620,8 +620,12 @@ interface Worked {
 
 /**
  * The time of a month that belongs to no file, or lies before its first or after
- * its last day, by its account. A file deleted since has it where the month went
- * out with the person: nobody makes another one for it.
+/**
+ * The time of a month that belongs to no file, or lies before its first or after
+ * its last day, by its account. An entry over the turn of the month belongs to the
+ * day it began, as the hours of everybody with a file do. A file deleted since has
+ * it where the month went out with the person: nobody makes another one for it.
+ */
  */
 async function timeWithoutFile(
   tx: TenantTransaction,

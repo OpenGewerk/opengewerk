@@ -503,6 +503,31 @@ describe('a holiday', () => {
     expect((await month('2026-03')).person?.daysAway).toContainEqual(
       expect.objectContaining({ on: '2026-03-01', stay: 'edge', abroad: false }),
     )
+
+    // In Basel since the 2nd, without an entry after it: the days are there as long as nobody
+    // was at home in between, also in the month after, as this one says of its own.
+    const nights = Array.from({ length: 30 }, (_, n) => `2027-03-${String(n + 2).padStart(2, '0')}`)
+
+    await recorded('jonas', '2027-03-02 08:00', '2027-03-02 16:00', { jobId: basel })
+
+    for (const night of nights) {
+      await call('put', `/wages/people/${jonas}/nights/${night}`, 204)
+    }
+
+    const first = async () =>
+      (await month('2027-04')).person?.daysAway.find((each) => each.on === '2027-04-01')
+
+    expect(await first()).toMatchObject({ stay: 'edge', abroad: true, allowanceCents: 0 })
+    await call('delete', `/wages/people/${jonas}/nights/2027-03-03`, 204)
+    expect((await month('2027-03')).person?.daysAway.at(-1)).toMatchObject({
+      on: '2027-03-31',
+      abroad: false,
+    })
+    expect(await first()).toMatchObject({ stay: 'edge', abroad: false, allowanceCents: 1_400 })
+
+    for (const night of nights) {
+      await call('delete', `/wages/people/${jonas}/nights/${night}`, 204)
+    }
   })
 
   it('count the time at the business as none away, where it is the first place of work of the person', async () => {
