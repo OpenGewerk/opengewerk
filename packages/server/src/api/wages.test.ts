@@ -528,6 +528,21 @@ describe('a holiday', () => {
     })
     expect(await first()).toMatchObject({ stay: 'edge', abroad: false, allowanceCents: 1_400 })
 
+    // However long that is: still in Basel two months after the last entry.
+    const april = Array.from({ length: 30 }, (_, n) => `2027-04-${String(n + 1).padStart(2, '0')}`)
+
+    for (const night of ['2027-03-03', ...april]) {
+      await call('put', `/wages/people/${jonas}/nights/${night}`, 204)
+    }
+
+    expect((await month('2027-05')).person?.daysAway).toMatchObject([
+      { on: '2027-05-01', stay: 'edge', abroad: true, allowanceCents: 0 },
+    ])
+
+    for (const night of april) {
+      await call('delete', `/wages/people/${jonas}/nights/${night}`, 204)
+    }
+
     for (const night of nights) {
       await call('delete', `/wages/people/${jonas}/nights/${night}`, 204)
     }

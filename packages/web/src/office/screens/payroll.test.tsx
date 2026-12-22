@@ -175,6 +175,27 @@ describe('what a month tells the payroll', () => {
     ])
   })
 
+  it('names a holiday nobody agreed hours for, beside one with hours', () => {
+    const holiday = {
+      kind: 'public_holiday',
+      on: '2026-10-03',
+      basisPoints: null,
+      taxFreeBasisPoints: null,
+      minutes: 0,
+      halfDays: 2,
+      cents: 0,
+      count: 1,
+    } as const
+    const paid = { ...holiday, on: '2026-10-31', minutes: 480 }
+
+    expect(payrollTexts([paid])).toEqual(['Feiertag, frei 8:00 Std.'])
+    expect(payrollTexts([holiday])).toEqual(['Feiertag, frei 1 Tag ohne Stunden'])
+    expect(payrollTexts([holiday, paid])).toEqual(['Feiertag, frei 8:00 Std., 1 Tag ohne Stunden'])
+    expect(payrollTexts([{ ...holiday, halfDays: -2, count: -1 }], true)).toEqual([
+      'Feiertag, frei −1 Tag ohne Stunden',
+    ])
+  })
+
   it('names a difference also where it comes to nothing in sum', () => {
     const line = {
       kind: 'night',

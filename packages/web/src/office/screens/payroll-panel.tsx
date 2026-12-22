@@ -55,11 +55,15 @@ export function payrollTexts(lines: readonly PayrollLine[], signed = false): str
     const [minutes, halfDays, cents] = [sum('minutes'), sum('halfDays'), sum('cents')]
     const sign = (value: number) => (signed ? (value < 0 ? '−' : '+') : '')
     // Days of a sickness nobody works have none: told in a difference, and in a
-    // month where there is nothing else to tell of the kind.
-    const free =
-      signed || (minutes === 0 && halfDays === 0 && cents === 0)
-        ? own.filter((each) => each.minutes === 0 && each.halfDays === 0 && each.cents === 0)
-        : []
+    // month where there is nothing else to tell of the kind. A holiday nobody
+    // agreed hours for is told in any case, for the files name its day.
+    const nothingElse = minutes === 0 && halfDays === 0 && cents === 0
+    const free = own.filter(
+      (each) =>
+        each.minutes === 0 &&
+        each.cents === 0 &&
+        (each.halfDays === 0 ? signed || nothingElse : !daysToo.has(kind)),
+    )
     const freeDays = free.reduce((total, each) => total + each.count, 0)
     const parts = [
       ...(halfDays !== 0 && daysToo.has(kind)

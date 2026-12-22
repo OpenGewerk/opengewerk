@@ -20,7 +20,7 @@ import {
 } from '@opengewerk/domain'
 import { siteFederalState } from '@opengewerk/domain/state-duty'
 import { isUuid, type TenantTransaction } from '@opengewerk/platform-server'
-import { and, asc, eq, gte, inArray, isNotNull, isNull, lt, lte, sql } from 'drizzle-orm'
+import { and, asc, eq, gte, inArray, isNotNull, isNull, lt, sql } from 'drizzle-orm'
 
 import { holidaySettingOf, feastsOf } from '../absences/absences.js'
 import { parameterHistory } from '../database/parameters.js'
@@ -206,6 +206,57 @@ export async function wageVisits(tx: TenantTransaction, until: IsoDate): Promise
   )
 }
 
+/**
+ * The nights away of these people, over the days their entries are read for.
+ * Those before go back to the first of a row that runs into them, however long
+ * it is: over nights without an entry somebody is still where they were last.
+ */
+async function nightsOf(
+  tx: TenantTransaction,
+  personIds: readonly string[],
+  days: { readonly from: IsoDate; readonly to: IsoDate },
+): Promise<ReadonlyMap<string, readonly IsoDate[]>> {
+  const found = new Map<string, IsoDate[]>()
+
+  if (personIds.length === 0) {
+    return found
+  }
+
+  const { rows } = await tx.execute<{ person_id: string; night_of: IsoDate }>(sql`
+    with rows_begun as (
+      select n.person_id, max(n.night_of) as on_day
+        from nights_away n
+       where n.person_id in (${sql.join(
+         personIds.map((id) => sql`${id}`),
+         sql`, `,
+       )})
+         and n.deleted_at is null and n.night_of <= ${days.from}::date
+         and not exists (select 1 from nights_away b
+                          where b.tenant_id = n.tenant_id and b.person_id = n.person_id
+                            and b.deleted_at is null and b.night_of = n.night_of - 1)
+       group by n.person_id
+    )
+    select n.person_id, n.night_of::text as night_of
+      from nights_away n
+      left join rows_begun r on r.person_id = n.person_id
+     where n.person_id in (${sql.join(
+       personIds.map((id) => sql`${id}`),
+       sql`, `,
+     )})
+       and n.deleted_at is null
+       and n.night_of between coalesce(r.on_day, ${days.from}::date) and ${days.to}::date
+     order by n.night_of`)
+
+  for (const row of rows) {
+    const own = found.get(row.person_id) ?? []
+
+    own.push(row.night_of)
+    found.set(row.person_id, own)
+  }
+
+  return found
+}
+
 /** The month for everybody with a file and an account, by name. */
 export async function wageMonth(
   tx: TenantTransaction,
@@ -308,29 +359,11 @@ export async function wageMonth(
     ...(known ?? []),
     ...(missing.length === 0 ? [] : await visitsOf(tx, missing, days.to)),
   ])
-  const nights = new Map<string, IsoDate[]>()
-
-  for (const row of somebody.length === 0
-    ? []
-    : await tx
-        .select({ personId: nightsAway.personId, nightOf: nightsAway.nightOf })
-        .from(nightsAway)
-        .where(
-          and(
-            inArray(
-              nightsAway.personId,
-              somebody.map((person) => person.id),
-            ),
-            isNull(nightsAway.deletedAt),
-            // Beside a night a day needs no hours of a shift. A month further back than the
-            // entries above: over nights without any somebody is still where they were last.
-            gte(nightsAway.nightOf, addDays(days.from, -31)),
-            lte(nightsAway.nightOf, addDays(days.to, 7)),
-          ),
-        )
-        .orderBy(asc(nightsAway.nightOf))) {
-    nights.set(row.personId, [...(nights.get(row.personId) ?? []), row.nightOf as IsoDate])
-  }
+  const nights = await nightsOf(
+    tx,
+    somebody.map((person) => person.id),
+    { from: addDays(days.from, -7), to: addDays(days.to, 7) },
+  )
 
   const last = policyOn(days.to)
   const atHome = feastsOf(setting)
