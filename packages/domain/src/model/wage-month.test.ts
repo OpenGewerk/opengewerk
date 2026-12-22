@@ -641,22 +641,25 @@ describe('the days away', () => {
 describe('a month with a great many entries', () => {
   // Nothing limits how many somebody records, and the server answers nobody while it counts.
   const from = at('2026-10-05', '06:00').getTime()
-  const many = Array.from({ length: 60_000 }, (_, index) => ({
-    ...work(['2026-10-05', '06:00'], ['2026-10-05', '06:00']),
+  const one = work(['2026-10-05', '06:00'], ['2026-10-05', '06:00'])
+  const many = Array.from({ length: 150_000 }, (_, index) => ({
+    ...one,
+    id: `m-${String(index)}`,
     kind: index % 2 === 0 ? ('work' as const) : ('break' as const),
-    // Within one day: every second an entry begins, each of a minute, so that none counts as nothing.
-    startedAt: new Date(from + index * 1_000),
-    endedAt: new Date(from + (index + 60) * 1_000),
+    // Within one day: one begins every 400 ms, each of a minute, so that none counts as nothing.
+    startedAt: new Date(from + index * 400),
+    endedAt: new Date(from + index * 400 + 60_000),
     ...(index % 16 < 14 ? {} : { jobId: null, siteId: null }),
   }))
 
-  // About half a second, and it has three: once for each other entry took far longer.
+  // About a second, and seven times that on a machine busy with other tests. Once for each
+  // other entry takes 25 seconds at least, so that the limit tells the two apart on either.
   it('takes time by their number, not by its square', () => {
     const days = { from: day('2026-10-01'), to: day('2026-10-31') }
 
     // The minutes at the business overlap, and are more than the day has.
     expect(awayDaysOf(many, new Set(), [], days, () => usual, shippedRules, true)).toEqual([])
-    // A minute for each that works after eight, and for 15 the greater part of one.
-    expect(paid(many, usual, days)).toEqual([['night', 2_500, 2_500, 4_815]])
-  }, 3_000)
+    // A minute for each that works after eight, and for 37 half of one or more.
+    expect(paid(many, usual, days)).toEqual([['night', 2_500, 2_500, 12_037]])
+  }, 20_000)
 })
