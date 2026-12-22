@@ -1,6 +1,6 @@
 import type { BankProposal } from '@opengewerk/domain'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -55,6 +55,8 @@ let calls: { readonly method: string; readonly path: string; readonly body: unkn
 let answers: Map<string, unknown>
 /** The names of the files the server takes for no statement. */
 let refused: Set<string>
+/** With what the server answers a question for the bank instead of its content. */
+let failing: number | null
 
 function signedInAs(rights: readonly string[]) {
   answers.set('/api/auth/get-session', {
@@ -64,11 +66,9 @@ function signedInAs(rights: readonly string[]) {
   answers.set('/auth/tenants', [aTenantChoice(['bookkeeping'], { rights: [...rights] })])
 }
 
-const shown = () =>
+const shown = (queries = new QueryClient({ defaultOptions: { queries: { retry: false } } })) =>
   render(
-    <QueryClientProvider
-      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
-    >
+    <QueryClientProvider client={queries}>
       <InRouter>
         <BankScreen />
       </InRouter>
@@ -80,6 +80,7 @@ const sent = () =>
 beforeEach(() => {
   calls = []
   refused = new Set()
+  failing = null
   answers = new Map<string, unknown>([['/bank?show=open&page=0', view([row()])]])
   signedInAs(['journal.read', 'journal.write', 'payment.read', 'incoming_invoice.read'])
   vi.stubGlobal('fetch', (path: string, init?: RequestInit) => {
@@ -95,6 +96,12 @@ beforeEach(() => {
     if (refused.has(new Headers(init?.headers).get('X-File-Name') ?? '')) {
       return Promise.resolve(
         new Response(JSON.stringify({ message: 'Das ist kein Kontoauszug.' }), { status: 422 }),
+      )
+    }
+
+    if (failing !== null && method === 'GET' && path.startsWith('/bank?')) {
+      return Promise.resolve(
+        new Response(JSON.stringify({ message: 'Das geht gerade nicht.' }), { status: failing }),
       )
     }
 
@@ -385,6 +392,47 @@ describe('what is done', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Buchen' }))
     await screen.findByText('Thomas Berg')
     expect(screen.queryByText(/Alles gebucht/)).toBeNull()
+  })
+})
+
+describe('read anew and not answered', () => {
+  const again = 'Noch einmal laden'
+
+  it.each([
+    ['with transactions', () => view([row()])],
+    ['without any', () => view([], { total: 0 })],
+  ])('leaves what was read before, says so and asks again, %s', async (_, before) => {
+    const user = userEvent.setup()
+    const queries = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+
+    answers.set('/bank?show=open&page=0', before())
+    shown(queries)
+
+    const kept = await screen.findByText(before().total === 0 ? /^Noch kein Umsatz/ : 'Thomas Berg')
+
+    expect(screen.queryByRole('button', { name: again })).toBeNull()
+    failing = 500
+    await act(() => queries.invalidateQueries())
+    expect(kept.isConnected).toBe(true)
+
+    failing = null
+    await user.click(await screen.findByRole('button', { name: again }))
+    await waitFor(() => {
+      expect(screen.queryByRole('button', { name: again })).toBeNull()
+    })
+    expect(kept.isConnected).toBe(true)
+  })
+
+  it('leaves nothing where the server says no to it now', async () => {
+    const queries = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+
+    shown(queries)
+    await screen.findByText('Thomas Berg')
+    failing = 403
+    await act(() => queries.invalidateQueries())
+    expect(await screen.findByText('Das geht gerade nicht.')).toBeTruthy()
+    expect(screen.queryByText('Thomas Berg')).toBeNull()
+    expect(screen.queryByRole('button', { name: again })).toBeNull()
   })
 })
 

@@ -118,7 +118,7 @@ describe('the payroll lines of a month', () => {
     ])
   })
 
-  it('leave no gap in a sickness on a salary, where a holiday is none to tell', () => {
+  it('leave no gap in a sickness on a salary, and tell a holiday only within one', () => {
     const lines = (kind: 'sickness' | 'vacation') =>
       short(
         payrollLinesOf({
@@ -131,6 +131,8 @@ describe('the payroll lines of a month', () => {
 
     expect(lines('sickness')).toEqual([
       ['sickness', '2026-10-05', 480, 2, 0],
+      // Without hours, so that nothing is paid beside the salary.
+      ['public_holiday', '2026-10-06', 0, 0, 0],
       ['sickness', '2026-10-06', 0, 0, 0],
       ['sickness', '2026-10-07', 480, 2, 0],
     ])
@@ -180,14 +182,14 @@ describe('the payroll lines of a month', () => {
       '2026-10-17',
       '2026-10-18',
     ])
-    // A file alone has no holiday to pay, a salary none to tell, on leave or not.
+    // A file alone has no holiday to pay, a salary none to tell but in a sickness.
     const holidays = (change: object) =>
       payrollLinesOf({ ...month, ...change }).flatMap((each) =>
         each.kind === 'public_holiday' && each.minutes === 0 ? [each.on] : [],
       )
 
     expect(holidays({ workMinutes: 0 })).toEqual(['2026-10-09', '2026-10-17'])
-    expect(holidays({ salaried: true })).toEqual([])
+    expect(holidays({ salaried: true })).toEqual(['2026-10-17'])
     // A day nobody works in agreed hours is no such day.
     expect(
       daysWithoutAgreedHours(
@@ -597,6 +599,22 @@ describe('the files for Lohn und Gehalt', () => {
     expect(textsOf({ ...anna, lines: lines.slice(1, 2), corrections: [] })[0]).toEqual([
       '1001;25;F;452;8,00;1,00;;;;;;',
     ])
+  })
+
+  it('tell a holiday in a sickness apart on a salary, too, and pay nothing with it', () => {
+    const lines = payrollLinesOf({
+      ...october,
+      salaried: true,
+      workMinutes: 0,
+      isHoliday: (on) => on === '2026-10-06',
+      away: [away('sickness', '2026-10-05', '2026-10-06')],
+    })
+
+    expect(
+      payrollFiles(program, '2026-10', [{ ...anna, salaried: true, lines, corrections: [] }])[0]
+        ?.text.split('\r\n')
+        .slice(1, -1),
+    ).toEqual(['1001;5;K;;8,00;1,00;;;;;;', '1001;6;KF;;;;;;;;;'])
   })
 
   it('have each day off, sums for the rest, and the month before in a file of its own', () => {

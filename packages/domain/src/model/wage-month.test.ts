@@ -469,6 +469,85 @@ describe('the days away', () => {
     ])
   })
 
+  it('count a day by itself that has more than eight hours, whatever came over midnight', () => {
+    const hours = (...entries: Parameters<typeof away>[0]) =>
+      away(entries).map((each) => [each.on, each.minutes, each.allowanceCents])
+    // Six hours, five of them before midnight: one on the second day.
+    const night = work(['2026-10-06', '19:00'], ['2026-10-07', '01:00'])
+
+    expect(hours(night, work(['2026-10-07', '12:00'], ['2026-10-07', '20:00']))).toEqual([
+      ['2026-10-07', 540, 1_400],
+    ])
+    expect(hours(night, work(['2026-10-07', '12:00'], ['2026-10-07', '19:00']))).toEqual([])
+    // Between two nights, one mostly of it and one mostly of the next: the hour before
+    // midnight is none of the day, neither to have more than eight nor added to them.
+    const between = (from: string, until: string) =>
+      hours(
+        work(['2026-10-06', from], ['2026-10-07', until]),
+        work(['2026-10-07', '12:00'], ['2026-10-07', '14:30']),
+        work(['2026-10-07', '21:30'], ['2026-10-08', '03:00']),
+      )
+
+    expect(between('22:00', '03:00')).toEqual([])
+    expect(between('23:00', '04:00')).toEqual([['2026-10-07', 540, 1_400]])
+    // With the greater part of the night it has them already, and keeps all of it.
+    expect(
+      hours(
+        work(['2026-10-06', '22:00'], ['2026-10-07', '05:00']),
+        work(['2026-10-07', '12:00'], ['2026-10-07', '17:00']),
+      ),
+    ).toEqual([['2026-10-07', 720, 1_400]])
+    // Both days have more than eight of one stretch, each its own.
+    expect(hours(work(['2026-10-06', '14:00'], ['2026-10-07', '09:00']))).toEqual([
+      ['2026-10-06', 600, 1_400],
+      ['2026-10-07', 540, 1_400],
+    ])
+  })
+
+  it('count no time over midnight for two days, and take none a day needs for its own hours', () => {
+    const hours = (night: string, day: string) =>
+      away([
+        work(['2026-10-06', night], ['2026-10-07', '04:00']),
+        work(['2026-10-07', '12:00'], ['2026-10-07', day]),
+      ]).map((each) => [each.on, each.minutes])
+
+    // Nine hours, five of them before midnight, and five more: one of the days has more than
+    // eight with the four between, not both.
+    expect(hours('19:00', '17:00')).toEqual([['2026-10-06', 540]])
+    // Thirteen and a half: the first day has more than eight without them.
+    expect(hours('14:30', '17:00')).toEqual([
+      ['2026-10-06', 570],
+      ['2026-10-07', 540],
+    ])
+    // Without the hours the first day needs, the second has not enough, and takes none
+    // of the third either.
+    expect(
+      away([
+        work(['2026-10-06', '19:00'], ['2026-10-07', '04:00']),
+        work(['2026-10-07', '12:00'], ['2026-10-07', '15:00']),
+        work(['2026-10-07', '22:00'], ['2026-10-08', '05:00']),
+        work(['2026-10-08', '12:00'], ['2026-10-08', '16:00']),
+      ]).map((each) => [each.on, each.minutes]),
+    ).toEqual([
+      ['2026-10-06', 540],
+      ['2026-10-08', 660],
+    ])
+    // Beside a night away the first day needs none.
+    expect(
+      away(
+        [
+          work(['2026-10-06', '19:00'], ['2026-10-07', '04:00']),
+          work(['2026-10-07', '12:00'], ['2026-10-07', '17:00']),
+        ],
+        ['2026-10-05'],
+      ).map((each) => [each.on, each.minutes, each.stay]),
+    ).toEqual([
+      ['2026-10-05', 0, 'edge'],
+      ['2026-10-06', 300, 'edge'],
+      ['2026-10-07', 540, 'none'],
+    ])
+  })
+
   it('are whole between two nights away, and half on the days before and after', () => {
     expect(
       away(

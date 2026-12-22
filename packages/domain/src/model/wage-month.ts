@@ -603,6 +603,59 @@ export function mealLimitOver(
   )
 }
 
+/** What a stretch has of one day, and the day it counts for by itself. */
+interface AwayPart {
+  readonly on: IsoDate
+  readonly countsOn: IsoDate
+  readonly gone: number
+  readonly there: readonly Span[]
+  readonly within: (span: Span) => Span
+  readonly entries: readonly WageEntry[]
+}
+
+/**
+ * The day each part of a stretch over midnight counts for: the one with the
+ * greater part of it, unless its own day has more than eight hours by itself,
+ * which it has not with the time another day needs for more than eight.
+ */
+function daysOfParts(
+  parts: readonly AwayPart[],
+  nightsAway: ReadonlySet<IsoDate>,
+  enoughOn: (on: IsoDate) => number,
+): {
+  readonly countsOn: (part: AwayPart) => IsoDate
+  readonly byItself: (on: IsoDate) => boolean
+} {
+  const sums = (of: readonly AwayPart[], dayOfPart: (part: AwayPart) => IsoDate) => {
+    const found = new Map<IsoDate, number>()
+
+    for (const part of of) {
+      found.set(dayOfPart(part), (found.get(dayOfPart(part)) ?? 0) + part.gone)
+    }
+
+    return (on: IsoDate) => found.get(on) ?? 0
+  }
+  // Beside a night away a day is one away without any hours.
+  const besideNight = (on: IsoDate) => nightsAway.has(on) || nightsAway.has(addDays(on, -1))
+  const whole = sums(parts, (part) => part.countsOn)
+  const needed = ({ on, countsOn, gone }: AwayPart) =>
+    on !== countsOn &&
+    !besideNight(countsOn) &&
+    whole(countsOn) > enoughOn(countsOn) &&
+    whole(countsOn) - gone <= enoughOn(countsOn)
+  const own = sums(
+    parts.filter((part) => !needed(part)),
+    (part) => part.on,
+  )
+  const byItself = (on: IsoDate) =>
+    !besideNight(on) && whole(on) <= enoughOn(on) && own(on) > enoughOn(on)
+
+  return {
+    countsOn: (part) => (byItself(part.on) && !needed(part) ? part.on : part.countsOn),
+    byItself,
+  }
+}
+
 /**
  * The days away of the days asked for. How long somebody was away runs from
  * the first entry to the last, breaks and gaps included, over every stretch
@@ -610,6 +663,11 @@ export function mealLimitOver(
  * counts for the day with the greater part (sentence 3 no. 3), one with a
  * night away in it for each of its days. Which nights somebody spent away the
  * office says.
+ *
+ * A day that has more than eight hours of its own is one away all the same,
+ * whatever of it belongs to such a stretch: the tax office takes either way of
+ * counting (example 31 of its letter of 25 November 2020). No time counts for
+ * two days, and none is taken from a day that needs it for its own eight hours.
  *
  * Where the business is the first place of work of the person (section 9 (4)
  * EStG, set for each person), the time there is no time away (section 9 (4a)
@@ -648,12 +706,16 @@ export function awayDaysOf(
       ),
   )
 
+  const at = (when: Date | string) => new Date(when).getTime()
+  const enoughOn = (on: IsoDate) =>
+    Number(rules.valueAt('wage.meal_part_day_after', 'minutes', on)) * minuteMs
+  const parts: AwayPart[] = []
+
   for (const stretch of stretchesOf(entries)) {
     if (!stretch.entries.some((entry) => entry.jobId !== null)) {
       continue
     }
 
-    const at = (when: Date | string) => new Date(when).getTime()
     const out = stretch.entries.filter((entry) => !atBusiness(entry))
     const away = {
       start: out.reduce((first, entry) => Math.min(first, at(entry.startedAt)), Infinity),
@@ -707,32 +769,45 @@ export function awayDaysOf(
     const slept = shares.slice(0, -1).some((share) => nightsAway.has(share.on))
 
     for (const share of shares) {
-      const on = slept ? share.on : most.on
-      const there = places.get(on) ?? new Map<string, Span[]>()
-      const along = stops.get(on) ?? []
+      parts.push({ ...share, countsOn: slept ? share.on : most.on, entries: stretch.entries })
+    }
+  }
 
-      timeAway.set(on, (timeAway.get(on) ?? 0) + share.gone)
-      inBetween.set(on, (inBetween.get(on) ?? []).concat(share.there))
+  const { countsOn, byItself } = daysOfParts(parts, nightsAway, enoughOn)
 
-      for (const entry of stretch.entries) {
-        const spent = share.within({ start: at(entry.startedAt), end: at(entry.endedAt) })
+  for (const part of parts) {
+    const on = countsOn(part)
+    const there = places.get(on) ?? new Map<string, Span[]>()
+    const along = stops.get(on) ?? []
+    // Of a day that has its hours by itself, nothing from the evening before.
+    const counts = on === part.on || !byItself(on)
 
-        if (entry.siteId !== null && spent.end > spent.start) {
+    if (counts) {
+      timeAway.set(on, (timeAway.get(on) ?? 0) + part.gone)
+      inBetween.set(on, (inBetween.get(on) ?? []).concat(part.there))
+    }
+
+    for (const entry of part.entries) {
+      const spent = part.within({ start: at(entry.startedAt), end: at(entry.endedAt) })
+
+      if (entry.siteId !== null && spent.end > spent.start) {
+        if (counts) {
           const spans = there.get(entry.siteId) ?? []
 
           spans.push(spent)
           there.set(entry.siteId, spans)
-          along.push({
-            siteId: entry.siteId,
-            from: at(entry.startedAt),
-            until: at(entry.endedAt),
-          })
         }
-      }
 
-      places.set(on, there)
-      stops.set(on, along)
+        along.push({
+          siteId: entry.siteId,
+          from: at(entry.startedAt),
+          until: at(entry.endedAt),
+        })
+      }
     }
+
+    places.set(on, there)
+    stops.set(on, along)
   }
 
   // Where most of a day was spent, or null.
@@ -777,7 +852,7 @@ export function awayDaysOf(
 
     stayedAt = lastOf(on) ?? place
 
-    const enough = Number(rules.valueAt('wage.meal_part_day_after', 'minutes', on)) * minuteMs
+    const enough = enoughOn(on)
 
     if (stay === 'none' && gone <= enough) {
       continue

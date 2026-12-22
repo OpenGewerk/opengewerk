@@ -43,6 +43,7 @@ interface Person {
   balanceMinutes: number | null
   balanceNowMinutes: number | null
   payoutMinutes: number
+  businessIsFirstWorkplace: boolean
   lines: Line[]
   corrections: { month: string; lines: Line[] }[]
 }
@@ -409,6 +410,9 @@ describe('a change to how somebody is paid', () => {
     })
     expect(await away()).toEqual([['allowance_free', 1_400]])
     expect((await of.month('2026-11')).person?.corrections).toEqual([])
+    // Each month names the answer it was worked out with.
+    expect((await of.month('2026-11')).person?.businessIsFirstWorkplace).toBe(false)
+    expect((await of.month('2026-10')).person?.businessIsFirstWorkplace).toBe(true)
   })
 
   it('that went out stays in the database too: no line and no month goes but with the last', async () => {
