@@ -684,6 +684,101 @@ describe('the days away', () => {
     ])
   })
 
+  it('give it to 24 hours with some at the business before or after them', () => {
+    const at = (...times: [readonly [string, string], readonly [string, string]]) =>
+      work(...times, { jobId: null, siteId: null })
+    const out = work(['2026-10-06', '06:30'], ['2026-10-07', '07:30'])
+
+    for (const beside of [
+      at(['2026-10-06', '06:00'], ['2026-10-06', '06:30']),
+      at(['2026-10-07', '07:30'], ['2026-10-07', '08:00']),
+    ]) {
+      expect(away([beside, out], [], {}, [])).toMatchObject([
+        { on: '2026-10-06', minutes: 1_500, allowanceCents: 2_800 },
+      ])
+    }
+  })
+
+  it('count a day from midnight to midnight as a whole one also when the days are chosen', () => {
+    // The 8th is whole by itself, so its shift needs nothing of the 9th, which has
+    // more than eight hours of its own.
+    expect(
+      away(
+        [
+          work(['2026-10-08', '00:00'], ['2026-10-09', '06:00']),
+          work(['2026-10-09', '17:30'], ['2026-10-11', '00:00']),
+        ],
+        [],
+        {},
+        [],
+      ).map((each) => [each.on, each.minutes, each.allowanceCents]),
+    ).toEqual([
+      ['2026-10-08', 1_440, 2_800],
+      ['2026-10-09', 750, 1_400],
+      ['2026-10-10', 1_440, 2_800],
+    ])
+  })
+
+  it('leave an evening abroad to its own day where the next one has an allowance without it', () => {
+    const evening = work(['2026-10-06', '18:00'], ['2026-10-07', '00:00'], { siteId: 's-9' })
+    const visits = [{ siteId: 's-9', on: day('2026-10-06'), abroad: true }]
+    const allowed = (...entries: Parameters<typeof away>[0]) =>
+      away(entries, [], {}, visits).map((each) => [
+        each.on,
+        each.minutes,
+        each.abroad,
+        each.allowanceCents,
+      ])
+
+    // Nine hours for either of the days: abroad there are none for it.
+    expect(
+      allowed(
+        evening,
+        work(['2026-10-07', '00:00'], ['2026-10-07', '03:00']),
+        work(['2026-10-07', '12:00'], ['2026-10-07', '18:00']),
+      ),
+    ).toEqual([['2026-10-07', 540, false, 1_400]])
+    // Both days have enough by themselves, and the evening is part of neither.
+    expect(
+      allowed(
+        work(['2026-10-06', '05:00'], ['2026-10-06', '14:00']),
+        evening,
+        work(['2026-10-07', '00:00'], ['2026-10-07', '07:00']),
+        work(['2026-10-07', '12:00'], ['2026-10-07', '15:00']),
+      ),
+    ).toEqual([
+      ['2026-10-06', 540, false, 1_400],
+      ['2026-10-07', 600, false, 1_400],
+    ])
+  })
+
+  it('count January 2020 with a shift that began in December 2019', () => {
+    const december = [work(['2019-12-30', '20:00'], ['2019-12-31', '06:00'])]
+
+    expect(
+      awayDaysOf(
+        december,
+        new Set(),
+        [],
+        { from: day('2020-01-01'), to: day('2020-01-31') },
+        () => none,
+        shippedRules,
+        true,
+      ),
+    ).toEqual([])
+    expect(
+      awayDaysOf(
+        december,
+        new Set(),
+        [],
+        { from: day('2019-12-01'), to: day('2019-12-31') },
+        () => none,
+        shippedRules,
+        true,
+      ),
+    ).toMatchObject([{ on: '2019-12-31', allowanceCents: 1_200 }])
+  })
+
   it('count shift after shift so that most days have an allowance, the three months in mind', () => {
     const at = (siteId: string, ...times: [readonly [string, string], readonly [string, string]]) =>
       work(...times, { siteId })
