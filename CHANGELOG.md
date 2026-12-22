@@ -26,7 +26,8 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   Monatsende. Programm, Lohnarten und Personalnummern stehen unter „Einstellungen“,
   „Lohnabrechnung“. Einschränkungen: Gebaut sind die Dateien nach den Beschreibungen von DATEV (LODAS Juni 2026),
   eingelesen hat sie noch keine Kanzlei. Vor dem ersten echten Monat bitte einen Probeimport machen (#1356). Ein Monat, der noch
-  nicht begonnen hat, wird nicht gerechnet, denn mit vielen Mitarbeitern dauerte das Sekunden (#1357). Wird der Zugang
+  nicht begonnen hat, wird nicht gerechnet, denn mit vielen Mitarbeitern dauerte das Sekunden (#1357). Hat jemand
+  seit dem Monatsende Stunden abgefeiert, steht neben dem Feld für die Auszahlung auch der Stand bis gestern (#1358). Wird der Zugang
   einer Akte nach einer Übergabe entfernt oder gewechselt, nimmt der nächste Nachtrag ihre Zuschläge und ihre Auslöse
   zurück, ohne vereinbarte Arbeitszeit auch die erfassten Stunden (#1351). Ist keine Arbeitszeit vereinbart, gehen
   Urlaub, Krankheit und Feiertage ohne Stunden hinaus, und die Seite nennt Name und Tage. Löscht das Löschkonzept

@@ -352,6 +352,11 @@ function Payout({
   const [problem, setProblem] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const left = balanceText(person.balanceMinutes ?? 0)
+  // The limit is the end of the month. What was taken off since is said, not refused.
+  const lessNow =
+    person.balanceNowMinutes !== null && person.balanceNowMinutes < (person.balanceMinutes ?? 0)
+      ? balanceText(person.balanceNowMinutes)
+      : null
 
   if ((person.balanceMinutes ?? 0) <= 0 && person.payoutMinutes === 0) {
     return <p className="m-0 text-[13px] text-ink-muted">{`Zeitkonto zum Monatsende ${left}`}</p>
@@ -412,7 +417,9 @@ function Payout({
       <p className="m-0 text-[13px] text-ink-muted">
         {person.balanceMinutes === null
           ? 'Ein Zeitkonto gibt es hier nicht mehr, die Auszahlung lässt sich nur zurücknehmen.'
-          : `Auf dem Zeitkonto bleiben ${left}`}
+          : lessNow === null
+            ? `Auf dem Zeitkonto bleiben ${left}`
+            : `Auf dem Zeitkonto bleiben zum Monatsende ${left}, bis gestern sind es nur noch ${lessNow}`}
       </p>
       {problem === null ? null : (
         <p role="alert" className="m-0 w-full text-[13px] font-semibold text-conflict">

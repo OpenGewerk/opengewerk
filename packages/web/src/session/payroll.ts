@@ -17,7 +17,10 @@ export interface PayrollSetup {
 }
 
 export interface PayrollMonthPerson extends PayrollMember {
+  /** Where the account of time stands at the end of the month, or null without one. */
   readonly balanceMinutes: number | null
+  /** Where it stands by now, with what was taken off or paid out since. */
+  readonly balanceNowMinutes: number | null
   readonly payoutMinutes: number
   readonly lines: readonly PayrollLine[]
   readonly corrections: readonly {
