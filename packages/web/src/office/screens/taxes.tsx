@@ -456,6 +456,8 @@ function VatReturnSection({
   // The form something was changed in stays until that is saved, also where the
   // list comes late and offers none, or somebody else enters an amount meanwhile.
   const [formChanged, setFormChanged] = useState(false)
+  // Left open over midnight, nothing draws this anew by itself.
+  const [, setSeenOn] = useState(now)
 
   return (
     <Panel title="Umsatzsteuer-Voranmeldung">
@@ -516,6 +518,9 @@ function VatReturnSection({
                 listings={listings}
                 now={now}
                 onChanged={setFormChanged}
+                onYearOver={() => {
+                  setSeenOn(today() as IsoDate)
+                }}
               />
             ) : null}
           </>
@@ -647,6 +652,7 @@ function ExtensionForm({
   listings,
   now,
   onChanged,
+  onYearOver,
 }: {
   readonly monthly: boolean
   readonly rhythm: readonly ParameterPeriod[]
@@ -656,6 +662,8 @@ function ExtensionForm({
   readonly now: IsoDate
   /** Whether something here is changed, and false once it is saved. */
   readonly onChanged: (changed: boolean) => void
+  /** An amount is sent for a year that is over since this was drawn: to be drawn anew. */
+  readonly onYearOver: () => void
 }) {
   const extended = latestPeriod(extension)?.value === 1
   const thisYear = Number(now.slice(0, 4))
@@ -845,6 +853,12 @@ function ExtensionForm({
           return
         }
 
+        // Over since New Year came with this open: drawn anew, the field says so.
+        if (entering && year < Number(today().slice(0, 4)) - 1) {
+          onYearOver()
+          return
+        }
+
         const changes = changesHere()
 
         // Nothing to save, nothing to wait for: emptied, a field shows again what
@@ -852,6 +866,7 @@ function ExtensionForm({
         if (changes.length === 0) {
           setEntered(null)
           saving.reset()
+          onChanged(false)
         } else {
           setBusy(true)
           saving.mutate(changes)

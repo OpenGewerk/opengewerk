@@ -25,7 +25,10 @@ import { effectiveEntries, type TimeEntryKind } from './time-entry.js'
 /** What the business pays, as it is set on a day. Nothing set is nothing paid. */
 export interface WagePolicy {
   readonly nightBasisPoints: number
-  /** From midnight to four, where the work began before midnight. */
+  /**
+   * From midnight to four, where the work began before midnight. Where the business
+   * sets none of its own, whoever reads the settings gives the one of the night.
+   */
   readonly nightLateBasisPoints: number
   readonly sundayBasisPoints: number
   readonly holidayBasisPoints: number
@@ -59,8 +62,9 @@ export function wageParameterProblem(key: string, value: number): string | null 
     return 'Die Nacht beginnt zwischen 12:00 und 23:59 Uhr.'
   }
 
-  if (key === 'wage.night_until_minute' && value > 12 * 60) {
-    return 'Die Nacht endet spätestens um 12:00 Uhr.'
+  // Before the earliest beginning, or the whole day was night.
+  if (key === 'wage.night_until_minute' && value >= 12 * 60) {
+    return 'Die Nacht endet vor 12:00 Uhr.'
   }
 
   // The hour from two to three is there twice in October and not at all in March.
@@ -642,7 +646,10 @@ interface DayParts {
    * nothing of the day, but somebody was there all the same.
    */
   readonly there: readonly AwayPart[]
-  /** What is on the day after by the clock, the first of which says where somebody went to. */
+  /**
+   * What is by the clock on the next day that names a place, the first of which says where
+   * somebody went to: over every night away until then, however many there are.
+   */
   readonly next: readonly AwayPart[]
   /** Whether a stretch over midnight counts for it that has 24 hours. */
   readonly whole: boolean
@@ -716,6 +723,18 @@ function countedDays(
     ].flatMap(({ part, own }) =>
       part !== undefined && on === (own ? part.on : part.countsOn) ? [{ part, own }] : [],
     )
+  /** What names the next place after a day, as long as somebody is away every night until there. */
+  const nextOf = (on: IsoDate): readonly AwayPart[] => {
+    for (let night = on; nightsAway.has(night); night = addDays(night, 1)) {
+      const there = byClock.get(addDays(night, 1)) ?? []
+
+      if (there.some((part) => part.stops.length > 0)) {
+        return there
+      }
+    }
+
+    return []
+  }
   /** What a day comes to after the days before it, once the midnight at its end is settled. */
   const resultOf = (on: IsoDate, before: Counting, ownAfter: boolean): DayResult => {
     const sure = certain.get(on) ?? []
@@ -730,7 +749,7 @@ function countedDays(
       on,
       given,
       there: byClock.get(on) ?? [],
-      next: byClock.get(addDays(on, 1)) ?? [],
+      next: nextOf(on),
       stayedAt: before.endedAt,
     }
     const byGreater = {

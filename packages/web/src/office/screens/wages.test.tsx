@@ -359,6 +359,8 @@ describe('the wages of a month', () => {
     expect((await screen.findByRole('status')).textContent).toBe(
       'Eingetragen, auch 3 Nächte im Oktober 2026.',
     )
+    // And its calendar lets such a day be picked.
+    expect(screen.getByLabelText<HTMLInputElement>('Anreise').min).toBe('')
     // Nothing to tell of those the page shows.
     await enter('2026-10-31', '2026-11-02')
     await waitFor(() => {

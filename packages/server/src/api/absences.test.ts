@@ -225,7 +225,11 @@ describe('the kind of an absence', () => {
       ['2026-02-01', '2026-02-30'],
       ['2026-05-01', '2026-13-01'],
     ] as const) {
-      await get(`/absences/planning?from=${from}&to=${to}`, planner, 400)
+      const refused = await get(`/absences/planning?from=${from}&to=${to}`, planner, 400)
+
+      expect(refused['message']).toBe(
+        'Von und bis sind Tage, geschrieben 2026-10-03, bis nicht vor von.',
+      )
     }
   })
 
