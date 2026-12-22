@@ -224,10 +224,26 @@ describe('the numbers of the payroll', () => {
     await call('put', `/payroll/people/${lena}`, 204, { salaried: true })
     // A yes or a no: a word that only looks like one is refused.
     await call('put', `/payroll/people/${lena}`, 422, { salaried: 'true' })
-    // Nothing sent is no word on somebody, and empties no number.
+    // Nothing sent is no word on somebody, and what is not sent stays as it is.
     await call('put', `/payroll/people/${lena}`, 422, null)
+    await call('put', `/payroll/people/${lena}`, 422, {})
     await call('put', `/payroll/people/${lena}`, 422, { businessIsFirstWorkplace: 'false' })
+    await call('put', `/payroll/people/${jonas}`, 204, { salaried: true })
+    await call('put', `/payroll/people/${jonas}`, 204, { businessIsFirstWorkplace: false })
     await call('put', `/payroll/people/${jonas}`, 204, { personnelNumber: 1_001 })
+    expect(
+      (
+        await admin.query(
+          `select personnel_number, salaried, business_is_first_workplace as here
+             from payroll_people where person_id = $1`,
+          [jonas],
+        )
+      ).rows,
+    ).toEqual([{ personnel_number: 1_001, salaried: true, here: false }])
+    await call('put', `/payroll/people/${jonas}`, 204, {
+      salaried: false,
+      businessIsFirstWorkplace: true,
+    })
     await call('put', `/payroll/people/${foreign}`, 422, { personnelNumber: 7 })
   })
 })
@@ -399,13 +415,13 @@ describe('a month', () => {
   })
 
   it('that went out is not told anew when somebody gets a salary from now on', async () => {
-    await call('put', `/payroll/people/${jonas}`, 204, { personnelNumber: 1_001, salaried: true })
+    await call('put', `/payroll/people/${jonas}`, 204, { salaried: true })
 
     const november = await month('2026-11')
 
     expect(november.person?.corrections).toEqual([])
     expect(november.person?.lines.map((each) => each.kind)).not.toContain('work')
-    await call('put', `/payroll/people/${jonas}`, 204, { personnelNumber: 1_001 })
+    await call('put', `/payroll/people/${jonas}`, 204, { salaried: false })
   })
 
   it('is taken back only as the last one, and its changes are open again', async () => {
