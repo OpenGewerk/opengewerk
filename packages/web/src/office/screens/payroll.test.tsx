@@ -883,6 +883,8 @@ describe('the numbers of the payroll program', () => {
     lost = false
     // Back to what the page began with, which the server may not have any more.
     await user.click(salaried)
+    // It was about what stood there before.
+    expect(row.queryByRole('alert')).toBeNull()
     await user.click(row.getByRole('button', { name: 'Speichern' }))
     expect((await row.findByRole('status')).textContent).toBe('Gespeichert.')
     expect(sent().map((call) => call.body)).toEqual([{ salaried: true }, { salaried: false }])

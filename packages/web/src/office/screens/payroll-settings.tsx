@@ -332,6 +332,7 @@ function PersonRow({ person }: { readonly person: PayrollMember }) {
             disabled={busy}
             onChange={(event) => {
               setSalaried(event.target.checked)
+              setProblem(null)
               setSaved(false)
             }}
           />
@@ -345,6 +346,7 @@ function PersonRow({ person }: { readonly person: PayrollMember }) {
             disabled={busy}
             onChange={(event) => {
               setAtBusiness(event.target.checked)
+              setProblem(null)
               setSaved(false)
             }}
           />

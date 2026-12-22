@@ -746,6 +746,33 @@ describe('what is not to be shown or not booked any more', () => {
     }
   })
 
+  it('looks for a refund on its own day where its payment was cancelled itself and the refund stayed', async () => {
+    const payment = newId<'payment'>()
+
+    await admin.query(
+      `insert into payments (id, tenant_id, customer_id, amount_cents, received_on, journal)
+         values ($1, $2, $3, 5600, '2026-11-20', 'outside')`,
+      [payment, north.id, lang],
+    )
+    await admin.query(
+      `insert into payment_allocations (tenant_id, payment_id, kind, amount_cents, allocated_on)
+         values ($1, $2, 'refund', 5600, '2026-12-05')`,
+      [north.id, payment],
+    )
+    await admin.query(
+      `update payments set reversed_on = '2026-12-05', reversed_at = now(), refunds_kept = true
+        where id = $1`,
+      [payment],
+    )
+    await send([
+      { on: '2026-11-24', cents: -5_600, purpose: 'Rückzahlung bleibt, vorab' },
+      { on: '2026-12-05', cents: -5_600, purpose: 'Rückzahlung bleibt, am Tag' },
+    ])
+    // No other payment stands in its place, so nothing was recorded anew.
+    expect((await about('Rückzahlung bleibt, vorab')).proposals).toEqual([])
+    expect((await about('Rückzahlung bleibt, am Tag')).proposals).toHaveLength(1)
+  })
+
   it('says who was faster where two put the same payment to a transaction at once', async () => {
     const payment = newId<'payment'>()
 

@@ -309,6 +309,13 @@ export function planImport(
     }
   }
 
+  /** Counts the metals an article brings, where the import takes them. */
+  const countMetals = (entry: CatalogueArticle) => {
+    for (const { metal } of linkMetals(entry.metals)) {
+      metalCounts.set(metal, (metalCounts.get(metal) ?? 0) + 1)
+    }
+  }
+
   /** Offers a price to one of the three tables; says whether it is new. */
   const offer = (
     target: NewPrice[],
@@ -330,7 +337,6 @@ export function planImport(
     return true
   }
 
-  /** The prices of one article from one supplier; says whether any is new. */
   /**
    * Whether the supplier sells an article in another unit than the business
    * counts it in. Its prices stay then, and so do its metals: the copper of a
@@ -338,14 +344,17 @@ export function planImport(
    */
   const inAnotherUnit = (
     article: { readonly number: string; readonly unit: LineUnit },
-    entry: CatalogueArticle,
-    offered: readonly Offered[],
+    unit: LineUnit,
+    /** Whether the delivery brings anything to leave out: nothing to say where it does not. */
+    brings: boolean,
     where: { readonly file: string; readonly line: number },
   ): boolean => {
-    const { metals, unit } = entry
-
-    if (unit === article.unit || (offered.length === 0 && metals.size === 0)) {
+    if (unit === article.unit) {
       return false
+    }
+
+    if (!brings) {
+      return true
     }
 
     problems.push({
@@ -359,6 +368,7 @@ export function planImport(
     return true
   }
 
+  /** The prices of one article from one supplier; says whether any is new. */
   const offerPrices = (
     article: { readonly id: string; readonly number: string; readonly unit: LineUnit },
     linkId: string,
@@ -514,12 +524,6 @@ export function planImport(
 
     articleCount += 1
 
-    for (const [metal, content] of entry.metals) {
-      if (content !== null) {
-        metalCounts.set(metal, (metalCounts.get(metal) ?? 0) + 1)
-      }
-    }
-
     if (entry.unknownUnit !== null) {
       unknownUnits.set(entry.unknownUnit, (unknownUnits.get(entry.unknownUnit) ?? 0) + 1)
     }
@@ -531,19 +535,31 @@ export function planImport(
     const held = link === undefined ? undefined : holdings.articles.get(link.articleId)
 
     if (link !== undefined && held !== undefined) {
-      const another = inAnotherUnit(held, entry, offered, where)
+      const offeredMetals = [...entry.metals].filter(
+        ([metal, content]) => !sameMetal(link.metals.get(metal), content),
+      )
+      const another = inAnotherUnit(
+        held,
+        entry.unit,
+        offered.length > 0 || offeredMetals.length > 0,
+        where,
+      )
       const changedPrices = !another && offerPrices(held, link.id, offered, where)
       const sellingPrice = followPurchase(held, link.id, link.main, where)
       const changedGroup = discountGroup !== null && discountGroup !== link.discountGroup
-      const metalChanges = [...(another ? [] : entry.metals)]
-        .filter(([metal, content]) => !sameMetal(link.metals.get(metal), content))
-        .map(([metal, content]) => ({ linkId: link.id, metal, content }))
+      const metalChanges = another
+        ? []
+        : offeredMetals.map(([metal, content]) => ({ linkId: link.id, metal, content }))
 
       if (changedGroup) {
         discountGroups.push({ linkId: link.id, discountGroup })
       }
 
       changedMetals.push(...metalChanges)
+
+      if (!another) {
+        countMetals(entry)
+      }
 
       if (changedPrices || changedGroup || metalChanges.length > 0 || sellingPrice !== null) {
         counts.updated += 1
@@ -571,7 +587,13 @@ export function planImport(
     if (found !== undefined && !sold.has(found.id)) {
       const linkId = options.newId()
 
-      const another = inAnotherUnit(found, entry, offered, where)
+      const metals = linkMetals(entry.metals)
+      const another = inAnotherUnit(
+        found,
+        entry.unit,
+        offered.length > 0 || metals.length > 0,
+        where,
+      )
 
       sold.add(found.id)
       links.push({
@@ -579,10 +601,11 @@ export function planImport(
         articleId: found.id,
         supplierNumber: entry.number,
         discountGroup,
-        metals: another ? [] : linkMetals(entry.metals),
+        metals: another ? [] : metals,
       })
 
       if (!another) {
+        countMetals(entry)
         offerPrices(found, linkId, offered, where)
       }
 
@@ -641,6 +664,7 @@ export function planImport(
       discountGroup,
       metals: linkMetals(entry.metals),
     })
+    countMetals(entry)
     offerPrices(article, linkId, offered, where)
     const sellingPrice = followPurchase(article, linkId, true, where)
     counts.created += 1
