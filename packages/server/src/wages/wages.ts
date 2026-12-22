@@ -322,8 +322,9 @@ export async function wageMonth(
               somebody.map((person) => person.id),
             ),
             isNull(nightsAway.deletedAt),
-            // As far as the entries above: beside a night a day needs no hours of a shift.
-            gte(nightsAway.nightOf, addDays(days.from, -8)),
+            // Beside a night a day needs no hours of a shift. A month further back than the
+            // entries above: over nights without any somebody is still where they were last.
+            gte(nightsAway.nightOf, addDays(days.from, -31)),
             lte(nightsAway.nightOf, addDays(days.to, 7)),
           ),
         )

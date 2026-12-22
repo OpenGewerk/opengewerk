@@ -613,7 +613,11 @@ interface Worked {
   readonly firstWorkplaceIn: (personId: string, of: string) => boolean
 }
 
-/** The time of a month that belongs to no file, or lies before its first or after its last day, by its account. */
+/**
+ * The time of a month that belongs to no file, or lies before its first or after
+ * its last day, by its account. An entry over the turn of the month belongs to the
+ * day it began, as the hours of everybody with a file do.
+ */
 async function timeWithoutFile(
   tx: TenantTransaction,
   days: { readonly from: IsoDate; readonly to: IsoDate },
