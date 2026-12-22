@@ -1230,6 +1230,51 @@ describe('the VAT return in advance', () => {
       expect(field().value).toBe('950')
     })
 
+    it.each([
+      ['back into the field', false],
+      ['not away from where somebody went meanwhile', true],
+    ])('takes the focus along while the field is locked, and %s', async (_, went) => {
+      const { person, enter, field } = await open()
+
+      await enter('950')
+      expect(document.activeElement).toBe(field())
+      serverSays('GET', '/settings/parameters', { message: 'Gerade nicht.' }, 503)
+      await act(() => queries.invalidateQueries({ queryKey: ['parameters'] }))
+      await screen.findByText(/ließ sich nicht laden/)
+      expect(document.activeElement?.textContent).toContain('ließ sich nicht laden')
+
+      const elsewhere = document.body.appendChild(document.createElement('input'))
+
+      serverSays('GET', '/settings/parameters', now)
+
+      if (went) {
+        elsewhere.focus()
+        await act(() => queries.invalidateQueries({ queryKey: ['parameters'] }))
+      } else {
+        await person.tab()
+        await person.keyboard('{Enter}')
+      }
+
+      await waitFor(() => {
+        expect(screen.queryByText(/ließ sich nicht laden/)).toBeNull()
+      })
+      expect(document.activeElement).toBe(went ? elsewhere : field())
+      elsewhere.remove()
+    })
+
+    it('moves no focus that is not in what is locked', async () => {
+      await open()
+
+      const elsewhere = document.body.appendChild(document.createElement('input'))
+
+      elsewhere.focus()
+      serverSays('GET', '/settings/parameters', { message: 'Gerade nicht.' }, 503)
+      await act(() => queries.invalidateQueries({ queryKey: ['parameters'] }))
+      await screen.findByText(/ließ sich nicht laden/)
+      expect(document.activeElement).toBe(elsewhere)
+      elsewhere.remove()
+    })
+
     it('shows no form any more to whom the server says no by now', async () => {
       await open()
       serverSays('GET', '/settings/parameters', { message: 'Dafür fehlt das Recht.' }, 403)
@@ -1254,6 +1299,19 @@ describe('the VAT return in advance', () => {
       expect(field().value).toBe('950')
       await saying([...now.slice(0, 2), { ...period(amount, 95_000), id: 'saved' }])
       expect(year()).toBe('2027')
+    })
+
+    it('goes by no year any more that is over for good, where it stays open over New Year', async () => {
+      itIs('2027-01-20')
+
+      const { section, field, enter } = await open(now.slice(0, 2))
+
+      await enter('950')
+      expect(field().value).toBe('950')
+      itIs('2028-01-03')
+      await readAnew(now.slice(0, 2).map((each) => ({ ...each, note: 'Bescheid vom 03.01.2028' })))
+      expect(section.queryByLabelText(/^Sondervorauszahlung 2026/)).toBeNull()
+      expect(field(2027).value).toBe('')
     })
 
     it('keeps what was entered where it is refused', async () => {

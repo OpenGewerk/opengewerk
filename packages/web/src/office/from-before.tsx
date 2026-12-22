@@ -3,6 +3,7 @@ import { NoteBox } from '@opengewerk/platform-web/office'
 import { isRefusedForGood } from '@opengewerk/platform-web/sync'
 import type { UseQueryResult } from '@tanstack/react-query'
 import { TriangleAlert } from 'lucide-react'
+import { useLayoutEffect, useRef } from 'react'
 
 /**
  * Whether a screen has nothing to show of what it asked for: it never came, or
@@ -16,6 +17,10 @@ export function missing(asked: Pick<UseQueryResult, 'data' | 'isError' | 'error'
 /**
  * Said above what was read before, where reading it anew failed, with a way to
  * ask again. `locked` where nothing can be changed until that worked.
+ *
+ * A field that is locked while somebody is in it loses the focus, and whoever
+ * goes by the keyboard would start at the top of the page: the focus waits
+ * here, and goes back into the field once it is open again.
  */
 export function FromBefore({
   asked,
@@ -24,9 +29,33 @@ export function FromBefore({
   readonly asked: Pick<UseQueryResult, 'isError' | 'isFetching' | 'refetch'>
   readonly locked?: boolean
 }) {
+  const notice = useRef<HTMLDivElement>(null)
+  const left = useRef<HTMLElement | null>(null)
+
+  useLayoutEffect(() => {
+    const current = document.activeElement
+
+    if (!asked.isError) {
+      // Only where nobody went anywhere else: with the notice its focus is gone.
+      if (current === null || current === document.body) {
+        left.current?.focus()
+      }
+
+      left.current = null
+    } else if (current instanceof HTMLElement && current.closest('fieldset[disabled]') !== null) {
+      left.current = current
+      notice.current?.focus()
+    }
+  }, [asked.isError])
+
   return asked.isError ? (
     // It stays in sight: a form far down that waits for it says nothing itself.
-    <div role="status" className="sticky top-[calc(var(--sticky-top)+8px)] z-10">
+    <div
+      ref={notice}
+      role="status"
+      tabIndex={-1}
+      className="sticky top-[calc(var(--sticky-top)+8px)] z-10"
+    >
       <NoteBox
         tone="waiting"
         icon={TriangleAlert}

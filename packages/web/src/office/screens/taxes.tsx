@@ -719,7 +719,13 @@ function ExtensionForm({
   // Once chosen or typed for, a year stays, also where the list comes late and
   // says that it takes none: said beside it, not turned to the other in silence.
   const [chosenYear, setChosenYear] = useState<number | null>(null)
-  const year = chosenYear ?? (lastFirst ? thisYear - 1 : thisYear)
+  // Left open over New Year, one of two years ago is none to choose any more.
+  const year =
+    chosenYear !== null && chosenYear >= thisYear - 1
+      ? chosenYear
+      : lastFirst
+        ? thisYear - 1
+        : thisYear
   const lastYearToo = lastOpen || year === thisYear - 1
   // Paid anew every year, so the one of the year before is none for this.
   const paid = prepaymentOf(prepayment, year)
