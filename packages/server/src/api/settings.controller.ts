@@ -25,7 +25,11 @@ const ofVatReturn = tenantParameterKeys.filter((key) => key.startsWith('vat_retu
 
 function asKey(value: unknown): TenantParameterKey {
   if (typeof value !== 'string' || !(tenantParameterKeys as readonly string[]).includes(value)) {
-    throw new BadRequestException(`Unbekannte Einstellung: ${String(value)}`)
+    throw new BadRequestException(
+      typeof value === 'string'
+        ? `Unbekannte Einstellung: ${value}`
+        : 'Es fehlt, welche Einstellung gemeint ist.',
+    )
   }
 
   return value as TenantParameterKey

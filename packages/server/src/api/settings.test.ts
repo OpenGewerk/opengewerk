@@ -183,6 +183,13 @@ describe('a setting a business makes', () => {
       message: 'Zusammen lassen sich höchstens 3 Einstellungen speichern.',
     })
 
+    // No text at all, and none that could be written into a sentence.
+    for (const key of [undefined, 7, { toString: 1 }]) {
+      const unnamed = await together(owner(), [{ ...extension, key }]).expect(400)
+
+      expect(unnamed.body.message).toBe('Es fehlt, welche Einstellung gemeint ist.')
+    }
+
     const kept = await http().get('/settings/parameters').set('x-test-identity', owner())
 
     expect(JSON.stringify(kept.body)).not.toContain('2031-01-01')

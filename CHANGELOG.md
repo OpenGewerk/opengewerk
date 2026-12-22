@@ -387,9 +387,9 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   Hinweis auf das andere Jahr oder ließ den Betrag beim Speichern weg.
 - Beendet jemand anderes die Dauerfristverlängerung, während das Formular offen ist, zeigt es das jetzt an (#1348).
   Warum: Es behielt „Ja“, und wer danach nur den Betrag berichtigte, trug die Verlängerung wieder ein.
-- Wer in diesem Formular noch während des Speicherns einen anderen Betrag tippt oder die Auswahl zurücknimmt, behält
-  beides, und eine Auswahl bleibt auch, wenn jemand anderes den Betrag berichtigt (#1364). Warum: Nach der Antwort des
-  Servers baute sich das Formular neu auf und zeigte nur noch, was gespeichert war.
+- Während dieses Formular speichert, sind seine Felder gesperrt, bis der neue Stand geladen ist, und eine Auswahl bleibt
+  jetzt auch dann stehen, wenn jemand anderes den Betrag berichtigt (#1364). Warum: Was in dieser Zeit eingegeben wurde,
+  verschwand mit der Antwort des Servers, ohne gespeichert zu sein.
 - Einen Tag, den es nicht gibt, etwa den 30. Februar, lehnt der Server jetzt auch beim Beginn einer Einstellung, in den
   Abwesenheiten der Plantafel, beim Eingang einer Kündigung am Wartungsvertrag und bei der Grundlage für Erinnerungen
   mit einem Satz ab, und einen 13. Monat auch bei den ausgenommenen Tagen einer Terminserie (#1362). Warum: Statt des

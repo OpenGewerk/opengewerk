@@ -536,23 +536,23 @@ function useReturnsOf(year: number, settings: readonly string[], enabled: boolea
 }
 
 /**
- * A form of the section that saves, and says how it went. `onRead` is told what
- * was sent once the form has the settings read anew after it.
+ * A form of the section that saves, and says how it went. `onRead` is told
+ * whether it was kept, once the form has the settings read anew after it.
  */
 function useSaving<Sent = void>(
   work: (sent: Sent) => Promise<unknown>,
-  onRead?: (sent: Sent) => void,
+  onRead?: (kept: boolean) => void,
 ) {
   const queries = useQueryClient()
 
   return useMutation({
     mutationFn: work,
     // Also where it was refused: somebody else changed what it goes by.
-    onSettled: (_answer, _error, sent) => {
+    onSettled: (_answer, error) => {
       void queries.invalidateQueries({ queryKey: ['parameters'] }).then(() => {
         // In line behind the queries, which tell the form what they read the same way.
         notifyManager.schedule(() => {
-          onRead?.(sent)
+          onRead?.(error === null)
         })
       })
       void queries.invalidateQueries({ queryKey: vatReturnsKey })
@@ -637,19 +637,6 @@ function RhythmForm({
   )
 }
 
-/** An amount as it was typed, and the year it was typed for. */
-interface Entered {
-  readonly year: number
-  readonly text: string
-}
-
-/** What a save of the form changes, null where it leaves something as it is. */
-interface Sending {
-  readonly wanted: string | null
-  readonly entered: Entered | null
-  readonly cents: number | null
-}
-
 function ExtensionForm({
   monthly,
   rhythm,
@@ -675,30 +662,11 @@ function ExtensionForm({
   // with an amount.
   const [chosen, setChosen] = useState<string | null>(null)
   const [chosenDay, setChosenDay] = useState<string | null>(null)
-  // Once chosen or typed for, a year stays, also where the list comes late and
-  // says that it takes none: said beside it, not turned to the other in silence.
-  const [chosenYear, setChosenYear] = useState<number | null>(null)
-  // With the year it was typed for, so that it never counts for another.
-  const [entered, setEntered] = useState<Entered | null>(null)
-  // What is on its way to the server, until the settings say it.
-  const [sent, setSent] = useState<Sending | null>(null)
-  const arrived =
-    sent !== null &&
-    (sent.wanted === null || sent.wanted === stands) &&
-    (sent.entered === null || prepaymentOf(prepayment, sent.entered.year) === sent.cents)
+  // From the click until the settings are read anew nothing is changed here: it
+  // would not go along, and still stand there as saved.
+  const [busy, setBusy] = useState(false)
 
-  if (arrived) {
-    setSent(null)
-
-    // Unless another one was typed since.
-    if (sent.entered !== null && sent.entered === entered) {
-      setEntered(null)
-      setChosenYear(null)
-    }
-  }
-
-  // Not while the other one is on its way: what stands is about to change then.
-  if (chosen === stands && (arrived || (sent?.wanted ?? null) === null)) {
+  if (chosen === stands) {
     setChosen(null)
     setChosenDay(null)
   }
@@ -740,10 +708,17 @@ function ExtensionForm({
   const lastMissing = lastOpen && prepaymentOf(prepayment, thisYear - 1) === null
   const lastFirst =
     lastMissing || (lastOpen && setOffDayOf(thisYear) === null && !setOffAlready(listings.lastYear))
+  // Once chosen or typed for, a year stays, also where the list comes late and
+  // says that it takes none: said beside it, not turned to the other in silence.
+  const [chosenYear, setChosenYear] = useState<number | null>(null)
   const year = chosenYear ?? (lastFirst ? thisYear - 1 : thisYear)
   const lastYearToo = lastOpen || year === thisYear - 1
   // Paid anew every year, so the one of the year before is none for this.
   const paid = prepaymentOf(prepayment, year)
+  // With the year it was typed for, so that it never counts for another.
+  const [entered, setEntered] = useState<{ readonly year: number; readonly text: string } | null>(
+    null,
+  )
   const typed = entered?.year === year ? entered.text : paid === null ? '' : centsAsInput(paid)
   const dayProblem = !changing
     ? null
@@ -786,42 +761,46 @@ function ExtensionForm({
               ? `Die Voranmeldungen für ${String(year)} ließen sich nicht laden. Bitte die Seite neu laden.`
               : `Die Voranmeldungen für ${String(year)} werden noch geladen.`
             : null
-  const saving = useSaving<Sending>(
-    async (sending) => {
-      const changes: ParameterSetting[] = []
+  const saving = useSaving(
+    (changes: readonly ParameterSetting[]) =>
+      changes.length === 0 ? Promise.resolve() : setParametersTogether(changes),
+    (kept) => {
+      setBusy(false)
 
-      if (sending.wanted !== null) {
-        changes.push({
-          key: 'vat_return.extension',
-          from: from as IsoDate,
-          value: sending.wanted === 'yes' ? 1 : 0,
-          note: null,
-        })
+      // The form shows what stands. Refused, it keeps what was entered.
+      if (kept) {
+        setChosen(null)
+        setChosenDay(null)
+        setChosenYear(null)
+        setEntered(null)
       }
-
-      if (sending.entered !== null) {
-        changes.push({
-          key: 'vat_return.special_prepayment_cents',
-          from: prepaidFrom,
-          value: sending.cents ?? 0,
-          note: null,
-        })
-      }
-
-      if (changes.length > 0) {
-        await setParametersTogether(changes)
-      }
-
-      // Emptied, the field shows again what stands, unless something was typed since.
-      if (sending.entered === null) {
-        setEntered((now) => (now === entered ? null : now))
-      }
-    },
-    // Refused, or changed by somebody else right after: the settings may never say it.
-    (sending) => {
-      setSent((now) => (now === sending ? null : now))
     },
   )
+
+  /** What is changed, as it stands in the form at the click. */
+  function changesHere(): ParameterSetting[] {
+    const changes: ParameterSetting[] = []
+
+    if (changing) {
+      changes.push({
+        key: 'vat_return.extension',
+        from: from as IsoDate,
+        value: wanted === 'yes' ? 1 : 0,
+        note: null,
+      })
+    }
+
+    if (entering) {
+      changes.push({
+        key: 'vat_return.special_prepayment_cents',
+        from: prepaidFrom,
+        value: cents ?? 0,
+        note: null,
+      })
+    }
+
+    return changes
+  }
 
   return (
     <form
@@ -830,15 +809,9 @@ function ExtensionForm({
       onSubmit={(event) => {
         event.preventDefault()
 
-        if (problem === null && dayProblem === null) {
-          const sending: Sending = {
-            wanted: changing ? wanted : null,
-            entered: entering ? entered : null,
-            cents,
-          }
-
-          setSent(sending)
-          saving.mutate(sending)
+        if (!busy && problem === null && dayProblem === null) {
+          setBusy(true)
+          saving.mutate(changesHere())
         }
       }}
     >
@@ -851,6 +824,7 @@ function ExtensionForm({
         <SelectField
           label="Dauerfristverlängerung"
           value={wanted}
+          disabled={busy}
           options={[
             { value: 'no', label: 'Nein' },
             { value: 'yes', label: 'Ja' },
@@ -865,6 +839,7 @@ function ExtensionForm({
             label="Dauerfristverlängerung gilt ab"
             type="date"
             value={from}
+            disabled={busy}
             min={earliest ?? undefined}
             hint={
               wanted === 'no' && monthly
@@ -881,6 +856,7 @@ function ExtensionForm({
           <SelectField
             label="Vorauszahlung für das Jahr"
             value={String(year)}
+            disabled={busy}
             options={[thisYear, thisYear - 1].map((each) => ({
               value: String(each),
               label: String(each),
@@ -898,6 +874,7 @@ function ExtensionForm({
             numeric
             inputMode="decimal"
             value={typed}
+            disabled={busy}
             hint={`${
               proposed
                 ? `Nach den Voranmeldungen für ${String(year - 1)}: ${euros(proposed.cents)}.`
@@ -917,10 +894,7 @@ function ExtensionForm({
         ) : null}
       </div>
       <div>
-        <Button
-          type="submit"
-          disabled={saving.isPending || problem !== null || dayProblem !== null}
-        >
+        <Button type="submit" disabled={busy || problem !== null || dayProblem !== null}>
           Dauerfristverlängerung speichern
         </Button>
       </div>

@@ -1,5 +1,5 @@
 import { type IsoDate, type RoleKey, shippedRules } from '@opengewerk/domain'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
 import type { ReactNode } from 'react'
@@ -181,6 +181,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  onlineManager.setOnline(true)
   vi.useRealTimers()
   vi.unstubAllGlobals()
 })
@@ -1030,52 +1031,6 @@ describe('the VAT return in advance', () => {
     )
   })
 
-  it('keeps what is typed while the extension is on its way to the server', async () => {
-    let arrive = () => {}
-
-    late.set(
-      'POST /settings/parameters/together',
-      new Promise((resolve) => {
-        arrive = resolve
-      }),
-    )
-    signedInAs('owner')
-    serverSays('POST', '/settings/parameters/together', [])
-    serverSays('GET', '/settings/parameters', [
-      period('vat_return.months', 1),
-      period('vat_return.extension', 1),
-      period('vat_return.special_prepayment_cents', 90_000),
-    ])
-    render(inQueries(<TaxScreen />))
-    await screen.findByRole('region', { name })
-    await returnsRead(2026)
-
-    const section = within(region(name))
-    const person = userEvent.setup()
-    const save = section.getByRole<HTMLButtonElement>('button', {
-      name: 'Dauerfristverlängerung speichern',
-    })
-    const field = section.getByLabelText<HTMLInputElement>(/^Sondervorauszahlung 2026/)
-    // From a day on, so that months before it still take an amount.
-    await person.selectOptions(section.getByLabelText('Dauerfristverlängerung'), 'Nein')
-    fireEvent.change(section.getByLabelText('Dauerfristverlängerung gilt ab'), {
-      target: { value: '2026-11-01' },
-    })
-    await person.click(save)
-    await waitFor(() => {
-      expect(set()).toMatchObject([{ key: 'vat_return.extension', value: 0 }])
-    })
-    await person.clear(field)
-    await person.type(field, '1')
-    expect(save.disabled).toBe(true)
-    arrive()
-    await waitFor(() => {
-      expect(save.disabled).toBe(false)
-    })
-    await person.type(field, '200')
-    expect(field.value).toBe('1200')
-  })
-
   describe('while a change is on its way to the server', () => {
     const amount = 'vat_return.special_prepayment_cents'
     const now = [
@@ -1116,12 +1071,26 @@ describe('the VAT return in advance', () => {
 
       const section = within(region(name))
       const person = userEvent.setup()
+      const locked = () =>
+        [
+          ...section
+            .getByRole('button', { name: 'Dauerfristverlängerung speichern' })
+            .closest('form')!.elements,
+        ]
+          .filter((each) => !(each instanceof HTMLButtonElement))
+          .map((each) => (each as HTMLInputElement).disabled)
+      const unlocked = () =>
+        waitFor(() => {
+          expect(locked()).not.toContain(true)
+        })
       const field = (year = 2026) =>
         section.getByLabelText<HTMLInputElement>(new RegExp(`^Sondervorauszahlung ${String(year)}`))
 
       return {
         section,
         person,
+        locked,
+        unlocked,
         field,
         choice: () => section.getByLabelText<HTMLSelectElement>('Dauerfristverlängerung'),
         enter: async (text: string, year = 2026) => {
@@ -1140,84 +1109,71 @@ describe('the VAT return in advance', () => {
         saying: async (after: readonly object[]) => {
           serverSays('GET', '/settings/parameters', after)
           answer()
-          await waitFor(() => {
-            expect(queries.isMutating()).toBe(0)
-          })
-          await readAnew(after)
+          await unlocked()
         },
       }
     }
 
-    it('keeps another amount typed since, and shows the saved one where none was', async () => {
-      const { enter, save, saying, field } = await open()
-      const saved = (cents: number) => [
-        ...now.slice(0, 2),
-        { ...period(amount, cents), id: `saved-${String(cents)}` },
-      ]
+    it('takes nothing more until the settings are read anew, and shows what stands then', async () => {
+      const { person, choice, enter, save, locked, unlocked, field } = await open()
+      let read = () => {}
 
+      await person.selectOptions(choice(), 'Nein')
       await enter('950')
-      await save(1)
-      await enter('1200')
-      await saying(saved(95_000))
-      expect(field().value).toBe('1200')
-      // Answered at once this time.
-      serverSays('GET', '/settings/parameters', saved(120_000))
       await save(2)
-      await saying(saved(120_000))
-      expect(set()).toMatchObject([{ value: 95_000 }, { value: 120_000 }])
-      expect(field().value).toBe('1.200,00')
+      // The choice, its day and the amount.
+      expect(locked()).toEqual([true, true, true])
+      late.set(
+        'GET /settings/parameters',
+        new Promise((resolve) => {
+          read = resolve
+        }),
+      )
+      serverSays('GET', '/settings/parameters', [
+        period('vat_return.months', 1),
+        ...ended,
+        { ...period(amount, 95_000), id: 'saved' },
+      ])
+      answer()
+      await waitFor(() => {
+        expect(queries.isMutating()).toBe(0)
+      })
+      expect(locked()).toEqual([true, true, true])
+      expect(field().value).toBe('950')
+      read()
+      await unlocked()
+      expect(choice().value).toBe('no')
+      expect(field().value).toBe('950,00')
     })
 
     it('goes on to this year once the amount of the year before is in', async () => {
       itIs('2027-01-20')
 
-      const { section, field, enter, save, saying } = await open(now.slice(0, 2))
+      const { section, field, enter, save, locked, saying } = await open(now.slice(0, 2))
       const year = () =>
         section.getByLabelText<HTMLSelectElement>('Vorauszahlung für das Jahr').value
 
       expect(year()).toBe('2026')
       await enter('950')
       await save(1)
+      // The choice, the year and the amount.
+      expect(locked()).toEqual([true, true, true])
       expect(year()).toBe('2026')
       expect(field().value).toBe('950')
       await saying([...now.slice(0, 2), { ...period(amount, 95_000), id: 'saved' }])
       expect(year()).toBe('2027')
     })
 
-    it('keeps a choice turned back since', async () => {
-      const { person, choice, save, saying } = await open()
-
-      await person.selectOptions(choice(), 'Nein')
-      await save(1)
-      await person.selectOptions(choice(), 'Ja')
-      await saying([period('vat_return.months', 1), ...ended, period(amount, 90_000)])
-      expect(choice().value).toBe('yes')
-    })
-
-    it('goes by the settings again once it was refused', async () => {
-      const { person, choice, save, saying } = await open()
+    it('keeps what was entered where it is refused', async () => {
+      const { person, choice, enter, field, save, saying } = await open()
 
       serverSays('POST', '/settings/parameters/together', { message: 'Geht nicht.' }, 400)
       await person.selectOptions(choice(), 'Nein')
-      await save(1)
-      await person.selectOptions(choice(), 'Ja')
+      await enter('950')
+      await save(2)
       await saying(now)
-      expect(choice().value).toBe('yes')
-      // Ended by somebody else after that: nothing is chosen here any more.
-      await readAnew([period('vat_return.months', 1), ...ended, period(amount, 90_000)])
       expect(choice().value).toBe('no')
-    })
-
-    it('goes by the settings again where somebody else changed them right after', async () => {
-      const { person, choice, save, saying } = await open()
-
-      await person.selectOptions(choice(), 'Nein')
-      await save(1)
-      // Theirs is read, ours never is.
-      await saying(now)
-      await person.selectOptions(choice(), 'Ja')
-      await readAnew([period('vat_return.months', 1), ...ended, period(amount, 90_000)])
-      expect(choice().value).toBe('no')
+      expect(field().value).toBe('950')
     })
 
     it('keeps the choice where somebody else puts the amount right', async () => {
@@ -1227,6 +1183,33 @@ describe('the VAT return in advance', () => {
       await readAnew([...now.slice(0, 2), { ...period(amount, 95_000), id: 'theirs' }])
       expect(choice().value).toBe('no')
       expect(field().value).toBe('950,00')
+    })
+
+    it('sends what stood there at the click, also where the connection comes back later', async () => {
+      const { person, choice, section, locked, unlocked } = await open()
+
+      answer()
+      await person.selectOptions(choice(), 'Nein')
+      fireEvent.change(section.getByLabelText('Dauerfristverlängerung gilt ab'), {
+        target: { value: '2026-10-01' },
+      })
+      onlineManager.setOnline(false)
+      await person.click(section.getByRole('button', { name: 'Dauerfristverlängerung speichern' }))
+      await waitFor(() => {
+        expect(locked()).toEqual([true, true, true])
+      })
+      expect(set()).toEqual([])
+      // Ended by somebody else meanwhile: whether ours still holds the server says.
+      queries.setQueryData(
+        ['parameters'],
+        [period('vat_return.months', 1), ...ended, period(amount, 90_000)],
+      )
+      await section.findByText(/Ab dem 01\.11\.2026 ohne Dauerfristverlängerung/)
+      onlineManager.setOnline(true)
+      await unlocked()
+      expect(set()).toEqual([
+        { key: 'vat_return.extension', from: '2026-10-01', value: 0, note: null },
+      ])
     })
   })
 
