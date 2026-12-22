@@ -405,11 +405,17 @@ export function payrollFiles(
   month: string,
   people: readonly PayrollPerson[],
 ): PayrollFile[] {
+  // Those for DATEV name nobody but by number, and a number stays as it went
+  // out. By the names, a month fetched again would differ once one changed.
+  const byNumber = people.toSorted(
+    (left, right) => (left.personnelNumber ?? 0) - (right.personnelNumber ?? 0),
+  )
+
   switch (settings.program) {
     case 'lodas':
-      return [lodasFile(settings, month, people)]
+      return [lodasFile(settings, month, byNumber)]
     case 'lohn_und_gehalt':
-      return wageAndSalaryFiles(settings, month, people)
+      return wageAndSalaryFiles(settings, month, byNumber)
     case 'csv':
       return [tableFile(settings, month, people)]
   }
