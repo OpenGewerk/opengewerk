@@ -73,9 +73,12 @@ const beforeFirst =
 
 const longAgo = 'Dieser Monat ist zu lange her. Übergeben wird ab dem Januar des letzten Jahres.'
 
-/** Before the last year, whose time may be deleted already under the deletion concept. */
+/** The first day of the last year: the time before may be deleted already under the deletion concept. */
+const stillGoesOut = (today: IsoDate): IsoDate =>
+  `${String(Number(today.slice(0, 4)) - 1)}-01-01` as IsoDate
+
 const tooLongAgo = (month: string, today: IsoDate): boolean =>
-  Number(month.slice(0, 4)) < Number(today.slice(0, 4)) - 1
+  month.slice(0, 7) < stillGoesOut(today).slice(0, 7)
 
 const sicknessGone =
   'Dieser Monat begann vor mehr als einem Jahr. Krankheiten daraus können nach dem Löschkonzept schon gelöscht sein, ihre Stunden stehen dann als Arbeitszeit darin. Bitte vor der Übergabe prüfen.'
@@ -185,18 +188,36 @@ async function membersOf(
     }))
 }
 
+/**
+ * How the business does its payroll. The people are all a month that can
+ * still go out may name: without their number it would not, and every later
+ * month waits for it. Somebody who left before is one of them, too, where
+ * overtime was paid out in such a month.
+ */
 export async function payrollSetup(tx: TenantTransaction, today: IsoDate): Promise<PayrollSetup> {
+  const since = stillGoesOut(today)
+  const paid = await tx
+    .selectDistinct({ personId: overtimePayouts.personId })
+    .from(overtimePayouts)
+    .where(gte(overtimePayouts.month, since))
+  const told = await tx
+    .selectDistinct({ personId: payrollLines.personId })
+    .from(payrollLines)
+    .where(gte(payrollLines.forMonth, since))
+  const members = await membersOf(tx, since, new Set([...paid, ...told].map((row) => row.personId)))
+
   return {
     settings: await settingsOf(tx),
-    people: (await membersOf(tx, addDays(today, -400))).map(
-      ({ personId, name, personnelNumber, salaried, businessIsFirstWorkplace }) => ({
+    people: members
+      // Of a file that is deleted nothing is entered any more.
+      .filter((each) => each.deletedAt === null)
+      .map(({ personId, name, personnelNumber, salaried, businessIsFirstWorkplace }) => ({
         personId,
         name,
         personnelNumber,
         salaried,
         businessIsFirstWorkplace,
-      }),
-    ),
+      })),
   }
 }
 
@@ -695,7 +716,7 @@ async function workedOut(tx: TenantTransaction, month: string, today: IsoDate): 
 
   // Months go out one after the other: one left out would never be told. The
   // first may be any, but not one after a month overtime was paid out of.
-  const since = `${String(Number(today.slice(0, 4)) - 1)}-01`
+  const since = stillGoesOut(today).slice(0, 7)
   const [waiting] =
     last === undefined
       ? await tx
