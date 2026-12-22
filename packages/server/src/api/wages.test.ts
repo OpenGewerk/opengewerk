@@ -284,6 +284,13 @@ describe('the wages of a month', () => {
     await admin.query("update people set left_on = '2026-11-19' where id = $1", [jonas])
     await call('delete', `/wages/people/${jonas}/nights/2026-11-20`, 204)
     await admin.query('update people set left_on = null where id = $1', [jonas])
+    // Nor before the first day; one entered before that was put right can go.
+    await admin.query("update people set joined_on = '2026-11-20' where id = $1", [jonas])
+    await call('put', `/wages/people/${jonas}/nights/2026-11-19`, 422)
+    await call('put', `/wages/people/${jonas}/nights/2026-11-20`, 204)
+    await admin.query("update people set joined_on = '2026-11-21' where id = $1", [jonas])
+    await call('delete', `/wages/people/${jonas}/nights/2026-11-20`, 204)
+    await admin.query('update people set joined_on = null where id = $1', [jonas])
 
     for (const [key, value] of [
       ['wage.night_from_minute', 300],

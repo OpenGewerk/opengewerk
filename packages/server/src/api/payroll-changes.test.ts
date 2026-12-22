@@ -277,9 +277,10 @@ describe('a change to how somebody is paid', () => {
   })
 
   it('tells no month before anew of somebody who is in it only since it went out', async () => {
-    // Somebody else is paid by the hour all along, so that the months go out.
+    // Somebody else is paid by the hour all along, so that the months go out. Without
+    // an access there is no account of time either, whose balance the page would show.
     const withAnother = async () => {
-      const made = await business()
+      const made = await business({ access: false })
       const { rows } = await admin.query<{ id: string }>(
         "insert into people (tenant_id, name) values ($1, 'Anna Weber') returning id",
         [made.id],
@@ -312,12 +313,18 @@ describe('a change to how somebody is paid', () => {
     await of.out('2026-09')
     await of.out('2026-10')
     expect(await kept()).toEqual([])
-    // Here since October after all, with a salary: nothing to tell of it, and that is kept.
-    await joined('2026-10-01')
     await of.call('put', `/payroll/people/${of.person}`, 204, {
       salaried: true,
       businessIsFirstWorkplace: false,
     })
+
+    const seen = await of.month('2026-11')
+
+    // Here since October after all, with a salary: nothing to tell of it, and that is kept.
+    await joined('2026-10-01')
+    // Not with what was looked at before, though the page shows the same.
+    expect((await of.month('2026-11')).people).toEqual(seen.people)
+    await of.call('post', '/payroll/months/2026-11/export', 422, { version: seen.version })
     await of.out('2026-11')
     expect(await kept()).toEqual([
       { of: '2026-10-01', kind: 'person', salaried: true, business: false },

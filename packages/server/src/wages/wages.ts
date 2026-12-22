@@ -403,7 +403,12 @@ export async function setNightAway(
 
   const [person] = isUuid(personId)
     ? await tx
-        .select({ id: people.id, leftOn: people.leftOn, userId: people.userId })
+        .select({
+          id: people.id,
+          joinedOn: people.joinedOn,
+          leftOn: people.leftOn,
+          userId: people.userId,
+        })
         .from(people)
         .where(and(eq(people.id, personId as PersonId), isNull(people.deletedAt)))
         .for('key share')
@@ -411,6 +416,10 @@ export async function setNightAway(
 
   if (!person) {
     throw new WagesRefused('Diese Person gibt es hier nicht.')
+  }
+
+  if (away && person.joinedOn !== null && nightOf < person.joinedOn) {
+    throw new WagesRefused('In dieser Nacht war die Person noch nicht eingetreten.')
   }
 
   if (away && person.leftOn !== null && nightOf > person.leftOn) {
