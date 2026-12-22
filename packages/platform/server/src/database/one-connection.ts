@@ -11,25 +11,25 @@ export const secondConnection =
   'until the pool gives up, and every other request with them. ' +
   'Read it before the transaction or after it, or through the transaction itself.'
 
-/** The transaction the running code is inside of, for as long as it is open. */
+/** The transaction the running code is inside of, for as long as it holds its connection. */
 const transactions = new AsyncLocalStorage<{ open: boolean }>()
 
 type Work<Given, Result> = (given: Given) => Promise<Result>
 type Taken = (error: Error | undefined, client?: PoolClient, release?: () => void) => void
 
-/** The same work, known to run inside a transaction until it is over. */
-function inside<Given, Result>(work: Work<Given, Result>): Work<Given, Result> {
-  return (given) => {
-    const transaction = { open: true }
+/** The same work, known to run inside a transaction. */
+type Inside = <Given, Result>(work: Work<Given, Result>) => Work<Given, Result>
 
-    return transactions.run(transaction, async () => {
-      try {
-        return await work(given)
-      } finally {
-        // What the work left running is outside from here on.
-        transaction.open = false
-      }
-    })
+/** Runs a transaction whose work knows that it is inside it, until its connection is given back. */
+async function holding<Result>(run: (inside: Inside) => Promise<Result>): Promise<Result> {
+  const transaction = { open: true }
+
+  try {
+    return await run((work) => (given) => transactions.run(transaction, () => work(given)))
+  } finally {
+    // What the work left running is outside from here on, and not before: the
+    // connection is held through the commit as well.
+    transaction.open = false
   }
 }
 
@@ -57,11 +57,11 @@ function watched(database: Database): Database {
   const forInstance = database.forInstance.bind(database)
   const forInstanceAndTenant = database.forInstanceAndTenant.bind(database)
 
-  database.forTenant = (actor, work) => forTenant(actor, inside(work))
-  database.readingTenant = (actor, work) => readingTenant(actor, inside(work))
-  database.forInstance = (work, ...rest) => forInstance(inside(work), ...rest)
+  database.forTenant = (actor, work) => holding((inside) => forTenant(actor, inside(work)))
+  database.readingTenant = (actor, work) => holding((inside) => readingTenant(actor, inside(work)))
+  database.forInstance = (work, ...rest) => holding((inside) => forInstance(inside(work), ...rest))
   database.forInstanceAndTenant = (reason, work, ...rest) =>
-    forInstanceAndTenant(reason, inside(work), ...rest)
+    holding((inside) => forInstanceAndTenant(reason, inside(work), ...rest))
 
   return database
 }

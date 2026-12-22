@@ -1,6 +1,7 @@
 import type { TenantId } from '@opengewerk/platform-domain'
 import { sql } from 'drizzle-orm'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { Client } from 'pg'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import { type ProbeFoundation, probeFoundation } from '../authentication/probe-application.js'
 import { Database, type TenantTransaction } from './database.js'
@@ -21,6 +22,7 @@ let other: Database
 
 beforeAll(async () => {
   foundation = await probeFoundation()
+  await foundation.empty()
   database = Database.connect(foundation.kit.applicationDatabaseUrl())
   other = Database.connect(foundation.kit.applicationDatabaseUrl())
 }, 60_000)
@@ -30,6 +32,27 @@ afterAll(async () => {
   await other.close()
   foundation.remove()
 })
+
+/** Told when a client sends this statement, before the database can answer it. */
+function whenSent(statement: 'commit' | 'rollback') {
+  const query = Client.prototype.query as (...given: unknown[]) => unknown
+  let tell = (): void => undefined
+  const sent = new Promise<void>((resolve) => {
+    tell = resolve
+  })
+  const watching = vi.spyOn(Client.prototype, 'query').mockImplementation(function (
+    this: Client,
+    ...given: unknown[]
+  ) {
+    if (given[0] === statement) {
+      tell()
+    }
+
+    return query.apply(this, given)
+  } as never)
+
+  return { sent, stop: () => watching.mockRestore() }
+}
 
 const one = async (tx: Pick<TenantTransaction, 'execute'>) =>
   (await tx.execute<{ one: number }>(sql`select 1 as one`)).rows[0]?.one
@@ -88,6 +111,34 @@ describe('a second connection', () => {
     over()
     expect(await later).toBe(1)
   })
+
+  it.each(
+    ways.flatMap(([name, into]) =>
+      (['commit', 'rollback'] as const).map((ending) => [name, ending, into] as const),
+    ),
+  )(
+    'is refused to what a transaction of %s left running, until its %s is through',
+    async (_, ending, into) => {
+      const { sent, stop } = whenSent(ending)
+      let later: Promise<unknown> = Promise.resolve()
+
+      try {
+        await into(() => {
+          // Asks once the statement is on its way: its answer cannot be read before.
+          later = sent
+            .then(() => database.forTenant(north, (tx) => one(tx)))
+            .catch((error: unknown) => error)
+
+          return ending === 'commit' ? Promise.resolve() : Promise.reject(new Error('refused'))
+        }).catch((error: unknown) => {
+          expect(error).toEqual(new Error('refused'))
+        })
+        expect(await later).toEqual(new Error(secondConnection))
+      } finally {
+        stop()
+      }
+    },
+  )
 
   it('is there for somebody else, whom a test lets in between', async () => {
     expect(
