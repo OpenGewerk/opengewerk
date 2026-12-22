@@ -773,9 +773,10 @@ function ExtensionForm({
       await setParametersTogether(changes)
     }
 
-    // Emptied, the field shows again what stands. A saved amount stays in it until the settings say it.
+    // Emptied, the field shows again what stands. A saved amount stays in it until the
+    // settings say it, and so does what was typed while this was on its way.
     if (!entering) {
-      setEntered(null)
+      setEntered((now) => (now === entered ? null : now))
     }
   })
 
