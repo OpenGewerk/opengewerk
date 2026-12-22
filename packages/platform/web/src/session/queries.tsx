@@ -1,4 +1,5 @@
 import { QueryClient, QueryClientProvider, queryOptions, useQuery } from '@tanstack/react-query'
+import { syncRights } from '@opengewerk/platform-domain'
 import { type ReactNode, useEffect } from 'react'
 
 import { accountChanged, isRefusedForGood, onOtherAccount } from '../sync/transport.js'
@@ -197,6 +198,16 @@ export function useRight(right: string): boolean {
 }
 
 const none: readonly string[] = []
+
+/**
+ * Whether the person exchanges data with the server here. Known not to only
+ * once their rights are: a page opened without a network shows its strip.
+ */
+export function useExchanges(): boolean {
+  const rights = useRights()
+
+  return rights.length === 0 || rights.includes(syncRights.read)
+}
 
 /**
  * Every right of the person in the tenant they are working in, for a list

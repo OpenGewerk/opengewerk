@@ -98,6 +98,8 @@ describe('the settings', () => {
       '/einstellungen/zugaenge',
       '/einstellungen/datenschutz',
       '/einstellungen/protokoll',
+      // What the tax adviser was shown (#326), the owner's alone as well.
+      '/einstellungen/zugriffe',
     ])
   })
 
@@ -115,6 +117,7 @@ describe('the settings', () => {
 
     expect(screen.queryByRole('link', { name: /Zugänge/ })).toBeNull()
     expect(screen.queryByRole('link', { name: /Änderungsprotokoll/ })).toBeNull()
+    expect(screen.queryByRole('link', { name: /Zugriffsprotokoll/ })).toBeNull()
     // "Datenschutz" it reads; deleting there is for whoever leads (#317).
     expect(screen.getAllByRole('link')).toHaveLength(18)
   })

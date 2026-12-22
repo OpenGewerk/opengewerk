@@ -365,6 +365,7 @@ describe('what each entry hands to the foundation', () => {
       'zugaenge',
       'datenschutz',
       'protokoll',
+      'zugriffe',
     ])
     expect(application.ownTenant).toBeUndefined()
     // A further business is made by an owner, on the card under "Konto".

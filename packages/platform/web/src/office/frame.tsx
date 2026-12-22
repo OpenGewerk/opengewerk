@@ -4,10 +4,12 @@ import type { ReactNode } from 'react'
 
 import type { SearchSource } from '../components/search.js'
 import { Shell } from '../components/surface.js'
+import { useExchanges } from '../session/queries.js'
 import { useHeadingFocus } from '../shell/heading-focus.js'
 import { EntrySuggestion } from '../shell/suggestion.js'
 import { useUpdateOnNavigation } from '../shell/update-hooks.js'
 import { SyncStatusBar } from '../sync/bar.js'
+import { useSyncStatus } from '../sync/provider.js'
 import { HelpDrawer } from './help.js'
 import type { HelpSource } from './help.js'
 import { Drawer, Sidebar } from './navigation.js'
@@ -103,6 +105,10 @@ export function OfficeFrame({
   const frame = useRef<HTMLDivElement>(null)
 
   useHeadingFocus(frame)
+  // A role without an exchange has nothing on the device that could be behind
+  // (#326), unless it is left from a role before.
+  const { pending, conflicts } = useSyncStatus()
+  const exchanges = useExchanges() || pending > 0 || conflicts.length > 0
   useUpdateOnNavigation()
 
   return (
@@ -135,13 +141,15 @@ export function OfficeFrame({
 
         {/* In the order of the board "Leisten im Büro": what cannot wait first,
             the offers last. */}
-        <SyncStatusBar
-          conflictsLink={(className) => (
-            <Link to="/konflikte" className={className}>
-              Ansehen
-            </Link>
-          )}
-        />
+        {exchanges ? (
+          <SyncStatusBar
+            conflictsLink={(className) => (
+              <Link to="/konflikte" className={className}>
+                Ansehen
+              </Link>
+            )}
+          />
+        ) : null}
         {strips}
         <EntrySuggestion here="office" />
 

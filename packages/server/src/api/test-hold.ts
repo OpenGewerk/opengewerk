@@ -95,7 +95,16 @@ export async function waitingFor(
   work: Promise<unknown>,
 ): Promise<void> {
   const { rows } = await holder.query<{ pid: number }>('select pg_backend_pid() as pid')
-  const pid = rows[0]?.pid
+
+  await waitingForProcess(pool, rows[0]?.pid ?? 0, work)
+}
+
+/** The same for a holder known by its process, as the one of a statement held (`HeldQuery`). */
+export async function waitingForProcess(
+  pool: Pool,
+  pid: number,
+  work: Promise<unknown>,
+): Promise<void> {
   let done = false
 
   work.then(

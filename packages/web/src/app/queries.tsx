@@ -1,5 +1,5 @@
 import type { Permission } from '@opengewerk/domain'
-import { useRight } from '@opengewerk/platform-web/session'
+import { useRight, useRights } from '@opengewerk/platform-web/session'
 
 /**
  * What the person in front of this screen may do in the business they are
@@ -13,4 +13,15 @@ import { useRight } from '@opengewerk/platform-web/session'
  */
 export function useMay(permission: Permission): boolean {
   return useRight(permission)
+}
+
+/**
+ * Whether somebody reads the books of the business and nothing else of it, as
+ * the tax adviser does (#326). Only once the rights are there: until then a
+ * screen is what it is for everybody.
+ */
+export function useBooksOnly(): boolean {
+  const rights = useRights()
+
+  return rights.includes('journal.read') && !rights.includes('document.read')
 }

@@ -251,6 +251,15 @@ export const personalDataCatalogue: Readonly<Record<string, PersonalData>> = {
   invitations: ofPerson('email', 'name', 'invited_by', 'token_hash'),
   job_assignments: ofPerson('job_id', 'user_id'),
   job_notes: { about: ['customer', 'person'], columns: ['job_id', 'text', 'created_by'] },
+  // A question about a document and its answers (#326): the text may name the
+  // customer of the document, and both say who wrote them. They go with the
+  // document. The log says which document whom from outside was shown.
+  inquiries: {
+    about: ['customer', 'person'],
+    columns: ['document_id', 'incoming_invoice_id', 'body', 'created_by'],
+  },
+  inquiry_answers: { about: ['customer', 'person'], columns: ['inquiry_id', 'body', 'created_by'] },
+  access_log: ofPerson('user_id', 'occurred_at', 'path', 'resource_id'),
   // The cash book of #336: what a customer paid in cash at a job and who
   // noted it, and who wrote a line, whose text may name a customer. The line
   // then names him in `customer_id` (#1291), by which an answer finds it. Kept

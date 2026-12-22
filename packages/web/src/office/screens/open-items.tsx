@@ -28,6 +28,7 @@ import { Link } from '@tanstack/react-router'
 import { Check, Lock, Plus } from 'lucide-react'
 import { type FormEvent, useMemo, useState } from 'react'
 
+import { CustomerLink } from '../customer-link.js'
 import { useMay } from '../../app/queries.js'
 import { answeredNo, problemOf, sentenceFor, useMoneyRequest } from '../../app/money-request.js'
 import {
@@ -479,9 +480,7 @@ function ItemsTable({
     </Link>
   )
   const customerLink = (customerId: string, name: string) => (
-    <Link to={`/kunden/${customerId}`} className="text-ink no-underline">
-      {name}
-    </Link>
+    <CustomerLink id={customerId} name={name} />
   )
 
   return (

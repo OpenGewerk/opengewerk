@@ -1,0 +1,283 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRoute,
+  createRouter,
+  Outlet,
+  RouterProvider,
+} from '@tanstack/react-router'
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { InApplication } from '../../app/in-application.js'
+import type { AccessEntry, BookDocument, Inquiry } from '../../session/books.js'
+import { aTenantChoice } from '../../session/test-tenants.js'
+import { AccessLogScreen } from './books.js'
+import { DocumentList } from './document-list.js'
+import { DocumentScreen } from './documents.js'
+import { InquiriesScreen, InquiryPanel } from './inquiries.js'
+
+/** The documents of the tax adviser, the questions about them and the log (#326), on the screen. */
+
+vi.mock('@opengewerk/platform-web/sync', async (original) => ({
+  ...(await original<typeof import('@opengewerk/platform-web/sync')>()),
+  useRecord: () => undefined,
+  useRecords: () => [],
+}))
+
+const invoice: BookDocument = {
+  id: 'd-1',
+  kind: 'final_invoice',
+  number: 'RE-2026-0042',
+  documentDate: '2026-11-03' as never,
+  recipient: 'Familie Berg',
+  grossCents: 119_000,
+  restricted: false,
+  inquiries: 2,
+}
+
+const question = (change: Partial<Inquiry> = {}): Inquiry => ({
+  id: 'q-1',
+  subject: 'document',
+  subjectId: 'd-1',
+  about: 'RE-2026-0042',
+  body: 'Wofür war das?',
+  state: 'open',
+  askedBy: 'Karla Kanzlei',
+  askedAt: '2026-11-05T09:00:00.000Z',
+  mine: false,
+  answers: [],
+  ...change,
+})
+
+let answers: Map<string, unknown>
+let sent: { readonly method: string; readonly path: string; readonly body: unknown }[]
+
+function signedInAs(role: string) {
+  answers.set('/api/auth/get-session', {
+    user: { id: 'u-1', email: 'karla@kanzlei.example', name: 'Karla Kanzlei' },
+    session: { activeTenantId: 't-1' },
+  })
+  answers.set('/auth/tenants', [aTenantChoice([role])])
+}
+
+function open(at: string) {
+  const root = createRootRoute({ component: Outlet })
+  const route = (path: string, component: () => React.ReactNode) =>
+    createRoute({ getParentRoute: () => root, path, component })
+  const router = createRouter({
+    routeTree: root.addChildren([
+      route('/belege', DocumentList),
+      route('/belege/$documentId', DocumentScreen),
+      route('/rueckfragen', InquiriesScreen),
+      route('/einstellungen/zugriffe', AccessLogScreen),
+      route('/rechnung', () => <InquiryPanel subject="document" id="d-1" quiet />),
+    ]),
+    history: createMemoryHistory({ initialEntries: [at] }),
+  })
+
+  render(
+    <QueryClientProvider
+      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+    >
+      <InApplication>
+        <RouterProvider router={router as never} />
+      </InApplication>
+    </QueryClientProvider>,
+  )
+}
+
+beforeEach(() => {
+  sent = []
+  answers = new Map<string, unknown>([
+    ['/books/documents?page=0', { documents: [invoice], more: false }],
+    ['/books/documents/d-1', invoice],
+    ['/inquiries?about=d-1', [question({ mine: true })]],
+    ['/inquiries?show=open', [question()]],
+  ])
+  signedInAs('tax_adviser')
+  vi.stubGlobal('fetch', (path: string, init?: RequestInit) => {
+    const method = init?.method ?? 'GET'
+
+    if (method !== 'GET') {
+      sent.push({ method, path, body: JSON.parse(String(init?.body)) as unknown })
+
+      return Promise.resolve(new Response(null, { status: 204 }))
+    }
+
+    return Promise.resolve(
+      new Response(JSON.stringify(answers.get(path) ?? {}), {
+        status: answers.has(path) ? 200 : 404,
+      }),
+    )
+  })
+})
+
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+})
+
+describe('the documents of the tax adviser', () => {
+  it('are the issued invoices of the server, each with the questions still open', async () => {
+    open('/belege')
+
+    const row = (await screen.findByRole('row', { name: /RE-2026-0042/ })).textContent
+
+    expect(row).toContain('Familie Berg')
+    expect(row).toContain('2 offen')
+  })
+
+  it('open with their questions, where another is asked', async () => {
+    open('/belege/d-1')
+    expect(await screen.findByRole('heading', { level: 1, name: /RE-2026-0042/ })).toBeTruthy()
+    expect(await screen.findByText('Wofür war das?')).toBeTruthy()
+
+    // Nothing is sent without a text.
+    await userEvent.click(screen.getByRole('button', { name: 'Rückfrage stellen' }))
+    expect(screen.getByText('Es fehlt der Text.')).toBeTruthy()
+    await userEvent.type(screen.getByLabelText('Neue Rückfrage'), 'Und die Anfahrt?')
+    await userEvent.click(screen.getByRole('button', { name: 'Rückfrage stellen' }))
+    await waitFor(() => {
+      expect(sent).toEqual([
+        {
+          method: 'POST',
+          path: '/inquiries',
+          body: { subject: 'document', id: 'd-1', body: 'Und die Anfahrt?' },
+        },
+      ])
+    })
+  })
+
+  it('keep a question half written to its own document', async () => {
+    const queries = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const about = (id: string) => (
+      <QueryClientProvider client={queries}>
+        <InApplication>
+          <InquiryPanel subject="document" id={id} />
+        </InApplication>
+      </QueryClientProvider>
+    )
+
+    answers.set('/inquiries?about=d-2', [])
+
+    const { rerender } = render(about('d-1'))
+
+    await userEvent.type(await screen.findByLabelText('Neue Rückfrage'), 'Und die Anfahrt?')
+    rerender(about('d-2'))
+    await waitFor(() => {
+      expect(screen.getByLabelText<HTMLTextAreaElement>('Neue Rückfrage').value).toBe('')
+    })
+  })
+
+  it('are not shown any more once the customer is restricted', async () => {
+    answers.set('/books/documents/d-1', { ...invoice, recipient: '', restricted: true })
+    open('/belege/d-1')
+    expect(await screen.findByText(/nach einer Löschanfrage gesperrt/)).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'PDF' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'E-Rechnung' })).toBeNull()
+    expect(screen.queryByLabelText('Neue Rückfrage')).toBeNull()
+  })
+
+  it('let whoever asked close a question', async () => {
+    open('/belege/d-1')
+    await userEvent.click(await screen.findByRole('button', { name: 'Als erledigt abschließen' }))
+    await waitFor(() => {
+      expect(sent.map(({ method, path }) => [method, path])).toEqual([
+        ['PUT', '/inquiries/q-1/closed'],
+      ])
+    })
+  })
+})
+
+describe('the questions in the office', () => {
+  it('lead to the document and are answered there or here, and closed by nobody else', async () => {
+    signedInAs('office')
+    open('/rueckfragen')
+
+    const one = within(
+      await screen.findByRole('article', { name: 'Rückfrage von Karla Kanzlei zu RE-2026-0042' }),
+    )
+
+    expect(one.getByRole('link').getAttribute('href')).toBe('/belege/d-1')
+    expect(one.queryByRole('button', { name: 'Als erledigt abschließen' })).toBeNull()
+    await userEvent.type(one.getByLabelText('Antwort'), 'Ein Zählerschrank.')
+    await userEvent.click(one.getByRole('button', { name: 'Antworten' }))
+    await waitFor(() => {
+      expect(sent).toEqual([
+        { method: 'POST', path: '/inquiries/q-1/answers', body: { body: 'Ein Zählerschrank.' } },
+      ])
+    })
+  })
+})
+
+describe('an invoice in the office', () => {
+  it('has a button alone until somebody asks', async () => {
+    signedInAs('office')
+    answers.set('/inquiries?about=d-1', [])
+    open('/rechnung')
+
+    const first = await screen.findByRole('button', { name: 'Rückfrage stellen' })
+
+    expect(screen.queryByLabelText('Neue Rückfrage')).toBeNull()
+    await userEvent.click(first)
+    await userEvent.type(screen.getByLabelText('Neue Rückfrage'), 'Wer war vor Ort?')
+    await userEvent.click(screen.getByRole('button', { name: 'Rückfrage stellen' }))
+    await waitFor(() => {
+      expect(sent.map(({ path }) => path)).toEqual(['/inquiries'])
+    })
+  })
+})
+
+describe('the log of what was shown', () => {
+  it('says who saw what and when, with the way to the document and what was refused', async () => {
+    const entry = (change: Partial<AccessEntry>): AccessEntry => ({
+      id: 'l-1',
+      who: 'Karla Kanzlei',
+      at: '2026-11-05T09:00:00.000Z',
+      path: '/books/documents/d-1/pdf',
+      statusCode: 200,
+      resourceType: 'books',
+      resourceId: 'd-1',
+      ...change,
+    })
+
+    signedInAs('owner')
+    answers.set('/access-log?page=0', {
+      entries: [
+        entry({}),
+        entry({
+          id: 'l-2',
+          who: 'Kurt Kanzlei',
+          at: '2026-11-06T10:30:00.000Z',
+          path: '/journal',
+          resourceType: 'journal',
+          resourceId: null,
+          statusCode: 403,
+        }),
+      ],
+      more: false,
+    })
+    open('/einstellungen/zugriffe')
+
+    const shown = within(await screen.findByRole('row', { name: /Belege, ein Beleg/ }))
+
+    expect(shown.getByRole('link').getAttribute('href')).toBe('/belege/d-1')
+    expect(shown.getByText('gezeigt')).toBeTruthy()
+    expect(shown.getByText('Karla Kanzlei')).toBeTruthy()
+    expect(shown.getByText(/05\.11\.2026, 10:00/)).toBeTruthy()
+    const refused = within(screen.getByRole('row', { name: /Journal/ }))
+
+    expect(refused.getByText('abgelehnt')).toBeTruthy()
+    expect(refused.getByText('Kurt Kanzlei')).toBeTruthy()
+    expect(refused.getByText(/06\.11\.2026, 11:30/)).toBeTruthy()
+  })
+
+  it('is for the owner alone', async () => {
+    signedInAs('office')
+    open('/einstellungen/zugriffe')
+    expect(await screen.findByText('Das Zugriffsprotokoll sieht nur der Inhaber.')).toBeTruthy()
+  })
+})

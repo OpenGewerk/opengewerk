@@ -24,8 +24,8 @@ import { documentToCustomer } from '../notifications/notify.js'
 import { recordPayment } from '../payments/payments.js'
 import { eraseRecords, erasureReason, finishingLeadersOnly } from '../privacy/erasure.js'
 import { ApiModule } from './api.module.js'
+import { type HeldQuery, holdQuery, waitingForProcess } from './test-hold.js'
 import { invoiceable, readyToInvoice } from './test-invoice.js'
-import { type HeldQuery, holdQuery } from './test-hold.js'
 import { testIdentities as identities } from './test-identity.js'
 import { inTheMorningOf } from '../deadlines/test-clock.js'
 
@@ -1288,6 +1288,28 @@ describe('deleting a customer (#845)', () => {
     expect(bank.transactions).toMatchObject([
       { partnerName: null, partnerIban: null, purpose: '', openCents: 0 },
     ])
+  })
+
+  it('lets a question about a document of it wait while it goes, and refuses it then (#326)', async () => {
+    const { customer, invoice } = await vossberg()
+
+    await record(customer).expect(201)
+
+    const stopped = holdQuery((statement) => /delete from inquiries/i.test(statement))
+    const gone = erase(customer).then((answer) => answer)
+
+    await stopped.reached
+
+    const asked = request(app.getHttpServer())
+      .post('/inquiries')
+      .set('x-test-identity', owner)
+      .send({ subject: 'document', id: invoice, body: 'Zahlt Ingrid Vossberg?' })
+      .then((answer) => answer)
+
+    await waitingForProcess(admin, stopped.holder(), asked)
+    stopped.release()
+    expect([(await gone).status, (await asked).status]).toEqual([201, 422])
+    expect((await admin.query('select 1 from inquiries')).rowCount).toBe(0)
   })
 
   it('refuses a customer that something holds or that is not due, and deletes none of those asked for', async () => {

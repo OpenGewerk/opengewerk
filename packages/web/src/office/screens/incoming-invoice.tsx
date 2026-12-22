@@ -48,6 +48,7 @@ import {
 } from '../../session/incoming-invoices.js'
 import { Fact, Facts } from '../layout.js'
 import { incomingChanged, signed, StandOf } from './incoming-invoices.js'
+import { InquiryPanel } from './inquiries.js'
 import { incomingInvoicesUnseen, sentenceOf } from './received-invoices.js'
 
 /**
@@ -338,6 +339,7 @@ function InvoicePage({ invoice }: { readonly invoice: IncomingInvoiceView }) {
           setAsking({ kind: 'take back', payment })
         }}
       />
+      <InquiryPanel subject="incoming_invoice" id={invoice.id} quiet={mayWrite} />
       <Confirm
         open={asking?.kind === 'approve'}
         title={`${kind} ${invoice.number} freigeben?`}

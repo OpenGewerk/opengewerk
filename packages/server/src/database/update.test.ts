@@ -1786,6 +1786,7 @@ describe('the drafts and roles before 0102', () => {
       { key: 'bookkeeping', deletes: false },
       { key: 'office', deletes: true },
       { key: 'owner', deletes: true },
+      { key: 'tax_adviser', deletes: false },
       { key: 'technician', deletes: false },
     ])
 
@@ -1874,6 +1875,7 @@ describe('the roles before 0109', () => {
       { key: 'bookkeeping', reads: false, keeps: false },
       { key: 'office', reads: false, keeps: false },
       { key: 'owner', reads: true, keeps: true },
+      { key: 'tax_adviser', reads: false, keeps: false },
       { key: 'technician', reads: false, keeps: false },
     ])
   })
@@ -1914,6 +1916,7 @@ describe('the articles and roles before 0104', () => {
       { key: 'bookkeeping', books: false },
       { key: 'office', books: true },
       { key: 'owner', books: true },
+      { key: 'tax_adviser', books: false },
       { key: 'technician', books: false },
     ])
 
@@ -2844,6 +2847,7 @@ describe('the roles before 0116', () => {
       { key: 'bookkeeping', reads: false, keeps: false },
       { key: 'office', reads: true, keeps: true },
       { key: 'owner', reads: true, keeps: true },
+      { key: 'tax_adviser', reads: false, keeps: false },
       { key: 'technician', reads: false, keeps: false },
     ])
   })
@@ -2877,6 +2881,7 @@ describe('the roles before 0121', () => {
       { key: 'bookkeeping', onCall: false },
       { key: 'office', onCall: true },
       { key: 'owner', onCall: true },
+      { key: 'tax_adviser', onCall: false },
       { key: 'technician', onCall: true },
     ])
   })
@@ -2987,6 +2992,7 @@ describe('the roles before 0117', () => {
       { key: 'bookkeeping', reads: false, keeps: false },
       { key: 'office', reads: true, keeps: true },
       { key: 'owner', reads: true, keeps: true },
+      { key: 'tax_adviser', reads: false, keeps: false },
       { key: 'technician', reads: false, keeps: false },
     ])
   })
@@ -3158,6 +3164,7 @@ describe('the roles before 0126', () => {
       { key: 'bookkeeping', reads: false, keeps: false },
       { key: 'office', reads: true, keeps: true },
       { key: 'owner', reads: true, keeps: true },
+      { key: 'tax_adviser', reads: false, keeps: false },
       { key: 'technician', reads: false, keeps: false },
     ])
 

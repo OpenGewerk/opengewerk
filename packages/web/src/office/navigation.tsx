@@ -19,6 +19,7 @@ import {
   IdCard,
   Landmark,
   Mail,
+  MessageCircleQuestionMark,
   Package,
   SquareCheck,
   TextAlignStart,
@@ -30,10 +31,11 @@ import {
 } from 'lucide-react'
 import { useMemo } from 'react'
 
+import { useOpenInquiries } from './open-inquiries.js'
 import { absenceOverview, absencesKey } from '../session/absences.js'
 
 import { documentStatusOf, taskStatusOf } from '../app/labels.js'
-import { useMay } from '../app/queries.js'
+import { useBooksOnly, useMay } from '../app/queries.js'
 
 /**
  * What the office offers, in the groups of the canvas: the records a business
@@ -60,6 +62,9 @@ export function useNavigation(): readonly NavigationGroup[] {
   const readsProspects = useMay('prospect.read')
   const keepsAbsences = useMay('absence.write')
   const readsJournal = useMay('journal.read')
+  const booksOnly = useBooksOnly()
+  const asks = useMay('inquiry.write')
+  const questions = useOpenInquiries(asks)
   const readsIncoming = useMay('incoming_invoice.read')
   const readsSites = useMay('site.read')
   const readsInstallations = useMay('installation.read')
@@ -75,7 +80,7 @@ export function useNavigation(): readonly NavigationGroup[] {
     {
       title: 'Stammdaten',
       entries: [
-        { to: '/', label: 'Kunden', icon: Users, also: ['/kunden'] },
+        ...(booksOnly ? [] : [{ to: '/', label: 'Kunden', icon: Users, also: ['/kunden'] }]),
         // The register of appliances of a site and an appliance in it (#303).
         ...(readsSites
           ? [{ to: '/objekte', label: 'Objekte', icon: House, also: ['/geraete'] }]
@@ -116,7 +121,7 @@ export function useNavigation(): readonly NavigationGroup[] {
         ...(readsProspects
           ? [{ to: '/vertrieb', label: 'Vertrieb', icon: Funnel, also: ['/leads'] }]
           : []),
-        { to: '/auftraege', label: 'Aufträge', icon: Calendar },
+        ...(booksOnly ? [] : [{ to: '/auftraege', label: 'Aufträge', icon: Calendar }]),
         // Who goes where when (#290), for whoever plans the jobs.
         ...(plans ? [{ to: '/plantafel', label: 'Plantafel', icon: CalendarRange }] : []),
         ...(readsDocuments
@@ -207,6 +212,8 @@ export function useNavigation(): readonly NavigationGroup[] {
     {
       title: 'Buchhaltung',
       entries: [
+        // The issued invoices alone, for whoever reads no other document (#326).
+        ...(booksOnly ? [{ to: '/belege', label: 'Belege', icon: File }] : []),
         ...(readsJournal ? [{ to: '/buchungen', label: 'Journal', icon: BookOpen }] : []),
         // The bank account (#333), for whoever keeps the books.
         ...(readsJournal ? [{ to: '/bankkonto', label: 'Bank', icon: Landmark }] : []),
@@ -232,6 +239,25 @@ export function useNavigation(): readonly NavigationGroup[] {
         ...(readsJournal ? [{ to: '/euer', label: 'EÜR', icon: Euro }] : []),
         // The monthly business analysis (#343).
         ...(readsJournal ? [{ to: '/bwa', label: 'BWA', icon: Euro }] : []),
+        // The questions about documents (#326), with those that wait for an answer.
+        ...(asks
+          ? [
+              {
+                to: '/rueckfragen',
+                label: 'Rückfragen',
+                icon: MessageCircleQuestionMark,
+                ...(questions > 0
+                  ? {
+                      badge: {
+                        value: questions,
+                        tone: 'waiting' as const,
+                        spoken: questions === 1 ? 'eine offen' : `${String(questions)} offen`,
+                      },
+                    }
+                  : {}),
+              },
+            ]
+          : []),
       ],
     },
   ]

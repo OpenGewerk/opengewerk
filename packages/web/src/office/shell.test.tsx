@@ -200,6 +200,7 @@ describe('the navigation of the office', () => {
       'Umsatzsteuer',
       'EÜR',
       'BWA',
+      'Rückfragen',
       ...foot,
       'Einstellungen',
     ])
@@ -234,6 +235,7 @@ describe('the navigation of the office', () => {
       'Offene Posten',
       'Kassenbuch',
       'Mahnwesen',
+      'Rückfragen',
       ...foot,
       'Einstellungen',
     ])
@@ -277,8 +279,41 @@ describe('the navigation of the office', () => {
       'Arbeit',
       'Aufträge',
       'Aufgaben',
-      ...foot,
+      // Without the right to exchange anything there is nothing to say of it (#326).
     ])
+  })
+
+  it('leaves the tax adviser the books, and nothing of an exchange they have no part in (#326)', async () => {
+    signedInAs('tax_adviser')
+    await mount('/auftraege')
+
+    const nav = screen.getByRole('navigation', { name: 'Hauptbereiche' })
+
+    await within(nav).findByRole('link', { name: 'Journal' })
+    expect(listed(nav)).toEqual([
+      'Buchhaltung',
+      'Belege',
+      'Journal',
+      'Bank',
+      'Eingangsrechnungen',
+      'Offene Posten',
+      'Kassenbuch',
+      'Mahnwesen',
+      'Umsatzsteuer',
+      'EÜR',
+      'BWA',
+      'Rückfragen',
+    ])
+  })
+
+  it('counts the questions that wait for an answer beside "Rückfragen" (#326)', async () => {
+    answers.set('/inquiries?show=open', [
+      { id: 'q-1', state: 'open', mine: false },
+      { id: 'q-2', state: 'open', mine: true },
+      { id: 'q-3', state: 'answered', mine: false },
+    ])
+    await mount()
+    expect(await screen.findByRole('link', { name: 'Rückfragen, eine offen' })).toBeTruthy()
   })
 
   it.each([

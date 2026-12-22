@@ -9,6 +9,14 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Hinzugefügt
 
+- Zugang für die Steuerkanzlei (#326). Die neue Rolle „Steuerberater“ liest ausgestellte Rechnungen mit PDF und
+  E-Rechnung, Eingangsrechnungen, Journal, Bank, offene Posten, Kassenbuch und Auswertungen und ändert nichts davon.
+  Bisher musste der Betrieb der Kanzlei alles schicken oder ihr einen Zugang mit viel zu vielen Rechten geben. Zu einem
+  Beleg stellt sie eine Rückfrage, die das Büro unter „Rückfragen“ oder am Beleg beantwortet. Auf ihrem Rechner liegt
+  nichts vom Betrieb, jede Abfrage geht an den Server, und der Inhaber sieht sie unter „Einstellungen“,
+  „Zugriffsprotokoll“. Eingeladen wird sie unter „Zugänge“, ein zweiter Faktor ist Pflicht. Einschränkung: Auf einen
+  Zeitraum, etwa ein Geschäftsjahr, lässt sich der Zugang noch nicht begrenzen. Die Migration 0207 bringt drei Tabellen
+  und gibt die Rolle bestehenden Betrieben.
 - Metallzuschlag nach der Zuschlagsstaffel eines DATANORM-Katalogs (#798). Viele Artikel von Siemens, Schneider und
   anderen Herstellern tragen ihr Metall nicht als Basis und Gewicht, sondern als Staffel in den Z-Sätzen: für einen
   Metallpreis von bis einen Betrag je Preiseinheit. Bisher zählte die Vorschau sie nur, und diese Artikel bekamen

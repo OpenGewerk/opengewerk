@@ -9,6 +9,7 @@ import { BrandMark } from '../components/brand-mark.js'
 import { ThemeSwitch } from '../components/theme-switch.js'
 import { useTheme } from '../components/theme.js'
 import { sinceThen } from '../format.js'
+import { useExchanges } from '../session/queries.js'
 import { useWho } from '../session/who.js'
 import { exchangeRefusal, noConnection, outdatedBuild } from '../sync/client.js'
 import { useSyncStatus } from '../sync/provider.js'
@@ -69,29 +70,36 @@ const syncPath = '/konflikte'
  * navigation.
  */
 function useFoot(own: readonly NavigationEntry[]): readonly NavigationEntry[] {
-  const { conflicts } = useSyncStatus()
+  const { conflicts, pending } = useSyncStatus()
   const settings = useSettingsEntries()
+  const exchanges = useExchanges() || pending > 0 || conflicts.length > 0
 
   return [
     // Quiet like the two after them, whatever the application said: the foot
     // is the part that stands back behind the work.
     ...own.map((entry) => ({ ...entry, quiet: true })),
-    {
-      to: syncPath,
-      label: 'Abgleich',
-      icon: RefreshCw,
-      quiet: true,
-      ...(conflicts.length > 0
-        ? {
-            badge: {
-              value: conflicts.length,
-              tone: 'conflict' as const,
-              spoken:
-                conflicts.length === 1 ? 'ein Konflikt' : `${String(conflicts.length)} Konflikte`,
-            },
-          }
-        : {}),
-    },
+    ...(exchanges
+      ? [
+          {
+            to: syncPath,
+            label: 'Abgleich',
+            icon: RefreshCw,
+            quiet: true,
+            ...(conflicts.length > 0
+              ? {
+                  badge: {
+                    value: conflicts.length,
+                    tone: 'conflict' as const,
+                    spoken:
+                      conflicts.length === 1
+                        ? 'ein Konflikt'
+                        : `${String(conflicts.length)} Konflikte`,
+                  },
+                }
+              : {}),
+          },
+        ]
+      : []),
     ...(settings.length > 0
       ? [{ to: '/einstellungen', label: 'Einstellungen', icon: Settings, quiet: true }]
       : []),

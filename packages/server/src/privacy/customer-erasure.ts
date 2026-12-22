@@ -410,6 +410,21 @@ export async function emptyCustomer(
     'document_instruction_choices',
     sql`delete from document_instruction_choices where document_id in ${documentsOf} returning id`,
   )
+  // What was asked about a document of the customer and answered (#326). Held
+  // first, as an answer holds its question: one that is on its way waits, and
+  // finds the question gone.
+  await tx.execute(
+    sql`select id from inquiries where document_id in ${documentsOf} order by id for update`,
+  )
+  await take(
+    'inquiry_answers',
+    sql`delete from inquiry_answers where inquiry_id in
+          (select id from inquiries where document_id in ${documentsOf}) returning id`,
+  )
+  await take(
+    'inquiries',
+    sql`delete from inquiries where document_id in ${documentsOf} returning id`,
+  )
   await take(
     'document_snapshots',
     sql`delete from document_snapshots where document_id in ${documentsOf} returning id`,

@@ -17,6 +17,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate } from '@tanstack/react-router'
 import { type FormEvent, useState } from 'react'
 
+import { CustomerLink } from '../customer-link.js'
 import { useMay } from '../../app/queries.js'
 import {
   customerDunningMode,
@@ -51,11 +52,7 @@ function invoiceLink(invoice: OpenInvoice) {
 }
 
 function customerLink(invoice: OpenInvoice) {
-  return (
-    <Link to={`/kunden/${invoice.customerId}`} className="text-ink no-underline">
-      {invoice.customerName}
-    </Link>
-  )
+  return <CustomerLink id={invoice.customerId} name={invoice.customerName} />
 }
 
 /** How far an invoice got, in the words of the board "Mahnwesen, Vorschlag". */

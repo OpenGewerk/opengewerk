@@ -65,6 +65,7 @@ export const roleLabel: Readonly<Record<RoleKey, string>> = {
   office: 'Büro',
   technician: 'Monteur',
   bookkeeping: 'Buchhaltung',
+  tax_adviser: 'Steuerberater',
 }
 
 /**

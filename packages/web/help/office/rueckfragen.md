@@ -1,0 +1,15 @@
+# Rückfragen
+
+Hier stehen Fragen zu Belegen und die Antworten darauf, zum Beispiel von der Steuerkanzlei. Beide sehen dasselbe, und jede Frage hängt an ihrem Beleg.
+
+## Schritt für Schritt
+
+1. Auf die Nummer klicken, um den Beleg zu sehen, um den es geht.
+2. Unter „Antwort“ schreiben und auf „Antworten“ klicken. Die Frage steht danach auf „Beantwortet“.
+3. Wer gefragt hat, schließt die Frage mit „Als erledigt abschließen“, bei der Kanzlei auch eine Kollegin. Fehlt noch etwas, öffnet ein Nachtrag sie wieder.
+
+## Gut zu wissen
+
+- Die Zahl neben „Rückfragen“ im Menü zeigt, wie viele auf eine Antwort warten.
+- Gestellt wird eine Rückfrage am Beleg selbst: an einer ausgestellten Rechnung oder an einer [Eingangsrechnung](/eingangsrechnungen).
+- Eine abgeschlossene Frage bleibt stehen, zu sehen mit „Auch erledigte“. Wird die Rechnung eines Kunden nach dem Löschkonzept gelöscht, gehen ihre Fragen mit.
