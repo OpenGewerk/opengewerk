@@ -1,0 +1,43 @@
+import { Button } from '@opengewerk/platform-web'
+import { NoteBox } from '@opengewerk/platform-web/office'
+import { isRefusedForGood } from '@opengewerk/platform-web/sync'
+import type { UseQueryResult } from '@tanstack/react-query'
+import { TriangleAlert } from 'lucide-react'
+
+/**
+ * Whether a screen has nothing to show of what it asked for: it never came, or
+ * the server says no to it now. One that only failed this time leaves what was
+ * read before, and with it whatever somebody is typing.
+ */
+export function missing(asked: Pick<UseQueryResult, 'data' | 'isError' | 'error'>): boolean {
+  return asked.isError && (asked.data === undefined || isRefusedForGood(asked.error))
+}
+
+/** Said above what was read before, where reading it anew failed, with a way to ask again. */
+export function FromBefore({
+  asked,
+}: {
+  readonly asked: Pick<UseQueryResult, 'isError' | 'isFetching' | 'refetch'>
+}) {
+  return asked.isError ? (
+    <div role="status">
+      <NoteBox
+        tone="waiting"
+        icon={TriangleAlert}
+        action={
+          <Button
+            size="small"
+            disabled={asked.isFetching}
+            onClick={() => {
+              void asked.refetch()
+            }}
+          >
+            Noch einmal laden
+          </Button>
+        }
+      >
+        Der neue Stand ließ sich nicht laden. Hier steht, was zuletzt geladen wurde.
+      </NoteBox>
+    </div>
+  ) : null
+}
