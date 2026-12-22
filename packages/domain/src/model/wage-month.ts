@@ -1067,7 +1067,10 @@ export function awayDaysOf(
     // the place reached last before midnight, and where that is at home, of the last place of
     // work abroad (section 9 (4a) sentence 5 EStG). So is the day of the journey back, also
     // with a job at home on it. A day with no entry between two nights is where somebody was.
-    const elsewhere = [place, wokeAt, ...spans.keys()].some(
+    // Beside a night away it is all of the day by the clock, whichever day the hours count for.
+    const reached =
+      stay === 'none' ? [] : day.there.flatMap((part) => part.stops.map((stop) => stop.siteId))
+    const elsewhere = [place, wokeAt, ...spans.keys(), ...reached].some(
       (site) => site !== null && abroad.has(site),
     )
     const allowanceCents = limited || elsewhere ? 0 : mealOn(on, stay === 'whole' || whole)

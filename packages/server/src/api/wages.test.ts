@@ -367,6 +367,9 @@ describe('the wages of a month', () => {
       expect(answered).toBe(false)
       await client.query('commit')
       expect((await night)['message']).toBe('Diese Person gibt es hier nicht.')
+      expect(
+        (await admin.query("select 1 from nights_away where night_of = '2026-06-20'")).rowCount,
+      ).toBe(0)
     } finally {
       // Nothing to take back once it is committed, and a lock left behind otherwise.
       await client.query('rollback')
