@@ -94,6 +94,7 @@ const auditParts: Readonly<Record<string, readonly AuditPart[]>> = {
   supplier_articles: [
     { table: 'purchase_prices', column: 'supplier_article_id' },
     { table: 'supplier_article_metals', column: 'supplier_article_id' },
+    { table: 'supplier_article_metal_scales', column: 'supplier_article_id' },
   ],
   sites: [
     { table: 'contacts', column: 'site_id' },
@@ -250,8 +251,10 @@ const titleFieldsByTable: Readonly<Record<string, readonly string[]>> = {
   article_price_origins: ['basis_points'],
   selling_price_runs: ['from_day'],
   article_markups: ['basis_points'],
-  // A metal by its name, its price by the day it begins (#462).
+  // A metal by its name, its price by the day it begins (#462), and a line of
+  // a surcharge table by the metal price it begins at (#798).
   supplier_article_metals: ['metal'],
+  supplier_article_metal_scales: ['metal', 'from_euros'],
   supplier_metal_prices: ['metal', 'valid_from'],
   article_imports: ['supplier_id'],
   // A person by their name, a working time by the day it begins, a

@@ -331,25 +331,41 @@ export function planImport(
   }
 
   /** The prices of one article from one supplier; says whether any is new. */
+  /**
+   * Whether the supplier sells an article in another unit than the business
+   * counts it in. Its prices stay then, and so do its metals: the copper of a
+   * ring would stand for every metre.
+   */
+  const inAnotherUnit = (
+    article: { readonly number: string; readonly unit: LineUnit },
+    entry: CatalogueArticle,
+    offered: readonly Offered[],
+    where: { readonly file: string; readonly line: number },
+  ): boolean => {
+    const { metals, unit } = entry
+
+    if (unit === article.unit || (offered.length === 0 && metals.size === 0)) {
+      return false
+    }
+
+    problems.push({
+      ...where,
+      reason:
+        `${article.number} hat bei Ihnen die Einheit ${unitWords[article.unit]}, der Katalog ` +
+        `verkauft den Artikel in ${unitWords[unit]}. Seine Preise und Metallangaben bleiben, ` +
+        'wie sie sind.',
+    })
+
+    return true
+  }
+
   const offerPrices = (
     article: { readonly id: string; readonly number: string; readonly unit: LineUnit },
     linkId: string,
     offered: readonly Offered[],
-    unit: LineUnit | null,
     where: { readonly file: string; readonly line: number },
   ): boolean => {
     if (offered.length === 0) {
-      return false
-    }
-
-    if (unit !== null && unit !== article.unit) {
-      problems.push({
-        ...where,
-        reason:
-          `${article.number} hat bei Ihnen die Einheit ${unitWords[article.unit]}, der Katalog ` +
-          `verkauft den Artikel in ${unitWords[unit]}. Seine Preise bleiben, wie sie sind.`,
-      })
-
       return false
     }
 
@@ -515,10 +531,11 @@ export function planImport(
     const held = link === undefined ? undefined : holdings.articles.get(link.articleId)
 
     if (link !== undefined && held !== undefined) {
-      const changedPrices = offerPrices(held, link.id, offered, entry.unit, where)
+      const another = inAnotherUnit(held, entry, offered, where)
+      const changedPrices = !another && offerPrices(held, link.id, offered, where)
       const sellingPrice = followPurchase(held, link.id, link.main, where)
       const changedGroup = discountGroup !== null && discountGroup !== link.discountGroup
-      const metalChanges = [...entry.metals]
+      const metalChanges = [...(another ? [] : entry.metals)]
         .filter(([metal, content]) => !sameMetal(link.metals.get(metal), content))
         .map(([metal, content]) => ({ linkId: link.id, metal, content }))
 
@@ -554,15 +571,21 @@ export function planImport(
     if (found !== undefined && !sold.has(found.id)) {
       const linkId = options.newId()
 
+      const another = inAnotherUnit(found, entry, offered, where)
+
       sold.add(found.id)
       links.push({
         id: linkId,
         articleId: found.id,
         supplierNumber: entry.number,
         discountGroup,
-        metals: linkMetals(entry.metals),
+        metals: another ? [] : linkMetals(entry.metals),
       })
-      offerPrices(found, linkId, offered, entry.unit, where)
+
+      if (!another) {
+        offerPrices(found, linkId, offered, where)
+      }
+
       // The main supplier where the article has none yet.
       const sellingPrice = followPurchase(found, linkId, !found.supplied, where)
       counts.linked += 1
@@ -618,7 +641,7 @@ export function planImport(
       discountGroup,
       metals: linkMetals(entry.metals),
     })
-    offerPrices(article, linkId, offered, null, where)
+    offerPrices(article, linkId, offered, where)
     const sellingPrice = followPurchase(article, linkId, true, where)
     counts.created += 1
 
@@ -669,7 +692,7 @@ export function planImport(
       { kind: change.kind, cents: change.cents, priceBase: previous?.priceBase ?? 1 },
     ]
 
-    const changedPrices = offerPrices(held, link.id, offered, null, where)
+    const changedPrices = offerPrices(held, link.id, offered, where)
     const sellingPrice = followPurchase(held, link.id, link.main, where)
 
     if (changedPrices || sellingPrice !== null) {

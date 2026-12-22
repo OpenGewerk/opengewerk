@@ -368,6 +368,21 @@ describe('the price a line takes on a day', () => {
     })
     // 152.000 € for 100 kg, 1 kg in 1000 pieces: 1 g, 1,52 € a piece.
     expect(await lineCents('1003', '2021-06-01')).toBe(45_152)
+
+    // Bounds for 100 kg and amounts for 100 pieces: at 1.500 € for 100 kg it
+    // is 5,00 €, 5 cents a piece.
+    await admin.query(
+      `insert into supplier_article_metal_scales
+         (tenant_id, supplier_article_id, metal, kilograms, per, from_euros, to_euros, cents)
+         values ($1, $2, 'brass', 100, 100, 1000, 2000, 500)`,
+      [north.id, link],
+    )
+    await send('post', `/suppliers/${wholesaler}/metal-prices`, {
+      metal: 'brass',
+      validFrom: '2021-01-01',
+      priceCents: 150_000,
+    })
+    expect(await lineCents('1003', '2021-06-01')).toBe(45_157)
   })
 
   it('names the surcharge beside the purchase price, for the office only', async () => {

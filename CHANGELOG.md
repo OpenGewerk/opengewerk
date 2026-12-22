@@ -18,7 +18,8 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   Prozent übernimmt der Import weiter nicht, weil nicht belegt ist, worauf sich der Prozentsatz bezieht
   (#1354); die Vorschau zählt sie. Die Artikelseite zeigt die Staffel noch nicht. Basis und Gewicht, die das Büro für dasselbe
   Metall einträgt, gehen ihr vor, bis der nächste Import das Metall neu schreibt. Der Metallpreis gilt auch für
-  Silber je 100 kg, also das Hundertfache des Preises je Kilogramm. Die Migration 0205 bringt eine Tabelle.
+  Silber je 100 kg, also das Hundertfache des Preises je Kilogramm. Eine Staffel mit mehr als 1.000 Zeilen übernimmt
+  der Import nicht. Die Migration 0205 bringt eine Tabelle.
 - Kontoauszug einlesen und Umsätze buchen (#333). Unter „Buchhaltung“, „Bank“ liest das Büro den Kontoauszug im Format
   CAMT ein, wie ihn die Bank im Online-Banking anbietet. Zu jedem Umsatz schlägt OpenGewerk vor, wohin er gehört: zu
   einer offenen Rechnung, auch abzüglich Skonto, zu einer Eingangsrechnung, zu einer Zahlung, die schon von Hand erfasst
@@ -458,6 +459,11 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Behoben
 
+- Ein DATANORM-Import übernimmt keine Metallangaben mehr, wenn der Betrieb den Artikel in einer anderen Einheit zählt
+  als der Großhändler (#1371). Das Kupfer eines Rings stand sonst am Artikel in Metern, und eine Position rechnete
+  den Zuschlag eines Rings auf jeden Meter. Die Vorschau sagt, dass Preise und Metallangaben bleiben, wie sie sind.
+  Was ein früherer Import so eingetragen hat, bleibt stehen: Bei Artikeln mit abweichender Einheit bitte Basis und
+  Gewicht am Artikel prüfen.
 - Ein halber Tag Urlaub und ein halber Tag Krankheit am selben Tag nehmen im Zeitkonto jetzt den ganzen Tag vom Soll (#348).
   Bisher zählte nur einer der beiden, und es fehlten vier Stunden.
 - „Einstellungen“, „Steuern“ zeigt das Feld für die Sondervorauszahlung jetzt nach der Liste der Voranmeldungen (#1348).

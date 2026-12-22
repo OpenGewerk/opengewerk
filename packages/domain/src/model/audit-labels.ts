@@ -838,6 +838,18 @@ export const auditTables: Readonly<Record<string, AuditTableWords>> = {
       grams_per_thousand: 'Metallgewicht in Gramm je 1000 Einheiten',
     },
   },
+  supplier_article_metal_scales: {
+    label: 'Zeile einer Zuschlagsstaffel',
+    fields: {
+      supplier_article_id: 'Artikel eines Lieferanten',
+      metal: 'Metall',
+      kilograms: 'Metallpreis je so viele Kilogramm',
+      per: 'Metallzuschlag je so viele Einheiten',
+      from_euros: 'Metallpreis ab, in Euro',
+      to_euros: 'Metallpreis unter, in Euro',
+      cents: 'Metallzuschlag in Cent',
+    },
+  },
   people: {
     label: 'Akte',
     fields: {

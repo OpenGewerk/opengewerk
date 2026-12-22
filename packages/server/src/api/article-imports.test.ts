@@ -1638,6 +1638,16 @@ describe('an import from DATANORM', () => {
     expect(await held()).toEqual([{ kind: 'weight', figures: '1/2560' }])
     await delivered('051026', 'Z;N;6200003;1;3;AG;3;1400;1500;1600;1000;')
     expect(await held()).toEqual([{ kind: 'table', figures: '1500/1600/1400' }])
+    // Entered by hand, base and weight stand before the table, until the next one comes.
+    await admin.query(
+      `insert into supplier_article_metals
+         (tenant_id, supplier_article_id, metal, base_euros, grams_per_thousand)
+         select tenant_id, id, 'silver', 1, 2560
+           from supplier_articles where supplier_id = $1 and supplier_number = '6200003'`,
+      [hansa],
+    )
+    await delivered('061026', 'Z;N;6200003;1;3;AG;3;1400;1500;1600;1000;')
+    expect(await held()).toEqual([{ kind: 'table', figures: '1500/1600/1400' }])
   })
 
   it('leaves the texts of the articles of the business as they are', async () => {

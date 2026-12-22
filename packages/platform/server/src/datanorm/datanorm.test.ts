@@ -250,6 +250,7 @@ describe('a record of DATANORM 4', () => {
     // Another mass, bounds the wrong way round, another kind, an amount too long or with a comma.
     for (const line of [
       'Z;N;2001402;46;3;CU;3;082;525;575;100;',
+      'Z;N;2001402;46;3;CU;3;082;525;575;constructor;',
       'Z;N;2001402;46;3;CU;3;082;575;525;10;',
       'Z;N;2001402;46;3;CU;2;082;525;575;10;',
       'Z;N;2001402;46;3;CU;3;12345678;525;575;10;',
@@ -491,6 +492,49 @@ describe('a delivery read into a catalogue', () => {
         ['silver', 1],
       ]),
     )
+  })
+
+  it('reads a surcharge table of a thousand lines, and none that is longer (#798)', () => {
+    const tableOf = (lines: number) =>
+      readDelivery([
+        {
+          name: 'DATANORM.001',
+          bytes: cp850([
+            header('010926'),
+            'A;N;2001402;00;Schütz 3RT2015;7 A;1;0;Stck;9000;RG10;042;;',
+            ...Array.from(
+              { length: lines },
+              (_, at) =>
+                `Z;N;2001402;${String(at)};3;AG;3;1327;${String(at)};${String(at + 1)};1000;`,
+            ),
+          ]),
+        },
+      ]).catalogue
+
+    expect(tableOf(1_000).articles.get('2001402')?.metals.get('silver')).toMatchObject({
+      steps: { length: 1_000 },
+    })
+    expect(tableOf(1_001).articles.get('2001402')?.metals).toEqual(new Map())
+    expect(tableOf(1_001).metalTables).toEqual(new Map([['silver', 1]]))
+  })
+
+  it('takes a surcharge table before the copper of the second record (#798)', () => {
+    const { catalogue } = readDelivery([
+      {
+        name: 'DATANORM.001',
+        bytes: cp850([
+          header('010926'),
+          'A;N;1001009;00;KAB+LTG H05V-U 1 SW;;1;2;mtr;1418;RG10;104;;',
+          'B;N;1001009;H05VU1SW;; ;1;150;96; ; ;1040;0;0; ; ;',
+          'Z;N;1001009;1;3;CU;3;317;525;575;10;',
+        ]),
+      },
+    ])
+
+    expect(catalogue.articles.get('1001009')?.metals.get('copper')).toMatchObject({
+      kilograms: 100,
+      steps: [{ cents: 317 }],
+    })
   })
 
   it('reads no line of a file in another version of DATANORM', () => {
