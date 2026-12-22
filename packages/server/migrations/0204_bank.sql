@@ -33,6 +33,7 @@ CREATE TABLE "bank_links" (
 	"allocation_id" uuid,
 	"incoming_payment_id" uuid,
 	"journal_entry_id" uuid,
+	"cash_entry_id" uuid,
 	"made" boolean NOT NULL,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
@@ -43,7 +44,8 @@ CREATE TABLE "bank_links" (
 	"change_sequence" bigint DEFAULT 0 NOT NULL,
 	CONSTRAINT "bank_links_tenant_id_key" UNIQUE("tenant_id","id"),
 	CONSTRAINT "bank_links_to_one" CHECK (num_nonnulls("bank_links"."payment_id", "bank_links"."allocation_id", "bank_links"."incoming_payment_id", "bank_links"."journal_entry_id") = 1),
-	CONSTRAINT "bank_links_amount" CHECK ("bank_links"."amount_cents" <> 0)
+	CONSTRAINT "bank_links_amount" CHECK ("bank_links"."amount_cents" <> 0),
+	CONSTRAINT "bank_links_cash_by_booking" CHECK ("bank_links"."cash_entry_id" is null or "bank_links"."journal_entry_id" is not null)
 );
 --> statement-breakpoint
 ALTER TABLE "bank_links" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint
@@ -92,6 +94,7 @@ CREATE TABLE "bank_transactions" (
 	"account_id" uuid NOT NULL,
 	"statement_id" uuid NOT NULL,
 	"key" text NOT NULL,
+	"entry_key" text,
 	"booked_on" date NOT NULL,
 	"value_on" date,
 	"amount_cents" integer NOT NULL,
@@ -119,6 +122,7 @@ ALTER TABLE "bank_links" ADD CONSTRAINT "bank_links_to_a_payment_here" FOREIGN K
 ALTER TABLE "bank_links" ADD CONSTRAINT "bank_links_to_a_refund_here" FOREIGN KEY ("tenant_id","allocation_id") REFERENCES "public"."payment_allocations"("tenant_id","id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "bank_links" ADD CONSTRAINT "bank_links_to_an_incoming_payment_here" FOREIGN KEY ("tenant_id","incoming_payment_id") REFERENCES "public"."incoming_payments"("tenant_id","id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "bank_links" ADD CONSTRAINT "bank_links_to_a_booking_here" FOREIGN KEY ("tenant_id","journal_entry_id") REFERENCES "public"."journal_entries"("tenant_id","id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "bank_links" ADD CONSTRAINT "bank_links_to_a_cash_entry_here" FOREIGN KEY ("tenant_id","cash_entry_id") REFERENCES "public"."cash_entries"("tenant_id","id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "bank_rules" ADD CONSTRAINT "bank_rules_tenant_id_tenants_id_fk" FOREIGN KEY ("tenant_id") REFERENCES "public"."tenants"("id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "bank_statements" ADD CONSTRAINT "bank_statements_tenant_id_tenants_id_fk" FOREIGN KEY ("tenant_id") REFERENCES "public"."tenants"("id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "bank_statements" ADD CONSTRAINT "bank_statements_file_in_tenant" FOREIGN KEY ("tenant_id","file_sha256") REFERENCES "public"."files"("tenant_id","sha256") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
@@ -131,8 +135,10 @@ CREATE UNIQUE INDEX "bank_links_refund_once" ON "bank_links" USING btree ("tenan
 CREATE UNIQUE INDEX "bank_links_incoming_once" ON "bank_links" USING btree ("tenant_id","incoming_payment_id");--> statement-breakpoint
 CREATE UNIQUE INDEX "bank_links_booking_once" ON "bank_links" USING btree ("tenant_id","journal_entry_id");--> statement-breakpoint
 CREATE INDEX "bank_links_by_transaction" ON "bank_links" USING btree ("tenant_id","transaction_id");--> statement-breakpoint
+CREATE INDEX "bank_links_by_cash_entry" ON "bank_links" USING btree ("tenant_id","cash_entry_id");--> statement-breakpoint
 CREATE UNIQUE INDEX "bank_rules_once" ON "bank_rules" USING btree ("tenant_id","direction","contains");--> statement-breakpoint
 CREATE INDEX "bank_transactions_by_day" ON "bank_transactions" USING btree ("tenant_id","booked_on");--> statement-breakpoint
+CREATE INDEX "bank_transactions_by_entry" ON "bank_transactions" USING btree ("tenant_id","account_id","entry_key");--> statement-breakpoint
 CREATE POLICY "tenant_isolation" ON "bank_accounts" AS PERMISSIVE FOR ALL TO "opengewerk_app" USING ("bank_accounts"."tenant_id" = nullif(current_setting('app.tenant_id', true), '')::uuid) WITH CHECK ("bank_accounts"."tenant_id" = nullif(current_setting('app.tenant_id', true), '')::uuid);--> statement-breakpoint
 CREATE POLICY "tenant_isolation" ON "bank_links" AS PERMISSIVE FOR ALL TO "opengewerk_app" USING ("bank_links"."tenant_id" = nullif(current_setting('app.tenant_id', true), '')::uuid) WITH CHECK ("bank_links"."tenant_id" = nullif(current_setting('app.tenant_id', true), '')::uuid);--> statement-breakpoint
 CREATE POLICY "tenant_isolation" ON "bank_rules" AS PERMISSIVE FOR ALL TO "opengewerk_app" USING ("bank_rules"."tenant_id" = nullif(current_setting('app.tenant_id', true), '')::uuid) WITH CHECK ("bank_rules"."tenant_id" = nullif(current_setting('app.tenant_id', true), '')::uuid);--> statement-breakpoint

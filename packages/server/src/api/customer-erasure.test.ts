@@ -1261,6 +1261,24 @@ describe('deleting a customer (#845)', () => {
          values ('${north}', '${transaction}', 5000, false, '${payment}');`,
     )
 
+    // One of which the bank knows the refund alone, the payment came in cash.
+    const [repaid, refund, out] = [
+      newId<'payment'>(),
+      newId<'payment-allocation'>(),
+      newId<'bank-transaction'>(),
+    ]
+
+    await admin.query(
+      `insert into payments (id, tenant_id, customer_id, amount_cents, received_on, journal)
+         values ('${repaid}', '${north}', '${customer}', 3000, '2019-02-01', 'outside');
+       insert into payment_allocations (id, tenant_id, payment_id, kind, amount_cents, allocated_on)
+         values ('${refund}', '${north}', '${repaid}', 'refund', 3000, '2019-02-02');
+       insert into bank_transactions (id, tenant_id, account_id, statement_id, key, booked_on, amount_cents, partner_name, partner_iban, purpose)
+         values ('${out}', '${north}', '${account}', '${statement}', '${'d'.repeat(64)}', '2019-02-02', -3000, 'Karla Vossberg', 'DE89370400440532013000', 'Zurück an Vossberg');
+       insert into bank_links (tenant_id, transaction_id, amount_cents, made, allocation_id)
+         values ('${north}', '${out}', -3000, false, '${refund}');`,
+    )
+
     const read = async () =>
       (
         await request(app.getHttpServer())
@@ -1275,6 +1293,7 @@ describe('deleting a customer (#845)', () => {
         partnerIban: 'DE89370400440532013000',
         purpose: 'Anzahlung Vossberg',
       },
+      { partnerName: 'Karla Vossberg', purpose: 'Zurück an Vossberg' },
     ])
     await record(customer).expect(201)
 
@@ -1286,6 +1305,7 @@ describe('deleting a customer (#845)', () => {
 
     expect(bank.openTotal).toBe(0)
     expect(bank.transactions).toMatchObject([
+      { partnerName: null, partnerIban: null, purpose: '', openCents: 0 },
       { partnerName: null, partnerIban: null, purpose: '', openCents: 0 },
     ])
   })

@@ -42,8 +42,8 @@ import { sentenceOf } from './received-invoices.js'
  * the canvas.
  */
 
-/** A proposal in words: what it books, without why. */
-export function proposalText(proposal: BankProposal): string {
+/** A proposal in words: what it books, without why. A supplier pays as well, a credit note of theirs. */
+export function proposalText(proposal: BankProposal, amountCents: number): string {
   switch (proposal.kind) {
     case 'recorded':
       return `${proposal.recorded.label}, schon gebucht`
@@ -56,7 +56,7 @@ export function proposalText(proposal: BankProposal): string {
       return `Zahlung von ${proposal.customerName}: ${shares.join('; ')}${proposal.restCents === 0 ? '' : `; Guthaben ${euros(proposal.restCents)}`}`
     }
     case 'payables':
-      return `Zahlung an ${proposal.supplierName}: ${proposal.payments
+      return `${amountCents > 0 ? 'Gutschrift von' : 'Zahlung an'} ${proposal.supplierName}: ${proposal.payments
         .map(
           (payment) =>
             `${payment.number} ${euros(payment.amountCents)}${payment.discountCents === 0 ? '' : `, Skonto ${euros(payment.discountCents)}`}`,
@@ -375,7 +375,7 @@ function Transaction({
               className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-control border border-line bg-surface-sunken px-3 py-2"
             >
               <p className="m-0 min-w-0 text-[13px]">
-                {proposalText(proposal)}
+                {proposalText(proposal, row.amountCents)}
                 <span
                   className={`block text-[12px] ${proposal.exact ? 'text-ink-muted' : 'text-waiting'}`}
                 >

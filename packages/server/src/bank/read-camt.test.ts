@@ -42,6 +42,8 @@ describe('a statement', () => {
               purpose: (came.purpose?.match(/.{1,35}/gsu) ?? []).join(' ').replace(/ +/g, ' '),
               reference: null,
               occurrence: 1,
+              entry: null,
+              statement: 1,
             },
             {
               bookedOn: '2026-11-21',
@@ -53,6 +55,8 @@ describe('a statement', () => {
               purpose: 'Buchung der Bank',
               reference: null,
               occurrence: 1,
+              entry: null,
+              statement: 1,
             },
           ],
         },
@@ -139,6 +143,41 @@ describe('a statement', () => {
     expect(readStatements(bytes(text))[0]?.transactions).toHaveLength(8_000)
   })
 
+  it('knows what is a part of the same entry, whether it is told as one or in parts', () => {
+    const batch = { on: '2026-11-20', cents: 30_000, reference: 'S-1' }
+    const parts = [
+      { cents: 10_000, name: 'Berg' },
+      { cents: 20_000, name: 'Lang' },
+    ]
+    const entries = (each: readonly CamtEntry[]) => read(each).map((row) => row.entry)
+    const [whole] = entries([batch])
+
+    expect(whole).toContain('S-1')
+    expect(entries([{ ...batch, parts }])).toEqual([whole, whole])
+    // Its details may have a number of their own later on, and it stays the same.
+    expect(entries([{ ...batch, ownReference: 'E-7' }])).toEqual([whole])
+    // Twice in one statement are two, and so is another amount, day or number.
+    expect(entries([batch, batch])[1]).not.toBe(whole)
+    expect(entries([{ ...batch, cents: 30_001 }])).not.toEqual([whole])
+    expect(entries([{ ...batch, on: '2026-11-21' }])).not.toEqual([whole])
+    expect(entries([{ ...batch, reference: 'S-2' }])).not.toEqual([whole])
+    // Without a number of the bank nothing tells one entry from another.
+    expect(entries([{ ...batch, reference: 'NONREF' }])).toEqual([null])
+  })
+
+  it('goes through a long text of the bank once, and not for each payer of the entry', () => {
+    const parts = Array.from({ length: 400 }, () => ({ cents: 100 }))
+    const text = camtStatement(iban, [{ on: '2026-11-20', cents: 40_000, parts }]).replace(
+      'Buchung der Bank',
+      'Lohn und Gehalt '.repeat(150_000),
+    )
+    const found = readStatements(bytes(text))[0]?.transactions ?? []
+
+    // Cut for each of them, this would take half a minute.
+    expect(found).toHaveLength(400)
+    expect(found[399]?.purpose).toHaveLength(1_000)
+  }, 5_000)
+
   it('leaves out what is only announced', () => {
     expect(
       read([{ ...came, cents: 700, status: 'PDNG' }, came]).map((each) => each.amountCents),
@@ -208,10 +247,29 @@ describe('a statement', () => {
       { time: 0, date: 33 },
     )
 
-    expect(readStatements(archive).map((each) => [each.iban, each.transactions.length])).toEqual([
+    const found = readStatements(archive)
+
+    expect(found.map((each) => [each.iban, each.transactions.length])).toEqual([
       [iban, 2],
       [other, 1],
     ])
+    expect(found[0]?.transactions.map((each) => each.statement)).toEqual([1, 2])
+  })
+
+  it('may have as many parts as one file has, all of its files together', async () => {
+    const filled = `${camtStatement(iban, [came])}<!--${'<'.repeat(1_300_000)}-->`
+    const archive = (count: number) =>
+      zipBytes(
+        Array.from({ length: count }, (_, index) => ({
+          name: `${String(index)}.xml`,
+          bytes: () => Promise.resolve(bytes(filled)),
+        })),
+        { time: 0, date: 33 },
+      )
+    const [one, two] = [await archive(1), await archive(2)]
+
+    expect(readStatements(one)[0]?.transactions).toHaveLength(1)
+    expect(() => readStatements(two)).toThrow(/zu groß/)
   })
 })
 
@@ -231,6 +289,16 @@ describe('a file that is none', () => {
   ])('is refused with what to look for: %s', (_, text) => {
     expect(() => readStatements(bytes(text))).toThrow(UnreadableStatement)
     expect(() => readStatements(bytes(text))).toThrow(/CAMT/)
+  })
+
+  it.each([
+    // Filled up behind the statement, so that nothing but its size refuses it.
+    ['heavier than what is read', ' '.repeat(10_000_001)],
+    ['of more parts than are read', `<!--${'<'.repeat(2_500_001)}-->`],
+  ])('is refused for its size, with what to do about it: %s', (_, filled) => {
+    expect(() => readStatements(bytes(camtStatement(iban, [came]) + filled))).toThrow(
+      /zu groß.*kürzeren Zeitraum/,
+    )
   })
 
   it('is one in another currency, with a wrong IBAN, or an amount nobody can read', () => {

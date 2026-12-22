@@ -308,6 +308,67 @@ describe('a statement', () => {
     expect((await bank()).total).toBe(before + 4)
   })
 
+  it('brings a batch once, whether a statement tells it as one or in its parts', async () => {
+    const batch = (reference: string, on: string): CamtEntry => ({
+      on,
+      cents: 30_000,
+      reference,
+      purpose: `Sammler ${reference}`,
+    })
+    const told = (entry: CamtEntry): CamtEntry => ({
+      ...entry,
+      parts: [
+        { cents: 10_000, name: 'Eins', purpose: `Sammler ${String(entry.reference)}` },
+        { cents: 20_000, name: 'Zwei', purpose: `Sammler ${String(entry.reference)}` },
+      ],
+    })
+    const sum = async (reference: string) => {
+      const rows = (await bank()).transactions.filter((each) => each.purpose.includes(reference))
+
+      return [rows.length, rows.reduce((cents, row) => cents + row.amountCents, 0)]
+    }
+    const [first, second, third] = [
+      batch('S-1', '2026-11-17'),
+      batch('S-2', '2026-11-17'),
+      batch('S-3', '2026-11-17'),
+    ]
+
+    // What moved so far says less than the statement of the day does later.
+    expect(await send([first])).toEqual({ added: 1, known: 0 })
+    expect(await send([told(first)])).toEqual({ added: 0, known: 2 })
+    expect(await sum('S-1')).toEqual([1, 30_000])
+    expect(await send([told(second)])).toEqual({ added: 2, known: 0 })
+    expect(await send([second])).toEqual({ added: 0, known: 1 })
+    expect(await sum('S-2')).toEqual([2, 30_000])
+    // One that gets a number of its own at its details later is the same as well.
+    expect(await send([{ ...first, ownReference: 'E-1' }])).toEqual({ added: 0, known: 1 })
+
+    // Both in one archive, and both at the same moment.
+    const packed = await zipBytes(
+      [third, told(third)].map((entry, index) => ({
+        name: `${String(index)}.xml`,
+        bytes: () => Promise.resolve(Buffer.from(camtStatement(iban, [entry]))),
+      })),
+      { time: 0, date: 33 },
+    )
+    const answer = await request(app.getHttpServer())
+      .post('/bank/statements')
+      .set('x-test-identity', bookkeeping)
+      .set('content-type', 'application/octet-stream')
+      .set('x-file-name', 'umsaetze.zip')
+      .send(Buffer.from(packed))
+
+    expect(answer.body).toEqual({ added: 1, known: 2 })
+
+    const fourth = batch('S-4', '2026-11-17')
+    const both = await Promise.all([send([fourth]), send([told(fourth)])])
+
+    expect(both.filter((each) => Number(each['added']) > 0)).toHaveLength(1)
+    expect((await sum('S-4'))[1]).toBe(30_000)
+    // The same number on another day, or for another amount, is another booking.
+    expect(await send([batch('S-1', '2026-11-18')])).toEqual({ added: 1, known: 0 })
+  })
+
   it('brings nothing where nothing moved, and is refused where it is something else', async () => {
     const { total } = await bank()
 
@@ -512,6 +573,30 @@ describe('what is not to be shown or not booked any more', () => {
     expect(JSON.stringify(shown)).not.toContain('Familie Berg')
     expect(shown.find((each) => each.id === id)).toBeDefined()
     await admin.query('delete from erasure_requests where customer_id = $1', [berg])
+  })
+
+  it('names nobody who was deleted in what is proposed as booked already', async () => {
+    const { id } = await call(
+      'post',
+      '/customers',
+      201,
+      { kind: 'private', name: 'Familie Verborgen', ...invoiceable },
+      office,
+    )
+
+    await admin.query(
+      `insert into payments (tenant_id, customer_id, amount_cents, received_on, journal)
+         values ($1, $2, 7700, '2026-11-20', 'outside')`,
+      [north.id, id],
+    )
+    await send([{ on: '2026-11-20', cents: 7_700, purpose: 'Vor dem Auszug' }])
+    expect((await about('Vor dem Auszug')).proposals).toMatchObject([
+      { kind: 'recorded', recorded: { label: 'Familie Verborgen' } },
+    ])
+    await admin.query('update customers set deleted_at = now() where id = $1', [id])
+    expect((await about('Vor dem Auszug')).proposals).toMatchObject([
+      { kind: 'recorded', recorded: { label: 'gesperrter oder gelöschter Kunde' } },
+    ])
   })
 
   it('is refused with a sentence where a request brings nothing along', async () => {
@@ -747,6 +832,114 @@ describe('money that went out', () => {
       text: 'Gebühr',
     })
     expect(await expenses()).toBe(before + 1_300)
+  })
+
+  it('settles a line of the cash book once, and leaves it to nobody else', async () => {
+    const line = async (kind: string, on: string, amountCents: number, text: string) =>
+      call('post', '/cash-book', 201, { kind, on, amountCents, text }, owner)
+
+    await line('contribution', '2026-11-10', 200_000, 'Wechselgeld')
+    await line('to_bank', '2026-11-17', 59_500, 'Einzahlung')
+    await send([
+      { on: '2026-11-18', cents: 59_500, purpose: 'SB-Einzahlung A' },
+      { on: '2026-11-20', cents: 59_500, purpose: 'SB-Einzahlung B' },
+      { on: '2026-11-20', cents: 59_500, purpose: 'SB-Einzahlung C' },
+    ])
+
+    const before = await balance('1360')
+    const proposed = async (text: string) =>
+      (await about(text)).proposals.filter((each) => each.kind === 'account')
+    const [proposal] = await proposed('Einzahlung A')
+
+    expect(proposal).toMatchObject({
+      account: '1360',
+      reason: expect.stringMatching(/Kassenbuch Nr\. \d+/) as string,
+    })
+    expect(await proposed('Einzahlung B')).toEqual([proposal])
+    await call(
+      'post',
+      `/bank/transactions/${(await about('Einzahlung A')).id}/booking`,
+      204,
+      proposal as never,
+    )
+    expect(await balance('1360')).toBe(before - 59_500)
+    // Settled, it is proposed to no other, and somebody whose list is older is told so.
+    expect(await proposed('Einzahlung B')).toEqual([])
+    await call(
+      'post',
+      `/bank/transactions/${(await about('Einzahlung B')).id}/booking`,
+      422,
+      proposal as never,
+    )
+    expect(await balance('1360')).toBe(before - 59_500)
+
+    // By hand or by a rule it is settled as well, and by two at once only one time.
+    await line('to_bank', '2026-11-19', 59_500, 'Einzahlung')
+
+    const [next] = await proposed('Einzahlung B')
+    const two = [await about('Einzahlung B'), await about('Einzahlung C')]
+    const answers = await Promise.all(
+      two.map((row) =>
+        request(app.getHttpServer())
+          .post(`/bank/transactions/${row.id}/booking`)
+          .set('x-test-identity', bookkeeping)
+          .send(next),
+      ),
+    )
+
+    expect(answers.map((each) => each.status).toSorted()).toEqual([204, 422])
+    // The second line brought as much as its transaction took.
+    expect(await balance('1360')).toBe(before - 59_500)
+    await line('to_bank', '2026-11-24', 12_300, 'Einzahlung')
+    await send([
+      { on: '2026-11-24', cents: 12_300, purpose: 'Von Hand eins' },
+      { on: '2026-11-25', cents: 12_300, purpose: 'Von Hand zwei' },
+    ])
+    expect(await proposed('Hand zwei')).toHaveLength(1)
+    await call('post', `/bank/transactions/${(await about('Hand eins')).id}/booking`, 204, {
+      account: '1360',
+      text: 'Bargeld',
+    })
+    expect(await proposed('Hand zwei')).toEqual([])
+
+    // Its booking taken back, the line is on its way again.
+    const { rows } = await admin.query<{ id: string }>(
+      `select l.journal_entry_id as id from bank_links l
+         join bank_transactions t on t.id = l.transaction_id where t.purpose = 'Von Hand eins'`,
+    )
+
+    await call(
+      'post',
+      `/journal/${rows[0]?.id ?? ''}/reversal`,
+      201,
+      { bookedOn: '2026-11-25' },
+      owner,
+    )
+    expect(await proposed('Hand zwei')).toHaveLength(1)
+
+    // Booked in the journal before, and only put to its transaction: settled too.
+    await call(
+      'post',
+      '/journal/manual',
+      201,
+      {
+        bookedOn: '2026-11-24',
+        text: 'Einzahlung von Hand',
+        chart: 'skr03',
+        lines: [
+          { account: '1200', side: 'debit', amountCents: 12_300 },
+          { account: '1360', side: 'credit', amountCents: 12_300 },
+        ],
+      },
+      owner,
+    )
+
+    const recorded = (await about('Hand eins')).proposals.find((each) => each.kind === 'recorded')
+
+    await call('post', `/bank/transactions/${(await about('Hand eins')).id}/links`, 204, {
+      ...recorded?.recorded,
+    })
+    expect(await proposed('Hand zwei')).toEqual([])
   })
 
   it('may book nothing at all, such as a transfer to another account of the business', async () => {

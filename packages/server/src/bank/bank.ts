@@ -6,6 +6,8 @@ import {
   type BankProposal,
   bankProposals,
   type BankRule,
+  type CashOnTheWay,
+  cashFor,
   type Chart,
   type IsoDate,
   type RecordedOnBank,
@@ -70,6 +72,49 @@ function keyOf(each: ReadTransaction): string {
     .digest('hex')
 }
 
+/** What the booking it is a part of is recognized by, or null without a number of the bank. */
+const entryKeyOf = (each: ReadTransaction): string | null =>
+  each.entry === null ? null : createHash('sha256').update(each.entry).digest('hex')
+
+/**
+ * The transactions of a file nobody has told yet by their booking as a whole:
+ * one statement names a batch as one, another each of its parts, and both are
+ * the same money. What came first stays, an earlier upload before this one
+ * and the statement at the top of an archive before those below it. Nobody
+ * reads in for the same business meanwhile: with its statement written, this
+ * holds the counter of the business until it is through.
+ */
+async function notYetTold(
+  tx: TenantTransaction,
+  accountId: string,
+  transactions: readonly ReadTransaction[],
+) {
+  const told = transactions.map((each) => ({ ...each, entryKey: entryKeyOf(each) }))
+  const first = new Map<string, number>()
+
+  for (const { entryKey, statement } of told) {
+    if (entryKey !== null && !first.has(entryKey)) {
+      first.set(entryKey, statement)
+    }
+  }
+
+  const before = await tx
+    .selectDistinct({ entryKey: bankTransactions.entryKey })
+    .from(bankTransactions)
+    .where(
+      and(
+        eq(bankTransactions.accountId, accountId as never),
+        sql`${bankTransactions.entryKey} = any(${sql.param([...first.keys()])}::text[])`,
+      ),
+    )
+  const known = new Set(before.map((row) => row.entryKey))
+
+  return told.filter(
+    ({ entryKey, statement }) =>
+      entryKey === null || (!known.has(entryKey) && first.get(entryKey) === statement),
+  )
+}
+
 export interface ReadIn {
   readonly added: number
   /** Transactions an earlier statement had brought already. */
@@ -119,11 +164,12 @@ export async function keepStatements(
       throw new Error('The account of the statement was not written.')
     }
 
-    const rows = read.transactions.map((each) => ({
+    const rows = (await notYetTold(tx, account.id, read.transactions)).map((each) => ({
       tenantId,
       accountId: account.id,
       statementId: statement.id,
       key: keyOf(each),
+      entryKey: each.entryKey,
       bookedOn: each.bookedOn,
       valueOn: each.valueOn,
       amountCents: each.amountCents,
@@ -132,7 +178,7 @@ export async function keepStatements(
       purpose: each.purpose,
     }))
 
-    total += rows.length
+    total += read.transactions.length
 
     for (let start = 0; start < rows.length; start += 1_000) {
       const written = await tx
@@ -279,7 +325,7 @@ async function recordedSince(
 ): Promise<RecordedOnBank[]> {
   const free = (column: string, id: typeof payments.id | typeof paymentAllocations.id) =>
     sql`not exists (select 1 from bank_links l where l.${sql.raw(column)} = ${id})`
-  const shownName = sql<string>`case when ${notRestricted(customers.id)} then ${customers.name}
+  const shownName = sql<string>`case when ${customers.deletedAt} is null and ${notRestricted(customers.id)} then ${customers.name}
     else ${hiddenName} end`
   const received = await tx
     .select({
@@ -390,10 +436,11 @@ async function recordedSince(
   ]
 }
 
-/** Cash taken to the bank or fetched there since a day, as the bank would show it. */
-async function cashSince(tx: TenantTransaction, since: IsoDate) {
+/** Cash taken to the bank or fetched there since a day, as the bank would show it, as long as no transaction settles it. */
+async function cashSince(tx: TenantTransaction, since: IsoDate): Promise<CashOnTheWay[]> {
   const rows = await tx
     .select({
+      id: cashEntries.id,
       number: cashEntries.number,
       kind: cashEntries.kind,
       on: cashEntries.on,
@@ -405,10 +452,12 @@ async function cashSince(tx: TenantTransaction, since: IsoDate) {
         inArray(cashEntries.kind, ['to_bank', 'from_bank']),
         gte(cashEntries.on, since),
         sql`not exists (select 1 from cash_entries r where r.reverses_id = cash_entries.id)`,
+        sql`not exists (select 1 from bank_links l where l.cash_entry_id = cash_entries.id and ${counts})`,
       ),
     )
 
   return rows.map((row) => ({
+    id: row.id,
     number: row.number,
     on: row.on as IsoDate,
     amountCents: row.kind === 'to_bank' ? Math.abs(row.cents) : -Math.abs(row.cents),
@@ -568,7 +617,7 @@ type LinkTarget =
   | { readonly paymentId: string }
   | { readonly allocationId: string }
   | { readonly incomingPaymentId: string }
-  | { readonly journalEntryId: string }
+  | { readonly journalEntryId: string; readonly cashEntryId: string | null }
 
 async function link(
   tx: TenantTransaction,
@@ -708,6 +757,49 @@ export async function bookPayables(
 }
 
 /**
+ * The line of the cash book a booking settles that has the money in transit,
+ * or null: whether it came from a proposal, a rule or somebody's own hand,
+ * the line is not proposed to another transaction any more.
+ */
+async function cashSettledBy(
+  tx: TenantTransaction,
+  chart: Chart,
+  row: { readonly bookedOn: IsoDate; readonly openCents: number },
+  entryId: string,
+  asked?: unknown,
+): Promise<string | null> {
+  const [inTransit] = await tx
+    .select({ account: journalLines.account })
+    .from(journalLines)
+    .where(
+      and(
+        eq(journalLines.entryId, entryId as never),
+        eq(journalLines.account, accountFor(chart, 'transit', row.bookedOn).number),
+      ),
+    )
+    .limit(1)
+  const lines =
+    inTransit === undefined
+      ? []
+      : cashFor(
+          { bookedOn: row.bookedOn, amountCents: row.openCents },
+          await cashSince(tx, addDays(row.bookedOn, -10)),
+        )
+
+  if (asked === undefined) {
+    return lines[0]?.id ?? null
+  }
+
+  const line = lines.find((each) => each.id === asked)
+
+  if (line === undefined) {
+    throw new BankRefused('Das passt nicht mehr zu diesem Umsatz. Bitte die Liste neu laden.')
+  }
+
+  return line.id
+}
+
+/**
  * Books a transaction on an account, as a booking by hand: a fee, a tax paid,
  * the rent, money the owner took. With `remember` the business keeps it as a
  * rule, which proposes the same the next time.
@@ -716,7 +808,12 @@ export async function bookOnAccount(
   tx: TenantTransaction,
   tenantId: TenantId,
   id: string,
-  input: { readonly account?: unknown; readonly text?: unknown; readonly remember?: unknown },
+  input: {
+    readonly account?: unknown
+    readonly text?: unknown
+    readonly remember?: unknown
+    readonly cashEntryId?: unknown
+  },
 ): Promise<void> {
   const row = await heldOpen(tx, id)
   const chart = await chosenChartOf(tx)
@@ -757,7 +854,11 @@ export async function bookOnAccount(
       },
     })
 
-    await link(tx, tenantId, row.id, row.openCents, { journalEntryId: entry.id }, true)
+    // Asked after the booking, which waits for everybody who books in this
+    // business: of two who settle one line at the same moment, one is told.
+    const cashEntryId = await cashSettledBy(tx, chart, row, entry.id, input.cashEntryId)
+
+    await link(tx, tenantId, row.id, row.openCents, { journalEntryId: entry.id, cashEntryId }, true)
   } catch (error) {
     if (error instanceof BookingRefused) {
       throw new BankRefused(error.message)
@@ -817,7 +918,10 @@ export async function linkRecorded(
         ? { allocationId: found.id }
         : found.kind === 'incoming_payment'
           ? { incomingPaymentId: found.id }
-          : { journalEntryId: found.id },
+          : {
+              journalEntryId: found.id,
+              cashEntryId: await cashSettledBy(tx, chart, row, found.id),
+            },
     false,
   ).catch((error: unknown) => {
     // `unique_violation`: somebody put it to another transaction at the same moment.

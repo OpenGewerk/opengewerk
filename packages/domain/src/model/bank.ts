@@ -1,5 +1,7 @@
 import { addDays, type IsoDate } from '@opengewerk/platform-domain'
 
+import { daysBetween } from './appointment.js'
+
 /**
  * Matching what a bank account shows with what the business has open (#333,
  * Feature-Gliederung 4.8): for each transaction proposals with the reason they
@@ -50,6 +52,7 @@ export interface RecordedOnBank {
 
 /** Cash taken to the bank or fetched there, by its line in the cash book. */
 export interface CashOnTheWay {
+  readonly id: string
   readonly number: number
   readonly on: IsoDate
   readonly amountCents: number
@@ -108,6 +111,8 @@ export type BankProposal =
       readonly kind: 'account'
       readonly account: string
       readonly text: string
+      /** The line of the cash book it settles, which no other transaction does then. */
+      readonly cashEntryId?: string
       readonly reason: string
       readonly exact: true
     }
@@ -289,7 +294,12 @@ function candidates(
 ): { readonly spread: Spread; readonly reason: string }[] {
   const amount = Math.abs(transaction.amountCents)
   const text = `${transaction.purpose} ${transaction.name ?? ''}`
-  const hit = items.filter((item) => namesNumber(text, item.number))
+  // Every open item for each transaction of a page: a number whose letters do
+  // not even stand there one after the other needs no closer look.
+  const run = letters(text)
+  const hit = items.filter(
+    (item) => run.includes(letters(item.number)) && namesNumber(text, item.number),
+  )
   const partners = [...new Set(hit.map((item) => item.partner))]
 
   if (hit.length > 0) {
@@ -347,6 +357,24 @@ function candidates(
     : []
 }
 
+const nearby = (on: IsoDate, bookedOn: IsoDate) =>
+  on >= addDays(bookedOn, -recordedWithinDays) && on <= addDays(bookedOn, recordedWithinDays)
+
+/** The lines of the cash book a transaction may settle, the one of the nearest day first. */
+export function cashFor(
+  transaction: Pick<BankTransaction, 'bookedOn' | 'amountCents'>,
+  cash: readonly CashOnTheWay[],
+): readonly CashOnTheWay[] {
+  const away = (line: CashOnTheWay) => Math.abs(daysBetween(line.on, transaction.bookedOn))
+
+  return cash
+    .filter(
+      (line) =>
+        line.amountCents === transaction.amountCents && nearby(line.on, transaction.bookedOn),
+    )
+    .toSorted((one, other) => away(one) - away(other) || one.number - other.number)
+}
+
 export function bankProposals(
   transaction: BankTransaction,
   known: {
@@ -362,28 +390,14 @@ export function bankProposals(
   const { bookedOn, amountCents } = transaction
   const inflow = amountCents > 0
   const ofSeveral = transaction.purpose.startsWith(batchPurpose)
-  const near = (on: IsoDate) =>
-    on >= addDays(bookedOn, -recordedWithinDays) && on <= addDays(bookedOn, recordedWithinDays)
   const found: BankProposal[] = []
 
   for (const each of known.recorded) {
-    if (each.amountCents === amountCents && near(each.on)) {
+    if (each.amountCents === amountCents && nearby(each.on, bookedOn)) {
       found.push({
         kind: 'recorded',
         recorded: { kind: each.kind, id: each.id, label: each.label },
         reason: 'Schon gebucht, Betrag und Tag passen',
-        exact: true,
-      })
-    }
-  }
-
-  for (const line of known.cash) {
-    if (line.amountCents === amountCents && near(line.on) && known.transitAccount !== null) {
-      found.push({
-        kind: 'account',
-        account: known.transitAccount,
-        text: inflow ? 'Einzahlung aus der Kasse' : 'Abhebung für die Kasse',
-        reason: `Kassenbuch Nr. ${String(line.number)}, Betrag und Tag passen`,
         exact: true,
       })
     }
@@ -453,6 +467,21 @@ export function bankProposals(
         })),
         reason,
         exact: spread.exact,
+      })
+    }
+  }
+
+  // Behind an invoice whose number or customer the bank names with the amount
+  // right: beside that, cash of the same amount is a guess.
+  if (known.transitAccount !== null) {
+    for (const line of cashFor(transaction, known.cash)) {
+      found.push({
+        kind: 'account',
+        account: known.transitAccount,
+        text: inflow ? 'Einzahlung aus der Kasse' : 'Abhebung für die Kasse',
+        cashEntryId: line.id,
+        reason: `Kassenbuch Nr. ${String(line.number)}, Betrag und Tag passen`,
+        exact: true,
       })
     }
   }

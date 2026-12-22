@@ -324,17 +324,61 @@ describe('what is booked already', () => {
   })
 
   it('is cash on its way, which the cash book left in transit', () => {
-    const cash = [{ number: 12, on: day('2026-11-19'), amountCents: 50_000 }]
+    const cash = [{ id: 'k-12', number: 12, on: day('2026-11-19'), amountCents: 50_000 }]
 
     expect(bankProposals(came(50_000, 'SB-Einzahlung'), { ...nothing, cash })).toEqual([
       {
         kind: 'account',
         account: '1360',
         text: 'Einzahlung aus der Kasse',
+        cashEntryId: 'k-12',
         reason: 'Kassenbuch Nr. 12, Betrag und Tag passen',
         exact: true,
       },
     ])
     expect(bankProposals(came(-50_000, 'Automat'), { ...nothing, cash })).toEqual([])
+  })
+
+  it('is cash of the nearest day first, and none of another time', () => {
+    const cash = [
+      { id: 'k-1', number: 1, on: day('2026-11-16'), amountCents: 50_000 },
+      { id: 'k-2', number: 2, on: day('2026-11-21'), amountCents: 50_000 },
+      { id: 'k-3', number: 3, on: day('2026-11-10'), amountCents: 50_000 },
+    ]
+
+    expect(
+      bankProposals(came(50_000, 'SB-Einzahlung'), { ...nothing, cash }).map((each) =>
+        each.kind === 'account' ? each.cashEntryId : null,
+      ),
+    ).toEqual(['k-2', 'k-1'])
+  })
+
+  it('is cash only after an invoice the bank names, and before one that is a guess', () => {
+    const cash = [{ id: 'k-2', number: 2, on: day('2026-11-19'), amountCents: 59_500 }]
+    const kinds = (transaction: BankTransaction, known: Partial<typeof nothing>) =>
+      bankProposals(transaction, { ...nothing, cash, ...known } as never).map((each) => each.kind)
+    const receivables = [receivable('RE-2026-0001', 59_500)] as never
+
+    // As a bank breaks its lines, within the number.
+    expect(kinds(came(59_500, 'RE-2026- 0001'), { receivables })).toEqual([
+      'receivables',
+      'account',
+    ])
+    expect(kinds(came(59_500, 'Danke', 'Thomas Berg'), { receivables })).toEqual([
+      'receivables',
+      'account',
+    ])
+    expect(kinds(came(59_500, 'Danke'), { receivables })).toEqual(['account', 'receivables'])
+    // Named, and another amount: that asks for a look, and goes behind.
+    expect(
+      kinds(came(59_500, 'RE-2026-0001'), {
+        receivables: [receivable('RE-2026-0001', 60_000)] as never,
+      }),
+    ).toEqual(['account', 'receivables'])
+    expect(
+      kinds(came(59_500, 'GS-2026-1'), {
+        payables: [payable('GS-2026-1', 59_500, { creditNote: true })] as never,
+      }),
+    ).toEqual(['payables', 'account'])
   })
 })

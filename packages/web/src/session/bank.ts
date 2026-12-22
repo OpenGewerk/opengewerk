@@ -88,7 +88,11 @@ export function bookProposal(id: string, proposal: BankProposal): Promise<unknow
         })),
       })
     case 'account':
-      return post(`${one(id)}/booking`, { account: proposal.account, text: proposal.text })
+      return post(`${one(id)}/booking`, {
+        account: proposal.account,
+        text: proposal.text,
+        ...(proposal.cashEntryId === undefined ? {} : { cashEntryId: proposal.cashEntryId }),
+      })
   }
 }
 
