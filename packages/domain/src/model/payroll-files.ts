@@ -266,8 +266,9 @@ function spansOf(days: readonly IsoDate[]): string {
 /**
  * What somebody has to tell the payroll, because no file can. For every
  * program: days off without agreed hours, and a number that changed. For
- * DATEV: a kind of pay has one share there, and the hours of two would go into
- * one sum. And a day that is none off any more, for Lohn und Gehalt.
+ * DATEV: a kind of pay has one share there, whoever it is for, and the file
+ * says of hours under it only how many. And a day that is none off any more,
+ * for Lohn und Gehalt.
  */
 export function payrollNotes(
   settings: PayrollSettings | null,

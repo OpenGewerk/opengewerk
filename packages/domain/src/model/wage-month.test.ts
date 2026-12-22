@@ -350,6 +350,18 @@ describe('the days away', () => {
       businessIsFirstWorkplace,
     )
 
+  // Days at the site s-1: so many of each week from a Monday on.
+  const there = (from: string, weeks: number, daysAWeek: number) =>
+    Array.from({ length: weeks * daysAWeek }, (_, index) => ({
+      siteId: 's-1',
+      on: new Date(
+        Date.parse(`${from}T00:00:00Z`) +
+          (Math.floor(index / daysAWeek) * 7 + (index % daysAWeek)) * 86_400_000,
+      )
+        .toISOString()
+        .slice(0, 10) as IsoDate,
+    }))
+
   it('are those of more than eight hours, breaks and gaps included', () => {
     expect(away([work(['2026-10-06', '07:00'], ['2026-10-06', '15:00'])])).toEqual([])
     expect(
@@ -455,6 +467,48 @@ describe('the days away', () => {
     ])
   })
 
+  it('take the time at the business out once, also where two entries overlap there', () => {
+    const inside = (from: string, until: string) =>
+      work(['2026-10-06', from], ['2026-10-06', until], { jobId: null, siteId: null })
+    const day = (...entries: Parameters<typeof away>[0]) =>
+      away([
+        work(['2026-10-06', '07:00'], ['2026-10-06', '10:00']),
+        ...entries,
+        work(['2026-10-06', '11:30'], ['2026-10-06', '17:00']),
+      ])
+
+    // An hour and a half of the ten: eight and a half are left.
+    for (const both of [
+      [inside('10:00', '11:00'), inside('10:30', '11:30')],
+      [inside('10:00', '11:30'), inside('10:15', '10:45'), inside('11:00', '11:30')],
+    ]) {
+      expect(day(...both)).toMatchObject([{ minutes: 510, allowanceCents: 1_400 }])
+    }
+
+    // Two that only follow each other are taken out both.
+    expect(day(inside('10:00', '10:45'), inside('10:45', '11:30'))).toMatchObject([
+      { minutes: 510 },
+    ])
+    expect(day(inside('09:00', '10:00'), inside('10:00', '11:30'))).toEqual([])
+  })
+
+  it('take the time at a place whose three months are over out once, too', () => {
+    const at = (siteId: string, from: string, until: string) =>
+      work(['2026-10-06', from], ['2026-10-06', until], { siteId })
+    // Three hours at the place since July, told twice, and nine at another.
+    const twice = [at('s-1', '07:00', '10:00'), at('s-1', '07:00', '10:00')]
+    const visits = [...there('2026-07-06', 14, 3), { siteId: 's-2', on: '2026-10-06' as IsoDate }]
+    const limited = (entries: Parameters<typeof away>[0]) =>
+      away(entries, [], {}, visits).map((each) => [each.minutes, each.limited])
+
+    expect(limited([...twice, at('s-2', '10:00', '19:00')])).toEqual([[720, false]])
+    expect(limited([...twice, at('s-2', '10:00', '17:00')])).toEqual([[600, true]])
+    // With a night after it the day goes by where most of it was: four hours, not three told twice.
+    expect(
+      away([...twice, at('s-2', '10:00', '14:00')], ['2026-10-06'], {}, visits)[0],
+    ).toMatchObject({ on: '2026-10-06', stay: 'edge', limited: false })
+  })
+
   it('are not whole between two nights where somebody was at the business that day', () => {
     const nights = ['2026-10-06', '2026-10-07']
     const inside = (change: object = {}) =>
@@ -490,18 +544,6 @@ describe('the days away', () => {
       { stay: 'edge', paidCents: 4_000, taxFreeCents: 1_400 },
     ])
   })
-
-  // Days at the site s-1: so many of each week from a Monday on.
-  const there = (from: string, weeks: number, daysAWeek: number) =>
-    Array.from({ length: weeks * daysAWeek }, (_, index) => ({
-      siteId: 's-1',
-      on: new Date(
-        Date.parse(`${from}T00:00:00Z`) +
-          (Math.floor(index / daysAWeek) * 7 + (index % daysAWeek)) * 86_400_000,
-      )
-        .toISOString()
-        .slice(0, 10) as IsoDate,
-    }))
 
   it('bring no allowance any more once the three months at one place are over', () => {
     const entries = ['2026-10-05', '2026-10-06', '2026-10-07'].map((on) =>
@@ -734,7 +776,7 @@ describe('a month with a great many entries', () => {
   it('takes time by their number, not by its square', () => {
     const days = { from: day('2026-10-01'), to: day('2026-10-31') }
 
-    // The minutes at the business overlap, and are more than the day has.
+    // Of every sixteen entries two are at the business, and so overlapping that they fill the day.
     expect(awayDaysOf(many, new Set(), [], days, () => usual, shippedRules, true)).toEqual([])
     // A minute for each that works after eight, and for 37 half of one or more.
     expect(paid(many, usual, days)).toEqual([['night', 2_500, 2_500, 12_037]])

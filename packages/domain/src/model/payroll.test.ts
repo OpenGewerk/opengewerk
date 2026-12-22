@@ -728,6 +728,15 @@ describe('what is missing before a month goes out', () => {
     expect(payrollNotes(settings, [two])).toEqual([
       expect.stringContaining('Zuschlag Nacht steht mit mehreren Sätzen darin (25 %, 30 %)'),
     ])
+    // Told for two people as well: the number is one kind of pay in the program, with one share.
+    expect(
+      payrollNotes(settings, [
+        anna,
+        { ...anna, lines: night.map((each) => ({ ...each, basisPoints: 3_000 })) },
+      ]),
+    ).toEqual([
+      expect.stringContaining('Zuschlag Nacht steht mit mehreren Sätzen darin (25 %, 30 %)'),
+    ])
     expect(payrollNotes({ ...settings, program: 'csv' }, [two])).toEqual([])
     // A personnel number changed since is told for a table as well.
     expect(
