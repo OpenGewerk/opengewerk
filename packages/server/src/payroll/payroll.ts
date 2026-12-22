@@ -416,7 +416,7 @@ export async function setPayrollSettings(
       !samePayrollSettings(standing, input.seen as Partial<PayrollSettings> | null))
   ) {
     throw new PayrollRefused(
-      'Jemand hat das Lohnprogramm inzwischen geändert. Bitte die Seite neu laden und die eigene Änderung noch einmal eintragen.',
+      'Jemand hat das Lohnprogramm inzwischen geändert. Bitte die Angaben prüfen und noch einmal speichern.',
     )
   }
 

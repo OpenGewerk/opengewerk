@@ -358,6 +358,8 @@ function EnterNights({
   readonly month: string
 }) {
   const { busy, problem, setProblem, change } = useNights()
+  // The night before the first belongs to the first as well.
+  const earliest = addDays(`${month}-01` as IsoDate, -1)
   const [person, setPerson] = useState('')
   const [from, setFrom] = useState('')
   const [until, setUntil] = useState('')
@@ -375,6 +377,9 @@ function EnterNights({
       setProblem('Die Abreise muss nach der Anreise liegen.')
     } else if (nights.length > 31) {
       setProblem('Höchstens ein Monat auf einmal.')
+    } else if (!nights.some((night) => night >= earliest && night.slice(0, 7) <= month)) {
+      // They would be entered, and stand nowhere on this page.
+      setProblem(`Diese Nächte liegen nicht im ${monthLabel(month)}. Bitte den Monat wechseln.`)
     } else if (!busy && (await change(person, nights, true))) {
       setFrom('')
       setUntil('')
@@ -408,7 +413,7 @@ function EnterNights({
         <Field
           label="Anreise"
           type="date"
-          min={addDays(`${month}-01` as IsoDate, -1)}
+          min={earliest}
           value={from}
           disabled={busy}
           onChange={(event) => {

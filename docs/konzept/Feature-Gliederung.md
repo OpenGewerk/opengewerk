@@ -290,7 +290,7 @@ Ein Gesetzesupdate ist ein neuer Regeldatensatz mit Gültigkeitsbeginn, kein Rel
 - ArbZG-Prüfung ⚖: Pausenregeln, Höchstarbeitszeit, Ruhezeiten mit Warnung
 - MiLoG-Aufzeichnung ⚖: Beginn, Ende, Dauer; 2 Jahre unveränderbar aufbewahrt
 - Optional SOKA-BAU-Meldung (Bauhauptgewerbe) ⏳
-- Export für Lohnabrechnung (DATEV Lodas/Lohn & Gehalt, CSV): je Monat und Person die Stunden nach Lohnart, Urlaub, Krankheit, Feiertage und Auslöse. Ein übergebener Monat steht fest, Änderungen kommen als Nachtrag mit dem nächsten. Mit Zeitkonto gehen die vereinbarten Stunden hinaus, Überstunden erst, wenn sie ausgezahlt werden
+- Export für Lohnabrechnung (DATEV Lodas/Lohn & Gehalt, CSV): je Monat und Person die Stunden nach Lohnart, Urlaub, Krankheit, Feiertage und Auslöse. Die Monate gehen der Reihe nach hinaus. Ein übergebener Monat steht fest, Änderungen kommen als Nachtrag mit dem nächsten, bis ein Jahr nach seinem Beginn. Mit Zeitkonto gehen die vereinbarten Stunden hinaus, Überstunden erst, wenn sie ausgezahlt werden
 - Standortdaten nur bei Start/Stopp und nur mit Mitarbeiter-Einwilligung ⚖
 
 ### 4.5 Material & Lager

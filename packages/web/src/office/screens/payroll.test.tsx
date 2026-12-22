@@ -702,6 +702,35 @@ describe('the numbers of the payroll program', () => {
     })
   })
 
+  it('are read anew after a refusal, so that the next try goes by what stands now', async () => {
+    shown(<PayrollSettingsScreen />)
+
+    const user = userEvent.setup()
+    const now = { ...(setup.settings as object), clientNumber: 17 }
+    const save = async () => {
+      await user.click(screen.getAllByRole('button', { name: 'Speichern' })[0] as HTMLElement)
+    }
+
+    await user.type(await screen.findByLabelText('Urlaub'), '450')
+    // Somebody else entered the number of the client before.
+    answers.set('/payroll/settings', { ...setup, settings: now })
+    lost = true
+    await save()
+    await screen.findByRole('alert')
+    lost = false
+    await waitFor(() => {
+      expect(screen.getByLabelText<HTMLInputElement>('Mandantennummer').value).toBe('17')
+    })
+    await save()
+    await waitFor(() => {
+      expect(sent()[1]?.body).toEqual({
+        ...now,
+        wageTypes: { work: 440, vacation: 450 },
+        seen: now,
+      })
+    })
+  })
+
   it('that a table does not show keep no table from being saved', async () => {
     shown(<PayrollSettingsScreen />)
 

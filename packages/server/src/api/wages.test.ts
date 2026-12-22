@@ -295,6 +295,42 @@ describe('the wages of a month', () => {
     }
   })
 
+  it('wait for the deletion of a file, and leave no night behind it', async () => {
+    const client = await admin.connect()
+    const waiting = async () =>
+      Number(
+        (
+          await admin.query<{ waiting: string }>(
+            `select count(*) as waiting from pg_stat_activity
+              where wait_event_type = 'Lock' and datname = current_database()`,
+          )
+        ).rows[0]?.waiting,
+      )
+
+    try {
+      await client.query('begin')
+      await client.query('update people set deleted_at = now() where id = $1', [jonas])
+
+      let answered = false
+      const night = call('put', `/wages/people/${jonas}/nights/2026-06-20`, 422).finally(() => {
+        answered = true
+      })
+      // Its failure is awaited below.
+      night.catch(() => undefined)
+
+      while (!answered && (await waiting()) === 0) {
+        await new Promise((resolve) => setTimeout(resolve, 20))
+      }
+
+      await client.query('commit')
+      expect((await night)['message']).toBe('Diese Person gibt es hier nicht.')
+    } finally {
+      client.release()
+      await admin.query('update people set deleted_at = null where id = $1', [jonas])
+      await admin.query("delete from nights_away where night_of = '2026-06-20'")
+    }
+  })
+
   it('refuse a month and a night that are none, and a setting out of its range', async () => {
     await call('get', '/wages/2026-13', 422)
     // Before the rules on supplements and meals begin there is a sentence, too.

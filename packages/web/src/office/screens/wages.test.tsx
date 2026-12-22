@@ -195,6 +195,51 @@ describe('the wages of a month', () => {
     })
   })
 
+  it('are entered where the month shows them, and not without a word in another', async () => {
+    signedInAs(['time.read', 'absence.write'])
+    shown(<WagesScreen />)
+    await screen.findByRole('region', { name: 'Jonas Monteur' })
+
+    const user = userEvent.setup()
+    const enter = async (from: string, until: string) => {
+      await user.selectOptions(screen.getByLabelText('Person'), 'Lena Planung')
+      await user.clear(screen.getByLabelText('Anreise'))
+      await user.type(screen.getByLabelText('Anreise'), from)
+      await user.clear(screen.getByLabelText('Abreise'))
+      await user.type(screen.getByLabelText('Abreise'), until)
+      await user.click(screen.getByRole('button', { name: 'Eintragen' }))
+    }
+
+    for (const [from, until] of [
+      ['2026-10-05', '2026-10-07'],
+      ['2026-10-29', '2026-10-31'],
+      ['2026-12-01', '2026-12-03'],
+    ] as const) {
+      await enter(from, until)
+      expect(screen.getByRole('alert').textContent).toBe(
+        'Diese Nächte liegen nicht im November 2026. Bitte den Monat wechseln.',
+      )
+    }
+
+    expect(sent('PUT')).toEqual([])
+    // The night into the first and the one into the next month stand here.
+    await enter('2026-10-31', '2026-11-01')
+    await waitFor(() => {
+      expect(sent('PUT').map((call) => call.path)).toEqual(['/wages/people/p-2/nights/2026-10-31'])
+    })
+    await waitFor(() => {
+      expect(screen.getByLabelText<HTMLInputElement>('Anreise').value).toBe('')
+    })
+    await enter('2026-11-30', '2026-12-02')
+    await waitFor(() => {
+      expect(sent('PUT').map((call) => call.path)).toEqual([
+        '/wages/people/p-2/nights/2026-10-31',
+        '/wages/people/p-2/nights/2026-11-30',
+        '/wages/people/p-2/nights/2026-12-01',
+      ])
+    })
+  })
+
   it('are none between days nobody can reckon with', () => {
     expect(nightsBetween('2026-12-31', '2027-01-02')).toEqual(['2026-12-31', '2027-01-01'])
     expect(nightsBetween('2026-11-18', '2026-11-18')).toEqual([])

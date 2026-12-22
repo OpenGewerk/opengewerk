@@ -102,7 +102,7 @@ describe('the time account in the office', () => {
       state: 'DE-BW',
       balanceBeforeMinutes: 390,
       paidOut: [{ month: '2026-10', minutes: 600 }],
-      balanceMinutes: 885,
+      balanceMinutes: 600,
       days: year(),
     })
     render(inQueries(<AccountPanel userId="anna" />))
@@ -115,8 +115,9 @@ describe('the time account in the office', () => {
 
     expect(rowOf('Oktober')).toMatch(/^Oktober10:00 Std\. ausgezahlt/)
     expect(rowOf('September')).not.toContain('ausgezahlt')
-    // Ten hours less than without it, in the month after as well.
+    // Ten hours less than without it, in the month after as well, and where the server has it.
     expect(rowOf('November')).toMatch(/\+10:00 Std\.$/)
+    expect(screen.getByText('Stand bis gestern, 04.11.2026: +10:00 Std.')).toBeTruthy()
     cleanup()
     // On a telephone the months are cards, which say the same.
     vi.stubGlobal('matchMedia', () => ({

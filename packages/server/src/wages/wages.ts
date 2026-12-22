@@ -420,7 +420,8 @@ export async function setNightAway(
         })
         .from(people)
         .where(and(eq(people.id, personId as PersonId), isNull(people.deletedAt)))
-        .for('key share')
+        // Against the deletion of the file, which would leave the night behind.
+        .for('share')
     : []
 
   if (!person) {

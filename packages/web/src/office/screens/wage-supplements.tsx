@@ -344,7 +344,7 @@ export function WageSupplementsScreen() {
       <SettingsText>
         Nacht, Sonntag, Feiertag, Notdienst und Auslöse, so wie es der Arbeits- oder Tarifvertrag
         sagt. Daraus rechnet „Lohnvorbereitung“ für jeden Monat die Stunden und Tage. Ein leeres
-        Feld heißt kein Zuschlag.
+        Feld heißt kein Zuschlag, wenn dort nichts anderes steht.
       </SettingsText>
       {history.isPending ? (
         <SettingsText muted>Wird geladen.</SettingsText>

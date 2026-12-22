@@ -127,11 +127,12 @@ function ProgramForm({ setup }: { readonly setup: PayrollSetup }) {
       await savePayrollSettings(values, kept)
       setKept(values)
       setSaved(true)
-      void queries.invalidateQueries({ queryKey: payrollKey }).catch(() => undefined)
     } catch (error) {
       setProblem(sentenceOf(error))
     } finally {
       setBusy(false)
+      // Refused as well: what somebody else set is shown, and the next try goes by it.
+      void queries.invalidateQueries({ queryKey: payrollKey }).catch(() => undefined)
     }
   }
 
