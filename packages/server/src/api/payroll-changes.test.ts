@@ -1104,11 +1104,13 @@ describe('days off without agreed hours', () => {
     const later = november.person?.corrections.flatMap((each) => short(each.lines) ?? []) ?? []
 
     expect(november.notes).toEqual([])
-    expect(later.filter(([kind]) => kind === 'vacation')).toEqual([
+    expect(later.filter(([kind]) => kind === 'vacation' || kind === 'sickness')).toEqual([
       ['vacation', '2026-10-06', 480, 2],
       ['vacation', '2026-10-07', 480, 2],
       ['vacation', '2026-10-08', 480, 2],
       ['vacation', '2026-10-09', 480, 2],
+      ['sickness', '2026-10-12', 480, 2],
+      ['sickness', '2026-10-13', 480, 2],
     ])
   })
 

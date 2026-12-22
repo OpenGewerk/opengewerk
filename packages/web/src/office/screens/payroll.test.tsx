@@ -515,18 +515,25 @@ describe('the numbers of the payroll program', () => {
     await user.type(form.getByLabelText('Urlaub'), '450')
     await user.clear(form.getByLabelText('Arbeitszeit'))
     await user.click(form.getByRole('button', { name: 'Speichern' }))
+
+    const kept = {
+      program: 'lodas',
+      adviserNumber: 28_547,
+      clientNumber: 17,
+      wageTypes: { vacation: 450 },
+    }
+
     await waitFor(() => {
       expect(sent().map((call) => [call.path, call.body])).toEqual([
-        [
-          '/payroll/settings',
-          {
-            program: 'lodas',
-            adviserNumber: 28_547,
-            clientNumber: 17,
-            wageTypes: { vacation: 450 },
-          },
-        ],
+        ['/payroll/settings', { ...kept, seen: setup.settings }],
       ])
+    })
+    // Whatever was kept last is what the next change goes by.
+    await form.findByRole('status')
+    await user.type(form.getByLabelText('Urlaub'), '1')
+    await user.click(form.getByRole('button', { name: 'Speichern' }))
+    await waitFor(() => {
+      expect(sent()[1]?.body).toEqual({ ...kept, wageTypes: { vacation: 4_501 }, seen: kept })
     })
   })
 

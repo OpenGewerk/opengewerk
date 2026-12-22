@@ -192,7 +192,8 @@ export function payrollLinesOf(input: {
  * else, also to somebody on leave or sick (section 4 (2) EFZG, section 3 (2)
  * BUrlG). A sickness takes a half of the day before leave does (section 9
  * BUrlG), and it is told for a day without work as well, because the payroll
- * needs it without a gap: also for a holiday in it, where a salary tells none.
+ * needs it without a gap: also for a holiday in it, without hours beside the
+ * line of the holiday, or alone where a salary tells no holiday.
  *
  * Where no hours are agreed at all, nothing says how many a day off is worth.
  * Its days are told without any, leave on every day but Sundays and holidays
@@ -210,10 +211,6 @@ function dayOff(
 ): PayrollLine[] {
   const agreed = agreedMinutesOn(input.times, on)
   const isHoliday = input.isHoliday(on)
-
-  if (agreed > 0 && isHoliday && !input.salaried) {
-    return [line('public_holiday', { on, minutes: agreed, halfDays: 2 })]
-  }
 
   // Sunday is the sixth day after Monday.
   const unknown = workingTimeOn(input.times, on) === null && weekdayOf(on) !== 6
@@ -255,8 +252,15 @@ function dayOff(
   // Of somebody who was there that month, or on leave: a file alone is no work to pay for.
   const away = !left.morning || !left.afternoon || input.workMinutes > 0
 
-  // A holiday in a sickness is one, as it is with agreed hours.
-  return unknown && isHoliday && !input.salaried && away ? [line('public_holiday', { on })] : found
+  if (!isHoliday || input.salaried || !(agreed > 0 || (unknown && away))) {
+    return found
+  }
+
+  // All there is beside it is the sickness it falls into.
+  return [
+    line('public_holiday', agreed > 0 ? { on, minutes: agreed, halfDays: 2 } : { on }),
+    ...found,
+  ]
 }
 
 /**

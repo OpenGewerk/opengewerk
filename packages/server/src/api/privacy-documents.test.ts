@@ -329,6 +329,19 @@ describe('the record of the processing', () => {
     expect(await kept(`${earlier}, Schulungen`)).toMatchObject({
       purpose: `${earlier}, Schulungen`,
     })
+    // Confirmed before the update, it was never sent since.
+    await admin.query(
+      `update processing_record_activities set purpose = $2
+        where tenant_id = $1 and activity = 'staff'`,
+      [north, earlier],
+    )
+    expect(
+      activityOf(
+        (await http().get('/privacy/record').set('x-test-identity', owner).expect(200))
+          .body as RecordShown,
+        'staff',
+      ),
+    ).toMatchObject({ purpose: null, legalBasis: 'Art. 88 DSGVO' })
   })
 
   it('stays in its business', async () => {

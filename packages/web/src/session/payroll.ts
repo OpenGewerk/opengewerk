@@ -55,8 +55,15 @@ export function payrollSetup(): Promise<PayrollSetup> {
   return request('/payroll/settings')
 }
 
-export function savePayrollSettings(settings: PayrollSettings): Promise<unknown> {
-  return request('/payroll/settings', { method: 'PUT', body: JSON.stringify(settings) })
+/** With what the page had, so that what somebody else set meanwhile is not set back. */
+export function savePayrollSettings(
+  settings: PayrollSettings,
+  seen: PayrollSettings | null,
+): Promise<unknown> {
+  return request('/payroll/settings', {
+    method: 'PUT',
+    body: JSON.stringify({ ...settings, seen }),
+  })
 }
 
 /** What is not sent of a person stays as it is. */

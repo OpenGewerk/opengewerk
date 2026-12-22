@@ -19,6 +19,7 @@ import {
   type PayrollPerson,
   type PayrollSettings,
   payrollSettingsProblem,
+  samePayrollSettings,
   standingLines,
   type PersonId,
   type TenantId,
@@ -355,6 +356,8 @@ export async function setPayrollSettings(
     readonly adviserNumber?: unknown
     readonly clientNumber?: unknown
     readonly wageTypes?: unknown
+    /** What the page had, null for nothing yet: all of it is written, so that nothing else may stand. */
+    readonly seen?: unknown
   },
 ): Promise<void> {
   if (!isPayrollProgram(input.program)) {
@@ -399,6 +402,24 @@ export async function setPayrollSettings(
   // Before the write, whose log waits for its turn in the business: an export
   // and a payout hold the settings first and wait for that turn after.
   await holdExports(tx)
+
+  const standing = await settingsOf(tx)
+
+  // Written already, as after an answer that got lost.
+  if (samePayrollSettings(standing, values)) {
+    return
+  }
+
+  if (
+    input.seen !== undefined &&
+    (typeof input.seen !== 'object' ||
+      !samePayrollSettings(standing, input.seen as Partial<PayrollSettings> | null))
+  ) {
+    throw new PayrollRefused(
+      'Jemand hat das Lohnprogramm inzwischen geändert. Bitte die Seite neu laden und die eigene Änderung noch einmal eintragen.',
+    )
+  }
+
   await tx
     .insert(payrollSettings)
     .values({ tenantId, ...values })
