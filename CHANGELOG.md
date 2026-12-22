@@ -30,7 +30,8 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   Kalender nicht leeren. Ein Feiertag in einer Krankheit steht dort als „Krank am Feiertag“, bei Gehalt ohne Stunden,
   sonst hätte die Krankheit eine Lücke oder die Kanzlei sähe den Feiertag nicht. Haben zwei Personen die Seite „Lohnabrechnung“ offen, lehnt der Server ab, was eine Änderung am
   Lohnprogramm zurücksetzen würde. Die Dateien von DATEV nennen je Lohnart nur die Stunden; hat ein Zuschlag zwei Sätze oder
-  zwei steuerfreie Anteile oder teilen sich zwei Zuschläge eine Lohnart, sagt es die Seite, und die CSV-Tabelle nennt
+  zwei steuerfreie Anteile, teilen sich zwei Zuschläge oder ein Zuschlag und die Arbeitszeit eine Lohnart oder steht die
+  steuerfreie Auslöse unter der Lohnart der steuerpflichtigen, sagt es die Seite, und die CSV-Tabelle nennt
   beides je Zeile. Ein Nachtrag rundet so wie die Datei des Monats, damit beide zusammen aufgehen. Krankheitstage
   bleiben in den Lohnzeilen eines übergebenen Monats als Lohnunterlage und gehen erst mit dem Jahr dieses Monats,
   frühestens acht Jahre nach seinem Ende; das sagen jetzt auch Löschkonzept, Auskunft und Verzeichnis der Verarbeitungstätigkeiten. Ein Nachtrag nimmt unter

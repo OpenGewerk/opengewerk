@@ -548,6 +548,52 @@ describe('the days away', () => {
     ])
   })
 
+  it('count shift after shift the way that has the most days', () => {
+    const hours = (...entries: Parameters<typeof away>[0]) =>
+      away(entries).map((each) => [each.on, each.minutes])
+    // With the greater parts only the 6th has more than eight hours. By themselves the
+    // 6th and the 7th have.
+    const night = work(['2026-10-05', '19:00'], ['2026-10-06', '01:30'])
+    const between = [
+      work(['2026-10-06', '09:00'], ['2026-10-06', '15:00']),
+      work(['2026-10-06', '22:00'], ['2026-10-07', '02:00']),
+    ]
+
+    expect(
+      hours(night, ...between, work(['2026-10-07', '10:00'], ['2026-10-07', '17:30'])),
+    ).toEqual([
+      ['2026-10-06', 570],
+      ['2026-10-07', 570],
+    ])
+    // Where the 7th has not enough either way, the greater part stays the one that counts.
+    expect(
+      hours(night, ...between, work(['2026-10-07', '10:00'], ['2026-10-07', '16:00'])),
+    ).toEqual([['2026-10-06', 600]])
+    // Two shifts on: what the 8th needs of the last one leaves the 7th to what is on itself.
+    expect(
+      hours(
+        work(['2026-10-06', '21:00'], ['2026-10-07', '02:30']),
+        work(['2026-10-07', '12:00'], ['2026-10-07', '15:00']),
+        work(['2026-10-07', '20:30'], ['2026-10-08', '04:30']),
+        work(['2026-10-08', '12:00'], ['2026-10-08', '14:00']),
+      ),
+    ).toEqual([['2026-10-08', 600]])
+    // A day that has them neither way takes nothing from the next one: with the shift
+    // before counted whole and the evening by itself the 7th would, but nobody counts so.
+    expect(
+      hours(
+        work(['2026-10-06', '22:00'], ['2026-10-07', '03:00']),
+        work(['2026-10-07', '12:00'], ['2026-10-07', '14:30']),
+        work(['2026-10-07', '21:30'], ['2026-10-08', '03:00']),
+        work(['2026-10-08', '12:00'], ['2026-10-08', '18:00']),
+      ),
+    ).toEqual([['2026-10-08', 690]])
+    // Over two midnights, no day has the greater part of two: each has what is on itself.
+    expect(hours(work(['2026-10-06', '18:00'], ['2026-10-08', '06:00']))).toEqual([
+      ['2026-10-07', 1_440],
+    ])
+  })
+
   it('are whole between two nights away, and half on the days before and after', () => {
     expect(
       away(

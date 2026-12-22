@@ -613,10 +613,22 @@ interface AwayPart {
   readonly entries: readonly WageEntry[]
 }
 
+/** The best way found so far to count the parts of the days up to one, and which it left to their own day. */
+interface Counting {
+  readonly on: IsoDate | null
+  /** Whether the part at the end of the day counts for the day it is on. */
+  readonly own: boolean
+  readonly days: number
+  readonly owns: number
+  readonly before: Counting | null
+}
+
 /**
- * The day each part of a stretch over midnight counts for: the one with the
- * greater part of it, unless its own day has more than eight hours by itself,
- * which it has not with the time another day needs for more than eight.
+ * The day each part of a stretch over midnight counts for, so that most days
+ * come out: a day has the whole of the stretches with their greater part on it,
+ * or else what is on itself, never some of both, and no part counts for two.
+ * Where both ways bring as many days, the greater part decides, as the law
+ * has it.
  */
 function daysOfParts(
   parts: readonly AwayPart[],
@@ -626,33 +638,72 @@ function daysOfParts(
   readonly countsOn: (part: AwayPart) => IsoDate
   readonly byItself: (on: IsoDate) => boolean
 } {
-  const sums = (of: readonly AwayPart[], dayOfPart: (part: AwayPart) => IsoDate) => {
-    const found = new Map<IsoDate, number>()
+  const certain = new Map<IsoDate, number>()
+  // What counts for the day beside its own one, by the day the midnight between them ends.
+  // Somebody is out over a midnight in one stretch only, and that has one such part there.
+  const over = new Map<IsoDate, AwayPart>()
 
-    for (const part of of) {
-      found.set(dayOfPart(part), (found.get(dayOfPart(part)) ?? 0) + part.gone)
+  for (const part of parts) {
+    if (part.on === part.countsOn) {
+      certain.set(part.on, (certain.get(part.on) ?? 0) + part.gone)
+    } else {
+      over.set(part.on < part.countsOn ? part.on : part.countsOn, part)
     }
-
-    return (on: IsoDate) => found.get(on) ?? 0
   }
+
   // Beside a night away a day is one away without any hours.
   const besideNight = (on: IsoDate) => nightsAway.has(on) || nightsAway.has(addDays(on, -1))
-  const whole = sums(parts, (part) => part.countsOn)
-  const needed = ({ on, countsOn, gone }: AwayPart) =>
-    on !== countsOn &&
-    !besideNight(countsOn) &&
-    whole(countsOn) > enoughOn(countsOn) &&
-    whole(countsOn) - gone <= enoughOn(countsOn)
-  const own = sums(
-    parts.filter((part) => !needed(part)),
-    (part) => part.on,
-  )
-  const byItself = (on: IsoDate) =>
-    !besideNight(on) && whole(on) <= enoughOn(on) && own(on) > enoughOn(on)
+  /** How a day has more than eight hours, with whether the parts at its two midnights count for their own day. */
+  const wayOf = (on: IsoDate, ownBefore: boolean, ownAfter: boolean) => {
+    const beside = [
+      { part: over.get(addDays(on, -1)), own: ownBefore },
+      { part: over.get(on), own: ownAfter },
+    ]
+    const sum = (which: (part: AwayPart, own: boolean) => boolean) =>
+      beside.reduce(
+        (gone, { part, own }) => (part !== undefined && which(part, own) ? gone + part.gone : gone),
+        certain.get(on) ?? 0,
+      )
+
+    return besideNight(on) || sum((part, own) => part.countsOn === on && !own) > enoughOn(on)
+      ? 'greater'
+      : sum((part, own) => part.on === on && own) > enoughOn(on)
+        ? 'itself'
+        : null
+  }
+  const better = (left: Counting, right: Counting) =>
+    right.days > left.days || (right.days === left.days && right.owns < left.owns) ? right : left
+  // One for each of what may become of the part at the last midnight looked at.
+  let ways: readonly Counting[] = [{ on: null, own: false, days: 0, owns: 0, before: null }]
+
+  for (const on of [
+    ...new Set([...over.keys()].flatMap((midnight) => [midnight, addDays(midnight, 1)])),
+  ].toSorted()) {
+    ways = (over.has(on) ? [false, true] : [false]).map((own) =>
+      ways
+        .map((before): Counting => ({
+          on,
+          own,
+          days: before.days + (wayOf(on, before.own, own) === null ? 0 : 1),
+          owns: before.owns + (own ? 1 : 0),
+          before,
+        }))
+        .reduce(better),
+    )
+  }
+
+  const own = new Set<IsoDate>()
+
+  for (let way: Counting | null = ways.reduce(better); way !== null; way = way.before) {
+    if (way.on !== null && way.own) {
+      own.add(way.on)
+    }
+  }
 
   return {
-    countsOn: (part) => (byItself(part.on) && !needed(part) ? part.on : part.countsOn),
-    byItself,
+    countsOn: (part) =>
+      own.has(part.on < part.countsOn ? part.on : part.countsOn) ? part.on : part.countsOn,
+    byItself: (on) => wayOf(on, own.has(addDays(on, -1)), own.has(on)) === 'itself',
   }
 }
 
@@ -661,13 +712,13 @@ function daysOfParts(
  * the first entry to the last, breaks and gaps included, over every stretch
  * of the day with a job in it; a stretch over midnight without a night away
  * counts for the day with the greater part (sentence 3 no. 3), one with a
- * night away in it for each of its days. Which nights somebody spent away the
- * office says.
+ * night away in it, or over more than one midnight, for each of its days. Which
+ * nights somebody spent away the office says.
  *
  * A day that has more than eight hours of its own is one away all the same,
  * whatever of it belongs to such a stretch: the tax office takes either way of
  * counting (example 31 of its letter of 25 November 2020). No time counts for
- * two days, and none is taken from a day that needs it for its own eight hours.
+ * two days, and of the ways to count, the one with the most days is taken.
  *
  * Where the business is the first place of work of the person (section 9 (4)
  * EStG, set for each person), the time there is no time away (section 9 (4a)
@@ -769,7 +820,12 @@ export function awayDaysOf(
     const slept = shares.slice(0, -1).some((share) => nightsAway.has(share.on))
 
     for (const share of shares) {
-      parts.push({ ...share, countsOn: slept ? share.on : most.on, entries: stretch.entries })
+      parts.push({
+        ...share,
+        // The law gives the greater part of two days, not of more.
+        countsOn: slept || shares.length > 2 ? share.on : most.on,
+        entries: stretch.entries,
+      })
     }
   }
 

@@ -371,6 +371,21 @@ describe('the record of the processing', () => {
       ),
     ).toMatchObject({ purpose: 'Eigener Zweck', legalBasis: null })
     expect(await counted()).toBe(whole - 1)
+    // The other way round, too: the purpose an earlier version proposed, beside a legal
+    // basis of its own.
+    expect(
+      activityOf(
+        (
+          await keepActivity('staff', {
+            purpose:
+              'Das Beschäftigungsverhältnis führen, Qualifikationen nachhalten, Urlaub und Krankheit erfassen',
+            legalBasis: 'Art. 88 DSGVO',
+          }).expect(200)
+        ).body as RecordShown,
+        'staff',
+      ),
+    ).toMatchObject({ purpose: null, legalBasis: 'Art. 88 DSGVO' })
+    expect(await counted()).toBe(whole - 1)
   })
 
   it('stays in its business', async () => {
