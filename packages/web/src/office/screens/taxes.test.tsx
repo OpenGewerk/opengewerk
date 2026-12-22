@@ -731,7 +731,7 @@ describe('the VAT return in advance', () => {
     const person = userEvent.setup()
 
     expect(
-      section.getByText(
+      await section.findByText(
         /Mit Dauerfristverlängerung, Sondervorauszahlung 2026: noch nicht eingetragen\. Ab dem 01\.01\.2027 ohne Dauerfristverlängerung\./,
       ),
     ).toBeTruthy()
@@ -1293,7 +1293,9 @@ describe('the VAT return in advance', () => {
     const person = userEvent.setup()
     const field = section.getByLabelText<HTMLInputElement>(/^Sondervorauszahlung 2026/)
 
-    expect(section.getByText(/Sondervorauszahlung 2026: noch nicht eingetragen/)).toBeTruthy()
+    expect(
+      await section.findByText(/Sondervorauszahlung 2026: noch nicht eingetragen/),
+    ).toBeTruthy()
     expect(field.value).toBe('')
     // As much as the year before, it is entered for this year all the same.
     await person.type(field, '900')
@@ -1634,13 +1636,25 @@ describe('the VAT return in advance', () => {
       { ...period('vat_return.extension', 0, '2026-09-01'), validUntil: '2026-10-31' },
       period('vat_return.extension', 1, '2026-11-01'),
     ])
-    quarterHandedIn()
-    render(inQueries(<TaxScreen />))
-    await screen.findByRole('region', { name })
-    expect(
-      await within(region(name)).findByText(/ab dem 01\.11\.2026\. Mit Dauerfristverlängerung\.$/),
-    ).toBeTruthy()
-    cleanup()
+    // The list says none is set off; where it cannot be read, nothing is guessed in its place.
+    for (const list of [
+      quarterHandedIn,
+      () => {
+        serverSays('GET', '/vat-returns?year=2026', { message: 'Der Server antwortet nicht.' }, 500)
+      },
+    ]) {
+      list()
+      render(inQueries(<TaxScreen />))
+      await screen.findByRole('region', { name })
+      // Not at once and not with the answer either, which this gives the time to arrive.
+      await expect(
+        within(region(name)).findByText(/noch nicht eingetragen/, {}, { timeout: 200 }),
+      ).rejects.toThrow()
+      expect(
+        within(region(name)).getByText(/ab dem 01\.11\.2026\. Mit Dauerfristverlängerung\.$/),
+      ).toBeTruthy()
+      cleanup()
+    }
 
     // In a year of months one is missing: told to the bookkeeping, not guessed for the office.
     for (const [role, said] of [

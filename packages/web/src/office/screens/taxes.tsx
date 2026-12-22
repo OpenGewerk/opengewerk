@@ -425,9 +425,11 @@ function VatReturnSection({
   }
   // The special prepayment as the form has it: one entered, or one still to
   // enter where a return of the year sets it off. That one is missing is told
-  // to nobody who may not see the returns, for it would be a guess.
+  // by the list alone: without it, not read yet, refused or not for this
+  // person, it would be a guess.
   const takesOne = setsOffOn(listings.thisYear, rhythm, extension, prepayment, thisYear) !== null
-  const prepaid = paid !== null ? euros(paid) : takesOne && listed ? 'noch nicht eingetragen' : null
+  const missing = takesOne && listings.thisYear.data !== undefined
+  const prepaid = paid !== null ? euros(paid) : missing ? 'noch nicht eingetragen' : null
 
   return (
     <Panel title="Umsatzsteuer-Voranmeldung">
