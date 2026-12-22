@@ -41,7 +41,8 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   Arbeitszeiten der anderen sieht. Einen Monat, der zu lange her ist, um ihn neu zu übergeben, nimmt die Seite nicht
   mehr zurück. Ebenso wenig einen, mit dem etwas hinausging, das danach fehlen würde: ein Nachtrag für einen Monat,
   der inzwischen vor mehr als einem Jahr begann, eigene Krankheitstage, wenn er selbst so lange her ist, oder Angaben
-  zu einer Person, deren Akte inzwischen gelöscht ist. Eine Akte, die zum Löschen fällig ist, bleibt, bis eine
+  zu einer Person, deren Akte inzwischen gelöscht ist. Vor dem Zurücknehmen nennt die Seite den Tag, bis zu dem er
+  vollständig neu hinausgeht. Eine Akte, die zum Löschen fällig ist, bleibt, bis eine
   Auszahlung von Überstunden übergeben ist, sonst fehlte dem Monat ihre Personalnummer und kein Monat ginge mehr
   hinaus; ist deren Monat zu lange her, um noch hinauszugehen, wird die Akte trotz offener Auszahlung gelöscht. Während ein Monat hinausgeht, wartet jede Änderung an Personalnummer und erster Tätigkeitsstätte.
   Eine Auszahlung aus einem Monat, der noch nicht übergeben ist, hält jeden späteren
@@ -49,7 +50,9 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   Auszahlung muss das Büro der Kanzlei selbst sagen. Ebenso eine Auszahlung aus einem übergebenen Monat, wenn der nächste Monat so lange liegen
   bleibt, dass ihr Nachtrag erst mehr als ein Jahr nach dem Beginn ihres Monats hinausginge. Die
   Migration 0203 bringt fünf Tabellen. Werden die Daten eines Mitarbeiters nach dem Löschkonzept gelöscht, verschwinden auch
-  zurückgenommene Monate, Auszahlungen und Übernachtungen aus dem Änderungsprotokoll.
+  zurückgenommene Monate, Auszahlungen und Übernachtungen aus dem Änderungsprotokoll. Der vorgeschlagene Zweck der
+  Mitarbeiterakte im Verzeichnis der Verarbeitungstätigkeiten nennt jetzt den Lohn; wer den alten unverändert bestätigt
+  hatte, bestätigt ihn unter „Einstellungen, Datenschutz“ bitte neu.
 - Lohnvorbereitung: Zuschläge, Auslöse und Verpflegung aus der Zeiterfassung (#347). Unter „Lohnvorbereitung“ stehen
   für jeden Monat und jeden Mitarbeiter die Stunden mit Nacht-, Sonntags-, Feiertags- und Notdienstzuschlag und die
   Tage auswärts, dazu jeweils, was davon steuerfrei bleibt. Bisher musste das Büro sie aus den Arbeitszeiten

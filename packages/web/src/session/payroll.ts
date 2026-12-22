@@ -1,4 +1,4 @@
-import type { PayrollLine, PayrollProgram, PayrollSettings } from '@opengewerk/domain'
+import type { IsoDate, PayrollLine, PayrollProgram, PayrollSettings } from '@opengewerk/domain'
 import { request } from '@opengewerk/platform-web/sync'
 
 /** The payroll of a month (#348), as the server works it out and keeps it. */
@@ -40,6 +40,8 @@ export interface PayrollMonth {
   readonly exported: {
     readonly at: string
     readonly last: boolean
+    /** Taken back, until when it goes out again with everything it had; null where nothing of it runs out earlier. */
+    readonly completeUntil: IsoDate | null
     /** Whether overtime may still be paid out of it, as a change to it. */
     readonly payable: boolean
     readonly files: readonly string[]
