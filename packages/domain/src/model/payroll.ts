@@ -95,7 +95,7 @@ export interface PayrollLine {
   readonly cents: number
   /**
    * One for a line that is there, and below nothing in a difference for one that
-   * is gone: a day off nobody works, or without agreed hours, has nothing else to tell.
+   * is gone: a day of a sickness nobody works has nothing else to tell.
    */
   readonly count: number
 }
@@ -196,8 +196,9 @@ export function payrollLinesOf(input: {
  * line of the holiday, or alone where a salary tells no holiday.
  *
  * Where no hours are agreed at all, nothing says how many a day off is worth.
- * Its days are told without any, leave on every day but Sundays and holidays
- * (section 3 (2) BUrlG), and `daysWithoutAgreedHours` finds them for a note.
+ * Its days are told without any, whole or half as they are, leave on every day
+ * but Sundays and holidays (section 3 (2) BUrlG), and `daysWithoutAgreedHours`
+ * finds them for a note.
  */
 function dayOff(
   on: IsoDate,
@@ -239,9 +240,9 @@ function dayOff(
       continue
     }
 
-    if (agreed > 0 && !isHoliday) {
+    if (!isHoliday && (agreed > 0 || unknown)) {
       found.push(line(kind, { on, minutes: minutesOfHalves(agreed, taken), halfDays: halves }))
-    } else if (kind === 'sickness' || (unknown && !isHoliday)) {
+    } else if (kind === 'sickness') {
       found.push(line(kind, { on }))
     }
 
@@ -257,10 +258,7 @@ function dayOff(
   }
 
   // All there is beside it is the sickness it falls into.
-  return [
-    line('public_holiday', agreed > 0 ? { on, minutes: agreed, halfDays: 2 } : { on }),
-    ...found,
-  ]
+  return [line('public_holiday', { on, minutes: agreed, halfDays: 2 }), ...found]
 }
 
 /**

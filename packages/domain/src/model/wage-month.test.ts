@@ -119,6 +119,42 @@ describe('the supplements', () => {
     ).toEqual([['night', 2_500, 2_500, 150]])
   })
 
+  it('are free of tax up to the share of a late night only where the night before had work', () => {
+    const shift = (until: string) => [
+      work(['2026-10-04', '18:00'], ['2026-10-04', until]),
+      work(['2026-10-04', until], ['2026-10-05', '00:30'], { kind: 'break' }),
+      work(['2026-10-05', '00:30'], ['2026-10-05', '03:00']),
+    ]
+    const afterMidnight = (until: string) =>
+      paid(shift(until)).filter(([kind]) => kind === 'night_late' || kind === 'sunday')
+
+    // Work of the evening alone: the higher rate is paid, and free as any night.
+    expect(afterMidnight('20:00')).toEqual([
+      ['night_late', 4_000, 2_500, 150],
+      ['sunday', 5_000, 5_000, 120],
+      ['sunday', 5_000, 0, 150],
+    ])
+    expect(afterMidnight('20:30')).toEqual([
+      ['night_late', 4_000, 4_000, 150],
+      ['sunday', 5_000, 5_000, 300],
+    ])
+  })
+
+  it('are as long as the work, also where they change within a minute of it', () => {
+    const at = (time: string) => new Date(`2026-10-06T${time}+02:00`)
+    const over = (from: string, until: string) => ({
+      ...work(['2026-10-06', '03:00'], ['2026-10-06', '05:00']),
+      startedAt: at(from),
+      endedAt: at(until),
+    })
+    const sum = (entry: ReturnType<typeof over>) =>
+      paid([entry]).reduce((minutes, [, , , own]) => minutes + Number(own), 0)
+
+    // Half a minute on either side of four, where the night has another share.
+    expect(sum(over('03:59:30', '04:00:30'))).toBe(1)
+    expect(sum(over('03:00:20', '05:00:20'))).toBe(120)
+  })
+
   it('know the work that began before midnight, also where it is written in two entries', () => {
     expect(
       paid([
@@ -225,6 +261,21 @@ describe('the supplements', () => {
       ).toEqual([['sunday', 13_000, 12_500, 60]])
     }
 
+    // Only that one of the Sundays of a month, also for two entries of each.
+    expect(
+      paid(
+        ['2026-05-17', '2026-05-24', '2026-05-31'].flatMap((on) => [
+          work([on, '08:00'], [on, '09:00']),
+          work([on, '10:00'], [on, '11:00']),
+        ]),
+        { ...none, sundayBasisPoints: 13_000 },
+        { from: day('2026-05-01'), to: day('2026-05-31') },
+      ),
+    ).toEqual([
+      ['sunday', 13_000, 12_500, 120],
+      ['sunday', 13_000, 5_000, 240],
+    ])
+
     // At night on a Sunday 50 and 25 are free together, whatever it is called.
     expect(
       paid([work(['2026-10-04', '21:00'], ['2026-10-04', '22:00'])], {
@@ -314,6 +365,18 @@ describe('the days away', () => {
       businessIsFirstWorkplace,
     )
 
+  // Days at the site s-1: so many of each week from a Monday on.
+  const there = (from: string, weeks: number, daysAWeek: number) =>
+    Array.from({ length: weeks * daysAWeek }, (_, index) => ({
+      siteId: 's-1',
+      on: new Date(
+        Date.parse(`${from}T00:00:00Z`) +
+          (Math.floor(index / daysAWeek) * 7 + (index % daysAWeek)) * 86_400_000,
+      )
+        .toISOString()
+        .slice(0, 10) as IsoDate,
+    }))
+
   it('are those of more than eight hours, breaks and gaps included', () => {
     expect(away([work(['2026-10-06', '07:00'], ['2026-10-06', '15:00'])])).toEqual([])
     expect(
@@ -322,6 +385,15 @@ describe('the days away', () => {
         work(['2026-10-06', '12:30'], ['2026-10-06', '15:01']),
       ]),
     ).toMatchObject([{ on: '2026-10-06', minutes: 481, stay: 'none', allowanceCents: 1_400 }])
+    // A few seconds are more, too, though the list names whole minutes.
+    expect(
+      away([
+        {
+          ...work(['2026-10-06', '07:00'], ['2026-10-06', '15:00']),
+          endedAt: new Date('2026-10-06T15:00:20+02:00'),
+        },
+      ]),
+    ).toMatchObject([{ on: '2026-10-06', minutes: 480, allowanceCents: 1_400 }])
     // At the business first and at a site then: the business is the first place of
     // work, and only the five hours at the site count; it is none, and from home
     // all nine (section 9 (4a) sentence 3 EStG).
@@ -410,6 +482,82 @@ describe('the days away', () => {
     ])
   })
 
+  it('take the time at the business out once, also where two entries overlap there', () => {
+    const inside = (from: string, until: string) =>
+      work(['2026-10-06', from], ['2026-10-06', until], { jobId: null, siteId: null })
+    const day = (...entries: Parameters<typeof away>[0]) =>
+      away([
+        work(['2026-10-06', '07:00'], ['2026-10-06', '10:00']),
+        ...entries,
+        work(['2026-10-06', '11:30'], ['2026-10-06', '17:00']),
+      ])
+
+    // An hour and a half of the ten: eight and a half are left.
+    for (const both of [
+      [inside('10:00', '11:00'), inside('10:30', '11:30')],
+      [inside('10:00', '11:30'), inside('10:15', '10:45'), inside('11:00', '11:30')],
+    ]) {
+      expect(day(...both)).toMatchObject([{ minutes: 510, allowanceCents: 1_400 }])
+    }
+
+    // Two that only follow each other are taken out both.
+    expect(day(inside('10:00', '10:45'), inside('10:45', '11:30'))).toMatchObject([
+      { minutes: 510 },
+    ])
+    expect(day(inside('09:00', '10:00'), inside('10:00', '11:30'))).toEqual([])
+  })
+
+  it('take the time at a place whose three months are over out once, too', () => {
+    const at = (siteId: string, from: string, until: string) =>
+      work(['2026-10-06', from], ['2026-10-06', until], { siteId })
+    // Three hours at the place since July, told twice, and nine at another.
+    const twice = [at('s-1', '07:00', '10:00'), at('s-1', '07:00', '10:00')]
+    const visits = [...there('2026-07-06', 14, 3), { siteId: 's-2', on: '2026-10-06' as IsoDate }]
+    const limited = (entries: Parameters<typeof away>[0]) =>
+      away(entries, [], {}, visits).map((each) => [each.minutes, each.limited])
+
+    expect(limited([...twice, at('s-2', '10:00', '19:00')])).toEqual([[720, false]])
+    expect(limited([...twice, at('s-2', '10:00', '17:00')])).toEqual([[600, true]])
+
+    // An hour of it told at the business as well: out of the eleven and a half either way, once.
+    const inside = work(['2026-10-06', '08:00'], ['2026-10-06', '09:00'], {
+      jobId: null,
+      siteId: null,
+    })
+
+    expect(limited([...twice, inside, at('s-2', '10:00', '18:30')])).toEqual([[630, false]])
+    // Half an hour less, and what is left is no more than eight hours.
+    expect(limited([...twice, inside, at('s-2', '10:00', '18:00')])).toEqual([[600, true]])
+    // With a night after it the day goes by where most of it was: four hours, not three told twice.
+    expect(
+      away([...twice, at('s-2', '10:00', '14:00')], ['2026-10-06'], {}, visits)[0],
+    ).toMatchObject({ on: '2026-10-06', stay: 'edge', limited: false })
+  })
+
+  it('are not whole between two nights where somebody was at the business that day', () => {
+    const nights = ['2026-10-06', '2026-10-07']
+    const inside = (change: object = {}) =>
+      work(['2026-10-07', '09:00'], ['2026-10-07', '10:00'], {
+        jobId: null,
+        siteId: null,
+        ...change,
+      })
+    const middle = (...entries: Parameters<typeof away>[0]) =>
+      away(entries, nights).find((each) => each.on === '2026-10-07')
+
+    expect(middle(inside())).toMatchObject({ stay: 'edge', allowanceCents: 1_400 })
+    // Beside work for a job as well.
+    expect(middle(inside(), work(['2026-10-07', '10:00'], ['2026-10-07', '18:00']))).toMatchObject({
+      stay: 'edge',
+    })
+    // Withdrawn since, nobody was there.
+    expect(middle(inside({ withdrawn: true }))).toMatchObject({ stay: 'whole' })
+    // On the way, at a break or for a job nobody is at the business.
+    for (const change of [{ kind: 'travel' }, { kind: 'break' }, { jobId: 'job-1' }]) {
+      expect(middle(inside(change))).toMatchObject({ stay: 'whole', allowanceCents: 2_800 })
+    }
+  })
+
   it('pay what the business agreed, free of tax up to the allowance', () => {
     const policy = { awayDayCents: 1_000, awayNightCents: 4_000 }
 
@@ -421,18 +569,6 @@ describe('the days away', () => {
       { stay: 'edge', paidCents: 4_000, taxFreeCents: 1_400 },
     ])
   })
-
-  // Days at the site s-1: so many of each week from a Monday on.
-  const there = (from: string, weeks: number, daysAWeek: number) =>
-    Array.from({ length: weeks * daysAWeek }, (_, index) => ({
-      siteId: 's-1',
-      on: new Date(
-        Date.parse(`${from}T00:00:00Z`) +
-          (Math.floor(index / daysAWeek) * 7 + (index % daysAWeek)) * 86_400_000,
-      )
-        .toISOString()
-        .slice(0, 10) as IsoDate,
-    }))
 
   it('bring no allowance any more once the three months at one place are over', () => {
     const entries = ['2026-10-05', '2026-10-06', '2026-10-07'].map((on) =>
@@ -470,6 +606,9 @@ describe('the days away', () => {
     expect(over([...there('2026-04-06', 20, 5), ...there('2026-10-05', 1, 5)], '2026-10-09')).toBe(
       false,
     )
+    // Also before the first day back there, which a night there may be alone.
+    expect(over(there('2026-04-06', 20, 5), '2026-09-18')).toBe(true)
+    expect(over(there('2026-04-06', 20, 5), '2026-09-19')).toBe(false)
     // Begun on a day the last month does not have, they end with that month.
     const fromTheEnd = [...there('2026-08-31', 13, 5), ...there('2026-11-30', 1, 5)]
 
@@ -486,11 +625,14 @@ describe('the days away', () => {
 
   it('take off the time at a place whose three months are over, and count what is left', () => {
     const since = there('2026-05-04', 24, 5)
-    const split = (until: string) =>
+    const split = (until: string, seconds = '00') =>
       away(
         [
           work(['2026-10-12', '07:00'], ['2026-10-12', '11:00']),
-          work(['2026-10-12', '11:00'], ['2026-10-12', until], { siteId: 's-2' }),
+          {
+            ...work(['2026-10-12', '11:00'], ['2026-10-12', until], { siteId: 's-2' }),
+            endedAt: new Date(`2026-10-12T${until}:${seconds}+02:00`),
+          },
         ],
         [],
         { awayDayCents: 1_400 },
@@ -500,6 +642,8 @@ describe('the days away', () => {
     // Five hours at the new place are not more than eight, nine are.
     expect(split('16:00')).toEqual([[540, true, 0]])
     expect(split('20:00')).toEqual([[780, false, 1_400]])
+    expect(split('19:00')).toEqual([[720, true, 0]])
+    expect(split('19:00', '20')).toEqual([[720, false, 1_400]])
   })
 
   it('give each day its own part of a stretch over midnight with a night away in it', () => {
@@ -599,6 +743,31 @@ describe('the days away', () => {
       ['2026-10-01', false, true, 0],
       ['2026-10-02', false, true, 0],
     ])
+    // Back from a night abroad, with a job at home on that day. Without a night there the
+    // day after is one at home.
+    expect(
+      away(
+        [
+          work(['2026-10-06', '08:00'], ['2026-10-06', '16:00'], { siteId: 's-9' }),
+          work(['2026-10-07', '08:00'], ['2026-10-07', '17:00']),
+          work(['2026-10-08', '07:00'], ['2026-10-08', '16:00'], { siteId: 's-9' }),
+          work(['2026-10-09', '07:00'], ['2026-10-09', '16:00']),
+        ],
+        ['2026-10-06'],
+        {},
+        [
+          { siteId: 's-9', on: day('2026-10-06'), abroad: true },
+          { siteId: 's-1', on: day('2026-10-07') },
+          { siteId: 's-9', on: day('2026-10-08'), abroad: true },
+          { siteId: 's-1', on: day('2026-10-09') },
+        ],
+      ).map((each) => [each.on, each.abroad, each.allowanceCents]),
+    ).toEqual([
+      ['2026-10-06', true, 0],
+      ['2026-10-07', true, 0],
+      ['2026-10-08', true, 0],
+      ['2026-10-09', false, 1_400],
+    ])
 
     // Of two places on the last day, the one the work ended at.
     const both = (home: number, abroad: number) =>
@@ -657,7 +826,7 @@ describe('a month with a great many entries', () => {
   it('takes time by their number, not by its square', () => {
     const days = { from: day('2026-10-01'), to: day('2026-10-31') }
 
-    // The minutes at the business overlap, and are more than the day has.
+    // Of every sixteen entries two are at the business, and so overlapping that they fill the day.
     expect(awayDaysOf(many, new Set(), [], days, () => usual, shippedRules, true)).toEqual([])
     // A minute for each that works after eight, and for 37 half of one or more.
     expect(paid(many, usual, days)).toEqual([['night', 2_500, 2_500, 12_037]])

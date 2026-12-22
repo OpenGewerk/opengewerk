@@ -893,6 +893,7 @@ describe('money that went out', () => {
   })
 
   it('counts in the year the money moved, also once its month is closed (#341)', async () => {
+    // No form of 2025 is on board, so the year after it is asked.
     const expenses = async () => {
       const { statement } = (await call('get', '/income-statements/2026', 200, {}, owner)) as {
         statement: { expenseCents: number }
@@ -1044,6 +1045,110 @@ describe('money that went out', () => {
       ...recorded?.recorded,
     })
     expect(await proposed('Hand zwei')).toEqual([])
+  })
+
+  it('gives one line to one of two bookings by hand put to their transactions at once', async () => {
+    await call(
+      'post',
+      '/cash-book',
+      201,
+      { kind: 'to_bank', on: '2026-11-24', amountCents: 7_700, text: 'Einzahlung' },
+      owner,
+    )
+
+    for (const text of ['Einzahlung links', 'Einzahlung rechts']) {
+      await call(
+        'post',
+        '/journal/manual',
+        201,
+        {
+          bookedOn: '2026-11-24',
+          text,
+          chart: 'skr03',
+          lines: [
+            { account: '1200', side: 'debit', amountCents: 7_700 },
+            { account: '1360', side: 'credit', amountCents: 7_700 },
+          ],
+        },
+        owner,
+      )
+    }
+
+    await send([
+      { on: '2026-11-24', cents: 7_700, purpose: 'Bargeld links' },
+      { on: '2026-11-24', cents: 7_700, purpose: 'Bargeld rechts' },
+    ])
+
+    const { rows: entries } = await admin.query<{ id: string }>(
+      "select id from journal_entries where tenant_id = $1 and text in ('Einzahlung links', 'Einzahlung rechts')",
+      [north.id],
+    )
+    const rows = [await about('Bargeld links'), await about('Bargeld rechts')]
+    const put = (index: number) =>
+      request(app.getHttpServer())
+        .post(`/bank/transactions/${rows[index]?.id ?? ''}/links`)
+        .set('x-test-identity', bookkeeping)
+        .send({ kind: 'entry', id: entries[index]?.id })
+    const waiting = async () => {
+      const { rows: found } = await admin.query<{ n: number }>(
+        "select count(*)::int as n from pg_stat_activity where wait_event_type = 'Lock' and datname = current_database()",
+      )
+
+      return found[0]?.n ?? 0
+    }
+    // Both have looked for the line and wait to write, as they do behind anybody who writes.
+    const holder = await admin.connect()
+    let both: ReturnType<typeof Promise.all<ReturnType<typeof put>[]>>
+
+    try {
+      await holder.query('begin')
+      await holder.query('select * from lock_audit_chain($1)', [north.id])
+      both = Promise.all([put(0), put(1)])
+      await expect.poll(waiting, { timeout: 5_000 }).toBeGreaterThanOrEqual(2)
+    } finally {
+      await holder.query('rollback')
+      holder.release()
+    }
+
+    const answers = await both
+    const lost = answers.findIndex((each) => each.status === 422)
+
+    expect(answers.map((each) => each.status).toSorted()).toEqual([204, 422])
+    expect((answers[lost]?.body as Body).message).toContain('anderen Umsatz zugeordnet')
+    // Asked once more, it is put to its booking, and the line stays with the first.
+    expect((await put(lost)).status).toBe(204)
+
+    const { rows: settled } = await admin.query(
+      `select l.id from bank_links l join cash_entries c on c.id = l.cash_entry_id
+        where c.tenant_id = $1 and abs(c.amount_cents) = 7700`,
+      [north.id],
+    )
+
+    expect(settled).toHaveLength(1)
+  })
+
+  it('is not booked by a list that shows another amount as open', async () => {
+    const id = await approved('RG-5511', 5_000)
+
+    await send([{ on: '2026-11-20', cents: -10_000, name: 'Müller', purpose: 'Rate und Gebühr' }])
+
+    const { id: transaction, openCents } = await about('Rate und Gebühr')
+    const book = (path: string, status: number, body: object) =>
+      call('post', `/bank/transactions/${transaction}/${path}`, status, body as never)
+
+    await book('payables', 204, {
+      openCents,
+      payments: [{ invoiceId: id, amountCents: 5_950, discountCents: 0 }],
+    })
+
+    for (const path of ['receivables', 'payables', 'booking', 'links']) {
+      const { message } = await book(path, 422, { openCents, account: '4970', text: 'Gebühr' })
+
+      expect(message).toContain('passt nicht mehr zu diesem Umsatz')
+    }
+
+    await book('booking', 204, { openCents: -4_050, account: '4970', text: 'Gebühr' })
+    expect((await about('Rate und Gebühr')).openCents).toBe(0)
   })
 
   it('may book nothing at all, such as a transfer to another account of the business', async () => {

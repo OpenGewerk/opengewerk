@@ -145,6 +145,7 @@ describe('a proposal', () => {
           'POST',
           '/bank/transactions/t-1/receivables',
           {
+            openCents: 116_620,
             customerId: 'c-1',
             shares: [{ documentId: 'd-1', amountCents: 116_620, discountCents: 2_380 }],
           },
@@ -173,7 +174,11 @@ describe('a proposal', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Zuordnen' }))
     await waitFor(() => {
       expect(sent()).toEqual([
-        ['POST', '/bank/transactions/t-1/links', { kind: 'payment', id: 'p-9' }],
+        [
+          'POST',
+          '/bank/transactions/t-1/links',
+          { openCents: 116_620, kind: 'payment', id: 'p-9' },
+        ],
       ])
     })
   })
@@ -215,7 +220,7 @@ describe('by hand', () => {
         [null, 'Volksbank'].map((remember) => [
           'POST',
           '/bank/transactions/t-1/booking',
-          { account: '4970', text: 'Gebühr', remember },
+          { openCents: -890, account: '4970', text: 'Gebühr', remember },
         ]),
       )
     })
@@ -249,7 +254,10 @@ describe('by hand', () => {
         [
           'POST',
           '/bank/transactions/t-1/payables',
-          { payments: [{ invoiceId: 'i-1', amountCents: 11_900, discountCents: 0 }] },
+          {
+            openCents: -20_000,
+            payments: [{ invoiceId: 'i-1', amountCents: 11_900, discountCents: 0 }],
+          },
         ],
       ])
     })

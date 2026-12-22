@@ -32,6 +32,16 @@ export function parameterHistory(): Promise<readonly ParameterPeriod[]> {
   return request<readonly ParameterPeriod[]>(path)
 }
 
+/** Sets several of the VAT return, all of them or none: no return is handed in between them. */
+export function setParametersTogether(
+  settings: readonly ParameterSetting[],
+): Promise<readonly ParameterPeriod[]> {
+  return request<readonly ParameterPeriod[]>(`${path}/together`, {
+    method: 'POST',
+    body: JSON.stringify({ settings }),
+  })
+}
+
 export function setParameter(setting: ParameterSetting): Promise<ParameterPeriod> {
   return request<ParameterPeriod>(path, { method: 'POST', body: JSON.stringify(setting) })
 }
