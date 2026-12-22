@@ -1624,6 +1624,76 @@ describe('the VAT return in advance', () => {
     ).toBeTruthy()
   })
 
+  it('names it without the extension too, which was given up, ended with the months or is off', async () => {
+    const months = { ...period('vat_return.months', 1), validUntil: '2026-06-30' }
+    const extension = { ...period('vat_return.extension', 1), validUntil: '2026-06-30' }
+    const amount = period('vat_return.special_prepayment_cents', 90_000)
+
+    for (const [settings, said] of [
+      // The return of June sets it off, and cannot be handed in without it.
+      [
+        [
+          period('vat_return.months', 1),
+          extension,
+          period('vat_return.extension', 0, '2026-07-01'),
+        ],
+        /^Jeden Monat, ab dem 01\.01\.2026\. Ohne Dauerfristverlängerung\. Sondervorauszahlung 2026: noch nicht eingetragen\.$/,
+      ],
+      [
+        [
+          period('vat_return.months', 1),
+          extension,
+          period('vat_return.extension', 0, '2026-07-01'),
+          amount,
+        ],
+        /^Jeden Monat, ab dem 01\.01\.2026\. Ohne Dauerfristverlängerung\. Sondervorauszahlung 2026: 900,00\s€\.$/,
+      ],
+      // Exempt since July, with the extension never ended.
+      [
+        [months, period('vat_return.months', 0, '2026-07-01'), period('vat_return.extension', 1)],
+        /ab dem 01\.07\.2026\. Sondervorauszahlung 2026: noch nicht eingetragen\.$/,
+      ],
+      // Entered, and no return sets it off: the form has no field for it.
+      [
+        [
+          { ...period('vat_return.months', 1, '2026-07-01'), validUntil: '2026-08-14' },
+          period('vat_return.months', 3, '2026-08-15'),
+          { ...period('vat_return.extension', 1, '2026-07-01'), validUntil: '2026-08-14' },
+          period('vat_return.extension', 0, '2026-08-15'),
+          period('vat_return.special_prepayment_cents', 90_000, '2026-07-01'),
+        ],
+        /^Jedes Quartal, ab dem 15\.08\.2026\. Ohne Dauerfristverlängerung\. Sondervorauszahlung 2026: 900,00\s€\.$/,
+      ],
+    ] as const) {
+      signedInAs('bookkeeping')
+      serverSays('GET', '/settings/parameters', settings)
+      render(inQueries(<TaxScreen />))
+      await screen.findByRole('region', { name })
+      expect(await within(region(name)).findByText(said)).toBeTruthy()
+      cleanup()
+    }
+  })
+
+  it('says nothing by the list of the settings before, once others are saved', async () => {
+    signedInAs('owner')
+    serverSays('GET', '/settings/parameters', [
+      period('vat_return.months', 1),
+      period('vat_return.extension', 1, '2026-08-01'),
+    ])
+    render(inQueries(<TaxScreen />))
+    await screen.findByRole('region', { name })
+
+    const section = within(region(name))
+    const person = userEvent.setup()
+
+    await section.findByText(/noch nicht eingetragen/)
+    late.set('GET /vat-returns?year=2026', new Promise(() => {}))
+    serverSays('GET', '/settings/parameters', [period('vat_return.months', 1)])
+    await person.selectOptions(section.getByLabelText('Dauerfristverlängerung'), 'no')
+    await person.click(section.getByRole('button', { name: 'Dauerfristverlängerung speichern' }))
+    expect(await section.findByText(/^Jeden Monat.* Ohne Dauerfristverlängerung\.$/)).toBeTruthy()
+  })
+
   it('calls one missing by the returns there are, and only to who may see them', async () => {
     itIs('2026-11-20')
     signedInAs('bookkeeping')
@@ -1656,15 +1726,11 @@ describe('the VAT return in advance', () => {
       cleanup()
     }
 
-    // In a year of months one is missing: told to the bookkeeping, not guessed for the office.
-    for (const [role, said] of [
-      [
-        'bookkeeping',
-        /Mit Dauerfristverlängerung, Sondervorauszahlung 2026: noch nicht eingetragen\.$/,
-      ],
-      ['office', /Mit Dauerfristverlängerung\.$/],
-    ] as const) {
+    // In a year of months one is missing: told to the bookkeeping, and the office is not
+    // even asked for the returns, which it may not see.
+    for (const role of ['bookkeeping', 'office'] as const) {
       answers.delete('GET /vat-returns?year=2026')
+      calls.length = 0
       signedInAs(role)
       serverSays('GET', '/settings/parameters', [
         period('vat_return.months', 1),
@@ -1672,7 +1738,20 @@ describe('the VAT return in advance', () => {
       ])
       render(inQueries(<TaxScreen />))
       await screen.findByRole('region', { name })
-      expect(await within(region(name)).findByText(said)).toBeTruthy()
+
+      const section = within(region(name))
+
+      if (role === 'bookkeeping') {
+        expect(
+          await section.findByText(
+            /Mit Dauerfristverlängerung, Sondervorauszahlung 2026: noch nicht eingetragen\.$/,
+          ),
+        ).toBeTruthy()
+      } else {
+        expect(section.getByText(/Mit Dauerfristverlängerung\.$/)).toBeTruthy()
+        expect(calls.some(({ path }) => path.startsWith('/vat-returns'))).toBe(false)
+      }
+
       cleanup()
     }
   })

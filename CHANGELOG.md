@@ -373,10 +373,11 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   Quartal an dem Tag zu Quartalen, an dem die Verlängerung endete, nahm das Formular einen Betrag, den keine
   Voranmeldung anrechnet.
 - Der Satz über diesem Formular nennt die Sondervorauszahlung jetzt genau dann, wenn eine eingetragen ist oder noch
-  fehlt, und im Januar bietet das Formular das Vorjahr an, sobald die Verlängerung ab dem Vorjahr gewählt ist (#1359).
-  Warum: „Noch nicht eingetragen“ stand auch da, wenn es kein Feld dafür gab, und wer die Verlängerung im Januar
-  rückwirkend eintrug, sah nicht, dass sich die Sondervorauszahlung für das Vorjahr danach nicht mehr eintragen lässt.
-  Dass eine fehlt, liest nur, wer die Voranmeldungen sehen darf.
+  fehlt, auch wenn die Verlängerung inzwischen aufgegeben ist, und im Januar bietet das Formular das Vorjahr an, sobald
+  die Verlängerung ab dem Vorjahr gewählt ist (#1359). Warum: „Noch nicht eingetragen“ stand auch da, wenn es kein Feld
+  dafür gab, ohne laufende Verlängerung stand nie ein Betrag da, und wer die Verlängerung im Januar rückwirkend eintrug,
+  sah nicht, dass sich die Sondervorauszahlung für das Vorjahr danach nicht mehr eintragen lässt. Dass eine fehlt, liest
+  nur, wer die Voranmeldungen sehen darf, und erst, wenn sie geladen sind.
 - Abwesenheiten einer Person bieten auf dem Telefon dieselben Handlungen an wie die Tabelle: Freigeben und Ablehnen an
   einem Antrag, Ändern und Entfernen an einem Eintrag (#1334). Warum: auf den Karten fehlten die Knöpfe, und für Ändern
   und Entfernen gab es dort keinen anderen Weg.

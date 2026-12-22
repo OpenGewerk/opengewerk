@@ -429,7 +429,10 @@ function VatReturnSection({
   // person, it would be a guess.
   const takesOne = setsOffOn(listings.thisYear, rhythm, extension, prepayment, thisYear) !== null
   const missing = takesOne && listings.thisYear.data !== undefined
-  const prepaid = paid !== null ? euros(paid) : missing ? 'noch nicht eingetragen' : null
+  // Named whether or not the extension still runs: given up in the middle of the
+  // year, its last return sets the amount off all the same.
+  const amount = paid !== null ? euros(paid) : missing ? 'noch nicht eingetragen' : null
+  const prepaid = amount === null ? null : `Sondervorauszahlung ${String(thisYear)}: ${amount}.`
 
   return (
     <Panel title="Umsatzsteuer-Voranmeldung">
@@ -442,13 +445,10 @@ function VatReturnSection({
           {months === null || value === null
             ? 'Noch nicht eingetragen: Unter „Umsatzsteuer“ steht bis dahin keine Voranmeldung.'
             : `${vatReturnRhythmLabels[months]}, ab dem ${date(value.validFrom)}.` +
-              (months === 0
-                ? ''
-                : !extended
-                  ? ' Ohne Dauerfristverlängerung.'
-                  : prepaid === null
-                    ? ' Mit Dauerfristverlängerung.'
-                    : ` Mit Dauerfristverlängerung, Sondervorauszahlung ${String(thisYear)}: ${prepaid}.`) +
+              (months !== 0 && extended
+                ? ` Mit Dauerfristverlängerung${prepaid === null ? '.' : `, ${prepaid}`}`
+                : (months === 0 ? '' : ' Ohne Dauerfristverlängerung.') +
+                  (prepaid === null ? '' : ` ${prepaid}`)) +
               (months === 0 || planned === null
                 ? ''
                 : ` Ab dem ${date(planned.validFrom)} ${planned.value === 1 ? 'mit' : 'ohne'} Dauerfristverlängerung.`)}
@@ -655,7 +655,7 @@ function ExtensionForm({
   }
   const lastYearToo = isOpen(setOffDayOf(thisYear - 1), prepayment)
   // Missing, the year before comes first: once this year's is saved, it can no
-  // longer be. So does one of it to correct, where this year takes none.
+  // longer be. So does it where this year takes none, and has no field to show.
   const lastMissing = lastYearToo && prepaymentOf(prepayment, thisYear - 1) === null
   const lastFirst = lastMissing || (lastYearToo && setOffDayOf(thisYear) === null)
   const [chosenYear, setChosenYear] = useState<number | null>(null)
