@@ -67,8 +67,9 @@ function region(name: string): HTMLElement {
  * The returns of a year as the server lists them by the settings of the test,
  * with none handed in: a quarter as a whole where it is returned at its end,
  * and the last one with the extension as the one that sets the prepayment off.
+ * A quarter handed in stays one, also where months were chosen for it later.
  */
-function returnsListed(year: number) {
+function returnsListed(year: number, handedIn: readonly number[] = []) {
   const settings = answers.get('GET /settings/parameters')?.body as readonly {
     key: string
     validFrom: string
@@ -85,7 +86,7 @@ function returnsListed(year: number) {
   const listed: { months: number; from: string; until: string }[] = []
 
   for (const first of [1, 4, 7, 10]) {
-    if (on('vat_return.months', dayOf(first + 3, 0)) === 3) {
+    if (handedIn.includes(first) || on('vat_return.months', dayOf(first + 3, 0)) === 3) {
       listed.push({ months: 3, from: dayOf(first, 1), until: dayOf(first + 3, 0) })
       continue
     }
@@ -1481,17 +1482,86 @@ describe('the VAT return in advance', () => {
     })
   })
 
+  it.each([
+    ['', false],
+    [' while the list is on its way', true],
+  ])(
+    'asks for none either in the step that ends the extension with the months%s',
+    async (_, out) => {
+      signedInAs('owner')
+
+      if (out) {
+        late.set('GET /vat-returns?year=2026', new Promise(() => {}))
+      }
+
+      serverSays('GET', '/settings/parameters', [
+        { ...period('vat_return.months', 1, '2026-07-01'), validUntil: '2026-08-14' },
+        period('vat_return.months', 3, '2026-08-15'),
+        period('vat_return.extension', 1, '2026-07-01'),
+      ])
+      render(inQueries(<TaxScreen />))
+      await screen.findByRole('region', { name })
+
+      const section = within(region(name))
+
+      await userEvent
+        .setup()
+        .selectOptions(await section.findByLabelText('Dauerfristverlängerung'), 'no')
+      // The third quarter is returned as a whole, July not by itself.
+      fireEvent.change(section.getByLabelText('Dauerfristverlängerung gilt ab'), {
+        target: { value: '2026-08-15' },
+      })
+      expect(section.queryByLabelText(/^Sondervorauszahlung/)).toBeNull()
+    },
+  )
+
+  /** Months from within the third quarter of 2026 on, which was handed in as a whole. */
+  const quarterHandedIn = () => {
+    serverSays('GET', '/vat-returns?year=2026', returnsListed(2026, [7]))
+  }
+
+  it('goes by the returns there are, also with an extension that is about to end', async () => {
+    itIs('2026-11-20')
+    signedInAs('owner')
+    serverSays('GET', '/settings/parameters', [
+      { ...period('vat_return.months', 3), validUntil: '2026-08-14' },
+      period('vat_return.months', 1, '2026-08-15'),
+      period('vat_return.extension', 1, '2026-07-01'),
+    ])
+    quarterHandedIn()
+    render(inQueries(<TaxScreen />))
+    await screen.findByRole('region', { name })
+
+    const section = within(region(name))
+
+    // October to December are months with the extension, until it ends before them.
+    await section.findByLabelText(/^Sondervorauszahlung 2026/)
+    await waitFor(() => {
+      expect(calls.some(({ path }) => path === '/vat-returns?year=2026')).toBe(true)
+    })
+    await userEvent.setup().selectOptions(section.getByLabelText('Dauerfristverlängerung'), 'no')
+
+    const from = section.getByLabelText('Dauerfristverlängerung gilt ab')
+
+    fireEvent.change(from, { target: { value: '2026-11-01' } })
+    expect(section.getByLabelText(/^Sondervorauszahlung 2026/)).toBeTruthy()
+    fireEvent.change(from, { target: { value: '2026-09-01' } })
+    await waitFor(() => {
+      expect(section.queryByLabelText(/^Sondervorauszahlung/)).toBeNull()
+    })
+  })
+
   it('keeps what is typed for last year out of this year, once the list says last year takes none', async () => {
     itIs('2027-01-20')
     signedInAs('owner')
     serverSays('GET', '/settings/parameters', [
-      { ...period('vat_return.months', 1, '2026-07-01'), validUntil: '2026-08-14' },
-      { ...period('vat_return.months', 3, '2026-08-15'), validUntil: '2026-12-31' },
-      period('vat_return.months', 1, '2027-01-01'),
-      { ...period('vat_return.extension', 1, '2026-07-01'), validUntil: '2026-08-14' },
-      { ...period('vat_return.extension', 0, '2026-08-15'), validUntil: '2026-12-31' },
+      { ...period('vat_return.months', 3), validUntil: '2026-08-14' },
+      period('vat_return.months', 1, '2026-08-15'),
+      { ...period('vat_return.extension', 1, '2026-07-01'), validUntil: '2026-08-31' },
+      { ...period('vat_return.extension', 0, '2026-09-01'), validUntil: '2026-12-31' },
       period('vat_return.extension', 1, '2027-01-01'),
     ])
+    quarterHandedIn()
 
     let arrive = () => {}
 

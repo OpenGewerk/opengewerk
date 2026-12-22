@@ -213,6 +213,30 @@ function prepaymentOf(periods: readonly ParameterPeriod[], year: number): number
 /** What tells from when until when something holds, saved or about to be. */
 type Holding = Pick<ParameterPeriod, 'validFrom' | 'validUntil' | 'value'>
 
+/** The days of a return, whoever says which there are. */
+type ReturnDays = Pick<VatReturnsOfYear['periods'][number], 'from' | 'until'>
+
+/**
+ * The returns of a year by the rhythm alone, for as long as the server's list
+ * is not there: a quarter as a whole where it is one at its end.
+ */
+function reckonedReturns(rhythm: readonly Holding[], year: number): readonly ReturnDays[] {
+  const months = vatPeriodsOf(year, 1).map(vatPeriodDays)
+
+  return vatPeriodsOf(year, 3)
+    .map(vatPeriodDays)
+    .flatMap((quarter) =>
+      periodOn(rhythm, quarter.until)?.value === 3
+        ? [quarter]
+        : months.filter(
+            ({ from, until }) =>
+              from >= quarter.from &&
+              until <= quarter.until &&
+              (periodOn(rhythm, until)?.value ?? 0) !== 0,
+          ),
+    )
+}
+
 /**
  * The last day of the return that sets the special prepayment of a year off:
  * the last one with the extension, a month or, after a change within the year,
@@ -221,24 +245,20 @@ type Holding = Pick<ParameterPeriod, 'validFrom' | 'validUntil' | 'value'>
  * off as well.
  */
 function lastExtended(
+  returns: readonly ReturnDays[],
   rhythm: readonly Holding[],
   extension: readonly Holding[],
   prepayment: readonly ParameterPeriod[],
   year: number,
 ): IsoDate | null {
-  const extended = vatPeriodsOf(year, 1)
-    .map((period) => {
-      const end = vatPeriodDays(period).until
-
-      return { end, month: period.month, months: periodOn(rhythm, end)?.value }
-    })
-    .filter(({ end }) => periodOn(extension, end)?.value === 1)
-  const last = extended.findLast(
-    ({ month, months }) => months === 1 || (months === 3 && month % 3 === 0),
+  const extended = returns.filter(({ until }) => periodOn(extension, until)?.value === 1)
+  const prepays = extended.some(
+    ({ from, until }) =>
+      from.slice(0, 7) === until.slice(0, 7) && periodOn(rhythm, until)?.value === 1,
   )
 
-  return prepaymentOf(prepayment, year) !== null || extended.some(({ months }) => months === 1)
-    ? (last?.end ?? null)
+  return prepays || prepaymentOf(prepayment, year) !== null
+    ? (extended.at(-1)?.until ?? null)
     : null
 }
 
@@ -263,7 +283,7 @@ function setsOffOn(
   year: number,
 ): IsoDate | null {
   if (data === undefined) {
-    return lastExtended(rhythm, extension, prepayment, year)
+    return lastExtended(reckonedReturns(rhythm, year), rhythm, extension, prepayment, year)
   }
 
   return data.prepays || prepaymentOf(prepayment, year) !== null
@@ -632,10 +652,12 @@ function ExtensionForm({
         : null
   const listing = year === thisYear ? listings.thisYear : listings.lastYear
   // The day a prepayment has to hold on, for the return of that day sets it
-  // off. The list knows the settings as saved; with a change of the extension
-  // about to be saved, it is reckoned here.
+  // off. The list says it by the settings as saved; with a change of the
+  // extension about to be saved, it is reckoned here, over the same returns,
+  // for which there are does not go by the extension.
   const setOffOn = changing
     ? lastExtended(
+        listing.data?.periods ?? reckonedReturns(rhythm, year),
         rhythm,
         isoDay.test(from)
           ? [
