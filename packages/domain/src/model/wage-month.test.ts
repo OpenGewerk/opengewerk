@@ -793,6 +793,39 @@ describe('the days away', () => {
     ).toMatchObject([{ on: '2019-12-31', allowanceCents: 1_200 }])
   })
 
+  it('know the place after a thousand nights without an entry, and walk them once', () => {
+    let asked = 0
+
+    // Counted and not timed: with each day walking the nights left again it is half a million.
+    class Counted extends Set<IsoDate> {
+      override has(value: IsoDate) {
+        asked += 1
+
+        return super.has(value)
+      }
+    }
+
+    const nights = new Counted(
+      Array.from({ length: 1_092 }, (_, night) => addDays(day('2024-01-05'), night)),
+    )
+
+    const found = awayDaysOf(
+      [],
+      nights,
+      [{ siteId: 's-1', on: day('2024-01-05'), abroad: true }],
+      october,
+      () => none,
+      shippedRules,
+      true,
+    )
+
+    expect(found).toHaveLength(31)
+    // Still abroad, where nothing is granted: the month begins almost three years after.
+    expect(found.every((each) => each.abroad && each.allowanceCents === 0)).toBe(true)
+    expect(nights.size).toBe(1_092)
+    expect(asked).toBeLessThan(20 * nights.size)
+  })
+
   it('count shift after shift so that most days have an allowance, the three months in mind', () => {
     const at = (siteId: string, ...times: [readonly [string, string], readonly [string, string]]) =>
       work(...times, { siteId })

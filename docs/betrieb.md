@@ -1156,6 +1156,32 @@ Steht im Journal eine spätere Nummer als notiert, ist das der Teil, der in den
 Notizen fehlt. Dieses Archiv gehört auf ein anderes Gerät; zurückspielen lässt es
 sich nur mit der neuen Fassung.
 
+Ist seit dem Update ein Monat an die **Lohnabrechnung** übergeben worden, kennt
+OpenGewerk diese Übergabe nach dem Weg zurück nicht mehr, die Kanzlei hat ihre
+Datei aber vielleicht schon eingelesen. Vor dem Weg zurück deshalb:
+
+- die Dateien jedes übergebenen Monats speichern und notieren, welche davon die
+  Kanzlei schon hat. Fehlt ihr eine, bekommt sie später die gespeicherte;
+- notieren, womit die Monate hinausgingen: ausgezahlte Überstunden, Übernachtungen,
+  Lohnzuschläge, Lohnarten, Personalnummern, wer ab wann Gehalt bekommt und für wen
+  der Betrieb die erste Tätigkeitsstätte ist;
+- notieren, was sich erst nach der letzten Übergabe geändert hat, etwa eine
+  nachgereichte Krankmeldung.
+
+Nach dem nächsten Update, und bevor ein weiterer Monat hinausgeht, zuerst alles so
+eintragen, wie es bei den Übergaben galt, auch fehlende Stunden und Abwesenheiten.
+Dann dieselben Monate in derselben Reihenfolge noch einmal übergeben, **ohne** die
+neuen Dateien weiterzugeben: Erst damit hat OpenGewerk wieder den Stand, gegen den
+es Nachträge rechnet. Galt zwischen zwei Übergaben etwas anderes, etwa Gehalt statt
+Stundenlohn oder eine andere Lohnart, erst nach der früheren umstellen. Was seit der
+letzten Übergabe dazukam, kommt ganz zum Schluss, sonst steht es in einer Datei, die
+niemand bekommt, und der Nachtrag fehlt.
+
+Zum Schluss die neuen Dateien mit den gespeicherten vergleichen. Was damals als
+Nachtrag in einem späteren Monat stand, steht jetzt im Monat selbst; in der Summe
+muss je Person dasselbe herauskommen. Tut es das nicht, zuerst mit der Kanzlei
+klären, was sie eingelesen hat.
+
 Zurück geht es in dieser Reihenfolge: zuerst die neue Fassung anhalten,
 
 ```bash

@@ -176,6 +176,27 @@ describe('what a month tells the payroll', () => {
     ])
   })
 
+  it('names a holiday nobody agreed hours for, beside one with hours', () => {
+    const holiday = {
+      kind: 'public_holiday',
+      on: '2026-10-03',
+      basisPoints: null,
+      taxFreeBasisPoints: null,
+      minutes: 0,
+      halfDays: 2,
+      cents: 0,
+      count: 1,
+    } as const
+    const paid = { ...holiday, on: '2026-10-31', minutes: 480 }
+
+    expect(payrollTexts([paid])).toEqual(['Feiertag, frei 8:00 Std.'])
+    expect(payrollTexts([holiday])).toEqual(['Feiertag, frei 1 Tag ohne Stunden'])
+    expect(payrollTexts([holiday, paid])).toEqual(['Feiertag, frei 8:00 Std., 1 Tag ohne Stunden'])
+    expect(payrollTexts([{ ...holiday, halfDays: -2, count: -1 }], true)).toEqual([
+      'Feiertag, frei −1 Tag ohne Stunden',
+    ])
+  })
+
   it('names a difference also where it comes to nothing in sum', () => {
     const line = {
       kind: 'night',
@@ -413,8 +434,8 @@ describe('overtime', () => {
     await user.click(screen.getByRole('button', { name: 'Übernehmen' }))
     await waitFor(() => {
       expect(sent().map((call) => [call.path, call.body])).toEqual([
-        ['/payroll/months/2026-11/people/p-1/payout', { minutes: 270, seen: 0 }],
-        ['/payroll/months/2026-11/people/p-1/payout', { minutes: 0, seen: 270 }],
+        ['/payroll/months/2026-11/people/p-1/payout', { minutes: 270, seen: 0, exported: false }],
+        ['/payroll/months/2026-11/people/p-1/payout', { minutes: 0, seen: 270, exported: false }],
       ])
     })
     await waitFor(() => {
@@ -510,8 +531,8 @@ describe('overtime', () => {
     lost = false
     await enter('5:00')
     expect(sent().map((call) => call.body)).toEqual([
-      { minutes: 270, seen: 0 },
-      { minutes: 300, seen: minutes },
+      { minutes: 270, seen: 0, exported: false },
+      { minutes: 300, seen: minutes, exported: false },
     ])
   })
 
@@ -653,7 +674,7 @@ describe('overtime', () => {
     await user.click(screen.getByRole('button', { name: 'Übernehmen' }))
     await waitFor(() => {
       expect(sent().map((call) => [call.path, call.body])).toEqual([
-        ['/payroll/months/2026-11/people/p-1/payout', { minutes: 60, seen: 90 }],
+        ['/payroll/months/2026-11/people/p-1/payout', { minutes: 60, seen: 90, exported: true }],
       ])
     })
   })
@@ -671,7 +692,7 @@ describe('overtime', () => {
     expect(screen.getByText(/Ein Zeitkonto gibt es hier nicht mehr/)).toBeTruthy()
     await user.click(screen.getByRole('button', { name: 'Übernehmen' }))
     await waitFor(() => {
-      expect(sent().map((call) => call.body)).toEqual([{ minutes: 0, seen: 90 }])
+      expect(sent().map((call) => call.body)).toEqual([{ minutes: 0, seen: 90, exported: false }])
     })
   })
 
@@ -763,7 +784,7 @@ describe('overtime', () => {
     await user.type(field, '2')
     await user.click(screen.getByRole('button', { name: 'Übernehmen' }))
     await waitFor(() => {
-      expect(sent().map((call) => call.body)).toEqual([{ minutes: 120, seen: 90 }])
+      expect(sent().map((call) => call.body)).toEqual([{ minutes: 120, seen: 90, exported: false }])
     })
   })
 
@@ -793,7 +814,7 @@ describe('overtime', () => {
     await user.type(field, '3')
     await user.click(screen.getByRole('button', { name: 'Übernehmen' }))
     await waitFor(() => {
-      expect(sent().map((call) => call.body)).toEqual([{ minutes: 180, seen: 45 }])
+      expect(sent().map((call) => call.body)).toEqual([{ minutes: 180, seen: 45, exported: false }])
     })
   })
 })

@@ -55,11 +55,15 @@ export function payrollTexts(lines: readonly PayrollLine[], signed = false): str
     const [minutes, halfDays, cents] = [sum('minutes'), sum('halfDays'), sum('cents')]
     const sign = (value: number) => (signed ? (value < 0 ? '−' : '+') : '')
     // Days of a sickness nobody works have none: told in a difference, and in a
-    // month where there is nothing else to tell of the kind.
-    const free =
-      signed || (minutes === 0 && halfDays === 0 && cents === 0)
-        ? own.filter((each) => each.minutes === 0 && each.halfDays === 0 && each.cents === 0)
-        : []
+    // month where there is nothing else to tell of the kind. A holiday nobody
+    // agreed hours for is told in any case, for the files name its day.
+    const nothingElse = minutes === 0 && halfDays === 0 && cents === 0
+    const free = own.filter(
+      (each) =>
+        each.minutes === 0 &&
+        each.cents === 0 &&
+        (each.halfDays === 0 ? signed || nothingElse : !daysToo.has(kind)),
+    )
     const freeDays = free.reduce((total, each) => total + each.count, 0)
     const parts = [
       ...(halfDays !== 0 && daysToo.has(kind)
@@ -242,6 +246,7 @@ function MonthOut({ view }: { readonly view: PayrollMonth }) {
                 key={person.personId}
                 person={person}
                 month={view.month}
+                exported={exported !== null}
                 open={open}
                 failure={failures[person.personId]}
                 onFailure={(failure) => {
@@ -365,12 +370,14 @@ function MonthOut({ view }: { readonly view: PayrollMonth }) {
 function PersonOut({
   person,
   month,
+  exported,
   open,
   failure,
   onFailure,
 }: {
   readonly person: PayrollMonthPerson
   readonly month: string
+  readonly exported: boolean
   readonly open: boolean
   readonly failure: Failure | undefined
   readonly onFailure: (failure: Failure | null) => void
@@ -394,7 +401,7 @@ function PersonOut({
         </p>
       ))}
       {open && (person.balanceMinutes !== null || person.payoutMinutes !== 0) ? (
-        <Payout person={person} month={month} onFailure={onFailure} />
+        <Payout person={person} month={month} exported={exported} onFailure={onFailure} />
       ) : person.balanceMinutes === null ? null : (
         <p className="m-0 text-[13px] text-ink-muted">
           {accountText(month, person.balanceMinutes)}
@@ -422,10 +429,13 @@ const paidOutText = (minutes: number): string => (minutes === 0 ? '' : clock(min
 function Payout({
   person,
   month,
+  exported,
   onFailure,
 }: {
   readonly person: PayrollMonthPerson
   readonly month: string
+  /** Whether the month has gone out: what is paid out goes with the next one then. */
+  readonly exported: boolean
   readonly onFailure: (failure: Failure | null) => void
 }) {
   const queries = useQueryClient()
@@ -472,7 +482,10 @@ function Payout({
     onFailure(null)
 
     try {
-      await setPayout(month, person.personId, wanted, person.payoutMinutes)
+      await setPayout(month, person.personId, wanted, {
+        minutes: person.payoutMinutes,
+        exported,
+      })
     } catch (error) {
       fail(sentenceOf(error))
     }
