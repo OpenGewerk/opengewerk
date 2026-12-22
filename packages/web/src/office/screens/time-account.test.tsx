@@ -1,7 +1,7 @@
 import type { AccountDay, IsoDate } from '@opengewerk/domain'
 import { addDays } from '@opengewerk/domain'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, within } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -72,6 +72,7 @@ describe('the time account in the office', () => {
       hasFile: true,
       startsOn: '2023-03-01',
       countedUntil: '2026-11-04',
+      carriedThrough: null,
       state: 'DE-BW',
       balanceBeforeMinutes: 390,
       paidOut: [],
@@ -94,11 +95,39 @@ describe('the time account in the office', () => {
     )
   })
 
+  it('begins where it was summed up to, and offers no year before (#1329)', async () => {
+    serving({
+      hasFile: true,
+      startsOn: '2023-03-01',
+      countedUntil: '2026-11-04',
+      carriedThrough: '2025-11-30',
+      state: 'DE-BW',
+      balanceBeforeMinutes: 390,
+      paidOut: [],
+      balanceMinutes: 390,
+      days: year().map((each) => ({ ...each, counted: false })),
+    })
+    render(inQueries(<AccountPanel userId="anna" />))
+
+    const years = within(await screen.findByRole('group', { name: 'Jahr' }))
+
+    expect(years.getAllByRole('button').map((each) => each.textContent)).toEqual(['2025', '2026'])
+    fireEvent.click(years.getByRole('button', { name: '2025' }))
+
+    const table = await screen.findByRole('table', { name: 'Zeitkonto 2025 nach Monaten' })
+
+    expect(asked.at(-1)).toContain('from=2025-01-01&to=2025-12-31')
+    expect(
+      within(table).getByRole('row', { name: /^Stand am 30\.11\.2025/ }).textContent,
+    ).toContain('+6:30 Std.')
+  })
+
   it('says why there is none without a file', async () => {
     serving({
       hasFile: false,
       startsOn: null,
       countedUntil: null,
+      carriedThrough: null,
       state: 'DE-BW',
       balanceBeforeMinutes: 0,
       paidOut: [],

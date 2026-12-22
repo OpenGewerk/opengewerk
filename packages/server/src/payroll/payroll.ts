@@ -37,6 +37,7 @@ import {
   payrollPeople,
   payrollSettings,
   people,
+  timeAccountCarries,
 } from '../database/schema/index.js'
 import { accountOfFile } from '../time-account/time-account.js'
 import { daysOfMonth, wageMonth, wageVisits } from '../wages/wages.js'
@@ -70,6 +71,8 @@ const monthName = (month: string): string =>
 
 const beforeFirst =
   'Ein späterer Monat ist schon übergeben. Was sich hier noch ändert, erfährt die Lohnabrechnung nicht.'
+
+const germanDay = (on: IsoDate): string => on.split('-').toReversed().join('.')
 
 const longAgo = 'Dieser Monat ist zu lange her. Übergeben wird ab dem Januar des letzten Jahres.'
 
@@ -813,14 +816,16 @@ async function workedOut(tx: TenantTransaction, month: string, today: IsoDate): 
                   },
                 ]
           })
+    // Summed up past the end of the month, where it stood then is not known any more.
     const balance =
-      member.userId === null || account.startsOn === null || account.startsOn > days.to
+      member.userId === null ||
+      account.startsOn === null ||
+      account.startsOn > days.to ||
+      (account.carriedThrough !== null && account.carriedThrough >= days.to)
         ? null
         : account.balanceBeforeMinutes +
           balanceOf(account.days.filter((each) => each.on <= days.to)).balanceMinutes -
-          [...payouts]
-            .filter((each) => each.personId === member.personId && each.month <= days.from)
-            .reduce((sum, each) => sum + each.minutes, 0)
+          account.paidOut.reduce((sum, each) => sum + each.minutes, 0)
 
     if (balance !== null) {
       standsNow.set(member.personId, account.balanceMinutes)
@@ -1254,6 +1259,25 @@ export async function setPayout(
           until,
           today,
         )
+
+  // Summed up past the month, the account cannot say what is left of it. What was
+  // paid out of it can only be taken back, and goes back on top of the sum.
+  if (account !== null && account.carriedThrough !== null && account.carriedThrough >= days.to) {
+    if (minutes !== 0 || kept === undefined) {
+      throw new PayrollRefused(
+        `Das Zeitkonto ist bis zum ${germanDay(account.carriedThrough)} zusammengefasst. Ausgezahlt wird aus einem späteren Monat.`,
+      )
+    }
+
+    await tx.delete(overtimePayouts).where(own)
+    await tx
+      .update(timeAccountCarries)
+      .set({ balanceMinutes: sql`${timeAccountCarries.balanceMinutes} + ${kept.minutes}` })
+      .where(eq(timeAccountCarries.personId, person.id))
+
+    return
+  }
+
   // What may still go at the end of this month, and of each later one something
   // was paid out of already, without what this replaces.
   const left = months.map((each) => {

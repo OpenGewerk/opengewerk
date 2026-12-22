@@ -45,6 +45,7 @@ import {
   redactRecords,
 } from './customer-erasure.js'
 import { holdExports } from '../payroll/payroll.js'
+import { carryAccounts } from '../time-account/time-account.js'
 import { dueSites, emptySite } from './site-erasure.js'
 import {
   duePeople,
@@ -602,10 +603,11 @@ async function eraseStaff(
     }
   }
 
-  // And the payroll, for a file (#348): a payout, a handover and one taken back
-  // take this lock before the row of a person, as here, and wait for the
-  // deletion or come first, so that no file goes while one of its payouts waits.
-  if (kind === 'person' && !(await holdExports(tx, waiting))) {
+  // And the payroll (#348): a payout, a handover and one taken back take this
+  // lock before the row of a person, as here, and wait for the deletion or come
+  // first. So no file goes while one of its payouts waits, no payout leaves an
+  // account while it is summed up (#1329), and no two deletions sum it up at once.
+  if (!(await holdExports(tx, waiting))) {
     throw busy()
   }
 
@@ -655,6 +657,14 @@ async function eraseStaff(
 
       read.set(record, held)
     }
+  }
+
+  // A sickness or a year gone, its days would count as not worked: the time
+  // accounts are summed up before (#1329), and before the first line as well.
+  if (kind !== 'person') {
+    await carryAccounts(tx, input.tenantId, input.today, waiting).catch((error: unknown) => {
+      throw databaseCode(error) === '55P03' ? busy() : error
+    })
   }
 
   const written: Erasure[] = []

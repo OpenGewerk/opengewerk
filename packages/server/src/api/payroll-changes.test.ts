@@ -1400,6 +1400,46 @@ describe('the hours', () => {
     expect((await of.month('2026-11')).changesTold).toBe(true)
   })
 
+  it('are not paid out of a month the account is summed up past (#1329)', async () => {
+    const of = await business({ from: '2026-09-01' })
+
+    await of.absent('vacation', '2026-09-01', '2026-11-30')
+    await of.worked('2026-10-10 08:00', '2026-10-10 18:00')
+    await admin.query(
+      `insert into time_account_carries (tenant_id, person_id, through_day, balance_minutes, entries_until)
+         values ($1, $2, '2026-10-31', 600, 9007199254740991)`,
+      [of.id, of.person],
+    )
+    expect((await of.month('2026-10')).person?.balanceMinutes ?? null).toBeNull()
+
+    const answer = await of.call('put', `/payroll/months/2026-10/people/${of.person}/payout`, 422, {
+      minutes: 60,
+      seen: 0,
+    })
+
+    expect(answer['message']).toContain('bis zum 31.10.2026 zusammengefasst')
+    await of.call('put', `/payroll/months/2026-11/people/${of.person}/payout`, 204, {
+      minutes: 60,
+      seen: 0,
+    })
+    expect((await of.month('2026-11')).person?.balanceMinutes).toBe(540)
+
+    // What was paid out of it before is in the sum, and only taken back: the hours return.
+    await admin.query(
+      `insert into overtime_payouts (tenant_id, person_id, month, minutes) values ($1, $2, '2026-10-01', 30)`,
+      [of.id, of.person],
+    )
+    await of.call('put', `/payroll/months/2026-10/people/${of.person}/payout`, 422, {
+      minutes: 20,
+      seen: 30,
+    })
+    await of.call('put', `/payroll/months/2026-10/people/${of.person}/payout`, 204, {
+      minutes: 0,
+      seen: 30,
+    })
+    expect((await of.month('2026-11')).person?.balanceMinutes).toBe(570)
+  })
+
   it('are not paid out of a month the payroll hears nothing of any more', async () => {
     const of = await business({ from: '2025-09-01' })
     const payout = (month: string, status: number, seen = 0) =>

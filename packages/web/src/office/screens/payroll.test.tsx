@@ -420,7 +420,7 @@ describe('overtime', () => {
     const user = userEvent.setup()
 
     await user.clear(await screen.findByLabelText('Überstunden von Jonas Monteur auszahlen'))
-    expect(screen.getByText(/Ein Zeitkonto gibt es hier nicht mehr/)).toBeTruthy()
+    expect(screen.getByText(/Für diesen Monat gibt es kein Zeitkonto mehr/)).toBeTruthy()
     await user.click(screen.getByRole('button', { name: 'Übernehmen' }))
     await waitFor(() => {
       expect(sent().map((call) => call.body)).toEqual([{ minutes: 0, seen: 90 }])

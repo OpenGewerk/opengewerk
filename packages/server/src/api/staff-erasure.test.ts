@@ -279,8 +279,12 @@ function reasonsOf(error: unknown): unknown[] {
   return error instanceof AggregateError ? error.errors : [error]
 }
 
-/** The line of the protocol a deletion writes first, as drizzle sends it. */
-const protocolLine = /^insert into "erasures"/i
+/**
+ * What a deletion writes first, as drizzle sends it, and what takes the counter
+ * of the business: the sum of a time account (#1329), or the line of the
+ * protocol where every account is summed up already. All it holds it holds by then.
+ */
+const protocolLine = /^insert into "(time_account_carries|erasures)"/i
 
 /**
  * A transaction of the test's own, ended and given back whatever happened:
@@ -411,7 +415,7 @@ beforeEach(async () => {
      delete from absences; delete from leave_entitlements; delete from location_consents;
      delete from replaced_certificates; delete from qualifications; delete from working_times;
      delete from person_work_states; delete from nights_away; delete from payroll_people;
-     delete from overtime_payouts; delete from payroll_lines; delete from payroll_exports; delete from people; delete from files;
+     delete from time_account_carries; delete from overtime_payouts; delete from payroll_lines; delete from payroll_exports; delete from people; delete from files;
      delete from document_snapshots; delete from documents; delete from customers;
      delete from article_imports; delete from suppliers;
      commit;`,
@@ -2367,6 +2371,233 @@ describe('a sickness that is due', () => {
     expect(
       await count(`select count(*) as n from absences where id = $1`, [dennis.dueSickness]),
     ).toBe(1)
+  })
+})
+
+describe('the time account of somebody records go of (#1329)', () => {
+  /** Where the account of somebody stands, as the office reads it. */
+  async function standing(userId: string) {
+    const answer = await http()
+      .get(`/time-account?userId=${userId}&from=${today}&to=${today}`)
+      .set('x-test-identity', owner)
+      .expect(200)
+
+    return answer.body as { balanceMinutes: number; carriedThrough: string | null }
+  }
+
+  /** Where each account of the business is summed up to. */
+  async function carries() {
+    const { rows } = await admin.query<{ person_id: string; through: string; minutes: number }>(
+      `select person_id, through_day::text as through, balance_minutes as minutes
+         from time_account_carries order by person_id`,
+    )
+
+    return rows
+  }
+
+  it('stands as before without a sickness, and so does one nobody was sick in', async () => {
+    const [sick, well] = [newId<'person'>(), newId<'person'>()]
+    // Any day more than a year ago with hours agreed on it: every day has some.
+    const day = addDays(today, -400)
+    const sickness = newId<'absence'>()
+
+    await admin.query(
+      `begin; set local app.user_id = 'lena';
+       insert into people (id, tenant_id, name, user_id) values
+         ('${sick}', '${north}', 'Sina Krank', 'kurt'), ('${well}', '${north}', 'Wim Wohl', null);
+       insert into working_times (tenant_id, person_id, valid_from, monday_minutes, tuesday_minutes,
+           wednesday_minutes, thursday_minutes, friday_minutes, saturday_minutes, sunday_minutes)
+         select '${north}', id, '${addDays(today, -420)}', 60, 60, 60, 60, 60, 60, 60
+           from people where id in ('${sick}', '${well}');
+       insert into absences (id, tenant_id, person_id, kind, state, first_day, last_day)
+         values ('${sickness}', '${north}', '${sick}', 'sickness', 'approved', '${addDays(day, -2)}', '${day}');
+       insert into overtime_payouts (tenant_id, person_id, month, minutes)
+         values ('${north}', '${sick}', date_trunc('month', '${day}'::date), 30);
+       commit;`,
+    )
+
+    const hours = (
+      id: string,
+      from: string,
+      until: string,
+      corrects: string | null = null,
+      on = addDays(day, -10),
+    ) =>
+      admin.query(
+        `begin; set local app.user_id = 'kurt';
+         insert into time_entries (id, tenant_id, user_id, kind, started_at, ended_at, note, corrects_entry_id)
+           values ('${id}', '${north}', 'kurt', 'work', '${on} ${from}+01', '${on} ${until}+01',
+                   ${corrects === null ? 'null, null' : `'Ende vergessen', '${corrects}'`});
+         commit;`,
+      )
+    const early = newId<'time-entry'>()
+
+    await hours(early, '08:00', '10:00')
+
+    const before = await standing('kurt')
+
+    expect(before.carriedThrough).toBeNull()
+    await pass()
+    await erase('sickness', [sickness]).expect(201)
+    expect(await count('select count(*) as n from absences where id = $1', [sickness])).toBe(0)
+
+    const after = await standing('kurt')
+
+    expect(after.balanceMinutes).toBe(before.balanceMinutes)
+    // Both to the same day, and that is not the one of the sickness.
+    expect(after.carriedThrough).not.toBe(day)
+
+    const sums = await carries()
+    const sumOf = (person: string) => sums.find((each) => each.person_id === person)
+
+    expect(sums.map((each) => each.through)).toEqual([after.carriedThrough, after.carriedThrough])
+    // Without the sickness of three days, the two hours and the half hour paid out, both
+    // stand at the same.
+    expect(sumOf(well)?.minutes).toBe((sumOf(sick)?.minutes ?? 0) - 3 * 60 - 120 + 30)
+
+    // Recorded for a day before, or corrected, after it was summed up: it counts all the same.
+    await hours(newId<'time-entry'>(), '12:00', '13:00')
+    expect((await standing('kurt')).balanceMinutes).toBe(before.balanceMinutes + 60)
+    await hours(newId<'time-entry'>(), '08:00', '08:30', early)
+    expect((await standing('kurt')).balanceMinutes).toBe(before.balanceMinutes + 60 - 90)
+    // Not where the account had not begun yet, which counts no time at all.
+    await hours(newId<'time-entry'>(), '12:00', '13:00', null, addDays(today, -430))
+    expect((await standing('kurt')).balanceMinutes).toBe(before.balanceMinutes + 60 - 90)
+  })
+
+  it('is summed up by one deletion at a time, and stands as before after both', async () => {
+    const [first, second] = [newId<'person'>(), newId<'person'>()]
+    const [ofFirst, ofSecond] = [newId<'absence'>(), newId<'absence'>()]
+    const day = addDays(today, -400)
+
+    await admin.query(
+      `begin; set local app.user_id = 'lena';
+       insert into people (id, tenant_id, name, user_id) values
+         ('${first}', '${north}', 'Anna Eins', 'kurt'), ('${second}', '${north}', 'Bodo Zwei', null);
+       insert into working_times (tenant_id, person_id, valid_from, monday_minutes, tuesday_minutes,
+           wednesday_minutes, thursday_minutes, friday_minutes, saturday_minutes, sunday_minutes)
+         select '${north}', id, '${addDays(today, -420)}', 60, 60, 60, 60, 60, 60, 60
+           from people where id in ('${first}', '${second}');
+       insert into absences (id, tenant_id, person_id, kind, state, first_day, last_day) values
+         ('${ofFirst}', '${north}', '${first}', 'sickness', 'approved', '${addDays(day, -2)}', '${day}'),
+         ('${ofSecond}', '${north}', '${second}', 'sickness', 'approved', '${day}', '${day}');
+       commit;`,
+    )
+    await pass()
+
+    const before = await standing('kurt')
+    // Both saw that nothing was summed up, the later one would sum up without the
+    // sickness the other took.
+    const stopped = holdQuery((statement) => /for key share of "people"/i.test(statement))
+    const secondGone = erase('sickness', [ofSecond]).then((answer) => answer)
+
+    await reachedBefore(stopped, secondGone)
+
+    const firstGone = erase('sickness', [ofFirst]).then((answer) => answer)
+
+    await untilWaiting(stopped.holder(), 'advisory', 'pg_advisory_xact_lock').finally(
+      stopped.release,
+    )
+    expect([(await firstGone).status, (await secondGone).status]).toEqual([201, 201])
+    expect((await standing('kurt')).balanceMinutes).toBe(before.balanceMinutes)
+  })
+
+  it('counts once what was recorded while a deletion waited to sum up', async () => {
+    const [file, sickness] = [newId<'person'>(), newId<'absence'>()]
+    const day = addDays(today, -400)
+
+    await admin.query(
+      `begin; set local app.user_id = 'lena';
+       insert into people (id, tenant_id, name, user_id) values ('${file}', '${north}', 'Anna Eins', 'kurt');
+       insert into working_times (tenant_id, person_id, valid_from, monday_minutes, tuesday_minutes,
+           wednesday_minutes, thursday_minutes, friday_minutes, saturday_minutes, sunday_minutes)
+         values ('${north}', '${file}', '${addDays(today, -420)}', 60, 60, 60, 60, 60, 60, 60);
+       insert into absences (id, tenant_id, person_id, kind, state, first_day, last_day)
+         values ('${sickness}', '${north}', '${file}', 'sickness', 'approved', '${day}', '${day}');
+       commit;`,
+    )
+    await pass()
+
+    const before = await standing('kurt')
+    const stopped = holdQuery((statement) => /for key share of "people"/i.test(statement))
+    const asked = erase('sickness', [sickness]).then((answer) => answer)
+
+    await reachedBefore(stopped, asked)
+    await admin.query(
+      `begin; set local app.user_id = 'kurt';
+       insert into time_entries (tenant_id, user_id, kind, started_at, ended_at)
+         values ('${north}', 'kurt', 'work', '${addDays(day, -10)} 08:00+01', '${addDays(day, -10)} 10:00+01');
+       commit;`,
+    )
+    stopped.release()
+    expect((await asked).status).toBe(201)
+    expect((await standing('kurt')).balanceMinutes).toBe(before.balanceMinutes + 120)
+  })
+
+  it('counts what began before the youngest record in the sum and was saved after it', async () => {
+    const [file, sickness] = [newId<'person'>(), newId<'absence'>()]
+    const day = addDays(today, -400)
+    const hours = (from: string, until: string) =>
+      `insert into time_entries (tenant_id, user_id, kind, started_at, ended_at)
+         values ('${north}', 'kurt', 'work', '${addDays(day, -10)} ${from}+01', '${addDays(day, -10)} ${until}+01');`
+
+    await admin.query(
+      `begin; set local app.user_id = 'lena';
+       insert into people (id, tenant_id, name, user_id) values ('${file}', '${north}', 'Anna Eins', 'kurt');
+       insert into working_times (tenant_id, person_id, valid_from, monday_minutes, tuesday_minutes,
+           wednesday_minutes, thursday_minutes, friday_minutes, saturday_minutes, sunday_minutes)
+         values ('${north}', '${file}', '${addDays(today, -420)}', 60, 60, 60, 60, 60, 60, 60);
+       insert into absences (id, tenant_id, person_id, kind, state, first_day, last_day)
+         values ('${sickness}', '${north}', '${file}', 'sickness', 'approved', '${day}', '${day}');
+       commit;`,
+    )
+    await pass()
+
+    const before = await standing('kurt')
+    const early = await admin.connect()
+
+    try {
+      // Its moment is the one of now, whenever it is saved.
+      await early.query("begin; set local app.user_id = 'kurt'; select now()")
+      await admin.query(`begin; set local app.user_id = 'kurt'; ${hours('08:00', '10:00')} commit;`)
+      await erase('sickness', [sickness]).expect(201)
+      await early.query(`${hours('12:00', '14:00')} commit;`)
+    } finally {
+      // After a failure in between its transaction is still open.
+      await early.query('rollback').finally(() => {
+        early.release()
+      })
+    }
+
+    expect((await standing('kurt')).balanceMinutes).toBe(before.balanceMinutes + 240)
+  })
+
+  it('tells nothing of a day summed up, so that none is seen to lack a sickness', async () => {
+    const dennis = await kraft()
+
+    await pass()
+    await erase('staff_year', [staffYearKey(dennis.person, oldYear)]).expect(201)
+
+    const { body } = await http()
+      .get(`/time-account?userId=kurt&from=${String(nextYear)}-01-01&to=${String(nextYear)}-12-31`)
+      .set('x-test-identity', owner)
+      .expect(200)
+    const { days } = body as { days: { targetMinutes: number; workedMinutes: number }[] }
+
+    expect(days.filter((each) => each.targetMinutes + each.workedMinutes > 0)).toEqual([])
+  })
+
+  it('stands as before without a year of its time', async () => {
+    const dennis = await kraft()
+    const before = await standing('kurt')
+
+    await pass()
+    await erase('staff_year', [staffYearKey(dennis.person, oldYear)]).expect(201)
+    expect((await standing('kurt')).balanceMinutes).toBe(before.balanceMinutes)
+    // The sum goes with the file.
+    expect(await carries()).toHaveLength(1)
+    await erase('person', [dennis.person]).expect(201)
+    expect(await carries()).toEqual([])
   })
 })
 

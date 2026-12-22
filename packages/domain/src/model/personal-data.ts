@@ -375,6 +375,7 @@ export const personalDataCatalogue: Readonly<Record<string, PersonalData>> = {
     'business_is_first_workplace',
   ),
   overtime_payouts: ofPerson('person_id', 'month', 'minutes'),
+  time_account_carries: ofPerson('person_id', 'through_day', 'balance_minutes', 'entries_until'),
   payroll_exports: none,
   payroll_lines: ofPerson(
     'person_id',

@@ -40,9 +40,7 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   seit dem Monatsende Stunden abgefeiert, steht neben dem Feld für die Auszahlung auch der Stand bis gestern (#1358). Wird der Zugang
   einer Akte nach einer Übergabe entfernt oder gewechselt, nimmt der nächste Nachtrag ihre Zuschläge und ihre Auslöse
   zurück, ohne vereinbarte Arbeitszeit auch die erfassten Stunden (#1351). Ist keine Arbeitszeit vereinbart, gehen
-  Urlaub, Krankheit und Feiertage ohne Stunden hinaus, und die Seite nennt Name und Tage. Löscht das Löschkonzept
-  eine Krankheit, sinkt der Stand des Zeitkontos um ihre Stunden, und Überstunden lassen sich dann womöglich nicht mehr
-  ganz auszahlen (#1329). Ist von einem Jahr nur noch das
+  Urlaub, Krankheit und Feiertage ohne Stunden hinaus, und die Seite nennt Name und Tage. Ist von einem Jahr nur noch das
   Änderungsprotokoll da, etwa weil alle Monate einer Akte ohne Zugang zurückgenommen sind, gehen seine Werte erst mit
   dem Namen (#1352). Fällt in einem
   übergebenen Monat eine Abwesenheit weg, nennt die Seite den Tag, denn die Datei für Lohn und Gehalt kann ihn im
@@ -444,6 +442,15 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Behoben
 
+- Das Zeitkonto fällt nicht mehr, wenn eine Krankheit oder ein altes Jahr nach dem Löschkonzept gelöscht wird (#1329).
+  Das vereinbarte Soll blieb stehen, und ohne den Eintrag galt der Tag als nicht gearbeitet: acht Stunden je
+  Krankheitstag, bei einem ganzen Jahr alle Stunden. Jetzt hält OpenGewerk vor dem Löschen fest, wo jedes Zeitkonto
+  des Betriebs steht, und zählt von dort weiter. Weil das für alle am selben Tag geschieht, ist nicht zu sehen, wer
+  krank war. Die Tage davor zählen danach nicht mehr einzeln; eine spät nachgetragene oder berichtigte Arbeitszeit
+  zählt trotzdem. Auf einer Instanz, die schon gelöscht hat, bleibt der Stand, wie er ist. Aus einem Monat davor
+  lassen sich keine Überstunden mehr auszahlen, aus jedem späteren schon; eine Auszahlung, die dort noch steht, lässt
+  sich zurücknehmen, und die Stunden kommen aufs Zeitkonto zurück. Die Migration 0206 bringt die Tabelle
+  `time_account_carries`.
 - Ein halber Tag Urlaub und ein halber Tag Krankheit am selben Tag nehmen im Zeitkonto jetzt den ganzen Tag vom Soll (#348).
   Bisher zählte nur einer der beiden, und es fehlten vier Stunden.
 - Abwesenheiten einer Person bieten auf dem Telefon dieselben Handlungen an wie die Tabelle: Freigeben und Ablehnen an

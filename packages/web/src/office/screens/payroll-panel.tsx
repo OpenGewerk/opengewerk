@@ -416,7 +416,7 @@ function Payout({
       </Button>
       <p className="m-0 text-[13px] text-ink-muted">
         {person.balanceMinutes === null
-          ? 'Ein Zeitkonto gibt es hier nicht mehr, die Auszahlung lässt sich nur zurücknehmen.'
+          ? 'Für diesen Monat gibt es kein Zeitkonto mehr, die Auszahlung lässt sich nur zurücknehmen.'
           : lessNow === null
             ? `Auf dem Zeitkonto bleiben ${left}`
             : `Auf dem Zeitkonto bleiben zum Monatsende ${left}, bis gestern sind es nur noch ${lessNow}`}

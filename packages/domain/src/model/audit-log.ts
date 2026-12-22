@@ -81,6 +81,7 @@ const auditParts: Readonly<Record<string, readonly AuditPart[]>> = {
     { table: 'nights_away', column: 'person_id' },
     { table: 'payroll_people', column: 'person_id' },
     { table: 'overtime_payouts', column: 'person_id' },
+    { table: 'time_account_carries', column: 'person_id' },
     { table: 'payroll_lines', column: 'person_id' },
   ],
   // A store with what it keeps and its bookings (#298).
@@ -271,6 +272,8 @@ const titleFieldsByTable: Readonly<Record<string, readonly string[]>> = {
   payroll_settings: ['program'],
   payroll_people: ['personnel_number'],
   overtime_payouts: ['month'],
+  // Where a time account stood before records of it went (#1329).
+  time_account_carries: ['through_day'],
   payroll_exports: ['month'],
   payroll_lines: ['for_month', 'kind'],
   // The bank (#333): an account by its name, a transaction by its day and amount.
