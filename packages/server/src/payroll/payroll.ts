@@ -86,6 +86,13 @@ const sicknessGone =
 const firstDay = (month: string): IsoDate => `${month}-01` as IsoDate
 
 /**
+ * Of the months a handover told something of, those before its own that are
+ * too long ago by now to be told again: taken back, that would be lost.
+ */
+const lostWithout = (handover: string, months: readonly string[], today: IsoDate): string[] =>
+  [...new Set(months)].filter((each) => each < handover && !stillTold(each, today)).toSorted()
+
+/**
  * Why no overtime is paid out of a month, or null. What is paid out has to go
  * out: with its own month, or as a change to it with the next one, and then
  * only while this one is still told when that can go out.
@@ -711,6 +718,8 @@ async function workedOut(tx: TenantTransaction, month: string, today: IsoDate): 
     (each) =>
       each.lines.length > 0 ||
       each.corrections.length > 0 ||
+      // Paid out of a month that went out, it is no line of it, and is set right here all the same.
+      each.payoutMinutes !== 0 ||
       (each.balanceMinutes !== null && each.balanceMinutes !== 0),
   )
 
@@ -790,7 +799,14 @@ async function workedOut(tx: TenantTransaction, month: string, today: IsoDate): 
           ? null
           : {
               at: own.createdAt.toISOString(),
-              last: own.id === last?.id && !tooLongAgo(month, today),
+              last:
+                own.id === last?.id &&
+                !tooLongAgo(month, today) &&
+                lostWithout(
+                  own.month,
+                  kept.filter((row) => row.exportId === own.id).map((row) => row.forMonth),
+                  today,
+                ).length === 0,
               payable: payoutRefusal(month, today, true, last?.month) === null,
               files:
                 settings === null || payrollGaps(settings, listed).length > 0
@@ -944,7 +960,9 @@ export async function withdrawPayroll(
 
   // Once a month cannot go out again, its handover is the only one there is;
   // the day is read once the lock is held, which may have taken past midnight.
-  if (tooLongAgo(month, todayInGermany())) {
+  const today = todayInGermany()
+
+  if (tooLongAgo(month, today)) {
     throw new PayrollRefused(
       'Dieser Monat ist zu lange her, um ihn zurückzunehmen: Übergeben ließe er sich danach nicht mehr.',
     )
@@ -964,6 +982,26 @@ export async function withdrawPayroll(
   if (at !== last.at.toISOString()) {
     throw new PayrollRefused(
       'Dieser Monat ist inzwischen neu übergeben worden. Bitte die Seite neu laden.',
+    )
+  }
+
+  const told = await tx
+    .selectDistinct({ month: payrollLines.forMonth })
+    .from(payrollLines)
+    .where(eq(payrollLines.exportId, last.id))
+  const lost = lostWithout(
+    last.month,
+    told.map((row) => row.month),
+    today,
+  )
+
+  if (lost.length > 0) {
+    throw new PayrollRefused(
+      `Mit diesem Monat ging ein Nachtrag für ${lost
+        .map((each) => monthName(each.slice(0, 7)))
+        .join(
+          ' und ',
+        )} hinaus, und der ist zu lange her, um ihn noch einmal zu übergeben. Zurücknehmen lässt sich der Monat deshalb nicht mehr. Was sich an ihm ändert, kommt als Nachtrag mit dem nächsten.`,
     )
   }
 
