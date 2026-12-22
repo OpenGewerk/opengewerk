@@ -212,17 +212,24 @@ function Form({
     setBegun(since)
 
     try {
+      let written = 0
+
       for (const [key, value] of wanted) {
         const before = standing(key)
 
         // What applies already is not written again, nor the night of the law.
         if (value !== before && !(before === undefined && value === lawOf(key))) {
           await setParameter({ key, from: since, value, note: null })
+          written += 1
         }
       }
 
       setBegun(null)
-      setSaved(`Gespeichert, gilt ab dem ${date(since)}.`)
+      setSaved(
+        written === 0
+          ? 'Es gilt schon alles so, zu ändern gab es nichts.'
+          : `Gespeichert, gilt ab dem ${date(since)}.`,
+      )
     } catch (error) {
       // Broken off again: a value kept already may have been typed anew, and
       // two from the same day are refused. The next one is from its own day on.

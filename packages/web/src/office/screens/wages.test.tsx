@@ -405,6 +405,16 @@ describe('what the business pays on top', () => {
     ])
   })
 
+  it('says that nothing changed, where nothing was', async () => {
+    signedInAs(['settings.read', 'settings.write'])
+    shown(<WageSupplementsScreen />)
+    await userEvent.setup().click(await screen.findByRole('button', { name: 'Speichern' }))
+    expect((await screen.findByRole('status')).textContent).toBe(
+      'Es gilt schon alles so, zu ändern gab es nichts.',
+    )
+    expect(sent('POST')).toEqual([])
+  })
+
   it('says which field it cannot read, and sends nothing then', async () => {
     signedInAs(['settings.read', 'settings.write'])
     shown(<WageSupplementsScreen />)

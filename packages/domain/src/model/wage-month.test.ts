@@ -358,6 +358,15 @@ describe('the days away', () => {
         work(['2026-10-06', '12:30'], ['2026-10-06', '15:01']),
       ]),
     ).toMatchObject([{ on: '2026-10-06', minutes: 481, stay: 'none', allowanceCents: 1_400 }])
+    // A few seconds are more, too, though the list names whole minutes.
+    expect(
+      away([
+        {
+          ...work(['2026-10-06', '07:00'], ['2026-10-06', '15:00']),
+          endedAt: new Date('2026-10-06T15:00:20+02:00'),
+        },
+      ]),
+    ).toMatchObject([{ on: '2026-10-06', minutes: 480, allowanceCents: 1_400 }])
     // At the business first and at a site then: the business is the first place of
     // work, and only the five hours at the site count; it is none, and from home
     // all nine (section 9 (4a) sentence 3 EStG).
@@ -549,11 +558,14 @@ describe('the days away', () => {
 
   it('take off the time at a place whose three months are over, and count what is left', () => {
     const since = there('2026-05-04', 24, 5)
-    const split = (until: string) =>
+    const split = (until: string, seconds = '00') =>
       away(
         [
           work(['2026-10-12', '07:00'], ['2026-10-12', '11:00']),
-          work(['2026-10-12', '11:00'], ['2026-10-12', until], { siteId: 's-2' }),
+          {
+            ...work(['2026-10-12', '11:00'], ['2026-10-12', until], { siteId: 's-2' }),
+            endedAt: new Date(`2026-10-12T${until}:${seconds}+02:00`),
+          },
         ],
         [],
         { awayDayCents: 1_400 },
@@ -563,6 +575,8 @@ describe('the days away', () => {
     // Five hours at the new place are not more than eight, nine are.
     expect(split('16:00')).toEqual([[540, true, 0]])
     expect(split('20:00')).toEqual([[780, false, 1_400]])
+    expect(split('19:00')).toEqual([[720, true, 0]])
+    expect(split('19:00', '20')).toEqual([[720, false, 1_400]])
   })
 
   it('give each day its own part of a stretch over midnight with a night away in it', () => {

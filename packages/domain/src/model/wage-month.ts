@@ -604,7 +604,8 @@ export function awayDaysOf(
   rules: RuleSet,
   businessIsFirstWorkplace: boolean,
 ): AwayDay[] {
-  const minutes = new Map<IsoDate, number>()
+  // Every length in milliseconds: more than eight hours is more by a second, too.
+  const timeAway = new Map<IsoDate, number>()
   const places = new Map<IsoDate, Map<string, number>>()
   // The places of a day in the order somebody got there and left.
   const stops = new Map<IsoDate, { siteId: string; from: number; until: number }[]>()
@@ -665,7 +666,7 @@ export function awayDaysOf(
       const from = berlinInstant(on, 0).getTime()
       const until = berlinInstant(addDays(on, 1), 0).getTime()
       const within = (start: number, end: number) =>
-        Math.max(0, Math.round((Math.min(end, until) - Math.max(start, from)) / minuteMs))
+        Math.max(0, Math.min(end, until) - Math.max(start, from))
       const there = inside.reduce(
         (sum, entry) =>
           sum +
@@ -673,9 +674,9 @@ export function awayDaysOf(
         0,
       )
 
-      return { on, within, minutes: within(away.start, away.end) - there }
+      return { on, within, gone: within(away.start, away.end) - there }
     })
-    const most = shares.reduce((left, right) => (right.minutes > left.minutes ? right : left))
+    const most = shares.reduce((left, right) => (right.gone > left.gone ? right : left))
     const slept = shares.slice(0, -1).some((share) => nightsAway.has(share.on))
 
     for (const share of shares) {
@@ -683,7 +684,7 @@ export function awayDaysOf(
       const there = places.get(on) ?? new Map<string, number>()
       const along = stops.get(on) ?? []
 
-      minutes.set(on, (minutes.get(on) ?? 0) + share.minutes)
+      timeAway.set(on, (timeAway.get(on) ?? 0) + share.gone)
 
       for (const entry of stretch.entries) {
         const spent = share.within(
@@ -737,7 +738,7 @@ export function awayDaysOf(
     const before = nightsAway.has(addDays(on, -1))
     const after = nightsAway.has(on)
     const stay = before && after && !backOn.has(on) ? 'whole' : before || after ? 'edge' : 'none'
-    const gone = minutes.get(on) ?? 0
+    const gone = timeAway.get(on) ?? 0
 
     // Nothing recorded between two nights: somebody was where they were before, or goes to.
     const place =
@@ -745,7 +746,7 @@ export function awayDaysOf(
 
     stayedAt = lastOf(on) ?? place
 
-    const enough = Number(rules.valueAt('wage.meal_part_day_after', 'minutes', on))
+    const enough = Number(rules.valueAt('wage.meal_part_day_after', 'minutes', on)) * minuteMs
 
     if (stay === 'none' && gone <= enough) {
       continue
@@ -778,7 +779,7 @@ export function awayDaysOf(
 
     found.push({
       on,
-      minutes: gone,
+      minutes: Math.round(gone / minuteMs),
       stay,
       allowanceCents,
       limited,

@@ -519,7 +519,13 @@ describe('who may', () => {
       exported: null,
       people: [],
     })
-    await call('delete', '/payroll/months/2026-09/export', 422, {}, elsewhere)
+
+    // With what its page shows, which is refused only because it is not theirs.
+    const own = (await month('2026-09')).exported
+
+    expect(own).toMatchObject({ last: true })
+    await call('delete', '/payroll/months/2026-09/export', 422, { at: own?.at }, elsewhere)
+    expect((await month('2026-09')).exported?.at).toBe(own?.at)
     await call('put', `/payroll/people/${jonas}`, 422, { personnelNumber: 5 }, elsewhere)
   })
 })
