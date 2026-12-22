@@ -13,12 +13,23 @@ import { Button, Field, Panel, SelectField, TextArea } from '@opengewerk/platfor
 import { centsAsInput, date, euros, parseEuros, today } from '@opengewerk/platform-web/format'
 import { Saved, SettingsPage, SettingsState, SettingsText } from '@opengewerk/platform-web/office'
 import { RequestRefused } from '@opengewerk/platform-web/sync'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { notifyManager, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { type ReactNode, useState } from 'react'
 
 import { useMay } from '../../app/queries.js'
-import { type ParameterPeriod, parameterHistory, setParameter } from '../../session/parameters.js'
-import { proposedPrepayment, vatReturnsKey, vatReturnsOf } from '../../session/vat-returns.js'
+import {
+  type ParameterPeriod,
+  type ParameterSetting,
+  parameterHistory,
+  setParameter,
+  setParametersTogether,
+} from '../../session/parameters.js'
+import {
+  proposedPrepayment,
+  type VatReturnsOfYear,
+  vatReturnsKey,
+  vatReturnsOf,
+} from '../../session/vat-returns.js'
 
 /** The claim of section 27 (38) number 2 UStG, the transition of 2027. */
 const transitionKey = 'e_invoice.transition_claimed'
@@ -208,29 +219,91 @@ function prepaymentOf(periods: readonly ParameterPeriod[], year: number): number
 /** What tells from when until when something holds, saved or about to be. */
 type Holding = Pick<ParameterPeriod, 'validFrom' | 'validUntil' | 'value'>
 
+/** The days of a return, whoever says which there are. */
+type ReturnDays = Pick<VatReturnsOfYear['periods'][number], 'from' | 'until'>
+
+/**
+ * The returns of a year by the rhythm alone, for as long as the server's list
+ * is not there: a quarter as a whole where it is one at its end.
+ */
+function reckonedReturns(rhythm: readonly Holding[], year: number): readonly ReturnDays[] {
+  const months = vatPeriodsOf(year, 1).map(vatPeriodDays)
+
+  return vatPeriodsOf(year, 3)
+    .map(vatPeriodDays)
+    .flatMap((quarter) =>
+      periodOn(rhythm, quarter.until)?.value === 3
+        ? [quarter]
+        : months.filter(
+            ({ from, until }) =>
+              from >= quarter.from &&
+              until <= quarter.until &&
+              (periodOn(rhythm, until)?.value ?? 0) !== 0,
+          ),
+    )
+}
+
 /**
  * The last day of the return that sets the special prepayment of a year off:
  * the last one with the extension, a month or, after a change within the year,
  * a quarter. Nothing where no month with it is returned by itself, for only
- * those pay one.
+ * those pay one, unless one is entered for the year all the same: that is set
+ * off as well.
  */
 function lastExtended(
+  returns: readonly ReturnDays[],
   rhythm: readonly Holding[],
   extension: readonly Holding[],
+  prepayment: readonly ParameterPeriod[],
   year: number,
 ): IsoDate | null {
-  const extended = vatPeriodsOf(year, 1)
-    .map((period) => {
-      const end = vatPeriodDays(period).until
-
-      return { end, month: period.month, months: periodOn(rhythm, end)?.value }
-    })
-    .filter(({ end }) => periodOn(extension, end)?.value === 1)
-  const last = extended.findLast(
-    ({ month, months }) => months === 1 || (months === 3 && month % 3 === 0),
+  const extended = returns.filter(({ until }) => periodOn(extension, until)?.value === 1)
+  const prepays = extended.some(
+    ({ from, until }) =>
+      from.slice(0, 7) === until.slice(0, 7) && periodOn(rhythm, until)?.value === 1,
   )
 
-  return extended.some(({ months }) => months === 1) ? (last?.end ?? null) : null
+  return prepays || prepaymentOf(prepayment, year) !== null
+    ? (extended.at(-1)?.until ?? null)
+    : null
+}
+
+/** The returns of a year as the server lists them, or not yet. */
+interface Listing {
+  readonly data: VatReturnsOfYear | undefined
+  readonly isError: boolean
+}
+
+/**
+ * The last day of the return that sets the special prepayment of a year off,
+ * by the settings as they are saved. The server's list names it, and goes by
+ * the returns there are, a quarter as a whole and one handed in included. None
+ * where no prepayment is paid; one entered all the same is set off as well, so
+ * it stays in sight. Until the list is there, reckoned here.
+ */
+function setsOffOn(
+  { data }: Listing,
+  rhythm: readonly ParameterPeriod[],
+  extension: readonly ParameterPeriod[],
+  prepayment: readonly ParameterPeriod[],
+  year: number,
+): IsoDate | null {
+  if (data === undefined) {
+    return lastExtended(reckonedReturns(rhythm, year), rhythm, extension, prepayment, year)
+  }
+
+  return data.prepays || prepaymentOf(prepayment, year) !== null
+    ? (data.periods.find((each) => each.setsOff)?.until ?? null)
+    : null
+}
+
+/**
+ * Whether a return handed in set an amount off: that one stays as it was
+ * handed in. One handed in without it takes an amount after all, and its page
+ * then says how to set it off by a corrected return in ELSTER.
+ */
+function setOffAlready({ data }: Listing): boolean {
+  return data?.periods.some(({ state, setOff }) => state === 'filed' && setOff) === true
 }
 
 /**
@@ -238,15 +311,8 @@ function lastExtended(
  * return may be due in the year after and sets it off, so whoever comes here
  * in January enters that one. Not behind one of a later day.
  */
-function lastYearIsOpen(
-  rhythm: readonly ParameterPeriod[],
-  extension: readonly ParameterPeriod[],
-  prepayment: readonly ParameterPeriod[],
-  now: IsoDate,
-): boolean {
-  const end = lastExtended(rhythm, extension, Number(now.slice(0, 4)) - 1)
-
-  return end !== null && (latestStart(prepayment) ?? '') < end
+function isOpen(setOffOn: IsoDate | null, prepayment: readonly ParameterPeriod[]): boolean {
+  return setOffOn !== null && (latestStart(prepayment) ?? '') < setOffOn
 }
 
 /** What is entered for the extension from a later day on, where that is something else than today. */
@@ -362,7 +428,30 @@ function VatReturnSection({
   const monthly = periodOn(rhythm, now)?.value === 1
   const extended = periodOn(extension, now)?.value === 1
   const planned = plannedExtension(extension, now)
-  const paid = prepaymentOf(prepayment, Number(now.slice(0, 4)))
+  const thisYear = Number(now.slice(0, 4))
+  const paid = prepaymentOf(prepayment, thisYear)
+  // Whoever only reads this page is told by the same list, where they may see it.
+  const listed = useMay('journal.read') || mayWrite
+  // By the settings the list goes by: after a change the old list says nothing any more.
+  const settings = [...rhythm, ...extension].map(({ id }) => id)
+  const listings = {
+    thisYear: useReturnsOf(thisYear, settings, listed),
+    lastYear: useReturnsOf(thisYear - 1, settings, mayWrite),
+  }
+  // The special prepayment as the form has it: one entered, or one still to
+  // enter where a return of the year sets it off. That one is missing is told
+  // by the list alone: without it, not read yet, refused or not for this
+  // person, it would be a guess.
+  const takesOne = setsOffOn(listings.thisYear, rhythm, extension, prepayment, thisYear) !== null
+  const missing = takesOne && listings.thisYear.data !== undefined
+  // Named whether or not the extension still runs: given up in the middle of the
+  // year, its last return sets the amount off all the same.
+  const amount = paid !== null ? euros(paid) : missing ? 'noch nicht eingetragen' : null
+  const prepaid = amount === null ? null : `Sondervorauszahlung ${String(thisYear)}: ${amount}.`
+  // The form something was changed in stays, also where the list comes late and
+  // offers none, until an amount is saved.
+  const lastAmount = latestPeriod(prepayment)?.id ?? ''
+  const [changedForm, setChangedForm] = useState<string | null>(null)
 
   return (
     <Panel title="Umsatzsteuer-Voranmeldung">
@@ -375,13 +464,10 @@ function VatReturnSection({
           {months === null || value === null
             ? 'Noch nicht eingetragen: Unter „Umsatzsteuer“ steht bis dahin keine Voranmeldung.'
             : `${vatReturnRhythmLabels[months]}, ab dem ${date(value.validFrom)}.` +
-              (months === 0
-                ? ''
-                : !extended
-                  ? ' Ohne Dauerfristverlängerung.'
-                  : !monthly
-                    ? ' Mit Dauerfristverlängerung.'
-                    : ` Mit Dauerfristverlängerung, Sondervorauszahlung ${now.slice(0, 4)}: ${paid === null ? 'noch nicht eingetragen' : euros(paid)}.`) +
+              (months !== 0 && extended
+                ? ` Mit Dauerfristverlängerung${prepaid === null ? '.' : `, ${prepaid}`}`
+                : (months === 0 ? '' : ' Ohne Dauerfristverlängerung.') +
+                  (prepaid === null ? '' : ` ${prepaid}`)) +
               (months === 0 || planned === null
                 ? ''
                 : ` Ab dem ${date(planned.validFrom)} ${planned.value === 1 ? 'mit' : 'ohne'} Dauerfristverlängerung.`)}
@@ -408,20 +494,26 @@ function VatReturnSection({
               now={now}
               stands={latest?.value ?? null}
             />
-            {months === 1 ||
+            {changedForm === lastAmount ||
+            months === 1 ||
             months === 3 ||
             latest?.value === 1 ||
             latest?.value === 3 ||
-            lastExtended(rhythm, extension, Number(now.slice(0, 4))) !== null ||
-            lastYearIsOpen(rhythm, extension, prepayment, now) ? (
+            takesOne ||
+            isOpen(
+              setsOffOn(listings.lastYear, rhythm, extension, prepayment, thisYear - 1),
+              prepayment,
+            ) ? (
               <ExtensionForm
-                // Not by the extension: saved first, it would take along what was typed after it.
-                key={`extension-${latestPeriod(prepayment)?.id ?? ''}`}
                 monthly={monthly}
                 rhythm={rhythm}
                 extension={extension}
                 prepayment={prepayment}
+                listings={listings}
                 now={now}
+                onChanged={() => {
+                  setChangedForm(lastAmount)
+                }}
               />
             ) : null}
           </>
@@ -431,15 +523,38 @@ function VatReturnSection({
   )
 }
 
-/** A form of the section that saves one thing after the other, and says how it went. */
-function useSaving(work: () => Promise<unknown>) {
+/** The list of a year, for as long as the settings are the ones it was read for. */
+function useReturnsOf(year: number, settings: readonly string[], enabled: boolean): Listing {
+  const { data, isError } = useQuery({
+    queryKey: [...vatReturnsKey, 'year', year, 'by', ...settings],
+    queryFn: () => vatReturnsOf(year),
+    enabled,
+  })
+
+  // What was read before the right to see it was taken away stays in the cache.
+  return enabled ? { data, isError } : { data: undefined, isError: false }
+}
+
+/**
+ * A form of the section that saves, and says how it went. `onRead` is told
+ * whether it was kept, once the form has the settings read anew after it.
+ */
+function useSaving<Sent = void>(
+  work: (sent: Sent) => Promise<unknown>,
+  onRead?: (kept: boolean) => void,
+) {
   const queries = useQueryClient()
 
   return useMutation({
     mutationFn: work,
-    // Also where the second of two was refused: the first one stands.
-    onSettled: () => {
-      void queries.invalidateQueries({ queryKey: ['parameters'] })
+    // Also where it was refused: somebody else changed what it goes by.
+    onSettled: (_answer, error) => {
+      void queries.invalidateQueries({ queryKey: ['parameters'] }).then(() => {
+        // In line behind the queries, which tell the form what they read the same way.
+        notifyManager.schedule(() => {
+          onRead?.(error === null)
+        })
+      })
       void queries.invalidateQueries({ queryKey: vatReturnsKey })
     },
   })
@@ -527,25 +642,36 @@ function ExtensionForm({
   rhythm,
   extension,
   prepayment,
+  listings,
   now,
+  onChanged,
 }: {
   readonly monthly: boolean
   readonly rhythm: readonly ParameterPeriod[]
   readonly extension: readonly ParameterPeriod[]
   readonly prepayment: readonly ParameterPeriod[]
+  readonly listings: { readonly thisYear: Listing; readonly lastYear: Listing }
   readonly now: IsoDate
+  readonly onChanged: () => void
 }) {
   const extended = latestPeriod(extension)?.value === 1
   const thisYear = Number(now.slice(0, 4))
-  const lastYearToo = lastYearIsOpen(rhythm, extension, prepayment, now)
-  // Missing, the year before comes first: once this year's is saved, it can no longer be.
-  const lastMissing = lastYearToo && prepaymentOf(prepayment, thisYear - 1) === null
-  const [year, setYear] = useState(lastMissing ? thisYear - 1 : thisYear)
-  // Paid anew every year, so the one of the year before is none for this.
-  const paid = prepaymentOf(prepayment, year)
-  const [wanted, setWanted] = useState(extended ? 'yes' : 'no')
+  const stands = extended ? 'yes' : 'no'
+  // What was chosen here, until the settings say the same. Not chosen, it goes
+  // along with them: ended by somebody else, the extension is not saved anew
+  // with an amount.
+  const [chosen, setChosen] = useState<string | null>(null)
   const [chosenDay, setChosenDay] = useState<string | null>(null)
-  const [typed, setTyped] = useState(() => (paid === null ? '' : centsAsInput(paid)))
+  // From the click until the settings are read anew nothing is changed here: it
+  // would not go along, and still stand there as saved.
+  const [busy, setBusy] = useState(false)
+
+  if (chosen === stands) {
+    setChosen(null)
+    setChosenDay(null)
+  }
+
+  const wanted = chosen ?? stands
   const changing = (wanted === 'yes') !== extended
   const earliest = earliestFrom(extension)
   // Granted for a whole year as a rule, and given up from a month on.
@@ -554,6 +680,46 @@ function ExtensionForm({
     (wanted === 'yes'
       ? proposedFrom(extension, yearStart(now))
       : proposedFrom(extension, `${now.slice(0, 8)}01` as IsoDate))
+  // The day a prepayment has to hold on, for the return of that day sets it
+  // off. The list says it by the settings as saved; with a change of the
+  // extension about to be saved, it is reckoned here, over the same returns,
+  // for which there are does not go by the extension.
+  const setOffDayOf = (of: number): IsoDate | null => {
+    const listing = of === thisYear ? listings.thisYear : listings.lastYear
+
+    return changing
+      ? lastExtended(
+          listing.data?.periods ?? reckonedReturns(rhythm, of),
+          rhythm,
+          isoDay.test(from)
+            ? [
+                { validFrom: from as IsoDate, validUntil: null, value: wanted === 'yes' ? 1 : 0 },
+                ...extension,
+              ]
+            : extension,
+          prepayment,
+          of,
+        )
+      : setsOffOn(listing, rhythm, extension, prepayment, of)
+  }
+  const lastOpen = isOpen(setOffDayOf(thisYear - 1), prepayment)
+  // Missing, the year before comes first: once this year's is saved, it can no
+  // longer be. So does one to correct where this year takes none.
+  const lastMissing = lastOpen && prepaymentOf(prepayment, thisYear - 1) === null
+  const lastFirst =
+    lastMissing || (lastOpen && setOffDayOf(thisYear) === null && !setOffAlready(listings.lastYear))
+  // Once chosen or typed for, a year stays, also where the list comes late and
+  // says that it takes none: said beside it, not turned to the other in silence.
+  const [chosenYear, setChosenYear] = useState<number | null>(null)
+  const year = chosenYear ?? (lastFirst ? thisYear - 1 : thisYear)
+  const lastYearToo = lastOpen || year === thisYear - 1
+  // Paid anew every year, so the one of the year before is none for this.
+  const paid = prepaymentOf(prepayment, year)
+  // With the year it was typed for, so that it never counts for another.
+  const [entered, setEntered] = useState<{ readonly year: number; readonly text: string } | null>(
+    null,
+  )
+  const typed = entered?.year === year ? entered.text : paid === null ? '' : centsAsInput(paid)
   const dayProblem = !changing
     ? null
     : !isoDay.test(from)
@@ -561,16 +727,8 @@ function ExtensionForm({
       : earliest !== null && from < earliest
         ? `Frühestens ab dem ${date(earliest)}, davor gilt, was zuletzt eingetragen wurde.`
         : null
-  // The day a prepayment has to hold on, for the return of that day sets it
-  // off: with the extension as it is about to be saved.
-  const planned: readonly Holding[] =
-    changing && isoDay.test(from)
-      ? [
-          { validFrom: from as IsoDate, validUntil: null, value: wanted === 'yes' ? 1 : 0 },
-          ...extension,
-        ]
-      : extension
-  const setOffOn = lastExtended(rhythm, planned, year)
+  const listing = year === thisYear ? listings.thisYear : listings.lastYear
+  const setOffOn = setOffDayOf(year)
   const withPrepayment = setOffOn !== null
   const prepaidFrom = proposedFrom(prepayment, `${String(year)}-01-01` as IsoDate)
   const proposed = useQuery({
@@ -578,30 +736,22 @@ function ExtensionForm({
     queryFn: () => proposedPrepayment(year),
     enabled: withPrepayment,
   }).data?.proposed
-  const listing = useQuery({
-    queryKey: [...vatReturnsKey, 'year', year],
-    queryFn: () => vatReturnsOf(year),
-    enabled: withPrepayment,
-  })
   const listed = listing.data?.periods
-  // As saved, the list names the return that sets it off, by the rule the server
-  // goes by. Reckoned here for a change about to be saved, and where it names none.
-  const setOffDay =
-    changing || listed === undefined
-      ? setOffOn
-      : (listed.find((each) => each.setsOff)?.until ?? setOffOn)
-  // Locked where a return handed in set an amount off: that one stays as it was
-  // handed in. One handed in without it takes an amount after all, and its page
-  // then says how to set it off by a corrected return in ELSTER.
-  const returned = listed?.some(({ state, setOff }) => state === 'filed' && setOff) === true
+  const returned = setOffAlready(listing)
   // Nothing typed is no answer yet. A prepayment of 0 € is one.
   const cents = typed.trim() === '' ? 0 : parseEuros(typed)
   const answered = typed.trim() !== ''
   const entering = withPrepayment && answered && (cents ?? 0) !== paid
-  const problem =
-    withPrepayment && (cents === null || cents < 0)
+  const none = withPrepayment
+    ? null
+    : `Für ${String(year)} rechnet keine Voranmeldung eine Sondervorauszahlung an.`
+  // An amount typed before that was known stays in sight, and is not left out in silence.
+  const leftOver = none !== null && entered?.year === year && answered
+  const problem = leftOver
+    ? `${none} Zum Speichern das Feld bitte leeren.`
+    : withPrepayment && (cents === null || cents < 0)
       ? 'Die Sondervorauszahlung ist ein Betrag in Euro, auf dem Bescheid oder der Anmeldung für dieses Jahr.'
-      : entering && setOffDay !== null && prepaidFrom > setOffDay
+      : entering && prepaidFrom > setOffOn
         ? `Für ${String(year)} nicht mehr möglich: Eine spätere Sondervorauszahlung ist schon eingetragen.`
         : entering && returned
           ? `Für ${String(year)} nicht mehr möglich: Eine vermerkte Voranmeldung hat sie schon angerechnet.`
@@ -611,27 +761,57 @@ function ExtensionForm({
               ? `Die Voranmeldungen für ${String(year)} ließen sich nicht laden. Bitte die Seite neu laden.`
               : `Die Voranmeldungen für ${String(year)} werden noch geladen.`
             : null
-  const saving = useSaving(async () => {
-    const set = (key: TenantParameterKey, on: IsoDate, value: number) =>
-      setParameter({ key, from: on, value, note: null })
+  const saving = useSaving(
+    (changes: readonly ParameterSetting[]) =>
+      changes.length === 0 ? Promise.resolve() : setParametersTogether(changes),
+    (kept) => {
+      setBusy(false)
+
+      // The form shows what stands. Refused, it keeps what was entered.
+      if (kept) {
+        setChosen(null)
+        setChosenDay(null)
+        setChosenYear(null)
+        setEntered(null)
+      }
+    },
+  )
+
+  /** What is changed, as it stands in the form at the click. */
+  function changesHere(): ParameterSetting[] {
+    const changes: ParameterSetting[] = []
 
     if (changing) {
-      await set('vat_return.extension', from as IsoDate, wanted === 'yes' ? 1 : 0)
+      changes.push({
+        key: 'vat_return.extension',
+        from: from as IsoDate,
+        value: wanted === 'yes' ? 1 : 0,
+        note: null,
+      })
     }
 
     if (entering) {
-      await set('vat_return.special_prepayment_cents', prepaidFrom, cents ?? 0)
+      changes.push({
+        key: 'vat_return.special_prepayment_cents',
+        from: prepaidFrom,
+        value: cents ?? 0,
+        note: null,
+      })
     }
-  })
+
+    return changes
+  }
 
   return (
     <form
       className="flex flex-col gap-[11px] border-t border-row pt-[11px]"
+      onChange={onChanged}
       onSubmit={(event) => {
         event.preventDefault()
 
-        if (problem === null && dayProblem === null) {
-          saving.mutate()
+        if (!busy && problem === null && dayProblem === null) {
+          setBusy(true)
+          saving.mutate(changesHere())
         }
       }}
     >
@@ -644,12 +824,13 @@ function ExtensionForm({
         <SelectField
           label="Dauerfristverlängerung"
           value={wanted}
+          disabled={busy}
           options={[
             { value: 'no', label: 'Nein' },
             { value: 'yes', label: 'Ja' },
           ]}
           onChange={(next) => {
-            setWanted(next)
+            setChosen(next)
             setChosenDay(null)
           }}
         />
@@ -658,6 +839,7 @@ function ExtensionForm({
             label="Dauerfristverlängerung gilt ab"
             type="date"
             value={from}
+            disabled={busy}
             min={earliest ?? undefined}
             hint={
               wanted === 'no' && monthly
@@ -674,24 +856,25 @@ function ExtensionForm({
           <SelectField
             label="Vorauszahlung für das Jahr"
             value={String(year)}
+            disabled={busy}
             options={[thisYear, thisYear - 1].map((each) => ({
               value: String(each),
               label: String(each),
             }))}
+            hint={leftOver ? undefined : (none ?? undefined)}
             onChange={(next) => {
-              const entered = prepaymentOf(prepayment, Number(next))
-
-              setYear(Number(next))
-              setTyped(entered === null ? '' : centsAsInput(entered))
+              setChosenYear(Number(next))
+              setEntered(null)
             }}
           />
         ) : null}
-        {withPrepayment ? (
+        {withPrepayment || leftOver ? (
           <Field
             label={`Sondervorauszahlung ${String(year)} in Euro`}
             numeric
             inputMode="decimal"
             value={typed}
+            disabled={busy}
             hint={`${
               proposed
                 ? `Nach den Voranmeldungen für ${String(year - 1)}: ${euros(proposed.cents)}.`
@@ -703,16 +886,15 @@ function ExtensionForm({
             }`}
             problem={problem ?? undefined}
             onChange={(event) => {
-              setTyped(event.target.value)
+              setEntered({ year, text: event.target.value })
+              // The list may still come, and does not turn to the other year under the hand.
+              setChosenYear(year)
             }}
           />
         ) : null}
       </div>
       <div>
-        <Button
-          type="submit"
-          disabled={saving.isPending || problem !== null || dayProblem !== null}
-        >
+        <Button type="submit" disabled={busy || problem !== null || dayProblem !== null}>
           Dauerfristverlängerung speichern
         </Button>
       </div>

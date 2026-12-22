@@ -396,6 +396,18 @@ describe('an appointment', () => {
     )
 
     expect(refused['message']).toBe('Diese Wiederholung versteht OpenGewerk nicht.')
+
+    for (const day of ['2031-02-30', '2031-13-01']) {
+      const answer = await send(
+        'post',
+        '/appointments',
+        { jobId: job, ...friday, rrule: 'FREQ=WEEKLY', exdates: [day], userIds: ['jonas'] },
+        britta,
+        422,
+      )
+
+      expect(answer['message']).toBe('Die ausgenommenen Tage sind Tage wie 2026-11-09.')
+    }
   })
 
   it('is taken back for the version the board read, and tells the people on it', async () => {

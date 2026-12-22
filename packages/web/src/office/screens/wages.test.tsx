@@ -70,8 +70,8 @@ let calls: { readonly method: string; readonly path: string; readonly body: unkn
 let answers: Map<string, unknown>
 /** The settings the server does not take just now. */
 let refused: Set<string>
-/** What is sent arrives, and its answer does not. */
-let lost: boolean
+/** What is sent arrives, and its answer does not: without a connection, or from a proxy whose server is gone. */
+let lost: boolean | 'server'
 
 function signedInAs(rights: readonly string[]) {
   answers.set('/api/auth/get-session', {
@@ -113,7 +113,9 @@ beforeEach(() => {
     })
 
     if (lost && method !== 'GET') {
-      return Promise.reject(new TypeError('Failed to fetch'))
+      return lost === 'server'
+        ? Promise.resolve(new Response('<h1>502 Bad Gateway</h1>', { status: 502 }))
+        : Promise.reject(new TypeError('Failed to fetch'))
     }
 
     const body: { readonly key?: string } =
@@ -426,7 +428,10 @@ describe('what the business pays on top', () => {
     ])
   })
 
-  it('goes on from the same day also where the connection is lost twice', async () => {
+  it.each([
+    ['the connection is lost', true],
+    ['the server cannot answer', 'server'],
+  ] as const)('goes on from the same day also where %s twice', async (_, gone) => {
     signedInAs(['settings.read', 'settings.write'])
     shown(<WageSupplementsScreen />)
 
@@ -451,7 +456,7 @@ describe('what the business pays on top', () => {
         note: null,
       },
     ])
-    lost = true
+    lost = gone
     await save(1)
     await save(2)
     lost = false
@@ -460,6 +465,43 @@ describe('what the business pays on top', () => {
       { key: 'wage.night_basis_points', from: '2026-11-01' },
       { key: 'wage.away_day_cents', from: '2026-11-01' },
       { key: 'wage.away_day_cents', from: '2026-11-01' },
+    ])
+  })
+
+  it('goes on from its own day once the server has refused the first one twice', async () => {
+    signedInAs(['settings.read', 'settings.write'])
+    shown(<WageSupplementsScreen />)
+
+    const user = userEvent.setup()
+    const save = async (times: number) => {
+      await user.click(screen.getByRole('button', { name: 'Speichern' }))
+      await waitFor(() => {
+        expect(sent('POST')).toHaveLength(times)
+        expect(screen.getByLabelText('Nacht')).toHaveProperty('disabled', false)
+      })
+    }
+
+    await user.type(await screen.findByLabelText('Nacht'), '25')
+    await user.type(screen.getByLabelText(/^Auslöse ohne Übernachtung/), '14,00')
+    answers.set('/settings/parameters', [
+      {
+        key: 'wage.night_basis_points',
+        value: 2_500,
+        validFrom: '2026-11-01',
+        validUntil: null,
+        note: null,
+      },
+    ])
+    refused.add('wage.away_day_cents')
+    await save(2)
+    await save(3)
+    refused.clear()
+    await save(4)
+    expect(sent('POST').map((call) => call.body)).toMatchObject([
+      { key: 'wage.night_basis_points', from: '2026-11-01' },
+      { key: 'wage.away_day_cents', from: '2026-11-01' },
+      { key: 'wage.away_day_cents', from: '2026-11-01' },
+      { key: 'wage.away_day_cents', from: '2026-12-01' },
     ])
   })
 

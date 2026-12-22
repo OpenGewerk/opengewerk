@@ -1,6 +1,6 @@
 import { type IsoDate, type RoleKey, shippedRules } from '@opengewerk/domain'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
 import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -32,13 +32,20 @@ interface Call {
 
 let calls: Call[]
 let answers: Map<string, { status: number; body: unknown }>
+/** What an answer waits for, by its request, where a test lets it come late. */
+let late: Map<string, Promise<void>>
 
 function serverSays(method: string, path: string, body: unknown, status = 200): void {
   answers.set(`${method} ${path}`, { status, body })
 }
 
+/** The queries of the screen mounted last, to know when all of them are answered. */
+let queries: QueryClient
+
 function inQueries(node: ReactNode) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+
+  queries = client
 
   // In a router, for the links at the side of every settings screen (#219).
   return (
@@ -61,6 +68,72 @@ function region(name: string): HTMLElement {
   return screen.getByRole('region', { name })
 }
 
+/**
+ * The returns of a year as the server lists them by the settings of the test,
+ * with none handed in: a quarter as a whole where it is returned at its end,
+ * and the last one with the extension as the one that sets the prepayment off.
+ * A quarter handed in stays one, also where months were chosen for it later.
+ */
+function returnsListed(year: number, handedIn: readonly number[] = []) {
+  const settings = answers.get('GET /settings/parameters')?.body as readonly {
+    key: string
+    validFrom: string
+    validUntil: string | null
+    value: number
+  }[]
+  const on = (key: string, day: string) =>
+    settings.find(
+      (each) =>
+        each.key === key && each.validFrom <= day && (each.validUntil ?? '9999-12-31') >= day,
+    )?.value
+  const dayOf = (month: number, day: number) =>
+    new Date(Date.UTC(year, month - 1, day)).toISOString().slice(0, 10)
+  const listed: { months: number; from: string; until: string }[] = []
+
+  for (const first of [1, 4, 7, 10]) {
+    if (handedIn.includes(first) || on('vat_return.months', dayOf(first + 3, 0)) === 3) {
+      listed.push({ months: 3, from: dayOf(first, 1), until: dayOf(first + 3, 0) })
+      continue
+    }
+
+    for (const month of [first, first + 1, first + 2]) {
+      if ((on('vat_return.months', dayOf(month + 1, 0)) ?? 0) !== 0) {
+        listed.push({ months: 1, from: dayOf(month, 1), until: dayOf(month + 1, 0) })
+      }
+    }
+  }
+
+  const extended = listed.filter(({ until }) => on('vat_return.extension', until) === 1)
+
+  return {
+    year,
+    chart: 'skr03',
+    prepays: extended.some(
+      ({ months, until }) => months === 1 && on('vat_return.months', until) === 1,
+    ),
+    periods: listed.map(({ from, until }) => ({
+      key: from,
+      label: from,
+      from,
+      until,
+      dueOn: until,
+      state: 'open',
+      filedOn: null,
+      payableCents: null,
+      setOff: false,
+      setsOff: until === extended.at(-1)?.until,
+    })),
+  }
+}
+
+/** Once the returns of a year are on the screen: what is not there then does not come any more. */
+async function returnsRead(year: number) {
+  await waitFor(() => {
+    expect(calls.some(({ path }) => path === `/vat-returns?year=${String(year)}`)).toBe(true)
+    expect(queries.isFetching()).toBe(0)
+  })
+}
+
 /** A day to stand on, so that the screen does not change with the calendar. */
 function itIs(day: string) {
   vi.useFakeTimers({ toFake: ['Date'], now: new Date(`${day}T10:00:00Z`) })
@@ -80,13 +153,10 @@ beforeEach(() => {
   answers = new Map()
   itIs('2026-09-22')
 
+  late = new Map()
   serverSays('GET', '/settings/parameters', [])
 
-  for (const year of [2025, 2026]) {
-    serverSays('GET', `/vat-returns?year=${String(year)}`, { year, chart: 'skr03', periods: [] })
-  }
-
-  vi.stubGlobal('fetch', (path: string, init?: RequestInit) => {
+  vi.stubGlobal('fetch', async (path: string, init?: RequestInit) => {
     const method = init?.method ?? 'GET'
 
     calls.push({
@@ -95,18 +165,23 @@ beforeEach(() => {
       body: typeof init?.body === 'string' ? JSON.parse(init.body) : init?.body,
     })
 
-    const answer = answers.get(`${method} ${path}`) ?? { status: 200, body: {} }
+    const year = /^\/vat-returns\?year=(\d+)$/.exec(path)?.[1]
+    const answer = answers.get(`${method} ${path}`) ?? {
+      status: 200,
+      body: year === undefined ? {} : returnsListed(Number(year)),
+    }
 
-    return Promise.resolve(
-      new Response(JSON.stringify(answer.body), {
-        status: answer.status,
-        headers: { 'Content-Type': 'application/json' },
-      }),
-    )
+    await late.get(`${method} ${path}`)
+
+    return new Response(JSON.stringify(answer.body), {
+      status: answer.status,
+      headers: { 'Content-Type': 'application/json' },
+    })
   })
 })
 
 afterEach(() => {
+  onlineManager.setOnline(true)
   vi.useRealTimers()
   vi.unstubAllGlobals()
 })
@@ -567,7 +642,15 @@ describe('cash accounting', () => {
 
 describe('the VAT return in advance', () => {
   const name = 'Umsatzsteuer-Voranmeldung'
-  const set = () => calls.filter((call) => call.method === 'POST').map((call) => call.body)
+  /** What was sent to be set, whether alone or together with something else. */
+  const set = () =>
+    calls
+      .filter((call) => call.method === 'POST')
+      .flatMap(({ path, body }) =>
+        path === '/settings/parameters/together'
+          ? (body as { readonly settings: readonly unknown[] }).settings
+          : [body],
+      )
   const period = (key: string, value: number, validFrom = '2026-01-01') => ({
     id: `${key}-${validFrom}`,
     key,
@@ -625,6 +708,8 @@ describe('the VAT return in advance', () => {
         },
       ])
     })
+    // Both at once, so that no return is noted between them.
+    expect(calls.filter((call) => call.method === 'POST')).toHaveLength(1)
   })
 
   it('proposes the next year for another rhythm, and asks from when the extension is given up', async () => {
@@ -670,7 +755,7 @@ describe('the VAT return in advance', () => {
     const person = userEvent.setup()
 
     expect(
-      section.getByText(
+      await section.findByText(
         /Mit Dauerfristverlängerung, Sondervorauszahlung 2026: noch nicht eingetragen\. Ab dem 01\.01\.2027 ohne Dauerfristverlängerung\./,
       ),
     ).toBeTruthy()
@@ -760,6 +845,7 @@ describe('the VAT return in advance', () => {
     serverSays('GET', '/vat-returns?year=2025', {
       year: 2025,
       chart: 'skr03',
+      prepays: true,
       periods: [
         {
           key: '2025-12',
@@ -808,6 +894,7 @@ describe('the VAT return in advance', () => {
     serverSays('GET', '/vat-returns?year=2026', {
       year: 2026,
       chart: 'skr03',
+      prepays: true,
       periods: [
         {
           key: '2026-06',
@@ -859,6 +946,60 @@ describe('the VAT return in advance', () => {
     expect(calls.filter(({ method }) => method !== 'GET')).toEqual([])
   })
 
+  it('goes along with an extension somebody else changed, unless it was chosen here', async () => {
+    const saidNow = async (extension: object) => {
+      serverSays('GET', '/settings/parameters', [
+        period('vat_return.months', 1),
+        { ...period('vat_return.extension', 1), validUntil: '2026-06-30' },
+        extension,
+        period('vat_return.special_prepayment_cents', 90_000),
+      ])
+      await act(() => queries.invalidateQueries())
+    }
+
+    signedInAs('owner')
+    serverSays('POST', '/settings/parameters/together', [])
+    serverSays('GET', '/settings/parameters', [
+      period('vat_return.months', 1),
+      period('vat_return.extension', 1),
+      period('vat_return.special_prepayment_cents', 90_000),
+    ])
+    render(inQueries(<TaxScreen />))
+    await screen.findByRole('region', { name })
+
+    const section = within(region(name))
+    const person = userEvent.setup()
+    const choice = () => section.getByLabelText<HTMLSelectElement>('Dauerfristverlängerung')
+    const amount = section.getByLabelText<HTMLInputElement>(/^Sondervorauszahlung 2026/)
+
+    await person.clear(amount)
+    await person.type(amount, '950')
+    await saidNow(period('vat_return.extension', 0, '2026-07-01'))
+    await waitFor(() => {
+      expect(choice().value).toBe('no')
+    })
+    expect(section.getByLabelText<HTMLInputElement>(/^Sondervorauszahlung 2026/).value).toBe('950')
+    await person.click(section.getByRole('button', { name: 'Dauerfristverlängerung speichern' }))
+    await waitFor(() => {
+      expect(set()).toMatchObject([{ key: 'vat_return.special_prepayment_cents', value: 95_000 }])
+    })
+
+    // Chosen here, it stays what it is, also where another period is read.
+    await person.selectOptions(choice(), 'Ja')
+    await saidNow(period('vat_return.extension', 0, '2026-08-01'))
+    await returnsRead(2026)
+    expect(choice().value).toBe('yes')
+    // Until the settings say the same: from then on it goes along with them again.
+    await saidNow(period('vat_return.extension', 1, '2026-09-01'))
+    await waitFor(() => {
+      expect(section.queryByLabelText('Dauerfristverlängerung gilt ab')).toBeNull()
+    })
+    await saidNow(period('vat_return.extension', 0, '2026-10-01'))
+    await waitFor(() => {
+      expect(choice().value).toBe('no')
+    })
+  })
+
   it('saves no 0 where somebody only empties the field', async () => {
     signedInAs('owner')
     serverSays('GET', '/settings/parameters', [
@@ -884,6 +1025,192 @@ describe('the VAT return in advance', () => {
     await person.click(save)
     await new Promise((resolve) => setTimeout(resolve, 50))
     expect(calls.filter(({ method }) => method !== 'GET')).toEqual([])
+    // And shows again what still stands.
+    expect(section.getByLabelText<HTMLInputElement>(/^Sondervorauszahlung 2026/).value).toBe(
+      '900,00',
+    )
+  })
+
+  describe('while a change is on its way to the server', () => {
+    const amount = 'vat_return.special_prepayment_cents'
+    const now = [
+      period('vat_return.months', 1),
+      period('vat_return.extension', 1),
+      period(amount, 90_000),
+    ]
+    const ended = [
+      { ...period('vat_return.extension', 1), validUntil: '2026-10-31' },
+      period('vat_return.extension', 0, '2026-11-01'),
+    ]
+    let answer = () => {}
+
+    /** The settings say this from now on, and the form has read it. */
+    async function readAnew(settings: readonly object[]) {
+      serverSays('GET', '/settings/parameters', settings)
+      await act(async () => {
+        await queries.invalidateQueries()
+        // What was read is told a moment after it came in.
+        await new Promise((resolve) => setTimeout(resolve, 20))
+      })
+    }
+
+    /** The form as it stands, with a save that waits for `answer`. */
+    async function open(settings: readonly object[] = now) {
+      late.set(
+        'POST /settings/parameters/together',
+        new Promise((resolve) => {
+          answer = resolve
+        }),
+      )
+      signedInAs('owner')
+      serverSays('POST', '/settings/parameters/together', [])
+      serverSays('GET', '/settings/parameters', settings)
+      render(inQueries(<TaxScreen />))
+      await screen.findByRole('region', { name })
+      await returnsRead(2026)
+
+      const section = within(region(name))
+      const person = userEvent.setup()
+      const locked = () =>
+        [
+          ...section
+            .getByRole('button', { name: 'Dauerfristverlängerung speichern' })
+            .closest('form')!.elements,
+        ]
+          .filter((each) => !(each instanceof HTMLButtonElement))
+          .map((each) => (each as HTMLInputElement).disabled)
+      const unlocked = () =>
+        waitFor(() => {
+          expect(locked()).not.toContain(true)
+        })
+      const field = (year = 2026) =>
+        section.getByLabelText<HTMLInputElement>(new RegExp(`^Sondervorauszahlung ${String(year)}`))
+
+      return {
+        section,
+        person,
+        locked,
+        unlocked,
+        field,
+        choice: () => section.getByLabelText<HTMLSelectElement>('Dauerfristverlängerung'),
+        enter: async (text: string, year = 2026) => {
+          await person.clear(field(year))
+          await person.type(field(year), text)
+        },
+        save: async (sent: number) => {
+          await person.click(
+            section.getByRole('button', { name: 'Dauerfristverlängerung speichern' }),
+          )
+          await waitFor(() => {
+            expect(set()).toHaveLength(sent)
+          })
+        },
+        /** The save is answered, and the settings read anew say this. */
+        saying: async (after: readonly object[]) => {
+          serverSays('GET', '/settings/parameters', after)
+          answer()
+          await unlocked()
+        },
+      }
+    }
+
+    it('takes nothing more until the settings are read anew, and shows what stands then', async () => {
+      const { person, choice, enter, save, locked, unlocked, field } = await open()
+      let read = () => {}
+
+      await person.selectOptions(choice(), 'Nein')
+      await enter('950')
+      await save(2)
+      // The choice, its day and the amount.
+      expect(locked()).toEqual([true, true, true])
+      late.set(
+        'GET /settings/parameters',
+        new Promise((resolve) => {
+          read = resolve
+        }),
+      )
+      serverSays('GET', '/settings/parameters', [
+        period('vat_return.months', 1),
+        ...ended,
+        { ...period(amount, 95_000), id: 'saved' },
+      ])
+      answer()
+      await waitFor(() => {
+        expect(queries.isMutating()).toBe(0)
+      })
+      expect(locked()).toEqual([true, true, true])
+      expect(field().value).toBe('950')
+      read()
+      await unlocked()
+      expect(choice().value).toBe('no')
+      expect(field().value).toBe('950,00')
+    })
+
+    it('goes on to this year once the amount of the year before is in', async () => {
+      itIs('2027-01-20')
+
+      const { section, field, enter, save, locked, saying } = await open(now.slice(0, 2))
+      const year = () =>
+        section.getByLabelText<HTMLSelectElement>('Vorauszahlung für das Jahr').value
+
+      expect(year()).toBe('2026')
+      await enter('950')
+      await save(1)
+      // The choice, the year and the amount.
+      expect(locked()).toEqual([true, true, true])
+      expect(year()).toBe('2026')
+      expect(field().value).toBe('950')
+      await saying([...now.slice(0, 2), { ...period(amount, 95_000), id: 'saved' }])
+      expect(year()).toBe('2027')
+    })
+
+    it('keeps what was entered where it is refused', async () => {
+      const { person, choice, enter, field, save, saying } = await open()
+
+      serverSays('POST', '/settings/parameters/together', { message: 'Geht nicht.' }, 400)
+      await person.selectOptions(choice(), 'Nein')
+      await enter('950')
+      await save(2)
+      await saying(now)
+      expect(choice().value).toBe('no')
+      expect(field().value).toBe('950')
+    })
+
+    it('keeps the choice where somebody else puts the amount right', async () => {
+      const { person, choice, field } = await open()
+
+      await person.selectOptions(choice(), 'Nein')
+      await readAnew([...now.slice(0, 2), { ...period(amount, 95_000), id: 'theirs' }])
+      expect(choice().value).toBe('no')
+      expect(field().value).toBe('950,00')
+    })
+
+    it('sends what stood there at the click, also where the connection comes back later', async () => {
+      const { person, choice, section, locked, unlocked } = await open()
+
+      answer()
+      await person.selectOptions(choice(), 'Nein')
+      fireEvent.change(section.getByLabelText('Dauerfristverlängerung gilt ab'), {
+        target: { value: '2026-10-01' },
+      })
+      onlineManager.setOnline(false)
+      await person.click(section.getByRole('button', { name: 'Dauerfristverlängerung speichern' }))
+      await waitFor(() => {
+        expect(locked()).toEqual([true, true, true])
+      })
+      expect(set()).toEqual([])
+      // Ended by somebody else meanwhile: whether ours still holds the server says.
+      queries.setQueryData(
+        ['parameters'],
+        [period('vat_return.months', 1), ...ended, period(amount, 90_000)],
+      )
+      await section.findByText(/Ab dem 01\.11\.2026 ohne Dauerfristverlängerung/)
+      onlineManager.setOnline(true)
+      await unlocked()
+      expect(set()).toEqual([
+        { key: 'vat_return.extension', from: '2026-10-01', value: 0, note: null },
+      ])
+    })
   })
 
   it('takes no amount while nobody knows whether a return of the year set one off', async () => {
@@ -920,6 +1247,7 @@ describe('the VAT return in advance', () => {
     serverSays('GET', '/vat-returns?year=2026', {
       year: 2026,
       chart: 'skr03',
+      prepays: true,
       periods: [
         {
           key: '2026-06',
@@ -990,6 +1318,7 @@ describe('the VAT return in advance', () => {
     serverSays('GET', '/vat-returns?year=2026', {
       year: 2026,
       chart: 'skr03',
+      prepays: true,
       periods: [
         listed('2026-Q3', '2026-09-30', 'filed', false),
         listed('2026-10', '2026-10-31', 'open', false),
@@ -1228,7 +1557,9 @@ describe('the VAT return in advance', () => {
     const person = userEvent.setup()
     const field = section.getByLabelText<HTMLInputElement>(/^Sondervorauszahlung 2026/)
 
-    expect(section.getByText(/Sondervorauszahlung 2026: noch nicht eingetragen/)).toBeTruthy()
+    expect(
+      await section.findByText(/Sondervorauszahlung 2026: noch nicht eingetragen/),
+    ).toBeTruthy()
     expect(field.value).toBe('')
     // As much as the year before, it is entered for this year all the same.
     await person.type(field, '900')
@@ -1292,6 +1623,637 @@ describe('the VAT return in advance', () => {
 
     await userEvent.setup().selectOptions(section.getByLabelText('Dauerfristverlängerung'), 'yes')
     expect(section.queryByLabelText(/^Sondervorauszahlung/)).toBeNull()
+  })
+
+  it('keeps an amount entered for a year of quarters in sight, for the last quarter sets it off', async () => {
+    signedInAs('owner')
+    serverSays('GET', '/settings/parameters', [
+      period('vat_return.months', 3),
+      period('vat_return.extension', 1),
+      period('vat_return.special_prepayment_cents', 90_000),
+    ])
+    render(inQueries(<TaxScreen />))
+    await screen.findByRole('region', { name })
+
+    const section = within(region(name))
+    const person = userEvent.setup()
+    const field = await section.findByLabelText<HTMLInputElement>(/^Sondervorauszahlung 2026/)
+
+    expect(field.value).toBe('900,00')
+    await person.clear(field)
+    await person.type(field, '950')
+    await person.click(section.getByRole('button', { name: 'Dauerfristverlängerung speichern' }))
+    await waitFor(() => {
+      expect(set()).toEqual([
+        {
+          key: 'vat_return.special_prepayment_cents',
+          from: '2026-01-02',
+          value: 95_000,
+          note: null,
+        },
+      ])
+    })
+  })
+
+  it('takes a correction of it also with the extension given up in the same step', async () => {
+    signedInAs('owner')
+    serverSays('GET', '/settings/parameters', [
+      period('vat_return.months', 3),
+      period('vat_return.extension', 1),
+      period('vat_return.special_prepayment_cents', 90_000),
+    ])
+    render(inQueries(<TaxScreen />))
+    await screen.findByRole('region', { name })
+
+    const section = within(region(name))
+    const person = userEvent.setup()
+    const field = await section.findByLabelText<HTMLInputElement>(/^Sondervorauszahlung 2026/)
+
+    await person.clear(field)
+    await person.type(field, '950')
+    await person.selectOptions(section.getByLabelText('Dauerfristverlängerung'), 'no')
+
+    const from = section.getByLabelText('Dauerfristverlängerung gilt ab')
+
+    const save = section.getByRole<HTMLButtonElement>('button', {
+      name: 'Dauerfristverlängerung speichern',
+    })
+
+    // Given up within the first quarter, no return is left that sets it off: what was
+    // typed is not left out in silence.
+    fireEvent.change(from, { target: { value: '2026-02-01' } })
+    expect(section.getByText(/^Für 2026 rechnet keine Voranmeldung .* leeren\.$/)).toBeTruthy()
+    expect(save.disabled).toBe(true)
+    fireEvent.change(from, { target: { value: '2026-07-01' } })
+    expect(section.getByLabelText<HTMLInputElement>(/^Sondervorauszahlung 2026/).value).toBe('950')
+    expect(section.queryByText(/^Für 2026 rechnet keine/)).toBeNull()
+    await person.click(save)
+    // In one, so that no return is handed in between the two.
+    await waitFor(() => {
+      expect(calls.filter(({ method }) => method === 'POST')).toEqual([
+        {
+          path: '/settings/parameters/together',
+          method: 'POST',
+          body: {
+            settings: [
+              { key: 'vat_return.extension', from: '2026-07-01', value: 0, note: null },
+              {
+                key: 'vat_return.special_prepayment_cents',
+                from: '2026-01-02',
+                value: 95_000,
+                note: null,
+              },
+            ],
+          },
+        },
+      ])
+    })
+  })
+
+  it('keeps the one of last year in sight as well, where last year had quarters only', async () => {
+    itIs('2027-01-20')
+    signedInAs('owner')
+    serverSays('GET', '/settings/parameters', [
+      period('vat_return.months', 3),
+      period('vat_return.extension', 1),
+      period('vat_return.special_prepayment_cents', 90_000),
+    ])
+    render(inQueries(<TaxScreen />))
+    await screen.findByRole('region', { name })
+
+    const section = within(region(name))
+
+    await userEvent
+      .setup()
+      .selectOptions(await section.findByLabelText('Vorauszahlung für das Jahr'), '2026')
+    expect(section.getByLabelText<HTMLInputElement>(/^Sondervorauszahlung 2026/).value).toBe(
+      '900,00',
+    )
+  })
+
+  it('asks for none in a year of quarters with the extension', async () => {
+    signedInAs('owner')
+    serverSays('GET', '/settings/parameters', [
+      period('vat_return.months', 3),
+      period('vat_return.extension', 1),
+    ])
+    render(inQueries(<TaxScreen />))
+    await screen.findByRole('region', { name })
+    await returnsRead(2026)
+    expect(within(region(name)).queryByLabelText(/^Sondervorauszahlung/)).toBeNull()
+  })
+
+  it('asks for none where no return sets it off, though a month was returned with the extension', async () => {
+    signedInAs('owner')
+    // Quarters from the day the extension ends: the third is returned as a whole, without it.
+    serverSays('GET', '/settings/parameters', [
+      { ...period('vat_return.months', 1, '2026-07-01'), validUntil: '2026-08-14' },
+      period('vat_return.months', 3, '2026-08-15'),
+      { ...period('vat_return.extension', 1, '2026-07-01'), validUntil: '2026-08-14' },
+      period('vat_return.extension', 0, '2026-08-15'),
+    ])
+    render(inQueries(<TaxScreen />))
+    await screen.findByRole('region', { name })
+    await returnsRead(2026)
+    expect(within(region(name)).queryByLabelText(/^Sondervorauszahlung/)).toBeNull()
+  })
+
+  it.each([
+    ['', false],
+    [' while the list is on its way', true],
+  ])(
+    'asks for none either in the step that ends the extension with the months%s',
+    async (_, out) => {
+      signedInAs('owner')
+
+      if (out) {
+        late.set('GET /vat-returns?year=2026', new Promise(() => {}))
+      }
+
+      serverSays('GET', '/settings/parameters', [
+        { ...period('vat_return.months', 1, '2026-07-01'), validUntil: '2026-08-14' },
+        period('vat_return.months', 3, '2026-08-15'),
+        period('vat_return.extension', 1, '2026-07-01'),
+      ])
+      render(inQueries(<TaxScreen />))
+      await screen.findByRole('region', { name })
+
+      if (!out) {
+        await returnsRead(2026)
+      }
+
+      const section = within(region(name))
+
+      await userEvent
+        .setup()
+        .selectOptions(await section.findByLabelText('Dauerfristverlängerung'), 'no')
+      // The third quarter is returned as a whole, July not by itself.
+      fireEvent.change(section.getByLabelText('Dauerfristverlängerung gilt ab'), {
+        target: { value: '2026-08-15' },
+      })
+      expect(section.queryByLabelText(/^Sondervorauszahlung/)).toBeNull()
+    },
+  )
+
+  /** Months from within the third quarter of 2026 on, which was handed in as a whole. */
+  const quarterHandedIn = () => {
+    serverSays('GET', '/vat-returns?year=2026', returnsListed(2026, [7]))
+  }
+
+  it('goes by the returns there are, also with an extension that is about to end', async () => {
+    itIs('2026-11-20')
+    signedInAs('owner')
+    serverSays('GET', '/settings/parameters', [
+      { ...period('vat_return.months', 3), validUntil: '2026-08-14' },
+      period('vat_return.months', 1, '2026-08-15'),
+      period('vat_return.extension', 1, '2026-07-01'),
+    ])
+    quarterHandedIn()
+    render(inQueries(<TaxScreen />))
+    await screen.findByRole('region', { name })
+
+    const section = within(region(name))
+
+    // October to December are months with the extension, until it ends before them.
+    await section.findByLabelText(/^Sondervorauszahlung 2026/)
+    await waitFor(() => {
+      expect(calls.some(({ path }) => path === '/vat-returns?year=2026')).toBe(true)
+    })
+    await userEvent.setup().selectOptions(section.getByLabelText('Dauerfristverlängerung'), 'no')
+
+    const from = section.getByLabelText('Dauerfristverlängerung gilt ab')
+
+    fireEvent.change(from, { target: { value: '2026-11-01' } })
+    expect(section.getByLabelText(/^Sondervorauszahlung 2026/)).toBeTruthy()
+    fireEvent.change(from, { target: { value: '2026-09-01' } })
+    await waitFor(() => {
+      expect(section.queryByLabelText(/^Sondervorauszahlung/)).toBeNull()
+    })
+  })
+
+  it('asks a business of quarters for none, also where a change keeps its month by itself', async () => {
+    signedInAs('owner')
+    // Months from within the third quarter on: July is listed by itself, in the rhythm of quarters.
+    serverSays('GET', '/settings/parameters', [
+      { ...period('vat_return.months', 3), validUntil: '2026-08-14' },
+      period('vat_return.months', 1, '2026-08-15'),
+      period('vat_return.extension', 1, '2026-07-01'),
+    ])
+    render(inQueries(<TaxScreen />))
+    await screen.findByRole('region', { name })
+    await returnsRead(2026)
+
+    const section = within(region(name))
+
+    await userEvent.setup().selectOptions(section.getByLabelText('Dauerfristverlängerung'), 'no')
+
+    const from = section.getByLabelText('Dauerfristverlängerung gilt ab')
+
+    // August is a month with the extension, and pays; with July alone nobody does.
+    fireEvent.change(from, { target: { value: '2026-09-01' } })
+    expect(section.getByLabelText(/^Sondervorauszahlung 2026/)).toBeTruthy()
+    fireEvent.change(from, { target: { value: '2026-08-01' } })
+    expect(section.queryByLabelText(/^Sondervorauszahlung/)).toBeNull()
+  })
+
+  it('keeps what is typed for last year out of this year, once the list says last year takes none', async () => {
+    itIs('2027-01-20')
+    signedInAs('owner')
+    serverSays('GET', '/settings/parameters', [
+      { ...period('vat_return.months', 3), validUntil: '2026-08-14' },
+      period('vat_return.months', 1, '2026-08-15'),
+      { ...period('vat_return.extension', 1, '2026-07-01'), validUntil: '2026-08-31' },
+      { ...period('vat_return.extension', 0, '2026-09-01'), validUntil: '2026-12-31' },
+      period('vat_return.extension', 1, '2027-01-01'),
+    ])
+    quarterHandedIn()
+
+    let arrive = () => {}
+
+    late.set(
+      'GET /vat-returns?year=2026',
+      new Promise((resolve) => {
+        arrive = resolve
+      }),
+    )
+    render(inQueries(<TaxScreen />))
+    await screen.findByRole('region', { name })
+
+    const section = within(region(name))
+
+    const person = userEvent.setup()
+    const save = () =>
+      section.getByRole<HTMLButtonElement>('button', { name: 'Dauerfristverlängerung speichern' })
+    const none = 'Für 2026 rechnet keine Voranmeldung eine Sondervorauszahlung an.'
+
+    await person.type(section.getByLabelText(/^Sondervorauszahlung 2026/), '950')
+    arrive()
+    // It stays where it was typed, and is said to have no place there.
+    expect(await section.findByText(`${none} Zum Speichern das Feld bitte leeren.`)).toBeTruthy()
+
+    const field = section.getByLabelText<HTMLInputElement>(/^Sondervorauszahlung 2026/)
+
+    expect(field.value).toBe('950')
+    expect(save().disabled).toBe(true)
+    // Emptied, the year stays chosen all the same, and says why it asks for nothing.
+    await person.clear(field)
+    expect(section.queryByLabelText(/^Sondervorauszahlung/)).toBeNull()
+    expect(section.getByText(none)).toBeTruthy()
+    expect(save().disabled).toBe(false)
+    await person.selectOptions(section.getByLabelText('Vorauszahlung für das Jahr'), '2027')
+    expect(section.getByLabelText<HTMLInputElement>(/^Sondervorauszahlung 2027/).value).toBe('')
+    expect(section.queryByText(none)).toBeNull()
+  })
+
+  it('keeps the form an amount was typed in, also where the list leaves nothing to enter', async () => {
+    itIs('2026-11-10')
+    signedInAs('owner')
+    serverSays('GET', '/settings/parameters', [
+      { ...period('vat_return.months', 3), validUntil: '2026-08-14' },
+      { ...period('vat_return.months', 1, '2026-08-15'), validUntil: '2026-10-31' },
+      period('vat_return.months', 0, '2026-11-01'),
+      { ...period('vat_return.extension', 1, '2026-07-01'), validUntil: '2026-08-31' },
+      period('vat_return.extension', 0, '2026-09-01'),
+    ])
+    quarterHandedIn()
+
+    let arrive = () => {}
+
+    late.set(
+      'GET /vat-returns?year=2026',
+      new Promise((resolve) => {
+        arrive = resolve
+      }),
+    )
+    render(inQueries(<TaxScreen />))
+    await screen.findByRole('region', { name })
+
+    const section = within(region(name))
+
+    await userEvent.setup().type(await section.findByLabelText(/^Sondervorauszahlung 2026/), '950')
+    arrive()
+    expect(
+      await section.findByText(
+        'Für 2026 rechnet keine Voranmeldung eine Sondervorauszahlung an. Zum Speichern das Feld bitte leeren.',
+      ),
+    ).toBeTruthy()
+    expect(section.getByLabelText<HTMLInputElement>(/^Sondervorauszahlung 2026/).value).toBe('950')
+    cleanup()
+
+    // Untouched, there is nothing to keep, and no form for a business that hands in none.
+    render(inQueries(<TaxScreen />))
+    await screen.findByRole('region', { name })
+    await returnsRead(2026)
+    expect(
+      within(region(name)).queryByRole('button', { name: 'Dauerfristverlängerung speichern' }),
+    ).toBeNull()
+  })
+
+  it('does not call one missing where no return of the year would set it off', async () => {
+    itIs('2026-08-01')
+    signedInAs('owner')
+    serverSays('GET', '/settings/parameters', [
+      { ...period('vat_return.months', 1, '2026-07-01'), validUntil: '2026-08-14' },
+      period('vat_return.months', 3, '2026-08-15'),
+      { ...period('vat_return.extension', 1, '2026-07-01'), validUntil: '2026-08-14' },
+      period('vat_return.extension', 0, '2026-08-15'),
+    ])
+    render(inQueries(<TaxScreen />))
+    await screen.findByRole('region', { name })
+    await returnsRead(2026)
+
+    const section = within(region(name))
+
+    expect(
+      section.getByText(
+        /^Jeden Monat, ab dem 01\.07\.2026\. Mit Dauerfristverlängerung\. Ab dem 15\.08\.2026 ohne Dauerfristverlängerung\.$/,
+      ),
+    ).toBeTruthy()
+    expect(section.queryByLabelText(/^Sondervorauszahlung/)).toBeNull()
+  })
+
+  it('names the amount of a year of quarters to whoever only reads it', async () => {
+    signedInAs('office')
+    serverSays('GET', '/settings/parameters', [
+      period('vat_return.months', 3),
+      period('vat_return.extension', 1),
+      period('vat_return.special_prepayment_cents', 90_000),
+    ])
+    render(inQueries(<TaxScreen />))
+    await screen.findByRole('region', { name })
+    expect(
+      within(region(name)).getByText(
+        /^Jedes Quartal, ab dem 01\.01\.2026\. Mit Dauerfristverlängerung, Sondervorauszahlung 2026: 900,00\s€\.$/,
+      ),
+    ).toBeTruthy()
+  })
+
+  it('names it without the extension too, which was given up, ended with the months or is off', async () => {
+    const months = { ...period('vat_return.months', 1), validUntil: '2026-06-30' }
+    const extension = { ...period('vat_return.extension', 1), validUntil: '2026-06-30' }
+    const amount = period('vat_return.special_prepayment_cents', 90_000)
+
+    for (const [settings, said] of [
+      // The return of June sets it off, and cannot be handed in without it.
+      [
+        [
+          period('vat_return.months', 1),
+          extension,
+          period('vat_return.extension', 0, '2026-07-01'),
+        ],
+        /^Jeden Monat, ab dem 01\.01\.2026\. Ohne Dauerfristverlängerung\. Sondervorauszahlung 2026: noch nicht eingetragen\.$/,
+      ],
+      [
+        [
+          period('vat_return.months', 1),
+          extension,
+          period('vat_return.extension', 0, '2026-07-01'),
+          amount,
+        ],
+        /^Jeden Monat, ab dem 01\.01\.2026\. Ohne Dauerfristverlängerung\. Sondervorauszahlung 2026: 900,00\s€\.$/,
+      ],
+      // Exempt since July, with the extension never ended.
+      [
+        [months, period('vat_return.months', 0, '2026-07-01'), period('vat_return.extension', 1)],
+        /ab dem 01\.07\.2026\. Sondervorauszahlung 2026: noch nicht eingetragen\.$/,
+      ],
+      // Entered, and no return sets it off: the form has no field for it.
+      [
+        [
+          { ...period('vat_return.months', 1, '2026-07-01'), validUntil: '2026-08-14' },
+          period('vat_return.months', 3, '2026-08-15'),
+          { ...period('vat_return.extension', 1, '2026-07-01'), validUntil: '2026-08-14' },
+          period('vat_return.extension', 0, '2026-08-15'),
+          period('vat_return.special_prepayment_cents', 90_000, '2026-07-01'),
+        ],
+        /^Jedes Quartal, ab dem 15\.08\.2026\. Ohne Dauerfristverlängerung\. Sondervorauszahlung 2026: 900,00\s€\.$/,
+      ],
+    ] as const) {
+      signedInAs('bookkeeping')
+      serverSays('GET', '/settings/parameters', settings)
+      render(inQueries(<TaxScreen />))
+      await screen.findByRole('region', { name })
+      expect(await within(region(name)).findByText(said)).toBeTruthy()
+      cleanup()
+    }
+  })
+
+  it('says nothing by the list of the settings before, once others are saved', async () => {
+    signedInAs('owner')
+    serverSays('GET', '/settings/parameters', [
+      period('vat_return.months', 1),
+      period('vat_return.extension', 1, '2026-08-01'),
+    ])
+    render(inQueries(<TaxScreen />))
+    await screen.findByRole('region', { name })
+
+    const section = within(region(name))
+    const person = userEvent.setup()
+
+    await section.findByText(/noch nicht eingetragen/)
+    late.set('GET /vat-returns?year=2026', new Promise(() => {}))
+    serverSays('GET', '/settings/parameters', [period('vat_return.months', 1)])
+    await person.selectOptions(section.getByLabelText('Dauerfristverlängerung'), 'no')
+    await person.click(section.getByRole('button', { name: 'Dauerfristverlängerung speichern' }))
+    expect(await section.findByText(/^Jeden Monat.* Ohne Dauerfristverlängerung\.$/)).toBeTruthy()
+  })
+
+  it('calls one missing by the returns there are, and only to who may see them', async () => {
+    itIs('2026-11-20')
+    signedInAs('bookkeeping')
+    // By the rhythm alone August would be a month with the extension.
+    serverSays('GET', '/settings/parameters', [
+      { ...period('vat_return.months', 3), validUntil: '2026-08-14' },
+      { ...period('vat_return.months', 1, '2026-08-15'), validUntil: '2026-10-31' },
+      period('vat_return.months', 3, '2026-11-01'),
+      { ...period('vat_return.extension', 1, '2026-07-01'), validUntil: '2026-08-31' },
+      { ...period('vat_return.extension', 0, '2026-09-01'), validUntil: '2026-10-31' },
+      period('vat_return.extension', 1, '2026-11-01'),
+    ])
+    // The list says none is set off; where it cannot be read, nothing is guessed in its place.
+    for (const list of [
+      quarterHandedIn,
+      () => {
+        serverSays('GET', '/vat-returns?year=2026', { message: 'Der Server antwortet nicht.' }, 500)
+      },
+    ]) {
+      list()
+      render(inQueries(<TaxScreen />))
+      await screen.findByRole('region', { name })
+      // Not at once and not with the answer either, which this gives the time to arrive.
+      await expect(
+        within(region(name)).findByText(/noch nicht eingetragen/, {}, { timeout: 200 }),
+      ).rejects.toThrow()
+      expect(
+        within(region(name)).getByText(/ab dem 01\.11\.2026\. Mit Dauerfristverlängerung\.$/),
+      ).toBeTruthy()
+      cleanup()
+    }
+
+    // In a year of months one is missing: told to the bookkeeping, and the office is not
+    // even asked for the returns, which it may not see.
+    for (const role of ['bookkeeping', 'office'] as const) {
+      answers.delete('GET /vat-returns?year=2026')
+      calls.length = 0
+      signedInAs(role)
+      serverSays('GET', '/settings/parameters', [
+        period('vat_return.months', 1),
+        period('vat_return.extension', 1),
+      ])
+      render(inQueries(<TaxScreen />))
+      await screen.findByRole('region', { name })
+
+      const section = within(region(name))
+
+      if (role === 'bookkeeping') {
+        expect(
+          await section.findByText(
+            /Mit Dauerfristverlängerung, Sondervorauszahlung 2026: noch nicht eingetragen\.$/,
+          ),
+        ).toBeTruthy()
+      } else {
+        expect(section.getByText(/Mit Dauerfristverlängerung\.$/)).toBeTruthy()
+        expect(calls.some(({ path }) => path.startsWith('/vat-returns'))).toBe(false)
+      }
+
+      cleanup()
+    }
+  })
+
+  it('calls none missing any more once the right to see the returns is gone', async () => {
+    signedInAs('bookkeeping')
+    serverSays('GET', '/settings/parameters', [
+      period('vat_return.months', 1),
+      period('vat_return.extension', 1),
+    ])
+    render(inQueries(<TaxScreen />))
+    await screen.findByRole('region', { name })
+
+    const section = within(region(name))
+
+    expect(await section.findByText(/noch nicht eingetragen\.$/)).toBeTruthy()
+    // The same person, who is in the office alone by now: the list read before is still there.
+    signedInAs('office')
+    await act(() => queries.invalidateQueries({ refetchType: 'active' }))
+    await waitFor(() => {
+      expect(section.queryByText(/noch nicht eingetragen/)).toBeNull()
+    })
+    expect(section.getByText(/Mit Dauerfristverlängerung\.$/)).toBeTruthy()
+  })
+
+  it('begins with last year where only that one has an amount to correct', async () => {
+    itIs('2027-01-20')
+    signedInAs('owner')
+    serverSays('GET', '/settings/parameters', [
+      period('vat_return.months', 3),
+      period('vat_return.extension', 1),
+      period('vat_return.special_prepayment_cents', 90_000),
+    ])
+    render(inQueries(<TaxScreen />))
+    await screen.findByRole('region', { name })
+
+    const section = within(region(name))
+
+    expect(section.getByLabelText<HTMLInputElement>(/^Sondervorauszahlung 2026/).value).toBe(
+      '900,00',
+    )
+    expect(section.queryByLabelText(/^Sondervorauszahlung 2027/)).toBeNull()
+  })
+
+  it('does not begin with last year where its amount was set off already', async () => {
+    itIs('2027-10-20')
+    signedInAs('owner')
+    serverSays('GET', '/settings/parameters', [
+      period('vat_return.months', 1),
+      { ...period('vat_return.extension', 1), validUntil: '2026-12-31' },
+      period('vat_return.extension', 0, '2027-01-01'),
+      period('vat_return.special_prepayment_cents', 90_000),
+    ])
+
+    const last = returnsListed(2026)
+
+    serverSays('GET', '/vat-returns?year=2026', {
+      ...last,
+      periods: last.periods.map((each) =>
+        each.setsOff ? { ...each, state: 'filed', filedOn: '2027-02-10', setOff: true } : each,
+      ),
+    })
+    render(inQueries(<TaxScreen />))
+    await screen.findByRole('region', { name })
+    await returnsRead(2026)
+
+    const section = within(region(name))
+
+    expect(section.queryByLabelText(/^Sondervorauszahlung/)).toBeNull()
+    // Still there to be looked up.
+    await userEvent
+      .setup()
+      .selectOptions(section.getByLabelText('Vorauszahlung für das Jahr'), '2026')
+    expect(section.getByLabelText<HTMLInputElement>(/^Sondervorauszahlung 2026/).value).toBe(
+      '900,00',
+    )
+  })
+
+  it('stays at the year typed for when last year is offered too', async () => {
+    itIs('2027-01-20')
+    signedInAs('owner')
+    serverSays('GET', '/settings/parameters', [period('vat_return.months', 1)])
+    render(inQueries(<TaxScreen />))
+    await screen.findByRole('region', { name })
+
+    const section = within(region(name))
+    const person = userEvent.setup()
+
+    await person.selectOptions(section.getByLabelText('Dauerfristverlängerung'), 'yes')
+    await person.type(section.getByLabelText(/^Sondervorauszahlung 2027/), '900')
+    // From last year on, the form would begin with that one.
+    fireEvent.change(section.getByLabelText('Dauerfristverlängerung gilt ab'), {
+      target: { value: '2026-01-01' },
+    })
+    expect(section.getByLabelText('Vorauszahlung für das Jahr')).toBeTruthy()
+    expect(section.getByLabelText<HTMLInputElement>(/^Sondervorauszahlung 2027/).value).toBe('900')
+  })
+
+  it('asks for the one of last year with an extension entered from last year on', async () => {
+    itIs('2027-01-20')
+    signedInAs('owner')
+    serverSays('GET', '/settings/parameters', [period('vat_return.months', 1)])
+    render(inQueries(<TaxScreen />))
+    await screen.findByRole('region', { name })
+
+    const section = within(region(name))
+    const person = userEvent.setup()
+
+    await person.selectOptions(section.getByLabelText('Dauerfristverlängerung'), 'yes')
+
+    // From this year on, last year had none and takes none.
+    const from = section.getByLabelText<HTMLInputElement>('Dauerfristverlängerung gilt ab')
+
+    expect(from.value).toBe('2027-01-01')
+    expect(section.getByLabelText(/^Sondervorauszahlung 2027/)).toBeTruthy()
+    expect(section.queryByLabelText('Vorauszahlung für das Jahr')).toBeNull()
+    fireEvent.change(from, { target: { value: '2026-01-01' } })
+    await person.type(section.getByLabelText(/^Sondervorauszahlung 2026/), '900')
+
+    const save = section.getByRole<HTMLButtonElement>('button', {
+      name: 'Dauerfristverlängerung speichern',
+    })
+
+    await waitFor(() => {
+      expect(save.disabled).toBe(false)
+    })
+    await person.click(save)
+    await waitFor(() => {
+      expect(set()).toEqual([
+        { key: 'vat_return.extension', from: '2026-01-01', value: 1, note: null },
+        {
+          key: 'vat_return.special_prepayment_cents',
+          from: '2026-01-01',
+          value: 90_000,
+          note: null,
+        },
+      ])
+    })
   })
 
   it('names no prepayment for a year in which nothing is returned yet', async () => {

@@ -374,6 +374,14 @@ describe('a maintenance contract out of a quote (#294)', () => {
     const lastDayForNotice = addDays(addMonths(today, 21), -1)
     const firstEnd = addDays(addMonths(today, 24), -1)
 
+    for (const receivedOn of ['2026-02-30', '2026-13-01']) {
+      await http()
+        .post(`/maintenance-contracts/${made.id}/notice`)
+        .set('x-test-identity', office())
+        .send({ receivedOn })
+        .expect(422)
+    }
+
     const inTime = await http()
       .post(`/maintenance-contracts/${made.id}/notice`)
       .set('x-test-identity', office())

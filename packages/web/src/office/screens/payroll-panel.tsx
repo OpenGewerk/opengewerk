@@ -140,6 +140,11 @@ interface Failure {
   readonly why: string
 }
 
+/** Whether there is a field for it: overtime on the account, or hours paid out already. */
+function hasHoursToPay(person: PayrollMonthPerson): boolean {
+  return (person.balanceMinutes ?? 0) > 0 || person.payoutMinutes !== 0
+}
+
 function MonthOut({ view }: { readonly view: PayrollMonth }) {
   const queries = useQueryClient()
   // What the dialog asks about, held from when it opened: a month read anew
@@ -156,12 +161,18 @@ function MonthOut({ view }: { readonly view: PayrollMonth }) {
   const [failures, setFailures] = useState<Readonly<Record<string, Failure>>>({})
   const paidOutTo = (id: string) =>
     view.people.find((each) => each.personId === id)?.payoutMinutes ?? 0
-  // It had arrived, and only the answer got lost; or what nobody could read is
-  // gone with the field, for somebody else entered hours meanwhile.
-  const settled = Object.entries(failures).filter(([id, { wanted, seen }]) =>
-    wanted === null ? paidOutTo(id) !== seen : wanted !== seen && wanted === paidOutTo(id),
-  )
   const { exported } = view
+  const open = exported === null ? view.blocked === null : exported.payable
+  const mayBePaid = (id: string) =>
+    open && view.people.some((each) => each.personId === id && hasHoursToPay(each))
+  // It had arrived, and only the answer got lost; or what nobody could read is
+  // gone with the field, for somebody else entered hours meanwhile or nothing
+  // is left to pay out.
+  const settled = Object.entries(failures).filter(([id, { wanted, seen }]) =>
+    wanted === null
+      ? paidOutTo(id) !== seen || !mayBePaid(id)
+      : wanted !== seen && wanted === paidOutTo(id),
+  )
 
   if (settled.length > 0) {
     setFailures(
@@ -224,7 +235,7 @@ function MonthOut({ view }: { readonly view: PayrollMonth }) {
                 key={person.personId}
                 person={person}
                 month={view.month}
-                open={exported === null ? view.blocked === null : exported.payable}
+                open={open}
                 failure={failures[person.personId]}
                 onFailure={(failure) => {
                   setFailures(({ [person.personId]: _, ...others }) =>
@@ -426,7 +437,7 @@ function Payout({
       ? balanceText(person.balanceNowMinutes)
       : null
 
-  if ((person.balanceMinutes ?? 0) <= 0 && person.payoutMinutes === 0) {
+  if (!hasHoursToPay(person)) {
     return <p className="m-0 text-[13px] text-ink-muted">{`Zeitkonto zum Monatsende ${left}`}</p>
   }
 

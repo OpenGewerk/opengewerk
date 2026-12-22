@@ -9,7 +9,7 @@ import {
 import { Button, Field, Panel } from '@opengewerk/platform-web'
 import { centsAsInput, date, euros, parseEuros, today } from '@opengewerk/platform-web/format'
 import { SettingsPage, SettingsText } from '@opengewerk/platform-web/office'
-import { RequestRefused } from '@opengewerk/platform-web/sync'
+import { isRefusedForGood, RequestRefused } from '@opengewerk/platform-web/sync'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Check } from 'lucide-react'
 import { type FormEvent, useState } from 'react'
@@ -233,8 +233,9 @@ function Form({
     } catch (error) {
       // Refused again: a value kept already may have been typed anew, and two
       // from the same day are refused. The next one is from its own day on.
-      // Without a connection nothing was said about the day.
-      if (begun !== null && error instanceof RequestRefused) {
+      // Without a connection, or from a server that cannot answer just now,
+      // nothing was said about the day.
+      if (begun !== null && isRefusedForGood(error)) {
         setBegun(null)
       }
 

@@ -532,6 +532,22 @@ describe('overtime', () => {
       expect(screen.getByRole('alert').textContent).toContain('Verbindung')
     })
 
+    it.each([
+      ['nothing is left on the account', { balanceMinutes: 0 }, {}],
+      ['the month takes nothing more', {}, { blocked: 'Erst geht der Oktober hinaus.' }],
+      ['the month does not name the person any more', null, {}],
+    ])('asks for hours no more where %s', async (_, person, month) => {
+      shown(<PayrollPanel month="2026-11" />)
+      await enter('viel')
+      expect((await screen.findByRole('alert')).textContent).toContain('Bitte Stunden eintragen')
+      november(person, month)
+      await act(() => client.invalidateQueries())
+      await waitFor(() => {
+        expect(screen.queryByLabelText('Überstunden von Jonas Monteur auszahlen')).toBeNull()
+      })
+      expect(screen.queryByRole('alert')).toBeNull()
+    })
+
     it('asks for hours only as long as what nobody could read stands there', async () => {
       shown(<PayrollPanel month="2026-11" />)
       await enter('viel')
