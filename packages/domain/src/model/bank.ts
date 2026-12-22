@@ -45,6 +45,11 @@ export interface RecordedOnBank {
   readonly kind: 'payment' | 'refund' | 'incoming_payment' | 'entry'
   readonly id: string
   readonly on: IsoDate
+  /**
+   * Recorded anew by a cancellation, on the day of that: the money itself
+   * moved before, on this day at the earliest.
+   */
+  readonly from?: IsoDate
   /** Signed as the transaction: below nothing where money went out. */
   readonly amountCents: number
   readonly label: string
@@ -441,12 +446,21 @@ function recordedFor(
     reason: string,
     exact: boolean,
   ): BankProposal => ({ kind: 'recorded', recorded: { kind, id, label }, reason, exact })
-  const fits = 'Schon gebucht, Betrag und Tag passen'
+  const onItsDay = (each: RecordedOnBank) => nearby(each.on, transaction.bookedOn)
+  const fits = (each: RecordedOnBank) =>
+    onItsDay(each)
+      ? 'Schon gebucht, Betrag und Tag passen'
+      : 'Schon gebucht, Betrag passt, durch ein Storno neu erfasst'
   const certain: BankProposal[] = []
   const byHand: BankProposal[] = []
   const unsure: BankProposal[] = []
   const near = recorded.filter(
-    (each) => each.amountCents === transaction.amountCents && nearby(each.on, transaction.bookedOn),
+    (each) =>
+      each.amountCents === transaction.amountCents &&
+      (onItsDay(each) ||
+        (each.from !== undefined &&
+          transaction.bookedOn >= each.from &&
+          transaction.bookedOn <= each.on)),
   )
   // Together with the open ones that fit: the number paid already may stand
   // inside that of the invoice the bank names.
@@ -461,9 +475,9 @@ function recordedFor(
     const ofThem = fitting.filter(({ partner }) => partner === each.partner)
 
     if (each.partner === null) {
-      byHand.push(proposed(each, fits, true))
+      byHand.push(proposed(each, fits(each), true))
     } else if (each.numbers.some((number) => meant.has(number))) {
-      certain.push(proposed(each, fits, true))
+      certain.push(proposed(each, fits(each), true))
     } else if (each.numbers.length > 0 && meant.size > 0) {
       // Paid another invoice than the one the bank names.
       unsure.push(proposed(each, 'Schon gebucht für eine andere Rechnung, bitte prüfen', false))
@@ -471,9 +485,17 @@ function recordedFor(
       ofThem.length > 0 ||
       (each.partnerName !== null && sameName(transaction.name, each.partnerName))
     ) {
-      certain.push(proposed(each, fits, true))
+      certain.push(proposed(each, fits(each), true))
     } else {
-      unsure.push(proposed(each, 'Schon gebucht, nur Betrag und Tag passen, bitte prüfen', false))
+      unsure.push(
+        proposed(
+          each,
+          onItsDay(each)
+            ? 'Schon gebucht, nur Betrag und Tag passen, bitte prüfen'
+            : 'Schon gebucht, durch ein Storno neu erfasst, nur der Betrag passt, bitte prüfen',
+          false,
+        ),
+      )
     }
   }
 

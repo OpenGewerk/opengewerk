@@ -3,6 +3,7 @@ import {
   basisPointsFrom,
   type IsoDate,
   shippedRules,
+  supplementLabels,
   type TenantParameterKey,
   tenantParameterUnits,
 } from '@opengewerk/domain'
@@ -19,7 +20,7 @@ import { readAnew } from '../../app/read-anew.js'
 import { type ParameterPeriod, parameterHistory, setParameter } from '../../session/parameters.js'
 import { payrollKey } from '../../session/payroll.js'
 import { wagesKey } from '../../session/wages.js'
-import { FromBefore, missing } from '../from-before.js'
+import { FromBefore, missing, UntilRead } from '../from-before.js'
 import { latestPeriod, proposedFrom } from './taxes.js'
 
 /**
@@ -29,42 +30,45 @@ import { latestPeriod, proposedFrom } from './taxes.js'
  * Lohnzuschläge" of the canvas.
  */
 
+/** What the law says today, for the sentences beside the fields. */
+const ruleOf = (key: string, unit: 'basis_points' | 'cents' | 'minutes') =>
+  Number(shippedRules.valueAt(key, unit, today() as IsoDate))
+
+const hoursOf = (key: string) => String(ruleOf(key, 'minutes') / 60)
+
 /** Each with the rule its limit comes from, and what else there is to say. */
 const supplements = [
-  ['wage.night_basis_points', 'Nacht', 'wage.tax_free_night', '.'],
+  ['wage.night_basis_points', supplementLabels.night, 'wage.tax_free_night', () => '.'],
   [
     'wage.night_late_basis_points',
-    'Nacht, 0 bis 4 Uhr',
+    supplementLabels.night_late,
     'wage.tax_free_night_late',
-    ', wenn die Arbeit vor Mitternacht begann. Leer: wie Nacht.',
+    () => ', wenn die Arbeit vor Mitternacht begann. Leer: wie Nacht.',
   ],
   [
     'wage.sunday_basis_points',
-    'Sonntag',
+    supplementLabels.sunday,
     'wage.tax_free_sunday',
-    '. Gilt mindestens auch an einem Feiertag, der auf einen Sonntag fällt.',
+    () => '. Gilt mindestens auch an einem Feiertag, der auf einen Sonntag fällt.',
   ],
   [
     'wage.holiday_basis_points',
-    'Feiertag',
+    supplementLabels.holiday,
     'wage.tax_free_holiday',
-    '. Mit dem Häkchen unten auch am 31. Dezember ab 14 Uhr.',
+    () => `. Mit dem Häkchen unten auch am 31. Dezember ab ${hoursOf('wage.eve_from')} Uhr.`,
   ],
   [
     'wage.high_holiday_basis_points',
-    'Weihnachten und 1. Mai',
+    supplementLabels.high_holiday,
     'wage.tax_free_high_holiday',
-    '. Leer: wie Feiertag. Mit dem Häkchen unten auch am 24. Dezember ab 14 Uhr.',
+    () =>
+      `. Leer: wie Feiertag. Mit dem Häkchen unten auch am 24. Dezember ab ${hoursOf('wage.eve_from')} Uhr.`,
   ],
-  ['wage.emergency_basis_points', 'Notdiensteinsatz', null, 'Immer steuerpflichtig.'],
-] as const satisfies readonly (readonly [TenantParameterKey, string, string | null, string])[]
+  ['wage.emergency_basis_points', supplementLabels.emergency, null, () => 'Immer steuerpflichtig.'],
+] as const satisfies readonly (readonly [TenantParameterKey, string, string | null, () => string])[]
 
-/** What the law says today, for the sentences beside the fields. */
-const ruleOf = (key: string, unit: 'basis_points' | 'cents') =>
-  Number(shippedRules.valueAt(key, unit, today() as IsoDate))
-
-const hintOf = (rule: string | null, rest: string) =>
-  rule === null ? rest : `Steuerfrei bis ${String(ruleOf(rule, 'basis_points') / 100)} %${rest}`
+const hintOf = (rule: string | null, rest: () => string) =>
+  rule === null ? rest() : `Steuerfrei bis ${String(ruleOf(rule, 'basis_points') / 100)} %${rest()}`
 
 const hours = [
   ['wage.night_from_minute', 'Nacht von', 'wage.night_from'],
@@ -75,12 +79,12 @@ const days = [
   [
     'wage.away_day_cents',
     'Auslöse ohne Übernachtung, je Tag in Euro',
-    'Für jeden Tag mit mehr als acht Stunden auswärts.',
+    () => `Für jeden Tag mit mehr als ${hoursOf('wage.meal_part_day_after')} Stunden auswärts.`,
   ],
   [
     'wage.away_night_cents',
     'Auslöse mit Übernachtung, je Tag in Euro',
-    'Für jeden Tag vor oder nach einer Nacht auswärts.',
+    () => 'Für jeden Tag vor oder nach einer Nacht auswärts.',
   ],
 ] as const
 
@@ -91,9 +95,7 @@ const clock = (minute: number) =>
 function lawOf(key: TenantParameterKey): number | null {
   const rule = hours.find(([each]) => each === key)?.[2]
 
-  return rule === undefined
-    ? null
-    : Number(shippedRules.valueAt(rule, 'minutes', today() as IsoDate))
+  return rule === undefined ? null : ruleOf(rule, 'minutes')
 }
 
 /** What somebody typed for a setting, in its unit; nothing typed is null, and wrong is undefined. */
@@ -291,17 +293,16 @@ function Form({
               change('wage.eves', event.target.checked)
             }}
           />
-          Am 24. Dezember ab 14 Uhr wie an Weihnachten und am 31. Dezember ab 14 Uhr wie an einem
-          Feiertag
+          {`Am 24. Dezember ab ${hoursOf('wage.eve_from')} Uhr wie an Weihnachten und am 31. Dezember ab ${hoursOf('wage.eve_from')} Uhr wie an einem Feiertag`}
         </label>
       </Panel>
       <Panel title="Auslöse" roomy>
         <div className="grid gap-3 sm:grid-cols-2">
-          {days.map(([key, label, hint]) => field(key, label, hint))}
+          {days.map(([key, label, hint]) => field(key, label, hint()))}
         </div>
         <div className="mt-3">
           <SettingsText muted>
-            {`Steuerfrei bleibt davon die Pauschale für Verpflegung: ${euros(ruleOf('wage.meal_part_day', 'cents'))} am Tag mit mehr als acht Stunden auswärts und am An- und Abreisetag, ${euros(ruleOf('wage.meal_full_day', 'cents'))} an einem ganzen Tag dazwischen.`}
+            {`Steuerfrei bleibt davon die Pauschale für Verpflegung: ${euros(ruleOf('wage.meal_part_day', 'cents'))} am Tag mit mehr als ${hoursOf('wage.meal_part_day_after')} Stunden auswärts und am An- und Abreisetag, ${euros(ruleOf('wage.meal_full_day', 'cents'))} an einem ganzen Tag dazwischen und an einem, den jemand von Mitternacht bis Mitternacht unterwegs war.`}
           </SettingsText>
         </div>
       </Panel>
@@ -347,8 +348,10 @@ export function WageSupplementsScreen() {
         </SettingsText>
       ) : (
         <>
-          <FromBefore asked={history} />
-          <Form periods={history.data} mayWrite={mayWrite} />
+          <FromBefore asked={history} locked={mayWrite} />
+          <UntilRead asked={history}>
+            <Form periods={history.data} mayWrite={mayWrite} />
+          </UntilRead>
         </>
       )}
     </SettingsPage>

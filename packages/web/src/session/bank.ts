@@ -36,6 +36,7 @@ export interface BankView {
   readonly openTotal: number
   readonly rules: readonly BankRule[]
   readonly chart: Chart | null
+  readonly chargesAccount: string | null
 }
 
 export const bankKey = ['bank'] as const
