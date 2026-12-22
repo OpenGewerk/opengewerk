@@ -2615,6 +2615,51 @@ describe('the file of somebody who left', () => {
     expect(await said(rows.other)).toEqual([])
   })
 
+  it('takes the lines and the payouts of a month that still stands with their year, and leaves the month (#348)', async () => {
+    const dennis = await kraft(false)
+    const key = newId<'person'>()
+    const month = `${String(oldYear)}-03-01`
+
+    await admin.query(
+      `insert into payroll_exports (id, tenant_id, month, settings) values ($1, $2, $3, '{}')`,
+      [key, north, month],
+    )
+
+    for (const [kind, on] of [
+      ['work', null],
+      ['sickness', `${String(oldYear)}-03-09`],
+    ] as const) {
+      await admin.query(
+        `insert into payroll_lines (tenant_id, export_id, person_id, for_month, kind, on_day, minutes, count, salaried, personnel_number)
+           values ($1, $2, $3, $4, $5, $6, 480, 1, false, 4711)`,
+        [north, key, dennis.person, month, kind, on],
+      )
+    }
+
+    await admin.query(
+      'insert into overtime_payouts (tenant_id, person_id, month, minutes) values ($1, $2, $3, 90)',
+      [north, dennis.person, month],
+    )
+    // Written back then: a year counts from the last thing that was written in it.
+    await admin.query(`begin; set local session_replication_role = replica;
+      update payroll_lines set updated_at = '${String(oldYear)}-04-02 09:00+02';
+      update overtime_payouts set updated_at = '${String(oldYear)}-04-02 09:00+02'; commit;`)
+
+    const left = async () => [
+      await count('select count(*) as n from payroll_lines'),
+      await count('select count(*) as n from overtime_payouts'),
+      await count('select count(*) as n from payroll_exports'),
+      await count(`select count(*) as n from audit_entries
+                    where table_name in ('payroll_lines', 'overtime_payouts')
+                      and (old_value is not null or new_value is not null)`),
+    ]
+
+    expect(await left()).toEqual([2, 1, 1, expect.any(Number)])
+    await pass()
+    await erase('staff_year', [staffYearKey(dennis.person, oldYear)]).expect(201)
+    expect(await left()).toEqual([0, 0, 1, 0])
+  })
+
   it('loses the name with the last year, and with it the answer about the place and the name of the account; nothing of the person is left', async () => {
     // Only the old year is kept: nothing came after, no sickness either.
     const dennis = await kraft(false)

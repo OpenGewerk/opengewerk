@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest'
 import {
   addedLines,
   correctionOf,
+  daysWithoutAgreedHours,
   monthAfter,
   paidWorkMinutes,
   payoutProblem,
@@ -112,6 +113,84 @@ describe('the payroll lines of a month', () => {
         }),
       ),
     ).toEqual([['public_holiday', '2026-10-06', 480, 2, 0]])
+  })
+
+  it('leave no gap in a sickness on a salary, where a holiday is none to tell', () => {
+    const lines = (kind: 'sickness' | 'vacation') =>
+      short(
+        payrollLinesOf({
+          ...october,
+          salaried: true,
+          isHoliday: (on) => on === '2026-10-06',
+          away: [away(kind, '2026-10-05', '2026-10-07')],
+        }),
+      ).map((each) => each.slice(1, 4))
+
+    expect(lines('sickness')).toEqual([
+      ['2026-10-05', 480, 2],
+      ['2026-10-06', 0, 0],
+      ['2026-10-07', 480, 2],
+    ])
+    expect(lines('vacation')).toEqual([
+      ['2026-10-05', 480, 2],
+      ['2026-10-07', 480, 2],
+    ])
+  })
+
+  it('tell the days off without agreed hours, none of them worth any, and name them', () => {
+    // Agreed from Monday the 19th on, the 2nd and the 23rd are holidays.
+    const times = [{ ...week, validFrom: day('2026-10-19') }]
+    const month = {
+      ...october,
+      times,
+      isHoliday: (on: string) => ['2026-10-02', '2026-10-09', '2026-10-23'].includes(on),
+      away: [
+        away('vacation', '2026-10-08', '2026-10-12'),
+        away('sickness', '2026-10-16', '2026-10-19'),
+      ],
+    }
+    const lines = payrollLinesOf(month)
+
+    expect(short(lines)).toEqual([
+      ['work', null, 10_000, 0, 0],
+      ['public_holiday', '2026-10-02', 0, 0, 0],
+      ['vacation', '2026-10-08', 0, 0, 0],
+      ['public_holiday', '2026-10-09', 0, 0, 0],
+      // Not on Sunday the 11th, which is no day of leave for anybody.
+      ['vacation', '2026-10-10', 0, 0, 0],
+      ['vacation', '2026-10-12', 0, 0, 0],
+      ['sickness', '2026-10-16', 0, 0, 0],
+      ['sickness', '2026-10-17', 0, 0, 0],
+      ['sickness', '2026-10-18', 0, 0, 0],
+      ['sickness', '2026-10-19', 480, 2, 0],
+      ['public_holiday', '2026-10-23', 360, 2, 0],
+    ])
+    expect(daysWithoutAgreedHours(times, lines)).toEqual([
+      '2026-10-02',
+      '2026-10-08',
+      '2026-10-09',
+      '2026-10-10',
+      '2026-10-12',
+      '2026-10-16',
+      '2026-10-17',
+      '2026-10-18',
+    ])
+    // A file alone has no holiday to pay, a salary none to tell, on leave or not.
+    const holidays = (change: object) =>
+      payrollLinesOf({ ...month, ...change }).flatMap((each) =>
+        each.kind === 'public_holiday' && each.minutes === 0 ? [each.on] : [],
+      )
+
+    expect(holidays({ workMinutes: 0 })).toEqual(['2026-10-09'])
+    expect(holidays({ salaried: true })).toEqual([])
+    // A day nobody works in agreed hours is no such day, nor one that is taken back.
+    expect(
+      daysWithoutAgreedHours(
+        [week],
+        payrollLinesOf({ ...october, away: [away('sickness', '2026-10-17', '2026-10-18')] }),
+      ),
+    ).toEqual([])
+    expect(daysWithoutAgreedHours(times, correctionOf([], lines))).toEqual([])
   })
 
   it('give a sickness its half before leave, and its days without work as well', () => {
@@ -593,6 +672,20 @@ describe('what is missing before a month goes out', () => {
     ).toEqual([
       '10/2026 ging an Beraternummer 28547 und Mandantennummer 90909. Sein Nachtrag steht unter den heutigen Nummern, bitte der Kanzlei dazu sagen.',
     ])
+  })
+
+  it('is no worth of a day off without agreed hours, in any program', () => {
+    const person = {
+      ...anna,
+      lines: [],
+      withoutAgreedHours: ['2026-10-06', '2026-10-07', '2026-10-12'].map(day),
+    }
+
+    for (const program of ['lodas', 'lohn_und_gehalt', 'csv'] as const) {
+      expect(payrollNotes({ ...settings, program }, [person])).toEqual([
+        'Für Anna Weber ist an diesen Tagen keine Arbeitszeit vereinbart: 06.10.2026 bis 07.10.2026, 12.10.2026. Urlaub, Krankheit und Feiertage gehen dafür ohne Stunden hinaus. Bitte die Arbeitszeit bei „Mitarbeiter“ eintragen oder der Kanzlei die Stunden sagen.',
+      ])
+    }
   })
 
   it('is no share of two kinds of supplement on one kind of pay, nor two shares free of tax', () => {

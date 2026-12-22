@@ -392,6 +392,36 @@ describe('overtime', () => {
     })
   })
 
+  it('names days off without agreed hours, which have none to add up', async () => {
+    answers.set('/payroll/months/2026-11', {
+      ...open,
+      people: open.people.map((each) => ({
+        ...each,
+        lines: [line('vacation', { on: '2026-11-05' }), line('vacation', { on: '2026-11-06' })],
+        corrections: [{ month: '2026-10', lines: [line('vacation', { on: '2026-10-09' })] }],
+      })),
+    })
+    shown(<PayrollPanel month="2026-11" />)
+
+    expect(await screen.findByText('Urlaub 2 Tage ohne Stunden')).toBeTruthy()
+    expect(screen.getByText(/Nachtrag für Oktober 2026: Urlaub \+1 Tag ohne Stunden/)).toBeTruthy()
+  })
+
+  it('names no balance of an account there is none of, once the month went out', async () => {
+    answers.set('/payroll/months/2026-11', {
+      ...open,
+      exported: { at: '2026-12-02T09:00:00Z', last: true, payable: false, files: [] },
+      people: [
+        ...open.people.map((each) => ({ ...each, balanceMinutes: null, payoutMinutes: 90 })),
+        ...open.people.map((each) => ({ ...each, personId: 'p-2', name: 'Anna Weber' })),
+      ],
+    })
+    shown(<PayrollPanel month="2026-11" />)
+
+    await screen.findByText(/Anna Weber/)
+    expect(screen.getAllByText(/^Zeitkonto zum Monatsende/)).toHaveLength(1)
+  })
+
   it('names the payout it showed, so that one set meanwhile is not set over', async () => {
     answers.set('/payroll/months/2026-11', {
       ...open,

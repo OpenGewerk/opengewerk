@@ -358,6 +358,19 @@ describe('a holiday', () => {
     expect((await month('2026-02')).person?.daysAway).toMatchObject([
       { on: '2026-02-10', abroad: true, allowanceCents: 0 },
     ])
+
+    // Back from Basel on the 26th, and at the site here until the evening: that is where the
+    // days without an entry are, in the month after too.
+    await recorded('jonas', '2026-02-26 06:00', '2026-02-26 09:00', { jobId: basel })
+    await recorded('jonas', '2026-02-26 12:00', '2026-02-26 16:00')
+
+    for (const night of ['2026-02-26', '2026-02-27', '2026-02-28']) {
+      await call('put', `/wages/people/${jonas}/nights/${night}`, 204)
+    }
+
+    expect((await month('2026-03')).person?.daysAway).toContainEqual(
+      expect.objectContaining({ on: '2026-03-01', stay: 'edge', abroad: false }),
+    )
   })
 
   it('count the time at the business as none away, where it is the first place of work of the person', async () => {
