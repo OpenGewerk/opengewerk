@@ -1,4 +1,4 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -146,6 +146,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup()
+  onlineManager.setOnline(true)
   vi.useRealTimers()
   vi.unstubAllGlobals()
 })
@@ -410,6 +411,42 @@ describe('overtime', () => {
       expect(field).toHaveProperty('disabled', false)
     })
     expect(field).toHaveProperty('value', '')
+  })
+
+  it('waits for the connection where it goes once the hours are kept', async () => {
+    shown(<PayrollPanel month="2026-11" />)
+
+    const user = userEvent.setup()
+    const field = await screen.findByLabelText('Überstunden von Jonas Monteur auszahlen')
+    const answered = globalThis.fetch
+
+    vi.stubGlobal('fetch', async (path: string, init?: RequestInit) => {
+      const answer = await answered(path, init)
+
+      if (init?.method === 'PUT') {
+        onlineManager.setOnline(false)
+      }
+
+      return answer
+    })
+    await user.type(field, '4:30')
+    answers.set('/payroll/months/2026-11', {
+      ...open,
+      people: open.people.map((each) => ({ ...each, payoutMinutes: 270 })),
+    })
+    await user.click(screen.getByRole('button', { name: 'Übernehmen' }))
+    await waitFor(() => {
+      expect(onlineManager.isOnline()).toBe(false)
+    })
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)))
+    expect(field).toHaveProperty('disabled', true)
+    act(() => {
+      onlineManager.setOnline(true)
+    })
+    await waitFor(() => {
+      expect(field).toHaveProperty('disabled', false)
+    })
+    expect(field).toHaveProperty('value', '4:30')
   })
 
   it.each([
@@ -852,6 +889,37 @@ describe('the numbers of the payroll program', () => {
         seen: now,
       })
     })
+  })
+
+  it('take a number for the one it was saved as, also written with a zero in front', async () => {
+    shown(<PayrollSettingsScreen />)
+
+    const user = userEvent.setup()
+    const row = within(await screen.findByRole('form', { name: 'Jonas Monteur' }))
+    const number = row.getByLabelText<HTMLInputElement>('Personalnummer')
+    const adviser = screen.getByLabelText<HTMLInputElement>('Beraternummer')
+    const says = async (personnelNumber: number, adviserNumber: number) => {
+      answers.set('/payroll/settings', {
+        settings: { program: 'lodas', adviserNumber, clientNumber: null, wageTypes: {} },
+        people: [{ ...setup.people[0], personnelNumber }],
+      })
+      await act(() => client.invalidateQueries())
+    }
+
+    await says(1_001, 4_711)
+    await waitFor(() => {
+      expect(number.value).toBe('1001')
+    })
+    await user.clear(number)
+    await user.type(number, '01001')
+    await user.clear(adviser)
+    await user.type(adviser, ' 04711')
+    // Somebody else gives others, and these are no changes made here.
+    await says(2_002, 30_000)
+    await waitFor(() => {
+      expect(number.value).toBe('2002')
+    })
+    expect(adviser.value).toBe('30000')
   })
 
   it('go by what somebody else saved while the answer to ours was on its way', async () => {

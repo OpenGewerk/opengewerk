@@ -5,7 +5,9 @@ import type { QueryClient, QueryKey } from '@tanstack/react-query'
  *
  * Without a connection the library calls that done at once, with nothing read:
  * the answer comes when the connection is back. A form that is locked until it
- * shows what stands would open again over the old values.
+ * shows what stands would open again over the old values. It also ends where
+ * the reading failed for good: the query says so, and the screen shows that in
+ * place of the form.
  */
 export async function readAnew(queries: QueryClient, ...keys: readonly QueryKey[]): Promise<void> {
   const cache = queries.getQueryCache()

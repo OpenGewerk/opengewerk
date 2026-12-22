@@ -15,6 +15,7 @@ import { Link } from '@tanstack/react-router'
 import { Check, Download, Undo2 } from 'lucide-react'
 import { type FormEvent, useState } from 'react'
 
+import { readAnew } from '../../app/read-anew.js'
 import {
   exportPayroll,
   payrollFileAddress,
@@ -461,10 +462,7 @@ function Payout({
     // The field waits for the month read anew, which shows the value kept, so
     // that nothing typed in the meantime is taken over by it. After a failure as
     // well: it may have arrived, or somebody else set another one.
-    await Promise.all([
-      queries.invalidateQueries({ queryKey: payrollKey }),
-      queries.invalidateQueries({ queryKey: ['time-account'] }),
-    ]).catch(() => undefined)
+    await readAnew(queries, payrollKey, ['time-account'])
     setBusy(false)
   }
 
