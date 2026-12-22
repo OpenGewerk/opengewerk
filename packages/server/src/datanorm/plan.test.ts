@@ -244,7 +244,7 @@ describe('an article the supplier does not sell yet', () => {
         line: 2,
         reason:
           'KB-200 hat bei Ihnen die Einheit Pakete, der Katalog verkauft den Artikel in Stück. ' +
-          'Seine Preise bleiben, wie sie sind.',
+          'Seine Preise und Metallangaben bleiben, wie sie sind.',
       },
     ])
   })
@@ -568,6 +568,37 @@ describe('an article the supplier sells already', () => {
     expect(
       planImport(lines, holdings({ articles: [heldCable], links: [other] }), options()).metals,
     ).toEqual([{ linkId: 'link-2', metal: 'copper', content: scale }])
+  })
+
+  it('leaves the metals as well where the business counts the article in another unit (#798)', () => {
+    const inPieces = { ...heldCable, unit: 'piece' as const }
+    const scale = 'Z;N;1001009;1;3;CU;3;317;525;575;10;'
+
+    for (const lines of [
+      [cable, cableCopper],
+      [cable, scale],
+    ]) {
+      const known = planImport(
+        delivery(...lines),
+        holdings({ articles: [inPieces], links: [cableLink] }),
+        options(),
+      )
+
+      expect(known.metals).toEqual([])
+      expect(known.summary.problemLines).toEqual([
+        expect.objectContaining({
+          reason: expect.stringContaining('Seine Preise und Metallangaben bleiben') as string,
+        }),
+      ])
+    }
+
+    const byEan = planImport(
+      delivery(cable, 'B;N;1001009; ; ; ;1;150;96;4006381333931; ;1040;0;0; ; ;', scale),
+      holdings({ articles: [{ ...inPieces, ean: '4006381333931' }] }),
+      options(),
+    )
+
+    expect(byEan.links).toEqual([expect.objectContaining({ metals: [] })])
   })
 
   it('takes the price of a price file with the price base of the price before it', () => {

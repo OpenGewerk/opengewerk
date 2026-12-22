@@ -102,12 +102,30 @@
     },
     {
       "key": "wage.meal_full_day",
+      "validFrom": "2014-01-01",
+      "validUntil": "2019-12-31",
+      "unit": "cents",
+      "value": 2400,
+      "source": "§ 9 Abs. 4a Satz 3 Nr. 1 EStG in der bis 31.12.2019 geltenden Fassung",
+      "note": "Für eine Schicht aus dem Dezember 2019, die in den Januar 2020 reicht."
+    },
+    {
+      "key": "wage.meal_full_day",
       "validFrom": "2020-01-01",
       "validUntil": null,
       "unit": "cents",
       "value": 2800,
       "source": "§ 9 Abs. 4a Satz 3 Nr. 1 EStG, § 3 Nr. 16 EStG",
-      "note": "Ein ganzer Kalendertag auswärts."
+      "note": "Ein ganzer Kalendertag auswärts, oder 24 Stunden am Stück über Nacht ohne Übernachtung."
+    },
+    {
+      "key": "wage.meal_part_day",
+      "validFrom": "2014-01-01",
+      "validUntil": "2019-12-31",
+      "unit": "cents",
+      "value": 1200,
+      "source": "§ 9 Abs. 4a Satz 3 Nr. 2 und 3 EStG in der bis 31.12.2019 geltenden Fassung",
+      "note": "Für eine Schicht aus dem Dezember 2019, die in den Januar 2020 reicht."
     },
     {
       "key": "wage.meal_part_day",

@@ -4,6 +4,7 @@ import type {
   Metal,
   MetalContent,
   MetalScale,
+  ScaleStep,
   PriceBase,
   SupplierId,
 } from '@opengewerk/domain'
@@ -205,17 +206,21 @@ function metalsOfLink(
       { baseEuros: Number(baseEuros), gramsPerThousand: Number(gramsPerThousand) },
     ]),
   )
-  const scales = new Map<Metal, MetalScale>()
+  const scales = new Map<Metal, MetalScale & { readonly steps: ScaleStep[] }>()
 
   for (const [metal, kilograms, per, fromEuros, toEuros, cents] of lines) {
-    const held = scales.get(metal)
     const step = { fromEuros: Number(fromEuros), toEuros: Number(toEuros), cents: Number(cents) }
+    const held = scales.get(metal)
 
-    scales.set(metal, {
-      kilograms: Number(kilograms) as 1 | 100,
-      per: Number(per) as PriceBase,
-      steps: [...(held?.steps ?? []), step],
-    })
+    if (held) {
+      held.steps.push(step)
+    } else {
+      scales.set(metal, {
+        kilograms: Number(kilograms) as 1 | 100,
+        per: Number(per) as PriceBase,
+        steps: [step],
+      })
+    }
   }
 
   for (const [metal, scale] of scales) {
