@@ -421,6 +421,10 @@ function VatReturnSection({
     thisYear: useReturnsOf(thisYear, settings, mayWrite),
     lastYear: useReturnsOf(thisYear - 1, settings, mayWrite),
   }
+  // The special prepayment as the form has it: one entered, or one still to
+  // enter where a return of the year sets it off.
+  const takesOne = setsOffOn(listings.thisYear, rhythm, extension, prepayment, thisYear) !== null
+  const prepaid = paid !== null ? euros(paid) : takesOne ? 'noch nicht eingetragen' : null
 
   return (
     <Panel title="Umsatzsteuer-Voranmeldung">
@@ -437,9 +441,9 @@ function VatReturnSection({
                 ? ''
                 : !extended
                   ? ' Ohne Dauerfristverlängerung.'
-                  : !monthly
+                  : prepaid === null
                     ? ' Mit Dauerfristverlängerung.'
-                    : ` Mit Dauerfristverlängerung, Sondervorauszahlung ${now.slice(0, 4)}: ${paid === null ? 'noch nicht eingetragen' : euros(paid)}.`) +
+                    : ` Mit Dauerfristverlängerung, Sondervorauszahlung ${String(thisYear)}: ${prepaid}.`) +
               (months === 0 || planned === null
                 ? ''
                 : ` Ab dem ${date(planned.validFrom)} ${planned.value === 1 ? 'mit' : 'ohne'} Dauerfristverlängerung.`)}
@@ -470,7 +474,7 @@ function VatReturnSection({
             months === 3 ||
             latest?.value === 1 ||
             latest?.value === 3 ||
-            setsOffOn(listings.thisYear, rhythm, extension, prepayment, thisYear) !== null ||
+            takesOne ||
             isOpen(
               setsOffOn(listings.lastYear, rhythm, extension, prepayment, thisYear - 1),
               prepayment,
@@ -612,29 +616,8 @@ function ExtensionForm({
 }) {
   const extended = latestPeriod(extension)?.value === 1
   const thisYear = Number(now.slice(0, 4))
-  const lastYearToo = isOpen(
-    setsOffOn(listings.lastYear, rhythm, extension, prepayment, thisYear - 1),
-    prepayment,
-  )
-  // Missing, the year before comes first: once this year's is saved, it can no longer be.
-  const lastMissing = lastYearToo && prepaymentOf(prepayment, thisYear - 1) === null
-  const [chosenYear, setChosenYear] = useState<number | null>(null)
-  // Last year only for as long as it is offered: the list may still say that it takes none.
-  const year =
-    chosenYear === thisYear || (chosenYear !== null && lastYearToo)
-      ? chosenYear
-      : lastMissing
-        ? thisYear - 1
-        : thisYear
-  // Paid anew every year, so the one of the year before is none for this.
-  const paid = prepaymentOf(prepayment, year)
   const [wanted, setWanted] = useState(extended ? 'yes' : 'no')
   const [chosenDay, setChosenDay] = useState<string | null>(null)
-  // With the year it was typed for, so that it never counts for another.
-  const [entered, setEntered] = useState<{ readonly year: number; readonly text: string } | null>(
-    null,
-  )
-  const typed = entered?.year === year ? entered.text : paid === null ? '' : centsAsInput(paid)
   const changing = (wanted === 'yes') !== extended
   const earliest = earliestFrom(extension)
   // Granted for a whole year as a rule, and given up from a month on.
@@ -643,6 +626,48 @@ function ExtensionForm({
     (wanted === 'yes'
       ? proposedFrom(extension, yearStart(now))
       : proposedFrom(extension, `${now.slice(0, 8)}01` as IsoDate))
+  // The day a prepayment has to hold on, for the return of that day sets it
+  // off. The list says it by the settings as saved; with a change of the
+  // extension about to be saved, it is reckoned here, over the same returns,
+  // for which there are does not go by the extension.
+  const setOffDayOf = (of: number): IsoDate | null => {
+    const listing = of === thisYear ? listings.thisYear : listings.lastYear
+
+    return changing
+      ? lastExtended(
+          listing.data?.periods ?? reckonedReturns(rhythm, of),
+          rhythm,
+          isoDay.test(from)
+            ? [
+                { validFrom: from as IsoDate, validUntil: null, value: wanted === 'yes' ? 1 : 0 },
+                ...extension,
+              ]
+            : extension,
+          prepayment,
+          of,
+        )
+      : setsOffOn(listing, rhythm, extension, prepayment, of)
+  }
+  const lastYearToo = isOpen(setOffDayOf(thisYear - 1), prepayment)
+  // Missing, the year before comes first: once this year's is saved, it can no
+  // longer be. So does one of it to correct, where this year takes none.
+  const lastMissing = lastYearToo && prepaymentOf(prepayment, thisYear - 1) === null
+  const lastFirst = lastMissing || (lastYearToo && setOffDayOf(thisYear) === null)
+  const [chosenYear, setChosenYear] = useState<number | null>(null)
+  // Last year only for as long as it is offered: the list may still say that it takes none.
+  const year =
+    chosenYear === thisYear || (chosenYear !== null && lastYearToo)
+      ? chosenYear
+      : lastFirst
+        ? thisYear - 1
+        : thisYear
+  // Paid anew every year, so the one of the year before is none for this.
+  const paid = prepaymentOf(prepayment, year)
+  // With the year it was typed for, so that it never counts for another.
+  const [entered, setEntered] = useState<{ readonly year: number; readonly text: string } | null>(
+    null,
+  )
+  const typed = entered?.year === year ? entered.text : paid === null ? '' : centsAsInput(paid)
   const dayProblem = !changing
     ? null
     : !isoDay.test(from)
@@ -651,24 +676,7 @@ function ExtensionForm({
         ? `Frühestens ab dem ${date(earliest)}, davor gilt, was zuletzt eingetragen wurde.`
         : null
   const listing = year === thisYear ? listings.thisYear : listings.lastYear
-  // The day a prepayment has to hold on, for the return of that day sets it
-  // off. The list says it by the settings as saved; with a change of the
-  // extension about to be saved, it is reckoned here, over the same returns,
-  // for which there are does not go by the extension.
-  const setOffOn = changing
-    ? lastExtended(
-        listing.data?.periods ?? reckonedReturns(rhythm, year),
-        rhythm,
-        isoDay.test(from)
-          ? [
-              { validFrom: from as IsoDate, validUntil: null, value: wanted === 'yes' ? 1 : 0 },
-              ...extension,
-            ]
-          : extension,
-        prepayment,
-        year,
-      )
-    : setsOffOn(listing, rhythm, extension, prepayment, year)
+  const setOffOn = setOffDayOf(year)
   const withPrepayment = setOffOn !== null
   const prepaidFrom = proposedFrom(prepayment, `${String(year)}-01-01` as IsoDate)
   const proposed = useQuery({
