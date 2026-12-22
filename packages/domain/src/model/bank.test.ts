@@ -268,6 +268,40 @@ describe('money that came in', () => {
     expect(proposed(29_500)).toEqual([])
   })
 
+  it('names no invoice that takes no money, as nothing is left of it but its discount', () => {
+    const left = (number: string, openCents: number, amountCents: number) =>
+      receivable(number, openCents, { discount: { amountCents, lastDay: day('2026-12-31') } })
+    const open = [
+      left('RE-2026-0041', 238, 238),
+      left('RE-2026-0042', 10_000, 200),
+      left('RE-2026-0043', 20_000, 400),
+    ]
+    const shares = [
+      { number: 'RE-2026-0042', amountCents: 9_800, discountCents: 200 },
+      { number: 'RE-2026-0043', amountCents: 19_600, discountCents: 400 },
+    ]
+
+    for (const purpose of ['Danke', 'RE-2026-0041, RE-2026-0042, RE-2026-0043']) {
+      const [proposal] = bankProposals(came(29_400, purpose, 'Thomas Berg'), {
+        ...nothing,
+        receivables: open,
+      })
+
+      expect(proposal).toMatchObject({ shares, restCents: 0, exact: true })
+    }
+  })
+
+  it('puts nothing on several of one name where they are of two customers', () => {
+    const open = [
+      receivable('RE-2026-0042', 10_000),
+      receivable('RE-2026-0043', 20_000, { customerId: 'c-other', customerName: 'Thomas Berg' }),
+    ]
+
+    expect(
+      bankProposals(came(30_000, 'Danke', 'Thomas Berg'), { ...nothing, receivables: open }),
+    ).toEqual([])
+  })
+
   it('means both of two numbers with the same letters, which nothing tells apart', () => {
     expect(
       bankProposals(came(30_000, 'Rechnung RE1234'), {

@@ -1186,6 +1186,30 @@ describe('money that went out', () => {
     expect(await proposed('Hand zwei')).toEqual([])
   })
 
+  it('settles the line of money taken from the bank, too, where it is booked by hand', async () => {
+    await call(
+      'post',
+      '/cash-book',
+      201,
+      { kind: 'from_bank', on: '2026-11-24', amountCents: 8_800, text: 'Wechselgeld' },
+      owner,
+    )
+    await send([
+      { on: '2026-11-24', cents: -8_800, purpose: 'Geldautomat eins' },
+      { on: '2026-11-25', cents: -8_800, purpose: 'Geldautomat zwei' },
+    ])
+
+    const proposed = async (text: string) =>
+      (await about(text)).proposals.filter((each) => each.kind === 'account')
+
+    expect(await proposed('Geldautomat zwei')).toHaveLength(1)
+    await call('post', `/bank/transactions/${(await about('Geldautomat eins')).id}/booking`, 204, {
+      account: '1360',
+      text: 'Bargeld',
+    })
+    expect(await proposed('Geldautomat zwei')).toEqual([])
+  })
+
   it('gives one line to one of two bookings by hand put to their transactions at once', async () => {
     await call(
       'post',

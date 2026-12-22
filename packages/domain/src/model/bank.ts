@@ -308,13 +308,16 @@ function spreadOver(items: readonly Open[], amount: number): Spread {
     }
   }
 
-  if (amount === open - sumOf(items, (item) => item.discountCents)) {
+  // One with nothing left but its discount takes no money, and no payment names it.
+  const less = items.flatMap((item) => {
+    const paid = item.openCents - item.discountCents
+
+    return paid > 0 ? [{ ...item, paid, discount: item.discountCents }] : []
+  })
+
+  if (less.length > 0 && amount === less.reduce((sum, item) => sum + item.paid, 0)) {
     return {
-      items: items.map((item) => ({
-        ...item,
-        paid: item.openCents - item.discountCents,
-        discount: item.discountCents,
-      })),
+      items: less,
       rest: 0,
       exact: true,
       how: 'der Betrag stimmt abzüglich Skonto',
