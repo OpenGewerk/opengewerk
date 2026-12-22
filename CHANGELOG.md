@@ -73,7 +73,8 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   auswärts, und fällt ein Feiertag auf einen Sonntag, zählt der höhere der beiden Zuschläge. Ob es am 24. und am 31. Dezember ab 14 Uhr
   den Satz für Weihnachten und für Feiertage gibt, sagt der Betrieb mit einem Häkchen, denn Feiertage sind beide nicht. Ein übergebener Monat behält die Angabe von seiner Übergabe, wie das Gehalt. Eine Schicht über Mitternacht zählt für die drei Tage in der Woche an einem Ort an beiden
   Tagen. Für die Pauschale zählt sie ohne Übernachtung an dem Tag, auf den der größere Teil fällt; hat der andere Tag
-  allein mehr als acht Stunden auswärts, zählt er ebenso, und keine Stunde zählt doppelt. Einschränkungen:
+  allein mehr als acht Stunden auswärts, zählt er ebenso, und keine Stunde zählt doppelt. Ab 24 Stunden am Stück sind es
+  28 € auch ohne Übernachtung. Einschränkungen:
   Örtliche Feiertage des Betriebs zählen im ganzen eigenen Bundesland, auch wo sie nicht gelten. Für Tage im Ausland
   und für die Rückreise von dort nennt OpenGewerk keine Pauschale. Den Stundenlohn kennt OpenGewerk nicht, die Grenzen dafür prüft die
   Lohnabrechnung. Stellt der Betrieb das Essen, kürzt sie auch die Pauschale. Fachlich abgenommen ist das Regelpaket
