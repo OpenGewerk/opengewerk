@@ -949,6 +949,7 @@ describe('the numbers of the payroll program', () => {
 
     const user = userEvent.setup()
     const adviser = await screen.findByLabelText<HTMLInputElement>('Beraternummer')
+    const answered = globalThis.fetch
 
     await user.clear(adviser)
     await user.type(adviser, '4711')
@@ -956,6 +957,21 @@ describe('the numbers of the payroll program', () => {
     await act(() => client.invalidateQueries())
     expect(await screen.findByRole('button', { name: 'Noch einmal laden' })).toBeTruthy()
     expect(screen.getByLabelText('Beraternummer')).toBe(adviser)
+    expect(adviser.value).toBe('4711')
+    expect(screen.getByText(/Ändern lässt es sich erst wieder, wenn er da ist\./)).toBeTruthy()
+
+    // Neither the numbers nor a person go out of what may be old by now.
+    const held = () =>
+      screen
+        .getAllByRole('button', { name: 'Speichern' })
+        .map((each) => each.closest('fieldset')?.disabled)
+
+    expect(held()).toEqual([true, true])
+    vi.stubGlobal('fetch', answered)
+    await user.click(screen.getByRole('button', { name: 'Noch einmal laden' }))
+    await waitFor(() => {
+      expect(held()).toEqual([false, false])
+    })
     expect(adviser.value).toBe('4711')
   })
 

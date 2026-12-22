@@ -1222,12 +1222,38 @@ describe('the VAT return in advance', () => {
       expect(locked().length).toBeGreaterThan(2)
       expect(new Set(locked())).toEqual(new Set([true]))
       expect(field().value).toBe('950')
+
+      let read = () => {}
+
+      late.set(
+        'GET /settings/parameters',
+        new Promise((resolve) => {
+          read = resolve
+        }),
+      )
       serverSays('GET', '/settings/parameters', now)
       await person.click(screen.getByRole('button', { name: 'Noch einmal laden' }))
+      // Not before it is there: until then the state shown is the old one.
+      await waitFor(() => {
+        expect(queries.isFetching({ queryKey: ['parameters'] })).toBe(1)
+      })
+      expect(new Set(locked())).toEqual(new Set([true]))
+      read()
       await waitFor(() => {
         expect(new Set(locked())).toEqual(new Set([false]))
       })
       expect(field().value).toBe('950')
+    })
+
+    it('says nothing of changing to whoever may only read', async () => {
+      signedInAs('office')
+      serverSays('GET', '/settings/parameters', now)
+
+      render(inQueries(<TaxScreen />))
+      await screen.findByText('Erklären kann das nur der Inhaber.')
+      serverSays('GET', '/settings/parameters', { message: 'Gerade nicht.' }, 503)
+      await act(() => queries.invalidateQueries({ queryKey: ['parameters'] }))
+      expect((await screen.findByText(/ließ sich nicht laden/)).textContent).not.toContain('Ändern')
     })
 
     it('shows no form any more to whom the server says no by now', async () => {

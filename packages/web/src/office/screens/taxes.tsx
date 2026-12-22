@@ -31,7 +31,7 @@ import {
   vatReturnsKey,
   vatReturnsOf,
 } from '../../session/vat-returns.js'
-import { FromBefore, missing } from '../from-before.js'
+import { FromBefore, missing, UntilRead } from '../from-before.js'
 
 /** The claim of section 27 (38) number 2 UStG, the transition of 2027. */
 const transitionKey = 'e_invoice.transition_claimed'
@@ -384,12 +384,7 @@ export function TaxScreen() {
           {mayWrite ? null : (
             <p className="text-[14px] font-semibold">Erklären kann das nur der Inhaber.</p>
           )}
-          {/* Somebody else may have changed what the old state shows, and what goes out of it
-              would undo that. What is typed stays. */}
-          <fieldset
-            disabled={history.isError}
-            className="m-0 flex min-w-0 flex-col gap-3 border-0 p-0"
-          >
+          <UntilRead asked={history}>
             <SmallBusinessSection periods={of('small_business.claimed')} mayWrite={mayWrite} />
             <CashAccountingSection periods={of('cash_accounting.permitted')} mayWrite={mayWrite} />
             <VatReturnSection
@@ -406,7 +401,7 @@ export function TaxScreen() {
                 mayWrite={mayWrite}
               />
             ))}
-          </fieldset>
+          </UntilRead>
         </>
       )}
     </SettingsPage>
