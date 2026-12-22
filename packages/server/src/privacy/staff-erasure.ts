@@ -20,6 +20,7 @@ import {
 import { type SQL, sql } from 'drizzle-orm'
 
 import { access } from '../authentication/access.js'
+import { payoutsWaiting } from '../payroll/payroll.js'
 
 /**
  * The staff under the deletion concept (#846, decided on 04.11.2026): which
@@ -275,6 +276,7 @@ export interface DuePerson {
  * The files of the people who left that are due today and not deleted yet,
  * or of those asked for, with what holds each. An access to this business
  * that has not ended holds the file: its account goes only after its last day.
+ * So does overtime paid out that has not gone to the payroll yet (#348).
  */
 export async function duePeople(
   tx: TenantTransaction,
@@ -297,22 +299,24 @@ export async function duePeople(
        ${only === undefined ? sql`` : sql`and p.id = any(${uuids(only)})`}
      order by p.left_on, p.name, p.id`)
 
-  return rows.flatMap((row) => {
+  const due = rows.flatMap((row) => {
     const dueOn = personErasureDueOn(row.left_on as IsoDate, today, shippedRules)
 
-    return dueOn > today
-      ? []
-      : [
-          {
-            personId: row.id,
-            personName: row.name,
-            userId: row.user_id,
-            leftOn: row.left_on as IsoDate,
-            dueOn,
-            holds: row.open ? (['access_open'] as const) : [],
-          },
-        ]
+    return dueOn > today ? [] : [{ row, dueOn }]
   })
+  const waiting = due.length === 0 ? new Set<string>() : await payoutsWaiting(tx, today)
+
+  return due.map(({ row, dueOn }) => ({
+    personId: row.id,
+    personName: row.name,
+    userId: row.user_id,
+    leftOn: row.left_on as IsoDate,
+    dueOn,
+    holds: [
+      ...(row.open ? (['access_open'] as const) : []),
+      ...(waiting.has(row.id) ? (['payout_waiting'] as const) : []),
+    ],
+  }))
 }
 
 /**

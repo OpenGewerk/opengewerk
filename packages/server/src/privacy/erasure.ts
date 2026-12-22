@@ -44,6 +44,7 @@ import {
   emptyCustomer,
   redactRecords,
 } from './customer-erasure.js'
+import { holdExports } from '../payroll/payroll.js'
 import { dueSites, emptySite } from './site-erasure.js'
 import {
   duePeople,
@@ -599,6 +600,13 @@ async function eraseStaff(
         throw busy()
       }
     }
+  }
+
+  // And the payroll, for a file (#348): a payout, a handover and one taken back
+  // take this lock before the row of a person, as here, and wait for the
+  // deletion or come first, so that no file goes while one of its payouts waits.
+  if (kind === 'person' && !(await holdExports(tx, waiting))) {
+    throw busy()
   }
 
   // And each year it deletes, in the order of their keys (opengewerk#1043):

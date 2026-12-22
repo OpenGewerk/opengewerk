@@ -192,7 +192,7 @@ function PersonRow({ person }: { readonly person: PayrollMember }) {
   const [salaried, setSalaried] = useState(person.salaried)
   const [atBusiness, setAtBusiness] = useState(person.businessIsFirstWorkplace)
   // What the fields began with, or were saved with last.
-  const [kept, setKept] = useState({
+  const [kept, setKept] = useState<Parameters<typeof savePayrollPerson>[1]>({
     personnelNumber: person.personnelNumber,
     salaried: person.salaried,
     businessIsFirstWorkplace: person.businessIsFirstWorkplace,
@@ -240,6 +240,10 @@ function PersonRow({ person }: { readonly person: PayrollMember }) {
       // The first place of work changes the days away of the month as well.
       void queries.invalidateQueries({ queryKey: wagesKey }).catch(() => undefined)
     } catch (error) {
+      // An answer that got lost says nothing of what the server has now: these are sent again.
+      setKept(
+        Object.fromEntries(Object.entries(kept).filter(([name]) => !Object.hasOwn(changed, name))),
+      )
       setProblem(sentenceOf(error))
     } finally {
       setBusy(false)

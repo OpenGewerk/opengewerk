@@ -86,11 +86,98 @@ const sicknessGone =
 const firstDay = (month: string): IsoDate => `${month}-01` as IsoDate
 
 /**
- * Of the months a handover told something of, those before its own that are
- * too long ago by now to be told again: taken back, that would be lost.
+ * Why a handover is not taken back though it is the last one, or null: what
+ * went out with it could not go out again, and would be lost. That is a change
+ * to a month too long ago by now to be told again, a sickness that may be
+ * deleted since, and whatever went out for a file that is.
  */
-const lostWithout = (handover: string, months: readonly string[], today: IsoDate): string[] =>
-  [...new Set(months)].filter((each) => each < handover && !stillTold(each, today)).toSorted()
+function lostWithout(
+  /** The first day of the month it is of. */
+  handover: string,
+  lines: readonly {
+    readonly forMonth: string
+    readonly kind: string
+    /** Whether the file of the person is deleted. */
+    readonly gone: boolean
+  }[],
+  today: IsoDate,
+): string | null {
+  const told = stillTold(handover, today)
+  const stays = `Zurücknehmen lässt sich der Monat deshalb nicht mehr.${
+    told ? ' Was sich an ihm ändert, kommt als Nachtrag mit dem nächsten.' : ''
+  }`
+  const months = [...new Set(lines.map((each) => each.forMonth))]
+    .filter((each) => each < handover && !stillTold(each, today))
+    .toSorted()
+
+  if (months.length > 0) {
+    return `Mit diesem Monat ging ein Nachtrag für ${months
+      .map((each) => monthName(each.slice(0, 7)))
+      .join(' und ')} hinaus, und der ist zu lange her, um ihn noch einmal zu übergeben. ${stays}`
+  }
+
+  if (!told && lines.some((each) => each.kind === 'sickness')) {
+    return `Dieser Monat begann vor mehr als einem Jahr, und mit ihm gingen Krankheitstage hinaus. Die Krankheiten können nach dem Löschkonzept schon gelöscht sein und fehlten dann in der neuen Übergabe. ${stays}`
+  }
+
+  // The line that only says somebody was here is no pay.
+  if (lines.some((each) => each.gone && each.kind !== 'person')) {
+    return `Mit diesem Monat gingen Angaben zu einer Person hinaus, deren Akte inzwischen gelöscht ist. Neu übergeben ließen sie sich nicht. ${stays}`
+  }
+
+  return null
+}
+
+/**
+ * Whose overtime was paid out, or that put right, without the payroll having
+ * heard of it: it goes out with its month, or as a change with the next one,
+ * as long as either still can.
+ */
+export async function payoutsWaiting(
+  tx: TenantTransaction,
+  today: IsoDate,
+): Promise<ReadonlySet<string>> {
+  const since = stillGoesOut(today)
+  const wentOut = (
+    await tx
+      .select({ month: payrollExports.month })
+      .from(payrollExports)
+      .where(gte(payrollExports.month, since))
+      .orderBy(asc(payrollExports.month))
+  ).map((row) => row.month)
+  const paid = await tx
+    .select({
+      personId: overtimePayouts.personId,
+      month: overtimePayouts.month,
+      minutes: overtimePayouts.minutes,
+    })
+    .from(overtimePayouts)
+    .where(gte(overtimePayouts.month, since))
+  const told = await tx
+    .select({
+      personId: payrollLines.personId,
+      month: payrollLines.forMonth,
+      minutes: payrollLines.minutes,
+    })
+    .from(payrollLines)
+    .where(and(eq(payrollLines.kind, 'overtime'), gte(payrollLines.forMonth, since)))
+  const goesOut = (month: string) =>
+    wentOut.includes(month) ? stillTold(month, today) : month > (wentOut.at(-1) ?? '')
+  const left = new Map<string, number>()
+
+  for (const { personId, month, minutes } of [
+    ...paid,
+    ...told.map((each) => ({ ...each, minutes: -each.minutes })),
+  ].filter((each) => goesOut(each.month))) {
+    const key = `${personId} ${month}`
+
+    left.set(key, (left.get(key) ?? 0) + minutes)
+  }
+
+  return new Set(
+    [...left].filter(([, minutes]) => minutes !== 0).map(([key]) => key.split(' ')[0] ?? key),
+  )
+}
 
 /**
  * Why no overtime is paid out of a month, or null. What is paid out has to go
@@ -247,7 +334,9 @@ export async function setPayrollSettings(
     throw new PayrollRefused('Dieses Lohnprogramm gibt es hier nicht.')
   }
 
-  const number = (value: unknown) => (value === undefined || value === null ? null : Number(value))
+  // What is no number stays what it is, for the check below to refuse.
+  const number = (value: unknown) =>
+    value === undefined || value === null ? null : (value as number)
   const given = input.wageTypes ?? {}
 
   if (typeof given !== 'object' || Array.isArray(given)) {
@@ -325,6 +414,10 @@ export async function setPayrollPerson(
     readonly businessIsFirstWorkplace?: unknown
   },
 ): Promise<void> {
+  // Not between what a handover reads of the person twice, its number and its
+  // first place of work, and not into a file while it is deleted.
+  await holdExports(tx)
+
   const person = await personHere(tx, personId)
 
   // What is not sent stays as it is, and nothing sent is no word on the person.
@@ -335,9 +428,6 @@ export async function setPayrollPerson(
   ) {
     throw new PayrollRefused('Es fehlen die Angaben für die Lohnabrechnung.')
   }
-
-  // Not between what a handover reads of the person twice, its number and its first place of work.
-  await holdExports(tx)
 
   const number = input.personnelNumber ?? null
 
@@ -808,9 +898,16 @@ async function workedOut(tx: TenantTransaction, month: string, today: IsoDate): 
                 !tooLongAgo(month, today) &&
                 lostWithout(
                   own.month,
-                  kept.filter((row) => row.exportId === own.id).map((row) => row.forMonth),
+                  kept
+                    .filter((row) => row.exportId === own.id)
+                    .map((row) => ({
+                      ...row,
+                      gone: members.some(
+                        (each) => each.personId === row.personId && each.deletedAt !== null,
+                      ),
+                    })),
                   today,
-                ).length === 0,
+                ) === null,
               payable: payoutRefusal(month, today, true, last?.month) === null,
               files:
                 settings === null || payrollGaps(settings, listed).length > 0
@@ -851,12 +948,30 @@ export async function payrollFileOf(
     : (payrollFiles(settings, month, listed).find((each) => each.name === name) ?? null)
 }
 
-/** One at a time for a business: what goes out and what is taken back follow each other. */
-export async function holdExports(tx: TenantTransaction): Promise<void> {
+/**
+ * One at a time for a business: what goes out, what is taken back, what is
+ * paid out and a file that is deleted follow each other. Taken before the row
+ * of a person, by all of them. Whoever gives up rather than wait hears whether
+ * it is held.
+ */
+export async function holdExports(
+  tx: TenantTransaction,
+  waiting: 'wait' | 'give up' = 'wait',
+): Promise<boolean> {
   // A lock of its own, so that it holds also before the settings have a row.
-  await tx.execute(
-    sql`select pg_advisory_xact_lock(hashtextextended('payroll:' || current_setting('app.tenant_id'), 0))`,
+  const key = sql`hashtextextended('payroll:' || current_setting('app.tenant_id'), 0)`
+
+  if (waiting === 'wait') {
+    await tx.execute(sql`select pg_advisory_xact_lock(${key})`)
+
+    return true
+  }
+
+  const { rows } = await tx.execute<{ taken: boolean }>(
+    sql`select pg_try_advisory_xact_lock(${key}) as taken`,
   )
+
+  return rows[0]?.taken === true
 }
 
 /** Keeps a month as it goes out, with what changed in the months before. */
@@ -990,23 +1105,22 @@ export async function withdrawPayroll(
   }
 
   const told = await tx
-    .selectDistinct({ month: payrollLines.forMonth })
+    .selectDistinct({
+      forMonth: payrollLines.forMonth,
+      kind: payrollLines.kind,
+      deletedAt: people.deletedAt,
+    })
     .from(payrollLines)
+    .innerJoin(people, eq(people.id, payrollLines.personId))
     .where(eq(payrollLines.exportId, last.id))
   const lost = lostWithout(
     last.month,
-    told.map((row) => row.month),
+    told.map((row) => ({ ...row, gone: row.deletedAt !== null })),
     today,
   )
 
-  if (lost.length > 0) {
-    throw new PayrollRefused(
-      `Mit diesem Monat ging ein Nachtrag für ${lost
-        .map((each) => monthName(each.slice(0, 7)))
-        .join(
-          ' und ',
-        )} hinaus, und der ist zu lange her, um ihn noch einmal zu übergeben. Zurücknehmen lässt sich der Monat deshalb nicht mehr. Was sich an ihm ändert, kommt als Nachtrag mit dem nächsten.`,
-    )
+  if (lost !== null) {
+    throw new PayrollRefused(lost)
   }
 
   await tx.delete(payrollLines).where(eq(payrollLines.exportId, last.id))
@@ -1024,14 +1138,15 @@ export async function setPayout(
   seen: unknown,
 ): Promise<void> {
   const days = daysOfMonth(month)
-  // Two payouts of one person follow each other; a row that only points to the
-  // person, an export or a leave, waits for neither.
-  const person = await personHere(tx, personId, 'no key update')
 
-  // The day is read once the lock is held, which may have taken past midnight.
+  // The day and the person are read once the lock is held, which may have taken
+  // past midnight, or as long as the deletion of the file.
   await holdExports(tx)
 
   const today = todayInGermany()
+  // Its day of leaving stays while this is worked out; a row that only points to
+  // the person, an export or a leave, does not wait for it.
+  const person = await personHere(tx, personId, 'no key update')
   const wentOut = await tx
     .select({ month: payrollExports.month })
     .from(payrollExports)
