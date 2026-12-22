@@ -345,6 +345,17 @@ describe('the wages of a month', () => {
         '/wages/people/p-2/nights/2026-12-01',
       ])
     })
+    // What the page of this month does not show is told, until something is typed anew.
+    expect((await screen.findByRole('status')).textContent).toBe(
+      'Eingetragen, auch eine Nacht im Dezember 2026.',
+    )
+    await enter('2026-10-28', '2026-12-02')
+    expect(screen.queryByRole('status')).toBeNull()
+    expect(screen.getByRole('alert').textContent).toBe('Höchstens ein Monat auf einmal.')
+    await enter('2026-10-28', '2026-11-02')
+    expect((await screen.findByRole('status')).textContent).toBe(
+      'Eingetragen, auch 3 Nächte im Oktober 2026.',
+    )
   })
 
   it('are none between days nobody can reckon with', () => {
