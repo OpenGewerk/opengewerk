@@ -193,16 +193,38 @@ export function payrollGaps(
         ? [...correction.lines, ...correction.now.filter((own) => calendarKeys[own.kind])]
         : correction.lines,
   })
+  const written = told
+    .flatMap((person) => [
+      { ...person, types: settings.wageTypes },
+      ...person.corrections.map(writtenOf),
+    ])
+    .flatMap(({ salaried, types, lines }) =>
+      lines
+        .filter(
+          (own) => needsWageType(salaried, own.kind) && (own.minutes !== 0 || own.cents !== 0),
+        )
+        .map(({ kind }) => ({ kind, wageType: types[kind] })),
+    )
   const without = payrollKinds.filter((kind) =>
-    told.some((person) =>
-      [{ ...person, types: settings.wageTypes }, ...person.corrections.map(writtenOf)].some(
-        (each) =>
-          each.types[kind] === undefined &&
-          needsWageType(each.salaried, kind) &&
-          each.lines.some((own) => own.kind === kind && (own.minutes !== 0 || own.cents !== 0)),
-      ),
-    ),
+    written.some((each) => each.kind === kind && each.wageType === undefined),
   )
+  // LODAS tells of each value whether it is hours or an amount. In Lohn und Gehalt the kind of
+  // pay is one of the two, and what shares its number would be booked as the other.
+  const numbered =
+    settings.program === 'lohn_und_gehalt'
+      ? [...new Set(written.flatMap((each) => each.wageType ?? []))].toSorted((a, b) => a - b)
+      : []
+  const mixed = numbered.flatMap((wageType) => {
+    const kinds = payrollKinds.filter((kind) =>
+      written.some((each) => each.kind === kind && each.wageType === wageType),
+    )
+
+    return new Set(kinds.map((kind) => amountKinds.has(kind))).size < 2
+      ? []
+      : [
+          `Lohnart ${String(wageType)} steht für Stunden und für einen Betrag: ${kinds.map((kind) => payrollKindLabel[kind]).join('; ')}. In Lohn und Gehalt geht nur eines von beiden.`,
+        ]
+  })
 
   const numbers = [
     ...(settings.adviserNumber === null ? ['Beraternummer'] : []),
@@ -221,7 +243,7 @@ export function payrollGaps(
     gaps.push(`Ohne Lohnart: ${without.map((kind) => payrollKindLabel[kind]).join(', ')}.`)
   }
 
-  return gaps
+  return [...gaps, ...mixed]
 }
 
 /**

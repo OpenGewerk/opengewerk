@@ -719,6 +719,45 @@ describe('what is missing before a month goes out', () => {
     expect(payrollGaps({ ...settings, program: 'csv', wageTypes: {} }, [anna])).toEqual([])
   })
 
+  it('is a number of its own for an amount where the program takes hours or an amount under one', () => {
+    const shared = { ...settings.wageTypes, allowance_free: 440 }
+    const sentence =
+      'Lohnart 440 steht für Stunden und für einen Betrag: Arbeitszeit; Auslöse, steuerfrei. In Lohn und Gehalt geht nur eines von beiden.'
+
+    expect(
+      payrollGaps({ ...settings, program: 'lohn_und_gehalt', wageTypes: shared }, [anna]),
+    ).toEqual([sentence])
+    // Its values name which of the two they are.
+    expect(payrollGaps({ ...settings, program: 'lodas', wageTypes: shared }, [anna])).toEqual([])
+    // Hours of a month before go out under the number they were told by.
+    expect(
+      payrollGaps(
+        {
+          ...settings,
+          program: 'lohn_und_gehalt',
+          wageTypes: { ...settings.wageTypes, work: 460, allowance_free: 440 },
+        },
+        [
+          {
+            ...anna,
+            corrections: anna.corrections.map((each) => ({ ...each, wageTypes: { work: 440 } })),
+          },
+        ],
+      ),
+    ).toEqual([sentence])
+    // Two amounts under one, and hours that share theirs, go out as a sum.
+    expect(
+      payrollGaps(
+        {
+          ...settings,
+          program: 'lohn_und_gehalt',
+          wageTypes: { ...settings.wageTypes, night: 440, allowance_taxed: 443 },
+        },
+        [anna],
+      ),
+    ).toEqual([])
+  })
+
   it('is a kind of pay for a day that goes out anew beside the one that changed', () => {
     const sick = anna.corrections.map((each) => ({
       ...each,
