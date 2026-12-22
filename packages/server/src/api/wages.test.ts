@@ -267,6 +267,34 @@ describe('the wages of a month', () => {
     expect((await month('2027-01')).person?.daysAway).toMatchObject([{ on: '2027-01-01' }])
   })
 
+  it('leave out a night after the last day or before the first, entered before that was said', async () => {
+    const nights = ['2026-06-04', '2026-06-10', '2026-06-11']
+    const june = async () => {
+      const { person } = await month('2026-06')
+
+      // The office still sees every one of them, to take it out.
+      expect(person?.nights).toEqual(nights)
+
+      return person?.daysAway.map((each) => each.on)
+    }
+
+    for (const night of nights) {
+      await call('put', `/wages/people/${jonas}/nights/${night}`, 204)
+    }
+
+    await admin.query("update people set left_on = '2026-06-05' where id = $1", [jonas])
+    expect(await june()).toEqual(['2026-06-04', '2026-06-05'])
+    await admin.query("update people set left_on = null, joined_on = '2026-06-10' where id = $1", [
+      jonas,
+    ])
+    expect(await june()).toEqual(['2026-06-10', '2026-06-11', '2026-06-12'])
+    await admin.query('update people set joined_on = null where id = $1', [jonas])
+
+    for (const night of nights) {
+      await call('delete', `/wages/people/${jonas}/nights/${night}`, 204)
+    }
+  })
+
   it('refuse a month and a night that are none, and a setting out of its range', async () => {
     await call('get', '/wages/2026-13', 422)
     // Before the rules on supplements and meals begin there is a sentence, too.

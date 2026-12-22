@@ -1286,6 +1286,42 @@ describe('the hours', () => {
     await second
   })
 
+  it('wait for one another, with the settings, a month that goes out and one taken back', async () => {
+    const of = await business()
+
+    for (const send of [
+      () => of.call('put', '/payroll/settings', 204, { ...numbers, clientNumber: 18 }),
+      () =>
+        of.call('put', `/payroll/months/2026-10/people/${of.person}/payout`, 204, {
+          minutes: 0,
+          seen: 0,
+        }),
+      () => of.out('2026-10'),
+      () => of.back('2026-10'),
+    ]) {
+      const first = heldOpen(database, of.id, (tx) => holdExports(tx))
+
+      await first.open
+
+      let answered = false
+      const second = send().finally(() => {
+        answered = true
+      })
+
+      // Let go also where the wait fails, so that no transaction stays open.
+      try {
+        await untilWaiting(admin, second)
+        // Without a lock nobody waits, and the answer is there.
+        expect(answered).toBe(false)
+      } finally {
+        first.release()
+      }
+
+      await first.done
+      await second
+    }
+  })
+
   it('is not taken back once its month is too long ago to go out again', async () => {
     const of = await business({ from: '2025-11-01' })
 

@@ -141,7 +141,8 @@ const settings = [
     key: 'feiertage',
     to: '/einstellungen/feiertage',
     title: 'Feiertage',
-    about: 'Das Bundesland und die örtlichen Feiertage, nach denen Urlaub und Zeitkonto zählen.',
+    about:
+      'Das Bundesland und die örtlichen Feiertage, nach denen Urlaub, Zeitkonto und Lohn zählen.',
     icon: CalendarMinus,
     right: 'settings.read',
   },
