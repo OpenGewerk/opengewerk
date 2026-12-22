@@ -464,6 +464,9 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   das Laden, bleiben die Formulare unter „Steuern“ mit dem zuletzt geladenen Stand und der Eingabe stehen, und ein Hinweis
   darüber bietet an, es noch einmal zu versuchen. Bis das gelingt, sind sie gesperrt, denn jemand anderes kann inzwischen
   etwas geändert haben, das ein Speichern aus dem alten Stand wieder ablöste.
+- Bleibt „Steuern“ über den Jahreswechsel offen, springt das Formular für die Sondervorauszahlung von einem Jahr weg, das
+  sich nicht mehr eintragen lässt (#347). Warum: Es prüfte den getippten Betrag sonst an den Voranmeldungen eines anderen
+  Jahres.
 - Einen Tag, den es nicht gibt, etwa den 30. Februar, lehnt der Server jetzt auch beim Beginn einer Einstellung, in den
   Abwesenheiten der Plantafel, beim Eingang einer Kündigung am Wartungsvertrag und bei der Grundlage für Erinnerungen
   mit einem Satz ab, und einen 13. Monat auch bei den ausgenommenen Tagen einer Terminserie (#1362). Warum: Statt des

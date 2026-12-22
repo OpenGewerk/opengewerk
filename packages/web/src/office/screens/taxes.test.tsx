@@ -1282,6 +1282,19 @@ describe('the VAT return in advance', () => {
       expect(year()).toBe('2027')
     })
 
+    it('goes by no year any more that is over for good, where it stays open over New Year', async () => {
+      itIs('2027-01-20')
+
+      const { section, field, enter } = await open(now.slice(0, 2))
+
+      await enter('950')
+      expect(field().value).toBe('950')
+      itIs('2028-01-03')
+      await readAnew(now.slice(0, 2).map((each) => ({ ...each, note: 'Bescheid vom 03.01.2028' })))
+      expect(section.queryByLabelText(/^Sondervorauszahlung 2026/)).toBeNull()
+      expect(field(2027).value).toBe('')
+    })
+
     it('keeps what was entered where it is refused', async () => {
       const { person, choice, enter, field, save, saying } = await open()
 
