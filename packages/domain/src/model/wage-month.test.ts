@@ -599,6 +599,12 @@ describe('the days away', () => {
       work(...times, { siteId })
     const hours = (visits: readonly SiteVisit[], ...entries: Parameters<typeof away>[0]) =>
       away(entries, [], {}, visits).map((each) => [each.on, each.minutes, each.allowanceCents])
+    const paid = (visits: readonly SiteVisit[], ...entries: Parameters<typeof away>[0]) =>
+      away(entries, [], { awayDayCents: 2_000 }, visits).map((each) => [
+        each.on,
+        each.paidCents,
+        each.taxFreeCents,
+      ])
     const late = at('s-1', ['2026-10-06', '18:00'], ['2026-10-07', '00:00'])
     const after = [
       at('s-2', ['2026-10-07', '00:00'], ['2026-10-07', '03:00']),
@@ -609,6 +615,8 @@ describe('the days away', () => {
     // and the second one where the three months at the place of the first are over.
     expect(hours([], late, ...after)).toEqual([['2026-10-06', 540, 1_400]])
     expect(hours(there('2026-07-06', 14, 3), late, ...after)).toEqual([['2026-10-07', 540, 1_400]])
+    // Paid the same for either, it is the one free of tax as well.
+    expect(paid(there('2026-07-06', 14, 3), late, ...after)).toEqual([['2026-10-07', 2_000, 1_400]])
     // Over on the day it counts for, though not yet on the day it was.
     expect(
       hours(
@@ -631,6 +639,11 @@ describe('the days away', () => {
     expect(hours(since, ...shifts('s-1'))).toEqual([
       ['2026-10-06', 570, 0],
       ['2026-10-07', 570, 0],
+    ])
+    // Where the business pays for each of the two, neither is given up for the allowance.
+    expect(paid(since, ...shifts('s-2'))).toEqual([
+      ['2026-10-06', 2_000, 0],
+      ['2026-10-07', 2_000, 0],
     ])
   })
 

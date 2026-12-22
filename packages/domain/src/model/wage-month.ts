@@ -629,6 +629,8 @@ interface Counting {
   readonly on: IsoDate | null
   /** Whether the part at the end of the day counts for the day it is on. */
   readonly own: boolean
+  /** What the business pays for its days. */
+  readonly paid: number
   readonly granted: number
   readonly days: number
   readonly owns: number
@@ -636,9 +638,9 @@ interface Counting {
 }
 
 /**
- * The day each part of a stretch over midnight counts for, so that most days
- * with an allowance come out, and of those ways the one with most days away: a
- * day has the whole of the stretches with their greater part on it, or else what
+ * The day each part of a stretch over midnight counts for, so that nobody loses
+ * what the business pays for a day; of those ways the one with most days that
+ * have an allowance, and then the one with most days away: a day has the whole of the stretches with their greater part on it, or else what
  * is on itself, never some of both, and no part counts for two. Where both ways
  * bring as many days, the greater part decides, as the law has it.
  */
@@ -646,6 +648,7 @@ function daysOfParts(
   parts: readonly AwayPart[],
   nightsAway: ReadonlySet<IsoDate>,
   enoughOn: (on: IsoDate) => number,
+  paidOn: (on: IsoDate) => number,
 ): {
   readonly countsOn: (part: AwayPart) => IsoDate
   readonly byItself: (on: IsoDate) => boolean
@@ -709,12 +712,15 @@ function daysOfParts(
     return ways.find((way) => way.granted) ?? ways[0] ?? null
   }
   const better = (left: Counting, right: Counting) =>
-    (right.granted - left.granted || right.days - left.days || left.owns - right.owns) > 0
+    (right.paid - left.paid ||
+      right.granted - left.granted ||
+      right.days - left.days ||
+      left.owns - right.owns) > 0
       ? right
       : left
   // One for each of what may become of the part at the last midnight looked at.
   let ways: readonly Counting[] = [
-    { on: null, own: false, granted: 0, days: 0, owns: 0, before: null },
+    { on: null, own: false, paid: 0, granted: 0, days: 0, owns: 0, before: null },
   ]
 
   for (const on of [
@@ -728,6 +734,8 @@ function daysOfParts(
           return {
             on,
             own,
+            // Beside a night away every way has the day, so what is added there decides nothing.
+            paid: before.paid + (way === null ? 0 : paidOn(on)),
             granted: before.granted + (way?.granted === true ? 1 : 0),
             days: before.days + (way === null ? 0 : 1),
             owns: before.owns + (own ? 1 : 0),
@@ -764,8 +772,9 @@ function daysOfParts(
  * A day that has more than eight hours of its own is one away all the same,
  * whatever of it belongs to such a stretch: the tax office takes either way of
  * counting (example 31 of its letter of 25 November 2020). No time counts for
- * two days, and of the ways to count, the one with the most days that have an
- * allowance is taken, then the one with the most days.
+ * two days, and of the ways to count, the one the business pays most for is
+ * taken, then the one with the most days that have an allowance, then the one
+ * with the most days.
  *
  * Where the business is the first place of work of the person (section 9 (4)
  * EStG, set for each person), the time there is no time away (section 9 (4a)
@@ -896,7 +905,12 @@ export function awayDaysOf(
     }
   }
 
-  const { countsOn, byItself } = daysOfParts(parts, nightsAway, enoughOn)
+  const { countsOn, byItself } = daysOfParts(
+    parts,
+    nightsAway,
+    enoughOn,
+    (on) => policyOn(on).awayDayCents,
+  )
 
   for (const part of parts) {
     const on = countsOn(part)
