@@ -49,8 +49,8 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   Änderungsprotokoll da, etwa weil alle Monate einer Akte ohne Zugang zurückgenommen sind, gehen seine Werte erst mit
   dem Namen (#1352). Fällt in einem
   übergebenen Monat eine Abwesenheit weg, nennt die Seite den Tag, denn die Datei für Lohn und Gehalt kann ihn im
-  Kalender nicht leeren. Ein Feiertag in einer Krankheit steht dort als „Krank am Feiertag“, sonst hätte die Krankheit
-  eine Lücke. Haben zwei Personen die Seite „Lohnabrechnung“ offen, lehnt der Server ab, was eine Änderung am
+  Kalender nicht leeren. Ein Feiertag in einer Krankheit steht dort als „Krank am Feiertag“, bei Gehalt ohne Stunden,
+  sonst hätte die Krankheit eine Lücke oder die Kanzlei sähe den Feiertag nicht. Haben zwei Personen die Seite „Lohnabrechnung“ offen, lehnt der Server ab, was eine Änderung am
   Lohnprogramm zurücksetzen würde. Die Dateien von DATEV nennen je Lohnart nur die Stunden; hat ein Zuschlag zwei Sätze oder
   zwei steuerfreie Anteile oder teilen sich zwei Zuschläge eine Lohnart, sagt es die Seite, und die CSV-Tabelle nennt
   beides je Zeile. Ein Nachtrag rundet so wie die Datei des Monats, damit beide zusammen aufgehen. Krankheitstage
@@ -77,8 +77,9 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   bleibt, dass ihr Nachtrag erst mehr als ein Jahr nach dem Beginn ihres Monats hinausginge. Die
   Migration 0203 bringt fünf Tabellen. Werden die Daten eines Mitarbeiters nach dem Löschkonzept gelöscht, verschwinden auch
   zurückgenommene Monate, Auszahlungen und Übernachtungen aus dem Änderungsprotokoll. Der vorgeschlagene Zweck der
-  Mitarbeiterakte im Verzeichnis der Verarbeitungstätigkeiten nennt jetzt den Lohn; wer den alten unverändert bestätigt
-  hatte, bestätigt ihn unter „Einstellungen, Datenschutz“ bitte neu.
+  Mitarbeiterakte im Verzeichnis der Verarbeitungstätigkeiten nennt jetzt den Lohn und die vorgeschlagene Rechtsgrundlage
+  § 147 AO, nach dem die Lohnzeilen aufbewahrt werden; wer einen der beiden Texte in der alten Fassung unverändert
+  bestätigt hatte, bestätigt ihn unter „Einstellungen, Datenschutz“ bitte neu.
 - Lohnvorbereitung: Zuschläge, Auslöse und Verpflegung aus der Zeiterfassung (#347). Unter „Lohnvorbereitung“ stehen
   für jeden Monat und jeden Mitarbeiter die Stunden mit Nacht-, Sonntags-, Feiertags- und Notdienstzuschlag und die
   Tage auswärts, dazu jeweils, was davon steuerfrei bleibt. Bisher musste das Büro sie aus den Arbeitszeiten
@@ -91,7 +92,8 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   nicht als Abwesenheit, samt einer Pause direkt davor oder danach. Die Auslöse ohne Übernachtung gibt es wie die Pauschale erst ab mehr als acht Stunden
   auswärts, und fällt ein Feiertag auf einen Sonntag, zählt der höhere der beiden Zuschläge. Ob es am 24. und am 31. Dezember ab 14 Uhr
   den Satz für Weihnachten und für Feiertage gibt, sagt der Betrieb mit einem Häkchen, denn Feiertage sind beide nicht. Ein übergebener Monat behält die Angabe von seiner Übergabe, wie das Gehalt. Eine Schicht über Mitternacht zählt für die drei Tage in der Woche an einem Ort an beiden
-  Tagen. Einschränkungen:
+  Tagen. Für die Pauschale zählt sie ohne Übernachtung an dem Tag, auf den der größere Teil fällt; hat der andere Tag
+  allein mehr als acht Stunden auswärts, zählt er ebenso, und keine Stunde zählt doppelt. Einschränkungen:
   Örtliche Feiertage des Betriebs zählen im ganzen eigenen Bundesland, auch wo sie nicht gelten. Für Tage im Ausland
   und für die Rückreise von dort nennt OpenGewerk keine Pauschale. Den Stundenlohn kennt OpenGewerk nicht, die Grenzen dafür prüft die
   Lohnabrechnung. Stellt der Betrieb das Essen, kürzt sie auch die Pauschale. Fachlich abgenommen ist das Regelpaket
@@ -478,6 +480,7 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   Warum: Es behielt „Ja“, und wer danach nur den Betrag berichtigte, trug die Verlängerung wieder ein.
 - Während dieses Formular speichert, sind seine Felder gesperrt, bis der neue Stand geladen ist, auch wenn die Verbindung
   dazwischen abbricht, und eine Auswahl bleibt jetzt auch dann stehen, wenn jemand anderes den Betrag berichtigt (#1364).
+  Ersetzt der getippte Betrag dabei den eines anderen, steht es vor dem Speichern da.
   Warum: Was in dieser Zeit eingegeben wurde, verschwand mit der Antwort des Servers, ohne gespeichert zu sein. Scheitert
   das Laden, bleiben die Formulare unter „Steuern“ mit dem zuletzt geladenen Stand und der Eingabe stehen, und ein Hinweis
   darüber bietet an, es noch einmal zu versuchen.

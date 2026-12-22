@@ -32,6 +32,7 @@ import {
 } from '../../session/bank.js'
 import { incomingInvoicesKey, paymentProposal } from '../../session/incoming-invoices.js'
 import { openItems } from '../../session/open-items.js'
+import { FromBefore, missing } from '../from-before.js'
 import { incomingChanged } from './incoming-invoices.js'
 import { openItemsKey, paymentsChanged } from './open-items.js'
 import { sentenceOf } from './received-invoices.js'
@@ -88,7 +89,7 @@ export function BankScreen() {
     queryFn: () => bank(show, page),
     enabled: mayRead,
   })
-  const view = mayRead ? asked.data : undefined
+  const view = mayRead && !missing(asked) ? asked.data : undefined
 
   async function takeIn(files: readonly File[]) {
     setReading(true)
@@ -176,12 +177,16 @@ export function BankScreen() {
       ) : view === undefined ? (
         <Empty>{sentenceOf(asked.error)}</Empty>
       ) : view.total === 0 ? (
-        <Empty>
-          Noch kein Umsatz. Die Bank bietet den Kontoauszug im Format CAMT zum Herunterladen an, als
-          XML oder als ZIP.
-        </Empty>
+        <>
+          <FromBefore asked={asked} />
+          <Empty>
+            Noch kein Umsatz. Die Bank bietet den Kontoauszug im Format CAMT zum Herunterladen an,
+            als XML oder als ZIP.
+          </Empty>
+        </>
       ) : (
         <>
+          <FromBefore asked={asked} />
           {view.chart !== null ? null : (
             <NoteBox tone="waiting">
               Gebucht wird erst, wenn der Betrieb seinen Kontenrahmen gewählt hat. Das geht unter{' '}
