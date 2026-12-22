@@ -501,8 +501,8 @@ describe('a change to how somebody is paid', () => {
     // its change is told under the kinds of pay of then.
     await of.call('put', '/payroll/settings', 204, { ...numbers, wageTypes: { work: 440 } })
     expect((await of.month('2026-11')).gaps).toEqual([])
-    await of.call('put', '/payroll/settings', 204, { ...numbers })
     await of.out('2026-11')
+    await of.call('put', '/payroll/settings', 204, { ...numbers })
 
     expect(
       (await of.file('2026-11', 'LODAS_17_2026-11.txt')).filter((row) => row.startsWith('2;01.')),

@@ -26,6 +26,7 @@ import {
   setPayout,
   withdrawPayroll,
 } from '../../session/payroll.js'
+import { FromBefore, missing } from '../from-before.js'
 import { sentenceOf } from './received-invoices.js'
 
 /**
@@ -118,12 +119,17 @@ export function PayrollPanel({ month }: { readonly month: string }) {
       <h2 id="payroll" className="m-0 text-[17px] font-semibold">
         An die Lohnabrechnung
       </h2>
-      {asked.isPending ? (
-        <p className="m-0 text-[13px] text-ink-muted">Wird geladen.</p>
-      ) : asked.isError ? (
-        <NoteBox tone="waiting">{sentenceOf(asked.error)}</NoteBox>
+      {asked.data === undefined || missing(asked) ? (
+        asked.isError ? (
+          <NoteBox tone="waiting">{sentenceOf(asked.error)}</NoteBox>
+        ) : (
+          <p className="m-0 text-[13px] text-ink-muted">Wird geladen.</p>
+        )
       ) : (
-        <MonthOut key={month} view={asked.data} />
+        <>
+          <FromBefore asked={asked} />
+          <MonthOut key={month} view={asked.data} />
+        </>
       )}
     </section>
   )

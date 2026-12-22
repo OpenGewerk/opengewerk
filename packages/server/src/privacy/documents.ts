@@ -1,6 +1,6 @@
 import {
   berlinClock,
-  confirmedPurpose,
+  confirmedTexts,
   coreDeadlineKinds,
   type DeletionSettings,
   describeDeletion,
@@ -84,8 +84,7 @@ export async function recordInputsOf(tx: TenantTransaction): Promise<ProcessingR
     // A row of an activity the application no longer knows stays out of the record.
     if (isProcessingActivity(row.activity)) {
       activities[row.activity] = {
-        purpose: confirmedPurpose(row.activity, row.purpose),
-        legalBasis: row.legalBasis,
+        ...confirmedTexts(row.activity, row),
         recipients: row.recipients,
       }
     }

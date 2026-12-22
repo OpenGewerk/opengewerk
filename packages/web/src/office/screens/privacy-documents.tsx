@@ -1,4 +1,5 @@
 import {
+  isActivityConfirmed,
   type PrivacyDocumentKind,
   privacyDocumentTitles,
   type PrivacyDocumentsSummary,
@@ -398,10 +399,10 @@ function ControllerPanel({ record }: { readonly record: ProcessingRecordView }) 
 }
 
 function stateOf(activity: ProcessingActivityView) {
-  return activity.purpose === null ? (
-    <Status tone="waiting">Vorschlag</Status>
-  ) : (
+  return isActivityConfirmed(activity) ? (
     <Status tone="done">Bestätigt</Status>
+  ) : (
+    <Status tone="waiting">Vorschlag</Status>
   )
 }
 
@@ -414,7 +415,7 @@ function ActivitiesTable({
   readonly leads: boolean
   readonly onEdit: (activity: ProcessingActivityView) => void
 }) {
-  const confirmed = activities.filter((activity) => activity.purpose !== null).length
+  const confirmed = activities.filter(isActivityConfirmed).length
   // Offered only to whoever leads the business: the column, each row and each card ask.
   const edit = (activity: ProcessingActivityView) => (
     <Button
@@ -557,7 +558,7 @@ function ActivityDialog({
           required
           starred
           value={legalBasis}
-          {...(activity.purpose === null || restored
+          {...(!isActivityConfirmed(activity) || restored
             ? { hint: 'Vorschlag der Anwendung. Mit dem Speichern gilt er als bestätigt.' }
             : {})}
           onChange={(event) => {

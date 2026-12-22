@@ -16,6 +16,7 @@ import { Check } from 'lucide-react'
 import { type FormEvent, useState } from 'react'
 
 import { useMay } from '../../app/queries.js'
+import { readAnew } from '../../app/read-anew.js'
 import {
   payrollKey,
   type PayrollMember,
@@ -25,6 +26,7 @@ import {
   savePayrollSettings,
 } from '../../session/payroll.js'
 import { wagesKey } from '../../session/wages.js'
+import { FromBefore, missing } from '../from-before.js'
 import { sentenceOf } from './received-invoices.js'
 
 /**
@@ -133,11 +135,13 @@ function ProgramForm({ setup }: { readonly setup: PayrollSetup }) {
       setSaved(true)
     } catch (error) {
       setProblem(sentenceOf(error))
-    } finally {
-      setBusy(false)
-      // Refused as well: what somebody else set is shown, and the next try goes by it.
-      void queries.invalidateQueries({ queryKey: payrollKey }).catch(() => undefined)
     }
+
+    // Refused as well: what somebody else set is shown, and the next try goes
+    // by it. Locked until then, for a value typed back meanwhile looks like one
+    // nobody touched.
+    await readAnew(queries, payrollKey)
+    setBusy(false)
   }
 
   const change = (set: (value: string) => void) => (event: { target: { value: string } }) => {
@@ -283,18 +287,17 @@ function PersonRow({ person }: { readonly person: PayrollMember }) {
       await savePayrollPerson(person.personId, changed)
       setKept((was) => (was === kept ? now : was))
       setSaved(true)
-      void queries.invalidateQueries({ queryKey: payrollKey }).catch(() => undefined)
-      // The first place of work changes the days away of the month as well.
-      void queries.invalidateQueries({ queryKey: wagesKey }).catch(() => undefined)
     } catch (error) {
       // An answer that got lost says nothing of what the server has now: these are sent again.
       setKept((was) =>
         Object.fromEntries(Object.entries(was).filter(([name]) => !Object.hasOwn(changed, name))),
       )
       setProblem(sentenceOf(error))
-    } finally {
-      setBusy(false)
     }
+
+    // The first place of work changes the days away of the month as well.
+    await readAnew(queries, payrollKey, wagesKey)
+    setBusy(false)
   }
 
   return (
@@ -369,12 +372,13 @@ export function PayrollSettingsScreen() {
         Die Nummern nennt die Steuerkanzlei oder das Lohnbüro. Eine Lohnart braucht nur, was im
         Betrieb vorkommt. Übergeben wird jeder Monat unter „Lohnvorbereitung“.
       </SettingsText>
-      {asked.isPending ? (
-        <SettingsText muted>Wird geladen.</SettingsText>
-      ) : asked.isError ? (
-        <SettingsText muted>{sentenceOf(asked.error)}</SettingsText>
+      {asked.data === undefined || missing(asked) ? (
+        <SettingsText muted>
+          {asked.isError ? sentenceOf(asked.error) : 'Wird geladen.'}
+        </SettingsText>
       ) : (
         <>
+          <FromBefore asked={asked} />
           <ProgramForm setup={asked.data} />
           {asked.data.people.length === 0 ? null : (
             <Panel title="Mitarbeiter" roomy>

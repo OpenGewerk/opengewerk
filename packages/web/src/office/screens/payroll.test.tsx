@@ -413,6 +413,29 @@ describe('overtime', () => {
     expect(field).toHaveProperty('value', '')
   })
 
+  it('keeps the hours typed where the month does not load anew', async () => {
+    shown(<PayrollPanel month="2026-11" />)
+
+    const user = userEvent.setup()
+    const field = await screen.findByLabelText('Überstunden von Jonas Monteur auszahlen')
+    const answered = globalThis.fetch
+
+    await user.type(field, '4:30')
+    vi.stubGlobal('fetch', () => Promise.reject(new TypeError('Failed to fetch')))
+    await act(() => client.invalidateQueries())
+
+    const again = await screen.findByRole('button', { name: 'Noch einmal laden' })
+
+    expect(field).toHaveProperty('value', '4:30')
+    vi.stubGlobal('fetch', answered)
+    await user.click(again)
+    await waitFor(() => {
+      expect(screen.queryByRole('button', { name: 'Noch einmal laden' })).toBeNull()
+    })
+    expect(screen.getByLabelText('Überstunden von Jonas Monteur auszahlen')).toBe(field)
+    expect(field).toHaveProperty('value', '4:30')
+  })
+
   it('waits for the connection where it goes once the hours are kept', async () => {
     shown(<PayrollPanel month="2026-11" />)
 
@@ -889,6 +912,63 @@ describe('the numbers of the payroll program', () => {
         seen: now,
       })
     })
+  })
+
+  it('keep what is typed where they do not load anew', async () => {
+    shown(<PayrollSettingsScreen />)
+
+    const user = userEvent.setup()
+    const adviser = await screen.findByLabelText<HTMLInputElement>('Beraternummer')
+
+    await user.clear(adviser)
+    await user.type(adviser, '4711')
+    vi.stubGlobal('fetch', () => Promise.reject(new TypeError('Failed to fetch')))
+    await act(() => client.invalidateQueries())
+    expect(await screen.findByRole('button', { name: 'Noch einmal laden' })).toBeTruthy()
+    expect(screen.getByLabelText('Beraternummer')).toBe(adviser)
+    expect(adviser.value).toBe('4711')
+  })
+
+  it.each([
+    ['numbers of the business', 0, 'Beraternummer', '28547'],
+    ['ones of a person', 1, 'Personalnummer', ''],
+  ] as const)('stay locked with the %s until what stands is read', async (_, form, label, was) => {
+    shown(<PayrollSettingsScreen />)
+
+    const user = userEvent.setup()
+    const field = await screen.findByLabelText<HTMLInputElement>(label)
+    const answered = globalThis.fetch
+    let read = () => undefined as void
+
+    expect(field.value).toBe(was)
+    await user.clear(field)
+    await user.type(field, '4711')
+    // It arrives, and the answer with it gets lost.
+    lost = true
+    answers.set('/payroll/settings', {
+      settings: { ...setup.settings, ...(form === 0 && { adviserNumber: 4_711 }) },
+      people: setup.people.map((each) => ({
+        ...each,
+        ...(form === 1 && { personnelNumber: 4_711 }),
+      })),
+    })
+    vi.stubGlobal('fetch', async (path: string, init?: RequestInit) => {
+      if ((init?.method ?? 'GET') === 'GET') {
+        await new Promise<void>((resolve) => {
+          read = resolve
+        })
+      }
+
+      return answered(path, init)
+    })
+    await user.click(screen.getAllByRole('button', { name: 'Speichern' })[form] as HTMLElement)
+    expect((await screen.findByRole('alert')).textContent).toContain('Verbindung')
+    expect(field.disabled).toBe(true)
+    read()
+    await waitFor(() => {
+      expect(field.disabled).toBe(false)
+    })
+    expect(field.value).toBe('4711')
   })
 
   it('take a number for the one it was saved as, also written with a zero in front', async () => {
