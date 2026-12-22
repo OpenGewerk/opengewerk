@@ -279,12 +279,24 @@ describe('the wages of a month', () => {
     await call('put', `/wages/people/${jonas}/nights/2028-01-01`, 422)
     await call('put', `/wages/people/${jonas}/nights/2025-01-01`, 204)
     await call('delete', `/wages/people/${jonas}/nights/2025-01-01`, 204)
+    // An answer alone would not say that the night is gone.
+    const nights = async () =>
+      (
+        await admin.query<{ night: string }>(
+          'select night_of::text as night from nights_away where person_id = $1 and night_of = any($2) order by 1',
+          [jonas, ['2025-01-01', '2026-11-20']],
+        )
+      ).rows.map((row) => row.night)
+
+    expect(await nights()).toEqual([])
     // Who has left spends no night away for the business any more; up to that day it counts.
     await admin.query("update people set left_on = '2026-11-20' where id = $1", [jonas])
     await call('put', `/wages/people/${jonas}/nights/2026-11-21`, 422)
     await call('put', `/wages/people/${jonas}/nights/2026-11-20`, 204)
+    expect(await nights()).toEqual(['2026-11-20'])
     await admin.query("update people set left_on = '2026-11-19' where id = $1", [jonas])
     await call('delete', `/wages/people/${jonas}/nights/2026-11-20`, 204)
+    expect(await nights()).toEqual([])
     await admin.query('update people set left_on = null where id = $1', [jonas])
     // Nor before the first day; one entered before that was put right can go.
     await admin.query("update people set joined_on = '2026-11-20' where id = $1", [jonas])
@@ -292,6 +304,7 @@ describe('the wages of a month', () => {
     await call('put', `/wages/people/${jonas}/nights/2026-11-20`, 204)
     await admin.query("update people set joined_on = '2026-11-21' where id = $1", [jonas])
     await call('delete', `/wages/people/${jonas}/nights/2026-11-20`, 204)
+    expect(await nights()).toEqual([])
     await admin.query('update people set joined_on = null where id = $1', [jonas])
 
     for (const [key, value] of [
@@ -501,6 +514,25 @@ describe('a holiday', () => {
       ['night', 2_500],
       ['night_late', 2_500],
       ['high_holiday', 10_000],
+    ])
+  })
+
+  it('and the afternoons of the eves are paid like that only from the day the business says so', async () => {
+    const eves = async (of: string) =>
+      (await month(of)).person?.supplements
+        .filter((each) => ['holiday', 'high_holiday'].includes(String(each.kind)))
+        .map((each) => [each.kind, each.minutes])
+
+    // From noon to four, paid from two on; the night of Christmas Day stands there already.
+    for (const on of ['2027-12-24', '2027-12-31']) {
+      await recorded('jonas', `${on} 12:00`, `${on} 16:00`)
+    }
+
+    expect(await eves('2027-12')).toEqual([['high_holiday', 240]])
+    await set('wage.eves', 1, '2027-12-25')
+    expect(await eves('2027-12')).toEqual([
+      ['holiday', 120],
+      ['high_holiday', 240],
     ])
   })
 })

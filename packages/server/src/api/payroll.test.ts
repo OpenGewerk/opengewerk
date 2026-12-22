@@ -296,6 +296,11 @@ describe('a month', () => {
     expect(sentence(await call('post', '/payroll/months/2026-12/export', 422))).toContain(
       'läuft noch',
     )
+    // Not begun yet, nothing is worked out for it; the one that runs is shown.
+    expect(sentence(await call('get', '/payroll/months/2027-01', 422))).toContain(
+      'noch nicht begonnen',
+    )
+    expect((await month('2026-12')).blocked).toContain('läuft noch')
     // Long over, and perhaps deleted already.
     expect(sentence(await call('post', '/payroll/months/2024-12/export', 422))).toContain(
       'zu lange her',

@@ -500,6 +500,8 @@ export async function setPayrollPerson(
 export interface PayrollMonthPerson extends PayrollMember {
   /** Where the account of time stands at the end of the month, or null without one. */
   readonly balanceMinutes: number | null
+  /** Where it stands by now, with every payout: hours taken off since are gone from it. */
+  readonly balanceNowMinutes: number | null
   readonly payoutMinutes: number
   readonly lines: readonly PayrollLine[]
   /** What changed in months that went out before, told with this one. */
@@ -552,7 +554,8 @@ const lineOf = (row: Kept & { readonly kind: PayrollLine['kind'] }): PayrollLine
   count: row.count,
 })
 
-type WorkedOut = PayrollMonthPerson & Pick<PayrollPerson, 'corrections' | 'withoutAgreedHours'>
+type WorkedOut = Omit<PayrollMonthPerson, 'balanceNowMinutes'> &
+  Pick<PayrollPerson, 'corrections' | 'withoutAgreedHours'>
 
 interface Worked {
   readonly view: PayrollMonth
@@ -568,7 +571,11 @@ interface Worked {
   readonly firstWorkplaceIn: (personId: string, of: string) => boolean
 }
 
-/** The time of a month that belongs to no file, or to one that had left before it, by its account. */
+/**
+ * The time of a month that belongs to no file, or to one that had left before
+ * it, by its account. A file deleted since has it where the month went out
+ * with the person: nobody makes another one for it.
+ */
 async function timeWithoutFile(
   tx: TenantTransaction,
   days: { readonly from: IsoDate; readonly to: IsoDate },
@@ -581,8 +588,13 @@ async function timeWithoutFile(
        and not exists (select 1 from time_entries c
                         where c.tenant_id = t.tenant_id and c.corrects_entry_id = t.id)
        and not exists (select 1 from people p
-                        where p.tenant_id = t.tenant_id and p.user_id = t.user_id and p.deleted_at is null
-                          and (p.left_on is null or p.left_on >= ${days.from}))
+                        where p.tenant_id = t.tenant_id and p.user_id = t.user_id
+                          and case when p.deleted_at is null
+                                then p.left_on is null or p.left_on >= ${days.from}
+                                else exists (select 1 from payroll_lines l
+                                              where l.tenant_id = p.tenant_id and l.person_id = p.id
+                                                and l.for_month = ${days.from})
+                              end)
      group by t.user_id
      order by t.user_id`)
 
@@ -592,6 +604,14 @@ async function timeWithoutFile(
 /** A month as it stands: as it went out, or worked out from what is recorded now. */
 async function workedOut(tx: TenantTransaction, month: string, today: IsoDate): Promise<Worked> {
   const days = daysOfMonth(month)
+
+  // The account of time would be worked out for everybody, day by day up to there.
+  if (days.from > today) {
+    throw new PayrollRefused(
+      'Dieser Monat hat noch nicht begonnen. Übergeben wird er, wenn er vorbei ist.',
+    )
+  }
+
   const [last] = await tx.select().from(payrollExports).orderBy(desc(payrollExports.month)).limit(1)
   // Its own handover and those before it, however many came after: what went
   // out with it was told against them, a year kept for an audit included.
@@ -641,6 +661,8 @@ async function workedOut(tx: TenantTransaction, month: string, today: IsoDate): 
   }
 
   const found: WorkedOut[] = []
+  // Beside what the month says, and no part of its version: it changes with every entry of today.
+  const standsNow = new Map<string, number>()
 
   for (const member of members) {
     const account = await accountOfFile(
@@ -800,6 +822,10 @@ async function workedOut(tx: TenantTransaction, month: string, today: IsoDate): 
             .filter((each) => each.personId === member.personId && each.month <= days.from)
             .reduce((sum, each) => sum + each.minutes, 0)
 
+    if (balance !== null) {
+      standsNow.set(member.personId, account.balanceMinutes)
+    }
+
     const lines =
       own === undefined
         ? linesFor(month)
@@ -949,6 +975,7 @@ async function workedOut(tx: TenantTransaction, month: string, today: IsoDate): 
             },
       people: listed.map(({ withoutAgreedHours: _, ...each }) => ({
         ...each,
+        balanceNowMinutes: standsNow.get(each.personId) ?? null,
         corrections: each.corrections.map(({ month: of, lines }) => ({ month: of, lines })),
       })),
     },

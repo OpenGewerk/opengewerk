@@ -40,6 +40,7 @@ interface Line {
 interface Person {
   name: string
   balanceMinutes: number | null
+  balanceNowMinutes: number | null
   payoutMinutes: number
   lines: Line[]
   corrections: { month: string; lines: Line[] }[]
@@ -172,7 +173,7 @@ async function business(
         client.release()
       }
     },
-    /** Leaves the file as the run of the deletion concept does. */
+    /** Leaves the file as the run of the deletion concept does: empty, and still of its account. */
     async fileGone() {
       const client = await admin.connect()
 
@@ -185,7 +186,7 @@ async function business(
         }
 
         await client.query(
-          'update people set user_id = null, joined_on = null, left_on = null, deleted_at = now() where id = $1',
+          'update people set joined_on = null, left_on = null, deleted_at = now() where id = $1',
           [person],
         )
         await client.query('commit')
@@ -1016,6 +1017,39 @@ describe('a payout of all there is, out of a month that went out', () => {
   })
 })
 
+describe('the account by now', () => {
+  it('stands beside that of the month, and is no part of what goes out', async () => {
+    const of = await business({ from: '2026-10-26' })
+
+    for (const on of ['26', '27', '28', '29', '30']) {
+      await of.worked(`2026-10-${on} 07:00`, `2026-10-${on} 17:00`)
+    }
+
+    const before = await of.month('2026-10')
+    const now = async () =>
+      (
+        await of.call(
+          'get',
+          `/time-account?userId=jonas-${of.id.slice(-12)}&from=2026-12-01&to=2026-12-08`,
+          200,
+        )
+      )['balanceMinutes']
+
+    // Every day since was to be worked, and none is recorded.
+    expect(before.person?.balanceMinutes).toBe(600)
+    expect(before.person?.balanceNowMinutes).toBe(await now())
+    expect(before.person?.balanceNowMinutes).toBeLessThan(0)
+
+    await of.worked('2026-12-08 07:00', '2026-12-08 15:00')
+
+    const after = await of.month('2026-10')
+
+    expect(after.person?.balanceNowMinutes).toBe((before.person?.balanceNowMinutes ?? 0) + 480)
+    // Somebody records time all day: that holds up no handover of October.
+    expect(after.version).toBe(before.version)
+  })
+})
+
 describe('a payout of somebody without an access any more', () => {
   it('is only taken back', async () => {
     const of = await business({ from: '2026-10-26' })
@@ -1033,6 +1067,7 @@ describe('a payout of somebody without an access any more', () => {
     await admin.query('update people set user_id = null where id = $1', [of.person])
     expect((await of.month('2026-10')).person).toMatchObject({
       balanceMinutes: null,
+      balanceNowMinutes: null,
       payoutMinutes: 120,
     })
     await payout(60, 120, 422)
@@ -1141,6 +1176,21 @@ describe('the hours', () => {
     // In the month somebody leaves, the file has the time.
     expect((await of.month('2026-10')).unfiled).toEqual([])
     expect(short((await of.month('2026-10')).person?.lines)).toEqual([['work', null, 480, 0]])
+  })
+
+  it('of a file deleted since are named only where the month went out without it', async () => {
+    const of = await business()
+
+    await of.worked('2026-10-06 08:00', '2026-10-06 16:00')
+    await of.worked('2026-11-10 08:00', '2026-11-10 16:00')
+    await of.out('2026-10')
+    await of.fileGone()
+
+    expect(await of.month('2026-10')).toMatchObject({
+      unfiled: [],
+      people: [{ lines: [{ kind: 'work' }] }],
+    })
+    expect((await of.month('2026-11')).unfiled).toEqual([{ name: 'Jonas Monteur', minutes: 480 }])
   })
 
   it('agreed with somebody without an access go out as well, and they have no account', async () => {

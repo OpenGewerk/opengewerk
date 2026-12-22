@@ -260,7 +260,7 @@ function MonthOut({ view }: { readonly view: PayrollMonth }) {
               ? `${monthLabel(view.month)} wird so festgehalten, wie er jetzt ist, und die Datei für die Lohnabrechnung steht bereit. Was sich danach ändert, ${
                   view.changesTold ? 'kommt als Nachtrag in den nächsten Monat.' : toldNoMore
                 }`
-              : `Nur sinnvoll, solange die Datei für ${monthLabel(view.month)} noch niemand eingelesen hat. Danach lässt sich der Monat neu übergeben.`}
+              : `Nur sinnvoll, solange die Datei für ${monthLabel(view.month)} noch niemand eingelesen hat. Hat die Kanzlei sie schon, bitte ihr sagen, dass sie nicht mehr gilt. Danach lässt sich der Monat neu übergeben.`}
           </p>
           {problem === null ? null : (
             <p role="alert" className="m-0 text-body font-semibold text-conflict">
@@ -352,6 +352,11 @@ function Payout({
   const [problem, setProblem] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const left = balanceText(person.balanceMinutes ?? 0)
+  // The limit is the end of the month. What was taken off since is said, not refused.
+  const lessNow =
+    person.balanceNowMinutes !== null && person.balanceNowMinutes < (person.balanceMinutes ?? 0)
+      ? balanceText(person.balanceNowMinutes)
+      : null
 
   if ((person.balanceMinutes ?? 0) <= 0 && person.payoutMinutes === 0) {
     return <p className="m-0 text-[13px] text-ink-muted">{`Zeitkonto zum Monatsende ${left}`}</p>
@@ -412,7 +417,9 @@ function Payout({
       <p className="m-0 text-[13px] text-ink-muted">
         {person.balanceMinutes === null
           ? 'Ein Zeitkonto gibt es hier nicht mehr, die Auszahlung lässt sich nur zurücknehmen.'
-          : `Auf dem Zeitkonto bleiben ${left}`}
+          : lessNow === null
+            ? `Auf dem Zeitkonto bleiben ${left}`
+            : `Auf dem Zeitkonto bleiben zum Monatsende ${left}, bis gestern sind es nur noch ${lessNow}`}
       </p>
       {problem === null ? null : (
         <p role="alert" className="m-0 w-full text-[13px] font-semibold text-conflict">

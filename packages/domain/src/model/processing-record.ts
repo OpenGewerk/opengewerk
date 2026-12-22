@@ -190,7 +190,7 @@ export const processingActivities = [
     deletion:
       'Krankheit zwölf Monate nach ihrem letzten Tag, ihre Tage in den Lohnzeilen eines übergebenen Monats mit deren Jahr; Urlaub, Übernachtungen, ausgezahlte Überstunden und Lohnzeilen samt der Personalnummer darin mit den Arbeitszeiten ihres Jahres, die Akte mit ihrer Personalnummer drei Jahre nach dem Ende des Austrittsjahres',
     purpose:
-      'Das Beschäftigungsverhältnis führen, Qualifikationen nachhalten, Urlaub und Krankheit erfassen',
+      'Das Beschäftigungsverhältnis führen, Qualifikationen nachhalten, Urlaub und Krankheit erfassen, den Lohn vorbereiten und an die Lohnabrechnung übergeben',
     legalBasis:
       'Art. 6 Abs. 1 Buchst. b und c DSGVO; für Krankheiten Art. 9 Abs. 2 Buchst. b DSGVO',
     uses: 'staff',
