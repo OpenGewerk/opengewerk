@@ -5,7 +5,6 @@ import {
   type TenantId,
   type TenantParameterKey,
   tenantParameterKeys,
-  tenantParameterUnits,
 } from '@opengewerk/domain'
 import { Database, ParameterError, type TenantTransaction } from '@opengewerk/platform-server'
 
@@ -59,9 +58,7 @@ function asWanted(body: unknown): Wanted {
   const note = fields['note']
 
   if (!Number.isInteger(value)) {
-    throw new BadRequestException(
-      `Der Wert muss eine ganze Zahl sein, gezählt in ${tenantParameterUnits[key]}.`,
-    )
+    throw new BadRequestException('Der Wert muss eine ganze Zahl sein.')
   }
 
   // What the value has to be for this setting is asked where it is stored

@@ -615,8 +615,8 @@ describe('the days away', () => {
     expect(allowed([], [], work(['2026-10-25', '01:00'], ['2026-10-26', '00:00']))).toEqual([
       ['2026-10-25', 1_400],
     ])
-    // Two days that count as one make no whole one.
-    expect(allowed([], [], work(['2026-10-06', '06:00'], ['2026-10-07', '07:30']))).toEqual([
+    // Nor has a shift over midnight that ends before its 24 hours are full.
+    expect(allowed([], [], work(['2026-10-06', '06:00'], ['2026-10-07', '05:30']))).toEqual([
       ['2026-10-06', 1_400],
     ])
     // Half of it where the three months are over is no time away.
@@ -628,6 +628,60 @@ describe('the days away', () => {
         work(['2026-10-07', '12:00'], ['2026-10-08', '06:00'], { siteId: 's-1' }),
       ),
     ).toEqual([['2026-10-07', 1_400]])
+  })
+
+  it('give the whole allowance to a shift over midnight of 24 hours, for the one day it counts', () => {
+    const allowed = (
+      visits: readonly SiteVisit[],
+      nights: readonly string[],
+      ...entries: Parameters<typeof away>[0]
+    ) => away(entries, nights, {}, visits).map((each) => [each.on, each.allowanceCents])
+    const long = work(['2026-10-06', '06:00'], ['2026-10-07', '07:30'])
+
+    expect(allowed([], [], long)).toEqual([['2026-10-06', 2_800]])
+    expect(allowed([], [], work(['2026-10-06', '16:00'], ['2026-10-07', '16:00']))).toEqual([
+      ['2026-10-07', 2_800],
+    ])
+    // Beside a night away before it, too, but not with the night in the middle of it.
+    expect(allowed([], ['2026-10-05'], long)).toEqual([
+      ['2026-10-05', 1_400],
+      ['2026-10-06', 2_800],
+    ])
+    expect(allowed([], ['2026-10-06'], long)).toEqual([
+      ['2026-10-06', 1_400],
+      ['2026-10-07', 1_400],
+    ])
+    // Either day has more than eight hours by itself: two small ones, no hour twice.
+    expect(allowed([], [], work(['2026-10-06', '06:00'], ['2026-10-07', '12:00']))).toEqual([
+      ['2026-10-06', 1_400],
+      ['2026-10-07', 1_400],
+    ])
+    // At a place whose three months are over some of it is no time away.
+    expect(
+      allowed(
+        there('2026-07-06', 14, 3),
+        [],
+        work(['2026-10-06', '06:00'], ['2026-10-07', '04:00'], { siteId: 's-2' }),
+        work(['2026-10-07', '04:00'], ['2026-10-07', '07:30'], { siteId: 's-1' }),
+      ),
+    ).toEqual([['2026-10-06', 1_400]])
+    // Two such shifts are two whole days, and no third small one in between.
+    expect(allowed([], [], long, work(['2026-10-07', '20:00'], ['2026-10-08', '20:30']))).toEqual([
+      ['2026-10-06', 2_800],
+      ['2026-10-08', 2_800],
+    ])
+  })
+
+  it('give no whole allowance to 24 hours with some of them at the business', () => {
+    const entries = [
+      work(['2026-10-06', '06:00'], ['2026-10-06', '12:00']),
+      work(['2026-10-06', '12:00'], ['2026-10-06', '13:00'], { jobId: null, siteId: null }),
+      work(['2026-10-06', '13:00'], ['2026-10-07', '07:30']),
+    ]
+
+    expect(away(entries, [], {}, []).map((each) => [each.on, each.allowanceCents])).toEqual([
+      ['2026-10-06', 1_400],
+    ])
   })
 
   it('count shift after shift so that most days have an allowance, the three months in mind', () => {

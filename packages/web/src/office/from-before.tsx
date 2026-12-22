@@ -3,8 +3,7 @@ import { NoteBox } from '@opengewerk/platform-web/office'
 import { isRefusedForGood } from '@opengewerk/platform-web/sync'
 import type { UseQueryResult } from '@tanstack/react-query'
 import { TriangleAlert } from 'lucide-react'
-import { useLayoutEffect, useRef, useState } from 'react'
-import type { ReactNode } from 'react'
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react'
 
 /**
  * Whether a screen has nothing to show of what it asked for: it never came, or
@@ -42,6 +41,27 @@ export function FromBefore({
       setLeft(document.activeElement)
     }
   }
+
+  // Whoever clicks somewhere else meanwhile left the field, also where nothing
+  // there takes the focus. Not whoever only scrolls with a finger, and a click
+  // into a locked field is none to a browser.
+  useEffect(() => {
+    if (!failed) {
+      return
+    }
+
+    const went = (event: Event) => {
+      if (!(event.target instanceof Node && notice.current?.contains(event.target))) {
+        setLeft(null)
+      }
+    }
+
+    document.addEventListener('click', went)
+
+    return () => {
+      document.removeEventListener('click', went)
+    }
+  }, [failed])
 
   useLayoutEffect(() => {
     if (!(left instanceof HTMLElement)) {

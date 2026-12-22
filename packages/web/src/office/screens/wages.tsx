@@ -387,6 +387,23 @@ export function nightsBetween(from: string, until: string): readonly IsoDate[] |
   return nights
 }
 
+/** Which of the nights just entered stand in another month, not on the page of this one. */
+function elsewhereOf(nights: readonly IsoDate[], earliest: IsoDate, month: string): string | null {
+  const others = nights
+    .filter((night) => night < earliest || night.slice(0, 7) > month)
+    .map((night) => night.slice(0, 7))
+
+  return others.length === 0
+    ? null
+    : `Eingetragen, auch ${[...new Set(others)]
+        .map((other) => {
+          const count = others.filter((each) => each === other).length
+
+          return `${count === 1 ? 'eine Nacht' : `${String(count)} Nächte`} im ${monthLabel(other)}`
+        })
+        .join(' und ')}.`
+}
+
 /** Enters the nights of a job away: the office knows them, the recorded time does not. */
 function EnterNights({
   people,
@@ -401,9 +418,11 @@ function EnterNights({
   const [person, setPerson] = useState('')
   const [from, setFrom] = useState('')
   const [until, setUntil] = useState('')
+  const [entered, setEntered] = useState<string | null>(null)
 
   async function add(event: FormEvent) {
     event.preventDefault()
+    setEntered(null)
 
     const nights = nightsBetween(from, until)
 
@@ -421,12 +440,14 @@ function EnterNights({
     } else if (!busy && (await change(person, nights, true))) {
       setFrom('')
       setUntil('')
+      setEntered(elsewhereOf(nights, earliest, month))
     }
   }
 
   const typed = (set: (value: string) => void) => (value: string) => {
     set(value)
     say(null)
+    setEntered(null)
   }
 
   return (
@@ -472,6 +493,11 @@ function EnterNights({
         </Button>
       </form>
       <Problem text={problem} />
+      {entered === null ? null : (
+        <p role="status" className="m-0 mt-2 text-[13px] text-done">
+          {entered}
+        </p>
+      )}
     </Panel>
   )
 }
