@@ -172,8 +172,8 @@ function MonthOut({ view }: { readonly view: PayrollMonth }) {
   // By the person. Kept here, for a month read anew may leave nothing to pay
   // out, or may not name the person any more, and the reason is said all the same.
   const [failures, setFailures] = useState<Readonly<Record<string, Failure>>>({})
-  const paidOutTo = (id: string) =>
-    view.people.find((each) => each.personId === id)?.payoutMinutes ?? 0
+  // Of somebody the month does not name any more nobody knows.
+  const paidOutTo = (id: string) => view.people.find((each) => each.personId === id)?.payoutMinutes
   const { exported } = view
   const open = exported === null ? view.blocked === null : exported.payable
   const mayBePaid = (id: string) =>

@@ -803,6 +803,17 @@ describe('the days away', () => {
 
         return super.has(value)
       }
+
+      // Gone through from the start is as many as there are.
+      override values() {
+        asked += this.size
+
+        return super.values()
+      }
+
+      override [Symbol.iterator]() {
+        return this.values()
+      }
     }
 
     const nights = new Counted(

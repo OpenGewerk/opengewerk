@@ -1187,10 +1187,12 @@ nächste Update kommt, desto weniger ist davon betroffen. Für einen übergebene
 den es trifft, gilt die gespeicherte Datei, und OpenGewerk rechnet seine Nachträge
 falsch oder gar nicht: Was sich an ihm noch ändert, gehört unmittelbar an die Kanzlei.
 
-Zum Schluss die neuen Dateien mit den gespeicherten vergleichen. Was damals als
-Nachtrag in einem späteren Monat stand, steht jetzt im Monat selbst; in der Summe
-muss je Person dasselbe herauskommen. Tut es das nicht, zuerst mit der Kanzlei
-klären, was sie eingelesen hat.
+Nach der letzten erneuten Übergabe, und bevor etwas Neues eingetragen wird, die neuen
+Dateien mit den gespeicherten vergleichen. Was damals als Nachtrag in einem späteren
+Monat stand, etwa eine nachgereichte Krankmeldung, kann jetzt im Monat selbst stehen,
+und einzelne Dateien weichen dann ab. Gleich sein muss je Person und Lohnart die Summe
+für jeden Monat, seine Nachträge in allen Dateien mitgezählt. Ist sie es nicht, zuerst
+mit der Kanzlei klären, was sie eingelesen hat.
 
 Zurück geht es in dieser Reihenfolge: zuerst die neue Fassung anhalten,
 

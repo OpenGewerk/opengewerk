@@ -178,26 +178,26 @@ function writtenLines(
       ...person.corrections.map((correction) => ({
         salaried: correction.salaried,
         types: typesOf(settings, correction),
-        // Where a day off changed, Lohn und Gehalt takes all the days of the month anew.
+        // Where a day off changed, Lohn und Gehalt takes all the days of the month
+        // anew, and none that is no day off any more.
         lines:
           settings.program === 'lohn_und_gehalt' &&
           correction.lines.some((own) => calendarKeys[own.kind] !== undefined)
-            ? [...correction.lines, ...correction.now.filter((own) => calendarKeys[own.kind])]
+            ? [
+                ...correction.lines.filter((own) => calendarKeys[own.kind] === undefined),
+                ...correction.now.filter((own) => calendarKeys[own.kind] !== undefined),
+              ]
             : correction.lines,
       })),
     ])
-    .flatMap(({ salaried, types, lines }) => {
-      // As the files write it: the calendar of Lohn und Gehalt has each day for itself, the
-      // rest is one sum of a kind, and two shares that cancel each other out leave none.
-      const byDay = (own: PayrollLine) =>
-        settings.program === 'lohn_und_gehalt' && calendarKeys[own.kind] !== undefined
-
-      return [...lines.filter(byDay), ...sumsOf(lines.filter((own) => !byDay(own)))]
+    .flatMap(({ salaried, types, lines }) =>
+      // One sum of a kind, as the files write it: two shares that cancel each other out leave none.
+      sumsOf(lines)
         .filter(
           (own) => needsWageType(salaried, own.kind) && (own.minutes !== 0 || own.cents !== 0),
         )
-        .map(({ kind }) => ({ kind, wageType: types[kind] }))
-    })
+        .map(({ kind }) => ({ kind, wageType: types[kind] })),
+    )
 }
 
 /**
