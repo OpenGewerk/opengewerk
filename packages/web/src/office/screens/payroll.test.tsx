@@ -445,6 +445,35 @@ describe('overtime', () => {
     ])
   })
 
+  it('says nothing of a failure where the month was read with it before', async () => {
+    let lose = () => {}
+
+    held = new Promise((_, reject) => {
+      lose = () => {
+        reject(new TypeError('Failed to fetch'))
+      }
+    })
+    shown(<PayrollPanel month="2026-11" />)
+
+    const user = userEvent.setup()
+    const field = await screen.findByLabelText('Überstunden von Jonas Monteur auszahlen')
+
+    await user.type(field, '4:30')
+    await user.click(screen.getByRole('button', { name: 'Übernehmen' }))
+    answers.set('/payroll/months/2026-11', {
+      ...open,
+      people: open.people.map((each) => ({ ...each, payoutMinutes: 270, balanceMinutes: 30 })),
+    })
+    await act(() => client.invalidateQueries())
+    await screen.findByText(/^Auf dem Zeitkonto bleiben .*0:30/)
+    lose()
+    await waitFor(() => {
+      expect(field).toHaveProperty('disabled', false)
+    })
+    expect(field).toHaveProperty('value', '4:30')
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
   it('is still paid out, or put right, of a month that went out, as a change with the next', async () => {
     answers.set('/payroll/months/2026-11', {
       ...open,

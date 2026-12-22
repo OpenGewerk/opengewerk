@@ -359,7 +359,11 @@ function Payout({
   const queries = useQueryClient()
   const [stands, setStands] = useState(person.payoutMinutes)
   const [typed, setTyped] = useState(paidOutText(stands))
-  const [problem, setProblem] = useState<string | null>(null)
+  // With what was to be kept: once that stands it had arrived, and only the answer got lost.
+  const [failed, setFailed] = useState<{
+    readonly wanted: number | null
+    readonly why: string
+  } | null>(null)
   const [busy, setBusy] = useState(false)
   const wanted = typed.trim() === '' ? 0 : typedMinutes(typed)
 
@@ -367,13 +371,9 @@ function Payout({
   if (stands !== person.payoutMinutes) {
     setStands(person.payoutMinutes)
     setTyped(paidOutText(person.payoutMinutes))
-
-    // It had arrived, only the answer to it got lost.
-    if (wanted === person.payoutMinutes) {
-      setProblem(null)
-    }
   }
 
+  const problem = failed === null || failed.wanted === person.payoutMinutes ? null : failed.why
   const left = balanceText(person.balanceMinutes ?? 0)
 
   if ((person.balanceMinutes ?? 0) <= 0 && person.payoutMinutes === 0) {
@@ -384,18 +384,18 @@ function Payout({
     event.preventDefault()
 
     if (wanted === null) {
-      setProblem('Bitte Stunden eintragen, etwa 12:30 oder 12,5.')
+      setFailed({ wanted, why: 'Bitte Stunden eintragen, etwa 12:30 oder 12,5.' })
 
       return
     }
 
     setBusy(true)
-    setProblem(null)
+    setFailed(null)
 
     try {
       await setPayout(month, person.personId, wanted, person.payoutMinutes)
     } catch (error) {
-      setProblem(sentenceOf(error))
+      setFailed({ wanted, why: sentenceOf(error) })
     }
 
     // The field waits for the month read anew, which shows the value kept, so
@@ -424,7 +424,7 @@ function Payout({
           disabled={busy}
           onChange={(event) => {
             setTyped(event.target.value)
-            setProblem(null)
+            setFailed(null)
           }}
         />
       </div>
