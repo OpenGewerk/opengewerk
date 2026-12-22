@@ -95,7 +95,8 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   auswärts, und fällt ein Feiertag auf einen Sonntag, zählt der höhere der beiden Zuschläge. Ob es am 24. und am 31. Dezember ab 14 Uhr
   den Satz für Weihnachten und für Feiertage gibt, sagt der Betrieb mit einem Häkchen, denn Feiertage sind beide nicht. Ein übergebener Monat behält die Angabe von seiner Übergabe, wie das Gehalt. Eine Schicht über Mitternacht zählt für die drei Tage in der Woche an einem Ort an beiden
   Tagen. Für die Pauschale zählt sie ohne Übernachtung an dem Tag, auf den der größere Teil fällt; hat der andere Tag
-  allein mehr als acht Stunden auswärts, zählt er ebenso, und keine Stunde zählt doppelt. Einschränkungen:
+  allein mehr als acht Stunden auswärts, zählt er ebenso, und keine Stunde zählt doppelt. Ab 24 Stunden am Stück sind es
+  28 € auch ohne Übernachtung. Einschränkungen:
   Örtliche Feiertage des Betriebs zählen im ganzen eigenen Bundesland, auch wo sie nicht gelten. Für Tage im Ausland
   und für die Rückreise von dort nennt OpenGewerk keine Pauschale. Den Stundenlohn kennt OpenGewerk nicht, die Grenzen dafür prüft die
   Lohnabrechnung. Stellt der Betrieb das Essen, kürzt sie auch die Pauschale. Fachlich abgenommen ist das Regelpaket
@@ -489,8 +490,9 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   etwas geändert haben, das ein Speichern aus dem alten Stand wieder ablöste. Wer gerade in einem Feld steht, landet
   solange im Hinweis und danach wieder im Feld, auch ohne Maus.
 - Bleibt „Steuern“ über den Jahreswechsel offen, springt das Formular für die Sondervorauszahlung von einem Jahr weg, das
-  sich nicht mehr eintragen lässt (#1348). Warum: Es prüfte den getippten Betrag sonst an den Voranmeldungen eines anderen
-  Jahres.
+  sich nicht mehr eintragen lässt (#1348). Ein dafür getippter Betrag bleibt stehen, und das Formular speichert erst, wenn
+  das Feld leer ist. Warum: Es prüfte den Betrag sonst an den Voranmeldungen eines anderen Jahres oder ließe ihn weg,
+  während es die Dauerfristverlängerung daneben speichert.
 - Einen Tag, den es nicht gibt, etwa den 30. Februar, lehnt der Server jetzt auch beim Beginn einer Einstellung, in den
   Abwesenheiten der Plantafel, beim Eingang einer Kündigung am Wartungsvertrag und bei der Grundlage für Erinnerungen
   mit einem Satz ab, und einen 13. Monat auch bei den ausgenommenen Tagen einer Terminserie (#1362). Warum: Statt des

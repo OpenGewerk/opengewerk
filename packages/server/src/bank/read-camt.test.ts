@@ -331,5 +331,9 @@ describe('a file that is none', () => {
     expect(() =>
       readStatements(bytes(camtStatement(iban, [came]).replace('>1190.00<', '>1.190,00<'))),
     ).toThrow(/ohne lesbaren Betrag/)
+    // With a sign of its own beside its side, it would come in as what went out.
+    expect(() =>
+      readStatements(bytes(camtStatement(iban, [came]).replace('>1190.00<', '>-1190.00<'))),
+    ).toThrow(/ohne lesbaren Betrag/)
   })
 })

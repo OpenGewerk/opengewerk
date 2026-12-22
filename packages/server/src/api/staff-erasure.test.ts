@@ -339,6 +339,8 @@ async function untilWaiting(
   event?: string,
   statement?: string,
   stop?: () => boolean,
+  /** How many have to wait. */
+  enough = 1,
 ): Promise<void> {
   for (let tries = 0; tries < 200; tries += 1) {
     // Raced against work that may end first: then nobody waits for the
@@ -363,7 +365,7 @@ async function untilWaiting(
             [event, `%${statement ?? ''}%`, holder],
           )
 
-    if (waiting > 0) {
+    if (waiting >= enough) {
       return
     }
 
@@ -2311,13 +2313,27 @@ describe('what of the staff is due (#846)', () => {
       .set('x-test-identity', owner)
       .send({ personnelNumber: 4_712 })
       .then((answer) => answer)
+    const paid = http()
+      .put(`/payroll/months/${String(thisYear - 1)}-12/people/${dennis.person}/payout`)
+      .set('x-test-identity', owner)
+      .send({ minutes: 60, seen: 0 })
+      .then((answer) => answer)
 
-    await untilWaiting(stopped.holder()).finally(stopped.release)
+    await untilWaiting(stopped.holder(), undefined, undefined, undefined, 2).finally(
+      stopped.release,
+    )
     expect((await asked).status).toBe(201)
-    expect(refusal(await changed)).toBe('Diese Person gibt es hier nicht.')
-    expect(
-      await count('select count(*) as n from payroll_people where person_id = $1', [dennis.person]),
-    ).toBe(0)
+
+    for (const answer of [await changed, await paid]) {
+      expect(refusal(answer)).toBe('Diese Person gibt es hier nicht.')
+    }
+
+    for (const table of ['payroll_people', 'overtime_payouts']) {
+      expect(
+        await count(`select count(*) as n from ${table} where person_id = $1`, [dennis.person]),
+        table,
+      ).toBe(0)
+    }
   })
 
   it('refuses what is not due, and deletes none of those asked for', async () => {
