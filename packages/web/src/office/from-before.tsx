@@ -20,7 +20,8 @@ export function FromBefore({
   readonly asked: Pick<UseQueryResult, 'isError' | 'isFetching' | 'refetch'>
 }) {
   return asked.isError ? (
-    <div role="status">
+    // It stays in sight: a form far down that waits for it says nothing itself.
+    <div role="status" className="sticky top-[calc(var(--sticky-top)+8px)] z-10">
       <NoteBox
         tone="waiting"
         icon={TriangleAlert}
