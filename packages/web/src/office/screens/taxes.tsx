@@ -448,6 +448,10 @@ function VatReturnSection({
   // year, its last return sets the amount off all the same.
   const amount = paid !== null ? euros(paid) : missing ? 'noch nicht eingetragen' : null
   const prepaid = amount === null ? null : `Sondervorauszahlung ${String(thisYear)}: ${amount}.`
+  // Not by the extension: a change of it by somebody else would take along what was typed.
+  const extensionForm = `extension-${latestPeriod(prepayment)?.id ?? ''}`
+  // The form something was changed in stays, also where the list comes late and offers none.
+  const [changedForm, setChangedForm] = useState<string | null>(null)
 
   return (
     <Panel title="Umsatzsteuer-Voranmeldung">
@@ -490,7 +494,8 @@ function VatReturnSection({
               now={now}
               stands={latest?.value ?? null}
             />
-            {months === 1 ||
+            {changedForm === extensionForm ||
+            months === 1 ||
             months === 3 ||
             latest?.value === 1 ||
             latest?.value === 3 ||
@@ -500,14 +505,16 @@ function VatReturnSection({
               prepayment,
             ) ? (
               <ExtensionForm
-                // Not by the extension: a change of it by somebody else would take along what was typed.
-                key={`extension-${latestPeriod(prepayment)?.id ?? ''}`}
+                key={extensionForm}
                 monthly={monthly}
                 rhythm={rhythm}
                 extension={extension}
                 prepayment={prepayment}
                 listings={listings}
                 now={now}
+                onChanged={() => {
+                  setChangedForm(extensionForm)
+                }}
               />
             ) : null}
           </>
@@ -627,6 +634,7 @@ function ExtensionForm({
   prepayment,
   listings,
   now,
+  onChanged,
 }: {
   readonly monthly: boolean
   readonly rhythm: readonly ParameterPeriod[]
@@ -634,6 +642,7 @@ function ExtensionForm({
   readonly prepayment: readonly ParameterPeriod[]
   readonly listings: { readonly thisYear: Listing; readonly lastYear: Listing }
   readonly now: IsoDate
+  readonly onChanged: () => void
 }) {
   const extended = latestPeriod(extension)?.value === 1
   const thisYear = Number(now.slice(0, 4))
@@ -757,6 +766,7 @@ function ExtensionForm({
   return (
     <form
       className="flex flex-col gap-[11px] border-t border-row pt-[11px]"
+      onChange={onChanged}
       onSubmit={(event) => {
         event.preventDefault()
 

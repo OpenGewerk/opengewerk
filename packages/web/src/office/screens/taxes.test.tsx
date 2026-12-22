@@ -1658,6 +1658,50 @@ describe('the VAT return in advance', () => {
     expect(section.queryByText(none)).toBeNull()
   })
 
+  it('keeps the form an amount was typed in, also where the list leaves nothing to enter', async () => {
+    itIs('2026-11-10')
+    signedInAs('owner')
+    serverSays('GET', '/settings/parameters', [
+      { ...period('vat_return.months', 3), validUntil: '2026-08-14' },
+      { ...period('vat_return.months', 1, '2026-08-15'), validUntil: '2026-10-31' },
+      period('vat_return.months', 0, '2026-11-01'),
+      { ...period('vat_return.extension', 1, '2026-07-01'), validUntil: '2026-08-31' },
+      period('vat_return.extension', 0, '2026-09-01'),
+    ])
+    quarterHandedIn()
+
+    let arrive = () => {}
+
+    late.set(
+      'GET /vat-returns?year=2026',
+      new Promise((resolve) => {
+        arrive = resolve
+      }),
+    )
+    render(inQueries(<TaxScreen />))
+    await screen.findByRole('region', { name })
+
+    const section = within(region(name))
+
+    await userEvent.setup().type(await section.findByLabelText(/^Sondervorauszahlung 2026/), '950')
+    arrive()
+    expect(
+      await section.findByText(
+        'Für 2026 rechnet keine Voranmeldung eine Sondervorauszahlung an. Zum Speichern das Feld bitte leeren.',
+      ),
+    ).toBeTruthy()
+    expect(section.getByLabelText<HTMLInputElement>(/^Sondervorauszahlung 2026/).value).toBe('950')
+    cleanup()
+
+    // Untouched, there is nothing to keep, and no form for a business that hands in none.
+    render(inQueries(<TaxScreen />))
+    await screen.findByRole('region', { name })
+    await returnsRead(2026)
+    expect(
+      within(region(name)).queryByRole('button', { name: 'Dauerfristverlängerung speichern' }),
+    ).toBeNull()
+  })
+
   it('does not call one missing where no return of the year would set it off', async () => {
     itIs('2026-08-01')
     signedInAs('owner')
