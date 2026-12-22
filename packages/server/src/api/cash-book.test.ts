@@ -11,6 +11,7 @@ import type { Pool } from 'pg'
 import request from 'supertest'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
+import { type CamtEntry, camtStatement } from '../bank/test-camt.js'
 import { applicationDatabaseUrl, connect, resetToMigrated } from '../database/test-database.js'
 import { heldOpen, untilWaiting } from '../database/test-locks.js'
 import { todayInGermany } from '../today.js'
@@ -953,7 +954,9 @@ describe('cash noted at a job', () => {
     async (_, kind) => {
       const of = await business(`Elektro Fünfzehn ${kind} GmbH`)
       const progress = await invoice(of, 'progress_invoice')
-      const noted = await note(of, 'jonas', 30_000)
+      // For the refunds, long enough ago to be no neighbour of the cancellation.
+      const paidOn = kind === 'refunded' ? addDays(today, -12) : yesterday
+      const noted = await note(of, 'jonas', 30_000, `${paidOn}T13:10:00.000Z`)
 
       await http()
         .post(`/cash-notes/${noted.id}/taking`)
@@ -1009,13 +1012,56 @@ describe('cash noted at a job', () => {
         .send({ documentId: final.id, amountCents: 5_000, on: today })
         .expect(201)
 
-      // The rest of the credit paid back: that money left the bank.
-      if (kind === 'refunded') {
-        await http()
-          .post(`/payments/${paymentId}/refunds`)
-          .set('x-test-identity', of.office)
-          .send({ amountCents: 6_400, on: today })
+      // The rest of the credit paid back, in three: that money left the bank,
+      // and its statement says so of two by now.
+      const atTheBank = async () =>
+        (
+          (await http().get('/bank?show=all').set('x-test-identity', of.owner).expect(200))
+            .body as {
+            transactions: {
+              id: string
+              amountCents: number
+              openCents: number
+              links: { kind: string }[]
+              proposals: { kind: string; reason: string; recorded: { kind: string; id: string } }[]
+            }[]
+          }
+        ).transactions.toSorted((left, right) => left.amountCents - right.amountCents)
+
+      const statement = (entries: readonly CamtEntry[]) =>
+        http()
+          .post('/bank/statements')
+          .set('x-test-identity', of.owner)
+          .set('content-type', 'application/octet-stream')
+          .set('x-file-name', 'auszug.xml')
+          .send(Buffer.from(camtStatement('DE02120300000000202051', entries)))
           .expect(201)
+
+      if (kind === 'refunded') {
+        const refunds: string[] = []
+
+        for (const amountCents of [4_000, 1_400, 1_000]) {
+          const { body } = await http()
+            .post(`/payments/${paymentId}/refunds`)
+            .set('x-test-identity', of.office)
+            .send({ amountCents, on: today })
+            .expect(201)
+
+          refunds.push((body as { id: string }).id)
+        }
+
+        await statement([
+          { on: today, cents: -4_000, purpose: 'Rückzahlung eins' },
+          { on: today, cents: -1_400, purpose: 'Rückzahlung zwei' },
+        ])
+
+        for (const [index, { id }] of (await atTheBank()).entries()) {
+          await http()
+            .post(`/bank/transactions/${id}/links`)
+            .set('x-test-identity', of.owner)
+            .send({ kind: 'refund', id: refunds[index] })
+            .expect(204)
+        }
       }
 
       // The money went to the bank since: the cash holds nothing.
@@ -1127,6 +1173,37 @@ describe('cash noted at a job', () => {
 
       expect(Number(credit[0]?.cents)).toBe(kind === 'refunded' ? 23_600 : 30_000)
 
+      // It left the bank once: open again, it would be booked a second time by hand.
+      if (kind === 'refunded') {
+        expect(await atTheBank()).toMatchObject([
+          { amountCents: -4_000, openCents: 0, links: [{ kind: 'refund' }] },
+          { amountCents: -1_400, openCents: 0, links: [{ kind: 'refund' }] },
+        ])
+
+        // The statement with the third comes in after the cancellation, which
+        // recorded the refund anew on its own day.
+        await statement([
+          { on: addDays(today, -7), cents: -1_000, purpose: 'Rückzahlung drei' },
+          // Before the customer paid at all.
+          { on: addDays(today, -13), cents: -1_000, purpose: 'Etwas anderes' },
+        ])
+
+        const late = (await atTheBank()).filter((each) => each.amountCents === -1_000)
+
+        expect(late.map((each) => each.proposals.map(({ reason }) => reason)).toSorted()).toEqual([
+          [],
+          ['Schon gebucht, durch ein Storno neu erfasst, nur der Betrag passt, bitte prüfen'],
+        ])
+
+        const found = late.find((each) => each.proposals.length > 0)
+
+        await http()
+          .post(`/bank/transactions/${found?.id ?? ''}/links`)
+          .set('x-test-identity', of.owner)
+          .send({ kind: 'refund', id: found?.proposals[0]?.recorded.id })
+          .expect(204)
+      }
+
       // The payment in its place came in when the customer paid, which a
       // discount asks about later, and is booked today, with the reversal.
       const { rows: again } = await admin.query<{ received_on: string; booked_on: string }>(
@@ -1136,7 +1213,7 @@ describe('cash noted at a job', () => {
         [of.id],
       )
 
-      expect(again).toEqual([{ received_on: yesterday, booked_on: today }])
+      expect(again).toEqual([{ received_on: paidOn, booked_on: today }])
 
       // Its credit goes nowhere before the day it is booked from: set off on
       // the day it came in on, the set-off would stand before it.

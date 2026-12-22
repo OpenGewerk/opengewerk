@@ -90,6 +90,8 @@ let calls: { readonly method: string; readonly path: string; readonly body: unkn
 let answers: Map<string, unknown>
 // What is sent arrives, and its answer does not.
 let lost: boolean
+// What is sent is turned away, for somebody else was faster.
+let outrun: boolean
 // What is sent is not answered before this is.
 let held: Promise<void>
 
@@ -116,6 +118,7 @@ const sent = () => calls.filter((call) => call.method !== 'GET')
 beforeEach(() => {
   calls = []
   lost = false
+  outrun = false
   held = Promise.resolve()
   answers = new Map<string, unknown>([
     ['/payroll/months/2026-11', open],
@@ -133,6 +136,12 @@ beforeEach(() => {
 
     if (lost && method !== 'GET') {
       return Promise.reject(new TypeError('Failed to fetch'))
+    }
+
+    if (outrun && method !== 'GET') {
+      return Promise.resolve(
+        new Response(JSON.stringify({ message: 'Jemand anderes war schneller.' }), { status: 409 }),
+      )
     }
 
     const answer = method === 'GET' ? answers.get(path) : {}
@@ -757,6 +766,36 @@ describe('overtime', () => {
       expect(sent().map((call) => call.body)).toEqual([{ minutes: 120, seen: 90 }])
     })
   })
+
+  it('shows one set meanwhile instead of what is typed, and goes by it from then on', async () => {
+    const set = (payoutMinutes: number) => {
+      answers.set('/payroll/months/2026-11', {
+        ...open,
+        people: open.people.map((each) => ({ ...each, payoutMinutes })),
+      })
+    }
+
+    set(90)
+    shown(<PayrollPanel month="2026-11" />)
+
+    const user = userEvent.setup()
+    const field = await screen.findByLabelText('Überstunden von Jonas Monteur auszahlen')
+
+    await user.clear(field)
+    await user.type(field, '2')
+    // Read anew, as on the way back to the window.
+    set(45)
+    await act(() => client.invalidateQueries())
+    await waitFor(() => {
+      expect(field).toHaveProperty('value', '0:45')
+    })
+    await user.clear(field)
+    await user.type(field, '3')
+    await user.click(screen.getByRole('button', { name: 'Übernehmen' }))
+    await waitFor(() => {
+      expect(sent().map((call) => call.body)).toEqual([{ minutes: 180, seen: 45 }])
+    })
+  })
 })
 
 describe('the numbers of the payroll program', () => {
@@ -943,6 +982,7 @@ describe('the numbers of the payroll program', () => {
 
     const user = userEvent.setup()
     const adviser = await screen.findByLabelText<HTMLInputElement>('Beraternummer')
+    const answered = globalThis.fetch
 
     await user.clear(adviser)
     await user.type(adviser, '4711')
@@ -950,6 +990,21 @@ describe('the numbers of the payroll program', () => {
     await act(() => client.invalidateQueries())
     expect(await screen.findByRole('button', { name: 'Noch einmal laden' })).toBeTruthy()
     expect(screen.getByLabelText('Beraternummer')).toBe(adviser)
+    expect(adviser.value).toBe('4711')
+    expect(screen.getByText(/Ändern lässt es sich erst wieder, wenn er da ist\./)).toBeTruthy()
+
+    // Neither the numbers nor a person go out of what may be old by now.
+    const held = () =>
+      screen
+        .getAllByRole('button', { name: 'Speichern' })
+        .map((each) => each.closest('fieldset')?.disabled)
+
+    expect(held()).toEqual([true, true])
+    vi.stubGlobal('fetch', answered)
+    await user.click(screen.getByRole('button', { name: 'Noch einmal laden' }))
+    await waitFor(() => {
+      expect(held()).toEqual([false, false])
+    })
     expect(adviser.value).toBe('4711')
   })
 
@@ -1070,7 +1125,10 @@ describe('the numbers of the payroll program', () => {
     })
   })
 
-  it('are read anew after a refusal, so that the next try goes by what stands now', async () => {
+  it.each([
+    ['a refusal', 'outrun'],
+    ['an answer that got lost', 'lost'],
+  ])('are read anew after %s, so that the next try goes by what stands now', async (_, how) => {
     shown(<PayrollSettingsScreen />)
 
     const user = userEvent.setup()
@@ -1082,10 +1140,12 @@ describe('the numbers of the payroll program', () => {
     await user.type(await screen.findByLabelText('Urlaub'), '450')
     // Somebody else entered the number of the client before.
     answers.set('/payroll/settings', { ...setup, settings: now })
-    lost = true
+    lost = how === 'lost'
+    outrun = how === 'outrun'
     await save()
     await screen.findByRole('alert')
     lost = false
+    outrun = false
     await waitFor(() => {
       expect(screen.getByLabelText<HTMLInputElement>('Mandantennummer').value).toBe('17')
     })

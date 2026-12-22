@@ -362,6 +362,30 @@ describe('what is booked already', () => {
     ).toEqual(certain)
   })
 
+  it('is found by the day the money moved where a cancellation recorded it anew later', () => {
+    // The bank is of the 20th of November.
+    const told = (name: string | null, on: string, from?: string) =>
+      bankProposals(came(10_000, 'Danke', name), {
+        ...nothing,
+        recorded: [recorded('p-1', { on: on as IsoDate, ...(from && { from: from as IsoDate }) })],
+      }).map((each) => [each.exact, each.reason])
+
+    expect(told('Thomas Berg', '2026-12-04', '2026-11-20')).toEqual([
+      [true, 'Schon gebucht, Betrag passt, durch ein Storno neu erfasst'],
+    ])
+    expect(told(null, '2026-12-04', '2026-11-10')).toEqual([
+      [false, 'Schon gebucht, durch ein Storno neu erfasst, nur der Betrag passt, bitte prüfen'],
+    ])
+    // Near the day itself it is said as ever.
+    expect(told('Thomas Berg', '2026-11-22', '2026-11-10')).toEqual([
+      [true, 'Schon gebucht, Betrag und Tag passen'],
+    ])
+    expect(told('Thomas Berg', '2026-12-04')).toEqual([])
+    // Before the customer paid, nothing of it was paid back, nor after the day it is recorded on.
+    expect(told('Thomas Berg', '2026-12-04', '2026-11-21')).toEqual([])
+    expect(told('Thomas Berg', '2026-11-10', '2026-11-01')).toEqual([])
+  })
+
   it('stands behind the invoice of somebody else the bank names', () => {
     const order = (change: Partial<RecordedOnBank>, purpose: string, name: string | null = null) =>
       bankProposals(came(10_000, purpose, name), {

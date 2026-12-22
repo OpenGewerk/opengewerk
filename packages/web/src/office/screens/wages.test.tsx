@@ -195,6 +195,9 @@ describe('the wages of a month', () => {
     await waitFor(() => {
       expect(payrollReads()).toBeGreaterThan(read)
     })
+
+    const again = payrollReads()
+
     await user.click(
       await person.findByRole('button', { name: 'Übernachtung vom 10.11.2026 entfernen' }),
     )
@@ -202,6 +205,10 @@ describe('the wages of a month', () => {
       expect(sent('DELETE').map((call) => call.path)).toEqual([
         '/wages/people/p-1/nights/2026-11-10',
       ])
+    })
+    // One less changes it as well.
+    await waitFor(() => {
+      expect(payrollReads()).toBeGreaterThan(again)
     })
   })
 
@@ -805,6 +812,33 @@ describe('what the business pays on top', () => {
     await user.click(screen.getByRole('button', { name: 'Speichern' }))
     expect((await screen.findByRole('alert')).textContent).toContain('„Nacht von“')
     expect(sent('POST')).toEqual([])
+  })
+
+  it('changes nothing out of an old state, and keeps what is typed until it is read anew', async () => {
+    signedInAs(['settings.read', 'settings.write'])
+    shown(<WageSupplementsScreen />)
+
+    const user = userEvent.setup()
+    const night = await screen.findByLabelText<HTMLInputElement>('Nacht')
+    const held = () =>
+      screen.getByRole<HTMLButtonElement>('button', { name: 'Speichern' }).closest('fieldset')
+        ?.disabled
+    const answered = globalThis.fetch
+
+    await user.type(night, '25')
+    expect(held()).toBe(false)
+    vi.stubGlobal('fetch', () => Promise.reject(new TypeError('Failed to fetch')))
+    await act(() => client.invalidateQueries({ queryKey: ['parameters'] }))
+    expect(
+      await screen.findByText(/Ändern lässt es sich erst wieder, wenn er da ist\./),
+    ).toBeTruthy()
+    expect(held()).toBe(true)
+    vi.stubGlobal('fetch', answered)
+    await user.click(screen.getByRole('button', { name: 'Noch einmal laden' }))
+    await waitFor(() => {
+      expect(held()).toBe(false)
+    })
+    expect(night.value).toBe('25')
   })
 
   it('is read and not changed without the right', async () => {

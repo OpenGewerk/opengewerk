@@ -250,6 +250,8 @@ export interface BankView {
   readonly rules: readonly BankRule[]
   /** Null before the business chose its chart: then nothing can be booked. */
   readonly chart: Chart | null
+  /** Where its chart has the charges of the bank, which are booked by hand. */
+  readonly chargesAccount: string | null
 }
 
 /** A link, and whether it leads to a customer whose name is not to be shown any more. */
@@ -356,6 +358,12 @@ async function recordedSince(
     .select({
       id: paymentAllocations.id,
       on: paymentAllocations.allocatedOn,
+      // Of a payment in the place of one a cancellation took back that day
+      // (`rebookCashPayment`), which brought its refunds along.
+      from: sql<string | null>`case when exists (select 1 from payments gone
+        where gone.customer_id = ${payments.customerId} and gone.amount_cents = ${payments.amountCents}
+          and gone.received_on = ${payments.receivedOn} and gone.id <> ${payments.id}
+          and gone.reversed_on = ${paymentAllocations.allocatedOn}) then ${payments.receivedOn} end`,
       cents: paymentAllocations.amountCents,
       label: shownName,
       partner: payments.customerId,
@@ -429,6 +437,7 @@ async function recordedSince(
       kind: 'refund' as const,
       id: row.id,
       on: row.on as IsoDate,
+      ...(row.from !== null && { from: row.from as IsoDate }),
       amountCents: -row.cents,
       label: row.label,
       partner: row.partner,
@@ -569,6 +578,7 @@ export async function bankView(
     openTotal: Number(open?.n ?? 0),
     rules,
     chart,
+    chargesAccount: chart === null ? null : accountFor(chart, 'bank_charges', today).number,
     transactions: rows.map(({ booked, ...row }) => {
       const own = links.get(row.id) ?? []
       const openCents = row.ignored ? 0 : row.amountCents - Number(booked)
@@ -686,6 +696,38 @@ async function link(
     if (other !== undefined) {
       throw new BankRefused(settledElsewhere)
     }
+  }
+}
+
+/**
+ * Puts the transaction of a refund to the one recorded in its place, where its
+ * payment was recorded anew: the money left the bank once. Its link counts no
+ * more with the old payment, and the transaction would be open again.
+ */
+export async function carryRefundLink(
+  tx: TenantTransaction,
+  tenantId: TenantId,
+  allocationId: string,
+  inItsPlace: string,
+): Promise<void> {
+  const [settled] = await tx
+    .delete(bankLinks)
+    .where(eq(bankLinks.allocationId, allocationId as never))
+    .returning({
+      transactionId: bankLinks.transactionId,
+      amountCents: bankLinks.amountCents,
+      made: bankLinks.made,
+    })
+
+  if (settled !== undefined) {
+    await link(
+      tx,
+      tenantId,
+      settled.transactionId,
+      settled.amountCents,
+      { allocationId: inItsPlace },
+      settled.made,
+    )
   }
 }
 

@@ -106,7 +106,13 @@ async function month(of: string, who = owner) {
       name: string
       workMinutes: number
       supplements: { kind: string; minutes: number; taxFreeBasisPoints: number }[]
-      daysAway: { on: string; stay: string; allowanceCents: number; paidCents: number }[]
+      daysAway: {
+        on: string
+        stay: string
+        minutes: number
+        allowanceCents: number
+        paidCents: number
+      }[]
       nights: string[]
     }[]
   }
@@ -267,6 +273,38 @@ describe('the wages of a month', () => {
     expect((await month('2027-01')).person?.daysAway).toMatchObject([{ on: '2027-01-01' }])
   })
 
+  it('come to the same answer in both months for a shift over their turn', async () => {
+    // The 30th is one away beside the night before it, and needs none of its hours: those
+    // after midnight count for the 1st, which has more than eight with them.
+    await call('put', `/wages/people/${jonas}/nights/2026-11-29`, 204)
+    await recorded('jonas', '2026-11-30 19:00', '2026-12-01 04:00')
+    await recorded('jonas', '2026-12-01 12:00', '2026-12-01 17:00')
+
+    const inNovember = (await month('2026-11')).person
+    const inDecember = (await month('2026-12')).person
+
+    expect(inNovember?.nights).toContain('2026-11-29')
+    expect(inNovember?.daysAway.slice(-2)).toMatchObject([
+      { on: '2026-11-29', stay: 'edge', allowanceCents: 1_400 },
+      { on: '2026-11-30', stay: 'edge', allowanceCents: 1_400 },
+    ])
+    expect(inDecember?.daysAway[0]).toMatchObject({
+      on: '2026-12-01',
+      stay: 'none',
+      minutes: 540,
+      allowanceCents: 1_400,
+    })
+    // A night of the month before that is none of the 1st is not listed here.
+    expect(inDecember?.nights).not.toContain('2026-11-29')
+    await call('delete', `/wages/people/${jonas}/nights/2026-11-29`, 204)
+    // Without it the 30th needs them.
+    expect((await month('2026-11')).person?.daysAway.at(-1)).toMatchObject({
+      on: '2026-11-30',
+      minutes: 540,
+    })
+    expect((await month('2026-12')).person?.daysAway[0]?.on).not.toBe('2026-12-01')
+  })
+
   it('leave out a night after the last day or before the first, entered before that was said', async () => {
     const nights = ['2026-06-04', '2026-06-10', '2026-06-11']
     const june = async () => {
@@ -297,12 +335,15 @@ describe('the wages of a month', () => {
 
   it('wait for the deletion of a file, and leave no night behind it', async () => {
     const client = await admin.connect()
+    const pid = (await client.query<{ pid: number }>('select pg_backend_pid() as pid')).rows[0]?.pid
+    // Behind this deletion and no other session.
     const waiting = async () =>
       Number(
         (
           await admin.query<{ waiting: string }>(
             `select count(*) as waiting from pg_stat_activity
-              where wait_event_type = 'Lock' and datname = current_database()`,
+              where wait_event_type = 'Lock' and $1 = any(pg_blocking_pids(pid))`,
+            [pid],
           )
         ).rows[0]?.waiting,
       )
@@ -322,9 +363,13 @@ describe('the wages of a month', () => {
         await new Promise((resolve) => setTimeout(resolve, 20))
       }
 
+      // Answered by now, it looked past the row instead of waiting for it.
+      expect(answered).toBe(false)
       await client.query('commit')
       expect((await night)['message']).toBe('Diese Person gibt es hier nicht.')
     } finally {
+      // Nothing to take back once it is committed, and a lock left behind otherwise.
+      await client.query('rollback')
       client.release()
       await admin.query('update people set deleted_at = null where id = $1', [jonas])
       await admin.query("delete from nights_away where night_of = '2026-06-20'")
