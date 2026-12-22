@@ -1,5 +1,7 @@
 import type { IsoDate } from '@opengewerk/platform-domain'
 
+import { isCalendarDay } from './article.js'
+
 /**
  * Reminders of a due inspection or maintenance to the customer (#316,
  * Feature-Gliederung 3.7, decided on 27.09.2026).
@@ -235,7 +237,7 @@ export function reminderGroundProblem(
     return 'Diese Grundlage für Erinnerungen gibt es nicht.'
   }
 
-  if (typeof since !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(since)) {
+  if (!isCalendarDay(since)) {
     return 'Zur Grundlage für Erinnerungen gehört der Tag, seit dem sie gilt.'
   }
 

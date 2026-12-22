@@ -1,5 +1,6 @@
 import { BadRequestException, Body, Controller, Get, Post, Query } from '@nestjs/common'
 import {
+  isCalendarDay,
   type IsoDate,
   type TenantId,
   type TenantParameterKey,
@@ -19,8 +20,6 @@ import {
 import { RequiresPermission } from './authorization.js'
 import { CurrentIdentity, type RequestIdentity } from './identity.js'
 
-const isoDate = /^\d{4}-\d{2}-\d{2}$/
-
 /** The settings of the VAT return, which a filing reads under one lock. */
 const ofVatReturn = tenantParameterKeys.filter((key) => key.startsWith('vat_return.'))
 
@@ -33,11 +32,11 @@ function asKey(value: unknown): TenantParameterKey {
 }
 
 function asDate(value: unknown, what: string): IsoDate {
-  if (typeof value !== 'string' || !isoDate.test(value)) {
+  if (!isCalendarDay(value)) {
     throw new BadRequestException(`${what} muss ein Datum der Form 2026-01-01 sein.`)
   }
 
-  return value as IsoDate
+  return value
 }
 
 /** One setting as it was sent. */

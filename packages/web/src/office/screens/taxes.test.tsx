@@ -968,6 +968,10 @@ describe('the VAT return in advance', () => {
     await person.click(save)
     await new Promise((resolve) => setTimeout(resolve, 50))
     expect(calls.filter(({ method }) => method !== 'GET')).toEqual([])
+    // And shows again what still stands.
+    expect(section.getByLabelText<HTMLInputElement>(/^Sondervorauszahlung 2026/).value).toBe(
+      '900,00',
+    )
   })
 
   it('takes no amount while nobody knows whether a return of the year set one off', async () => {

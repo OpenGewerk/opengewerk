@@ -761,6 +761,11 @@ function ExtensionForm({
     if (changes.length > 0) {
       await setParametersTogether(changes)
     }
+
+    // Emptied, the field shows again what stands. A saved amount stays in it until the settings say it.
+    if (!entering) {
+      setEntered(null)
+    }
   })
 
   return (

@@ -178,6 +178,25 @@ describe('a setting a business makes', () => {
     expect(JSON.stringify(kept.body)).not.toContain('2031-01-01')
   })
 
+  it('refuses a day the calendar does not have, alone and together', async () => {
+    for (const from of ['2032-02-30', '2032-13-01']) {
+      const setting = { key: 'vat_return.extension', from, value: 1 }
+
+      for (const [path, body] of [
+        ['/settings/parameters', setting],
+        ['/settings/parameters/together', { settings: [setting] }],
+      ] as const) {
+        const refused = await http()
+          .post(path)
+          .set('x-test-identity', owner())
+          .send(body)
+          .expect(400)
+
+        expect(refused.body.message).toBe('Der Beginn muss ein Datum der Form 2026-01-01 sein.')
+      }
+    }
+  })
+
   it('refuses a value that is not a whole number', async () => {
     await http()
       .post('/settings/parameters')
