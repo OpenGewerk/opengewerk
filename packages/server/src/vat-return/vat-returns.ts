@@ -182,7 +182,7 @@ async function dueOn(tx: TenantTransaction, period: VatReturnPeriod): Promise<Is
 export async function vatReturnsOf(tx: TenantTransaction, year: number, today: IsoDate) {
   const filed = await filedIn(tx, year)
   const since = await bookedSince(tx)
-  const { last: off } = await setOffPeriodOf(tx, year, filed)
+  const { last: off, monthly } = await setOffPeriodOf(tx, year, filed)
   const periods = []
 
   for (const period of await periodsOf(tx, year, filed)) {
@@ -205,7 +205,8 @@ export async function vatReturnsOf(tx: TenantTransaction, year: number, today: I
     })
   }
 
-  return { year, chart: await chosenChartOf(tx), periods }
+  // Whether a special prepayment is paid for the year; one entered all the same is set off as well.
+  return { year, chart: await chosenChartOf(tx), prepays: monthly, periods }
 }
 
 /**

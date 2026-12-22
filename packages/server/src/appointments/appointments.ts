@@ -5,6 +5,7 @@ import {
   appointmentProblem,
   type Holiday,
   holidaysIn,
+  isCalendarDay,
   isSeriesDay,
   type IsoDate,
   type JobId,
@@ -77,11 +78,6 @@ export interface AppointmentView {
   readonly people: readonly PersonRow[]
 }
 
-const calendarDay = (value: unknown): value is IsoDate =>
-  typeof value === 'string' &&
-  /^\d{4}-\d{2}-\d{2}$/.test(value) &&
-  new Date(`${value}T00:00:00Z`).toISOString().startsWith(value)
-
 function moment(value: unknown): Date {
   return typeof value === 'string' && value.length <= 40 ? new Date(value) : new Date(Number.NaN)
 }
@@ -105,7 +101,7 @@ export function appointmentInputOf(body: Record<string, unknown>): AppointmentIn
     throw new AppointmentRefused('Diese Wiederholung versteht OpenGewerk nicht.')
   }
 
-  if (exdates !== undefined && (!Array.isArray(exdates) || !exdates.every(calendarDay))) {
+  if (exdates !== undefined && (!Array.isArray(exdates) || !exdates.every(isCalendarDay))) {
     throw new AppointmentRefused('Die ausgenommenen Tage sind Tage wie 2026-11-09.')
   }
 
