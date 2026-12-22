@@ -3,7 +3,7 @@ import { NoteBox } from '@opengewerk/platform-web/office'
 import { isRefusedForGood } from '@opengewerk/platform-web/sync'
 import type { UseQueryResult } from '@tanstack/react-query'
 import { TriangleAlert } from 'lucide-react'
-import { useLayoutEffect, useRef } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 
 /**
  * Whether a screen has nothing to show of what it asked for: it never came, or
@@ -30,23 +30,30 @@ export function FromBefore({
   readonly locked?: boolean
 }) {
   const notice = useRef<HTMLDivElement>(null)
-  const left = useRef<HTMLElement | null>(null)
+  const [failed, setFailed] = useState(false)
+  const [left, setLeft] = useState<Element | null>(null)
+
+  // Looked up before the field is locked: a browser takes the focus with it.
+  if (asked.isError !== failed) {
+    setFailed(asked.isError)
+
+    if (asked.isError) {
+      setLeft(document.activeElement)
+    }
+  }
 
   useLayoutEffect(() => {
-    const current = document.activeElement
-
-    if (!asked.isError) {
-      // Only where nobody went anywhere else: with the notice its focus is gone.
-      if (current === null || current === document.body) {
-        left.current?.focus()
-      }
-
-      left.current = null
-    } else if (current instanceof HTMLElement && current.closest('fieldset[disabled]') !== null) {
-      left.current = current
-      notice.current?.focus()
+    if (!(left instanceof HTMLElement)) {
+      return
     }
-  }, [asked.isError])
+
+    if (failed && left.closest('fieldset[disabled]') !== null) {
+      notice.current?.focus()
+    } else if (!failed && document.activeElement === document.body) {
+      // Nobody went anywhere else: the focus of the notice is gone with it.
+      left.focus()
+    }
+  }, [failed, left])
 
   return asked.isError ? (
     // It stays in sight: a form far down that waits for it says nothing itself.

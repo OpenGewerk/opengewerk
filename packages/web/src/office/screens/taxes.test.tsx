@@ -183,6 +183,7 @@ beforeEach(() => {
 afterEach(() => {
   onlineManager.setOnline(true)
   vi.useRealTimers()
+  vi.restoreAllMocks()
   vi.unstubAllGlobals()
 })
 
@@ -1235,13 +1236,33 @@ describe('the VAT return in advance', () => {
       ['not away from where somebody went meanwhile', true],
     ])('takes the focus along while the field is locked, and %s', async (_, went) => {
       const { person, enter, field } = await open()
+      const { setAttribute } = Element.prototype
+      const { focus } = HTMLElement.prototype
+
+      // A browser takes the focus from a field the moment it is locked, and gives
+      // it none while it is. The document of the tests does neither.
+      vi.spyOn(HTMLFieldSetElement.prototype, 'setAttribute').mockImplementation(function (
+        this: HTMLFieldSetElement,
+        ...[attribute, value]
+      ) {
+        if (attribute === 'disabled' && this.contains(document.activeElement)) {
+          ;(document.activeElement as HTMLElement).blur()
+        }
+
+        setAttribute.call(this, attribute, value)
+      })
+      vi.spyOn(HTMLElement.prototype, 'focus').mockImplementation(function (this: HTMLElement) {
+        if (this.closest('fieldset[disabled]') === null) {
+          focus.call(this)
+        }
+      })
 
       await enter('950')
       expect(document.activeElement).toBe(field())
       serverSays('GET', '/settings/parameters', { message: 'Gerade nicht.' }, 503)
       await act(() => queries.invalidateQueries({ queryKey: ['parameters'] }))
       await screen.findByText(/ließ sich nicht laden/)
-      expect(document.activeElement?.textContent).toContain('ließ sich nicht laden')
+      expect(document.activeElement?.getAttribute('role')).toBe('status')
 
       const elsewhere = document.body.appendChild(document.createElement('input'))
 
