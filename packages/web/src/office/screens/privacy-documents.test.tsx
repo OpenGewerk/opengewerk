@@ -273,6 +273,30 @@ describe('the page of the record', () => {
     })
   })
 
+  it('names below which text the proposal stands where the other is confirmed', async () => {
+    const record = aRecord(true)
+    const own = 'Art. 6 Abs. 1 Buchst. f DSGVO'
+
+    serverSays('GET', '/privacy/record', {
+      ...record,
+      activities: record.activities.map((each) =>
+        each.key === 'mail' ? { ...each, legalBasis: own } : each,
+      ),
+    })
+    render(inQueries(<ProcessingRecordScreen />))
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'E-Mails an Kunden und Beschäftigte bearbeiten' }),
+    )
+
+    const dialog = within(await screen.findByRole('dialog'))
+    const said = (label: RegExp) =>
+      document.getElementById(dialog.getByLabelText(label).getAttribute('aria-describedby') ?? '')
+        ?.textContent ?? ''
+
+    expect(said(/^Zweck/)).toContain('Vorschlag der Anwendung')
+    expect(said(/^Rechtsgrundlage/)).not.toContain('Vorschlag der Anwendung')
+  })
+
   it('offers nothing to change to whoever does not lead the business', async () => {
     serverSays('GET', '/privacy/record', aRecord(false))
     render(inQueries(<ProcessingRecordScreen />))

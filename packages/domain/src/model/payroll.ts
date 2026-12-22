@@ -193,7 +193,8 @@ export function payrollLinesOf(input: {
  * BUrlG). A sickness takes a half of the day before leave does (section 9
  * BUrlG), and it is told for a day without work as well, because the payroll
  * needs it without a gap: also for a holiday in it, without hours beside the
- * line of the holiday, or alone where a salary tells no holiday.
+ * line of the holiday. A salary pays the holiday already, so that this line is
+ * without hours too, and only there beside a sickness, which it tells apart.
  *
  * Where no hours are agreed at all, nothing says how many a day off is worth.
  * Its days are told without any, whole or half as they are, leave on every day
@@ -253,8 +254,12 @@ function dayOff(
   // Of somebody who was there that month, or on leave: a file alone is no work to pay for.
   const away = !left.morning || !left.afternoon || input.workMinutes > 0
 
-  if (!isHoliday || input.salaried || !(agreed > 0 || (unknown && away))) {
+  if (!isHoliday || !(agreed > 0 || (unknown && away))) {
     return found
+  }
+
+  if (input.salaried) {
+    return found.length === 0 ? found : [line('public_holiday', { on }), ...found]
   }
 
   // All there is beside it is the sickness it falls into.

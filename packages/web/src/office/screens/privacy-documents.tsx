@@ -509,6 +509,17 @@ function ActivityDialog({
   const [restored, setRestored] = useState(false)
   const [busy, setBusy] = useState(false)
   const [problem, setProblem] = useState<string | null>(null)
+  // Said once: below the last of the two that is a proposal.
+  const proposed =
+    restored || activity.legalBasis === null
+      ? 'legalBasis'
+      : activity.purpose === null
+        ? 'purpose'
+        : null
+  const hintOf = (field: 'purpose' | 'legalBasis') =>
+    proposed === field
+      ? { hint: 'Vorschlag der Anwendung. Mit dem Speichern gilt er als bestätigt.' }
+      : {}
 
   return (
     <Dialog title={activity.title} width={600} onClose={onClose}>
@@ -547,6 +558,7 @@ function ActivityDialog({
           required
           starred
           value={purpose}
+          {...hintOf('purpose')}
           onChange={(event) => {
             setPurpose(event.target.value)
             setRestored(false)
@@ -558,9 +570,7 @@ function ActivityDialog({
           required
           starred
           value={legalBasis}
-          {...(!isActivityConfirmed(activity) || restored
-            ? { hint: 'Vorschlag der Anwendung. Mit dem Speichern gilt er als bestätigt.' }
-            : {})}
+          {...hintOf('legalBasis')}
           onChange={(event) => {
             setLegalBasis(event.target.value)
             setRestored(false)
