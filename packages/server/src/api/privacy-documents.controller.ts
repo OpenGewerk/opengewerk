@@ -43,6 +43,7 @@ import {
   dayInWords,
   deletionSettingsOf,
   keeperOf,
+  askedPrivacyDocument,
   madePrivacyDocument,
   privacyPrintJob,
   recordInputsOf,
@@ -285,8 +286,9 @@ export class PrivacyDocumentsController {
     }
 
     const at = new Date()
+    const document = await askedPrivacyDocument(this.database, kind)
     const made = await this.database.forTenant(identity, (tx) =>
-      madePrivacyDocument(this.database, tx, kind, at),
+      madePrivacyDocument(tx, document, at),
     )
     let bytes: Uint8Array
 

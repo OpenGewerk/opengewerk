@@ -286,6 +286,25 @@ export interface DeadlineTableParts {
   readonly narrowedToAPerson: string
 }
 
+/** What an application adds to the entries of one list. */
+export interface DescribedDeadlines<Row> {
+  /**
+   * The accounts its entries name beside who answers for a deadline and who
+   * closed it. Accounts belong to the instance, and asking for them takes a
+   * connection of its own: the routes do it once the transaction the list
+   * was read in has given its own back, and the application does not.
+   */
+  readonly people?: readonly string[]
+  /**
+   * What one entry says, with the accounts of `people` and of nobody else. One
+   * the instance does not know is missing.
+   */
+  readonly of: (
+    row: Row,
+    accounts: ReadonlyMap<string, { readonly name: string }>,
+  ) => Readonly<Record<string, unknown>>
+}
+
 /** What an application says about its deadlines, for the routes. */
 export interface DeadlineRules<
   Kind extends DeadlineKind = DeadlineKind,
@@ -305,7 +324,7 @@ export interface DeadlineRules<
     tx: TenantTransaction,
     rows: readonly Row[],
     identity: RequestIdentity,
-  ) => Promise<(row: Row) => Readonly<Record<string, unknown>>>
+  ) => Promise<DescribedDeadlines<Row>>
   /**
    * What else the search looks in, beside the name of the source and the
    * title of the kind: the name of the record a deadline hangs on, for one.
@@ -643,9 +662,8 @@ function deadlinesController(
       )
       const order = [asc(table.dueOn), asc(table.sourceLabel), asc(table.id)]
 
-      const { rows, total, more, settings, responsibles, describe } = await this.database.forTenant(
-        identity,
-        async (tx) => {
+      const { rows, total, more, settings, responsibles, described } =
+        await this.database.forTenant(identity, async (tx) => {
           const settings = await deadlineSettingsOf(tx)
           // Asked for all of them together: one deadline at a time went to
           // the database up to four times a row. A deadline of a kind this
@@ -715,15 +733,16 @@ function deadlinesController(
             responsibles = everybody
           }
 
-          const describe = this.rules.describe
-            ? await this.rules.describe(tx, rows, identity)
-            : () => ({})
+          const described: DescribedDeadlines<KeptDeadline> = (await this.rules.describe?.(
+            tx,
+            rows,
+            identity,
+          )) ?? { of: () => ({}) }
 
-          return { rows, total, more, settings, responsibles, describe }
-        },
-      )
+          return { rows, total, more, settings, responsibles, described }
+        })
 
-      const people = new Set<string>()
+      const people = new Set<string>(described.people)
 
       for (const row of rows) {
         const responsible = responsibles.get(row.id)
@@ -738,8 +757,15 @@ function deadlinesController(
       }
 
       // The names come from the instance, asked for exactly the people this
-      // tenant named.
+      // tenant named, and once the transaction above is over.
       const accounts = await accountsOf(this.database, [...people], identity.userId)
+      const named = new Map(
+        (described.people ?? []).flatMap((userId) => {
+          const account = accounts.get(userId)
+
+          return account === undefined ? [] : [[userId, account] as const]
+        }),
+      )
       const person = (userId: string | null): DeadlinePerson | null =>
         userId === null ? null : { userId, name: accounts.get(userId)?.name ?? 'Unbekanntes Konto' }
 
@@ -766,7 +792,7 @@ function deadlinesController(
           remindedAt: row.remindedAt,
           closedAt: row.closedAt,
           closedBy: person(row.closedBy),
-          ...describe(row),
+          ...described.of(row, named),
         }
       })
 

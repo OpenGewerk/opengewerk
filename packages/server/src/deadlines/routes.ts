@@ -105,29 +105,31 @@ export const deadlineRules: DeadlineRules<DeadlineKind, ApplicationDeadlineColum
             .where(inArray(customers.id, customerIds as CustomerId[]))
     const nameOf = new Map<string, string>(names.map((row) => [row.id, row.name]))
 
-    return (row) => {
-      const name = row.customerId === null ? undefined : nameOf.get(row.customerId)
+    return {
+      of: (row) => {
+        const name = row.customerId === null ? undefined : nameOf.get(row.customerId)
 
-      return {
-        trade: deadlineKinds.kind(row.kind)?.trade ?? null,
-        source: {
-          label: row.sourceLabel,
-          documentId: row.documentId,
-          installationId: row.installationId,
-          contractId: deadlineKinds.kind(row.kind)?.source.startsWith('maintenance_')
-            ? row.sourceId
-            : null,
-          stateDutyId:
-            deadlineKinds.kind(row.kind)?.source === 'state_inspection' ? row.sourceId : null,
-          incomingInvoiceId:
-            deadlineKinds.kind(row.kind)?.source === 'payable' ? row.sourceId : null,
-        },
-        customer:
-          row.customerId !== null && name !== undefined ? { id: row.customerId, name } : null,
-        siteId: row.siteId,
-        jobId: row.jobId,
-        taskId: row.taskId,
-      }
+        return {
+          trade: deadlineKinds.kind(row.kind)?.trade ?? null,
+          source: {
+            label: row.sourceLabel,
+            documentId: row.documentId,
+            installationId: row.installationId,
+            contractId: deadlineKinds.kind(row.kind)?.source.startsWith('maintenance_')
+              ? row.sourceId
+              : null,
+            stateDutyId:
+              deadlineKinds.kind(row.kind)?.source === 'state_inspection' ? row.sourceId : null,
+            incomingInvoiceId:
+              deadlineKinds.kind(row.kind)?.source === 'payable' ? row.sourceId : null,
+          },
+          customer:
+            row.customerId !== null && name !== undefined ? { id: row.customerId, name } : null,
+          siteId: row.siteId,
+          jobId: row.jobId,
+          taskId: row.taskId,
+        }
+      },
     }
   },
   searchIn: (pattern) =>

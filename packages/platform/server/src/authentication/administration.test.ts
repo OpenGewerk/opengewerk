@@ -1029,6 +1029,64 @@ describe('changing what somebody may do', () => {
       }
     })
 
+    // What a device sends about one of them checks the key of their
+    // membership while it holds the write locks of the tenant, which the
+    // change asks for next: held against that as well, the two waited for
+    // each other in a circle.
+    it.each([
+      ['takes the role off one of them', (asLea: string) => change(asLea, mia, ['member'])],
+      [
+        'gives one of them a last day',
+        (asLea: string) =>
+          http()
+            .patch(`/staff/${idOf(mia)}`)
+            .set('cookie', asLea)
+            .set('origin', origin)
+            .send({ roles: ['lead'], lastDay: '2039-12-31' }),
+      ],
+      ['shuts one of them out', (asLea: string) => block(asLea, mia)],
+    ])(
+      'names both of them to whoever is at work while somebody %s (#1368)',
+      async (_what, does) => {
+        const { asLea } = await bothLead()
+        const holder = await admin.connect()
+
+        try {
+          await holder.query('begin')
+          await holder.query(
+            "select set_config('app.tenant_id', $1, true), public.file_naming_lock($1::uuid)",
+            [north.id],
+          )
+
+          const answered = does(asLea).then((answer) => answer)
+
+          await standingInLine(admin, 1)
+
+          const free = async (strength: string) =>
+            (
+              await admin.query<{ user_id: string }>(
+                `select user_id from memberships where tenant_id = $1 and 'lead' = any(roles)
+                  for ${strength} skip locked`,
+                [north.id],
+              )
+            ).rowCount
+
+          expect(await free('key share')).toBe(2)
+          // And held against each other all the same (#478).
+          expect(await free('no key update')).toBe(0)
+          await holder.query('commit')
+          expect((await answered).status).toBe(200)
+        } finally {
+          await holder.query('rollback')
+          holder.release()
+          await admin.query('update memberships set last_day = null where tenant_id = $1', [
+            north.id,
+          ])
+          await putBack()
+        }
+      },
+    )
+
     it('lets one of them step down, and refuses the other who does the same', async () => {
       const { asLea, asMia } = await bothLead()
 
