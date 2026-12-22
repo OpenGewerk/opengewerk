@@ -39,8 +39,13 @@ function serverSays(method: string, path: string, body: unknown, status = 200): 
   answers.set(`${method} ${path}`, { status, body })
 }
 
+/** The queries of the screen mounted last, to know when all of them are answered. */
+let queries: QueryClient
+
 function inQueries(node: ReactNode) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+
+  queries = client
 
   // In a router, for the links at the side of every settings screen (#219).
   return (
@@ -119,6 +124,14 @@ function returnsListed(year: number, handedIn: readonly number[] = []) {
       setsOff: until === extended.at(-1)?.until,
     })),
   }
+}
+
+/** Once the returns of a year are on the screen: what is not there then does not come any more. */
+async function returnsRead(year: number) {
+  await waitFor(() => {
+    expect(calls.some(({ path }) => path === `/vat-returns?year=${String(year)}`)).toBe(true)
+    expect(queries.isFetching()).toBe(0)
+  })
 }
 
 /** A day to stand on, so that the screen does not change with the calendar. */
@@ -1461,10 +1474,7 @@ describe('the VAT return in advance', () => {
     ])
     render(inQueries(<TaxScreen />))
     await screen.findByRole('region', { name })
-    await waitFor(() => {
-      expect(calls.some(({ path }) => path === '/vat-returns?year=2026')).toBe(true)
-    })
-    await new Promise((resolve) => setTimeout(resolve, 50))
+    await returnsRead(2026)
     expect(within(region(name)).queryByLabelText(/^Sondervorauszahlung/)).toBeNull()
   })
 
@@ -1479,9 +1489,8 @@ describe('the VAT return in advance', () => {
     ])
     render(inQueries(<TaxScreen />))
     await screen.findByRole('region', { name })
-    await waitFor(() => {
-      expect(within(region(name)).queryByLabelText(/^Sondervorauszahlung/)).toBeNull()
-    })
+    await returnsRead(2026)
+    expect(within(region(name)).queryByLabelText(/^Sondervorauszahlung/)).toBeNull()
   })
 
   it.each([
@@ -1597,6 +1606,7 @@ describe('the VAT return in advance', () => {
     ])
     render(inQueries(<TaxScreen />))
     await screen.findByRole('region', { name })
+    await returnsRead(2026)
 
     const section = within(region(name))
 
