@@ -44,7 +44,7 @@ function details(
     (own && version === 2 ? `<AmtDtls><TxAmt>${amount}</TxAmt></AmtDtls>` : '') +
     (entry.ownReference === undefined
       ? ''
-      : `<Refs><AcctSvcrRef>${entry.ownReference}</AcctSvcrRef></Refs>`) +
+      : `<Refs><AcctSvcrRef>${escaped(entry.ownReference)}</AcctSvcrRef></Refs>`) +
     (entry.name === undefined && entry.iban === undefined
       ? ''
       : '<RltdPties>' +
@@ -83,7 +83,9 @@ export function camtStatement(
       `<CdtDbtInd>${entry.cents > 0 ? 'CRDT' : 'DBIT'}</CdtDbtInd>` +
       `<Sts>${version === 8 ? `<Cd>${status}</Cd>` : status}</Sts>` +
       `<BookgDt><Dt>${entry.on}</Dt></BookgDt><ValDt><Dt>${entry.valueOn ?? entry.on}</Dt></ValDt>` +
-      (entry.reference === undefined ? '' : `<AcctSvcrRef>${entry.reference}</AcctSvcrRef>`) +
+      (entry.reference === undefined
+        ? ''
+        : `<AcctSvcrRef>${escaped(entry.reference)}</AcctSvcrRef>`) +
       `<NtryDtls>${(entry.parts ?? [entry])
         .map((part) => details(part, version, entry.parts !== undefined))
         .join('')}</NtryDtls>` +

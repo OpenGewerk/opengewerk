@@ -240,6 +240,34 @@ describe('money that came in', () => {
     expect(named(20_000, 'RG-88123A und RG-88123').toSorted()).toEqual(['RG-88123', 'RG-88123A'])
   })
 
+  it('takes all that is open of a name less the discount, too', () => {
+    const discount = (amountCents: number) => ({
+      discount: { amountCents, lastDay: day('2026-12-31') },
+    })
+    const open = [
+      receivable('RE-2026-0042', 10_000, discount(200)),
+      receivable('RE-2026-0043', 20_000, discount(400)),
+    ]
+    const proposed = (amount: number) =>
+      bankProposals(came(amount, 'Danke', 'Thomas Berg'), { ...nothing, receivables: open })
+
+    expect(proposed(29_400)).toMatchObject([
+      {
+        shares: [
+          { amountCents: 9_800, discountCents: 200 },
+          { amountCents: 19_600, discountCents: 400 },
+        ],
+        restCents: 0,
+        reason: 'Name passt, der Betrag stimmt mit allem, was offen ist, abzüglich Skonto',
+        exact: true,
+      },
+    ])
+    expect(proposed(30_000)).toMatchObject([
+      { reason: 'Name passt, der Betrag stimmt mit allem, was offen ist', exact: true },
+    ])
+    expect(proposed(29_500)).toEqual([])
+  })
+
   it('means both of two numbers with the same letters, which nothing tells apart', () => {
     expect(
       bankProposals(came(30_000, 'Rechnung RE1234'), {

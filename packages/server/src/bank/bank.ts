@@ -864,8 +864,11 @@ async function cashSettledBy(
   entry: { readonly id: string; readonly on: IsoDate },
   asked?: unknown,
 ): Promise<string | null> {
+  // As much as the transaction, and not only a part of what the booking says.
   const [inTransit] = await tx
-    .select({ account: journalLines.account })
+    .select({
+      cents: sql<string>`coalesce(sum(case when ${journalLines.side} = 'credit' then ${journalLines.amountCents} else -${journalLines.amountCents} end), 0)`,
+    })
     .from(journalLines)
     .where(
       and(
@@ -873,9 +876,8 @@ async function cashSettledBy(
         eq(journalLines.account, accountFor(chart, 'transit', entry.on).number),
       ),
     )
-    .limit(1)
   const lines =
-    inTransit === undefined
+    Number(inTransit?.cents ?? 0) !== row.openCents
       ? []
       : cashFor(
           { bookedOn: row.bookedOn, amountCents: row.openCents },
@@ -970,7 +972,8 @@ export async function bookOnAccount(
     throw error
   }
 
-  if (input.remember !== undefined && input.remember !== null && input.remember !== '') {
+  // An empty text is refused as a short one is: a rule was asked for.
+  if (input.remember !== undefined && input.remember !== null) {
     const contains = typeof input.remember === 'string' ? input.remember.trim() : ''
 
     // Counted as the database does, whatever the characters.

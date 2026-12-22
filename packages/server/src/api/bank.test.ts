@@ -891,11 +891,15 @@ describe('money that went out', () => {
       account: '1400',
       text: 'Nein',
     })
-    await call('post', `/bank/transactions/${row.id}/booking`, 422, {
-      account: '4970',
-      text: 'Kontoführung',
-      remember: 'ab',
-    })
+
+    for (const remember of ['ab', '']) {
+      await call('post', `/bank/transactions/${row.id}/booking`, 422, {
+        account: '4970',
+        text: 'Kontoführung',
+        remember,
+      })
+    }
+
     // Refused with its rule, it booked nothing either.
     expect(await balance('4970')).toBe(0)
     await call('post', `/bank/transactions/${row.id}/booking`, 204, {
@@ -1114,6 +1118,43 @@ describe('money that went out', () => {
     )
     expect(await proposed('Hand zwei')).toHaveLength(1)
 
+    // Of the 123 € only 100 € were on their way: that is another line, not this one.
+    await call(
+      'post',
+      '/journal/manual',
+      201,
+      {
+        bookedOn: '2026-11-24',
+        text: 'Einzahlung mit Erlös',
+        chart: 'skr03',
+        lines: [
+          { account: '1200', side: 'debit', amountCents: 12_300 },
+          { account: '1360', side: 'credit', amountCents: 10_000 },
+          { account: '1890', side: 'credit', amountCents: 2_300 },
+        ],
+      },
+      owner,
+    )
+
+    const { rows: mixed } = await admin.query<{ id: string }>(
+      "select id from journal_entries where tenant_id = $1 and text = 'Einzahlung mit Erlös'",
+      [north.id],
+    )
+    const putTo = (await about('Hand eins')).id
+
+    await call('post', `/bank/transactions/${putTo}/links`, 204, {
+      kind: 'entry',
+      id: mixed[0]?.id,
+    })
+    expect(await proposed('Hand zwei')).toHaveLength(1)
+
+    const { rows: links } = await admin.query<{ id: string }>(
+      'select id from bank_links where transaction_id = $1 and journal_entry_id = $2',
+      [putTo, mixed[0]?.id],
+    )
+
+    await call('delete', `/bank/transactions/${putTo}/links/${links[0]?.id ?? ''}`, 204)
+
     // Booked in the journal before, and only put to its transaction: settled too.
     await call(
       'post',
@@ -1131,10 +1172,16 @@ describe('money that went out', () => {
       owner,
     )
 
-    const recorded = (await about('Hand eins')).proposals.find((each) => each.kind === 'recorded')
+    const recorded = (await about('Hand eins')).proposals.find(
+      (each) => each.kind === 'recorded' && each.recorded.label === 'Einzahlung von Hand',
+    )
+
+    if (recorded?.kind !== 'recorded') {
+      throw new Error('The booking by hand is not proposed.')
+    }
 
     await call('post', `/bank/transactions/${(await about('Hand eins')).id}/links`, 204, {
-      ...recorded?.recorded,
+      ...recorded.recorded,
     })
     expect(await proposed('Hand zwei')).toEqual([])
   })
@@ -1233,13 +1280,38 @@ describe('money that went out', () => {
       payments: [{ invoiceId: id, amountCents: 5_950, discountCents: 0 }],
     })
 
-    for (const path of ['receivables', 'payables', 'booking', 'links']) {
+    for (const path of ['receivables', 'payables', 'booking']) {
       const { message } = await book(path, 422, { openCents, account: '4970', text: 'Gebühr' })
 
       expect(message).toContain('passt nicht mehr zu diesem Umsatz')
     }
 
-    await book('booking', 204, { openCents: -4_050, account: '4970', text: 'Gebühr' })
+    // Booked already as much as is still open: only the amount shown is in the way.
+    await call(
+      'post',
+      '/journal/manual',
+      201,
+      {
+        bookedOn: '2026-11-20',
+        text: 'Gebühr, vorher gebucht',
+        chart: 'skr03',
+        lines: [
+          { account: '4970', side: 'debit', amountCents: 4_050 },
+          { account: '1200', side: 'credit', amountCents: 4_050 },
+        ],
+      },
+      owner,
+    )
+
+    const { rows } = await admin.query<{ id: string }>(
+      "select id from journal_entries where tenant_id = $1 and text = 'Gebühr, vorher gebucht'",
+      [north.id],
+    )
+    const recorded = { kind: 'entry', id: rows[0]?.id }
+    const { message } = await book('links', 422, { openCents, ...recorded })
+
+    expect(message).toContain('passt nicht mehr zu diesem Umsatz')
+    await book('links', 204, { openCents: -4_050, ...recorded })
     expect((await about('Rate und Gebühr')).openCents).toBe(0)
   })
 

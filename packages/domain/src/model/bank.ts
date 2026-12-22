@@ -388,18 +388,20 @@ function candidates(transaction: BankTransaction, items: readonly Open[]): Candi
   }
 
   // All of one partner in one transfer, without a number in it.
-  if (
-    byName.length > 1 &&
-    new Set(byName.map((item) => item.partner)).size === 1 &&
-    sumOf(byName, (item) => item.openCents) === amount
-  ) {
-    return [
-      {
-        spread: spreadOver(byName, amount),
-        reason: 'Name passt, der Betrag stimmt mit allem, was offen ist',
-        byNumber: false,
-      },
-    ]
+  if (byName.length > 1 && new Set(byName.map((item) => item.partner)).size === 1) {
+    const spread = spreadOver(byName, amount)
+
+    if (spread.exact) {
+      const less = spread.items.some((item) => item.discount > 0)
+
+      return [
+        {
+          spread,
+          reason: `Name passt, der Betrag stimmt mit allem, was offen ist${less ? ', abzüglich Skonto' : ''}`,
+          byNumber: false,
+        },
+      ]
+    }
   }
 
   const alone = items.filter(fits)
