@@ -871,11 +871,12 @@ describe('the days away', () => {
       ['2026-10-07', 570, false, 1_400],
       ['2026-10-08', 540, false, 1_400],
     ])
-    // Also where the day began at s-1 without any work there.
+    // Also where the day began at s-1 without any work there. It is at s-2 whichever day the
+    // evening counts for, so the greater part decides.
     expect(allowed(before, evening)).toEqual([
       ['2026-10-06', 540, true, 0],
-      ['2026-10-07', 330, false, 1_400],
-      ['2026-10-08', 540, false, 1_400],
+      ['2026-10-07', 0, false, 1_400],
+      ['2026-10-08', 870, false, 1_400],
     ])
   })
 
@@ -950,24 +951,57 @@ describe('the days away', () => {
     ])
   })
 
+  it('know where a day beside a night away ended, though its evening counts for the day after', () => {
+    // There since the 7th without an entry, and at work from the evening of the 8th on. The
+    // shift counts for the 9th, but the 8th was at its place, and so was the 7th.
+    const days = (siteId: string, visits: readonly SiteVisit[]) =>
+      away(
+        [work(['2026-10-08', '21:00'], ['2026-10-09', '06:00'], { siteId })],
+        ['2026-10-07'],
+        {},
+        [...visits],
+      ).map((each) => [each.on, each.minutes, each.limited, each.abroad, each.allowanceCents])
+
+    expect(days('s-1', there('2026-05-04', 23, 5))).toEqual([
+      ['2026-10-07', 0, true, false, 0],
+      ['2026-10-08', 0, true, false, 0],
+      ['2026-10-09', 540, true, false, 0],
+    ])
+    expect(
+      days('s-9', [
+        { siteId: 's-9', on: day('2026-10-08'), abroad: true },
+        { siteId: 's-9', on: day('2026-10-09'), abroad: true },
+      ]),
+    ).toEqual([
+      ['2026-10-07', 0, false, true, 0],
+      ['2026-10-08', 0, false, true, 0],
+      ['2026-10-09', 540, false, true, 0],
+    ])
+    expect(days('s-2', there('2026-05-04', 23, 5))).toEqual([
+      ['2026-10-07', 0, false, false, 1_400],
+      ['2026-10-08', 0, false, false, 1_400],
+      ['2026-10-09', 540, false, false, 1_400],
+    ])
+  })
+
   it('keep apart where somebody was at the end of a day, whichever way it is counted', () => {
-    // From s-1, whose three months are over, on a journey over midnight. Counted for the 7th as
-    // a whole, that day would be one at s-1, and so would the morning after the night.
+    // The evening ends at s-1, whose three months are over, with a journey through the night
+    // after it. Both ways the 6th has its allowance. With the evening it would have ended at
+    // s-1, and the morning after the next night with it; by itself nothing says so.
     const rows = away(
       [
-        work(['2026-10-06', '10:00'], ['2026-10-06', '20:30']),
-        work(['2026-10-06', '20:30'], ['2026-10-07', '16:00'], { kind: 'travel', siteId: null }),
+        work(['2026-10-05', '17:00'], ['2026-10-05', '20:30'], { siteId: 's-2' }),
+        work(['2026-10-05', '20:30'], ['2026-10-05', '22:00']),
+        work(['2026-10-05', '22:00'], ['2026-10-06', '09:30'], { kind: 'travel', siteId: null }),
       ],
-      ['2026-10-05', '2026-10-07'],
+      ['2026-10-06'],
       {},
       there('2026-05-04', 22, 5),
     )
 
     expect(rows.map((each) => [each.on, each.minutes, each.limited, each.allowanceCents])).toEqual([
-      ['2026-10-05', 0, false, 1_400],
-      ['2026-10-06', 840, true, 0],
-      ['2026-10-07', 960, false, 1_400],
-      ['2026-10-08', 0, false, 1_400],
+      ['2026-10-06', 570, false, 1_400],
+      ['2026-10-07', 0, false, 1_400],
     ])
   })
 
