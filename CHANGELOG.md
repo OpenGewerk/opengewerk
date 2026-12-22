@@ -403,6 +403,11 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   Abwesenheiten der Plantafel, beim Eingang einer Kündigung am Wartungsvertrag und bei der Grundlage für Erinnerungen
   mit einem Satz ab, und einen 13. Monat auch bei den ausgenommenen Tagen einer Terminserie (#1362). Warum: Statt des
   Satzes kam dort ein Fehler 500. Über die Datumsfelder der Oberfläche kam so ein Tag nicht zustande.
+- Nimmt jemand einer Person die Rolle der Leitung, gibt ihr einen letzten Tag oder sperrt sie, während im selben
+  Augenblick ein Gerät etwas überträgt, das eine Leitung nennt, wartet die eine Seite kurz auf die andere (#1368).
+  Bisher konnte die Datenbank eine von beiden abbrechen; das Gerät übertrug dann beim nächsten Abgleich noch einmal,
+  oder im Büro stand „bitte noch einmal versuchen“. Warum: Die Änderung hielt die Zugänge der Leitungen strenger fest als
+  nötig. Dass sich zwei Leitungen nicht im selben Moment gegenseitig die Rolle nehmen (#478), bleibt so.
 - Abwesenheiten einer Person bieten auf dem Telefon dieselben Handlungen an wie die Tabelle: Freigeben und Ablehnen an
   einem Antrag, Ändern und Entfernen an einem Eintrag (#1334). Warum: auf den Karten fehlten die Knöpfe, und für Ändern
   und Entfernen gab es dort keinen anderen Weg.
@@ -513,6 +518,12 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Sicherheit
 
+- Das PDF der technischen und organisatorischen Maßnahmen liest die Angaben der Instanz jetzt, bevor es die des Betriebs
+  liest (GHSA-3f5j-j523-m729). Bisher brauchte ein Abruf zwei Verbindungen zur Datenbank zugleich, und viele Abrufe im
+  selben Moment konnten die Instanz für alle Betriebe aufhalten. Abrufen kann es nur, wer die Einstellungen lesen darf.
+  Daten wurden dabei nicht sichtbar und nicht verändert. Damit so etwas nicht wiederkommt, lehnen die Tests eine zweite
+  Verbindung innerhalb einer Transaktion jetzt ab. Eine Anwendung auf dem Fundament sagt der Liste der Fristen dafür nur
+  noch, welche Konten sie nennt, und bekommt deren Namen, sobald die Transaktion vorbei ist.
 - Eine Aufgabe, deren Frist jemand nicht sehen darf, kommt nicht mehr auf sein Gerät und nicht mehr als Mail am Tag der
   Fälligkeit (#338). Bisher stand die Aufgabe „Auskunft beantworten“ mit dem Tag der Anfrage auch beim Büro, dem die Liste
   der Fristen sie verbirgt. Den Namen der Person nannte sie nicht.

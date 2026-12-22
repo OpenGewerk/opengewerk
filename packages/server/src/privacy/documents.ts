@@ -195,18 +195,34 @@ export async function deletionSettingsOf(tx: TenantTransaction): Promise<Deletio
   }
 }
 
-/** A document of the kind as it is made now, as Markdown. */
-export async function madePrivacyDocument(
+/**
+ * A document that is asked for: the measures say what the operator of the
+ * instance wrote down as well, which is read ahead. The instance is asked on
+ * a connection of its own, and never inside the transaction of a business.
+ */
+export type AskedPrivacyDocument =
+  | { readonly kind: Exclude<PrivacyDocumentKind, 'measures'> }
+  | { readonly kind: 'measures'; readonly instance: Awaited<ReturnType<typeof readMeasures>> }
+
+/** What a document of the kind says beside what the business has: read before its transaction. */
+export async function askedPrivacyDocument(
   database: Database,
-  tx: TenantTransaction,
   kind: PrivacyDocumentKind,
+): Promise<AskedPrivacyDocument> {
+  return kind === 'measures' ? { kind, instance: await readMeasures(database) } : { kind }
+}
+
+/** A document as it is made now, as Markdown. */
+export async function madePrivacyDocument(
+  tx: TenantTransaction,
+  document: AskedPrivacyDocument,
   at: Date,
 ): Promise<{ readonly markdown: string; readonly keeper: GridParty }> {
   const keeper = await keeperOf(tx)
   const words = atInWords(at)
   const on = berlinClock(at).day as IsoDate
 
-  switch (kind) {
+  switch (document.kind) {
     case 'record':
       return {
         keeper,
@@ -219,7 +235,7 @@ export async function madePrivacyDocument(
         }),
       }
     case 'measures': {
-      const instance = await readMeasures(database)
+      const { instance } = document
 
       return {
         keeper,

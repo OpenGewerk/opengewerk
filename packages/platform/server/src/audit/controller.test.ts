@@ -35,6 +35,7 @@ import {
 } from '../authentication/probe-application.js'
 import { Database } from '../database/database.js'
 import { newId } from '../database/identifier.js'
+import { asSomebodyElse } from '../database/one-connection.js'
 import type { TenantTransaction } from '../database/database.js'
 import { memberships } from '../database/schema/memberships.js'
 import { invitations } from '../schema.js'
@@ -618,7 +619,7 @@ describe('the check of the chain', () => {
             answered += 1
 
             if (answered === 1) {
-              await shelf(north.id, 'mia', 'Zwischenregal')
+              await asSomebodyElse(() => shelf(north.id, 'mia', 'Zwischenregal'))
             }
 
             return result

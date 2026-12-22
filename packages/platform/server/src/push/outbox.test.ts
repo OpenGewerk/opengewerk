@@ -6,6 +6,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { type ProbeFoundation, probeFoundation } from '../authentication/probe-application.js'
 import { Database, type TenantTransaction } from '../database/database.js'
 import { newId } from '../database/identifier.js'
+import { asSomebodyElse } from '../database/one-connection.js'
 import { probePush } from '../database/probe-schema.js'
 import { standingInLine } from '../database/test-database.js'
 import { holdToTimeLeft, TimeUp } from '../database/time-left.js'
@@ -458,10 +459,12 @@ describe('writing a message', () => {
       north.id,
       aDraft({
         before: async () => {
-          await database.forTenant({ tenantId: north.id }, async (other) => {
-            await other.execute(sql`select set_config('lock_timeout', '2000', true)`)
-            await holdTenantWrites(other)
-          })
+          await asSomebodyElse(() =>
+            database.forTenant({ tenantId: north.id }, async (other) => {
+              await other.execute(sql`select set_config('lock_timeout', '2000', true)`)
+              await holdTenantWrites(other)
+            }),
+          )
 
           return true
         },
