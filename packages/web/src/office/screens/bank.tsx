@@ -458,6 +458,9 @@ function ByHand({
     queryFn: paymentProposal,
     enabled: on === 'invoice',
   })
+  const asked = [customers, suppliers]
+  const loading = asked.some((each) => each.isLoading)
+  const unread = asked.some((each) => each.isError)
   const choices: readonly (readonly [string, string, BankProposal])[] = [
     ...(incoming ? (customers.data?.invoices ?? []) : []).map((each) => {
       const paid = Math.min(each.openCents, amount)
@@ -508,14 +511,14 @@ function ByHand({
       ),
   ]
 
+  const chosen = choices.find(([key]) => key === invoice)?.[2]
+
   async function submit(event: FormEvent) {
     event.preventDefault()
 
     if (busy) {
       return
     }
-
-    const chosen = choices.find(([key]) => key === invoice)?.[2]
 
     if (on === 'invoice' && chosen === undefined) {
       setProblem('Bitte eine Rechnung wählen.')
@@ -564,23 +567,56 @@ function ByHand({
           }}
         />
         {on === 'invoice' ? (
-          <SelectField
-            label="Rechnung"
-            value={invoice}
-            options={[
-              { value: '', label: choices.length === 0 ? 'Keine offen' : 'Bitte wählen' },
-              ...choices.map(([value, label]) => ({ value, label })),
-            ]}
-            hint={
-              incoming
-                ? 'Was mehr eingegangen ist als offen, wird Guthaben des Kunden.'
-                : 'Bezahlt wird höchstens, was offen ist. Der Rest des Umsatzes bleibt offen.'
-            }
-            onChange={(value) => {
-              setInvoice(value)
-              setProblem(null)
-            }}
-          />
+          <>
+            <SelectField
+              label="Rechnung"
+              value={invoice}
+              options={[
+                {
+                  value: '',
+                  label:
+                    choices.length > 0
+                      ? 'Bitte wählen'
+                      : loading
+                        ? 'Wird geladen'
+                        : unread
+                          ? 'Nicht geladen'
+                          : 'Keine offen',
+                },
+                ...choices.map(([value, label]) => ({ value, label })),
+              ]}
+              hint={
+                chosen === undefined
+                  ? undefined
+                  : chosen.kind === 'receivables'
+                    ? 'Was mehr eingegangen ist als offen, wird Guthaben des Kunden.'
+                    : 'Bezahlt wird höchstens, was offen ist. Der Rest des Umsatzes bleibt offen.'
+              }
+              onChange={(value) => {
+                setInvoice(value)
+                setProblem(null)
+              }}
+            />
+            {unread ? (
+              <div className="flex flex-wrap items-center gap-2">
+                <p role="status" className="m-0 text-[13px] leading-normal text-ink-muted">
+                  Nicht alle offenen Rechnungen ließen sich laden.
+                </p>
+                <Button
+                  size="small"
+                  onClick={() => {
+                    for (const each of asked) {
+                      if (each.isError) {
+                        void each.refetch()
+                      }
+                    }
+                  }}
+                >
+                  Noch einmal laden
+                </Button>
+              </div>
+            ) : null}
+          </>
         ) : (
           <>
             <Field

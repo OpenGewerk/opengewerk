@@ -108,7 +108,7 @@ function purposeOf(details: Part, entry: Said): string {
 }
 
 /** What banks write where they have no number for a transaction. */
-const noReference = /^(KREF\+)?(NONREF|NOTPROVIDED)$/i
+const noReference = /^((KREF\+)?(NONREF|NOTPROVIDED)|[^\p{L}1-9]*)$/iu
 
 function numberIn(written: string | null): string | null {
   const line = lineOrNull(written, 100)
@@ -122,15 +122,27 @@ function referenceOf(details: Part, entry: Said): string | null {
 }
 
 /**
- * Numbers those a statement says the very same about, each from 1 on. By what
- * the key of a transaction has in it, and so without the day of its value:
- * two that differ in nothing else are two.
+ * What a transaction is recognized by in another statement. The number the
+ * bank gave it, with its day and amount: what moved so far (CAMT.052) may say
+ * less of the payer and the purpose than the statement of the day does later,
+ * and is the same transaction. Without a number, everything said about it but
+ * the day of its value: two that differ in nothing else are two.
+ */
+export function identityOf(each: Omit<ReadTransaction, 'occurrence'>): readonly unknown[] {
+  return each.reference === null
+    ? [each.bookedOn, each.amountCents, each.partnerName, each.partnerIban, each.purpose]
+    : [each.bookedOn, each.amountCents, each.reference]
+}
+
+/**
+ * Numbers those of a statement that are recognized by the very same, each from
+ * 1 on: the parts of a batch that have only the number of the whole, say.
  */
 function counted(transactions: readonly Omit<ReadTransaction, 'occurrence'>[]): ReadTransaction[] {
   const alike = new Map<string, number>()
 
   return transactions.map((each) => {
-    const said = JSON.stringify({ ...each, valueOn: null })
+    const said = JSON.stringify(identityOf(each))
     const occurrence = (alike.get(said) ?? 0) + 1
 
     alike.set(said, occurrence)

@@ -298,7 +298,7 @@ describe('what a month tells the payroll', () => {
     const exported = {
       at: '2026-12-02T09:00:00Z',
       last: false,
-      completeUntil: null,
+      completeUntil: '2027-12-31',
       payable: false,
       files: ['LODAS_17_2026-11.txt'],
     }

@@ -133,14 +133,14 @@ function lostWithout(
 }
 
 /**
- * The last day a month taken back still goes out again with everything it had,
- * or null where nothing of it runs out before the month itself does: a change
- * to an earlier month is told for a year, and so long a sickness stays.
+ * The last day a month taken back still goes out again with everything it had:
+ * a change to an earlier month is told for a year, and so long a sickness
+ * stays. Without either it is the last day the month goes out at all.
  */
 function completeUntil(
   handover: string,
   lines: readonly { readonly forMonth: string; readonly kind: string }[],
-): IsoDate | null {
+): IsoDate {
   const [first] = lines
     .filter((each) =>
       each.forMonth < handover ? each.kind !== 'person' : each.kind === 'sickness',
@@ -148,7 +148,9 @@ function completeUntil(
     .map((each) => each.forMonth)
     .toSorted()
 
-  return first === undefined ? null : toldUntil(first)
+  return first === undefined
+    ? (`${String(Number(handover.slice(0, 4)) + 1)}-12-31` as IsoDate)
+    : toldUntil(first)
 }
 
 /**
@@ -552,8 +554,8 @@ export interface PayrollMonth {
     readonly at: string
     /** Whether it may be taken back: the last month that went out, while it could go out again. */
     readonly last: boolean
-    /** Taken back, until when it goes out again with everything it had; null where nothing of it runs out earlier. */
-    readonly completeUntil: IsoDate | null
+    /** Taken back, until when it goes out again with everything it had. */
+    readonly completeUntil: IsoDate
     /** Whether overtime may still be paid out of it, or that be put right, as a change to it. */
     readonly payable: boolean
     readonly files: readonly string[]

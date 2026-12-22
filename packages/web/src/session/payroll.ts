@@ -44,7 +44,7 @@ export interface PayrollMonth {
     readonly at: string
     readonly last: boolean
     /** Taken back, until when it goes out again with everything it had; null where nothing of it runs out earlier. */
-    readonly completeUntil: IsoDate | null
+    readonly completeUntil: IsoDate
     /** Whether overtime may still be paid out of it, as a change to it. */
     readonly payable: boolean
     readonly files: readonly string[]

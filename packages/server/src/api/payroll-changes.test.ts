@@ -53,7 +53,7 @@ interface Month {
   version: string
   unfiled: { name: string; minutes: number }[]
   changesTold: boolean
-  exported: { payable: boolean; files: string[]; completeUntil: string | null } | null
+  exported: { payable: boolean; files: string[]; completeUntil: string } | null
   people: Person[]
 }
 
@@ -872,7 +872,7 @@ describe('the months', () => {
 
     await of.call('post', '/payroll/months/2026-09/export', 204, asked)
     // Nothing in it runs out; of October the sickness does.
-    expect((await of.month('2026-09')).exported?.completeUntil).toBeNull()
+    expect((await of.month('2026-09')).exported?.completeUntil).toBe('2027-12-31')
     await of.back('2026-09')
     // The month is as it was before, and the request is not the one of now.
     await of.call('post', '/payroll/months/2026-09/export', 422, asked)

@@ -143,6 +143,35 @@ export function namesNumber(text: string, number: string): boolean {
   return new RegExp(`${before}${way}(?!-?\\p{N})`, 'u').test(text.toUpperCase())
 }
 
+/**
+ * Of the items a text names those it means: where one number stands inside a
+ * longer one of the same partner, "RG-88123" in "RG-88123A", and the text has
+ * the longer one just as it is written, that one, and the shorter only where
+ * it stands a second time. Written another way, "RG-88123 A", it may be
+ * either, and both stay.
+ */
+function meantIn(text: string, own: readonly Open[]): readonly Open[] {
+  let rest = text.toUpperCase()
+  const meant = new Set<string>()
+
+  for (const { number } of own.toSorted((one, other) => other.number.length - one.number.length)) {
+    if (meant.has(number) || !namesNumber(rest, number)) {
+      continue
+    }
+
+    const written = number.toUpperCase().replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')
+
+    meant.add(number)
+    // More between than a bank breaks a number with, so that none grows together here.
+    rest = rest.replace(
+      new RegExp(`(?<![\\p{L}\\p{N}])${written}(?!-?\\p{N}|\\p{L})`, 'gu'),
+      '    ',
+    )
+  }
+
+  return own.filter((item) => meant.has(item.number))
+}
+
 const fillers = new Set([
   'GMBH',
   'UG',
@@ -265,7 +294,10 @@ function candidates(
 
   if (hit.length > 0) {
     return partners.map((partner) => {
-      const own = hit.filter((item) => item.partner === partner)
+      const own = meantIn(
+        text,
+        hit.filter((item) => item.partner === partner),
+      )
       const spread = spreadOver(own, amount)
 
       return {

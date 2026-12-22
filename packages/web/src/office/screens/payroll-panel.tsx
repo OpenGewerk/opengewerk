@@ -261,7 +261,7 @@ function MonthOut({ view }: { readonly view: PayrollMonth }) {
                   view.changesTold ? 'kommt als Nachtrag in den nächsten Monat.' : toldNoMore
                 }`
               : `Nur sinnvoll, solange die Datei für ${monthLabel(view.month)} noch niemand eingelesen hat. Hat die Kanzlei sie schon, bitte ihr sagen, dass sie nicht mehr gilt. Danach lässt sich der Monat neu übergeben${
-                  exported?.completeUntil == null
+                  exported === null
                     ? ''
                     : `, vollständig nur bis zum ${date(exported.completeUntil)}`
                 }.`}
