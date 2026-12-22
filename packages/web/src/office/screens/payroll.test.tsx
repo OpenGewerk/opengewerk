@@ -90,6 +90,8 @@ let calls: { readonly method: string; readonly path: string; readonly body: unkn
 let answers: Map<string, unknown>
 // What is sent arrives, and its answer does not.
 let lost: boolean
+// What is sent is turned away, for somebody else was faster.
+let outrun: boolean
 // What is sent is not answered before this is.
 let held: Promise<void>
 
@@ -116,6 +118,7 @@ const sent = () => calls.filter((call) => call.method !== 'GET')
 beforeEach(() => {
   calls = []
   lost = false
+  outrun = false
   held = Promise.resolve()
   answers = new Map<string, unknown>([
     ['/payroll/months/2026-11', open],
@@ -133,6 +136,12 @@ beforeEach(() => {
 
     if (lost && method !== 'GET') {
       return Promise.reject(new TypeError('Failed to fetch'))
+    }
+
+    if (outrun && method !== 'GET') {
+      return Promise.resolve(
+        new Response(JSON.stringify({ message: 'Jemand anderes war schneller.' }), { status: 409 }),
+      )
     }
 
     const answer = method === 'GET' ? answers.get(path) : {}
@@ -1116,7 +1125,10 @@ describe('the numbers of the payroll program', () => {
     })
   })
 
-  it('are read anew after a refusal, so that the next try goes by what stands now', async () => {
+  it.each([
+    ['a refusal', 'outrun'],
+    ['an answer that got lost', 'lost'],
+  ])('are read anew after %s, so that the next try goes by what stands now', async (_, how) => {
     shown(<PayrollSettingsScreen />)
 
     const user = userEvent.setup()
@@ -1128,10 +1140,12 @@ describe('the numbers of the payroll program', () => {
     await user.type(await screen.findByLabelText('Urlaub'), '450')
     // Somebody else entered the number of the client before.
     answers.set('/payroll/settings', { ...setup, settings: now })
-    lost = true
+    lost = how === 'lost'
+    outrun = how === 'outrun'
     await save()
     await screen.findByRole('alert')
     lost = false
+    outrun = false
     await waitFor(() => {
       expect(screen.getByLabelText<HTMLInputElement>('Mandantennummer').value).toBe('17')
     })

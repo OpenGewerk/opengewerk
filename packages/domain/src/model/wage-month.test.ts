@@ -594,6 +594,42 @@ describe('the days away', () => {
     ])
   })
 
+  it('give a day away from midnight to midnight the whole allowance, also without a night entered', () => {
+    const allowed = (
+      nights: readonly string[],
+      visits: readonly SiteVisit[],
+      ...entries: Parameters<typeof away>[0]
+    ) => away(entries, nights, {}, visits).map((each) => [each.on, each.allowanceCents])
+    const long = work(['2026-10-06', '18:00'], ['2026-10-08', '06:00'])
+
+    expect(allowed([], [], long)).toEqual([['2026-10-07', 2_800]])
+    // With one of its two nights entered, too.
+    expect(allowed(['2026-10-06'], [], long)).toEqual([
+      ['2026-10-06', 1_400],
+      ['2026-10-07', 2_800],
+    ])
+    // The day the clocks go back has 25 hours, and 24 of them are not all of it.
+    expect(allowed([], [], work(['2026-10-24', '18:00'], ['2026-10-26', '06:00']))).toEqual([
+      ['2026-10-25', 2_800],
+    ])
+    expect(allowed([], [], work(['2026-10-25', '01:00'], ['2026-10-26', '00:00']))).toEqual([
+      ['2026-10-25', 1_400],
+    ])
+    // Two days that count as one make no whole one.
+    expect(allowed([], [], work(['2026-10-06', '06:00'], ['2026-10-07', '07:30']))).toEqual([
+      ['2026-10-06', 1_400],
+    ])
+    // Half of it where the three months are over is no time away.
+    expect(
+      allowed(
+        [],
+        there('2026-07-06', 14, 3),
+        work(['2026-10-06', '18:00'], ['2026-10-07', '12:00'], { siteId: 's-2' }),
+        work(['2026-10-07', '12:00'], ['2026-10-08', '06:00'], { siteId: 's-1' }),
+      ),
+    ).toEqual([['2026-10-07', 1_400]])
+  })
+
   it('count shift after shift so that most days have an allowance, the three months in mind', () => {
     const at = (siteId: string, ...times: [readonly [string, string], readonly [string, string]]) =>
       work(...times, { siteId })

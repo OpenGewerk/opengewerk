@@ -368,6 +368,8 @@ describe('the wages of a month', () => {
       await client.query('commit')
       expect((await night)['message']).toBe('Diese Person gibt es hier nicht.')
     } finally {
+      // Nothing to take back once it is committed, and a lock left behind otherwise.
+      await client.query('rollback')
       client.release()
       await admin.query('update people set deleted_at = null where id = $1', [jonas])
       await admin.query("delete from nights_away where night_of = '2026-06-20'")
