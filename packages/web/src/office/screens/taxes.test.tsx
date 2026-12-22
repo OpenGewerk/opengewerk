@@ -32,11 +32,17 @@ interface Call {
 
 let calls: Call[]
 let answers: Map<string, { status: number; body: unknown }>
+/** The settings the server holds, also while it does not answer for them. */
+let held: readonly { key: string; validFrom: string; validUntil: string | null; value: number }[]
 /** What an answer waits for, by its request, where a test lets it come late. */
 let late: Map<string, Promise<void>>
 
 function serverSays(method: string, path: string, body: unknown, status = 200): void {
   answers.set(`${method} ${path}`, { status, body })
+
+  if (path === '/settings/parameters' && method === 'GET' && status === 200) {
+    held = body as typeof held
+  }
 }
 
 /** The queries of the screen mounted last, to know when all of them are answered. */
@@ -75,14 +81,8 @@ function region(name: string): HTMLElement {
  * A quarter handed in stays one, also where months were chosen for it later.
  */
 function returnsListed(year: number, handedIn: readonly number[] = []) {
-  const settings = answers.get('GET /settings/parameters')?.body as readonly {
-    key: string
-    validFrom: string
-    validUntil: string | null
-    value: number
-  }[]
   const on = (key: string, day: string) =>
-    settings.find(
+    held.find(
       (each) =>
         each.key === key && each.validFrom <= day && (each.validUntil ?? '9999-12-31') >= day,
     )?.value
@@ -1261,7 +1261,7 @@ describe('the VAT return in advance', () => {
     })
 
     it('says so where the amount typed replaces one somebody else entered meanwhile', async () => {
-      const { section, enter, field, save } = await open()
+      const { section, person, choice, enter, field, save } = await open()
       const said = () => section.queryByText(/^Für 2026 sind inzwischen/)?.textContent
 
       await enter('950')
@@ -1272,6 +1272,18 @@ describe('the VAT return in advance', () => {
         /^Für 2026 sind inzwischen 920,00\s€ eingetragen\. Speichern ersetzt sie\.$/,
       )
       await enter('960')
+      expect(said()).toBeTruthy()
+      // No amount and no day saves nothing, and so replaces nothing.
+      await enter('96x')
+      expect(said()).toBeUndefined()
+      await enter('960')
+      expect(said()).toBeTruthy()
+      await person.selectOptions(choice(), 'Nein')
+      fireEvent.change(section.getByLabelText('Dauerfristverlängerung gilt ab'), {
+        target: { value: '' },
+      })
+      expect(said()).toBeUndefined()
+      await person.selectOptions(choice(), 'Ja')
       expect(said()).toBeTruthy()
       // The same as theirs changes nothing, and theirs typed over from there replaces what is seen.
       await enter('920')
@@ -1700,8 +1712,10 @@ describe('the VAT return in advance', () => {
 
     expect(section.getByText(/^Jeden Monat, ab dem 01\.01\.2026\. Mit Dauer/)).toBeTruthy()
 
-    // Left empty it is no answer: none is sent, and the form waits for nothing.
-    const asked = () => calls.filter(({ path }) => path === '/settings/parameters').length
+    // Left empty it is no answer: nothing is sent, not even an empty list, and the form
+    // waits for nothing.
+    const asked = () =>
+      calls.filter(({ path, method }) => method !== 'GET' || path === '/settings/parameters').length
     const before = asked()
 
     await person.click(save)

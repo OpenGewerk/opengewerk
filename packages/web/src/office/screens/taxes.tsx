@@ -748,8 +748,6 @@ function ExtensionForm({
   const cents = typed.trim() === '' ? 0 : parseEuros(typed)
   const answered = typed.trim() !== ''
   const entering = withPrepayment && answered && (cents ?? 0) !== paid
-  // Somebody else put another in meanwhile: what is typed stays, and not without a word.
-  const replaces = entering && paid !== null && entered !== null && entered.over !== paid
   const none = withPrepayment
     ? null
     : `Für ${String(year)} rechnet keine Voranmeldung eine Sondervorauszahlung an.`
@@ -769,6 +767,15 @@ function ExtensionForm({
               ? `Die Voranmeldungen für ${String(year)} ließen sich nicht laden. Bitte die Seite neu laden.`
               : `Die Voranmeldungen für ${String(year)} werden noch geladen.`
             : null
+  // Somebody else put another in meanwhile: what is typed stays, and not without a
+  // word. Where it can't be saved it replaces nothing, and the field says why.
+  const replaces =
+    problem === null &&
+    dayProblem === null &&
+    entering &&
+    paid !== null &&
+    entered !== null &&
+    entered.over !== paid
   const saving = useSaving(
     (changes: readonly ParameterSetting[]) => setParametersTogether(changes),
     (kept) => {
