@@ -109,6 +109,8 @@ interface Pending {
   tables: Map<Metal, TableLine[] | null>
   /** The metals of a Z record that is not read. */
   unread: Set<Metal>
+  /** The metals the supplier takes a surcharge back of, each told once. */
+  gone: Set<Metal>
   dimension: { index: number; text: string }[]
 }
 
@@ -226,6 +228,7 @@ export function readCatalogue(files: readonly CatalogueFile[]): Catalogue {
               fromZ: new Set(),
               tables: new Map(),
               unread: new Set(),
+              gone: new Set(),
               dimension: [],
             })
           }
@@ -300,6 +303,24 @@ export function readCatalogue(files: readonly CatalogueFile[]): Catalogue {
             entry.tables.set(record.metal, [record.step])
           } else {
             lines.push(record.step)
+          }
+
+          break
+        }
+
+        case 'metal-gone': {
+          // Nothing describes whether another record stands for it from now on,
+          // so nothing is taken away, and the business is told, once for a table
+          // of many lines.
+          const entry = pending.get(record.number)
+
+          if (entry && !entry.gone.has(record.metal)) {
+            entry.gone.add(record.metal)
+            problems.push({
+              file: file.name,
+              line: record.line,
+              reason: `Der Katalog löscht einen Zuschlag für ${metalNames[record.metal]} von ${record.number}. Der Import übernimmt das nicht, bitte die Metallangabe am Artikel prüfen.`,
+            })
           }
 
           break

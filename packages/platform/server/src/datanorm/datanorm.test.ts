@@ -264,12 +264,13 @@ describe('a record of DATANORM 4', () => {
       line: 7,
       reason: 'Ein Zuschlag von 1059899 nennt kein bekanntes Metall.',
     })
-    // Taken back by the supplier, it is no metal of the article.
+    // Taken back by the supplier, it states nothing, whichever form it has.
     for (const form of ['4;CU;000150;000010;000960;000100;', '3;CU;3;082;525;575;10;']) {
       expect(recordOf(`Z;L;1059899;1;${form}`, 9)).toEqual({
+        kind: 'metal-gone',
         line: 9,
-        reason:
-          'Der Katalog löscht einen Zuschlag von 1059899. Die Metallangabe bleibt, bitte am Artikel prüfen.',
+        number: '1059899',
+        metal: 'copper',
       })
     }
 
@@ -544,6 +545,38 @@ describe('a delivery read into a catalogue', () => {
       kilograms: 100,
       steps: [{ cents: 317 }],
     })
+  })
+
+  it('names a surcharge the supplier takes back once, for an article it brings (#798)', () => {
+    const { catalogue } = readDelivery([
+      {
+        name: 'DATANORM.001',
+        bytes: cp850([
+          header('010926'),
+          'A;N;1001009;00;KAB+LTG H05V-U 1 SW;;1;2;mtr;1418;RG10;104;;',
+          'Z;L;1001009;1;3;CU;3;317;525;575;10;',
+          'Z;L;1001009;2;3;CU;3;367;575;625;10;',
+          'Z;L;1001009;3;4;AL;000150;000010;000960;000100;',
+          'Z;L;1059899;1;4;CU;000150;000010;000960;000100;',
+        ]),
+      },
+    ])
+
+    expect(catalogue.articles.get('1001009')?.metals).toEqual(new Map())
+    expect(catalogue.problems).toEqual([
+      {
+        file: 'DATANORM.001',
+        line: 3,
+        reason:
+          'Der Katalog löscht einen Zuschlag für Kupfer von 1001009. Der Import übernimmt das nicht, bitte die Metallangabe am Artikel prüfen.',
+      },
+      {
+        file: 'DATANORM.001',
+        line: 5,
+        reason:
+          'Der Katalog löscht einen Zuschlag für Aluminium von 1001009. Der Import übernimmt das nicht, bitte die Metallangabe am Artikel prüfen.',
+      },
+    ])
   })
 
   it('reads no line of a file in another version of DATANORM', () => {

@@ -163,6 +163,14 @@ export interface MetalTableRecord {
   readonly step: TableLine | 'percent' | 'unreadable'
 }
 
+/** A Z record that takes a surcharge of an article back (#798). */
+export interface MetalGoneRecord {
+  readonly kind: 'metal-gone'
+  readonly line: number
+  readonly number: string
+  readonly metal: Metal
+}
+
 /** A line of a surcharge table in cents. */
 export interface TableLine {
   readonly kilograms: 1 | 100
@@ -261,6 +269,7 @@ export type DatanormRecord =
   | ExtraRecord
   | MetalRecord
   | MetalTableRecord
+  | MetalGoneRecord
   | TextRecord
   | PriceRecord
   | GroupRecord
@@ -475,13 +484,9 @@ export function recordOf(text: string, line: number): DatanormRecord | LineProbl
         return { line, reason: `Ein Zuschlag von ${field(2)} nennt kein bekanntes Metall.` }
       }
 
-      // What it names is what the supplier takes back. Nothing describes whether another
-      // record stands for it from now on, so what is held of the article stays.
+      // Whatever its form, it states nothing: it names what the supplier takes back.
       if (processing === 'delete') {
-        return {
-          line,
-          reason: `Der Katalog löscht einen Zuschlag von ${field(2)}. Die Metallangabe bleibt, bitte am Artikel prüfen.`,
-        }
+        return { kind: 'metal-gone', line, number: field(2), metal }
       }
 
       if (field(4) === '3') {
