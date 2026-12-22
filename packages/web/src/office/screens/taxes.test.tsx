@@ -1,6 +1,6 @@
 import { type IsoDate, type RoleKey, shippedRules } from '@opengewerk/domain'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
 import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -1620,6 +1620,47 @@ describe('the VAT return in advance', () => {
         /^Jedes Quartal, ab dem 01\.01\.2026\. Mit Dauerfristverlängerung, Sondervorauszahlung 2026: 900,00\s€\.$/,
       ),
     ).toBeTruthy()
+  })
+
+  it('calls one missing by the returns there are, and only to who may see them', async () => {
+    itIs('2026-11-20')
+    signedInAs('bookkeeping')
+    // By the rhythm alone August would be a month with the extension.
+    serverSays('GET', '/settings/parameters', [
+      { ...period('vat_return.months', 3), validUntil: '2026-08-14' },
+      { ...period('vat_return.months', 1, '2026-08-15'), validUntil: '2026-10-31' },
+      period('vat_return.months', 3, '2026-11-01'),
+      { ...period('vat_return.extension', 1, '2026-07-01'), validUntil: '2026-08-31' },
+      { ...period('vat_return.extension', 0, '2026-09-01'), validUntil: '2026-10-31' },
+      period('vat_return.extension', 1, '2026-11-01'),
+    ])
+    quarterHandedIn()
+    render(inQueries(<TaxScreen />))
+    await screen.findByRole('region', { name })
+    expect(
+      await within(region(name)).findByText(/ab dem 01\.11\.2026\. Mit Dauerfristverlängerung\.$/),
+    ).toBeTruthy()
+    cleanup()
+
+    // In a year of months one is missing: told to the bookkeeping, not guessed for the office.
+    for (const [role, said] of [
+      [
+        'bookkeeping',
+        /Mit Dauerfristverlängerung, Sondervorauszahlung 2026: noch nicht eingetragen\.$/,
+      ],
+      ['office', /Mit Dauerfristverlängerung\.$/],
+    ] as const) {
+      answers.delete('GET /vat-returns?year=2026')
+      signedInAs(role)
+      serverSays('GET', '/settings/parameters', [
+        period('vat_return.months', 1),
+        period('vat_return.extension', 1),
+      ])
+      render(inQueries(<TaxScreen />))
+      await screen.findByRole('region', { name })
+      expect(await within(region(name)).findByText(said)).toBeTruthy()
+      cleanup()
+    }
   })
 
   it('begins with last year where only that one has an amount to correct', async () => {

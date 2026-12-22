@@ -415,16 +415,19 @@ function VatReturnSection({
   const planned = plannedExtension(extension, now)
   const thisYear = Number(now.slice(0, 4))
   const paid = prepaymentOf(prepayment, thisYear)
+  // Whoever only reads this page is told by the same list, where they may see it.
+  const listed = useMay('journal.read') || mayWrite
   // By the settings the list goes by: after a change the old list says nothing any more.
   const settings = [...rhythm, ...extension].map(({ id }) => id)
   const listings = {
-    thisYear: useReturnsOf(thisYear, settings, mayWrite),
+    thisYear: useReturnsOf(thisYear, settings, listed),
     lastYear: useReturnsOf(thisYear - 1, settings, mayWrite),
   }
   // The special prepayment as the form has it: one entered, or one still to
-  // enter where a return of the year sets it off.
+  // enter where a return of the year sets it off. That one is missing is told
+  // to nobody who may not see the returns, for it would be a guess.
   const takesOne = setsOffOn(listings.thisYear, rhythm, extension, prepayment, thisYear) !== null
-  const prepaid = paid !== null ? euros(paid) : takesOne ? 'noch nicht eingetragen' : null
+  const prepaid = paid !== null ? euros(paid) : takesOne && listed ? 'noch nicht eingetragen' : null
 
   return (
     <Panel title="Umsatzsteuer-Voranmeldung">
