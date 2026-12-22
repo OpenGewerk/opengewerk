@@ -524,6 +524,11 @@ describe('a holiday', () => {
         .map((each) => [each.kind, each.minutes])
 
     // From noon to four, paid from two on; the night of Christmas Day stands there already.
+    await set('wage.eves', 1, '2026-12-24')
+    await recorded('jonas', '2026-12-24 12:00', '2026-12-24 16:00')
+    expect(await eves('2026-12')).toEqual([['high_holiday', 120]])
+    await set('wage.eves', 0, '2027-01-01')
+
     for (const on of ['2027-12-24', '2027-12-31']) {
       await recorded('jonas', `${on} 12:00`, `${on} 16:00`)
     }

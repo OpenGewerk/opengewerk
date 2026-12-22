@@ -27,7 +27,8 @@ import {
 import { createHash } from 'node:crypto'
 
 import { isUuid, type TenantTransaction } from '@opengewerk/platform-server'
-import { and, asc, desc, eq, gte, inArray, isNull, lte, ne, sql } from 'drizzle-orm'
+import { auditEntries } from '@opengewerk/platform-server/schema'
+import { and, asc, count, desc, eq, gte, inArray, isNull, lte, ne, sql } from 'drizzle-orm'
 
 import { absencesBetween, holidaySettingOf, holidaysOf, timesOf } from '../absences/absences.js'
 import {
@@ -58,8 +59,10 @@ export class PayrollRefused extends Error {}
  * day. A sickness is deleted from then on under the deletion concept, and
  * that is no change to the month.
  */
-const stillTold = (month: string, today: IsoDate): boolean =>
-  `${String(Number(month.slice(0, 4)) + 1)}${month.slice(4, 10)}` > today
+const toldUntil = (month: string): IsoDate =>
+  addDays(`${String(Number(month.slice(0, 4)) + 1)}${month.slice(4, 10)}` as IsoDate, -1)
+
+const stillTold = (month: string, today: IsoDate): boolean => toldUntil(month) >= today
 
 const monthName = (month: string): string =>
   new Date(`${month}-01T00:00:00Z`).toLocaleDateString('de-DE', {
@@ -127,6 +130,25 @@ function lostWithout(
   }
 
   return null
+}
+
+/**
+ * The last day a month taken back still goes out again with everything it had,
+ * or null where nothing of it runs out before the month itself does: a change
+ * to an earlier month is told for a year, and so long a sickness stays.
+ */
+function completeUntil(
+  handover: string,
+  lines: readonly { readonly forMonth: string; readonly kind: string }[],
+): IsoDate | null {
+  const [first] = lines
+    .filter((each) =>
+      each.forMonth < handover ? each.kind !== 'person' : each.kind === 'sickness',
+    )
+    .map((each) => each.forMonth)
+    .toSorted()
+
+  return first === undefined ? null : toldUntil(first)
 }
 
 /**
@@ -530,6 +552,8 @@ export interface PayrollMonth {
     readonly at: string
     /** Whether it may be taken back: the last month that went out, while it could go out again. */
     readonly last: boolean
+    /** Taken back, until when it goes out again with everything it had; null where nothing of it runs out earlier. */
+    readonly completeUntil: IsoDate | null
     /** Whether overtime may still be paid out of it, or that be put right, as a change to it. */
     readonly payable: boolean
     readonly files: readonly string[]
@@ -885,6 +909,13 @@ async function workedOut(tx: TenantTransaction, month: string, today: IsoDate): 
     ...payrollNotes(settings, listed),
   ]
 
+  // A handover taken back leaves the month as it was before. The page of then is
+  // not the one of now all the same: asked again late, it would hand over anew.
+  const [takenBack] = await tx
+    .select({ times: count() })
+    .from(auditEntries)
+    .where(and(eq(auditEntries.tableName, 'payroll_exports'), eq(auditEntries.operation, 'delete')))
+
   const here = [month, ...before].flatMap((of) => {
     const span = daysOfMonth(of)
     const known = new Set(
@@ -911,6 +942,8 @@ async function workedOut(tx: TenantTransaction, month: string, today: IsoDate): 
       }))
   })
 
+  const wentOut = own === undefined ? [] : kept.filter((row) => row.exportId === own.id)
+
   return {
     settings,
     people: listed,
@@ -922,7 +955,7 @@ async function workedOut(tx: TenantTransaction, month: string, today: IsoDate): 
     view: {
       month,
       version: createHash('sha256')
-        .update(JSON.stringify({ settings, listed, unfiled, notes, here }))
+        .update(JSON.stringify({ settings, listed, unfiled, notes, here, takenBack }))
         .digest('hex'),
       program: settings?.program ?? null,
       gaps: payrollGaps(settings, listed),
@@ -957,16 +990,15 @@ async function workedOut(tx: TenantTransaction, month: string, today: IsoDate): 
                 !tooLongAgo(month, today) &&
                 lostWithout(
                   own.month,
-                  kept
-                    .filter((row) => row.exportId === own.id)
-                    .map((row) => ({
-                      ...row,
-                      gone: members.some(
-                        (each) => each.personId === row.personId && each.deletedAt !== null,
-                      ),
-                    })),
+                  wentOut.map((row) => ({
+                    ...row,
+                    gone: members.some(
+                      (each) => each.personId === row.personId && each.deletedAt !== null,
+                    ),
+                  })),
                   today,
                 ) === null,
+              completeUntil: completeUntil(own.month, wentOut),
               payable: payoutRefusal(month, today, true, last?.month) === null,
               files:
                 settings === null || payrollGaps(settings, listed).length > 0
