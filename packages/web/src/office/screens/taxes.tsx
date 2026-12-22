@@ -292,6 +292,15 @@ function setsOffOn(
 }
 
 /**
+ * Whether a return handed in set an amount off: that one stays as it was
+ * handed in. One handed in without it takes an amount after all, and its page
+ * then says how to set it off by a corrected return in ELSTER.
+ */
+function setOffAlready({ data }: Listing): boolean {
+  return data?.periods.some(({ state, setOff }) => state === 'filed' && setOff) === true
+}
+
+/**
  * Whether the special prepayment of last year can still be entered: its last
  * return may be due in the year after and sets it off, so whoever comes here
  * in January enters that one. Not behind one of a later day.
@@ -655,9 +664,11 @@ function ExtensionForm({
   }
   const lastYearToo = isOpen(setOffDayOf(thisYear - 1), prepayment)
   // Missing, the year before comes first: once this year's is saved, it can no
-  // longer be. So does it where this year takes none, and has no field to show.
+  // longer be. So does one to correct where this year takes none.
   const lastMissing = lastYearToo && prepaymentOf(prepayment, thisYear - 1) === null
-  const lastFirst = lastMissing || (lastYearToo && setOffDayOf(thisYear) === null)
+  const lastFirst =
+    lastMissing ||
+    (lastYearToo && setOffDayOf(thisYear) === null && !setOffAlready(listings.lastYear))
   const [chosenYear, setChosenYear] = useState<number | null>(null)
   // Last year only for as long as it is offered: the list may still say that it takes none.
   const year =
@@ -690,10 +701,7 @@ function ExtensionForm({
     enabled: withPrepayment,
   }).data?.proposed
   const listed = listing.data?.periods
-  // Locked where a return handed in set an amount off: that one stays as it was
-  // handed in. One handed in without it takes an amount after all, and its page
-  // then says how to set it off by a corrected return in ELSTER.
-  const returned = listed?.some(({ state, setOff }) => state === 'filed' && setOff) === true
+  const returned = setOffAlready(listing)
   // Nothing typed is no answer yet. A prepayment of 0 € is one.
   const cents = typed.trim() === '' ? 0 : parseEuros(typed)
   const answered = typed.trim() !== ''
