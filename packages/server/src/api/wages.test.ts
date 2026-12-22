@@ -335,12 +335,15 @@ describe('the wages of a month', () => {
 
   it('wait for the deletion of a file, and leave no night behind it', async () => {
     const client = await admin.connect()
+    const pid = (await client.query<{ pid: number }>('select pg_backend_pid() as pid')).rows[0]?.pid
+    // Behind this deletion and no other session.
     const waiting = async () =>
       Number(
         (
           await admin.query<{ waiting: string }>(
             `select count(*) as waiting from pg_stat_activity
-              where wait_event_type = 'Lock' and datname = current_database()`,
+              where wait_event_type = 'Lock' and $1 = any(pg_blocking_pids(pid))`,
+            [pid],
           )
         ).rows[0]?.waiting,
       )
@@ -360,6 +363,8 @@ describe('the wages of a month', () => {
         await new Promise((resolve) => setTimeout(resolve, 20))
       }
 
+      // Answered by now, it looked past the row instead of waiting for it.
+      expect(answered).toBe(false)
       await client.query('commit')
       expect((await night)['message']).toBe('Diese Person gibt es hier nicht.')
     } finally {

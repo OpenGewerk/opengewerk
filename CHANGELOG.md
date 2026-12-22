@@ -58,7 +58,8 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   zurückgenommene Monate, Auszahlungen und Übernachtungen aus dem Änderungsprotokoll. Der vorgeschlagene Zweck der
   Mitarbeiterakte im Verzeichnis der Verarbeitungstätigkeiten nennt jetzt den Lohn und die vorgeschlagene Rechtsgrundlage
   § 147 AO, nach dem die Lohnzeilen aufbewahrt werden; wer einen der beiden Texte in der alten Fassung unverändert
-  bestätigt hatte, bestätigt ihn unter „Einstellungen, Datenschutz“ bitte neu.
+  bestätigt hatte, bestätigt ihn unter „Einstellungen, Datenschutz“ bitte neu. Wer die alte Fassung dort noch einmal
+  einträgt, bekommt gesagt, dass sie nicht mehr reicht.
 - Lohnvorbereitung: Zuschläge, Auslöse und Verpflegung aus der Zeiterfassung (#347). Unter „Lohnvorbereitung“ stehen
   für jeden Monat und jeden Mitarbeiter die Stunden mit Nacht-, Sonntags-, Feiertags- und Notdienstzuschlag und die
   Tage auswärts, dazu jeweils, was davon steuerfrei bleibt. Bisher musste das Büro sie aus den Arbeitszeiten

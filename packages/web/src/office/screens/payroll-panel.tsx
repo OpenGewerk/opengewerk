@@ -397,8 +397,7 @@ function PersonOut({
         <Payout person={person} month={month} onFailure={onFailure} />
       ) : person.balanceMinutes === null ? null : (
         <p className="m-0 text-[13px] text-ink-muted">
-          {/* The day itself is not counted before it is over. */}
-          {`Zeitkonto ${month < today().slice(0, 7) ? 'zum Monatsende' : 'bis gestern'} ${balanceText(person.balanceMinutes)}`}
+          {accountText(month, person.balanceMinutes)}
         </p>
       )}
       {failure === undefined ? null : (
@@ -409,6 +408,10 @@ function PersonOut({
     </li>
   )
 }
+
+/** The account as the month leaves it. While that runs, today is not counted before it is over. */
+const accountText = (month: string, balanceMinutes: number): string =>
+  `Zeitkonto ${month < today().slice(0, 7) ? 'zum Monatsende' : 'bis gestern'} ${balanceText(balanceMinutes)}`
 
 const clock = (minutes: number): string =>
   `${String(Math.floor(minutes / 60))}:${String(minutes % 60).padStart(2, '0')}`
@@ -437,11 +440,15 @@ function Payout({
     setTyped(paidOutText(person.payoutMinutes))
   }
 
-  const left = balanceText(person.balanceMinutes ?? 0)
-
   if (!hasHoursToPay(person)) {
-    return <p className="m-0 text-[13px] text-ink-muted">{`Zeitkonto zum Monatsende ${left}`}</p>
+    return (
+      <p className="m-0 text-[13px] text-ink-muted">
+        {accountText(month, person.balanceMinutes ?? 0)}
+      </p>
+    )
   }
+
+  const left = balanceText(person.balanceMinutes ?? 0)
 
   const fail = (why: string) => {
     onFailure({ name: person.name, wanted, seen: person.payoutMinutes, why })
