@@ -1002,16 +1002,14 @@ export function awayDaysOf(
     // work abroad (section 9 (4a) sentence 5 EStG). So is the day of the journey back, also
     // with a job at home on it. A day with no entry between two nights is where somebody was.
     const elsewhere = [place, wokeAt, ...there].some((site) => site !== null && abroad.has(site))
+    // Away from one midnight to the next is 24 hours, whether or not a night was entered.
+    const length = berlinInstant(addDays(on, 1), 0).getTime() - berlinInstant(on, 0).getTime()
+    const whole =
+      stay === 'whole' || parts.some((part) => part.on === on && part.meals.get(on) === length)
     const allowanceCents =
       limited || elsewhere
         ? 0
-        : Number(
-            rules.valueAt(
-              stay === 'whole' ? 'wage.meal_full_day' : 'wage.meal_part_day',
-              'cents',
-              on,
-            ),
-          )
+        : Number(rules.valueAt(whole ? 'wage.meal_full_day' : 'wage.meal_part_day', 'cents', on))
     const paidCents = stay === 'none' ? policy.awayDayCents : policy.awayNightCents
 
     found.push({
