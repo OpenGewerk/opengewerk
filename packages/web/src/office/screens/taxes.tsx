@@ -871,6 +871,7 @@ function ExtensionForm({
         if (changes.length === 0) {
           setEntered(null)
           saving.reset()
+          onChanged(false)
         } else {
           setBusy(true)
           saving.mutate(changes)
