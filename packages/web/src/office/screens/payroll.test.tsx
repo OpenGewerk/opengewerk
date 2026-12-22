@@ -418,8 +418,11 @@ describe('overtime', () => {
     })
     shown(<PayrollPanel month="2026-11" />)
 
+    const entry = (name: RegExp) => within(screen.getByText(name).closest('li') as HTMLElement)
+
     await screen.findByText(/Anna Weber/)
-    expect(screen.getAllByText(/^Zeitkonto zum Monatsende/)).toHaveLength(1)
+    expect(entry(/Anna Weber/).getByText(/^Zeitkonto zum Monatsende \+4:30 Std\./)).toBeTruthy()
+    expect(entry(/Jonas Monteur/).queryByText(/Zeitkonto/)).toBeNull()
   })
 
   it('names the payout it showed, so that one set meanwhile is not set over', async () => {

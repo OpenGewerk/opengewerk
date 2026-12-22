@@ -295,6 +295,15 @@ export async function setPayrollPerson(
 ): Promise<void> {
   const person = await personHere(tx, personId)
 
+  // What is not sent stays as it is, and nothing sent is no word on the person.
+  if (
+    [input.personnelNumber, input.salaried, input.businessIsFirstWorkplace].every(
+      (value) => value === undefined,
+    )
+  ) {
+    throw new PayrollRefused('Es fehlen die Angaben für die Lohnabrechnung.')
+  }
+
   // Not between what a handover reads of the person twice, its number and its first place of work.
   await holdExports(tx)
 
@@ -348,7 +357,16 @@ export async function setPayrollPerson(
   await tx
     .insert(payrollPeople)
     .values({ tenantId, personId: person.id, ...values })
-    .onConflictDoUpdate({ target: [payrollPeople.tenantId, payrollPeople.personId], set: values })
+    .onConflictDoUpdate({
+      target: [payrollPeople.tenantId, payrollPeople.personId],
+      set: {
+        ...(input.personnelNumber !== undefined && { personnelNumber: values.personnelNumber }),
+        ...(input.salaried !== undefined && { salaried: values.salaried }),
+        ...(input.businessIsFirstWorkplace !== undefined && {
+          businessIsFirstWorkplace: values.businessIsFirstWorkplace,
+        }),
+      },
+    })
 }
 
 /** One person in a month of the payroll. */
@@ -659,10 +677,11 @@ async function workedOut(tx: TenantTransaction, month: string, today: IsoDate): 
       balanceMinutes: balance,
       payoutMinutes: payoutOf(member.personId, month),
       lines,
-      withoutAgreedHours: daysWithoutAgreedHours(times.get(member.personId) ?? [], [
-        ...lines,
-        ...corrections.flatMap((each) => each.lines),
-      ]),
+      withoutAgreedHours: daysWithoutAgreedHours(
+        times.get(member.personId) ?? [],
+        lines,
+        corrections,
+      ),
       corrections,
     })
   }

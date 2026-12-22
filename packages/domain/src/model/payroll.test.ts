@@ -124,16 +124,16 @@ describe('the payroll lines of a month', () => {
           isHoliday: (on) => on === '2026-10-06',
           away: [away(kind, '2026-10-05', '2026-10-07')],
         }),
-      ).map((each) => each.slice(1, 4))
+      )
 
     expect(lines('sickness')).toEqual([
-      ['2026-10-05', 480, 2],
-      ['2026-10-06', 0, 0],
-      ['2026-10-07', 480, 2],
+      ['sickness', '2026-10-05', 480, 2, 0],
+      ['sickness', '2026-10-06', 0, 0, 0],
+      ['sickness', '2026-10-07', 480, 2, 0],
     ])
     expect(lines('vacation')).toEqual([
-      ['2026-10-05', 480, 2],
-      ['2026-10-07', 480, 2],
+      ['vacation', '2026-10-05', 480, 2, 0],
+      ['vacation', '2026-10-07', 480, 2, 0],
     ])
   })
 
@@ -143,7 +143,8 @@ describe('the payroll lines of a month', () => {
     const month = {
       ...october,
       times,
-      isHoliday: (on: string) => ['2026-10-02', '2026-10-09', '2026-10-23'].includes(on),
+      isHoliday: (on: string) =>
+        ['2026-10-02', '2026-10-09', '2026-10-17', '2026-10-23'].includes(on),
       away: [
         away('vacation', '2026-10-08', '2026-10-12'),
         away('sickness', '2026-10-16', '2026-10-19'),
@@ -160,7 +161,7 @@ describe('the payroll lines of a month', () => {
       ['vacation', '2026-10-10', 0, 0, 0],
       ['vacation', '2026-10-12', 0, 0, 0],
       ['sickness', '2026-10-16', 0, 0, 0],
-      ['sickness', '2026-10-17', 0, 0, 0],
+      ['public_holiday', '2026-10-17', 0, 0, 0],
       ['sickness', '2026-10-18', 0, 0, 0],
       ['sickness', '2026-10-19', 480, 2, 0],
       ['public_holiday', '2026-10-23', 360, 2, 0],
@@ -181,16 +182,28 @@ describe('the payroll lines of a month', () => {
         each.kind === 'public_holiday' && each.minutes === 0 ? [each.on] : [],
       )
 
-    expect(holidays({ workMinutes: 0 })).toEqual(['2026-10-09'])
+    expect(holidays({ workMinutes: 0 })).toEqual(['2026-10-09', '2026-10-17'])
     expect(holidays({ salaried: true })).toEqual([])
-    // A day nobody works in agreed hours is no such day, nor one that is taken back.
+    // A day nobody works in agreed hours is no such day.
     expect(
       daysWithoutAgreedHours(
         [week],
         payrollLinesOf({ ...october, away: [away('sickness', '2026-10-17', '2026-10-18')] }),
       ),
     ).toEqual([])
-    expect(daysWithoutAgreedHours(times, correctionOf([], lines))).toEqual([])
+
+    // Of a month before: a day whose agreed hours are gone since, but none that is as
+    // it was told, and none that is taken back.
+    const later = (now: readonly PayrollLine[], told: readonly PayrollLine[]) =>
+      daysWithoutAgreedHours(times, [], [{ now, lines: correctionOf(now, told) }])
+    const once = payrollLinesOf({
+      ...month,
+      times: [{ ...week, validFrom: day('2026-10-12') }],
+    })
+
+    expect(later(lines, once)).toEqual(['2026-10-12', '2026-10-16', '2026-10-17'])
+    expect(later(lines, lines)).toEqual([])
+    expect(later([], lines)).toEqual([])
   })
 
   it('give a sickness its half before leave, and its days without work as well', () => {
