@@ -105,12 +105,18 @@ interface Pending {
   metals: Map<Metal, MetalContent | null>
   /** The metals a Z record gave, which the second record does not change. */
   fromZ: Set<Metal>
-  /** The lines of a surcharge table by metal, null for one with a line that is not read. */
+  /** The lines of a surcharge table by metal, null for one that is not read. */
   tables: Map<Metal, TableLine[] | null>
   /** The metals of a Z record that is not read. */
   unread: Set<Metal>
   dimension: { index: number; text: string }[]
 }
+
+/**
+ * The most lines of a table that are read. A supplier writes about fifty; one
+ * without an end would hold up every import that comes after it.
+ */
+const mostTableLines = 1_000
 
 /**
  * The surcharge table of the lines of an article and a metal, from the
@@ -288,10 +294,13 @@ export function readCatalogue(files: readonly CatalogueFile[]): Catalogue {
             break
           }
 
-          entry.tables.set(
-            record.metal,
-            typeof record.step === 'string' ? null : [...(lines ?? []), record.step],
-          )
+          if (typeof record.step === 'string' || lines?.length === mostTableLines) {
+            entry.tables.set(record.metal, null)
+          } else if (lines === undefined) {
+            entry.tables.set(record.metal, [record.step])
+          } else {
+            lines.push(record.step)
+          }
 
           break
         }

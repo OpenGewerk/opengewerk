@@ -302,7 +302,7 @@ function Form({
         </div>
         <div className="mt-3">
           <SettingsText muted>
-            {`Steuerfrei bleibt davon die Pauschale für Verpflegung: ${euros(ruleOf('wage.meal_part_day', 'cents'))} am Tag mit mehr als ${hoursOf('wage.meal_part_day_after')} Stunden auswärts und am An- und Abreisetag, ${euros(ruleOf('wage.meal_full_day', 'cents'))} an einem ganzen Tag dazwischen und an einem, den jemand von Mitternacht bis Mitternacht unterwegs war.`}
+            {`Steuerfrei bleibt davon die Pauschale für Verpflegung: ${euros(ruleOf('wage.meal_part_day', 'cents'))} am Tag mit mehr als ${hoursOf('wage.meal_part_day_after')} Stunden auswärts und am An- und Abreisetag, ${euros(ruleOf('wage.meal_full_day', 'cents'))} an einem ganzen Tag dazwischen und wenn jemand ohne Übernachtung 24 Stunden am Stück unterwegs war.`}
           </SettingsText>
         </div>
       </Panel>

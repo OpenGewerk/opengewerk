@@ -172,7 +172,10 @@ export interface TableLine {
 }
 
 /** What the last field of a table line says its bounds are prices for. */
-const kilogramsOf: Readonly<Record<string, 1 | 100>> = { '10': 100, '1000': 1 }
+const kilogramsOf: ReadonlyMap<string, 1 | 100> = new Map([
+  ['10', 100],
+  ['1000', 1],
+])
 
 /** A whole number of at most so many digits, or null. */
 function digitsOf(text: string, most: number): number | null {
@@ -191,7 +194,7 @@ function tableLineOf(
     return 'percent'
   }
 
-  const kilograms = kilogramsOf[unit]
+  const kilograms = kilogramsOf.get(unit)
   const cents = digitsOf(amount, 7)
   const fromEuros = digitsOf(from, 6)
   const toEuros = digitsOf(to, 6)

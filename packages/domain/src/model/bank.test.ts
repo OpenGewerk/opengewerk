@@ -211,6 +211,9 @@ describe('money that came in', () => {
       expect(paid(20_000, text)).toEqual([['RG-88123A', 20_000]])
     }
 
+    // Also before a word the bank wrote right behind it.
+    expect(paid(20_000, 'RG-88123ADANKE')).toEqual([['RG-88123A', 20_000]])
+
     // Somebody called A. or the invoice A: the person booking it sees both.
     expect(paid(10_000, 'RG-88123 A. Berg')).toEqual([['RG-88123', 10_000]])
     expect(paid(30_000, 'RG-88123 A')).toHaveLength(2)
@@ -220,6 +223,21 @@ describe('money that came in', () => {
         receivables: [receivable('RE-7001', 10_000), receivable('RE-7001-B', 20_000)],
       }),
     ).toMatchObject([{ shares: [{ documentId: 'd-RE-7001-B', amountCents: 20_000 }], exact: true }])
+  })
+
+  it('means the longer of two numbers of different suppliers, and both where both stand there', () => {
+    const named = (cents: number, purpose: string) =>
+      bankProposals(came(-cents, purpose), {
+        ...nothing,
+        payables: [
+          payable('RG-88123', 20_000),
+          payable('RG-88123A', 20_000, { supplierName: 'Kabel Süd' }),
+        ],
+      }).flatMap((each) => (each.kind === 'payables' ? each.payments : []).map((one) => one.number))
+
+    expect(named(20_000, 'RG-88123A')).toEqual(['RG-88123A'])
+    expect(named(20_000, 'RG-88123')).toEqual(['RG-88123'])
+    expect(named(20_000, 'RG-88123A und RG-88123').toSorted()).toEqual(['RG-88123', 'RG-88123A'])
   })
 
   it('means both of two numbers with the same letters, which nothing tells apart', () => {

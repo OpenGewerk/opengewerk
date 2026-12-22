@@ -214,8 +214,9 @@ function meantIn(text: string, numbers: readonly string[]): ReadonlySet<string> 
     }
 
     meant.add(number)
-    // More between than a bank breaks a number with, so that none grows together here.
-    rest = rest.replace(new RegExp(`${written(number, numbers)}(?!-?\\p{N}|\\p{L})`, 'gu'), '    ')
+    // Taken out where it was found, also before a word the bank wrote right behind it. More
+    // between than a bank breaks a number with, so that none grows together here.
+    rest = rest.replace(new RegExp(`${written(number, numbers)}(?!-?\\p{N})`, 'gu'), '    ')
   }
 
   return meant
@@ -349,16 +350,17 @@ function candidates(transaction: BankTransaction, items: readonly Open[]): Candi
   const hit = items.filter(
     (item) => run.includes(letters(item.number)) && namesNumber(text, item.number),
   )
-  const partners = [...new Set(hit.map((item) => item.partner))]
 
   if (hit.length > 0) {
-    return partners.map((partner) => {
-      const theirs = hit.filter((item) => item.partner === partner)
-      const meant = meantIn(
-        text,
-        theirs.map((item) => item.number),
-      )
-      const own = theirs.filter((item) => meant.has(item.number))
+    // Over the numbers of everybody: the longer one may be of somebody else.
+    const meant = meantIn(
+      text,
+      hit.map((item) => item.number),
+    )
+    const all = hit.filter((item) => meant.has(item.number))
+
+    return [...new Set(all.map((item) => item.partner))].map((partner) => {
+      const own = all.filter((item) => item.partner === partner)
       const spread = spreadOver(own, amount)
 
       return {

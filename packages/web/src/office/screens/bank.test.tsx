@@ -451,6 +451,43 @@ describe('read anew and not answered', () => {
 })
 
 describe('who may', () => {
+  it('names an account as somebody else did meanwhile, until a name is typed here', async () => {
+    const queries = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const named = async (name: string) => {
+      const now = view([row()])
+
+      answers.set('/bank?show=open&page=0', {
+        ...now,
+        accounts: now.accounts.map((account) => ({ ...account, name })),
+      })
+      await act(() => queries.invalidateQueries())
+      // The form is called what the server says, whatever stands in its field.
+      await screen.findByRole('form', { name })
+    }
+    const field = () =>
+      within(screen.getByRole('region', { name: 'Konten' })).getByLabelText('Name')
+    const rename = () => screen.getByRole<HTMLButtonElement>('button', { name: 'Umbenennen' })
+
+    shown(queries)
+    await screen.findByText('Thomas Berg')
+    await named('Geschäftskonto')
+    expect(field()).toHaveProperty('value', 'Geschäftskonto')
+    expect(rename().disabled).toBe(true)
+
+    const user = userEvent.setup()
+
+    await user.clear(field())
+    await user.type(field(), 'Hauptkonto')
+    await named('Konto Nord')
+    expect(field()).toHaveProperty('value', 'Hauptkonto')
+    expect(rename().disabled).toBe(false)
+    // Named so by then, there is nothing left to do here, and the next name comes in again.
+    await named('Hauptkonto')
+    expect(rename().disabled).toBe(true)
+    await named('Konto Süd')
+    expect(field()).toHaveProperty('value', 'Konto Süd')
+  })
+
   it('only read books nothing, and who may not read sees nothing and asks for nothing', async () => {
     answers.set(
       '/bank?show=open&page=0',

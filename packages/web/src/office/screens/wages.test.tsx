@@ -1,5 +1,5 @@
 import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -302,20 +302,17 @@ describe('the wages of a month', () => {
     })
   })
 
+  const enter = async (from: string, until: string) => {
+    fireEvent.change(screen.getByLabelText('Person'), { target: { value: 'p-2' } })
+    fireEvent.change(screen.getByLabelText('Anreise'), { target: { value: from } })
+    fireEvent.change(screen.getByLabelText('Abreise'), { target: { value: until } })
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Eintragen' }))
+  }
+
   it('are entered where the month shows them, and not without a word in another', async () => {
     signedInAs(['time.read', 'absence.write'])
     shown(<WagesScreen />)
     await screen.findByRole('region', { name: 'Jonas Monteur' })
-
-    const user = userEvent.setup()
-    const enter = async (from: string, until: string) => {
-      await user.selectOptions(screen.getByLabelText('Person'), 'Lena Planung')
-      await user.clear(screen.getByLabelText('Anreise'))
-      await user.type(screen.getByLabelText('Anreise'), from)
-      await user.clear(screen.getByLabelText('Abreise'))
-      await user.type(screen.getByLabelText('Abreise'), until)
-      await user.click(screen.getByRole('button', { name: 'Eintragen' }))
-    }
 
     for (const [from, until] of [
       ['2026-10-05', '2026-10-07'],
@@ -345,6 +342,29 @@ describe('the wages of a month', () => {
         '/wages/people/p-2/nights/2026-12-01',
       ])
     })
+  })
+
+  it('are told where they stand in a month the page does not show, until something is typed', async () => {
+    signedInAs(['time.read', 'absence.write'])
+    shown(<WagesScreen />)
+    await screen.findByRole('region', { name: 'Jonas Monteur' })
+    await enter('2026-11-30', '2026-12-02')
+    expect((await screen.findByRole('status')).textContent).toBe(
+      'Eingetragen, auch eine Nacht im Dezember 2026.',
+    )
+    await enter('2026-10-28', '2026-12-02')
+    expect(screen.queryByRole('status')).toBeNull()
+    expect(screen.getByRole('alert').textContent).toBe('Höchstens ein Monat auf einmal.')
+    await enter('2026-10-28', '2026-11-02')
+    expect((await screen.findByRole('status')).textContent).toBe(
+      'Eingetragen, auch 3 Nächte im Oktober 2026.',
+    )
+    // Nothing to tell of those the page shows.
+    await enter('2026-10-31', '2026-11-02')
+    await waitFor(() => {
+      expect(sent('PUT')).toHaveLength(9)
+    })
+    expect(screen.queryByRole('status')).toBeNull()
   })
 
   it('are none between days nobody can reckon with', () => {
