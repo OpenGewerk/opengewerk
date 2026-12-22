@@ -199,6 +199,8 @@ describe('the wages of a month', () => {
     // Which one counts of several pays nothing by itself.
     await set('wage.only_highest', 1, '2026-03-01')
     await set('wage.only_highest', 0, '2026-04-01')
+    await set('wage.eves', 1, '2026-03-01')
+    await set('wage.eves', 0, '2026-04-01')
     expect((await month('2026-03')).policySet).toBe(false)
     await set('wage.holiday_basis_points', 12_500)
     // Agreed in the middle of the month: the Sunday before it brings nothing.
@@ -298,6 +300,7 @@ describe('the wages of a month', () => {
       ['wage.night_basis_points', 60_000],
       ['wage.away_day_cents', 200_000],
       ['wage.only_highest', 2],
+      ['wage.eves', 2],
     ] as const) {
       await call('post', '/settings/parameters', 400, { key, from: '2026-01-01', value })
     }

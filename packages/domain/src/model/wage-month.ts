@@ -29,8 +29,14 @@ export interface WagePolicy {
   readonly nightLateBasisPoints: number
   readonly sundayBasisPoints: number
   readonly holidayBasisPoints: number
-  /** Christmas from the afternoon of the 24th on, and the 1st of May. */
+  /** Christmas and the 1st of May. */
   readonly highHolidayBasisPoints: number
+  /**
+   * Whether the afternoons of the 24th and the 31st of December are paid as
+   * Christmas and as a holiday. The law takes them as such for what stays free
+   * of tax alone; they are no holidays, and not every contract pays for them.
+   */
+  readonly eves: boolean
   readonly emergencyBasisPoints: number
   /** The night of the business, which an agreement may begin later than the law. */
   readonly nightFrom: number
@@ -297,15 +303,16 @@ function partsOf(
   const eve = rule('eve_from', 'minutes')
   const within = (minute: number, night: { from: number; until: number }) =>
     minute >= night.from || minute < night.until
-  const kindAt = (day: IsoDate, minute: number): DayKind | null => {
+  const kindAt = (day: IsoDate, minute: number, eves: boolean): DayKind | null => {
     const date = day.slice(5)
+    const afternoon = eves && minute >= eve
 
     return date === '12-25' ||
       date === '12-26' ||
       date === '05-01' ||
-      (date === '12-24' && minute >= eve)
+      (date === '12-24' && afternoon)
       ? 'high_holiday'
-      : isHoliday(day) || (date === '12-31' && minute >= eve)
+      : isHoliday(day) || (date === '12-31' && afternoon)
         ? 'holiday'
         : weekdayOf(day) === 0
           ? 'sunday'
@@ -313,7 +320,7 @@ function partsOf(
   }
   // A Sunday stays one where it is a holiday too, for a business that pays less for those.
   const kindsAt = (day: IsoDate, minute: number): readonly DayKind[] => {
-    const kind = kindAt(day, minute)
+    const kind = kindAt(day, minute, policy.eves)
 
     return kind === null
       ? []
@@ -321,14 +328,18 @@ function partsOf(
         ? [kind, 'sunday']
         : [kind]
   }
-  // Paid as a Sunday where no state has it as a holiday, and free of tax as one.
-  const freeOf = (kind: DayKind | null, day: IsoDate) =>
-    kind === null
+  // Paid as a Sunday where no state has it as a holiday, and free of tax as one. The
+  // eves are free of tax as the law has them, whatever the business pays for them.
+  const freeOf = (day: IsoDate, minute: number) => {
+    const kind = kindAt(day, minute, true)
+
+    return kind === null
       ? 0
       : rule(
           `tax_free_${kind === 'sunday' && isFeastSunday(rules, day) ? 'holiday' : kind}`,
           'basis_points',
         )
+  }
   const marks = [
     0,
     lateUntil,
@@ -360,8 +371,8 @@ function partsOf(
     const own = kindsAt(on, minute)
     const dayBefore = addDays(on, -1)
     const before = late ? kindsAt(dayBefore, 1439) : []
-    const freeBefore = freeOf(before[0] ?? null, dayBefore)
-    const freeOwn = freeOf(own[0] ?? null, on)
+    const freeBefore = late ? freeOf(dayBefore, 1439) : 0
+    const freeOwn = freeOf(on, minute)
 
     return [
       {
@@ -461,12 +472,12 @@ export interface SiteVisit {
   readonly until?: number
 }
 
-/** The day so many months later, or the last one of that month where it has no such day. */
+/** The day after so many months that begin with a day: the 1st of the next where the last one is too short for it. */
 function addMonths(on: IsoDate, months: number): IsoDate {
   const [year = 0, month = 1, day = 1] = on.split('-').map(Number)
   const last = new Date(Date.UTC(year, month - 1 + months + 1, 0)).getUTCDate()
 
-  return new Date(Date.UTC(year, month - 1 + months, Math.min(day, last)))
+  return new Date(Date.UTC(year, month - 1 + months, Math.min(day, last + 1)))
     .toISOString()
     .slice(0, 10) as IsoDate
 }

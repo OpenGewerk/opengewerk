@@ -149,6 +149,7 @@ export const tenantParameterKeys = [
   'wage.night_from_minute',
   'wage.night_until_minute',
   'wage.only_highest',
+  'wage.eves',
   'wage.away_day_cents',
   'wage.away_night_cents',
 ] as const
@@ -192,6 +193,7 @@ export const tenantParameterNames: Readonly<Record<TenantParameterKey, string>> 
   'wage.night_from_minute': 'den Beginn der Nacht bei den Zuschlägen',
   'wage.night_until_minute': 'das Ende der Nacht bei den Zuschlägen',
   'wage.only_highest': 'mehrere Zuschläge zugleich',
+  'wage.eves': 'die Nachmittage am 24. und am 31. Dezember',
   'wage.away_day_cents': 'die Auslöse ohne Übernachtung',
   'wage.away_night_cents': 'die Auslöse mit Übernachtung',
 }
@@ -228,6 +230,7 @@ export const tenantParameterUnits: Readonly<Record<TenantParameterKey, RuleUnit>
   'wage.night_from_minute': 'minutes',
   'wage.night_until_minute': 'minutes',
   'wage.only_highest': 'flag',
+  'wage.eves': 'flag',
   'wage.away_day_cents': 'cents',
   'wage.away_night_cents': 'cents',
 }

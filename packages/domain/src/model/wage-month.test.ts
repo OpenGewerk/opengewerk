@@ -37,6 +37,7 @@ const none: WagePolicy = {
   nightFrom: 1200,
   nightUntil: 360,
   onlyHighest: false,
+  eves: false,
   awayDayCents: 0,
   awayNightCents: 0,
 }
@@ -167,7 +168,7 @@ describe('the supplements', () => {
     expect(paid(onSunday, { ...only, holidayBasisPoints: 10_000 }, year, allSaints)).toEqual([
       ['holiday', 10_000, 10_000, 180],
     ])
-    // Christmas Eve of 2028 is a Sunday, in its afternoon as before.
+    // Christmas Eve of 2028 is a Sunday, in its afternoon as before, and free of tax as Christmas.
     expect(
       paid([work(['2028-12-24', '12:00'], ['2028-12-24', '16:00'])], only, {
         from: day('2028-12-01'),
@@ -193,12 +194,18 @@ describe('the supplements', () => {
     ])
   })
 
-  it('are higher at Christmas and on the 1st of May, from the afternoon of the eves on', () => {
-    expect(paid([work(['2026-12-24', '12:00'], ['2026-12-24', '16:00'])])).toEqual([
-      ['high_holiday', 15_000, 15_000, 120],
-    ])
-    expect(paid([work(['2026-12-31', '12:00'], ['2026-12-31', '16:00'])])).toEqual([
-      ['holiday', 12_500, 12_500, 120],
+  it('are higher at Christmas and on the 1st of May, from the afternoon of the eves on where that is paid', () => {
+    const eves = { ...usual, eves: true }
+    const christmasEve = [work(['2026-12-24', '12:00'], ['2026-12-24', '16:00'])]
+    const newYearsEve = [work(['2026-12-31', '12:00'], ['2026-12-31', '16:00'])]
+
+    expect(paid(christmasEve, eves)).toEqual([['high_holiday', 15_000, 15_000, 120]])
+    expect(paid(newYearsEve, eves)).toEqual([['holiday', 12_500, 12_500, 120]])
+    // Neither is a holiday, and nobody is paid what the business has not said.
+    expect(paid(christmasEve)).toEqual([])
+    expect(paid(newYearsEve)).toEqual([])
+    expect(paid([work(['2026-12-25', '12:00'], ['2026-12-25', '16:00'])])).toEqual([
+      ['high_holiday', 15_000, 15_000, 240],
     ])
     expect(paid([work(['2026-05-01', '08:00'], ['2026-05-01', '10:00'])])).toEqual([
       ['high_holiday', 15_000, 15_000, 120],
@@ -463,6 +470,13 @@ describe('the days away', () => {
     expect(over([...there('2026-04-06', 20, 5), ...there('2026-10-05', 1, 5)], '2026-10-09')).toBe(
       false,
     )
+    // Begun on a day the last month does not have, they end with that month.
+    const fromTheEnd = [...there('2026-08-31', 13, 5), ...there('2026-11-30', 1, 5)]
+
+    expect(over(fromTheEnd, '2026-11-30')).toBe(false)
+    expect(over(fromTheEnd, '2026-12-01')).toBe(true)
+    expect(over(there('2026-08-24', 16, 5), '2026-11-23')).toBe(false)
+    expect(over(there('2026-08-24', 16, 5), '2026-11-24')).toBe(true)
     // The days after the one asked for count for its week and no further.
     expect(over(there('2026-07-06', 13, 5), '2026-10-01')).toBe(false)
     expect(over([...there('2026-06-01', 18, 5), ...there('2026-11-09', 2, 5)], '2026-10-02')).toBe(
