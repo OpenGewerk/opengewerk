@@ -548,6 +548,105 @@ describe('the days away', () => {
     ])
   })
 
+  it('count shift after shift the way that has the most days', () => {
+    const hours = (...entries: Parameters<typeof away>[0]) =>
+      away(entries).map((each) => [each.on, each.minutes])
+    // With the greater parts only the 6th has more than eight hours. By themselves the
+    // 6th and the 7th have.
+    const night = work(['2026-10-05', '19:00'], ['2026-10-06', '01:30'])
+    const between = [
+      work(['2026-10-06', '09:00'], ['2026-10-06', '15:00']),
+      work(['2026-10-06', '22:00'], ['2026-10-07', '02:00']),
+    ]
+
+    expect(
+      hours(night, ...between, work(['2026-10-07', '10:00'], ['2026-10-07', '17:30'])),
+    ).toEqual([
+      ['2026-10-06', 570],
+      ['2026-10-07', 570],
+    ])
+    // Where the 7th has not enough either way, the greater part stays the one that counts.
+    expect(
+      hours(night, ...between, work(['2026-10-07', '10:00'], ['2026-10-07', '16:00'])),
+    ).toEqual([['2026-10-06', 600]])
+    // Two shifts on: what the 8th needs of the last one leaves the 7th to what is on itself.
+    expect(
+      hours(
+        work(['2026-10-06', '21:00'], ['2026-10-07', '02:30']),
+        work(['2026-10-07', '12:00'], ['2026-10-07', '15:00']),
+        work(['2026-10-07', '20:30'], ['2026-10-08', '04:30']),
+        work(['2026-10-08', '12:00'], ['2026-10-08', '14:00']),
+      ),
+    ).toEqual([['2026-10-08', 600]])
+    // A day that has them neither way takes nothing from the next one: with the shift
+    // before counted whole and the evening by itself the 7th would, but nobody counts so.
+    expect(
+      hours(
+        work(['2026-10-06', '22:00'], ['2026-10-07', '03:00']),
+        work(['2026-10-07', '12:00'], ['2026-10-07', '14:30']),
+        work(['2026-10-07', '21:30'], ['2026-10-08', '03:00']),
+        work(['2026-10-08', '12:00'], ['2026-10-08', '18:00']),
+      ),
+    ).toEqual([['2026-10-08', 690]])
+    // Over two midnights, no day has the greater part of two: each has what is on itself.
+    expect(hours(work(['2026-10-06', '18:00'], ['2026-10-08', '06:00']))).toEqual([
+      ['2026-10-07', 1_440],
+    ])
+  })
+
+  it('count shift after shift so that most days have an allowance, the three months in mind', () => {
+    const at = (siteId: string, ...times: [readonly [string, string], readonly [string, string]]) =>
+      work(...times, { siteId })
+    const hours = (visits: readonly SiteVisit[], ...entries: Parameters<typeof away>[0]) =>
+      away(entries, [], {}, visits).map((each) => [each.on, each.minutes, each.allowanceCents])
+    const paid = (visits: readonly SiteVisit[], ...entries: Parameters<typeof away>[0]) =>
+      away(entries, [], { awayDayCents: 2_000 }, visits).map((each) => [
+        each.on,
+        each.paidCents,
+        each.taxFreeCents,
+      ])
+    const late = at('s-1', ['2026-10-06', '18:00'], ['2026-10-07', '00:00'])
+    const after = [
+      at('s-2', ['2026-10-07', '00:00'], ['2026-10-07', '03:00']),
+      at('s-2', ['2026-10-07', '12:00'], ['2026-10-07', '18:00']),
+    ]
+
+    // Either way one of the days has nine hours: the first one, with the greater part,
+    // and the second one where the three months at the place of the first are over.
+    expect(hours([], late, ...after)).toEqual([['2026-10-06', 540, 1_400]])
+    expect(hours(there('2026-07-06', 14, 3), late, ...after)).toEqual([['2026-10-07', 540, 1_400]])
+    // Paid the same for either, it is the one free of tax as well.
+    expect(paid(there('2026-07-06', 14, 3), late, ...after)).toEqual([['2026-10-07', 2_000, 1_400]])
+    // Over on the day it counts for, though not yet on the day it was.
+    expect(
+      hours(
+        there('2026-07-06', 14, 3),
+        at('s-1', ['2026-10-05', '20:00'], ['2026-10-06', '00:00']),
+        at('s-2', ['2026-10-06', '00:00'], ['2026-10-06', '05:00']),
+      ),
+    ).toEqual([['2026-10-06', 540, 0]])
+
+    const since = there('2026-05-04', 24, 5)
+    const shifts = (site: string) => [
+      at('s-1', ['2026-10-05', '19:00'], ['2026-10-06', '01:30']),
+      at(site, ['2026-10-06', '09:00'], ['2026-10-06', '15:00']),
+      at(site, ['2026-10-06', '22:00'], ['2026-10-07', '02:00']),
+      at('s-1', ['2026-10-07', '10:00'], ['2026-10-07', '17:30']),
+    ]
+
+    // One day with an allowance goes before two without, and two without before one.
+    expect(hours(since, ...shifts('s-2'))).toEqual([['2026-10-06', 600, 1_400]])
+    expect(hours(since, ...shifts('s-1'))).toEqual([
+      ['2026-10-06', 570, 0],
+      ['2026-10-07', 570, 0],
+    ])
+    // Where the business pays for each of the two, neither is given up for the allowance.
+    expect(paid(since, ...shifts('s-2'))).toEqual([
+      ['2026-10-06', 2_000, 0],
+      ['2026-10-07', 2_000, 0],
+    ])
+  })
+
   it('are whole between two nights away, and half on the days before and after', () => {
     expect(
       away(

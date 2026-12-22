@@ -250,8 +250,10 @@ export async function wageMonth(
   // local ones, which nobody set there.
   const elsewhere = new Map<string, (on: IsoDate) => boolean>()
 
-  // A day more on both sides: a night over the turn of the month, and a
-  // correction that moved an entry into it.
+  // A week more on both sides: a night over the turn of the month, and a
+  // correction that moved an entry into it. A shift over midnight counts for one of
+  // its days by what the days beside it have, and where shift follows shift by what
+  // those beside them have: both months have to come to the same answer.
   for (const row of userIds.length === 0
     ? []
     : await tx
@@ -278,9 +280,8 @@ export async function wageMonth(
           and(
             inArray(timeEntries.userId, userIds),
             isNull(timeEntries.deletedAt),
-            // A shift over midnight counts for one of its days by what the days beside it have.
-            gte(timeEntries.startedAt, sql`${addDays(days.from, -3)}::date`),
-            lt(timeEntries.startedAt, sql`${addDays(days.to, 3)}::date`),
+            gte(timeEntries.startedAt, sql`${addDays(days.from, -7)}::date`),
+            lt(timeEntries.startedAt, sql`${addDays(days.to, 7)}::date`),
           ),
         )) {
     const { userId, emergencyAt, corrected, federalState, postalCode, country, ...entry } = row
@@ -321,8 +322,9 @@ export async function wageMonth(
               somebody.map((person) => person.id),
             ),
             isNull(nightsAway.deletedAt),
-            gte(nightsAway.nightOf, addDays(days.from, -1)),
-            lte(nightsAway.nightOf, days.to),
+            // As far as the entries above: beside a night a day needs no hours of a shift.
+            gte(nightsAway.nightOf, addDays(days.from, -8)),
+            lte(nightsAway.nightOf, addDays(days.to, 7)),
           ),
         )
         .orderBy(asc(nightsAway.nightOf))) {
@@ -384,7 +386,7 @@ export async function wageMonth(
           atBusiness,
         ),
         businessIsFirstWorkplace: atBusiness,
-        nights: away,
+        nights: away.filter((night) => night >= addDays(days.from, -1) && night <= days.to),
       }
     }),
   }

@@ -320,35 +320,46 @@ export function payrollNotes(
   // Lines under one number go into one sum in the program: the month under
   // today's numbers, a correction under those told for its month before.
   const together = new Map<string, PayrollLine[]>()
-  const put = (types: PayrollSettings['wageTypes'], lines: readonly PayrollLine[]) => {
+  const put = (
+    types: PayrollSettings['wageTypes'],
+    { salaried, lines }: Pick<PayrollPerson, 'salaried' | 'lines'>,
+  ) => {
     for (const each of lines) {
-      if (each.basisPoints !== null) {
+      // A day of a salary goes out as one, under no number.
+      if (needsWageType(salaried, each.kind) && (each.minutes !== 0 || each.cents !== 0)) {
         const number = types[each.kind]
         const key = number === undefined ? each.kind : String(number)
+        const own = together.get(key) ?? []
 
-        together.set(key, [...(together.get(key) ?? []), each])
+        own.push(each)
+        together.set(key, own)
       }
     }
   }
 
   for (const person of people) {
-    put(settings.wageTypes, person.lines)
+    put(settings.wageTypes, person)
 
     for (const correction of person.corrections) {
-      put(typesOf(settings, correction), correction.lines)
+      put(typesOf(settings, correction), correction)
     }
   }
 
-  const percents = (values: ReadonlySet<number>) =>
+  const percents = (values: ReadonlySet<number | null>) =>
     [...values]
-      .toSorted((left, right) => left - right)
-      .map((each) => `${String(each / 100).replace('.', ',')} %`)
+      .toSorted((left, right) => (left ?? -1) - (right ?? -1))
+      .map((each) =>
+        each === null ? 'ohne Zuschlag' : `${String(each / 100).replace('.', ',')} %`,
+      )
       .join(', ')
   const shared = [...together.values()].flatMap((own) => {
     const named = payrollKinds.filter((kind) => own.some((each) => each.kind === kind))
     const label = `${named.map((kind) => payrollKindLabel[kind]).join(' und ')} ${named.length > 1 ? 'stehen' : 'steht'}`
-    const rates = new Set(own.map((each) => each.basisPoints ?? 0))
-    const free = new Set(own.map((each) => each.taxFreeBasisPoints ?? 0))
+    // The hours of the work have no share, and are no supplement of nothing.
+    const rates = new Set(own.map((each) => each.basisPoints))
+    const free = new Set(
+      own.flatMap((each) => (each.basisPoints === null ? [] : [each.taxFreeBasisPoints ?? 0])),
+    )
 
     return [
       ...(rates.size < 2
@@ -361,6 +372,11 @@ export function payrollNotes(
         : [
             `${label} mit verschiedenen steuerfreien Anteilen darin (${percents(free)}). Die Datei nennt je Lohnart nur die Stunden, bitte der Kanzlei dazu sagen.`,
           ]),
+      ...(named.includes('allowance_free') && named.includes('allowance_taxed')
+        ? [
+            'Die steuerfreie und die steuerpflichtige Auslöse stehen unter derselben Lohnart darin. Die Datei nennt je Lohnart nur den Betrag, bitte der Kanzlei dazu sagen.',
+          ]
+        : []),
     ]
   })
 

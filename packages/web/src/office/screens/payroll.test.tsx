@@ -757,6 +757,36 @@ describe('overtime', () => {
       expect(sent().map((call) => call.body)).toEqual([{ minutes: 120, seen: 90 }])
     })
   })
+
+  it('shows one set meanwhile instead of what is typed, and goes by it from then on', async () => {
+    const set = (payoutMinutes: number) => {
+      answers.set('/payroll/months/2026-11', {
+        ...open,
+        people: open.people.map((each) => ({ ...each, payoutMinutes })),
+      })
+    }
+
+    set(90)
+    shown(<PayrollPanel month="2026-11" />)
+
+    const user = userEvent.setup()
+    const field = await screen.findByLabelText('Überstunden von Jonas Monteur auszahlen')
+
+    await user.clear(field)
+    await user.type(field, '2')
+    // Read anew, as on the way back to the window.
+    set(45)
+    await act(() => client.invalidateQueries())
+    await waitFor(() => {
+      expect(field).toHaveProperty('value', '0:45')
+    })
+    await user.clear(field)
+    await user.type(field, '3')
+    await user.click(screen.getByRole('button', { name: 'Übernehmen' }))
+    await waitFor(() => {
+      expect(sent().map((call) => call.body)).toEqual([{ minutes: 180, seen: 45 }])
+    })
+  })
 })
 
 describe('the numbers of the payroll program', () => {
@@ -943,6 +973,7 @@ describe('the numbers of the payroll program', () => {
 
     const user = userEvent.setup()
     const adviser = await screen.findByLabelText<HTMLInputElement>('Beraternummer')
+    const answered = globalThis.fetch
 
     await user.clear(adviser)
     await user.type(adviser, '4711')
@@ -950,6 +981,21 @@ describe('the numbers of the payroll program', () => {
     await act(() => client.invalidateQueries())
     expect(await screen.findByRole('button', { name: 'Noch einmal laden' })).toBeTruthy()
     expect(screen.getByLabelText('Beraternummer')).toBe(adviser)
+    expect(adviser.value).toBe('4711')
+    expect(screen.getByText(/Ändern lässt es sich erst wieder, wenn er da ist\./)).toBeTruthy()
+
+    // Neither the numbers nor a person go out of what may be old by now.
+    const held = () =>
+      screen
+        .getAllByRole('button', { name: 'Speichern' })
+        .map((each) => each.closest('fieldset')?.disabled)
+
+    expect(held()).toEqual([true, true])
+    vi.stubGlobal('fetch', answered)
+    await user.click(screen.getByRole('button', { name: 'Noch einmal laden' }))
+    await waitFor(() => {
+      expect(held()).toEqual([false, false])
+    })
     expect(adviser.value).toBe('4711')
   })
 

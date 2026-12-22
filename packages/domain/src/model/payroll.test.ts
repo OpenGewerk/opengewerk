@@ -770,6 +770,50 @@ describe('what is missing before a month goes out', () => {
     ).toEqual([expect.stringContaining('unter der Personalnummer 1000 hinaus, heute gilt 1001')])
   })
 
+  it('is no share of a supplement beside the hours of the work, nor what of an allowance is free', () => {
+    const one = (...kinds: readonly PayrollLine['kind'][]) => ({
+      ...settings,
+      wageTypes: {
+        ...settings.wageTypes,
+        ...Object.fromEntries(kinds.map((kind) => [kind, 440])),
+      },
+    })
+    const night = of('night', { basisPoints: 2_500, taxFreeBasisPoints: 2_500, minutes: 60 })
+    const both = { ...anna, corrections: [], lines: [of('work', { minutes: 600 }), night] }
+
+    expect(payrollNotes(one('work', 'night'), [both])).toEqual([
+      expect.stringContaining(
+        'Arbeitszeit und Zuschlag Nacht stehen mit mehreren Sätzen darin (ohne Zuschlag, 25 %)',
+      ),
+    ])
+    expect(payrollNotes(settings, [both])).toEqual([])
+    // A day of leave has the same worth as one of work. On a salary it goes out under no
+    // number, and without hours in none.
+    const leave = of('vacation', { on: day('2026-11-04'), minutes: 480, halfDays: 2 })
+
+    expect(
+      payrollNotes(one('work', 'vacation'), [{ ...both, lines: [...both.lines, leave] }]),
+    ).toEqual([])
+    expect(
+      payrollNotes(one('vacation', 'night'), [{ ...both, salaried: true, lines: [leave, night] }]),
+    ).toEqual([])
+    expect(
+      payrollNotes(one('vacation', 'night'), [
+        { ...both, lines: [{ ...leave, minutes: 0 }, night] },
+      ]),
+    ).toEqual([])
+
+    const allowances = {
+      ...both,
+      lines: [of('allowance_free', { cents: 1_400 }), of('allowance_taxed', { cents: 600 })],
+    }
+
+    expect(payrollNotes(one('allowance_free', 'allowance_taxed'), [allowances])).toEqual([
+      expect.stringContaining('Auslöse stehen unter derselben Lohnart'),
+    ])
+    expect(payrollNotes(settings, [allowances])).toEqual([])
+  })
+
   it('is no share of two kinds under the number their month went out with, nor a number changed since', () => {
     const night = of('night', { basisPoints: 2_500, taxFreeBasisPoints: 2_500, minutes: 60 })
     const sunday = of('sunday', { basisPoints: 5_000, taxFreeBasisPoints: 5_000, minutes: -60 })

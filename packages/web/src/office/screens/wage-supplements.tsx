@@ -19,7 +19,7 @@ import { readAnew } from '../../app/read-anew.js'
 import { type ParameterPeriod, parameterHistory, setParameter } from '../../session/parameters.js'
 import { payrollKey } from '../../session/payroll.js'
 import { wagesKey } from '../../session/wages.js'
-import { FromBefore, missing } from '../from-before.js'
+import { FromBefore, missing, UntilRead } from '../from-before.js'
 import { latestPeriod, proposedFrom } from './taxes.js'
 
 /**
@@ -347,8 +347,10 @@ export function WageSupplementsScreen() {
         </SettingsText>
       ) : (
         <>
-          <FromBefore asked={history} />
-          <Form periods={history.data} mayWrite={mayWrite} />
+          <FromBefore asked={history} locked={mayWrite} />
+          <UntilRead asked={history}>
+            <Form periods={history.data} mayWrite={mayWrite} />
+          </UntilRead>
         </>
       )}
     </SettingsPage>

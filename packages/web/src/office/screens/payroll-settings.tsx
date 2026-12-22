@@ -26,7 +26,7 @@ import {
   savePayrollSettings,
 } from '../../session/payroll.js'
 import { wagesKey } from '../../session/wages.js'
-import { FromBefore, missing } from '../from-before.js'
+import { FromBefore, missing, UntilRead } from '../from-before.js'
 import { sentenceOf } from './received-invoices.js'
 
 /**
@@ -378,17 +378,19 @@ export function PayrollSettingsScreen() {
         </SettingsText>
       ) : (
         <>
-          <FromBefore asked={asked} />
-          <ProgramForm setup={asked.data} />
-          {asked.data.people.length === 0 ? null : (
-            <Panel title="Mitarbeiter" roomy>
-              <ul className="m-0 flex list-none flex-col p-0">
-                {asked.data.people.map((person) => (
-                  <PersonRow key={person.personId} person={person} />
-                ))}
-              </ul>
-            </Panel>
-          )}
+          <FromBefore asked={asked} locked />
+          <UntilRead asked={asked}>
+            <ProgramForm setup={asked.data} />
+            {asked.data.people.length === 0 ? null : (
+              <Panel title="Mitarbeiter" roomy>
+                <ul className="m-0 flex list-none flex-col p-0">
+                  {asked.data.people.map((person) => (
+                    <PersonRow key={person.personId} person={person} />
+                  ))}
+                </ul>
+              </Panel>
+            )}
+          </UntilRead>
         </>
       )}
     </SettingsPage>

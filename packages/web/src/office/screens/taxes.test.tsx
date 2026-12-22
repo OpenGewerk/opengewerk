@@ -1205,6 +1205,57 @@ describe('the VAT return in advance', () => {
       },
     )
 
+    it('changes nothing out of an old state, and keeps what is typed until it is read anew', async () => {
+      const { person, enter, field } = await open()
+      const locked = () =>
+        screen
+          .getAllByRole('button', { name: /speichern|eintragen|erklären/i })
+          .map((each) => each.closest('fieldset')?.disabled)
+
+      await enter('950')
+      expect(new Set(locked())).toEqual(new Set([false]))
+      serverSays('GET', '/settings/parameters', { message: 'Gerade nicht.' }, 503)
+      await act(() => queries.invalidateQueries({ queryKey: ['parameters'] }))
+      expect((await screen.findByText(/ließ sich nicht laden/)).textContent).toContain(
+        'Ändern lässt es sich erst wieder, wenn er da ist.',
+      )
+      expect(locked().length).toBeGreaterThan(2)
+      expect(new Set(locked())).toEqual(new Set([true]))
+      expect(field().value).toBe('950')
+
+      let read = () => {}
+
+      late.set(
+        'GET /settings/parameters',
+        new Promise((resolve) => {
+          read = resolve
+        }),
+      )
+      serverSays('GET', '/settings/parameters', now)
+      await person.click(screen.getByRole('button', { name: 'Noch einmal laden' }))
+      // Not before it is there: until then the state shown is the old one.
+      await waitFor(() => {
+        expect(queries.isFetching({ queryKey: ['parameters'] })).toBe(1)
+      })
+      expect(new Set(locked())).toEqual(new Set([true]))
+      read()
+      await waitFor(() => {
+        expect(new Set(locked())).toEqual(new Set([false]))
+      })
+      expect(field().value).toBe('950')
+    })
+
+    it('says nothing of changing to whoever may only read', async () => {
+      signedInAs('office')
+      serverSays('GET', '/settings/parameters', now)
+
+      render(inQueries(<TaxScreen />))
+      await screen.findByText('Erklären kann das nur der Inhaber.')
+      serverSays('GET', '/settings/parameters', { message: 'Gerade nicht.' }, 503)
+      await act(() => queries.invalidateQueries({ queryKey: ['parameters'] }))
+      expect((await screen.findByText(/ließ sich nicht laden/)).textContent).not.toContain('Ändern')
+    })
+
     it('shows no form any more to whom the server says no by now', async () => {
       await open()
       serverSays('GET', '/settings/parameters', { message: 'Dafür fehlt das Recht.' }, 403)
@@ -1229,6 +1280,19 @@ describe('the VAT return in advance', () => {
       expect(field().value).toBe('950')
       await saying([...now.slice(0, 2), { ...period(amount, 95_000), id: 'saved' }])
       expect(year()).toBe('2027')
+    })
+
+    it('goes by no year any more that is over for good, where it stays open over New Year', async () => {
+      itIs('2027-01-20')
+
+      const { section, field, enter } = await open(now.slice(0, 2))
+
+      await enter('950')
+      expect(field().value).toBe('950')
+      itIs('2028-01-03')
+      await readAnew(now.slice(0, 2).map((each) => ({ ...each, note: 'Bescheid vom 03.01.2028' })))
+      expect(section.queryByLabelText(/^Sondervorauszahlung 2026/)).toBeNull()
+      expect(field(2027).value).toBe('')
     })
 
     it('keeps what was entered where it is refused', async () => {
@@ -2032,15 +2096,17 @@ describe('the VAT return in advance', () => {
   })
 
   it('keeps the form an amount was typed in, also where the list leaves nothing to enter', async () => {
-    itIs('2026-11-10')
-    signedInAs('owner')
-    serverSays('GET', '/settings/parameters', [
+    const settings = [
       { ...period('vat_return.months', 3), validUntil: '2026-08-14' },
       { ...period('vat_return.months', 1, '2026-08-15'), validUntil: '2026-10-31' },
       period('vat_return.months', 0, '2026-11-01'),
       { ...period('vat_return.extension', 1, '2026-07-01'), validUntil: '2026-08-31' },
       period('vat_return.extension', 0, '2026-09-01'),
-    ])
+    ]
+
+    itIs('2026-11-10')
+    signedInAs('owner')
+    serverSays('GET', '/settings/parameters', settings)
     quarterHandedIn()
 
     let arrive = () => {}
@@ -2055,8 +2121,9 @@ describe('the VAT return in advance', () => {
     await screen.findByRole('region', { name })
 
     const section = within(region(name))
+    const person = userEvent.setup()
 
-    await userEvent.setup().type(await section.findByLabelText(/^Sondervorauszahlung 2026/), '950')
+    await person.type(await section.findByLabelText(/^Sondervorauszahlung 2026/), '950')
     arrive()
     expect(
       await section.findByText(
@@ -2064,7 +2131,36 @@ describe('the VAT return in advance', () => {
       ),
     ).toBeTruthy()
     expect(section.getByLabelText<HTMLInputElement>(/^Sondervorauszahlung 2026/).value).toBe('950')
+
+    // Nor does somebody else's amount take it away, another year's as little as this one's.
+    for (const [day, cents] of [
+      ['2025-01-01', 70_000],
+      ['2026-01-01', 90_000],
+    ] as const) {
+      serverSays('GET', '/settings/parameters', [
+        ...held,
+        { ...period('vat_return.special_prepayment_cents', cents, day), id: `theirs-${day}` },
+      ])
+      await act(() => queries.invalidateQueries({ queryKey: ['parameters'] }))
+      expect(section.getByLabelText<HTMLInputElement>(/^Sondervorauszahlung 2026/).value).toBe(
+        '950',
+      )
+    }
+
+    // Saved, there is nothing left to keep.
+    serverSays('POST', '/settings/parameters/together', {}, 201)
+    await person.clear(section.getByLabelText(/^Sondervorauszahlung 2026/))
+    await person.selectOptions(section.getByLabelText('Dauerfristverlängerung'), 'Ja')
+    fireEvent.change(section.getByLabelText('Dauerfristverlängerung gilt ab'), {
+      target: { value: '2026-11-10' },
+    })
+    await person.click(section.getByRole('button', { name: 'Dauerfristverlängerung speichern' }))
+    await waitFor(() => {
+      expect(section.queryByRole('button', { name: 'Dauerfristverlängerung speichern' })).toBeNull()
+    })
+    expect(set()).toHaveLength(1)
     cleanup()
+    serverSays('GET', '/settings/parameters', settings)
 
     // Untouched, there is nothing to keep, and no form for a business that hands in none.
     render(inQueries(<TaxScreen />))

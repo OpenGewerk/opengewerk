@@ -31,7 +31,7 @@ import {
   vatReturnsKey,
   vatReturnsOf,
 } from '../../session/vat-returns.js'
-import { FromBefore, missing } from '../from-before.js'
+import { FromBefore, missing, UntilRead } from '../from-before.js'
 
 /** The claim of section 27 (38) number 2 UStG, the transition of 2027. */
 const transitionKey = 'e_invoice.transition_claimed'
@@ -380,26 +380,28 @@ export function TaxScreen() {
         </SettingsText>
       ) : (
         <>
-          <FromBefore asked={history} />
+          <FromBefore asked={history} locked={mayWrite} />
           {mayWrite ? null : (
             <p className="text-[14px] font-semibold">Erklären kann das nur der Inhaber.</p>
           )}
-          <SmallBusinessSection periods={of('small_business.claimed')} mayWrite={mayWrite} />
-          <CashAccountingSection periods={of('cash_accounting.permitted')} mayWrite={mayWrite} />
-          <VatReturnSection
-            rhythm={of('vat_return.months')}
-            extension={of('vat_return.extension')}
-            prepayment={of('vat_return.special_prepayment_cents')}
-            mayWrite={mayWrite}
-          />
-          {claimableTransitions(shippedRules).map((transition) => (
-            <TransitionSection
-              key={transition.from}
-              transition={transition}
-              periods={of(transitionKey)}
+          <UntilRead asked={history}>
+            <SmallBusinessSection periods={of('small_business.claimed')} mayWrite={mayWrite} />
+            <CashAccountingSection periods={of('cash_accounting.permitted')} mayWrite={mayWrite} />
+            <VatReturnSection
+              rhythm={of('vat_return.months')}
+              extension={of('vat_return.extension')}
+              prepayment={of('vat_return.special_prepayment_cents')}
               mayWrite={mayWrite}
             />
-          ))}
+            {claimableTransitions(shippedRules).map((transition) => (
+              <TransitionSection
+                key={transition.from}
+                transition={transition}
+                periods={of(transitionKey)}
+                mayWrite={mayWrite}
+              />
+            ))}
+          </UntilRead>
         </>
       )}
     </SettingsPage>
@@ -451,10 +453,9 @@ function VatReturnSection({
   // year, its last return sets the amount off all the same.
   const amount = paid !== null ? euros(paid) : missing ? 'noch nicht eingetragen' : null
   const prepaid = amount === null ? null : `Sondervorauszahlung ${String(thisYear)}: ${amount}.`
-  // The form something was changed in stays, also where the list comes late and
-  // offers none, until an amount is saved.
-  const lastAmount = latestPeriod(prepayment)?.id ?? ''
-  const [changedForm, setChangedForm] = useState<string | null>(null)
+  // The form something was changed in stays until that is saved, also where the
+  // list comes late and offers none, or somebody else enters an amount meanwhile.
+  const [formChanged, setFormChanged] = useState(false)
 
   return (
     <Panel title="Umsatzsteuer-Voranmeldung">
@@ -497,7 +498,7 @@ function VatReturnSection({
               now={now}
               stands={latest?.value ?? null}
             />
-            {changedForm === lastAmount ||
+            {formChanged ||
             months === 1 ||
             months === 3 ||
             latest?.value === 1 ||
@@ -514,9 +515,7 @@ function VatReturnSection({
                 prepayment={prepayment}
                 listings={listings}
                 now={now}
-                onChanged={() => {
-                  setChangedForm(lastAmount)
-                }}
+                onChanged={setFormChanged}
               />
             ) : null}
           </>
@@ -655,7 +654,8 @@ function ExtensionForm({
   readonly prepayment: readonly ParameterPeriod[]
   readonly listings: { readonly thisYear: Listing; readonly lastYear: Listing }
   readonly now: IsoDate
-  readonly onChanged: () => void
+  /** Whether something here is changed, and false once it is saved. */
+  readonly onChanged: (changed: boolean) => void
 }) {
   const extended = latestPeriod(extension)?.value === 1
   const thisYear = Number(now.slice(0, 4))
@@ -714,7 +714,13 @@ function ExtensionForm({
   // Once chosen or typed for, a year stays, also where the list comes late and
   // says that it takes none: said beside it, not turned to the other in silence.
   const [chosenYear, setChosenYear] = useState<number | null>(null)
-  const year = chosenYear ?? (lastFirst ? thisYear - 1 : thisYear)
+  // Left open over New Year, one of two years ago is none to choose any more.
+  const year =
+    chosenYear !== null && chosenYear >= thisYear - 1
+      ? chosenYear
+      : lastFirst
+        ? thisYear - 1
+        : thisYear
   const lastYearToo = lastOpen || year === thisYear - 1
   // Paid anew every year, so the one of the year before is none for this.
   const paid = prepaymentOf(prepayment, year)
@@ -787,6 +793,7 @@ function ExtensionForm({
         setChosenDay(null)
         setChosenYear(null)
         setEntered(null)
+        onChanged(false)
       }
     },
   )
@@ -819,7 +826,9 @@ function ExtensionForm({
   return (
     <form
       className="flex flex-col gap-[11px] border-t border-row pt-[11px]"
-      onChange={onChanged}
+      onChange={() => {
+        onChanged(true)
+      }}
       onSubmit={(event) => {
         event.preventDefault()
 
