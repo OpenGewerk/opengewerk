@@ -166,7 +166,8 @@ describe('a setting a business makes', () => {
       undefined,
       extension,
       [],
-      [extension, extension, extension, extension],
+      // Each of them would do by itself.
+      ['2031', '2032', '2033', '2034'].map((year) => ({ ...extension, from: `${year}-01-01` })),
       [extension, { key: 'invoice.payment_term_days', from: '2031-01-01', value: 14 }],
       [extension, { ...extension, key: 'vat.standard' }],
     ]) {

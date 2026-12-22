@@ -1593,6 +1593,10 @@ describe('the VAT return in advance', () => {
       render(inQueries(<TaxScreen />))
       await screen.findByRole('region', { name })
 
+      if (!out) {
+        await returnsRead(2026)
+      }
+
       const section = within(region(name))
 
       await userEvent
