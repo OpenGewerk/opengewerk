@@ -52,10 +52,12 @@ export function payrollTexts(lines: readonly PayrollLine[], signed = false): str
       own.reduce((total, each) => total + each[of], 0)
     const [minutes, halfDays, cents] = [sum('minutes'), sum('halfDays'), sum('cents')]
     const sign = (value: number) => (signed ? (value < 0 ? '−' : '+') : '')
-    // Days of a sickness nobody works have no hours: in a difference they are told all the same.
-    const free = signed
-      ? own.filter((each) => each.minutes === 0 && each.halfDays === 0 && each.cents === 0)
-      : []
+    // Days of a sickness nobody works, or without agreed hours, have none: told in a
+    // difference, and in a month where there is nothing else to tell of the kind.
+    const free =
+      signed || (minutes === 0 && halfDays === 0 && cents === 0)
+        ? own.filter((each) => each.minutes === 0 && each.halfDays === 0 && each.cents === 0)
+        : []
     const freeDays = free.reduce((total, each) => total + each.count, 0)
     const parts = [
       ...(halfDays !== 0 && daysToo.has(kind)
@@ -65,7 +67,11 @@ export function payrollTexts(lines: readonly PayrollLine[], signed = false): str
         : []),
       ...(minutes === 0 ? [] : [signed ? balanceText(minutes) : hoursText(minutes)]),
       ...(cents === 0 ? [] : [`${sign(cents)}${euros(Math.abs(cents))}`]),
-      ...(freeDays === 0 ? [] : [`${sign(freeDays)}${String(Math.abs(freeDays))} arbeitsfrei`]),
+      ...(freeDays === 0
+        ? []
+        : [
+            `${sign(freeDays)}${String(Math.abs(freeDays))} ${Math.abs(freeDays) === 1 ? 'Tag' : 'Tage'} ohne Stunden`,
+          ]),
     ]
 
     if (parts.length > 0) {
@@ -309,11 +315,11 @@ function PersonOut({
           {`Nachtrag für ${monthLabel(correction.month)}: ${payrollTexts(correction.lines, true).join(' · ')}`}
         </p>
       ))}
-      {person.balanceMinutes === null && person.payoutMinutes === 0 ? null : open ? (
+      {open && (person.balanceMinutes !== null || person.payoutMinutes !== 0) ? (
         <Payout key={person.payoutMinutes} person={person} month={month} />
-      ) : (
+      ) : person.balanceMinutes === null ? null : (
         <p className="m-0 text-[13px] text-ink-muted">
-          {`Zeitkonto zum Monatsende ${balanceText(person.balanceMinutes ?? 0)}`}
+          {`Zeitkonto zum Monatsende ${balanceText(person.balanceMinutes)}`}
         </p>
       )}
     </li>

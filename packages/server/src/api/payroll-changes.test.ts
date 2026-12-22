@@ -821,6 +821,40 @@ describe('what the page says beside the month', () => {
   })
 })
 
+describe('days off without agreed hours', () => {
+  it('are named before the month goes out, and told with their hours once those are agreed', async () => {
+    const of = await business({ from: '2026-10-19' })
+
+    await of.worked('2026-10-05 08:00', '2026-10-05 16:00')
+    await of.absent('vacation', '2026-10-06', '2026-10-09')
+    await of.absent('sickness', '2026-10-12', '2026-10-13')
+
+    const october = await of.month('2026-10')
+
+    expect(october.notes).toEqual([
+      expect.stringMatching(
+        /^Für Jonas Monteur ist an diesen Tagen keine Arbeitszeit vereinbart: 06\.10\.2026 bis 09\.10\.2026, 12\.10\.2026 bis 13\.10\.2026\./,
+      ),
+    ])
+    expect(october.person).not.toHaveProperty('withoutAgreedHours')
+    await of.out('2026-10')
+    await admin.query(`update working_times set valid_from = '2026-10-01' where person_id = $1`, [
+      of.person,
+    ])
+
+    const november = await of.month('2026-11')
+    const later = november.person?.corrections.flatMap((each) => short(each.lines) ?? []) ?? []
+
+    expect(november.notes).toEqual([])
+    expect(later.filter(([kind]) => kind === 'vacation')).toEqual([
+      ['vacation', '2026-10-06', 480, 2],
+      ['vacation', '2026-10-07', 480, 2],
+      ['vacation', '2026-10-08', 480, 2],
+      ['vacation', '2026-10-09', 480, 2],
+    ])
+  })
+})
+
 describe('the hours', () => {
   it('recorded before the first agreed ones are paid as recorded', async () => {
     const of = await business({ from: '2026-10-15' })

@@ -27,7 +27,8 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   „Lohnabrechnung“. Einschränkungen: Gebaut sind die Dateien nach den Beschreibungen von DATEV (LODAS Juni 2026),
   eingelesen hat sie noch keine Kanzlei. Vor dem ersten echten Monat bitte einen Probeimport machen. Wird der Zugang
   einer Akte nach einer Übergabe entfernt oder gewechselt, nimmt der nächste Nachtrag ihre Zuschläge und ihre Auslöse
-  zurück, ohne vereinbarte Arbeitszeit auch die erfassten Stunden (#1351). Ist von einem Jahr nur noch das
+  zurück, ohne vereinbarte Arbeitszeit auch die erfassten Stunden (#1351). Ist keine Arbeitszeit vereinbart, gehen
+  Urlaub, Krankheit und Feiertage ohne Stunden hinaus, und die Seite nennt Name und Tage. Ist von einem Jahr nur noch das
   Änderungsprotokoll da, etwa weil alle Monate einer Akte ohne Zugang zurückgenommen sind, gehen seine Werte erst mit
   dem Namen (#1352). Fällt in einem
   übergebenen Monat eine Abwesenheit weg, nennt die Seite den Tag, denn die Datei für Lohn und Gehalt kann ihn im

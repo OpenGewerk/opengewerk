@@ -3,9 +3,11 @@ import {
   type IsoDate,
   type WeekdayMinutes,
   type WorkingTime,
+  workingTimeOn,
 } from '@opengewerk/platform-domain'
 
 import { type Absence, type AbsenceKind, type AbsenceSpan, halvesCovered } from './absence.js'
+import { weekdayOf } from './appointment.js'
 import { daysFrom } from './holiday.js'
 import { type AccountDay, agreedMinutesOn, minutesOfHalves } from './time-account.js'
 import {
@@ -93,7 +95,7 @@ export interface PayrollLine {
   readonly cents: number
   /**
    * One for a line that is there, and below nothing in a difference for one that
-   * is gone: a day of a sickness nobody works has nothing else to tell.
+   * is gone: a day off nobody works, or without agreed hours, has nothing else to tell.
    */
   readonly count: number
 }
@@ -190,7 +192,11 @@ export function payrollLinesOf(input: {
  * else, also to somebody on leave or sick (section 4 (2) EFZG, section 3 (2)
  * BUrlG). A sickness takes a half of the day before leave does (section 9
  * BUrlG), and it is told for a day without work as well, because the payroll
- * needs it without a gap.
+ * needs it without a gap: also for a holiday in it, where a salary tells none.
+ *
+ * Where no hours are agreed at all, nothing says how many a day off is worth.
+ * Its days are told without any, leave on every day but Sundays and holidays
+ * (section 3 (2) BUrlG), and `daysWithoutAgreedHours` finds them for a note.
  */
 function dayOff(
   on: IsoDate,
@@ -199,14 +205,18 @@ function dayOff(
     readonly times: readonly Week[]
     readonly away: readonly Away[]
     readonly isHoliday: (on: IsoDate) => boolean
+    readonly workMinutes: number
   },
 ): PayrollLine[] {
   const agreed = agreedMinutesOn(input.times, on)
+  const isHoliday = input.isHoliday(on)
 
-  if (agreed > 0 && input.isHoliday(on)) {
-    return input.salaried ? [] : [line('public_holiday', { on, minutes: agreed, halfDays: 2 })]
+  if (agreed > 0 && isHoliday && !input.salaried) {
+    return [line('public_holiday', { on, minutes: agreed, halfDays: 2 })]
   }
 
+  // Sunday is the sixth day after Monday.
+  const unknown = workingTimeOn(input.times, on) === null && weekdayOf(on) !== 6
   const covers = (kind: AbsenceKind) => {
     const spans = input.away
       .filter((each) => each.kind === kind && each.state === 'approved')
@@ -228,16 +238,41 @@ function dayOff(
     }
     const halves = (taken.morning ? 1 : 0) + (taken.afternoon ? 1 : 0)
 
-    if (halves > 0 && agreed > 0) {
+    if (halves === 0) {
+      continue
+    }
+
+    if (agreed > 0 && !isHoliday) {
       found.push(line(kind, { on, minutes: minutesOfHalves(agreed, taken), halfDays: halves }))
-      left.morning &&= !taken.morning
-      left.afternoon &&= !taken.afternoon
-    } else if (halves > 0 && kind === 'sickness') {
+    } else if (kind === 'sickness' || (unknown && !isHoliday)) {
       found.push(line(kind, { on }))
     }
+
+    left.morning &&= !taken.morning
+    left.afternoon &&= !taken.afternoon
   }
 
-  return found
+  // Of somebody who was there that month, or on leave: a file alone is no work to pay for.
+  const away = !left.morning || !left.afternoon || input.workMinutes > 0
+
+  return unknown && isHoliday && !input.salaried && away && found.length === 0
+    ? [line('public_holiday', { on })]
+    : found
+}
+
+/**
+ * The days off in lines that have no hours because none were agreed on them,
+ * and not because nobody works on such a day of the week.
+ */
+export function daysWithoutAgreedHours(
+  times: readonly Week[],
+  lines: readonly PayrollLine[],
+): IsoDate[] {
+  const days = lines.flatMap(({ on, minutes, count }) =>
+    on !== null && minutes === 0 && count > 0 && workingTimeOn(times, on) === null ? [on] : [],
+  )
+
+  return [...new Set(days)].toSorted()
 }
 
 const keyOf = (each: PayrollLine): string =>

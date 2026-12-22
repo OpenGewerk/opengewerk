@@ -215,6 +215,12 @@ describe('the numbers of the payroll', () => {
     expect(
       sentence(await call('put', `/payroll/people/${lena}`, 422, { personnelNumber: 1_001 })),
     ).toBe('Die Personalnummer 1001 hat schon Jonas Monteur.')
+    // Who left is not in the list for good, and still has the number.
+    await admin.query("update people set left_on = '2025-03-31' where id = $1", [jonas])
+    expect(
+      sentence(await call('put', `/payroll/people/${lena}`, 422, { personnelNumber: 1_001 })),
+    ).toBe('Die Personalnummer 1001 hat schon Jonas Monteur, ausgetreten am 31.03.2025.')
+    await admin.query('update people set left_on = null where id = $1', [jonas])
     await call('put', `/payroll/people/${lena}`, 204, { salaried: true })
     // A yes or a no: a word that only looks like one is refused.
     await call('put', `/payroll/people/${lena}`, 422, { salaried: 'true' })

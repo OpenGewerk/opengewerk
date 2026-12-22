@@ -455,6 +455,8 @@ export interface SiteVisit {
   readonly siteId: string
   readonly on: IsoDate
   readonly abroad?: boolean
+  /** When the work there ended, in seconds since 1970: of several places of a day, the last one. */
+  readonly until?: number
 }
 
 /** The day so many months later, or the last one of that month where it has no such day. */
@@ -634,7 +636,8 @@ export function awayDaysOf(
   const runs = new Map<string, MealRuns>()
   const found: AwayDay[] = []
   // Away since before the first day: where the day before ended, or where somebody
-  // was last, in the month before at most, of several places that day the one abroad.
+  // was last, in the month before at most. Where nothing tells the last of several
+  // places of that day, the one abroad, which grants no allowance.
   let stayedAt =
     lastOf(addDays(days.from, -1)) ??
     visits
@@ -642,6 +645,7 @@ export function awayDaysOf(
       .toSorted(
         (left, right) =>
           right.on.localeCompare(left.on) ||
+          (right.until ?? 0) - (left.until ?? 0) ||
           Number(right.abroad ?? false) - Number(left.abroad ?? false),
       )[0]?.siteId ??
     null
