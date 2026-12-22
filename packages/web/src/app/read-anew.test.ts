@@ -52,8 +52,22 @@ describe('reading anew', () => {
     await start()
     expect(client.getQueryState(key)?.status).toBe('error')
     expect(done.yes).toBe(false)
-    answer = () => Promise.resolve('after')
-    await client.refetchQueries({ queryKey: key })
+
+    let say: (text: string) => void = () => {}
+
+    answer = () =>
+      new Promise((resolve) => {
+        say = resolve
+      })
+
+    const read = client.refetchQueries({ queryKey: key })
+
+    // Asked again is not read yet.
+    await moment()
+    expect(client.getQueryState(key)?.fetchStatus).toBe('fetching')
+    expect(done.yes).toBe(false)
+    say('after')
+    await read
     await moment()
     expect(done.yes).toBe(true)
     expect(client.getQueryData(key)).toBe('after')

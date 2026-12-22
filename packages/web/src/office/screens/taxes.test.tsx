@@ -1380,6 +1380,10 @@ describe('the VAT return in advance', () => {
       // Given up, the change of the extension goes by itself.
       await person.clear(field())
       expect(section.queryByLabelText(/^Sondervorauszahlung 2026/)).toBeNull()
+      expect(
+        section.getByLabelText<HTMLSelectElement>('Vorauszahlung für das Jahr').selectedOptions[0]
+          ?.textContent,
+      ).not.toContain('2026')
       expect(button().disabled).toBe(false)
       await save(1)
     })
@@ -1399,6 +1403,17 @@ describe('the VAT return in advance', () => {
       expect(await section.findByText(said)).toBeTruthy()
       expect(field().value).toBe('950')
       expect(set()).toHaveLength(0)
+    })
+
+    it('sends the extension at the first click, where no amount was typed for the year that is over', async () => {
+      itIs('2027-01-20')
+
+      const { person, choice, save } = await open(now.slice(0, 2))
+
+      await person.selectOptions(choice(), 'Nein')
+      itIs('2028-01-03')
+      await save(1)
+      expect(set()).toMatchObject([{ key: 'vat_return.extension', value: 0 }])
     })
 
     it('still takes an amount for the year before in the first days of the next', async () => {
