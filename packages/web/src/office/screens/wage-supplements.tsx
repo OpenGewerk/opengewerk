@@ -231,9 +231,10 @@ function Form({
           : `Gespeichert, gilt ab dem ${date(since)}.`,
       )
     } catch (error) {
-      // Broken off again: a value kept already may have been typed anew, and
-      // two from the same day are refused. The next one is from its own day on.
-      if (begun !== null) {
+      // Refused again: a value kept already may have been typed anew, and two
+      // from the same day are refused. The next one is from its own day on.
+      // Without a connection nothing was said about the day.
+      if (begun !== null && error instanceof RequestRefused) {
         setBegun(null)
       }
 

@@ -770,9 +770,10 @@ export function awayDaysOf(
     const stay = before && after && !backOn.has(on) ? 'whole' : before || after ? 'edge' : 'none'
     const gone = timeAway.get(on) ?? 0
 
+    // Where the day began after a night away.
+    const wokeAt = before ? stayedAt : null
     // Nothing recorded between two nights: somebody was where they were before, or goes to.
-    const place =
-      placeOf(on) ?? (before ? stayedAt : null) ?? (after ? firstOf(addDays(on, 1)) : null)
+    const place = placeOf(on) ?? wokeAt ?? (after ? firstOf(addDays(on, 1)) : null)
 
     stayedAt = lastOf(on) ?? place
 
@@ -793,10 +794,11 @@ export function awayDaysOf(
       return gone + coveredBy(inside) - coveredBy(inside.concat(limitedThere))
     }
     const limited = stay === 'none' ? still() <= enough : place !== null && over(place)
-    // Abroad as soon as any work of the day was: the rate is that of the place reached last
-    // before midnight, and where that is at home, of the last place of work abroad (section 9
-    // (4a) sentence 5 EStG). A day with no entry between two nights is where somebody was.
-    const elsewhere = [place, ...there.map(([site]) => site)].some(
+    // Abroad as soon as any work of the day was, or the night before it: the rate is that of
+    // the place reached last before midnight, and where that is at home, of the last place of
+    // work abroad (section 9 (4a) sentence 5 EStG). So is the day of the journey back, also
+    // with a job at home on it. A day with no entry between two nights is where somebody was.
+    const elsewhere = [place, wokeAt, ...there.map(([site]) => site)].some(
       (site) => site !== null && abroad.has(site),
     )
     const allowanceCents =

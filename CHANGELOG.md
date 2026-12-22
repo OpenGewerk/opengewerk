@@ -71,7 +71,7 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   den Satz für Weihnachten und für Feiertage gibt, sagt der Betrieb mit einem Häkchen, denn Feiertage sind beide nicht. Ein übergebener Monat behält die Angabe von seiner Übergabe, wie das Gehalt. Eine Schicht über Mitternacht zählt für die drei Tage in der Woche an einem Ort an beiden
   Tagen. Einschränkungen:
   Örtliche Feiertage des Betriebs zählen im ganzen eigenen Bundesland, auch wo sie nicht gelten. Für Tage im Ausland
-  nennt OpenGewerk keine Pauschale. Den Stundenlohn kennt OpenGewerk nicht, die Grenzen dafür prüft die
+  und für die Rückreise von dort nennt OpenGewerk keine Pauschale. Den Stundenlohn kennt OpenGewerk nicht, die Grenzen dafür prüft die
   Lohnabrechnung. Stellt der Betrieb das Essen, kürzt sie auch die Pauschale. Fachlich abgenommen ist das Regelpaket
   noch nicht. Die Migration 0202 bringt die Tabelle `nights_away` und läuft nach ihrer Rücknahme auch erneut.
 - Einkäufe in der EU mit der Steuer, die der Betrieb selbst schuldet (#1325). Eine Eingangsrechnung kennt jetzt

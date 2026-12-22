@@ -250,15 +250,41 @@ function stayOf(each: PersonWages['daysAway'][number]): string {
       : hoursText(each.minutes)
 }
 
-/** Changes nights of somebody one after the other, and says what went wrong. */
-function useNights() {
+/** Nights entered for somebody, or taken out again. */
+interface NightChange {
+  readonly personId: string
+  readonly nights: readonly IsoDate[]
+  readonly away: boolean
+}
+
+/**
+ * Changes nights of somebody one after the other, and says what went wrong,
+ * unless the month read anew shows that it arrived and only the answer got lost.
+ */
+function useNights(people: readonly PersonWages[]) {
   const queries = useQueryClient()
   const [problem, setProblem] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  // What failed, until the month read anew says the same.
+  const [failed, setFailed] = useState<NightChange | null>(null)
+  const stands = ({ personId, nights, away }: NightChange) => {
+    const entered = people.find((each) => each.personId === personId)?.nights ?? []
 
-  async function change(personId: string, nights: readonly string[], away: boolean) {
+    return nights.every((night) => entered.includes(night) === away)
+  }
+
+  if (failed !== null && stands(failed)) {
+    setFailed(null)
+    setProblem(null)
+  }
+
+  async function change(personId: string, nights: readonly IsoDate[], away: boolean) {
+    const wanted = { personId, nights, away }
+    const already = stands(wanted)
+
     setBusy(true)
     setProblem(null)
+    setFailed(null)
 
     try {
       for (const night of nights) {
@@ -268,6 +294,7 @@ function useNights() {
       return true
     } catch (error) {
       setProblem(sentenceOf(error))
+      setFailed(already ? null : wanted)
 
       return false
     } finally {
@@ -278,7 +305,12 @@ function useNights() {
     }
   }
 
-  return { busy, problem, setProblem, change }
+  const say = (why: string | null) => {
+    setProblem(why)
+    setFailed(null)
+  }
+
+  return { busy, problem, say, change }
 }
 
 function Problem({ text }: { readonly text: string | null }) {
@@ -292,7 +324,7 @@ function Problem({ text }: { readonly text: string | null }) {
 /** The nights somebody spent away, each to take out again. */
 function Nights({ person }: { readonly person: PersonWages }) {
   const mayWrite = useMay('absence.write')
-  const { busy, problem, change } = useNights()
+  const { busy, problem, change } = useNights([person])
 
   return (
     <div>
@@ -357,7 +389,7 @@ function EnterNights({
   readonly people: readonly PersonWages[]
   readonly month: string
 }) {
-  const { busy, problem, setProblem, change } = useNights()
+  const { busy, problem, say, change } = useNights(people)
   // The night before the first belongs to the first as well.
   const earliest = addDays(`${month}-01` as IsoDate, -1)
   const [person, setPerson] = useState('')
@@ -370,16 +402,16 @@ function EnterNights({
     const nights = nightsBetween(from, until)
 
     if (person === '') {
-      setProblem('Bitte wählen, wer auswärts übernachtet hat.')
+      say('Bitte wählen, wer auswärts übernachtet hat.')
     } else if (nights === null) {
-      setProblem('Bitte den Tag der Anreise und den der Abreise eintragen.')
+      say('Bitte den Tag der Anreise und den der Abreise eintragen.')
     } else if (nights.length === 0) {
-      setProblem('Die Abreise muss nach der Anreise liegen.')
+      say('Die Abreise muss nach der Anreise liegen.')
     } else if (nights.length > 31) {
-      setProblem('Höchstens ein Monat auf einmal.')
+      say('Höchstens ein Monat auf einmal.')
     } else if (!nights.some((night) => night >= earliest && night.slice(0, 7) <= month)) {
       // They would be entered, and stand nowhere on this page.
-      setProblem(`Diese Nächte liegen nicht im ${monthLabel(month)}. Bitte den Monat wechseln.`)
+      say(`Diese Nächte liegen nicht im ${monthLabel(month)}. Bitte den Monat wechseln.`)
     } else if (!busy && (await change(person, nights, true))) {
       setFrom('')
       setUntil('')
@@ -388,7 +420,7 @@ function EnterNights({
 
   const typed = (set: (value: string) => void) => (value: string) => {
     set(value)
-    setProblem(null)
+    say(null)
   }
 
   return (

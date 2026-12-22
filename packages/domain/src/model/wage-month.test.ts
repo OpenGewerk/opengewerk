@@ -743,6 +743,31 @@ describe('the days away', () => {
       ['2026-10-01', false, true, 0],
       ['2026-10-02', false, true, 0],
     ])
+    // Back from a night abroad, with a job at home on that day. Without a night there the
+    // day after is one at home.
+    expect(
+      away(
+        [
+          work(['2026-10-06', '08:00'], ['2026-10-06', '16:00'], { siteId: 's-9' }),
+          work(['2026-10-07', '08:00'], ['2026-10-07', '17:00']),
+          work(['2026-10-08', '07:00'], ['2026-10-08', '16:00'], { siteId: 's-9' }),
+          work(['2026-10-09', '07:00'], ['2026-10-09', '16:00']),
+        ],
+        ['2026-10-06'],
+        {},
+        [
+          { siteId: 's-9', on: day('2026-10-06'), abroad: true },
+          { siteId: 's-1', on: day('2026-10-07') },
+          { siteId: 's-9', on: day('2026-10-08'), abroad: true },
+          { siteId: 's-1', on: day('2026-10-09') },
+        ],
+      ).map((each) => [each.on, each.abroad, each.allowanceCents]),
+    ).toEqual([
+      ['2026-10-06', true, 0],
+      ['2026-10-07', true, 0],
+      ['2026-10-08', true, 0],
+      ['2026-10-09', false, 1_400],
+    ])
 
     // Of two places on the last day, the one the work ended at.
     const both = (home: number, abroad: number) =>

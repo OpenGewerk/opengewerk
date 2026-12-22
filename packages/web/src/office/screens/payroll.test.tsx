@@ -474,6 +474,83 @@ describe('overtime', () => {
     expect(screen.queryByRole('alert')).toBeNull()
   })
 
+  describe('where it failed', () => {
+    const november = (change: object | null, month: object = {}) => {
+      answers.set('/payroll/months/2026-11', {
+        ...open,
+        ...month,
+        people: change === null ? [] : open.people.map((each) => ({ ...each, ...change })),
+      })
+    }
+    const enter = async (text: string) => {
+      const user = userEvent.setup()
+      const field = await screen.findByLabelText('Überstunden von Jonas Monteur auszahlen')
+
+      await user.clear(field)
+      await user.type(field, text)
+      await user.click(screen.getByRole('button', { name: 'Übernehmen' }))
+    }
+
+    it('says it no more once it stood, also where somebody else takes it back later', async () => {
+      shown(<PayrollPanel month="2026-11" />)
+      await screen.findByLabelText('Überstunden von Jonas Monteur auszahlen')
+      november({ payoutMinutes: 270 })
+      lost = true
+      await enter('4:30')
+      await waitFor(() => {
+        expect(screen.getByLabelText('Überstunden von Jonas Monteur auszahlen')).toHaveProperty(
+          'disabled',
+          false,
+        )
+      })
+      expect(screen.queryByRole('alert')).toBeNull()
+      november({ payoutMinutes: 0 })
+      await act(() => client.invalidateQueries())
+      await waitFor(() => {
+        expect(screen.getByLabelText('Überstunden von Jonas Monteur auszahlen')).toHaveProperty(
+          'value',
+          '',
+        )
+      })
+      expect(screen.queryByRole('alert')).toBeNull()
+    })
+
+    it.each([
+      ['nothing is left to pay out', { balanceMinutes: 0 }, {}],
+      ['the month takes nothing more', {}, { blocked: 'Erst geht der Oktober hinaus.' }],
+      ['the month does not name the person any more', null, {}],
+    ])('says so also where %s', async (_, person, month) => {
+      shown(<PayrollPanel month="2026-11" />)
+      await screen.findByLabelText('Überstunden von Jonas Monteur auszahlen')
+      november(person, month)
+      lost = true
+      await enter('4:30')
+      await waitFor(() => {
+        expect(screen.queryByLabelText('Überstunden von Jonas Monteur auszahlen')).toBeNull()
+      })
+      expect(screen.getByRole('alert').textContent).toContain('Verbindung')
+    })
+
+    it('asks for hours only as long as what nobody could read stands there', async () => {
+      shown(<PayrollPanel month="2026-11" />)
+      await enter('viel')
+      expect((await screen.findByRole('alert')).textContent).toContain('Bitte Stunden eintragen')
+      november({ payoutMinutes: 90 })
+      await act(() => client.invalidateQueries())
+      expect(await screen.findByDisplayValue('1:30')).toBeTruthy()
+      expect(screen.queryByRole('alert')).toBeNull()
+    })
+
+    it('says so also where nothing was changed', async () => {
+      november({ payoutMinutes: 90 })
+      shown(<PayrollPanel month="2026-11" />)
+      await screen.findByLabelText('Überstunden von Jonas Monteur auszahlen')
+      lost = true
+      await enter('1:30')
+      expect((await screen.findByRole('alert')).textContent).toContain('Verbindung')
+    })
+  })
+
   it('is still paid out, or put right, of a month that went out, as a change with the next', async () => {
     answers.set('/payroll/months/2026-11', {
       ...open,

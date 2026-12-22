@@ -131,6 +131,15 @@ export function PayrollPanel({ month }: { readonly month: string }) {
 const toldNoMore =
   'geht nicht mehr als Nachtrag hinaus, denn der Monat ist dafür zu lange her. Das bitte der Kanzlei selbst sagen.'
 
+/** Why the hours of somebody were not paid out, with what was to be kept. */
+interface Failure {
+  readonly name: string
+  readonly wanted: number | null
+  /** What stood when it was sent. */
+  readonly seen: number
+  readonly why: string
+}
+
 function MonthOut({ view }: { readonly view: PayrollMonth }) {
   const queries = useQueryClient()
   // What the dialog asks about, held from when it opened: a month read anew
@@ -142,7 +151,25 @@ function MonthOut({ view }: { readonly view: PayrollMonth }) {
   } | null>(null)
   const [problem, setProblem] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  // By the person. Kept here, for a month read anew may leave nothing to pay
+  // out, or may not name the person any more, and the reason is said all the same.
+  const [failures, setFailures] = useState<Readonly<Record<string, Failure>>>({})
+  const paidOutTo = (id: string) =>
+    view.people.find((each) => each.personId === id)?.payoutMinutes ?? 0
+  // It had arrived, and only the answer got lost; or what nobody could read is
+  // gone with the field, for somebody else entered hours meanwhile.
+  const settled = Object.entries(failures).filter(([id, { wanted, seen }]) =>
+    wanted === null ? paidOutTo(id) !== seen : wanted !== seen && wanted === paidOutTo(id),
+  )
   const { exported } = view
+
+  if (settled.length > 0) {
+    setFailures(
+      Object.fromEntries(
+        Object.entries(failures).filter(([id]) => !settled.some(([gone]) => gone === id)),
+      ),
+    )
+  }
 
   async function go(work: () => Promise<unknown>) {
     setBusy(true)
@@ -198,11 +225,24 @@ function MonthOut({ view }: { readonly view: PayrollMonth }) {
                 person={person}
                 month={view.month}
                 open={exported === null ? view.blocked === null : exported.payable}
+                failure={failures[person.personId]}
+                onFailure={(failure) => {
+                  setFailures(({ [person.personId]: _, ...others }) =>
+                    failure === null ? others : { ...others, [person.personId]: failure },
+                  )
+                }}
               />
             ))}
           </ul>
         </Panel>
       )}
+      {Object.entries(failures)
+        .filter(([id]) => !view.people.some((each) => each.personId === id))
+        .map(([id, { name, why }]) => (
+          <p key={id} role="alert" className="m-0 text-[13px] font-semibold text-conflict">
+            {`Überstunden von ${name}: ${why}`}
+          </p>
+        ))}
       <div className="flex flex-wrap gap-2.5">
         {exported === null ? (
           <Button
@@ -308,10 +348,14 @@ function PersonOut({
   person,
   month,
   open,
+  failure,
+  onFailure,
 }: {
   readonly person: PayrollMonthPerson
   readonly month: string
   readonly open: boolean
+  readonly failure: Failure | undefined
+  readonly onFailure: (failure: Failure | null) => void
 }) {
   return (
     <li className="flex flex-col gap-1.5 border-t border-row py-2.5 first:border-t-0 first:pt-0 last:pb-0">
@@ -332,11 +376,16 @@ function PersonOut({
         </p>
       ))}
       {open && (person.balanceMinutes !== null || person.payoutMinutes !== 0) ? (
-        <Payout person={person} month={month} />
+        <Payout person={person} month={month} onFailure={onFailure} />
       ) : person.balanceMinutes === null ? null : (
         <p className="m-0 text-[13px] text-ink-muted">
           {/* The day itself is not counted before it is over. */}
           {`Zeitkonto ${month < today().slice(0, 7) ? 'zum Monatsende' : 'bis gestern'} ${balanceText(person.balanceMinutes)}`}
+        </p>
+      )}
+      {failure === undefined ? null : (
+        <p role="alert" className="m-0 text-[13px] font-semibold text-conflict">
+          {failure.why}
         </p>
       )}
     </li>
@@ -352,18 +401,15 @@ const paidOutText = (minutes: number): string => (minutes === 0 ? '' : clock(min
 function Payout({
   person,
   month,
+  onFailure,
 }: {
   readonly person: PayrollMonthPerson
   readonly month: string
+  readonly onFailure: (failure: Failure | null) => void
 }) {
   const queries = useQueryClient()
   const [stands, setStands] = useState(person.payoutMinutes)
   const [typed, setTyped] = useState(paidOutText(stands))
-  // With what was to be kept: once that stands it had arrived, and only the answer got lost.
-  const [failed, setFailed] = useState<{
-    readonly wanted: number | null
-    readonly why: string
-  } | null>(null)
   const [busy, setBusy] = useState(false)
   const wanted = typed.trim() === '' ? 0 : typedMinutes(typed)
 
@@ -373,29 +419,32 @@ function Payout({
     setTyped(paidOutText(person.payoutMinutes))
   }
 
-  const problem = failed === null || failed.wanted === person.payoutMinutes ? null : failed.why
   const left = balanceText(person.balanceMinutes ?? 0)
 
   if ((person.balanceMinutes ?? 0) <= 0 && person.payoutMinutes === 0) {
     return <p className="m-0 text-[13px] text-ink-muted">{`Zeitkonto zum Monatsende ${left}`}</p>
   }
 
+  const fail = (why: string) => {
+    onFailure({ name: person.name, wanted, seen: person.payoutMinutes, why })
+  }
+
   async function save(event: FormEvent) {
     event.preventDefault()
 
     if (wanted === null) {
-      setFailed({ wanted, why: 'Bitte Stunden eintragen, etwa 12:30 oder 12,5.' })
+      fail('Bitte Stunden eintragen, etwa 12:30 oder 12,5.')
 
       return
     }
 
     setBusy(true)
-    setFailed(null)
+    onFailure(null)
 
     try {
       await setPayout(month, person.personId, wanted, person.payoutMinutes)
     } catch (error) {
-      setFailed({ wanted, why: sentenceOf(error) })
+      fail(sentenceOf(error))
     }
 
     // The field waits for the month read anew, which shows the value kept, so
@@ -424,7 +473,7 @@ function Payout({
           disabled={busy}
           onChange={(event) => {
             setTyped(event.target.value)
-            setFailed(null)
+            onFailure(null)
           }}
         />
       </div>
@@ -436,11 +485,6 @@ function Payout({
           ? 'Ein Zeitkonto gibt es hier nicht mehr, die Auszahlung lässt sich nur zurücknehmen.'
           : `Auf dem Zeitkonto bleiben ${left}`}
       </p>
-      {problem === null ? null : (
-        <p role="alert" className="m-0 w-full text-[13px] font-semibold text-conflict">
-          {problem}
-        </p>
-      )}
     </form>
   )
 }
