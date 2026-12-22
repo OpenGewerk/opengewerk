@@ -479,7 +479,14 @@ describe('a holiday', () => {
         }[]
       ).map((each) => [each.on, each.limited])
 
-    expect(await limited('2026-03')).not.toContainEqual([expect.any(String), true])
+    // Each shift counts for the day with its greater part, the one after midnight.
+    // On the 1st a journey back from the nights of February is there as well.
+    expect((await limited('2026-03')).filter(([on]) => on !== '2026-03-01')).toEqual(
+      ['03', '05', '10', '12', '17', '19', '24', '26', '31'].map((day) => [
+        `2026-03-${day}`,
+        false,
+      ]),
+    )
     expect((await limited('2026-06')).filter(([on]) => String(on) > '2026-06-05')).toEqual([
       ['2026-06-09', true],
       ['2026-06-11', true],

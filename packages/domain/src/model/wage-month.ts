@@ -604,6 +604,20 @@ export function awayDaysOf(
   const places = new Map<IsoDate, Map<string, number>>()
   // The places of a day in the order somebody got there and left.
   const stops = new Map<IsoDate, { siteId: string; from: number; until: number }[]>()
+  const atBusiness = (entry: WageEntry) =>
+    businessIsFirstWorkplace && entry.jobId === null && entry.kind !== 'travel'
+  // On a day somebody was at the business nobody is away for 24 hours, also
+  // between two nights (section 9 (4a) sentence 3 no. 1 EStG).
+  const backOn = new Set(
+    entries
+      .filter((entry) => atBusiness(entry) && entry.kind !== 'break')
+      .flatMap((entry) =>
+        daysOf({
+          start: new Date(entry.startedAt).getTime(),
+          end: new Date(entry.endedAt).getTime(),
+        }),
+      ),
+  )
 
   for (const stretch of stretchesOf(entries)) {
     if (!stretch.entries.some((entry) => entry.jobId !== null)) {
@@ -611,8 +625,6 @@ export function awayDaysOf(
     }
 
     const at = (when: Date | string) => new Date(when).getTime()
-    const atBusiness = (entry: WageEntry) =>
-      businessIsFirstWorkplace && entry.jobId === null && entry.kind !== 'travel'
     const out = stretch.entries.filter((entry) => !atBusiness(entry))
     const away = {
       start: out.reduce((first, entry) => Math.min(first, at(entry.startedAt)), Infinity),
@@ -720,7 +732,7 @@ export function awayDaysOf(
     const policy = policyOn(on)
     const before = nightsAway.has(addDays(on, -1))
     const after = nightsAway.has(on)
-    const stay = before && after ? 'whole' : before || after ? 'edge' : 'none'
+    const stay = before && after && !backOn.has(on) ? 'whole' : before || after ? 'edge' : 'none'
     const gone = minutes.get(on) ?? 0
 
     // Nothing recorded between two nights: somebody was where they were before, or goes to.

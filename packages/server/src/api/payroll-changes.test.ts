@@ -1105,12 +1105,13 @@ describe('days off without agreed hours', () => {
 
     expect(november.notes).toEqual([])
     expect(later.filter(([kind]) => kind === 'vacation' || kind === 'sickness')).toEqual([
-      ['vacation', '2026-10-06', 480, 2],
-      ['vacation', '2026-10-07', 480, 2],
-      ['vacation', '2026-10-08', 480, 2],
-      ['vacation', '2026-10-09', 480, 2],
-      ['sickness', '2026-10-12', 480, 2],
-      ['sickness', '2026-10-13', 480, 2],
+      // The days themselves were told, only their hours are new.
+      ['vacation', '2026-10-06', 480, 0],
+      ['vacation', '2026-10-07', 480, 0],
+      ['vacation', '2026-10-08', 480, 0],
+      ['vacation', '2026-10-09', 480, 0],
+      ['sickness', '2026-10-12', 480, 0],
+      ['sickness', '2026-10-13', 480, 0],
     ])
   })
 

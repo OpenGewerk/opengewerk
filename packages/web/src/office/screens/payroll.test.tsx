@@ -322,6 +322,19 @@ describe('what a month tells the payroll', () => {
     expect(
       within(screen.getByRole('dialog')).getByText(/vollständig nur bis zum 30\.09\.2027\.$/),
     ).toBeTruthy()
+    // Somebody took it back and handed it over anew, while the dialog stands open.
+    answers.set('/payroll/months/2026-11', {
+      ...open,
+      exported: { ...exported, at: '2026-12-03T10:00:00Z', last: true },
+    })
+    await client.invalidateQueries()
+    await waitFor(() => {
+      expect(
+        screen
+          .getByRole('link', { name: 'LODAS_17_2026-11.txt', hidden: true })
+          .getAttribute('href'),
+      ).toContain('at=2026-12-03')
+    })
     await user.click(
       within(screen.getByRole('dialog')).getByRole('button', { name: 'Zurücknehmen' }),
     )
@@ -438,8 +451,13 @@ describe('overtime', () => {
       ...open,
       people: open.people.map((each) => ({
         ...each,
-        lines: [line('vacation', { on: '2026-11-05' }), line('vacation', { on: '2026-11-06' })],
-        corrections: [{ month: '2026-10', lines: [line('vacation', { on: '2026-10-09' })] }],
+        lines: [
+          line('vacation', { on: '2026-11-05', halfDays: 2 }),
+          line('vacation', { on: '2026-11-06', halfDays: 2 }),
+        ],
+        corrections: [
+          { month: '2026-10', lines: [line('vacation', { on: '2026-10-09', halfDays: 2 })] },
+        ],
       })),
     })
     shown(<PayrollPanel month="2026-11" />)

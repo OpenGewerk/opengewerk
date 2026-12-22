@@ -431,6 +431,28 @@ describe('the days away', () => {
     ])
   })
 
+  it('are not whole between two nights where somebody was at the business that day', () => {
+    const nights = ['2026-10-06', '2026-10-07']
+    const inside = (change: object = {}) =>
+      work(['2026-10-07', '09:00'], ['2026-10-07', '10:00'], {
+        jobId: null,
+        siteId: null,
+        ...change,
+      })
+    const middle = (...entries: Parameters<typeof away>[0]) =>
+      away(entries, nights).find((each) => each.on === '2026-10-07')
+
+    expect(middle(inside())).toMatchObject({ stay: 'edge', allowanceCents: 1_400 })
+    // Beside work for a job as well.
+    expect(middle(inside(), work(['2026-10-07', '10:00'], ['2026-10-07', '18:00']))).toMatchObject({
+      stay: 'edge',
+    })
+    // On the way, at a break or for a job nobody is at the business.
+    for (const change of [{ kind: 'travel' }, { kind: 'break' }, { jobId: 'job-1' }]) {
+      expect(middle(inside(change))).toMatchObject({ stay: 'whole', allowanceCents: 2_800 })
+    }
+  })
+
   it('pay what the business agreed, free of tax up to the allowance', () => {
     const policy = { awayDayCents: 1_000, awayNightCents: 4_000 }
 

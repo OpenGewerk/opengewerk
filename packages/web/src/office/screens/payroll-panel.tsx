@@ -52,8 +52,8 @@ export function payrollTexts(lines: readonly PayrollLine[], signed = false): str
       own.reduce((total, each) => total + each[of], 0)
     const [minutes, halfDays, cents] = [sum('minutes'), sum('halfDays'), sum('cents')]
     const sign = (value: number) => (signed ? (value < 0 ? '−' : '+') : '')
-    // Days of a sickness nobody works, or without agreed hours, have none: told in a
-    // difference, and in a month where there is nothing else to tell of the kind.
+    // Days of a sickness nobody works have none: told in a difference, and in a
+    // month where there is nothing else to tell of the kind.
     const free =
       signed || (minutes === 0 && halfDays === 0 && cents === 0)
         ? own.filter((each) => each.minutes === 0 && each.halfDays === 0 && each.cents === 0)
@@ -62,7 +62,10 @@ export function payrollTexts(lines: readonly PayrollLine[], signed = false): str
     const parts = [
       ...(halfDays !== 0 && daysToo.has(kind)
         ? [
-            `${sign(halfDays)}${dayCount(Math.abs(halfDays))} ${Math.abs(halfDays) === 2 ? 'Tag' : 'Tage'}`,
+            `${sign(halfDays)}${dayCount(Math.abs(halfDays))} ${Math.abs(halfDays) === 2 ? 'Tag' : 'Tage'}${
+              // Without agreed hours nobody knows how many they are.
+              own.every((each) => each.minutes === 0) ? ' ohne Stunden' : ''
+            }`,
           ]
         : []),
       ...(minutes === 0 ? [] : [signed ? balanceText(minutes) : hoursText(minutes)]),

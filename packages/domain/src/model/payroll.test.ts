@@ -157,14 +157,14 @@ describe('the payroll lines of a month', () => {
 
     expect(short(lines)).toEqual([
       ['work', null, 10_000, 0, 0],
-      ['public_holiday', '2026-10-02', 0, 0, 0],
-      ['vacation', '2026-10-08', 0, 0, 0],
-      ['public_holiday', '2026-10-09', 0, 0, 0],
+      ['public_holiday', '2026-10-02', 0, 2, 0],
+      ['vacation', '2026-10-08', 0, 2, 0],
+      ['public_holiday', '2026-10-09', 0, 2, 0],
       // Not on Sunday the 11th, which is no day of leave for anybody.
-      ['vacation', '2026-10-10', 0, 0, 0],
-      ['vacation', '2026-10-12', 0, 0, 0],
-      ['sickness', '2026-10-16', 0, 0, 0],
-      ['public_holiday', '2026-10-17', 0, 0, 0],
+      ['vacation', '2026-10-10', 0, 2, 0],
+      ['vacation', '2026-10-12', 0, 2, 0],
+      ['sickness', '2026-10-16', 0, 2, 0],
+      ['public_holiday', '2026-10-17', 0, 2, 0],
       ['sickness', '2026-10-17', 0, 0, 0],
       ['sickness', '2026-10-18', 0, 0, 0],
       ['sickness', '2026-10-19', 480, 2, 0],
@@ -208,6 +208,44 @@ describe('the payroll lines of a month', () => {
     expect(later(lines, once)).toEqual(['2026-10-12', '2026-10-16', '2026-10-17'])
     expect(later(lines, lines)).toEqual([])
     expect(later([], lines)).toEqual([])
+  })
+
+  it('tell half a day off without agreed hours as one, and that a whole one became half', () => {
+    const leave = (startsAtNoon: boolean) =>
+      payrollLinesOf({
+        ...october,
+        workMinutes: 0,
+        times: [],
+        away: [away('vacation', '2026-10-12', '2026-10-12', { startsAtNoon })],
+      })
+    const half = of('vacation', { on: day('2026-10-12'), halfDays: 1 })
+
+    expect(leave(false)).toEqual([{ ...half, halfDays: 2 }])
+    expect(leave(true)).toEqual([half])
+
+    const changed = correctionOf(leave(true), leave(false))
+
+    expect(changed).toEqual([{ ...half, halfDays: -1, count: 0 }])
+
+    const texts = (program: PayrollSettings['program']) =>
+      payrollFiles({ ...settings, program }, '2026-11', [
+        {
+          ...anna,
+          lines: [of('vacation', { on: day('2026-11-05'), halfDays: 2 })],
+          corrections: [{ month: '2026-10', salaried: false, lines: changed, now: leave(true) }],
+        },
+      ])
+        .map((each) => each.text)
+        .join('')
+
+    // The days, and no hours: none would say that the day is worth nothing.
+    expect(texts('lodas')).toContain('1;01.11.2026;1001;;71;1,0;')
+    expect(texts('lodas')).toContain('2;01.11.2026;01.10.2026;1001;;71;-0,5;')
+    expect(texts('lodas')).not.toContain(';1;0,00;')
+    expect(texts('lohn_und_gehalt')).toContain('1001;5;U;;;1,00;;;;;;')
+    expect(texts('lohn_und_gehalt')).toContain('1001;12;U;;;0,50;;;;;;')
+    expect(texts('csv')).toMatch(/;Urlaub;05\.11\.2026;;1,0;/)
+    expect(texts('csv')).toMatch(/;Nachtrag;[^;]*;Urlaub;12\.10\.2026;;-0,5;/)
   })
 
   it('give a sickness its half before leave, and its days without work as well', () => {

@@ -20,7 +20,8 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   nicht begonnen hat, wird nicht gerechnet, denn mit vielen Mitarbeitern dauerte das Sekunden (#1357). Wird der Zugang
   einer Akte nach einer Übergabe entfernt oder gewechselt, nimmt der nächste Nachtrag ihre Zuschläge und ihre Auslöse
   zurück, ohne vereinbarte Arbeitszeit auch die erfassten Stunden (#1351). Ist keine Arbeitszeit vereinbart, gehen
-  Urlaub, Krankheit und Feiertage ohne Stunden hinaus, und die Seite nennt Name und Tage. Löscht das Löschkonzept
+  Urlaub, Krankheit und Feiertage ohne Stunden hinaus, nur als ganzer oder halber Tag, und die Seite nennt Name und
+  Tage. Löscht das Löschkonzept
   eine Krankheit, sinkt der Stand des Zeitkontos um ihre Stunden, und Überstunden lassen sich dann womöglich nicht mehr
   ganz auszahlen (#1329). Ist von einem Jahr nur noch das
   Änderungsprotokoll da, etwa weil alle Monate einer Akte ohne Zugang zurückgenommen sind, gehen seine Werte erst mit

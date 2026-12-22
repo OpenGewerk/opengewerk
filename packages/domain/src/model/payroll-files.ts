@@ -588,14 +588,17 @@ function wageAndSalaryFiles(
           each.kind === 'public_holiday' && sick.has(each.on)
             ? sickOnHoliday
             : (calendarKeys[each.kind] ?? ''),
-          // A day nobody works, in the middle of a sickness, has its key alone.
+          // A day nobody works, in the middle of a sickness, has its key alone; one
+          // without agreed hours names how much of it is off, and pays nothing.
           ...(each.halfDays === 0
             ? []
-            : [
-                needsWageType(salaried, each.kind) ? String(types[each.kind]) : '',
-                hours(each.minutes),
-                decimal(each.halfDays / 2),
-              ]),
+            : each.minutes === 0
+              ? ['', '', decimal(each.halfDays / 2)]
+              : [
+                  needsWageType(salaried, each.kind) ? String(types[each.kind]) : '',
+                  hours(each.minutes),
+                  decimal(each.halfDays / 2),
+                ]),
         ),
       )
   }
