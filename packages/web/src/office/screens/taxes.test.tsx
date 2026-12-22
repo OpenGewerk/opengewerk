@@ -1146,6 +1146,33 @@ describe('the VAT return in advance', () => {
       expect(field().value).toBe('950,00')
     })
 
+    it.each([
+      ['is saved', [], 201, '950,00'],
+      ['is refused', { message: 'Geht nicht.' }, 400, '950'],
+    ] as const)('waits for the connection where it goes while the change %s', async (...of) => {
+      const [, said, status, shown] = of
+      const { enter, save, locked, unlocked, field } = await open()
+
+      serverSays('POST', '/settings/parameters/together', said, status)
+      await enter('950')
+      await save(1)
+      onlineManager.setOnline(false)
+      serverSays('GET', '/settings/parameters', [
+        ...now.slice(0, 2),
+        { ...period(amount, 95_000), id: 'saved' },
+      ])
+      answer()
+      await waitFor(() => {
+        expect(queries.isMutating()).toBe(0)
+      })
+      await act(() => new Promise((resolve) => setTimeout(resolve, 20)))
+      expect(locked()).toEqual([true, true])
+      expect(field().value).toBe('950')
+      onlineManager.setOnline(true)
+      await unlocked()
+      expect(field().value).toBe(shown)
+    })
+
     it('goes on to this year once the amount of the year before is in', async () => {
       itIs('2027-01-20')
 
