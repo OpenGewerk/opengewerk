@@ -292,12 +292,14 @@ export interface DescribedDeadlines<Row> {
    * The accounts its entries name beside who answers for a deadline and who
    * closed it. Accounts belong to the instance, and asking for them takes a
    * connection of its own: the routes do it once the transaction the list
-   * was read in has given its own back, and the application does not.
+   * was read in has given its own back, and the application does not. Only
+   * people the tenant itself names: whoever is asked for is answered with a
+   * name, of whatever tenant.
    */
   readonly people?: readonly string[]
   /**
-   * What one entry says, with the accounts of `people` and of nobody else. One
-   * the instance does not know is missing.
+   * What one entry says, with the names of `people` and of nobody else, and
+   * nothing else of their accounts. One the instance does not know is missing.
    */
   readonly of: (
     row: Row,
@@ -763,7 +765,7 @@ function deadlinesController(
         (described.people ?? []).flatMap((userId) => {
           const account = accounts.get(userId)
 
-          return account === undefined ? [] : [[userId, account] as const]
+          return account === undefined ? [] : [[userId, { name: account.name }] as const]
         }),
       )
       const person = (userId: string | null): DeadlinePerson | null =>

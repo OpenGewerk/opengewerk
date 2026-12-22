@@ -125,7 +125,7 @@ const rules: DeadlineRules<ProbeKind, ProbeDeadlineColumns> = {
       of: (row, accounts) => ({
         parcelNumber: row.parcelNumber,
         receiver: accounts.get(receivers.get(row.parcelNumber ?? '') ?? '')?.name ?? null,
-        accounts: [...accounts.keys()],
+        accounts: [...accounts],
       }),
     }
   },
@@ -382,10 +382,16 @@ describe('the list of deadlines', () => {
     await aDeadline({ label: 'Paket P-2', dueOn: '2037-03-10', parcel: 'P-2' })
 
     // Mia answers for both, and is named for that alone.
-    expect(await list('mia')).toMatchObject([
-      { responsible: { name: 'Mia Probe' }, receiver: 'Gero Probe', accounts: ['gero'] },
-      { responsible: { name: 'Mia Probe' }, receiver: null, accounts: ['gero'] },
+    const named = [['gero', { name: 'Gero Probe' }]]
+
+    const told = (await list('mia')) as unknown as readonly Record<string, unknown>[]
+
+    expect(told).toMatchObject([
+      { responsible: { name: 'Mia Probe' }, receiver: 'Gero Probe' },
+      { responsible: { name: 'Mia Probe' }, receiver: null },
     ])
+    // To the letter: no address and nothing else of an account.
+    expect(told.map((entry) => entry['accounts'])).toEqual([named, named])
   })
 
   it('names whoever leads for a kind that names nobody, and stays in its tenant', async () => {
