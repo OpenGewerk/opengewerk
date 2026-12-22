@@ -727,12 +727,13 @@ function ExtensionForm({
     readonly over: number | null
   } | null>(null)
   // Left open over New Year, one of two years ago is none to choose any more.
-  // Only an amount typed for it stays in sight, and is not left out in silence.
+  // Only what was typed for it stays in sight, an amount or not, and is not left
+  // out in silence.
   const isOver = (of: number) => of < thisYear - 1
   const typedFor = (of: number) =>
     entered?.year === of &&
     entered.text.trim() !== '' &&
-    parseEuros(entered.text) !== prepaymentOf(prepayment, of)
+    (parseEuros(entered.text) ?? Number.NaN) !== prepaymentOf(prepayment, of)
   const year =
     chosenYear !== null && (!isOver(chosenYear) || typedFor(chosenYear))
       ? chosenYear
@@ -904,7 +905,7 @@ function ExtensionForm({
             label="Vorauszahlung für das Jahr"
             value={String(year)}
             disabled={busy}
-            options={[thisYear, thisYear - 1, ...(isOver(year) ? [year] : [])].map((each) => ({
+            options={[thisYear, thisYear - 1].map((each) => ({
               value: String(each),
               label: String(each),
             }))}

@@ -1234,6 +1234,7 @@ describe('the VAT return in advance', () => {
     it.each([
       ['back into the field', 'key'],
       ['back into the field after a click on the way to load it again', 'click'],
+      ['back into the field where the page was only scrolled with a finger', 'scroll'],
       ['not away from where somebody went meanwhile', 'field'],
       ['not back where somebody clicked on the page meanwhile', 'page'],
     ])('takes the focus along while the field is locked, and %s', async (_, went) => {
@@ -1276,7 +1277,14 @@ describe('the VAT return in advance', () => {
       } else if (went === 'click') {
         await person.click(screen.getByRole('button', { name: 'Noch einmal laden' }))
       } else {
-        await person.click(went === 'field' ? elsewhere : document.body)
+        if (went === 'scroll') {
+          // The browser takes the touch for itself, and no click follows.
+          fireEvent.pointerDown(document.body)
+          fireEvent.pointerCancel(document.body)
+        } else {
+          await person.click(went === 'field' ? elsewhere : document.body)
+        }
+
         await act(() => queries.invalidateQueries({ queryKey: ['parameters'] }))
       }
 
@@ -1341,7 +1349,10 @@ describe('the VAT return in advance', () => {
       expect(field(2027).value).toBe('')
     })
 
-    it('leaves out no amount in silence that was typed for a year that is over for good meanwhile', async () => {
+    it.each([
+      ['an amount', '950'],
+      ['what is none', '95O'],
+    ])('leaves out in silence not %s typed for a year that is over meanwhile', async (_, typed) => {
       itIs('2027-01-20')
 
       const { section, person, choice, field, enter, save } = await open(now.slice(0, 2))
@@ -1351,10 +1362,15 @@ describe('the VAT return in advance', () => {
         })
 
       await person.selectOptions(choice(), 'Nein')
-      await enter('950')
+      await enter(typed)
       itIs('2028-01-03')
       await readAnew(now.slice(0, 2).map((each) => ({ ...each, note: 'Bescheid vom 03.01.2028' })))
-      expect(field().value).toBe('950')
+      expect(field().value).toBe(typed)
+      // The choice beside it says the same year.
+      expect(
+        section.getByLabelText<HTMLSelectElement>('Vorauszahlung für das Jahr').selectedOptions[0]
+          ?.textContent,
+      ).toContain('2026')
       expect(
         section.getByText(
           'Für 2026 lässt sich keine Sondervorauszahlung mehr eintragen. Zum Speichern das Feld bitte leeren.',
@@ -1366,6 +1382,18 @@ describe('the VAT return in advance', () => {
       expect(section.queryByLabelText(/^Sondervorauszahlung 2026/)).toBeNull()
       expect(button().disabled).toBe(false)
       await save(1)
+    })
+
+    it('is done with a year that is over once the amount typed for it is in', async () => {
+      itIs('2027-01-20')
+
+      const { section, enter, field } = await open(now.slice(0, 2))
+
+      await enter('950')
+      itIs('2028-01-03')
+      await readAnew([...now.slice(0, 2), { ...period(amount, 95_000), id: 'theirs' }])
+      expect(section.queryByLabelText(/^Sondervorauszahlung 2026/)).toBeNull()
+      expect(field(2027).value).toBe('')
     })
 
     it('keeps what was entered where it is refused', async () => {

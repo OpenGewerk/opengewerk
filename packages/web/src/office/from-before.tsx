@@ -43,7 +43,8 @@ export function FromBefore({
   }
 
   // Whoever clicks somewhere else meanwhile left the field, also where nothing
-  // there takes the focus.
+  // there takes the focus. Not whoever only scrolls with a finger, and a click
+  // into a locked field is none to a browser.
   useEffect(() => {
     if (!failed) {
       return
@@ -55,10 +56,10 @@ export function FromBefore({
       }
     }
 
-    document.addEventListener('pointerdown', went)
+    document.addEventListener('click', went)
 
     return () => {
-      document.removeEventListener('pointerdown', went)
+      document.removeEventListener('click', went)
     }
   }, [failed])
 
