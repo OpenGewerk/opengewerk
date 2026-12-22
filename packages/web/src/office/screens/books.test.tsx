@@ -7,7 +7,7 @@ import {
   Outlet,
   RouterProvider,
 } from '@tanstack/react-router'
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -53,6 +53,9 @@ const question = (change: Partial<Inquiry> = {}): Inquiry => ({
 })
 
 let answers: Map<string, unknown>
+/** With what the server answers a question for the inquiries instead of its content. */
+let failing: number | null
+let queries: QueryClient
 let sent: { readonly method: string; readonly path: string; readonly body: unknown }[]
 
 function signedInAs(role: string) {
@@ -79,9 +82,7 @@ function open(at: string) {
   })
 
   render(
-    <QueryClientProvider
-      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
-    >
+    <QueryClientProvider client={queries}>
       <InApplication>
         <RouterProvider router={router as never} />
       </InApplication>
@@ -91,6 +92,8 @@ function open(at: string) {
 
 beforeEach(() => {
   sent = []
+  failing = null
+  queries = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   answers = new Map<string, unknown>([
     ['/books/documents?page=0', { documents: [invoice], more: false }],
     ['/books/documents/d-1', invoice],
@@ -105,6 +108,12 @@ beforeEach(() => {
       sent.push({ method, path, body: JSON.parse(String(init?.body)) as unknown })
 
       return Promise.resolve(new Response(null, { status: 204 }))
+    }
+
+    if (failing !== null && path.startsWith('/inquiries')) {
+      return Promise.resolve(
+        new Response(JSON.stringify({ message: 'Das geht gerade nicht.' }), { status: failing }),
+      )
     }
 
     return Promise.resolve(
@@ -209,6 +218,57 @@ describe('the questions in the office', () => {
       expect(sent).toEqual([
         { method: 'POST', path: '/inquiries/q-1/answers', body: { body: 'Ein Zählerschrank.' } },
       ])
+    })
+  })
+})
+
+describe('questions read anew and not answered', () => {
+  const again = 'Noch einmal laden'
+  const anew = () => act(() => queries.invalidateQueries({ queryKey: ['inquiries'] }))
+
+  it.each([
+    ['/belege/d-1', 'Neue Rückfrage'],
+    ['/rueckfragen', /^Antwort/],
+  ])('leave what is typed, and are asked for once more, under %s', async (at, field) => {
+    open(at)
+    await screen.findByText('Wofür war das?')
+    await userEvent.type((await screen.findAllByLabelText(field))[0] as HTMLElement, 'Halb')
+    expect(screen.queryByRole('button', { name: again })).toBeNull()
+    failing = 500
+    await anew()
+    expect(await screen.findByRole('button', { name: again })).toBeTruthy()
+    expect(screen.getByDisplayValue('Halb')).toBeTruthy()
+    failing = null
+    await userEvent.click(screen.getByRole('button', { name: again }))
+    await waitFor(() => {
+      expect(screen.queryByRole('button', { name: again })).toBeNull()
+    })
+    expect(screen.getByDisplayValue('Halb')).toBeTruthy()
+  })
+
+  it.each(['/belege/d-1', '/rueckfragen'])(
+    'are gone where the server says no to them now, under %s',
+    async (at) => {
+      open(at)
+      await screen.findByText('Wofür war das?')
+      failing = 403
+      await anew()
+      expect(await screen.findByText('Das geht gerade nicht.')).toBeTruthy()
+      expect(screen.queryByText('Wofür war das?')).toBeNull()
+      expect(screen.queryByLabelText('Neue Rückfrage')).toBeNull()
+      expect(screen.queryByRole('button', { name: again })).toBeNull()
+    },
+  )
+
+  it('offer no button for one either then', async () => {
+    answers.set('/inquiries?about=d-1', [])
+    signedInAs('office')
+    open('/rechnung')
+    await screen.findByRole('button', { name: 'Rückfrage stellen' })
+    failing = 403
+    await anew()
+    await waitFor(() => {
+      expect(screen.queryByRole('button', { name: 'Rückfrage stellen' })).toBeNull()
     })
   })
 })

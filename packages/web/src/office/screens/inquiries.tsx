@@ -18,6 +18,7 @@ import {
   inquiriesKey,
   type Inquiry,
 } from '../../session/books.js'
+import { FromBefore, missing } from '../from-before.js'
 import { sentenceOf } from './received-invoices.js'
 
 /**
@@ -204,7 +205,7 @@ function QuestionsAbout({ subject, id, quiet = false }: InquiryPanelProps) {
   }
 
   if (quiet && !asking && (asked.data ?? []).length === 0) {
-    return asked.data === undefined ? null : (
+    return asked.data === undefined || missing(asked) ? null : (
       <div>
         <Button
           size="small"
@@ -222,17 +223,20 @@ function QuestionsAbout({ subject, id, quiet = false }: InquiryPanelProps) {
   return (
     <Panel title="Rückfragen">
       <div className="flex flex-col gap-3">
-        {asked.data?.map((inquiry) => (
-          <One key={inquiry.id} inquiry={inquiry} linked={false} />
-        ))}
-        {asked.isError ? (
+        {missing(asked) ? (
           <p className="m-0 text-[13px] text-ink-muted">{sentenceOf(asked.error)}</p>
         ) : (
-          <Writing
-            label="Neue Rückfrage"
-            action="Rückfrage stellen"
-            onWrite={(body) => ask(subject, id, body)}
-          />
+          <>
+            <FromBefore asked={asked} />
+            {asked.data?.map((inquiry) => (
+              <One key={inquiry.id} inquiry={inquiry} linked={false} />
+            ))}
+            <Writing
+              label="Neue Rückfrage"
+              action="Rückfrage stellen"
+              onWrite={(body) => ask(subject, id, body)}
+            />
+          </>
         )}
       </div>
     </Panel>
@@ -268,29 +272,36 @@ export function InquiriesScreen() {
       />
       {!may ? (
         <Empty>Rückfragen sehen Inhaber, Büro, Buchhaltung und Steuerberater.</Empty>
-      ) : asked.isPending ? (
-        <p className="m-0 text-[13px] text-ink-muted">Wird geladen.</p>
-      ) : asked.isError ? (
-        <Empty>{sentenceOf(asked.error)}</Empty>
-      ) : asked.data.length === 0 ? (
-        <Empty>
-          {show === 'all'
-            ? 'Es gibt noch keine Rückfrage. Gestellt wird sie am Beleg.'
-            : 'Es ist keine Rückfrage offen.'}
-        </Empty>
+      ) : asked.data === undefined || missing(asked) ? (
+        asked.isError ? (
+          <Empty>{sentenceOf(asked.error)}</Empty>
+        ) : (
+          <p className="m-0 text-[13px] text-ink-muted">Wird geladen.</p>
+        )
       ) : (
-        <Panel title={show === 'all' ? 'Alle Rückfragen' : 'Offene Rückfragen'}>
-          <div className="flex flex-col gap-3">
-            {asked.data.map((inquiry) => (
-              <One key={inquiry.id} inquiry={inquiry} linked />
-            ))}
-            {show === 'open' || asked.data.length < shownAtMost ? null : (
-              <p className="m-0 text-[13px] text-ink-muted">
-                {`Gezeigt werden die letzten ${String(shownAtMost)}. Ältere stehen an ihrem Beleg.`}
-              </p>
-            )}
-          </div>
-        </Panel>
+        <>
+          <FromBefore asked={asked} />
+          {asked.data.length === 0 ? (
+            <Empty>
+              {show === 'all'
+                ? 'Es gibt noch keine Rückfrage. Gestellt wird sie am Beleg.'
+                : 'Es ist keine Rückfrage offen.'}
+            </Empty>
+          ) : (
+            <Panel title={show === 'all' ? 'Alle Rückfragen' : 'Offene Rückfragen'}>
+              <div className="flex flex-col gap-3">
+                {asked.data.map((inquiry) => (
+                  <One key={inquiry.id} inquiry={inquiry} linked />
+                ))}
+                {show === 'open' || asked.data.length < shownAtMost ? null : (
+                  <p className="m-0 text-[13px] text-ink-muted">
+                    {`Gezeigt werden die letzten ${String(shownAtMost)}. Ältere stehen an ihrem Beleg.`}
+                  </p>
+                )}
+              </div>
+            </Panel>
+          )}
+        </>
       )}
     </Screen>
   )
