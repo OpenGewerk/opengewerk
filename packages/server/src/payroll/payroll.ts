@@ -1265,7 +1265,9 @@ export async function setPayout(
     .where(own)
 
   if (seen !== (kept?.minutes ?? 0)) {
-    throw new PayrollRefused('Die Auszahlung wurde inzwischen geändert. Bitte die Seite neu laden.')
+    throw new PayrollRefused(
+      'Die Auszahlung wurde inzwischen geändert. Bitte prüfen und noch einmal eintragen.',
+    )
   }
 
   const paid = await tx

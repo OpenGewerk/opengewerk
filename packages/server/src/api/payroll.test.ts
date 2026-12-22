@@ -282,7 +282,7 @@ describe('a month', () => {
     await call('put', payout, 204, { minutes: 180, seen: 240 })
     // A page that showed what was before is not set over what was set meanwhile, nor one that says nothing.
     expect(sentence(await call('put', payout, 422, { minutes: 120, seen: 240 }))).toBe(
-      'Die Auszahlung wurde inzwischen geändert. Bitte die Seite neu laden.',
+      'Die Auszahlung wurde inzwischen geändert. Bitte prüfen und noch einmal eintragen.',
     )
     await call('put', payout, 422, { minutes: 120 })
     await call('put', payout, 422, null)

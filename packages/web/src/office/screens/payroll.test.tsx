@@ -388,17 +388,14 @@ describe('overtime', () => {
       expect(sent()).toHaveLength(1)
     })
 
-    // Read anew, the field is another one.
+    // It waits for the month read anew.
     await waitFor(() => {
-      expect(field.isConnected).toBe(false)
+      expect(field).toHaveProperty('disabled', false)
     })
-
-    const kept = await screen.findByLabelText('Überstunden von Jonas Monteur auszahlen')
-
-    expect(kept).toHaveProperty('value', '4:30')
+    expect(field).toHaveProperty('value', '4:30')
     // Emptied and read anew, the month shows nothing paid out.
     answers.set('/payroll/months/2026-11', open)
-    await user.clear(kept)
+    await user.clear(field)
     await user.click(screen.getByRole('button', { name: 'Übernehmen' }))
     await waitFor(() => {
       expect(sent().map((call) => [call.path, call.body])).toEqual([
@@ -407,12 +404,42 @@ describe('overtime', () => {
       ])
     })
     await waitFor(() => {
-      expect(kept.isConnected).toBe(false)
+      expect(field).toHaveProperty('disabled', false)
     })
-    expect(await screen.findByLabelText('Überstunden von Jonas Monteur auszahlen')).toHaveProperty(
-      'value',
-      '',
-    )
+    expect(field).toHaveProperty('value', '')
+  })
+
+  it.each([
+    ['its own, where only the answer got lost', 270, '4:30', false],
+    ['what somebody else set, and says so', 90, '1:30', true],
+  ])('is read anew after a failure and shows %s', async (_, minutes, value, says) => {
+    shown(<PayrollPanel month="2026-11" />)
+
+    const user = userEvent.setup()
+    const field = await screen.findByLabelText('Überstunden von Jonas Monteur auszahlen')
+    const enter = async (text: string) => {
+      await user.clear(field)
+      await user.type(field, text)
+      await user.click(screen.getByRole('button', { name: 'Übernehmen' }))
+      await waitFor(() => {
+        expect(field).toHaveProperty('disabled', false)
+      })
+    }
+
+    answers.set('/payroll/months/2026-11', {
+      ...open,
+      people: open.people.map((each) => ({ ...each, payoutMinutes: minutes })),
+    })
+    lost = true
+    await enter('4:30')
+    expect(field).toHaveProperty('value', value)
+    expect(screen.queryByRole('alert') !== null).toBe(says)
+    lost = false
+    await enter('5:00')
+    expect(sent().map((call) => call.body)).toEqual([
+      { minutes: 270, seen: 0 },
+      { minutes: 300, seen: minutes },
+    ])
   })
 
   it('is still paid out, or put right, of a month that went out, as a change with the next', async () => {

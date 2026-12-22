@@ -332,7 +332,7 @@ function PersonOut({
         </p>
       ))}
       {open && (person.balanceMinutes !== null || person.payoutMinutes !== 0) ? (
-        <Payout key={person.payoutMinutes} person={person} month={month} />
+        <Payout person={person} month={month} />
       ) : person.balanceMinutes === null ? null : (
         <p className="m-0 text-[13px] text-ink-muted">
           {/* The day itself is not counted before it is over. */}
@@ -346,6 +346,8 @@ function PersonOut({
 const clock = (minutes: number): string =>
   `${String(Math.floor(minutes / 60))}:${String(minutes % 60).padStart(2, '0')}`
 
+const paidOutText = (minutes: number): string => (minutes === 0 ? '' : clock(minutes))
+
 /** The overtime somebody is paid out: what is left stays on the account of time. */
 function Payout({
   person,
@@ -355,9 +357,23 @@ function Payout({
   readonly month: string
 }) {
   const queries = useQueryClient()
-  const [typed, setTyped] = useState(person.payoutMinutes === 0 ? '' : clock(person.payoutMinutes))
+  const [stands, setStands] = useState(person.payoutMinutes)
+  const [typed, setTyped] = useState(paidOutText(stands))
   const [problem, setProblem] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const wanted = typed.trim() === '' ? 0 : typedMinutes(typed)
+
+  // Kept here, or by somebody else: what stands now is shown, and the next try goes by it.
+  if (stands !== person.payoutMinutes) {
+    setStands(person.payoutMinutes)
+    setTyped(paidOutText(person.payoutMinutes))
+
+    // It had arrived, only the answer to it got lost.
+    if (wanted === person.payoutMinutes) {
+      setProblem(null)
+    }
+  }
+
   const left = balanceText(person.balanceMinutes ?? 0)
 
   if ((person.balanceMinutes ?? 0) <= 0 && person.payoutMinutes === 0) {
@@ -367,9 +383,7 @@ function Payout({
   async function save(event: FormEvent) {
     event.preventDefault()
 
-    const minutes = typed.trim() === '' ? 0 : typedMinutes(typed)
-
-    if (minutes === null) {
+    if (wanted === null) {
       setProblem('Bitte Stunden eintragen, etwa 12:30 oder 12,5.')
 
       return
@@ -379,18 +393,19 @@ function Payout({
     setProblem(null)
 
     try {
-      await setPayout(month, person.personId, minutes, person.payoutMinutes)
-      // The field waits for the month read anew, which shows the value kept,
-      // so that nothing typed in the meantime is taken over by it.
-      await Promise.all([
-        queries.invalidateQueries({ queryKey: payrollKey }),
-        queries.invalidateQueries({ queryKey: ['time-account'] }),
-      ]).catch(() => undefined)
+      await setPayout(month, person.personId, wanted, person.payoutMinutes)
     } catch (error) {
       setProblem(sentenceOf(error))
-    } finally {
-      setBusy(false)
     }
+
+    // The field waits for the month read anew, which shows the value kept, so
+    // that nothing typed in the meantime is taken over by it. After a failure as
+    // well: it may have arrived, or somebody else set another one.
+    await Promise.all([
+      queries.invalidateQueries({ queryKey: payrollKey }),
+      queries.invalidateQueries({ queryKey: ['time-account'] }),
+    ]).catch(() => undefined)
+    setBusy(false)
   }
 
   return (
