@@ -809,17 +809,19 @@ describe('the days away', () => {
       Array.from({ length: 1_092 }, (_, night) => addDays(day('2024-01-05'), night)),
     )
 
-    expect(
-      awayDaysOf(
-        [],
-        nights,
-        [{ siteId: 's-1', on: day('2024-01-05'), abroad: true }],
-        october,
-        () => none,
-        shippedRules,
-        true,
-      ),
-    ).toHaveLength(31)
+    const found = awayDaysOf(
+      [],
+      nights,
+      [{ siteId: 's-1', on: day('2024-01-05'), abroad: true }],
+      october,
+      () => none,
+      shippedRules,
+      true,
+    )
+
+    expect(found).toHaveLength(31)
+    // Still abroad, where nothing is granted: the month begins almost three years after.
+    expect(found.every((each) => each.abroad && each.allowanceCents === 0)).toBe(true)
     expect(nights.size).toBe(1_092)
     expect(asked).toBeLessThan(20 * nights.size)
   })

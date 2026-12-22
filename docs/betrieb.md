@@ -1158,14 +1158,24 @@ sich nur mit der neuen Fassung.
 
 Ist seit dem Update ein Monat an die **Lohnabrechnung** übergeben worden, kennt
 OpenGewerk diese Übergabe nach dem Weg zurück nicht mehr, die Kanzlei hat ihre
-Datei aber vielleicht schon eingelesen. Vor dem Weg zurück deshalb die Dateien
-jedes übergebenen Monats speichern, notieren, welche davon die Kanzlei hat, und
-dazu die ausgezahlten Überstunden, die Personalnummern und die Lohnarten. Nach dem
-nächsten Update, und bevor ein weiterer Monat hinausgeht, die Angaben, fehlende
-Stunden, Abwesenheiten und Auszahlungen wieder eintragen und dieselben Monate in
-derselben Reihenfolge noch einmal übergeben, **ohne** die neuen Dateien
-weiterzugeben: Erst damit hat OpenGewerk wieder den Stand, gegen den es Nachträge
-rechnet. Danach die neuen Dateien mit den gespeicherten vergleichen. Was damals als
+Datei aber vielleicht schon eingelesen. Vor dem Weg zurück deshalb:
+
+- die Dateien jedes übergebenen Monats speichern und notieren, welche davon die
+  Kanzlei schon hat. Fehlt ihr eine, bekommt sie später die gespeicherte;
+- notieren, womit die Monate hinausgingen: ausgezahlte Überstunden, Übernachtungen,
+  Lohnzuschläge, Lohnarten, Personalnummern, wer ab wann Gehalt bekommt und für wen
+  der Betrieb die erste Tätigkeitsstätte ist;
+- notieren, was sich erst nach der letzten Übergabe geändert hat, etwa eine
+  nachgereichte Krankmeldung.
+
+Nach dem nächsten Update, und bevor ein weiterer Monat hinausgeht, zuerst alles so
+eintragen, wie es bei den Übergaben galt, auch fehlende Stunden und Abwesenheiten.
+Dann dieselben Monate in derselben Reihenfolge noch einmal übergeben, **ohne** die
+neuen Dateien weiterzugeben: Erst damit hat OpenGewerk wieder den Stand, gegen den
+es Nachträge rechnet. Erst danach eintragen, was seit der letzten Übergabe dazukam,
+sonst steht es in einer Datei, die niemand bekommt, und der Nachtrag fehlt.
+
+Zum Schluss die neuen Dateien mit den gespeicherten vergleichen. Was damals als
 Nachtrag in einem späteren Monat stand, steht jetzt im Monat selbst; in der Summe
 muss je Person dasselbe herauskommen. Tut es das nicht, zuerst mit der Kanzlei
 klären, was sie eingelesen hat.
