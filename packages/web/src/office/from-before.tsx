@@ -13,11 +13,16 @@ export function missing(asked: Pick<UseQueryResult, 'data' | 'isError' | 'error'
   return asked.isError && (asked.data === undefined || isRefusedForGood(asked.error))
 }
 
-/** Said above what was read before, where reading it anew failed, with a way to ask again. */
+/**
+ * Said above what was read before, where reading it anew failed, with a way to
+ * ask again. `locked` where nothing can be changed until that worked.
+ */
 export function FromBefore({
   asked,
+  locked = false,
 }: {
   readonly asked: Pick<UseQueryResult, 'isError' | 'isFetching' | 'refetch'>
+  readonly locked?: boolean
 }) {
   return asked.isError ? (
     // It stays in sight: a form far down that waits for it says nothing itself.
@@ -38,6 +43,7 @@ export function FromBefore({
         }
       >
         Der neue Stand ließ sich nicht laden. Hier steht, was zuletzt geladen wurde.
+        {locked ? ' Ändern lässt es sich erst wieder, wenn er da ist.' : null}
       </NoteBox>
     </div>
   ) : null

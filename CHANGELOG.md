@@ -392,7 +392,8 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   Ersetzt der getippte Betrag dabei den eines anderen, steht es vor dem Speichern da.
   Warum: Was in dieser Zeit eingegeben wurde, verschwand mit der Antwort des Servers, ohne gespeichert zu sein. Scheitert
   das Laden, bleiben die Formulare unter „Steuern“ mit dem zuletzt geladenen Stand und der Eingabe stehen, und ein Hinweis
-  darüber bietet an, es noch einmal zu versuchen.
+  darüber bietet an, es noch einmal zu versuchen. Bis das gelingt, sind sie gesperrt, denn jemand anderes kann inzwischen
+  etwas geändert haben, das ein Speichern aus dem alten Stand wieder ablöste.
 - Einen Tag, den es nicht gibt, etwa den 30. Februar, lehnt der Server jetzt auch beim Beginn einer Einstellung, in den
   Abwesenheiten der Plantafel, beim Eingang einer Kündigung am Wartungsvertrag und bei der Grundlage für Erinnerungen
   mit einem Satz ab, und einen 13. Monat auch bei den ausgenommenen Tagen einer Terminserie (#1362). Warum: Statt des

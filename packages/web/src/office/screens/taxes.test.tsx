@@ -1205,6 +1205,31 @@ describe('the VAT return in advance', () => {
       },
     )
 
+    it('changes nothing out of an old state, and keeps what is typed until it is read anew', async () => {
+      const { person, enter, field } = await open()
+      const locked = () =>
+        screen
+          .getAllByRole('button', { name: /speichern|eintragen|erklären/i })
+          .map((each) => each.closest('fieldset')?.disabled)
+
+      await enter('950')
+      expect(new Set(locked())).toEqual(new Set([false]))
+      serverSays('GET', '/settings/parameters', { message: 'Gerade nicht.' }, 503)
+      await act(() => queries.invalidateQueries({ queryKey: ['parameters'] }))
+      expect((await screen.findByText(/ließ sich nicht laden/)).textContent).toContain(
+        'Ändern lässt es sich erst wieder, wenn er da ist.',
+      )
+      expect(locked().length).toBeGreaterThan(2)
+      expect(new Set(locked())).toEqual(new Set([true]))
+      expect(field().value).toBe('950')
+      serverSays('GET', '/settings/parameters', now)
+      await person.click(screen.getByRole('button', { name: 'Noch einmal laden' }))
+      await waitFor(() => {
+        expect(new Set(locked())).toEqual(new Set([false]))
+      })
+      expect(field().value).toBe('950')
+    })
+
     it('shows no form any more to whom the server says no by now', async () => {
       await open()
       serverSays('GET', '/settings/parameters', { message: 'Dafür fehlt das Recht.' }, 403)

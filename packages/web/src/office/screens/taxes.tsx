@@ -380,26 +380,33 @@ export function TaxScreen() {
         </SettingsText>
       ) : (
         <>
-          <FromBefore asked={history} />
+          <FromBefore asked={history} locked={mayWrite} />
           {mayWrite ? null : (
             <p className="text-[14px] font-semibold">Erklären kann das nur der Inhaber.</p>
           )}
-          <SmallBusinessSection periods={of('small_business.claimed')} mayWrite={mayWrite} />
-          <CashAccountingSection periods={of('cash_accounting.permitted')} mayWrite={mayWrite} />
-          <VatReturnSection
-            rhythm={of('vat_return.months')}
-            extension={of('vat_return.extension')}
-            prepayment={of('vat_return.special_prepayment_cents')}
-            mayWrite={mayWrite}
-          />
-          {claimableTransitions(shippedRules).map((transition) => (
-            <TransitionSection
-              key={transition.from}
-              transition={transition}
-              periods={of(transitionKey)}
+          {/* Somebody else may have changed what the old state shows, and what goes out of it
+              would undo that. What is typed stays. */}
+          <fieldset
+            disabled={history.isError}
+            className="m-0 flex min-w-0 flex-col gap-3 border-0 p-0"
+          >
+            <SmallBusinessSection periods={of('small_business.claimed')} mayWrite={mayWrite} />
+            <CashAccountingSection periods={of('cash_accounting.permitted')} mayWrite={mayWrite} />
+            <VatReturnSection
+              rhythm={of('vat_return.months')}
+              extension={of('vat_return.extension')}
+              prepayment={of('vat_return.special_prepayment_cents')}
               mayWrite={mayWrite}
             />
-          ))}
+            {claimableTransitions(shippedRules).map((transition) => (
+              <TransitionSection
+                key={transition.from}
+                transition={transition}
+                periods={of(transitionKey)}
+                mayWrite={mayWrite}
+              />
+            ))}
+          </fieldset>
         </>
       )}
     </SettingsPage>
