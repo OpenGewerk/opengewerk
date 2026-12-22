@@ -623,7 +623,7 @@ Die ersten beiden Zeilen und die letzte sind keine Einzelentscheidungen, sondern
 
 Mit #348.
 
-- Präzisiert: Export für die Lohnabrechnung (4.4). Festgelegt ist, was je Monat hinausgeht, dass ein übergebener Monat feststeht und ein Unterschied mit dem nächsten kommt, bis ein Jahr nach seinem Beginn, dass die Monate der Reihe nach hinausgehen und dass über die Auszahlung von Überstunden entscheidet, wer Abwesenheiten pflegt, bis zur Höhe des Zeitkontos.
+- Präzisiert: Export für die Lohnabrechnung (4.4). Festgelegt ist, was je Monat hinausgeht, dass ein übergebener Monat feststeht und ein Unterschied mit dem nächsten kommt, bis ein Jahr nach seinem Beginn, dass die Monate der Reihe nach hinausgehen und dass über die Auszahlung von Überstunden entscheidet, wer Abwesenheiten pflegt und die Arbeitszeiten der anderen sieht, bis zur Höhe des Zeitkontos.
 
 ## Änderungsprotokoll v2.120 → v2.121
 

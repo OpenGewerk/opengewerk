@@ -125,7 +125,15 @@ describe('the time account in the office', () => {
       removeEventListener: () => {},
     }))
     render(inQueries(<AccountPanel userId="anna" />))
-    expect(await screen.findAllByText(/ · 10:00 Std\. ausgezahlt · Stand /)).toHaveLength(1)
+
+    const cardOf = (month: string) =>
+      screen.getAllByRole('listitem').find((card) => card.textContent.startsWith(month))
+        ?.textContent
+
+    await screen.findByRole('list', { name: 'Zeitkonto 2026 nach Monaten' })
+    expect(cardOf('Oktober')).toMatch(/ · 10:00 Std\. ausgezahlt · Stand \+8:30 Std\./)
+    expect(cardOf('September')).not.toContain('ausgezahlt')
+    expect(cardOf('November')).toMatch(/ · Stand \+10:00 Std\./)
   })
 
   it('says why there is none without a file', async () => {

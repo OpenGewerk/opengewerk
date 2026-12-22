@@ -235,6 +235,16 @@ export function supplementsOf(
     return known
   }
 
+  // So is what a day is.
+  const feasts = new Map<IsoDate, boolean>()
+  const isFeast = (on: IsoDate): boolean => {
+    const known = feasts.get(on) ?? isFeastSunday(rules, on)
+
+    feasts.set(on, known)
+
+    return known
+  }
+
   for (const stretch of stretchesOf(entries)) {
     // The work began with its first entry that is no break (section 3b (3) EStG).
     const first = stretch.entries.find((entry) => entry.kind !== 'break')
@@ -292,6 +302,7 @@ export function supplementsOf(
           policyOn(on),
           rules,
           (day) => isHoliday(day, entry),
+          isFeast,
           began < on,
           nightBegunBefore(on),
           instantOf,
@@ -333,6 +344,7 @@ function partsOf(
   policy: WagePolicy,
   rules: RuleSet,
   isHoliday: (on: IsoDate) => boolean,
+  isFeast: (on: IsoDate) => boolean,
   begunBefore: boolean,
   nightBegunBefore: boolean,
   instantOf: (on: IsoDate, minute: number) => number,
@@ -376,10 +388,7 @@ function partsOf(
 
     return kind === null
       ? 0
-      : rule(
-          `tax_free_${kind === 'sunday' && isFeastSunday(rules, day) ? 'holiday' : kind}`,
-          'basis_points',
-        )
+      : rule(`tax_free_${kind === 'sunday' && isFeast(day) ? 'holiday' : kind}`, 'basis_points')
   }
   const marks = [
     0,

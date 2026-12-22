@@ -35,6 +35,7 @@ interface Line {
   minutes: number
   halfDays: number
   count: number
+  cents: number
 }
 
 interface Person {
@@ -387,11 +388,25 @@ describe('a change to how somebody is paid', () => {
     // Four hours at the business and five at the site: away only without it.
     await of.worked('2026-10-06 06:00', '2026-10-06 10:00')
     await of.worked('2026-10-06 10:00', '2026-10-06 15:00', job)
+    // The same in November, which goes by what holds when it goes out.
+    await of.worked('2026-11-03 06:00', '2026-11-03 10:00')
+    await of.worked('2026-11-03 10:00', '2026-11-03 15:00', job)
     await of.out('2026-10')
+
+    const away = async () => {
+      const { person } = await of.month('2026-11')
+
+      return person?.lines.flatMap(({ kind, cents }) =>
+        kind.startsWith('allowance') ? [[kind, cents]] : [],
+      )
+    }
+
+    expect(await away()).toEqual([])
     await of.call('put', `/payroll/people/${of.person}`, 204, {
       personnelNumber: 1_001,
       businessIsFirstWorkplace: false,
     })
+    expect(await away()).toEqual([['allowance_free', 1_400]])
     expect((await of.month('2026-11')).person?.corrections).toEqual([])
   })
 

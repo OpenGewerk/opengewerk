@@ -261,6 +261,21 @@ describe('the supplements', () => {
       ).toEqual([['sunday', 13_000, 12_500, 60]])
     }
 
+    // Only that one of the Sundays of a month, also for two entries of each.
+    expect(
+      paid(
+        ['2026-05-17', '2026-05-24', '2026-05-31'].flatMap((on) => [
+          work([on, '08:00'], [on, '09:00']),
+          work([on, '10:00'], [on, '11:00']),
+        ]),
+        { ...none, sundayBasisPoints: 13_000 },
+        { from: day('2026-05-01'), to: day('2026-05-31') },
+      ),
+    ).toEqual([
+      ['sunday', 13_000, 12_500, 120],
+      ['sunday', 13_000, 5_000, 240],
+    ])
+
     // At night on a Sunday 50 and 25 are free together, whatever it is called.
     expect(
       paid([work(['2026-10-04', '21:00'], ['2026-10-04', '22:00'])], {
