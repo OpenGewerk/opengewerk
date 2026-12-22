@@ -298,6 +298,7 @@ describe('what a month tells the payroll', () => {
     const exported = {
       at: '2026-12-02T09:00:00Z',
       last: false,
+      completeUntil: '2027-12-31',
       payable: false,
       files: ['LODAS_17_2026-11.txt'],
     }
@@ -310,12 +311,18 @@ describe('what a month tells the payroll', () => {
     expect(screen.queryByLabelText(/Überstunden von/)).toBeNull()
     expect(screen.queryByRole('button', { name: 'Übergabe zurücknehmen' })).toBeNull()
     cleanup()
-    answers.set('/payroll/months/2026-11', { ...open, exported: { ...exported, last: true } })
+    answers.set('/payroll/months/2026-11', {
+      ...open,
+      exported: { ...exported, last: true, completeUntil: '2027-09-30' },
+    })
     shown(<PayrollPanel month="2026-11" />)
 
     const user = userEvent.setup()
 
     await user.click(await screen.findByRole('button', { name: 'Übergabe zurücknehmen' }))
+    expect(
+      within(screen.getByRole('dialog')).getByText(/vollständig nur bis zum 30\.09\.2027\.$/),
+    ).toBeTruthy()
     await user.click(
       within(screen.getByRole('dialog')).getByRole('button', { name: 'Zurücknehmen' }),
     )

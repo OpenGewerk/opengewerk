@@ -53,7 +53,7 @@ interface Month {
   version: string
   unfiled: { name: string; minutes: number }[]
   changesTold: boolean
-  exported: { payable: boolean; files: string[] } | null
+  exported: { payable: boolean; files: string[]; completeUntil: string } | null
   people: Person[]
 }
 
@@ -863,6 +863,25 @@ describe('a sickness', () => {
 })
 
 describe('the months', () => {
+  it('taken back are not handed over anew by the request of before, asked again late', async () => {
+    const of = await business()
+
+    await of.absent('sickness', '2026-10-09')
+
+    const asked = { version: (await of.month('2026-09')).version }
+
+    await of.call('post', '/payroll/months/2026-09/export', 204, asked)
+    // Nothing in it runs out; of October the sickness does.
+    expect((await of.month('2026-09')).exported?.completeUntil).toBe('2027-12-31')
+    await of.back('2026-09')
+    // The month is as it was before, and the request is not the one of now.
+    await of.call('post', '/payroll/months/2026-09/export', 422, asked)
+    expect((await of.month('2026-09')).exported).toBeNull()
+    await of.out('2026-09')
+    await of.out('2026-10')
+    expect((await of.month('2026-10')).exported?.completeUntil).toBe('2027-09-30')
+  })
+
   it('stay handed over, where a change to an old one went out with them that no other would tell', async () => {
     const of = await business({ from: '2026-01-01' })
     const last = async (month: string) =>
@@ -885,6 +904,7 @@ describe('the months', () => {
     await of.out('2026-11')
     // In the year of January it is told again, and may be taken back.
     expect(await last('2026-11')).toBe(true)
+    expect((await of.month('2026-11')).exported?.completeUntil).toBe('2026-12-31')
     await of.back('2026-11')
     await of.out('2026-11')
 

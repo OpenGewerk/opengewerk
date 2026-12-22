@@ -78,6 +78,26 @@ describe('a statement', () => {
         (each) => each.reference,
       ),
     ).toEqual(['BANK-17'])
+    expect(
+      read(['0000000000', '---', 'B-0'].map((reference) => ({ ...fee, reference }))).map(
+        (each) => each.reference,
+      ),
+    ).toEqual([null, null, 'B-0'])
+  })
+
+  it('counts the parts of a batch that have only its number, whoever paid them', () => {
+    const parts = ['Berg', 'Lang'].map((name) => ({ cents: 10_000, name, purpose: `RE-${name}` }))
+
+    expect(
+      read([{ on: '2026-11-20', cents: 20_000, reference: 'BATCH-1', parts }]).map((each) => [
+        each.partnerName,
+        each.reference,
+        each.occurrence,
+      ]),
+    ).toEqual([
+      ['Berg', 'BATCH-1', 1],
+      ['Lang', 'BATCH-1', 2],
+    ])
   })
 
   it('counts anew in each statement, so that the same one in two is the same', async () => {
@@ -120,7 +140,9 @@ describe('a statement', () => {
   })
 
   it('leaves out what is only announced', () => {
-    expect(read([{ ...came, status: 'PDNG' }, came])).toHaveLength(1)
+    expect(
+      read([{ ...came, cents: 700, status: 'PDNG' }, came]).map((each) => each.amountCents),
+    ).toEqual([came.cents])
   })
 
   it.each([2, 8] as const)('takes a batch apart where its parts add up (%i)', (version) => {

@@ -35,7 +35,7 @@ import {
 import { openItems, recordPayment } from '../payments/payments.js'
 import { notRestricted } from '../privacy/customer-erasure.js'
 import { openPayables, payIncomingInvoice } from '../purchase/incoming-invoices.js'
-import type { ReadStatement, ReadTransaction } from './read-camt.js'
+import { identityOf, type ReadStatement, type ReadTransaction } from './read-camt.js'
 
 /**
  * The bank account against the books (#333, Feature-Gliederung 4.8): what a
@@ -58,25 +58,15 @@ export const bankPageSize = 50
 // --- Reading a statement -----------------------------------------------------
 
 /**
- * What one transaction is recognized by in another statement: what the bank
- * says about it, with its own number for it, and which of several alike in one
- * statement it is. Two statements that overlap bring the same one once, also in
- * one file. Without a number of the bank two alike of one day in two files
- * cannot be told from the same one read twice, and count as that.
+ * What one transaction is recognized by in another statement, and which of
+ * several alike in one statement it is. Two statements that overlap bring the
+ * same one once, also in one file. Without a number of the bank two alike of
+ * one day in two files cannot be told from the same one read twice, and count
+ * as that.
  */
 function keyOf(each: ReadTransaction): string {
   return createHash('sha256')
-    .update(
-      JSON.stringify([
-        each.bookedOn,
-        each.amountCents,
-        each.partnerName,
-        each.partnerIban,
-        each.purpose,
-        each.reference,
-        each.occurrence,
-      ]),
-    )
+    .update(JSON.stringify([...identityOf(each), each.occurrence]))
     .digest('hex')
 }
 

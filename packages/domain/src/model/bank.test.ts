@@ -166,8 +166,42 @@ describe('money that came in', () => {
       },
     ])
     expect(bankProposals(came(15_000, purpose), { ...nothing, receivables: open })).toMatchObject([
-      { shares: [{ amountCents: 10_000 }, { amountCents: 5_000 }], exact: false },
+      {
+        shares: [
+          { documentId: 'd-RE-2026-0042', amountCents: 10_000 },
+          { documentId: 'd-RE-2026-0044', amountCents: 5_000 },
+        ],
+        exact: false,
+      },
     ])
+  })
+
+  it('means the longer of two numbers where one stands inside the other', () => {
+    const paid = (cents: number, purpose: string) =>
+      bankProposals(came(-cents, purpose), {
+        ...nothing,
+        payables: [payable('RG-88123', 10_000), payable('RG-88123A', 20_000)],
+      }).flatMap((each) =>
+        each.kind === 'payables'
+          ? each.payments.map(({ number, amountCents }) => [number, amountCents])
+          : [],
+      )
+
+    expect(paid(20_000, 'Rechnung RG-88123A vom 03.11.')).toEqual([['RG-88123A', 20_000]])
+    expect(paid(10_000, 'RG-88123')).toEqual([['RG-88123', 10_000]])
+    // Each of them by itself, in any order.
+    expect(paid(30_000, 'RG-88123A, RG-88123')).toEqual([
+      ['RG-88123', 10_000],
+      ['RG-88123A', 20_000],
+    ])
+    // Somebody called A. or the invoice A: the person booking it sees both.
+    expect(paid(10_000, 'RG-88123 A. Berg')).toEqual([['RG-88123', 10_000]])
+    expect(
+      bankProposals(came(20_000, 'RE-7001-B'), {
+        ...nothing,
+        receivables: [receivable('RE-7001', 10_000), receivable('RE-7001-B', 20_000)],
+      }),
+    ).toMatchObject([{ shares: [{ documentId: 'd-RE-7001-B', amountCents: 20_000 }], exact: true }])
   })
 
   it('goes by the name and the amount without a number, and by the amount alone only once', () => {

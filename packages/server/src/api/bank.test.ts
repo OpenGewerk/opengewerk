@@ -276,6 +276,11 @@ describe('a statement', () => {
 
     expect(await send([{ ...coffee, reference: 'B-1' }])).toEqual({ added: 1, known: 0 })
     expect(await send([{ ...coffee, reference: 'B-2' }])).toEqual({ added: 1, known: 0 })
+    // The day's statement says who it was, which the one of the hour before did not.
+    expect(await send([{ ...coffee, reference: 'B-2', name: 'Parkhaus Mitte GmbH' }])).toEqual({
+      added: 0,
+      known: 1,
+    })
     // Two statements in one archive that overlap.
     const packed = await zipBytes(
       ['a.xml', 'b.xml'].map((name, index) => ({
@@ -303,7 +308,11 @@ describe('a statement', () => {
     expect((await bank()).total).toBe(before + 4)
   })
 
-  it('is none without a transaction, or of another kind', async () => {
+  it('brings nothing where nothing moved, and is refused where it is something else', async () => {
+    const { total } = await bank()
+
+    expect(await send([])).toEqual({ added: 0, known: 0 })
+
     const answer = await request(app.getHttpServer())
       .post('/bank/statements')
       .set('x-test-identity', bookkeeping)
@@ -313,6 +322,7 @@ describe('a statement', () => {
 
     expect(answer.status).toBe(422)
     expect((answer.body as Body).message).toContain('CAMT')
+    expect((await bank()).total).toBe(total)
   })
 })
 
