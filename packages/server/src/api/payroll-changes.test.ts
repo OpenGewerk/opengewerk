@@ -418,6 +418,33 @@ describe('somebody who left', () => {
   const left = (of: { person: string }, on: string) =>
     admin.query('update people set left_on = $2 where id = $1', [of.person, on])
 
+  it('is in the settings as long as a month that names them can go out', async () => {
+    const of = await business()
+    const listed = async () =>
+      (
+        (await of.call('get', '/payroll/settings', 200)) as { people?: { personId: string }[] }
+      ).people?.map((each) => each.personId)
+
+    await of.call('put', `/payroll/people/${of.person}`, 204, { personnelNumber: null })
+    // The first month that still goes out is January of the last year.
+    await left(of, '2025-01-01')
+    expect((await of.month('2025-01')).gaps).toContain('Ohne Personalnummer: Jonas Monteur.')
+    expect(await listed()).toEqual([of.person])
+    await left(of, '2024-12-31')
+    expect(await listed()).toEqual([])
+
+    // Overtime of before, paid out in a month that still goes out, and what went out.
+    await admin.query(
+      `insert into overtime_payouts (tenant_id, person_id, month, minutes) values ($1, $2, '2025-02-01', 60)`,
+      [of.id, of.person],
+    )
+    expect(await listed()).toEqual([of.person])
+    await admin.query(`update overtime_payouts set month = '2024-12-01' where person_id = $1`, [
+      of.person,
+    ])
+    expect(await listed()).toEqual([])
+  })
+
   it('is still paid overtime in a month after, and the payroll hears of it', async () => {
     const of = await business({ from: '2026-09-28' })
 

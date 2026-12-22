@@ -134,9 +134,14 @@ interface Stretch extends Span {
 
 const minuteMs = 60_000
 
-/** The entries that count, joined where less than `longestGapMinutes` lies between them. */
+/**
+ * The entries that count, joined where less than `longestGapMinutes` lies
+ * between them, each stretch by when they begin. Nothing limits how many
+ * entries a day has: what is asked of them here goes through them once, not
+ * once for each of them.
+ */
 function stretchesOf(entries: readonly WageEntry[]): Stretch[] {
-  const joined: Stretch[] = []
+  const joined: { start: number; end: number; entries: WageEntry[] }[] = []
 
   for (const entry of effectiveEntries(entries).toSorted(
     (left, right) => new Date(left.startedAt).getTime() - new Date(right.startedAt).getTime(),
@@ -146,11 +151,8 @@ function stretchesOf(entries: readonly WageEntry[]): Stretch[] {
     const last = joined.at(-1)
 
     if (last !== undefined && start - last.end <= longestGapMinutes * minuteMs) {
-      joined[joined.length - 1] = {
-        start: last.start,
-        end: Math.max(last.end, end),
-        entries: [...last.entries, entry],
-      }
+      last.end = Math.max(last.end, end)
+      last.entries.push(entry)
     } else {
       joined.push({ start, end, entries: [entry] })
     }
@@ -216,13 +218,13 @@ export function supplementsOf(
 
   for (const stretch of stretchesOf(entries)) {
     // The work began with its first entry that is no break (section 3b (3) EStG).
-    const worked = stretch.entries.filter((entry) => entry.kind !== 'break')
+    const first = stretch.entries.find((entry) => entry.kind !== 'break')
 
-    if (worked.length === 0) {
+    if (first === undefined) {
       continue
     }
 
-    const began = dayOf(Math.min(...worked.map((entry) => new Date(entry.startedAt).getTime())))
+    const began = dayOf(new Date(first.startedAt).getTime())
 
     for (const entry of stretch.entries) {
       if (entry.kind === 'break') {
@@ -567,21 +569,36 @@ export function awayDaysOf(
       businessIsFirstWorkplace && entry.jobId === null && entry.kind !== 'travel'
     const out = stretch.entries.filter((entry) => !atBusiness(entry))
     const away = {
-      start: Math.min(...out.map((entry) => at(entry.startedAt))),
-      end: Math.max(...out.map((entry) => at(entry.endedAt))),
+      start: out.reduce((first, entry) => Math.min(first, at(entry.startedAt)), Infinity),
+      end: out.reduce((last, entry) => Math.max(last, at(entry.endedAt)), 0),
     }
     const worked = stretch.entries.filter((entry) => entry.kind !== 'break')
-    const besideBusiness = (pause: WageEntry) =>
-      [
-        worked.findLast((entry) => at(entry.startedAt) <= at(pause.startedAt)),
-        worked.find((entry) => at(entry.startedAt) > at(pause.startedAt)),
-      ].some((entry) => entry !== undefined && atBusiness(entry))
-    const inside = stretch.entries.filter(
-      (entry) =>
+    const inside: WageEntry[] = []
+    // How much of the work began before an entry or with it: the next one is the first after.
+    let begun = 0
+
+    for (const entry of stretch.entries) {
+      for (
+        let next = worked[begun];
+        next !== undefined && at(next.startedAt) <= at(entry.startedAt);
+        next = worked[begun]
+      ) {
+        begun += 1
+      }
+
+      const besideBusiness = [worked[begun - 1], worked[begun]].some(
+        (each) => each !== undefined && atBusiness(each),
+      )
+
+      if (
         atBusiness(entry) &&
-        (entry.kind === 'work' || besideBusiness(entry)) &&
-        at(entry.startedAt) < away.end,
-    )
+        (entry.kind === 'work' || besideBusiness) &&
+        at(entry.startedAt) < away.end
+      ) {
+        inside.push(entry)
+      }
+    }
+
     const shares = daysOf(away).map((on) => {
       const from = berlinInstant(on, 0).getTime()
       const until = berlinInstant(addDays(on, 1), 0).getTime()
@@ -602,6 +619,7 @@ export function awayDaysOf(
     for (const share of shares) {
       const on = slept ? share.on : most.on
       const there = places.get(on) ?? new Map<string, number>()
+      const along = stops.get(on) ?? []
 
       minutes.set(on, (minutes.get(on) ?? 0) + share.minutes)
 
@@ -613,14 +631,16 @@ export function awayDaysOf(
 
         if (entry.siteId !== null && spent > 0) {
           there.set(entry.siteId, (there.get(entry.siteId) ?? 0) + spent)
-          stops.set(on, [
-            ...(stops.get(on) ?? []),
-            { siteId: entry.siteId, from: at(entry.startedAt), until: at(entry.endedAt) },
-          ])
+          along.push({
+            siteId: entry.siteId,
+            from: at(entry.startedAt),
+            until: at(entry.endedAt),
+          })
         }
       }
 
       places.set(on, there)
+      stops.set(on, along)
     }
   }
 
