@@ -25,7 +25,10 @@ import { effectiveEntries, type TimeEntryKind } from './time-entry.js'
 /** What the business pays, as it is set on a day. Nothing set is nothing paid. */
 export interface WagePolicy {
   readonly nightBasisPoints: number
-  /** From midnight to four, where the work began before midnight. */
+  /**
+   * From midnight to four, where the work began before midnight. Where the business
+   * sets none of its own, whoever reads the settings gives the one of the night.
+   */
   readonly nightLateBasisPoints: number
   readonly sundayBasisPoints: number
   readonly holidayBasisPoints: number
@@ -59,8 +62,9 @@ export function wageParameterProblem(key: string, value: number): string | null 
     return 'Die Nacht beginnt zwischen 12:00 und 23:59 Uhr.'
   }
 
-  if (key === 'wage.night_until_minute' && value > 12 * 60) {
-    return 'Die Nacht endet spätestens um 12:00 Uhr.'
+  // Before the earliest beginning, or the whole day was night.
+  if (key === 'wage.night_until_minute' && value >= 12 * 60) {
+    return 'Die Nacht endet vor 12:00 Uhr.'
   }
 
   // The hour from two to three is there twice in October and not at all in March.
