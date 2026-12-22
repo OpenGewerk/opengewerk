@@ -853,6 +853,32 @@ async function workedOut(tx: TenantTransaction, month: string, today: IsoDate): 
     ...payrollNotes(settings, listed),
   ]
 
+  const here = [month, ...before].flatMap((of) => {
+    const span = daysOfMonth(of)
+    const known = new Set(
+      of === month
+        ? []
+        : kept.filter((row) => row.forMonth === firstDay(of)).map((row) => row.personId as string),
+    )
+
+    return members
+      .filter(
+        // A deleted file is in no month any more: a line of it would keep its name for good.
+        (each) =>
+          each.deletedAt === null &&
+          !known.has(each.personId) &&
+          (each.joinedOn === null || each.joinedOn <= span.to) &&
+          (each.leftOn === null || each.leftOn >= span.from),
+      )
+      .map(({ personId, personnelNumber, salaried, businessIsFirstWorkplace }) => ({
+        personId,
+        personnelNumber,
+        salaried,
+        businessIsFirstWorkplace,
+        month: of,
+      }))
+  })
+
   return {
     settings,
     people: listed,
@@ -860,37 +886,11 @@ async function workedOut(tx: TenantTransaction, month: string, today: IsoDate): 
       wages.get(of)?.people.find((each) => each.personId === personId)?.businessIsFirstWorkplace ??
       members.find((each) => each.personId === personId)?.businessIsFirstWorkplace ??
       true,
-    here: [month, ...before].flatMap((of) => {
-      const span = daysOfMonth(of)
-      const known = new Set(
-        of === month
-          ? []
-          : kept
-              .filter((row) => row.forMonth === firstDay(of))
-              .map((row) => row.personId as string),
-      )
-
-      return members
-        .filter(
-          // A deleted file is in no month any more: a line of it would keep its name for good.
-          (each) =>
-            each.deletedAt === null &&
-            !known.has(each.personId) &&
-            (each.joinedOn === null || each.joinedOn <= span.to) &&
-            (each.leftOn === null || each.leftOn >= span.from),
-        )
-        .map(({ personId, personnelNumber, salaried, businessIsFirstWorkplace }) => ({
-          personId,
-          personnelNumber,
-          salaried,
-          businessIsFirstWorkplace,
-          month: of,
-        }))
-    }),
+    here,
     view: {
       month,
       version: createHash('sha256')
-        .update(JSON.stringify({ settings, listed, unfiled, notes }))
+        .update(JSON.stringify({ settings, listed, unfiled, notes, here }))
         .digest('hex'),
       program: settings?.program ?? null,
       gaps: payrollGaps(settings, listed),
