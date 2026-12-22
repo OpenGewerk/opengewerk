@@ -36,7 +36,7 @@ Das sieht, wer Abwesenheiten pflegt. Welches Programm der Betrieb nutzt, steht u
 ## Gut zu wissen
 
 - „Steuerfrei bis“ ist die Grenze aus § 3b EStG. Sie gilt für einen Stundenlohn bis 50 €, in der Sozialversicherung bis 25 €. Den Lohn kennt OpenGewerk nicht, das prüft die Lohnabrechnung.
-- Von 0 bis 4 Uhr gilt der höhere Satz nur, wenn die Arbeit vor Mitternacht begonnen hat. Dann zählt sie auch noch zum Sonntag oder Feiertag davor.
+- Von 0 bis 4 Uhr gilt der höhere Satz nur, wenn die Arbeit vor Mitternacht begonnen hat. Dann zählt sie auch noch zum Sonntag oder Feiertag davor. Steuerfrei ist davon nur dann mehr, wenn vor Mitternacht schon nach 20 Uhr gearbeitet wurde.
 - Fällt ein Feiertag auf einen Sonntag, zählt der höhere der beiden Sätze. Steuerfrei bleibt er bis zur Grenze für den Feiertag.
 - Am Oster- und am Pfingstsonntag bleibt ein Zuschlag bis 125 % steuerfrei, auch wo sie kein gesetzlicher Feiertag sind. Gezahlt wird dort der Satz für Sonntage.
 - Am 24. und am 31. Dezember bleibt ab 14 Uhr mehr steuerfrei, bis 150 % und bis 125 %. Einen Zuschlag dafür gibt es nur mit dem Häkchen unter [Einstellungen, Lohnzuschläge](/einstellungen/lohnzuschlaege), denn Feiertage sind beide nicht.

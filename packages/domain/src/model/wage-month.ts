@@ -231,6 +231,32 @@ export function supplementsOf(
     }
 
     const began = dayOf(new Date(first.startedAt).getTime())
+    const nights = new Map<IsoDate, boolean>()
+    // More stays free of tax up to four only where work of the night, not of the
+    // evening before it, was done before midnight (section 3b (3) no. 1 EStG).
+    const nightBegunBefore = (on: IsoDate): boolean => {
+      const known = nights.get(on)
+
+      if (known !== undefined) {
+        return known
+      }
+
+      const from = instantOf(
+        addDays(on, -1),
+        Number(rules.valueAt('wage.night_from', 'minutes', on)),
+      )
+      const midnight = instantOf(on, 0)
+      const begun = stretch.entries.some(
+        (entry) =>
+          entry.kind !== 'break' &&
+          new Date(entry.startedAt).getTime() < midnight &&
+          new Date(entry.endedAt).getTime() > from,
+      )
+
+      nights.set(on, begun)
+
+      return begun
+    }
 
     for (const entry of stretch.entries) {
       if (entry.kind === 'break') {
@@ -254,6 +280,7 @@ export function supplementsOf(
           rules,
           (day) => isHoliday(day, entry),
           began < on,
+          nightBegunBefore(on),
           instantOf,
         )) {
           for (const row of rowsOf(part, entry.emergency, policyOn(on))) {
@@ -294,6 +321,7 @@ function partsOf(
   rules: RuleSet,
   isHoliday: (on: IsoDate) => boolean,
   begunBefore: boolean,
+  nightBegunBefore: boolean,
   instantOf: (on: IsoDate, minute: number) => number,
 ): Part[] {
   const rule = (key: string, unit: 'minutes' | 'basis_points') =>
@@ -371,7 +399,8 @@ function partsOf(
     const own = kindsAt(on, minute)
     const dayBefore = addDays(on, -1)
     const before = late ? kindsAt(dayBefore, 1439) : []
-    const freeBefore = late ? freeOf(dayBefore, 1439) : 0
+    const freeLate = nightBegunBefore && minute < lateUntil
+    const freeBefore = freeLate ? freeOf(dayBefore, 1439) : 0
     const freeOwn = freeOf(on, minute)
 
     return [
@@ -385,7 +414,7 @@ function partsOf(
         // The one with the higher share free of tax first, which is the one where both pay the same.
         dayKinds: freeBefore > freeOwn ? [...before, ...own] : [...own, ...before],
         freeNight: within(minute, lawNight)
-          ? rule(late ? 'tax_free_night_late' : 'tax_free_night', 'basis_points')
+          ? rule(freeLate ? 'tax_free_night_late' : 'tax_free_night', 'basis_points')
           : 0,
         freeDay: Math.max(freeBefore, freeOwn),
       },
@@ -537,9 +566,15 @@ export function mealLimitOver(
 
   known.set(key, runs)
 
-  const since = runs.findLast((each) => each.on <= on)?.since ?? null
+  const last = runs.findLast((each) => each.on <= on)
 
-  return since !== null && on >= addMonths(since, months)
+  // Not there for longer than the four weeks, nothing runs on any more.
+  return (
+    last !== undefined &&
+    last.since !== null &&
+    addDays(last.on, restart) >= on &&
+    on >= addMonths(last.since, months)
+  )
 }
 
 /**

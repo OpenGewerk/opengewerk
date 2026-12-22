@@ -119,6 +119,27 @@ describe('the supplements', () => {
     ).toEqual([['night', 2_500, 2_500, 150]])
   })
 
+  it('are free of tax up to the share of a late night only where the night before had work', () => {
+    const shift = (until: string) => [
+      work(['2026-10-04', '18:00'], ['2026-10-04', until]),
+      work(['2026-10-04', until], ['2026-10-05', '00:30'], { kind: 'break' }),
+      work(['2026-10-05', '00:30'], ['2026-10-05', '03:00']),
+    ]
+    const afterMidnight = (until: string) =>
+      paid(shift(until)).filter(([kind]) => kind === 'night_late' || kind === 'sunday')
+
+    // Work of the evening alone: the higher rate is paid, and free as any night.
+    expect(afterMidnight('20:00')).toEqual([
+      ['night_late', 4_000, 2_500, 150],
+      ['sunday', 5_000, 5_000, 120],
+      ['sunday', 5_000, 0, 150],
+    ])
+    expect(afterMidnight('20:30')).toEqual([
+      ['night_late', 4_000, 4_000, 150],
+      ['sunday', 5_000, 5_000, 300],
+    ])
+  })
+
   it('know the work that began before midnight, also where it is written in two entries', () => {
     expect(
       paid([
@@ -470,6 +491,9 @@ describe('the days away', () => {
     expect(over([...there('2026-04-06', 20, 5), ...there('2026-10-05', 1, 5)], '2026-10-09')).toBe(
       false,
     )
+    // Also before the first day back there, which a night there may be alone.
+    expect(over(there('2026-04-06', 20, 5), '2026-09-18')).toBe(true)
+    expect(over(there('2026-04-06', 20, 5), '2026-09-19')).toBe(false)
     // Begun on a day the last month does not have, they end with that month.
     const fromTheEnd = [...there('2026-08-31', 13, 5), ...there('2026-11-30', 1, 5)]
 
