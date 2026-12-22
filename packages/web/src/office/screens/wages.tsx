@@ -120,7 +120,8 @@ function Month({ view }: { readonly view: WageMonth }) {
       )}
       {view.state !== null ? null : (
         <NoteBox tone="waiting">
-          Ohne Bundesland ist kein Tag ein Feiertag. Es wird unter{' '}
+          Ohne Bundesland des Betriebs zählt ein Feiertag nur an Objekten, deren Bundesland
+          OpenGewerk kennt. Es wird unter{' '}
           <Link to="/einstellungen/feiertage">Einstellungen, Feiertage</Link> gewählt.
         </NoteBox>
       )}

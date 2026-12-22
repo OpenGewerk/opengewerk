@@ -216,7 +216,7 @@ describe('the wages of a month', () => {
         'href',
       ),
     ).toBe('/einstellungen/lohnzuschlaege')
-    expect(screen.getByText(/Ohne Bundesland ist kein Tag ein Feiertag/)).toBeTruthy()
+    expect(screen.getByText(/Ohne Bundesland des Betriebs zählt ein Feiertag nur/)).toBeTruthy()
   })
 })
 

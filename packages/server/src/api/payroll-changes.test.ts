@@ -276,6 +276,83 @@ describe('a change to how somebody is paid', () => {
     expect(short(person?.lines)).toEqual([['work', null, 21 * 480, 0]])
   })
 
+  it('tells no month before anew of somebody who is in it only since it went out', async () => {
+    // Somebody else is paid by the hour all along, so that the months go out.
+    const withAnother = async () => {
+      const made = await business()
+      const { rows } = await admin.query<{ id: string }>(
+        "insert into people (tenant_id, name) values ($1, 'Anna Weber') returning id",
+        [made.id],
+      )
+
+      await admin.query(
+        `insert into working_times (tenant_id, person_id, valid_from, ${everyDay})
+           values ($1, $2, '2025-01-01', 480, 480, 480, 480, 480)`,
+        [made.id, rows[0]?.id],
+      )
+      await made.call('put', `/payroll/people/${String(rows[0]?.id)}`, 204, {
+        personnelNumber: 1_002,
+      })
+
+      return made
+    }
+    const of = await withAnother()
+    const joined = (on: string) =>
+      admin.query('update people set joined_on = $2 where id = $1', [of.person, on])
+    const kept = async () =>
+      (
+        await admin.query<{ of: string; kind: string; salaried: boolean; business: boolean }>(
+          `select for_month::text as of, kind, salaried, business_is_first_workplace as business
+             from payroll_lines where person_id = $1 order by for_month, kind`,
+          [of.person],
+        )
+      ).rows
+
+    await joined('2026-11-01')
+    await of.out('2026-09')
+    await of.out('2026-10')
+    expect(await kept()).toEqual([])
+    // Here since October after all, with a salary: nothing to tell of it, and that is kept.
+    await joined('2026-10-01')
+    await of.call('put', `/payroll/people/${of.person}`, 204, {
+      salaried: true,
+      businessIsFirstWorkplace: false,
+    })
+    await of.out('2026-11')
+    expect(await kept()).toEqual([
+      { of: '2026-10-01', kind: 'person', salaried: true, business: false },
+      { of: '2026-11-01', kind: 'person', salaried: true, business: false },
+    ])
+
+    vi.setSystemTime(new Date('2027-01-05T10:00:00Z'))
+    await of.call('put', `/payroll/people/${of.person}`, 204, { salaried: false })
+    expect((await of.month('2026-12')).person?.corrections).toEqual([])
+
+    // Nothing was told of October yet, so nothing went out under another number.
+    await of.call('put', '/payroll/settings', 204, { ...numbers, adviserNumber: 28_548 })
+    await of.absent('vacation', '2026-10-06')
+
+    const next = await of.month('2026-12')
+
+    expect(next.person?.corrections.map((each) => each.month)).toEqual(['2026-10'])
+    expect(next.notes).toEqual([])
+    // Known by no handover before, October goes out with the next only once.
+    await of.out('2026-12')
+    expect((await kept()).filter((each) => each.kind === 'person')).toHaveLength(3)
+
+    // That somebody was here is no change that would be lost with its month.
+    const other = await withAnother()
+
+    vi.setSystemTime(new Date('2026-12-09T10:00:00Z'))
+    await admin.query("update people set joined_on = '2026-11-01' where id = $1", [other.person])
+    await other.out('2026-10')
+    await other.call('put', `/payroll/people/${other.person}`, 204, { salaried: true })
+    await admin.query("update people set joined_on = '2026-10-01' where id = $1", [other.person])
+    await other.out('2026-11')
+    vi.setSystemTime(new Date('2027-10-05T10:00:00Z'))
+    await other.back('2026-11')
+  })
+
   it('that went out keeps whether the business was the first place of work, as it keeps the salary', async () => {
     const of = await business()
     const planted = async (statement: string, values: unknown[]) =>

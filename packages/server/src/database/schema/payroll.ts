@@ -155,7 +155,9 @@ export const payrollExports = pgTable(
  *
  * The kind `person` is no line of pay: everybody who was here in the month has
  * one, with how they were paid, so that a change to it later is none to this
- * month, also for somebody who had nothing to tell in it.
+ * month, also for somebody who had nothing to tell in it. Whoever is in the
+ * month only since it went out, by a file made later or a day of joining put
+ * right, gets it with the next handover.
  */
 export const payrollLines = pgTable(
   'payroll_lines',
