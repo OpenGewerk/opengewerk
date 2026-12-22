@@ -196,6 +196,8 @@ export function payrollLinesOf(input: {
  * line of the holiday. A salary pays the holiday already, so that its line is
  * only there beside a sickness, which it tells apart: with its hours, as each
  * day of a sickness somebody would have worked on (DATEV, rules for its calendar).
+ * Half a day of one makes no holiday a sick day: nobody goes home sick from a day
+ * without work, and the other half would be told as sickness, too.
  *
  * Where no hours are agreed at all, nothing says how many a day off is worth.
  * Its days are told without any, whole or half as they are, leave on every day
@@ -244,7 +246,7 @@ function dayOff(
 
     if (!isHoliday && (agreed > 0 || unknown)) {
       found.push(line(kind, { on, minutes: minutesOfHalves(agreed, taken), halfDays: halves }))
-    } else if (kind === 'sickness') {
+    } else if (kind === 'sickness' && (halves === 2 || !isHoliday)) {
       found.push(line(kind, { on }))
     }
 

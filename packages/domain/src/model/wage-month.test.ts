@@ -645,6 +645,8 @@ describe('the days away', () => {
   })
 
   it('give the whole allowance to a shift over midnight of 24 hours, for the one day it counts', () => {
+    // The letter of the tax office of 25 November 2020, number 47 and example 31 at its end:
+    // 28 euros for 24 hours without a night away, though no calendar day is full.
     const allowed = (
       visits: readonly SiteVisit[],
       nights: readonly string[],
@@ -813,6 +815,21 @@ describe('the days away', () => {
 
       override [Symbol.iterator]() {
         return this.values()
+      }
+
+      override keys() {
+        return this.values()
+      }
+
+      override entries() {
+        asked += this.size
+
+        return super.entries()
+      }
+
+      override forEach(...how: Parameters<Set<IsoDate>['forEach']>) {
+        asked += this.size
+        super.forEach(...how)
       }
     }
 

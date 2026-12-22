@@ -1193,7 +1193,10 @@ Monat stand, etwa eine nachgereichte Krankmeldung, kann jetzt im Monat selbst st
 und einzelne Dateien weichen dann ab. Gleich sein muss, was nach allen Dateien zusammen
 für jede Person und jeden Monat gilt:
 
-- in LODAS und in der CSV-Tabelle die Summe je Lohnart, Nachträge mitgezählt;
+- in LODAS die Summe je Lohnart, Nachträge mitgezählt;
+- in der CSV-Tabelle dieselbe Summe, bei Zuschlägen je Prozentsatz und steuerfreiem
+  Anteil. Die Dateien von DATEV nennen beide nicht; ob die Lohnzuschläge wieder
+  stimmen, zeigt dort nur die Seite „Lohnvorbereitung“;
 - in Lohn und Gehalt dieselbe Summe für Zeilen ohne Kalendertag. Urlaub, Krankheit und
   Feiertage nennt ein Nachtrag dort für den ganzen Monat neu, es gilt also die letzte
   Datei, die sie nennt. Dass ein solcher Tag weggefallen ist, steht in keiner Datei,

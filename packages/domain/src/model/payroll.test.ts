@@ -118,6 +118,32 @@ describe('the payroll lines of a month', () => {
     ])
   })
 
+  it('leave a holiday one where only half of it is sick, whatever is paid', () => {
+    const lines = (salaried: boolean, ...own: Parameters<typeof payrollLinesOf>[0]['away']) =>
+      short(
+        payrollLinesOf({
+          ...october,
+          salaried,
+          workMinutes: 0,
+          isHoliday: (on) => on === '2026-10-06',
+          away: own,
+        }),
+      )
+    const from = { ...away('sickness', '2026-10-06', '2026-10-07'), startsAtNoon: true }
+    const until = { ...away('sickness', '2026-10-06', '2026-10-06'), endsAtNoon: true }
+
+    expect(lines(false, from)).toEqual([
+      ['public_holiday', '2026-10-06', 480, 2, 0],
+      ['sickness', '2026-10-07', 480, 2, 0],
+    ])
+    expect(lines(true, from)).toEqual([['sickness', '2026-10-07', 480, 2, 0]])
+    // One until noon and one from then on are a whole day of it.
+    expect(lines(true, until, from).slice(0, 2)).toEqual([
+      ['public_holiday', '2026-10-06', 480, 2, 0],
+      ['sickness', '2026-10-06', 0, 0, 0],
+    ])
+  })
+
   it('leave no gap in a sickness on a salary, and tell a holiday only within one', () => {
     const lines = (kind: 'sickness' | 'vacation') =>
       short(
@@ -501,6 +527,32 @@ describe('the file for LODAS', () => {
       '1;01.11.2026;1001;9000;3;6,00;',
       '2;01.11.2026;01.10.2026;1001;460;2;-14,00;',
     ])
+  })
+
+  it('takes no hours under a number of net pay, which is an amount', () => {
+    const gaps = (work: number, program: PayrollSettings['program'] = 'lodas') =>
+      payrollGaps(
+        {
+          ...settings,
+          program,
+          wageTypes: { ...settings.wageTypes, work, vacation: 9_100, allowance_free: 9_979 },
+        },
+        [
+          {
+            ...anna,
+            lines: [of('work', { minutes: 60 }), of('allowance_free', { cents: 1_400 })],
+            corrections: [],
+          },
+        ],
+      )
+
+    // Only what the month has: leave is under one as well, and nobody took any.
+    expect(gaps(9_000)).toEqual([
+      'Eine Nummer ab 9000 ist in LODAS ein Netto-Bezug und nimmt keine Stunden. Bitte eine andere Lohnart eintragen für: Arbeitszeit.',
+    ])
+    expect(gaps(8_999)).toEqual([])
+    // Lohn und Gehalt has kinds of pay up there, too.
+    expect(gaps(9_000, 'lohn_und_gehalt')).toEqual([])
   })
 
   it('takes a month back under the kinds of pay it went out with', () => {

@@ -867,7 +867,8 @@ function countedDays(
  * two days, and of the ways to count, the one the business pays most for is
  * taken, then the one with the highest allowances, then the one with the most
  * days. A stretch over midnight of 24 hours or more, counted for one day, makes
- * it a whole one (the same example, at its end).
+ * it a whole one, without a night away, too: 28 euros and not 14 (the same example,
+ * at its end, and number 47).
  *
  * Where the business is the first place of work of the person (section 9 (4)
  * EStG, set for each person), the time there is no time away (section 9 (4a)

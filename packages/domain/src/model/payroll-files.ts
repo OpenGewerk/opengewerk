@@ -261,6 +261,13 @@ function mixedNumbers(settings: PayrollSettings, people: readonly PayrollPerson[
     })
 }
 
+/**
+ * From this number on LODAS keeps what is paid beside the wages, the net pay, each
+ * number with its own meaning: 9979 is the allowance for meals free of tax. Its kinds
+ * of pay end before (DATEV, documents 9244013 and 5303223).
+ */
+const firstNetNumber = 9_000
+
 /** What is missing before a month can go out to the program, as sentences. */
 export function payrollGaps(
   settings: PayrollSettings | null,
@@ -282,6 +289,13 @@ export function payrollGaps(
   const without = payrollKinds.filter((kind) =>
     written.some((each) => each.kind === kind && each.wageType === undefined),
   )
+  // Net pay is an amount: hours under its number are none the program could book.
+  const hoursAsNet = payrollKinds.filter(
+    (kind) =>
+      settings.program === 'lodas' &&
+      !amountKinds.has(kind) &&
+      written.some((each) => each.kind === kind && (each.wageType ?? 0) >= firstNetNumber),
+  )
   // Only what the settings can take apart holds a month back: the number of a correction stays.
   const mixed = mixedNumbers(settings, people).filter((each) => each.today)
 
@@ -300,6 +314,12 @@ export function payrollGaps(
 
   if (without.length > 0) {
     gaps.push(`Ohne Lohnart: ${without.map((kind) => payrollKindLabel[kind]).join(', ')}.`)
+  }
+
+  if (hoursAsNet.length > 0) {
+    gaps.push(
+      `Eine Nummer ab 9000 ist in LODAS ein Netto-Bezug und nimmt keine Stunden. Bitte eine andere Lohnart eintragen für: ${hoursAsNet.map((kind) => payrollKindLabel[kind]).join(', ')}.`,
+    )
   }
 
   return [...gaps, ...mixed.map((each) => each.sentence)]
@@ -554,13 +574,6 @@ export function payrollFiles(
       return [tableFile(settings, month, people)]
   }
 }
-
-/**
- * From this number on LODAS keeps what is paid beside the wages, the net pay, each
- * number with its own meaning: 9979 is the allowance for meals free of tax. Its kinds
- * of pay end before (DATEV, documents 9244013 and 5303223).
- */
-const firstNetNumber = 9_000
 
 /** The keys of LODAS for days: those of leave taken and of a sickness. */
 const lodasDays: Readonly<Partial<Record<PayrollKind, number>>> = { vacation: 71, sickness: 72 }
