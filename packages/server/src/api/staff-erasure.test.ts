@@ -2201,6 +2201,118 @@ describe('what of the staff is due (#846)', () => {
     ).toBe(1)
   })
 
+  it('keeps a file while overtime paid out has not gone to the payroll, and says why (#348)', async () => {
+    const dennis = await kraft()
+    const monthsAgo = (count: number) =>
+      new Date(Date.UTC(thisYear, Number(today.slice(5, 7)) - 1 - count, 1))
+        .toISOString()
+        .slice(0, 10)
+    const handover = async (month: string) => {
+      const id = newId<'person'>()
+
+      await admin.query(
+        `insert into payroll_exports (id, tenant_id, month, settings) values ($1, $2, $3, '{}')`,
+        [id, north, month],
+      )
+
+      return id
+    }
+    const told = (exportId: string, month: string, minutes: number) =>
+      admin.query(
+        `insert into payroll_lines (tenant_id, export_id, person_id, for_month, kind, minutes, count, salaried, personnel_number)
+           values ($1, $2, $3, $4, 'overtime', $5, 1, false, 4711)`,
+        [north, exportId, dennis.person, month, minutes],
+      )
+    const paidOut = (month: string, minutes: number) =>
+      admin.query(
+        `insert into overtime_payouts (tenant_id, person_id, month, minutes) values ($1, $2, $3, $4)
+           on conflict (tenant_id, person_id, month) do update set minutes = excluded.minutes`,
+        [north, dennis.person, month, minutes],
+      )
+    const offered = async () => {
+      await pass()
+
+      return ((await dueFor(owner)) ?? []).some((entry) => entry.kind === 'person')
+    }
+
+    expect(await offered()).toBe(true)
+
+    // Before any month went out, it goes out with its own.
+    await paidOut(monthsAgo(2), 60)
+    expect(await offered()).toBe(false)
+    expect(refusal(await erase('person', [dennis.person]).expect(409))).toBe(
+      'Eine ausgewählte Akte bleibt noch: Eine Auszahlung von Überstunden ist noch nicht an die Lohnabrechnung übergeben.',
+    )
+
+    const first = await handover(monthsAgo(2))
+
+    await told(first, monthsAgo(2), 60)
+    expect(await offered()).toBe(true)
+
+    // Put right since, and taken out again, it goes out as a change with the next.
+    await paidOut(monthsAgo(2), 30)
+    expect(await offered()).toBe(false)
+    await admin.query('delete from overtime_payouts where person_id = $1', [dennis.person])
+    expect(await offered()).toBe(false)
+
+    const second = await handover(monthsAgo(1))
+
+    await told(second, monthsAgo(2), -60)
+    expect(await offered()).toBe(true)
+
+    // Of a month before the first that went out, the payroll never hears.
+    await paidOut(monthsAgo(3), 60)
+    expect(await offered()).toBe(true)
+    // Nor of a change to one that began more than a year ago, or of one too long ago to go out.
+    await handover(monthsAgo(13))
+    await paidOut(monthsAgo(13), 60)
+    await paidOut(`${String(thisYear - 2)}-12-01`, 60)
+    expect(await offered()).toBe(true)
+    await erase('person', [dennis.person]).expect(201)
+  })
+
+  it('lets a payout and a file that is deleted wait for each other, and gives way by itself (#348)', async () => {
+    const dennis = await kraft()
+    const lock = `select pg_try_advisory_xact_lock(hashtextextended('payroll:${north}', 0)) as taken`
+
+    await byItself('person')
+    await nightPass()
+
+    // A payout, a handover or one taken back is under way: the pass does not wait for it.
+    await ownTransaction(async (client) => {
+      expect((await client.query<{ taken: boolean }>(lock)).rows[0]?.taken).toBe(true)
+
+      const failed = await noonPass().then(
+        () => 'went through',
+        (error: unknown) => error,
+      )
+
+      expect(reasonsOf(failed).every((reason) => reason instanceof ErasureBusy)).toBe(true)
+    })
+    expect(
+      await count(`select count(*) as n from working_times where person_id = $1`, [dennis.person]),
+    ).toBe(1)
+
+    // And what comes while the file goes waits until it is gone, and finds nobody.
+    const stopped = holdQuery((statement) => protocolLine.test(statement))
+    const asked = erase('person', [dennis.person]).then((answer) => answer)
+
+    await reachedBefore(stopped, asked)
+
+    const changed = http()
+      .put(`/payroll/people/${dennis.person}`)
+      .set('x-test-identity', owner)
+      .send({ personnelNumber: 4_712 })
+      .then((answer) => answer)
+
+    await untilWaiting(stopped.holder()).finally(stopped.release)
+    expect((await asked).status).toBe(201)
+    expect(refusal(await changed)).toBe('Diese Person gibt es hier nicht.')
+    expect(
+      await count('select count(*) as n from payroll_people where person_id = $1', [dennis.person]),
+    ).toBe(0)
+  })
+
   it('refuses what is not due, and deletes none of those asked for', async () => {
     const dennis = await kraft()
 
@@ -2645,13 +2757,20 @@ describe('the file of somebody who left', () => {
       update payroll_lines set updated_at = '${String(oldYear)}-04-02 09:00+02';
       update overtime_payouts set updated_at = '${String(oldYear)}-04-02 09:00+02'; commit;`)
 
+    // Its own entries of the log: those of other tests stay there.
+    const { rows } = await admin.query<{ id: string }>(
+      'select id from payroll_lines union select id from overtime_payouts',
+    )
     const left = async () => [
       await count('select count(*) as n from payroll_lines'),
       await count('select count(*) as n from overtime_payouts'),
       await count('select count(*) as n from payroll_exports'),
-      await count(`select count(*) as n from audit_entries
-                    where table_name in ('payroll_lines', 'overtime_payouts')
-                      and (old_value is not null or new_value is not null)`),
+      await count(
+        `select count(*) as n from audit_entries
+          where table_name in ('payroll_lines', 'overtime_payouts') and record_id = any($1)
+            and (old_value is not null or new_value is not null)`,
+        [rows.map((row) => row.id)],
+      ),
     ]
 
     expect(await left()).toEqual([2, 1, 1, expect.any(Number)])

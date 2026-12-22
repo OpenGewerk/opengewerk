@@ -86,6 +86,8 @@ const setup: PayrollSetup = {
 
 let calls: { readonly method: string; readonly path: string; readonly body: unknown }[]
 let answers: Map<string, unknown>
+// What is sent arrives, and its answer does not.
+let lost: boolean
 
 function signedInAs(rights: readonly string[]) {
   answers.set('/api/auth/get-session', {
@@ -109,6 +111,7 @@ const sent = () => calls.filter((call) => call.method !== 'GET')
 
 beforeEach(() => {
   calls = []
+  lost = false
   answers = new Map<string, unknown>([
     ['/payroll/months/2026-11', open],
     ['/payroll/settings', setup],
@@ -122,6 +125,10 @@ beforeEach(() => {
       path,
       body: typeof init?.body === 'string' ? (JSON.parse(init.body) as unknown) : undefined,
     })
+
+    if (lost && method !== 'GET') {
+      return Promise.reject(new TypeError('Failed to fetch'))
+    }
 
     const answer = method === 'GET' ? answers.get(path) : {}
 
@@ -519,6 +526,25 @@ describe('the numbers of the payroll program', () => {
         ['/payroll/people/p-1', { salaried: false }],
       ])
     })
+  })
+
+  it('of a person are sent again where nobody knows whether they arrived', async () => {
+    shown(<PayrollSettingsScreen />)
+
+    const user = userEvent.setup()
+    const row = within(await screen.findByRole('form', { name: 'Jonas Monteur' }))
+    const salaried = row.getByRole('checkbox', { name: 'Gehalt statt Stundenlohn' })
+
+    lost = true
+    await user.click(salaried)
+    await user.click(row.getByRole('button', { name: 'Speichern' }))
+    expect((await row.findByRole('alert')).textContent).not.toBe('')
+    lost = false
+    // Back to what the page began with, which the server may not have any more.
+    await user.click(salaried)
+    await user.click(row.getByRole('button', { name: 'Speichern' }))
+    expect((await row.findByRole('status')).textContent).toBe('Gespeichert.')
+    expect(sent().map((call) => call.body)).toEqual([{ salaried: true }, { salaried: false }])
   })
 
   it('that a table does not show keep no table from being saved', async () => {
