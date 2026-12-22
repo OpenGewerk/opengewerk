@@ -1386,6 +1386,7 @@ describe('the VAT return in advance', () => {
       ).not.toContain('2026')
       expect(button().disabled).toBe(false)
       await save(1)
+      expect(set()).toMatchObject([{ key: 'vat_return.extension' }])
     })
 
     it('sends no amount for a year that is over since the page was drawn, and says so', async () => {
@@ -1424,6 +1425,9 @@ describe('the VAT return in advance', () => {
       await enter('950')
       itIs('2027-01-02')
       await save(1)
+      expect(set()).toMatchObject([
+        { key: 'vat_return.special_prepayment_cents', from: '2026-01-01', value: 95_000 },
+      ])
     })
 
     it('is done with a year that is over once the amount typed for it is in', async () => {
