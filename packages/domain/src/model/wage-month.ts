@@ -638,14 +638,11 @@ interface DayParts {
   /** Everything that counts for no other day, which says where somebody was at its end. */
   readonly given: readonly AwayPart[]
   /**
-   * What is on it of a stretch over the midnight it began with. Where that counts for the day
-   * before, it is nothing of the day, but somebody was there all the same.
+   * What is on it by the clock. A stretch over midnight that counts for the day beside it is
+   * nothing of the day, but somebody was there all the same.
    */
-  readonly morning: readonly AwayPart[]
-  /**
-   * What the day after has whichever way is taken, the first of which says where somebody went
-   * to. A stretch over the midnight between them with a night away in it counts for each day.
-   */
+  readonly there: readonly AwayPart[]
+  /** What is on the day after by the clock, the first of which says where somebody went to. */
   readonly next: readonly AwayPart[]
   /** Whether a stretch over midnight counts for it that has 24 hours. */
   readonly whole: boolean
@@ -692,8 +689,15 @@ function countedDays(
   // What counts for the day beside its own one, by the day the midnight between them ends.
   // Somebody is out over a midnight in one stretch only, and that has one such part there.
   const over = new Map<IsoDate, AwayPart>()
+  // What is on a day by the clock, whichever it counts for.
+  const byClock = new Map<IsoDate, AwayPart[]>()
 
   for (const part of parts) {
+    const there = byClock.get(part.on) ?? []
+
+    there.push(part)
+    byClock.set(part.on, there)
+
     if (part.on === part.countsOn) {
       const own = certain.get(part.on) ?? []
 
@@ -722,12 +726,11 @@ function countedDays(
     const given = [...sure, ...greater, ...itself].toSorted((left, right) =>
       left.on.localeCompare(right.on),
     )
-    const begun = over.get(addDays(on, -1))
     const day = {
       on,
       given,
-      morning: begun?.on === on ? [begun] : [],
-      next: certain.get(addDays(on, 1)) ?? [],
+      there: byClock.get(on) ?? [],
+      next: byClock.get(addDays(on, 1)) ?? [],
       stayedAt: before.endedAt,
     }
     const byGreater = {
@@ -1015,11 +1018,11 @@ export function awayDaysOf(
     const after = nightsAway.has(on)
     const stay = before && after && !backOn.has(on) ? 'whole' : before || after ? 'edge' : 'none'
     const gone = lengthOf(counted, (part) => part.gone)
-    // A day whose own hours name no place is where it began.
+    // A day whose own hours name no place is where somebody was on it by the clock.
     const placed = (those: readonly AwayPart[]) => {
       const stops = those.flatMap((part) => part.stops)
 
-      return stops.length === 0 ? day.morning.flatMap((part) => part.stops) : stops
+      return stops.length === 0 ? day.there.flatMap((part) => part.stops) : stops
     }
     const spans = new Map<string, Span[]>()
 
