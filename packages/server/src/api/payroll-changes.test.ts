@@ -51,6 +51,7 @@ interface Month {
   blocked: string | null
   version: string
   unfiled: { name: string; minutes: number }[]
+  changesTold: boolean
   exported: { payable: boolean; files: string[] } | null
   people: Person[]
 }
@@ -1329,8 +1330,8 @@ describe('the hours', () => {
 
     await admin.query(
       `insert into payroll_exports (tenant_id, month, settings)
-         values ($1, '2026-01-01', '{}'), ($1, '2026-11-01', '{}')`,
-      [of.id],
+         values ($1, '2026-01-01', $2), ($1, '2026-11-01', $2)`,
+      [of.id, JSON.stringify(numbers)],
     )
     // On New Year's Eve December has not gone out, and January is a year ago then.
     vi.setSystemTime(new Date('2026-12-31T10:00:00Z'))
@@ -1344,6 +1345,9 @@ describe('the hours', () => {
         ).message,
       ),
     ).toContain('für einen Nachtrag zu lange her')
+    // The page promises no change either, though the year is not over yet.
+    expect((await of.month('2026-01')).changesTold).toBe(false)
+    expect((await of.month('2026-11')).changesTold).toBe(true)
   })
 
   it('are not paid out of a month the payroll hears nothing of any more', async () => {
@@ -1366,11 +1370,17 @@ describe('the hours', () => {
     await of.out('2025-11')
     await payout('2025-10', 422)
     // The month that went out says that it may still be, and is.
-    expect((await of.month('2025-11')).exported?.payable).toBe(true)
+    expect(await of.month('2025-11')).toMatchObject({
+      exported: { payable: true },
+      changesTold: true,
+    })
     await payout('2025-11', 204)
     // And a year after its month went out.
     vi.setSystemTime(new Date('2026-11-01T10:00:00Z'))
-    expect((await of.month('2025-11')).exported?.payable).toBe(false)
+    expect(await of.month('2025-11')).toMatchObject({
+      exported: { payable: false },
+      changesTold: false,
+    })
     await payout('2025-11', 422, 60)
   })
 })

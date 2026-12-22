@@ -32,6 +32,8 @@ export interface PayrollMonth {
   readonly gaps: readonly string[]
   readonly notes: readonly string[]
   readonly blocked: string | null
+  /** Whether a change is told with a later month, once this one went out. */
+  readonly changesTold: boolean
   readonly unfiled: readonly { readonly name: string; readonly minutes: number }[]
   /** What the month says now: a handover goes out only as it was looked at. */
   readonly version: string

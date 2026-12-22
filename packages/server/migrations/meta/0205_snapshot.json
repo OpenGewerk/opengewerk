@@ -30215,6 +30215,7 @@
         "wage.night_from_minute",
         "wage.night_until_minute",
         "wage.only_highest",
+        "wage.eves",
         "wage.away_day_cents",
         "wage.away_night_cents"
       ]

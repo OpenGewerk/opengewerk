@@ -233,13 +233,15 @@ describe('what the business pays on top', () => {
 
     await user.type(await screen.findByLabelText('Nacht'), '25')
     await user.type(screen.getByLabelText(/^Auslöse ohne Übernachtung/), '14,00')
-    await user.click(screen.getByRole('checkbox'))
+    await user.click(screen.getByRole('checkbox', { name: /nur der höchste/ }))
+    await user.click(screen.getByRole('checkbox', { name: /24\. Dezember/ }))
     await user.click(screen.getByRole('button', { name: 'Speichern' }))
     expect((await screen.findByRole('status')).textContent).toContain('01.11.2026')
     expect(sent('POST').map((call) => call.body)).toEqual([
       { key: 'wage.night_basis_points', from: '2026-11-01', value: 2_500, note: null },
       { key: 'wage.away_day_cents', from: '2026-11-01', value: 1_400, note: null },
       { key: 'wage.only_highest', from: '2026-11-01', value: 1, note: null },
+      { key: 'wage.eves', from: '2026-11-01', value: 1, note: null },
     ])
   })
 
@@ -263,17 +265,17 @@ describe('what the business pays on top', () => {
 
     const fields = () => [
       screen.getByLabelText<HTMLInputElement>('Sonntag').disabled,
-      screen.getByRole<HTMLInputElement>('checkbox').disabled,
+      ...screen.getAllByRole<HTMLInputElement>('checkbox').map((each) => each.disabled),
     ]
 
     await waitFor(() => {
       expect(waiting).toHaveLength(1)
     })
-    expect(fields()).toEqual([true, true])
+    expect(fields()).toEqual([true, true, true])
     waiting[0]?.()
     await screen.findByRole('status')
     await waitFor(() => {
-      expect(fields()).toEqual([false, false])
+      expect(fields()).toEqual([false, false, false])
     })
   })
 

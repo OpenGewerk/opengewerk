@@ -125,6 +125,9 @@ export function PayrollPanel({ month }: { readonly month: string }) {
   )
 }
 
+const toldNoMore =
+  'geht nicht mehr als Nachtrag hinaus, denn der Monat ist dafür zu lange her. Das bitte der Kanzlei selbst sagen.'
+
 function MonthOut({ view }: { readonly view: PayrollMonth }) {
   const queries = useQueryClient()
   // What the dialog asks about, held from when it opened: a month read anew
@@ -157,7 +160,11 @@ function MonthOut({ view }: { readonly view: PayrollMonth }) {
     <>
       {exported !== null ? (
         <NoteBox tone="neutral">
-          {`Übergeben am ${date(exported.at)}. Was sich seitdem ändert, kommt als Nachtrag in den nächsten Monat.`}
+          {`Übergeben am ${date(exported.at)}. ${
+            view.changesTold
+              ? 'Was sich seitdem ändert, kommt als Nachtrag in den nächsten Monat.'
+              : `Was sich jetzt noch ändert, ${toldNoMore}`
+          }`}
         </NoteBox>
       ) : view.blocked !== null ? (
         <NoteBox tone="neutral">{view.blocked}</NoteBox>
@@ -250,7 +257,9 @@ function MonthOut({ view }: { readonly view: PayrollMonth }) {
         >
           <p className="m-0 text-[14px] leading-normal">
             {asking.action === 'export'
-              ? `${monthLabel(view.month)} wird so festgehalten, wie er jetzt ist, und die Datei für die Lohnabrechnung steht bereit. Was sich danach ändert, kommt als Nachtrag in den nächsten Monat.`
+              ? `${monthLabel(view.month)} wird so festgehalten, wie er jetzt ist, und die Datei für die Lohnabrechnung steht bereit. Was sich danach ändert, ${
+                  view.changesTold ? 'kommt als Nachtrag in den nächsten Monat.' : toldNoMore
+                }`
               : `Nur sinnvoll, solange die Datei für ${monthLabel(view.month)} noch niemand eingelesen hat. Danach lässt sich der Monat neu übergeben.`}
           </p>
           {problem === null ? null : (

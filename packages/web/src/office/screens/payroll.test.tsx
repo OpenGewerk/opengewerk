@@ -36,6 +36,7 @@ const open: PayrollMonth = {
   program: 'lodas',
   gaps: [],
   blocked: null,
+  changesTold: true,
   unfiled: [],
   notes: [],
   exported: null,
@@ -264,6 +265,32 @@ describe('what a month tells the payroll', () => {
     expect(
       screen.getByRole<HTMLButtonElement>('button', { name: 'Monat übergeben' }).disabled,
     ).toBe(true)
+  })
+
+  it('promises a change with the next month only while it is still told', async () => {
+    const promised = /als Nachtrag in den nächsten Monat/
+    const over = /ändert, geht nicht mehr als Nachtrag hinaus.* der Kanzlei selbst sagen/
+    const exported = { at: '2026-12-02T09:00:00Z', last: false, payable: false, files: [] }
+
+    for (const [changesTold, there, not] of [
+      [true, promised, over],
+      [false, over, promised],
+    ] as const) {
+      answers.set('/payroll/months/2026-11', { ...open, changesTold, exported })
+      shown(<PayrollPanel month="2026-11" />)
+      expect(await screen.findByText(there)).toBeTruthy()
+      expect(screen.queryByText(not)).toBeNull()
+      cleanup()
+      client.clear()
+
+      answers.set('/payroll/months/2026-11', { ...open, changesTold })
+      shown(<PayrollPanel month="2026-11" />)
+      await userEvent.click(await screen.findByRole('button', { name: 'Monat übergeben' }))
+      expect(within(screen.getByRole('dialog')).getByText(there)).toBeTruthy()
+      expect(within(screen.getByRole('dialog')).queryByText(not)).toBeNull()
+      cleanup()
+      client.clear()
+    }
   })
 
   it('once out has its files, pays nothing out where that is too late, and only the last is taken back', async () => {
