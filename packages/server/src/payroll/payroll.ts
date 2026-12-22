@@ -592,6 +592,14 @@ async function timeWithoutFile(
 /** A month as it stands: as it went out, or worked out from what is recorded now. */
 async function workedOut(tx: TenantTransaction, month: string, today: IsoDate): Promise<Worked> {
   const days = daysOfMonth(month)
+
+  // The account of time would be worked out for everybody, day by day up to there.
+  if (days.from > today) {
+    throw new PayrollRefused(
+      'Dieser Monat hat noch nicht begonnen. Übergeben wird er, wenn er vorbei ist.',
+    )
+  }
+
   const [last] = await tx.select().from(payrollExports).orderBy(desc(payrollExports.month)).limit(1)
   // Its own handover and those before it, however many came after: what went
   // out with it was told against them, a year kept for an audit included.

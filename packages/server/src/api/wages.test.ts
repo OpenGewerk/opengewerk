@@ -503,6 +503,25 @@ describe('a holiday', () => {
       ['high_holiday', 10_000],
     ])
   })
+
+  it('and the afternoons of the eves are paid like that only from the day the business says so', async () => {
+    const eves = async (of: string) =>
+      (await month(of)).person?.supplements
+        .filter((each) => ['holiday', 'high_holiday'].includes(String(each.kind)))
+        .map((each) => [each.kind, each.minutes])
+
+    // From noon to four, paid from two on; the night of Christmas Day stands there already.
+    for (const on of ['2027-12-24', '2027-12-31']) {
+      await recorded('jonas', `${on} 12:00`, `${on} 16:00`)
+    }
+
+    expect(await eves('2027-12')).toEqual([['high_holiday', 240]])
+    await set('wage.eves', 1, '2027-12-25')
+    expect(await eves('2027-12')).toEqual([
+      ['holiday', 120],
+      ['high_holiday', 240],
+    ])
+  })
 })
 
 describe('who may', () => {
