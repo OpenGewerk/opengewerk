@@ -1243,6 +1243,46 @@ describe('the VAT return in advance', () => {
       expect(field().value).toBe('950')
     })
 
+    it('says no more why a change was refused once it is given up', async () => {
+      const { section, person, enter, field, save, saying } = await open()
+
+      serverSays('POST', '/settings/parameters/together', { message: 'Geht nicht.' }, 400)
+      await enter('950')
+      await save(1)
+      await saying(now)
+      expect(section.getByText('Geht nicht.')).toBeTruthy()
+      await person.clear(field())
+      expect(section.getByText('Geht nicht.')).toBeTruthy()
+      await save(1)
+      await waitFor(() => {
+        expect(section.queryByText('Geht nicht.')).toBeNull()
+      })
+      expect(field().value).toBe('900,00')
+    })
+
+    it('says so where the amount typed replaces one somebody else entered meanwhile', async () => {
+      const { section, enter, field, save } = await open()
+      const said = () => section.queryByText(/^Für 2026 sind inzwischen/)?.textContent
+
+      await enter('950')
+      expect(said()).toBeUndefined()
+      await readAnew([...now.slice(0, 2), { ...period(amount, 92_000), id: 'theirs' }])
+      expect(field().value).toBe('950')
+      expect(said()).toMatch(
+        /^Für 2026 sind inzwischen 920,00\s€ eingetragen\. Speichern ersetzt sie\.$/,
+      )
+      await enter('960')
+      expect(said()).toBeTruthy()
+      // The same as theirs changes nothing, and theirs typed over from there replaces what is seen.
+      await enter('920')
+      expect(said()).toBeUndefined()
+      await enter(' ')
+      expect(said()).toBeUndefined()
+      await save(0)
+      await enter('970')
+      expect(said()).toBeUndefined()
+    })
+
     it('keeps the choice where somebody else puts the amount right', async () => {
       const { person, choice, field } = await open()
 
