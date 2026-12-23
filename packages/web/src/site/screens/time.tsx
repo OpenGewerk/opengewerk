@@ -50,7 +50,6 @@ import {
   type Activity,
   clockOf,
   consentQuery,
-  countingOn,
   discardStopwatch,
   entriesOf,
   instantOf,
@@ -289,7 +288,10 @@ export function TodayTime() {
   const entries = useTimeEntries()
   const timing = useTiming()
   const on = today() as IsoDate
-  const worked = useMemo(() => minutesOf(countingOn(entriesOf(entries, me), on)), [entries, me, on])
+  const worked = useMemo(
+    () => minutesOf(effectiveEntries(entriesOf(entries, me)), undefined, on),
+    [entries, me, on],
+  )
 
   if (!records) {
     return null
@@ -869,7 +871,7 @@ export function SiteTimeScreen() {
             <div key={kind} className="flex flex-col-reverse">
               <dt className="text-[15px] text-ink-muted">{timeEntryKindLabel[kind]}</dt>
               <dd className="numeric text-[24px] font-bold">
-                {hoursText(minutesOf(ofTheDay, kind))}
+                {hoursText(minutesOf(counting, kind, on as IsoDate))}
               </dd>
             </div>
           ))}

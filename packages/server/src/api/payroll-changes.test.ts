@@ -134,19 +134,29 @@ async function business(
     id,
     person,
     call,
-    /** Records a span of time, in the clock of Germany. */
-    async worked(from: string, until: string, jobId: string | null = null) {
+    /** Records a span of time, in the clock of Germany, or puts another right with it. */
+    async worked(
+      from: string,
+      until: string,
+      jobId: string | null = null,
+      corrects: string | null = null,
+    ): Promise<string> {
       const client = await admin.connect()
 
       try {
         await client.query('begin')
         await client.query("select set_config('app.user_id', $1, true)", [user])
-        await client.query(
-          `insert into time_entries (tenant_id, user_id, kind, job_id, started_at, ended_at)
-             values ($1, $2, 'work', $5, $3::timestamp at time zone 'Europe/Berlin', $4::timestamp at time zone 'Europe/Berlin')`,
-          [id, user, from, until, jobId],
+
+        const { rows } = await client.query<{ id: string }>(
+          `insert into time_entries (tenant_id, user_id, kind, job_id, started_at, ended_at, corrects_entry_id)
+             values ($1, $2, 'work', $5, $3::timestamp at time zone 'Europe/Berlin', $4::timestamp at time zone 'Europe/Berlin', $6)
+           returning id`,
+          [id, user, from, until, jobId, corrects],
         )
+
         await client.query('commit')
+
+        return String(rows[0]?.id)
       } finally {
         client.release()
       }
@@ -1391,6 +1401,8 @@ describe('the hours', () => {
     const of = await business({ from: '2026-12-01' })
 
     await of.worked('2026-11-10 08:00', '2026-11-10 16:00')
+    // Recorded twice, it is there once.
+    await of.worked('2026-11-10 10:00', '2026-11-10 12:00')
     expect(await of.month('2026-11')).toMatchObject({ unfiled: [], person: {} })
     await admin.query('update people set user_id = null where id = $1', [of.person])
     expect((await of.month('2026-11')).unfiled).toEqual([{ name: 'Jonas Monteur', minutes: 480 }])
@@ -1435,6 +1447,52 @@ describe('the hours', () => {
       people: [{ lines: [{ kind: 'work' }] }],
     })
     expect((await of.month('2026-11')).unfiled).toEqual([{ name: 'Jonas Monteur', minutes: 480 }])
+  })
+
+  it('from after the last day take none from the shift that ran into it', async () => {
+    const of = await business()
+
+    await admin.query("update people set left_on = '2026-10-30' where id = $1", [of.person])
+    await of.worked('2026-10-30 14:00', '2026-10-31 02:00')
+
+    const before = short((await of.month('2026-10')).person?.lines)
+
+    // The agreed ones of 22 days, however long the last one was.
+    expect(before).toEqual([['work', null, 22 * 480, 0]])
+    await of.worked('2026-10-31 00:30', '2026-10-31 02:30')
+
+    const after = await of.month('2026-10')
+
+    expect(short(after.person?.lines)).toEqual(before)
+    expect(after.unfiled).toEqual([{ name: 'Jonas Monteur', minutes: 120 }])
+  })
+
+  it('put right to after the last day count neither there nor where they were', async () => {
+    const of = await business()
+
+    await admin.query("update people set left_on = '2026-10-30' where id = $1", [of.person])
+
+    const before = (await of.month('2026-10')).person?.balanceMinutes
+
+    const wrong = await of.worked('2026-10-30 08:00', '2026-10-30 12:00')
+
+    expect((await of.month('2026-10')).person?.balanceMinutes).toBe(Number(before) + 240)
+    await of.worked('2026-10-31 08:00', '2026-10-31 12:00', null, wrong)
+
+    const after = await of.month('2026-10')
+
+    expect(after.person?.balanceMinutes).toBe(before)
+    expect(after.unfiled).toEqual([{ name: 'Jonas Monteur', minutes: 240 }])
+  })
+
+  it('without a file are there once over the turn of a month, too', async () => {
+    const of = await business({ from: '2026-12-01' })
+
+    await admin.query('update people set user_id = null where id = $1', [of.person])
+    await of.worked('2026-10-31 20:00', '2026-11-01 08:00')
+    await of.worked('2026-11-01 06:00', '2026-11-01 10:00')
+    expect((await of.month('2026-10')).unfiled).toEqual([{ name: 'Jonas Monteur', minutes: 600 }])
+    expect((await of.month('2026-11')).unfiled).toEqual([{ name: 'Jonas Monteur', minutes: 240 }])
   })
 
   it('agreed with somebody without an access go out as well, and they have no account', async () => {

@@ -4,7 +4,9 @@ import {
   accountStart,
   addDays,
   balanceOf,
+  berlinDay,
   countedUntil,
+  effectiveEntries,
   type HolidaySetting,
   type IsoDate,
   monthAfter,
@@ -115,7 +117,16 @@ export async function accountOfFile(
     times,
     away,
     isHoliday: holidaysOf(setting),
-    worked: workedByDay(entries),
+    // As for the wages: what was recorded outside the employment takes no time from
+    // an entry within it. What a correction replaced is gone all the same.
+    worked: workedByDay(
+      effectiveEntries(entries).filter(({ startedAt }) => {
+        const on = berlinDay(startedAt)
+        const joinedOn = person?.joinedOn ?? null
+
+        return (joinedOn === null || on >= joinedOn) && (leftOn === null || on <= leftOn)
+      }),
+    ),
     startsOn,
     leftOn,
     until,

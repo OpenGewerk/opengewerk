@@ -266,8 +266,12 @@ interface NightChange {
 /**
  * Changes nights of somebody one after the other, and says what went wrong,
  * unless the month read anew shows that it arrived and only the answer got lost.
+ * Of nights the page does not show, the month they are in is asked.
  */
-function useNights(people: readonly PersonWages[]) {
+function useNights(
+  people: readonly PersonWages[],
+  isShown: (night: IsoDate) => boolean = () => true,
+) {
   const queries = useQueryClient()
   const [problem, setProblem] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -275,6 +279,15 @@ function useNights(people: readonly PersonWages[]) {
   const [failed, setFailed] = useState<NightChange | null>(null)
   const stands = ({ personId, nights, away }: NightChange) => {
     const entered = people.find((each) => each.personId === personId)?.nights ?? []
+
+    return nights.every((night) => entered.includes(night) === away)
+  }
+
+  const standsElsewhere = async ({ personId, nights, away }: NightChange) => {
+    const months = [...new Set(nights.map((night) => night.slice(0, 7)))]
+    const entered = (await Promise.all(months.map((each) => wageMonth(each)))).flatMap(
+      (each) => each.people.find((other) => other.personId === personId)?.nights ?? [],
+    )
 
     return nights.every((night) => entered.includes(night) === away)
   }
@@ -300,7 +313,11 @@ function useNights(people: readonly PersonWages[]) {
       return true
     } catch (error) {
       setProblem(sentenceOf(error))
-      setFailed(already ? null : wanted)
+
+      const others = nights.filter((night) => !isShown(night))
+      const there = await standsElsewhere({ ...wanted, nights: others }).catch(() => false)
+
+      setFailed(already || !there ? null : { ...wanted, nights: nights.filter(isShown) })
 
       return false
     } finally {
@@ -387,11 +404,9 @@ export function nightsBetween(from: string, until: string): readonly IsoDate[] |
   return nights
 }
 
-/** Which of the nights just entered stand in another month, not on the page of this one. */
-function elsewhereOf(nights: readonly IsoDate[], earliest: IsoDate, month: string): string | null {
-  const others = nights
-    .filter((night) => night < earliest || night.slice(0, 7) > month)
-    .map((night) => night.slice(0, 7))
+/** Where the nights just entered stand that the page does not show. */
+function elsewhereOf(nights: readonly IsoDate[]): string | null {
+  const others = nights.map((night) => night.slice(0, 7))
 
   return others.length === 0
     ? null
@@ -412,9 +427,10 @@ function EnterNights({
   readonly people: readonly PersonWages[]
   readonly month: string
 }) {
-  const { busy, problem, say, change } = useNights(people)
   // The night before the first belongs to the first as well.
   const earliest = addDays(`${month}-01` as IsoDate, -1)
+  const isShown = (night: IsoDate) => night >= earliest && night.slice(0, 7) <= month
+  const { busy, problem, say, change } = useNights(people, isShown)
   const [person, setPerson] = useState('')
   const [from, setFrom] = useState('')
   const [until, setUntil] = useState('')
@@ -434,13 +450,13 @@ function EnterNights({
       say('Die Abreise muss nach der Anreise liegen.')
     } else if (nights.length > 31) {
       say('Höchstens ein Monat auf einmal.')
-    } else if (!nights.some((night) => night >= earliest && night.slice(0, 7) <= month)) {
+    } else if (!nights.some(isShown)) {
       // They would be entered, and stand nowhere on this page.
       say(`Diese Nächte liegen nicht im ${monthLabel(month)}. Bitte den Monat wechseln.`)
     } else if (!busy && (await change(person, nights, true))) {
       setFrom('')
       setUntil('')
-      setEntered(elsewhereOf(nights, earliest, month))
+      setEntered(elsewhereOf(nights.filter((night) => !isShown(night))))
     }
   }
 

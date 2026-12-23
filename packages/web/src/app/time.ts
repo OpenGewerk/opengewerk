@@ -1,10 +1,12 @@
 import {
+  addDays,
   berlinDay,
   correctionProblem,
-  effectiveEntries,
+  countedOnce,
   germanYear,
   type IsoDate,
   minutesBetween,
+  minutesOfPiece,
   type RecordState,
   timeEntryKinds,
   type TimeEntryKind,
@@ -409,21 +411,43 @@ export function startingOn(entries: readonly RecordState[], on: IsoDate): Record
   return entries.filter((entry) => berlinDay(text(entry, 'startedAt')) === on)
 }
 
-/** The entries of a day that count. */
-export function countingOn(entries: readonly RecordState[], on: IsoDate): RecordState[] {
-  return startingOn(effectiveEntries(entries), on)
-}
+/**
+ * Minutes of one kind, or of working time (work and travel) when none is named, of the
+ * entries of one person that count; of a day those that begin on it. Where work and travel
+ * overlap, the time is there once, as in the time account, also with an entry of the day
+ * before or after.
+ */
+export function minutesOf(
+  entries: readonly RecordState[],
+  kind?: TimeEntryKind,
+  on?: IsoDate,
+): number {
+  const ofTheDay = (entry: RecordState) =>
+    on === undefined || berlinDay(text(entry, 'startedAt')) === on
 
-/** Minutes of one kind, or of working time (work and travel) when none is named. */
-export function minutesOf(entries: readonly RecordState[], kind?: TimeEntryKind): number {
-  return entries
-    .filter((entry) =>
-      kind ? entry['kind'] === kind : entry['kind'] === 'work' || entry['kind'] === 'travel',
-    )
-    .reduce(
-      (sum, entry) => sum + minutesBetween(text(entry, 'startedAt'), text(entry, 'endedAt')),
-      0,
-    )
+  if (kind === 'break') {
+    return entries
+      .filter(ofTheDay)
+      .filter((entry) => entry['kind'] === 'break')
+      .reduce(
+        (sum, entry) => sum + minutesBetween(text(entry, 'startedAt'), text(entry, 'endedAt')),
+        0,
+      )
+  }
+
+  // No entry is longer than a day, so that no other one has anything of the day.
+  const near =
+    on === undefined
+      ? entries
+      : entries.filter(
+          (entry) =>
+            text(entry, 'startedAt') >= addDays(on, -2) &&
+            text(entry, 'startedAt') < addDays(on, 3),
+        )
+
+  return countedOnce(near)
+    .filter(({ entry }) => (kind === undefined || entry['kind'] === kind) && ofTheDay(entry))
+    .reduce((sum, piece) => sum + minutesOfPiece(piece), 0)
 }
 
 /** An entry as the working time rules read it. */

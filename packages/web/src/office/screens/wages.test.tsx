@@ -344,6 +344,34 @@ describe('the wages of a month', () => {
     })
   })
 
+  it('stand in another month too where only the answer got lost, as that one says', async () => {
+    signedInAs(['time.read', 'absence.write'])
+    shown(<WagesScreen />)
+    await screen.findByRole('region', { name: 'Jonas Monteur' })
+
+    const having = (of: string, nights: readonly string[]) => {
+      answers.set(`/wages/${of}`, {
+        ...november,
+        people: november.people.map((each, at) => (at === 1 ? { ...each, nights } : each)),
+      })
+    }
+
+    lost = true
+    having('2026-11', ['2026-11-30'])
+    having('2026-12', [])
+    await enter('2026-11-30', '2026-12-02')
+    // The one in December did not arrive, and the page alone does not show that.
+    await screen.findByRole('button', { name: 'Übernachtung vom 30.11.2026 entfernen' })
+    expect(screen.getByRole('alert').textContent).toContain('Verbindung')
+    having('2026-12', ['2026-12-01'])
+    await enter('2026-11-30', '2026-12-02')
+    await waitFor(() => {
+      expect(sent('PUT')).toHaveLength(2)
+      expect(screen.getByLabelText('Anreise')).toHaveProperty('disabled', false)
+      expect(screen.queryByRole('alert')).toBeNull()
+    })
+  })
+
   it('are told where they stand in a month the page does not show, until something is typed', async () => {
     signedInAs(['time.read', 'absence.write'])
     shown(<WagesScreen />)
@@ -545,6 +573,124 @@ describe('what the business pays on top', () => {
       { key: 'wage.away_day_cents', from: '2026-11-01' },
       { key: 'wage.away_day_cents', from: '2026-11-01' },
     ])
+  })
+
+  it('goes on from the same later day, where what broke off was kept from this month on already', async () => {
+    signedInAs(['settings.read', 'settings.write'])
+
+    const kept = (key: string, value: number, validFrom: string) => ({
+      key,
+      value,
+      validFrom,
+      validUntil: null,
+      note: null,
+    })
+    const before = [
+      kept('wage.night_basis_points', 2_500, '2026-12-04'),
+      kept('wage.sunday_basis_points', 5_000, '2026-12-01'),
+    ]
+
+    answers.set('/settings/parameters', before)
+    shown(<WageSupplementsScreen />)
+
+    const user = userEvent.setup()
+    const night = await screen.findByLabelText('Nacht')
+    const sunday = screen.getByLabelText('Sonntag')
+
+    await user.clear(night)
+    await user.type(night, '30')
+    await user.clear(sunday)
+    await user.type(sunday, '60')
+    refused.add('wage.sunday_basis_points')
+    answers.set('/settings/parameters', [
+      ...before,
+      kept('wage.night_basis_points', 3_000, '2026-12-05'),
+    ])
+    await user.click(screen.getByRole('button', { name: 'Speichern' }))
+    await waitFor(() => {
+      expect(sent('POST')).toHaveLength(2)
+      expect(sunday).toHaveProperty('disabled', false)
+    })
+    refused.clear()
+    await user.click(screen.getByRole('button', { name: 'Speichern' }))
+    expect((await screen.findByRole('status')).textContent).toContain('05.12.2026')
+    // By itself it could begin on the second, and the night would not hold from then on.
+    expect(sent('POST').map((call) => call.body)).toMatchObject([
+      { key: 'wage.night_basis_points', from: '2026-12-05' },
+      { key: 'wage.sunday_basis_points', from: '2026-12-05' },
+      { key: 'wage.sunday_basis_points', from: '2026-12-05' },
+    ])
+  })
+
+  it('goes on from no later day where nothing was kept from it', async () => {
+    signedInAs(['settings.read', 'settings.write'])
+    answers.set(
+      '/settings/parameters',
+      [
+        ['wage.night_basis_points', '2026-12-04'],
+        ['wage.sunday_basis_points', '2026-12-01'],
+      ].map(([key, validFrom]) => ({ key, value: 2_500, validFrom, validUntil: null, note: null })),
+    )
+    shown(<WageSupplementsScreen />)
+
+    const user = userEvent.setup()
+    const night = await screen.findByLabelText('Nacht')
+    const sunday = screen.getByLabelText('Sonntag')
+    const type = async (field: HTMLElement, value: string) => {
+      await user.clear(field)
+      await user.type(field, value)
+    }
+
+    await type(night, '30')
+    await type(sunday, '60')
+    refused.add('wage.night_basis_points')
+    await user.click(screen.getByRole('button', { name: 'Speichern' }))
+    await screen.findByRole('alert')
+    await waitFor(() => {
+      expect(night).toHaveProperty('disabled', false)
+    })
+    await type(night, '25')
+    await user.click(screen.getByRole('button', { name: 'Speichern' }))
+    expect((await screen.findByRole('status')).textContent).toContain('02.12.2026')
+    expect(sent('POST').map((call) => call.body)).toMatchObject([
+      { key: 'wage.night_basis_points', from: '2026-12-05' },
+      { key: 'wage.sunday_basis_points', from: '2026-12-02' },
+    ])
+  })
+
+  it('begins anew where all that had broken off was taken back', async () => {
+    signedInAs(['settings.read', 'settings.write'])
+    shown(<WageSupplementsScreen />)
+
+    const user = userEvent.setup()
+    const away = () => screen.getByLabelText(/^Auslöse ohne Übernachtung/)
+
+    await user.type(await screen.findByLabelText('Nacht'), '25')
+    await user.type(away(), '14,00')
+    refused.add('wage.away_day_cents')
+    answers.set('/settings/parameters', [
+      {
+        key: 'wage.night_basis_points',
+        value: 2_500,
+        validFrom: '2026-11-01',
+        validUntil: null,
+        note: null,
+      },
+    ])
+    await user.click(screen.getByRole('button', { name: 'Speichern' }))
+    await screen.findByRole('alert')
+    await waitFor(() => {
+      expect(away()).toHaveProperty('disabled', false)
+    })
+    refused.clear()
+    await user.clear(away())
+    await user.type(screen.getByLabelText('Sonntag'), '50')
+    await user.click(screen.getByRole('button', { name: 'Speichern' }))
+    expect((await screen.findByRole('status')).textContent).toContain('01.12.2026')
+    expect(sent('POST').at(-1)?.body).toMatchObject({
+      key: 'wage.sunday_basis_points',
+      from: '2026-12-01',
+    })
   })
 
   it.each([

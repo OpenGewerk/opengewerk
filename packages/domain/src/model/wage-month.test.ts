@@ -97,6 +97,33 @@ describe('the supplements', () => {
     expect(paid([work(['2026-10-04', '07:00'], ['2026-10-04', '16:00'])], none)).toEqual([])
   })
 
+  it('are paid once for time two entries have, and as an emergency call where one is', () => {
+    const sunday = '2026-10-04'
+    const all = { ...usual, emergencyBasisPoints: 3_000 }
+    const call = work([sunday, '10:00'], [sunday, '13:00'], { emergency: true })
+
+    expect(
+      paid([
+        work([sunday, '08:00'], [sunday, '12:00']),
+        work([sunday, '10:00'], [sunday, '12:00']),
+      ]),
+    ).toEqual([['sunday', 5_000, 5_000, 240]])
+    // The job begun during the call is none of it as long as it lasts.
+    expect(
+      paid(
+        [
+          work([sunday, '08:00'], [sunday, '11:00']),
+          call,
+          work([sunday, '12:00'], [sunday, '15:00']),
+        ],
+        all,
+      ),
+    ).toEqual([
+      ['sunday', 5_000, 5_000, 420],
+      ['emergency', 3_000, 0, 180],
+    ])
+  })
+
   it('are for the night from 20 to 6, more from midnight to four where it began before', () => {
     // Monday 18:00 to Tuesday 07:00.
     expect(paid([work(['2026-10-05', '18:00'], ['2026-10-06', '07:00'])])).toEqual([
@@ -1657,7 +1684,7 @@ describe('a month with a great many entries', () => {
 
     // Of every sixteen entries two are at the business, and so overlapping that they fill the day.
     expect(awayDaysOf(many, new Set(), [], days, () => usual, shippedRules, true)).toEqual([])
-    // A minute for each that works after eight, and for 37 half of one or more.
-    expect(paid(many, usual, days)).toEqual([['night', 2_500, 2_500, 12_037]])
+    // From eight to the end of the last one that works, each minute once.
+    expect(paid(many, usual, days)).toEqual([['night', 2_500, 2_500, 161]])
   }, 20_000)
 })

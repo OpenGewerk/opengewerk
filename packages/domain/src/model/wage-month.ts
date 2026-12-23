@@ -7,7 +7,13 @@ import {
   type RuleSet,
 } from '@opengewerk/platform-domain'
 
-import { effectiveEntries, type TimeEntryKind } from './time-entry.js'
+import {
+  countedOnce,
+  effectiveEntries,
+  minutesOfPiece,
+  type TimeEntryKind,
+  type TimePiece,
+} from './time-entry.js'
 
 /**
  * What a month of somebody's recorded time brings beside the wage itself
@@ -217,7 +223,8 @@ const weekdayOf = (on: IsoDate): number => new Date(`${on}T00:00:00Z`).getUTCDay
 
 /**
  * The supplements of the time recorded, by what they pay and what of it is
- * free of tax, for the days asked for. A break is no work and gets none.
+ * free of tax, for the days asked for. A break is no work and gets none. Where
+ * two entries overlap, the time is paid once, as an emergency call if one is.
  */
 export function supplementsOf(
   entries: readonly WageEntry[],
@@ -285,23 +292,16 @@ export function supplementsOf(
       return begun
     }
 
-    for (const entry of stretch.entries) {
-      if (entry.kind === 'break') {
-        continue
-      }
+    for (const piece of countedOnce(stretch.entries, (each) => each.emergency)) {
+      const { entry } = piece
 
-      const span = {
-        start: new Date(entry.startedAt).getTime(),
-        end: new Date(entry.endedAt).getTime(),
-      }
-
-      for (const on of daysOf(span)) {
+      for (const on of daysOf(piece)) {
         if (on < days.from || on > days.to) {
           continue
         }
 
         for (const part of partsOf(
-          span,
+          piece,
           on,
           policyOn(on),
           rules,
@@ -343,7 +343,7 @@ interface Part {
 }
 
 function partsOf(
-  span: Span,
+  span: Omit<TimePiece<unknown>, 'entry'>,
   on: IsoDate,
   policy: WagePolicy,
   rules: RuleSet,
@@ -407,10 +407,6 @@ function partsOf(
     .filter((minute, index, all) => all.indexOf(minute) === index)
     .toSorted((left, right) => left - right)
 
-  // Counted from the beginning of the entry, so that its parts are as long as
-  // it is, also where a mark falls within a minute of it.
-  const minutesTo = (at: number) => Math.round((at - span.start) / minuteMs)
-
   return marks.slice(0, -1).flatMap((minute, index) => {
     const start = Math.max(span.start, instantOf(on, minute))
     const until = marks[index + 1] ?? 1440
@@ -418,7 +414,7 @@ function partsOf(
       span.end,
       until === 1440 ? instantOf(addDays(on, 1), 0) : instantOf(on, until),
     )
-    const minutes = end <= start ? 0 : minutesTo(end) - minutesTo(start)
+    const minutes = end <= start ? 0 : minutesOfPiece({ start, end, since: span.since })
 
     if (minutes === 0) {
       return []

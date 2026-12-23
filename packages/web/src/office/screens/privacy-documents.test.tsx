@@ -297,6 +297,32 @@ describe('the page of the record', () => {
     expect(said(/^Rechtsgrundlage/)).not.toContain('Vorschlag der Anwendung')
   })
 
+  it('says of a restored proposal what saving makes of it, as long as nobody writes over it', async () => {
+    serverSays('GET', '/privacy/record', aRecord(true))
+    render(inQueries(<ProcessingRecordScreen />))
+
+    const user = userEvent.setup()
+
+    await user.click(
+      await screen.findByRole('button', { name: 'Kunden, Ansprechpartner und Verlauf bearbeiten' }),
+    )
+
+    const dialog = within(await screen.findByRole('dialog'))
+    const said = (label: RegExp) =>
+      document.getElementById(dialog.getByLabelText(label).getAttribute('aria-describedby') ?? '')
+        ?.textContent ?? ''
+
+    expect(said(/^Rechtsgrundlage/)).not.toContain('Vorschlag')
+    await user.click(dialog.getByRole('button', { name: 'Vorschlag wiederherstellen' }))
+    // Both are saved as none again, and so nothing is confirmed.
+    expect(said(/^Rechtsgrundlage/)).toContain('steht er wieder als Vorschlag')
+    await user.type(dialog.getByLabelText(/^Zweck/), ' und mehr')
+    expect(said(/^Rechtsgrundlage/)).toContain('gilt er als bestätigt')
+    expect(said(/^Zweck/)).not.toContain('Vorschlag')
+    await user.type(dialog.getByLabelText(/^Rechtsgrundlage/), ' und mehr')
+    expect(said(/^Rechtsgrundlage/)).not.toContain('Vorschlag')
+  })
+
   it('offers nothing to change to whoever does not lead the business', async () => {
     serverSays('GET', '/privacy/record', aRecord(false))
     render(inQueries(<ProcessingRecordScreen />))

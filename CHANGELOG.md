@@ -453,6 +453,10 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Behoben
 
+- Überschneiden sich zwei Zeiteinträge einer Person, zählt die gemeinsame Zeit im Zeitkonto, in der Tagessumme und am
+  Auftrag nur noch einmal (#1379). Arbeit und Fahrt zur selben Zeit zählen als das, was später begonnen hat. Warum:
+  Bisher zählte sie doppelt, und der Saldo war zu hoch, obwohl der Hinweis am Tag das Gegenteil sagte. Wo es solche
+  Einträge gibt, sinkt der Stand des Zeitkontos mit dem Update.
 - Ein halber Tag Urlaub und ein halber Tag Krankheit am selben Tag nehmen im Zeitkonto jetzt den ganzen Tag vom Soll, wenn
   der eine den Vormittag und der andere den Nachmittag betrifft (#348). Bisher zählte nur einer der beiden, und der
   Person fehlte die Hälfte ihres Tagessolls. Betreffen beide dieselbe Hälfte, bleibt die andere wie bisher im Soll.

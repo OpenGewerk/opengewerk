@@ -2,11 +2,14 @@ import {
   type AccountDay,
   addDays,
   balanceOf,
+  berlinDay,
   correctionOf,
+  countedOnce,
   daysWithoutAgreedHours,
   type IsoDate,
   isPayrollProgram,
   kindsWithNumber,
+  minutesOfPiece,
   monthAfter,
   paidWorkMinutes,
   payoutProblem,
@@ -627,18 +630,27 @@ interface Worked {
 /**
  * The time of a month that belongs to no file, or lies before its first or after
  * its last day, by its account. An entry over the turn of the month belongs to the
- * day it began, as the hours of everybody with a file do. A file deleted since has
- * it where the month went out with the person: nobody makes another one for it.
+ * day it began, and where two overlap the time is there once, as with everybody who
+ * has a file. A file deleted since has it where the month went out with the person:
+ * nobody makes another one for it.
  */
 async function timeWithoutFile(
   tx: TenantTransaction,
   days: { readonly from: IsoDate; readonly to: IsoDate },
 ): Promise<PayrollMonth['unfiled']> {
-  const { rows } = await tx.execute<{ user_id: string; minutes: number }>(sql`
-    select t.user_id, round(sum(extract(epoch from t.ended_at - t.started_at)) / 60)::int as minutes
+  // Two days more on both sides: what overlaps an entry of the month begins or ends there.
+  const { rows } = await tx.execute<{
+    id: string
+    user_id: string
+    started: number
+    ended: number
+  }>(sql`
+    select t.id, t.user_id,
+           extract(epoch from t.started_at)::float8 * 1000 as started,
+           extract(epoch from t.ended_at)::float8 * 1000 as ended
       from time_entries t
      where t.kind <> 'break' and not t.withdrawn and t.deleted_at is null
-       and (t.started_at at time zone 'Europe/Berlin')::date between ${days.from} and ${days.to}
+       and (t.started_at at time zone 'Europe/Berlin')::date between ${addDays(days.from, -2)} and ${addDays(days.to, 2)}
        and not exists (select 1 from time_entries c
                         where c.tenant_id = t.tenant_id and c.corrects_entry_id = t.id)
        and not exists (select 1 from people p
@@ -650,10 +662,25 @@ async function timeWithoutFile(
                                               where l.tenant_id = p.tenant_id and l.person_id = p.id
                                                 and l.for_month = ${days.from})
                               end)
-     group by t.user_id
      order by t.user_id`)
+  const byAccount = new Map<string, { id: string; startedAt: Date; endedAt: Date }[]>()
 
-  return rows.map((row) => ({ userId: row.user_id, minutes: row.minutes }))
+  for (const row of rows) {
+    const own = byAccount.get(row.user_id) ?? []
+
+    own.push({ id: row.id, startedAt: new Date(row.started), endedAt: new Date(row.ended) })
+    byAccount.set(row.user_id, own)
+  }
+
+  return [...byAccount].flatMap(([userId, entries]) => {
+    const minutes = countedOnce(entries).reduce((sum, piece) => {
+      const on = berlinDay(piece.entry.startedAt)
+
+      return on < days.from || on > days.to ? sum : sum + minutesOfPiece(piece)
+    }, 0)
+
+    return minutes === 0 ? [] : [{ userId, minutes }]
+  })
 }
 
 /** A month as it stands: as it went out, or worked out from what is recorded now. */
