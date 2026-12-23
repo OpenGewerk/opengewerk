@@ -1,5 +1,5 @@
 import type { BankProposal } from '@opengewerk/domain'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -654,6 +654,51 @@ describe('refused, because somebody else booked it', () => {
 
       cleanup()
     }
+  })
+})
+
+describe('a refusal that leaves the transaction open', () => {
+  it('is said once, where it was asked for, and goes with the form', async () => {
+    declined = 'Das passt nicht mehr zu diesem Umsatz.'
+    shown()
+
+    const user = userEvent.setup()
+
+    await user.click(await screen.findByRole('button', { name: 'Buchen' }))
+    expect((await screen.findByRole('alert')).textContent).toBe(declined)
+    await user.click(screen.getByRole('button', { name: 'Von Hand buchen' }))
+    expect(screen.queryByRole('alert')).toBeNull()
+
+    const form = within(screen.getByRole('dialog'))
+
+    await user.type(form.getByLabelText(/^Konto/), '4970')
+    await user.type(form.getByLabelText(/^Text/), 'Gebühr')
+    await user.click(form.getByRole('button', { name: 'Buchen' }))
+    expect((await form.findByRole('alert')).textContent).toBe(declined)
+    expect(screen.getAllByRole('alert')).toHaveLength(1)
+    await user.click(form.getByRole('button', { name: 'Abbrechen' }))
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+})
+
+describe('without a connection', () => {
+  afterEach(() => {
+    onlineManager.setOnline(true)
+  })
+
+  it('no invoice is said to be open where none could be asked for', async () => {
+    shown()
+
+    const user = userEvent.setup()
+
+    await user.click(await screen.findByRole('button', { name: 'Von Hand buchen' }))
+    onlineManager.setOnline(false)
+
+    const form = within(screen.getByRole('dialog'))
+
+    await user.selectOptions(form.getByLabelText('Buchen auf'), 'eine offene Rechnung')
+    expect(await form.findByRole('option', { name: 'Wird geladen' })).toBeTruthy()
+    expect(form.queryByRole('option', { name: 'Keine offen' })).toBeNull()
   })
 })
 
