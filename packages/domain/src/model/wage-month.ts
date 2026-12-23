@@ -978,6 +978,7 @@ export function awayDaysOf(
     const placed = pieces.flatMap(({ entry: { siteId }, start, end }) =>
       siteId === null ? [] : [{ siteId, start, end }],
     )
+    const sites = new Set(placed.map(({ siteId }) => siteId))
     const own: AwayPart[] = []
 
     for (const { there, ...share } of shares) {
@@ -986,7 +987,8 @@ export function awayDaysOf(
       // The time at a place whose three months are over is no time away (no. 56). Where it
       // overlaps with time at the business, that is out of `gone` already.
       const mealsOn = (on: IsoDate): number => {
-        const limited = placed.filter(({ siteId }) => over(siteId, on)).map(share.within)
+        const ended = new Set([...sites].filter((siteId) => over(siteId, on)))
+        const limited = placed.filter(({ siteId }) => ended.has(siteId)).map(share.within)
 
         return limited.length === 0
           ? share.gone
