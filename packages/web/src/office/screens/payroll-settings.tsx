@@ -78,13 +78,14 @@ function ProgramForm({ setup }: { readonly setup: PayrollSetup }) {
   const [problem, setProblem] = useState<string | null>(null)
   const [saved, setSaved] = useState(false)
   const [busy, setBusy] = useState(false)
-  const [read, setRead] = useState(setup.settings)
+  const [read, setRead] = useState(setup.settingsVersion)
 
-  // Somebody else saved meanwhile: what was not changed here is shown as it is now.
-  if (read !== setup.settings) {
+  // Somebody else saved meanwhile: what was not changed here is shown as it is now. By the
+  // writing and not by what it says, for what was taken back says the same as before.
+  if (read !== setup.settingsVersion) {
     const now = setup.settings
 
-    setRead(now)
+    setRead(setup.settingsVersion)
     setKept(now)
     setProgram((was) => (was === (kept?.program ?? 'lodas') ? (now?.program ?? 'lodas') : was))
     setAdviser(takenOver(kept?.adviserNumber, now?.adviserNumber))

@@ -540,6 +540,14 @@ describe('the days away', () => {
         ['2026-10-05', '2026-10-06'],
       ).map((each) => each.allowanceCents),
     ).toEqual([1_400, 2_800, 1_400])
+    // Told twice for the same hours, at the business and for a job, one of them counts.
+    const same = (id: string, change: object = {}) =>
+      work(['2026-10-06', '06:00'], ['2026-10-06', '18:00'], { id, ...change })
+
+    expect(away([same('a'), same('b', { jobId: null, siteId: null })])).toEqual([])
+    expect(away([same('b'), same('a', { jobId: null, siteId: null })])).toMatchObject([
+      { minutes: 720 },
+    ])
     // Back there in the middle of the break, all of it was beside the business, as it
     // would be with a break before and one after.
     const lunches = (...pauses: (readonly [string, string])[]) => [

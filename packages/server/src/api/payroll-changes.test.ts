@@ -1468,15 +1468,16 @@ describe('the hours', () => {
     await admin.query("update people set left_on = '2026-10-30' where id = $1", [of.person])
     await of.worked('2026-10-30 14:00', '2026-10-31 02:00')
 
-    const before = short((await of.month('2026-10')).person?.lines)
+    const { person: before } = await of.month('2026-10')
 
     // The agreed ones of 22 days, however long the last one was.
-    expect(before).toEqual([['work', null, 22 * 480, 0]])
+    expect(short(before?.lines)).toEqual([['work', null, 22 * 480, 0]])
     await of.worked('2026-10-31 00:30', '2026-10-31 02:30')
 
     const after = await of.month('2026-10')
 
-    expect(short(after.person?.lines)).toEqual(before)
+    expect(short(after.person?.lines)).toEqual(short(before?.lines))
+    expect(after.person?.balanceMinutes).toBe(before?.balanceMinutes)
     expect(after.unfiled).toEqual([{ name: 'Jonas Monteur', minutes: 120 }])
   })
 

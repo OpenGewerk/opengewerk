@@ -1122,6 +1122,7 @@ describe('the numbers of the payroll program', () => {
     lost = true
     answers.set('/payroll/settings', {
       settings: { ...setup.settings, ...(form === 0 && { adviserNumber: 4_711 }) },
+      settingsVersion: form === 0 ? 5 : 4,
       people: setup.people.map((each) => ({
         ...each,
         ...(form === 1 && { personnelNumber: 4_711 }),
@@ -1153,15 +1154,20 @@ describe('the numbers of the payroll program', () => {
     const row = within(await screen.findByRole('form', { name: 'Jonas Monteur' }))
     const number = row.getByLabelText<HTMLInputElement>('Personalnummer')
     const adviser = screen.getByLabelText<HTMLInputElement>('Beraternummer')
-    const says = async (personnelNumber: number, adviserNumber: number) => {
+    const says = async (
+      personnelNumber: number,
+      adviserNumber: number,
+      settingsVersion: number,
+    ) => {
       answers.set('/payroll/settings', {
         settings: { program: 'lodas', adviserNumber, clientNumber: null, wageTypes: {} },
+        settingsVersion,
         people: [{ ...setup.people[0], personnelNumber }],
       })
       await act(() => client.invalidateQueries())
     }
 
-    await says(1_001, 4_711)
+    await says(1_001, 4_711, 5)
     await waitFor(() => {
       expect(number.value).toBe('1001')
     })
@@ -1170,7 +1176,7 @@ describe('the numbers of the payroll program', () => {
     await user.clear(adviser)
     await user.type(adviser, ' 04711')
     // Somebody else gives others, and these are no changes made here.
-    await says(2_002, 30_000)
+    await says(2_002, 30_000, 6)
     await waitFor(() => {
       expect(number.value).toBe('2002')
     })
@@ -1219,6 +1225,27 @@ describe('the numbers of the payroll program', () => {
     await waitFor(() => {
       expect(Object.keys((sent()[3]?.body ?? {}) as object)).not.toContain('personnelNumber')
       expect(sent()).toHaveLength(4)
+    })
+  })
+
+  it('show what stands where somebody else took back what was just saved here', async () => {
+    shown(<PayrollSettingsScreen />)
+
+    const user = userEvent.setup()
+    const adviser = await screen.findByLabelText<HTMLInputElement>('Beraternummer')
+
+    // Saved here, and set back by somebody else before it is read anew: the settings read as before.
+    answers.set('/payroll/settings', { ...setup, settingsVersion: 6 })
+    await user.clear(adviser)
+    await user.type(adviser, '4711')
+    await user.click(screen.getAllByRole('button', { name: 'Speichern' })[0] as HTMLElement)
+    await waitFor(() => {
+      expect(adviser.value).toBe('28547')
+    })
+    await user.type(screen.getByLabelText('Urlaub'), '450')
+    await user.click(screen.getAllByRole('button', { name: 'Speichern' })[0] as HTMLElement)
+    await waitFor(() => {
+      expect(sent()[1]?.body).toMatchObject({ adviserNumber: 28_547, seen: 6 })
     })
   })
 

@@ -89,7 +89,7 @@
       "unit": "cents",
       "value": 5000,
       "source": "§ 3b Abs. 2 Satz 1 EStG",
-      "note": "Höchstens so viel Grundlohn je Stunde wird angesetzt."
+      "note": "Höchstens so viel Grundlohn je Stunde wird angesetzt. Der Entwurf des Einkommensteuerreformgesetzes 2027 (BR-Drs. 507/26) sieht für Sonntags- und Feiertagsarbeit 75 Euro vor, für Nachtarbeit weiter 50 Euro. Beschlossen ist er am 23.12.2026 nicht."
     },
     {
       "key": "wage.contribution_free_hourly_wage",
