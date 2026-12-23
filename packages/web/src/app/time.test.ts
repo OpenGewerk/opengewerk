@@ -1,6 +1,6 @@
 import 'fake-indexeddb/auto'
 
-import { germanYear, type RecordState } from '@opengewerk/domain'
+import { germanYear, type IsoDate, type RecordState } from '@opengewerk/domain'
 import { openLocalStore } from '@opengewerk/platform-web/sync'
 import { TestServer } from '@opengewerk/platform-web/testing'
 import { describe, expect, it } from 'vitest'
@@ -55,6 +55,27 @@ describe('the sum of a day', () => {
     expect(minutesOf(day, 'work')).toBe(120)
     expect(minutesOf(day, 'travel')).toBe(150)
     expect(minutesOf(day, 'break')).toBe(20)
+  })
+
+  it('has what overlaps at midnight on one of its days, as the time account does', () => {
+    const entry = (kind: string, startedAt: string, endedAt: string): RecordState => ({
+      kind,
+      startedAt: `${startedAt}:00.000Z`,
+      endedAt: `${endedAt}:00.000Z`,
+    })
+    const night = [
+      entry('work', '2026-11-02T18:00', '2026-11-03T04:00'),
+      entry('break', '2026-11-02T20:00', '2026-11-02T20:30'),
+      // From three in the morning in Germany.
+      entry('work', '2026-11-03T02:00', '2026-11-03T06:00'),
+      entry('travel', '2026-11-05T07:00', '2026-11-05T08:00'),
+    ]
+    const of = (on: string, kind?: 'work' | 'travel' | 'break') =>
+      minutesOf(night, kind, on as IsoDate)
+
+    expect([of('2026-11-02'), of('2026-11-03'), of('2026-11-05')]).toEqual([480, 240, 60])
+    expect([of('2026-11-02', 'break'), of('2026-11-03', 'break')]).toEqual([30, 0])
+    expect(of('2026-11-05', 'work')).toBe(0)
   })
 })
 

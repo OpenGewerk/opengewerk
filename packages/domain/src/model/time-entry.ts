@@ -303,7 +303,8 @@ export function countedOnce<
   for (const span of spans) {
     goTo(span.start)
 
-    if (running() === undefined) {
+    // Only behind a gap: what begins as another ends goes on with its minutes.
+    if (at < span.start) {
       since = span.start
     }
 

@@ -1389,6 +1389,34 @@ describe('the hours', () => {
     expect(short(joined.person?.lines)).toEqual([['work', null, 480, 0]])
   })
 
+  it('from after the last day take none from the shift that ran into it', async () => {
+    const of = await business()
+
+    await admin.query("update people set left_on = '2026-10-30' where id = $1", [of.person])
+    await of.worked('2026-10-30 14:00', '2026-10-31 02:00')
+
+    const before = short((await of.month('2026-10')).person?.lines)
+
+    // The agreed ones of 22 days, however long the last one was.
+    expect(before).toEqual([['work', null, 22 * 480, 0]])
+    await of.worked('2026-10-31 00:30', '2026-10-31 02:30')
+
+    const after = await of.month('2026-10')
+
+    expect(short(after.person?.lines)).toEqual(before)
+    expect(after.unfiled).toEqual([{ name: 'Jonas Monteur', minutes: 120 }])
+  })
+
+  it('without a file are there once over the turn of a month, too', async () => {
+    const of = await business({ from: '2026-12-01' })
+
+    await admin.query('update people set user_id = null where id = $1', [of.person])
+    await of.worked('2026-10-31 20:00', '2026-11-01 08:00')
+    await of.worked('2026-11-01 06:00', '2026-11-01 10:00')
+    expect((await of.month('2026-10')).unfiled).toEqual([{ name: 'Jonas Monteur', minutes: 600 }])
+    expect((await of.month('2026-11')).unfiled).toEqual([{ name: 'Jonas Monteur', minutes: 240 }])
+  })
+
   it('agreed with somebody without an access go out as well, and they have no account', async () => {
     const of = await business({ access: false })
     const { person } = await of.month('2026-10')

@@ -4,6 +4,7 @@ import {
   accountStart,
   addDays,
   balanceOf,
+  berlinDay,
   countedUntil,
   type HolidaySetting,
   type IsoDate,
@@ -115,7 +116,16 @@ export async function accountOfFile(
     times,
     away,
     isHoliday: holidaysOf(setting),
-    worked: workedByDay(entries),
+    // As for the wages: what was recorded outside the employment takes no time from
+    // an entry within it.
+    worked: workedByDay(
+      entries.filter(({ startedAt }) => {
+        const on = berlinDay(startedAt)
+        const joinedOn = person?.joinedOn ?? null
+
+        return (joinedOn === null || on >= joinedOn) && (leftOn === null || on <= leftOn)
+      }),
+    ),
     startsOn,
     leftOn,
     until,

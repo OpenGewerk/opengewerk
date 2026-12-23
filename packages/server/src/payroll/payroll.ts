@@ -2,11 +2,14 @@ import {
   type AccountDay,
   addDays,
   balanceOf,
+  berlinDay,
   correctionOf,
+  countedOnce,
   daysWithoutAgreedHours,
   type IsoDate,
   isPayrollProgram,
   kindsWithNumber,
+  minutesOfPiece,
   monthAfter,
   paidWorkMinutes,
   payoutProblem,
@@ -629,24 +632,44 @@ async function timeWithoutFile(
   tx: TenantTransaction,
   days: { readonly from: IsoDate; readonly to: IsoDate },
 ): Promise<PayrollMonth['unfiled']> {
-  const { rows } = await tx.execute<{ user_id: string; minutes: number }>(sql`
-    select once.user_id, round(sum(extract(epoch from upper(span) - lower(span))) / 60)::int as minutes
-      from (select t.user_id, range_agg(tstzrange(t.started_at, t.ended_at)) as spans
-              from time_entries t
-             where t.kind <> 'break' and not t.withdrawn and t.deleted_at is null
-               and (t.started_at at time zone 'Europe/Berlin')::date between ${days.from} and ${days.to}
-               and not exists (select 1 from time_entries c
-                                where c.tenant_id = t.tenant_id and c.corrects_entry_id = t.id)
-               and not exists (select 1 from people p
-                                where p.tenant_id = t.tenant_id and p.user_id = t.user_id and p.deleted_at is null
-                                  and (p.joined_on is null or p.joined_on <= (t.started_at at time zone 'Europe/Berlin')::date)
-                                  and (p.left_on is null or p.left_on >= (t.started_at at time zone 'Europe/Berlin')::date))
-             group by t.user_id) once,
-           unnest(once.spans) as span
-     group by once.user_id
-     order by once.user_id`)
+  // Two days more on both sides: what overlaps an entry of the month begins or ends there.
+  const { rows } = await tx.execute<{
+    id: string
+    user_id: string
+    started: number
+    ended: number
+  }>(sql`
+    select t.id, t.user_id,
+           extract(epoch from t.started_at)::float8 * 1000 as started,
+           extract(epoch from t.ended_at)::float8 * 1000 as ended
+      from time_entries t
+     where t.kind <> 'break' and not t.withdrawn and t.deleted_at is null
+       and (t.started_at at time zone 'Europe/Berlin')::date between ${addDays(days.from, -2)} and ${addDays(days.to, 2)}
+       and not exists (select 1 from time_entries c
+                        where c.tenant_id = t.tenant_id and c.corrects_entry_id = t.id)
+       and not exists (select 1 from people p
+                        where p.tenant_id = t.tenant_id and p.user_id = t.user_id and p.deleted_at is null
+                          and (p.joined_on is null or p.joined_on <= (t.started_at at time zone 'Europe/Berlin')::date)
+                          and (p.left_on is null or p.left_on >= (t.started_at at time zone 'Europe/Berlin')::date))
+     order by t.user_id`)
+  const byAccount = new Map<string, { id: string; startedAt: Date; endedAt: Date }[]>()
 
-  return rows.map((row) => ({ userId: row.user_id, minutes: row.minutes }))
+  for (const row of rows) {
+    const own = byAccount.get(row.user_id) ?? []
+
+    own.push({ id: row.id, startedAt: new Date(row.started), endedAt: new Date(row.ended) })
+    byAccount.set(row.user_id, own)
+  }
+
+  return [...byAccount].flatMap(([userId, entries]) => {
+    const minutes = countedOnce(entries).reduce((sum, piece) => {
+      const on = berlinDay(piece.entry.startedAt)
+
+      return on < days.from || on > days.to ? sum : sum + minutesOfPiece(piece)
+    }, 0)
+
+    return minutes === 0 ? [] : [{ userId, minutes }]
+  })
 }
 
 /** A month as it stands: as it went out, or worked out from what is recorded now. */

@@ -114,9 +114,9 @@ export function TimeScreen() {
           name,
           on,
           recorded: ofTheDay.length > 0,
-          work: minutesOf(ofTheDay, 'work'),
-          travel: minutesOf(ofTheDay, 'travel'),
-          pause: minutesOf(ofTheDay, 'break'),
+          work: minutesOf(counting, 'work', on),
+          travel: minutesOf(counting, 'travel', on),
+          pause: minutesOf(counting, 'break', on),
           warnings: workingTimeWarnings(counting.map(timed), on, shippedRules),
         }
       }),

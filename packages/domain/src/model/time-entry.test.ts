@@ -114,5 +114,13 @@ describe('time recorded twice (#1379)', () => {
 
     expect(pieces).toHaveLength(3)
     expect(pieces.reduce((sum, piece) => sum + Number(piece[3]), 0)).toBe(480)
+    // One after the other as well, and anew behind a gap.
+    expect(
+      counted([
+        entry('first', '08:00:00', '08:00:30'),
+        entry('second', '08:00:30', '08:01:00'),
+        entry('third', '09:00:20', '09:00:40'),
+      ]).map((piece) => piece[3]),
+    ).toEqual([1, 0, 0])
   })
 })
