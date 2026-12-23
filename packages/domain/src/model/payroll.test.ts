@@ -1030,7 +1030,7 @@ describe('what is missing before a month goes out', () => {
           ...anna,
           corrections: anna.corrections.map((each) => ({
             ...each,
-            wentOutWith: { personnelNumber: 1_000, adviserNumber: null, clientNumber: null },
+            wentOutWith: { personnelNumbers: [1_000], offices: [] },
           })),
         },
       ]),
@@ -1091,7 +1091,10 @@ describe('what is missing before a month goes out', () => {
       lines: [night, sunday],
       now: [],
       wageTypes: { night: 442, sunday: 442 },
-      wentOutWith: { personnelNumber: 1_000, adviserNumber: 28_547, clientNumber: 90_909 },
+      wentOutWith: {
+        personnelNumbers: [1_000],
+        offices: [{ adviserNumber: 28_547, clientNumber: 90_909 }],
+      },
     }
 
     expect(payrollNotes(today, [{ ...anna, lines: [], corrections: [correction] }])).toEqual([
@@ -1111,7 +1114,7 @@ describe('what is missing before a month goes out', () => {
               ...correction,
               wageTypes: {},
               lines: [night],
-              wentOutWith: { ...correction.wentOutWith, personnelNumber: 1_001 },
+              wentOutWith: { ...correction.wentOutWith, personnelNumbers: [1_001] },
             },
           ],
         },
@@ -1130,11 +1133,42 @@ describe('what is missing before a month goes out', () => {
               ...correction,
               wageTypes: {},
               lines: [night],
-              wentOutWith: { personnelNumber: 1_001, adviserNumber: null, clientNumber: null },
+              wentOutWith: { personnelNumbers: [1_001], offices: [] },
             },
           ],
         },
       ]),
+    ).toEqual([])
+
+    // Told under several, all of them are named, and what went out for another person too.
+    // A table names no office, and has none of them to tell of.
+    const told = (personnelNumbers: readonly number[], ...clients: readonly number[]) => ({
+      ...anna,
+      lines: [],
+      corrections: [
+        {
+          ...correction,
+          wageTypes: {},
+          lines: [night],
+          wentOutWith: {
+            personnelNumbers,
+            offices: clients.map((clientNumber) => ({ adviserNumber: 28_547, clientNumber })),
+          },
+        },
+      ],
+    })
+
+    expect(
+      payrollNotes({ ...settings, clientNumber: 17 }, [
+        told([1_000, 1_000, 1_001, 1_002], 90_909, 17),
+        { ...told([1_003], 90_909, 18), name: 'Bernd Vogel', personnelNumber: 1_003 },
+      ]),
+    ).toEqual([
+      'Für 10/2026 ging Anna Weber schon unter den Personalnummern 1000 und 1002 hinaus, heute gilt 1001. Der Nachtrag steht unter der heutigen, bitte der Kanzlei dazu sagen.',
+      '10/2026 ging an Beraternummer 28547 und Mandantennummer 90909 sowie an Beraternummer 28547 und Mandantennummer 18. Sein Nachtrag steht unter den heutigen Nummern, bitte der Kanzlei dazu sagen.',
+    ])
+    expect(
+      payrollNotes({ ...settings, program: 'csv', clientNumber: 17 }, [told([1_001], 90_909)]),
     ).toEqual([])
   })
 

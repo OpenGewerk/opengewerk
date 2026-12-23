@@ -795,30 +795,22 @@ async function workedOut(tx: TenantTransaction, month: string, today: IsoDate): 
 
         return rows.length === 0 ? [] : [{ rows, settings: each.settings }]
       })
-    // The numbers it went out under, for a note where they are others now: one of
-    // several that is not today's, wherever it was told under it. A table goes
-    // out without any, and that is no number to tell of.
+    // The numbers it went out under, for a note where they are others now. A table
+    // names no office, also where the settings kept the numbers of the program before.
     const wentOutWithOf = (of: string) => {
       const told = toldFor(of)
-      const notNow = (values: readonly (number | null)[], now: number | null) =>
-        values.find((each) => each !== null && each !== now) ?? now
 
-      return told.length === 0
-        ? undefined
-        : {
-            personnelNumber: notNow(
-              told.flatMap(({ rows }) => rows.map((row) => row.personnelNumber)),
-              (ownRow ?? member).personnelNumber,
-            ),
-            adviserNumber: notNow(
-              told.map((each) => each.settings.adviserNumber),
-              settings?.adviserNumber ?? null,
-            ),
-            clientNumber: notNow(
-              told.map((each) => each.settings.clientNumber),
-              settings?.clientNumber ?? null,
-            ),
-          }
+      return {
+        personnelNumbers: told.flatMap(({ rows }) =>
+          rows.flatMap((row) => (row.personnelNumber === null ? [] : [row.personnelNumber])),
+        ),
+        // Both of one handover: a number of one and one of another never went out together.
+        offices: told.flatMap(({ settings: { program, adviserNumber, clientNumber } }) =>
+          program === 'csv' || adviserNumber === null || clientNumber === null
+            ? []
+            : [{ adviserNumber, clientNumber }],
+        ),
+      }
     }
     // The number each kind of pay was first told under for the month, in this
     // program: what is booked there is taken back there. One never told goes out

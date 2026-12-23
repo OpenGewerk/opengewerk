@@ -747,6 +747,35 @@ describe('a sickness', () => {
     ])
   })
 
+  it('told under two offices before names both, and no pair of one and the other', async () => {
+    const of = await business()
+    const office = (adviserNumber: number, clientNumber: number) =>
+      of.call('put', '/payroll/settings', 204, { ...numbers, adviserNumber, clientNumber })
+
+    await of.out('2026-10')
+    await office(30_000, 18)
+    await of.absent('vacation', '2026-10-06')
+    await of.out('2026-11')
+    // The adviser of the first and the client of the second.
+    await office(28_547, 18)
+    await of.absent('vacation', '2026-10-07')
+    expect((await of.month('2026-12')).notes).toEqual([
+      '10/2026 ging an Beraternummer 28547 und Mandantennummer 17 sowie an Beraternummer 30000 und Mandantennummer 18. Sein Nachtrag steht unter den heutigen Nummern, bitte der Kanzlei dazu sagen.',
+    ])
+    // Back at the first, it is the second that is another.
+    await office(28_547, 17)
+    expect((await of.month('2026-12')).notes).toEqual([
+      '10/2026 ging an Beraternummer 30000 und Mandantennummer 18. Sein Nachtrag steht unter den heutigen Nummern, bitte der Kanzlei dazu sagen.',
+    ])
+    // The month before stands as it went out, and says nothing of what went out after it.
+    await office(40_000, 19)
+    vi.setSystemTime(new Date('2027-01-05T10:00:00Z'))
+    await of.out('2026-12')
+    expect((await of.month('2026-11')).notes).toEqual([
+      '10/2026 ging an Beraternummer 28547 und Mandantennummer 17. Sein Nachtrag steht unter den heutigen Nummern, bitte der Kanzlei dazu sagen.',
+    ])
+  })
+
   it('told of a month that went out as a table names no number it did not have', async () => {
     const of = await business()
     const numbered = (adviserNumber: number, personnelNumber: number | null) =>
@@ -767,6 +796,29 @@ describe('a sickness', () => {
     expect((await of.month('2026-11')).notes).toEqual([
       'Für 09/2026 ging Jonas Monteur schon unter der Personalnummer 1001 hinaus, heute gilt 1002. Der Nachtrag steht unter der heutigen, bitte der Kanzlei dazu sagen.',
       '09/2026 ging an Beraternummer 28547 und Mandantennummer 17. Sein Nachtrag steht unter den heutigen Nummern, bitte der Kanzlei dazu sagen.',
+    ])
+  })
+
+  it('told of a month that went out as a table names no office, whose numbers the settings kept', async () => {
+    const of = await business()
+    const office = (adviserNumber: number, clientNumber: number, program = 'lodas') =>
+      of.call('put', '/payroll/settings', 204, {
+        ...numbers,
+        program,
+        adviserNumber,
+        clientNumber,
+      })
+
+    await office(28_547, 17, 'csv')
+    await of.out('2026-09')
+    await office(30_000, 18)
+    await of.absent('vacation', '2026-09-08')
+    expect((await of.month('2026-10')).notes).toEqual([])
+    await of.out('2026-10')
+    await office(40_000, 19)
+    await of.absent('vacation', '2026-09-09')
+    expect((await of.month('2026-11')).notes).toEqual([
+      '09/2026 ging an Beraternummer 30000 und Mandantennummer 18. Sein Nachtrag steht unter den heutigen Nummern, bitte der Kanzlei dazu sagen.',
     ])
   })
 

@@ -47,11 +47,16 @@ export interface PayrollPerson {
      * business numbers it anew. A kind never told has today's.
      */
     readonly wageTypes?: PayrollSettings['wageTypes']
-    /** The numbers the month or a change to it went out under, for a note where they are others now. */
+    /**
+     * The numbers the month or a change to it went out under, the oldest
+     * first, for a note where they are others now. A table names no office.
+     */
     readonly wentOutWith?: {
-      readonly personnelNumber: number | null
-      readonly adviserNumber: number | null
-      readonly clientNumber: number | null
+      readonly personnelNumbers: readonly number[]
+      readonly offices: readonly {
+        readonly adviserNumber: number
+        readonly clientNumber: number
+      }[]
     }
   }[]
 }
@@ -385,12 +390,14 @@ export function payrollNotes(
   const shown = (month: string) => `${month.slice(5)}/${month.slice(0, 4)}`
   const renumbered = people.flatMap((person) =>
     person.corrections.flatMap((correction) => {
-      const then = correction.wentOutWith?.personnelNumber ?? null
+      const then = [...new Set(correction.wentOutWith?.personnelNumbers)].filter(
+        (each) => each !== person.personnelNumber,
+      )
 
-      return then === null || then === person.personnelNumber
+      return then.length === 0
         ? []
         : [
-            `Für ${shown(correction.month)} ging ${person.name} schon unter der Personalnummer ${String(then)} hinaus, heute gilt ${person.personnelNumber === null ? 'keine' : String(person.personnelNumber)}. Der Nachtrag steht unter der heutigen, bitte der Kanzlei dazu sagen.`,
+            `Für ${shown(correction.month)} ging ${person.name} schon unter ${then.length === 1 ? 'der Personalnummer' : 'den Personalnummern'} ${then.join(' und ')} hinaus, heute gilt ${person.personnelNumber === null ? 'keine' : String(person.personnelNumber)}. Der Nachtrag steht unter der heutigen, bitte der Kanzlei dazu sagen.`,
           ]
     }),
   )
@@ -483,22 +490,19 @@ export function payrollNotes(
     ]
   })
 
-  const moved = new Map<string, string>()
+  // Of all the people of a month together: a change went out only for whom it was about.
+  const moved = new Map<string, Set<string>>()
 
-  for (const correction of people.flatMap((person) => person.corrections)) {
-    const then = correction.wentOutWith
-
-    if (
-      then !== undefined &&
-      // A table may have gone out with neither: it named no office.
-      then.adviserNumber !== null &&
-      then.clientNumber !== null &&
-      (then.adviserNumber !== settings.adviserNumber || then.clientNumber !== settings.clientNumber)
-    ) {
-      moved.set(
-        correction.month,
-        `${shown(correction.month)} ging an Beraternummer ${String(then.adviserNumber)} und Mandantennummer ${String(then.clientNumber)}. Sein Nachtrag steht unter den heutigen Nummern, bitte der Kanzlei dazu sagen.`,
-      )
+  for (const { month, wentOutWith } of people.flatMap((person) => person.corrections)) {
+    for (const { adviserNumber, clientNumber } of wentOutWith?.offices ?? []) {
+      if (adviserNumber !== settings.adviserNumber || clientNumber !== settings.clientNumber) {
+        moved.set(
+          month,
+          (moved.get(month) ?? new Set()).add(
+            `an Beraternummer ${String(adviserNumber)} und Mandantennummer ${String(clientNumber)}`,
+          ),
+        )
+      }
     }
   }
 
@@ -518,7 +522,10 @@ export function payrollNotes(
     ...renumbered,
     ...[...moved.entries()]
       .toSorted(([left], [right]) => left.localeCompare(right))
-      .map(([, text]) => text),
+      .map(
+        ([month, offices]) =>
+          `${shown(month)} ging ${[...offices].join(' sowie ')}. Sein Nachtrag steht unter den heutigen Nummern, bitte der Kanzlei dazu sagen.`,
+      ),
   ]
 }
 
