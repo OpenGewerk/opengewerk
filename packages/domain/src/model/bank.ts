@@ -287,6 +287,46 @@ function meantIn(
   return new Set(numbers.filter((number) => meant.has(number)))
 }
 
+/** The number of an invoice, and whose series it is of: of the business itself, or of a supplier. */
+interface Numbered {
+  readonly number: string
+  readonly own: boolean
+}
+
+/** Whether a number is another one with a word before it: RE-2026-0042 for 2026-0042, and not RA-1234 for A-1234. */
+function isWithWord(longer: string, number: string): boolean {
+  const [word = ''] = /^\p{L}*/u.exec(letters(longer)) ?? []
+
+  return word !== '' && letters(longer) === word + letters(number)
+}
+
+/**
+ * As `meantIn`, of numbers of both sides. One of the other side with a word
+ * before what is looked for says nothing about that: "RE 2026-0042" to a
+ * supplier is their 2026-0042, whether or not the business has an RE-2026-0042.
+ */
+function meantOf(
+  text: string,
+  wanted: readonly Numbered[],
+  known: readonly Numbered[],
+): ReadonlySet<string> {
+  const run = letters(text)
+  const near = (each: Numbered) => run.includes(letters(each.number))
+  const there = wanted.filter(near)
+
+  return meantIn(
+    text,
+    wanted.map((each) => each.number),
+    known
+      .filter(near)
+      .filter(
+        (each) =>
+          !there.some(({ number, own }) => own !== each.own && isWithWord(each.number, number)),
+      )
+      .map((each) => each.number),
+  )
+}
+
 const fillers = new Set([
   'GMBH',
   'UG',
@@ -412,14 +452,16 @@ function spreadOver(items: readonly Open[], amount: number): Spread {
 function candidates(
   transaction: BankTransaction,
   items: readonly Open[],
+  /** Whose numbers the items have. */
+  own: boolean,
   /** The numbers of everybody: the longer one may be of somebody else. */
-  known: readonly string[],
+  known: readonly Numbered[],
 ): Candidate[] {
   const amount = Math.abs(transaction.amountCents)
   const text = `${transaction.purpose} ${transaction.name ?? ''}`
-  const meant = meantIn(
+  const meant = meantOf(
     text,
-    items.map((item) => item.number),
+    items.map((item) => ({ number: item.number, own })),
     known,
   )
   const all = items.filter((item) => meant.has(item.number))
@@ -499,6 +541,10 @@ export function cashFor(
     .toSorted((one, other) => away(one) - away(other) || one.number - other.number)
 }
 
+/** The numbers a recorded payment is for: a supplier's where one was paid, else those of the business. */
+const numbersOf = ({ kind, numbers }: RecordedOnBank): readonly Numbered[] =>
+  numbers.map((number) => ({ number, own: kind !== 'incoming_payment' }))
+
 /**
  * What is booked already with the amount of a transaction, near its day. It
  * is that booking for certain only where the bank names its partner or one of
@@ -507,9 +553,9 @@ export function cashFor(
 function recordedFor(
   transaction: BankTransaction,
   recorded: readonly RecordedOnBank[],
-  invoices: readonly (Candidate & { readonly partner: string })[],
+  invoices: readonly (Candidate & { readonly partner: string; readonly own: boolean })[],
   /** The numbers of all that is known, whatever its amount. */
-  numbers: readonly string[],
+  numbers: readonly Numbered[],
 ) {
   const text = `${transaction.purpose} ${transaction.name ?? ''}`
   const fitting = invoices.filter((each) => each.spread.exact)
@@ -541,12 +587,12 @@ function recordedFor(
 
   // Together with the open ones that fit: the number paid already may stand
   // inside that of the invoice the bank names.
-  const meant = meantIn(
+  const meant = meantOf(
     text,
     [
-      ...near.flatMap((each) => each.numbers),
-      ...fitting.flatMap(({ byNumber, spread }) =>
-        byNumber ? spread.items.map((item) => item.number) : [],
+      ...near.flatMap(numbersOf),
+      ...fitting.flatMap(({ byNumber, spread, own }) =>
+        byNumber ? spread.items.map((item) => ({ number: item.number, own })) : [],
       ),
     ],
     numbers,
@@ -598,12 +644,18 @@ export function bankProposals(
   const { bookedOn, amountCents } = transaction
   const inflow = amountCents > 0
   const ofSeveral = transaction.purpose.startsWith(batchPurpose)
-  const invoices: (Candidate & { readonly partner: string; readonly proposal: BankProposal })[] = []
+  const invoices: (Candidate & {
+    readonly partner: string
+    /** Whether it is an invoice of the business itself, or one of a supplier. */
+    readonly own: boolean
+    readonly proposal: BankProposal
+  })[] = []
   const others: BankProposal[] = []
   // Of customers and suppliers alike, open or paid: "RE-7001-B" of the one is not "RE-7001" of the other.
-  const numbers = [
-    ...[...known.receivables, ...known.payables].map((item) => item.number),
-    ...known.recorded.flatMap((each) => each.numbers),
+  const numbers: readonly Numbered[] = [
+    ...known.receivables.map(({ number }) => ({ number, own: true })),
+    ...known.payables.map(({ number }) => ({ number, own: false })),
+    ...known.recorded.flatMap(numbersOf),
   ]
 
   if (inflow) {
@@ -619,7 +671,7 @@ export function bankProposals(
           : 0,
     }))
 
-    for (const candidate of candidates(transaction, open, numbers)) {
+    for (const candidate of candidates(transaction, open, true, numbers)) {
       const { spread, reason } = candidate
       const [first] = spread.items
 
@@ -628,6 +680,7 @@ export function bankProposals(
         invoices.push({
           ...candidate,
           partner: first.partner,
+          own: true,
           proposal: {
             kind: 'receivables',
             customerId: first.partner,
@@ -659,7 +712,7 @@ export function bankProposals(
       discountCents: inflow ? 0 : item.discountOn(bookedOn),
     }))
 
-  for (const candidate of candidates(transaction, owed, numbers)) {
+  for (const candidate of candidates(transaction, owed, false, numbers)) {
     const { spread, reason } = candidate
     const [first] = spread.items
 
@@ -668,6 +721,7 @@ export function bankProposals(
       invoices.push({
         ...candidate,
         partner: first.partner,
+        own: false,
         proposal: {
           kind: 'payables',
           supplierName: first.partnerName,

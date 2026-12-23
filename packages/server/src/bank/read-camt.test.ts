@@ -91,6 +91,28 @@ describe('a statement', () => {
     }
   })
 
+  it('goes by the sign where the bank names both, and the other side has another account', () => {
+    const both = camtStatement(iban, [came]).replace(
+      '<RltdPties>',
+      '<RltdPties><Cdtr><Pty><Nm>Elektro Nord GmbH</Nm></Pty></Cdtr>',
+    )
+
+    expect(readStatements(bytes(both))[0]?.transactions).toMatchObject([
+      { partnerName: came.name, partnerIban: came.iban },
+    ])
+  })
+
+  it('keeps the name beside the account of the statement where nobody else is named', () => {
+    const cash = { on: '2026-11-20', cents: 50_000, name: 'Thomas Berg', iban }
+
+    // Cash paid in, say: the bank names nobody but the one who brought it.
+    expect(read([cash])).toMatchObject([{ partnerName: 'Thomas Berg', partnerIban: iban }])
+    // The account of the statement on both sides.
+    expect(read([{ ...cash, returnedTo: iban }])).toMatchObject([
+      { partnerName: 'Elektro Nord GmbH', partnerIban: iban },
+    ])
+  })
+
   it('has the number of the bank for each, and counts those alike within itself alone', () => {
     const fee = { on: '2026-11-20', cents: -890 }
 

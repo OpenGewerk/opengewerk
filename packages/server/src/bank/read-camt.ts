@@ -98,19 +98,27 @@ const plainIban = (iban: string | null): string => (iban ?? '').replaceAll(/\s/g
 /**
  * Who is on the other side, and what is written about it. Money that came back
  * may name the parties of the transfer it undoes: where the business itself
- * would be the other side, by the account of the statement, it is the other one.
+ * would be the other side, by the account of the statement, it is the other
+ * one, as long as somebody else is named there.
  */
 function partyOf(details: Part, incoming: boolean, own: string) {
   const parties = details.at('RltdPties')
   const [usual, other] = incoming ? ['Dbtr', 'Cdtr'] : ['Cdtr', 'Dbtr']
-  const role = plainIban(parties.text(`${usual}Acct`, 'Id', 'IBAN')) === own ? other : usual
-  const party = parties.at(role)
+  const named = (role: string) => {
+    const party = parties.at(role)
 
-  return {
-    // Version 8 puts the name one level deeper, into `Pty`.
-    partnerName: lineOrNull(party.text('Nm') ?? party.text('Pty', 'Nm'), 200),
-    partnerIban: lineOrNull(parties.text(`${role}Acct`, 'Id', 'IBAN'), 34),
+    return {
+      // Version 8 puts the name one level deeper, into `Pty`.
+      partnerName: lineOrNull(party.text('Nm') ?? party.text('Pty', 'Nm'), 200),
+      partnerIban: lineOrNull(parties.text(`${role}Acct`, 'Id', 'IBAN'), 34),
+    }
   }
+  const [first, second] = [named(usual), named(other)]
+  const somebodyElse =
+    plainIban(second.partnerIban) !== own &&
+    (second.partnerName !== null || second.partnerIban !== null)
+
+  return plainIban(first.partnerIban) === own && somebodyElse ? second : first
 }
 
 /**

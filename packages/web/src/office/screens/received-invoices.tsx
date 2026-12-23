@@ -126,6 +126,7 @@ export function ReceivedInvoiceList() {
       // Another tenant or another account since: the files after it belong to the one before.
       if (!stillTurn(turn)) {
         setTaking(null)
+        setTold([])
 
         return
       }

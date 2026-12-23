@@ -243,6 +243,72 @@ describe('money that came in', () => {
     ).toEqual([])
   })
 
+  it('takes a word before the number of a supplier for a word, whatever the business numbers itself', () => {
+    const numbersIn = (
+      transaction: BankTransaction,
+      known: Partial<Parameters<typeof bankProposals>[1]>,
+    ) =>
+      bankProposals(transaction, { ...nothing, ...known })
+        .filter((each) => each.exact)
+        .map((each) =>
+          each.kind === 'payables'
+            ? each.payments.map((payment) => payment.number)
+            : each.kind === 'receivables'
+              ? each.shares.map((share) => share.number)
+              : each.kind,
+        )
+    const theirs = [payable('2026-0042', 6_000), payable('2026-0043', 4_000)]
+    const both = came(-10_000, 'RE 2026-0042, RE 2026-0043')
+
+    // Open, or paid already.
+    for (const known of [
+      { receivables: [receivable('RE-2026-0042', 7_000)] },
+      { recorded: [recorded('p-1', { amountCents: 7_000, numbers: ['RE-2026-0042'] })] },
+    ]) {
+      expect(numbersIn(both, { ...known, payables: theirs })).toEqual([['2026-0042', '2026-0043']])
+    }
+
+    // And the other way round.
+    expect(
+      numbersIn(came(10_000, 'RE 2026-0042, RE 2026-0043'), {
+        receivables: [receivable('2026-0042', 6_000), receivable('2026-0043', 4_000)],
+        payables: [payable('RE-2026-0042', 7_000)],
+      }),
+    ).toEqual([['2026-0042', '2026-0043']])
+
+    // What was paid to them by hand is known by its number as well.
+    const byHand = recorded('p-2', {
+      kind: 'incoming_payment',
+      amountCents: -6_000,
+      partner: 's-1',
+      partnerName: 'Elektro-Großhandel Müller GmbH & Co. KG',
+      numbers: ['2026-0042'],
+    })
+
+    expect(
+      numbersIn(came(-6_000, 'RE 2026-0042', 'EGM'), {
+        recorded: [byHand],
+        receivables: [receivable('RE-2026-0042', 7_000)],
+      }),
+    ).toEqual(['recorded'])
+
+    // Two suppliers, and one of them numbers with the word: it is that one's.
+    expect(
+      numbersIn(came(-6_000, 'RE 2026-0042'), {
+        payables: [payable('2026-0042', 6_000)],
+        recorded: [{ ...byHand, amountCents: -7_000, numbers: ['RE-2026-0042'] }],
+      }),
+    ).toEqual([])
+
+    // A part of a word is none.
+    expect(
+      numbersIn(came(-6_000, 'RA-1234'), {
+        payables: [payable('A-1234', 6_000)],
+        receivables: [receivable('RA-1234', 7_000)],
+      }),
+    ).toEqual([])
+  })
+
   it('takes two suppliers of the same name for two', () => {
     const payables = (second: string) => [
       payable('RG-88123', 10_000),

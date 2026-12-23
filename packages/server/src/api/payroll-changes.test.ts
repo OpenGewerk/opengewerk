@@ -1293,6 +1293,7 @@ describe('the account by now', () => {
     const after = await of.month('2026-10')
 
     expect(after.person?.balanceNowMinutes).toBe((before.person?.balanceNowMinutes ?? 0) + 480)
+    expect(after.person?.balanceMinutes).toBe(600)
     // Somebody records time all day: that holds up no handover of October.
     expect(after.version).toBe(before.version)
   })
@@ -1451,12 +1452,14 @@ describe('the hours', () => {
     await of.worked('2026-10-06 08:00', '2026-10-06 16:00')
     await of.worked('2026-11-10 08:00', '2026-11-10 16:00')
     await of.out('2026-10')
+
+    const sent = (await of.month('2026-10')).person?.lines
+
+    // The hours agreed for the month.
+    expect(short(sent)).toEqual([['work', null, 10_560, 0]])
     await of.fileGone()
 
-    expect(await of.month('2026-10')).toMatchObject({
-      unfiled: [],
-      people: [{ lines: [{ kind: 'work' }] }],
-    })
+    expect(await of.month('2026-10')).toMatchObject({ unfiled: [], people: [{ lines: sent }] })
     expect((await of.month('2026-11')).unfiled).toEqual([{ name: 'Jonas Monteur', minutes: 480 }])
   })
 
