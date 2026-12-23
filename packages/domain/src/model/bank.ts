@@ -835,19 +835,28 @@ export function bankProposals(
   const recorded = recordedFor(transaction, near, invoices, numbers, (each) =>
     isTheirs(claimOf(each), claims),
   )
-  const looked = invoices.map((each) =>
-    !each.spread.exact || claimsOf(transaction, each).every((claim) => isTheirs(claim, claims))
+  const byName = invoices.filter((each) => each.spread.exact && !each.byNumber)
+  const looked = invoices.map((each) => {
+    const doubt = !each.spread.exact
+      ? null
+      : !each.byNumber && byName.length > 1
+        ? 'beides bei mehreren'
+        : claimsOf(transaction, each).every((claim) => isTheirs(claim, claims))
+          ? null
+          : 'aber die Nummer gibt es mehrfach'
+
+    return doubt === null
       ? each
       : {
           ...each,
           spread: { ...each.spread, exact: false },
           proposal: {
             ...each.proposal,
-            reason: `${each.reason}, aber die Nummer gibt es mehrfach, bitte prüfen`,
+            reason: `${each.reason}, ${doubt}, bitte prüfen`,
             exact: false,
           },
-        },
-  )
+        }
+  })
   const those = (wanted: (each: Candidate) => boolean) =>
     looked.filter(wanted).map(({ proposal }) => proposal)
 

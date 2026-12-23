@@ -610,6 +610,20 @@ describe('money that came in', () => {
     ])
     // Two invoices with this amount, and nothing to tell them apart.
     expect(proposed(10_000, null)).toEqual([])
+    // Two of the one the bank names, or of two of that name: somebody has to look which.
+    for (const customerId of ['c-berg', 'c-son']) {
+      const reason = 'Name passt, der Betrag stimmt, beides bei mehreren, bitte prüfen'
+
+      expect(
+        bankProposals(came(10_000, 'Danke', 'Thomas Berg'), {
+          ...nothing,
+          receivables: [...open, receivable('RE-2026-0060', 10_000, { customerId })],
+        }),
+      ).toMatchObject([
+        { customerId: 'c-berg', reason, exact: false },
+        { customerId, reason, exact: false },
+      ])
+    }
     expect(proposed(12_345, 'Berg')).toEqual([])
   })
 

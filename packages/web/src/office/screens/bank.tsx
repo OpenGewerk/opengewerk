@@ -76,6 +76,9 @@ const linkText = {
   entry: 'Buchung',
 } as const
 
+const whatOf = (row: BankTransactionRow): string =>
+  `${row.partnerName ?? 'Ohne Namen'}, ${euros(row.amountCents)} am ${date(row.bookedOn)}`
+
 export function BankScreen() {
   const mayRead = useMay('journal.read')
   const mayWrite = useMay('journal.write')
@@ -85,6 +88,10 @@ export function BankScreen() {
   const [page, setPage] = useState(0)
   const [reading, setReading] = useState(false)
   const [told, setTold] = useState<readonly string[]>([])
+  /** What the server last refused, and at which transaction. */
+  const [refused, setRefused] = useState<{ readonly id: string; readonly text: string } | null>(
+    null,
+  )
   const asked = useQuery({
     queryKey: [...bankKey, show, page],
     queryFn: () => bank(show, page),
@@ -217,12 +224,17 @@ export function BankScreen() {
                 onClick={() => {
                   setShow(which)
                   setPage(0)
+                  setRefused(null)
                 }}
               >
                 {label}
               </Button>
             ))}
           </div>
+          {/* Booked by somebody else meanwhile, it is gone from the list and cannot say so itself. */}
+          {refused === null || view.transactions.some((each) => each.id === refused.id) ? null : (
+            <Problem text={refused.text} />
+          )}
           {view.transactions.length === 0 ? (
             <Empty>Alles gebucht. Offen ist kein Umsatz mehr.</Empty>
           ) : (
@@ -239,6 +251,13 @@ export function BankScreen() {
                     }
                     mayBook={mayWrite && view.chart !== null}
                     chargesAccount={view.chargesAccount}
+                    onRefused={(refusal) => {
+                      setRefused(
+                        refusal === null
+                          ? null
+                          : { id: row.id, text: `${whatOf(row)}: ${refusal}` },
+                      )
+                    }}
                   />
                 ))}
               </ul>
@@ -251,6 +270,7 @@ export function BankScreen() {
                 disabled={page === 0}
                 onClick={() => {
                   setPage(page - 1)
+                  setRefused(null)
                 }}
               >
                 Neuere
@@ -261,6 +281,7 @@ export function BankScreen() {
                 disabled={page + 1 >= pages}
                 onClick={() => {
                   setPage(page + 1)
+                  setRefused(null)
                 }}
               >
                 Ältere
@@ -275,21 +296,26 @@ export function BankScreen() {
 }
 
 /** Sends a change of the bank and loads again what it touches. */
-function useBankChange() {
+function useBankChange(onRefused?: (refusal: string | null) => void) {
   const queries = useQueryClient()
   const [problem, setProblem] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
 
   async function change(work: () => Promise<unknown>): Promise<boolean> {
+    const say = (refusal: string | null) => {
+      setProblem(refusal)
+      onRefused?.(refusal)
+    }
+
     setBusy(true)
-    setProblem(null)
+    say(null)
 
     try {
       await work()
 
       return true
     } catch (error) {
-      setProblem(sentenceOf(error))
+      say(sentenceOf(error))
 
       return false
     } finally {
@@ -318,16 +344,23 @@ function Transaction({
   account,
   mayBook,
   chargesAccount,
+  onRefused,
 }: {
   readonly row: BankTransactionRow
   readonly account: string | null
   readonly mayBook: boolean
   readonly chargesAccount: string | null
+  readonly onRefused: (refusal: string | null) => void
 }) {
-  const { problem, busy, change } = useBankChange()
+  const { problem, setProblem, busy, change } = useBankChange(onRefused)
   const [byHand, setByHand] = useState(false)
   const name = row.partnerName ?? 'Ohne Namen'
-  const what = `${name}, ${euros(row.amountCents)} am ${date(row.bookedOn)}`
+  const what = whatOf(row)
+  // The form says it itself while it is open, and leaves it here where it closes on it.
+  const say = (refusal: string | null) => {
+    setProblem(refusal)
+    onRefused(refusal)
+  }
 
   // Somebody else booked it, or this one may not any more: the form for it is gone for good.
   if (byHand && (!mayBook || row.openCents === 0)) {
@@ -437,14 +470,16 @@ function Transaction({
           </div>
         </>
       )}
-      <Problem text={problem} />
+      <Problem text={byHand ? null : problem} />
       {byHand ? (
         <ByHand
           row={row}
           what={what}
           chargesAccount={chargesAccount}
+          onRefused={say}
           onClose={() => {
             setByHand(false)
+            say(null)
           }}
         />
       ) : null}
@@ -457,16 +492,18 @@ function ByHand({
   row,
   what,
   chargesAccount,
+  onRefused,
   onClose,
 }: {
   readonly row: BankTransactionRow
   readonly what: string
   readonly chargesAccount: string | null
+  readonly onRefused: (refusal: string | null) => void
   readonly onClose: () => void
 }) {
   const incoming = row.openCents > 0
   const amount = Math.abs(row.openCents)
-  const { problem, setProblem, busy, change } = useBankChange()
+  const { problem, setProblem, busy, change } = useBankChange(onRefused)
   const [on, setOn] = useState<'invoice' | 'account'>('account')
   const [invoice, setInvoice] = useState('')
   const [account, setAccount] = useState('')
@@ -486,7 +523,8 @@ function ByHand({
   // A question for customers that failed before is still known to have failed,
   // and is none for money that went out.
   const asked = incoming ? [customers, suppliers] : [suppliers]
-  const loading = asked.some((each) => each.isLoading)
+  // Without a connection the question waits, and nothing is known all the same.
+  const loading = asked.some((each) => each.isPending)
   const unread = asked.some((each) => each.isError)
   const choices: readonly (readonly [string, string, BankProposal])[] = [
     ...(incoming ? (customers.data?.invoices ?? []) : []).map((each) => {

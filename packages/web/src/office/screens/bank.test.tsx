@@ -63,6 +63,8 @@ let answers: Map<string, unknown>
 let refused: Set<string>
 /** With what the server answers a question for the bank instead of its content. */
 let failing: number | null
+/** What the server says to every change, where it takes none. */
+let declined: string | null
 
 function signedInAs(rights: readonly string[]) {
   answers.set('/api/auth/get-session', {
@@ -87,6 +89,7 @@ beforeEach(() => {
   calls = []
   refused = new Set()
   failing = null
+  declined = null
   answers = new Map<string, unknown>([['/bank?show=open&page=0', view([row()])]])
   signedInAs(['journal.read', 'journal.write', 'payment.read', 'incoming_invoice.read'])
   vi.stubGlobal('fetch', (path: string, init?: RequestInit) => {
@@ -109,6 +112,10 @@ beforeEach(() => {
       return Promise.resolve(
         new Response(JSON.stringify({ message: 'Das geht gerade nicht.' }), { status: failing }),
       )
+    }
+
+    if (declined !== null && method !== 'GET') {
+      return Promise.resolve(new Response(JSON.stringify({ message: declined }), { status: 422 }))
     }
 
     const answer = method === 'GET' ? answers.get(path) : (answers.get(`${method} ${path}`) ?? null)
@@ -288,6 +295,65 @@ describe('by hand', () => {
       ])
     })
   })
+
+  it.each([
+    [
+      'a customer',
+      20_000,
+      'eine offene Rechnung',
+      'c d-1',
+      'receivables',
+      {
+        customerId: 'c-1',
+        shares: [{ documentId: 'd-1', amountCents: 20_000, discountCents: 0 }],
+      },
+    ],
+    [
+      'a supplier',
+      -20_000,
+      'eine Eingangsrechnung',
+      's i-1',
+      'payables',
+      { payments: [{ invoiceId: 'i-1', amountCents: 20_000, discountCents: 0 }] },
+    ],
+  ])('pays an invoice of %s with no more than moved', async (_, cents, what, which, path, body) => {
+    answers.set(
+      '/bank?show=open&page=0',
+      view([row({ amountCents: cents, openCents: cents, proposals: [] })]),
+    )
+    answers.set('/payments/open-items', {
+      invoices: [
+        {
+          documentId: 'd-1',
+          number: 'RE-1',
+          customerId: 'c-1',
+          customerName: 'Thomas Berg',
+          openCents: 50_000,
+        },
+      ],
+      credits: [],
+    })
+    answers.set('/incoming-invoices/proposal', [
+      { id: 'i-1', number: 'RG-1', supplierName: 'Müller', creditNote: false, openCents: 50_000 },
+    ])
+    shown()
+
+    const user = userEvent.setup()
+
+    await user.click(await screen.findByRole('button', { name: 'Von Hand buchen' }))
+
+    const dialog = within(screen.getByRole('dialog'))
+
+    await user.selectOptions(dialog.getByLabelText('Buchen auf'), what)
+    await dialog.findByRole('option', { name: /-1, / })
+    await user.selectOptions(dialog.getByLabelText('Rechnung'), which)
+    await user.click(dialog.getByRole('button', { name: 'Buchen' }))
+    await waitFor(() => {
+      expect(sent()).toMatchObject([
+        ['POST', `/bank/transactions/t-1/${path}`, { openCents: cents, ...body }],
+      ])
+    })
+  })
 })
 
 describe('the open invoices to choose from', () => {
@@ -312,6 +378,7 @@ describe('the open invoices to choose from', () => {
     const { user, dialog } = await chosen()
 
     // Those of the suppliers answered with an error.
+    expect(await dialog.findByRole('option', { name: 'Nicht geladen' })).toBeTruthy()
     await user.click(await dialog.findByRole('button', { name: 'Noch einmal laden' }))
     expect(dialog.queryByRole('option', { name: 'Keine offen' })).toBeNull()
     answers.set('/incoming-invoices/proposal', [])
@@ -537,6 +604,56 @@ describe('booked by somebody else meanwhile', () => {
     await now({})
     expect(await screen.findByRole('button', { name: 'Von Hand buchen' })).toBeTruthy()
     expect(screen.queryByRole('dialog')).toBeNull()
+  })
+})
+
+describe('refused, because somebody else booked it', () => {
+  const done = 'Dieser Umsatz ist schon erledigt.'
+
+  it.each([
+    ['is told where it is gone from the list', view([row({ id: 't-2' })]), 'Thomas Berg, '],
+    ['is told at the transaction where it stands there still', view([row({ openCents: 0 })]), ''],
+  ])('%s, from the form and from a proposal', async (_, after, who) => {
+    const user = userEvent.setup()
+    const refusal = () => screen.getAllByRole('alert').map((each) => each.textContent)
+
+    declined = done
+
+    for (const byHand of [true, false]) {
+      answers.set('/bank?show=open&page=0', view([row()]))
+      shown()
+
+      if (byHand) {
+        await user.click(await screen.findByRole('button', { name: 'Von Hand buchen' }))
+
+        const dialog = within(screen.getByRole('dialog'))
+
+        await user.type(dialog.getByLabelText(/^Konto/), '4970')
+        await user.type(dialog.getByLabelText(/^Text/), 'Gebühr')
+      } else {
+        await screen.findByRole('button', { name: 'Buchen' })
+      }
+
+      answers.set('/bank?show=open&page=0', after)
+      await user.click(
+        byHand
+          ? within(screen.getByRole('dialog')).getByRole('button', { name: 'Buchen' })
+          : screen.getByRole('button', { name: 'Buchen' }),
+      )
+      await waitFor(() => {
+        expect(screen.queryByRole('dialog')).toBeNull()
+        expect(refusal()).toEqual([expect.stringMatching(new RegExp(`^${who}.*${done}$`))])
+      })
+      expect(refusal()[0]?.startsWith(done)).toBe(who === '')
+
+      // Of another list it says nothing.
+      if (who !== '') {
+        await user.click(screen.getByRole('button', { name: /^Offen/ }))
+        expect(screen.queryByRole('alert')).toBeNull()
+      }
+
+      cleanup()
+    }
   })
 })
 

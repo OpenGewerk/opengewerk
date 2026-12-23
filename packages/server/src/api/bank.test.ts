@@ -906,6 +906,15 @@ describe('money that went out', () => {
       text: 'Nein',
     })
 
+    // Longer than a booking or a rule takes: said, and nothing booked.
+    for (const length of [61, 201]) {
+      await call('post', `/bank/transactions/${row.id}/booking`, 422, {
+        account: '4970',
+        text: 'K'.repeat(length),
+        remember: 'Kontoführung',
+      })
+    }
+
     for (const remember of ['ab', '']) {
       await call('post', `/bank/transactions/${row.id}/booking`, 422, {
         account: '4970',
