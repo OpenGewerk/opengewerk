@@ -95,6 +95,10 @@ async function recorded(
     await client.query('commit')
 
     return String(rows[0]?.id)
+  } catch (error) {
+    await client.query('rollback')
+
+    throw error
   } finally {
     client.release()
   }

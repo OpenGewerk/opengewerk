@@ -74,7 +74,7 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   der Zeiterfassung gehen sie nicht hervor. Ob ein Tag Feiertag ist, sagt das Bundesland des Objekts; ein gewöhnlicher
   Sonntag bleibt auch in Hessen ein Sonntag. Je Person steht
   unter „Lohnabrechnung“, ob der Betrieb ihre erste Tätigkeitsstätte ist, vorbelegt mit Ja; dann zählt die Zeit dort
-  nicht als Abwesenheit, samt einer Pause direkt davor oder danach. Die Auslöse ohne Übernachtung gibt es wie die Pauschale erst ab mehr als acht Stunden
+  nicht als Abwesenheit, samt einer Pause direkt davor, danach oder darum herum. Die Auslöse ohne Übernachtung gibt es wie die Pauschale erst ab mehr als acht Stunden
   auswärts, und fällt ein Feiertag auf einen Sonntag, zählt der höhere der beiden Zuschläge. Ob es am 24. und am 31. Dezember ab 14 Uhr
   den Satz für Weihnachten und für Feiertage gibt, sagt der Betrieb mit einem Häkchen, denn Feiertage sind beide nicht. Ein übergebener Monat behält die Angabe von seiner Übergabe, wie das Gehalt. Eine Schicht über Mitternacht zählt für die drei Tage in der Woche an einem Ort an beiden
   Tagen. Für die Pauschale zählt sie ohne Übernachtung an dem Tag, auf den der größere Teil fällt; hat der andere Tag
@@ -443,8 +443,8 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 - Das Änderungsprotokoll nennt bei Einträgen, die zu einer Mitarbeiterakte gehören, jetzt auch die Person (#1382), etwa
   „01.08.2026, Jonas Monteur“: bei Abwesenheiten, Arbeitszeiten, Qualifikationen, Urlaubstagen, Übernachtungen,
-  Auszahlungen und den Angaben für die Lohnabrechnung. Bisher stand dort nur der Tag, der Monat oder die Art. Ist etwas
-  inzwischen entfernt, nennen es die Zeilen „Angelegt“ und „Entfernt“ mit der Person, eine Änderung dazwischen nicht.
+  Auszahlungen und den Angaben für die Lohnabrechnung. Bisher stand dort nur der Tag, der Monat oder die Art. Was
+  inzwischen entfernt ist, steht jetzt auch in den Änderungen davor mit seinem letzten Namen statt „ohne Bezeichnung“.
   Warum: Wer nach dem Weg zurück auf eine Sicherung wiederholt, was seitdem geschah, muss sehen, für wen es galt.
 - Überschneiden sich zwei Zeiteinträge einer Person, zählt die gemeinsame Zeit im Zeitkonto, in der Tagessumme und am
   Auftrag nur noch einmal (#1379). Sie gehört zu dem Eintrag, der später begonnen hat, bei Arbeit und Fahrt zur

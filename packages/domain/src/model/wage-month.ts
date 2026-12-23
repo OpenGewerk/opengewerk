@@ -889,9 +889,10 @@ function countedDays(
  * EStG, set for each person), the time there is no time away (section 9 (4a)
  * sentence 3): an entry without a job that is no journey, before the first
  * job or journey of a stretch, after the last, and in between. A break names
- * no job; in between it was at the business where the work right before or after
- * it was. Of times that overlap that is the one that counts (`countedOnce`): the
- * job that goes on, and not the hour at the business in it that is long over.
+ * no job; in between it was at the business where the work right before it, in
+ * it or right after it was. Of times that overlap that is the one that counts
+ * (`countedOnce`): the job that goes on, and not the hour at the business in it
+ * that is long over.
  */
 export function awayDaysOf(
   entries: readonly WageEntry[],
@@ -937,11 +938,19 @@ export function awayDaysOf(
       end: out.reduce((last, entry) => Math.max(last, at(entry.endedAt)), 0),
     }
     const worked = countedOnce(stretch.entries)
-    const besideBusiness = (pause: WageEntry) =>
-      [
-        worked[firstWhere(worked, (piece) => piece.start >= at(pause.startedAt)) - 1],
-        worked[firstWhere(worked, (piece) => piece.end > at(pause.endedAt))],
-      ].some((piece) => piece !== undefined && atBusiness(piece.entry))
+    // How many of the pieces up to each one were at the business, so that a break
+    // asks for all of those beside it at once.
+    let count = 0
+    const atBusinessUpTo = worked.map((piece) => (count += atBusiness(piece.entry) ? 1 : 0))
+    const besideBusiness = (pause: WageEntry) => {
+      const before = firstWhere(worked, (piece) => piece.start >= at(pause.startedAt)) - 1
+      const after = firstWhere(worked, (piece) => piece.end > at(pause.endedAt))
+
+      return (
+        (atBusinessUpTo[Math.min(after, worked.length - 1)] ?? 0) >
+        (atBusinessUpTo[before - 1] ?? 0)
+      )
+    }
     const inside = stretch.entries.filter(
       (entry) =>
         atBusiness(entry) &&
@@ -1018,13 +1027,17 @@ export function awayDaysOf(
     )
   }
 
-  // Away from one midnight to the next is 24 hours, whether or not a night was entered.
+  // Away from one midnight to the next is 24 hours, whether or not a night was entered,
+  // and 24 of the 25 are when the clocks go back, but not with the other at the business.
   const throughout = new Set(
-    parts.flatMap(({ on, meals }) =>
-      meals.get(on) === berlinInstant(addDays(on, 1), 0).getTime() - berlinInstant(on, 0).getTime()
+    parts.flatMap(({ on, meals }) => {
+      const away = meals.get(on) ?? 0
+
+      return away === berlinInstant(addDays(on, 1), 0).getTime() - berlinInstant(on, 0).getTime() ||
+        (away >= 24 * 60 * minuteMs && !backOn.has(on))
         ? [on]
-        : [],
-    ),
+        : []
+    }),
   )
   const mealOn = (on: IsoDate, whole: boolean) =>
     Number(
