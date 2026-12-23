@@ -522,6 +522,24 @@ describe('the days away', () => {
         work(['2026-10-06', '12:30'], ['2026-10-06', '16:15']),
       ]),
     ).toEqual([])
+    // Out of a day recorded at the business the job in it was out there all the same.
+    expect(
+      away([shop('06:00', '18:00'), work(['2026-10-06', '07:00'], ['2026-10-06', '17:00'])]),
+    ).toMatchObject([{ on: '2026-10-06', minutes: 600, allowanceCents: 1_400 }])
+    expect(
+      away([shop('07:00', '17:00'), work(['2026-10-06', '06:00'], ['2026-10-06', '18:00'])]),
+    ).toEqual([])
+    // Nor was anybody back there on a day whose every hour belongs to a job begun since.
+    expect(
+      away(
+        [
+          shop('08:00', '17:00'),
+          work(['2026-10-06', '08:00'], ['2026-10-06', '12:00']),
+          work(['2026-10-06', '12:00'], ['2026-10-06', '18:00']),
+        ],
+        ['2026-10-05', '2026-10-06'],
+      ).map((each) => each.allowanceCents),
+    ).toEqual([1_400, 2_800, 1_400])
     // Back there in the middle of the break, all of it was beside the business, as it
     // would be with a break before and one after.
     const lunches = (...pauses: (readonly [string, string])[]) => [
