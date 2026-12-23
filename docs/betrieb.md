@@ -1176,7 +1176,8 @@ Eine Auszahlung, die schon in der Sicherung steht und seitdem geändert oder auf
 wurde, hat nach dem Weg zurück wieder ihren alten Wert. Auch sie notieren, mit den
 Stunden, die zuletzt galten, bei einer zurückgenommenen also 0, und ob ihr Monat bei der
 Änderung schon übergeben war. Berichtigt wird sie an derselben Stelle, an der eine neue
-wieder hineinkommt.
+wieder hineinkommt. Ging ihr Monat mit anderen Stunden hinaus, gelten bis zu seiner
+erneuten Übergabe diese.
 
 Bis eine Auszahlung wieder eingetragen ist, zeigt das Zeitkonto um diese Stunden zu viel,
 bis eine zurückgenommene wieder auf 0 steht, zu wenig. Ist es dafür zu spät und ging sie

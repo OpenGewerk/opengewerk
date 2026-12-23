@@ -198,4 +198,23 @@ describe('time recorded twice (#1379)', () => {
       }
     }
   })
+
+  it('has them also where the days beside show the least of time without a gap', () => {
+    const on = '2026-07-04' as IsoDate
+    // Whole days, each begun just before one in UTC, and the last ends as the day begins in Germany.
+    const chain = [
+      ['2026-06-30T23:59:40.000Z', '2026-07-01T23:59:40.000Z'],
+      ['2026-07-01T23:59:40.000Z', '2026-07-02T23:59:40.000Z'],
+      ['2026-07-02T23:59:40.000Z', '2026-07-03T22:00:00.000Z'],
+      ['2026-07-03T22:00:00.000Z', '2026-07-03T23:00:10.000Z'],
+    ].map(([startedAt = '', endedAt = '']) => ({ id: startedAt, startedAt, endedAt }))
+    const of = (entries: typeof chain) =>
+      countedOnce(entries)
+        .filter((piece) => berlinDay(piece.entry.startedAt) === on)
+        .reduce((sum, piece) => sum + minutesOfPiece(piece), 0)
+    const near = chain.filter((each) => each.startedAt >= addDays(on, -daysBeside))
+
+    expect(near).toHaveLength(3)
+    expect([of(near), of(chain)]).toEqual([60, 60])
+  })
 })
