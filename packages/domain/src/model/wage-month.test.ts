@@ -495,6 +495,42 @@ describe('the days away', () => {
         work(['2026-10-06', '12:00'], ['2026-10-06', '16:00']),
       ]),
     ).toMatchObject([{ on: '2026-10-06', minutes: 540, allowanceCents: 1_400 }])
+    // Of times that overlap only what somebody was at right before and after it counts:
+    // with a job that goes on, neither an hour at the business in it that is over, nor
+    // one that comes hours later. Each time more than eight hours, and less without the break.
+    const shop = (from: string, until: string) =>
+      work(['2026-10-06', from], ['2026-10-06', until], { jobId: null, siteId: null })
+    const lunch = work(['2026-10-06', '12:00'], ['2026-10-06', '12:30'], pause)
+
+    expect(
+      away([work(['2026-10-06', '07:00'], ['2026-10-06', '16:15']), shop('08:00', '09:00'), lunch]),
+    ).toMatchObject([{ on: '2026-10-06', minutes: 495 }])
+    expect(
+      away([
+        work(['2026-10-06', '08:00'], ['2026-10-06', '16:15']),
+        lunch,
+        shop('16:15', '17:00'),
+        work(['2026-10-06', '17:00'], ['2026-10-06', '17:10']),
+      ]),
+    ).toMatchObject([{ on: '2026-10-06', minutes: 505 }])
+    // The last hour before it was at the business, whatever else was still running.
+    expect(
+      away([
+        work(['2026-10-06', '07:00'], ['2026-10-06', '12:00']),
+        shop('11:00', '12:00'),
+        lunch,
+        work(['2026-10-06', '12:30'], ['2026-10-06', '16:15']),
+      ]),
+    ).toEqual([])
+    // And so the first one after it.
+    expect(
+      away([
+        work(['2026-10-06', '07:00'], ['2026-10-06', '12:00']),
+        lunch,
+        work(['2026-10-06', '12:15'], ['2026-10-06', '16:15']),
+        shop('12:30', '13:30'),
+      ]),
+    ).toEqual([])
     // The journey from the business to the site is away already.
     expect(
       away([

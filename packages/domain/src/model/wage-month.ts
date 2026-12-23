@@ -163,6 +163,25 @@ function coveredBy(spans: readonly Span[]): number {
   return sum
 }
 
+/** Where in a sorted list something begins to hold, which holds for all after it, too. */
+function firstWhere<Each>(all: readonly Each[], holds: (each: Each) => boolean): number {
+  let from = 0
+  let to = all.length
+
+  while (from < to) {
+    const middle = Math.floor((from + to) / 2)
+    const each = all[middle]
+
+    if (each !== undefined && holds(each)) {
+      to = middle
+    } else {
+      from = middle + 1
+    }
+  }
+
+  return from
+}
+
 /**
  * The entries that count, joined where no more than `longestGapMinutes` lies
  * between them, each stretch by when they begin. Nothing limits how many
@@ -870,7 +889,9 @@ function countedDays(
  * EStG, set for each person), the time there is no time away (section 9 (4a)
  * sentence 3): an entry without a job that is no journey, before the first
  * job or journey of a stretch, after the last, and in between. A break names
- * no job; in between it was at the business where the work before or after it was.
+ * no job; in between it was at the business where the work right before or after
+ * it was. Of times that overlap that is the one that counts (`countedOnce`): the
+ * job that goes on, and not the hour at the business in it that is long over.
  */
 export function awayDaysOf(
   entries: readonly WageEntry[],
@@ -915,32 +936,18 @@ export function awayDaysOf(
       start: out.reduce((first, entry) => Math.min(first, at(entry.startedAt)), Infinity),
       end: out.reduce((last, entry) => Math.max(last, at(entry.endedAt)), 0),
     }
-    const worked = stretch.entries.filter((entry) => entry.kind !== 'break')
-    const inside: WageEntry[] = []
-    // How much of the work began before an entry or with it: the next one is the first after.
-    let begun = 0
-
-    for (const entry of stretch.entries) {
-      for (
-        let next = worked[begun];
-        next !== undefined && at(next.startedAt) <= at(entry.startedAt);
-        next = worked[begun]
-      ) {
-        begun += 1
-      }
-
-      const besideBusiness = [worked[begun - 1], worked[begun]].some(
-        (each) => each !== undefined && atBusiness(each),
-      )
-
-      if (
+    const worked = countedOnce(stretch.entries)
+    const besideBusiness = (pause: WageEntry) =>
+      [
+        worked[firstWhere(worked, (piece) => piece.start >= at(pause.startedAt)) - 1],
+        worked[firstWhere(worked, (piece) => piece.end > at(pause.endedAt))],
+      ].some((piece) => piece !== undefined && atBusiness(piece.entry))
+    const inside = stretch.entries.filter(
+      (entry) =>
         atBusiness(entry) &&
-        (entry.kind === 'work' || besideBusiness) &&
-        at(entry.startedAt) < away.end
-      ) {
-        inside.push(entry)
-      }
-    }
+        at(entry.startedAt) < away.end &&
+        (entry.kind !== 'break' || besideBusiness(entry)),
+    )
 
     const shares = daysOf(away).map((on) => {
       const from = berlinInstant(on, 0).getTime()

@@ -630,6 +630,59 @@ describe('what the business pays on top', () => {
     ])
   })
 
+  it('puts the rest of what broke off off no further, whatever is typed once more', async () => {
+    signedInAs(['settings.read', 'settings.write'])
+
+    const kept = (key: string, value: number, validFrom: string) => ({
+      key,
+      value,
+      validFrom,
+      validUntil: null,
+      note: null,
+    })
+    const nights = [kept('wage.night_basis_points', 2_500, '2026-12-01')]
+    const sunday = kept('wage.sunday_basis_points', 5_000, '2026-12-01')
+    const reads = () => {
+      answers.set('/settings/parameters', [...nights, sunday])
+    }
+
+    reads()
+    shown(<WageSupplementsScreen />)
+
+    const user = userEvent.setup()
+    const field = await screen.findByLabelText('Nacht')
+    const save = async (night: string, value: number, from: string, times: number) => {
+      await user.clear(field)
+      await user.type(field, night)
+      nights.push(kept('wage.night_basis_points', value, from))
+      reads()
+      await user.click(screen.getByRole('button', { name: 'Speichern' }))
+      await waitFor(() => {
+        expect(sent('POST')).toHaveLength(times)
+        expect(field).toHaveProperty('disabled', false)
+      })
+    }
+
+    await user.clear(screen.getByLabelText('Sonntag'))
+    await user.type(screen.getByLabelText('Sonntag'), '60')
+    refused.add('wage.sunday_basis_points')
+    await save('30', 3_000, '2026-12-02', 2)
+    await save('35', 3_500, '2026-12-03', 4)
+    refused.clear()
+    await save('40', 4_000, '2026-12-04', 6)
+    expect(screen.getByRole('status').textContent).toBe(
+      'Gespeichert, gilt ab dem 02.12.2026. Was ab dann schon gespeichert war, ändert sich ab dem 04.12.2026.',
+    )
+    expect(sent('POST').map((call) => call.body)).toMatchObject([
+      { key: 'wage.night_basis_points', from: '2026-12-02' },
+      { key: 'wage.sunday_basis_points', from: '2026-12-02' },
+      { key: 'wage.night_basis_points', from: '2026-12-03' },
+      { key: 'wage.sunday_basis_points', from: '2026-12-02' },
+      { key: 'wage.night_basis_points', from: '2026-12-04' },
+      { key: 'wage.sunday_basis_points', from: '2026-12-02' },
+    ])
+  })
+
   it('goes on from no later day where nothing was kept from it', async () => {
     signedInAs(['settings.read', 'settings.write'])
     answers.set(
