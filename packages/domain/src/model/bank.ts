@@ -975,8 +975,13 @@ function recordedFor(
       : proposed(each, `${fits(each)}, ${amongSeveral}`, false)
   }
   const put = (each: Booked) => {
-    // A batch has several parts, of which what one invoice was paid with is not the whole.
-    if (ofSeveral && new Set(each.numbers.map(letters)).size < 2) {
+    // A batch has several parts, of which what one invoice was paid with is not the whole,
+    // nor for certain what paid others than the bank names.
+    if (
+      ofSeveral &&
+      (new Set(each.numbers.map(letters)).size < 2 ||
+        !each.numbers.every((number) => meant.has(number)))
+    ) {
       several.push(
         proposed(each, `${fits(each)}, aber es ist eine Sammelbuchung, bitte prüfen`, false),
       )

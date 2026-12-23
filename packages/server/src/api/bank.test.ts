@@ -1275,6 +1275,7 @@ describe('money that went out', () => {
     await send([{ on: '2026-11-21', cents: -23_800, name: 'Müller', purpose: 'Sammelzahlung' }])
 
     const row = await about('Sammelzahlung')
+    const before = await balance('1200')
     const paying = await admin.connect()
 
     try {
@@ -1297,6 +1298,15 @@ describe('money that went out', () => {
     } finally {
       await paying.query('rollback')
       paying.release()
+    }
+
+    expect((await about('Sammelzahlung')).openCents).toBe(0)
+    expect(await balance('1200')).toBe(before - 23_800)
+
+    for (const id of [first, second]) {
+      expect(await call('get', `/incoming-invoices/${id}`, 200, {}, owner)).toMatchObject({
+        openCents: 0,
+      })
     }
   })
 

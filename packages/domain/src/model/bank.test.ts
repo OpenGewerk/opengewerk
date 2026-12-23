@@ -682,12 +682,18 @@ describe('money that came in', () => {
       ['receivables', true],
       ['account', true],
     ])
-    // Several invoices paid in one, and all of it booked by hand, may be the whole.
+    // Of several invoices paid in one the bank names not each, or none.
+    const more = { numbers: ['RE-2026-0042', 'RE-2026-0043'] }
+
+    expect(told('Sammelbuchung: RE-2026-0042; Danke', more)).toEqual(asks)
+    expect(told('Sammelbuchung: Danke; Danke', more, 'Thomas Berg')).toEqual(asks)
     expect(
       told('Sammelbuchung: RE-2026-0042; RE-2026-0043', {
-        numbers: ['RE-2026-0042', 'RE-2026-0043'],
+        numbers: [...more.numbers, 'RE-2026-0044'],
       }),
-    ).toEqual([[true, fits]])
+    ).toEqual(asks)
+    // Several invoices paid in one, and all of it booked by hand, may be the whole.
+    expect(told('Sammelbuchung: RE-2026-0042; RE-2026-0043', more)).toEqual([[true, fits]])
     expect(
       told('Sammelbuchung: Danke; Danke', { kind: 'entry', partner: null, partnerName: null }),
     ).toEqual([[true, fits]])
