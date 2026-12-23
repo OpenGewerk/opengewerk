@@ -522,6 +522,17 @@ describe('the days away', () => {
         work(['2026-10-06', '12:30'], ['2026-10-06', '16:15']),
       ]),
     ).toEqual([])
+    // Back there in the middle of the break, all of it was beside the business, as it
+    // would be with a break before and one after.
+    const lunches = (...pauses: (readonly [string, string])[]) => [
+      work(['2026-10-06', '07:00'], ['2026-10-06', '12:00']),
+      ...pauses.map(([from, until]) => work(['2026-10-06', from], ['2026-10-06', until], pause)),
+      shop('12:15', '12:30'),
+      work(['2026-10-06', '13:00'], ['2026-10-06', '16:00']),
+    ]
+
+    expect(away(lunches(['12:00', '13:00']))).toEqual([])
+    expect(away(lunches(['12:00', '12:15'], ['12:30', '13:00']))).toEqual([])
     // And so the first one after it.
     expect(
       away([
@@ -694,13 +705,36 @@ describe('the days away', () => {
       ['2026-10-06', 1_400],
       ['2026-10-07', 2_800],
     ])
-    // The day the clocks go back has 25 hours, and 24 of them are not all of it.
+    // The day the clocks go forward is a whole one with its 23 hours.
+    expect(
+      awayDaysOf(
+        [work(['2026-03-28', '18:00'], ['2026-03-30', '06:00'])],
+        new Set(),
+        [],
+        { from: day('2026-03-01'), to: day('2026-03-31') },
+        () => none,
+        shippedRules,
+        true,
+      ),
+    ).toMatchObject([{ on: '2026-03-29', allowanceCents: 2_800 }])
+    // The day they go back has 25, and 24 of them are enough.
     expect(allowed([], [], work(['2026-10-24', '18:00'], ['2026-10-26', '06:00']))).toEqual([
       ['2026-10-25', 2_800],
     ])
     expect(allowed([], [], work(['2026-10-25', '01:00'], ['2026-10-26', '00:00']))).toEqual([
+      ['2026-10-25', 2_800],
+    ])
+    expect(allowed([], [], work(['2026-10-25', '01:15'], ['2026-10-26', '00:00']))).toEqual([
       ['2026-10-25', 1_400],
     ])
+    expect(
+      allowed(
+        [],
+        [],
+        work(['2026-10-25', '00:00'], ['2026-10-25', '01:00'], { jobId: null }),
+        work(['2026-10-25', '01:00'], ['2026-10-26', '00:00']),
+      ),
+    ).toEqual([['2026-10-25', 1_400]])
     // Nor has a shift over midnight that ends before its 24 hours are full.
     expect(allowed([], [], work(['2026-10-06', '06:00'], ['2026-10-07', '05:30']))).toEqual([
       ['2026-10-06', 1_400],
