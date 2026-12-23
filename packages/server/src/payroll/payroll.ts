@@ -676,7 +676,8 @@ interface Worked {
  * with them went out with none, and is named; an entry put right is as old as
  * the first one it stands for. That handover may be of a later month: they go
  * out one after the other, and each tells what changed in those before it, for
- * as long as a change is told at all.
+ * as long as a change is told at all. It need not have a line for this one:
+ * the hours of somebody paid by the month are none.
  */
 async function timeWithoutFile(
   tx: TenantTransaction,

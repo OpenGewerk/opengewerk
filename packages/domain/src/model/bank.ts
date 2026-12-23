@@ -816,16 +816,12 @@ function recordedTogether(
   return [...byPartner.values()].flatMap((some) => {
     const all = some.toSorted((left, right) => awayFrom(left) - awayFrom(right))
     const named = all.filter(isNamed)
-    const tried = new Set([...new Set([...named, ...all])].slice(0, mostPutTogether))
+    // With the ones the bank names first, before there are more ways than are looked at.
+    const tried = [...new Set([...named, ...all])].slice(0, mostPutTogether)
     const ways = isAll(named)
       ? [named]
       : [
-          ...(all.some(isOfNamed)
-            ? waysTo(
-                amountCents,
-                all.filter((each) => tried.has(each)),
-              )
-            : []),
+          ...(all.some(isOfNamed) ? waysTo(amountCents, tried) : []),
           // Of more than are put together in every way at least these.
           ...[...new Set(all.map(({ on }) => on))].map((day) => all.filter(({ on }) => on === day)),
           all,
@@ -843,7 +839,7 @@ function recordedTogether(
       .flatMap((way) => {
         const parts = some.filter((each) => way.includes(each))
         // Of the day of the bank only where all of them are of it.
-        const farthest = way.at(-1)
+        const farthest = all.findLast((each) => way.includes(each))
 
         return farthest === undefined
           ? []

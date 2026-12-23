@@ -1366,6 +1366,21 @@ describe('what is booked already', () => {
         'account',
       ])
 
+      // The one the bank names also where the others alone are more ways than are looked at.
+      expect(
+        found(
+          'RG-1001',
+          'Kabel Nord',
+          part('p-1', 9_000),
+          ...Array.from({ length: 11 }, (_, index) =>
+            part(`q-${String(index)}`, index === 10 ? 1_000 : 2_000, {
+              ...onAccount,
+              on: day('2026-11-20'),
+            }),
+          ),
+        )[0],
+      ).toEqual(['p-1+q-10', false, partly])
+
       // As many as nobody could try all of.
       const many = Array.from({ length: 40 }, (_, index) =>
         part(`p-${String(index)}`, 1_000, { on: day(index < 11 ? '2026-11-19' : '2026-11-18') }),
