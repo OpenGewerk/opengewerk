@@ -193,7 +193,7 @@ export class BankController {
   @HttpCode(204)
   @RequiresPermission('journal.write')
   forget(@CurrentIdentity() identity: RequestIdentity, @Param('id') id: string) {
-    return this.change(identity, (tx) => removeRule(tx, id))
+    return this.change(identity, (tx) => removeRule(tx, identity.tenantId, id))
   }
 
   private async change(

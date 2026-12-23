@@ -1234,7 +1234,16 @@ describe('money that went out', () => {
     expect((await about('DEZEMBER')).proposals).toMatchObject([{ account: '1890' }])
 
     for (const { id } of rules) {
-      await call('delete', `/bank/rules/${id}`, 204)
+      // Also where somebody says it anew at the same moment.
+      const gone = await whileHeld(
+        () =>
+          request(app.getHttpServer())
+            .delete(`/bank/rules/${id}`)
+            .set('x-test-identity', bookkeeping),
+        (holder) => holder.query("update bank_rules set text = 'Neu' where id = $1", [id]),
+      )
+
+      expect([gone.status, gone.body]).toEqual([204, {}])
     }
 
     expect((await about('DEZEMBER')).proposals).toEqual([])

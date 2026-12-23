@@ -636,6 +636,19 @@ describe('money that came in', () => {
     // On account, by the name alone.
     expect(told('Sammelbuchung: Danke; Danke', {}, 'Thomas Berg')).toEqual(asks)
     expect(told('RE-2026-0042; Danke', one)).toEqual([[true, fits]])
+    // It stays before what would book the money anew, and before cash.
+    expect(
+      bankProposals(came(10_000, 'Sammelbuchung: RE-2026-0042; RE-2026-0043', 'Thomas Berg'), {
+        ...nothing,
+        receivables: [receivable('RE-2026-0042', 5_000), receivable('RE-2026-0043', 5_000)],
+        recorded: [recorded('p-1')],
+        cash: [{ id: 'k-1', number: 1, on: day('2026-11-20'), amountCents: 10_000 }],
+      }).map((each) => [each.kind, each.exact]),
+    ).toEqual([
+      ['recorded', false],
+      ['receivables', true],
+      ['account', true],
+    ])
     // Several invoices paid in one, and all of it booked by hand, may be the whole.
     expect(
       told('Sammelbuchung: RE-2026-0042; RE-2026-0043', {

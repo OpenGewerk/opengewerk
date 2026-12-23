@@ -1528,13 +1528,21 @@ describe('the hours', () => {
 
     expect((await of.month('2026-10')).unfiled).toEqual([])
     await of.fileGone()
-    expect((await of.month('2026-10')).unfiled).toEqual([{ name: 'Jonas Monteur', minutes: 120 }])
+
+    const sent = await of.month('2026-10')
+
+    expect(sent.unfiled).toEqual([{ name: 'Jonas Monteur', minutes: 120 }])
     // Put right since: what went out stays so, and what came late does, too.
     const again = await of.worked('2026-10-06 09:00', '2026-10-06 17:00', null, first)
 
     await of.worked('2026-10-06 07:00', '2026-10-06 15:00', null, again)
     await of.worked('2026-10-21 08:00', '2026-10-21 11:00', null, late)
-    expect((await of.month('2026-10')).unfiled).toEqual([{ name: 'Jonas Monteur', minutes: 180 }])
+
+    const now = await of.month('2026-10')
+
+    expect(now.unfiled).toEqual([{ name: 'Jonas Monteur', minutes: 180 }])
+    // What went out stands as it was.
+    expect(now.people).toEqual(sent.people)
   })
 
   it('from after the last day take none from the shift that ran into it', async () => {

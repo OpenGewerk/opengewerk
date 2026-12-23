@@ -755,7 +755,7 @@ function recordedFor(
       ? 'Schon gebucht, Betrag und Tag passen'
       : 'Schon gebucht, Betrag passt, durch ein Storno neu erfasst'
   const certain: BankProposal[] = []
-  /** Booked already for certain, and only which of them it is stays open. */
+  /** Booked already as far as the bank tells, and only which of them, or whether it is all of it, stays open. */
   const several: BankProposal[] = []
   const byHand: BankProposal[] = []
   /** Of somebody the bank names, by name or by number, and something about it does not fit. */
@@ -792,7 +792,7 @@ function recordedFor(
   const put = (each: RecordedOnBank) => {
     // A batch has several parts, of which what one invoice was paid with is not the whole.
     if (ofSeveral && each.numbers.length < 2) {
-      doubted.push(
+      several.push(
         proposed(each, `${fits(each)}, aber es ist eine Sammelbuchung, bitte prüfen`, false),
       )
 

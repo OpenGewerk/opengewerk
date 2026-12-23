@@ -1144,8 +1144,14 @@ export async function setIgnored(
   }
 }
 
-export async function removeRule(tx: TenantTransaction, id: string): Promise<void> {
+export async function removeRule(
+  tx: TenantTransaction,
+  tenantId: TenantId,
+  id: string,
+): Promise<void> {
   if (isUuid(id)) {
+    // Before the rule itself, as who says it anew holds both the same way.
+    await lockFileNaming(tx, tenantId)
     await tx.delete(bankRules).where(eq(bankRules.id, id as never))
   }
 }
