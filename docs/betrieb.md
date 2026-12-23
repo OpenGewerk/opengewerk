@@ -1186,16 +1186,18 @@ OpenGewerk wieder den Stand, gegen den es Nachträge rechnet.
 
 Lehnt OpenGewerk dabei einen Schritt ab, etwa weil es für eine Auszahlung, eine Übergabe
 oder ihr Zurücknehmen inzwischen zu spät ist, den Unterschied außerhalb von OpenGewerk
-festhalten und mit der Kanzlei klären, bevor es weitergeht.
+festhalten und mit der Kanzlei klären, bevor es weitergeht. Lehnt es das Zurücknehmen eines
+Monats ab, seine Auszahlungen danach nicht noch einmal eintragen: Sie gingen sonst ein
+zweites Mal hinaus.
 
 Drei Dinge lassen sich so nicht nachholen: eine vereinbarte Arbeitszeit, deren Beginn
 schon vorbei ist, denn OpenGewerk nimmt sie nur ab dem heutigen Tag an; Lohnzuschläge für
-Monate vor dem letzten, denn zum ersten Mal gespeichert gelten sie erst ab diesem; und ein
-Monat vor dem Januar des letzten Jahres, denn der geht nicht mehr hinaus. Eine Ausnahme
-ist die erste Arbeitszeit, die mit einer neuen Mitarbeiterakte angelegt wird: Sie darf
-früher beginnen, dafür „Gültig ab“ gleich auf den alten Tag setzen. Je eher das
-nächste Update kommt, desto weniger ist davon betroffen. Für einen übergebenen Monat,
-den es trifft, gilt die gespeicherte Datei, und OpenGewerk rechnet seine Nachträge
+vergangene Monate, denn eine Änderung gilt erst ab dem laufenden, nur beim ersten Speichern
+schon ab dem letzten; und ein Monat vor dem Januar des letzten Jahres, denn der geht nicht
+mehr hinaus. Eine Ausnahme ist die erste Arbeitszeit, die mit einer neuen Mitarbeiterakte
+angelegt wird: Sie darf früher beginnen, dafür „Gültig ab“ gleich auf den alten Tag setzen.
+Je eher das nächste Update kommt, desto weniger ist davon betroffen. Für einen übergebenen
+Monat, den es trifft, gilt die gespeicherte Datei, und OpenGewerk rechnet seine Nachträge
 falsch oder gar nicht: Was sich an ihm noch ändert, gehört unmittelbar an die Kanzlei.
 
 Nach der letzten erneuten Übergabe, und bevor etwas Neues eingetragen wird, die neuen
