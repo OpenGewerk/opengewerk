@@ -523,6 +523,10 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   Wartungsvertrags. Bisher fand das Löschen beides nur, solange es noch als Datensatz da war, und wer das
   Änderungsprotokoll lesen darf, konnte darin weiter über den Kunden lesen. Hat ein Betrieb schon Kunden gelöscht, zeigen
   die Einstellungen zum Datenschutz, was davon übrig ist, und wer den Betrieb führt, schwärzt es dort mit einem Knopf.
+- Ein von Hand gelöschter Lead steht jetzt ebenfalls unter diesen Resten (GHSA-r5rr-r595-rxq3). Bisher blieben Name,
+  Anliegen und Kontaktdaten ohne Frist im Änderungsprotokoll, denn geschwärzt wurde nur ein Lead, den das Löschkonzept
+  gelöscht hat. Das Büro darf Leads löschen, schwärzen darf nur, wer den Betrieb führt; deshalb geschieht es nicht von
+  selbst. Auch früher von Hand gelöschte Leads stehen dort.
 - Das PDF der technischen und organisatorischen Maßnahmen liest die Angaben der Instanz jetzt, bevor es die des Betriebs
   liest (GHSA-3f5j-j523-m729). Bisher brauchte ein Abruf zwei Verbindungen zur Datenbank zugleich, und viele Abrufe im
   selben Moment konnten die Instanz für alle Betriebe aufhalten. Abrufen kann es nur, wer die Einstellungen lesen darf.

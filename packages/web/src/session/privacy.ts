@@ -36,10 +36,10 @@ export interface PrivacyOverview {
 
 export interface UnfinishedErasure {
   readonly id: string
-  readonly kind: 'customer' | 'site'
+  readonly kind: 'customer' | 'site' | 'prospect'
   readonly label: string
   readonly erasedAt: string
-  /** Mails in the outbox, and records removed before that the change log still tells of. */
+  /** Mails in the outbox, and records removed by hand that the change log still tells of. */
   readonly mails: number
   readonly records: number
 }

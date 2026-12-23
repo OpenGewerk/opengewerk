@@ -524,6 +524,64 @@ describe('deleting what is due (#317)', () => {
   })
 })
 
+describe('a lead deleted by hand', () => {
+  const unfinished = async () =>
+    (
+      (await http().get('/privacy').set('x-test-identity', owner).expect(200)).body as {
+        unfinished: { id: string; kind: string; label: string; mails: number; records: number }[]
+      }
+    ).unfinished.map(({ id, kind, label, mails, records }) => ({ id, kind, label, mails, records }))
+  const logged = async (words: string) =>
+    (
+      await admin.query(
+        `select 1 from audit_entries where table_name = 'prospects'
+            and (old_value like $1 or new_value like $1)`,
+        [`%${words}%`],
+      )
+    ).rowCount
+
+  it('is left in the change log until whoever leads blacks it out', async () => {
+    await http().post('/privacy/unfinished-erasures').set('x-test-identity', owner).expect(201)
+
+    const mine = await lead({ name: 'Hanna Sperling', email: 'hanna@sperling.example' })
+    const kept = await lead({ name: 'Ottokar Bleibt' })
+
+    // Deleted by the office, which may not black out and is told that it is left.
+    await http().delete(`/prospects/${mine}`).set('x-test-identity', office).expect(200)
+    expect(await unfinished()).toEqual([
+      { id: mine, kind: 'prospect', label: 'Lead', mails: 0, records: 1 },
+    ])
+    expect(await logged('perling')).toBeGreaterThan(0)
+    await http().post('/privacy/unfinished-erasures').set('x-test-identity', office).expect(403)
+
+    const done = await http()
+      .post('/privacy/unfinished-erasures')
+      .set('x-test-identity', owner)
+      .expect(201)
+
+    expect(done.body).toEqual({ emptied: 0, records: 1 })
+    expect(await unfinished()).toEqual([])
+    expect(await logged('perling')).toBe(0)
+    expect(
+      (
+        await admin.query(
+          `select distinct r.reason, r.redacted_by from audit_redactions r
+             join audit_entries a on a.id = r.entry_id where a.record_id = $1`,
+          [mine],
+        )
+      ).rows,
+    ).toEqual([
+      {
+        reason: 'Gelöscht nach dem Löschkonzept: ein Lead, der nie Kunde wurde.',
+        redacted_by: 'lena',
+      },
+    ])
+    // One that is still there keeps what the log says of it.
+    expect(await logged('Ottokar Bleibt')).toBeGreaterThan(0)
+    expect(await prospectExists(kept)).toBe(true)
+  })
+})
+
 describe('deleting by itself (#317)', () => {
   it('deletes in the name of who switched it on, what is due already included', async () => {
     await runDeadlinesOf({ database }, north, morning)
