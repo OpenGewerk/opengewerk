@@ -856,6 +856,44 @@ describe('overtime', () => {
     })
   })
 
+  it('shows what stands also where it was set and set back meanwhile', async () => {
+    const stands = (payoutVersion: number) => {
+      answers.set('/payroll/months/2026-11', {
+        ...open,
+        people: open.people.map((each) => ({ ...each, payoutMinutes: 90, payoutVersion })),
+      })
+    }
+
+    stands(3)
+    shown(<PayrollPanel month="2026-11" />)
+
+    const user = userEvent.setup()
+    const field = await screen.findByLabelText('Überstunden von Jonas Monteur auszahlen')
+    const enter = async (text: string) => {
+      await user.clear(field)
+      await user.type(field, text)
+      await user.click(screen.getByRole('button', { name: 'Übernehmen' }))
+    }
+
+    // What nobody could read is gone with the field, and with it what was said of it.
+    await enter('viel')
+    expect((await screen.findByRole('alert')).textContent).toContain('Bitte Stunden eintragen')
+    stands(5)
+    await act(() => client.invalidateQueries())
+    await waitFor(() => {
+      expect(field).toHaveProperty('value', '1:30')
+    })
+    expect(screen.queryByRole('alert')).toBeNull()
+    // Kept, and set back by somebody else before the month is read anew.
+    stands(7)
+    await enter('4')
+    await waitFor(() => {
+      expect(field).toHaveProperty('disabled', false)
+    })
+    expect(field).toHaveProperty('value', '1:30')
+    expect(sent().map((call) => call.body)).toEqual([{ minutes: 240, seen: 5, exportedAt: null }])
+  })
+
   it('drops what was typed into a month handed over meanwhile, which it was not meant for', async () => {
     const people = open.people.map((each) => ({ ...each, payoutMinutes: 90, payoutVersion: 3 }))
 
