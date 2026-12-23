@@ -186,6 +186,28 @@ describe('a setting a business makes', () => {
       'Für den Sonntagszuschlag gilt bereits ein Wert ab 01.03.2033.',
     )
     expect(await kept()).toEqual(both)
+
+    // Two at once on the same one, alone and together with another: one is kept, the other
+    // told so, and neither waits for the other until the database breaks it off.
+    for (const from of ['2034-01-01', '2034-02-01', '2034-03-01', '2034-04-01', '2034-05-01']) {
+      const answers = await Promise.all([
+        // The one both set comes last, with the log of the tenant held since the first.
+        together([
+          { ...night, from },
+          { ...night, key: 'wage.night_late_basis_points', from },
+          { ...night, key: 'wage.holiday_basis_points', from },
+          { ...night, key: 'wage.high_holiday_basis_points', from },
+          { ...night, key: 'wage.emergency_basis_points', from },
+          { ...sunday, from },
+        ]),
+        http()
+          .post('/settings/parameters')
+          .set('x-test-identity', owner())
+          .send({ ...sunday, from }),
+      ])
+
+      expect(answers.map(({ status }) => status).toSorted()).toEqual([201, 400])
+    }
   })
 
   it('sets together only what belongs together, and by the owner alone', async () => {

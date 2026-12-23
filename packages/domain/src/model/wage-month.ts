@@ -908,14 +908,9 @@ export function awayDaysOf(
   // On a day somebody was at the business nobody is away for 24 hours, also
   // between two nights (section 9 (4a) sentence 3 no. 1 EStG).
   const backOn = new Set(
-    effectiveEntries(entries)
-      .filter((entry) => atBusiness(entry) && entry.kind !== 'break')
-      .flatMap((entry) =>
-        daysOf({
-          start: new Date(entry.startedAt).getTime(),
-          end: new Date(entry.endedAt).getTime(),
-        }),
-      ),
+    countedOnce(effectiveEntries(entries))
+      .filter((piece) => atBusiness(piece.entry))
+      .flatMap(daysOf),
   )
 
   const at = (when: Date | string) => new Date(when).getTime()
@@ -951,12 +946,12 @@ export function awayDaysOf(
         (atBusinessUpTo[before - 1] ?? 0)
       )
     }
-    const inside = stretch.entries.filter(
-      (entry) =>
-        atBusiness(entry) &&
-        at(entry.startedAt) < away.end &&
-        (entry.kind !== 'break' || besideBusiness(entry)),
-    )
+    const inside: readonly Span[] = [
+      ...worked.filter((piece) => atBusiness(piece.entry)),
+      ...stretch.entries
+        .filter((entry) => entry.kind === 'break' && atBusiness(entry) && besideBusiness(entry))
+        .map((entry) => ({ start: at(entry.startedAt), end: at(entry.endedAt) })),
+    ].filter(({ start }) => start < away.end)
 
     const shares = daysOf(away).map((on) => {
       const from = berlinInstant(on, 0).getTime()
@@ -966,11 +961,8 @@ export function awayDaysOf(
 
         return { start: begins, end: Math.max(begins, Math.min(end, until)) }
       }
-      const there = inside.map((entry) =>
-        within({
-          start: Math.max(at(entry.startedAt), away.start),
-          end: Math.min(at(entry.endedAt), away.end),
-        }),
+      const there = inside.map(({ start, end }) =>
+        within({ start: Math.max(start, away.start), end: Math.min(end, away.end) }),
       )
 
       return { on, within, there, gone: coveredBy([within(away)]) - coveredBy(there) }

@@ -7,6 +7,7 @@ import {
   tenantParameterKeys,
 } from '@opengewerk/domain'
 import { Database, ParameterError, type TenantTransaction } from '@opengewerk/platform-server'
+import { sql } from 'drizzle-orm'
 
 import { parameterAt, parameterHistory, setParameter } from '../database/parameters.js'
 import { SellingPrices } from '../pricing/selling-prices.js'
@@ -22,8 +23,11 @@ import { CurrentIdentity, type RequestIdentity } from './identity.js'
 /** The settings of the VAT return, which a filing reads under one lock. */
 const ofVatReturn = tenantParameterKeys.filter((key) => key.startsWith('vat_return.'))
 
-/** What is set in one go, each of them by itself: the VAT return, and what is paid on top of the wage. */
-const setTogether = [ofVatReturn, tenantParameterKeys.filter((key) => key.startsWith('wage.'))]
+/** What is paid on top of the wage (#347), which is one form. */
+const ofWages = tenantParameterKeys.filter((key) => key.startsWith('wage.'))
+
+/** What is set in one go, each of them by itself. */
+const setTogether = [ofVatReturn, ofWages]
 
 function asKey(value: unknown): TenantParameterKey {
   if (typeof value !== 'string' || !(tenantParameterKeys as readonly string[]).includes(value)) {
@@ -83,6 +87,16 @@ async function setOfVatReturn(tx: TenantTransaction, tenantId: TenantId, wanted:
   }
 
   return setParameter(tx, tenantId, wanted)
+}
+
+/**
+ * One change of what is paid on top of the wage after the other: two at once on the same
+ * setting, one of them with others beside it, would wait for each other and break off.
+ */
+async function lockWageSettings(tx: TenantTransaction, tenantId: TenantId): Promise<void> {
+  await tx.execute(
+    sql`select pg_advisory_xact_lock(hashtextextended(${`wage-settings:${tenantId}`}, 0))`,
+  )
 }
 
 /** A refusal of the store, said to whoever asked. */
@@ -155,6 +169,10 @@ export class SettingsController {
           return await setOfVatReturn(tx, identity.tenantId, wanted)
         }
 
+        if (ofWages.includes(key)) {
+          await lockWageSettings(tx, identity.tenantId)
+        }
+
         // First, before the setting is written and logged (`request`).
         if (markup) {
           await this.sellingPrices.request(tx, {
@@ -223,9 +241,7 @@ export class SettingsController {
 
     try {
       return await this.database.forTenant(identity, async (tx) => {
-        if (group === ofVatReturn) {
-          await lockVatSettings(tx, identity.tenantId)
-        }
+        await (group === ofVatReturn ? lockVatSettings : lockWageSettings)(tx, identity.tenantId)
 
         const stored = []
 
