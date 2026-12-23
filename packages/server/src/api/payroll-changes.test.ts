@@ -1517,16 +1517,24 @@ describe('the hours', () => {
 
   it('of a file deleted since are named where they came after the last handover with it', async () => {
     const of = await business()
+    const first = await of.worked('2026-10-06 08:00', '2026-10-06 16:00')
 
-    await of.worked('2026-10-06 08:00', '2026-10-06 16:00')
     await of.out('2026-10')
     // Told with the next month, which goes out with the file.
     await of.worked('2026-10-20 08:00', '2026-10-20 11:00')
     await of.out('2026-11')
-    await of.worked('2026-10-21 08:00', '2026-10-21 10:00')
+
+    const late = await of.worked('2026-10-21 08:00', '2026-10-21 10:00')
+
     expect((await of.month('2026-10')).unfiled).toEqual([])
     await of.fileGone()
     expect((await of.month('2026-10')).unfiled).toEqual([{ name: 'Jonas Monteur', minutes: 120 }])
+    // Put right since: what went out stays so, and what came late does, too.
+    const again = await of.worked('2026-10-06 09:00', '2026-10-06 17:00', null, first)
+
+    await of.worked('2026-10-06 07:00', '2026-10-06 15:00', null, again)
+    await of.worked('2026-10-21 08:00', '2026-10-21 11:00', null, late)
+    expect((await of.month('2026-10')).unfiled).toEqual([{ name: 'Jonas Monteur', minutes: 180 }])
   })
 
   it('from after the last day take none from the shift that ran into it', async () => {

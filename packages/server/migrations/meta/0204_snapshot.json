@@ -18074,8 +18074,8 @@
               "nulls": "last"
             },
             {
-              "expression": "contains",
-              "isExpression": false,
+              "expression": "lower(\"contains\")",
+              "isExpression": true,
               "asc": true,
               "nulls": "last"
             }

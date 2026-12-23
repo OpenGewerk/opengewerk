@@ -742,6 +742,7 @@ function recordedFor(
   named: ReadonlySet<string>,
   /** Whose invoices the bank names, open or paid, whatever their amount and day. */
   whose: ReadonlySet<string>,
+  ofSeveral: boolean,
 ) {
   const text = writtenOn(transaction)
   const proposed = (
@@ -788,7 +789,20 @@ function recordedFor(
       ? proposed(each, fits(each), true)
       : proposed(each, `${fits(each)}, ${amongSeveral}`, false)
   }
-  const put = (proposal: BankProposal) => (proposal.exact ? certain : several).push(proposal)
+  const put = (each: RecordedOnBank) => {
+    // A batch has several parts, of which what one invoice was paid with is not the whole.
+    if (ofSeveral && each.numbers.length < 2) {
+      doubted.push(
+        proposed(each, `${fits(each)}, aber es ist eine Sammelbuchung, bitte prüfen`, false),
+      )
+
+      return
+    }
+
+    const proposal = fitting(each)
+
+    ;(proposal.exact ? certain : several).push(proposal)
+  }
   const beside = ({ partner }: RecordedOnBank) =>
     partner !== null && (named.has(partner) || whose.has(partner)) ? doubted : unsure
 
@@ -797,7 +811,7 @@ function recordedFor(
       byHand.push(fitting(each))
     } else if (isMeant(each)) {
       if (theirs(each)) {
-        put(fitting(each))
+        put(each)
       } else {
         doubted.push(
           proposed(
@@ -822,7 +836,7 @@ function recordedFor(
         ),
       )
     } else if (sure.has(each.partner) || (named.has(each.partner) && named.size === 1)) {
-      put(fitting(each))
+      put(each)
     } else if (named.has(each.partner)) {
       doubted.push(
         proposed(each, 'Schon gebucht, aber der Name passt zu mehreren, bitte prüfen', false),
@@ -1065,6 +1079,7 @@ export function bankProposals(
     new Set(looked.flatMap(({ partner, spread }) => (spread.exact ? [partner] : []))),
     named,
     whose,
+    ofSeveral,
   )
 
   // What the bank names by a number or by its partner, with the amount right,

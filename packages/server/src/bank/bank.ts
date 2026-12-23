@@ -1013,13 +1013,25 @@ export async function bookOnAccount(
       throw new BankRefused('Woran die Regel den Umsatz erkennt, hat 3 bis 100 Zeichen.')
     }
 
-    await tx
+    const direction = incoming ? 'in' : 'out'
+    const [added] = await tx
       .insert(bankRules)
-      .values({ tenantId, contains, direction: incoming ? 'in' : 'out', account, text })
-      .onConflictDoUpdate({
-        target: [bankRules.tenantId, bankRules.direction, bankRules.contains],
-        set: { account, text },
-      })
+      .values({ tenantId, contains, direction, account, text })
+      .onConflictDoNothing()
+      .returning({ id: bankRules.id })
+
+    // There already, in capitals or not: what was said last holds.
+    if (added === undefined) {
+      await tx
+        .update(bankRules)
+        .set({ contains, account, text })
+        .where(
+          and(
+            eq(bankRules.direction, direction),
+            sql`lower(${bankRules.contains}) = lower(${contains})`,
+          ),
+        )
+    }
   }
 }
 

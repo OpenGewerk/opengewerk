@@ -102,7 +102,7 @@ async function bank(show: 'open' | 'all' = 'all', who = bookkeeping) {
     transactions: Row[]
     total: number
     openTotal: number
-    rules: { id: string; contains: string }[]
+    rules: { id: string; contains: string; direction: string; account: string; text: string }[]
   }
 }
 
@@ -1203,9 +1203,40 @@ describe('money that went out', () => {
       },
     ])
 
+    // The same rule in capitals is that one, and what was said last holds; the
+    // one for money coming in stays as it is.
+    await send([
+      { on: '2026-11-23', cents: 310, purpose: 'Erstattung Kontoführung' },
+      { ...fee, on: '2026-11-24', purpose: 'Kontoführung Januar' },
+    ])
+
+    for (const [text, remember] of [
+      ['Erstattung', 'Kontoführung'],
+      ['Januar', 'KONTOFÜHRUNG'],
+    ] as const) {
+      await call('post', `/bank/transactions/${(await about(text)).id}/booking`, 204, {
+        account: '1890',
+        text,
+        remember,
+      })
+    }
+
     const { rules } = await bank()
 
-    await call('delete', `/bank/rules/${rules[0]?.id ?? ''}`, 204)
+    expect(
+      rules
+        .map((each) => [each.direction, each.contains, each.account, each.text])
+        .toSorted((one, other) => String(one[0]).localeCompare(String(other[0]))),
+    ).toEqual([
+      ['in', 'Kontoführung', '1890', 'Erstattung'],
+      ['out', 'KONTOFÜHRUNG', '1890', 'Januar'],
+    ])
+    expect((await about('DEZEMBER')).proposals).toMatchObject([{ account: '1890' }])
+
+    for (const { id } of rules) {
+      await call('delete', `/bank/rules/${id}`, 204)
+    }
+
     expect((await about('DEZEMBER')).proposals).toEqual([])
     // Two characters are two, also where a computer counts one of them double.
     expect(
