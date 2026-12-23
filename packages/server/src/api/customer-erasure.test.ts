@@ -1279,6 +1279,57 @@ describe('deleting a customer (#845)', () => {
          values ('${north}', '${out}', -3000, false, '${refund}');`,
     )
 
+    // Of a payment reversed: put to it by mistake, one belongs to somebody else, with what was
+    // paid back of it; what was paid back and stays so is still the customer's.
+    const reversed = async (day: string, amount: number, name: string, kept = false) => {
+      const [of, back, id] = [
+        newId<'payment'>(),
+        newId<'payment-allocation'>(),
+        newId<'bank-transaction'>(),
+      ]
+      const [cents, refund] = [Math.abs(amount), amount < 0]
+
+      await admin.query(
+        `insert into payments (id, tenant_id, customer_id, amount_cents, received_on, journal, reversed_on, reversed_at, refunds_kept)
+           values ('${of}', '${north}', '${customer}', ${String(cents)}, '${day}', 'outside', '${day}', '${day}T09:00:00Z', ${String(kept)});
+         insert into payment_allocations (id, tenant_id, payment_id, kind, amount_cents, allocated_on)
+           values ('${back}', '${north}', '${of}', 'refund', ${String(cents)}, '${day}');
+         insert into bank_transactions (id, tenant_id, account_id, statement_id, key, booked_on, amount_cents, partner_name, purpose)
+           values ('${id}', '${north}', '${account}', '${statement}', '${id.replaceAll('-', '').repeat(2)}', '${day}', ${String(amount)}, '${name}', 'Betrag ${name}');
+         insert into bank_links (tenant_id, transaction_id, amount_cents, made, payment_id, allocation_id)
+           values ('${north}', '${id}', ${String(amount)}, false, ${refund ? 'null' : `'${of}'`}, ${refund ? `'${back}'` : 'null'});`,
+      )
+
+      if (kept) {
+        // Covered by another payment, or the claim on it would hold the customer.
+        const covering = newId<'payment'>()
+
+        await admin.query(
+          `insert into payments (id, tenant_id, customer_id, amount_cents, received_on, journal)
+             values ('${covering}', '${north}', '${customer}', ${String(cents)}, '${day}', 'outside');
+           insert into payment_allocations (tenant_id, payment_id, kind, claim_payment_id, amount_cents, allocated_on)
+             values ('${north}', '${covering}', 'claim', '${of}', ${String(cents)}, '${day}');`,
+        )
+      }
+
+      return id
+    }
+    const theirs = [
+      await reversed('2019-01-05', 700, 'Ottokar Lindner'),
+      await reversed('2019-01-04', -600, 'Ottokar Lindner'),
+    ]
+    const stays = await reversed('2019-01-03', -500, 'Karla Vossberg', true)
+
+    const logged = async (id: string) =>
+      JSON.stringify(
+        (
+          await admin.query(
+            `select field, old_value, new_value from audit_entries
+              where table_name = 'bank_transactions' and record_id = $1`,
+            [id],
+          )
+        ).rows,
+      )
     const read = async () =>
       (
         await request(app.getHttpServer())
@@ -1294,7 +1345,12 @@ describe('deleting a customer (#845)', () => {
         purpose: 'Anzahlung Vossberg',
       },
       { partnerName: 'Karla Vossberg', purpose: 'Zurück an Vossberg' },
+      { partnerName: 'Ottokar Lindner' },
+      { partnerName: 'Ottokar Lindner' },
+      { partnerName: 'Karla Vossberg' },
     ])
+    expect(await logged(transaction)).toContain('Karla Vossberg')
+    expect(await logged(out)).toContain('Zurück an Vossberg')
     await record(customer).expect(201)
 
     const gone = await erase(customer)
@@ -1303,14 +1359,27 @@ describe('deleting a customer (#845)', () => {
 
     const bank = await read()
 
-    expect(bank.openTotal).toBe(0)
+    // Open again are the two that belong to somebody else.
+    expect(bank.openTotal).toBe(2)
     // Each by its id: emptied, one looks like the other.
     expect(bank.transactions).toMatchObject([
       { id: transaction, partnerName: null, partnerIban: null, purpose: '', openCents: 0 },
       { id: out, partnerName: null, partnerIban: null, purpose: '', openCents: 0 },
+      { id: theirs[0], partnerName: 'Ottokar Lindner', openCents: 700 },
+      { id: theirs[1], partnerName: 'Ottokar Lindner', openCents: -600 },
+      { id: stays, partnerName: null, purpose: '', openCents: 0 },
     ])
     // Nor in what it was put to.
     expect(JSON.stringify(bank)).not.toContain('Vossberg')
+
+    // Nor in the change log, which keeps what belongs to somebody else.
+    for (const id of [transaction, out, stays]) {
+      expect(await logged(id)).not.toMatch(/Vossberg|DE89370400440532013000/)
+    }
+
+    for (const id of theirs) {
+      expect(await logged(id)).toContain('Betrag Ottokar Lindner')
+    }
   })
 
   it('refuses a customer that something holds or that is not due, and deletes none of those asked for', async () => {

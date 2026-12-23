@@ -372,6 +372,19 @@ export async function emptyCustomer(
     and not exists (select 1 from bank_links b
                      where b.payment_id = p.id
                         or b.allocation_id in (select a.id from payment_allocations a where a.payment_id = p.id)))`
+  // Its transactions stay with their statement, and the bank tells nothing of them any more
+  // (#333): nor does the change log. Of a payment that was reversed the transaction is somebody
+  // else's, as the report on the customer has it.
+  await take(
+    'bank_transactions',
+    sql`select distinct l.transaction_id as id
+          from bank_links l
+          left join payments p on p.id = l.payment_id
+          left join payment_allocations a on a.id = l.allocation_id
+          left join payments r on r.id = a.payment_id
+         where (p.customer_id = ${k} and p.reversed_at is null)
+            or (r.customer_id = ${k} and (r.reversed_at is null or r.refunds_kept))`,
+  )
   await take(
     'payment_allocations',
     sql`delete from payment_allocations where payment_id in ${unbookedPaymentsOf} returning id`,
