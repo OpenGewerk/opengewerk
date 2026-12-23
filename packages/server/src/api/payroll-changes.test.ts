@@ -746,6 +746,28 @@ describe('a sickness', () => {
     ])
   })
 
+  it('told under two offices before names one of them, and no pair of both', async () => {
+    const of = await business()
+    const office = (adviserNumber: number, clientNumber: number) =>
+      of.call('put', '/payroll/settings', 204, { ...numbers, adviserNumber, clientNumber })
+
+    await of.out('2026-10')
+    await office(30_000, 18)
+    await of.absent('vacation', '2026-10-06')
+    await of.out('2026-11')
+    // The adviser of the first and the client of the second.
+    await office(28_547, 18)
+    await of.absent('vacation', '2026-10-07')
+    expect((await of.month('2026-12')).notes).toEqual([
+      '10/2026 ging an Beraternummer 28547 und Mandantennummer 17. Sein Nachtrag steht unter den heutigen Nummern, bitte der Kanzlei dazu sagen.',
+    ])
+    // Back at the first, it is the second that is another.
+    await office(28_547, 17)
+    expect((await of.month('2026-12')).notes).toEqual([
+      '10/2026 ging an Beraternummer 30000 und Mandantennummer 18. Sein Nachtrag steht unter den heutigen Nummern, bitte der Kanzlei dazu sagen.',
+    ])
+  })
+
   it('told of a month that went out as a table names no number it did not have', async () => {
     const of = await business()
     const numbered = (adviserNumber: number, personnelNumber: number | null) =>

@@ -787,24 +787,27 @@ async function workedOut(tx: TenantTransaction, month: string, today: IsoDate): 
     // out without any, and that is no number to tell of.
     const wentOutWithOf = (of: string) => {
       const told = toldFor(of)
-      const notNow = (values: readonly (number | null)[], now: number | null) =>
-        values.find((each) => each !== null && each !== now) ?? now
+      const { personnelNumber } = ownRow ?? member
+      // Both of one handover: one of each could be a pair no file ever went out to.
+      const office =
+        told
+          .map((each) => each.settings)
+          .find(
+            ({ adviserNumber, clientNumber }) =>
+              adviserNumber !== null &&
+              clientNumber !== null &&
+              (adviserNumber !== settings?.adviserNumber || clientNumber !== settings.clientNumber),
+          ) ?? settings
 
       return told.length === 0
         ? undefined
         : {
-            personnelNumber: notNow(
-              told.flatMap(({ rows }) => rows.map((row) => row.personnelNumber)),
-              (ownRow ?? member).personnelNumber,
-            ),
-            adviserNumber: notNow(
-              told.map((each) => each.settings.adviserNumber),
-              settings?.adviserNumber ?? null,
-            ),
-            clientNumber: notNow(
-              told.map((each) => each.settings.clientNumber),
-              settings?.clientNumber ?? null,
-            ),
+            personnelNumber:
+              told
+                .flatMap(({ rows }) => rows.map((row) => row.personnelNumber))
+                .find((each) => each !== null && each !== personnelNumber) ?? personnelNumber,
+            adviserNumber: office?.adviserNumber ?? null,
+            clientNumber: office?.clientNumber ?? null,
           }
     }
     // The number each kind of pay was first told under for the month, in this
