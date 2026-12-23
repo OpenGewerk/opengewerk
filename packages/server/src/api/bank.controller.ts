@@ -161,7 +161,7 @@ export class BankController {
     @Param('id') id: string,
     @Param('linkId') linkId: string,
   ) {
-    return this.change(identity, (tx) => unlink(tx, id, linkId))
+    return this.change(identity, (tx) => unlink(tx, identity.tenantId, id, linkId))
   }
 
   @Put('transactions/:id/ignored')

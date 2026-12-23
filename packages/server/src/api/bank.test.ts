@@ -4,11 +4,11 @@ import { join } from 'node:path'
 
 import type { INestApplication } from '@nestjs/common'
 import { Test } from '@nestjs/testing'
-import type { BankProposal, TenantId } from '@opengewerk/domain'
+import { type BankProposal, mostPaidAtOnce, type TenantId } from '@opengewerk/domain'
 import { invoiceParticulars } from '@opengewerk/domain/incoming-invoice'
 import { Database, FileStore, newId, type Renderer } from '@opengewerk/platform-server'
-import type { Pool } from 'pg'
-import request from 'supertest'
+import type { Pool, PoolClient } from 'pg'
+import request, { type Response, type Test as Asked } from 'supertest'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import { type CamtEntry, camtStatement } from '../bank/test-camt.js'
@@ -89,6 +89,7 @@ interface Row {
   bookedOn: string
   amountCents: number
   openCents: number
+  partnerName: string | null
   purpose: string
   ignored: boolean
   links: { id: string; kind: string; amountCents: number; label: string; made: boolean }[]
@@ -102,6 +103,31 @@ async function bank(show: 'open' | 'all' = 'all', who = bookkeeping) {
     total: number
     openTotal: number
     rules: { id: string; contains: string }[]
+  }
+}
+
+/** Asks while somebody else writes in this business, who then does this and is done. */
+async function whileHeld(
+  ask: () => Asked,
+  then: (holder: PoolClient) => Promise<unknown>,
+): Promise<Response> {
+  const holder = await admin.connect()
+
+  try {
+    await holder.query('begin')
+    await holder.query('select lock_sync_counter($1)', [north.id])
+
+    // Sent only once somebody waits for it.
+    const answer = ask().then((given) => given)
+
+    await waitingFor(admin, holder, answer)
+    await then(holder)
+    await holder.query('commit')
+
+    return await answer
+  } finally {
+    await holder.query('rollback')
+    holder.release()
   }
 }
 
@@ -657,6 +683,68 @@ describe('what is not to be shown or not booked any more', () => {
     await admin.query('delete from erasure_requests where customer_id = $1', [berg])
   })
 
+  it('tells of one who was deleted once their payment is reversed only until it is booked anew', async () => {
+    const { id } = await call(
+      'post',
+      '/customers',
+      201,
+      { kind: 'private', name: 'Familie Wegzug', ...invoiceable },
+      office,
+    )
+    const received = async (customer: unknown, on: string) => {
+      const payment = newId<'payment'>()
+
+      await admin.query(
+        `insert into payments (id, tenant_id, customer_id, amount_cents, received_on, journal)
+           values ($1, $2, $3, 6600, $4, 'outside')`,
+        [payment, north.id, customer, on],
+      )
+
+      return payment
+    }
+    const reversed = async (payment: string) =>
+      admin.query(
+        "update payments set reversed_on = '2026-11-22', reversed_at = now() where id = $1",
+        [payment],
+      )
+
+    await send([{ on: '2026-11-20', cents: 6_600, name: 'Udo Wegzug', purpose: 'Vor dem Umzug' }])
+
+    const row = (await about('Vor dem Umzug')).id
+    const shown = async () => {
+      const found = (await bank()).transactions.find((each) => each.id === row)
+
+      return [found?.partnerName, found?.purpose]
+    }
+    const open = ['Udo Wegzug', 'Vor dem Umzug']
+    const hidden = [null, '']
+    const theirs = await received(id, '2026-11-20')
+
+    await call('post', `/bank/transactions/${row}/links`, 204, { kind: 'payment', id: theirs })
+    await admin.query('update customers set deleted_at = now() where id = $1', [id])
+    expect(await shown()).toEqual(hidden)
+    await reversed(theirs)
+    // Somebody has to book it anew.
+    expect(await shown()).toEqual(open)
+    await call('put', `/bank/transactions/${row}/ignored`, 204)
+    expect(await shown()).toEqual(hidden)
+    await call('delete', `/bank/transactions/${row}/ignored`, 204)
+    expect(await shown()).toEqual(open)
+
+    // Of somebody else after all, it says so.
+    const other = await received(lang, '2026-11-20')
+
+    await call('post', `/bank/transactions/${row}/links`, 204, { kind: 'payment', id: other })
+    expect(await shown()).toEqual(open)
+    await reversed(other)
+    // On an account it is nobody's, and may be theirs all the same.
+    await call('post', `/bank/transactions/${row}/booking`, 204, {
+      account: '1890',
+      text: 'Ohne Rechnung',
+    })
+    expect(await shown()).toEqual(hidden)
+  })
+
   it('names nobody who was deleted in what is proposed as booked already', async () => {
     const { id } = await call(
       'post',
@@ -726,6 +814,12 @@ describe('what is not to be shown or not booked any more', () => {
 
       expect([path, answer.status]).toEqual([path, 422])
     }
+
+    const { message } = await call('post', `/bank/transactions/${id}/payables`, 422, {
+      payments: Array.from({ length: mostPaidAtOnce + 1 }, () => ({})),
+    })
+
+    expect(message).toContain(`höchstens ${String(mostPaidAtOnce)} Eingangsrechnungen`)
   })
 
   it('proposes no refund that was reversed with its payment', async () => {
@@ -815,6 +909,65 @@ describe('what is not to be shown or not booked any more', () => {
     // No other payment stands in its place, so nothing was recorded anew.
     expect((await about('Rückzahlung bleibt, vorab')).proposals).toEqual([])
     expect((await about('Rückzahlung bleibt, am Tag')).proposals).toHaveLength(1)
+  })
+
+  it('is not put to a payment that is reversed at the same moment', async () => {
+    const payment = newId<'payment'>()
+
+    await admin.query(
+      `insert into payments (id, tenant_id, customer_id, amount_cents, received_on, journal)
+         values ($1, $2, $3, 4600, '2026-11-20', 'outside')`,
+      [payment, north.id, lang],
+    )
+    await send([{ on: '2026-11-20', cents: 4_600, purpose: 'Zugleich storniert' }])
+
+    const { id } = await about('Zugleich storniert')
+    const answer = await whileHeld(
+      () =>
+        request(app.getHttpServer())
+          .post(`/bank/transactions/${id}/links`)
+          .set('x-test-identity', bookkeeping)
+          .send({ kind: 'payment', id: payment }),
+      (holder) =>
+        holder.query(
+          "update payments set reversed_on = '2026-11-22', reversed_at = now() where id = $1",
+          [payment],
+        ),
+    )
+
+    expect(answer.status).toBe(422)
+    expect((answer.body as Body).message).toContain('passt nicht mehr')
+
+    const { rows } = await admin.query('select id from bank_links where transaction_id = $1', [id])
+
+    expect(rows).toEqual([])
+  })
+
+  it('is let go of without a circle with somebody who takes its link along', async () => {
+    const payment = newId<'payment'>()
+
+    await admin.query(
+      `insert into payments (id, tenant_id, customer_id, amount_cents, received_on, journal)
+         values ($1, $2, $3, 4700, '2026-11-20', 'outside')`,
+      [payment, north.id, lang],
+    )
+    await send([{ on: '2026-11-20', cents: 4_700, purpose: 'Zugleich umgebucht' }])
+
+    const { id } = await about('Zugleich umgebucht')
+
+    await call('post', `/bank/transactions/${id}/links`, 204, { kind: 'payment', id: payment })
+
+    const [link] = (await about('Zugleich umgebucht')).links
+    const answer = await whileHeld(
+      () =>
+        request(app.getHttpServer())
+          .delete(`/bank/transactions/${id}/links/${link?.id ?? ''}`)
+          .set('x-test-identity', bookkeeping),
+      (holder) => holder.query('delete from bank_links where transaction_id = $1', [id]),
+    )
+
+    expect(answer.status).toBe(422)
+    expect((answer.body as Body).message).toContain('Lösen lässt sich nur')
   })
 
   it('says who was faster where two put the same payment to a transaction at once', async () => {
@@ -1248,6 +1401,29 @@ describe('money that went out', () => {
       ...recorded.recorded,
     })
     expect(await proposed('Hand zwei')).toEqual([])
+  })
+
+  it('says where the line of the cash book it settles was reversed since', async () => {
+    const { id: line } = await call(
+      'post',
+      '/cash-book',
+      201,
+      { kind: 'to_bank', on: '2026-11-24', amountCents: 8_800, text: 'Einzahlung' },
+      owner,
+    )
+
+    await send([{ on: '2026-11-24', cents: 8_800, purpose: 'SB-Einzahlung später storniert' }])
+
+    const { id, proposals } = await about('später storniert')
+    const label = async () => (await about('später storniert')).links.map((each) => each.label)
+
+    await call('post', `/bank/transactions/${id}/booking`, 204, proposals[0] as never)
+    expect(await label()).toEqual(['Einzahlung aus der Kasse'])
+    await call('post', `/cash-book/${String(line)}/reversal`, 201, {}, owner)
+    // The money is on the bank all the same, and what is missing stands in transit.
+    expect(await label()).toEqual([
+      expect.stringMatching(/^Einzahlung aus der Kasse, Kassenbuch Nr\. \d+ ist storniert$/),
+    ])
   })
 
   it('settles the line of money taken from the bank, too, where it is booked by hand', async () => {

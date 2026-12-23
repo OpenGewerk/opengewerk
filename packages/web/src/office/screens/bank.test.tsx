@@ -65,6 +65,8 @@ let refused: Set<string>
 let failing: number | null
 /** What the server says to every change, where it takes none. */
 let declined: string | null
+/** What the answer to a change waits for. */
+let held: Promise<void> | null
 
 function signedInAs(rights: readonly string[]) {
   answers.set('/api/auth/get-session', {
@@ -90,6 +92,7 @@ beforeEach(() => {
   refused = new Set()
   failing = null
   declined = null
+  held = null
   answers = new Map<string, unknown>([['/bank?show=open&page=0', view([row()])]])
   signedInAs(['journal.read', 'journal.write', 'payment.read', 'incoming_invoice.read'])
   vi.stubGlobal('fetch', (path: string, init?: RequestInit) => {
@@ -115,7 +118,9 @@ beforeEach(() => {
     }
 
     if (declined !== null && method !== 'GET') {
-      return Promise.resolve(new Response(JSON.stringify({ message: declined }), { status: 422 }))
+      const answer = new Response(JSON.stringify({ message: declined }), { status: 422 })
+
+      return (held ?? Promise.resolve()).then(() => answer)
     }
 
     const answer = method === 'GET' ? answers.get(path) : (answers.get(`${method} ${path}`) ?? null)
@@ -257,6 +262,33 @@ describe('by hand', () => {
         ]),
       )
     })
+  })
+
+  it('takes no other word while it is booked, and does again once it is refused', async () => {
+    let answered = () => undefined as void
+
+    declined = 'Dieses Konto gibt es nicht.'
+    held = new Promise((resolve) => {
+      answered = resolve
+    })
+    shown()
+
+    const user = userEvent.setup()
+
+    await user.click(await screen.findByRole('button', { name: 'Von Hand buchen' }))
+
+    const form = within(screen.getByRole('dialog'))
+    const text = () => form.getByLabelText<HTMLInputElement>(/^Text/)
+
+    await user.type(form.getByLabelText(/^Konto/), '4970')
+    await user.type(text(), 'Gebühr')
+    await user.click(form.getByRole('button', { name: 'Buchen' }))
+    await user.type(text(), ' vom November')
+    expect(text().value).toBe('Gebühr')
+    answered()
+    await form.findByRole('alert')
+    await user.type(text(), ' vom November')
+    expect(text().value).toBe('Gebühr vom November')
   })
 
   it('pays an invoice of a supplier with no more than is open', async () => {
@@ -776,6 +808,29 @@ describe('who may', () => {
     expect(rename().disabled).toBe(true)
     await named('Konto Süd')
     expect(field()).toHaveProperty('value', 'Konto Süd')
+    // The server keeps no space at its ends, so neither does what is typed here.
+    await user.type(field(), ' 2 ')
+    await user.click(rename())
+    expect(sent()).toEqual([['PATCH', '/bank/accounts/a-1', { name: 'Konto Süd 2' }]])
+    await named('Konto Süd 2')
+    await named('Konto West')
+    expect(field()).toHaveProperty('value', 'Konto West')
+  })
+
+  it('is read afresh with each visit, whatever was reversed elsewhere meanwhile', async () => {
+    const queries = new QueryClient({
+      defaultOptions: { queries: { retry: false, staleTime: 30_000 } },
+    })
+    const asked = () => calls.filter((call) => call.path.startsWith('/bank?')).length
+
+    shown(queries)
+    await screen.findByText('Thomas Berg')
+    expect(asked()).toBe(1)
+    cleanup()
+    shown(queries)
+    await waitFor(() => {
+      expect(asked()).toBe(2)
+    })
   })
 
   it('only read books nothing, and who may not read sees nothing and asks for nothing', async () => {

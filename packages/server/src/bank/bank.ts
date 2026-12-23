@@ -10,10 +10,16 @@ import {
   cashFor,
   type Chart,
   type IsoDate,
+  mostPaidAtOnce,
   type RecordedOnBank,
   type TenantId,
 } from '@opengewerk/domain'
-import { databaseCode, isUuid, type TenantTransaction } from '@opengewerk/platform-server'
+import {
+  databaseCode,
+  isUuid,
+  lockFileNaming,
+  type TenantTransaction,
+} from '@opengewerk/platform-server'
 import { and, asc, desc, eq, gte, inArray, isNull, ne, or, sql } from 'drizzle-orm'
 
 import { chosenChartOf, firstOpenDayFrom } from '../database/document-bookings.js'
@@ -258,6 +264,14 @@ export interface BankView {
 
 const hiddenName = 'gesperrter oder gelöschter Kunde'
 
+/** Whether what a link points at was paid by a customer who is restricted or deleted, as SQL over `bank_links l`. */
+const ofHiddenCustomer = sql<boolean>`exists (select 1 from customers c
+  where c.id = coalesce(
+          (select p.customer_id from payments p where p.id = l.payment_id),
+          (select p.customer_id from payment_allocations a join payments p on p.id = a.payment_id
+            where a.id = l.allocation_id))
+    and (c.deleted_at is not null or not ${notRestricted(sql`c.id`)}))`
+
 async function linksOf(
   tx: TenantTransaction,
   ids: readonly string[],
@@ -278,12 +292,7 @@ async function linksOf(
     hidden: boolean
   }>(sql`
     select l.id, l.transaction_id, l.amount_cents, l.made,
-           exists (select 1 from customers c
-                    where c.id = coalesce(
-                            (select p.customer_id from payments p where p.id = l.payment_id),
-                            (select p.customer_id from payment_allocations a join payments p on p.id = a.payment_id
-                              where a.id = l.allocation_id))
-                      and (c.deleted_at is not null or not ${notRestricted(sql`c.id`)})) as hidden,
+           ${ofHiddenCustomer} as hidden,
            case when l.payment_id is not null then 'payment' when l.allocation_id is not null then 'refund'
                 when l.incoming_payment_id is not null then 'incoming_payment' else 'entry' end as kind,
            coalesce(
@@ -292,7 +301,10 @@ async function linksOf(
                 join customers c on c.id = p.customer_id where a.id = l.allocation_id),
              (select i.number || ', ' || s.name from incoming_payments n join incoming_invoices i on i.id = n.invoice_id
                 join suppliers s on s.id = i.supplier_id where n.id = l.incoming_payment_id),
-             (select e.text from journal_entries e where e.id = l.journal_entry_id), '') as label
+             (select e.text || coalesce((select ', Kassenbuch Nr. ' || c.number || ' ist storniert' from cash_entries c
+                                          where c.id = l.cash_entry_id
+                                            and exists (select 1 from cash_entries r where r.reverses_id = c.id)), '')
+                from journal_entries e where e.id = l.journal_entry_id), '') as label
       from bank_links l
      where l.transaction_id in (${sql.join(
        ids.map((id) => sql`${id}`),
@@ -532,6 +544,8 @@ export async function bankView(
       purpose: bankTransactions.purpose,
       ignored: bankTransactions.ignored,
       booked: bookedCents,
+      wasHidden: sql<boolean>`exists (select 1 from bank_links l
+        where l.transaction_id = bank_transactions.id and ${ofHiddenCustomer})`,
     })
     .from(bankTransactions)
     .where(asked.open ? isOpen : undefined)
@@ -579,12 +593,16 @@ export async function bankView(
     rules,
     chart,
     chargesAccount: chart === null ? null : accountFor(chart, 'bank_charges', today).number,
-    transactions: rows.map(({ booked, ...row }) => {
+    transactions: rows.map(({ booked, wasHidden, ...row }) => {
       const own = links.get(row.id) ?? []
       const openCents = row.ignored ? 0 : row.amountCents - Number(booked)
 
       // Whose name is not shown, the bank does not tell either (Art. 18 DSGVO).
-      const hidden = own.some((each) => each.hidden)
+      // Their payment reversed, somebody has to book the transaction anew and sees
+      // whom it is of; booked on nobody else then, it may be theirs all the same.
+      const hidden =
+        own.some((each) => each.hidden) ||
+        (wasHidden && openCents === 0 && own.every((each) => each.kind === 'entry'))
 
       return {
         ...row,
@@ -664,17 +682,28 @@ async function link(
   target: LinkTarget,
   made: boolean,
 ): Promise<void> {
-  await tx.insert(bankLinks).values({
-    tenantId,
-    transactionId: transactionId as never,
-    amountCents,
-    made,
-    ...(target as object),
-  })
+  const [written] = await tx
+    .insert(bankLinks)
+    .values({
+      tenantId,
+      transactionId: transactionId as never,
+      amountCents,
+      made,
+      ...(target as object),
+    })
+    .returning({ id: bankLinks.id })
+  // Written, it has waited for everybody who writes in this business: what it
+  // points at may be reversed by now, and the transaction would stay open.
+  const { rows: counting } = await tx.execute(
+    sql`select 1 from bank_links l where l.id = ${written?.id} and ${counts}`,
+  )
+
+  if (counting.length === 0) {
+    throw new BankRefused(outdated)
+  }
 
   if ('cashEntryId' in target && target.cashEntryId !== null) {
-    // Asked after it is written, which waits for everybody who writes in this
-    // business: of two who settle one line at the same moment, one is told.
+    // And of two who settle one line at the same moment, one is told.
     const [other] = await tx
       .select({ id: bankTransactions.id })
       .from(bankTransactions)
@@ -772,8 +801,14 @@ export async function bookPayables(
   const row = await heldOpen(tx, id, input.openCents)
   const wanted = Array.isArray(input.payments) ? (input.payments as readonly unknown[]) : []
 
-  if (wanted.length === 0 || wanted.length > 100) {
+  if (wanted.length === 0) {
     throw new BankRefused('Es fehlt, welche Eingangsrechnungen bezahlt wurden.')
+  }
+
+  if (wanted.length > mostPaidAtOnce) {
+    throw new BankRefused(
+      `Ein Umsatz bezahlt höchstens ${String(mostPaidAtOnce)} Eingangsrechnungen auf einmal.`,
+    )
   }
 
   // Every invoice before the first booking, which takes the chain of the log:
@@ -1033,7 +1068,17 @@ export async function linkRecorded(
 }
 
 /** Lets go of what was only put to a transaction. What the transaction made is reversed where it stands. */
-export async function unlink(tx: TenantTransaction, id: string, linkId: string): Promise<void> {
+export async function unlink(
+  tx: TenantTransaction,
+  tenantId: TenantId,
+  id: string,
+  linkId: string,
+): Promise<void> {
+  // First of all what everybody locks who writes in this business: somebody who
+  // records the payment anew has it and takes the link along (`carryRefundLink`),
+  // and with the link gone from here first each would wait for the other.
+  await lockFileNaming(tx, tenantId)
+
   const link = isUuid(id)
     ? (await linksOf(tx, [id])).get(id)?.find((each) => each.id === linkId)
     : undefined

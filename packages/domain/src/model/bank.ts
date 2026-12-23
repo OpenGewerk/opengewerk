@@ -129,7 +129,7 @@ export type BankProposal =
       /** The line of the cash book it settles, which no other transaction does then. */
       readonly cashEntryId?: string
       readonly reason: string
-      readonly exact: true
+      readonly exact: boolean
     }
 
 /** How far a payment somebody entered by hand may lie from the day of the bank. */
@@ -295,6 +295,11 @@ function isNamed(said: Said, number: Sought, onward: ReadonlySet<number>): boole
 
   return false
 }
+
+/** As many invoices of suppliers one transaction pays: each is booked by itself. */
+export const mostPaidAtOnce = 100
+
+const amongSeveral = 'aber bei mehreren, bitte prüfen'
 
 /** What the bank writes, with the name so far off that its first letter goes on with no number. */
 const writtenOn = ({ purpose, name }: BankTransaction): string => `${purpose}   ${name ?? ''}`
@@ -672,6 +677,15 @@ function claimsOf(
       ]
 }
 
+/** Whether one of several with the same amount stands out: it is the only one, or the only one of the very day. */
+const standsOut = (
+  { on }: { readonly on: IsoDate },
+  alike: readonly { readonly on: IsoDate }[],
+  bookedOn: IsoDate,
+): boolean =>
+  alike.length === 1 ||
+  (on === bookedOn && alike.filter((other) => other.on === bookedOn).length === 1)
+
 const nearby = (on: IsoDate, bookedOn: IsoDate) =>
   on >= addDays(bookedOn, -recordedWithinDays) && on <= addDays(bookedOn, recordedWithinDays)
 
@@ -711,7 +725,8 @@ const recordedNear = (
 /**
  * How sure it is each of what is booked already near its day. It is that
  * booking for certain only where the bank names its partner or one of its
- * invoices as well: two customers may pay the same amount in one week.
+ * invoices as well: two customers may pay the same amount in one week, and
+ * one of them twice.
  */
 function recordedFor(
   transaction: BankTransaction,
@@ -729,7 +744,6 @@ function recordedFor(
   whose: ReadonlySet<string>,
 ) {
   const text = writtenOn(transaction)
-  const fitting = invoices.filter((each) => each.spread.exact)
   const proposed = (
     { kind, id, label }: RecordedOnBank,
     reason: string,
@@ -753,19 +767,31 @@ function recordedFor(
     text,
     [
       ...near.flatMap(numbersOf),
-      ...fitting.flatMap(({ byNumber, spread, own }) =>
-        byNumber ? spread.items.map((item) => ({ number: item.number, own })) : [],
+      ...invoices.flatMap(({ byNumber, spread, own }) =>
+        byNumber && spread.exact ? spread.items.map((item) => ({ number: item.number, own })) : [],
       ),
     ],
     numbers,
   )
+  const isMeant = (each: RecordedOnBank) => each.numbers.some((number) => meant.has(number))
+  /** Not sure beside others the bank names by their numbers, nor by its name beside others of the same partner. */
+  const fitting = (each: RecordedOnBank): BankProposal => {
+    const alike = near.filter(
+      (other) => isMeant(other) || (!isMeant(each) && other.partner === each.partner),
+    )
+
+    return standsOut(each, alike, transaction.bookedOn)
+      ? proposed(each, fits(each), true)
+      : proposed(each, `${fits(each)}, ${amongSeveral}`, false)
+  }
+  const put = (proposal: BankProposal) => (proposal.exact ? certain : unsure).push(proposal)
 
   for (const each of near) {
     if (each.partner === null) {
-      byHand.push(proposed(each, fits(each), true))
-    } else if (each.numbers.some((number) => meant.has(number))) {
+      byHand.push(fitting(each))
+    } else if (isMeant(each)) {
       if (theirs(each)) {
-        certain.push(proposed(each, fits(each), true))
+        put(fitting(each))
       } else {
         unsure.push(
           proposed(
@@ -775,8 +801,8 @@ function recordedFor(
           ),
         )
       }
-    } else if (each.numbers.length > 0 && meant.size > 0) {
-      // Paid another invoice than the one the bank names.
+    } else if (each.numbers.length > 0 && whose.size > 0) {
+      // Paid another invoice than the one the bank names, open with this amount or not.
       unsure.push(proposed(each, 'Schon gebucht für eine andere Rechnung, bitte prüfen', false))
     } else if (whose.size > 0 && !whose.has(each.partner)) {
       // A payment on account says of no invoice, and this money is for one of somebody else.
@@ -788,7 +814,7 @@ function recordedFor(
         ),
       )
     } else if (sure.has(each.partner) || (named.has(each.partner) && named.size === 1)) {
-      certain.push(proposed(each, fits(each), true))
+      put(fitting(each))
     } else if (named.has(each.partner)) {
       unsure.push(
         proposed(each, 'Schon gebucht, aber der Name passt zu mehreren, bitte prüfen', false),
@@ -928,7 +954,12 @@ export function bankProposals(
     claim(candidate)
 
     // More than is open stays nobody's: a supplier has no credit here.
-    if (first !== undefined && spread.rest === 0 && (spread.exact || !ofSeveral)) {
+    if (
+      first !== undefined &&
+      spread.items.length <= mostPaidAtOnce &&
+      spread.rest === 0 &&
+      (spread.exact || !ofSeveral)
+    ) {
       invoices.push({
         ...candidate,
         partner: first.partner,
@@ -950,14 +981,18 @@ export function bankProposals(
   }
 
   if (known.transitAccount !== null) {
-    for (const line of cashFor(transaction, known.cash)) {
+    const lines = cashFor(transaction, known.cash)
+
+    for (const line of lines) {
+      const exact = standsOut(line, lines, bookedOn)
+
       others.push({
         kind: 'account',
         account: known.transitAccount,
         text: inflow ? 'Einzahlung aus der Kasse' : 'Abhebung für die Kasse',
         cashEntryId: line.id,
-        reason: `Kassenbuch Nr. ${String(line.number)}, Betrag und Tag passen`,
-        exact: true,
+        reason: `Kassenbuch Nr. ${String(line.number)}, Betrag und Tag passen${exact ? '' : `, ${amongSeveral}`}`,
+        exact,
       })
     }
   }
@@ -991,9 +1026,12 @@ export function bankProposals(
       ? null
       : !each.byNumber && (byName.length > 1 || named.size > 1)
         ? 'beides bei mehreren'
-        : claimsOf(transaction, each).every((claim) => isTheirs(claim, claims))
-          ? null
-          : 'aber die Nummer gibt es mehrfach'
+        : !claimsOf(transaction, each).every((claim) => isTheirs(claim, claims))
+          ? 'aber die Nummer gibt es mehrfach'
+          : // A batch has several parts, of which one invoice is not the whole.
+            ofSeveral && each.spread.items.length === 1
+            ? 'aber es ist eine Sammelbuchung'
+            : null
 
     return doubt === null
       ? each

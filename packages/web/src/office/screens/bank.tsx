@@ -96,6 +96,8 @@ export function BankScreen() {
     queryKey: [...bankKey, show, page],
     queryFn: () => bank(show, page),
     enabled: mayRead,
+    // Payments, the journal and the cash book change it from many a screen: read afresh with each visit.
+    staleTime: 0,
   })
   const view = mayRead && !missing(asked) ? asked.data : undefined
 
@@ -616,119 +618,121 @@ function ByHand({
     <Dialog title="Umsatz buchen" width={520} onClose={busy ? () => undefined : onClose}>
       <form noValidate className="flex flex-col gap-3" onSubmit={(event) => void submit(event)}>
         <p className="m-0 text-[14px] leading-normal">{what}</p>
-        <SelectField
-          label="Buchen auf"
-          value={on}
-          options={[
-            { value: 'account', label: 'ein Konto' },
-            {
-              value: 'invoice',
-              label: incoming ? 'eine offene Rechnung' : 'eine Eingangsrechnung',
-            },
-          ]}
-          onChange={(value) => {
-            setOn(value === 'invoice' ? 'invoice' : 'account')
-            setProblem(null)
-          }}
-        />
-        {on === 'invoice' ? (
-          <>
-            <SelectField
-              label="Rechnung"
-              value={invoice}
-              options={[
-                {
-                  value: '',
-                  label:
-                    choices.length > 0
-                      ? 'Bitte wählen'
-                      : loading
-                        ? 'Wird geladen'
-                        : unread
-                          ? 'Nicht geladen'
-                          : 'Keine offen',
-                },
-                ...choices.map(([value, label]) => ({ value, label })),
-              ]}
-              hint={
-                chosen === undefined
-                  ? undefined
-                  : chosen.kind === 'receivables'
-                    ? 'Was mehr eingegangen ist als offen, wird Guthaben des Kunden.'
-                    : 'Bezahlt wird höchstens, was offen ist. Der Rest des Umsatzes bleibt offen.'
-              }
-              onChange={(value) => {
-                setInvoice(value)
-                setProblem(null)
-              }}
-            />
-            {unread ? (
-              <div className="flex flex-wrap items-center gap-2">
-                <p role="status" className="m-0 text-[13px] leading-normal text-ink-muted">
-                  Nicht alle offenen Rechnungen ließen sich laden.
-                </p>
-                <Button
-                  size="small"
-                  onClick={() => {
-                    for (const each of asked) {
-                      if (each.isError) {
-                        void each.refetch()
-                      }
-                    }
-                  }}
-                >
-                  Noch einmal laden
-                </Button>
-              </div>
-            ) : null}
-          </>
-        ) : (
-          <>
-            <Field
-              label="Konto"
-              numeric
-              starred
-              value={account}
-              hint={`${
-                chargesAccount === null ? '' : `Etwa ${chargesAccount} für Bankgebühren. `
-              }Was Umsatzsteuer enthält, gehört zu einer Eingangsrechnung.`}
-              onChange={(event) => {
-                setAccount(event.target.value)
-                setProblem(null)
-              }}
-            />
-            <Field
-              label="Text"
-              starred
-              value={text}
-              onChange={(event) => {
-                setText(event.target.value)
-                setProblem(null)
-              }}
-            />
-            <label className="flex items-center gap-2.5 text-[14px]">
-              <input
-                type="checkbox"
-                className="size-4 accent-copper-solid"
-                checked={remember}
-                onChange={(event) => {
-                  setRemember(event.target.checked)
-                }}
-              />
-              Beim nächsten Mal genauso vorschlagen
-            </label>
-            {remember ? (
-              <Field
-                label="Wenn Name oder Verwendungszweck enthält"
-                value={contains}
-                onChange={(event) => {
-                  setContains(event.target.value)
+        <fieldset disabled={busy} className="m-0 flex min-w-0 flex-col gap-3 border-0 p-0">
+          <SelectField
+            label="Buchen auf"
+            value={on}
+            options={[
+              { value: 'account', label: 'ein Konto' },
+              {
+                value: 'invoice',
+                label: incoming ? 'eine offene Rechnung' : 'eine Eingangsrechnung',
+              },
+            ]}
+            onChange={(value) => {
+              setOn(value === 'invoice' ? 'invoice' : 'account')
+              setProblem(null)
+            }}
+          />
+          {on === 'invoice' ? (
+            <>
+              <SelectField
+                label="Rechnung"
+                value={invoice}
+                options={[
+                  {
+                    value: '',
+                    label:
+                      choices.length > 0
+                        ? 'Bitte wählen'
+                        : loading
+                          ? 'Wird geladen'
+                          : unread
+                            ? 'Nicht geladen'
+                            : 'Keine offen',
+                  },
+                  ...choices.map(([value, label]) => ({ value, label })),
+                ]}
+                hint={
+                  chosen === undefined
+                    ? undefined
+                    : chosen.kind === 'receivables'
+                      ? 'Was mehr eingegangen ist als offen, wird Guthaben des Kunden.'
+                      : 'Bezahlt wird höchstens, was offen ist. Der Rest des Umsatzes bleibt offen.'
+                }
+                onChange={(value) => {
+                  setInvoice(value)
                   setProblem(null)
                 }}
               />
-            ) : null}
-          </>
-        )}
+              {unread ? (
+                <div className="flex flex-wrap items-center gap-2">
+                  <p role="status" className="m-0 text-[13px] leading-normal text-ink-muted">
+                    Nicht alle offenen Rechnungen ließen sich laden.
+                  </p>
+                  <Button
+                    size="small"
+                    onClick={() => {
+                      for (const each of asked) {
+                        if (each.isError) {
+                          void each.refetch()
+                        }
+                      }
+                    }}
+                  >
+                    Noch einmal laden
+                  </Button>
+                </div>
+              ) : null}
+            </>
+          ) : (
+            <>
+              <Field
+                label="Konto"
+                numeric
+                starred
+                value={account}
+                hint={`${
+                  chargesAccount === null ? '' : `Etwa ${chargesAccount} für Bankgebühren. `
+                }Was Umsatzsteuer enthält, gehört zu einer Eingangsrechnung.`}
+                onChange={(event) => {
+                  setAccount(event.target.value)
+                  setProblem(null)
+                }}
+              />
+              <Field
+                label="Text"
+                starred
+                value={text}
+                onChange={(event) => {
+                  setText(event.target.value)
+                  setProblem(null)
+                }}
+              />
+              <label className="flex items-center gap-2.5 text-[14px]">
+                <input
+                  type="checkbox"
+                  className="size-4 accent-copper-solid"
+                  checked={remember}
+                  onChange={(event) => {
+                    setRemember(event.target.checked)
+                  }}
+                />
+                Beim nächsten Mal genauso vorschlagen
+              </label>
+              {remember ? (
+                <Field
+                  label="Wenn Name oder Verwendungszweck enthält"
+                  value={contains}
+                  onChange={(event) => {
+                    setContains(event.target.value)
+                    setProblem(null)
+                  }}
+                />
+              ) : null}
+            </>
+          )}
+        </fieldset>
         <Problem text={problem} />
         <DialogActions>
           <Button onClick={onClose} disabled={busy}>
@@ -785,7 +789,12 @@ function AccountName({ account }: { readonly account: BankView['accounts'][numbe
         className="flex flex-wrap items-end gap-3"
         onSubmit={(event) => {
           event.preventDefault()
-          void change(() => renameBankAccount(account.id, name))
+
+          // As the server keeps it, or the draft would never be the name of the account.
+          const wanted = name.trim()
+
+          setTyped(wanted)
+          void change(() => renameBankAccount(account.id, wanted))
         }}
       >
         <div className="w-full max-w-[280px]">
