@@ -1275,6 +1275,9 @@ describe('what is booked already', () => {
       expect(
         found('Rechnungen', null, one, two, part('p-3', 1_000)).map((each) => each[0]),
       ).toEqual(['account'])
+      expect(
+        found('Rechnungen', null, one, part('p-2', 4_000, { on: other })).map((each) => each[0]),
+      ).toEqual(['account', 'p-1+p-2'])
       // By the number of an invoice that is settled the bank does.
       expect(
         bankProposals(came(-10_000, 'RG-9001'), {
@@ -1345,6 +1348,23 @@ describe('what is booked already', () => {
       ).toEqual(['p-1+p-2', false, partly])
       expect(ways.map(([id]) => id).at(0)).toBe('p-3+p-4')
       expect(ways.map(([id]) => id)).toContain('p-1+p-2')
+
+      // Of more than are tried in every way the one the bank names, and the nearest.
+      const nearer = [6_000, 4_000, ...Array.from({ length: 10 }, (_, index) => 101 + index)].map(
+        (amountCents, index) =>
+          part(`q-${String(index)}`, amountCents, { ...onAccount, on: day('2026-11-20') }),
+      )
+      const farther = [part('p-1', 6_000), part('p-2', 101), part('p-3', 102)]
+
+      expect(found('RG-1001', 'Kabel Nord', ...farther, ...nearer).map(([id]) => id)).toEqual([
+        'p-1+q-1',
+        'q-0+q-1',
+        'account',
+      ])
+      expect(found('Rechnungen', 'Kabel Nord', ...farther, ...nearer).map(([id]) => id)).toEqual([
+        'q-0+q-1',
+        'account',
+      ])
 
       // As many as nobody could try all of.
       const many = Array.from({ length: 40 }, (_, index) =>

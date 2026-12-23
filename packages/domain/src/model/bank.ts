@@ -745,7 +745,10 @@ const recordedNear = (
     each.amountCents === amountCents && mayBeOf(each, bookedOn) ? [{ ...each, parts: [each] }] : [],
   )
 
-/** So many bookings of one partner are put together in every way there is: of more, those nearest to the day. */
+/**
+ * So many bookings of one partner are put together in every way there is: of
+ * more, those the bank names, and then those nearest to the day.
+ */
 const mostPutTogether = 12
 
 /** So many of the ways are looked at: where one amount is there often, there are hundreds, and each is as good. */
@@ -813,10 +816,16 @@ function recordedTogether(
   return [...byPartner.values()].flatMap((some) => {
     const all = some.toSorted((left, right) => awayFrom(left) - awayFrom(right))
     const named = all.filter(isNamed)
+    const tried = new Set([...new Set([...named, ...all])].slice(0, mostPutTogether))
     const ways = isAll(named)
       ? [named]
       : [
-          ...(all.some(isOfNamed) ? waysTo(amountCents, all.slice(0, mostPutTogether)) : []),
+          ...(all.some(isOfNamed)
+            ? waysTo(
+                amountCents,
+                all.filter((each) => tried.has(each)),
+              )
+            : []),
           // Of more than are put together in every way at least these.
           ...[...new Set(all.map(({ on }) => on))].map((day) => all.filter(({ on }) => on === day)),
           all,
