@@ -1274,6 +1274,7 @@ export async function openPayables(tx: TenantTransaction): Promise<OpenPayable[]
     return {
       invoiceId: row.id,
       number: row.number,
+      supplierId: row.supplierId,
       supplierName: row.supplierName,
       creditNote: row.creditNote,
       openCents,

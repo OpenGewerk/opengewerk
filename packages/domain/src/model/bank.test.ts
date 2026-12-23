@@ -26,6 +26,7 @@ const receivable = (number: string, openCents: number, change: Partial<OpenRecei
 const payable = (number: string, openCents: number, change: Partial<OpenPayable> = {}) => ({
   invoiceId: `i-${number}`,
   number,
+  supplierId: 's-1',
   supplierName: 'Elektro-Großhandel Müller GmbH & Co. KG',
   creditNote: false,
   openCents,
@@ -211,6 +212,20 @@ describe('money that came in', () => {
     ])
   })
 
+  it('takes two suppliers of the same name for two', () => {
+    const payables = (second: string) => [
+      payable('RG-88123', 10_000),
+      payable('RG-88125', 20_000, { supplierId: second }),
+    ]
+    const together = (second: string) =>
+      bankProposals(came(-30_000, 'RG-88123 und RG-88125'), {
+        ...nothing,
+        payables: payables(second),
+      }).some((each) => each.kind === 'payables' && each.payments.length === 2)
+
+    expect([together('s-1'), together('s-2')]).toEqual([true, false])
+  })
+
   it('means the longer of two numbers where one stands inside the other', () => {
     const paid = (cents: number, purpose: string) =>
       bankProposals(came(-cents, purpose), {
@@ -269,7 +284,7 @@ describe('money that came in', () => {
         ...nothing,
         payables: [
           payable('RG-88123', 20_000),
-          payable('RG-88123A', 20_000, { supplierName: 'Kabel Süd' }),
+          payable('RG-88123A', 20_000, { supplierId: 's-2', supplierName: 'Kabel Süd' }),
         ],
       }).flatMap((each) => (each.kind === 'payables' ? each.payments : []).map((one) => one.number))
 

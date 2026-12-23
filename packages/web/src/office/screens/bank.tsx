@@ -10,6 +10,7 @@ import {
 } from '@opengewerk/platform-web'
 import { date, euros } from '@opengewerk/platform-web/format'
 import { Empty, NoteBox, PageHead, Screen } from '@opengewerk/platform-web/office'
+import { accountTurn, stillTurn } from '@opengewerk/platform-web/sync'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { Check, Plus } from 'lucide-react'
@@ -96,6 +97,7 @@ export function BankScreen() {
     setTold([])
 
     const said: string[] = []
+    const turn = accountTurn()
 
     for (const file of files) {
       try {
@@ -106,6 +108,13 @@ export function BankScreen() {
         )
       } catch (error) {
         said.push(`„${file.name}“: ${sentenceOf(error)}`)
+      }
+
+      // Another tenant or another account since: the files after it belong to the one before.
+      if (!stillTurn(turn)) {
+        setReading(false)
+
+        return
       }
     }
 
@@ -424,7 +433,7 @@ function Transaction({
         </>
       )}
       <Problem text={problem} />
-      {byHand ? (
+      {byHand && mayBook ? (
         <ByHand
           row={row}
           what={what}

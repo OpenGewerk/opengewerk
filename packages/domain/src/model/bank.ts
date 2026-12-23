@@ -33,6 +33,7 @@ export interface OpenReceivable {
 export interface OpenPayable {
   readonly invoiceId: string
   readonly number: string
+  readonly supplierId: string
   readonly supplierName: string
   readonly creditNote: boolean
   readonly openCents: number
@@ -642,7 +643,7 @@ export function bankProposals(
     .map((item) => ({
       key: item.invoiceId,
       number: item.number,
-      partner: item.supplierName,
+      partner: item.supplierId,
       partnerName: item.supplierName,
       openCents: item.openCents,
       discountCents: inflow ? 0 : item.discountOn(bookedOn),

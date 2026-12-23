@@ -11,9 +11,14 @@ import { BankScreen, proposalText } from './bank.js'
 
 /** The bank account of the business (#333), on the screen. */
 
+/** How often the page changed its account or its tenant. */
+const page = vi.hoisted(() => ({ turn: 0 }))
+
 vi.mock('@opengewerk/platform-web/sync', async (original) => ({
   ...(await original<typeof import('@opengewerk/platform-web/sync')>()),
   useSyncStatus: () => ({ online: true }),
+  accountTurn: () => page.turn,
+  stillTurn: (turn: number) => turn === page.turn,
 }))
 
 const invoice: BankProposal = {
@@ -393,6 +398,34 @@ describe('what is done', () => {
     })
   })
 
+  it('reads no file into the tenant somebody changed to meanwhile', async () => {
+    answers.set('POST /bank/statements', { added: 12, known: 3 })
+    shown()
+    await screen.findByRole('button', { name: 'Kontoauszug einlesen' })
+
+    const send = globalThis.fetch
+
+    vi.stubGlobal('fetch', async (path: string, init?: RequestInit) => {
+      const answer = await send(path, init)
+
+      if (init?.method === 'POST') {
+        page.turn += 1
+      }
+
+      return answer
+    })
+    await userEvent.upload(screen.getByLabelText('Kontoauszüge auswählen'), [
+      new File(['<Document/>'], 'erster.xml', { type: 'application/xml' }),
+      new File(['<Document/>'], 'zweiter.xml', { type: 'application/xml' }),
+    ])
+    await waitFor(() => {
+      expect(sent()).toHaveLength(1)
+    })
+    // Long enough for a second one to have gone out.
+    await act(() => new Promise((done) => setTimeout(done, 50)))
+    expect(sent()).toHaveLength(1)
+  })
+
   it('leaves no empty page behind once its last transaction is booked', async () => {
     const page = (number: number) => `/bank?show=open&page=${String(number)}`
 
@@ -451,6 +484,20 @@ describe('read anew and not answered', () => {
 })
 
 describe('who may', () => {
+  it('book no more loses the form for it, too', async () => {
+    const queries = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+
+    shown(queries)
+    await userEvent.click(await screen.findByRole('button', { name: 'Von Hand buchen' }))
+    expect(screen.getByRole('dialog')).toBeTruthy()
+    signedInAs(['journal.read', 'payment.read', 'incoming_invoice.read'])
+    await act(() => queries.invalidateQueries())
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).toBeNull()
+    })
+    expect(screen.getByText('Thomas Berg')).toBeTruthy()
+  })
+
   it('names an account as somebody else did meanwhile, until a name is typed here', async () => {
     const queries = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     const named = async (name: string) => {
