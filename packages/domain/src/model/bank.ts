@@ -742,6 +742,8 @@ function recordedFor(
   named: ReadonlySet<string>,
   /** Whose invoices the bank names, open or paid, whatever their amount and day. */
   whose: ReadonlySet<string>,
+  /** The same, whichever way the money goes: who gets a refund is named by an invoice, too. */
+  called: ReadonlySet<string>,
   ofSeveral: boolean,
 ) {
   const text = writtenOn(transaction)
@@ -779,6 +781,15 @@ function recordedFor(
     numbers,
   )
   const isMeant = (each: RecordedOnBank) => each.numbers.some((number) => meant.has(number))
+  /** Whether one with the very number of what it paid is open: beside that one, the name tells. */
+  const isOpenToo = (each: RecordedOnBank) =>
+    invoices.some(
+      ({ byNumber, spread }) =>
+        byNumber &&
+        spread.items.some((item) =>
+          each.numbers.some((number) => letters(number) === letters(item.number)),
+        ),
+    )
   /** Not sure beside others the bank names by their numbers, nor by its name beside others of the same partner. */
   const fitting = (each: RecordedOnBank): BankProposal => {
     const alike = near.filter(
@@ -804,7 +815,7 @@ function recordedFor(
     ;(proposal.exact ? certain : several).push(proposal)
   }
   const beside = ({ partner }: RecordedOnBank) =>
-    partner !== null && (named.has(partner) || whose.has(partner)) ? doubted : unsure
+    partner !== null && (named.has(partner) || called.has(partner)) ? doubted : unsure
 
   for (const each of near) {
     if (each.partner === null) {
@@ -813,7 +824,7 @@ function recordedFor(
       if (theirs(each)) {
         put(each)
       } else {
-        doubted.push(
+        ;(isOpenToo(each) ? doubted : several).push(
           proposed(
             each,
             'Schon gebucht, aber die Rechnungsnummer gibt es mehrfach, bitte prüfen',
@@ -840,6 +851,14 @@ function recordedFor(
     } else if (named.has(each.partner)) {
       doubted.push(
         proposed(each, 'Schon gebucht, aber der Name passt zu mehreren, bitte prüfen', false),
+      )
+    } else if (called.has(each.partner)) {
+      doubted.push(
+        proposed(
+          each,
+          `Schon gebucht${each.numbers.length > 0 ? ' für eine andere' : ', aber ohne'} Rechnung, bitte prüfen`,
+          false,
+        ),
       )
     } else {
       unsure.push(
@@ -1043,6 +1062,24 @@ export function bankProposals(
         : [],
     ),
   ])
+  // Only for what stands first: whichever way the money goes, an open invoice says whose it is.
+  const open = [
+    ...known.receivables.map(({ number, customerId }) => ({
+      number,
+      own: true,
+      partner: customerId as string,
+    })),
+    ...known.payables.map(({ number, supplierId }) => ({
+      number,
+      own: false,
+      partner: supplierId as string,
+    })),
+  ].filter(({ number }) => run.includes(letters(number)))
+  const said = meantIn(text, open, numbers)
+  const called = new Set([
+    ...whose,
+    ...open.flatMap(({ number, partner }) => (said.has(number) ? [partner] : [])),
+  ])
   const looked = invoices.map((each) => {
     const doubt = !each.spread.exact
       ? null
@@ -1079,6 +1116,7 @@ export function bankProposals(
     new Set(looked.flatMap(({ partner, spread }) => (spread.exact ? [partner] : []))),
     named,
     whose,
+    called,
     ofSeveral,
   )
 

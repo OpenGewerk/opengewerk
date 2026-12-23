@@ -1075,6 +1075,214 @@ describe('what is booked already', () => {
     ])
   })
 
+  it('stands there also on account, for a refund, and where the number is one the other way', () => {
+    const order = (
+      amountCents: number,
+      purpose: string,
+      change: Partial<RecordedOnBank>,
+      known: Partial<Parameters<typeof bankProposals>[1]>,
+    ) =>
+      bankProposals(came(amountCents, purpose, 'Volksbank'), {
+        ...nothing,
+        recorded: [recorded('p-1', { amountCents, ...change })],
+        cash: [{ id: 'k-1', number: 1, on: day('2026-11-20'), amountCents }],
+        ...known,
+      }).map((each) => [each.kind, each.exact, each.kind === 'recorded' ? each.reason : ''])
+    const open = { receivables: [receivable('RE-2026-0001', 20_000)] }
+    const cash = ['account', true, '']
+    const without = ['recorded', false, 'Schon gebucht, aber ohne Rechnung, bitte prüfen']
+
+    // Part of an invoice, booked without it.
+    expect(order(10_000, 'Abschlag RE-2026-0001', {}, open)).toEqual([
+      ['receivables', false, ''],
+      without,
+      cash,
+    ])
+    expect(order(-10_000, 'Erstattung RE-2026-0001', { kind: 'refund' }, open)).toEqual([
+      without,
+      cash,
+    ])
+    // An invoice paid less a credit note, which is the one the bank names.
+    expect(
+      order(
+        -10_000,
+        'GS-77',
+        {
+          kind: 'incoming_payment',
+          partner: 's-1',
+          partnerName: 'Elektro-Großhandel Müller GmbH & Co. KG',
+          numbers: ['RG-88123'],
+        },
+        { payables: [payable('GS-77', 5_000, { creditNote: true })] },
+      ),
+    ).toEqual([['recorded', false, 'Schon gebucht für eine andere Rechnung, bitte prüfen'], cash])
+    // Of somebody whose number is not there it stays a guess.
+    expect(order(10_000, 'Abschlag', {}, open).map(([kind]) => kind)).toEqual([
+      'account',
+      'recorded',
+    ])
+  })
+
+  it('stands before another one that is named where only its own number is of several', () => {
+    const lang = { partner: 'c-2', partnerName: 'Lang GmbH' }
+    const order = (...more: readonly OpenReceivable[]) =>
+      bankProposals(came(10_000, 'RE-2026-0001, RE-2026-0002', 'Lang GmbH'), {
+        ...nothing,
+        receivables: [receivable('RE-2026-0002', 10_000), ...more],
+        recorded: [
+          recorded('p-1', { numbers: ['RE-2026-0001'] }),
+          recorded('p-2', { ...lang, numbers: ['RE-2026-0001'], on: day('2026-09-01') }),
+        ],
+      }).map((each) => [each.kind, each.exact])
+
+    // The name of the bank is that of who had the number before.
+    expect(order()).toEqual([
+      ['recorded', false],
+      ['receivables', true],
+    ])
+    // Open under that very number as well: the one named with its amount goes first.
+    expect(
+      order(receivable('RE-2026-0001', 10_000, { customerId: 'c-3', customerName: 'Weber' })),
+    ).toEqual([
+      ['receivables', true],
+      ['receivables', false],
+      ['recorded', false],
+    ])
+  })
+
+  it('stands before all that books its money anew, whoever the bank names and however', () => {
+    let state = 20_261_223
+    // The same cases in every run.
+    const random = () => {
+      state = (state + 0x6d2b79f5) | 0
+
+      let mixed = Math.imul(state ^ (state >>> 15), 1 | state)
+
+      mixed = (mixed + Math.imul(mixed ^ (mixed >>> 7), 61 | mixed)) ^ mixed
+
+      return ((mixed ^ (mixed >>> 14)) >>> 0) / 2 ** 32
+    }
+    const oneOf = <T>(some: readonly T[]) => some[Math.floor(random() * some.length)] as T
+    const upTo = <T>(most: number, make: (index: number) => T) =>
+      Array.from({ length: Math.floor(random() * (most + 1)) }, (_, index) => make(index))
+    const customers = [
+      { id: 'c-1', name: 'Thomas Berg' },
+      { id: 'c-2', name: 'Lang GmbH' },
+    ]
+    const suppliers = [
+      { id: 's-1', name: 'Kabel Nord GmbH' },
+      { id: 's-2', name: 'Solar Weber KG' },
+    ]
+    const wrong: unknown[] = []
+    let booked = 0
+
+    for (let round = 0; round < 12_000; round += 1) {
+      const sign = oneOf([1, -1])
+      const cents = () => oneOf([10_000, 10_000, 20_000])
+      const near = () => day(oneOf(['2026-11-16', '2026-11-20', '2026-11-23']))
+      // Each number once: whose it is, is no question here.
+      const own = ['RE-2026-0041', 'RE-2026-0042', 'RE-2026-0043', 'RE-2026-0044']
+      const theirs = ['RG-88121', 'RG-88122', 'GS-77', 'GS-78', 'RG-88125']
+      const next = (from: string[]) =>
+        from.splice(Math.floor(random() * from.length), 1)[0] as string
+      const receivables = upTo(2, () => {
+        const { id, name } = oneOf(customers)
+
+        return receivable(next(own), cents(), { customerId: id, customerName: name })
+      })
+      const payables = upTo(2, () => {
+        const { id, name } = oneOf(suppliers)
+
+        return payable(next(theirs), cents(), {
+          supplierId: id,
+          supplierName: name,
+          creditNote: random() < 0.3,
+        })
+      })
+      const recordedAlready = upTo(2, (index) => {
+        const ofSupplier = random() < 0.4
+        const { id, name } = oneOf(ofSupplier ? suppliers : customers)
+
+        return recorded(`p-${String(index)}`, {
+          kind: ofSupplier ? 'incoming_payment' : sign > 0 ? 'payment' : 'refund',
+          on: near(),
+          amountCents: sign * cents(),
+          partner: id,
+          partnerName: name,
+          numbers: ofSupplier ? [next(theirs)] : sign > 0 && random() < 0.5 ? [next(own)] : [],
+        })
+      })
+      const numbers = [
+        ...receivables.map((each) => ({ number: each.number, partner: each.customerId })),
+        ...payables.map((each) => ({ number: each.number, partner: each.supplierId })),
+        ...recordedAlready.flatMap(({ numbers: paid, partner }) =>
+          paid.map((number) => ({ number, partner })),
+        ),
+      ]
+      const said = numbers.length === 0 ? [] : upTo(2, () => oneOf(numbers))
+      const name = oneOf([null, 'Volksbank', ...customers, ...suppliers])
+      const transaction = came(
+        sign * cents(),
+        `${oneOf(['', 'Abschlag ', 'Sammelbuchung: '])}${said.map(({ number }) => number).join(', ')}`,
+        typeof name === 'object' ? (name?.name ?? null) : name,
+      )
+      const [first] = bankProposals(transaction, {
+        receivables,
+        payables,
+        recorded: recordedAlready,
+        cash: upTo(1, () => ({
+          id: 'k-1',
+          number: 1,
+          on: near(),
+          amountCents: sign * cents(),
+        })),
+        rules: upTo(1, () => ({
+          contains: 'Abschlag',
+          id: 'r-1',
+          direction: sign > 0 ? ('in' as const) : ('out' as const),
+          account: '4970',
+          text: 'Abschlag',
+        })),
+        transitAccount: '1360',
+      })
+      const isNamed = (partner: string | null) =>
+        (typeof name === 'object' && name?.id === partner) ||
+        said.some((each) => each.partner === partner)
+      const here = recordedAlready.filter(
+        (each) => each.amountCents === transaction.amountCents && isNamed(each.partner),
+      )
+
+      booked += here.length
+
+      if (here.length === 0 || first === undefined || first.kind === 'recorded' || !first.exact) {
+        continue
+      }
+
+      const paid =
+        first.kind === 'receivables'
+          ? first.shares.map((each) => each.number)
+          : first.kind === 'payables'
+            ? first.payments.map((each) => each.number)
+            : []
+      const isSaid = (number: string) => said.some((each) => each.number === number)
+      const whose = numbers.find((each) => each.number === paid[0])?.partner
+      // An open invoice the bank names, with its amount, goes before money for
+      // another invoice and before that of somebody else.
+      const mayGoFirst = (each: RecordedOnBank) =>
+        paid.length > 0 &&
+        paid.every(isSaid) &&
+        !each.numbers.some(isSaid) &&
+        (each.numbers.length > 0 || each.partner !== whose)
+
+      if (!here.every(mayGoFirst)) {
+        wrong.push({ transaction, first, here })
+      }
+    }
+
+    expect(wrong).toEqual([])
+    expect(booked).toBeGreaterThan(2_000)
+  })
+
   it('leaves open which line of the cash book it is, unless the day tells', () => {
     const told = (...days: readonly string[]) =>
       bankProposals(came(10_000, 'SB-Einzahlung'), {
