@@ -312,9 +312,6 @@ export const mostPaidAtOnce = 100
 
 const amongSeveral = 'aber bei mehreren, bitte prüfen'
 
-/** What the bank writes, with the name so far off that its first letter goes on with no number. */
-const writtenOn = ({ purpose, name }: BankTransaction): string => `${purpose}   ${name ?? ''}`
-
 /** Three digits stand in half the texts of a bank. */
 const mayBeNamed = (signs: string): boolean => signs.length >= 4
 
@@ -622,7 +619,8 @@ function candidates(
   known: readonly Numbered[],
 ): Candidate[] {
   const amount = Math.abs(transaction.amountCents)
-  const text = writtenOn(transaction)
+  // Not in the name: the 2000 of "Bau 2000 GmbH" is no invoice.
+  const text = transaction.purpose
   const meant = meantIn(
     text,
     items.map((item) => ({ number: item.number, own })),
@@ -908,7 +906,7 @@ function recordedFor(
   called: ReadonlySet<string>,
   ofSeveral: boolean,
 ) {
-  const text = writtenOn(transaction)
+  const text = transaction.purpose
   const proposed = (
     { kind, parts, label }: Booked,
     reason: string,
@@ -1090,7 +1088,7 @@ export function bankProposals(
   })
   // Only where the number may stand in the text: to compare the name of each for
   // every transaction of a page would take long where thousands are booked.
-  const text = writtenOn(transaction)
+  const text = transaction.purpose
   const run = letters(text)
   const paid = known.recorded.filter((each) =>
     each.numbers.some((number) => run.includes(letters(number))),

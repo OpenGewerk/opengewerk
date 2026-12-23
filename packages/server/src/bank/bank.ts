@@ -632,7 +632,7 @@ export async function bankView(
           recorded: await recordedSince(tx, addDays(oldest, -10), chart, today),
           everyNumber: await numbersIn(
             tx,
-            rows.map((row) => `${row.purpose} ${row.partnerName ?? ''}`),
+            rows.map((row) => row.purpose),
           ),
           cash: await cashSince(tx, addDays(oldest, -10)),
           rules,

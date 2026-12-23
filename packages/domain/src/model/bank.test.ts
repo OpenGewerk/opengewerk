@@ -615,6 +615,28 @@ describe('money that came in', () => {
     }
   })
 
+  it('takes no number out of the name of a partner for that of an invoice', () => {
+    const built = { customerId: 'c-2', customerName: 'Bau 2000 GmbH' }
+    const told = (known: Partial<Parameters<typeof bankProposals>[1]>) =>
+      bankProposals(came(10_000, 'Danke', 'Bau 2000 GmbH'), { ...nothing, ...known })
+
+    // The one of the name, and not what somebody else has under that number.
+    expect(
+      told({ receivables: [receivable('2000', 10_000), receivable('2001', 10_000, built)] }),
+    ).toMatchObject([{ kind: 'receivables', shares: [{ number: '2001' }] }])
+    expect(told({ recorded: [recorded('p-1', { numbers: ['2000'] })] })).toMatchObject([
+      { kind: 'recorded', exact: false },
+    ])
+    // Nor is it the money of who had that invoice: it stands behind the cash.
+    expect(
+      told({
+        recorded: [recorded('p-1')],
+        everyNumber: [{ number: '2000', partner: 'c-berg', own: true }],
+        cash: [{ id: 'k-1', number: 1, on: day('2026-11-20'), amountCents: 10_000 }],
+      }).map((each) => each.kind),
+    ).toEqual(['account', 'recorded'])
+  })
+
   it('is not for certain the whole of a batch, which has several parts', () => {
     const told = (transaction: BankTransaction) =>
       bankProposals(transaction, {
