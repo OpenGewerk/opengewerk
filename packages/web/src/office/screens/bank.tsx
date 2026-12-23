@@ -618,6 +618,11 @@ function ByHand({
     <Dialog title="Umsatz buchen" width={520} onClose={busy ? () => undefined : onClose}>
       <form noValidate className="flex flex-col gap-3" onSubmit={(event) => void submit(event)}>
         <p className="m-0 text-[14px] leading-normal">{what}</p>
+        {row.openCents === row.amountCents ? null : (
+          <p role="status" className="m-0 text-[13px] leading-normal text-waiting">
+            {`Ein Teil ist schon gebucht. Offen sind noch ${euros(row.openCents)}.`}
+          </p>
+        )}
         <fieldset disabled={busy} className="m-0 flex min-w-0 flex-col gap-3 border-0 p-0">
           <SelectField
             label="Buchen auf"

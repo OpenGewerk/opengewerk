@@ -1810,6 +1810,39 @@ describe('money that went out', () => {
       "select id from journal_entries where tenant_id = $1 and text = 'Gebühr, vorher gebucht'",
       [north.id],
     )
+    // Two bookings by hand are not put to it together: each settles its own line of the cash book.
+    const parts: unknown[] = []
+
+    for (const [text, amountCents] of [
+      ['Gebühr, erster Teil', 3_000],
+      ['Gebühr, zweiter Teil', 1_050],
+    ] as const) {
+      await call(
+        'post',
+        '/journal/manual',
+        201,
+        {
+          bookedOn: '2026-11-21',
+          text,
+          chart: 'skr03',
+          lines: [
+            { account: '4970', side: 'debit', amountCents },
+            { account: '1200', side: 'credit', amountCents },
+          ],
+        },
+        owner,
+      )
+
+      const { rows: written } = await admin.query<{ id: string }>(
+        'select id from journal_entries where tenant_id = $1 and text = $2',
+        [north.id, text],
+      )
+
+      parts.push(written[0]?.id)
+    }
+
+    await book('links', 422, { openCents: -4_050, kind: 'entry', ids: parts })
+
     const recorded = { kind: 'entry', ids: [rows[0]?.id] }
     const { message } = await book('links', 422, { openCents, ...recorded })
 

@@ -1110,9 +1110,11 @@ export async function linkRecorded(
     (each) => each.kind === input.kind && asked.has(each.id),
   )
 
-  // Each of them there still, and together what is open.
+  // Each of them there still, and together what is open. Of bookings by hand
+  // only one: it has the line of the cash book it settles with it.
   if (
     found.length !== asked.size ||
+    (input.kind === 'entry' && asked.size > 1) ||
     found.reduce((sum, each) => sum + each.amountCents, 0) !== row.openCents
   ) {
     throw new BankRefused(outdated)

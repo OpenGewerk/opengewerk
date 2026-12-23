@@ -650,9 +650,12 @@ describe('booked by somebody else meanwhile', () => {
 
     shown(queries)
     await userEvent.click(await screen.findByRole('button', { name: 'Von Hand buchen' }))
-    // A part of it is booked: the rest still is.
+    expect(within(screen.getByRole('dialog')).queryByText(/Teil ist schon gebucht/)).toBeNull()
+    // A part of it is booked: the rest still is, and that is what the form books now.
     await now({ openCents: 100 })
-    expect(screen.getByRole('dialog')).toBeTruthy()
+    expect(
+      await within(screen.getByRole('dialog')).findByText(/schon gebucht. Offen sind noch 1,00/),
+    ).toBeTruthy()
     await now({ openCents: 0 })
     await waitFor(() => {
       expect(screen.queryByRole('dialog')).toBeNull()

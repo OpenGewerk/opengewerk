@@ -674,7 +674,8 @@ interface Worked {
  * has a file. A file deleted since has it where the month went out with the person:
  * nobody makes another one for it. What was recorded only after the last handover
  * with them went out with none, and is named; an entry put right is as old as
- * the first one it stands for.
+ * the first one it stands for. That handover may be of a later month: they go
+ * out one after the other, and each tells what changed in those before it.
  */
 async function timeWithoutFile(
   tx: TenantTransaction,
