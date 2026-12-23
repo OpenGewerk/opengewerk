@@ -440,10 +440,11 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Behoben
 
-- Das Änderungsprotokoll nennt bei allem, was zu einer Mitarbeiterakte gehört, jetzt auch die Person (#1382), etwa
-  „01.08.2026, Jonas Monteur“: bei Abwesenheiten, Arbeitszeiten, Qualifikationen, Urlaubstagen, Übernachtungen und
-  Auszahlungen. Bisher stand dort nur der Tag, der Monat oder die Art. Warum: Wer nach dem Weg zurück auf eine
-  Sicherung wiederholt, was seitdem geschah, muss sehen, für wen es galt.
+- Das Änderungsprotokoll nennt bei Einträgen, die zu einer Mitarbeiterakte gehören, jetzt auch die Person (#1382), etwa
+  „01.08.2026, Jonas Monteur“: bei Abwesenheiten, Arbeitszeiten, Qualifikationen, Urlaubstagen, Übernachtungen,
+  Auszahlungen und den Angaben für die Lohnabrechnung. Bisher stand dort nur der Tag, der Monat oder die Art. Ist etwas
+  inzwischen entfernt, nennen es die Zeilen „Angelegt“ und „Entfernt“ mit der Person, eine Änderung dazwischen nicht.
+  Warum: Wer nach dem Weg zurück auf eine Sicherung wiederholt, was seitdem geschah, muss sehen, für wen es galt.
 - Überschneiden sich zwei Zeiteinträge einer Person, zählt die gemeinsame Zeit im Zeitkonto, in der Tagessumme und am
   Auftrag nur noch einmal (#1379). Sie gehört zu dem Eintrag, der später begonnen hat, bei Arbeit und Fahrt zur
   selben Zeit wie bei zwei Aufträgen. Warum:
