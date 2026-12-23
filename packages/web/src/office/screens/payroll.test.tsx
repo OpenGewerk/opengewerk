@@ -1000,6 +1000,16 @@ describe('the numbers of the payroll program', () => {
       }).checked,
     ).toBe(true)
     await user.click(row.getByRole('checkbox', { name: 'Erste Tätigkeitsstätte ist der Betrieb' }))
+
+    const kept = { personnelNumber: 1_001, salaried: true, businessIsFirstWorkplace: false }
+
+    // Written once more, which the next change goes by.
+    answers.set('/payroll/settings', {
+      ...setup,
+      people: setup.people.map((each) =>
+        each.personId === 'p-1' ? { ...each, ...kept, version: 3 } : each,
+      ),
+    })
     await user.click(row.getByRole('button', { name: 'Speichern' }))
     expect((await row.findByRole('status')).textContent).toBe('Gespeichert.')
     // Only what was changed, now and after: what somebody else set meanwhile stays.
@@ -1008,11 +1018,8 @@ describe('the numbers of the payroll program', () => {
     await user.click(row.getByRole('button', { name: 'Speichern' }))
     await waitFor(() => {
       expect(sent().map((call) => [call.path, call.body])).toEqual([
-        [
-          '/payroll/people/p-1',
-          { personnelNumber: 1_001, salaried: true, businessIsFirstWorkplace: false, seen: 2 },
-        ],
-        ['/payroll/people/p-1', { salaried: false, seen: 2 }],
+        ['/payroll/people/p-1', { ...kept, seen: 2 }],
+        ['/payroll/people/p-1', { salaried: false, seen: 3 }],
       ])
     })
   })
