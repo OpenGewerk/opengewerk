@@ -133,19 +133,29 @@ async function business(
     id,
     person,
     call,
-    /** Records a span of time, in the clock of Germany. */
-    async worked(from: string, until: string, jobId: string | null = null) {
+    /** Records a span of time, in the clock of Germany, or puts another right with it. */
+    async worked(
+      from: string,
+      until: string,
+      jobId: string | null = null,
+      corrects: string | null = null,
+    ): Promise<string> {
       const client = await admin.connect()
 
       try {
         await client.query('begin')
         await client.query("select set_config('app.user_id', $1, true)", [user])
-        await client.query(
-          `insert into time_entries (tenant_id, user_id, kind, job_id, started_at, ended_at)
-             values ($1, $2, 'work', $5, $3::timestamp at time zone 'Europe/Berlin', $4::timestamp at time zone 'Europe/Berlin')`,
-          [id, user, from, until, jobId],
+
+        const { rows } = await client.query<{ id: string }>(
+          `insert into time_entries (tenant_id, user_id, kind, job_id, started_at, ended_at, corrects_entry_id)
+             values ($1, $2, 'work', $5, $3::timestamp at time zone 'Europe/Berlin', $4::timestamp at time zone 'Europe/Berlin', $6)
+           returning id`,
+          [id, user, from, until, jobId, corrects],
         )
+
         await client.query('commit')
+
+        return String(rows[0]?.id)
       } finally {
         client.release()
       }
@@ -1405,6 +1415,24 @@ describe('the hours', () => {
 
     expect(short(after.person?.lines)).toEqual(before)
     expect(after.unfiled).toEqual([{ name: 'Jonas Monteur', minutes: 120 }])
+  })
+
+  it('put right to after the last day count neither there nor where they were', async () => {
+    const of = await business()
+
+    await admin.query("update people set left_on = '2026-10-30' where id = $1", [of.person])
+
+    const before = (await of.month('2026-10')).person?.balanceMinutes
+
+    const wrong = await of.worked('2026-10-30 08:00', '2026-10-30 12:00')
+
+    expect((await of.month('2026-10')).person?.balanceMinutes).toBe(Number(before) + 240)
+    await of.worked('2026-10-31 08:00', '2026-10-31 12:00', null, wrong)
+
+    const after = await of.month('2026-10')
+
+    expect(after.person?.balanceMinutes).toBe(before)
+    expect(after.unfiled).toEqual([{ name: 'Jonas Monteur', minutes: 240 }])
   })
 
   it('without a file are there once over the turn of a month, too', async () => {
