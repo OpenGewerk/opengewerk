@@ -142,26 +142,37 @@ export const batchPurpose = 'Sammelbuchung'
 
 const letters = (text: string): string => text.toUpperCase().replace(/[^\p{L}\p{N}]/gu, '')
 
+/** A day, "20.11.2026" or "20.11.", and a discount, "3%": nothing a number goes on with. */
+const dayOrShare = String.raw`\p{N}{1,2}\.\s?\p{N}{1,2}\.|\p{N}+(?:[.,]\p{N}+)?\s?%`
+
 /**
  * What may not follow a number, for a longer one goes on there: a digit, or a
  * hyphen and a digit, also where the bank broke its line beside the hyphen.
- * With a space on both sides it is a dash, before a date, say.
+ * With a space on both sides it is a dash. Neither a day, nor a share, nor
+ * another of the numbers looked for goes on with this one.
  */
-const goesOn = String.raw`(?!\p{N}|-\s?\p{N}|\s-\p{N})`
+function goesOn(others: readonly string[]): string {
+  const next = [dayOrShare, ...others.map((other) => `${written(other, [])}(?!\\p{N})`)]
+
+  return `(?!\\p{N}|(?:-\\s?|\\s-)(?!${next.join('|')})\\p{N})`
+}
 
 /**
  * Whether a text names a number: all of its letters and digits in order, with
  * at most two other characters between them, because a bank breaks its lines
  * where it likes. It is not the beginning or the end of a longer number:
- * "RE-2026-004" stands neither in "RE-2026-0042" nor in "RE-2026-004-1".
+ * "RE-2026-004" stands neither in "RE-2026-0042" nor in "RE-2026-004-1",
+ * unless what follows is one of the `others`, which is there by itself.
  */
-export function namesNumber(text: string, number: string): boolean {
-  // Three digits stand in half the texts of a bank.
+export function namesNumber(text: string, number: string, others: readonly string[] = []): boolean {
   return (
-    letters(number).length >= 4 &&
-    new RegExp(`${written(number, [])}${goesOn}`, 'u').test(text.toUpperCase())
+    mayBeNamed(number) &&
+    new RegExp(`${written(number, [])}${goesOn(others)}`, 'u').test(text.toUpperCase())
   )
 }
+
+/** Three digits stand in half the texts of a bank. */
+const mayBeNamed = (number: string): boolean => letters(number).length >= 4
 
 /**
  * A number as a bank may write it. Where another one ends inside it, only
@@ -205,30 +216,39 @@ function written(number: string, others: readonly string[]): string {
  * Of some numbers those a text means: where one stands inside a longer one,
  * "RG-88123" in "RG-88123A", and the text has the longer one, that one, and
  * the shorter only where it stands a second time. "RG-88123 A" may be either,
- * and both stay.
+ * and both stay. The numbers `besides` are none it is asked for, and still
+ * what a shorter one may stand in.
  */
-function meantIn(text: string, numbers: readonly string[]): ReadonlySet<string> {
+function meantIn(
+  text: string,
+  numbers: readonly string[],
+  besides: readonly string[] = [],
+): ReadonlySet<string> {
   let rest = text.toUpperCase()
   const meant = new Set<string>()
-  const longestFirst = [...new Set(numbers)].toSorted(
-    (one, other) => letters(other).length - letters(one).length,
+  // Every open item for each transaction of a page: a number whose letters do
+  // not even stand there one after the other needs no closer look.
+  const run = letters(text)
+  const near = [...new Set([...numbers, ...besides])].filter(
+    (number) => run.includes(letters(number)) && mayBeNamed(number),
   )
+  const longestFirst = near.toSorted((one, other) => letters(other).length - letters(one).length)
 
   for (const number of longestFirst) {
     // Two of the same letters, RE-1-23 and RE-12-3, nothing tells apart here.
     const twin = [...meant].some((each) => letters(each) === letters(number))
 
-    if (!twin && !namesNumber(rest, number)) {
-      continue
+    if (twin || namesNumber(rest, number, near)) {
+      meant.add(number)
     }
 
-    meant.add(number)
-    // Taken out where it was found, also before a word the bank wrote right behind it. More
+    // Taken out where it stands, also before a word the bank wrote right behind it, and also
+    // where a longer one goes on: "RG-88123A-4711" is neither RG-88123A nor RG-88123. More
     // between than a bank breaks a number with, so that none grows together here.
-    rest = rest.replace(new RegExp(`${written(number, numbers)}${goesOn}`, 'gu'), '    ')
+    rest = rest.replace(new RegExp(`${written(number, near)}(?!\\p{N})`, 'gu'), '    ')
   }
 
-  return meant
+  return new Set(numbers.filter((number) => meant.has(number)))
 }
 
 const fillers = new Set([
@@ -356,21 +376,14 @@ function spreadOver(items: readonly Open[], amount: number): Spread {
 function candidates(transaction: BankTransaction, items: readonly Open[]): Candidate[] {
   const amount = Math.abs(transaction.amountCents)
   const text = `${transaction.purpose} ${transaction.name ?? ''}`
-  // Every open item for each transaction of a page: a number whose letters do
-  // not even stand there one after the other needs no closer look.
-  const run = letters(text)
-  const hit = items.filter(
-    (item) => run.includes(letters(item.number)) && namesNumber(text, item.number),
+  // Over the numbers of everybody: the longer one may be of somebody else.
+  const meant = meantIn(
+    text,
+    items.map((item) => item.number),
   )
+  const all = items.filter((item) => meant.has(item.number))
 
-  if (hit.length > 0) {
-    // Over the numbers of everybody: the longer one may be of somebody else.
-    const meant = meantIn(
-      text,
-      hit.map((item) => item.number),
-    )
-    const all = hit.filter((item) => meant.has(item.number))
-
+  if (all.length > 0) {
     return [...new Set(all.map((item) => item.partner))].map((partner) => {
       const own = all.filter((item) => item.partner === partner)
       const spread = spreadOver(own, amount)
@@ -454,6 +467,8 @@ function recordedFor(
   transaction: BankTransaction,
   recorded: readonly RecordedOnBank[],
   invoices: readonly (Candidate & { readonly partner: string })[],
+  /** The numbers of all that is open, whatever its amount. */
+  open: readonly string[],
 ) {
   const text = `${transaction.purpose} ${transaction.name ?? ''}`
   const fitting = invoices.filter((each) => each.spread.exact)
@@ -478,14 +493,23 @@ function recordedFor(
           transaction.bookedOn >= each.from &&
           transaction.bookedOn <= each.on)),
   )
+
+  if (near.length === 0) {
+    return { certain, byHand, unsure }
+  }
+
   // Together with the open ones that fit: the number paid already may stand
   // inside that of the invoice the bank names.
-  const meant = meantIn(text, [
-    ...near.flatMap((each) => each.numbers),
-    ...fitting.flatMap(({ byNumber, spread }) =>
-      byNumber ? spread.items.map((item) => item.number) : [],
-    ),
-  ])
+  const meant = meantIn(
+    text,
+    [
+      ...near.flatMap((each) => each.numbers),
+      ...fitting.flatMap(({ byNumber, spread }) =>
+        byNumber ? spread.items.map((item) => item.number) : [],
+      ),
+    ],
+    open,
+  )
 
   for (const each of near) {
     const ofThem = fitting.filter(({ partner }) => partner === each.partner)
@@ -641,7 +665,12 @@ export function bankProposals(
     }
   }
 
-  const recorded = recordedFor(transaction, known.recorded, invoices)
+  const recorded = recordedFor(
+    transaction,
+    known.recorded,
+    invoices,
+    [...(inflow ? known.receivables : []), ...owed].map((item) => item.number),
+  )
   const those = (wanted: (each: Candidate) => boolean) =>
     invoices.filter(wanted).map(({ proposal }) => proposal)
 

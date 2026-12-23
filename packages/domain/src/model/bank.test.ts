@@ -83,6 +83,21 @@ describe('a number in the text of a bank', () => {
 
     expect(namesNumber('RE-2026-0042 20.11.2026', 'RE-2026-0042')).toBe(true)
     expect(namesNumber('RE-2026-0042 - 20.11.2026', 'RE-2026-0042')).toBe(true)
+    // A day or a discount behind a hyphen is no part of a number.
+    for (const text of [
+      'RE-2026-0042- 20.11.2026',
+      'RE-2026-0042-3.11.',
+      'RE-2026-0042 -3% Skonto',
+      'RE-2026-0042-2,5 %',
+    ]) {
+      expect([text, namesNumber(text, 'RE-2026-0042')]).toEqual([text, true])
+    }
+
+    expect(namesNumber('RE-2026-0042-1.500', 'RE-2026-0042')).toBe(false)
+    // Neither is another one that is looked for, as a whole.
+    expect(namesNumber('10042- 10043', '10042')).toBe(false)
+    expect(namesNumber('10042- 10043', '10042', ['10043'])).toBe(true)
+    expect(namesNumber('10042- 100431', '10042', ['10043'])).toBe(false)
     expect(namesNumber('Kundennr 9912345', '12345')).toBe(false)
     expect(namesNumber('Beleg 12345.', '12345')).toBe(true)
     // Three digits are in half the texts.
@@ -219,6 +234,21 @@ describe('money that came in', () => {
     // Also before a word the bank wrote right behind it.
     expect(paid(20_000, 'RG-88123ADANKE')).toEqual([['RG-88123A', 20_000]])
 
+    // Before a day or a discount it is still the longer one.
+    for (const text of ['RG-88123A- 20.11.2026', 'RG-88123A-20.11.2026', 'RG-88123A -3% Skonto']) {
+      expect(paid(20_000, text)).toEqual([['RG-88123A', 20_000]])
+    }
+
+    // Where a third one goes on that is not open, it is neither of the two.
+    for (const text of ['RG-88123A-4711', 'RG-88123A -4711', 'RG-88123A- 4711']) {
+      expect(
+        bankProposals(came(-10_000, text), {
+          ...nothing,
+          payables: [payable('RG-88123', 10_000), payable('RG-88123A', 20_000)],
+        }),
+      ).toMatchObject([{ reason: 'Nur der Betrag passt, bitte prüfen', exact: false }])
+    }
+
     // Somebody called A. or the invoice A: the person booking it sees both.
     expect(paid(10_000, 'RG-88123 A. Berg')).toEqual([['RG-88123', 10_000]])
     expect(paid(30_000, 'RG-88123 A')).toHaveLength(2)
@@ -243,6 +273,25 @@ describe('money that came in', () => {
     expect(named(20_000, 'RG-88123A')).toEqual(['RG-88123A'])
     expect(named(20_000, 'RG-88123')).toEqual(['RG-88123'])
     expect(named(20_000, 'RG-88123A und RG-88123').toSorted()).toEqual(['RG-88123', 'RG-88123A'])
+  })
+
+  it('means both of two numbers of digits alone, however the bank breaks the hyphen between', () => {
+    for (const text of ['10042-10043', '10042- 10043', '10042 -10043']) {
+      expect(
+        bankProposals(came(30_000, text), {
+          ...nothing,
+          receivables: [receivable('10042', 10_000), receivable('10043', 20_000)],
+        }),
+      ).toMatchObject([
+        {
+          shares: [
+            { documentId: 'd-10042', amountCents: 10_000 },
+            { documentId: 'd-10043', amountCents: 20_000 },
+          ],
+          exact: true,
+        },
+      ])
+    }
   })
 
   it('takes all that is open of a name less the discount, too', () => {
@@ -532,6 +581,17 @@ describe('what is booked already', () => {
       }).map((each) => [each.kind, each.exact]),
     ).toEqual([
       ['receivables', true],
+      ['recorded', false],
+    ])
+    // Also where that one is open with another amount, which the payment is not for then.
+    expect(
+      bankProposals(came(10_000, 'RE-7001-B'), {
+        ...nothing,
+        recorded: [recorded('p-1', { numbers: ['RE-7001'], partner: 'c-2', partnerName: 'Weber' })],
+        receivables: [receivable('RE-7001-B', 25_000)],
+      }).map((each) => [each.kind, each.exact]),
+    ).toEqual([
+      ['receivables', false],
       ['recorded', false],
     ])
     // Paid in part before the statement came: the bank names just that one.
