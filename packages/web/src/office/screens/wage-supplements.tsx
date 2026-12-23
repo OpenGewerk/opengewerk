@@ -171,8 +171,12 @@ function Form({
   const [trouble, setTrouble] = useState<string | null>(null)
   const [saved, setSaved] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
-  // Broken off halfway, the rest is from the same day on as what is kept already.
-  const [begun, setBegun] = useState<IsoDate | null>(null)
+  // Broken off halfway, the rest is from the same day on as what is kept already. With
+  // all of the rest taken back, what is typed then has nothing to do with it.
+  const [begun, setBegun] = useState<{
+    readonly from: IsoDate
+    readonly keys: readonly TenantParameterKey[]
+  } | null>(null)
 
   async function save(event: FormEvent) {
     event.preventDefault()
@@ -216,7 +220,11 @@ function Form({
     const month = `${today().slice(0, 7)}-01` as IsoDate
     // The first time it holds for the month that is over, whose wages are due now.
     const since =
-      begun ?? (own.length === 0 ? (`${addDays(month, -1).slice(0, 7)}-01` as IsoDate) : month)
+      begun !== null && changes.some(([key]) => begun.keys.includes(key))
+        ? begun.from
+        : own.length === 0
+          ? (`${addDays(month, -1).slice(0, 7)}-01` as IsoDate)
+          : month
     // Two from the same day are refused, so that one kept from then on already is
     // changed on a later day. The rest does not wait for it.
     const later = changes.flatMap(([key]) =>
@@ -228,7 +236,7 @@ function Form({
     )
 
     setBusy(true)
-    setBegun(since)
+    setBegun({ from: since, keys: changes.map(([key]) => key) })
 
     try {
       for (const [key, value] of changes) {
