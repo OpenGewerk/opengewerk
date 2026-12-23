@@ -375,15 +375,19 @@ describe('money that came in', () => {
     // Behind a hyphen it stands by itself as any other.
     expect(namesNumber('10042-2026 / 7', '10042', ['2026 / 7'])).toBe(true)
     expect(namesNumber('10042-2026 / 7', '10042')).toBe(false)
-    // Whichever of two with the same letters comes first.
-    expect(
-      found(
-        '10042-2026 / 7',
-        ...['10042', '2026 / 7', '2026-7'].map((each) => payable(each, 4_000)),
-      )
-        .flat(2)
-        .includes('10042'),
-    ).toBe(true)
+    // Whichever of two with the same letters comes first, and only the one that is written so.
+    for (const alike of [
+      ['2026 / 7', '2026-7'],
+      ['2026-7', '2026 / 7'],
+    ]) {
+      expect(
+        found(
+          '10042-2026 / 7',
+          payable('10042', 4_000),
+          ...alike.map((each) => payable(each, 6_000)),
+        )[0],
+      ).toEqual([['10042', '2026 / 7'], true])
+    }
   })
 
   it('is sure of a number two have only where the name or the amount tells which', () => {
@@ -837,6 +841,32 @@ describe('money that came in', () => {
       }),
     ).toMatchObject([
       { shares: [{ documentId: 'd-RE-1-234' }, { documentId: 'd-RE-12-34' }], exact: true },
+    ])
+
+    // As far as the bank writes what is between them it tells: only that one is meant.
+    const wide = ['RG-88123 / 2', 'RG-88123 + 2', 'RG-881232']
+    const meant = (purpose: string) =>
+      bankProposals(came(-10_000, purpose), {
+        ...nothing,
+        payables: wide.map((number) => payable(number, 10_000)),
+      }).map((each) => [
+        each.kind === 'payables' ? each.payments.map(({ number }) => number).join() : each.kind,
+        each.exact,
+      ])
+
+    for (const number of wide.slice(0, 2)) {
+      expect(meant(`Rechnung ${number}`)[0]).toEqual([number, true])
+      expect(meant(`Rechnung ${number}`).filter(([, exact]) => exact === true)).toHaveLength(1)
+    }
+
+    // And where both are paid together, both.
+    expect(
+      bankProposals(came(-20_000, 'RG-88123 / 2, RG-88123 + 2'), {
+        ...nothing,
+        payables: wide.map((number) => payable(number, 10_000)),
+      }),
+    ).toMatchObject([
+      { payments: [{ number: 'RG-88123 / 2' }, { number: 'RG-88123 + 2' }], exact: true },
     ])
   })
 

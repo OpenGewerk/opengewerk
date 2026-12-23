@@ -438,20 +438,31 @@ function meantIn(
       .map((each) => [each.number, each]),
   )
   const all = [...new Set(near.map(({ signs }) => signs))]
-  const meant = new Set<string>()
+  // Two of the same letters, RE-1-23 and RE-12-3, nothing tells apart: both, then. But "RG-88123 / 2"
+  // is not RG-88123 + 2, and so each is looked for itself, before one of them is taken out.
+  const alike = new Map<string, (typeof near)[number][]>()
 
   for (const each of longestFirst.values()) {
-    if (sides.some(({ signs, onward }) => signs.has(each.signs) && isNamed(rest, each, onward))) {
-      meant.add(each.signs)
+    alike.set(each.signs, [...(alike.get(each.signs) ?? []), each])
+  }
+
+  const meant = new Set<string>()
+
+  for (const some of alike.values()) {
+    for (const each of some) {
+      if (sides.some(({ signs, onward }) => signs.has(each.signs) && isNamed(rest, each, onward))) {
+        meant.add(each.number)
+      }
     }
 
     // Also before a word the bank wrote right behind it, and also where a longer one goes on:
     // "RG-88123A-4711" is neither RG-88123A nor RG-88123.
-    rest = without(rest, each, all)
+    for (const each of some) {
+      rest = without(rest, each, all)
+    }
   }
 
-  // Two of the same letters, RE-1-23 and RE-12-3, nothing tells apart here: both, then.
-  return new Set(asked.filter(({ signs }) => meant.has(signs)).map((each) => each.number))
+  return new Set(asked.flatMap(({ number }) => (meant.has(number) ? [number] : [])))
 }
 
 const fillers = new Set([

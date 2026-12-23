@@ -607,25 +607,29 @@ describe('money that came in', () => {
          values ('${north.id}', '${lang}', '2026-11-24', 'email', 'restricted', now(), '2026-12-24');
        commit;`,
     )
-    expect(
-      await call('delete', `/bank/transactions/${row.id}/links/${link?.id ?? ''}`, 422),
-    ).toMatchObject({
-      message:
-        'Diese Zuordnung gehört zu einem gesperrten oder gelöschten Kunden und bleibt bestehen.',
-    })
-
-    // Nor with the ids written another way, which the database takes for the same.
-    for (const [of, id] of [
-      [row.id.toUpperCase(), link?.id ?? ''],
-      [row.id, (link?.id ?? '').toUpperCase()],
-      [row.id.toUpperCase(), (link?.id ?? '').toUpperCase()],
-    ] as const) {
-      expect(await call('delete', `/bank/transactions/${of}/links/${id}`, 422)).toMatchObject({
-        message: expect.stringContaining('gesperrten oder gelöschten Kunden') as unknown,
+    try {
+      expect(
+        await call('delete', `/bank/transactions/${row.id}/links/${link?.id ?? ''}`, 422),
+      ).toMatchObject({
+        message:
+          'Diese Zuordnung gehört zu einem gesperrten oder gelöschten Kunden und bleibt bestehen.',
       })
+
+      // Nor with the ids written another way, which the database takes for the same.
+      for (const [of, id] of [
+        [row.id.toUpperCase(), link?.id ?? ''],
+        [row.id, (link?.id ?? '').toUpperCase()],
+        [row.id.toUpperCase(), (link?.id ?? '').toUpperCase()],
+      ] as const) {
+        expect(await call('delete', `/bank/transactions/${of}/links/${id}`, 422)).toMatchObject({
+          message: expect.stringContaining('gesperrten oder gelöschten Kunden') as unknown,
+        })
+      }
+    } finally {
+      // Whatever failed: the tests behind this one need the customer.
+      await admin.query('delete from erasure_requests where customer_id = $1', [lang])
     }
 
-    await admin.query('delete from erasure_requests where customer_id = $1', [lang])
     await call(
       'delete',
       `/bank/transactions/${row.id.toUpperCase()}/links/${(link?.id ?? '').toUpperCase()}`,
