@@ -40,6 +40,7 @@ describe('a statement', () => {
               partnerIban: 'DE89370400440532013000',
               // The lines of the bank are put together with a space, wherever they broke.
               purpose: (came.purpose?.match(/.{1,35}/gsu) ?? []).join(' ').replace(/ +/g, ' '),
+              whole: null,
               reference: null,
               occurrence: 1,
               entry: null,
@@ -53,6 +54,7 @@ describe('a statement', () => {
               partnerIban: null,
               // Nothing said about it but by the bank itself.
               purpose: 'Buchung der Bank',
+              whole: null,
               reference: null,
               occurrence: 1,
               entry: null,
@@ -240,6 +242,42 @@ describe('a statement', () => {
     expect(entries([{ ...batch, reference: 'S-2' }])).not.toEqual([whole])
     // Without a number of the bank nothing tells one entry from another.
     expect(entries([{ ...batch, reference: 'NONREF' }])).toEqual([null])
+  })
+
+  it('tells two apart that differ only behind what is kept of a long purpose', () => {
+    const long = 'Rechnung RE-2026-0042 und weitere, '.repeat(40)
+    const told = (entries: readonly CamtEntry[]) =>
+      read(entries).map((each) => [each.occurrence, [...each.purpose].length, each.whole !== null])
+    const entry = { on: '2026-11-20', cents: 119_000 }
+    // Parts that do not add up: one transaction with what all of them say.
+    const batch = (last: string) => ({
+      ...entry,
+      parts: [
+        { cents: 100, purpose: long },
+        { cents: 200, purpose: last },
+      ],
+    })
+
+    for (const [one, other] of [
+      [
+        { ...entry, purpose: `${long}A` },
+        { ...entry, purpose: `${long}B` },
+      ],
+      [batch('A'), batch('B')],
+    ] as const) {
+      expect(told([one, other])).toEqual([
+        [1, 1_000, true],
+        [1, 1_000, true],
+      ])
+      // The very same twice in one statement are still two of the same.
+      expect(told([one, one])).toEqual([
+        [1, 1_000, true],
+        [2, 1_000, true],
+      ])
+    }
+
+    // With the spaces where the bank breaks it, just as long as what is kept: nothing is missing.
+    expect(told([{ ...entry, purpose: 'A'.repeat(973) }])).toEqual([[1, 1_000, false]])
   })
 
   it('goes through a long text of the bank once, and not for each payer of the entry', () => {

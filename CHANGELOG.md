@@ -18,9 +18,9 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   auch eine Sammelbuchung, die der eine als Ganzes und der andere in Teilen nennt; ohne Nummer nur, wenn auch Name und
   Verwendungszweck gleich geblieben sind. Bisher verglich das Büro Kontoauszug und offene Posten von Hand. Einschränkungen: Umsätze direkt
   von der Bank abrufen kann OpenGewerk noch nicht (#332), und ein Umsatz mit Umsatzsteuer gehört zuerst unter
-  „Eingangsrechnungen“. Gelöscht werden Kontoauszüge nach Ablauf der Aufbewahrungsfrist noch nicht (#1331). Eine IBAN muss
-  jetzt auch die Länge haben, die ihr Land vorschreibt, ebenso im Briefkopf: Eine Null zu viel fiel an der Prüfsumme nicht
-  auf. Die Migration 0204 bringt fünf Tabellen.
+  „Eingangsrechnungen“. Gelöscht werden Kontoauszüge nach Ablauf der Aufbewahrungsfrist noch nicht (#1331). Eine IBAN aus
+  dem SEPA-Raum muss jetzt auch die Länge haben, die ihr Land vorschreibt, ebenso im Briefkopf: Eine Null zu viel fiel an
+  der Prüfsumme nicht auf. Die Migration 0204 bringt fünf Tabellen.
 - Monat an die Lohnabrechnung übergeben, für DATEV LODAS, DATEV Lohn und Gehalt und als Tabelle (#348). Unter
   „Lohnvorbereitung“ steht je Mitarbeiter, was hinausgeht: Arbeitszeit, ausgezahlte Überstunden, Urlaub, Krankheit,
   Feiertage, Zuschläge und Auslöse. Bisher musste das Büro die Zahlen abtippen. Ein übergebener Monat steht fest, auch

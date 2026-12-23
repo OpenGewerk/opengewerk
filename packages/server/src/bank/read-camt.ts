@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto'
+
 import {
   batchPurpose,
   berlinDay,
@@ -34,6 +36,8 @@ export interface ReadTransaction {
   readonly partnerName: string | null
   readonly partnerIban: string | null
   readonly purpose: string
+  /** What all of the purpose comes to where only its beginning is kept: two may differ behind it. */
+  readonly whole: string | null
   /** The bank's own number for it, which another statement over the same day repeats, or null. */
   readonly reference: string | null
   /** Which of several it is that its statement says the very same about, from 1 on. */
@@ -73,13 +77,29 @@ const noStatement =
 /** One transaction a day never has two of: what the database takes as whole cents. */
 const largestCents = 2_000_000_000
 
-const inOneLine = (text: string, most: number): string =>
-  [...text.replace(/[\s\p{C}]+/gu, ' ').trim()].slice(0, most).join('')
+const inOneLine = (text: string): string => text.replace(/[\s\p{C}]+/gu, ' ').trim()
 
 const lineOrNull = (text: string | null, most: number): string | null => {
-  const line = inOneLine(text ?? '', most)
+  const line = [...inOneLine(text ?? '')].slice(0, most).join('')
 
   return line === '' ? null : line
+}
+
+/** The most that is kept of what a transaction is for. */
+const longestPurpose = 1_000
+
+type Purpose = Pick<ReadTransaction, 'purpose' | 'whole'>
+
+function purposeOf(text: string): Purpose {
+  const line = inOneLine(text)
+  const signs = [...line]
+
+  return signs.length <= longestPurpose
+    ? { purpose: line, whole: null }
+    : {
+        purpose: signs.slice(0, longestPurpose).join(''),
+        whole: createHash('sha256').update(line).digest('hex'),
+      }
 }
 
 const written = /^(\d{4}-\d{2}-\d{2})(T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)?(Z|[+-]\d{2}:\d{2})?$/
@@ -147,11 +167,12 @@ function partyOf(details: Part, incoming: boolean, own: string) {
  * through all the others, or through megabytes of text.
  */
 interface Said {
-  readonly about: string
+  readonly about: Purpose
   readonly reference: string | null
 }
 
-function purposeOf(details: Part, entry: Said): string {
+/** What the details themselves say it is for, or null where they leave that to the entry. */
+function ownWordsOf(details: Part): string | null {
   const about = details.at('RmtInf')
   const said = [
     ...about.all('Ustrd').map((part) => part.text() ?? ''),
@@ -160,14 +181,7 @@ function purposeOf(details: Part, entry: Said): string {
     .filter((each) => each !== '')
     .join(' ')
 
-  if (said !== '') {
-    return inOneLine(said, 1_000)
-  }
-
-  const told = details.text('AddtlTxInf')
-
-  // What the entry says is cut already, once for all of its details.
-  return told === null ? entry.about : inOneLine(told, 1_000)
+  return said === '' ? details.text('AddtlTxInf') : said
 }
 
 /** What banks write where they have no number for a transaction. */
@@ -193,7 +207,13 @@ function referenceOf(details: Part, entry: Said): string | null {
  */
 export function identityOf(each: ToldTransaction): readonly unknown[] {
   return each.reference === null
-    ? [each.bookedOn, each.amountCents, each.partnerName, each.partnerIban, each.purpose]
+    ? [
+        each.bookedOn,
+        each.amountCents,
+        each.partnerName,
+        each.partnerIban,
+        each.whole ?? each.purpose,
+      ]
     : [each.bookedOn, each.amountCents, each.reference]
 }
 
@@ -292,18 +312,23 @@ function entryOf(entry: Part, room: Room, own: string): ToldEntry {
     details.length > 1 &&
     parts.every((part) => part !== null && part !== 0 && Math.abs(part) <= largestCents) &&
     parts.reduce<number>((sum, part) => sum + (part ?? 0), 0) === cents
+  const about = entry.text('AddtlNtryInf') ?? ''
   const said: Said = {
-    about: inOneLine(entry.text('AddtlNtryInf') ?? '', 1_000),
+    about: purposeOf(about),
     reference: numberIn(entry.text('AcctSvcrRef')),
   }
-  const one = (about: Part, amountCents: number) => ({
-    bookedOn,
-    valueOn,
-    amountCents,
-    ...partyOf(about, amountCents > 0, own),
-    purpose: purposeOf(about, said),
-    reference: referenceOf(about, said),
-  })
+  const one = (each: Part, amountCents: number) => {
+    const words = ownWordsOf(each)
+
+    return {
+      bookedOn,
+      valueOn,
+      amountCents,
+      ...partyOf(each, amountCents > 0, own),
+      ...(words === null ? said.about : purposeOf(words)),
+      reference: referenceOf(each, said),
+    }
+  }
 
   if (cents === 0) {
     return nothingTold
@@ -326,14 +351,13 @@ function entryOf(entry: Part, room: Room, own: string): ToldEntry {
       ? [
           {
             ...one(new Part(null), cents),
-            purpose: inOneLine(
+            ...purposeOf(
               `${batchPurpose}: ${
                 details
-                  .map((each) => purposeOf(each, { about: '', reference: null }))
+                  .map((each) => inOneLine(ownWordsOf(each) ?? ''))
                   .filter((each) => each !== '')
-                  .join('; ') || said.about
+                  .join('; ') || about
               }`,
-              1_000,
             ),
           },
         ]

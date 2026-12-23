@@ -311,6 +311,15 @@ describe('a statement', () => {
     expect((await bank()).total).toBe(before + 4)
   })
 
+  it('tells two of one day apart by the end of a long purpose, which it does not keep', async () => {
+    const long = 'Rechnung RE-2026-0042 und weitere, '.repeat(40)
+    const paid = (last: string) => [{ on: '2026-11-19', cents: -45_000, purpose: `${long}${last}` }]
+
+    expect(await send(paid('A'))).toEqual({ added: 1, known: 0 })
+    expect(await send(paid('B'))).toEqual({ added: 1, known: 0 })
+    expect(await send(paid('A'))).toEqual({ added: 0, known: 1 })
+  })
+
   it('brings a batch once, whether a statement tells it as one or in its parts', async () => {
     const batch = (reference: string, on: string): CamtEntry => ({
       on,
