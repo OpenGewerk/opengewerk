@@ -42,8 +42,8 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   übergebenen Monat eine Abwesenheit weg, nennt die Seite den Tag, denn die Datei für Lohn und Gehalt kann ihn im
   Kalender nicht leeren. Ein Feiertag in einer Krankheit steht dort als „Krank am Feiertag“, bei Gehalt ohne Lohnart,
   sonst hätte die Krankheit eine Lücke oder die Kanzlei sähe den Feiertag nicht. Haben zwei Personen die Seite „Lohnabrechnung“ offen, lehnt der Server ab, was eine Änderung am
-  Lohnprogramm zurücksetzen würde, ebenso eine Auszahlung in einen Monat, der inzwischen übergeben oder zurückgenommen
-  ist. Die Dateien von DATEV nennen je Lohnart nur die Stunden; hat ein Zuschlag zwei Sätze oder
+  Lohnprogramm zurücksetzen würde, ebenso eine Auszahlung in einen Monat, der inzwischen übergeben, zurückgenommen
+  oder neu übergeben ist. Die Dateien von DATEV nennen je Lohnart nur die Stunden; hat ein Zuschlag zwei Sätze oder
   zwei steuerfreie Anteile, teilen sich zwei Zuschläge oder ein Zuschlag und die Arbeitszeit eine Lohnart oder steht die
   steuerfreie Auslöse unter der Lohnart der steuerpflichtigen, sagt es die Seite, und die CSV-Tabelle nennt
   beides je Zeile. Steht in Lohn und Gehalt eine Lohnart für Stunden und für die Auslöse, hält das die Übergabe an,
@@ -454,7 +454,8 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 ### Behoben
 
 - Überschneiden sich zwei Zeiteinträge einer Person, zählt die gemeinsame Zeit im Zeitkonto, in der Tagessumme und am
-  Auftrag nur noch einmal (#1379). Arbeit und Fahrt zur selben Zeit zählen als das, was später begonnen hat. Warum:
+  Auftrag nur noch einmal (#1379). Sie gehört zu dem Eintrag, der später begonnen hat, bei Arbeit und Fahrt zur
+  selben Zeit wie bei zwei Aufträgen. Warum:
   Bisher zählte sie doppelt, und der Saldo war zu hoch, obwohl der Hinweis am Tag das Gegenteil sagte. Wo es solche
   Einträge gibt, sinkt der Stand des Zeitkontos mit dem Update.
 - Ein halber Tag Urlaub und ein halber Tag Krankheit am selben Tag nehmen im Zeitkonto jetzt den ganzen Tag vom Soll, wenn

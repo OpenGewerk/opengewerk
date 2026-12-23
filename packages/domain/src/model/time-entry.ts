@@ -1,4 +1,6 @@
-import type { Synced, TenantOwned } from '@opengewerk/platform-domain'
+import type { IsoDate, Synced, TenantOwned } from '@opengewerk/platform-domain'
+
+import { berlinDay } from '../rules/working-time.js'
 import type { JobId, LocationConsentId, TimeEntryId } from './identifier.js'
 
 /**
@@ -238,7 +240,7 @@ export interface TimePiece<Entry> {
   readonly entry: Entry
   readonly start: number
   readonly end: number
-  /** Where the time began that runs to this piece without a gap, from which its minutes are counted. */
+  /** Where its minutes are counted from: where the time began that runs to it without a gap, on that day. */
   readonly since: number
 }
 
@@ -281,6 +283,7 @@ export function countedOnce<
   const others: typeof spans = []
   let at = -Infinity
   let since = -Infinity
+  let day: IsoDate | null = null
 
   const running = () => {
     for (const open of [first, others]) {
@@ -303,11 +306,15 @@ export function countedOnce<
   for (const span of spans) {
     goTo(span.start)
 
-    // Only behind a gap: what begins as another ends goes on with its minutes.
-    if (at < span.start) {
+    const begins = berlinDay(new Date(span.start))
+
+    // Behind a gap, and on each day anew: what begins as another ends goes on with its
+    // minutes, and those of a day are the same however far back the entries were read.
+    if (at < span.start || begins !== day) {
       since = span.start
     }
 
+    day = begins
     at = span.start
     ;(goesFirst(span.entry) ? first : others).push(span)
   }

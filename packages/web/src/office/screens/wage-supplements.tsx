@@ -175,9 +175,10 @@ function Form({
   // all of the rest taken back, what is typed then has nothing to do with it.
   const [begun, setBegun] = useState<{
     readonly from: IsoDate
-    /** The day for what was kept from then on already, if there was any. */
-    readonly later: IsoDate | null
-    readonly keys: readonly TenantParameterKey[]
+    /** The day for what was kept from then on already, if there was any, and for which. */
+    readonly later: { readonly from: IsoDate; readonly keys: readonly string[] } | null
+    /** What was to be kept, with what stood before: where that stands no more, it is done. */
+    readonly over: Readonly<Record<string, string>>
   } | null>(null)
 
   async function save(event: FormEvent) {
@@ -220,7 +221,7 @@ function Form({
     })
     // The month it is saved in: the page may be open since the one before.
     const month = `${today().slice(0, 7)}-01` as IsoDate
-    const goesOn = begun !== null && changes.some(([key]) => begun.keys.includes(key))
+    const goesOn = begun !== null && changes.some(([key]) => begun.over[key] === stateOf(key))
     // The first time it holds for the month that is over, whose wages are due now.
     const since = goesOn
       ? begun.from
@@ -232,18 +233,26 @@ function Form({
     const later = changes.flatMap(([key]) =>
       (periodOf(key)?.validFrom ?? '') < since ? [] : [key as string],
     )
-    // That day again, where something is kept from it on.
+    // That day again, where something of it is kept from then on.
+    const before = goesOn ? begun.later : null
+    const kept =
+      before !== null &&
+      own.some(({ key, validFrom }) => validFrom === before.from && before.keys.includes(key))
+        ? before
+        : null
     const from = proposedFrom(
       own.filter((period) => later.includes(period.key)),
-      (goesOn && own.some(({ validFrom }) => validFrom === begun.later) ? begun.later : null) ??
-        month,
+      kept?.from ?? month,
     )
 
     setBusy(true)
     setBegun({
       from: since,
-      later: later.length > 0 ? from : null,
-      keys: changes.map(([key]) => key),
+      later:
+        later.length > 0
+          ? { from, keys: [...later, ...(kept?.from === from ? kept.keys : [])] }
+          : null,
+      over: Object.fromEntries(changes.map(([key]) => [key, stateOf(key)])),
     })
 
     try {

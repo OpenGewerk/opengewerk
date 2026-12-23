@@ -148,8 +148,8 @@ interface Failure {
   readonly wanted: number | null
   /** What stood when it was sent. */
   readonly seen: number
-  /** Whether the month had gone out then. */
-  readonly exported: boolean
+  /** When the month had gone out then, if it had. */
+  readonly exportedAt: string | null
   readonly why: string
 }
 
@@ -182,9 +182,9 @@ function MonthOut({ view }: { readonly view: PayrollMonth }) {
   // It had arrived, and only the answer got lost; or what nobody could read is
   // gone with the field, for somebody else entered hours or handed the month
   // over meanwhile, or nothing is left to pay out.
-  const settled = Object.entries(failures).filter(([id, { wanted, seen, exported: wasOut }]) =>
+  const settled = Object.entries(failures).filter(([id, { wanted, seen, exportedAt }]) =>
     wanted === null
-      ? paidOutTo(id) !== seen || wasOut !== (exported !== null) || !mayBePaid(id)
+      ? paidOutTo(id) !== seen || exportedAt !== (exported?.at ?? null) || !mayBePaid(id)
       : wanted !== seen && wanted === paidOutTo(id),
   )
 
@@ -249,7 +249,7 @@ function MonthOut({ view }: { readonly view: PayrollMonth }) {
                 key={person.personId}
                 person={person}
                 month={view.month}
-                exported={exported !== null}
+                exportedAt={exported?.at ?? null}
                 open={open}
                 failure={failures[person.personId]}
                 onFailure={(failure) => {
@@ -373,14 +373,14 @@ function MonthOut({ view }: { readonly view: PayrollMonth }) {
 function PersonOut({
   person,
   month,
-  exported,
+  exportedAt,
   open,
   failure,
   onFailure,
 }: {
   readonly person: PayrollMonthPerson
   readonly month: string
-  readonly exported: boolean
+  readonly exportedAt: string | null
   readonly open: boolean
   readonly failure: Failure | undefined
   readonly onFailure: (failure: Failure | null) => void
@@ -404,7 +404,7 @@ function PersonOut({
         </p>
       ))}
       {open && (person.balanceMinutes !== null || person.payoutMinutes !== 0) ? (
-        <Payout person={person} month={month} exported={exported} onFailure={onFailure} />
+        <Payout person={person} month={month} exportedAt={exportedAt} onFailure={onFailure} />
       ) : person.balanceMinutes === null ? null : (
         <p className="m-0 text-[13px] text-ink-muted">
           {accountText(month, person.balanceMinutes)}
@@ -432,25 +432,25 @@ const paidOutText = (minutes: number): string => (minutes === 0 ? '' : clock(min
 function Payout({
   person,
   month,
-  exported,
+  exportedAt,
   onFailure,
 }: {
   readonly person: PayrollMonthPerson
   readonly month: string
-  /** Whether the month has gone out: what is paid out goes with the next one then. */
-  readonly exported: boolean
+  /** When the month went out, if it has: what is paid out goes with the next one then. */
+  readonly exportedAt: string | null
   readonly onFailure: (failure: Failure | null) => void
 }) {
   const queries = useQueryClient()
-  const [stands, setStands] = useState({ minutes: person.payoutMinutes, exported })
+  const [stands, setStands] = useState({ minutes: person.payoutMinutes, exportedAt })
   const [typed, setTyped] = useState(paidOutText(stands.minutes))
   const [busy, setBusy] = useState(false)
   const wanted = typed.trim() === '' ? 0 : typedMinutes(typed)
 
   // Kept here, or by somebody else: what stands now is shown, and the next try goes by it.
   // Also where the month went out or was taken back: what was typed was meant to go the other way.
-  if (stands.minutes !== person.payoutMinutes || stands.exported !== exported) {
-    setStands({ minutes: person.payoutMinutes, exported })
+  if (stands.minutes !== person.payoutMinutes || stands.exportedAt !== exportedAt) {
+    setStands({ minutes: person.payoutMinutes, exportedAt })
     setTyped(paidOutText(person.payoutMinutes))
   }
 
@@ -470,7 +470,7 @@ function Payout({
       : null
 
   const fail = (why: string) => {
-    onFailure({ name: person.name, wanted, seen: person.payoutMinutes, exported, why })
+    onFailure({ name: person.name, wanted, seen: person.payoutMinutes, exportedAt, why })
   }
 
   async function save(event: FormEvent) {
@@ -488,7 +488,7 @@ function Payout({
     try {
       await setPayout(month, person.personId, wanted, {
         minutes: person.payoutMinutes,
-        exported,
+        exportedAt,
       })
     } catch (error) {
       fail(sentenceOf(error))

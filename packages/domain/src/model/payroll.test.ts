@@ -378,6 +378,15 @@ describe('what is told later for a month before', () => {
     expect(
       addedLines([of('night', { basisPoints: 2_500 }), of('night', { basisPoints: 3_000 })]),
     ).toHaveLength(2)
+    // The same minutes with another share free of tax are another line.
+    const [free, taxed] = [2_500, 0].map((taxFreeBasisPoints) =>
+      of('night', { basisPoints: 2_500, taxFreeBasisPoints, minutes: 60 }),
+    ) as [PayrollLine, PayrollLine]
+    const moved = correctionOf([taxed], [free])
+
+    expect(moved).toHaveLength(2)
+    expect(moved).toEqual(expect.arrayContaining([{ ...free, minutes: -60, count: -1 }, taxed]))
+    expect(standingLines([free, ...moved])).toEqual([taxed])
     // A Sunday of a sickness has no hours, and comes and goes all the same.
     const sunday = of('sickness', { on: day('2026-10-11') })
 

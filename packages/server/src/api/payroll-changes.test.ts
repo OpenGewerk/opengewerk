@@ -55,7 +55,12 @@ interface Month {
   version: string
   unfiled: { name: string; minutes: number }[]
   changesTold: boolean
-  exported: { payable: boolean; files: string[]; completeUntil: string } | null
+  exported: {
+    at: string
+    payable: boolean
+    files: string[]
+    completeUntil: string
+  } | null
   people: Person[]
 }
 
@@ -610,7 +615,7 @@ describe('somebody who left', () => {
     await of.call('put', `/payroll/months/2026-10/people/${of.person}/payout`, 204, {
       minutes: 360,
       seen: 0,
-      exported: false,
+      exportedAt: null,
     })
 
     const { person } = await of.month('2026-10')
@@ -883,7 +888,7 @@ describe('a sickness', () => {
       of.call('put', `/payroll/months/2026-10/people/${of.person}/payout`, 204, {
         minutes,
         seen,
-        exported: (await of.month('2026-10')).exported !== null,
+        exportedAt: (await of.month('2026-10')).exported?.at ?? null,
       })
     const later = async (month: string) =>
       (await of.file(month, `LODAS_17_${month}.txt`)).filter((line) => line.startsWith('2;01.'))
@@ -1087,7 +1092,7 @@ describe('the months', () => {
     await of.call('put', `/payroll/months/2026-01/people/${of.person}/payout`, 204, {
       minutes: 60,
       seen: 0,
-      exported: true,
+      exportedAt: (await of.month('2026-01')).exported?.at,
     })
     await of.out('2026-11')
     // In the year of January it is told again, and may be taken back.
@@ -1111,7 +1116,7 @@ describe('the months', () => {
           await of.call('put', `/payroll/months/2026-01/people/${of.person}/payout`, 422, {
             minutes: 0,
             seen: 60,
-            exported: true,
+            exportedAt: (await of.month('2026-01')).exported?.at,
           })
         ).message,
       ),
@@ -1208,35 +1213,41 @@ describe('a payout of all there is, out of a month that went out', () => {
     await of.out('2026-09')
     expect((await of.month('2026-09')).person?.balanceMinutes).toBe(360)
 
-    const payout = async (exported: unknown) =>
+    const payout = async (exportedAt: unknown) =>
       String(
         (
           await of.call('put', `/payroll/months/2026-09/people/${of.person}/payout`, 422, {
             minutes: 360,
             seen: 0,
-            exported,
+            exportedAt,
           })
         ).message,
       )
 
     // Typed into a month that had not gone out, it would go out with the next one unseen.
-    for (const exported of [false, undefined, 'true']) {
-      expect(await payout(exported)).toBe(
+    for (const exportedAt of [null, undefined, true]) {
+      expect(await payout(exportedAt)).toBe(
         'September 2026 ist inzwischen übergeben. Die Auszahlung geht jetzt als Nachtrag mit dem nächsten Monat hinaus. Bitte prüfen und noch einmal eintragen.',
       )
     }
 
     // And the other way round, where it was taken back since.
+    const shown = (await of.month('2026-09')).exported?.at
+
     await of.back('2026-09')
-    expect(await payout(true)).toBe(
+    expect(await payout(shown)).toBe(
       'September 2026 ist nicht mehr übergeben. Die Auszahlung geht jetzt mit dem Monat selbst hinaus. Bitte prüfen und noch einmal eintragen.',
     )
     await of.out('2026-09')
+    // Handed over anew it is another one, which nobody has looked at for this.
+    expect(await payout(shown)).toBe(
+      'September 2026 wurde inzwischen zurückgenommen und neu übergeben. Bitte prüfen und die Auszahlung noch einmal eintragen.',
+    )
     expect((await of.month('2026-09')).person?.payoutMinutes).toBe(0)
     await of.call('put', `/payroll/months/2026-09/people/${of.person}/payout`, 204, {
       minutes: 360,
       seen: 0,
-      exported: true,
+      exportedAt: (await of.month('2026-09')).exported?.at,
     })
     expect((await of.month('2026-09')).person).toMatchObject({
       balanceMinutes: 0,
@@ -1248,7 +1259,7 @@ describe('a payout of all there is, out of a month that went out', () => {
     await of.call('put', `/payroll/months/2026-09/people/${of.person}/payout`, 204, {
       minutes: 60,
       seen: 360,
-      exported: true,
+      exportedAt: (await of.month('2026-09')).exported?.at,
     })
     expect((await of.month('2026-09')).person?.balanceMinutes).toBe(300)
   })
@@ -1294,7 +1305,7 @@ describe('a payout of somebody without an access any more', () => {
       of.call('put', `/payroll/months/2026-10/people/${of.person}/payout`, status, {
         minutes,
         seen,
-        exported: (await of.month('2026-10')).exported !== null,
+        exportedAt: (await of.month('2026-10')).exported?.at ?? null,
       })
 
     for (const on of ['26', '27', '28', '29', '30']) {
@@ -1504,7 +1515,7 @@ describe('the hours', () => {
     await of.call('put', `/payroll/months/2026-10/people/${of.person}/payout`, 422, {
       minutes: 60,
       seen: 0,
-      exported: false,
+      exportedAt: null,
     })
   })
 
@@ -1528,7 +1539,7 @@ describe('the hours', () => {
       of.call('put', `/payroll/months/${month}/people/${of.person}/payout`, status, {
         minutes,
         seen,
-        exported: (await of.month(month)).exported !== null,
+        exportedAt: (await of.month(month)).exported?.at ?? null,
       })
 
     await payout('2026-10', 300)
@@ -1542,7 +1553,7 @@ describe('the hours', () => {
     await payout('2026-10', 0, 204, 300)
 
     const first = heldOpen(database, of.id, (tx) =>
-      setPayout(tx, of.id, '2026-09', of.person, 360, 0, false),
+      setPayout(tx, of.id, '2026-09', of.person, 360, 0, null),
     )
 
     await first.open
@@ -1614,7 +1625,7 @@ describe('the hours', () => {
         of.call('put', `/payroll/months/2026-10/people/${of.person}/payout`, 204, {
           minutes: 0,
           seen: 0,
-          exported: false,
+          exportedAt: null,
         }),
       () => of.out('2026-10'),
       () => of.back('2026-10'),
@@ -1673,7 +1684,7 @@ describe('the hours', () => {
       of.call('put', `/payroll/months/${month}/people/${of.person}/payout`, status, {
         minutes,
         seen,
-        exported: (await of.month(month)).exported !== null,
+        exportedAt: (await of.month(month)).exported?.at ?? null,
       })
 
     for (const day of ['28', '29', '30']) {
@@ -1713,7 +1724,7 @@ describe('the hours', () => {
     await of.call('put', `/payroll/months/2026-10/people/${of.person}/payout`, 204, {
       minutes: 60,
       seen: 0,
-      exported: false,
+      exportedAt: null,
     })
     expect(short((await of.month('2026-10')).person?.lines)).toEqual([['overtime', null, 60, 0]])
   })
@@ -1734,7 +1745,7 @@ describe('the hours', () => {
           await of.call('put', `/payroll/months/2026-01/people/${of.person}/payout`, 422, {
             minutes: 60,
             seen: 0,
-            exported: true,
+            exportedAt: (await of.month('2026-01')).exported?.at,
           })
         ).message,
       ),
@@ -1750,7 +1761,7 @@ describe('the hours', () => {
       of.call('put', `/payroll/months/${month}/people/${of.person}/payout`, status, {
         minutes: 60,
         seen,
-        exported: (await of.month(month)).exported !== null,
+        exportedAt: (await of.month(month)).exported?.at ?? null,
       })
 
     await of.worked('2025-09-06 08:00', '2025-09-06 18:00')

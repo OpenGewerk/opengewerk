@@ -143,7 +143,7 @@ export class PayrollController {
           personId,
           body?.minutes,
           body?.seen,
-          body?.exported,
+          body?.exportedAt,
         ),
       ),
     )

@@ -22,6 +22,7 @@ import { useMay } from '../../app/queries.js'
 import { targetsOf, weekBalanceText } from '../../app/time-account.js'
 import {
   clockOf,
+  minutesAtJob,
   minutesOf,
   shiftDay,
   startingOn,
@@ -439,22 +440,7 @@ export function JobTimeSection({ jobId }: { readonly jobId: string }) {
   const readsTime = useMay('time.read')
   const people = usePeopleForTime()
   const entries = useTimeEntries()
-  const byPerson = useMemo(() => {
-    const here = effectiveEntries(entries).filter((entry) => maybeText(entry, 'jobId') === jobId)
-    const grouped = new Map<string, RecordState[]>()
-
-    for (const entry of here) {
-      const userId = maybeText(entry, 'userId') ?? ''
-
-      grouped.set(userId, [...(grouped.get(userId) ?? []), entry])
-    }
-
-    return [...grouped.entries()].map(([userId, list]) => ({
-      userId,
-      work: minutesOf(list, 'work'),
-      travel: minutesOf(list, 'travel'),
-    }))
-  }, [entries, jobId])
+  const byPerson = useMemo(() => minutesAtJob(entries, jobId), [entries, jobId])
 
   if (!readsTime) {
     return null

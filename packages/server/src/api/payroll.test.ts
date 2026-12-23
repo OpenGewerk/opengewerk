@@ -276,14 +276,14 @@ describe('a month', () => {
 
     const payout = `/payroll/months/2026-09/people/${jonas}/payout`
 
-    await call('put', payout, 422, { minutes: 241, seen: 0, exported: false })
-    await call('put', payout, 204, { minutes: 240, seen: 0, exported: false })
+    await call('put', payout, 422, { minutes: 241, seen: 0, exportedAt: null })
+    await call('put', payout, 204, { minutes: 240, seen: 0, exportedAt: null })
     // Set again it replaces the first, and does not add to it.
-    await call('put', payout, 204, { minutes: 180, seen: 240, exported: false })
+    await call('put', payout, 204, { minutes: 180, seen: 240, exportedAt: null })
     // A page that showed what was before is not set over what was set meanwhile, nor one that says nothing.
     for (const seen of [240, undefined]) {
       expect(
-        sentence(await call('put', payout, 422, { minutes: 120, seen, exported: false })),
+        sentence(await call('put', payout, 422, { minutes: 120, seen, exportedAt: null })),
       ).toBe('Die Auszahlung wurde inzwischen geändert. Bitte prüfen und noch einmal eintragen.')
     }
 
@@ -328,7 +328,7 @@ describe('a month', () => {
     await call('put', `/payroll/months/2024-12/people/${jonas}/payout`, 422, {
       minutes: 0,
       seen: 0,
-      exported: false,
+      exportedAt: null,
     })
     await call('post', '/payroll/months/2026-13/export', 422)
     await call('post', '/payroll/months/2026-09/export', 204, {

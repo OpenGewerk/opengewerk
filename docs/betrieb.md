@@ -1160,10 +1160,24 @@ Eine eingetragene **Auszahlung von Überstunden** mindert das Zeitkonto sofort, 
 wenn ihr Monat noch nicht an die Lohnabrechnung übergeben ist. Nach dem Weg zurück
 stehen die Stunden wieder auf dem Konto, und auch das nächste Update bringt die
 Auszahlung nicht zurück. Vor dem Weg zurück deshalb jede notieren, mit Name, Monat und
-Stunden, und sie nach dem nächsten Update wieder eintragen, bevor ihr Monat oder ein
-späterer hinausgeht. Das geht bis zum Ende des Jahres, das auf ihren Monat folgt. Bis sie
-wieder eingetragen ist, zeigt das Zeitkonto um diese Stunden zu viel. Ebenso notieren:
-Übernachtungen, Lohnzuschläge und die Einstellungen für die Lohnabrechnung.
+Stunden, und ob ihr Monat schon übergeben war, als sie eingetragen wurde. Nach dem
+nächsten Update kommt sie an derselben Stelle wieder hinein:
+
+- War ihr Monat noch nicht übergeben, bevor er oder ein späterer hinausgeht. Das geht bis
+  zum Ende des Jahres, das auf ihren Monat folgt.
+- War er schon übergeben, erst nach seiner erneuten Übergabe, wie unten beschrieben, und
+  vor dem Monat, mit dem sie als Nachtrag hinausging. Ging sie noch mit keinem hinaus,
+  kommt sie ganz zum Schluss: Vorher eingetragen stünde sie in einer Datei, die niemand
+  bekommt, und der Nachtrag fehlte. Das geht nur, solange der nächste Monat, der
+  hinausgeht, noch innerhalb eines Jahres nach dem Beginn ihres Monats übergeben werden
+  kann.
+
+Bis sie wieder eingetragen ist, zeigt das Zeitkonto um diese Stunden zu viel. Ist es dafür
+zu spät und ging sie schon als Nachtrag hinaus, kommt sie vor der erneuten Übergabe ihres
+eigenen Monats hinein; das geht bis zum Ende des Jahres, das auf ihn folgt. Sonst bleibt
+das so: Dann den Unterschied außerhalb von OpenGewerk festhalten und mit der Kanzlei
+klären. Ebenso notieren: Übernachtungen, Lohnzuschläge und die Einstellungen für die
+Lohnabrechnung.
 
 Ist seit dem Update ein Monat an die **Lohnabrechnung** übergeben worden, kennt
 OpenGewerk diese Übergabe nach dem Weg zurück nicht mehr, die Kanzlei hat ihre

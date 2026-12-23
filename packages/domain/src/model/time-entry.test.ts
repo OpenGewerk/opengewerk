@@ -123,4 +123,23 @@ describe('time recorded twice (#1379)', () => {
       ]).map((piece) => piece[3]),
     ).toEqual([1, 0, 0])
   })
+
+  it('has the same minutes on a day, however far back the entries were read', () => {
+    const at = (day: number, clock: string) => `2026-11-${String(day).padStart(2, '0')}T${clock}Z`
+    // Without a gap for days, each from midnight in Germany to the next.
+    const chain = [2, 3, 4, 5].map((day) => ({
+      id: String(day),
+      kind: 'work',
+      startedAt: at(day - 1, day === 2 ? '23:00:20' : '23:00:00'),
+      endedAt: at(day, day === 5 ? '08:00:40' : '23:00:00'),
+    }))
+    const last = (entries: typeof chain) =>
+      countedOnce(entries)
+        .filter((piece) => piece.entry.id === '5')
+        .map((piece) => minutesOfPiece(piece))
+
+    expect(last(chain)).toEqual([541])
+    expect(last(chain.slice(1))).toEqual([541])
+    expect(last(chain.slice(3))).toEqual([541])
+  })
 })
