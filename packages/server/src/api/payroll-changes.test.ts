@@ -12,6 +12,7 @@ import { heldOpen, untilWaiting } from '../database/test-locks.js'
 import { holdExports, setPayout } from '../payroll/payroll.js'
 import { ApiModule } from './api.module.js'
 import { binary } from './test-binary.js'
+import { waitingFor } from './test-hold.js'
 import { as, testIdentities as identities } from './test-identity.js'
 
 /**
@@ -1543,6 +1544,64 @@ describe('the hours', () => {
     expect(now.unfiled).toEqual([{ name: 'Jonas Monteur', minutes: 180 }])
     // What went out stands as it was.
     expect(now.people).toEqual(sent.people)
+  })
+
+  it('that come while a month goes out are read, or named once the file is deleted', async () => {
+    const of = await business()
+    const client = await admin.connect()
+    /** Begins to record 60 minutes, as slowly as it wants: they are there once `then` is through. */
+    const slowly = async (day: string, first: 'read' | 'write', then: () => Promise<void>) => {
+      const write = () =>
+        client.query(
+          `insert into time_entries (tenant_id, user_id, kind, started_at, ended_at)
+             select tenant_id, user_id, 'work', $2::timestamptz, $2::timestamptz + interval '1 hour'
+               from people where id = $1`,
+          [of.person, `${day} 08:00+01`],
+        )
+
+      await client.query('begin')
+      await client.query(
+        "select set_config('app.user_id', (select user_id from people where id = $1), true)",
+        [of.person],
+      )
+
+      if (first === 'write') {
+        await write()
+      }
+
+      await then()
+
+      if (first === 'read') {
+        await write()
+      }
+
+      await client.query('commit')
+    }
+
+    try {
+      let handover: Promise<unknown> = Promise.resolve()
+
+      // Written already: the handover waits for it, and what the page showed is not all any more.
+      await slowly('2026-11-03', 'write', async () => {
+        const { version } = await of.call('get', '/payroll/months/2026-11', 200)
+
+        handover = of.call('post', '/payroll/months/2026-11/export', 422, { version })
+        await waitingFor(admin, client, handover)
+      })
+      await handover
+
+      // Begun only, and written once the month is out: of the clock it is the earlier one.
+      await slowly('2026-11-04', 'read', async () => {
+        await of.out('2026-11')
+      })
+    } finally {
+      await client.query('rollback')
+      client.release()
+    }
+
+    expect((await of.month('2026-11')).unfiled).toEqual([])
+    await of.fileGone()
+    expect((await of.month('2026-11')).unfiled).toEqual([{ name: 'Jonas Monteur', minutes: 60 }])
   })
 
   it('from after the last day take none from the shift that ran into it', async () => {

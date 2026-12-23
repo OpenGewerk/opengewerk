@@ -32,7 +32,7 @@ import {
 } from '@opengewerk/domain'
 import { createHash } from 'node:crypto'
 
-import { isUuid, type TenantTransaction } from '@opengewerk/platform-server'
+import { isUuid, lockFileNaming, type TenantTransaction } from '@opengewerk/platform-server'
 import { auditEntries } from '@opengewerk/platform-server/schema'
 import { and, asc, count, desc, eq, gt, gte, inArray, isNull, lte, ne, sql } from 'drizzle-orm'
 
@@ -678,6 +678,9 @@ interface Worked {
  * out one after the other, and each tells what changed in those before it, for
  * as long as a change is told at all. It need not have a line for this one:
  * the hours of somebody paid by the month are none.
+ *
+ * Before and after it is told by the counter of the business, not by the clock:
+ * an entry may have begun before the handover, and be there only after it read.
  */
 async function timeWithoutFile(
   tx: TenantTransaction,
@@ -708,15 +711,15 @@ async function timeWithoutFile(
                                                 and l.for_month = ${days.from})
                                  and exists (select 1 from payroll_lines l
                                               where l.tenant_id = p.tenant_id and l.person_id = p.id
-                                                and l.created_at >= (
+                                                and l.change_sequence > (
                                                   with recursive first as (
-                                                    select t.corrects_entry_id, t.created_at
+                                                    select t.corrects_entry_id, t.change_sequence
                                                     union all
-                                                    select o.corrects_entry_id, o.created_at
+                                                    select o.corrects_entry_id, o.change_sequence
                                                       from first
                                                       join time_entries o on o.tenant_id = t.tenant_id
                                                                          and o.id = first.corrects_entry_id)
-                                                  select min(created_at) from first))
+                                                  select min(change_sequence) from first))
                               end)
      order by t.user_id`)
   const byAccount = new Map<string, { id: string; startedAt: Date; endedAt: Date }[]>()
@@ -1205,6 +1208,9 @@ export async function exportPayroll(
   version?: unknown,
 ): Promise<void> {
   await holdExports(tx)
+  // And the counter, as what is written here takes it: an entry begun already is read, and
+  // one that comes later has a higher number than what goes out (`timeWithoutFile`).
+  await lockFileNaming(tx, tenantId)
 
   // The day is read once the lock is held, which may have taken past midnight.
   const today = todayInGermany()
