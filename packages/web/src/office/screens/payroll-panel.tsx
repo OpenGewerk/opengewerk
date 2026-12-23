@@ -482,7 +482,7 @@ function Payout({
 
     try {
       await setPayout(month, person.personId, wanted, {
-        minutes: person.payoutMinutes,
+        version: person.payoutVersion,
         exportedAt,
       })
     } catch (error) {

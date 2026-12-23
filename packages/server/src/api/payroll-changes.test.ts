@@ -42,6 +42,7 @@ interface Person {
   name: string
   balanceMinutes: number | null
   payoutMinutes: number
+  payoutVersion: number
   businessIsFirstWorkplace: boolean
   lines: Line[]
   corrections: { month: string; lines: Line[] }[]
@@ -561,10 +562,12 @@ describe('somebody who left', () => {
       [of.id, of.person],
     )
     expect(await listed()).toEqual([of.person])
-    await admin.query(`update overtime_payouts set month = '2024-12-01' where person_id = $1`, [
-      of.person,
-    ])
-    expect(await listed()).toEqual([])
+
+    // Taken back, or of a month that goes out no more.
+    for (const change of ['minutes = 0', "minutes = 60, month = '2024-12-01'"]) {
+      await admin.query(`update overtime_payouts set ${change} where person_id = $1`, [of.person])
+      expect(await listed()).toEqual([])
+    }
   })
 
   it('is in the month after with what the last shift left to it, and only with that', async () => {
@@ -908,7 +911,7 @@ describe('a sickness', () => {
       ...numbers,
       wageTypes: { ...others, overtime: 600 },
     })
-    await payout(0, 120)
+    await payout(0, 1)
     vi.setSystemTime(new Date('2027-01-09T10:00:00Z'))
     await of.out('2026-12')
     expect(await later('2026-12')).toEqual([
@@ -1114,7 +1117,7 @@ describe('the months', () => {
         (
           await of.call('put', `/payroll/months/2026-01/people/${of.person}/payout`, 422, {
             minutes: 0,
-            seen: 60,
+            seen: 1,
             exportedAt: (await of.month('2026-01')).exported?.at,
           })
         ).message,
@@ -1257,10 +1260,59 @@ describe('a payout of all there is, out of a month that went out', () => {
     // Set right there, and gone again with nothing left to tell.
     await of.call('put', `/payroll/months/2026-09/people/${of.person}/payout`, 204, {
       minutes: 60,
-      seen: 360,
+      seen: 1,
       exportedAt: (await of.month('2026-09')).exported?.at,
     })
     expect((await of.month('2026-09')).person?.balanceMinutes).toBe(300)
+  })
+})
+
+describe('a payout taken back', () => {
+  it('is not entered again by a request that comes late, and holds nothing up', async () => {
+    const of = await business({ from: '2026-09-28' })
+    const payout = async (month: string, minutes: number, seen: number, status = 204) =>
+      of.call('put', `/payroll/months/${month}/people/${of.person}/payout`, status, {
+        minutes,
+        seen,
+        exportedAt: null,
+      })
+
+    for (const day of ['28', '29', '30']) {
+      await of.worked(`2026-09-${day} 07:00`, `2026-09-${day} 17:00`)
+    }
+
+    await payout('2026-09', 60, 0)
+    await payout('2026-09', 0, 1)
+    await payout('2026-09', 60, 0, 422)
+    // Kept as it stands, one sent before that on the same counts for no more either.
+    await payout('2026-09', 0, 2)
+    await payout('2026-09', 60, 2, 422)
+    // Nothing in October, whose account is far below: no bound for the month before.
+    await payout('2026-10', 0, 0)
+    await payout('2026-09', 360, 3)
+    await payout('2026-09', 0, 4)
+    expect((await of.month('2026-09')).person).toMatchObject({
+      balanceMinutes: 360,
+      payoutMinutes: 0,
+      payoutVersion: 5,
+    })
+    // Nothing paid out before it any more, October may be the first to go out.
+    expect((await of.month('2026-10')).blocked).toBeNull()
+
+    const { rows } = await admin.query<{ id: string }>(
+      'select user_id as id from people where id = $1',
+      [of.person],
+    )
+
+    expect(
+      (
+        await of.call(
+          'get',
+          `/time-account?userId=${String(rows[0]?.id)}&from=2026-09-01&to=2026-10-31`,
+          200,
+        )
+      )['paidOut'],
+    ).toEqual([])
   })
 })
 
@@ -1284,8 +1336,8 @@ describe('a payout of somebody without an access any more', () => {
       balanceMinutes: null,
       payoutMinutes: 120,
     })
-    await payout(60, 120, 422)
-    await payout(0, 120, 204)
+    await payout(60, 1, 422)
+    await payout(0, 1, 204)
     expect((await of.month('2026-10')).person?.payoutMinutes).toBe(0)
   })
 })
@@ -1499,16 +1551,16 @@ describe('the hours', () => {
     // At the same time only one of two gets the same hours, also where no
     // settings are there that would hold them apart.
     await admin.query('delete from payroll_settings where tenant_id = $1', [of.id])
-    await payout('2026-09', 0, 204, 60)
-    await payout('2026-10', 0, 204, 300)
+    await payout('2026-09', 0, 204, 1)
+    await payout('2026-10', 0, 204, 1)
 
     const first = heldOpen(database, of.id, (tx) =>
-      setPayout(tx, of.id, '2026-09', of.person, 360, 0, null),
+      setPayout(tx, of.id, '2026-09', of.person, 360, 2, null),
     )
 
     await first.open
 
-    const second = payout('2026-10', 360, 422)
+    const second = payout('2026-10', 360, 422, 2)
 
     // Let go also where the wait fails, so that no transaction stays open.
     try {
@@ -1653,7 +1705,7 @@ describe('the hours', () => {
     ])
     // Put right after it went out: the next month takes the difference back, the
     // month itself stays as it went out, and the hours are on the account again.
-    await payout('2026-09', 180, 204, 240)
+    await payout('2026-09', 180, 204, 1)
 
     const [september, october] = [await of.month('2026-09'), await of.month('2026-10')]
 
@@ -1677,6 +1729,13 @@ describe('the hours', () => {
       exportedAt: null,
     })
     expect(short((await of.month('2026-10')).person?.lines)).toEqual([['overtime', null, 60, 0]])
+    // Taken back it leaves nothing in the month, whatever still stands on the account.
+    await of.call('put', `/payroll/months/2026-10/people/${of.person}/payout`, 204, {
+      minutes: 0,
+      seen: 1,
+      exportedAt: null,
+    })
+    expect((await of.month('2026-10')).person).toBeUndefined()
   })
 
   it('are not paid out of a month that went out, where its change would only go out too late', async () => {
@@ -1737,6 +1796,6 @@ describe('the hours', () => {
       exported: { payable: false },
       changesTold: false,
     })
-    await payout('2025-11', 422, 60)
+    await payout('2025-11', 422, 1)
   })
 })

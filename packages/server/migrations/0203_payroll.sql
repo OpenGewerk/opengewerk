@@ -26,7 +26,7 @@ CREATE TABLE "overtime_payouts" (
 	"change_sequence" bigint DEFAULT 0 NOT NULL,
 	CONSTRAINT "overtime_payouts_tenant_id_key" UNIQUE("tenant_id","id"),
 	CONSTRAINT "overtime_payouts_month" CHECK (extract(day from "overtime_payouts"."month") = 1),
-	CONSTRAINT "overtime_payouts_minutes" CHECK ("overtime_payouts"."minutes" > 0)
+	CONSTRAINT "overtime_payouts_minutes" CHECK ("overtime_payouts"."minutes" >= 0)
 );
 --> statement-breakpoint
 ALTER TABLE "overtime_payouts" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint

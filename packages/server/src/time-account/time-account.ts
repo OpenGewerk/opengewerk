@@ -14,7 +14,7 @@ import {
   workedByDay,
 } from '@opengewerk/domain'
 import type { TenantTransaction } from '@opengewerk/platform-server'
-import { and, eq, isNull } from 'drizzle-orm'
+import { and, eq, gt, isNull } from 'drizzle-orm'
 
 import {
   absencesBetween,
@@ -142,7 +142,7 @@ export async function accountOfFile(
           await tx
             .select({ month: overtimePayouts.month, minutes: overtimePayouts.minutes })
             .from(overtimePayouts)
-            .where(eq(overtimePayouts.personId, person.id))
+            .where(and(eq(overtimePayouts.personId, person.id), gt(overtimePayouts.minutes, 0)))
         ).map((row) => ({
           month: row.month.slice(0, 7),
           leftOn: lastDayOf(row.month as IsoDate),

@@ -21,6 +21,8 @@ export interface PayrollSetup {
 export interface PayrollMonthPerson extends PayrollMember {
   readonly balanceMinutes: number | null
   readonly payoutMinutes: number
+  /** Which writing of the payout this is, as with the settings. */
+  readonly payoutVersion: number
   readonly lines: readonly PayrollLine[]
   readonly corrections: readonly {
     readonly month: string
@@ -90,11 +92,11 @@ export function setPayout(
   month: string,
   personId: string,
   minutes: number,
-  shown: { readonly minutes: number; readonly exportedAt: string | null },
+  shown: { readonly version: number; readonly exportedAt: string | null },
 ): Promise<unknown> {
   return request(`/payroll/months/${month}/people/${encodeURIComponent(personId)}/payout`, {
     method: 'PUT',
-    body: JSON.stringify({ minutes, seen: shown.minutes, exportedAt: shown.exportedAt }),
+    body: JSON.stringify({ minutes, seen: shown.version, exportedAt: shown.exportedAt }),
   })
 }
 

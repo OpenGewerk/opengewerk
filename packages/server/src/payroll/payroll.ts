@@ -34,7 +34,7 @@ import { createHash } from 'node:crypto'
 
 import { isUuid, type TenantTransaction } from '@opengewerk/platform-server'
 import { auditEntries } from '@opengewerk/platform-server/schema'
-import { and, asc, count, desc, eq, gte, inArray, isNull, lte, ne, sql } from 'drizzle-orm'
+import { and, asc, count, desc, eq, gt, gte, inArray, isNull, lte, ne, sql } from 'drizzle-orm'
 
 import { absencesBetween, holidaySettingOf, holidaysOf, timesOf } from '../absences/absences.js'
 import {
@@ -338,7 +338,7 @@ export async function payrollSetup(tx: TenantTransaction, today: IsoDate): Promi
   const paid = await tx
     .selectDistinct({ personId: overtimePayouts.personId })
     .from(overtimePayouts)
-    .where(gte(overtimePayouts.month, since))
+    .where(and(gte(overtimePayouts.month, since), gt(overtimePayouts.minutes, 0)))
   const told = await tx
     .selectDistinct({ personId: payrollLines.personId })
     .from(payrollLines)
@@ -429,8 +429,9 @@ export async function setPayrollSettings(
 
   const standing = await settingsOf(tx)
 
-  // Written already, as after an answer that got lost.
-  if (samePayrollSettings(standing.settings, values)) {
+  // Written already, as after an answer that got lost. Asked on what stands it
+  // is written all the same, for what was sent before it on the same.
+  if (input.seen !== standing.version && samePayrollSettings(standing.settings, values)) {
     return
   }
 
@@ -525,8 +526,11 @@ export async function setPayrollPerson(
     .from(payrollPeople)
     .where(eq(payrollPeople.personId, person.id))
 
-  // Written already, as after an answer that got lost.
+  const version = standing?.version ?? 0
+
+  // Written already, as with the settings.
   if (
+    input.seen !== version &&
     (input.personnelNumber === undefined || number === (standing?.personnelNumber ?? null)) &&
     (input.salaried === undefined || input.salaried === (standing?.salaried ?? false)) &&
     (input.businessIsFirstWorkplace === undefined ||
@@ -535,7 +539,7 @@ export async function setPayrollPerson(
     return
   }
 
-  if (input.seen !== undefined && input.seen !== (standing?.version ?? 0)) {
+  if (input.seen !== undefined && input.seen !== version) {
     throw new PayrollRefused(
       'Jemand hat die Angaben dieser Person inzwischen geändert. Bitte prüfen und noch einmal speichern.',
     )
@@ -587,6 +591,8 @@ export interface PayrollMonthPerson extends PayrollMember {
   /** Where the account of time stands at the end of the month, or null without one. */
   readonly balanceMinutes: number | null
   readonly payoutMinutes: number
+  /** Which writing of the payout this is, 0 before the first, as with the settings. */
+  readonly payoutVersion: number
   readonly lines: readonly PayrollLine[]
   /** What changed in months that went out before, told with this one. */
   readonly corrections: readonly {
@@ -640,7 +646,8 @@ const lineOf = (row: Kept & { readonly kind: PayrollLine['kind'] }): PayrollLine
   count: row.count,
 })
 
-type WorkedOut = PayrollMonthPerson & Pick<PayrollPerson, 'corrections' | 'withoutAgreedHours'>
+type WorkedOut = Omit<PayrollMonthPerson, 'payoutVersion'> &
+  Pick<PayrollPerson, 'corrections' | 'withoutAgreedHours'>
 
 interface Worked {
   readonly view: PayrollMonth
@@ -774,7 +781,9 @@ async function workedOut(tx: TenantTransaction, month: string, today: IsoDate): 
   const members = await membersOf(
     tx,
     earliest,
-    new Set([...kept, ...payouts, ...waged].map((row) => row.personId)),
+    new Set(
+      [...kept, ...payouts.filter((row) => row.minutes > 0), ...waged].map((row) => row.personId),
+    ),
   )
   const payoutOf = (personId: string, of: string) =>
     payouts.find((each) => each.personId === personId && each.month === firstDay(of))?.minutes ?? 0
@@ -979,7 +988,7 @@ async function workedOut(tx: TenantTransaction, month: string, today: IsoDate): 
       ? await tx
           .select({ month: overtimePayouts.month })
           .from(overtimePayouts)
-          .where(gte(overtimePayouts.month, firstDay(since)))
+          .where(and(gte(overtimePayouts.month, firstDay(since)), gt(overtimePayouts.minutes, 0)))
           .orderBy(asc(overtimePayouts.month))
           .limit(1)
       : []
@@ -1093,6 +1102,9 @@ async function workedOut(tx: TenantTransaction, month: string, today: IsoDate): 
             },
       people: listed.map(({ withoutAgreedHours: _, ...each }) => ({
         ...each,
+        payoutVersion:
+          payouts.find((row) => row.personId === each.personId && row.month === days.from)
+            ?.version ?? 0,
         corrections: each.corrections.map(({ month: of, lines }) => ({ month: of, lines })),
       })),
     },
@@ -1311,7 +1323,7 @@ export async function setPayout(
   month: string,
   personId: string,
   minutes: unknown,
-  /** The minutes the page showed paid out: what another set meanwhile is not set over. */
+  /** Which writing of it the page showed: what another set meanwhile is not set over. */
   seen: unknown,
   /**
    * When the month went out as the page showed it, or null: it says with which one this
@@ -1357,11 +1369,11 @@ export async function setPayout(
     eq(overtimePayouts.month, days.from),
   )
   const [kept] = await tx
-    .select({ minutes: overtimePayouts.minutes })
+    .select({ version: overtimePayouts.version })
     .from(overtimePayouts)
     .where(ofPerson)
 
-  if (seen !== (kept?.minutes ?? 0)) {
+  if (seen !== (kept?.version ?? 0)) {
     throw new PayrollRefused(
       'Die Auszahlung wurde inzwischen geändert. Bitte prüfen und noch einmal eintragen.',
     )
@@ -1370,7 +1382,13 @@ export async function setPayout(
   const paid = await tx
     .select({ month: overtimePayouts.month, minutes: overtimePayouts.minutes })
     .from(overtimePayouts)
-    .where(and(eq(overtimePayouts.personId, person.id), gte(overtimePayouts.month, days.from)))
+    .where(
+      and(
+        eq(overtimePayouts.personId, person.id),
+        gte(overtimePayouts.month, days.from),
+        gt(overtimePayouts.minutes, 0),
+      ),
+    )
   const months = [days.from, ...paid.map((each) => each.month)].toSorted()
   const until = addDays(firstDay(monthAfter((months.at(-1) ?? days.from).slice(0, 7))), -1)
   const account =
@@ -1407,15 +1425,11 @@ export async function setPayout(
     throw new PayrollRefused(problem)
   }
 
-  if (minutes === 0) {
-    await tx.delete(overtimePayouts).where(ofPerson)
-  } else {
-    await tx
-      .insert(overtimePayouts)
-      .values({ tenantId, personId: person.id, month: days.from, minutes: minutes as number })
-      .onConflictDoUpdate({
-        target: [overtimePayouts.tenantId, overtimePayouts.personId, overtimePayouts.month],
-        set: { minutes: minutes as number },
-      })
-  }
+  await tx
+    .insert(overtimePayouts)
+    .values({ tenantId, personId: person.id, month: days.from, minutes: minutes as number })
+    .onConflictDoUpdate({
+      target: [overtimePayouts.tenantId, overtimePayouts.personId, overtimePayouts.month],
+      set: { minutes: minutes as number },
+    })
 }

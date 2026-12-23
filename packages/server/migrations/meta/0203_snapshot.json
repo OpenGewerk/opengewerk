@@ -21602,7 +21602,7 @@
         },
         "overtime_payouts_minutes": {
           "name": "overtime_payouts_minutes",
-          "value": "\"overtime_payouts\".\"minutes\" > 0"
+          "value": "\"overtime_payouts\".\"minutes\" >= 0"
         }
       },
       "isRLSEnabled": false
