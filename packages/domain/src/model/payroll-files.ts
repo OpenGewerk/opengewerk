@@ -556,9 +556,11 @@ function sumsOf(lines: readonly PayrollLine[]): readonly PayrollLine[] {
 }
 
 /**
- * The kinds a file named a number beside for what it told of somebody. Those for
- * DATEV have none where nothing is left to book, on a day without hours or for a
- * leave that only moved. A table has each line with its number.
+ * The kinds a file booked under a number for what it told of somebody. Those for
+ * DATEV have none on a day without hours, and LODAS none for a leave that only
+ * moved. Lohn und Gehalt names such a leave with all days off of the month, whose
+ * last file stands for them, so that no number has to be kept for it either. A
+ * table has each line with its number.
  */
 export function kindsWithNumber(
   program: PayrollProgram,
