@@ -1209,11 +1209,11 @@ describe('the numbers of the payroll program', () => {
       people: setup.people.map((each) => ({ ...each, personnelNumber: 99 })),
     })
     await act(() => client.invalidateQueries())
+    answer()
     await waitFor(() => {
       expect(screen.getByLabelText<HTMLInputElement>('Mandantennummer').value).toBe('17')
       expect(row.getByLabelText<HTMLInputElement>('Personalnummer').value).toBe('99')
     })
-    answer()
     await row.findByRole('status')
     await save()
     await waitFor(() => {
@@ -1228,26 +1228,56 @@ describe('the numbers of the payroll program', () => {
     })
   })
 
-  it('show what stands where somebody else took back what was just saved here', async () => {
-    shown(<PayrollSettingsScreen />)
+  it.each([
+    ['after the answer', false],
+    ['before the answer', true],
+  ])(
+    'show what stands where somebody else took back what is saved here, read %s',
+    async (_, early) => {
+      let answer = () => {}
 
-    const user = userEvent.setup()
-    const adviser = await screen.findByLabelText<HTMLInputElement>('Beraternummer')
+      held = new Promise((resolve) => {
+        answer = resolve
+      })
+      shown(<PayrollSettingsScreen />)
 
-    // Saved here, and set back by somebody else before it is read anew: the settings read as before.
-    answers.set('/payroll/settings', { ...setup, settingsVersion: 6 })
-    await user.clear(adviser)
-    await user.type(adviser, '4711')
-    await user.click(screen.getAllByRole('button', { name: 'Speichern' })[0] as HTMLElement)
-    await waitFor(() => {
-      expect(adviser.value).toBe('28547')
-    })
-    await user.type(screen.getByLabelText('Urlaub'), '450')
-    await user.click(screen.getAllByRole('button', { name: 'Speichern' })[0] as HTMLElement)
-    await waitFor(() => {
-      expect(sent()[1]?.body).toMatchObject({ adviserNumber: 28_547, seen: 6 })
-    })
-  })
+      const user = userEvent.setup()
+      const adviser = await screen.findByLabelText<HTMLInputElement>('Beraternummer')
+      const row = within(screen.getByRole('form', { name: 'Jonas Monteur' }))
+      const number = row.getByLabelText<HTMLInputElement>('Personalnummer')
+
+      await user.clear(adviser)
+      await user.type(adviser, '4711')
+      await user.click(screen.getAllByRole('button', { name: 'Speichern' })[0] as HTMLElement)
+      await user.type(number, '1001')
+      await user.click(row.getByRole('button', { name: 'Speichern' }))
+      // Both read as before, and were written twice since. Somebody new shows that it was read.
+      answers.set('/payroll/settings', {
+        ...setup,
+        settingsVersion: 6,
+        people: setup.people.flatMap((each) => [
+          { ...each, version: 3 },
+          { ...each, personId: 'p-9', name: 'Mira Neu' },
+        ]),
+      })
+
+      if (early) {
+        await act(() => client.invalidateQueries())
+        await screen.findByRole('form', { name: 'Mira Neu' })
+      }
+
+      answer()
+      await waitFor(() => {
+        expect(adviser.value).toBe('28547')
+        expect(number.value).toBe('')
+      })
+      await user.type(screen.getByLabelText('Urlaub'), '450')
+      await user.click(screen.getAllByRole('button', { name: 'Speichern' })[0] as HTMLElement)
+      await waitFor(() => {
+        expect(sent()[2]?.body).toMatchObject({ adviserNumber: 28_547, seen: 6 })
+      })
+    },
+  )
 
   it.each([
     ['a refusal', 'outrun'],
