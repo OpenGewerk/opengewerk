@@ -186,6 +186,13 @@ describe('the wages of a month', () => {
     const add = screen.getByRole('button', { name: 'Eintragen' })
     const payrollReads = () =>
       sent('GET').filter((call) => call.path.startsWith('/payroll/months/')).length
+    const nightsOf = (...nights: (readonly string[])[]) => {
+      answers.set('/wages/2026-11', {
+        ...november,
+        people: november.people.map((each, at) => ({ ...each, nights: nights[at] ?? each.nights })),
+      })
+    }
+    const remove = (day: string) => `Übernachtung vom ${day} entfernen`
 
     await user.type(screen.getByLabelText('Anreise'), '2026-11-17')
     await user.type(screen.getByLabelText('Abreise'), '2026-11-17')
@@ -202,6 +209,7 @@ describe('the wages of a month', () => {
     await user.type(screen.getByLabelText('Abreise'), '2026-11-19')
     const read = payrollReads()
 
+    nightsOf(['2026-11-10'], ['2026-11-17', '2026-11-18'])
     await user.click(add)
     await waitFor(() => {
       expect(sent('PUT').map((call) => call.path)).toEqual([
@@ -213,12 +221,14 @@ describe('the wages of a month', () => {
     await waitFor(() => {
       expect(payrollReads()).toBeGreaterThan(read)
     })
+    // And the month shows them.
+    expect(await screen.findByRole('button', { name: remove('17.11.2026') })).toBeTruthy()
+    expect(screen.getByRole('button', { name: remove('18.11.2026') })).toBeTruthy()
 
     const again = payrollReads()
 
-    await user.click(
-      await person.findByRole('button', { name: 'Übernachtung vom 10.11.2026 entfernen' }),
-    )
+    nightsOf([], ['2026-11-17', '2026-11-18'])
+    await user.click(await person.findByRole('button', { name: remove('10.11.2026') }))
     await waitFor(() => {
       expect(sent('DELETE').map((call) => call.path)).toEqual([
         '/wages/people/p-1/nights/2026-11-10',
@@ -227,7 +237,9 @@ describe('the wages of a month', () => {
     // One less changes it as well.
     await waitFor(() => {
       expect(payrollReads()).toBeGreaterThan(again)
+      expect(screen.queryByRole('button', { name: remove('10.11.2026') })).toBeNull()
     })
+    expect(screen.getByRole('button', { name: remove('17.11.2026') })).toBeTruthy()
   })
 
   it('say nothing of a failure where only the answer got lost', async () => {
