@@ -672,7 +672,8 @@ interface Worked {
  * its last day, by its account. An entry over the turn of the month belongs to the
  * day it began, and where two overlap the time is there once, as with everybody who
  * has a file. A file deleted since has it where the month went out with the person:
- * nobody makes another one for it.
+ * nobody makes another one for it. What was recorded only after the last handover
+ * with them went out with none, and is named.
  */
 async function timeWithoutFile(
   tx: TenantTransaction,
@@ -701,6 +702,9 @@ async function timeWithoutFile(
                                 else exists (select 1 from payroll_lines l
                                               where l.tenant_id = p.tenant_id and l.person_id = p.id
                                                 and l.for_month = ${days.from})
+                                 and exists (select 1 from payroll_lines l
+                                              where l.tenant_id = p.tenant_id and l.person_id = p.id
+                                                and l.created_at >= t.created_at)
                               end)
      order by t.user_id`)
   const byAccount = new Map<string, { id: string; startedAt: Date; endedAt: Date }[]>()

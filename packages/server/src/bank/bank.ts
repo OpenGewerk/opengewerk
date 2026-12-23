@@ -644,7 +644,8 @@ async function heldOpen(tx: TenantTransaction, id: string, asked?: unknown) {
         .select()
         .from(bankTransactions)
         .where(eq(bankTransactions.id, id as never))
-        .for('update')
+        // Not `update`: a link written meanwhile (`carryRefundLink`) has to be able to name it.
+        .for('no key update')
     : []
 
   if (!row) {

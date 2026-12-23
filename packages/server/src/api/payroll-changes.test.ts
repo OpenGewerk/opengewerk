@@ -1515,6 +1515,20 @@ describe('the hours', () => {
     expect((await of.month('2026-11')).unfiled).toEqual([{ name: 'Jonas Monteur', minutes: 480 }])
   })
 
+  it('of a file deleted since are named where they came after the last handover with it', async () => {
+    const of = await business()
+
+    await of.worked('2026-10-06 08:00', '2026-10-06 16:00')
+    await of.out('2026-10')
+    // Told with the next month, which goes out with the file.
+    await of.worked('2026-10-20 08:00', '2026-10-20 11:00')
+    await of.out('2026-11')
+    await of.worked('2026-10-21 08:00', '2026-10-21 10:00')
+    expect((await of.month('2026-10')).unfiled).toEqual([])
+    await of.fileGone()
+    expect((await of.month('2026-10')).unfiled).toEqual([{ name: 'Jonas Monteur', minutes: 120 }])
+  })
+
   it('from after the last day take none from the shift that ran into it', async () => {
     const of = await business()
 

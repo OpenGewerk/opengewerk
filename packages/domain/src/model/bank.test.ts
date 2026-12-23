@@ -938,6 +938,81 @@ describe('what is booked already', () => {
     expect(told('Thomas Berg', '2026-11-10', '2026-11-01')).toEqual([])
   })
 
+  it('stands before an open invoice also where one of several has to be chosen', () => {
+    const order = (purpose: string, numbers: readonly (readonly string[])[]) =>
+      bankProposals(came(10_000, purpose, 'Thomas Berg'), {
+        ...nothing,
+        receivables: [receivable('RE-2026-0003', 10_000)],
+        recorded: numbers.map((each, index) =>
+          recorded(`p-${String(index + 1)}`, { numbers: each }),
+        ),
+      }).map((each) => [each.kind, each.exact])
+    const chosen = [
+      ['recorded', false],
+      ['recorded', false],
+      ['receivables', true],
+    ]
+
+    // Two of three invoices of one amount are paid, and the money is of one of them.
+    expect(order('Danke', [['RE-2026-0001'], ['RE-2026-0002']])).toEqual(chosen)
+    // The one the bank names was paid in two halves.
+    expect(order('RE-2026-0001', [['RE-2026-0001'], ['RE-2026-0001']])).toEqual(chosen)
+    // The open one is named, and two payments on their account may be for it already.
+    expect(order('RE-2026-0003', [[], []])).toEqual(chosen)
+  })
+
+  it('stands behind an invoice the bank names, also where that asks for a look', () => {
+    const order = (purpose: string) =>
+      bankProposals(came(10_000, purpose), {
+        ...nothing,
+        receivables: [receivable('RE-2026-0042', 10_000)],
+        recorded: [recorded('e-1', { kind: 'entry', partner: null, partnerName: null })],
+        cash: [{ id: 'k-1', number: 1, on: day('2026-11-20'), amountCents: 10_000 }],
+      }).map((each) => [each.kind, each.exact])
+
+    expect(order('Sammelbuchung: RE-2026-0042; Danke')).toEqual([
+      ['receivables', false],
+      ['recorded', true],
+      ['account', true],
+    ])
+  })
+
+  it('of a partner the bank names stands before cash and an invoice it does not name', () => {
+    const order = (purpose: string, name: string | null, change: Partial<RecordedOnBank> = {}) =>
+      bankProposals(came(10_000, purpose, name), {
+        ...nothing,
+        receivables: [receivable('RE-2026-0003', 10_000)],
+        recorded: [
+          recorded('p-1', { numbers: ['RE-2026-0002'], ...change }),
+          recorded('p-0', {
+            numbers: ['RE-2026-0001'],
+            amountCents: 7_000,
+            on: day('2026-09-01'),
+          }),
+        ],
+        cash: [{ id: 'k-1', number: 1, on: day('2026-11-20'), amountCents: 10_000 }],
+      }).map((each) => [each.kind, each.exact])
+    const cash = ['account', true]
+    const doubted = ['recorded', false]
+
+    // For another invoice than the one named, which was paid long ago.
+    expect(order('RE-2026-0001', 'Thomas Berg')).toEqual([doubted, ['receivables', true], cash])
+    // Known by the number alone.
+    expect(order('RE-2026-0001', null)).toEqual([doubted, cash, ['receivables', false]])
+    // Of somebody the bank does not name it stays behind.
+    const lang = { partner: 'c-2', partnerName: 'Lang GmbH' }
+
+    expect(order('RE-2026-0001', null, lang)).toEqual([cash, doubted, ['receivables', false]])
+    // Nor does it go before the open one that is named.
+    expect(order('RE-2026-0003', 'Thomas Berg')).toEqual([['receivables', true], doubted, cash])
+    // By its name, on account, and the number is one of somebody else.
+    expect(order('RE-2026-0001', 'Lang GmbH', { ...lang, numbers: [] })).toEqual([
+      doubted,
+      cash,
+      ['receivables', false],
+    ])
+  })
+
   it('leaves open which line of the cash book it is, unless the day tells', () => {
     const told = (...days: readonly string[]) =>
       bankProposals(came(10_000, 'SB-Einzahlung'), {
@@ -1098,6 +1173,17 @@ describe('what is booked already', () => {
         on('p-2', '2026-11-18', { numbers }),
       ),
     ).toEqual([several('p-1'), several('p-2')])
+    // What somebody else paid says nothing about whose name the bank has.
+    expect(
+      berg(
+        'Danke',
+        on('p-1', '2026-11-17'),
+        on('p-2', '2026-11-18', { partner: 'c-2', partnerName: 'Lang GmbH' }),
+      ),
+    ).toEqual([
+      sure('p-1'),
+      ['p-2', false, 'Schon gebucht, nur Betrag und Tag passen, bitte prüfen'],
+    ])
     // Of two customers the bank names both, and the money is from one of them.
     expect(
       berg(

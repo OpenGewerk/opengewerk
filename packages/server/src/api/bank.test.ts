@@ -970,6 +970,73 @@ describe('what is not to be shown or not booked any more', () => {
     expect((answer.body as Body).message).toContain('Lösen lässt sich nur')
   })
 
+  it('is booked once where two book it at the same moment', async () => {
+    await send([{ on: '2026-11-20', cents: 5_300, purpose: 'Zugleich gebucht' }])
+
+    const { id } = await about('Zugleich gebucht')
+    const ask = () =>
+      request(app.getHttpServer())
+        .post(`/bank/transactions/${id}/booking`)
+        .set('x-test-identity', bookkeeping)
+        .send({ openCents: 5_300, account: '1890', text: 'Einmal' })
+    let second: Promise<Response> | undefined
+    const first = await whileHeld(ask, async () => {
+      second = ask().then((given) => given)
+      await expect
+        .poll(
+          async () => {
+            const { rows } = await admin.query<{ n: number }>(
+              `select count(*)::int as n from pg_stat_activity
+                where datname = current_database() and cardinality(pg_blocking_pids(pid)) > 0`,
+            )
+
+            return rows[0]?.n
+          },
+          { timeout: 5_000 },
+        )
+        .toBe(2)
+    })
+
+    expect([first.status, (await second)?.status].toSorted()).toEqual([204, 422])
+    expect((await about('Zugleich gebucht')).links).toHaveLength(1)
+  })
+
+  it('is booked without a circle with somebody who puts its link anew', async () => {
+    const payment = newId<'payment'>()
+
+    await admin.query(
+      `insert into payments (id, tenant_id, customer_id, amount_cents, received_on, journal)
+         values ($1, $2, $3, 1900, '2026-11-20', 'outside')`,
+      [payment, north.id, lang],
+    )
+    await send([{ on: '2026-11-20', cents: 4_900, purpose: 'Zum Teil zugeordnet' }])
+
+    const { id } = await about('Zum Teil zugeordnet')
+    const put = (client: Pool | PoolClient) =>
+      client.query(
+        `insert into bank_links (tenant_id, transaction_id, payment_id, amount_cents, made)
+           values ($1, $2, $3, 1900, false)`,
+        [north.id, id, payment],
+      )
+
+    await put(admin)
+
+    const answer = await whileHeld(
+      () =>
+        request(app.getHttpServer())
+          .post(`/bank/transactions/${id}/booking`)
+          .set('x-test-identity', bookkeeping)
+          .send({ openCents: 3_000, account: '1890', text: 'Rest' }),
+      async (holder) => {
+        await holder.query('delete from bank_links where transaction_id = $1', [id])
+        await put(holder)
+      },
+    )
+
+    expect([answer.status, answer.body]).toEqual([204, {}])
+    expect((await about('Zum Teil zugeordnet')).openCents).toBe(0)
+  })
+
   it('says who was faster where two put the same payment to a transaction at once', async () => {
     const payment = newId<'payment'>()
 

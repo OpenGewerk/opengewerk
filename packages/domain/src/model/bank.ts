@@ -754,11 +754,15 @@ function recordedFor(
       ? 'Schon gebucht, Betrag und Tag passen'
       : 'Schon gebucht, Betrag passt, durch ein Storno neu erfasst'
   const certain: BankProposal[] = []
+  /** Booked already for certain, and only which of them it is stays open. */
+  const several: BankProposal[] = []
   const byHand: BankProposal[] = []
+  /** Of somebody the bank names, by name or by number, and something about it does not fit. */
+  const doubted: BankProposal[] = []
   const unsure: BankProposal[] = []
 
   if (near.length === 0) {
-    return { certain, byHand, unsure }
+    return { certain, several, doubted, byHand, unsure }
   }
 
   // Together with the open ones that fit: the number paid already may stand
@@ -784,7 +788,9 @@ function recordedFor(
       ? proposed(each, fits(each), true)
       : proposed(each, `${fits(each)}, ${amongSeveral}`, false)
   }
-  const put = (proposal: BankProposal) => (proposal.exact ? certain : unsure).push(proposal)
+  const put = (proposal: BankProposal) => (proposal.exact ? certain : several).push(proposal)
+  const beside = ({ partner }: RecordedOnBank) =>
+    partner !== null && (named.has(partner) || whose.has(partner)) ? doubted : unsure
 
   for (const each of near) {
     if (each.partner === null) {
@@ -793,7 +799,7 @@ function recordedFor(
       if (theirs(each)) {
         put(fitting(each))
       } else {
-        unsure.push(
+        doubted.push(
           proposed(
             each,
             'Schon gebucht, aber die Rechnungsnummer gibt es mehrfach, bitte prüfen',
@@ -803,10 +809,12 @@ function recordedFor(
       }
     } else if (each.numbers.length > 0 && whose.size > 0) {
       // Paid another invoice than the one the bank names, open with this amount or not.
-      unsure.push(proposed(each, 'Schon gebucht für eine andere Rechnung, bitte prüfen', false))
+      beside(each).push(
+        proposed(each, 'Schon gebucht für eine andere Rechnung, bitte prüfen', false),
+      )
     } else if (whose.size > 0 && !whose.has(each.partner)) {
       // A payment on account says of no invoice, and this money is for one of somebody else.
-      unsure.push(
+      beside(each).push(
         proposed(
           each,
           'Schon gebucht, aber die Bank nennt eine Rechnung von jemand anderem, bitte prüfen',
@@ -816,7 +824,7 @@ function recordedFor(
     } else if (sure.has(each.partner) || (named.has(each.partner) && named.size === 1)) {
       put(fitting(each))
     } else if (named.has(each.partner)) {
-      unsure.push(
+      doubted.push(
         proposed(each, 'Schon gebucht, aber der Name passt zu mehreren, bitte prüfen', false),
       )
     } else {
@@ -832,7 +840,7 @@ function recordedFor(
     }
   }
 
-  return { certain, byHand, unsure }
+  return { certain, several, doubted, byHand, unsure }
 }
 
 export function bankProposals(
@@ -1034,9 +1042,10 @@ export function bankProposals(
             : null
 
     return doubt === null
-      ? each
+      ? { ...each, right: each.spread.exact }
       : {
           ...each,
+          right: true,
           spread: { ...each.spread, exact: false },
           proposal: {
             ...each.proposal,
@@ -1045,7 +1054,7 @@ export function bankProposals(
           },
         }
   })
-  const those = (wanted: (each: Candidate) => boolean) =>
+  const those = (wanted: (each: Candidate & { readonly right: boolean }) => boolean) =>
     looked.filter(wanted).map(({ proposal }) => proposal)
   const recorded = recordedFor(
     transaction,
@@ -1058,15 +1067,26 @@ export function bankProposals(
     whose,
   )
 
-  // An invoice whose number or partner the bank names, with the amount right,
+  // What the bank names by a number or by its partner, with the amount right,
   // stands before a booking by hand and before cash: beside it, an amount and
-  // a day are a guess. What asks for a look comes last.
+  // a day are a guess. Of that, what is booked already stands before an invoice
+  // known by the name alone, also where it asks for a look: a click there books
+  // nothing twice, and what stands first is what is clicked. An invoice named
+  // with another amount goes behind cash, and only before what is doubted.
+  const partly = those(({ byNumber, right }) => byNumber && !right)
+  const isDoubted = recorded.doubted.length > 0
+
   return [
     ...recorded.certain,
-    ...those(({ spread }) => spread.exact),
+    ...recorded.several,
+    ...those(({ spread, byNumber }) => spread.exact && byNumber),
+    ...those(({ spread, byNumber, right }) => !spread.exact && byNumber && right),
+    ...(isDoubted ? partly : []),
+    ...recorded.doubted,
+    ...those(({ spread, byNumber }) => spread.exact && !byNumber),
     ...recorded.byHand,
     ...others,
-    ...those(({ spread, byNumber }) => !spread.exact && byNumber),
+    ...(isDoubted ? [] : partly),
     ...recorded.unsure,
     ...those(({ spread, byNumber }) => !spread.exact && !byNumber),
   ]
