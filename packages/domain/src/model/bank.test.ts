@@ -102,6 +102,12 @@ describe('a number in the text of a bank', () => {
     expect(namesNumber('10042- 10043', '10042')).toBe(false)
     expect(namesNumber('10042- 10043', '10042', ['10043'])).toBe(true)
     expect(namesNumber('10042- 100431', '10042', ['10043'])).toBe(false)
+    // The one behind the hyphen goes on itself, and is another number then.
+    expect(namesNumber('10042-10043-1', '10042', ['10043'])).toBe(false)
+    expect(namesNumber('10042-10043-10044', '10042', ['10043'])).toBe(false)
+    expect(namesNumber('10042-10043-10044', '10042', ['10043', '10044'])).toBe(true)
+    expect(namesNumber('10042-10043-20.11.', '10042', ['10043'])).toBe(true)
+    expect(namesNumber('10042-10043-1', '10042', ['10043', '10043-1'])).toBe(true)
     expect(namesNumber('Kundennr 9912345', '12345')).toBe(false)
     expect(namesNumber('Beleg 12345.', '12345')).toBe(true)
     // Three digits are in half the texts.
@@ -508,6 +514,15 @@ describe('money that came in', () => {
 
     expect(first).toMatchObject({ kind: 'receivables', exact: true })
     expect(first?.kind === 'receivables' ? first.shares : []).toHaveLength(70)
+
+    // As much as a purpose holds, each behind the hyphen of the one before.
+    const chain = Array.from({ length: 200 }, (_, index) => String(1_000 + index))
+    const [all] = bankProposals(came(2_000_000, chain.join('-')), {
+      ...nothing,
+      receivables: chain.map((number) => receivable(number, 10_000)),
+    })
+
+    expect(all?.kind === 'receivables' ? all.shares : []).toHaveLength(200)
     // A page has fifty of them and reckons them in one go, while the server answers nobody.
   }, 2_000)
 

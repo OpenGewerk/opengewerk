@@ -620,9 +620,9 @@ describe('the answer to a customer', () => {
          values ('${north}', '${file}', 10, 'application/xml');
        insert into bank_statements (id, tenant_id, file_sha256, file_name)
          values ('${statement}', '${north}', '${file}', 'auszug.xml');
-       insert into bank_transactions (id, tenant_id, account_id, statement_id, key, booked_on, amount_cents, partner_name, purpose) values
-         ('${his}', '${north}', '${account}', '${statement}', '${'1'.repeat(64)}', current_date, 7000, 'M. Seidel', 'Anzahlung Seidel'),
-         ('${theirs}', '${north}', '${account}', '${statement}', '${'2'.repeat(64)}', current_date, 5000, 'Boris Anders', 'Anzahlung Boris');
+       insert into bank_transactions (id, tenant_id, account_id, statement_id, key, booked_on, amount_cents, partner_name, partner_iban, purpose) values
+         ('${his}', '${north}', '${account}', '${statement}', '${'1'.repeat(64)}', '2026-11-20', 7000, 'M. Seidel', 'DE75512108001245126199', 'Anzahlung Seidel'),
+         ('${theirs}', '${north}', '${account}', '${statement}', '${'2'.repeat(64)}', '2026-11-20', 5000, 'Boris Anders', 'DE02100500000054540402', 'Anzahlung Boris');
        insert into bank_links (tenant_id, transaction_id, amount_cents, made, payment_id) values
          ('${north}', '${his}', 7000, false, '${paid}'), ('${north}', '${theirs}', 5000, false, '${wrong}'),
          ('${north}', '${theirs}', 5000, false, '${right}');
@@ -632,10 +632,17 @@ describe('the answer to a customer', () => {
     const id = (await record('customer', customer).expect(201)).body.request.id as string
     const { json, text } = await answerOf(id)
 
-    expect(json.tables['bank_transactions']?.map((row) => row['purpose'])).toEqual([
-      'Anzahlung Seidel',
-    ])
-    expect(text).not.toContain('Boris')
+    const told = json.tables['bank_transactions'] ?? []
+
+    expect(told).toHaveLength(1)
+    expect(told[0]).toMatchObject({
+      booked_on: '2026-11-20',
+      amount_cents: 7000,
+      partner_name: 'M. Seidel',
+      partner_iban: 'DE75512108001245126199',
+      purpose: 'Anzahlung Seidel',
+    })
+    expect(text).not.toMatch(/Boris|DE02100500000054540402/)
   })
 
   // A site of another customer came to him: its history in the answer says

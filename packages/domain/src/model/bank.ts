@@ -155,27 +155,55 @@ function standsAt(pattern: RegExp, text: string, at: number): boolean {
   return pattern.test(text)
 }
 
-/** Those of some numbers that may stand behind a hyphen by themselves, each looked for as a whole. */
-const wholeOnes = (numbers: readonly string[]): readonly RegExp[] =>
+/** A number looked for as a whole, and what it begins with: that is compared sooner than a pattern. */
+interface Whole {
+  readonly begin: string
+  readonly pattern: RegExp
+}
+
+/** Those of some numbers that may stand behind a hyphen by themselves. */
+const wholeOnes = (numbers: readonly string[]): readonly Whole[] =>
   numbers
     .filter((number) => /^\p{N}/u.test(letters(number)))
-    .map((number) => new RegExp(`${written(number, [])}(?!\\p{N})`, 'uy'))
+    .map((number) => ({
+      begin: letters(number).slice(0, 4),
+      pattern: new RegExp(`${written(number, [])}(?!\\p{N})`, 'uy'),
+    }))
 
 /**
  * Whether a longer number goes on where one ends: with a hyphen and a digit,
  * also where the bank broke its line beside the hyphen. Neither a day, nor a
- * share, nor another of the numbers looked for goes on with this one. Looked
+ * share, nor another of the numbers looked for goes on with this one, unless
+ * that one goes on itself: "10042-10043-1" names neither of the two. Looked
  * at where one is found, and not in the pattern of each: a batch may name
  * dozens, and all of them in the pattern of each took seconds.
  */
-function goesOn(text: string, end: number, others: readonly RegExp[]): boolean {
-  if (!standsAt(hyphen, text, end)) {
-    return false
+function goesOn(text: string, end: number, others: readonly Whole[]): boolean {
+  const ends = new Set([end])
+
+  // Grows while it is walked: by where each of the others ends that stands there.
+  for (const at of ends) {
+    if (!standsAt(hyphen, text, at)) {
+      return false
+    }
+
+    const next = hyphen.lastIndex
+
+    if (standsAt(dayOrShare, text, next)) {
+      return false
+    }
+
+    // Room for four signs with all that may stand between them.
+    const begin = letters(text.slice(next, next + 20))
+
+    for (const other of others) {
+      if (begin.startsWith(other.begin) && standsAt(other.pattern, text, next)) {
+        ends.add(other.pattern.lastIndex)
+      }
+    }
   }
 
-  const next = hyphen.lastIndex
-
-  return !standsAt(dayOrShare, text, next) && !others.some((other) => standsAt(other, text, next))
+  return true
 }
 
 /**
@@ -189,7 +217,7 @@ export function namesNumber(text: string, number: string, others: readonly strin
   return mayBeNamed(number) && isNamed(text.toUpperCase(), number, wholeOnes(others))
 }
 
-function isNamed(text: string, number: string, others: readonly RegExp[]): boolean {
+function isNamed(text: string, number: string, others: readonly Whole[]): boolean {
   const pattern = new RegExp(`${written(number, [])}(?!\\p{N})`, 'gu')
 
   for (let found = pattern.exec(text); found !== null; found = pattern.exec(text)) {
