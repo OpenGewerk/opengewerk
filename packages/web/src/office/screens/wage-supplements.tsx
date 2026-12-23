@@ -149,7 +149,6 @@ function Form({
   const periodOf = (key: TenantParameterKey) =>
     latestPeriod(own.filter((period) => period.key === key))
   const standing = (key: TenantParameterKey) => periodOf(key)?.value
-  const month = `${today().slice(0, 7)}-01` as IsoDate
   // Only what was changed here, with what stood when it was: once something else
   // stands, saved here or by somebody else, that is shown, and not written over.
   const [changed, setChanged] = useState<
@@ -213,6 +212,8 @@ function Form({
 
       return value !== before && !(before === undefined && value === lawOf(key))
     })
+    // The month it is saved in: the page may be open since the one before.
+    const month = `${today().slice(0, 7)}-01` as IsoDate
     // The first time it holds for the month that is over, whose wages are due now.
     const since =
       begun ?? (own.length === 0 ? (`${addDays(month, -1).slice(0, 7)}-01` as IsoDate) : month)

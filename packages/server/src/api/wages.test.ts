@@ -392,7 +392,12 @@ describe('the wages of a month', () => {
       // Its failure is awaited below.
       night.catch(() => undefined)
 
-      while (!answered && (await waiting()) === 0) {
+      // Counted, as the clock stands: waiting for something else it would never come here.
+      for (let tries = 0; !answered && (await waiting()) === 0; tries += 1) {
+        if (tries === 200) {
+          throw new Error('The night waits, but not for the deletion.')
+        }
+
         await new Promise((resolve) => setTimeout(resolve, 20))
       }
 

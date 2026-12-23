@@ -850,6 +850,35 @@ describe('what the business pays on top', () => {
     ])
   })
 
+  it('begins with the month it is saved in, where the page is open since the one before', async () => {
+    signedInAs(['settings.read', 'settings.write'])
+    answers.set('/settings/parameters', [
+      {
+        key: 'wage.sunday_basis_points',
+        value: 2_500,
+        validFrom: '2026-01-01',
+        validUntil: null,
+        note: null,
+      },
+    ])
+    vi.setSystemTime(new Date('2026-12-31T10:00:00Z'))
+    shown(<WageSupplementsScreen />)
+
+    const user = userEvent.setup()
+    const sunday = await screen.findByLabelText('Sonntag')
+
+    await user.clear(sunday)
+    await user.type(sunday, '50')
+    vi.setSystemTime(new Date('2027-01-01T10:00:00Z'))
+    await user.click(screen.getByRole('button', { name: 'Speichern' }))
+    expect((await screen.findByRole('status')).textContent).toBe(
+      'Gespeichert, gilt ab dem 01.01.2027.',
+    )
+    expect(sent('POST').map((call) => call.body)).toEqual([
+      { key: 'wage.sunday_basis_points', from: '2027-01-01', value: 5_000, note: null },
+    ])
+  })
+
   it('says that nothing changed, where nothing was', async () => {
     signedInAs(['settings.read', 'settings.write'])
     shown(<WageSupplementsScreen />)
