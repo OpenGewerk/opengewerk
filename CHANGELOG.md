@@ -35,7 +35,7 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   steuerfreie Auslöse unter der Lohnart der steuerpflichtigen, sagt es die Seite, und die CSV-Tabelle nennt
   beides je Zeile. Steht in Lohn und Gehalt eine Lohnart für Stunden und für die Auslöse, hält das die Übergabe an,
   denn das Programm läse den Betrag sonst als Stunden; liegt es an der früheren Lohnart eines Nachtrags, sagt es die Seite nur. In LODAS
-  geht ein Betrag unter einer Nummer ab 9000 als Netto-Bezug hinaus, etwa die steuerfreie Auslöse unter 9979, sonst als Lohnart; Stunden unter so einer Nummer halten die Übergabe an. Ein Nachtrag rundet so wie die Datei des Monats, damit beide zusammen aufgehen. Krankheitstage
+  geht ein Betrag unter einer Nummer ab 9000 als Netto-Bezug hinaus, etwa die steuerfreie Auslöse unter 9979, sonst als Lohnart; Stunden unter so einer Nummer halten die Übergabe an, bis eine andere eingetragen ist. Ein Nachtrag rundet so wie die Datei des Monats, damit beide zusammen aufgehen. Krankheitstage
   bleiben in den Lohnzeilen eines übergebenen Monats als Lohnunterlage und gehen erst mit dem Jahr dieses Monats,
   frühestens acht Jahre nach seinem Ende; das sagen jetzt auch Löschkonzept, Auskunft und Verzeichnis der Verarbeitungstätigkeiten. Ein Nachtrag nimmt unter
   der Lohnart zurück, unter der eine Art für seinen Monat zuerst hinausging, ob mit ihm oder mit einem früheren

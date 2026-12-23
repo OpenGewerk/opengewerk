@@ -5,6 +5,7 @@ import {
   correctionOf,
   daysWithoutAgreedHours,
   type IsoDate,
+  isHoursAsNet,
   isPayrollProgram,
   monthAfter,
   paidWorkMinutes,
@@ -816,7 +817,14 @@ async function workedOut(tx: TenantTransaction, month: string, today: IsoDate): 
         exports.find((each) => each.month === firstDay(of) && same(each.settings))?.settings
           .wageTypes ?? {}
       const say = (kind: (typeof payrollKinds)[number], number: number | undefined) => {
-        if (types[kind] === undefined && number !== undefined) {
+        // A day without hours may have gone out under a number that takes none. Kept, it
+        // would hold back each month after, whatever the settings say today.
+        if (
+          settings !== null &&
+          types[kind] === undefined &&
+          number !== undefined &&
+          !isHoursAsNet(settings, kind, number)
+        ) {
           types[kind] = number
         }
       }

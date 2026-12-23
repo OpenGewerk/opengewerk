@@ -872,6 +872,35 @@ describe('a sickness', () => {
     ])
   })
 
+  it('told without hours under a number that takes none takes the one put right since', async () => {
+    const of = await business()
+    const withSickness = (sickness: number) =>
+      of.call('put', '/payroll/settings', 204, {
+        ...numbers,
+        wageTypes: { ...numbers.wageTypes, sickness },
+      })
+    const later = async (month: string) =>
+      (await of.file(month, `LODAS_17_${month}.txt`)).filter((line) => /^2;01\..*;1;/.test(line))
+
+    // Sick on a Sunday: no hours, and so nothing that number stops.
+    await withSickness(9_100)
+    await of.absent('sickness', '2026-10-25')
+    await of.out('2026-10')
+    await of.absent('sickness', '2026-10-26')
+    await of.out('2026-11', 422)
+    await withSickness(451)
+    await of.out('2026-11')
+    expect(await later('2026-11')).toContain('2;01.11.2026;01.10.2026;1001;451;1;8,00;')
+
+    // Told there, and taken back there, not under the number of today.
+    await withSickness(600)
+    await of.erased()
+    vi.setSystemTime(new Date('2027-01-09T10:00:00Z'))
+    await of.out('2026-12')
+    expect(await later('2026-12')).toContain('2;01.12.2026;01.10.2026;1001;451;1;-8,00;')
+    expect((await later('2026-12')).join('\n')).not.toMatch(/;(600|9100);/)
+  })
+
   it('told anew after a change of program takes the numbers of the program it goes to', async () => {
     const of = await business()
 

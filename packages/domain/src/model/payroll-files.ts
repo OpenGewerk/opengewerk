@@ -156,6 +156,26 @@ function needsWageType(salaried: boolean, kind: PayrollKind): boolean {
   return !(salaried && dayKinds.has(kind))
 }
 
+/**
+ * From this number on LODAS keeps what is paid beside the wages, the net pay, each
+ * number with its own meaning: 9979 is the allowance for meals free of tax. Its kinds
+ * of pay end before (DATEV, documents 9244013 and 5303223).
+ */
+const firstNetNumber = 9_000
+
+/**
+ * Whether a kind told in hours is under a number of net pay in LODAS, which is an
+ * amount. No month goes out with hours there (`payrollGaps`), so nothing is ever
+ * booked under it to take back.
+ */
+export function isHoursAsNet(
+  settings: Pick<PayrollSettings, 'program'>,
+  kind: PayrollKind,
+  wageType: number,
+): boolean {
+  return settings.program === 'lodas' && !amountKinds.has(kind) && wageType >= firstNetNumber
+}
+
 /** The kinds of pay of a correction: those told for its month before, and today's for the rest. */
 const typesOf = (
   settings: PayrollSettings,
@@ -261,13 +281,6 @@ function mixedNumbers(settings: PayrollSettings, people: readonly PayrollPerson[
     })
 }
 
-/**
- * From this number on LODAS keeps what is paid beside the wages, the net pay, each
- * number with its own meaning: 9979 is the allowance for meals free of tax. Its kinds
- * of pay end before (DATEV, documents 9244013 and 5303223).
- */
-const firstNetNumber = 9_000
-
 /** What is missing before a month can go out to the program, as sentences. */
 export function payrollGaps(
   settings: PayrollSettings | null,
@@ -289,12 +302,14 @@ export function payrollGaps(
   const without = payrollKinds.filter((kind) =>
     written.some((each) => each.kind === kind && each.wageType === undefined),
   )
-  // Net pay is an amount: hours under its number are none the program could book.
-  const hoursAsNet = payrollKinds.filter(
-    (kind) =>
-      settings.program === 'lodas' &&
-      !amountKinds.has(kind) &&
-      written.some((each) => each.kind === kind && (each.wageType ?? 0) >= firstNetNumber),
+  // Always today's number, as no correction keeps such a one: another lets the month go out.
+  const hoursAsNet = payrollKinds.filter((kind) =>
+    written.some(
+      (each) =>
+        each.kind === kind &&
+        each.wageType !== undefined &&
+        isHoursAsNet(settings, kind, each.wageType),
+    ),
   )
   // Only what the settings can take apart holds a month back: the number of a correction stays.
   const mixed = mixedNumbers(settings, people).filter((each) => each.today)

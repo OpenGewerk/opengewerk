@@ -1611,6 +1611,28 @@ describe('the days away', () => {
   })
 })
 
+describe('a great many nights away', () => {
+  // Half a second, and seven times that on a busy machine. Looking through a copy of them
+  // for each, which the count of the questions above does not see, takes over twenty.
+  it('takes time by their number, not by its square', () => {
+    const nights = Array.from({ length: 40_000 }, (_, index) => addDays(day('2027-01-01'), index))
+    const to = nights.at(-1) ?? day('2027-01-01')
+    const visits = [{ siteId: 's-1', on: day('2027-01-01'), abroad: true }]
+    const counted = awayDaysOf(
+      [],
+      new Set(nights),
+      visits,
+      { from: addDays(to, -20), to },
+      () => usual,
+      shippedRules,
+      true,
+    )
+
+    expect(counted.length).toBe(21)
+    expect(counted.every((each) => each.abroad)).toBe(true)
+  }, 10_000)
+})
+
 describe('a month with a great many entries', () => {
   // Nothing limits how many somebody records, and the server answers nobody while it counts.
   const from = at('2026-10-05', '06:00').getTime()
