@@ -587,7 +587,11 @@ describe('money that came in', () => {
       422,
       proposal.recorded,
     )
-    await call('post', `/bank/transactions/${row.id}/links`, 204, proposal.recorded)
+    // However the ids are written: the database takes capitals for the same.
+    await call('post', `/bank/transactions/${row.id.toUpperCase()}/links`, 204, {
+      ...proposal.recorded,
+      ids: proposal.recorded.ids.map((id) => id.toUpperCase()),
+    })
     expect(await balance('1200')).toBe(before)
 
     const [link] = (await about('Schon erfasst')).links
@@ -616,11 +620,17 @@ describe('money that came in', () => {
       [row.id, (link?.id ?? '').toUpperCase()],
       [row.id.toUpperCase(), (link?.id ?? '').toUpperCase()],
     ] as const) {
-      await call('delete', `/bank/transactions/${of}/links/${id}`, 422)
+      expect(await call('delete', `/bank/transactions/${of}/links/${id}`, 422)).toMatchObject({
+        message: expect.stringContaining('gesperrten oder gelöschten Kunden') as unknown,
+      })
     }
 
     await admin.query('delete from erasure_requests where customer_id = $1', [lang])
-    await call('delete', `/bank/transactions/${row.id}/links/${link?.id ?? ''}`, 204)
+    await call(
+      'delete',
+      `/bank/transactions/${row.id.toUpperCase()}/links/${(link?.id ?? '').toUpperCase()}`,
+      204,
+    )
     expect((await about('Schon erfasst')).openCents).toBe(8_330)
   })
 
@@ -1534,13 +1544,16 @@ describe('money that went out', () => {
     await line('to_bank', '2026-11-19', 59_500, 'Einzahlung')
 
     const [next] = await proposed('Einzahlung B')
+
+    expect(next).toMatchObject({ cashEntryId: expect.any(String) as unknown })
+
     const two = [await about('Einzahlung B'), await about('Einzahlung C')]
     const answers = await Promise.all(
       two.map((row) =>
         request(app.getHttpServer())
           .post(`/bank/transactions/${row.id}/booking`)
           .set('x-test-identity', bookkeeping)
-          .send(next),
+          .send({ ...next, cashEntryId: next?.cashEntryId?.toUpperCase() }),
       ),
     )
 

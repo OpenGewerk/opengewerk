@@ -686,6 +686,9 @@ export async function bankView(
 
 // --- Booking a transaction ---------------------------------------------------
 
+/** An id as the database writes it: it takes one in capitals for the same, a comparison here does not. */
+const asKept = (id: unknown) => (typeof id === 'string' ? id.toLowerCase() : id)
+
 const outdated = 'Das passt nicht mehr zu diesem Umsatz. Bitte die Liste neu laden.'
 const settledElsewhere = 'Das ist inzwischen einem anderen Umsatz zugeordnet.'
 
@@ -974,7 +977,7 @@ async function cashSettledBy(
     return lines[0]?.id ?? null
   }
 
-  const line = lines.find((each) => each.id === asked)
+  const line = lines.find((each) => each.id === asKept(asked))
 
   if (line === undefined) {
     throw new BankRefused(outdated)
@@ -1109,7 +1112,9 @@ export async function linkRecorded(
     throw new BankRefused(noChart)
   }
 
-  const asked = new Set(Array.isArray(input.ids) ? (input.ids as readonly unknown[]) : [])
+  const asked = new Set(
+    Array.isArray(input.ids) ? (input.ids as readonly unknown[]).map(asKept) : [],
+  )
   const found = (await recordedSince(tx, addDays(row.bookedOn, -30), chart, today)).filter(
     (each) => each.kind === input.kind && asked.has(each.id),
   )
@@ -1161,7 +1166,7 @@ export async function unlink(
   await lockFileNaming(tx, tenantId)
 
   const link = isUuid(id)
-    ? (await linksOf(tx, [id])).get(id)?.find((each) => each.id === linkId)
+    ? (await linksOf(tx, [id])).get(id.toLowerCase())?.find((each) => each.id === asKept(linkId))
     : undefined
 
   // Open again, the transaction would tell whom its link does not name (Art. 18 DSGVO).
@@ -1171,7 +1176,7 @@ export async function unlink(
     )
   }
 
-  // Only what was found above: to the database an id in capitals is the same one.
+  // Only what was found above, and so nothing hidden, however the ids are written.
   const gone =
     link === undefined
       ? []
