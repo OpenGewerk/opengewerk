@@ -143,18 +143,38 @@ export const batchPurpose = 'Sammelbuchung'
 const letters = (text: string): string => text.toUpperCase().replace(/[^\p{L}\p{N}]/gu, '')
 
 /** A day, "20.11.2026" or "20.11.", and a discount, "3%": nothing a number goes on with. */
-const dayOrShare = String.raw`\p{N}{1,2}\.\s?\p{N}{1,2}\.|\p{N}+(?:[.,]\p{N}+)?\s?%`
+const dayOrShare = /(?:\p{N}{1,2}\.\s?\p{N}{1,2}\.|\p{N}+(?:[.,]\p{N}+)?\s?%)/uy
+
+/** With a space on both sides it is a dash. */
+const hyphen = /(?:-\s?|\s-)(?=\p{N})/uy
+
+function standsAt(pattern: RegExp, text: string, at: number): boolean {
+  pattern.lastIndex = at
+
+  return pattern.test(text)
+}
+
+/** Those of some numbers that may stand behind a hyphen by themselves, each looked for as a whole. */
+const wholeOnes = (numbers: readonly string[]): readonly RegExp[] =>
+  numbers
+    .filter((number) => /^\p{N}/u.test(letters(number)))
+    .map((number) => new RegExp(`${written(number, [])}(?!\\p{N})`, 'uy'))
 
 /**
- * What may not follow a number, for a longer one goes on there: a digit, or a
- * hyphen and a digit, also where the bank broke its line beside the hyphen.
- * With a space on both sides it is a dash. Neither a day, nor a share, nor
- * another of the numbers looked for goes on with this one.
+ * Whether a longer number goes on where one ends: with a hyphen and a digit,
+ * also where the bank broke its line beside the hyphen. Neither a day, nor a
+ * share, nor another of the numbers looked for goes on with this one. Looked
+ * at where one is found, and not in the pattern of each: a batch may name
+ * dozens, and all of them in the pattern of each took seconds.
  */
-function goesOn(others: readonly string[]): string {
-  const next = [dayOrShare, ...others.map((other) => `${written(other, [])}(?!\\p{N})`)]
+function goesOn(text: string, end: number, others: readonly RegExp[]): boolean {
+  if (!standsAt(hyphen, text, end)) {
+    return false
+  }
 
-  return `(?!\\p{N}|(?:-\\s?|\\s-)(?!${next.join('|')})\\p{N})`
+  const next = hyphen.lastIndex
+
+  return !standsAt(dayOrShare, text, next) && !others.some((other) => standsAt(other, text, next))
 }
 
 /**
@@ -165,10 +185,24 @@ function goesOn(others: readonly string[]): string {
  * unless what follows is one of the `others`, which is there by itself.
  */
 export function namesNumber(text: string, number: string, others: readonly string[] = []): boolean {
-  return (
-    mayBeNamed(number) &&
-    new RegExp(`${written(number, [])}${goesOn(others)}`, 'u').test(text.toUpperCase())
-  )
+  return mayBeNamed(number) && isNamed(text.toUpperCase(), number, wholeOnes(others))
+}
+
+function isNamed(text: string, number: string, others: readonly RegExp[]): boolean {
+  const pattern = new RegExp(`${written(number, [])}(?!\\p{N})`, 'gu')
+
+  for (let found = pattern.exec(text); found !== null; found = pattern.exec(text)) {
+    if (!goesOn(text, pattern.lastIndex, others)) {
+      return true
+    }
+
+    // Another may begin inside this one: "111-1" stands in "1 111-1" twice.
+    const [sign = ' '] = found[0]
+
+    pattern.lastIndex = found.index + sign.length
+  }
+
+  return false
 }
 
 /** Three digits stand in half the texts of a bank. */
@@ -233,12 +267,13 @@ function meantIn(
     (number) => run.includes(letters(number)) && mayBeNamed(number),
   )
   const longestFirst = near.toSorted((one, other) => letters(other).length - letters(one).length)
+  const others = wholeOnes(near)
 
   for (const number of longestFirst) {
     // Two of the same letters, RE-1-23 and RE-12-3, nothing tells apart here.
     const twin = [...meant].some((each) => letters(each) === letters(number))
 
-    if (twin || namesNumber(rest, number, near)) {
+    if (twin || isNamed(rest, number, others)) {
       meant.add(number)
     }
 

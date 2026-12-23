@@ -94,6 +94,9 @@ describe('a number in the text of a bank', () => {
     }
 
     expect(namesNumber('RE-2026-0042-1.500', 'RE-2026-0042')).toBe(false)
+    // It may stand there a second time, by itself, also inside the first.
+    expect(namesNumber('RE-2026-0042-1 und RE-2026-0042', 'RE-2026-0042')).toBe(true)
+    expect(namesNumber('1 111-1', '111-1')).toBe(true)
     // Neither is another one that is looked for, as a whole.
     expect(namesNumber('10042- 10043', '10042')).toBe(false)
     expect(namesNumber('10042- 10043', '10042', ['10043'])).toBe(true)
@@ -293,6 +296,20 @@ describe('money that came in', () => {
       ])
     }
   })
+
+  it('is found at once in a batch that names all that is open', () => {
+    const numbers = Array.from({ length: 70 }, (_, index) =>
+      index % 2 === 0 ? `RE-2026-${String(1_000 + index)}` : `2026-${String(1_000 + index)}`,
+    )
+    const [first] = bankProposals(came(700_000, `Sammelbuchung ${numbers.join(' ')}`), {
+      ...nothing,
+      receivables: numbers.map((number) => receivable(number, 10_000)),
+    })
+
+    expect(first).toMatchObject({ kind: 'receivables', exact: true })
+    expect(first?.kind === 'receivables' ? first.shares : []).toHaveLength(70)
+    // A page has fifty of them and reckons them in one go, while the server answers nobody.
+  }, 2_000)
 
   it('takes all that is open of a name less the discount, too', () => {
     const discount = (amountCents: number) => ({
