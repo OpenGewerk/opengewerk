@@ -355,6 +355,17 @@ describe('money that came in', () => {
       ).toEqual([[[shorter], true]])
     }
 
+    // Nor does the name of the payer begin with its last letter.
+    expect(
+      bankProposals(came(-10_000, 'RG-88123', 'Berg Haustechnik'), {
+        ...nothing,
+        payables: [payable('RG-88123', 10_000), payable('RG-88123-B', 10_000)],
+      }).map((each) => [
+        each.kind === 'payables' ? each.payments.map((payment) => payment.number) : each.kind,
+        each.exact,
+      ]),
+    ).toEqual([[['RG-88123'], true]])
+
     expect(namesNumber('RG-88123 / 2', 'RG-88123 / 2')).toBe(true)
     // With others between than it has there, it is not that number.
     expect(namesNumber('RG-88123 + 2', 'RG-88123 / 2')).toBe(false)
@@ -1031,7 +1042,38 @@ describe('what is booked already', () => {
         }),
         customerName,
       ).toEqual([['recorded', true, 'Schon gebucht, Betrag und Tag passen'], elsewhere])
+      // Long ago, and another amount.
+      expect(
+        told({
+          recorded: [
+            recorded('p-2', {
+              partner: 'c-2',
+              partnerName: customerName,
+              numbers: ['RE-2026-0060'],
+              amountCents: 7_000,
+              on: day('2026-09-01'),
+            }),
+          ],
+        }),
+        customerName,
+      ).toEqual([elsewhere])
     }
+
+    // Less is open of the invoice of a supplier than was transferred, which no proposal pays.
+    expect(
+      bankProposals(came(-10_000, 'RG-1234', 'Elektro-Großhandel Müller'), {
+        ...nothing,
+        recorded: [
+          recorded('p-1', {
+            kind: 'incoming_payment',
+            amountCents: -10_000,
+            partner: 's-1',
+            partnerName: 'Elektro-Großhandel Müller GmbH & Co. KG',
+          }),
+        ],
+        payables: [payable('RG-1234', 4_000, { supplierId: 's-2', supplierName: 'Kabel Nord' })],
+      }).map((each) => [each.kind, each.exact, each.reason]),
+    ).toEqual([elsewhere])
 
     // One of their own leaves it as it was.
     expect(told({ receivables: [receivable('RE-2026-0060', 12_000)] })[0]).toEqual([

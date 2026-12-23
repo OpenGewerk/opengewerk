@@ -296,6 +296,9 @@ function isNamed(said: Said, number: Sought, onward: ReadonlySet<number>): boole
   return false
 }
 
+/** What the bank writes, with the name so far off that its first letter goes on with no number. */
+const writtenOn = ({ purpose, name }: BankTransaction): string => `${purpose}   ${name ?? ''}`
+
 /** Three digits stand in half the texts of a bank. */
 const mayBeNamed = (signs: string): boolean => signs.length >= 4
 
@@ -585,7 +588,7 @@ function candidates(
   known: readonly Numbered[],
 ): Candidate[] {
   const amount = Math.abs(transaction.amountCents)
-  const text = `${transaction.purpose} ${transaction.name ?? ''}`
+  const text = writtenOn(transaction)
   const meant = meantIn(
     text,
     items.map((item) => ({ number: item.number, own })),
@@ -651,7 +654,10 @@ function candidates(
 }
 
 /** What a candidate claims by its numbers: nothing where the bank names none. */
-function claimsOf(transaction: BankTransaction, { spread, byNumber }: Candidate): Claim[] {
+function claimsOf(
+  transaction: BankTransaction,
+  { spread, byNumber }: Candidate,
+): (Claim & { readonly partner: string })[] {
   const [first] = spread.items
 
   return first === undefined || !byNumber
@@ -719,8 +725,10 @@ function recordedFor(
   sure: ReadonlySet<string>,
   /** Whom the name of the bank fits. */
   named: ReadonlySet<string>,
+  /** Whose invoices the bank names, open or paid, whatever their amount and day. */
+  whose: ReadonlySet<string>,
 ) {
-  const text = `${transaction.purpose} ${transaction.name ?? ''}`
+  const text = writtenOn(transaction)
   const fitting = invoices.filter((each) => each.spread.exact)
   const proposed = (
     { kind, id, label }: RecordedOnBank,
@@ -752,17 +760,10 @@ function recordedFor(
     numbers,
   )
 
-  const isMeant = (each: RecordedOnBank) => each.numbers.some((number) => meant.has(number))
-  /** Whose invoices the bank names, open or paid, with this amount or another. */
-  const whose = new Set([
-    ...invoices.flatMap(({ byNumber, partner }) => (byNumber ? [partner] : [])),
-    ...near.filter(isMeant).map(({ partner }) => partner),
-  ])
-
   for (const each of near) {
     if (each.partner === null) {
       byHand.push(proposed(each, fits(each), true))
-    } else if (isMeant(each)) {
+    } else if (each.numbers.some((number) => meant.has(number))) {
       if (theirs(each)) {
         certain.push(proposed(each, fits(each), true))
       } else {
@@ -839,16 +840,30 @@ export function bankProposals(
   })
   // Only where the number may stand in the text: to compare the name of each for
   // every transaction of a page would take long where thousands are booked.
-  const run = letters(`${transaction.purpose} ${transaction.name ?? ''}`)
-  const claims = known.recorded
-    .filter((each) => each.numbers.some((number) => run.includes(letters(number))))
-    .map(claimOf)
+  const text = writtenOn(transaction)
+  const run = letters(text)
+  const paid = known.recorded.filter((each) =>
+    each.numbers.some((number) => run.includes(letters(number))),
+  )
+  const claims = paid.map(claimOf)
   // Of customers and suppliers alike, open or paid: "RE-7001-B" of the one is not "RE-7001" of the other.
   const numbers: readonly Numbered[] = [
     ...known.receivables.map(({ number }) => ({ number, own: true })),
     ...known.payables.map(({ number }) => ({ number, own: false })),
     ...known.recorded.flatMap(numbersOf),
   ]
+  const paidFor = meantIn(text, paid.flatMap(numbersOf), numbers)
+  const whose = new Set(
+    paid.flatMap(({ partner, numbers: theirs }) =>
+      partner !== null && theirs.some((number) => paidFor.has(number)) ? [partner] : [],
+    ),
+  )
+  const claim = (candidate: Candidate) => {
+    for (const each of claimsOf(transaction, candidate)) {
+      claims.push(each)
+      whose.add(each.partner)
+    }
+  }
 
   if (inflow) {
     const open = known.receivables.map((item) => ({
@@ -867,7 +882,7 @@ export function bankProposals(
       const { spread, reason } = candidate
       const [first] = spread.items
 
-      claims.push(...claimsOf(transaction, candidate))
+      claim(candidate)
 
       // The amount of a batch is of several payers: on one of them goes what fits, and nothing else.
       if (first !== undefined && (spread.exact || !ofSeveral)) {
@@ -910,7 +925,7 @@ export function bankProposals(
     const { spread, reason } = candidate
     const [first] = spread.items
 
-    claims.push(...claimsOf(transaction, candidate))
+    claim(candidate)
 
     // More than is open stays nobody's: a supplier has no credit here.
     if (first !== undefined && spread.rest === 0 && (spread.exact || !ofSeveral)) {
@@ -1002,6 +1017,7 @@ export function bankProposals(
     (each) => isTheirs(claimOf(each), claims),
     new Set(looked.flatMap(({ partner, spread }) => (spread.exact ? [partner] : []))),
     named,
+    whose,
   )
 
   // An invoice whose number or partner the bank names, with the amount right,
