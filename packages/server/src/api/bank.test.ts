@@ -318,6 +318,14 @@ describe('a statement', () => {
     expect(await send(paid('A'))).toEqual({ added: 1, known: 0 })
     expect(await send(paid('B'))).toEqual({ added: 1, known: 0 })
     expect(await send(paid('A'))).toEqual({ added: 0, known: 1 })
+    expect(
+      (
+        await admin.query<{ purpose: string }>(
+          'select purpose from bank_transactions where starts_with(purpose, $1)',
+          [long.slice(0, 200)],
+        )
+      ).rows,
+    ).toEqual([{ purpose: long.slice(0, 1_000) }, { purpose: long.slice(0, 1_000) }])
   })
 
   it('brings a batch once, whether a statement tells it as one or in its parts', async () => {

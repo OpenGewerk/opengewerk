@@ -1075,6 +1075,41 @@ describe('what is booked already', () => {
       }).map((each) => [each.kind, each.exact, each.reason]),
     ).toEqual([elsewhere])
 
+    // Not the number the bank names, but a longer one, with the first letter of the name, or a shorter.
+    const sure = (transaction: BankTransaction, ...recorded: readonly RecordedOnBank[]) =>
+      bankProposals(transaction, { ...nothing, recorded }).flatMap((each) =>
+        each.kind === 'recorded' && each.exact ? [each.recorded.id] : [],
+      )
+
+    for (const number of ['RE-2026-0060-B', 'RE-2026-006']) {
+      expect(
+        sure(
+          came(10_000, 'RE-2026-0060', 'Berg Haustechnik'),
+          recorded('p-1'),
+          recorded('p-2', {
+            partner: 'c-2',
+            partnerName: 'Nordblick GmbH',
+            numbers: [number],
+            amountCents: 7_000,
+          }),
+        ),
+        number,
+      ).toEqual(['p-1'])
+    }
+
+    expect(
+      sure(
+        came(-10_000, 'RG-88123', 'Berg Haustechnik'),
+        recorded('p-2', {
+          kind: 'incoming_payment',
+          amountCents: -10_000,
+          partner: 's-2',
+          partnerName: 'Kabel Nord',
+          numbers: ['RG-88123-B'],
+        }),
+      ),
+    ).toEqual([])
+
     // One of their own leaves it as it was.
     expect(told({ receivables: [receivable('RE-2026-0060', 12_000)] })[0]).toEqual([
       'recorded',
