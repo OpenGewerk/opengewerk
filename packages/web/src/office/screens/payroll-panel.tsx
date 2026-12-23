@@ -146,8 +146,9 @@ const toldNoMore =
 interface Failure {
   readonly name: string
   readonly wanted: number | null
-  /** What stood when it was sent. */
+  /** What stood when it was sent, and by which writing. */
   readonly seen: number
+  readonly version: number
   /** When the month had gone out then, if it had. */
   readonly exportedAt: string | null
   readonly why: string
@@ -175,6 +176,8 @@ function MonthOut({ view }: { readonly view: PayrollMonth }) {
   // The month names everybody something is paid out to, so nothing is to whom it does not name.
   const paidOutTo = (id: string) =>
     view.people.find((each) => each.personId === id)?.payoutMinutes ?? 0
+  const versionOf = (id: string) =>
+    view.people.find((each) => each.personId === id)?.payoutVersion ?? 0
   const { exported } = view
   const open = exported === null ? view.blocked === null : exported.payable
   const mayBePaid = (id: string) =>
@@ -182,9 +185,12 @@ function MonthOut({ view }: { readonly view: PayrollMonth }) {
   // It had arrived, and only the answer got lost; or what nobody could read is
   // gone with the field, for somebody else entered hours or handed the month
   // over meanwhile, or nothing is left to pay out.
-  const settled = Object.entries(failures).filter(([id, { wanted, seen, exportedAt }]) =>
+  const settled = Object.entries(failures).filter(([id, { wanted, seen, version, exportedAt }]) =>
     wanted === null
-      ? paidOutTo(id) !== seen || exportedAt !== (exported?.at ?? null) || !mayBePaid(id)
+      ? paidOutTo(id) !== seen ||
+        versionOf(id) !== version ||
+        exportedAt !== (exported?.at ?? null) ||
+        !mayBePaid(id)
       : wanted !== seen && wanted === paidOutTo(id),
   )
 
@@ -442,15 +448,24 @@ function Payout({
   readonly onFailure: (failure: Failure | null) => void
 }) {
   const queries = useQueryClient()
-  const [stands, setStands] = useState({ minutes: person.payoutMinutes, exportedAt })
+  const [stands, setStands] = useState({
+    minutes: person.payoutMinutes,
+    version: person.payoutVersion,
+    exportedAt,
+  })
   const [typed, setTyped] = useState(paidOutText(stands.minutes))
   const [busy, setBusy] = useState(false)
   const wanted = typed.trim() === '' ? 0 : typedMinutes(typed)
 
   // Kept here, or by somebody else: what stands now is shown, and the next try goes by it.
-  // Also where the month went out or was taken back: what was typed was meant to go the other way.
-  if (stands.minutes !== person.payoutMinutes || stands.exportedAt !== exportedAt) {
-    setStands({ minutes: person.payoutMinutes, exportedAt })
+  // By its writing as well, for one set and set back meanwhile reads as before. Also where the
+  // month went out or was taken back: what was typed was meant to go the other way.
+  if (
+    stands.minutes !== person.payoutMinutes ||
+    stands.version !== person.payoutVersion ||
+    stands.exportedAt !== exportedAt
+  ) {
+    setStands({ minutes: person.payoutMinutes, version: person.payoutVersion, exportedAt })
     setTyped(paidOutText(person.payoutMinutes))
   }
 
@@ -465,7 +480,14 @@ function Payout({
   const left = balanceText(person.balanceMinutes ?? 0)
 
   const fail = (why: string) => {
-    onFailure({ name: person.name, wanted, seen: person.payoutMinutes, exportedAt, why })
+    onFailure({
+      name: person.name,
+      wanted,
+      seen: person.payoutMinutes,
+      version: person.payoutVersion,
+      exportedAt,
+      why,
+    })
   }
 
   async function save(event: FormEvent) {
