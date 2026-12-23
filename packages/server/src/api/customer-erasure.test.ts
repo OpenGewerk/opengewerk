@@ -1309,6 +1309,8 @@ describe('deleting a customer (#845)', () => {
       { id: transaction, partnerName: null, partnerIban: null, purpose: '', openCents: 0 },
       { id: out, partnerName: null, partnerIban: null, purpose: '', openCents: 0 },
     ])
+    // Nor in what it was put to.
+    expect(JSON.stringify(bank)).not.toContain('Vossberg')
   })
 
   it('refuses a customer that something holds or that is not due, and deletes none of those asked for', async () => {

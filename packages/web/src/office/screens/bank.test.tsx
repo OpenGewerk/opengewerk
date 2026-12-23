@@ -517,6 +517,29 @@ describe('read anew and not answered', () => {
   })
 })
 
+describe('booked by somebody else meanwhile', () => {
+  it('a transaction loses the form for it, and gets none back once it is open again', async () => {
+    const queries = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const now = async (change: Partial<BankTransactionRow>) => {
+      answers.set('/bank?show=open&page=0', view([row(change)]))
+      await act(() => queries.invalidateQueries())
+    }
+
+    shown(queries)
+    await userEvent.click(await screen.findByRole('button', { name: 'Von Hand buchen' }))
+    // A part of it is booked: the rest still is.
+    await now({ openCents: 100 })
+    expect(screen.getByRole('dialog')).toBeTruthy()
+    await now({ openCents: 0 })
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).toBeNull()
+    })
+    await now({})
+    expect(await screen.findByRole('button', { name: 'Von Hand buchen' })).toBeTruthy()
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+})
+
 describe('who may', () => {
   it('book no more loses the form for it, too', async () => {
     const queries = new QueryClient({ defaultOptions: { queries: { retry: false } } })

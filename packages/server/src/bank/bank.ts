@@ -1100,7 +1100,8 @@ export async function renameAccount(
 ): Promise<void> {
   const typed = typeof name === 'string' ? name.trim() : ''
 
-  if (typed === '' || typed.length > 100) {
+  // Characters, as the database counts them.
+  if (typed === '' || [...typed].length > 100) {
     throw new BankRefused('Ein Konto hat einen Namen mit bis zu 100 Zeichen.')
   }
 

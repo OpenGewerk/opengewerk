@@ -329,6 +329,11 @@ function Transaction({
   const name = row.partnerName ?? 'Ohne Namen'
   const what = `${name}, ${euros(row.amountCents)} am ${date(row.bookedOn)}`
 
+  // Somebody else booked it, or this one may not any more: the form for it is gone for good.
+  if (byHand && (!mayBook || row.openCents === 0)) {
+    setByHand(false)
+  }
+
   return (
     <li
       aria-label={what}
@@ -433,7 +438,7 @@ function Transaction({
         </>
       )}
       <Problem text={problem} />
-      {byHand && mayBook ? (
+      {byHand ? (
         <ByHand
           row={row}
           what={what}

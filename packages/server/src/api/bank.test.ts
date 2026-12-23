@@ -265,6 +265,9 @@ describe('a statement', () => {
 
     expect(accounts).toMatchObject([{ iban, name: 'Volksbank Musterstadt …2051' }])
     expect([total, openTotal]).toEqual([3, 3])
+    // Up to a hundred characters, one beyond the first plane of Unicode being one.
+    await call('patch', `/bank/accounts/${accounts[0]?.id ?? ''}`, 204, { name: '🏦'.repeat(100) })
+    await call('patch', `/bank/accounts/${accounts[0]?.id ?? ''}`, 422, { name: '🏦'.repeat(101) })
     await call('patch', `/bank/accounts/${accounts[0]?.id ?? ''}`, 204, { name: 'Girokonto' })
     await send([{ ...fee, purpose: 'Porto' }])
     expect((await bank()).accounts).toMatchObject([{ name: 'Girokonto' }])
