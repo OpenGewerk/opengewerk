@@ -1156,6 +1156,15 @@ Steht im Journal eine spätere Nummer als notiert, ist das der Teil, der in den
 Notizen fehlt. Dieses Archiv gehört auf ein anderes Gerät; zurückspielen lässt es
 sich nur mit der neuen Fassung.
 
+Eine eingetragene **Auszahlung von Überstunden** mindert das Zeitkonto sofort, auch
+wenn ihr Monat noch nicht an die Lohnabrechnung übergeben ist. Nach dem Weg zurück
+stehen die Stunden wieder auf dem Konto, und auch das nächste Update bringt die
+Auszahlung nicht zurück. Vor dem Weg zurück deshalb jede notieren, mit Name, Monat und
+Stunden, und sie nach dem nächsten Update wieder eintragen, bevor ihr Monat hinausgeht.
+Das geht bis zum Ende des Jahres, das auf ihren Monat folgt. Bis sie wieder eingetragen
+ist, zeigt das Zeitkonto um diese Stunden zu viel. Ebenso notieren: Übernachtungen,
+Lohnzuschläge und die Einstellungen für die Lohnabrechnung.
+
 Ist seit dem Update ein Monat an die **Lohnabrechnung** übergeben worden, kennt
 OpenGewerk diese Übergabe nach dem Weg zurück nicht mehr, die Kanzlei hat ihre
 Datei aber vielleicht schon eingelesen. Vor dem Weg zurück deshalb:
@@ -1178,10 +1187,11 @@ Stundenlohn oder eine andere Lohnart, erst nach der früheren umstellen. Was sei
 letzten Übergabe dazukam, kommt ganz zum Schluss, sonst steht es in einer Datei, die
 niemand bekommt, und der Nachtrag fehlt.
 
-Zwei Dinge lassen sich so nicht nachholen: eine vereinbarte Arbeitszeit, deren Beginn
-schon vorbei ist, denn OpenGewerk nimmt sie nur ab dem heutigen Tag an, und ein Monat
-vor dem Januar des letzten Jahres, denn der geht nicht mehr hinaus. Eine Ausnahme ist
-die erste Arbeitszeit, die mit einer neuen Mitarbeiterakte angelegt wird: Sie darf
+Drei Dinge lassen sich so nicht nachholen: eine vereinbarte Arbeitszeit, deren Beginn
+schon vorbei ist, denn OpenGewerk nimmt sie nur ab dem heutigen Tag an; Lohnzuschläge für
+Monate vor dem letzten, denn zum ersten Mal gespeichert gelten sie erst ab diesem; und ein
+Monat vor dem Januar des letzten Jahres, denn der geht nicht mehr hinaus. Eine Ausnahme
+ist die erste Arbeitszeit, die mit einer neuen Mitarbeiterakte angelegt wird: Sie darf
 früher beginnen, dafür „Gültig ab“ gleich auf den alten Tag setzen. Je eher das
 nächste Update kommt, desto weniger ist davon betroffen. Für einen übergebenen Monat,
 den es trifft, gilt die gespeicherte Datei, und OpenGewerk rechnet seine Nachträge
