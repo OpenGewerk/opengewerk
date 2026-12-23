@@ -96,8 +96,14 @@ interface Row {
   proposals: BankProposal[]
 }
 
-async function bank(show: 'open' | 'all' = 'all', who = bookkeeping) {
-  return (await call('get', `/bank?show=${show}`, 200, {}, who)) as unknown as {
+async function bank(show: 'open' | 'all' = 'all', who = bookkeeping, page = 0) {
+  return (await call(
+    'get',
+    `/bank?show=${show}&page=${String(page)}`,
+    200,
+    {},
+    who,
+  )) as unknown as {
     accounts: { id: string; name: string; iban: string }[]
     transactions: Row[]
     total: number
@@ -133,13 +139,18 @@ async function whileHeld(
 
 /** The transaction whose text says this. */
 async function about(text: string): Promise<Row> {
-  const found = (await bank()).transactions.find((each) => each.purpose.includes(text))
+  for (let page = 0; ; page += 1) {
+    const { transactions } = await bank('all', bookkeeping, page)
+    const found = transactions.find((each) => each.purpose.includes(text))
 
-  if (found === undefined) {
-    throw new Error(`No transaction says ${text}`)
+    if (found !== undefined) {
+      return found
+    }
+
+    if (transactions.length === 0) {
+      throw new Error(`No transaction says ${text}`)
+    }
   }
-
-  return found
 }
 
 /** An invoice over an amount in cents, net, with 19 % on it. */
@@ -649,6 +660,127 @@ describe('money that came in', () => {
   })
 })
 
+describe('money booked by hand before', () => {
+  it('stands first also where the bank names an invoice settled long ago', async () => {
+    const invoice = await issued(lang, 70_000)
+
+    await send([
+      { on: '2026-11-05', cents: 90_000, name: 'Petra Hoffmann', purpose: `Zu ${invoice.number}` },
+    ])
+
+    const paid = await about(`Zu ${invoice.number}`)
+
+    await call('post', `/bank/transactions/${paid.id}/receivables`, 204, paid.proposals[0] as never)
+
+    const { rows } = await admin.query<{ id: string }>(
+      `select payment_id as id from payment_allocations where tenant_id = $1 and document_id = $2`,
+      [north.id, invoice.id],
+    )
+
+    await call(
+      'post',
+      `/payments/${rows[0]?.id ?? ''}/refunds`,
+      201,
+      { amountCents: 6_700, on: '2026-11-18', key: newId<'payment'>() },
+      owner,
+    )
+    await admin.query(
+      `insert into bank_rules (tenant_id, contains, direction, account, text)
+         values ($1, 'Petra Hoffmann', 'out', '1800', 'Privatentnahme')`,
+      [north.id],
+    )
+    await send([
+      {
+        on: '2026-11-20',
+        cents: -6_700,
+        name: 'Petra Hoffmann',
+        purpose: `Zu viel gezahlt ${invoice.number}`,
+      },
+    ])
+
+    expect((await about('Zu viel gezahlt')).proposals).toMatchObject([
+      {
+        kind: 'recorded',
+        recorded: { kind: 'refund', label: 'Familie Lang' },
+        reason: 'Schon gebucht, aber ohne Rechnung, bitte prüfen',
+      },
+      { kind: 'account', account: '1800' },
+    ])
+    await admin.query("delete from bank_rules where contains = 'Petra Hoffmann'")
+  })
+
+  it('one by one is put to the transfer that paid it all, and to no part of it', async () => {
+    const both = [await approved('RG-51001', 5_000), await approved('RG-51002', 2_000)]
+
+    for (const [index, amountCents] of [5_950, 2_380].entries()) {
+      await call(
+        'post',
+        `/incoming-invoices/${both[index] ?? ''}/payments`,
+        201,
+        { version: 2, paidOn: '2026-11-19', amountCents, discountCents: 0 },
+        owner,
+      )
+    }
+
+    const before = await balance('1200')
+
+    await send([
+      { on: '2026-11-20', cents: -8_330, name: 'Müller', purpose: 'RG-51001 und RG-51002' },
+    ])
+
+    const row = await about('RG-51001 und')
+    const [proposal] = row.proposals
+
+    if (proposal?.kind !== 'recorded') {
+      throw new Error('What was booked is not proposed.')
+    }
+
+    const { kind, ids } = proposal.recorded
+
+    expect([proposal.exact, ids.length]).toEqual([true, 2])
+
+    // One of them is not all of it, one that is not there is nothing, and none is none.
+    for (const others of [ids.slice(1), [...ids, newId<'payment'>()], [], undefined, ids[0]]) {
+      await call('post', `/bank/transactions/${row.id}/links`, 422, { kind, ids: others })
+    }
+
+    await call('post', `/bank/transactions/${row.id}/links`, 204, { kind, ids: [...ids] })
+
+    const { openCents, links } = await about('RG-51001 und')
+
+    expect(openCents).toBe(0)
+    expect(links.map((each) => each.amountCents).toSorted((a, b) => a - b)).toEqual([
+      -5_950, -2_380,
+    ])
+    expect(await balance('1200')).toBe(before)
+
+    // Paid and put to its transfer, a number still says whose it is.
+    const third = await approved('RG-51003', 4_000)
+
+    await call(
+      'post',
+      `/incoming-invoices/${third}/payments`,
+      201,
+      { version: 2, paidOn: '2026-11-19', amountCents: 4_760, discountCents: 0 },
+      owner,
+    )
+    await send([
+      { on: '2026-11-20', cents: -4_760, name: 'Factoring AG', purpose: 'Rest aus RG-51001' },
+    ])
+    expect((await about('Rest aus')).proposals).toMatchObject([
+      { kind: 'recorded', reason: 'Schon gebucht für eine andere Rechnung, bitte prüfen' },
+    ])
+
+    // Let go of one by one.
+    for (const [index, link] of links.entries()) {
+      await call('delete', `/bank/transactions/${row.id}/links/${link.id}`, 204)
+      expect((await about('RG-51001 und')).links).toHaveLength(1 - index)
+    }
+
+    expect((await about('RG-51001 und')).proposals).toMatchObject([{ recorded: { ids } }])
+  })
+})
+
 describe('what is not to be shown or not booked any more', () => {
   it('names no customer who is restricted, and none of what the bank said about them', async () => {
     const { id } = await about('Schon erfasst')
@@ -720,7 +852,7 @@ describe('what is not to be shown or not booked any more', () => {
     const hidden = [null, '']
     const theirs = await received(id, '2026-11-20')
 
-    await call('post', `/bank/transactions/${row}/links`, 204, { kind: 'payment', id: theirs })
+    await call('post', `/bank/transactions/${row}/links`, 204, { kind: 'payment', ids: [theirs] })
     await admin.query('update customers set deleted_at = now() where id = $1', [id])
     expect(await shown()).toEqual(hidden)
     await reversed(theirs)
@@ -734,7 +866,7 @@ describe('what is not to be shown or not booked any more', () => {
     // Of somebody else after all, it says so.
     const other = await received(lang, '2026-11-20')
 
-    await call('post', `/bank/transactions/${row}/links`, 204, { kind: 'payment', id: other })
+    await call('post', `/bank/transactions/${row}/links`, 204, { kind: 'payment', ids: [other] })
     expect(await shown()).toEqual(open)
     await reversed(other)
     // On an account it is nobody's, and may be theirs all the same.
@@ -927,7 +1059,7 @@ describe('what is not to be shown or not booked any more', () => {
         request(app.getHttpServer())
           .post(`/bank/transactions/${id}/links`)
           .set('x-test-identity', bookkeeping)
-          .send({ kind: 'payment', id: payment }),
+          .send({ kind: 'payment', ids: [payment] }),
       (holder) =>
         holder.query(
           "update payments set reversed_on = '2026-11-22', reversed_at = now() where id = $1",
@@ -955,7 +1087,7 @@ describe('what is not to be shown or not booked any more', () => {
 
     const { id } = await about('Zugleich umgebucht')
 
-    await call('post', `/bank/transactions/${id}/links`, 204, { kind: 'payment', id: payment })
+    await call('post', `/bank/transactions/${id}/links`, 204, { kind: 'payment', ids: [payment] })
 
     const [link] = (await about('Zugleich umgebucht')).links
     const answer = await whileHeld(
@@ -1056,7 +1188,7 @@ describe('what is not to be shown or not booked any more', () => {
         request(app.getHttpServer())
           .post(`/bank/transactions/${row.id}/links`)
           .set('x-test-identity', bookkeeping)
-          .send({ kind: 'payment', id: payment }),
+          .send({ kind: 'payment', ids: [payment] }),
       ),
     )
     const [won, lost] = answers.toSorted((left, right) => left.status - right.status)
@@ -1468,7 +1600,7 @@ describe('money that went out', () => {
 
     await call('post', `/bank/transactions/${putTo}/links`, 204, {
       kind: 'entry',
-      id: mixed[0]?.id,
+      ids: [mixed[0]?.id],
     })
     expect(await proposed('Hand zwei')).toHaveLength(1)
 
@@ -1598,7 +1730,7 @@ describe('money that went out', () => {
       request(app.getHttpServer())
         .post(`/bank/transactions/${rows[index]?.id ?? ''}/links`)
         .set('x-test-identity', bookkeeping)
-        .send({ kind: 'entry', id: entries[index]?.id })
+        .send({ kind: 'entry', ids: [entries[index]?.id] })
     const waiting = async () => {
       const { rows: found } = await admin.query<{ n: number }>(
         "select count(*)::int as n from pg_stat_activity where wait_event_type = 'Lock' and datname = current_database()",
@@ -1678,7 +1810,7 @@ describe('money that went out', () => {
       "select id from journal_entries where tenant_id = $1 and text = 'Gebühr, vorher gebucht'",
       [north.id],
     )
-    const recorded = { kind: 'entry', id: rows[0]?.id }
+    const recorded = { kind: 'entry', ids: [rows[0]?.id] }
     const { message } = await book('links', 422, { openCents, ...recorded })
 
     expect(message).toContain('passt nicht mehr zu diesem Umsatz')

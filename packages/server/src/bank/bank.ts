@@ -11,6 +11,7 @@ import {
   type Chart,
   type IsoDate,
   mostPaidAtOnce,
+  type NumberOfPartner,
   type RecordedOnBank,
   type TenantId,
 } from '@opengewerk/domain'
@@ -20,7 +21,20 @@ import {
   lockFileNaming,
   type TenantTransaction,
 } from '@opengewerk/platform-server'
-import { and, asc, desc, eq, gte, inArray, isNull, ne, or, sql } from 'drizzle-orm'
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  gte,
+  inArray,
+  isNotNull,
+  isNull,
+  ne,
+  or,
+  type SQL,
+  sql,
+} from 'drizzle-orm'
 
 import { chosenChartOf, firstOpenDayFrom } from '../database/document-bookings.js'
 import { book, BookingRefused } from '../database/journal.js'
@@ -32,6 +46,7 @@ import {
   bankTransactions,
   cashEntries,
   customers,
+  documents,
   incomingInvoices,
   incomingPayments,
   journalEntries,
@@ -329,6 +344,39 @@ async function linksOf(
   return found
 }
 
+/**
+ * The numbers of documents and incoming invoices that may stand in some texts
+ * of the bank, whatever became of them, and whose they are: a refund names an
+ * invoice settled long ago, and money on account an order. Asked by the
+ * texts, because a business has thousands of numbers and a page of
+ * transactions names a few. `bankProposals` looks closer, so here the letters
+ * without umlauts and the digits do.
+ *
+ * Also of customers whose name is not to be used: the number is one of the
+ * business, and only says that their money is booked already.
+ */
+async function numbersIn(
+  tx: TenantTransaction,
+  texts: readonly string[],
+): Promise<NumberOfPartner[]> {
+  const signs = texts.map((text) => text.replaceAll(/[^A-Za-z0-9]/g, '').toUpperCase()).join(' ')
+  const isThere = (number: SQL | typeof documents.number | typeof incomingInvoices.number) =>
+    sql`strpos(${signs}, upper(regexp_replace(${number}, '[^A-Za-z0-9]', '', 'g'))) > 0`
+  const own = await tx
+    .select({ number: sql<string>`${documents.number}`, partner: documents.customerId })
+    .from(documents)
+    .where(and(isNotNull(documents.number), isThere(documents.number)))
+  const theirs = await tx
+    .select({ number: incomingInvoices.number, partner: incomingInvoices.supplierId })
+    .from(incomingInvoices)
+    .where(isThere(incomingInvoices.number))
+
+  return [
+    ...own.map((each) => ({ ...each, own: true })),
+    ...theirs.map((each) => ({ ...each, own: false })),
+  ]
+}
+
 /** What was booked on the bank by hand since a day, and belongs to no transaction yet. */
 async function recordedSince(
   tx: TenantTransaction,
@@ -578,6 +626,10 @@ export async function bankView(
           ),
           payables: await openPayables(tx),
           recorded: await recordedSince(tx, addDays(oldest, -10), chart, today),
+          everyNumber: await numbersIn(
+            tx,
+            rows.map((row) => `${row.purpose} ${row.partnerName ?? ''}`),
+          ),
           cash: await cashSince(tx, addDays(oldest, -10)),
           rules,
           transitAccount: accountFor(chart, 'transit', today).number,
@@ -1035,12 +1087,15 @@ export async function bookOnAccount(
   }
 }
 
-/** Puts a transaction to what is booked already, so that it is not booked twice. */
+/**
+ * Puts a transaction to what is booked already, so that it is not booked
+ * twice: to one booking, or to several that are together as much as it.
+ */
 export async function linkRecorded(
   tx: TenantTransaction,
   tenantId: TenantId,
   id: string,
-  input: { readonly kind?: unknown; readonly id?: unknown; readonly openCents?: unknown },
+  input: { readonly kind?: unknown; readonly ids?: unknown; readonly openCents?: unknown },
   today: IsoDate,
 ): Promise<void> {
   const row = await heldOpen(tx, id, input.openCents)
@@ -1050,34 +1105,41 @@ export async function linkRecorded(
     throw new BankRefused(noChart)
   }
 
-  const found = (await recordedSince(tx, addDays(row.bookedOn, -30), chart, today)).find(
-    (each) => each.kind === input.kind && each.id === input.id,
+  const asked = new Set(Array.isArray(input.ids) ? (input.ids as readonly unknown[]) : [])
+  const found = (await recordedSince(tx, addDays(row.bookedOn, -30), chart, today)).filter(
+    (each) => each.kind === input.kind && asked.has(each.id),
   )
 
-  if (found?.amountCents !== row.openCents) {
+  // Each of them there still, and together what is open.
+  if (
+    found.length !== asked.size ||
+    found.reduce((sum, each) => sum + each.amountCents, 0) !== row.openCents
+  ) {
     throw new BankRefused(outdated)
   }
 
-  await link(
-    tx,
-    tenantId,
-    row.id,
-    row.openCents,
-    found.kind === 'payment'
-      ? { paymentId: found.id }
-      : found.kind === 'refund'
-        ? { allocationId: found.id }
-        : found.kind === 'incoming_payment'
-          ? { incomingPaymentId: found.id }
-          : {
-              journalEntryId: found.id,
-              cashEntryId: await cashSettledBy(tx, chart, row, found),
-            },
-    false,
-  ).catch((error: unknown) => {
-    // `unique_violation`: somebody put it to another transaction at the same moment.
-    throw databaseCode(error) === '23505' ? new BankRefused(settledElsewhere) : error
-  })
+  for (const each of found) {
+    await link(
+      tx,
+      tenantId,
+      row.id,
+      each.amountCents,
+      each.kind === 'payment'
+        ? { paymentId: each.id }
+        : each.kind === 'refund'
+          ? { allocationId: each.id }
+          : each.kind === 'incoming_payment'
+            ? { incomingPaymentId: each.id }
+            : {
+                journalEntryId: each.id,
+                cashEntryId: await cashSettledBy(tx, chart, row, each),
+              },
+      false,
+    ).catch((error: unknown) => {
+      // `unique_violation`: somebody put it to another transaction at the same moment.
+      throw databaseCode(error) === '23505' ? new BankRefused(settledElsewhere) : error
+    })
+  }
 }
 
 /** Lets go of what was only put to a transaction. What the transaction made is reversed where it stands. */

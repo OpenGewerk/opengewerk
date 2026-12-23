@@ -78,7 +78,7 @@ export function bookProposal({ id, openCents }: Seen, proposal: BankProposal): P
       return post(`${one(id)}/links`, {
         openCents,
         kind: proposal.recorded.kind,
-        id: proposal.recorded.id,
+        ids: proposal.recorded.ids,
       })
     case 'receivables':
       return post(`${one(id)}/receivables`, {

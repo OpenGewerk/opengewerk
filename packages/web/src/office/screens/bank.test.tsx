@@ -187,8 +187,8 @@ describe('a proposal', () => {
           proposals: [
             {
               kind: 'recorded',
-              recorded: { kind: 'payment', id: 'p-9', label: 'Familie Berg' },
-              reason: 'Schon gebucht, Betrag und Tag passen',
+              recorded: { kind: 'payment', ids: ['p-9', 'p-10'], label: 'Familie Berg' },
+              reason: 'Schon gebucht in 2 Buchungen, Betrag und Tag passen',
               exact: true,
             },
           ],
@@ -202,7 +202,7 @@ describe('a proposal', () => {
         [
           'POST',
           '/bank/transactions/t-1/links',
-          { openCents: 116_620, kind: 'payment', id: 'p-9' },
+          { openCents: 116_620, kind: 'payment', ids: ['p-9', 'p-10'] },
         ],
       ])
     })

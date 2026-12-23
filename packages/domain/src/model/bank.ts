@@ -64,6 +64,14 @@ export interface RecordedOnBank {
   readonly numbers: readonly string[]
 }
 
+/** A number of an invoice or another document, and whose it is. */
+export interface NumberOfPartner {
+  readonly number: string
+  /** Whether the business gave it, or a supplier. */
+  readonly own: boolean
+  readonly partner: string
+}
+
 /** Cash taken to the bank or fetched there, by its line in the cash book. */
 export interface CashOnTheWay {
   readonly id: string
@@ -99,7 +107,10 @@ export interface ProposedPayment {
 export type BankProposal =
   | {
       readonly kind: 'recorded'
-      readonly recorded: Pick<RecordedOnBank, 'kind' | 'id' | 'label'>
+      readonly recorded: Pick<RecordedOnBank, 'kind' | 'label'> & {
+        /** More than one where several bookings of one partner went over the bank together. */
+        readonly ids: readonly string[]
+      }
       readonly reason: string
       /** Whether more than the amount and the day speaks for it. */
       readonly exact: boolean
@@ -710,17 +721,71 @@ const numbersOf = ({ kind, numbers }: RecordedOnBank): readonly Numbered[] =>
 
 const onItsDay = (each: RecordedOnBank, bookedOn: IsoDate) => nearby(each.on, bookedOn)
 
+/** What may be a transaction that is booked already: one booking, or several together. */
+type Booked = RecordedOnBank & { readonly ids: readonly string[] }
+
 /** What is booked already with the amount of a transaction, near its day. */
 const recordedNear = (
   { amountCents, bookedOn }: BankTransaction,
   recorded: readonly RecordedOnBank[],
-): readonly RecordedOnBank[] =>
-  recorded.filter(
-    (each) =>
-      each.amountCents === amountCents &&
-      (onItsDay(each, bookedOn) ||
-        (each.from !== undefined && bookedOn >= each.from && bookedOn <= each.on)),
+): readonly Booked[] =>
+  recorded.flatMap((each) =>
+    each.amountCents === amountCents &&
+    (onItsDay(each, bookedOn) ||
+      (each.from !== undefined && bookedOn >= each.from && bookedOn <= each.on))
+      ? [{ ...each, ids: [each.id] }]
+      : [],
   )
+
+/**
+ * Several bookings of one partner that are together what went over the bank:
+ * who pays two invoices in one transfer books each of them by hand. Those the
+ * bank names, else those of one day, else all of them near its day, and
+ * nothing where the amount is not theirs to the cent.
+ */
+function recordedTogether(
+  { amountCents, bookedOn }: BankTransaction,
+  recorded: readonly RecordedOnBank[],
+  isNamed: (each: RecordedOnBank) => boolean,
+): readonly Booked[] {
+  const parts = new Map<string, RecordedOnBank[]>()
+
+  for (const each of recorded) {
+    if (
+      each.partner !== null &&
+      Math.abs(each.amountCents) < Math.abs(amountCents) &&
+      each.amountCents > 0 === amountCents > 0 &&
+      onItsDay(each, bookedOn)
+    ) {
+      const key = `${each.kind} ${each.partner}`
+
+      parts.set(key, [...(parts.get(key) ?? []), each])
+    }
+  }
+
+  return [...parts.values()].flatMap((all) => {
+    const days = [...new Set(all.map(({ on }) => on))]
+    const those = [
+      all.filter(isNamed),
+      ...days.map((day) => all.filter(({ on }) => on === day)),
+      all,
+    ].find((some) => some.reduce((sum, each) => sum + each.amountCents, 0) === amountCents)
+    const [first] = those ?? []
+
+    return those === undefined || first === undefined
+      ? []
+      : [
+          {
+            ...first,
+            ids: those.map(({ id }) => id),
+            // Of the day of the bank only where all of them are.
+            on: those.find(({ on }) => on !== bookedOn)?.on ?? bookedOn,
+            amountCents,
+            numbers: those.flatMap(({ numbers }) => numbers),
+          },
+        ]
+  })
+}
 
 /**
  * How sure it is each of what is booked already near its day. It is that
@@ -730,32 +795,37 @@ const recordedNear = (
  */
 function recordedFor(
   transaction: BankTransaction,
-  near: readonly RecordedOnBank[],
+  near: readonly Booked[],
   invoices: readonly (Candidate & { readonly partner: string; readonly own: boolean })[],
   /** The numbers of all that is known, whatever its amount. */
   numbers: readonly Numbered[],
   /** Whether an invoice the bank names is of the partner of a booking, and of nobody else. */
-  theirs: (each: RecordedOnBank) => boolean,
+  theirs: (each: Booked) => boolean,
   /** Whose open invoice it is for certain. */
   sure: ReadonlySet<string>,
   /** Whom the name of the bank fits. */
   named: ReadonlySet<string>,
-  /** Whose invoices the bank names, open or paid, whatever their amount and day. */
+  /** Whose invoices the bank names, open or paid by what is booked here, whatever their amount and day. */
   whose: ReadonlySet<string>,
-  /** The same, whichever way the money goes: who gets a refund is named by an invoice, too. */
+  /** Whose number of any kind it names, settled long ago or not, whichever way the money goes. */
   called: ReadonlySet<string>,
   ofSeveral: boolean,
 ) {
   const text = writtenOn(transaction)
   const proposed = (
-    { kind, id, label }: RecordedOnBank,
+    { kind, ids, label }: Booked,
     reason: string,
     exact: boolean,
-  ): BankProposal => ({ kind: 'recorded', recorded: { kind, id, label }, reason, exact })
-  const fits = (each: RecordedOnBank) =>
+  ): BankProposal => ({
+    kind: 'recorded',
+    recorded: { kind, ids, label },
+    reason: `Schon gebucht${ids.length > 1 ? ` in ${String(ids.length)} Buchungen` : ''}${reason}`,
+    exact,
+  })
+  const fits = (each: Booked) =>
     onItsDay(each, transaction.bookedOn)
-      ? 'Schon gebucht, Betrag und Tag passen'
-      : 'Schon gebucht, Betrag passt, durch ein Storno neu erfasst'
+      ? ', Betrag und Tag passen'
+      : ', Betrag passt, durch ein Storno neu erfasst'
   const certain: BankProposal[] = []
   /** Booked already as far as the bank tells, and only which of them, or whether it is all of it, stays open. */
   const several: BankProposal[] = []
@@ -781,7 +851,11 @@ function recordedFor(
     numbers,
   )
   const isMeant = (each: RecordedOnBank) => each.numbers.some((number) => meant.has(number))
-  /** Whether one with the very number of what it paid is open: beside that one, the name tells. */
+  /**
+   * Whether one with the very number of what it paid is open: beside that one,
+   * the name tells. Another open invoice the bank names with its amount goes
+   * first then, as it does beside money for another invoice.
+   */
   const isOpenToo = (each: RecordedOnBank) =>
     invoices.some(
       ({ byNumber, spread }) =>
@@ -791,7 +865,7 @@ function recordedFor(
         ),
     )
   /** Not sure beside others the bank names by their numbers, nor by its name beside others of the same partner. */
-  const fitting = (each: RecordedOnBank): BankProposal => {
+  const fitting = (each: Booked): BankProposal => {
     const alike = near.filter(
       (other) => isMeant(other) || (!isMeant(each) && other.partner === each.partner),
     )
@@ -800,7 +874,7 @@ function recordedFor(
       ? proposed(each, fits(each), true)
       : proposed(each, `${fits(each)}, ${amongSeveral}`, false)
   }
-  const put = (each: RecordedOnBank) => {
+  const put = (each: Booked) => {
     // A batch has several parts, of which what one invoice was paid with is not the whole.
     if (ofSeveral && each.numbers.length < 2) {
       several.push(
@@ -825,38 +899,30 @@ function recordedFor(
         put(each)
       } else {
         ;(isOpenToo(each) ? doubted : several).push(
-          proposed(
-            each,
-            'Schon gebucht, aber die Rechnungsnummer gibt es mehrfach, bitte prüfen',
-            false,
-          ),
+          proposed(each, ', aber die Rechnungsnummer gibt es mehrfach, bitte prüfen', false),
         )
       }
     } else if (each.numbers.length > 0 && whose.size > 0) {
       // Paid another invoice than the one the bank names, open with this amount or not.
-      beside(each).push(
-        proposed(each, 'Schon gebucht für eine andere Rechnung, bitte prüfen', false),
-      )
+      beside(each).push(proposed(each, ' für eine andere Rechnung, bitte prüfen', false))
     } else if (whose.size > 0 && !whose.has(each.partner)) {
       // A payment on account says of no invoice, and this money is for one of somebody else.
       beside(each).push(
         proposed(
           each,
-          'Schon gebucht, aber die Bank nennt eine Rechnung von jemand anderem, bitte prüfen',
+          ', aber die Bank nennt eine Rechnung von jemand anderem, bitte prüfen',
           false,
         ),
       )
     } else if (sure.has(each.partner) || (named.has(each.partner) && named.size === 1)) {
       put(each)
     } else if (named.has(each.partner)) {
-      doubted.push(
-        proposed(each, 'Schon gebucht, aber der Name passt zu mehreren, bitte prüfen', false),
-      )
+      doubted.push(proposed(each, ', aber der Name passt zu mehreren, bitte prüfen', false))
     } else if (called.has(each.partner)) {
       doubted.push(
         proposed(
           each,
-          `Schon gebucht${each.numbers.length > 0 ? ' für eine andere' : ', aber ohne'} Rechnung, bitte prüfen`,
+          `${each.numbers.length > 0 ? ' für eine andere' : ', aber ohne'} Rechnung, bitte prüfen`,
           false,
         ),
       )
@@ -865,8 +931,8 @@ function recordedFor(
         proposed(
           each,
           onItsDay(each, transaction.bookedOn)
-            ? 'Schon gebucht, nur Betrag und Tag passen, bitte prüfen'
-            : 'Schon gebucht, durch ein Storno neu erfasst, nur der Betrag passt, bitte prüfen',
+            ? ', nur Betrag und Tag passen, bitte prüfen'
+            : ', durch ein Storno neu erfasst, nur der Betrag passt, bitte prüfen',
           false,
         ),
       )
@@ -882,6 +948,11 @@ export function bankProposals(
     readonly receivables: readonly OpenReceivable[]
     readonly payables: readonly OpenPayable[]
     readonly recorded: readonly RecordedOnBank[]
+    /**
+     * Every number that may stand in the text, whatever became of its
+     * document: a refund is mostly for an invoice paid and settled long ago.
+     */
+    readonly everyNumber: readonly NumberOfPartner[]
     readonly cash: readonly CashOnTheWay[]
     readonly rules: readonly BankRule[]
     /** The account of money in transit, where the cash book leaves what goes to the bank. */
@@ -898,12 +969,11 @@ export function bankProposals(
     readonly proposal: Extract<BankProposal, { kind: 'receivables' | 'payables' }>
   })[] = []
   const others: BankProposal[] = []
-  const near = recordedNear(transaction, known.recorded)
-  const claimOf = (each: RecordedOnBank): Claim => ({
+  const claimOf = (each: RecordedOnBank, fits: boolean): Claim => ({
     numbers: each.numbers,
     partner: each.partner,
     byName: each.partnerName !== null && sameName(transaction.name, each.partnerName),
-    fits: near.includes(each),
+    fits,
   })
   // Only where the number may stand in the text: to compare the name of each for
   // every transaction of a page would take long where thousands are booked.
@@ -912,14 +982,32 @@ export function bankProposals(
   const paid = known.recorded.filter((each) =>
     each.numbers.some((number) => run.includes(letters(number))),
   )
-  const claims = paid.map(claimOf)
-  // Of customers and suppliers alike, open or paid: "RE-7001-B" of the one is not "RE-7001" of the other.
-  const numbers: readonly Numbered[] = [
-    ...known.receivables.map(({ number }) => ({ number, own: true })),
-    ...known.payables.map(({ number }) => ({ number, own: false })),
-    ...known.recorded.flatMap(numbersOf),
+  const everyNumber: readonly NumberOfPartner[] = [
+    ...known.receivables.map(({ number, customerId }) => ({
+      number,
+      own: true,
+      partner: customerId,
+    })),
+    ...known.payables.map(({ number, supplierId }) => ({
+      number,
+      own: false,
+      partner: supplierId,
+    })),
+    ...known.everyNumber,
   ]
+  // Of customers and suppliers alike, open or paid: "RE-7001-B" of the one is not "RE-7001" of the other.
+  const numbers: readonly Numbered[] = [...everyNumber, ...known.recorded.flatMap(numbersOf)]
   const paidFor = meantIn(text, paid.flatMap(numbersOf), numbers)
+  const near = [
+    ...recordedNear(transaction, known.recorded),
+    ...recordedTogether(transaction, known.recorded, (each) =>
+      each.numbers.some((number) => paidFor.has(number)),
+    ),
+  ]
+  const claims = [
+    ...paid.map((each) => claimOf(each, false)),
+    ...near.map((each) => claimOf(each, true)),
+  ]
   const whose = new Set(
     paid.flatMap(({ partner, numbers: theirs }) =>
       partner !== null && theirs.some((number) => paidFor.has(number)) ? [partner] : [],
@@ -1062,23 +1150,13 @@ export function bankProposals(
         : [],
     ),
   ])
-  // Only for what stands first: whichever way the money goes, an open invoice says whose it is.
-  const open = [
-    ...known.receivables.map(({ number, customerId }) => ({
-      number,
-      own: true,
-      partner: customerId as string,
-    })),
-    ...known.payables.map(({ number, supplierId }) => ({
-      number,
-      own: false,
-      partner: supplierId as string,
-    })),
-  ].filter(({ number }) => run.includes(letters(number)))
-  const said = meantIn(text, open, numbers)
+  // Only for what stands first, and never for what is certain: whichever way
+  // the money goes, and paid or not, a number says whose it is.
+  const heard = everyNumber.filter(({ number }) => run.includes(letters(number)))
+  const said = meantIn(text, heard, numbers)
   const called = new Set([
     ...whose,
-    ...open.flatMap(({ number, partner }) => (said.has(number) ? [partner] : [])),
+    ...heard.flatMap(({ number, partner }) => (said.has(number) ? [partner] : [])),
   ])
   const looked = invoices.map((each) => {
     const doubt = !each.spread.exact
@@ -1112,7 +1190,7 @@ export function bankProposals(
     near,
     invoices,
     numbers,
-    (each) => isTheirs(claimOf(each), claims),
+    (each) => isTheirs(claimOf(each, true), claims),
     new Set(looked.flatMap(({ partner, spread }) => (spread.exact ? [partner] : []))),
     named,
     whose,
