@@ -64,6 +64,33 @@ describe('a statement', () => {
     }
   })
 
+  it('names who is on the other side also where money came back, whatever roles the bank keeps', () => {
+    const other = { name: 'Thomas Berg', iban: 'DE89370400440532013000' }
+
+    for (const version of [2, 8] as const) {
+      // A transfer nobody could be found for, and a debit the bank took back.
+      for (const cents of [11_900, -11_900]) {
+        for (const returnedTo of [undefined, iban]) {
+          expect(
+            read(
+              [
+                {
+                  on: '2026-11-20',
+                  cents,
+                  ...other,
+                  ...(returnedTo !== undefined && { returnedTo }),
+                },
+              ],
+              { version },
+            ),
+          ).toMatchObject([
+            { amountCents: cents, partnerName: other.name, partnerIban: other.iban },
+          ])
+        }
+      }
+    }
+  })
+
   it('has the number of the bank for each, and counts those alike within itself alone', () => {
     const fee = { on: '2026-11-20', cents: -890 }
 

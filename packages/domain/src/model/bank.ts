@@ -409,13 +409,18 @@ function spreadOver(items: readonly Open[], amount: number): Spread {
  * number the text names, else those of the one with its name whose amount
  * fits, else the only one with this amount.
  */
-function candidates(transaction: BankTransaction, items: readonly Open[]): Candidate[] {
+function candidates(
+  transaction: BankTransaction,
+  items: readonly Open[],
+  /** The numbers of everybody: the longer one may be of somebody else. */
+  known: readonly string[],
+): Candidate[] {
   const amount = Math.abs(transaction.amountCents)
   const text = `${transaction.purpose} ${transaction.name ?? ''}`
-  // Over the numbers of everybody: the longer one may be of somebody else.
   const meant = meantIn(
     text,
     items.map((item) => item.number),
+    known,
   )
   const all = items.filter((item) => meant.has(item.number))
 
@@ -503,8 +508,8 @@ function recordedFor(
   transaction: BankTransaction,
   recorded: readonly RecordedOnBank[],
   invoices: readonly (Candidate & { readonly partner: string })[],
-  /** The numbers of all that is open, whatever its amount. */
-  open: readonly string[],
+  /** The numbers of all that is known, whatever its amount. */
+  numbers: readonly string[],
 ) {
   const text = `${transaction.purpose} ${transaction.name ?? ''}`
   const fitting = invoices.filter((each) => each.spread.exact)
@@ -544,7 +549,7 @@ function recordedFor(
         byNumber ? spread.items.map((item) => item.number) : [],
       ),
     ],
-    open,
+    numbers,
   )
 
   for (const each of near) {
@@ -595,6 +600,11 @@ export function bankProposals(
   const ofSeveral = transaction.purpose.startsWith(batchPurpose)
   const invoices: (Candidate & { readonly partner: string; readonly proposal: BankProposal })[] = []
   const others: BankProposal[] = []
+  // Of customers and suppliers alike, open or paid: "RE-7001-B" of the one is not "RE-7001" of the other.
+  const numbers = [
+    ...[...known.receivables, ...known.payables].map((item) => item.number),
+    ...known.recorded.flatMap((each) => each.numbers),
+  ]
 
   if (inflow) {
     const open = known.receivables.map((item) => ({
@@ -609,7 +619,7 @@ export function bankProposals(
           : 0,
     }))
 
-    for (const candidate of candidates(transaction, open)) {
+    for (const candidate of candidates(transaction, open, numbers)) {
       const { spread, reason } = candidate
       const [first] = spread.items
 
@@ -649,7 +659,7 @@ export function bankProposals(
       discountCents: inflow ? 0 : item.discountOn(bookedOn),
     }))
 
-  for (const candidate of candidates(transaction, owed)) {
+  for (const candidate of candidates(transaction, owed, numbers)) {
     const { spread, reason } = candidate
     const [first] = spread.items
 
@@ -701,12 +711,7 @@ export function bankProposals(
     }
   }
 
-  const recorded = recordedFor(
-    transaction,
-    known.recorded,
-    invoices,
-    [...(inflow ? known.receivables : []), ...owed].map((item) => item.number),
-  )
+  const recorded = recordedFor(transaction, known.recorded, invoices, numbers)
   const those = (wanted: (each: Candidate) => boolean) =>
     invoices.filter(wanted).map(({ proposal }) => proposal)
 

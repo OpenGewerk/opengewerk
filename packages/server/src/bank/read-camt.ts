@@ -93,10 +93,17 @@ function centsOf(amount: Part, side: string | null): number | null {
       : -cents
 }
 
-/** Who is on the other side, and what is written about it. */
-function partyOf(details: Part, incoming: boolean) {
+const plainIban = (iban: string | null): string => (iban ?? '').replaceAll(/\s/g, '').toUpperCase()
+
+/**
+ * Who is on the other side, and what is written about it. Money that came back
+ * may name the parties of the transfer it undoes: where the business itself
+ * would be the other side, by the account of the statement, it is the other one.
+ */
+function partyOf(details: Part, incoming: boolean, own: string) {
   const parties = details.at('RltdPties')
-  const role = incoming ? 'Dbtr' : 'Cdtr'
+  const [usual, other] = incoming ? ['Dbtr', 'Cdtr'] : ['Cdtr', 'Dbtr']
+  const role = plainIban(parties.text(`${usual}Acct`, 'Id', 'IBAN')) === own ? other : usual
   const party = parties.at(role)
 
   return {
@@ -218,7 +225,7 @@ function takeRoom(room: Room, transactions: number): void {
   }
 }
 
-function entryOf(entry: Part, room: Room): ToldEntry {
+function entryOf(entry: Part, room: Room, own: string): ToldEntry {
   // What is only announced is not on the account yet.
   if (entry.text('Sts') !== 'BOOK') {
     return nothingTold
@@ -265,7 +272,7 @@ function entryOf(entry: Part, room: Room): ToldEntry {
     bookedOn,
     valueOn,
     amountCents,
-    ...partyOf(about, amountCents > 0),
+    ...partyOf(about, amountCents > 0, own),
     purpose: purposeOf(about, said),
     reference: referenceOf(about, said),
   })
@@ -323,7 +330,7 @@ function statementsOf(root: Part, room: Room): ToldStatement[] {
   }
 
   return reports.map((report) => {
-    const iban = (report.text('Acct', 'Id', 'IBAN') ?? '').replaceAll(/\s/g, '').toUpperCase()
+    const iban = plainIban(report.text('Acct', 'Id', 'IBAN'))
 
     if (!ibanIsValid(iban)) {
       throw new UnreadableStatement('Im Kontoauszug steht keine gültige IBAN.')
@@ -332,7 +339,7 @@ function statementsOf(root: Part, room: Room): ToldStatement[] {
     return {
       iban,
       bank: lineOrNull(report.text('Acct', 'Svcr', 'FinInstnId', 'Nm'), 80),
-      transactions: counted(report.all('Ntry').map((entry) => entryOf(entry, room))),
+      transactions: counted(report.all('Ntry').map((entry) => entryOf(entry, room, iban))),
     }
   })
 }

@@ -212,6 +212,37 @@ describe('money that came in', () => {
     ])
   })
 
+  it('does not take the number of a supplier for the shorter one of a customer, or the other way round', () => {
+    const sure = (
+      transaction: BankTransaction,
+      known: Partial<Parameters<typeof bankProposals>[1]>,
+    ) => bankProposals(transaction, { ...nothing, ...known }).filter((each) => each.exact)
+
+    // Alone, "-B" may be a word of the payer.
+    expect(
+      sure(came(10_000, 'RE-7001-B'), { receivables: [receivable('RE-7001', 10_000)] }),
+    ).toHaveLength(1)
+    expect(
+      sure(came(10_000, 'RE-7001-B'), {
+        receivables: [receivable('RE-7001', 10_000)],
+        payables: [payable('RE-7001-B', 4_000, { creditNote: true })],
+      }),
+    ).toEqual([])
+    expect(
+      sure(came(-10_000, 'RE-7001-B'), {
+        payables: [payable('RE-7001', 10_000)],
+        receivables: [receivable('RE-7001-B', 4_000)],
+      }),
+    ).toEqual([])
+    // Paid already, it is as little the shorter one.
+    expect(
+      sure(came(10_000, 'RE-7001-B'), {
+        receivables: [receivable('RE-7001', 10_000)],
+        recorded: [recorded('p-1', { amountCents: 4_000, numbers: ['RE-7001-B'] })],
+      }),
+    ).toEqual([])
+  })
+
   it('takes two suppliers of the same name for two', () => {
     const payables = (second: string) => [
       payable('RG-88123', 10_000),
