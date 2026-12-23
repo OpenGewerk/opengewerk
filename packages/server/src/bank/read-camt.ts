@@ -1,4 +1,10 @@
-import { batchPurpose, ibanIsValid, type IsoDate, isCalendarDay } from '@opengewerk/domain'
+import {
+  batchPurpose,
+  berlinDay,
+  ibanIsValid,
+  type IsoDate,
+  isCalendarDay,
+} from '@opengewerk/domain'
 import { centsOfAmount } from '@opengewerk/domain/received-invoice'
 import { isZip, unzip, ZipRefused } from '@opengewerk/platform-server'
 
@@ -76,10 +82,24 @@ const lineOrNull = (text: string | null, most: number): string | null => {
   return line === '' ? null : line
 }
 
-function dayOf(part: Part): IsoDate | null {
-  const day = (part.text('Dt') ?? part.text('DtTm') ?? '').slice(0, 10)
+const written = /^(\d{4}-\d{2}-\d{2})(T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)?(Z|[+-]\d{2}:\d{2})?$/
 
-  return isCalendarDay(day) ? (day as IsoDate) : null
+/** The day of a date, or of a moment: in Germany, where it says of which place its hours are. */
+function dayOf(part: Part): IsoDate | null {
+  const date = part.text('Dt')
+  const [all, day = '', time, zone] = written.exec((date ?? part.text('DtTm') ?? '').trim()) ?? []
+
+  if (all === undefined || !isCalendarDay(day) || (time === undefined) !== (date !== null)) {
+    return null
+  }
+
+  if (time === undefined) {
+    return day as IsoDate
+  }
+
+  const at = new Date(zone === undefined ? `${all}Z` : all)
+
+  return Number.isNaN(at.getTime()) ? null : zone === undefined ? (day as IsoDate) : berlinDay(at)
 }
 
 /** The signed cents of an amount, with the side it stands on. The side is its sign: one with its own says nothing sure. */

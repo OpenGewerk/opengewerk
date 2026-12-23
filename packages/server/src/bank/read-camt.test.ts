@@ -91,6 +91,34 @@ describe('a statement', () => {
     }
   })
 
+  it.each([
+    ['<Dt>2026-11-20</Dt>', '2026-11-20'],
+    ['<Dt>2026-11-20+01:00</Dt>', '2026-11-20'],
+    ['<DtTm>2026-11-20T10:00:00</DtTm>', '2026-11-20'],
+    ['<DtTm>2026-11-20T23:30:00.000+01:00</DtTm>', '2026-11-20'],
+    // Half past midnight here.
+    ['<DtTm>2026-11-20T23:30:00Z</DtTm>', '2026-11-21'],
+    ['<Dt>2026-11-20x</Dt>', null],
+    ['<Dt>2026-11-31</Dt>', null],
+    ['<Dt>2026-11-20T10:00:00</Dt>', null],
+    ['<DtTm>2026-11-20</DtTm>', null],
+    ['<DtTm>2026-11-20Tmorgens</DtTm>', null],
+    ['<DtTm>2026-11-20T25:00:00</DtTm>', null],
+  ])('is booked on the day %s names', (written, day) => {
+    const file = camtStatement(iban, [came]).replace(
+      '<BookgDt><Dt>2026-11-20</Dt></BookgDt>',
+      `<BookgDt>${written}</BookgDt>`,
+    )
+    const days = () =>
+      readStatements(bytes(file))[0]?.transactions.map((each) => each.bookedOn as string)
+
+    if (day === null) {
+      expect(days).toThrow(/ohne lesbaren Betrag oder Tag/)
+    } else {
+      expect(days()).toEqual([day])
+    }
+  })
+
   it('goes by the sign where the bank names both, and the other side has another account', () => {
     const both = camtStatement(iban, [came]).replace(
       '<RltdPties>',

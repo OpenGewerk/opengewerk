@@ -112,7 +112,7 @@ export type BankProposal =
       /** What is left over and becomes credit of the customer. */
       readonly restCents: number
       readonly reason: string
-      /** Whether the amount is just what is open. */
+      /** Whether the amount is just what is open, and the number nobody else's as well. */
       readonly exact: boolean
     }
   | {
@@ -247,46 +247,6 @@ function written(number: string, others: readonly string[]): string {
   return way
 }
 
-/**
- * Of some numbers those a text means: where one stands inside a longer one,
- * "RG-88123" in "RG-88123A", and the text has the longer one, that one, and
- * the shorter only where it stands a second time. "RG-88123 A" may be either,
- * and both stay. The numbers `besides` are none it is asked for, and still
- * what a shorter one may stand in.
- */
-function meantIn(
-  text: string,
-  numbers: readonly string[],
-  besides: readonly string[] = [],
-): ReadonlySet<string> {
-  let rest = text.toUpperCase()
-  const meant = new Set<string>()
-  // Every open item for each transaction of a page: a number whose letters do
-  // not even stand there one after the other needs no closer look.
-  const run = letters(text)
-  const near = [...new Set([...numbers, ...besides])].filter(
-    (number) => run.includes(letters(number)) && mayBeNamed(number),
-  )
-  const longestFirst = near.toSorted((one, other) => letters(other).length - letters(one).length)
-  const others = wholeOnes(near)
-
-  for (const number of longestFirst) {
-    // Two of the same letters, RE-1-23 and RE-12-3, nothing tells apart here.
-    const twin = [...meant].some((each) => letters(each) === letters(number))
-
-    if (twin || isNamed(rest, number, others)) {
-      meant.add(number)
-    }
-
-    // Taken out where it stands, also before a word the bank wrote right behind it, and also
-    // where a longer one goes on: "RG-88123A-4711" is neither RG-88123A nor RG-88123. More
-    // between than a bank breaks a number with, so that none grows together here.
-    rest = rest.replace(new RegExp(`${written(number, near)}(?!\\p{N})`, 'gu'), '    ')
-  }
-
-  return new Set(numbers.filter((number) => meant.has(number)))
-}
-
 /** The number of an invoice, and whose series it is of: of the business itself, or of a supplier. */
 interface Numbered {
   readonly number: string
@@ -301,30 +261,61 @@ function isWithWord(longer: string, number: string): boolean {
 }
 
 /**
- * As `meantIn`, of numbers of both sides. One of the other side with a word
- * before what is looked for says nothing about that: "RE 2026-0042" to a
- * supplier is their 2026-0042, whether or not the business has an RE-2026-0042.
+ * Of some numbers those a text means: where one stands inside a longer one,
+ * "RG-88123" in "RG-88123A", and the text has the longer one, that one, and
+ * the shorter only where it stands a second time. "RG-88123 A" may be either,
+ * and both stay. The numbers `known` are none it is asked for, and still what
+ * a shorter one may stand in.
+ *
+ * One of the other side with a word before what is looked for says nothing
+ * about that: "RE 2026-0042" to a supplier is their 2026-0042, whether or not
+ * the business has an RE-2026-0042.
  */
-function meantOf(
+function meantIn(
   text: string,
   wanted: readonly Numbered[],
   known: readonly Numbered[],
 ): ReadonlySet<string> {
+  let rest = text.toUpperCase()
+  const meant = new Set<string>()
+  // Every open item for each transaction of a page: a number whose letters do
+  // not even stand there one after the other needs no closer look.
   const run = letters(text)
-  const near = (each: Numbered) => run.includes(letters(each.number))
-  const there = wanted.filter(near)
-
-  return meantIn(
-    text,
-    wanted.map((each) => each.number),
-    known
-      .filter(near)
+  const there = (each: Numbered) => run.includes(letters(each.number)) && mayBeNamed(each.number)
+  const asked = wanted.filter(there)
+  const near = [
+    ...asked,
+    ...known
+      .filter(there)
       .filter(
         (each) =>
-          !there.some(({ number, own }) => own !== each.own && isWithWord(each.number, number)),
-      )
-      .map((each) => each.number),
+          !asked.some(({ number, own }) => own !== each.own && isWithWord(each.number, number)),
+      ),
+  ]
+  const numbersOfThem = (some: readonly Numbered[]) => [...new Set(some.map((each) => each.number))]
+  const longestFirst = numbersOfThem(near).toSorted(
+    (one, other) => letters(other).length - letters(one).length,
   )
+  // Behind a hyphen only one of the same side stands by itself: what a customer
+  // adds to their number may be the one of a supplier by chance.
+  const sides = new Set(asked.map((each) => each.own))
+  const others = wholeOnes(numbersOfThem(near.filter((each) => sides.has(each.own))))
+
+  for (const number of longestFirst) {
+    // Two of the same letters, RE-1-23 and RE-12-3, nothing tells apart here.
+    const twin = [...meant].some((each) => letters(each) === letters(number))
+
+    if (twin || isNamed(rest, number, others)) {
+      meant.add(number)
+    }
+
+    // Taken out where it stands, also before a word the bank wrote right behind it, and also
+    // where a longer one goes on: "RG-88123A-4711" is neither RG-88123A nor RG-88123. More
+    // between than a bank breaks a number with, so that none grows together here.
+    rest = rest.replace(new RegExp(`${written(number, longestFirst)}(?!\\p{N})`, 'gu'), '    ')
+  }
+
+  return new Set(asked.map((each) => each.number).filter((number) => meant.has(number)))
 }
 
 const fillers = new Set([
@@ -389,6 +380,32 @@ interface Candidate {
   readonly reason: string
   /** Whether the text of the bank names their numbers. */
   readonly byNumber: boolean
+}
+
+/** Whose a number is the bank names, and what else speaks for them. */
+interface Claim {
+  readonly numbers: readonly string[]
+  readonly partner: string | null
+  /** Whether the bank names them, too. */
+  readonly byName: boolean
+  /** Whether the amount is right. */
+  readonly fits: boolean
+}
+
+/**
+ * Whether a number named, with the right amount, is of this partner: two
+ * suppliers may both have an RG-1234. Then the name decides, and the amount
+ * where it does not.
+ */
+function isTheirs(claim: Claim, all: readonly Claim[]): boolean {
+  const numbers = new Set(claim.numbers.map(letters))
+
+  return !all.some(
+    (other) =>
+      other.partner !== claim.partner &&
+      other.numbers.some((number) => numbers.has(letters(number))) &&
+      (other.byName === claim.byName ? other.fits : other.byName),
+  )
 }
 
 interface Spread {
@@ -459,7 +476,7 @@ function candidates(
 ): Candidate[] {
   const amount = Math.abs(transaction.amountCents)
   const text = `${transaction.purpose} ${transaction.name ?? ''}`
-  const meant = meantOf(
+  const meant = meantIn(
     text,
     items.map((item) => ({ number: item.number, own })),
     known,
@@ -523,6 +540,22 @@ function candidates(
     : []
 }
 
+/** What a candidate claims by its numbers: nothing where the bank names none. */
+function claimsOf(transaction: BankTransaction, { spread, byNumber }: Candidate): Claim[] {
+  const [first] = spread.items
+
+  return first === undefined || !byNumber
+    ? []
+    : [
+        {
+          numbers: spread.items.map((item) => item.number),
+          partner: first.partner,
+          byName: sameName(transaction.name, first.partnerName),
+          fits: spread.exact,
+        },
+      ]
+}
+
 const nearby = (on: IsoDate, bookedOn: IsoDate) =>
   on >= addDays(bookedOn, -recordedWithinDays) && on <= addDays(bookedOn, recordedWithinDays)
 
@@ -545,17 +578,33 @@ export function cashFor(
 const numbersOf = ({ kind, numbers }: RecordedOnBank): readonly Numbered[] =>
   numbers.map((number) => ({ number, own: kind !== 'incoming_payment' }))
 
+const onItsDay = (each: RecordedOnBank, bookedOn: IsoDate) => nearby(each.on, bookedOn)
+
+/** What is booked already with the amount of a transaction, near its day. */
+const recordedNear = (
+  { amountCents, bookedOn }: BankTransaction,
+  recorded: readonly RecordedOnBank[],
+): readonly RecordedOnBank[] =>
+  recorded.filter(
+    (each) =>
+      each.amountCents === amountCents &&
+      (onItsDay(each, bookedOn) ||
+        (each.from !== undefined && bookedOn >= each.from && bookedOn <= each.on)),
+  )
+
 /**
- * What is booked already with the amount of a transaction, near its day. It
- * is that booking for certain only where the bank names its partner or one of
- * its invoices as well: two customers may pay the same amount in one week.
+ * How sure it is each of what is booked already near its day. It is that
+ * booking for certain only where the bank names its partner or one of its
+ * invoices as well: two customers may pay the same amount in one week.
  */
 function recordedFor(
   transaction: BankTransaction,
-  recorded: readonly RecordedOnBank[],
+  near: readonly RecordedOnBank[],
   invoices: readonly (Candidate & { readonly partner: string; readonly own: boolean })[],
   /** The numbers of all that is known, whatever its amount. */
   numbers: readonly Numbered[],
+  /** Whether an invoice the bank names is of the partner of a booking, and of nobody else. */
+  theirs: (each: RecordedOnBank) => boolean,
 ) {
   const text = `${transaction.purpose} ${transaction.name ?? ''}`
   const fitting = invoices.filter((each) => each.spread.exact)
@@ -564,22 +613,13 @@ function recordedFor(
     reason: string,
     exact: boolean,
   ): BankProposal => ({ kind: 'recorded', recorded: { kind, id, label }, reason, exact })
-  const onItsDay = (each: RecordedOnBank) => nearby(each.on, transaction.bookedOn)
   const fits = (each: RecordedOnBank) =>
-    onItsDay(each)
+    onItsDay(each, transaction.bookedOn)
       ? 'Schon gebucht, Betrag und Tag passen'
       : 'Schon gebucht, Betrag passt, durch ein Storno neu erfasst'
   const certain: BankProposal[] = []
   const byHand: BankProposal[] = []
   const unsure: BankProposal[] = []
-  const near = recorded.filter(
-    (each) =>
-      each.amountCents === transaction.amountCents &&
-      (onItsDay(each) ||
-        (each.from !== undefined &&
-          transaction.bookedOn >= each.from &&
-          transaction.bookedOn <= each.on)),
-  )
 
   if (near.length === 0) {
     return { certain, byHand, unsure }
@@ -587,7 +627,7 @@ function recordedFor(
 
   // Together with the open ones that fit: the number paid already may stand
   // inside that of the invoice the bank names.
-  const meant = meantOf(
+  const meant = meantIn(
     text,
     [
       ...near.flatMap(numbersOf),
@@ -604,7 +644,17 @@ function recordedFor(
     if (each.partner === null) {
       byHand.push(proposed(each, fits(each), true))
     } else if (each.numbers.some((number) => meant.has(number))) {
-      certain.push(proposed(each, fits(each), true))
+      if (theirs(each)) {
+        certain.push(proposed(each, fits(each), true))
+      } else {
+        unsure.push(
+          proposed(
+            each,
+            'Schon gebucht, aber die Rechnungsnummer gibt es mehrfach, bitte prüfen',
+            false,
+          ),
+        )
+      }
     } else if (each.numbers.length > 0 && meant.size > 0) {
       // Paid another invoice than the one the bank names.
       unsure.push(proposed(each, 'Schon gebucht für eine andere Rechnung, bitte prüfen', false))
@@ -617,7 +667,7 @@ function recordedFor(
       unsure.push(
         proposed(
           each,
-          onItsDay(each)
+          onItsDay(each, transaction.bookedOn)
             ? 'Schon gebucht, nur Betrag und Tag passen, bitte prüfen'
             : 'Schon gebucht, durch ein Storno neu erfasst, nur der Betrag passt, bitte prüfen',
           false,
@@ -648,9 +698,17 @@ export function bankProposals(
     readonly partner: string
     /** Whether it is an invoice of the business itself, or one of a supplier. */
     readonly own: boolean
-    readonly proposal: BankProposal
+    readonly proposal: Extract<BankProposal, { kind: 'receivables' | 'payables' }>
   })[] = []
   const others: BankProposal[] = []
+  const near = recordedNear(transaction, known.recorded)
+  const claimOf = (each: RecordedOnBank): Claim => ({
+    numbers: each.numbers,
+    partner: each.partner,
+    byName: each.partnerName !== null && sameName(transaction.name, each.partnerName),
+    fits: near.includes(each),
+  })
+  const claims = known.recorded.filter((each) => each.numbers.length > 0).map(claimOf)
   // Of customers and suppliers alike, open or paid: "RE-7001-B" of the one is not "RE-7001" of the other.
   const numbers: readonly Numbered[] = [
     ...known.receivables.map(({ number }) => ({ number, own: true })),
@@ -674,6 +732,8 @@ export function bankProposals(
     for (const candidate of candidates(transaction, open, true, numbers)) {
       const { spread, reason } = candidate
       const [first] = spread.items
+
+      claims.push(...claimsOf(transaction, candidate))
 
       // The amount of a batch is of several payers: on one of them goes what fits, and nothing else.
       if (first !== undefined && (spread.exact || !ofSeveral)) {
@@ -715,6 +775,8 @@ export function bankProposals(
   for (const candidate of candidates(transaction, owed, false, numbers)) {
     const { spread, reason } = candidate
     const [first] = spread.items
+
+    claims.push(...claimsOf(transaction, candidate))
 
     // More than is open stays nobody's: a supplier has no credit here.
     if (first !== undefined && spread.rest === 0 && (spread.exact || !ofSeveral)) {
@@ -765,9 +827,24 @@ export function bankProposals(
     }
   }
 
-  const recorded = recordedFor(transaction, known.recorded, invoices, numbers)
+  const recorded = recordedFor(transaction, near, invoices, numbers, (each) =>
+    isTheirs(claimOf(each), claims),
+  )
+  const looked = invoices.map((each) =>
+    !each.spread.exact || claimsOf(transaction, each).every((claim) => isTheirs(claim, claims))
+      ? each
+      : {
+          ...each,
+          spread: { ...each.spread, exact: false },
+          proposal: {
+            ...each.proposal,
+            reason: `${each.reason}, aber die Nummer gibt es mehrfach, bitte prüfen`,
+            exact: false,
+          },
+        },
+  )
   const those = (wanted: (each: Candidate) => boolean) =>
-    invoices.filter(wanted).map(({ proposal }) => proposal)
+    looked.filter(wanted).map(({ proposal }) => proposal)
 
   // An invoice whose number or partner the bank names, with the amount right,
   // stands before a booking by hand and before cash: beside it, an amount and

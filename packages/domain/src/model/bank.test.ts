@@ -309,6 +309,77 @@ describe('money that came in', () => {
     ).toEqual([])
   })
 
+  it('is sure of a number two have only where the name or the amount tells which', () => {
+    const paid = recorded('p-1', {
+      kind: 'incoming_payment',
+      amountCents: -10_000,
+      partner: 's-1',
+      partnerName: 'Elektro-Großhandel Müller GmbH & Co. KG',
+      numbers: ['RG-1234'],
+    })
+    const other = (openCents: number) =>
+      payable('RG-1234', openCents, { supplierId: 's-2', supplierName: 'Solar Nord AG' })
+    const sure = (name: string | null, known: Partial<Parameters<typeof bankProposals>[1]>) =>
+      bankProposals(came(-10_000, 'Rechnung RG-1234', name), { ...nothing, ...known }).map(
+        (each) => [each.kind, each.exact],
+      )
+
+    // One paid by hand, the other open with the same amount.
+    const both = { recorded: [paid], payables: [other(10_000)] }
+
+    expect(sure(null, both)).toEqual([
+      ['payables', false],
+      ['recorded', false],
+    ])
+    expect(sure('Elektro-Großhandel Müller', both)).toEqual([
+      ['recorded', true],
+      ['payables', false],
+    ])
+    expect(sure('Solar Nord AG', both)).toEqual([
+      ['payables', true],
+      ['recorded', false],
+    ])
+
+    // With another amount the other one is it only by name.
+    const more = { recorded: [paid], payables: [other(50_000)] }
+
+    expect(sure(null, more)[0]).toEqual(['recorded', true])
+    expect(sure('Solar Nord AG', more)).toEqual([
+      ['payables', false],
+      ['recorded', false],
+    ])
+    // Two open ones, and one of the business itself, which nobody is paid for.
+    expect(sure(null, { payables: [payable('RG-1234', 10_000), other(10_000)] })).toEqual([
+      ['payables', false],
+      ['payables', false],
+    ])
+    expect(
+      sure(null, {
+        payables: [payable('RG-1234', 10_000)],
+        receivables: [receivable('RG-1234', 10_000)],
+        recorded: [recorded('p-2', { numbers: ['RG-1234'] })],
+      }),
+    ).toEqual([['payables', true]])
+  })
+
+  it('takes what stands behind a hyphen for another number only where it is of the same side', () => {
+    const sure = (known: Partial<Parameters<typeof bankProposals>[1]>) =>
+      bankProposals(came(10_000, 'RE-2026-0050-1017'), { ...nothing, ...known }).some(
+        (each) => each.kind === 'receivables' && each.exact,
+      )
+
+    expect(
+      sure({ receivables: [receivable('RE-2026-0050', 6_000), receivable('1017', 4_000)] }),
+    ).toBe(true)
+    // The number of a supplier, by chance.
+    expect(
+      sure({
+        receivables: [receivable('RE-2026-0050', 10_000)],
+        payables: [payable('1017', 4_000)],
+      }),
+    ).toBe(false)
+  })
+
   it('takes two suppliers of the same name for two', () => {
     const payables = (second: string) => [
       payable('RG-88123', 10_000),
