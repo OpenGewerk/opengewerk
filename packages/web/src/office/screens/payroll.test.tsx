@@ -74,6 +74,7 @@ const setup: PayrollSetup = {
     clientNumber: null,
     wageTypes: { work: 440 },
   },
+  settingsVersion: 4,
   people: [
     {
       personId: 'p-1',
@@ -81,6 +82,7 @@ const setup: PayrollSetup = {
       personnelNumber: null,
       salaried: false,
       businessIsFirstWorkplace: true,
+      version: 2,
     },
   ],
 }
@@ -895,7 +897,6 @@ describe('the numbers of the payroll program', () => {
     await user.type(client, '17')
     await user.type(form.getByLabelText('Urlaub'), '450')
     await user.clear(form.getByLabelText('Arbeitszeit'))
-    await user.click(form.getByRole('button', { name: 'Speichern' }))
 
     const kept = {
       program: 'lodas',
@@ -904,17 +905,19 @@ describe('the numbers of the payroll program', () => {
       wageTypes: { vacation: 450 },
     }
 
+    // Written once more, which the next change goes by.
+    answers.set('/payroll/settings', { ...setup, settings: kept, settingsVersion: 5 })
+    await user.click(form.getByRole('button', { name: 'Speichern' }))
     await waitFor(() => {
       expect(sent().map((call) => [call.path, call.body])).toEqual([
-        ['/payroll/settings', { ...kept, seen: setup.settings }],
+        ['/payroll/settings', { ...kept, seen: 4 }],
       ])
     })
-    // Whatever was kept last is what the next change goes by.
     await form.findByRole('status')
     await user.type(form.getByLabelText('Urlaub'), '1')
     await user.click(form.getByRole('button', { name: 'Speichern' }))
     await waitFor(() => {
-      expect(sent()[1]?.body).toEqual({ ...kept, wageTypes: { vacation: 4_501 }, seen: kept })
+      expect(sent()[1]?.body).toEqual({ ...kept, wageTypes: { vacation: 4_501 }, seen: 5 })
     })
   })
 
@@ -943,9 +946,9 @@ describe('the numbers of the payroll program', () => {
       expect(sent().map((call) => [call.path, call.body])).toEqual([
         [
           '/payroll/people/p-1',
-          { personnelNumber: 1_001, salaried: true, businessIsFirstWorkplace: false },
+          { personnelNumber: 1_001, salaried: true, businessIsFirstWorkplace: false, seen: 2 },
         ],
-        ['/payroll/people/p-1', { salaried: false }],
+        ['/payroll/people/p-1', { salaried: false, seen: 2 }],
       ])
     })
   })
@@ -968,7 +971,10 @@ describe('the numbers of the payroll program', () => {
     expect(row.queryByRole('alert')).toBeNull()
     await user.click(row.getByRole('button', { name: 'Speichern' }))
     expect((await row.findByRole('status')).textContent).toBe('Gespeichert.')
-    expect(sent().map((call) => call.body)).toEqual([{ salaried: true }, { salaried: false }])
+    expect(sent().map((call) => call.body)).toEqual([
+      { salaried: true, seen: 2 },
+      { salaried: false, seen: 2 },
+    ])
   })
 
   it('of a person stay emptied where the answer to it got lost', async () => {
@@ -987,7 +993,10 @@ describe('the numbers of the payroll program', () => {
     await row.findByRole('alert')
     lost = false
     // It never arrived, and somebody else changed the pay meanwhile.
-    answers.set('/payroll/settings', { ...setup, people: [{ ...person, salaried: true }] })
+    answers.set('/payroll/settings', {
+      ...setup,
+      people: [{ ...person, salaried: true, version: 3 }],
+    })
     await act(() => client.invalidateQueries())
     await waitFor(() => {
       expect(
@@ -998,8 +1007,8 @@ describe('the numbers of the payroll program', () => {
     await user.click(row.getByRole('button', { name: 'Speichern' }))
     await row.findByRole('status')
     expect(sent().map((call) => call.body)).toEqual([
-      { personnelNumber: null },
-      { personnelNumber: null },
+      { personnelNumber: null, seen: 2 },
+      { personnelNumber: null, seen: 3 },
     ])
   })
 
@@ -1023,9 +1032,11 @@ describe('the numbers of the payroll program', () => {
     await user.type(row.getByLabelText('Personalnummer'), '1001')
     answers.set('/payroll/settings', {
       settings: now,
+      settingsVersion: 6,
       people: [
         {
           ...setup.people[0],
+          version: 9,
           personnelNumber: 7,
           salaried: true,
           businessIsFirstWorkplace: false,
@@ -1047,7 +1058,7 @@ describe('the numbers of the payroll program', () => {
     // Saved over what is there now, with the changes made here alone.
     await user.click(row.getByRole('button', { name: 'Speichern' }))
     await waitFor(() => {
-      expect(sent().map((call) => call.body)).toEqual([{ personnelNumber: 1_001 }])
+      expect(sent().map((call) => call.body)).toEqual([{ personnelNumber: 1_001, seen: 9 }])
     })
     await user.click(screen.getAllByRole('button', { name: 'Speichern' })[0] as HTMLElement)
     await waitFor(() => {
@@ -1055,7 +1066,7 @@ describe('the numbers of the payroll program', () => {
         ...now,
         adviserNumber: 4_711,
         wageTypes: { work: 1_440, vacation: 450 },
-        seen: now,
+        seen: 6,
       })
     })
   })
@@ -1186,6 +1197,7 @@ describe('the numbers of the payroll program', () => {
     answers.set('/payroll/settings', {
       ...setup,
       settings: theirs,
+      settingsVersion: 5,
       people: setup.people.map((each) => ({ ...each, personnelNumber: 99 })),
     })
     await act(() => client.invalidateQueries())
@@ -1197,7 +1209,7 @@ describe('the numbers of the payroll program', () => {
     await row.findByRole('status')
     await save()
     await waitFor(() => {
-      expect(sent()[2]?.body).toMatchObject({ clientNumber: 17, seen: theirs })
+      expect(sent()[2]?.body).toMatchObject({ clientNumber: 17, seen: 5 })
     })
     // The number is theirs, and not one entered here.
     await user.click(row.getByRole('checkbox', { name: /^Erste Tätigkeitsstätte/ }))
@@ -1222,7 +1234,7 @@ describe('the numbers of the payroll program', () => {
 
     await user.type(await screen.findByLabelText('Urlaub'), '450')
     // Somebody else entered the number of the client before.
-    answers.set('/payroll/settings', { ...setup, settings: now })
+    answers.set('/payroll/settings', { ...setup, settings: now, settingsVersion: 5 })
     lost = how === 'lost'
     outrun = how === 'outrun'
     await save()
@@ -1237,7 +1249,7 @@ describe('the numbers of the payroll program', () => {
       expect(sent()[1]?.body).toEqual({
         ...now,
         wageTypes: { work: 440, vacation: 450 },
-        seen: now,
+        seen: 5,
       })
     })
   })

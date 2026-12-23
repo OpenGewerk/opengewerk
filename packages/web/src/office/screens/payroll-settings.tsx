@@ -19,7 +19,6 @@ import { useMay } from '../../app/queries.js'
 import { readAnew } from '../../app/read-anew.js'
 import {
   payrollKey,
-  type PayrollMember,
   type PayrollSetup,
   payrollSetup,
   savePayrollPerson,
@@ -129,7 +128,7 @@ function ProgramForm({ setup }: { readonly setup: PayrollSetup }) {
     setBusy(true)
 
     try {
-      await savePayrollSettings(values, kept)
+      await savePayrollSettings(values, setup.settingsVersion)
       // Unless a later one was read while the answer was on its way.
       setKept((was) => (was === kept ? values : was))
       setSaved(true)
@@ -217,7 +216,7 @@ function ProgramForm({ setup }: { readonly setup: PayrollSetup }) {
   )
 }
 
-function PersonRow({ person }: { readonly person: PayrollMember }) {
+function PersonRow({ person }: { readonly person: PayrollSetup['people'][number] }) {
   const queries = useQueryClient()
   const [number, setNumber] = useState(shown(person.personnelNumber))
   const [salaried, setSalaried] = useState(person.salaried)
@@ -284,7 +283,7 @@ function PersonRow({ person }: { readonly person: PayrollMember }) {
     setBusy(true)
 
     try {
-      await savePayrollPerson(person.personId, changed)
+      await savePayrollPerson(person.personId, changed, person.version)
       setKept((was) => (was === kept ? now : was))
       setSaved(true)
     } catch (error) {

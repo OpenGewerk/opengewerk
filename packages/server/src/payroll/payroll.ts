@@ -265,20 +265,25 @@ export interface PayrollMember {
 
 export interface PayrollSetup {
   readonly settings: PayrollSettings | null
-  readonly people: readonly PayrollMember[]
+  /** Which writing of the settings this is, 0 before the first: a change names the one it was made on. */
+  readonly settingsVersion: number
+  /** Each with the writing of what is entered for the payroll, in the same way. */
+  readonly people: readonly (PayrollMember & { readonly version: number })[]
 }
 
-async function settingsOf(tx: TenantTransaction): Promise<PayrollSettings | null> {
+async function settingsOf(tx: TenantTransaction) {
   const [row] = await tx.select().from(payrollSettings)
+  const settings: PayrollSettings | null =
+    row === undefined || !isPayrollProgram(row.program)
+      ? null
+      : {
+          program: row.program,
+          adviserNumber: row.adviserNumber,
+          clientNumber: row.clientNumber,
+          wageTypes: row.wageTypes,
+        }
 
-  return row === undefined || !isPayrollProgram(row.program)
-    ? null
-    : {
-        program: row.program,
-        adviserNumber: row.adviserNumber,
-        clientNumber: row.clientNumber,
-        wageTypes: row.wageTypes,
-      }
+  return { settings, version: row?.version ?? 0 }
 }
 
 /**
@@ -301,6 +306,7 @@ async function membersOf(
       personnelNumber: payrollPeople.personnelNumber,
       salaried: payrollPeople.salaried,
       businessIsFirstWorkplace: payrollPeople.businessIsFirstWorkplace,
+      version: payrollPeople.version,
     })
     .from(people)
     .leftJoin(payrollPeople, eq(payrollPeople.personId, people.id))
@@ -316,6 +322,7 @@ async function membersOf(
       ...row,
       salaried: row.salaried ?? false,
       businessIsFirstWorkplace: row.businessIsFirstWorkplace ?? true,
+      version: row.version ?? 0,
     }))
 }
 
@@ -341,18 +348,21 @@ export async function payrollSetup(tx: TenantTransaction, today: IsoDate): Promi
     addDays(since, -1),
     new Set([...paid, ...told].map((row) => row.personId)),
   )
+  const { settings, version } = await settingsOf(tx)
 
   return {
-    settings: await settingsOf(tx),
+    settings,
+    settingsVersion: version,
     people: members
       // Of a file that is deleted nothing is entered any more.
       .filter((each) => each.deletedAt === null)
-      .map(({ personId, name, personnelNumber, salaried, businessIsFirstWorkplace }) => ({
-        personId,
-        name,
-        personnelNumber,
-        salaried,
-        businessIsFirstWorkplace,
+      .map((each) => ({
+        personId: each.personId,
+        name: each.name,
+        personnelNumber: each.personnelNumber,
+        salaried: each.salaried,
+        businessIsFirstWorkplace: each.businessIsFirstWorkplace,
+        version: each.version,
       })),
   }
 }
@@ -366,7 +376,11 @@ export async function setPayrollSettings(
     readonly adviserNumber?: unknown
     readonly clientNumber?: unknown
     readonly wageTypes?: unknown
-    /** What the page had, null for nothing yet: all of it is written, so that nothing else may stand. */
+    /**
+     * Which writing the page had: another one since is not set back, by an older
+     * page or by a request that comes late. By what it said, one put back to
+     * what it was before would pass for the same.
+     */
     readonly seen?: unknown
   },
 ): Promise<void> {
@@ -416,15 +430,11 @@ export async function setPayrollSettings(
   const standing = await settingsOf(tx)
 
   // Written already, as after an answer that got lost.
-  if (samePayrollSettings(standing, values)) {
+  if (samePayrollSettings(standing.settings, values)) {
     return
   }
 
-  if (
-    input.seen !== undefined &&
-    (typeof input.seen !== 'object' ||
-      !samePayrollSettings(standing, input.seen as Partial<PayrollSettings> | null))
-  ) {
+  if (input.seen !== undefined && input.seen !== standing.version) {
     throw new PayrollRefused(
       'Jemand hat das Lohnprogramm inzwischen geändert. Bitte die Angaben prüfen und noch einmal speichern.',
     )
@@ -470,6 +480,8 @@ export async function setPayrollPerson(
     readonly personnelNumber?: unknown
     readonly salaried?: unknown
     readonly businessIsFirstWorkplace?: unknown
+    /** Which writing the page had, as with the settings. */
+    readonly seen?: unknown
   },
 ): Promise<void> {
   // Not between what a handover reads of the person twice, its number and its
@@ -506,6 +518,27 @@ export async function setPayrollPerson(
     (typeof number !== 'number' || !Number.isInteger(number) || number < 1 || number > 99_999)
   ) {
     throw new PayrollRefused('Eine Personalnummer ist eine Zahl von 1 bis 99999.')
+  }
+
+  const [standing] = await tx
+    .select()
+    .from(payrollPeople)
+    .where(eq(payrollPeople.personId, person.id))
+
+  // Written already, as after an answer that got lost.
+  if (
+    (input.personnelNumber === undefined || number === (standing?.personnelNumber ?? null)) &&
+    (input.salaried === undefined || input.salaried === (standing?.salaried ?? false)) &&
+    (input.businessIsFirstWorkplace === undefined ||
+      input.businessIsFirstWorkplace === (standing?.businessIsFirstWorkplace ?? true))
+  ) {
+    return
+  }
+
+  if (input.seen !== undefined && input.seen !== (standing?.version ?? 0)) {
+    throw new PayrollRefused(
+      'Jemand hat die Angaben dieser Person inzwischen geändert. Bitte prüfen und noch einmal speichern.',
+    )
   }
 
   const [taken] =
@@ -695,7 +728,7 @@ async function workedOut(tx: TenantTransaction, month: string, today: IsoDate): 
     .limit(120)
   const own = exports.find((each) => each.month === days.from)
   // A month that went out keeps what its files were written with.
-  const settings = own?.settings ?? (await settingsOf(tx))
+  const settings = own?.settings ?? (await settingsOf(tx)).settings
   // The months that went out before, as far back as a change is still told.
   const before = exports
     // A month that went out shows what went out with it, however long ago.
