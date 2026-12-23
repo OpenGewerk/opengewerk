@@ -768,31 +768,25 @@ describe('the days away', () => {
     ])
   })
 
-  it('count January 2020 with a shift that began in December 2019', () => {
-    const december = [work(['2019-12-30', '20:00'], ['2019-12-31', '06:00'])]
+  it('count a shift of December 2019 for its own day, and one over the turn for the day it is on', () => {
+    const counted = (month: '2019-12' | '2020-01', ...entries: readonly WageEntry[]) =>
+      awayDaysOf(
+        entries,
+        new Set(),
+        [],
+        { from: day(`${month}-01`), to: day(`${month}-31`) },
+        () => none,
+        shippedRules,
+        true,
+      ).map((each) => [each.on, each.minutes, each.allowanceCents])
+    const before = work(['2019-12-30', '20:00'], ['2019-12-31', '06:00'])
+    const over = work(['2019-12-31', '20:00'], ['2020-01-01', '06:00'])
 
-    expect(
-      awayDaysOf(
-        december,
-        new Set(),
-        [],
-        { from: day('2020-01-01'), to: day('2020-01-31') },
-        () => none,
-        shippedRules,
-        true,
-      ),
-    ).toEqual([])
-    expect(
-      awayDaysOf(
-        december,
-        new Set(),
-        [],
-        { from: day('2019-12-01'), to: day('2019-12-31') },
-        () => none,
-        shippedRules,
-        true,
-      ),
-    ).toMatchObject([{ on: '2019-12-31', allowanceCents: 1_200 }])
+    // Twelve euros until 2019, fourteen since, and nothing in both months or in neither.
+    expect(counted('2019-12', before)).toEqual([['2019-12-31', 600, 1_200]])
+    expect(counted('2020-01', before)).toEqual([])
+    expect(counted('2019-12', over)).toEqual([])
+    expect(counted('2020-01', over)).toEqual([['2020-01-01', 600, 1_400]])
   })
 
   it('know the place after a thousand nights without an entry, and walk them once', () => {
