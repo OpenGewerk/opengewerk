@@ -82,7 +82,8 @@ function ProgramForm({ setup }: { readonly setup: PayrollSetup }) {
 
   // Somebody else saved meanwhile: what was not changed here is shown as it is now. By the
   // writing and not by what it says, for what was taken back says the same as before.
-  if (read !== setup.settingsVersion) {
+  // Not before the answer to what is being saved, which says what the fields began with.
+  if (read !== setup.settingsVersion && !busy) {
     const now = setup.settings
 
     setRead(setup.settingsVersion)
@@ -130,8 +131,7 @@ function ProgramForm({ setup }: { readonly setup: PayrollSetup }) {
 
     try {
       await savePayrollSettings(values, setup.settingsVersion)
-      // Unless a later one was read while the answer was on its way.
-      setKept((was) => (was === kept ? values : was))
+      setKept(values)
       setSaved(true)
     } catch (error) {
       setProblem(sentenceOf(error))
@@ -234,7 +234,7 @@ function PersonRow({ person }: { readonly person: PayrollSetup['people'][number]
   const [read, setRead] = useState(person)
 
   // As in the form above. What was sent and never answered stays as it was typed.
-  if (read !== person) {
+  if (read !== person && !busy) {
     setRead(person)
     setKept({
       personnelNumber: person.personnelNumber,
@@ -285,7 +285,7 @@ function PersonRow({ person }: { readonly person: PayrollSetup['people'][number]
 
     try {
       await savePayrollPerson(person.personId, changed, person.version)
-      setKept((was) => (was === kept ? now : was))
+      setKept(now)
       setSaved(true)
     } catch (error) {
       // An answer that got lost says nothing of what the server has now: these are sent again.
