@@ -100,6 +100,9 @@ describe('a statement', () => {
     ['<DtTm>2026-11-20T23:30:00.000+01:00</DtTm>', '2026-11-20'],
     // Half past midnight here.
     ['<DtTm>2026-11-20T23:30:00Z</DtTm>', '2026-11-21'],
+    // The end of a day, however it is written.
+    ['<DtTm>2026-12-31T24:00:00</DtTm>', '2026-12-31'],
+    ['<DtTm>2026-12-31T24:00:00+01:00</DtTm>', '2026-12-31'],
     ['<Dt>2026-11-20x</Dt>', null],
     ['<Dt>2026-11-31</Dt>', null],
     ['<Dt>2026-11-20T10:00:00</Dt>', null],
@@ -264,6 +267,8 @@ describe('a statement', () => {
         { ...entry, purpose: `${long}B` },
       ],
       [batch('A'), batch('B')],
+      // Also where one of the parts alone is longer than what is kept.
+      [batch(`${long}A`), batch(`${long}B`)],
     ] as const) {
       expect(told([one, other])).toEqual([
         [1, 1_000, true],

@@ -317,6 +317,60 @@ describe('money that came in', () => {
         receivables: [receivable('RA-1234', 7_000)],
       }),
     ).toEqual([])
+
+    // Nor are digits before it a word.
+    expect(
+      numbersIn(came(-6_000, 'RE 1-2026-0042'), {
+        payables: [payable('2026-0042', 6_000)],
+        receivables: [receivable('RE-1-2026-0042', 7_000)],
+      }),
+    ).toEqual([])
+  })
+
+  it('finds a number that has more than two others between its signs itself, as it is written', () => {
+    const found = (text: string, ...payables: readonly OpenPayable[]) =>
+      bankProposals(came(-10_000, text), { ...nothing, payables }).map((each) => [
+        each.kind === 'payables' ? each.payments.map((payment) => payment.number) : each.kind,
+        each.exact,
+      ])
+
+    for (const [shorter, longer] of [
+      ['RG-88123', 'RG-88123 / 2'],
+      ['2026-0042', '2026-0042 - 1'],
+      // Typed in with one space too many, which no bank writes.
+      ['RG-88123', 'RG-88123  /  2'],
+    ] as const) {
+      const text = `Rechnung ${longer.replaceAll('  ', ' ')} vom 20.11.`
+
+      for (const openCents of [10_000, 50_000]) {
+        expect(
+          found(text, payable(shorter, openCents), payable(longer, 10_000)),
+          `${longer}, ${String(openCents)}`,
+        ).toEqual([[[longer], true]])
+      }
+
+      // The shorter one alone in the text is not the longer.
+      expect(
+        found(`Rechnung ${shorter}`, payable(shorter, 10_000), payable(longer, 10_000)),
+      ).toEqual([[[shorter], true]])
+    }
+
+    expect(namesNumber('RG-88123 / 2', 'RG-88123 / 2')).toBe(true)
+    // With others between than it has there, it is not that number.
+    expect(namesNumber('RG-88123 + 2', 'RG-88123 / 2')).toBe(false)
+    expect(namesNumber('RG / 88123 / 2', 'RG-88123 / 2')).toBe(false)
+    // Behind a hyphen it stands by itself as any other.
+    expect(namesNumber('10042-2026 / 7', '10042', ['2026 / 7'])).toBe(true)
+    expect(namesNumber('10042-2026 / 7', '10042')).toBe(false)
+    // Whichever of two with the same letters comes first.
+    expect(
+      found(
+        '10042-2026 / 7',
+        ...['10042', '2026 / 7', '2026-7'].map((each) => payable(each, 4_000)),
+      )
+        .flat(2)
+        .includes('10042'),
+    ).toBe(true)
   })
 
   it('is sure of a number two have only where the name or the amount tells which', () => {
@@ -939,6 +993,72 @@ describe('what is booked already', () => {
         'RE-2026-0060',
       )[0],
     ).toEqual(['recorded', true, 'Schon gebucht, Betrag und Tag passen'])
+  })
+
+  it('is not for certain by its name where the bank names an invoice of somebody else', () => {
+    const elsewhere = [
+      'recorded',
+      false,
+      'Schon gebucht, aber die Bank nennt eine Rechnung von jemand anderem, bitte prüfen',
+    ]
+    const told = (known: Partial<Parameters<typeof bankProposals>[1]>) =>
+      bankProposals(came(10_000, 'RE-2026-0060', 'Thomas Berg'), {
+        ...nothing,
+        ...known,
+        recorded: [recorded('p-1'), ...(known.recorded ?? [])],
+      }).map((each) => [each.kind, each.exact, each.reason])
+
+    // Paid on their account by one Thomas Berg, and here is the other one, or a company of theirs.
+    for (const customerName of ['Thomas Berg', 'Nordblick GmbH']) {
+      const other = (openCents: number) =>
+        receivable('RE-2026-0060', openCents, { customerId: 'c-2', customerName })
+
+      expect(told({ receivables: [other(10_000)] }), customerName).toEqual([
+        ['receivables', true, 'Rechnung RE-2026-0060 im Verwendungszweck, der Betrag stimmt'],
+        elsewhere,
+      ])
+      expect(told({ receivables: [other(12_000)] }), customerName).toContainEqual(elsewhere)
+      // Paid already as well.
+      expect(
+        told({
+          recorded: [
+            recorded('p-2', {
+              partner: 'c-2',
+              partnerName: customerName,
+              numbers: ['RE-2026-0060'],
+            }),
+          ],
+        }),
+        customerName,
+      ).toEqual([['recorded', true, 'Schon gebucht, Betrag und Tag passen'], elsewhere])
+    }
+
+    // One of their own leaves it as it was.
+    expect(told({ receivables: [receivable('RE-2026-0060', 12_000)] })[0]).toEqual([
+      'recorded',
+      true,
+      'Schon gebucht, Betrag und Tag passen',
+    ])
+  })
+
+  it('has the numbers of customers and of suppliers behind a hyphen each for itself', () => {
+    const refund = recorded('p-1', { amountCents: -10_000, numbers: ['RE-2026-0042'] })
+    const paid = recorded('p-2', {
+      kind: 'incoming_payment',
+      amountCents: -10_000,
+      partner: 's-1',
+      partnerName: 'Elektro-Großhandel Müller GmbH & Co. KG',
+      numbers: ['10043'],
+    })
+    const sure = (...recorded: readonly RecordedOnBank[]) =>
+      bankProposals(came(-10_000, 'RE-2026-0042-10043'), { ...nothing, recorded })
+        .filter((each) => each.exact)
+        .map((each) => (each.kind === 'recorded' ? each.recorded.id : each.kind))
+
+    expect(sure(refund)).toEqual([])
+    expect(sure(refund, paid)).not.toContain('p-1')
+    // Of the same side it is another one.
+    expect(sure(refund, { ...refund, id: 'p-3', numbers: ['10043'] })).toEqual(['p-1', 'p-3'])
   })
 
   it('is not for certain by an invoice whose number a supplier has as well', () => {

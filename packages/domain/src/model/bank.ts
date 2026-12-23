@@ -201,28 +201,53 @@ function saidIn(written: string): Said {
   return { text, run, at, before, since }
 }
 
+/** A number as it is looked for. */
+interface Sought {
+  /** Its letters and digits. */
+  readonly signs: string
+  /** What it has between each of them and the one before. */
+  readonly before: readonly string[]
+  /** Whether that is more than two others somewhere, as in "RG-88123 / 2". */
+  readonly wide: boolean
+}
+
+function soughtOf(number: string): Sought {
+  // A bank writes several spaces as one.
+  const { run, before, since } = saidIn(number.replace(/\s+/gu, ' '))
+
+  return { signs: run, before, wide: (since.at(-1) ?? 0) > 0 }
+}
+
 /** What stands where a number was taken out: no sign, so that none begins or ends inside it. */
 const taken = ' '
 
 /** Whether a number stands at a sign, and is neither the beginning nor the end of a longer one. */
-function standsAt({ run, before, since }: Said, start: number, number: string): boolean {
-  const end = start + number.length
+function standsAt({ run, before, since }: Said, start: number, number: Sought): boolean {
+  const { signs } = number
+  const end = start + signs.length
   const joined = (place: number) => before[place] === '' && run[place - 1] !== taken
 
   return (
-    run.startsWith(number, start) &&
-    (since[end - 1] ?? end) <= start &&
-    !(start > 0 && joined(start) && startsWithDigit.test(number)) &&
+    run.startsWith(signs, start) &&
+    ((since[end - 1] ?? end) <= start ||
+      // More than two others, too, where the number is written with them itself.
+      (number.wide &&
+        before
+          .slice(start + 1, end)
+          .every(
+            (between, at) => [...between].length <= 2 || between === number.before[at + 1],
+          ))) &&
+    !(start > 0 && joined(start) && startsWithDigit.test(signs)) &&
     !(joined(end) && startsWithDigit.test(run.slice(end, end + 2)))
   )
 }
 
 /** Each sign a number stands at. */
-function* placesOf(said: Said, number: string): Generator<number> {
+function* placesOf(said: Said, number: Sought): Generator<number> {
   for (
-    let start = said.run.indexOf(number);
+    let start = said.run.indexOf(number.signs);
     start >= 0;
-    start = said.run.indexOf(number, start + 1)
+    start = said.run.indexOf(number.signs, start + 1)
   ) {
     if (standsAt(said, start, number)) {
       yield start
@@ -237,7 +262,7 @@ function* placesOf(said: Said, number: string): Generator<number> {
  * with the one before, unless that one goes on itself: "10042-10043-1" names
  * neither of the two.
  */
-function onwardIn(said: Said, others: readonly string[]): ReadonlySet<number> {
+function onwardIn(said: Said, others: readonly Sought[]): ReadonlySet<number> {
   const onward = new Set<number>()
 
   for (let next = said.run.length - 1; next > 0; next -= 1) {
@@ -252,7 +277,7 @@ function onwardIn(said: Said, others: readonly string[]): ReadonlySet<number> {
 
     if (
       !dayOrShare.test(said.text) &&
-      !others.some((other) => standsAt(said, next, other) && !onward.has(next + other.length))
+      !others.some((other) => standsAt(said, next, other) && !onward.has(next + other.signs.length))
     ) {
       onward.add(next)
     }
@@ -261,9 +286,9 @@ function onwardIn(said: Said, others: readonly string[]): ReadonlySet<number> {
   return onward
 }
 
-function isNamed(said: Said, number: string, onward: ReadonlySet<number>): boolean {
+function isNamed(said: Said, number: Sought, onward: ReadonlySet<number>): boolean {
   for (const start of placesOf(said, number)) {
-    if (!onward.has(start + number.length)) {
+    if (!onward.has(start + number.signs.length)) {
       return true
     }
   }
@@ -277,15 +302,15 @@ const mayBeNamed = (signs: string): boolean => signs.length >= 4
 /**
  * Whether a text names a number: all of its letters and digits in order, with
  * at most two other characters between them, because a bank breaks its lines
- * where it likes. It is not the beginning or the end of a longer number:
+ * where it likes, or what the number has there itself. It is not the beginning or the end of a longer number:
  * "RE-2026-004" stands neither in "RE-2026-0042" nor in "RE-2026-004-1",
  * unless what follows is one of the `others`, which is there by itself.
  */
 export function namesNumber(text: string, number: string, others: readonly string[] = []): boolean {
   const said = saidIn(text)
-  const signs = letters(number)
+  const sought = soughtOf(number)
 
-  return mayBeNamed(signs) && isNamed(said, signs, onwardIn(said, others.map(letters)))
+  return mayBeNamed(sought.signs) && isNamed(said, sought, onwardIn(said, others.map(soughtOf)))
 }
 
 /**
@@ -293,10 +318,12 @@ export function namesNumber(text: string, number: string, others: readonly strin
  * inside it, only with what the number has there or nothing: "RG88123A" is
  * RG-88123A, and in "RG-88123 A" the RG-88123 may be meant.
  */
-function without(said: Said, number: string, signs: string, others: readonly string[]): Said {
-  const own = saidIn(number).before
+function without(said: Said, number: Sought, others: readonly string[]): Said {
+  const { signs, before } = number
+  const places = [...placesOf(said, number)]
+  // Most numbers stand nowhere, and need no look at all the others.
   const ends = new Set(
-    others.flatMap((other) => {
+    (places.length === 0 ? [] : others).flatMap((other) => {
       const at = signs.indexOf(other)
 
       return at < 0 ? [] : [at + other.length]
@@ -305,11 +332,11 @@ function without(said: Said, number: string, signs: string, others: readonly str
   let { run } = said
   let behind = 0
 
-  for (const start of placesOf(said, signs)) {
+  for (const start of places) {
     const asWritten = [...ends].every((end) => {
       const between = said.before[start + end]
 
-      return end === signs.length || between === '' || between === own[end]
+      return end === signs.length || between === '' || between === before[end]
     })
 
     if (asWritten && start >= behind) {
@@ -359,6 +386,7 @@ function meantIn(
     some
       .map((each) => ({ ...each, signs: letters(each.number) }))
       .filter(({ signs }) => mayBeNamed(signs) && rest.run.includes(signs))
+      .map((each) => ({ ...each, ...soughtOf(each.number) }))
   const asked = there(wanted)
   const near = [
     ...asked,
@@ -368,25 +396,32 @@ function meantIn(
   ]
   // Behind a hyphen only one of the same side stands by itself: what a customer
   // adds to their number may be the one of a supplier by chance.
-  const sides = new Set(asked.map((each) => each.own))
-  const beside = near.filter((each) => sides.has(each.own)).map((each) => each.signs)
-  const onward = onwardIn(rest, [...new Set(beside)])
+  const sides = [true, false].flatMap((own) => {
+    const signs = new Set(asked.filter((each) => each.own === own).map((each) => each.signs))
+    const beside = near
+      .filter((each) => each.own === own)
+      .map((each) => [each.wide ? each.number : each.signs, each] as const)
+
+    return signs.size === 0
+      ? []
+      : [{ signs, onward: onwardIn(rest, [...new Map(beside).values()]) }]
+  })
   const longestFirst = new Map(
     near
       .toSorted((one, other) => other.signs.length - one.signs.length)
-      .map((each) => [each.number, each.signs]),
+      .map((each) => [each.number, each]),
   )
-  const all = [...new Set(longestFirst.values())]
+  const all = [...new Set(near.map(({ signs }) => signs))]
   const meant = new Set<string>()
 
-  for (const [number, signs] of longestFirst) {
-    if (isNamed(rest, signs, onward)) {
-      meant.add(signs)
+  for (const each of longestFirst.values()) {
+    if (sides.some(({ signs, onward }) => signs.has(each.signs) && isNamed(rest, each, onward))) {
+      meant.add(each.signs)
     }
 
     // Also before a word the bank wrote right behind it, and also where a longer one goes on:
     // "RG-88123A-4711" is neither RG-88123A nor RG-88123.
-    rest = without(rest, number, signs, all)
+    rest = without(rest, each, all)
   }
 
   // Two of the same letters, RE-1-23 and RE-12-3, nothing tells apart here: both, then.
@@ -717,10 +752,17 @@ function recordedFor(
     numbers,
   )
 
+  const isMeant = (each: RecordedOnBank) => each.numbers.some((number) => meant.has(number))
+  /** Whose invoices the bank names, open or paid, with this amount or another. */
+  const whose = new Set([
+    ...invoices.flatMap(({ byNumber, partner }) => (byNumber ? [partner] : [])),
+    ...near.filter(isMeant).map(({ partner }) => partner),
+  ])
+
   for (const each of near) {
     if (each.partner === null) {
       byHand.push(proposed(each, fits(each), true))
-    } else if (each.numbers.some((number) => meant.has(number))) {
+    } else if (isMeant(each)) {
       if (theirs(each)) {
         certain.push(proposed(each, fits(each), true))
       } else {
@@ -735,6 +777,15 @@ function recordedFor(
     } else if (each.numbers.length > 0 && meant.size > 0) {
       // Paid another invoice than the one the bank names.
       unsure.push(proposed(each, 'Schon gebucht für eine andere Rechnung, bitte prüfen', false))
+    } else if (whose.size > 0 && !whose.has(each.partner)) {
+      // A payment on account says of no invoice, and this money is for one of somebody else.
+      unsure.push(
+        proposed(
+          each,
+          'Schon gebucht, aber die Bank nennt eine Rechnung von jemand anderem, bitte prüfen',
+          false,
+        ),
+      )
     } else if (sure.has(each.partner) || (named.has(each.partner) && named.size === 1)) {
       certain.push(proposed(each, fits(each), true))
     } else if (named.has(each.partner)) {

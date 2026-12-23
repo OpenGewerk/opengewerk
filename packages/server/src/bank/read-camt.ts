@@ -117,9 +117,10 @@ function dayOf(part: Part): IsoDate | null {
     return day as IsoDate
   }
 
-  const at = new Date(zone === undefined ? `${all}Z` : all)
+  // 24:00 is the end of its day, and not the beginning of the next.
+  const at = new Date(zone === undefined ? `${all}Z` : all).getTime() - (/^T24/.test(time) ? 1 : 0)
 
-  return Number.isNaN(at.getTime()) ? null : zone === undefined ? (day as IsoDate) : berlinDay(at)
+  return Number.isNaN(at) ? null : zone === undefined ? (day as IsoDate) : berlinDay(new Date(at))
 }
 
 /** The signed cents of an amount, with the side it stands on. The side is its sign: one with its own says nothing sure. */
