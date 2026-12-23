@@ -1156,12 +1156,13 @@ dem Notieren noch dazukam. Steht im Journal eine spätere Nummer als notiert, is
 Teil, der in den Notizen fehlt. Dieses Archiv gehört auf ein anderes Gerät;
 zurückspielen lässt es sich nur mit der neuen Fassung.
 
-Eine eingetragene **Auszahlung von Überstunden** mindert das Zeitkonto sofort, auch
-wenn ihr Monat noch nicht an die Lohnabrechnung übergeben ist. Nach dem Weg zurück
-stehen die Stunden wieder auf dem Konto, und auch das nächste Update bringt die
-Auszahlung nicht zurück. Vor dem Weg zurück deshalb jede notieren, mit Name, Monat und
-Stunden, und ob ihr Monat schon übergeben war, als sie eingetragen wurde. Nach dem
-nächsten Update kommt sie an derselben Stelle wieder hinein:
+Eine eingetragene **Auszahlung von Überstunden** mindert das Zeitkonto sofort, auch wenn
+ihr Monat noch nicht an die Lohnabrechnung übergeben ist. Nach dem Weg zurück stehen die
+Stunden wieder auf dem Konto, und auch das nächste Update bringt die Auszahlung nicht
+zurück. Vor dem Weg zurück deshalb jede notieren, mit Name, Monat und Stunden, und ob
+ihr Monat schon übergeben war, als sie eingetragen wurde. Eine Übergabe, die danach
+zurückgenommen wurde, zählt dabei nicht. Nach dem nächsten Update kommt sie an derselben
+Stelle wieder hinein:
 
 - War ihr Monat noch nicht übergeben, bevor er oder ein späterer hinausgeht. Das geht bis
   zum Ende des Jahres, das auf ihren Monat folgt.
@@ -1174,12 +1175,13 @@ nächsten Update kommt sie an derselben Stelle wieder hinein:
   hinausgeht, noch innerhalb eines Jahres nach dem Beginn ihres Monats übergeben werden
   kann.
 
-Eine Auszahlung, die schon in der Sicherung steht und seitdem geändert oder auf 0 gesetzt
-wurde, hat nach dem Weg zurück wieder ihren alten Wert. Auch sie notieren, mit den
-Stunden, die zuletzt galten, bei einer zurückgenommenen also 0, und ob ihr Monat bei der
-Änderung schon übergeben war. Berichtigt wird sie an derselben Stelle, an der eine neue
-wieder hineinkommt. Muss ihr Monat erneut übergeben werden und ging er mit anderen Stunden
-hinaus, gelten bis dahin diese.
+Eine Auszahlung, die schon in der Sicherung steht und seitdem geändert oder auf 0
+gesetzt wurde, hat nach dem Weg zurück wieder ihren alten Wert. Auch sie notieren, mit
+den Stunden, die zuletzt galten, bei einer zurückgenommenen also 0, und ob ihr Monat bei
+der Änderung schon übergeben war, auch hier ohne eine danach zurückgenommene Übergabe.
+Berichtigt wird sie an derselben Stelle, an der eine neue wieder hineinkommt. Muss ihr
+Monat erneut übergeben werden und ging er mit anderen Stunden hinaus, gelten bis dahin
+diese.
 
 Bis eine Auszahlung wieder eingetragen ist, zeigt das Zeitkonto um diese Stunden zu
 viel, bis eine zurückgenommene wieder auf 0 steht, zu wenig. Bei einer geänderten geht
