@@ -388,6 +388,7 @@ async function recordedSince(
       cents: incomingPayments.amountCents,
       number: incomingInvoices.number,
       creditNote: incomingInvoices.creditNote,
+      partner: suppliers.id,
       label: suppliers.name,
     })
     .from(incomingPayments)
@@ -450,7 +451,7 @@ async function recordedSince(
       on: row.on as IsoDate,
       amountCents: row.creditNote ? row.cents : -row.cents,
       label: `${row.number}, ${row.label}`,
-      partner: row.label,
+      partner: row.partner,
       partnerName: row.label,
       numbers: [row.number],
     })),

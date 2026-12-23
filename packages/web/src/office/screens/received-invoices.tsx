@@ -3,7 +3,7 @@ import { isCreditNote } from '@opengewerk/domain/received-invoice'
 import { Button, cardLink, Cell, Column, Status, TablePanel } from '@opengewerk/platform-web'
 import { date } from '@opengewerk/platform-web/format'
 import { Empty, NoteBox, PageHead, Screen } from '@opengewerk/platform-web/office'
-import { RequestRefused } from '@opengewerk/platform-web/sync'
+import { accountTurn, RequestRefused, stillTurn } from '@opengewerk/platform-web/sync'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { Plus, TriangleAlert } from 'lucide-react'
@@ -100,6 +100,8 @@ export function ReceivedInvoiceList() {
 
     setTold([])
 
+    const turn = accountTurn()
+
     for (const [index, file] of files.entries()) {
       const key = `${String(index)} ${file.name}`
 
@@ -116,7 +118,16 @@ export function ReceivedInvoiceList() {
           tell({ key, name: file.name, id, refused: '' })
         }
       } catch (error) {
-        tell({ key, name: file.name, id: null, refused: sentenceOf(error) })
+        if (stillTurn(turn)) {
+          tell({ key, name: file.name, id: null, refused: sentenceOf(error) })
+        }
+      }
+
+      // Another tenant or another account since: the files after it belong to the one before.
+      if (!stillTurn(turn)) {
+        setTaking(null)
+
+        return
       }
     }
 

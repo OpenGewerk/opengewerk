@@ -15,8 +15,13 @@ import { ReceivedInvoiceList } from './received-invoices.js'
  * invoice read from its original.
  */
 
+/** How often the page changed its account or its tenant. */
+const page = vi.hoisted(() => ({ turn: 0 }))
+
 vi.mock('@opengewerk/platform-web/sync', async (original) => ({
   ...(await original<typeof import('@opengewerk/platform-web/sync')>()),
+  accountTurn: () => page.turn,
+  stillTurn: (turn: number) => turn === page.turn,
   useRecord: () => undefined,
   useRecords: () => [],
 }))
@@ -347,6 +352,25 @@ describe('the list of received invoices', () => {
     await waitFor(() => {
       expect(calls.filter((call) => call.path === '/received-invoices?page=0')).toHaveLength(2)
     })
+  })
+
+  it('takes no file into the tenant somebody changed to meanwhile', async () => {
+    answers.set('POST /received-invoices', () => {
+      page.turn += 1
+
+      return { status: 422, body: { message: 'Die Antwort gehörte zur Anmeldung davor.' } }
+    })
+    shown(<ReceivedInvoiceList />)
+    await userEvent.upload(await screen.findByLabelText('E-Rechnungen auswählen'), [
+      file('erste.xml'),
+      file('zweite.xml'),
+    ])
+    // Nothing is said about files of the one before, and nothing goes on.
+    await waitFor(() => {
+      expect(screen.queryByText(/wird geprüft/)).toBeNull()
+    })
+    expect(calls.filter((call) => call.method === 'POST')).toHaveLength(1)
+    expect(screen.queryByText(/erste\.xml/)).toBeNull()
   })
 
   it('offers nothing to take in without the right, and nothing to read without the other', async () => {

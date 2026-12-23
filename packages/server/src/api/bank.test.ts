@@ -847,6 +847,17 @@ describe('money that went out', () => {
     await call('put', `/bank/transactions/${much.id}/ignored`, 422)
   })
 
+  it('proposes two invoices of one supplier together', async () => {
+    const both = [await approved('RG-90311', 10_000), await approved('RG-90312', 20_000)]
+
+    await send([
+      { on: '2026-11-22', cents: -35_700, name: 'Müller', purpose: 'RG-90311 und RG-90312' },
+    ])
+    expect((await about('RG-90311 und RG-90312')).proposals).toMatchObject([
+      { kind: 'payables', payments: both.map((invoiceId) => ({ invoiceId })) },
+    ])
+  })
+
   it('pays several invoices without a circle with somebody who pays one of them', async () => {
     const first = await approved('RG-90001', 10_000)
     const second = await approved('RG-90002', 10_000)
