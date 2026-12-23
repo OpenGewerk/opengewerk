@@ -320,6 +320,40 @@ describe('the open invoices to choose from', () => {
     expect(dialog.queryByRole('status')).toBeNull()
   })
 
+  it('of customers that could not be read are no trouble for money that went out', async () => {
+    answers.set('/incoming-invoices/proposal', [])
+    answers.set(
+      '/bank?show=open&page=0',
+      view([
+        row({ proposals: [] }),
+        row({ id: 't-2', amountCents: -20_000, openCents: -20_000, proposals: [] }),
+      ]),
+    )
+    shown()
+
+    const user = userEvent.setup()
+    const opened = async (at: number, what: string) => {
+      const buttons = await screen.findAllByRole('button', { name: 'Von Hand buchen' })
+
+      await user.click(buttons[at]!)
+
+      const dialog = within(screen.getByRole('dialog'))
+
+      await user.selectOptions(dialog.getByLabelText('Buchen auf'), what)
+
+      return dialog
+    }
+    const cameIn = await opened(0, 'eine offene Rechnung')
+
+    await cameIn.findByRole('button', { name: 'Noch einmal laden' })
+    await user.click(cameIn.getByRole('button', { name: 'Abbrechen' }))
+
+    const wentOut = await opened(1, 'eine Eingangsrechnung')
+
+    expect(await wentOut.findByRole('option', { name: 'Keine offen' })).toBeTruthy()
+    expect(wentOut.queryByRole('button', { name: 'Noch einmal laden' })).toBeNull()
+  })
+
   it('promise a credit only for what a customer paid', async () => {
     answers.set('/payments/open-items', {
       invoices: [

@@ -478,7 +478,9 @@ function ByHand({
     queryFn: paymentProposal,
     enabled: on === 'invoice',
   })
-  const asked = [customers, suppliers]
+  // A question for customers that failed before is still known to have failed,
+  // and is none for money that went out.
+  const asked = incoming ? [customers, suppliers] : [suppliers]
   const loading = asked.some((each) => each.isLoading)
   const unread = asked.some((each) => each.isError)
   const choices: readonly (readonly [string, string, BankProposal])[] = [

@@ -348,6 +348,23 @@ describe('money that came in', () => {
       ['payables', false],
       ['recorded', false],
     ])
+    // Booked with another amount: it counts where the bank names its partner.
+    const before = {
+      recorded: [{ ...paid, amountCents: -50_000 }],
+      payables: [other(10_000)],
+    }
+
+    expect(sure(null, before)).toEqual([['payables', true]])
+    expect(sure('Elektro-Großhandel Müller', before)).toEqual([['payables', false]])
+    // The same number, whatever each of them writes between its digits.
+    expect(
+      sure(null, {
+        payables: [payable('RG-1234', 10_000), { ...other(10_000), number: 'RG-12-34' }],
+      }),
+    ).toEqual([
+      ['payables', false],
+      ['payables', false],
+    ])
     // Two open ones, and one of the business itself, which nobody is paid for.
     expect(sure(null, { payables: [payable('RG-1234', 10_000), other(10_000)] })).toEqual([
       ['payables', false],

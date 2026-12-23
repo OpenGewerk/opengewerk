@@ -708,7 +708,12 @@ export function bankProposals(
     byName: each.partnerName !== null && sameName(transaction.name, each.partnerName),
     fits: near.includes(each),
   })
-  const claims = known.recorded.filter((each) => each.numbers.length > 0).map(claimOf)
+  // Only where the number may stand in the text: to compare the name of each for
+  // every transaction of a page would take long where thousands are booked.
+  const run = letters(`${transaction.purpose} ${transaction.name ?? ''}`)
+  const claims = known.recorded
+    .filter((each) => each.numbers.some((number) => run.includes(letters(number))))
+    .map(claimOf)
   // Of customers and suppliers alike, open or paid: "RE-7001-B" of the one is not "RE-7001" of the other.
   const numbers: readonly Numbered[] = [
     ...known.receivables.map(({ number }) => ({ number, own: true })),
