@@ -404,13 +404,12 @@ async function fileGone(tx: TenantTransaction, personId: string): Promise<boolea
 }
 
 /**
- * Whose rows can go before their year does (#347, #348): a night or a payout
- * taken out again, the lines of a month taken back. By table, the field with
- * the day it counts in.
+ * Whose rows can go before their year does (#347, #348): a night taken out
+ * again, the lines of a month taken back. By table, the field with the day it
+ * counts in. A payout taken back stays with nothing, as a record of its year.
  */
 const takenBack: Readonly<Record<string, string>> = {
   nights_away: 'night_of',
-  overtime_payouts: 'month',
   payroll_lines: 'for_month',
 }
 

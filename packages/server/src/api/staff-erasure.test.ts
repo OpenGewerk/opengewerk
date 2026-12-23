@@ -2261,7 +2261,7 @@ describe('what of the staff is due (#846)', () => {
     // Put right since, and taken out again, it goes out as a change with the next.
     await paidOut(monthsAgo(2), 30)
     expect(await offered()).toBe(false)
-    await admin.query('delete from overtime_payouts where person_id = $1', [dennis.person])
+    await paidOut(monthsAgo(2), 0)
     expect(await offered()).toBe(false)
 
     const second = await handover(monthsAgo(1))
@@ -2675,13 +2675,12 @@ describe('the file of somebody who left', () => {
     ).toBe(1)
   })
 
-  it('takes out of the log what went before it: a month taken back, a payout and a night taken out again (#348)', async () => {
+  it('takes out of the log what went before it: a month taken back and a night taken out again (#348)', async () => {
     const dennis = await kraft(false)
     // One key for each table, so that none is found under that of another.
     const keys = () => ({
       payroll_exports: newId<'person'>(),
       payroll_lines: newId<'person'>(),
-      overtime_payouts: newId<'person'>(),
       nights_away: newId<'person'>(),
     })
     const rows = { old: keys(), other: keys() }
@@ -2704,10 +2703,6 @@ describe('the file of somebody who left', () => {
         ],
       )
       await admin.query(
-        'insert into overtime_payouts (id, tenant_id, person_id, month, minutes) values ($1, $2, $3, $4, 90)',
-        [key.overtime_payouts, north, dennis.person, `${String(year)}-03-01`],
-      )
-      await admin.query(
         'insert into nights_away (id, tenant_id, person_id, night_of) values ($1, $2, $3, $4)',
         [key.nights_away, north, dennis.person, `${String(year)}-03-10`],
       )
@@ -2718,12 +2713,7 @@ describe('the file of somebody who left', () => {
       try {
         await client.query('begin')
 
-        for (const table of [
-          'payroll_lines',
-          'payroll_exports',
-          'overtime_payouts',
-          'nights_away',
-        ] as const) {
+        for (const table of ['payroll_lines', 'payroll_exports', 'nights_away'] as const) {
           await client.query(`delete from ${table} where id = $1`, [key[table]])
         }
 
@@ -2740,8 +2730,7 @@ describe('the file of somebody who left', () => {
         n: number
       }>(
         `select table_name, operation, count(*)::int as n from audit_entries
-          where table_name in ('payroll_lines', 'overtime_payouts', 'nights_away')
-            and record_id = any($1)
+          where table_name in ('payroll_lines', 'nights_away') and record_id = any($1)
             and (old_value is not null or new_value is not null)
           group by table_name, operation order by table_name, operation::text`,
         [Object.values(key)],
@@ -2756,7 +2745,7 @@ describe('the file of somebody who left', () => {
 
     const other = await said(rows.other)
 
-    const both = ['nights_away', 'overtime_payouts', 'payroll_lines'].flatMap((table) => [
+    const both = ['nights_away', 'payroll_lines'].flatMap((table) => [
       [table, 'delete'],
       [table, 'insert'],
     ])
@@ -2797,8 +2786,10 @@ describe('the file of somebody who left', () => {
       )
     }
 
+    // One of them taken back, which stays with nothing until its year goes.
     await admin.query(
-      'insert into overtime_payouts (tenant_id, person_id, month, minutes) values ($1, $2, $3, 90)',
+      `insert into overtime_payouts (tenant_id, person_id, month, minutes)
+         values ($1, $2, $3, 90), ($1, $2, $3::date + interval '1 month', 0)`,
       [north, dennis.person, month],
     )
     // Written back then: a year counts from the last thing that was written in it.
@@ -2822,7 +2813,7 @@ describe('the file of somebody who left', () => {
       ),
     ]
 
-    expect(await left()).toEqual([2, 1, 1, expect.any(Number)])
+    expect(await left()).toEqual([2, 2, 1, expect.any(Number)])
     // Each row was written with its entries: with none, the last line would prove nothing.
     expect(
       await count(
@@ -2831,7 +2822,7 @@ describe('the file of somebody who left', () => {
             and operation = 'insert' and new_value is not null`,
         [rows.map((row) => row.id)],
       ),
-    ).toBe(3)
+    ).toBe(4)
     await pass()
     await erase('staff_year', [staffYearKey(dennis.person, oldYear)]).expect(201)
     expect(await left()).toEqual([0, 0, 1, 0])

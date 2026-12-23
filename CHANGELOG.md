@@ -42,7 +42,7 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   übergebenen Monat eine Abwesenheit weg, nennt die Seite den Tag, denn die Datei für Lohn und Gehalt kann ihn im
   Kalender nicht leeren. Ein Feiertag in einer Krankheit steht dort als „Krank am Feiertag“, bei Gehalt ohne Lohnart,
   sonst hätte die Krankheit eine Lücke oder die Kanzlei sähe den Feiertag nicht. Haben zwei Personen die Seite „Lohnabrechnung“ offen, lehnt der Server ab, was eine Änderung am
-  Lohnprogramm oder an den Angaben einer Person zurücksetzen würde, auch wenn eine Anfrage erst nach der Korrektur
+  Lohnprogramm, an den Angaben einer Person oder an einer Auszahlung zurücksetzen würde, auch wenn eine Anfrage erst nach der Korrektur
   ankommt, ebenso eine Auszahlung in einen Monat, der inzwischen übergeben, zurückgenommen
   oder neu übergeben ist. Die Dateien von DATEV nennen je Lohnart nur die Stunden; hat ein Zuschlag zwei Sätze oder
   zwei steuerfreie Anteile, teilen sich zwei Zuschläge oder ein Zuschlag und die Arbeitszeit eine Lohnart oder steht die

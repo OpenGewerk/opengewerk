@@ -50,6 +50,7 @@ const open: PayrollMonth = {
       balanceMinutes: 270,
       balanceNowMinutes: 270,
       payoutMinutes: 0,
+      payoutVersion: 0,
       lines: [
         line('work', { minutes: 9_600 }),
         line('vacation', { on: '2026-11-05', minutes: 480, halfDays: 2 }),
@@ -423,7 +424,7 @@ describe('overtime', () => {
     // Read anew after it is kept, the month shows what was paid out.
     answers.set('/payroll/months/2026-11', {
       ...open,
-      people: open.people.map((each) => ({ ...each, payoutMinutes: 270 })),
+      people: open.people.map((each) => ({ ...each, payoutMinutes: 270, payoutVersion: 1 })),
     })
     await user.clear(field)
     await user.type(field, '4:30')
@@ -444,7 +445,7 @@ describe('overtime', () => {
     await waitFor(() => {
       expect(sent().map((call) => [call.path, call.body])).toEqual([
         ['/payroll/months/2026-11/people/p-1/payout', { minutes: 270, seen: 0, exportedAt: null }],
-        ['/payroll/months/2026-11/people/p-1/payout', { minutes: 0, seen: 270, exportedAt: null }],
+        ['/payroll/months/2026-11/people/p-1/payout', { minutes: 0, seen: 1, exportedAt: null }],
       ])
     })
     await waitFor(() => {
@@ -531,7 +532,7 @@ describe('overtime', () => {
 
     answers.set('/payroll/months/2026-11', {
       ...open,
-      people: open.people.map((each) => ({ ...each, payoutMinutes: minutes })),
+      people: open.people.map((each) => ({ ...each, payoutMinutes: minutes, payoutVersion: 1 })),
     })
     lost = true
     await enter('4:30')
@@ -541,7 +542,7 @@ describe('overtime', () => {
     await enter('5:00')
     expect(sent().map((call) => call.body)).toEqual([
       { minutes: 270, seen: 0, exportedAt: null },
-      { minutes: 300, seen: minutes, exportedAt: null },
+      { minutes: 300, seen: 1, exportedAt: null },
     ])
   })
 
@@ -691,7 +692,7 @@ describe('overtime', () => {
     answers.set('/payroll/months/2026-11', {
       ...open,
       exported: { at: '2026-12-02T09:00:00Z', last: false, payable: true, files: [] },
-      people: open.people.map((each) => ({ ...each, payoutMinutes: 90 })),
+      people: open.people.map((each) => ({ ...each, payoutMinutes: 90, payoutVersion: 3 })),
     })
     shown(<PayrollPanel month="2026-11" />)
 
@@ -705,7 +706,7 @@ describe('overtime', () => {
       expect(sent().map((call) => [call.path, call.body])).toEqual([
         [
           '/payroll/months/2026-11/people/p-1/payout',
-          { minutes: 60, seen: 90, exportedAt: '2026-12-02T09:00:00Z' },
+          { minutes: 60, seen: 3, exportedAt: '2026-12-02T09:00:00Z' },
         ],
       ])
     })
@@ -714,7 +715,12 @@ describe('overtime', () => {
   it('can still be taken back of somebody who has no account of time any more', async () => {
     answers.set('/payroll/months/2026-11', {
       ...open,
-      people: open.people.map((each) => ({ ...each, balanceMinutes: null, payoutMinutes: 90 })),
+      people: open.people.map((each) => ({
+        ...each,
+        balanceMinutes: null,
+        payoutMinutes: 90,
+        payoutVersion: 3,
+      })),
     })
     shown(<PayrollPanel month="2026-11" />)
 
@@ -724,7 +730,7 @@ describe('overtime', () => {
     expect(screen.getByText(/Ein Zeitkonto gibt es hier nicht mehr/)).toBeTruthy()
     await user.click(screen.getByRole('button', { name: 'Übernehmen' }))
     await waitFor(() => {
-      expect(sent().map((call) => call.body)).toEqual([{ minutes: 0, seen: 90, exportedAt: null }])
+      expect(sent().map((call) => call.body)).toEqual([{ minutes: 0, seen: 3, exportedAt: null }])
     })
   })
 
@@ -805,7 +811,7 @@ describe('overtime', () => {
   it('names the payout it showed, so that one set meanwhile is not set over', async () => {
     answers.set('/payroll/months/2026-11', {
       ...open,
-      people: open.people.map((each) => ({ ...each, payoutMinutes: 90 })),
+      people: open.people.map((each) => ({ ...each, payoutMinutes: 90, payoutVersion: 3 })),
     })
     shown(<PayrollPanel month="2026-11" />)
 
@@ -816,21 +822,19 @@ describe('overtime', () => {
     await user.type(field, '2')
     await user.click(screen.getByRole('button', { name: 'Übernehmen' }))
     await waitFor(() => {
-      expect(sent().map((call) => call.body)).toEqual([
-        { minutes: 120, seen: 90, exportedAt: null },
-      ])
+      expect(sent().map((call) => call.body)).toEqual([{ minutes: 120, seen: 3, exportedAt: null }])
     })
   })
 
   it('shows one set meanwhile instead of what is typed, and goes by it from then on', async () => {
-    const set = (payoutMinutes: number) => {
+    const set = (payoutMinutes: number, payoutVersion: number) => {
       answers.set('/payroll/months/2026-11', {
         ...open,
-        people: open.people.map((each) => ({ ...each, payoutMinutes })),
+        people: open.people.map((each) => ({ ...each, payoutMinutes, payoutVersion })),
       })
     }
 
-    set(90)
+    set(90, 1)
     shown(<PayrollPanel month="2026-11" />)
 
     const user = userEvent.setup()
@@ -839,7 +843,7 @@ describe('overtime', () => {
     await user.clear(field)
     await user.type(field, '2')
     // Read anew, as on the way back to the window.
-    set(45)
+    set(45, 2)
     await act(() => client.invalidateQueries())
     await waitFor(() => {
       expect(field).toHaveProperty('value', '0:45')
@@ -848,14 +852,12 @@ describe('overtime', () => {
     await user.type(field, '3')
     await user.click(screen.getByRole('button', { name: 'Übernehmen' }))
     await waitFor(() => {
-      expect(sent().map((call) => call.body)).toEqual([
-        { minutes: 180, seen: 45, exportedAt: null },
-      ])
+      expect(sent().map((call) => call.body)).toEqual([{ minutes: 180, seen: 2, exportedAt: null }])
     })
   })
 
   it('drops what was typed into a month handed over meanwhile, which it was not meant for', async () => {
-    const people = open.people.map((each) => ({ ...each, payoutMinutes: 90 }))
+    const people = open.people.map((each) => ({ ...each, payoutMinutes: 90, payoutVersion: 3 }))
 
     answers.set('/payroll/months/2026-11', { ...open, people })
     shown(<PayrollPanel month="2026-11" />)
@@ -899,7 +901,7 @@ describe('overtime', () => {
     await user.click(screen.getByRole('button', { name: 'Übernehmen' }))
     await waitFor(() => {
       expect(sent().map((call) => call.body)).toEqual([
-        { minutes: 180, seen: 90, exportedAt: '2026-12-03T09:00:00Z' },
+        { minutes: 180, seen: 3, exportedAt: '2026-12-03T09:00:00Z' },
       ])
     })
   })

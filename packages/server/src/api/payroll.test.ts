@@ -233,6 +233,9 @@ describe('the numbers of the payroll', () => {
     await call('put', '/payroll/settings', 204, { ...before, seen: 2 }, owner)
     // Put back to what it was, and only now the first one comes once more.
     await call('put', '/payroll/settings', 422, { ...theirs, seen }, owner)
+    // Kept as it stands, one sent before that on the same counts for no more either.
+    await call('put', '/payroll/settings', 204, { ...before, seen: 3 }, owner)
+    await call('put', '/payroll/settings', 422, { ...theirs, seen: 3 }, owner)
     expect(await call('get', '/payroll/settings', 200)).toMatchObject({ settings: before })
   })
 
@@ -252,11 +255,14 @@ describe('the numbers of the payroll', () => {
     )
     await call('put', path, 422, { businessIsFirstWorkplace: false, seen: 1 })
     await call('put', path, 422, { personnelNumber: 7, seen: null })
+    // Kept as it stands, one sent before that on the same counts for no more either.
+    await call('put', path, 204, { salaried: false, seen: 2 })
+    await call('put', path, 422, { salaried: true, seen: 2 })
     expect(await entered()).toMatchObject({
       personnelNumber: null,
       salaried: false,
       businessIsFirstWorkplace: true,
-      version: 2,
+      version: 3,
     })
   })
 
@@ -312,9 +318,9 @@ describe('a month', () => {
     await call('put', payout, 422, { minutes: 241, seen: 0, exportedAt: null })
     await call('put', payout, 204, { minutes: 240, seen: 0, exportedAt: null })
     // Set again it replaces the first, and does not add to it.
-    await call('put', payout, 204, { minutes: 180, seen: 240, exportedAt: null })
+    await call('put', payout, 204, { minutes: 180, seen: 1, exportedAt: null })
     // A page that showed what was before is not set over what was set meanwhile, nor one that says nothing.
-    for (const seen of [240, undefined]) {
+    for (const seen of [1, undefined]) {
       expect(
         sentence(await call('put', payout, 422, { minutes: 120, seen, exportedAt: null })),
       ).toBe('Die Auszahlung wurde inzwischen geändert. Bitte prüfen und noch einmal eintragen.')
