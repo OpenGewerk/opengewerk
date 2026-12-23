@@ -143,68 +143,136 @@ export const batchPurpose = 'Sammelbuchung'
 
 const letters = (text: string): string => text.toUpperCase().replace(/[^\p{L}\p{N}]/gu, '')
 
+const startsWithDigit = /^\p{N}/u
+
 /** A day, "20.11.2026" or "20.11.", and a discount, "3%": nothing a number goes on with. */
 const dayOrShare = /(?:\p{N}{1,2}\.\s?\p{N}{1,2}\.|\p{N}+(?:[.,]\p{N}+)?\s?%)/uy
 
 /** With a space on both sides it is a dash. */
-const hyphen = /(?:-\s?|\s-)(?=\p{N})/uy
-
-function standsAt(pattern: RegExp, text: string, at: number): boolean {
-  pattern.lastIndex = at
-
-  return pattern.test(text)
-}
-
-/** A number looked for as a whole, and what it begins with: that is compared sooner than a pattern. */
-interface Whole {
-  readonly begin: string
-  readonly pattern: RegExp
-}
-
-/** Those of some numbers that may stand behind a hyphen by themselves. */
-const wholeOnes = (numbers: readonly string[]): readonly Whole[] =>
-  numbers
-    .filter((number) => /^\p{N}/u.test(letters(number)))
-    .map((number) => ({
-      begin: letters(number).slice(0, 4),
-      pattern: new RegExp(`${written(number, [])}(?!\\p{N})`, 'uy'),
-    }))
+const hyphen = /^(?:-\s?|\s-)$/u
 
 /**
- * Whether a longer number goes on where one ends: with a hyphen and a digit,
- * also where the bank broke its line beside the hyphen. Neither a day, nor a
- * share, nor another of the numbers looked for goes on with this one, unless
- * that one goes on itself: "10042-10043-1" names neither of the two. Looked
- * at where one is found, and not in the pattern of each: a batch may name
- * dozens, and all of them in the pattern of each took seconds.
+ * The text of a bank by its letters and digits, the signs a number is looked
+ * for by. Compared one after the other, and not with a pattern for each number:
+ * a page may ask for hundreds of them in fifty texts, and with patterns a few
+ * numbers made for it kept the server busy for seconds.
  */
-function goesOn(text: string, end: number, others: readonly Whole[]): boolean {
-  const ends = new Set([end])
+interface Said {
+  readonly text: string
+  /** The signs alone. */
+  readonly run: string
+  /** Where in the text each sign stands. */
+  readonly at: readonly number[]
+  /** What stands between each sign and the one before. */
+  readonly before: readonly string[]
+  /** From which sign on there are never more than two others between, as where a bank breaks its lines. */
+  readonly since: readonly number[]
+}
 
-  // Grows while it is walked: by where each of the others ends that stands there.
-  for (const at of ends) {
-    if (!standsAt(hyphen, text, at)) {
-      return false
-    }
+function saidIn(written: string): Said {
+  const text = written.toUpperCase()
+  const [at, before, since]: [number[], string[], number[]] = [[], [], []]
+  let run = ''
+  let place = 0
+  let between = ''
 
-    const next = hyphen.lastIndex
+  for (const sign of text) {
+    if (letters(sign) === '') {
+      between += sign
+    } else {
+      since.push([...between].length > 2 ? run.length : (since.at(-1) ?? 0))
+      at.push(place)
+      before.push(between)
 
-    if (standsAt(dayOrShare, text, next)) {
-      return false
-    }
-
-    // Room for four signs with all that may stand between them.
-    const begin = letters(text.slice(next, next + 20))
-
-    for (const other of others) {
-      if (begin.startsWith(other.begin) && standsAt(other.pattern, text, next)) {
-        ends.add(other.pattern.lastIndex)
+      // One beyond the first plane of Unicode counts as two, here as in the string.
+      if (sign.length > 1) {
+        since.push(since.at(-1) ?? 0)
+        at.push(place + 1)
+        before.push('')
       }
+
+      run += sign
+      between = ''
+    }
+
+    place += sign.length
+  }
+
+  return { text, run, at, before, since }
+}
+
+/** What stands where a number was taken out: no sign, so that none begins or ends inside it. */
+const taken = ' '
+
+/** Whether a number stands at a sign, and is neither the beginning nor the end of a longer one. */
+function standsAt({ run, before, since }: Said, start: number, number: string): boolean {
+  const end = start + number.length
+  const joined = (place: number) => before[place] === '' && run[place - 1] !== taken
+
+  return (
+    run.startsWith(number, start) &&
+    (since[end - 1] ?? end) <= start &&
+    !(start > 0 && joined(start) && startsWithDigit.test(number)) &&
+    !(joined(end) && startsWithDigit.test(run.slice(end, end + 2)))
+  )
+}
+
+/** Each sign a number stands at. */
+function* placesOf(said: Said, number: string): Generator<number> {
+  for (
+    let start = said.run.indexOf(number);
+    start >= 0;
+    start = said.run.indexOf(number, start + 1)
+  ) {
+    if (standsAt(said, start, number)) {
+      yield start
+    }
+  }
+}
+
+/**
+ * The signs of a text a number goes on with that ends before them: a digit
+ * behind a hyphen, also where the bank broke its line beside the hyphen.
+ * Neither a day, nor a share, nor another of the numbers looked for goes on
+ * with the one before, unless that one goes on itself: "10042-10043-1" names
+ * neither of the two.
+ */
+function onwardIn(said: Said, others: readonly string[]): ReadonlySet<number> {
+  const onward = new Set<number>()
+
+  for (let next = said.run.length - 1; next > 0; next -= 1) {
+    if (
+      !hyphen.test(said.before[next] ?? '') ||
+      !startsWithDigit.test(said.run.slice(next, next + 2))
+    ) {
+      continue
+    }
+
+    dayOrShare.lastIndex = said.at[next] ?? 0
+
+    if (
+      !dayOrShare.test(said.text) &&
+      !others.some((other) => standsAt(said, next, other) && !onward.has(next + other.length))
+    ) {
+      onward.add(next)
     }
   }
 
-  return true
+  return onward
 }
+
+function isNamed(said: Said, number: string, onward: ReadonlySet<number>): boolean {
+  for (const start of placesOf(said, number)) {
+    if (!onward.has(start + number.length)) {
+      return true
+    }
+  }
+
+  return false
+}
+
+/** Three digits stand in half the texts of a bank. */
+const mayBeNamed = (signs: string): boolean => signs.length >= 4
 
 /**
  * Whether a text names a number: all of its letters and digits in order, with
@@ -214,65 +282,43 @@ function goesOn(text: string, end: number, others: readonly Whole[]): boolean {
  * unless what follows is one of the `others`, which is there by itself.
  */
 export function namesNumber(text: string, number: string, others: readonly string[] = []): boolean {
-  return mayBeNamed(number) && isNamed(text.toUpperCase(), number, wholeOnes(others))
+  const said = saidIn(text)
+  const signs = letters(number)
+
+  return mayBeNamed(signs) && isNamed(said, signs, onwardIn(said, others.map(letters)))
 }
-
-function isNamed(text: string, number: string, others: readonly Whole[]): boolean {
-  const pattern = new RegExp(`${written(number, [])}(?!\\p{N})`, 'gu')
-
-  for (let found = pattern.exec(text); found !== null; found = pattern.exec(text)) {
-    if (!goesOn(text, pattern.lastIndex, others)) {
-      return true
-    }
-
-    // Another may begin inside this one: "111-1" stands in "1 111-1" twice.
-    const [sign = ' '] = found[0]
-
-    pattern.lastIndex = found.index + sign.length
-  }
-
-  return false
-}
-
-/** Three digits stand in half the texts of a bank. */
-const mayBeNamed = (number: string): boolean => letters(number).length >= 4
 
 /**
- * A number as a bank may write it. Where another one ends inside it, only
- * what the number has there or nothing: "RG88123A" is RG-88123A, and in
- * "RG-88123 A" the RG-88123 may be meant.
+ * A text without a number, wherever that stands. Where one of the others ends
+ * inside it, only with what the number has there or nothing: "RG88123A" is
+ * RG-88123A, and in "RG-88123 A" the RG-88123 may be meant.
  */
-function written(number: string, others: readonly string[]): string {
-  const own = letters(number)
+function without(said: Said, number: string, signs: string, others: readonly string[]): Said {
+  const own = saidIn(number).before
   const ends = new Set(
-    others.map(letters).flatMap((other) => {
-      const at = other === '' ? -1 : own.indexOf(other)
+    others.flatMap((other) => {
+      const at = signs.indexOf(other)
 
       return at < 0 ? [] : [at + other.length]
     }),
   )
-  let way = /^\p{N}/u.test(own) ? '(?<![\\p{L}\\p{N}])' : ''
-  let place = 0
-  let between = ''
+  let { run } = said
+  let behind = 0
 
-  for (const sign of number.toUpperCase()) {
-    if (letters(sign) === '') {
-      between += sign
-      continue
+  for (const start of placesOf(said, signs)) {
+    const asWritten = [...ends].every((end) => {
+      const between = said.before[start + end]
+
+      return end === signs.length || between === '' || between === own[end]
+    })
+
+    if (asWritten && start >= behind) {
+      behind = start + signs.length
+      run = run.slice(0, start) + taken.repeat(signs.length) + run.slice(behind)
     }
-
-    if (place > 0) {
-      way += ends.has(place)
-        ? `(?:${between.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')})?`
-        : '[^\\p{L}\\p{N}]{0,2}'
-    }
-
-    way += sign
-    place += sign.length
-    between = ''
   }
 
-  return way
+  return { ...said, run }
 }
 
 /** The number of an invoice, and whose series it is of: of the business itself, or of a supplier. */
@@ -283,9 +329,11 @@ interface Numbered {
 
 /** Whether a number is another one with a word before it: RE-2026-0042 for 2026-0042, and not RA-1234 for A-1234. */
 function isWithWord(longer: string, number: string): boolean {
-  const [word = ''] = /^\p{L}*/u.exec(letters(longer)) ?? []
-
-  return word !== '' && letters(longer) === word + letters(number)
+  return (
+    longer.endsWith(number) &&
+    /^\p{L}+$/u.test(longer.slice(0, -number.length)) &&
+    !/^\p{L}/u.test(number)
+  )
 }
 
 /**
@@ -304,46 +352,45 @@ function meantIn(
   wanted: readonly Numbered[],
   known: readonly Numbered[],
 ): ReadonlySet<string> {
-  let rest = text.toUpperCase()
-  const meant = new Set<string>()
-  // Every open item for each transaction of a page: a number whose letters do
+  let rest = saidIn(text)
+  // Every open item for each transaction of a page: a number whose signs do
   // not even stand there one after the other needs no closer look.
-  const run = letters(text)
-  const there = (each: Numbered) => run.includes(letters(each.number)) && mayBeNamed(each.number)
-  const asked = wanted.filter(there)
+  const there = (some: readonly Numbered[]) =>
+    some
+      .map((each) => ({ ...each, signs: letters(each.number) }))
+      .filter(({ signs }) => mayBeNamed(signs) && rest.run.includes(signs))
+  const asked = there(wanted)
   const near = [
     ...asked,
-    ...known
-      .filter(there)
-      .filter(
-        (each) =>
-          !asked.some(({ number, own }) => own !== each.own && isWithWord(each.number, number)),
-      ),
+    ...there(known).filter(
+      (each) => !asked.some(({ signs, own }) => own !== each.own && isWithWord(each.signs, signs)),
+    ),
   ]
-  const numbersOfThem = (some: readonly Numbered[]) => [...new Set(some.map((each) => each.number))]
-  const longestFirst = numbersOfThem(near).toSorted(
-    (one, other) => letters(other).length - letters(one).length,
-  )
   // Behind a hyphen only one of the same side stands by itself: what a customer
   // adds to their number may be the one of a supplier by chance.
   const sides = new Set(asked.map((each) => each.own))
-  const others = wholeOnes(numbersOfThem(near.filter((each) => sides.has(each.own))))
+  const beside = near.filter((each) => sides.has(each.own)).map((each) => each.signs)
+  const onward = onwardIn(rest, [...new Set(beside)])
+  const longestFirst = new Map(
+    near
+      .toSorted((one, other) => other.signs.length - one.signs.length)
+      .map((each) => [each.number, each.signs]),
+  )
+  const all = [...new Set(longestFirst.values())]
+  const meant = new Set<string>()
 
-  for (const number of longestFirst) {
-    // Two of the same letters, RE-1-23 and RE-12-3, nothing tells apart here.
-    const twin = [...meant].some((each) => letters(each) === letters(number))
-
-    if (twin || isNamed(rest, number, others)) {
-      meant.add(number)
+  for (const [number, signs] of longestFirst) {
+    if (isNamed(rest, signs, onward)) {
+      meant.add(signs)
     }
 
-    // Taken out where it stands, also before a word the bank wrote right behind it, and also
-    // where a longer one goes on: "RG-88123A-4711" is neither RG-88123A nor RG-88123. More
-    // between than a bank breaks a number with, so that none grows together here.
-    rest = rest.replace(new RegExp(`${written(number, longestFirst)}(?!\\p{N})`, 'gu'), '    ')
+    // Also before a word the bank wrote right behind it, and also where a longer one goes on:
+    // "RG-88123A-4711" is neither RG-88123A nor RG-88123.
+    rest = without(rest, number, signs, all)
   }
 
-  return new Set(asked.map((each) => each.number).filter((number) => meant.has(number)))
+  // Two of the same letters, RE-1-23 and RE-12-3, nothing tells apart here: both, then.
+  return new Set(asked.filter(({ signs }) => meant.has(signs)).map((each) => each.number))
 }
 
 const fillers = new Set([

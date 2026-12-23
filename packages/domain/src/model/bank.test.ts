@@ -84,6 +84,10 @@ describe('a number in the text of a bank', () => {
 
     expect(namesNumber('RE-2026-0042 20.11.2026', 'RE-2026-0042')).toBe(true)
     expect(namesNumber('RE-2026-0042 - 20.11.2026', 'RE-2026-0042')).toBe(true)
+    // With a space on both sides it is a dash, and three signs are no break of a line.
+    expect(namesNumber('RE-2026-0042 - 4711', 'RE-2026-0042')).toBe(true)
+    expect(namesNumber('RE-2026, 0042', 'RE-2026-0042')).toBe(true)
+    expect(namesNumber('RE-2026 / 0042', 'RE-2026-0042')).toBe(false)
     // A day or a discount behind a hyphen is no part of a number.
     for (const text of [
       'RE-2026-0042- 20.11.2026',
@@ -403,6 +407,30 @@ describe('money that came in', () => {
     ).toBe(false)
   })
 
+  it('looks behind a hyphen also where the longer number stands there', () => {
+    const named = (text: string, known: Partial<Parameters<typeof bankProposals>[1]>) =>
+      bankProposals(came(10_000, text), { ...nothing, ...known }).flatMap((each) =>
+        each.kind === 'receivables' && each.reason.includes('Verwendungszweck')
+          ? each.shares.map((share) => share.number)
+          : [],
+      )
+    const both = { receivables: [receivable('10042', 10_000), receivable('100431', 20_000)] }
+
+    expect(named('10042-100431', both)).toEqual(['10042'])
+    // The longer one goes on, and is another number then: neither is named.
+    expect(named('10042-100431-1', both)).toEqual([])
+    // The number of a supplier, by chance, longer or not.
+    for (const number of ['1017', '101788']) {
+      const known = {
+        receivables: [receivable('10042', 10_000)],
+        payables: [payable(number, 10_000, { creditNote: true })],
+      }
+
+      expect([number, named(`10042-${number}`, known)]).toEqual([number, []])
+      expect([number, named(`10042 ${number}`, known)]).toEqual([number, ['10042']])
+    }
+  })
+
   it('takes two suppliers of the same name for two', () => {
     const payables = (second: string) => [
       payable('RG-88123', 10_000),
@@ -523,6 +551,24 @@ describe('money that came in', () => {
     })
 
     expect(all?.kind === 'receivables' ? all.shares : []).toHaveLength(200)
+
+    // Made to be slow: the same digits in many writings or lengths, and a text that never ends.
+    const writings = Array.from(
+      { length: 64 },
+      (_, index) =>
+        `1${[...'111111'].map((sign, place) => ((index >> place) & 1 ? `/${sign}` : sign)).join('')}1`,
+    )
+    const lengths = Array.from({ length: 57 }, (_, index) => '1'.repeat(4 + index))
+
+    for (const text of [`${'1111-'.repeat(199)}2`, '1'.repeat(1_000), '1 '.repeat(500)]) {
+      for (const numbers of [writings, lengths]) {
+        bankProposals(came(-700_000, text), {
+          ...nothing,
+          payables: numbers.map((number) => payable(number, 10_000)),
+        })
+      }
+    }
+
     // A page has fifty of them and reckons them in one go, while the server answers nobody.
   }, 2_000)
 

@@ -840,8 +840,16 @@ describe('who may', () => {
     cleanup()
     calls = []
     signedInAs(['payment.read'])
-    shown()
-    await screen.findByText(/wer das Journal ansehen darf/)
+
+    const queries = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+
+    shown(queries)
+    // Until the rights are known nobody has any, and the screen says the same.
+    await waitFor(() => {
+      expect(queries.getQueryCache().findAll({ status: 'success' }).length).toBeGreaterThan(1)
+    })
+    await act(() => new Promise((done) => setTimeout(done, 20)))
+    expect(screen.getByText(/wer das Journal ansehen darf/)).toBeTruthy()
     expect(calls.filter((call) => call.path.startsWith('/bank'))).toEqual([])
   })
 })
