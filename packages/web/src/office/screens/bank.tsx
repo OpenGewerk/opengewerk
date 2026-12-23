@@ -239,7 +239,10 @@ export function BankScreen() {
             <Problem text={refused.text} />
           )}
           {view.transactions.length === 0 ? (
-            <Empty>Alles gebucht. Offen ist kein Umsatz mehr.</Empty>
+            // Empty behind the first page is only what was kept of it, until it is read.
+            <Empty>
+              {page > 0 ? 'Wird geladen.' : 'Alles gebucht. Offen ist kein Umsatz mehr.'}
+            </Empty>
           ) : (
             <Panel title="Umsätze">
               <ul className="m-0 flex list-none flex-col p-0">
