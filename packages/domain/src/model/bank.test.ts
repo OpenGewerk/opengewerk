@@ -577,6 +577,19 @@ describe('money that came in', () => {
     expect(named(20_000, 'RG-88123A')).toEqual(['RG-88123A'])
     expect(named(20_000, 'RG-88123')).toEqual(['RG-88123'])
     expect(named(20_000, 'RG-88123A und RG-88123').toSorted()).toEqual(['RG-88123', 'RG-88123A'])
+    // Also where the shorter one stands in it twice, and only the second time ends before the "A".
+    expect(
+      bankProposals(came(-20_000, '1234-1234 A'), {
+        ...nothing,
+        payables: [
+          payable('1234', 20_000),
+          payable('1234-1234A', 20_000, { supplierId: 's-2', supplierName: 'Kabel Süd' }),
+        ],
+      })
+        .flatMap((each) => (each.kind === 'payables' ? each.payments : []))
+        .map((one) => one.number)
+        .toSorted(),
+    ).toEqual(['1234', '1234-1234A'])
   })
 
   it('means both of two numbers of digits alone, however the bank breaks the hyphen between', () => {
@@ -637,6 +650,21 @@ describe('money that came in', () => {
     // On account, by the name alone.
     expect(told('Sammelbuchung: Danke; Danke', {}, 'Thomas Berg')).toEqual(asks)
     expect(told('RE-2026-0042; Danke', one)).toEqual([[true, fits]])
+    // Two parts of one invoice are one all the same.
+    expect(
+      bankProposals(came(10_000, 'Sammelbuchung: RE-2026-0042; Danke'), {
+        ...nothing,
+        recorded: [
+          recorded('p-1', { ...one, amountCents: 6_000 }),
+          recorded('p-2', { ...one, amountCents: 4_000 }),
+        ],
+      }).map((each) => [each.exact, each.reason]),
+    ).toEqual([
+      [
+        false,
+        'Schon gebucht in 2 Buchungen, Betrag und Tag passen, aber es ist eine Sammelbuchung, bitte prüfen',
+      ],
+    ])
     // It stays before what would book the money anew, and before cash.
     expect(
       bankProposals(came(10_000, 'Sammelbuchung: RE-2026-0042; RE-2026-0043', 'Thomas Berg'), {
@@ -1148,7 +1176,7 @@ describe('what is booked already', () => {
     expect(reasons('RG-88121A')).toEqual([[false, 'Nur der Betrag passt, bitte prüfen']])
   })
 
-  it('is found where one transfer paid what was booked one by one', () => {
+  describe('one by one and paid in one transfer', () => {
     const part = (id: string, amountCents: number, change: Partial<RecordedOnBank> = {}) =>
       recorded(id, {
         kind: 'incoming_payment',
@@ -1168,160 +1196,203 @@ describe('what is booked already', () => {
         each.exact,
         each.kind === 'recorded' ? each.reason : '',
       ])
-    const [one, two] = [
-      part('p-1', 6_000, { label: 'RG-1001, Kabel Nord GmbH' }),
-      part('p-2', 4_000, { label: 'RG-1002, Kabel Nord GmbH' }),
-    ]
+    const [one, two] = [part('p-1', 6_000), part('p-2', 4_000)]
     const cash = ['account', true, '']
-    const both = ['p-1+p-2', true, 'Schon gebucht in 2 Buchungen, Betrag und Tag passen']
-
-    expect(found('RG-1001, RG-1002', null, one, two)).toEqual([both, cash])
-
-    // Each of them by its name, and the same one once.
-    for (const [parts, label] of [
-      [[one, two], 'RG-1001, Kabel Nord GmbH; RG-1002, Kabel Nord GmbH'],
-      [[part('p-1', 6_000), part('p-2', 4_000)], 'Familie Berg'],
-    ] as const) {
-      expect(
-        bankProposals(came(-10_000, 'RG-1001, RG-1002'), { ...nothing, recorded: parts }),
-      ).toMatchObject([{ recorded: { label } }])
-    }
-
-    expect(found('Sammelüberweisung', 'Kabel Nord', one, two)).toEqual([both, cash])
-    expect(found('Sammelüberweisung', null, one, two)).toEqual([
-      cash,
-      ['p-1+p-2', false, 'Schon gebucht in 2 Buchungen, nur Betrag und Tag passen, bitte prüfen'],
-    ])
-    // Of more than those the ones the bank names, else the ones of one day, else all.
-    const three = part('p-3', 4_000, { on: day('2026-11-19') })
-
-    expect(found('RG-1001 und RG-1003', null, one, two, three)[0]?.[0]).toBe('p-1+p-3')
-    expect(found('Rechnungen', 'Kabel Nord', one, two, three)[0]?.[0]).toBe('p-1+p-2')
-    expect(
-      found('Rechnungen', 'Kabel Nord', part('p-1', 3_000), part('p-2', 3_000), three)[0]?.[0],
-    ).toBe('p-1+p-2+p-3')
-    // The bank names one that is booked and one that is open still: another
-    // booking with the amount of that is not what it paid.
-    const partly =
-      'Schon gebucht in 2 Buchungen, Betrag und Tag passen, aber die Bank nennt nicht alle davon, bitte prüfen'
-
-    expect(found('RG-1001 und RG-1009', 'Kabel Nord', one, two)[0]).toEqual([
-      'p-1+p-2',
-      false,
-      partly,
-    ])
-    expect(found('RG-1001', null, one, part('p-2', 4_000, { numbers: [] }))[0]).toEqual([
-      'p-1+p-2',
-      false,
-      partly,
-    ])
-
-    // Two on account, and the bank names an invoice of the same partner that was booked with less.
-    const accounts = [part('p-2', 6_000, { numbers: [] }), part('p-3', 4_000, { numbers: [] })]
-    const less = part('p-1', 5_000, { on: day('2026-11-19') })
-
-    expect(found('RG-1001', 'Kabel Nord', less, ...accounts)[0]).toEqual(['p-2+p-3', false, partly])
-    expect(found('Rechnungen', 'Kabel Nord', less, ...accounts)[0]?.slice(0, 2)).toEqual([
-      'p-2+p-3',
-      true,
-    ])
-
-    // Of two pairs that fit the one of the day of the bank, else none for certain.
-    const pair = (first: string, last: string, on: string) => [
-      part(first, 6_000, { on: day(on) }),
-      part(last, 4_000, { on: day(on) }),
-    ]
-    const pairs = (...days: readonly [string, string]) =>
-      found(
-        'Rechnungen',
-        'Kabel Nord',
-        ...pair('p-1', 'p-2', days[0]),
-        ...pair('p-3', 'p-4', days[1]),
-      )
-        .filter(([, , reason]) => reason !== '')
-        .map((each) => each.slice(0, 2))
-
-    expect(pairs('2026-11-16', '2026-11-20')).toEqual([
-      ['p-3+p-4', true],
-      ['p-1+p-2', false],
-    ])
-    expect(pairs('2026-11-16', '2026-11-17')).toEqual([
-      ['p-1+p-2', false],
-      ['p-3+p-4', false],
-    ])
-    // Both recorded anew by a cancellation, days after the money moved.
-    const anew = { on: day('2026-12-04'), from: day('2026-11-18') }
-
-    expect(
-      found('', 'Kabel Nord', part('p-1', 6_000, anew), part('p-2', 4_000, anew))[0]?.slice(0, 1),
-    ).toEqual(['p-1+p-2'])
-    expect(found('', 'Kabel Nord', part('p-1', 6_000, anew), part('p-2', 4_000))[0]?.[2]).toBe(
-      'Schon gebucht in 2 Buchungen, Betrag passt, durch ein Storno neu erfasst',
-    )
-    // Where the bank names the invoice of one, the day makes none of another sure.
-    const named = part('p-0', 10_000, { on: day('2026-11-18'), numbers: ['RG-1001'] })
+    const fits = 'Schon gebucht in 2 Buchungen, Betrag und Tag passen'
+    const partly = `${fits}, aber die Bank nennt nicht alle davon, bitte prüfen`
     const onAccount = { numbers: [] }
 
-    for (const others of [
-      [part('p-1', 10_000, onAccount)],
-      [part('p-1', 6_000, onAccount), part('p-2', 4_000, onAccount)],
-      [part('p-1', 10_000, { ...onAccount, partner: null, partnerName: null })],
-    ]) {
+    it('is found for certain where the bank names each of them, and nothing else is', () => {
+      expect(found('RG-1001, RG-1002', null, one, two)).toEqual([['p-1+p-2', true, fits], cash])
       expect(
-        found('RG-1001', 'Kabel Nord', named, ...others)
-          .map(([id, exact]) => [id, exact])
-          .filter(([id]) => id !== 'account'),
-      ).toEqual([
-        ['p-0', true],
-        [others.map(({ id }) => id).join('+'), false],
+        found('RG-1001, RG-1003', null, one, two, part('p-3', 4_000)).map((each) => each[0]),
+      ).toEqual(['p-1+p-3', 'account'])
+    })
+
+    it('says what each of them is, and the same once', () => {
+      for (const [labels, label] of [
+        [
+          ['RG-1001, Kabel Nord GmbH', 'RG-1002, Kabel Nord GmbH'],
+          'RG-1001, Kabel Nord GmbH; RG-1002, Kabel Nord GmbH',
+        ],
+        [['Familie Berg', 'Familie Berg'], 'Familie Berg'],
+      ] as const) {
+        expect(
+          bankProposals(came(-10_000, 'RG-1001, RG-1002'), {
+            ...nothing,
+            recorded: [
+              part('p-1', 6_000, { label: labels[0] }),
+              part('p-2', 4_000, { label: labels[1] }),
+            ],
+          }),
+        ).toMatchObject([{ recorded: { label } }])
+      }
+    })
+
+    it('stands first, and asks for a look, where the bank does not name each of them', () => {
+      for (const [purpose, ...parts] of [
+        ['Sammelüberweisung', one, two],
+        // One that is booked and one that is open still: another booking with
+        // the amount of that is not what the bank paid.
+        ['RG-1001 und RG-1009', one, two],
+        ['RG-1001', one, part('p-2', 4_000, onAccount)],
+        // An invoice of the same partner that was booked with less.
+        [
+          'RG-1003',
+          part('p-1', 6_000, onAccount),
+          part('p-2', 4_000, onAccount),
+          part('p-3', 5_000),
+        ],
+      ] as const) {
+        expect(found(purpose, 'Kabel Nord', ...parts)).toEqual([['p-1+p-2', false, partly], cash])
+      }
+
+      expect(found('Sammelüberweisung', null, one, two)).toEqual([
+        cash,
+        ['p-1+p-2', false, 'Schon gebucht in 2 Buchungen, nur Betrag und Tag passen, bitte prüfen'],
       ])
-    }
+    })
 
-    // One booking of the whole amount may be it as well.
-    expect(found('Rechnungen', 'Kabel Nord', one, two, part('p-4', 10_000))).toEqual([
-      ['p-4', false, 'Schon gebucht, Betrag und Tag passen, aber bei mehreren, bitte prüfen'],
-      [
-        'p-1+p-2',
-        false,
-        'Schon gebucht in 2 Buchungen, Betrag und Tag passen, aber bei mehreren, bitte prüfen',
-      ],
-      cash,
-    ])
+    it('is found beside whatever else is booked with the same partner', () => {
+      const other = day('2026-11-19')
 
-    // Not to the cent, of two suppliers, the other way, or of another week.
-    for (const other of [
-      part('p-2', 4_001),
-      part('p-2', 4_000, { partner: 's-2' }),
-      part('p-2', -4_000),
-      part('p-2', 4_000, { on: day('2026-11-02') }),
-      part('p-2', 4_000, { kind: 'refund' }),
-    ]) {
-      expect(found('RG-1001, RG-1002', 'Kabel Nord', one, other)).toEqual([cash])
-    }
+      for (const [pair, beside] of [
+        [[one, two], part('p-3', 14_280)],
+        [[one, two], part('p-3', 1_000)],
+        // A credit note paid by itself.
+        [[one, two], part('p-3', -2_000)],
+        [[one, part('p-2', 4_000, { on: other })], part('p-3', 14_280)],
+        [[one, part('p-2', 4_000, { on: other })], part('p-3', 1_000)],
+        [
+          [one, part('p-2', 4_000, { on: other })],
+          part('p-3', 1_000, { on: day('2026-12-04'), from: day('2026-11-18') }),
+        ],
+      ] as const) {
+        expect(found('Rechnungen', 'Kabel Nord', ...pair, beside)[0]?.[0]).toBe('p-1+p-2')
+      }
 
-    // Two invoices less a credit note.
-    expect(
-      found('', 'Kabel Nord', part('p-1', 8_000), part('p-2', 4_000), part('p-3', -2_000))[0],
-    ).toEqual(['p-1+p-2+p-3', true, expect.stringContaining('in 3 Buchungen')])
+      // Of somebody the bank does not name, all of them come to it or none do.
+      expect(
+        found('Rechnungen', null, one, two, part('p-3', 1_000)).map((each) => each[0]),
+      ).toEqual(['account'])
+      // By the number of an invoice that is settled the bank does.
+      expect(
+        bankProposals(came(-10_000, 'RG-9001'), {
+          ...nothing,
+          recorded: [one, two, part('p-3', 1_000)],
+          everyNumber: [{ number: 'RG-9001', own: false, partner: 's-1' }],
+        }),
+      ).toMatchObject([{ recorded: { ids: ['p-1', 'p-2'] }, exact: false }])
 
-    // All of them on the day of the bank, they stand out as one booking does.
-    const [first, last] = [
-      part('p-5', 6_000, { on: day('2026-11-20') }),
-      part('p-6', 4_000, { on: day('2026-11-20') }),
-    ]
+      // Less a credit note that was taken off.
+      expect(
+        found(
+          '',
+          'Kabel Nord',
+          part('p-1', 8_000),
+          part('p-2', 4_000),
+          part('p-3', -2_000),
+        )[0]?.[0],
+      ).toBe('p-1+p-2+p-3')
 
-    expect(
-      found('Rechnungen', 'Kabel Nord', first, last, part('p-4', 10_000)).map((each) =>
-        each.slice(0, 2),
-      ),
-    ).toEqual([
-      ['p-5+p-6', true],
-      ['p-4', false],
-      ['account', true],
-    ])
-    expect(
-      found('Rechnungen', 'Kabel Nord', first, two, part('p-4', 10_000)).map((each) => each[1]),
-    ).toEqual([false, false, true])
+      // Recorded anew by a cancellation, days after the money moved.
+      const anew = { on: day('2026-12-04'), from: day('2026-11-18') }
+
+      expect(
+        found('RG-1001, RG-1002', null, part('p-1', 6_000, anew), part('p-2', 4_000))[0]?.slice(1),
+      ).toEqual([true, 'Schon gebucht in 2 Buchungen, Betrag passt, durch ein Storno neu erfasst'])
+    })
+
+    it('is not found where it is not that', () => {
+      for (const other of [
+        part('p-2', 4_001),
+        part('p-2', 4_000, { partner: 's-2' }),
+        part('p-2', -4_000),
+        part('p-2', 4_000, { on: day('2026-11-02') }),
+        part('p-2', 4_000, { kind: 'refund' }),
+      ]) {
+        expect(found('RG-1001, RG-1002', 'Kabel Nord', one, other)).toEqual([cash])
+      }
+
+      // Nor with more than it takes: the two others come to nothing.
+      expect(
+        found('', 'Kabel Nord', one, two, part('p-3', 700), part('p-4', -700)).map(([id]) => id),
+      ).toEqual(['p-1+p-2', 'account'])
+    })
+
+    it('shows of several ways the nearest to the day first, and not all there are', () => {
+      const pair = (first: string, last: string, on: string) => [
+        part(first, 6_000, { on: day(on) }),
+        part(last, 4_000, { on: day(on) }),
+      ]
+      const ways = found(
+        'Rechnungen',
+        'Kabel Nord',
+        ...pair('p-1', 'p-2', '2026-11-16'),
+        ...pair('p-3', 'p-4', '2026-11-20'),
+      )
+
+      // Before the day goes what the bank names, however many others there are.
+      expect(
+        found(
+          'RG-1001',
+          'Kabel Nord',
+          ...pair('p-1', 'p-2', '2026-11-16'),
+          ...['p-3', 'p-4', 'p-5', 'p-6'].map((id) =>
+            part(id, 5_000, { ...onAccount, on: day('2026-11-20') }),
+          ),
+        )[0],
+      ).toEqual(['p-1+p-2', false, partly])
+      expect(ways.map(([id]) => id).at(0)).toBe('p-3+p-4')
+      expect(ways.map(([id]) => id)).toContain('p-1+p-2')
+
+      // As many as nobody could try all of.
+      const many = Array.from({ length: 40 }, (_, index) =>
+        part(`p-${String(index)}`, 1_000, { on: day(index < 11 ? '2026-11-19' : '2026-11-18') }),
+      )
+
+      expect(found('Rechnungen', 'Kabel Nord', ...many)).toHaveLength(6)
+      // All of one day also where they are more than are tried in every way.
+      expect(
+        found(
+          'Rechnungen',
+          'Kabel Nord',
+          ...Array.from({ length: 20 }, (_, index) => part(`p-${String(index)}`, 500)),
+          part('p-x', 700, { on: day('2026-11-20') }),
+        )[0]?.[2],
+      ).toContain('in 20 Buchungen')
+    })
+
+    it('makes nothing else sure beside one the bank names, of whatever day', () => {
+      const named = part('p-0', 10_000, { on: day('2026-11-18'), numbers: ['RG-1001'] })
+
+      for (const others of [
+        [part('p-1', 10_000, onAccount)],
+        [part('p-1', 6_000, onAccount), part('p-2', 4_000, onAccount)],
+        [part('p-1', 10_000, { ...onAccount, partner: null, partnerName: null })],
+      ]) {
+        expect(
+          found('RG-1001', 'Kabel Nord', named, ...others)
+            .map(([id, exact]) => [id, exact])
+            .filter(([id]) => id !== 'account'),
+        ).toEqual([
+          ['p-0', true],
+          [others.map(({ id }) => id).join('+'), false],
+        ])
+      }
+    })
+
+    it('may be what one booking of the whole amount is as well, unless that is of the day', () => {
+      const whole = (on: string) =>
+        found('Rechnungen', 'Kabel Nord', one, two, part('p-4', 10_000, { on: day(on) }))
+
+      expect(whole('2026-11-19')).toEqual([
+        ['p-4', false, 'Schon gebucht, Betrag und Tag passen, aber bei mehreren, bitte prüfen'],
+        ['p-1+p-2', false, partly],
+        cash,
+      ])
+      expect(whole('2026-11-20').map((each) => each[1])).toEqual([true, false, true])
+    })
   })
 
   it('stands before another one that is named where only its own number is of several', () => {
@@ -1376,14 +1447,26 @@ describe('what is booked already', () => {
     ]
     const wrong: unknown[] = []
     let booked = 0
+    let inParts = 0
 
-    for (let round = 0; round < 12_000; round += 1) {
+    for (let round = 0; round < 20_000; round += 1) {
       const sign = oneOf([1, -1])
       const cents = () => oneOf([10_000, 10_000, 20_000])
       const near = () => day(oneOf(['2026-11-16', '2026-11-20', '2026-11-23']))
       // Each number once: whose it is, is no question here.
-      const own = ['0041', '0042', '0042-B', '0043', '0044', '0045'].map((end) => `RE-2026-${end}`)
-      const theirs = ['RG-88121', 'RG-88121A', 'RG-88122', 'GS-77', 'GS-78', 'RG-88125']
+      const own = ['0041', '0042', '0042-B', '0043', '0044', '0045', '0046', '0047'].map(
+        (end) => `RE-2026-${end}`,
+      )
+      const theirs = [
+        'RG-88121',
+        'RG-88121A',
+        'RG-88122',
+        'GS-77',
+        'GS-778',
+        'RG-88125',
+        'RG-7001',
+        'RG-9001',
+      ]
       const next = (from: string[]) =>
         from.splice(Math.floor(random() * from.length), 1)[0] as string
       const receivables = upTo(2, () => {
@@ -1400,14 +1483,15 @@ describe('what is booked already', () => {
           creditNote: random() < 0.3,
         })
       })
-      const recordedAlready = upTo(2, (index) => {
+      const recordedAlready = upTo(4, (index) => {
         const ofSupplier = random() < 0.4
         const { id, name } = oneOf(ofSupplier ? suppliers : customers)
 
         return recorded(`p-${String(index)}`, {
           kind: ofSupplier ? 'incoming_payment' : sign > 0 ? 'payment' : 'refund',
           on: near(),
-          amountCents: sign * cents(),
+          // Of a supplier also what goes the other way, a credit note paid by itself.
+          amountCents: sign * oneOf([cents(), cents(), 4_000, 6_000, ofSupplier ? -4_000 : 4_000]),
           partner: id,
           partnerName: name,
           numbers: ofSupplier ? [next(theirs)] : sign > 0 && random() < 0.5 ? [next(own)] : [],
@@ -1455,23 +1539,47 @@ describe('what is booked already', () => {
       const isNamed = (partner: string | null) =>
         (typeof name === 'object' && name?.id === partner) ||
         said.some((each) => each.partner === partner)
-      // One by one, or both together where they are of one partner.
-      const [one, two] = recordedAlready
-      const together =
-        one !== undefined && one.partner === two?.partner
-          ? [
-              {
-                ...one,
-                amountCents: one.amountCents + two.amountCents,
-                numbers: [...one.numbers, ...two.numbers],
-              },
-            ]
-          : []
-      const here = [...recordedAlready, ...together].filter(
-        (each) => each.amountCents === transaction.amountCents && isNamed(each.partner),
-      )
+      // One by one, or some together where they are of one partner.
+      const ways = recordedAlready
+        .reduce<readonly (readonly RecordedOnBank[])[]>(
+          (before, each) => [
+            ...before,
+            ...before
+              .filter((way) => way[0]?.partner === each.partner)
+              .map((way) => [...way, each]),
+            [each],
+          ],
+          [],
+        )
+        .filter(
+          (way) => way.reduce((sum, each) => sum + each.amountCents, 0) === transaction.amountCents,
+        )
+      const here = ways
+        // None with more than it takes, where the others come to nothing.
+        .filter(
+          (way) =>
+            !ways.some((other) => other !== way && other.every((each) => way.includes(each))),
+        )
+        .map((way) => ({
+          of: way.length,
+          partner: way[0]?.partner ?? null,
+          numbers: way.flatMap((each) => each.numbers),
+        }))
+        .filter((each) => isNamed(each.partner))
 
       booked += here.length
+      inParts += here.filter((each) => each.of > 1).length
+
+      const isSaid = (number: string) => said.some((each) => each.number === number)
+
+      if (first?.kind === 'recorded' && first.exact && first.recorded.ids.length > 1) {
+        const those = recordedAlready.filter(({ id }) => first.recorded.ids.includes(id))
+
+        // Several are it for certain only where the bank names each.
+        if (!those.every((each) => each.numbers.some(isSaid))) {
+          wrong.push({ transaction, first, those })
+        }
+      }
 
       if (here.length === 0 || first === undefined || first.kind === 'recorded' || !first.exact) {
         continue
@@ -1483,11 +1591,10 @@ describe('what is booked already', () => {
           : first.kind === 'payables'
             ? first.payments.map((each) => each.number)
             : []
-      const isSaid = (number: string) => said.some((each) => each.number === number)
       const whose = numbers.find((each) => each.number === paid[0])?.partner
       // An open invoice the bank names, with its amount, goes before money for
       // another invoice and before that of somebody else.
-      const mayGoFirst = (each: RecordedOnBank) =>
+      const mayGoFirst = (each: (typeof here)[number]) =>
         paid.length > 0 &&
         paid.every(isSaid) &&
         !each.numbers.some(isSaid) &&
@@ -1500,6 +1607,7 @@ describe('what is booked already', () => {
 
     expect(wrong).toEqual([])
     expect(booked).toBeGreaterThan(2_000)
+    expect(inParts).toBeGreaterThan(400)
   })
 
   it('leaves open which line of the cash book it is, unless the day tells', () => {

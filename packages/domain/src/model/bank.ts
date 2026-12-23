@@ -332,6 +332,17 @@ export function namesNumber(text: string, number: string, others: readonly strin
   return mayBeNamed(sought.signs) && isNamed(said, sought, onwardIn(said, others.map(soughtOf)))
 }
 
+/** Where each of the places ends at which a shorter number stands inside a longer one. */
+function endsWithin(longer: string, shorter: string): readonly number[] {
+  const ends: number[] = []
+
+  for (let at = longer.indexOf(shorter); at >= 0; at = longer.indexOf(shorter, at + 1)) {
+    ends.push(at + shorter.length)
+  }
+
+  return ends
+}
+
 /**
  * A text without a number, wherever that stands. Where one of the others ends
  * inside it, only with what the number has there or nothing: "RG88123A" is
@@ -342,11 +353,7 @@ function without(said: Said, number: Sought, others: readonly string[]): Said {
   const places = [...placesOf(said, number)]
   // Most numbers stand nowhere, and need no look at all the others.
   const ends = new Set(
-    (places.length === 0 ? [] : others).flatMap((other) => {
-      const at = signs.indexOf(other)
-
-      return at < 0 ? [] : [at + other.length]
-    }),
+    (places.length === 0 ? [] : others).flatMap((other) => endsWithin(signs, other)),
   )
   let { run } = said
   let behind = 0
@@ -738,17 +745,55 @@ const recordedNear = (
     each.amountCents === amountCents && mayBeOf(each, bookedOn) ? [{ ...each, parts: [each] }] : [],
   )
 
+/** So many bookings of one partner are put together in every way there is: of more, those nearest to the day. */
+const mostPutTogether = 12
+
+/** So many of the ways are looked at: where one amount is there often, there are hundreds, and each is as good. */
+const mostWays = 100
+
+/** And so many are shown. */
+const mostWaysShown = 5
+
+/** The ways to take some of the bookings that are together an amount to the cent. */
+function waysTo(
+  amountCents: number,
+  bookings: readonly RecordedOnBank[],
+): readonly (readonly RecordedOnBank[])[] {
+  const ways: (readonly RecordedOnBank[])[] = []
+  const take = (from: number, sum: number, taken: readonly RecordedOnBank[]) => {
+    if (taken.length > 0 && sum === amountCents) {
+      ways.push(taken)
+
+      return
+    }
+
+    for (const [index, each] of bookings.entries()) {
+      if (index >= from && ways.length < mostWays) {
+        take(index + 1, sum + each.amountCents, [...taken, each])
+      }
+    }
+  }
+
+  take(0, 0, [])
+
+  return ways
+}
+
 /**
  * Several bookings of one partner that are together what went over the bank:
  * who pays two invoices in one transfer books each of them by hand, and a
  * credit note taken off as well. Where the ones the bank names are as much to
- * the cent, those; else each day that is, and all of them near its day. Any
- * others would be a guess.
+ * the cent, those. Else every choice of them that is, because another one of
+ * the week, a larger one or a credit note paid by itself, is of another
+ * transaction: first those with the most the bank names, then the nearest to
+ * the day. With somebody the bank does not name only all of a day, or all:
+ * some amounts of anybody come to every other.
  */
 function recordedTogether(
   { amountCents, bookedOn }: BankTransaction,
   recorded: readonly RecordedOnBank[],
   isNamed: (each: RecordedOnBank) => boolean,
+  isOfNamed: (each: RecordedOnBank) => boolean,
 ): readonly Booked[] {
   const byPartner = new Map<string, RecordedOnBank[]>()
 
@@ -761,40 +806,54 @@ function recordedTogether(
     }
   }
 
-  const awayFrom = (on: IsoDate) => Math.abs(daysBetween(on, bookedOn))
+  const awayFrom = ({ on }: { readonly on: IsoDate }) => Math.abs(daysBetween(on, bookedOn))
   const isAll = (some: readonly RecordedOnBank[]) =>
     some.reduce((sum, each) => sum + each.amountCents, 0) === amountCents
 
-  return [...byPartner.values()].flatMap((all) => {
+  return [...byPartner.values()].flatMap((some) => {
+    const all = some.toSorted((left, right) => awayFrom(left) - awayFrom(right))
     const named = all.filter(isNamed)
-    const days = [...new Set(all.map(({ on }) => on))]
-    const those = isAll(named)
+    const ways = isAll(named)
       ? [named]
       : [
-          ...days.map((day) => all.filter(({ on }) => on === day)),
-          ...(days.length > 1 ? [all] : []),
+          ...(all.some(isOfNamed) ? waysTo(amountCents, all.slice(0, mostPutTogether)) : []),
+          // Of more than are put together in every way at least these.
+          ...[...new Set(all.map(({ on }) => on))].map((day) => all.filter(({ on }) => on === day)),
+          all,
         ].filter(isAll)
+    // One with more than it takes has something beside it that comes to nothing.
+    const least: (readonly RecordedOnBank[])[] = []
 
-    return those.flatMap((parts) => {
-      const [first] = parts
+    for (const way of ways.toSorted((left, right) => left.length - right.length)) {
+      if (!least.some((other) => other.every((each) => way.includes(each)))) {
+        least.push(way)
+      }
+    }
 
-      return first === undefined
-        ? []
-        : [
-            {
-              ...first,
-              parts,
-              // The day farthest off: that of the bank only where all of them are of it.
-              on: parts.reduce(
-                (far, { on }) => (awayFrom(on) > awayFrom(far) ? on : far),
-                first.on,
-              ),
-              amountCents,
-              label: [...new Set(parts.map(({ label }) => label))].join('; '),
-              numbers: parts.flatMap(({ numbers }) => numbers),
-            },
-          ]
-    })
+    return least
+      .flatMap((way) => {
+        const parts = some.filter((each) => way.includes(each))
+        // Of the day of the bank only where all of them are of it.
+        const farthest = way.at(-1)
+
+        return farthest === undefined
+          ? []
+          : [
+              {
+                ...farthest,
+                parts,
+                amountCents,
+                label: [...new Set(parts.map(({ label }) => label))].join('; '),
+                numbers: parts.flatMap(({ numbers }) => numbers),
+              },
+            ]
+      })
+      .toSorted(
+        (left, right) =>
+          right.parts.filter(isNamed).length - left.parts.filter(isNamed).length ||
+          awayFrom(left) - awayFrom(right),
+      )
+      .slice(0, mostWaysShown)
   })
 }
 
@@ -802,7 +861,8 @@ function recordedTogether(
  * How sure it is each of what is booked already near its day. It is that
  * booking for certain only where the bank names its partner or one of its
  * invoices as well: two customers may pay the same amount in one week, and
- * one of them twice.
+ * one of them twice. Several together are it only where the bank names each of
+ * them: two amounts may come to a third one by chance.
  */
 function recordedFor(
   transaction: BankTransaction,
@@ -867,11 +927,6 @@ function recordedFor(
     numbers,
   )
   const isMeant = (each: RecordedOnBank) => each.numbers.some((number) => meant.has(number))
-  /** Of several together the bank may name one, or none of them, and something else of their partner. */
-  const isPartlyMeant = ({ partner, parts }: Booked) =>
-    parts.length > 1 &&
-    !parts.every(isMeant) &&
-    (parts.some(isMeant) || (partner !== null && whose.has(partner)))
   /**
    * Whether one with the very number of what it paid is open: beside that one,
    * the name tells. Another open invoice the bank names with its amount goes
@@ -900,7 +955,7 @@ function recordedFor(
   }
   const put = (each: Booked) => {
     // A batch has several parts, of which what one invoice was paid with is not the whole.
-    if (ofSeveral && each.numbers.length < 2) {
+    if (ofSeveral && new Set(each.numbers.map(letters)).size < 2) {
       several.push(
         proposed(each, `${fits(each)}, aber es ist eine Sammelbuchung, bitte prüfen`, false),
       )
@@ -908,7 +963,7 @@ function recordedFor(
       return
     }
 
-    if (isPartlyMeant(each)) {
+    if (each.parts.length > 1 && !each.parts.every(isMeant)) {
       several.push(
         proposed(each, `${fits(each)}, aber die Bank nennt nicht alle davon, bitte prüfen`, false),
       )
@@ -1030,10 +1085,22 @@ export function bankProposals(
   // Of customers and suppliers alike, open or paid: "RE-7001-B" of the one is not "RE-7001" of the other.
   const numbers: readonly Numbered[] = [...everyNumber, ...known.recorded.flatMap(numbersOf)]
   const paidFor = meantIn(text, paid.flatMap(numbersOf), numbers)
+  const heard = everyNumber.filter(({ number }) => run.includes(letters(number)))
+  const said = meantIn(text, heard, numbers)
+  const saidOf = new Set(
+    heard.flatMap(({ number, partner }) => (said.has(number) ? [partner] : [])),
+  )
+  const isPaidFor = (each: RecordedOnBank) => each.numbers.some((number) => paidFor.has(number))
   const near = [
     ...recordedNear(transaction, known.recorded),
-    ...recordedTogether(transaction, known.recorded, (each) =>
-      each.numbers.some((number) => paidFor.has(number)),
+    ...recordedTogether(
+      transaction,
+      known.recorded,
+      isPaidFor,
+      (each) =>
+        isPaidFor(each) ||
+        (each.partner !== null && saidOf.has(each.partner)) ||
+        (each.partnerName !== null && sameName(transaction.name, each.partnerName)),
     ),
   ]
   const claims = [
@@ -1184,12 +1251,7 @@ export function bankProposals(
   ])
   // Only for what stands first, and never for what is certain: whichever way
   // the money goes, and paid or not, a number says whose it is.
-  const heard = everyNumber.filter(({ number }) => run.includes(letters(number)))
-  const said = meantIn(text, heard, numbers)
-  const called = new Set([
-    ...whose,
-    ...heard.flatMap(({ number, partner }) => (said.has(number) ? [partner] : [])),
-  ])
+  const called = new Set([...whose, ...saidOf])
   const looked = invoices.map((each) => {
     const doubt = !each.spread.exact
       ? null

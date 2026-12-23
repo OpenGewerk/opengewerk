@@ -675,7 +675,8 @@ interface Worked {
  * nobody makes another one for it. What was recorded only after the last handover
  * with them went out with none, and is named; an entry put right is as old as
  * the first one it stands for. That handover may be of a later month: they go
- * out one after the other, and each tells what changed in those before it.
+ * out one after the other, and each tells what changed in those before it, for
+ * as long as a change is told at all.
  */
 async function timeWithoutFile(
   tx: TenantTransaction,
