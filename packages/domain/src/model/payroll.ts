@@ -352,13 +352,23 @@ export function monthAfter(month: string): string {
   return addDays(`${month}-28` as IsoDate, 4).slice(0, 7)
 }
 
+/**
+ * What is paid out of one month at most. A line of DATEV holds 744 hours, those
+ * of 31 days (Lohn und Gehalt, monthly entry); no other sum of a month comes near.
+ */
+const mostPayoutMinutes = 744 * 60
+
 /** Why no overtime of this length can be paid out, or null. */
 export function payoutProblem(minutes: unknown, balanceMinutes: number): string | null {
   if (typeof minutes !== 'number' || !Number.isInteger(minutes) || minutes < 0) {
     return 'Überstunden sind Stunden und Minuten, etwa 12:30.'
   }
 
-  return minutes > Math.max(0, balanceMinutes)
-    ? 'So viele Überstunden stehen zum Monatsende nicht auf dem Zeitkonto. Was in einem späteren Monat schon ausgezahlt ist, zählt mit.'
+  if (minutes > Math.max(0, balanceMinutes)) {
+    return 'So viele Überstunden stehen zum Monatsende nicht auf dem Zeitkonto. Was in einem späteren Monat schon ausgezahlt ist, zählt mit.'
+  }
+
+  return minutes > mostPayoutMinutes
+    ? 'Aus einem Monat gehen höchstens 744 Stunden hinaus, mehr nimmt DATEV in einer Zeile nicht an. Den Rest bitte aus einem anderen Monat auszahlen.'
     : null
 }

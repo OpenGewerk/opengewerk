@@ -398,6 +398,11 @@ describe('overtime paid out', () => {
     expect(payoutProblem(1.5, 300)).toContain('Stunden und Minuten')
   })
 
+  it('is no more than one line of DATEV holds', () => {
+    expect(payoutProblem(744 * 60, 1_000 * 60)).toBeNull()
+    expect(payoutProblem(744 * 60 + 1, 1_000 * 60)).toContain('höchstens 744 Stunden')
+  })
+
   it('knows the month after, over the turn of a year', () => {
     expect([monthAfter('2026-11'), monthAfter('2026-12'), monthAfter('2028-02')]).toEqual([
       '2026-12',
