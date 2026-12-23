@@ -639,7 +639,7 @@ async function timeWithoutFile(
   tx: TenantTransaction,
   days: { readonly from: IsoDate; readonly to: IsoDate },
 ): Promise<PayrollMonth['unfiled']> {
-  // Two days more on both sides: what overlaps an entry of the month begins or ends there.
+  // A few days more on both sides, for the minutes: `daysBeside` says why and how many.
   const { rows } = await tx.execute<{
     id: string
     user_id: string
