@@ -138,8 +138,9 @@ export function BankScreen() {
     (view === undefined ? 0 : show === 'open' ? view.openTotal : view.total) / bankPageSize,
   )
 
-  // The last one of the last page is booked: what is left is on the page before.
-  if (view !== undefined && page > 0 && page >= pages) {
+  // The last one of the last page is booked: what is left is on the page before. Not
+  // while it is read: what was kept of an empty page knows nothing of what came since.
+  if (view !== undefined && !asked.isFetching && page > 0 && page >= pages) {
     setPage(Math.max(0, pages - 1))
   }
 

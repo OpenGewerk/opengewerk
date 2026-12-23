@@ -588,7 +588,10 @@ describe('what is done', () => {
 
     answers.set(page(0), view([row()], { total: 51, openTotal: 51 }))
     answers.set(page(1), view([row({ id: 't-51', partnerName: 'Letzter' })], { openTotal: 51 }))
-    shown()
+
+    const queries = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+
+    shown(queries)
     await userEvent.click(await screen.findByRole('button', { name: 'Ältere' }))
     await screen.findByText('Letzter')
     answers.set(page(0), view([row()], { total: 51, openTotal: 50 }))
@@ -596,6 +599,16 @@ describe('what is done', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Buchen' }))
     await screen.findByText('Thomas Berg')
     expect(screen.queryByText(/Alles gebucht/)).toBeNull()
+
+    // Another statement brings one onto that page again: it is not empty any more.
+    answers.set(page(0), view([row()], { total: 52, openTotal: 51 }))
+    answers.set(
+      page(1),
+      view([row({ id: 't-52', partnerName: 'Neuer' })], { total: 52, openTotal: 51 }),
+    )
+    await act(() => queries.invalidateQueries())
+    await userEvent.click(await screen.findByRole('button', { name: 'Ältere' }))
+    await screen.findByText('Neuer')
   })
 })
 

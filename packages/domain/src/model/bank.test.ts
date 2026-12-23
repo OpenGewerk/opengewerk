@@ -859,6 +859,19 @@ describe('money that came in', () => {
       expect(meant(`Rechnung ${number}`).filter(([, exact]) => exact === true)).toHaveLength(1)
     }
 
+    // Nor is what a shorter one of somebody else stands in, however the others are written.
+    for (const longer of [wide.slice(0, 2), wide.slice(0, 2).toReversed()]) {
+      expect(
+        bankProposals(came(-10_000, 'Rechnung RG-88123 / 2'), {
+          ...nothing,
+          payables: [
+            ...longer.map((number) => payable(number, 10_000)),
+            payable('RG-88123', 10_000, { supplierId: 's-2', supplierName: 'Solar Nord AG' }),
+          ],
+        }),
+      ).toMatchObject([{ payments: [{ number: 'RG-88123 / 2' }], exact: true }])
+    }
+
     // And where both are paid together, both.
     expect(
       bankProposals(came(-20_000, 'RG-88123 / 2, RG-88123 + 2'), {
@@ -1717,6 +1730,10 @@ describe('what is booked already', () => {
         if (!those.every((each) => each.numbers.some(isSaid))) {
           wrong.push({ transaction, first, those })
         }
+      }
+
+      if (here.length > 0 && first === undefined) {
+        wrong.push({ transaction, first, here })
       }
 
       if (here.length === 0 || first === undefined || first.kind === 'recorded' || !first.exact) {
