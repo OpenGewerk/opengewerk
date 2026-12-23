@@ -668,40 +668,56 @@ describe('what the business pays on top', () => {
     ])
   })
 
-  it('begins anew where all that had broken off was taken back', async () => {
-    signedInAs(['settings.read', 'settings.write'])
-    shown(<WageSupplementsScreen />)
+  it.each([
+    ['another', false],
+    ['another, and once more what was kept,', true],
+  ] as const)(
+    'begins anew where all that had broken off was taken back for %s',
+    async (_, again) => {
+      signedInAs(['settings.read', 'settings.write'])
+      shown(<WageSupplementsScreen />)
 
-    const user = userEvent.setup()
-    const away = () => screen.getByLabelText(/^Auslöse ohne Übernachtung/)
+      const user = userEvent.setup()
+      const away = () => screen.getByLabelText(/^Auslöse ohne Übernachtung/)
 
-    await user.type(await screen.findByLabelText('Nacht'), '25')
-    await user.type(away(), '14,00')
-    refused.add('wage.away_day_cents')
-    answers.set('/settings/parameters', [
-      {
-        key: 'wage.night_basis_points',
-        value: 2_500,
-        validFrom: '2026-11-01',
-        validUntil: null,
-        note: null,
-      },
-    ])
-    await user.click(screen.getByRole('button', { name: 'Speichern' }))
-    await screen.findByRole('alert')
-    await waitFor(() => {
-      expect(away()).toHaveProperty('disabled', false)
-    })
-    refused.clear()
-    await user.clear(away())
-    await user.type(screen.getByLabelText('Sonntag'), '50')
-    await user.click(screen.getByRole('button', { name: 'Speichern' }))
-    expect((await screen.findByRole('status')).textContent).toContain('01.12.2026')
-    expect(sent('POST').at(-1)?.body).toMatchObject({
-      key: 'wage.sunday_basis_points',
-      from: '2026-12-01',
-    })
-  })
+      await user.type(await screen.findByLabelText('Nacht'), '25')
+      await user.type(away(), '14,00')
+      refused.add('wage.away_day_cents')
+      answers.set('/settings/parameters', [
+        {
+          key: 'wage.night_basis_points',
+          value: 2_500,
+          validFrom: '2026-11-01',
+          validUntil: null,
+          note: null,
+        },
+      ])
+      await user.click(screen.getByRole('button', { name: 'Speichern' }))
+      await screen.findByRole('alert')
+      await waitFor(() => {
+        expect(away()).toHaveProperty('disabled', false)
+      })
+      refused.clear()
+      await user.clear(away())
+
+      if (again) {
+        await user.clear(screen.getByLabelText('Nacht'))
+        await user.type(screen.getByLabelText('Nacht'), '30')
+      }
+
+      await user.type(screen.getByLabelText('Sonntag'), '50')
+      await user.click(screen.getByRole('button', { name: 'Speichern' }))
+      expect((await screen.findByRole('status')).textContent).toContain('01.12.2026')
+      expect(
+        sent('POST')
+          .slice(2)
+          .map((call) => call.body),
+      ).toMatchObject([
+        ...(again ? [{ key: 'wage.night_basis_points', value: 3_000, from: '2026-12-01' }] : []),
+        { key: 'wage.sunday_basis_points', from: '2026-12-01' },
+      ])
+    },
+  )
 
   it.each([
     ['the connection is lost', true],

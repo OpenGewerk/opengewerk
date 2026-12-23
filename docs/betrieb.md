@@ -1173,9 +1173,11 @@ nächsten Update kommt sie an derselben Stelle wieder hinein:
   kann.
 
 Bis sie wieder eingetragen ist, zeigt das Zeitkonto um diese Stunden zu viel. Ist es dafür
-zu spät, bleibt das so: Dann den Unterschied außerhalb von OpenGewerk festhalten und mit
-der Kanzlei klären. Ebenso notieren: Übernachtungen, Lohnzuschläge und die Einstellungen
-für die Lohnabrechnung.
+zu spät und ging sie schon als Nachtrag hinaus, kommt sie vor der erneuten Übergabe ihres
+eigenen Monats hinein; das geht bis zum Ende des Jahres, das auf ihn folgt. Sonst bleibt
+das so: Dann den Unterschied außerhalb von OpenGewerk festhalten und mit der Kanzlei
+klären. Ebenso notieren: Übernachtungen, Lohnzuschläge und die Einstellungen für die
+Lohnabrechnung.
 
 Ist seit dem Update ein Monat an die **Lohnabrechnung** übergeben worden, kennt
 OpenGewerk diese Übergabe nach dem Weg zurück nicht mehr, die Kanzlei hat ihre

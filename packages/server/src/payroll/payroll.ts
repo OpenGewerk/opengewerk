@@ -1279,8 +1279,11 @@ export async function setPayout(
   minutes: unknown,
   /** The minutes the page showed paid out: what another set meanwhile is not set over. */
   seen: unknown,
-  /** Whether the month had gone out as the page showed it: it says with which one this goes out. */
-  exported: unknown,
+  /**
+   * When the month went out as the page showed it, or null: it says with which one this
+   * goes out. One handed over anew since is another, which nobody looked at for it.
+   */
+  exportedAt: unknown,
 ): Promise<void> {
   const days = daysOfMonth(month)
 
@@ -1293,30 +1296,36 @@ export async function setPayout(
   // the person, an export or a leave, does not wait for it.
   const person = await personHere(tx, personId, 'no key update')
   const wentOut = await tx
-    .select({ month: payrollExports.month })
+    .select({ month: payrollExports.month, at: payrollExports.createdAt })
     .from(payrollExports)
     .where(gte(payrollExports.month, days.from))
     .orderBy(asc(payrollExports.month))
-  const isOut = wentOut[0]?.month === days.from
+  const own = wentOut.find((each) => each.month === days.from)?.at.toISOString() ?? null
+  const isOut = own !== null
   const refusal = payoutRefusal(month, today, isOut, wentOut.at(-1)?.month)
 
   if (refusal !== null) {
     throw new PayrollRefused(refusal)
   }
 
-  if (exported !== isOut) {
+  if (exportedAt !== own) {
     throw new PayrollRefused(
-      isOut
-        ? `${monthName(month)} ist inzwischen übergeben. Die Auszahlung geht jetzt als Nachtrag mit dem nächsten Monat hinaus. Bitte prüfen und noch einmal eintragen.`
-        : `${monthName(month)} ist nicht mehr übergeben. Die Auszahlung geht jetzt mit dem Monat selbst hinaus. Bitte prüfen und noch einmal eintragen.`,
+      !isOut
+        ? `${monthName(month)} ist nicht mehr übergeben. Die Auszahlung geht jetzt mit dem Monat selbst hinaus. Bitte prüfen und noch einmal eintragen.`
+        : typeof exportedAt === 'string'
+          ? `${monthName(month)} wurde inzwischen zurückgenommen und neu übergeben. Bitte prüfen und die Auszahlung noch einmal eintragen.`
+          : `${monthName(month)} ist inzwischen übergeben. Die Auszahlung geht jetzt als Nachtrag mit dem nächsten Monat hinaus. Bitte prüfen und noch einmal eintragen.`,
     )
   }
 
-  const own = and(eq(overtimePayouts.personId, person.id), eq(overtimePayouts.month, days.from))
+  const ofPerson = and(
+    eq(overtimePayouts.personId, person.id),
+    eq(overtimePayouts.month, days.from),
+  )
   const [kept] = await tx
     .select({ minutes: overtimePayouts.minutes })
     .from(overtimePayouts)
-    .where(own)
+    .where(ofPerson)
 
   if (seen !== (kept?.minutes ?? 0)) {
     throw new PayrollRefused(
@@ -1365,7 +1374,7 @@ export async function setPayout(
   }
 
   if (minutes === 0) {
-    await tx.delete(overtimePayouts).where(own)
+    await tx.delete(overtimePayouts).where(ofPerson)
   } else {
     await tx
       .insert(overtimePayouts)

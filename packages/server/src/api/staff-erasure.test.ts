@@ -2316,7 +2316,7 @@ describe('what of the staff is due (#846)', () => {
     const paid = http()
       .put(`/payroll/months/${String(thisYear - 1)}-12/people/${dennis.person}/payout`)
       .set('x-test-identity', owner)
-      .send({ minutes: 60, seen: 0, exported: false })
+      .send({ minutes: 60, seen: 0, exportedAt: null })
       .then((answer) => answer)
 
     await untilWaiting(stopped.holder(), undefined, undefined, undefined, 2).finally(

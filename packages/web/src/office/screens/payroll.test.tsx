@@ -433,8 +433,8 @@ describe('overtime', () => {
     await user.click(screen.getByRole('button', { name: 'Übernehmen' }))
     await waitFor(() => {
       expect(sent().map((call) => [call.path, call.body])).toEqual([
-        ['/payroll/months/2026-11/people/p-1/payout', { minutes: 270, seen: 0, exported: false }],
-        ['/payroll/months/2026-11/people/p-1/payout', { minutes: 0, seen: 270, exported: false }],
+        ['/payroll/months/2026-11/people/p-1/payout', { minutes: 270, seen: 0, exportedAt: null }],
+        ['/payroll/months/2026-11/people/p-1/payout', { minutes: 0, seen: 270, exportedAt: null }],
       ])
     })
     await waitFor(() => {
@@ -530,8 +530,8 @@ describe('overtime', () => {
     lost = false
     await enter('5:00')
     expect(sent().map((call) => call.body)).toEqual([
-      { minutes: 270, seen: 0, exported: false },
-      { minutes: 300, seen: minutes, exported: false },
+      { minutes: 270, seen: 0, exportedAt: null },
+      { minutes: 300, seen: minutes, exportedAt: null },
     ])
   })
 
@@ -693,7 +693,10 @@ describe('overtime', () => {
     await user.click(screen.getByRole('button', { name: 'Übernehmen' }))
     await waitFor(() => {
       expect(sent().map((call) => [call.path, call.body])).toEqual([
-        ['/payroll/months/2026-11/people/p-1/payout', { minutes: 60, seen: 90, exported: true }],
+        [
+          '/payroll/months/2026-11/people/p-1/payout',
+          { minutes: 60, seen: 90, exportedAt: '2026-12-02T09:00:00Z' },
+        ],
       ])
     })
   })
@@ -711,7 +714,7 @@ describe('overtime', () => {
     expect(screen.getByText(/Ein Zeitkonto gibt es hier nicht mehr/)).toBeTruthy()
     await user.click(screen.getByRole('button', { name: 'Übernehmen' }))
     await waitFor(() => {
-      expect(sent().map((call) => call.body)).toEqual([{ minutes: 0, seen: 90, exported: false }])
+      expect(sent().map((call) => call.body)).toEqual([{ minutes: 0, seen: 90, exportedAt: null }])
     })
   })
 
@@ -780,7 +783,9 @@ describe('overtime', () => {
     await user.type(field, '2')
     await user.click(screen.getByRole('button', { name: 'Übernehmen' }))
     await waitFor(() => {
-      expect(sent().map((call) => call.body)).toEqual([{ minutes: 120, seen: 90, exported: false }])
+      expect(sent().map((call) => call.body)).toEqual([
+        { minutes: 120, seen: 90, exportedAt: null },
+      ])
     })
   })
 
@@ -810,7 +815,9 @@ describe('overtime', () => {
     await user.type(field, '3')
     await user.click(screen.getByRole('button', { name: 'Übernehmen' }))
     await waitFor(() => {
-      expect(sent().map((call) => call.body)).toEqual([{ minutes: 180, seen: 45, exported: false }])
+      expect(sent().map((call) => call.body)).toEqual([
+        { minutes: 180, seen: 45, exportedAt: null },
+      ])
     })
   })
 
@@ -839,11 +846,28 @@ describe('overtime', () => {
     })
     // What was wrong with it is gone with it.
     expect(screen.queryByRole('alert')).toBeNull()
+    // Taken back and handed over anew, it is another one again.
+    await user.clear(field)
+    await user.type(field, 'drei')
+    await user.click(screen.getByRole('button', { name: 'Übernehmen' }))
+    await screen.findByRole('alert')
+    answers.set('/payroll/months/2026-11', {
+      ...open,
+      exported: { at: '2026-12-03T09:00:00Z', last: false, payable: true, files: [] },
+      people,
+    })
+    await act(() => client.invalidateQueries())
+    await waitFor(() => {
+      expect(field).toHaveProperty('value', '1:30')
+    })
+    expect(screen.queryByRole('alert')).toBeNull()
     await user.clear(field)
     await user.type(field, '3')
     await user.click(screen.getByRole('button', { name: 'Übernehmen' }))
     await waitFor(() => {
-      expect(sent().map((call) => call.body)).toEqual([{ minutes: 180, seen: 90, exported: true }])
+      expect(sent().map((call) => call.body)).toEqual([
+        { minutes: 180, seen: 90, exportedAt: '2026-12-03T09:00:00Z' },
+      ])
     })
   })
 })
