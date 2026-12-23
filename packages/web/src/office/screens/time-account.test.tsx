@@ -113,7 +113,7 @@ describe('the time account in the office', () => {
         .getAllByRole('row')
         .find((row) => row.textContent.startsWith(month))?.textContent
 
-    expect(rowOf('Oktober')).toMatch(/^Oktober10:00 Std\. ausgezahlt/)
+    expect(rowOf('Oktober')).toMatch(/^Oktober10:00 Std\. ausgezahlt.*\+8:30 Std\.$/)
     expect(rowOf('September')).not.toContain('ausgezahlt')
     expect(rowOf('September')).toMatch(/\+17:00 Std\.$/)
     // Ten hours less than without it, in the month after as well, and where the server has it.

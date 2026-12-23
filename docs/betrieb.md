@@ -1160,10 +1160,10 @@ Eine eingetragene **Auszahlung von Überstunden** mindert das Zeitkonto sofort, 
 wenn ihr Monat noch nicht an die Lohnabrechnung übergeben ist. Nach dem Weg zurück
 stehen die Stunden wieder auf dem Konto, und auch das nächste Update bringt die
 Auszahlung nicht zurück. Vor dem Weg zurück deshalb jede notieren, mit Name, Monat und
-Stunden, und sie nach dem nächsten Update wieder eintragen, bevor ihr Monat hinausgeht.
-Das geht bis zum Ende des Jahres, das auf ihren Monat folgt. Bis sie wieder eingetragen
-ist, zeigt das Zeitkonto um diese Stunden zu viel. Ebenso notieren: Übernachtungen,
-Lohnzuschläge und die Einstellungen für die Lohnabrechnung.
+Stunden, und sie nach dem nächsten Update wieder eintragen, bevor ihr Monat oder ein
+späterer hinausgeht. Das geht bis zum Ende des Jahres, das auf ihren Monat folgt. Bis sie
+wieder eingetragen ist, zeigt das Zeitkonto um diese Stunden zu viel. Ebenso notieren:
+Übernachtungen, Lohnzuschläge und die Einstellungen für die Lohnabrechnung.
 
 Ist seit dem Update ein Monat an die **Lohnabrechnung** übergeben worden, kennt
 OpenGewerk diese Übergabe nach dem Weg zurück nicht mehr, die Kanzlei hat ihre

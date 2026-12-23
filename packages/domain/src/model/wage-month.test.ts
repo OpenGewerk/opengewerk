@@ -219,15 +219,19 @@ describe('the supplements', () => {
       ['holiday', 10_000, 10_000, 180],
     ])
     // Christmas Eve of 2028 is a Sunday, in its afternoon as before, and free of tax as Christmas.
-    expect(
-      paid([work(['2028-12-24', '12:00'], ['2028-12-24', '16:00'])], only, {
-        from: day('2028-12-01'),
-        to: day('2028-12-31'),
-      }),
-    ).toEqual([
-      ['sunday', 6_000, 6_000, 120],
-      ['sunday', 6_000, 5_000, 120],
-    ])
+    // Each side of two o'clock by itself: together both would be the same the wrong way round.
+    for (const [start, end, free] of [
+      ['12:00', '14:00', 5_000],
+      ['14:00', '16:00', 6_000],
+    ] as const) {
+      expect(
+        paid([work(['2028-12-24', start], ['2028-12-24', end])], only, {
+          from: day('2028-12-01'),
+          to: day('2028-12-31'),
+        }),
+      ).toEqual([['sunday', 6_000, free, 120]])
+    }
+
     // A holiday on another day has nothing of a Sunday.
     expect(paid([work(['2026-10-03', '08:00'], ['2026-10-03', '09:00'])], less)).toEqual([
       ['holiday', 2_500, 2_500, 60],
@@ -246,11 +250,16 @@ describe('the supplements', () => {
 
   it('are higher at Christmas and on the 1st of May, from the afternoon of the eves on where that is paid', () => {
     const eves = { ...usual, eves: true }
-    const christmasEve = [work(['2026-12-24', '12:00'], ['2026-12-24', '16:00'])]
-    const newYearsEve = [work(['2026-12-31', '12:00'], ['2026-12-31', '16:00'])]
+    const christmasEve = [work(['2026-12-24', '14:00'], ['2026-12-24', '16:00'])]
+    const newYearsEve = [work(['2026-12-31', '14:00'], ['2026-12-31', '16:00'])]
 
     expect(paid(christmasEve, eves)).toEqual([['high_holiday', 15_000, 15_000, 120]])
     expect(paid(newYearsEve, eves)).toEqual([['holiday', 12_500, 12_500, 120]])
+
+    for (const on of ['2026-12-24', '2026-12-31']) {
+      expect(paid([work([on, '12:00'], [on, '14:00'])], eves)).toEqual([])
+    }
+
     // Neither is a holiday, and nobody is paid what the business has not said.
     expect(paid(christmasEve)).toEqual([])
     expect(paid(newYearsEve)).toEqual([])
