@@ -605,6 +605,10 @@ function recordedFor(
   numbers: readonly Numbered[],
   /** Whether an invoice the bank names is of the partner of a booking, and of nobody else. */
   theirs: (each: RecordedOnBank) => boolean,
+  /** Whose open invoice it is for certain. */
+  sure: ReadonlySet<string>,
+  /** Whom the name of the bank fits. */
+  named: ReadonlySet<string>,
 ) {
   const text = `${transaction.purpose} ${transaction.name ?? ''}`
   const fitting = invoices.filter((each) => each.spread.exact)
@@ -639,8 +643,6 @@ function recordedFor(
   )
 
   for (const each of near) {
-    const ofThem = fitting.filter(({ partner }) => partner === each.partner)
-
     if (each.partner === null) {
       byHand.push(proposed(each, fits(each), true))
     } else if (each.numbers.some((number) => meant.has(number))) {
@@ -658,11 +660,12 @@ function recordedFor(
     } else if (each.numbers.length > 0 && meant.size > 0) {
       // Paid another invoice than the one the bank names.
       unsure.push(proposed(each, 'Schon gebucht für eine andere Rechnung, bitte prüfen', false))
-    } else if (
-      ofThem.length > 0 ||
-      (each.partnerName !== null && sameName(transaction.name, each.partnerName))
-    ) {
+    } else if (sure.has(each.partner) || (named.has(each.partner) && named.size === 1)) {
       certain.push(proposed(each, fits(each), true))
+    } else if (named.has(each.partner)) {
+      unsure.push(
+        proposed(each, 'Schon gebucht, aber der Name passt zu mehreren, bitte prüfen', false),
+      )
     } else {
       unsure.push(
         proposed(
@@ -832,14 +835,20 @@ export function bankProposals(
     }
   }
 
-  const recorded = recordedFor(transaction, near, invoices, numbers, (each) =>
-    isTheirs(claimOf(each), claims),
-  )
   const byName = invoices.filter((each) => each.spread.exact && !each.byNumber)
+  // Of several with that name the name settles nothing, whether their invoice is open or paid.
+  const named = new Set([
+    ...byName.map(({ partner }) => partner),
+    ...near.flatMap(({ partner, partnerName }) =>
+      partner !== null && partnerName !== null && sameName(transaction.name, partnerName)
+        ? [partner]
+        : [],
+    ),
+  ])
   const looked = invoices.map((each) => {
     const doubt = !each.spread.exact
       ? null
-      : !each.byNumber && byName.length > 1
+      : !each.byNumber && (byName.length > 1 || named.size > 1)
         ? 'beides bei mehreren'
         : claimsOf(transaction, each).every((claim) => isTheirs(claim, claims))
           ? null
@@ -859,6 +868,15 @@ export function bankProposals(
   })
   const those = (wanted: (each: Candidate) => boolean) =>
     looked.filter(wanted).map(({ proposal }) => proposal)
+  const recorded = recordedFor(
+    transaction,
+    near,
+    invoices,
+    numbers,
+    (each) => isTheirs(claimOf(each), claims),
+    new Set(looked.flatMap(({ partner, spread }) => (spread.exact ? [partner] : []))),
+    named,
+  )
 
   // An invoice whose number or partner the bank names, with the amount right,
   // stands before a booking by hand and before cash: beside it, an amount and

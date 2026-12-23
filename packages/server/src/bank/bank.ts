@@ -1034,28 +1034,25 @@ export async function linkRecorded(
 
 /** Lets go of what was only put to a transaction. What the transaction made is reversed where it stands. */
 export async function unlink(tx: TenantTransaction, id: string, linkId: string): Promise<void> {
-  const own = isUuid(id) ? ((await linksOf(tx, [id])).get(id) ?? []) : []
+  const link = isUuid(id)
+    ? (await linksOf(tx, [id])).get(id)?.find((each) => each.id === linkId)
+    : undefined
 
   // Open again, the transaction would tell whom its link does not name (Art. 18 DSGVO).
-  if (own.some((each) => each.id === linkId && each.hidden)) {
+  if (link?.hidden === true) {
     throw new BankRefused(
       'Diese Zuordnung gehört zu einem gesperrten oder gelöschten Kunden und bleibt bestehen.',
     )
   }
 
+  // Only what was found above: to the database an id in capitals is the same one.
   const gone =
-    isUuid(id) && isUuid(linkId)
-      ? await tx
+    link === undefined
+      ? []
+      : await tx
           .delete(bankLinks)
-          .where(
-            and(
-              eq(bankLinks.id, linkId as never),
-              eq(bankLinks.transactionId, id as never),
-              eq(bankLinks.made, false),
-            ),
-          )
+          .where(and(eq(bankLinks.id, link.id as never), eq(bankLinks.made, false)))
           .returning({ id: bankLinks.id })
-      : []
 
   if (gone.length === 0) {
     throw new BankRefused('Lösen lässt sich nur, was vorher schon gebucht war.')

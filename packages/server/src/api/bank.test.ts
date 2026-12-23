@@ -555,6 +555,16 @@ describe('money that came in', () => {
       message:
         'Diese Zuordnung gehört zu einem gesperrten oder gelöschten Kunden und bleibt bestehen.',
     })
+
+    // Nor with the ids written another way, which the database takes for the same.
+    for (const [of, id] of [
+      [row.id.toUpperCase(), link?.id ?? ''],
+      [row.id, (link?.id ?? '').toUpperCase()],
+      [row.id.toUpperCase(), (link?.id ?? '').toUpperCase()],
+    ] as const) {
+      await call('delete', `/bank/transactions/${of}/links/${id}`, 422)
+    }
+
     await admin.query('delete from erasure_requests where customer_id = $1', [lang])
     await call('delete', `/bank/transactions/${row.id}/links/${link?.id ?? ''}`, 204)
     expect((await about('Schon erfasst')).openCents).toBe(8_330)

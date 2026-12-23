@@ -835,6 +835,95 @@ describe('what is booked already', () => {
     expect(order(['RE-2026-0042'], 12_000)[0]?.slice(0, 2)).toEqual(['recorded', true])
   })
 
+  it('asks for a look where the name the bank gives fits several, and nothing else tells', () => {
+    const told = (known: Partial<Parameters<typeof bankProposals>[1]>, purpose = 'Danke') =>
+      bankProposals(came(10_000, purpose, 'Thomas Berg'), { ...nothing, ...known }).map((each) => [
+        each.kind,
+        each.exact,
+        each.reason,
+      ])
+    const reason = 'Schon gebucht, aber der Name passt zu mehreren, bitte prüfen'
+    const son = { customerId: 'c-son', customerName: 'Thomas Berg' }
+
+    // Paid by the one, open with the other.
+    expect(
+      told({ recorded: [recorded('p-1')], receivables: [receivable('RE-2026-0060', 10_000, son)] }),
+    ).toEqual([
+      ['recorded', false, reason],
+      ['receivables', false, 'Name passt, der Betrag stimmt, beides bei mehreren, bitte prüfen'],
+    ])
+    // Paid by both.
+    expect(
+      told({
+        recorded: [recorded('p-1'), recorded('p-2', { partner: 'c-son', partnerName: 'T. Berg' })],
+      }),
+    ).toEqual([
+      ['recorded', false, reason],
+      ['recorded', false, reason],
+    ])
+    // Two invoices of the one who paid leave open which, and not who.
+    expect(
+      told({
+        recorded: [recorded('p-1')],
+        receivables: [receivable('RE-2026-0060', 10_000), receivable('RE-2026-0061', 10_000)],
+      })[0],
+    ).toEqual(['recorded', true, 'Schon gebucht, Betrag und Tag passen'])
+    // The number tells whose it is.
+    expect(
+      told(
+        {
+          recorded: [recorded('p-1', { partner: 'c-son', partnerName: null })],
+          receivables: [receivable('RE-2026-0060', 10_000, son)],
+        },
+        'RE-2026-0060',
+      )[0],
+    ).toEqual(['recorded', true, 'Schon gebucht, Betrag und Tag passen'])
+  })
+
+  it('is not for certain by an invoice whose number a supplier has as well', () => {
+    const told = (payables: readonly OpenPayable[]) =>
+      bankProposals(came(10_000, 'Zu 2026-0042'), {
+        ...nothing,
+        recorded: [recorded('p-1')],
+        receivables: [receivable('2026-0042', 10_000)],
+        payables,
+      }).map((each) => [each.kind, each.exact])
+
+    expect(told([])).toEqual([
+      ['recorded', true],
+      ['receivables', true],
+    ])
+    expect(told([payable('2026-0042', 10_000, { creditNote: true })])).toEqual([
+      ['receivables', false],
+      ['payables', false],
+      ['recorded', false],
+    ])
+  })
+
+  it('is for another invoice also where the one the bank names is of several suppliers', () => {
+    const paid = recorded('i-1', {
+      kind: 'incoming_payment',
+      amountCents: -10_000,
+      partner: 's-nord',
+      partnerName: 'Großhandel Nord',
+      numbers: ['RG-7001'],
+    })
+
+    expect(
+      bankProposals(came(-10_000, 'RG-7001-B'), {
+        ...nothing,
+        recorded: [paid],
+        payables: [
+          payable('RG-7001-B', 10_000, { supplierId: 's-nord' }),
+          payable('RG-7001-B', 10_000, { supplierId: 's-sued', supplierName: 'Großhandel Süd' }),
+        ],
+      }).find((each) => each.kind === 'recorded'),
+    ).toMatchObject({
+      reason: 'Schon gebucht für eine andere Rechnung, bitte prüfen',
+      exact: false,
+    })
+  })
+
   it('is the payment to a supplier the bank names, not that to another', () => {
     const paid = recorded('i-1', {
       kind: 'incoming_payment',
