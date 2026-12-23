@@ -37,6 +37,20 @@ describe('the change log in the words of the office', () => {
     expect(audit.titleFields('memberships')).toEqual(['user_id'])
   })
 
+  it('says of everything a file keeps whose it is', () => {
+    const kept = audit.partsOf('people').map((part) => part.table)
+
+    expect(kept).toContain('absences')
+    expect(kept).toContain('overtime_payouts')
+
+    for (const table of kept) {
+      expect(audit.standsAt(table, { person_id: 'p-1' }), table).toEqual({
+        table: 'people',
+        id: 'p-1',
+      })
+    }
+  })
+
   it('opens the log from the records the office has a screen for', () => {
     expect(audit.records).toEqual([
       'customers',

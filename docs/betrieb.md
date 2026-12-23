@@ -1156,94 +1156,55 @@ dem Notieren noch dazukam. Steht im Journal eine spätere Nummer als notiert, is
 Teil, der in den Notizen fehlt. Dieses Archiv gehört auf ein anderes Gerät;
 zurückspielen lässt es sich nur mit der neuen Fassung.
 
-Eine eingetragene **Auszahlung von Überstunden** mindert das Zeitkonto sofort, auch wenn
-ihr Monat noch nicht an die Lohnabrechnung übergeben ist. Nach dem Weg zurück stehen die
-Stunden wieder auf dem Konto, und auch das nächste Update bringt die Auszahlung nicht
-zurück. Vor dem Weg zurück deshalb jede notieren, mit Name, Monat und Stunden, und ob
-ihr Monat schon übergeben war, als sie eingetragen wurde. Eine Übergabe, die danach
-zurückgenommen wurde, zählt dabei nicht. Nach dem nächsten Update kommt sie an derselben
-Stelle wieder hinein:
+Für die **Lohnabrechnung** gilt eine Regel: Was seit der Sicherung geschah, wird nach dem
+nächsten Update in derselben Reihenfolge wiederholt, in der es geschah. Nur so stehen
+Auszahlungen, Übergaben und Nachträge danach wieder da wie vorher. Vor dem Weg zurück
+deshalb:
 
-- War ihr Monat noch nicht übergeben, bevor er oder ein späterer hinausgeht. Das geht bis
-  zum Ende des Jahres, das auf ihren Monat folgt.
-- War er schon übergeben, erst nach dieser Übergabe und vor dem Monat, mit dem sie als
-  Nachtrag hinausging. Steht die Übergabe schon in der Sicherung und wurde der Monat seitdem
-  nicht zurückgenommen, gilt sie weiter. Sonst den Monat zuerst erneut übergeben, wie unten
-  beschrieben. Ging sie noch mit keinem hinaus,
-  kommt sie ganz zum Schluss: Vorher eingetragen stünde sie in einer Datei, die niemand
-  bekommt, und der Nachtrag fehlte. Das geht nur, solange der nächste Monat, der
-  hinausgeht, noch innerhalb eines Jahres nach dem Beginn ihres Monats übergeben werden
-  kann.
+- der Reihe nach aufschreiben, was seit der Sicherung geschah: jede Auszahlung von
+  Überstunden mit Name, Monat und Stunden, auch eine geänderte oder auf 0 gesetzte, jeden
+  übergebenen und jeden zurückgenommenen Monat, und dazwischen, was sich an Arbeitszeiten,
+  Abwesenheiten, Übernachtungen, Lohnzuschlägen, Lohnarten, Personalnummern und den übrigen
+  Angaben für die Lohnabrechnung geändert hat. Unter „Einstellungen“, „Änderungsprotokoll“
+  steht all das mit seinem Zeitpunkt;
+- die Dateien jedes übergebenen Monats speichern und notieren, welche davon die Kanzlei
+  schon hat. Fehlt ihr eine, bekommt sie später die gespeicherte.
 
-Eine Auszahlung, die schon in der Sicherung steht und seitdem geändert oder auf 0
-gesetzt wurde, hat nach dem Weg zurück wieder ihren alten Wert. Auch sie notieren, mit
-den Stunden, die zuletzt galten, bei einer zurückgenommenen also 0, und ob ihr Monat bei
-der Änderung schon übergeben war, auch hier ohne eine danach zurückgenommene Übergabe.
-Berichtigt wird sie an derselben Stelle, an der eine neue wieder hineinkommt. Muss ihr
-Monat erneut übergeben werden und ging er mit anderen Stunden hinaus, gelten bis dahin
-diese.
+Unmittelbar vor dem Anhalten alles noch einmal mit den Notizen vergleichen: Was danach
+noch geändert wurde, steht nur im Archiv des jetzigen Stands.
 
-Bis eine Auszahlung wieder eingetragen ist, zeigt das Zeitkonto um diese Stunden zu
-viel, bis eine zurückgenommene wieder auf 0 steht, zu wenig. Bei einer geänderten geht
-es um den Unterschied: Stehen in der Sicherung vier Stunden und galten zuletzt zwei,
-zeigt es zwei zu wenig, umgekehrt zwei zu viel.
+Nach dem Weg zurück weiß OpenGewerk von alledem nichts mehr, und auch das nächste Update
+bringt es nicht zurück. Ausgezahlte Stunden stehen wieder auf dem Zeitkonto, und ein seit
+der Sicherung zurückgenommener Monat gilt wieder als übergeben. Bis alles wiederholt ist,
+nichts Neues auszahlen und keinen weiteren Monat übergeben.
 
-Ist es für diese Stelle zu spät und ging die Auszahlung schon als Nachtrag hinaus, kommt
-sie vor der erneuten Übergabe ihres eigenen Monats hinein. Das geht bis zum Ende des
-Jahres, das auf ihn folgt, und nur, wenn seine Übergabe nicht schon in der Sicherung
-steht. Sonst bleibt das so: Dann den Unterschied außerhalb von OpenGewerk festhalten und
-mit der Kanzlei klären. Ebenso notieren: Übernachtungen, Lohnzuschläge und die
-Einstellungen für die Lohnabrechnung. Unmittelbar vor dem Anhalten alles noch einmal mit
-den Notizen vergleichen: Was danach noch geändert wurde, steht nur im Archiv des
-jetzigen Stands.
+Nach dem nächsten Update die Liste von oben nach unten abarbeiten, das Zurücknehmen eines
+Monats eingeschlossen. Vor einer Übergabe muss alles eingetragen sein, was damals vor ihr
+eingetragen war, auch fehlende Stunden und Abwesenheiten, und nichts, was erst nach ihr
+dazukam. Die neuen Dateien **nicht** weitergeben: Erst mit den wiederholten Übergaben hat
+OpenGewerk wieder den Stand, gegen den es Nachträge rechnet.
 
-Ist seit dem Update ein Monat an die **Lohnabrechnung** übergeben oder zurückgenommen
-worden, kennt OpenGewerk das nach dem Weg zurück nicht mehr, die Kanzlei hat ihre Datei
-aber vielleicht schon eingelesen. Vor dem Weg zurück deshalb:
-
-- die Dateien jedes übergebenen Monats speichern und notieren, welche davon die
-  Kanzlei schon hat. Fehlt ihr eine, bekommt sie später die gespeicherte;
-- notieren, welche Monate zurückgenommen und welche davon neu übergeben wurden, auch wenn
-  sie schon vor dem Update zum ersten Mal hinausgingen;
-- notieren, womit die Monate hinausgingen: vereinbarte Arbeitszeiten mit ihrem
-  Beginn, ausgezahlte Überstunden, Übernachtungen, Lohnzuschläge, Lohnarten,
-  Personalnummern, wer ab wann Gehalt bekommt und für wen der Betrieb die erste
-  Tätigkeitsstätte ist;
-- notieren, was sich erst nach der letzten Übergabe geändert hat, etwa eine
-  nachgereichte Krankmeldung.
-
-Ein Monat, der in der Sicherung als übergeben steht und seitdem zurückgenommen wurde,
-gilt nach dem Weg zurück wieder als übergeben, mit den alten Zahlen. Ihn nach dem
-nächsten Update als Erstes auch in OpenGewerk zurücknehmen, spätere vor ihm. Sonst ginge
-eine Auszahlung, die mit der neuen Übergabe schon hinausging, noch einmal als Nachtrag
-hinaus, und ein noch offener Monat gar nicht mehr. War er schon neu übergeben, gehört er
-zu denen, die gleich noch einmal übergeben werden. Lehnt OpenGewerk das Zurücknehmen ab,
-mit der Kanzlei klären.
-
-Nach dem nächsten Update, und bevor ein weiterer Monat hinausgeht, zuerst alles so
-eintragen, wie es bei den Übergaben galt, auch fehlende Stunden und Abwesenheiten.
-Dann dieselben Monate in derselben Reihenfolge noch einmal übergeben, **ohne** die
-neuen Dateien weiterzugeben: Erst damit hat OpenGewerk wieder den Stand, gegen den
-es Nachträge rechnet. Galt zwischen zwei Übergaben etwas anderes, etwa Gehalt statt
-Stundenlohn oder eine andere Lohnart, erst nach der früheren umstellen. Was seit der
-letzten Übergabe dazukam, kommt ganz zum Schluss, sonst steht es in einer Datei, die
-niemand bekommt, und der Nachtrag fehlt.
+Lehnt OpenGewerk dabei einen Schritt ab, etwa weil es für eine Auszahlung, eine Übergabe
+oder ihr Zurücknehmen inzwischen zu spät ist, den Unterschied außerhalb von OpenGewerk
+festhalten und mit der Kanzlei klären, bevor es weitergeht. Lehnt es das Zurücknehmen eines
+Monats ab, seine Auszahlungen danach nicht noch einmal eintragen: Sie gingen sonst ein
+zweites Mal hinaus.
 
 Drei Dinge lassen sich so nicht nachholen: eine vereinbarte Arbeitszeit, deren Beginn
 schon vorbei ist, denn OpenGewerk nimmt sie nur ab dem heutigen Tag an; Lohnzuschläge für
-Monate vor dem letzten, denn zum ersten Mal gespeichert gelten sie erst ab diesem; und ein
-Monat vor dem Januar des letzten Jahres, denn der geht nicht mehr hinaus. Eine Ausnahme
-ist die erste Arbeitszeit, die mit einer neuen Mitarbeiterakte angelegt wird: Sie darf
-früher beginnen, dafür „Gültig ab“ gleich auf den alten Tag setzen. Je eher das
-nächste Update kommt, desto weniger ist davon betroffen. Für einen übergebenen Monat,
-den es trifft, gilt die gespeicherte Datei, und OpenGewerk rechnet seine Nachträge
+vergangene Monate, denn eine Änderung gilt erst ab dem laufenden, nur beim ersten Speichern
+schon ab dem letzten; und ein Monat vor dem Januar des letzten Jahres, denn der geht nicht
+mehr hinaus. Eine Ausnahme ist die erste Arbeitszeit, die mit einer neuen Mitarbeiterakte
+angelegt wird: Sie darf früher beginnen, dafür „Gültig ab“ gleich auf den alten Tag setzen.
+Je eher das nächste Update kommt, desto weniger ist davon betroffen. Für einen übergebenen
+Monat, den es trifft, gilt die gespeicherte Datei, und OpenGewerk rechnet seine Nachträge
 falsch oder gar nicht: Was sich an ihm noch ändert, gehört unmittelbar an die Kanzlei.
 
 Nach der letzten erneuten Übergabe, und bevor etwas Neues eingetragen wird, die neuen
-Dateien mit den gespeicherten vergleichen. Was damals als Nachtrag in einem späteren
-Monat stand, etwa eine nachgereichte Krankmeldung, kann jetzt im Monat selbst stehen,
-und einzelne Dateien weichen dann ab. Gleich sein muss, was nach allen Dateien zusammen
-für jede Person und jeden Monat gilt:
+Dateien mit den gespeicherten vergleichen. Ließ sich die Reihenfolge nicht überall
+einhalten, kann jetzt im Monat selbst stehen, was damals als Nachtrag in einem späteren
+stand, etwa eine nachgereichte Krankmeldung, und einzelne Dateien weichen dann ab. Gleich
+sein muss, was nach allen Dateien zusammen für jede Person und jeden Monat gilt:
 
 - in LODAS die Summe je Lohnart, Nachträge mitgezählt, dazu die Zahl der Urlaubstage
   (Schlüssel 71) und der Krankheitstage (72), die dort ohne Lohnart stehen. Mit Gehalt

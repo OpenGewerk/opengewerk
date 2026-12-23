@@ -456,6 +456,10 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 - Wer unter „Eingangsrechnungen“ mehrere E-Rechnungen auf einmal aufnimmt und dabei den Betrieb wechselt, nimmt die
   übrigen nicht mehr in den neuen Betrieb auf (#1380). Sie lagen dort sonst für dessen Leute sichtbar, und im richtigen
   Betrieb fehlten sie. Eine veröffentlichte Fassung war nicht betroffen.
+- Das Änderungsprotokoll nennt bei allem, was zu einer Mitarbeiterakte gehört, jetzt auch die Person (#1382), etwa
+  „01.08.2026, Jonas Monteur“: bei Abwesenheiten, Arbeitszeiten, Qualifikationen, Urlaubstagen, Übernachtungen und
+  Auszahlungen. Bisher stand dort nur der Tag, der Monat oder die Art. Warum: Wer nach dem Weg zurück auf eine
+  Sicherung wiederholt, was seitdem geschah, muss sehen, für wen es galt.
 - Überschneiden sich zwei Zeiteinträge einer Person, zählt die gemeinsame Zeit im Zeitkonto, in der Tagessumme und am
   Auftrag nur noch einmal (#1379). Sie gehört zu dem Eintrag, der später begonnen hat, bei Arbeit und Fahrt zur
   selben Zeit wie bei zwei Aufträgen. Warum:

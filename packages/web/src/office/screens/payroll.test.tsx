@@ -292,9 +292,16 @@ describe('what a month tells the payroll', () => {
     answers.set('/wages/2026-11', { month: '2026-11', policySet: true, state: 'DE-BW', people: [] })
     shown(<WagesScreen />)
     await screen.findByText(/Noch keine Mitarbeiterakte/)
-    expect(
-      (await screen.findByRole<HTMLButtonElement>('button', { name: 'Monat übergeben' })).disabled,
-    ).toBe(false)
+
+    const user = userEvent.setup()
+
+    await user.click(await screen.findByRole('button', { name: 'Monat übergeben' }))
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Übergeben' }))
+    await waitFor(() => {
+      expect(sent().map((call) => [call.method, call.path, call.body])).toEqual([
+        ['POST', '/payroll/months/2026-11/export', { version: 'v-1' }],
+      ])
+    })
   })
 
   it('waits for what is missing, and says where it is entered', async () => {
