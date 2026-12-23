@@ -1172,12 +1172,18 @@ nächsten Update kommt sie an derselben Stelle wieder hinein:
   hinausgeht, noch innerhalb eines Jahres nach dem Beginn ihres Monats übergeben werden
   kann.
 
-Bis sie wieder eingetragen ist, zeigt das Zeitkonto um diese Stunden zu viel. Ist es dafür
-zu spät und ging sie schon als Nachtrag hinaus, kommt sie vor der erneuten Übergabe ihres
-eigenen Monats hinein; das geht bis zum Ende des Jahres, das auf ihn folgt. Sonst bleibt
-das so: Dann den Unterschied außerhalb von OpenGewerk festhalten und mit der Kanzlei
-klären. Ebenso notieren: Übernachtungen, Lohnzuschläge und die Einstellungen für die
-Lohnabrechnung.
+Eine Auszahlung, die schon in der Sicherung steht und seitdem geändert oder auf 0 gesetzt
+wurde, hat nach dem Weg zurück wieder ihren alten Wert. Auch sie notieren, mit den
+Stunden, die zuletzt galten, bei einer zurückgenommenen also 0, und ob ihr Monat bei der
+Änderung schon übergeben war. Berichtigt wird sie an derselben Stelle, an der eine neue
+wieder hineinkommt.
+
+Bis eine Auszahlung wieder eingetragen ist, zeigt das Zeitkonto um diese Stunden zu viel,
+bis eine zurückgenommene wieder auf 0 steht, zu wenig. Ist es dafür zu spät und ging sie
+schon als Nachtrag hinaus, kommt sie vor der erneuten Übergabe ihres eigenen Monats
+hinein; das geht bis zum Ende des Jahres, das auf ihn folgt. Sonst bleibt das so: Dann den
+Unterschied außerhalb von OpenGewerk festhalten und mit der Kanzlei klären. Ebenso
+notieren: Übernachtungen, Lohnzuschläge und die Einstellungen für die Lohnabrechnung.
 
 Ist seit dem Update ein Monat an die **Lohnabrechnung** übergeben worden, kennt
 OpenGewerk diese Übergabe nach dem Weg zurück nicht mehr, die Kanzlei hat ihre

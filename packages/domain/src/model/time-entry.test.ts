@@ -1,6 +1,8 @@
+import { addDays, type IsoDate } from '@opengewerk/platform-domain'
 import { describe, expect, it } from 'vitest'
 
-import { countedOnce, minutesOfPiece, timeEntryYearProblem } from './time-entry.js'
+import { berlinDay } from '../rules/working-time.js'
+import { countedOnce, daysBeside, minutesOfPiece, timeEntryYearProblem } from './time-entry.js'
 
 describe('the year of a record of time (GHSA-9f85-85g8-g7w3)', () => {
   const now = new Date('2026-11-27T10:00:00Z')
@@ -124,22 +126,76 @@ describe('time recorded twice (#1379)', () => {
     ).toEqual([1, 0, 0])
   })
 
-  it('has the same minutes on a day, however far back the entries were read', () => {
-    const at = (day: number, clock: string) => `2026-11-${String(day).padStart(2, '0')}T${clock}Z`
-    // Without a gap for days, each from midnight in Germany to the next.
-    const chain = [2, 3, 4, 5].map((day) => ({
-      id: String(day),
+  it('is as long in its pieces as it is whole over midnight, too', () => {
+    const night = {
+      id: 'night',
       kind: 'work',
-      startedAt: at(day - 1, day === 2 ? '23:00:20' : '23:00:00'),
-      endedAt: at(day, day === 5 ? '08:00:40' : '23:00:00'),
-    }))
-    const last = (entries: typeof chain) =>
-      countedOnce(entries)
-        .filter((piece) => piece.entry.id === '5')
-        .map((piece) => minutesOfPiece(piece))
+      startedAt: '2026-11-02T22:00:00Z',
+      endedAt: '2026-11-03T06:00:00Z',
+    }
+    // Begun on the next day in Germany, within the other one.
+    const inner = {
+      id: 'inner',
+      kind: 'work',
+      startedAt: '2026-11-02T23:00:30Z',
+      endedAt: '2026-11-03T00:00:30Z',
+    }
+    const whole = {
+      ...night,
+      startedAt: '2026-11-02T08:00:00Z',
+      endedAt: '2026-11-03T08:00:00Z',
+    }
+    const minutes = (entries: readonly (typeof night)[]) =>
+      countedOnce(entries).map((piece) => minutesOfPiece(piece))
 
-    expect(last(chain)).toEqual([541])
-    expect(last(chain.slice(1))).toEqual([541])
-    expect(last(chain.slice(3))).toEqual([541])
+    expect(minutes([night, inner])).toEqual([61, 60, 359])
+    // The same with the longest one there may be.
+    expect(minutes([whole, inner]).reduce((sum, each) => sum + each, 0)).toBe(1_440)
+  })
+
+  it('has the same minutes with those of the days beside as with all there are', () => {
+    // Always the same numbers, so that it is red for everybody or for nobody.
+    let seed = 1_379
+    const upTo = (most: number) => {
+      seed = (seed * 48_271) % 2_147_483_647
+
+      return seed % (most + 1)
+    }
+    const hour = 3_600_000
+
+    for (let round = 0; round < 300; round += 1) {
+      // Over the turn to summer time, whose day has 23 hours.
+      let at = Date.UTC(2026, 2, 26, 22) + upTo(24 * 3_600) * 1_000
+      const chain = Array.from({ length: 40 }, (_, index) => {
+        const start = at
+        const length =
+          upTo(3) === 0 ? 24 * hour - upTo(90) * 1_000 : upTo(9 * 3_600) * 1_000 + 1_000
+
+        // One begins as the other ends, a bit before that, or, seldom, behind a gap.
+        const [way, bit] = [upTo(5), Math.min(length - 1_000, upTo(90) * 1_000)]
+
+        at = start + length + (way === 0 ? 7_000 : way < 3 ? -bit : 0)
+
+        return {
+          id: String(index),
+          startedAt: new Date(start).toISOString(),
+          endedAt: new Date(start + length).toISOString(),
+        }
+      }).filter((each) => each.startedAt < '2026-04-07')
+      const of = (entries: typeof chain, on: IsoDate) =>
+        countedOnce(entries)
+          .filter((piece) => berlinDay(piece.entry.startedAt) === on)
+          .reduce((sum, piece) => sum + minutesOfPiece(piece), 0)
+
+      for (let on = '2026-03-27' as IsoDate; on < '2026-04-05'; on = addDays(on, 1)) {
+        const near = chain.filter(
+          (each) =>
+            each.startedAt >= addDays(on, -daysBeside) &&
+            each.startedAt < addDays(on, daysBeside + 1),
+        )
+
+        expect([round, on, of(near, on)]).toEqual([round, on, of(chain, on)])
+      }
+    }
   })
 })

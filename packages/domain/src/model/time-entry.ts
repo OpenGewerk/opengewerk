@@ -1,6 +1,5 @@
-import type { IsoDate, Synced, TenantOwned } from '@opengewerk/platform-domain'
+import type { Synced, TenantOwned } from '@opengewerk/platform-domain'
 
-import { berlinDay } from '../rules/working-time.js'
 import type { JobId, LocationConsentId, TimeEntryId } from './identifier.js'
 
 /**
@@ -240,9 +239,22 @@ export interface TimePiece<Entry> {
   readonly entry: Entry
   readonly start: number
   readonly end: number
-  /** Where its minutes are counted from: where the time began that runs to it without a gap, on that day. */
+  /** Where its minutes are counted from, the same for all of the time that runs on without a gap. */
   readonly since: number
 }
+
+const minuteMs = 60_000
+
+/** No entry is longer, so that time without a gap that goes on for more has several. */
+const longestEntryMs = 24 * 60 * minuteMs
+
+/**
+ * How many days before and after those asked for entries have to be read, so that
+ * `countedOnce` says of these the same as with all there are: one from before them
+ * reaches up to a day into them, and more than a day has to be seen behind it. The
+ * third is for a day of 23 hours, and for one that begins in UTC.
+ */
+export const daysBeside = 3
 
 /**
  * Work and travel of one person with every moment there once (#1379): nobody works
@@ -277,13 +289,11 @@ export function countedOnce<
         right.end - left.end ||
         String(left.entry.id).localeCompare(String(right.entry.id)),
     )
-  const pieces: TimePiece<Entry>[] = []
+  const pieces: Omit<TimePiece<Entry>, 'since'>[] = []
   // What has begun, the last one at the end.
   const first: typeof spans = []
   const others: typeof spans = []
   let at = -Infinity
-  let since = -Infinity
-  let day: IsoDate | null = null
 
   const running = () => {
     for (const open of [first, others]) {
@@ -298,30 +308,47 @@ export function countedOnce<
     for (let now = running(); now !== undefined && at < until; now = running()) {
       const end = Math.min(now.end, until)
 
-      pieces.push({ entry: now.entry, start: at, end, since })
+      pieces.push({ entry: now.entry, start: at, end })
       at = end
     }
   }
 
   for (const span of spans) {
     goTo(span.start)
-
-    const begins = berlinDay(new Date(span.start))
-
-    // Behind a gap, and on each day anew: what begins as another ends goes on with its
-    // minutes, and those of a day are the same however far back the entries were read.
-    if (at < span.start || begins !== day) {
-      since = span.start
-    }
-
-    day = begins
     at = span.start
     ;(goesFirst(span.entry) ? first : others).push(span)
   }
 
   goTo(Infinity)
 
-  return pieces
+  let since = 0
+
+  return pieces.map((piece, index) => {
+    const before = index > 0 ? pieces[index - 1] : undefined
+
+    if (before?.end !== piece.start) {
+      since = beginOf(pieces, index)
+    }
+
+    return { ...piece, since }
+  })
+}
+
+/**
+ * Where the minutes of time without a gap are counted from, of which the first piece is
+ * at `index`: from where it begins, so that an entry is as long as it says. Where it goes
+ * on for more than a day, whoever reads some of the days only does not see that. Its
+ * minutes are those of the clock then, which everybody sees.
+ */
+function beginOf(pieces: readonly { start: number; end: number }[], index: number): number {
+  const start = pieces[index]?.start ?? 0
+  let last = index
+
+  while (pieces[last + 1]?.start === pieces[last]?.end) {
+    last += 1
+  }
+
+  return (pieces[last]?.end ?? 0) - start > longestEntryMs ? start - (start % minuteMs) : start
 }
 
 /**
@@ -329,7 +356,7 @@ export function countedOnce<
  * it are together as long as it is, also where one ends within a minute.
  */
 export function minutesOfPiece(piece: Omit<TimePiece<unknown>, 'entry'>): number {
-  const minutesTo = (at: number) => Math.round((at - piece.since) / 60_000)
+  const minutesTo = (at: number) => Math.round((at - piece.since) / minuteMs)
 
   return minutesTo(piece.end) - minutesTo(piece.start)
 }

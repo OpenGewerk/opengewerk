@@ -5,6 +5,7 @@ import {
   berlinDay,
   correctionOf,
   countedOnce,
+  daysBeside,
   daysWithoutAgreedHours,
   type IsoDate,
   isPayrollProgram,
@@ -644,7 +645,7 @@ async function timeWithoutFile(
            extract(epoch from t.ended_at)::float8 * 1000 as ended
       from time_entries t
      where t.kind <> 'break' and not t.withdrawn and t.deleted_at is null
-       and (t.started_at at time zone 'Europe/Berlin')::date between ${addDays(days.from, -2)} and ${addDays(days.to, 2)}
+       and (t.started_at at time zone 'Europe/Berlin')::date between ${addDays(days.from, -daysBeside)} and ${addDays(days.to, daysBeside)}
        and not exists (select 1 from time_entries c
                         where c.tenant_id = t.tenant_id and c.corrects_entry_id = t.id)
        and not exists (select 1 from people p
