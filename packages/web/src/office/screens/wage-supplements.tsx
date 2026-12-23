@@ -175,6 +175,8 @@ function Form({
   // all of the rest taken back, what is typed then has nothing to do with it.
   const [begun, setBegun] = useState<{
     readonly from: IsoDate
+    /** The day for what was kept from then on already, if there was any. */
+    readonly later: IsoDate | null
     readonly keys: readonly TenantParameterKey[]
   } | null>(null)
 
@@ -218,13 +220,13 @@ function Form({
     })
     // The month it is saved in: the page may be open since the one before.
     const month = `${today().slice(0, 7)}-01` as IsoDate
+    const goesOn = begun !== null && changes.some(([key]) => begun.keys.includes(key))
     // The first time it holds for the month that is over, whose wages are due now.
-    const since =
-      begun !== null && changes.some(([key]) => begun.keys.includes(key))
-        ? begun.from
-        : own.length === 0
-          ? (`${addDays(month, -1).slice(0, 7)}-01` as IsoDate)
-          : month
+    const since = goesOn
+      ? begun.from
+      : own.length === 0
+        ? (`${addDays(month, -1).slice(0, 7)}-01` as IsoDate)
+        : month
     // Two from the same day are refused, so that one kept from then on already is
     // changed on a later day. The rest does not wait for it.
     const later = changes.flatMap(([key]) =>
@@ -232,11 +234,15 @@ function Form({
     )
     const from = proposedFrom(
       own.filter((period) => later.includes(period.key)),
-      month,
+      (goesOn ? begun.later : null) ?? month,
     )
 
     setBusy(true)
-    setBegun({ from: since, keys: changes.map(([key]) => key) })
+    setBegun({
+      from: since,
+      later: later.length > 0 ? from : null,
+      keys: changes.map(([key]) => key),
+    })
 
     try {
       for (const [key, value] of changes) {

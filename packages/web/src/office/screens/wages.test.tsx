@@ -575,6 +575,53 @@ describe('what the business pays on top', () => {
     ])
   })
 
+  it('goes on from the same later day, where what broke off was kept from this month on already', async () => {
+    signedInAs(['settings.read', 'settings.write'])
+
+    const kept = (key: string, value: number, validFrom: string) => ({
+      key,
+      value,
+      validFrom,
+      validUntil: null,
+      note: null,
+    })
+    const before = [
+      kept('wage.night_basis_points', 2_500, '2026-12-04'),
+      kept('wage.sunday_basis_points', 5_000, '2026-12-01'),
+    ]
+
+    answers.set('/settings/parameters', before)
+    shown(<WageSupplementsScreen />)
+
+    const user = userEvent.setup()
+    const night = await screen.findByLabelText('Nacht')
+    const sunday = screen.getByLabelText('Sonntag')
+
+    await user.clear(night)
+    await user.type(night, '30')
+    await user.clear(sunday)
+    await user.type(sunday, '60')
+    refused.add('wage.sunday_basis_points')
+    answers.set('/settings/parameters', [
+      ...before,
+      kept('wage.night_basis_points', 3_000, '2026-12-05'),
+    ])
+    await user.click(screen.getByRole('button', { name: 'Speichern' }))
+    await waitFor(() => {
+      expect(sent('POST')).toHaveLength(2)
+      expect(sunday).toHaveProperty('disabled', false)
+    })
+    refused.clear()
+    await user.click(screen.getByRole('button', { name: 'Speichern' }))
+    expect((await screen.findByRole('status')).textContent).toContain('05.12.2026')
+    // By itself it could begin on the second, and the night would not hold from then on.
+    expect(sent('POST').map((call) => call.body)).toMatchObject([
+      { key: 'wage.night_basis_points', from: '2026-12-05' },
+      { key: 'wage.sunday_basis_points', from: '2026-12-05' },
+      { key: 'wage.sunday_basis_points', from: '2026-12-05' },
+    ])
+  })
+
   it('begins anew where all that had broken off was taken back', async () => {
     signedInAs(['settings.read', 'settings.write'])
     shown(<WageSupplementsScreen />)
