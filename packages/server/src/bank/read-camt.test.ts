@@ -125,6 +125,28 @@ describe('a statement', () => {
     }
   })
 
+  it('says the numbers a payer gave in fields of their own, each once', () => {
+    const invoice = (number: string) => `<RfrdDocInf><Nb>${number}</Nb></RfrdDocInf>`
+    const reference = (number: string) => `<CdtrRefInf><Ref>${number}</Ref></CdtrRefInf>`
+    const said = (strd: string, purpose = '<Ustrd>Danke</Ustrd>') =>
+      readStatements(
+        bytes(
+          camtStatement(iban, [{ ...came, purpose: 'Danke' }]).replace(
+            '<Ustrd>Danke</Ustrd>',
+            `${purpose}<Strd>${strd}</Strd>`,
+          ),
+        ),
+      )[0]?.transactions[0]?.purpose
+
+    expect(said(invoice('RE-2026-0042') + invoice('RE-2026-0043'))).toBe(
+      'Danke RE-2026-0042 RE-2026-0043',
+    )
+    expect(said(invoice('RE-2026-0042') + reference('RF18539007547034'), '')).toBe(
+      'RE-2026-0042 RF18539007547034',
+    )
+    expect(said(invoice('RE-2026-0042') + reference('RE-2026-0042'))).toBe('Danke RE-2026-0042')
+  })
+
   it('goes by the sign where the bank names both, and the other side has another account', () => {
     const both = camtStatement(iban, [came]).replace(
       '<RltdPties>',

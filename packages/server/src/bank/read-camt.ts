@@ -177,7 +177,15 @@ function ownWordsOf(details: Part): string | null {
   const about = details.at('RmtInf')
   const said = [
     ...about.all('Ustrd').map((part) => part.text() ?? ''),
-    ...about.all('Strd').map((part) => part.text('CdtrRefInf', 'Ref') ?? ''),
+    // The numbers in fields of their own: the invoices paid, and the reference of the payee.
+    ...about
+      .all('Strd')
+      .flatMap((part) => [
+        ...new Set([
+          ...part.all('RfrdDocInf').map((each) => each.text('Nb') ?? ''),
+          part.text('CdtrRefInf', 'Ref') ?? '',
+        ]),
+      ]),
   ]
     .filter((each) => each !== '')
     .join(' ')

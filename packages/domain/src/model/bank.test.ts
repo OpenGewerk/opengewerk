@@ -399,7 +399,11 @@ describe('money that came in', () => {
       numbers: ['RG-1234'],
     })
     const other = (openCents: number) =>
-      payable('RG-1234', openCents, { supplierId: 's-2', supplierName: 'Solar Nord AG' })
+      payable('RG-1234', openCents, {
+        invoiceId: 'i-other',
+        supplierId: 's-2',
+        supplierName: 'Solar Nord AG',
+      })
     const sure = (name: string | null, known: Partial<Parameters<typeof bankProposals>[1]>) =>
       bankProposals(came(-10_000, 'Rechnung RG-1234', name), { ...nothing, ...known }).map(
         (each) => [each.kind, each.exact],
@@ -446,11 +450,17 @@ describe('money that came in', () => {
       ['payables', false],
       ['payables', false],
     ])
-    // Two open ones, and one of the business itself, which nobody is paid for.
-    expect(sure(null, { payables: [payable('RG-1234', 10_000), other(10_000)] })).toEqual([
-      ['payables', false],
-      ['payables', false],
+    // Two open ones are each put to it, and neither for certain.
+    expect(
+      bankProposals(came(-10_000, 'Rechnung RG-1234'), {
+        ...nothing,
+        payables: [payable('RG-1234', 10_000), other(10_000)],
+      }),
+    ).toMatchObject([
+      { payments: [{ invoiceId: 'i-RG-1234' }], exact: false },
+      { payments: [{ invoiceId: 'i-other' }], exact: false },
     ])
+    // And one of the business itself, which nobody is paid for.
     expect(
       sure(null, {
         payables: [payable('RG-1234', 10_000)],
