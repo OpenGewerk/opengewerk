@@ -778,7 +778,8 @@ describe('who may', () => {
     })
 
     await call('get', '/wages/2026-10', 403, {}, technician)
-    await call('get', '/wages/2026-10', 200, {}, reader)
+    await recorded('jonas', '2026-10-05 08:00', '2026-10-05 10:00')
+    expect((await month('2026-10', reader)).person).toMatchObject({ workMinutes: 120 })
     await call('put', `/wages/people/${jonas}/nights/2026-11-20`, 403, {}, reader)
     await call('delete', `/wages/people/${jonas}/nights/2026-11-20`, 403, {}, technician)
     await call('delete', `/wages/people/${jonas}/nights/2026-11-20`, 403, {}, reader)
