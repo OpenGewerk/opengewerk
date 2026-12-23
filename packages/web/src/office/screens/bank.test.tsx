@@ -846,7 +846,12 @@ describe('who may', () => {
     shown(queries)
     // Until the rights are known nobody has any, and the screen says the same.
     await waitFor(() => {
-      expect(queries.getQueryCache().findAll({ status: 'success' }).length).toBeGreaterThan(1)
+      const known = queries
+        .getQueryCache()
+        .getAll()
+        .filter((each) => each.state.data !== undefined)
+
+      expect(known).toHaveLength(2)
     })
     await act(() => new Promise((done) => setTimeout(done, 20)))
     expect(screen.getByText(/wer das Journal ansehen darf/)).toBeTruthy()
