@@ -1774,7 +1774,27 @@ describe('money that went out', () => {
 
     await send([{ on: '2026-11-20', cents: -10_000, name: 'Müller', purpose: 'Rate und Gebühr' }])
 
-    const { id: transaction, openCents } = await about('Rate und Gebühr')
+    // Of the whole amount, and so nothing for what is left of it later.
+    await call(
+      'post',
+      '/journal/manual',
+      201,
+      {
+        bookedOn: '2026-11-20',
+        text: 'Ganz woanders gebucht',
+        chart: 'skr03',
+        lines: [
+          { account: '4970', side: 'debit', amountCents: 10_000 },
+          { account: '1200', side: 'credit', amountCents: 10_000 },
+        ],
+      },
+      owner,
+    )
+
+    const { id: transaction, openCents, proposals } = await about('Rate und Gebühr')
+
+    expect(proposals).toMatchObject([{ recorded: { label: 'Ganz woanders gebucht' } }])
+
     const book = (path: string, status: number, body: object) =>
       call('post', `/bank/transactions/${transaction}/${path}`, status, body as never)
 
@@ -1782,6 +1802,7 @@ describe('money that went out', () => {
       openCents,
       payments: [{ invoiceId: id, amountCents: 5_950, discountCents: 0 }],
     })
+    expect(await about('Rate und Gebühr')).toMatchObject({ openCents: -4_050, proposals: [] })
 
     for (const path of ['receivables', 'payables', 'booking']) {
       const { message } = await book(path, 422, { openCents, account: '4970', text: 'Gebühr' })

@@ -1286,6 +1286,17 @@ describe('what is booked already', () => {
           everyNumber: [{ number: 'RG-9001', own: false, partner: 's-1' }],
         }),
       ).toMatchObject([{ recorded: { ids: ['p-1', 'p-2'] }, exact: false }])
+      // Also where a customer has that number with a word before it.
+      expect(
+        bankProposals(came(-10_000, 'RE 2026-0042'), {
+          ...nothing,
+          recorded: [one, two, part('p-3', 1_000)],
+          everyNumber: [
+            { number: 'RE-2026-0042', own: true, partner: 'c-1' },
+            { number: '2026-0042', own: false, partner: 's-1' },
+          ],
+        }),
+      ).toMatchObject([{ recorded: { ids: ['p-1', 'p-2'] }, exact: false }])
 
       // Less a credit note that was taken off.
       expect(
@@ -1304,6 +1315,35 @@ describe('what is booked already', () => {
       expect(
         found('RG-1001, RG-1002', null, part('p-1', 6_000, anew), part('p-2', 4_000))[0]?.slice(1),
       ).toEqual([true, 'Schon gebucht in 2 Buchungen, Betrag passt, durch ein Storno neu erfasst'])
+    })
+
+    it('is found by the numbers of a supplier also where a customer has them with a word before', () => {
+      const supplied = [
+        part('p-1', 6_000, { numbers: ['2026-0042'] }),
+        part('p-2', 4_000, { numbers: ['2026-0043'] }),
+        part('p-3', 1_000, { numbers: ['2026-0099'] }),
+      ]
+      const customer = recorded('c-1', {
+        amountCents: 7_000,
+        numbers: ['RE-2026-0042', 'RE-2026-0043'],
+      })
+
+      for (const all of [supplied, [...supplied, customer]]) {
+        expect(
+          found('RE 2026-0042, RE 2026-0043', null, ...all).map(([id, exact]) => [id, exact]),
+        ).toContainEqual(['p-1+p-2', true])
+      }
+
+      // Among what fits the money it is the longer one the bank means.
+      expect(
+        bankProposals(came(-10_000, 'RE-2026-0042'), {
+          ...nothing,
+          recorded: [
+            recorded('r-1', { kind: 'refund', amountCents: -10_000, numbers: ['RE-2026-0042'] }),
+            ...supplied,
+          ],
+        }).at(0),
+      ).toMatchObject({ recorded: { ids: ['r-1'] } })
     })
 
     it('is not found where it is not that', () => {
@@ -1380,6 +1420,39 @@ describe('what is booked already', () => {
           ),
         )[0],
       ).toEqual(['p-1+q-10', false, partly])
+
+      // Without an invoice they may be for the open one the bank names, and that is not sure then.
+      const others = ['p-3', 'p-4', 'p-5', 'p-6'].map((id) =>
+        part(id, 5_000, { on: day('2026-11-20') }),
+      )
+      const account = ['p-1', 'p-2'].map((id, index) =>
+        part(id, [6_000, 4_000][index] ?? 0, { ...onAccount, on: day('2026-11-17') }),
+      )
+
+      expect(
+        bankProposals(came(-10_000, 'RG-9001', 'Kabel Nord'), {
+          ...nothing,
+          recorded: [...others, ...account],
+          payables: [payable('RG-9001', 10_000)],
+        }).map((each) => [
+          each.kind === 'recorded' ? each.recorded.ids.join('+') : each.kind,
+          each.exact,
+        ])[0],
+      ).toEqual(['p-1+p-2', false])
+      // And where it names none, the nearest to the day stand before them.
+      expect(found('Rechnungen', 'Kabel Nord', ...others, ...account)[0]?.[0]).toBe('p-3+p-4')
+
+      // How near several are, the one farthest from the day says, whichever of them the bank names.
+      expect(
+        found(
+          'RG-1001, RG-1002',
+          'Kabel Nord',
+          part('p-1', 6_000, { on: day('2026-11-16') }),
+          part('p-3', 4_000, { on: day('2026-11-20') }),
+          part('p-2', 7_000, { on: day('2026-11-18') }),
+          part('p-4', 3_000, { on: day('2026-11-19') }),
+        ).map(([id]) => id),
+      ).toEqual(['p-2+p-4', 'p-1+p-3', 'account'])
 
       // As many as nobody could try all of.
       const many = Array.from({ length: 40 }, (_, index) =>

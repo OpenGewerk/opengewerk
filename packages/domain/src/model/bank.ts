@@ -812,6 +812,12 @@ function recordedTogether(
   const awayFrom = ({ on }: { readonly on: IsoDate }) => Math.abs(daysBetween(on, bookedOn))
   const isAll = (some: readonly RecordedOnBank[]) =>
     some.reduce((sum, each) => sum + each.amountCents, 0) === amountCents
+  const byNamed = (left: Booked, right: Booked) =>
+    right.parts.filter(isNamed).length - left.parts.filter(isNamed).length
+  const byDay = (left: Booked, right: Booked) => awayFrom(left) - awayFrom(right)
+  /** One without any invoice may be what the bank names an open one for: it is among those shown. */
+  const byInvoice = (left: Booked, right: Booked) =>
+    Number(left.numbers.length > 0) - Number(right.numbers.length > 0)
 
   return [...byPartner.values()].flatMap((some) => {
     const all = some.toSorted((left, right) => awayFrom(left) - awayFrom(right))
@@ -854,11 +860,10 @@ function recordedTogether(
             ]
       })
       .toSorted(
-        (left, right) =>
-          right.parts.filter(isNamed).length - left.parts.filter(isNamed).length ||
-          awayFrom(left) - awayFrom(right),
+        (left, right) => byNamed(left, right) || byInvoice(left, right) || byDay(left, right),
       )
       .slice(0, mostWaysShown)
+      .toSorted((left, right) => byNamed(left, right) || byDay(left, right))
   })
 }
 
@@ -1089,9 +1094,24 @@ export function bankProposals(
   ]
   // Of customers and suppliers alike, open or paid: "RE-7001-B" of the one is not "RE-7001" of the other.
   const numbers: readonly Numbered[] = [...everyNumber, ...known.recorded.flatMap(numbersOf)]
-  const paidFor = meantIn(text, paid.flatMap(numbersOf), numbers)
+  /**
+   * Of all there is the text may mean one of either side: "RE 2026-0042" is an
+   * invoice of the business as well as the 2026-0042 of a supplier. Only among
+   * what fits the money the longer one goes first.
+   */
+  const meantOfEither = (wanted: readonly Numbered[]) =>
+    new Set(
+      [true, false].flatMap((side) => [
+        ...meantIn(
+          text,
+          wanted.filter(({ own }) => own === side),
+          numbers,
+        ),
+      ]),
+    )
+  const paidFor = meantOfEither(paid.flatMap(numbersOf))
   const heard = everyNumber.filter(({ number }) => run.includes(letters(number)))
-  const said = meantIn(text, heard, numbers)
+  const said = meantOfEither(heard)
   const saidOf = new Set(
     heard.flatMap(({ number, partner }) => (said.has(number) ? [partner] : [])),
   )

@@ -606,8 +606,12 @@ export async function bankView(
   )
   const rules = await rulesOf(tx)
   const oldest = rows.at(-1)?.bookedOn as IsoDate | undefined
+  const openOf = ({ ignored, amountCents, booked }: (typeof rows)[number]) =>
+    ignored ? 0 : amountCents - Number(booked)
+  // Booked in part, somebody is at it by hand: what is left fits no proposal.
+  const isToPropose = (row: (typeof rows)[number]) => openOf(row) !== 0 && !links.has(row.id)
   const known =
-    chart === null || oldest === undefined
+    chart === null || oldest === undefined || !rows.some(isToPropose)
       ? null
       : {
           receivables: (await openItems(tx, today)).invoices.flatMap((each) =>
@@ -645,9 +649,10 @@ export async function bankView(
     rules,
     chart,
     chargesAccount: chart === null ? null : accountFor(chart, 'bank_charges', today).number,
-    transactions: rows.map(({ booked, wasHidden, ...row }) => {
+    transactions: rows.map((each) => {
+      const { booked: _, wasHidden, ...row } = each
       const own = links.get(row.id) ?? []
-      const openCents = row.ignored ? 0 : row.amountCents - Number(booked)
+      const openCents = openOf(each)
 
       // Whose name is not shown, the bank does not tell either (Art. 18 DSGVO).
       // Their payment reversed, somebody has to book the transaction anew and sees
@@ -662,9 +667,8 @@ export async function bankView(
         bookedOn: row.bookedOn as IsoDate,
         openCents,
         links: own,
-        // Booked in part, somebody is at it by hand: what is left fits no proposal.
         proposals:
-          known === null || openCents === 0 || own.length > 0
+          known === null || !isToPropose(each)
             ? []
             : bankProposals(
                 {
