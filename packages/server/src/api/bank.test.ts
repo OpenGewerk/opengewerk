@@ -542,6 +542,20 @@ describe('money that came in', () => {
     // Put to one transaction, it is proposed to no other.
     await send([{ on: '2026-11-22', cents: 8_330, purpose: 'Noch einmal' }])
     expect((await about('Noch einmal')).proposals).toEqual([])
+    // Not while the customer is restricted: open again it would tell whose it is.
+    await admin.query(
+      `begin; set local app.user_id = 'test';
+       insert into erasure_requests (tenant_id, customer_id, received_on, channel, status, restricted_at, answer_due_on)
+         values ('${north.id}', '${lang}', '2026-11-24', 'email', 'restricted', now(), '2026-12-24');
+       commit;`,
+    )
+    expect(
+      await call('delete', `/bank/transactions/${row.id}/links/${link?.id ?? ''}`, 422),
+    ).toMatchObject({
+      message:
+        'Diese Zuordnung gehört zu einem gesperrten oder gelöschten Kunden und bleibt bestehen.',
+    })
+    await admin.query('delete from erasure_requests where customer_id = $1', [lang])
     await call('delete', `/bank/transactions/${row.id}/links/${link?.id ?? ''}`, 204)
     expect((await about('Schon erfasst')).openCents).toBe(8_330)
   })

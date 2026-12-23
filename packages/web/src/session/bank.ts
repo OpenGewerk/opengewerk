@@ -9,6 +9,8 @@ export interface BankLink {
   readonly amountCents: number
   readonly label: string
   readonly made: boolean
+  /** Of a customer whose name is not to be shown any more: the server lets it go for nobody. */
+  readonly hidden: boolean
 }
 
 export interface BankTransactionRow {

@@ -407,7 +407,7 @@ function Transaction({
         <div key={link.id} className="flex flex-wrap items-center gap-3 text-[13px]">
           <Status tone="done">{link.made ? 'Gebucht' : 'Zugeordnet'}</Status>
           <span>{`${linkText[link.kind]} ${link.label}, ${euros(link.amountCents)}`}</span>
-          {mayBook && !link.made ? (
+          {mayBook && !link.made && !link.hidden ? (
             <Button
               size="small"
               disabled={busy}

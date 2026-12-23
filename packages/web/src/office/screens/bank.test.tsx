@@ -458,8 +458,30 @@ describe('what is done', () => {
           openCents: 0,
           proposals: [],
           links: [
-            { id: 'l-1', kind: 'payment', amountCents: 100, label: 'Berg', made: true },
-            { id: 'l-2', kind: 'entry', amountCents: 100, label: 'Miete', made: false },
+            {
+              id: 'l-1',
+              kind: 'payment',
+              amountCents: 100,
+              label: 'Berg',
+              made: true,
+              hidden: false,
+            },
+            {
+              id: 'l-2',
+              kind: 'entry',
+              amountCents: 100,
+              label: 'Miete',
+              made: false,
+              hidden: false,
+            },
+            {
+              id: 'l-3',
+              kind: 'refund',
+              amountCents: 100,
+              label: 'gesperrter oder gelöschter Kunde',
+              made: false,
+              hidden: true,
+            },
           ],
         }),
       ]),
@@ -468,6 +490,8 @@ describe('what is done', () => {
     await screen.findByText(/Zahlung von Berg/)
     expect(screen.queryByRole('button', { name: 'Buchen' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Von Hand buchen' })).toBeNull()
+    // Nor what belongs to a customer nobody is to be told of.
+    expect(screen.getByText(/Rückzahlung an gesperrter oder gelöschter Kunde/)).toBeTruthy()
     expect(screen.getAllByRole('button', { name: /lösen$/ })).toHaveLength(1)
     await userEvent.click(screen.getByRole('button', { name: 'Zuordnung zu Miete lösen' }))
     await waitFor(() => {
@@ -766,7 +790,14 @@ describe('who may', () => {
             partnerName: 'Zugeordnet',
             openCents: 0,
             links: [
-              { id: 'l-1', kind: 'entry', label: 'Miete', amountCents: 116_620, made: false },
+              {
+                id: 'l-1',
+                kind: 'entry',
+                label: 'Miete',
+                amountCents: 116_620,
+                made: false,
+                hidden: false,
+              },
             ],
           }),
         ],

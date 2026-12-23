@@ -19,5 +19,6 @@ Hier stehen die Umsätze der Bankkonten. Zu jedem macht OpenGewerk einen Vorschl
 - **Ohne Buchung** ist für Umsätze, die nichts buchen, etwa Geld von einem eigenen Konto auf ein anderes.
 - Geld aus der Kasse: Die Einzahlung aus dem [Kassenbuch](/kassenbuch) schlägt OpenGewerk als Geldtransit vor, jede Zeile für einen Umsatz.
 - Wird eine Zahlung storniert, ist ihr Umsatz wieder offen.
+- Zu den Umsätzen eines gelöschten oder gesperrten Kunden zeigt die Seite weder Namen noch IBAN und Verwendungszweck. Ihre Zuordnung lässt sich deshalb nicht lösen. Steht der Name in einer Regel, bleibt er dort: bitte die Regel entfernen.
 - Überweist ein gelöschter Kunde noch einmal, obwohl nichts mehr offen ist, das Geld zurücküberweisen und beide Umsätze von Hand auf „Durchlaufende Posten“ buchen (Konto 1590 im SKR03, 1370 im SKR04). Fehlt das Konto noch, legt es jemand mit dem Recht auf die Einstellungen vorher unter [Einstellungen, Kontenrahmen](/einstellungen/kontenrahmen) als eigenes Konto an.
 - Im Journal laufen alle Bankkonten über das eine Konto „Bank“.

@@ -222,6 +222,8 @@ export interface BankLinkView {
   readonly label: string
   /** Found booked already, and not made here: only this may be let go again here. */
   readonly made: boolean
+  /** Leads to a customer whose name is not to be shown any more, and is not let go. */
+  readonly hidden: boolean
 }
 
 export interface BankTransactionView {
@@ -254,16 +256,13 @@ export interface BankView {
   readonly chargesAccount: string | null
 }
 
-/** A link, and whether it leads to a customer whose name is not to be shown any more. */
-type FoundLink = BankLinkView & { readonly hidden: boolean }
-
 const hiddenName = 'gesperrter oder gelöschter Kunde'
 
 async function linksOf(
   tx: TenantTransaction,
   ids: readonly string[],
-): Promise<ReadonlyMap<string, readonly FoundLink[]>> {
-  const found = new Map<string, FoundLink[]>()
+): Promise<ReadonlyMap<string, readonly BankLinkView[]>> {
+  const found = new Map<string, BankLinkView[]>()
 
   if (ids.length === 0) {
     return found
@@ -592,13 +591,7 @@ export async function bankView(
         ...(hidden ? { partnerName: null, partnerIban: null, purpose: '' } : {}),
         bookedOn: row.bookedOn as IsoDate,
         openCents,
-        links: own.map(({ id, kind, amountCents, label, made }) => ({
-          id,
-          kind,
-          amountCents,
-          label,
-          made,
-        })),
+        links: own,
         // Booked in part, somebody is at it by hand: what is left fits no proposal.
         proposals:
           known === null || openCents === 0 || own.length > 0
@@ -1041,6 +1034,15 @@ export async function linkRecorded(
 
 /** Lets go of what was only put to a transaction. What the transaction made is reversed where it stands. */
 export async function unlink(tx: TenantTransaction, id: string, linkId: string): Promise<void> {
+  const own = isUuid(id) ? ((await linksOf(tx, [id])).get(id) ?? []) : []
+
+  // Open again, the transaction would tell whom its link does not name (Art. 18 DSGVO).
+  if (own.some((each) => each.id === linkId && each.hidden)) {
+    throw new BankRefused(
+      'Diese Zuordnung gehört zu einem gesperrten oder gelöschten Kunden und bleibt bestehen.',
+    )
+  }
+
   const gone =
     isUuid(id) && isUuid(linkId)
       ? await tx

@@ -1372,6 +1372,19 @@ describe('deleting a customer (#845)', () => {
     // Nor in what it was put to.
     expect(JSON.stringify(bank)).not.toContain('Vossberg')
 
+    // Nor after letting go of what only was put to it, which is refused.
+    for (const each of bank.transactions.filter((one) => one['partnerName'] === null)) {
+      const [link] = each['links'] as { id: string; hidden: boolean }[]
+
+      expect(link?.hidden).toBe(true)
+      await request(app.getHttpServer())
+        .delete(`/bank/transactions/${String(each['id'])}/links/${link?.id ?? ''}`)
+        .set('x-test-identity', owner)
+        .expect(422)
+    }
+
+    expect(await read()).toEqual(bank)
+
     // Nor in the change log, which keeps what belongs to somebody else.
     for (const id of [transaction, out, stays]) {
       expect(await logged(id)).not.toMatch(/Vossberg|DE89370400440532013000/)
