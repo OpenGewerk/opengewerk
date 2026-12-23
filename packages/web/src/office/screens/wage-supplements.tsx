@@ -232,9 +232,11 @@ function Form({
     const later = changes.flatMap(([key]) =>
       (periodOf(key)?.validFrom ?? '') < since ? [] : [key as string],
     )
+    // That day again, where something is kept from it on.
     const from = proposedFrom(
       own.filter((period) => later.includes(period.key)),
-      (goesOn ? begun.later : null) ?? month,
+      (goesOn && own.some(({ validFrom }) => validFrom === begun.later) ? begun.later : null) ??
+        month,
     )
 
     setBusy(true)

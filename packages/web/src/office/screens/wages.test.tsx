@@ -622,6 +622,42 @@ describe('what the business pays on top', () => {
     ])
   })
 
+  it('goes on from no later day where nothing was kept from it', async () => {
+    signedInAs(['settings.read', 'settings.write'])
+    answers.set(
+      '/settings/parameters',
+      [
+        ['wage.night_basis_points', '2026-12-04'],
+        ['wage.sunday_basis_points', '2026-12-01'],
+      ].map(([key, validFrom]) => ({ key, value: 2_500, validFrom, validUntil: null, note: null })),
+    )
+    shown(<WageSupplementsScreen />)
+
+    const user = userEvent.setup()
+    const night = await screen.findByLabelText('Nacht')
+    const sunday = screen.getByLabelText('Sonntag')
+    const type = async (field: HTMLElement, value: string) => {
+      await user.clear(field)
+      await user.type(field, value)
+    }
+
+    await type(night, '30')
+    await type(sunday, '60')
+    refused.add('wage.night_basis_points')
+    await user.click(screen.getByRole('button', { name: 'Speichern' }))
+    await screen.findByRole('alert')
+    await waitFor(() => {
+      expect(night).toHaveProperty('disabled', false)
+    })
+    await type(night, '25')
+    await user.click(screen.getByRole('button', { name: 'Speichern' }))
+    expect((await screen.findByRole('status')).textContent).toContain('02.12.2026')
+    expect(sent('POST').map((call) => call.body)).toMatchObject([
+      { key: 'wage.night_basis_points', from: '2026-12-05' },
+      { key: 'wage.sunday_basis_points', from: '2026-12-02' },
+    ])
+  })
+
   it('begins anew where all that had broken off was taken back', async () => {
     signedInAs(['settings.read', 'settings.write'])
     shown(<WageSupplementsScreen />)
