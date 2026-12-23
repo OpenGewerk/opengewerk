@@ -1437,6 +1437,49 @@ describe('the days away', () => {
     ).toMatchObject({ on: '2026-10-06', stay: 'edge', limited: false })
   })
 
+  it('take the place from the job that counts where two overlap', () => {
+    const at = (siteId: string, from: string, until: string, change: object = {}) =>
+      work(['2026-10-06', from], ['2026-10-06', until], { siteId, ...change })
+    const visits = [...there('2026-07-06', 14, 3), { siteId: 's-2', on: '2026-10-06' as IsoDate }]
+    const limited = (entries: Parameters<typeof away>[0], nights: string[] = []) =>
+      away(entries, nights, {}, visits)
+        .filter((each) => each.on === '2026-10-06')
+        .map((each) => [each.limited, each.allowanceCents])
+
+    // Ten hours at the place since July out of a day told for the new one, and the other way round.
+    const old = [at('s-2', '06:00', '18:00'), at('s-1', '07:00', '17:00')]
+    const fresh = [at('s-1', '06:00', '18:00'), at('s-2', '07:00', '17:00')]
+
+    expect(limited(old)).toEqual([[true, 0]])
+    expect(limited(old, ['2026-10-06'])).toEqual([[true, 0]])
+    expect(limited(fresh)).toEqual([[false, 1_400]])
+    expect(limited(fresh, ['2026-10-06'])).toEqual([[false, 1_400]])
+
+    // A break that names the job was there: with it, half of the day is no time away.
+    const pause = at('s-1', '10:00', '12:00', { kind: 'break' })
+    const around = [at('s-2', '07:00', '10:00'), at('s-2', '12:00', '16:30')]
+
+    expect(limited([...around, pause])).toEqual([[true, 0]])
+    expect(limited([...around, { ...pause, siteId: null, jobId: null }])).toEqual([[false, 1_400]])
+  })
+
+  it('end with the time at the business that a job still runs into', () => {
+    const shift = [
+      work(['2026-10-06', '06:00'], ['2026-10-06', '18:00']),
+      work(['2026-10-06', '18:00'], ['2026-10-07', '08:00']),
+    ]
+    const back = (from: string) =>
+      work(['2026-10-07', from], ['2026-10-07', '12:00'], { jobId: null, siteId: null })
+
+    // Twenty-five hours without having been back, and twenty-three.
+    expect(away([...shift, back('07:00')])).toMatchObject([
+      { minutes: 1_500, allowanceCents: 2_800 },
+    ])
+    expect(away([...shift, back('05:00')])).toMatchObject([
+      { minutes: 1_380, allowanceCents: 1_400 },
+    ])
+  })
+
   it('are not whole between two nights where somebody was at the business that day', () => {
     const nights = ['2026-10-06', '2026-10-07']
     const inside = (change: object = {}) =>
