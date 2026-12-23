@@ -817,7 +817,7 @@ describe('who may', () => {
       'Wieder öffnen',
       /lösen$/,
       'Umbenennen',
-      /^Entfernen|entfernen$/,
+      /entfernen$/,
     ]
 
     // Who may book sees each of them, so that none is missing below for want of data.
