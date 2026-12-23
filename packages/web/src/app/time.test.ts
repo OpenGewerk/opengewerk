@@ -9,6 +9,7 @@ import { SyncClient } from '../sync/client.js'
 import {
   entriesOf,
   instantOf,
+  minutesAtJob,
   minutesOf,
   parseStopwatch,
   recordEntry,
@@ -76,6 +77,43 @@ describe('the sum of a day', () => {
     expect([of('2026-11-02'), of('2026-11-03'), of('2026-11-05')]).toEqual([480, 240, 60])
     expect([of('2026-11-02', 'break'), of('2026-11-03', 'break')]).toEqual([30, 0])
     expect(of('2026-11-05', 'work')).toBe(0)
+  })
+})
+
+describe('the time at a job', () => {
+  it('is at one of two jobs where they overlap, for each person by themselves (#1379)', () => {
+    const entry = (
+      userId: string,
+      jobId: string | null,
+      from: string,
+      until: string,
+      more: Partial<RecordState> = {},
+    ): RecordState => ({
+      id: `${userId}-${from}`,
+      userId,
+      jobId,
+      kind: 'work',
+      startedAt: `2026-11-02T${from}:00.000Z`,
+      endedAt: `2026-11-02T${until}:00.000Z`,
+      ...more,
+    })
+    const entries = [
+      entry('jonas', 'a', '07:00', '15:00'),
+      entry('jonas', 'b', '09:00', '11:00'),
+      entry('jonas', 'a', '15:00', '15:30', { kind: 'travel' }),
+      // Somebody else at the same time takes nothing away.
+      entry('max', 'a', '09:00', '10:00'),
+      // Nor does what counts no more, or a break.
+      entry('max', 'b', '09:15', '09:45', { withdrawn: true }),
+      entry('max', null, '09:30', '09:40', { kind: 'break' }),
+    ]
+
+    expect(minutesAtJob(entries, 'a')).toEqual([
+      { userId: 'jonas', work: 360, travel: 30 },
+      { userId: 'max', work: 60, travel: 0 },
+    ])
+    expect(minutesAtJob(entries, 'b')).toEqual([{ userId: 'jonas', work: 120, travel: 0 }])
+    expect(minutesAtJob(entries, 'c')).toEqual([])
   })
 })
 

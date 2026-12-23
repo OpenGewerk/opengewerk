@@ -607,16 +607,24 @@ describe('what the business pays on top', () => {
       kept('wage.night_basis_points', 3_000, '2026-12-05'),
     ])
     await user.click(screen.getByRole('button', { name: 'Speichern' }))
-    await waitFor(() => {
-      expect(sent('POST')).toHaveLength(2)
-      expect(sunday).toHaveProperty('disabled', false)
-    })
+
+    const failed = async (times: number) => {
+      await waitFor(() => {
+        expect(sent('POST')).toHaveLength(times)
+        expect(sunday).toHaveProperty('disabled', false)
+      })
+    }
+
+    await failed(2)
+    await user.click(screen.getByRole('button', { name: 'Speichern' }))
+    await failed(3)
     refused.clear()
     await user.click(screen.getByRole('button', { name: 'Speichern' }))
     expect((await screen.findByRole('status')).textContent).toContain('05.12.2026')
     // By itself it could begin on the second, and the night would not hold from then on.
     expect(sent('POST').map((call) => call.body)).toMatchObject([
       { key: 'wage.night_basis_points', from: '2026-12-05' },
+      { key: 'wage.sunday_basis_points', from: '2026-12-05' },
       { key: 'wage.sunday_basis_points', from: '2026-12-05' },
       { key: 'wage.sunday_basis_points', from: '2026-12-05' },
     ])
@@ -629,6 +637,8 @@ describe('what the business pays on top', () => {
       [
         ['wage.night_basis_points', '2026-12-04'],
         ['wage.sunday_basis_points', '2026-12-01'],
+        // From that day too, and nothing of it.
+        ['wage.holiday_basis_points', '2026-12-05'],
       ].map(([key, validFrom]) => ({ key, value: 2_500, validFrom, validUntil: null, note: null })),
     )
     shown(<WageSupplementsScreen />)

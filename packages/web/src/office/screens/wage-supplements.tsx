@@ -175,8 +175,8 @@ function Form({
   // all of the rest taken back, what is typed then has nothing to do with it.
   const [begun, setBegun] = useState<{
     readonly from: IsoDate
-    /** The day for what was kept from then on already, if there was any. */
-    readonly later: IsoDate | null
+    /** The day for what was kept from then on already, if there was any, and for which. */
+    readonly later: { readonly from: IsoDate; readonly keys: readonly string[] } | null
     readonly keys: readonly TenantParameterKey[]
   } | null>(null)
 
@@ -232,17 +232,25 @@ function Form({
     const later = changes.flatMap(([key]) =>
       (periodOf(key)?.validFrom ?? '') < since ? [] : [key as string],
     )
-    // That day again, where something is kept from it on.
+    // That day again, where something of it is kept from then on.
+    const before = goesOn ? begun.later : null
+    const kept =
+      before !== null &&
+      own.some(({ key, validFrom }) => validFrom === before.from && before.keys.includes(key))
+        ? before
+        : null
     const from = proposedFrom(
       own.filter((period) => later.includes(period.key)),
-      (goesOn && own.some(({ validFrom }) => validFrom === begun.later) ? begun.later : null) ??
-        month,
+      kept?.from ?? month,
     )
 
     setBusy(true)
     setBegun({
       from: since,
-      later: later.length > 0 ? from : null,
+      later:
+        later.length > 0
+          ? { from, keys: [...later, ...(kept?.from === from ? kept.keys : [])] }
+          : null,
       keys: changes.map(([key]) => key),
     })
 
