@@ -4,7 +4,7 @@ import { type IsoDate, shippedRules, vatOn } from '@opengewerk/domain'
 import { Database, newId } from '@opengewerk/platform-server'
 import type { Pool } from 'pg'
 import request from 'supertest'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import { applicationDatabaseUrl, connect, resetToMigrated } from '../database/test-database.js'
 import { ApiModule } from './api.module.js'
@@ -187,17 +187,20 @@ describe('a setting a business makes', () => {
     )
     expect(await kept()).toEqual(both)
 
-    // Two at once on the same one, alone and together with another: one is kept, the other
-    // told so, and neither waits for the other until the database breaks it off.
-    for (const from of ['2034-01-01', '2034-02-01', '2034-03-01', '2034-04-01', '2034-05-01']) {
-      const answers = await Promise.all([
-        // The one both set comes last, with the log of the tenant held since the first.
+    // Two at once on the same one, alone and together with another, begin only one after the
+    // other: before either has written what the other would wait for.
+    const from = '2034-01-01'
+    const before = await admin.connect()
+
+    try {
+      await before.query('begin')
+      await before.query('select pg_advisory_xact_lock(hashtextextended($1, 0))', [
+        `wage-settings:${north.id}`,
+      ])
+
+      const answers = Promise.all([
         together([
           { ...night, from },
-          { ...night, key: 'wage.night_late_basis_points', from },
-          { ...night, key: 'wage.holiday_basis_points', from },
-          { ...night, key: 'wage.high_holiday_basis_points', from },
-          { ...night, key: 'wage.emergency_basis_points', from },
           { ...sunday, from },
         ]),
         http()
@@ -206,7 +209,22 @@ describe('a setting a business makes', () => {
           .send({ ...sunday, from }),
       ])
 
-      expect(answers.map(({ status }) => status).toSorted()).toEqual([201, 400])
+      await vi.waitFor(async () => {
+        const { rows } = await admin.query<{ waiting: number }>(
+          `select count(*)::int as waiting from pg_stat_activity
+            where wait_event_type = 'Lock' and datname = current_database()
+              and query like 'select pg_advisory_xact_lock(%'`,
+        )
+
+        expect(rows).toEqual([{ waiting: 2 }])
+      }, 5_000)
+      await before.query('commit')
+
+      // One is kept, the other told so.
+      expect((await answers).map(({ status }) => status).toSorted()).toEqual([201, 400])
+    } finally {
+      await before.query('rollback')
+      before.release()
     }
   })
 

@@ -892,7 +892,8 @@ function countedDays(
  * no job; in between it was at the business where the work right before it, in
  * it or right after it was. Of times that overlap that is the one that counts
  * (`countedOnce`): the job that goes on, and not the hour at the business in it
- * that is long over.
+ * that is long over. The same says at which of two jobs somebody was, and from
+ * when to when anybody was away at all.
  */
 export function awayDaysOf(
   entries: readonly WageEntry[],
@@ -923,23 +924,28 @@ export function awayDaysOf(
   const parts: AwayPart[] = []
 
   for (const stretch of stretchesOf(entries)) {
-    if (!stretch.entries.some((entry) => entry.jobId !== null)) {
+    const worked = countedOnce(stretch.entries)
+    const pauses = stretch.entries
+      .filter((entry) => entry.kind === 'break')
+      .map((entry) => ({ entry, start: at(entry.startedAt), end: at(entry.endedAt) }))
+    const pieces = [...worked, ...pauses]
+
+    if (!pieces.some(({ entry }) => entry.jobId !== null)) {
       continue
     }
 
-    const out = stretch.entries.filter((entry) => !atBusiness(entry))
+    const out = pieces.filter(({ entry }) => !atBusiness(entry))
     const away = {
-      start: out.reduce((first, entry) => Math.min(first, at(entry.startedAt)), Infinity),
-      end: out.reduce((last, entry) => Math.max(last, at(entry.endedAt)), 0),
+      start: out.reduce((first, { start }) => Math.min(first, start), Infinity),
+      end: out.reduce((last, { end }) => Math.max(last, end), 0),
     }
-    const worked = countedOnce(stretch.entries)
     // How many of the pieces up to each one were at the business, so that a break
     // asks for all of those beside it at once.
     let count = 0
     const atBusinessUpTo = worked.map((piece) => (count += atBusiness(piece.entry) ? 1 : 0))
-    const besideBusiness = (pause: WageEntry) => {
-      const before = firstWhere(worked, (piece) => piece.start >= at(pause.startedAt)) - 1
-      const after = firstWhere(worked, (piece) => piece.end > at(pause.endedAt))
+    const besideBusiness = (pause: Span) => {
+      const before = firstWhere(worked, (piece) => piece.start >= pause.start) - 1
+      const after = firstWhere(worked, (piece) => piece.end > pause.end)
 
       return (
         (atBusinessUpTo[Math.min(after, worked.length - 1)] ?? 0) >
@@ -948,9 +954,7 @@ export function awayDaysOf(
     }
     const inside: readonly Span[] = [
       ...worked.filter((piece) => atBusiness(piece.entry)),
-      ...stretch.entries
-        .filter((entry) => entry.kind === 'break' && atBusiness(entry) && besideBusiness(entry))
-        .map((entry) => ({ start: at(entry.startedAt), end: at(entry.endedAt) })),
+      ...pauses.filter((pause) => atBusiness(pause.entry) && besideBusiness(pause)),
     ].filter(({ start }) => start < away.end)
 
     const shares = daysOf(away).map((on) => {
@@ -969,8 +973,11 @@ export function awayDaysOf(
     })
     const most = shares.reduce((left, right) => (right.gone > left.gone ? right : left))
     const slept = shares.slice(0, -1).some((share) => nightsAway.has(share.on))
-    const sites = [...new Set(stretch.entries.flatMap(({ siteId }) => siteId ?? []))]
-
+    // Where somebody was: of jobs that overlap at the one that counts. Of a break it is known
+    // where it names a job.
+    const placed = pieces.flatMap(({ entry: { siteId }, start, end }) =>
+      siteId === null ? [] : [{ siteId, start, end }],
+    )
     const own: AwayPart[] = []
 
     for (const { there, ...share } of shares) {
@@ -979,16 +986,11 @@ export function awayDaysOf(
       // The time at a place whose three months are over is no time away (no. 56). Where it
       // overlaps with time at the business, that is out of `gone` already.
       const mealsOn = (on: IsoDate): number => {
-        const limited = new Set(sites.filter((site) => over(site, on)))
-        const limitedThere = stretch.entries.flatMap((entry) =>
-          entry.siteId !== null && limited.has(entry.siteId)
-            ? [share.within({ start: at(entry.startedAt), end: at(entry.endedAt) })]
-            : [],
-        )
+        const limited = placed.filter(({ siteId }) => over(siteId, on)).map(share.within)
 
-        return limited.size === 0
+        return limited.length === 0
           ? share.gone
-          : share.gone + coveredBy(there) - coveredBy(there.concat(limitedThere))
+          : share.gone + coveredBy(there) - coveredBy(there.concat(limited))
       }
 
       own.push({
@@ -996,14 +998,10 @@ export function awayDaysOf(
         countsOn,
         meals: new Map([share.on, countsOn].map((on) => [on, mealsOn(on)])),
         makesWhole: false,
-        stops: stretch.entries.flatMap((entry) => {
-          const from = at(entry.startedAt)
-          const until = at(entry.endedAt)
-          const spent = share.within({ start: from, end: until })
+        stops: placed.flatMap(({ siteId, start, end }) => {
+          const spent = share.within({ start, end })
 
-          return entry.siteId !== null && spent.end > spent.start
-            ? [{ siteId: entry.siteId, from, until, spent }]
-            : []
+          return spent.end > spent.start ? [{ siteId, from: start, until: end, spent }] : []
         }),
       })
     }
