@@ -3,6 +3,7 @@ import {
   berlinDay,
   correctionProblem,
   countedOnce,
+  daysBeside,
   effectiveEntries,
   germanYear,
   type IsoDate,
@@ -436,14 +437,13 @@ export function minutesOf(
       )
   }
 
-  // No entry is longer than a day, so that no other one has anything of the day.
   const near =
     on === undefined
       ? entries
       : entries.filter(
           (entry) =>
-            text(entry, 'startedAt') >= addDays(on, -2) &&
-            text(entry, 'startedAt') < addDays(on, 3),
+            text(entry, 'startedAt') >= addDays(on, -daysBeside) &&
+            text(entry, 'startedAt') < addDays(on, daysBeside + 1),
         )
 
   return countedOnce(near)
