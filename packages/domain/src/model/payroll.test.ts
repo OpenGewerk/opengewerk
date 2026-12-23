@@ -13,6 +13,7 @@ import {
   standingLines,
 } from './payroll.js'
 import {
+  kindsWithNumber,
   payrollFiles,
   payrollGaps,
   payrollNotes,
@@ -553,6 +554,23 @@ describe('the file for LODAS', () => {
     expect(gaps(8_999)).toEqual([])
     // Lohn und Gehalt has kinds of pay up there, too.
     expect(gaps(9_000, 'lohn_und_gehalt')).toEqual([])
+  })
+
+  it('names a number only beside what is left to book, but for a table', () => {
+    const lines = [
+      of('work', { minutes: 60 }),
+      of('sickness', { on: day('2026-10-25') }),
+      // Moved from one day to the other.
+      of('vacation', { on: day('2026-10-06'), minutes: -480, halfDays: -2 }),
+      of('vacation', { on: day('2026-10-07'), minutes: 480, halfDays: 2 }),
+      of('allowance_free', { cents: 1_400 }),
+    ]
+
+    expect(kindsWithNumber('lodas', lines)).toEqual(['work', 'allowance_free'])
+    expect(kindsWithNumber('lohn_und_gehalt', lines)).toEqual(['work', 'allowance_free'])
+    expect(new Set(kindsWithNumber('csv', lines))).toEqual(
+      new Set(['work', 'sickness', 'vacation', 'allowance_free']),
+    )
   })
 
   it('takes a month back under the kinds of pay it went out with', () => {

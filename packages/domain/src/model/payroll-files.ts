@@ -163,19 +163,6 @@ function needsWageType(salaried: boolean, kind: PayrollKind): boolean {
  */
 const firstNetNumber = 9_000
 
-/**
- * Whether a kind told in hours is under a number of net pay in LODAS, which is an
- * amount. No month goes out with hours there (`payrollGaps`), so nothing is ever
- * booked under it to take back.
- */
-export function isHoursAsNet(
-  settings: Pick<PayrollSettings, 'program'>,
-  kind: PayrollKind,
-  wageType: number,
-): boolean {
-  return settings.program === 'lodas' && !amountKinds.has(kind) && wageType >= firstNetNumber
-}
-
 /** The kinds of pay of a correction: those told for its month before, and today's for the rest. */
 const typesOf = (
   settings: PayrollSettings,
@@ -302,14 +289,14 @@ export function payrollGaps(
   const without = payrollKinds.filter((kind) =>
     written.some((each) => each.kind === kind && each.wageType === undefined),
   )
-  // Always today's number, as no correction keeps such a one: another lets the month go out.
-  const hoursAsNet = payrollKinds.filter((kind) =>
-    written.some(
-      (each) =>
-        each.kind === kind &&
-        each.wageType !== undefined &&
-        isHoursAsNet(settings, kind, each.wageType),
-    ),
+  // Net pay is an amount: hours under its number are none the program could book. No month
+  // goes out with any there, so that no correction has one (`kindsWithNumber`), and another
+  // number in the settings lets the month go out.
+  const hoursAsNet = payrollKinds.filter(
+    (kind) =>
+      settings.program === 'lodas' &&
+      !amountKinds.has(kind) &&
+      written.some((each) => each.kind === kind && (each.wageType ?? 0) >= firstNetNumber),
   )
   // Only what the settings can take apart holds a month back: the number of a correction stays.
   const mixed = mixedNumbers(settings, people).filter((each) => each.today)
@@ -566,6 +553,20 @@ function sumsOf(lines: readonly PayrollLine[]): readonly PayrollLine[] {
           },
         ]
   })
+}
+
+/**
+ * The kinds a file named a number beside for what it told of somebody. Those for
+ * DATEV have none where nothing is left to book, on a day without hours or for a
+ * leave that only moved. A table has each line with its number.
+ */
+export function kindsWithNumber(
+  program: PayrollProgram,
+  lines: readonly PayrollLine[],
+): readonly PayrollKind[] {
+  return sumsOf(lines)
+    .filter((sum) => program === 'csv' || sum.minutes !== 0 || sum.cents !== 0)
+    .map((sum) => sum.kind)
 }
 
 /** The files of a month. Nothing is missing any more, `payrollGaps` was asked before. */

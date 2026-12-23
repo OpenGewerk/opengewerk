@@ -872,7 +872,10 @@ describe('a sickness', () => {
     ])
   })
 
-  it('told without hours under a number that takes none takes the one put right since', async () => {
+  it.each([
+    ['net pay, which takes no hours', 9_100],
+    ['a slip, which no file named', 45],
+  ])('told without hours under %s takes the number put right since', async (_, wrong) => {
     const of = await business()
     const withSickness = (sickness: number) =>
       of.call('put', '/payroll/settings', 204, {
@@ -883,11 +886,18 @@ describe('a sickness', () => {
       (await of.file(month, `LODAS_17_${month}.txt`)).filter((line) => /^2;01\..*;1;/.test(line))
 
     // Sick on a Sunday: no hours, and so nothing that number stops.
-    await withSickness(9_100)
+    await withSickness(wrong)
     await of.absent('sickness', '2026-10-25')
     await of.out('2026-10')
+    expect((await of.file('2026-10', 'LODAS_17_2026-10.txt')).join('\n')).not.toContain(
+      `;${String(wrong)};`,
+    )
     await of.absent('sickness', '2026-10-26')
-    await of.out('2026-11', 422)
+
+    if (wrong === 9_100) {
+      await of.out('2026-11', 422)
+    }
+
     await withSickness(451)
     await of.out('2026-11')
     expect(await later('2026-11')).toContain('2;01.11.2026;01.10.2026;1001;451;1;8,00;')
@@ -898,7 +908,30 @@ describe('a sickness', () => {
     vi.setSystemTime(new Date('2027-01-09T10:00:00Z'))
     await of.out('2026-12')
     expect(await later('2026-12')).toContain('2;01.12.2026;01.10.2026;1001;451;1;-8,00;')
-    expect((await later('2026-12')).join('\n')).not.toMatch(/;(600|9100);/)
+    expect((await later('2026-12')).join('\n')).not.toMatch(/;(600|9100|45);/)
+  })
+
+  it('told in a table without hours keeps its number, which a table names', async () => {
+    const of = await business()
+    const table = (sickness: number) =>
+      of.call('put', '/payroll/settings', 204, {
+        ...numbers,
+        program: 'csv',
+        wageTypes: { ...numbers.wageTypes, sickness },
+      })
+
+    await table(45)
+    await of.absent('sickness', '2026-10-25')
+    await of.out('2026-10')
+    await of.absent('sickness', '2026-10-26')
+    await table(451)
+    await of.out('2026-11')
+
+    const files = (await of.month('2026-11')).exported?.files ?? []
+    const rows = (await of.file('2026-11', String(files[0]))).filter((row) => /Krank/.test(row))
+
+    expect(rows.length).toBeGreaterThan(0)
+    expect(rows.filter((row) => !row.includes(';45;'))).toEqual([])
   })
 
   it('told anew after a change of program takes the numbers of the program it goes to', async () => {
