@@ -15,7 +15,9 @@ import {
 } from '@nestjs/common'
 import {
   berlinClock,
+  confirmedTexts,
   erasureKinds,
+  isActivityConfirmed,
   type IsoDate,
   isPrivacyDocumentKind,
   isProcessingActivity,
@@ -170,7 +172,9 @@ export class PrivacyDocumentsController {
       const used = await usedActivitiesOf(tx)
       const keeper = await keeperOf(tx)
       const deletion = await deletionSettingsOf(tx)
-      const confirmed = [...used].filter((key) => inputs.activities[key]?.purpose != null).length
+      const confirmed = [...used].filter((key) =>
+        isActivityConfirmed(inputs.activities[key]),
+      ).length
 
       return {
         record: {
@@ -251,6 +255,15 @@ export class PrivacyDocumentsController {
     if ((purpose === null) !== (legalBasis === null)) {
       throw new BadRequestException(
         'Zweck und Rechtsgrundlage gehören zusammen: beide, oder keines für den Vorschlag der Anwendung.',
+      )
+    }
+
+    // Read, such a text is none that was confirmed, so keeping it would lose it without a word.
+    const counted = confirmedTexts(key, { purpose, legalBasis })
+
+    if (counted.purpose !== purpose || counted.legalBasis !== legalBasis) {
+      throw new BadRequestException(
+        `${counted.purpose === purpose ? 'Die Rechtsgrundlage' : 'Der Zweck'} ist der Vorschlag einer früheren Fassung und reicht nicht mehr. Bitte den neuen Vorschlag nehmen oder eigene Worte.`,
       )
     }
 

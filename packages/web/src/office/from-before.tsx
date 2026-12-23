@@ -3,7 +3,7 @@ import { NoteBox } from '@opengewerk/platform-web/office'
 import { isRefusedForGood } from '@opengewerk/platform-web/sync'
 import type { UseQueryResult } from '@tanstack/react-query'
 import { TriangleAlert } from 'lucide-react'
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react'
 
 /**
  * Whether a screen has nothing to show of what it asked for: it never came, or
@@ -104,4 +104,23 @@ export function FromBefore({
       </NoteBox>
     </div>
   ) : null
+}
+
+/**
+ * Holds the forms of settings over what was read before, where reading it anew
+ * failed: somebody else may have changed them, and what goes out of the old
+ * state would undo that. What is typed stays.
+ */
+export function UntilRead({
+  asked,
+  children,
+}: {
+  readonly asked: Pick<UseQueryResult, 'isError'>
+  readonly children: ReactNode
+}) {
+  return (
+    <fieldset disabled={asked.isError} className="m-0 flex min-w-0 flex-col gap-3 border-0 p-0">
+      {children}
+    </fieldset>
+  )
 }

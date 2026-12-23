@@ -73,21 +73,24 @@ export function easterSunday(year: number): IsoDate {
   return `${String(year)}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}` as IsoDate
 }
 
+/** Made once: making one takes far longer than asking it, and a payroll asks thousands of times. */
+const clockInGermany = new Intl.DateTimeFormat('sv-SE', {
+  timeZone: 'Europe/Berlin',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  hourCycle: 'h23',
+})
+
 /**
  * The day and the minute of the day in Germany, where every tenant of an
  * instance works: a deadline is due on a day there, and a reminder waits for
  * the morning there, whatever clock the server runs on.
  */
 export function berlinClock(now: Date): { readonly day: IsoDate; readonly minute: number } {
-  const parts = new Intl.DateTimeFormat('sv-SE', {
-    timeZone: 'Europe/Berlin',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    hourCycle: 'h23',
-  }).formatToParts(now)
+  const parts = clockInGermany.formatToParts(now)
   const part = (type: string) => parts.find((entry) => entry.type === type)?.value ?? '00'
 
   return {

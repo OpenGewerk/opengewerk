@@ -1,7 +1,7 @@
 import type { AccountDay, IsoDate } from '@opengewerk/domain'
 import { addDays } from '@opengewerk/domain'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, within } from '@testing-library/react'
+import { cleanup, render, screen, within } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -74,6 +74,7 @@ describe('the time account in the office', () => {
       countedUntil: '2026-11-04',
       state: 'DE-BW',
       balanceBeforeMinutes: 390,
+      paidOut: [],
       balanceMinutes: 1485,
       days: year(),
     })
@@ -93,6 +94,51 @@ describe('the time account in the office', () => {
     )
   })
 
+  it('takes what was paid out off where the account stands, and names it at its month', async () => {
+    serving({
+      hasFile: true,
+      startsOn: '2023-03-01',
+      countedUntil: '2026-11-04',
+      state: 'DE-BW',
+      balanceBeforeMinutes: 390,
+      paidOut: [{ month: '2026-10', minutes: 600 }],
+      balanceMinutes: 600,
+      days: year(),
+    })
+    render(inQueries(<AccountPanel userId="anna" />))
+
+    const table = await screen.findByRole('table', { name: 'Zeitkonto 2026 nach Monaten' })
+    const rowOf = (month: string) =>
+      within(table)
+        .getAllByRole('row')
+        .find((row) => row.textContent.startsWith(month))?.textContent
+
+    expect(rowOf('Oktober')).toMatch(/^Oktober10:00 Std\. ausgezahlt.*\+8:30 Std\.$/)
+    expect(rowOf('September')).not.toContain('ausgezahlt')
+    expect(rowOf('September')).toMatch(/\+17:00 Std\.$/)
+    // Ten hours less than without it, in the month after as well, and where the server has it.
+    expect(rowOf('November')).toMatch(/\+10:00 Std\.$/)
+    expect(screen.getByText('Stand bis gestern, 04.11.2026: +10:00 Std.')).toBeTruthy()
+    cleanup()
+    // On a telephone the months are cards, which say the same.
+    vi.stubGlobal('matchMedia', () => ({
+      matches: false,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }))
+    render(inQueries(<AccountPanel userId="anna" />))
+
+    const cardOf = (month: string) =>
+      screen.getAllByRole('listitem').find((card) => card.textContent.startsWith(month))
+        ?.textContent
+
+    await screen.findByRole('list', { name: 'Zeitkonto 2026 nach Monaten' })
+    expect(cardOf('Oktober')).toMatch(/ · 10:00 Std\. ausgezahlt · Stand \+8:30 Std\./)
+    expect(cardOf('September')).not.toContain('ausgezahlt')
+    expect(cardOf('September')).toMatch(/ · Stand \+17:00 Std\./)
+    expect(cardOf('November')).toMatch(/ · Stand \+10:00 Std\./)
+  })
+
   it('says why there is none without a file', async () => {
     serving({
       hasFile: false,
@@ -100,6 +146,7 @@ describe('the time account in the office', () => {
       countedUntil: null,
       state: 'DE-BW',
       balanceBeforeMinutes: 0,
+      paidOut: [],
       balanceMinutes: 0,
       days: [],
     })

@@ -122,7 +122,16 @@ describe('the target of a day (#289)', () => {
       target('2026-11-02', afternoon),
       target('2026-11-03', afternoon),
       target('2026-11-02', both),
-    ]).toEqual([240, 0, 0])
+      // Leave until noon and sick from noon on are the whole day as well.
+      target('2026-11-02', [
+        absence('vacation', 'approved', '2026-11-02', '2026-11-02', { endsAtNoon: true }),
+        absence('sickness', 'approved', '2026-11-02', '2026-11-02', { startsAtNoon: true }),
+      ]),
+      target('2026-11-02', [
+        absence('vacation', 'approved', '2026-11-02', '2026-11-02', { endsAtNoon: true }),
+        absence('sickness', 'approved', '2026-11-02', '2026-11-02', { endsAtNoon: true }),
+      ]),
+    ]).toEqual([240, 0, 0, 0, 240])
   })
 
   it('adds up to the months of the board "Zeiterfassung mit Zeitkonto"', () => {
@@ -160,6 +169,15 @@ describe('what was recorded on a day', () => {
       ['2026-11-02', 280],
       ['2026-11-04', 90],
     ])
+  })
+
+  it('is there once where two entries overlap (#1379)', () => {
+    const worked = workedByDay([
+      entry('work', '2026-11-02T07:00:00Z', '2026-11-02T11:00:00Z'),
+      entry('travel', '2026-11-02T09:00:00Z', '2026-11-02T11:30:00Z'),
+    ])
+
+    expect([...worked]).toEqual([['2026-11-02', 270]])
   })
 
   it('takes a correction in the place of what it corrects, on the day its own time lies', () => {

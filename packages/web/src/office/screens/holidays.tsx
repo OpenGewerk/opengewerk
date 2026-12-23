@@ -72,12 +72,12 @@ export function HolidaysScreen() {
     <SettingsPage
       active="feiertage"
       title="Feiertage"
-      sub="Nach welchen Feiertagen Urlaub und Zeitkonto zählen."
+      sub="Nach welchen Feiertagen Urlaub, Zeitkonto und Lohn zählen."
     >
       <Panel title="Bundesland" roomy>
         <div className="flex flex-col gap-3">
           <SettingsText>
-            Nach dem Bundesland zählen Urlaub und Zeitkonto die gesetzlichen Feiertage.
+            Nach dem Bundesland zählen Urlaub, Zeitkonto und Lohn die gesetzlichen Feiertage.
           </SettingsText>
           <div className="sm:max-w-[280px]">
             <SelectField

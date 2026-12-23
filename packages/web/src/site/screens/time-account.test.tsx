@@ -49,6 +49,7 @@ function serving(hasFile = true) {
       countedUntil: hasFile ? '2026-11-04' : null,
       state: 'DE-BW',
       balanceBeforeMinutes: week ? 1440 : 390,
+      paidOut: [],
       balanceMinutes: 1485,
       days: week
         ? days('2026-11-02', '2026-11-08', (on) =>

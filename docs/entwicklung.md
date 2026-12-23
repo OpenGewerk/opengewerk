@@ -365,7 +365,7 @@ Die Arbeitszeit aus Abschnitt 4.4 der Feature-Gliederung: auf der Baustelle, ohn
 
 **Ein Standort nur mit Einwilligung und nur bei Start und Stopp.** Die Einwilligung gibt und widerruft jede Person unter "Zeiten" für sich selbst (`GET` und `PUT /time/consent`), und jede Antwort ist eine neue Zeile, sodass feststeht, wann sie galt. Ohne sie fragt das Gerät gar nicht erst nach dem Standort, und der Server lässt einen mitgeschickten Standort fallen, wenn die letzte Antwort nein ist; der Eintrag selbst kommt trotzdem an.
 
-Was nicht dazugehört: Zuschläge, Auslöse, Verpflegungsmehraufwand und der Lohnexport kommen in Phase 3, die SOKA-BAU-Meldung später. Überstunden zählt seit 0.7.0 das Zeitkonto aus der vereinbarten Arbeitszeit in der Mitarbeiterakte (#287, #289); ausgezahlt oder übertragen werden sie mit dem Lohnexport in Phase 3 (#141).
+Zuschläge, Auslöse und Verpflegungsmehraufwand rechnet die Lohnvorbereitung aus denselben Einträgen (#347), und als Datei gehen sie mit den Stunden an die Lohnabrechnung (#348). Überstunden zählt seit 0.7.0 das Zeitkonto aus der vereinbarten Arbeitszeit in der Mitarbeiterakte (#287, #289). Auszahlen lassen sie sich, indem das Büro je Person und Monat einträgt, wie viel: Das geht mit der Übergabe des Monats hinaus, und ist er schon übergeben, als Nachtrag mit dem nächsten. Was nicht dazugehört, ist die SOKA-BAU-Meldung, sie kommt später.
 
 ## Steuern
 

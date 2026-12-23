@@ -1498,6 +1498,31 @@ const crossings: readonly {
       sql`insert into leave_entitlements (tenant_id, person_id, year) values (${own.tenant}, ${other.person}, 2026)`,
   },
   {
+    key: 'nights_away_of_somebody_here',
+    write: (own, other) =>
+      sql`insert into nights_away (tenant_id, person_id, night_of) values (${own.tenant}, ${other.person}, '2026-09-01')`,
+  },
+  {
+    key: 'payroll_people_is_somebody_here',
+    write: (own, other) =>
+      sql`insert into payroll_people (tenant_id, person_id) values (${own.tenant}, ${other.person})`,
+  },
+  {
+    key: 'overtime_payouts_to_somebody_here',
+    write: (own, other) =>
+      sql`insert into overtime_payouts (tenant_id, person_id, month, minutes) values (${own.tenant}, ${other.person}, '2026-09-01', 60)`,
+  },
+  {
+    key: 'payroll_lines_of_an_export_here',
+    write: (own, other) =>
+      sql`insert into payroll_lines (tenant_id, export_id, person_id, for_month, kind, count, salaried) values (${own.tenant}, ${other.payrollExport}, ${own.person}, '2026-09-01', 'work', 1, false)`,
+  },
+  {
+    key: 'payroll_lines_of_somebody_here',
+    write: (own, other) =>
+      sql`insert into payroll_lines (tenant_id, export_id, person_id, for_month, kind, count, salaried) values (${own.tenant}, ${own.payrollExport}, ${other.person}, '2026-09-01', 'work', 1, false)`,
+  },
+  {
     key: 'person_work_states_of_somebody_here',
     write: (own, other) =>
       sql`insert into person_work_states (tenant_id, person_id, state) values (${own.tenant}, ${other.person}, 'DE-NW')`,
@@ -1958,6 +1983,7 @@ interface Planted {
   readonly incomingInvoice: string
   readonly approvedInvoice: string
   readonly incomingPayment: string
+  readonly payrollExport: string
   readonly invitation: string
   readonly task: string
   readonly mail: string
@@ -2256,6 +2282,10 @@ async function plant(tenant: TenantId, slug: string): Promise<Planted> {
     ),
     incomingInvoice: await entered('E-1', 'entered', null),
     approvedInvoice,
+    payrollExport: await one(
+      "insert into payroll_exports (tenant_id, month, settings) values ($1, '2026-09-01', '{}')",
+      [tenant],
+    ),
     incomingPayment: await one(
       `insert into incoming_payments (tenant_id, invoice_id, paid_on, amount_cents, discount_cents, journal_entry_id)
          values ($1, $2, '2026-09-02', 100, 0, $3)`,

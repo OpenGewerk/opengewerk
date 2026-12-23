@@ -204,6 +204,26 @@ describe('the stopwatch', () => {
     expect(await screen.findByText('4:30 Std. Arbeit, 0:00 Std. Fahrt.')).toBeDefined()
   })
 
+  it('has the time at a job without what overlaps another one begun later', async () => {
+    signedInAs('technician')
+
+    const entry = (id: string, jobId: string, from: string, until: string): RecordState => ({
+      id,
+      kind: 'work',
+      jobId,
+      startedAt: at(from).toISOString(),
+      endedAt: at(until).toISOString(),
+      note: null,
+      correctsEntryId: null,
+      withdrawn: false,
+    })
+
+    await mount(<JobTime job={job} />, {
+      time_entries: [entry('e-1', 'j-1', '08:00', '16:00'), entry('e-2', 'j-2', '10:00', '12:00')],
+    })
+    expect(await screen.findByText('6:00 Std. Arbeit, 0:00 Std. Fahrt.')).toBeDefined()
+  })
+
   it('records the place at start and at stop, and only with consent', async () => {
     signedInAs('technician')
     answers.set('/time/consent', { given: true, since: '2026-09-01T08:00:00.000Z' })

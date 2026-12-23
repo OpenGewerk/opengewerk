@@ -5,7 +5,7 @@ import { today } from '@opengewerk/platform-web/format'
 import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 
-import { countingText, monthsOf, standingText } from '../../app/time-account.js'
+import { countingText, monthsOf, paidOutText, standingText } from '../../app/time-account.js'
 import { type TimeAccount, timeAccountOf } from '../../session/time-account.js'
 
 /**
@@ -132,7 +132,7 @@ export function AccountPanel({ userId }: { readonly userId: string }) {
     ...rows.map((row) => ({
       key: row.label,
       title: row.label,
-      sub: `Soll ${hoursText(row.targetMinutes)} · Ist ${hoursText(row.workedMinutes)} · Stand ${balanceText(row.standingMinutes)}`,
+      sub: `Soll ${hoursText(row.targetMinutes)} · Ist ${hoursText(row.workedMinutes)}${paidOutText(row)} · Stand ${balanceText(row.standingMinutes)}`,
       right: balanceCell(row.balanceMinutes),
     })),
   ]
@@ -183,7 +183,14 @@ export function AccountPanel({ userId }: { readonly userId: string }) {
         ) : null}
         {rows.map((row) => (
           <tr key={row.label}>
-            <Cell className="whitespace-nowrap">{row.label}</Cell>
+            <Cell className="whitespace-nowrap">
+              {row.label}
+              {row.paidOutMinutes === 0 ? null : (
+                <span className="block text-[12px] text-ink-muted">
+                  {`${hoursText(row.paidOutMinutes)} ausgezahlt`}
+                </span>
+              )}
+            </Cell>
             <Cell numeric className="whitespace-nowrap">
               {hoursText(row.targetMinutes)}
             </Cell>

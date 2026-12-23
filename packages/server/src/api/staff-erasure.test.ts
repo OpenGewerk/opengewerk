@@ -141,6 +141,9 @@ async function kraft(withLaterYears = true): Promise<Fixture> {
      insert into working_times (tenant_id, person_id, valid_from, monday_minutes, tuesday_minutes)
        values ('${north}', '${id}', '${String(oldYear - 3)}-03-01', 480, 480);
      insert into person_work_states (tenant_id, person_id, state) values ('${north}', '${id}', 'DE-NW');
+     insert into nights_away (tenant_id, person_id, night_of, created_at)
+       values ('${north}', '${id}', '${String(oldYear)}-05-04', '${String(oldYear)}-05-05 09:00+02');
+     insert into payroll_people (tenant_id, person_id, personnel_number) values ('${north}', '${id}', 4711);
      insert into files (tenant_id, sha256, size_bytes, media_type)
        values ('${north}', '${certificate}', 12, 'application/pdf'),
               ('${north}', '${earlierCertificate}', 12, 'application/pdf');
@@ -181,6 +184,7 @@ async function kraft(withLaterYears = true): Promise<Fixture> {
      set local session_replication_role = replica;
      update absences set updated_at = created_at where person_id = '${id}';
      update leave_entitlements set updated_at = created_at where person_id = '${id}';
+     update nights_away set updated_at = created_at where person_id = '${id}';
      update time_entries set updated_at = created_at where tenant_id = '${north}' and user_id = 'kurt';
      update on_call_shifts set updated_at = created_at where tenant_id = '${north}' and user_id = 'kurt';
      commit;`,
@@ -275,6 +279,13 @@ function reasonsOf(error: unknown): unknown[] {
   return error instanceof AggregateError ? error.errors : [error]
 }
 
+/** Whether a pass failed, and for no other reason than that something else was under way. */
+function onlyBusy(error: unknown): boolean {
+  const reasons = reasonsOf(error)
+
+  return reasons.length > 0 && reasons.every((reason) => reason instanceof ErasureBusy)
+}
+
 /** The line of the protocol a deletion writes first, as drizzle sends it. */
 const protocolLine = /^insert into "erasures"/i
 
@@ -328,6 +339,8 @@ async function untilWaiting(
   event?: string,
   statement?: string,
   stop?: () => boolean,
+  /** How many have to wait. */
+  enough = 1,
 ): Promise<void> {
   for (let tries = 0; tries < 200; tries += 1) {
     // Raced against work that may end first: then nobody waits for the
@@ -352,7 +365,7 @@ async function untilWaiting(
             [event, `%${statement ?? ''}%`, holder],
           )
 
-    if (waiting > 0) {
+    if (waiting >= enough) {
       return
     }
 
@@ -406,7 +419,8 @@ beforeEach(async () => {
      delete from deadlines; delete from tasks; delete from time_entries; delete from on_call_shifts;
      delete from absences; delete from leave_entitlements; delete from location_consents;
      delete from replaced_certificates; delete from qualifications; delete from working_times;
-     delete from person_work_states; delete from people; delete from files;
+     delete from person_work_states; delete from nights_away; delete from payroll_people;
+     delete from overtime_payouts; delete from payroll_lines; delete from payroll_exports; delete from people; delete from files;
      delete from document_snapshots; delete from documents; delete from customers;
      delete from article_imports; delete from suppliers;
      commit;`,
@@ -1912,7 +1926,7 @@ describe('what of the staff is due (#846)', () => {
     }
 
     expect(reasonsOf(failed).length).toBe(2)
-    expect(reasonsOf(failed).every((reason) => reason instanceof ErasureBusy)).toBe(true)
+    expect(onlyBusy(failed)).toBe(true)
     expect((await asked).status).toBe(201)
     expect(
       await count(`select count(*) as n from absences where id = any($1)`, [
@@ -1996,7 +2010,7 @@ describe('what of the staff is due (#846)', () => {
 
       const failed = await run
 
-      expect(reasonsOf(failed).every((reason) => reason instanceof ErasureBusy)).toBe(true)
+      expect(onlyBusy(failed)).toBe(true)
     })
   }
 
@@ -2194,6 +2208,132 @@ describe('what of the staff is due (#846)', () => {
     expect(
       await count(`select count(*) as n from working_times where person_id = $1`, [dennis.person]),
     ).toBe(1)
+  })
+
+  it('keeps a file while overtime paid out has not gone to the payroll, and says why (#348)', async () => {
+    const dennis = await kraft()
+    const monthsAgo = (count: number) =>
+      new Date(Date.UTC(thisYear, Number(today.slice(5, 7)) - 1 - count, 1))
+        .toISOString()
+        .slice(0, 10)
+    const handover = async (month: string) => {
+      const id = newId<'person'>()
+
+      await admin.query(
+        `insert into payroll_exports (id, tenant_id, month, settings) values ($1, $2, $3, '{}')`,
+        [id, north, month],
+      )
+
+      return id
+    }
+    const told = (exportId: string, month: string, minutes: number) =>
+      admin.query(
+        `insert into payroll_lines (tenant_id, export_id, person_id, for_month, kind, minutes, count, salaried, personnel_number)
+           values ($1, $2, $3, $4, 'overtime', $5, 1, false, 4711)`,
+        [north, exportId, dennis.person, month, minutes],
+      )
+    const paidOut = (month: string, minutes: number) =>
+      admin.query(
+        `insert into overtime_payouts (tenant_id, person_id, month, minutes) values ($1, $2, $3, $4)
+           on conflict (tenant_id, person_id, month) do update set minutes = excluded.minutes`,
+        [north, dennis.person, month, minutes],
+      )
+    const offered = async () => {
+      await pass()
+
+      return ((await dueFor(owner)) ?? []).some((entry) => entry.kind === 'person')
+    }
+
+    expect(await offered()).toBe(true)
+
+    // Before any month went out, it goes out with its own.
+    await paidOut(monthsAgo(2), 60)
+    expect(await offered()).toBe(false)
+    expect(refusal(await erase('person', [dennis.person]).expect(409))).toBe(
+      'Eine ausgewählte Akte bleibt noch: Eine Auszahlung von Überstunden ist noch nicht an die Lohnabrechnung übergeben.',
+    )
+
+    const first = await handover(monthsAgo(2))
+
+    await told(first, monthsAgo(2), 60)
+    expect(await offered()).toBe(true)
+
+    // Put right since, and taken out again, it goes out as a change with the next.
+    await paidOut(monthsAgo(2), 30)
+    expect(await offered()).toBe(false)
+    await paidOut(monthsAgo(2), 0)
+    expect(await offered()).toBe(false)
+
+    const second = await handover(monthsAgo(1))
+
+    await told(second, monthsAgo(2), -60)
+    expect(await offered()).toBe(true)
+
+    // Of a month before the first that went out, the payroll never hears.
+    await paidOut(monthsAgo(3), 60)
+    expect(await offered()).toBe(true)
+    // Nor of a change to one that began more than a year ago, or of one too long ago to go out.
+    await handover(monthsAgo(13))
+    await paidOut(monthsAgo(13), 60)
+    await paidOut(`${String(thisYear - 2)}-12-01`, 60)
+    expect(await offered()).toBe(true)
+    await erase('person', [dennis.person]).expect(201)
+  })
+
+  it('lets a payout and a file that is deleted wait for each other, and gives way by itself (#348)', async () => {
+    const dennis = await kraft()
+    const lock = `select pg_try_advisory_xact_lock(hashtextextended('payroll:${north}', 0)) as taken`
+
+    await byItself('person')
+    await nightPass()
+
+    // A payout, a handover or one taken back is under way: the pass does not wait for it.
+    await ownTransaction(async (client) => {
+      expect((await client.query<{ taken: boolean }>(lock)).rows[0]?.taken).toBe(true)
+
+      const failed = await noonPass().then(
+        () => 'went through',
+        (error: unknown) => error,
+      )
+
+      expect(onlyBusy(failed)).toBe(true)
+    })
+    expect(
+      await count(`select count(*) as n from working_times where person_id = $1`, [dennis.person]),
+    ).toBe(1)
+
+    // And what comes while the file goes waits until it is gone, and finds nobody.
+    const stopped = holdQuery((statement) => protocolLine.test(statement))
+    const asked = erase('person', [dennis.person]).then((answer) => answer)
+
+    await reachedBefore(stopped, asked)
+
+    const changed = http()
+      .put(`/payroll/people/${dennis.person}`)
+      .set('x-test-identity', owner)
+      .send({ personnelNumber: 4_712 })
+      .then((answer) => answer)
+    const paid = http()
+      .put(`/payroll/months/${String(thisYear - 1)}-12/people/${dennis.person}/payout`)
+      .set('x-test-identity', owner)
+      .send({ minutes: 60, seen: 0, exportedAt: null })
+      .then((answer) => answer)
+
+    await untilWaiting(stopped.holder(), undefined, undefined, undefined, 2).finally(
+      stopped.release,
+    )
+    expect((await asked).status).toBe(201)
+
+    for (const answer of [await changed, await paid]) {
+      expect(refusal(answer)).toBe('Diese Person gibt es hier nicht.')
+    }
+
+    for (const table of ['payroll_people', 'overtime_payouts']) {
+      expect(
+        await count(`select count(*) as n from ${table} where person_id = $1`, [dennis.person]),
+        table,
+      ).toBe(0)
+    }
   })
 
   it('refuses what is not due, and deletes none of those asked for', async () => {
@@ -2533,6 +2673,146 @@ describe('the file of somebody who left', () => {
     expect(
       await count(`select count(*) as n from files where sha256 = $1`, [dennis.earlierCertificate]),
     ).toBe(1)
+  })
+
+  it('takes out of the log what went before it: a month taken back and a night taken out again (#348)', async () => {
+    const dennis = await kraft(false)
+    const rows = { old: newId<'person'>(), other: newId<'person'>() }
+    // As the application does it, with the log: written, and gone again.
+    const passing = async (key: string, year: number) => {
+      await admin.query(
+        `insert into payroll_exports (id, tenant_id, month, settings) values ($1, $2, $3, '{}')`,
+        [key, north, `${String(year)}-03-01`],
+      )
+      await admin.query(
+        `insert into payroll_lines (id, tenant_id, export_id, person_id, for_month, kind, on_day, minutes, count, salaried, personnel_number)
+           values ($1, $2, $1, $3, $4, 'sickness', $5, 480, 1, false, 4711)`,
+        [key, north, dennis.person, `${String(year)}-03-01`, `${String(year)}-03-09`],
+      )
+      await admin.query(
+        'insert into nights_away (id, tenant_id, person_id, night_of) values ($1, $2, $3, $4)',
+        [key, north, dennis.person, `${String(year)}-03-10`],
+      )
+
+      // In one transaction, as the application takes a month back: a line goes only with it.
+      const client = await admin.connect()
+
+      try {
+        await client.query('begin')
+
+        for (const table of ['payroll_lines', 'payroll_exports', 'nights_away']) {
+          await client.query(`delete from ${table} where id = $1`, [key])
+        }
+
+        await client.query('commit')
+      } finally {
+        client.release()
+      }
+    }
+    // By table and by what was done, so that none covers for another.
+    const said = async (key: string) => {
+      const { rows: found } = await admin.query<{
+        table_name: string
+        operation: string
+        n: number
+      }>(
+        `select table_name, operation, count(*)::int as n from audit_entries
+          where table_name in ('payroll_lines', 'nights_away') and record_id = $1
+            and (old_value is not null or new_value is not null)
+          group by table_name, operation order by table_name, operation::text`,
+        [key],
+      )
+
+      return found
+    }
+
+    await passing(rows.old, oldYear)
+    // Of a year nothing is left of, so that it is never due itself.
+    await passing(rows.other, oldYear - 1)
+
+    const other = await said(rows.other)
+
+    const both = ['nights_away', 'payroll_lines'].flatMap((table) => [
+      [table, 'delete'],
+      [table, 'insert'],
+    ])
+    const told = (found: typeof other) =>
+      found.map(({ table_name, operation }) => [table_name, operation])
+
+    expect(told(await said(rows.old))).toEqual(both)
+    expect(told(other)).toEqual(both)
+
+    await pass()
+    await erase('staff_year', [staffYearKey(dennis.person, oldYear)]).expect(201)
+    expect(await said(rows.old)).toEqual([])
+    expect(await said(rows.other)).toEqual(other)
+
+    await pass()
+    await erase('person', [dennis.person]).expect(201)
+    expect(await said(rows.other)).toEqual([])
+  })
+
+  it('takes the lines and the payouts of a month that still stands with their year, and leaves the month (#348)', async () => {
+    const dennis = await kraft(false)
+    const key = newId<'person'>()
+    const month = `${String(oldYear)}-03-01`
+
+    await admin.query(
+      `insert into payroll_exports (id, tenant_id, month, settings) values ($1, $2, $3, '{}')`,
+      [key, north, month],
+    )
+
+    for (const [kind, on] of [
+      ['work', null],
+      ['sickness', `${String(oldYear)}-03-09`],
+    ] as const) {
+      await admin.query(
+        `insert into payroll_lines (tenant_id, export_id, person_id, for_month, kind, on_day, minutes, count, salaried, personnel_number)
+           values ($1, $2, $3, $4, $5, $6, 480, 1, false, 4711)`,
+        [north, key, dennis.person, month, kind, on],
+      )
+    }
+
+    // One of them taken back, which stays with nothing until its year goes.
+    await admin.query(
+      `insert into overtime_payouts (tenant_id, person_id, month, minutes)
+         values ($1, $2, $3, 90), ($1, $2, $3::date + interval '1 month', 0)`,
+      [north, dennis.person, month],
+    )
+    // Written back then: a year counts from the last thing that was written in it.
+    await admin.query(`begin; set local session_replication_role = replica;
+      update payroll_lines set updated_at = '${String(oldYear)}-04-02 09:00+02';
+      update overtime_payouts set updated_at = '${String(oldYear)}-04-02 09:00+02'; commit;`)
+
+    // Its own entries of the log: those of other tests stay there.
+    const { rows } = await admin.query<{ id: string }>(
+      'select id from payroll_lines union select id from overtime_payouts',
+    )
+    const left = async () => [
+      await count('select count(*) as n from payroll_lines'),
+      await count('select count(*) as n from overtime_payouts'),
+      await count('select count(*) as n from payroll_exports'),
+      await count(
+        `select count(*) as n from audit_entries
+          where table_name in ('payroll_lines', 'overtime_payouts') and record_id = any($1)
+            and (old_value is not null or new_value is not null)`,
+        [rows.map((row) => row.id)],
+      ),
+    ]
+
+    expect(await left()).toEqual([2, 2, 1, expect.any(Number)])
+    // Each row was written with its entries: with none, the last line would prove nothing.
+    expect(
+      await count(
+        `select count(distinct record_id) as n from audit_entries
+          where table_name in ('payroll_lines', 'overtime_payouts') and record_id = any($1)
+            and operation = 'insert' and new_value is not null`,
+        [rows.map((row) => row.id)],
+      ),
+    ).toBe(4)
+    await pass()
+    await erase('staff_year', [staffYearKey(dennis.person, oldYear)]).expect(201)
+    expect(await left()).toEqual([0, 0, 1, 0])
   })
 
   it('loses the name with the last year, and with it the answer about the place and the name of the account; nothing of the person is left', async () => {

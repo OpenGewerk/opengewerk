@@ -160,6 +160,22 @@ describe('the cards of the documents on "Datenschutz"', () => {
 })
 
 describe('the page of the record', () => {
+  it('calls an activity a proposal as long as one of its two texts is one', async () => {
+    const [customers, ...others] = aRecord(true).activities
+
+    serverSays('GET', '/privacy/record', {
+      ...aRecord(true),
+      activities: [{ ...customers, legalBasis: null }, ...others],
+    })
+    render(inQueries(<ProcessingRecordScreen />))
+
+    const table = await screen.findByRole('table', { name: 'Tätigkeiten im Verzeichnis' })
+
+    expect(within(table).getAllByText('Vorschlag')).toHaveLength(2)
+    expect(within(table).queryByText('Bestätigt')).toBeNull()
+    expect(screen.getByText(/^0 bestätigt, 2 als Vorschlag\./)).toBeTruthy()
+  })
+
   it('lists the activities in use with their state, and those not used with why', async () => {
     serverSays('GET', '/privacy/record', aRecord(true))
     render(inQueries(<ProcessingRecordScreen />))
@@ -255,6 +271,56 @@ describe('the page of the record', () => {
         calls.find((call) => call.path === '/privacy/record/activities/customers')?.body,
       ).toEqual({ purpose: '', legalBasis: '', recipients: '' })
     })
+  })
+
+  it('names below which text the proposal stands where the other is confirmed', async () => {
+    const record = aRecord(true)
+    const own = 'Art. 6 Abs. 1 Buchst. f DSGVO'
+
+    serverSays('GET', '/privacy/record', {
+      ...record,
+      activities: record.activities.map((each) =>
+        each.key === 'mail' ? { ...each, legalBasis: own } : each,
+      ),
+    })
+    render(inQueries(<ProcessingRecordScreen />))
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'E-Mails an Kunden und Beschäftigte bearbeiten' }),
+    )
+
+    const dialog = within(await screen.findByRole('dialog'))
+    const said = (label: RegExp) =>
+      document.getElementById(dialog.getByLabelText(label).getAttribute('aria-describedby') ?? '')
+        ?.textContent ?? ''
+
+    expect(said(/^Zweck/)).toContain('Vorschlag der Anwendung')
+    expect(said(/^Rechtsgrundlage/)).not.toContain('Vorschlag der Anwendung')
+  })
+
+  it('says of a restored proposal what saving makes of it, as long as nobody writes over it', async () => {
+    serverSays('GET', '/privacy/record', aRecord(true))
+    render(inQueries(<ProcessingRecordScreen />))
+
+    const user = userEvent.setup()
+
+    await user.click(
+      await screen.findByRole('button', { name: 'Kunden, Ansprechpartner und Verlauf bearbeiten' }),
+    )
+
+    const dialog = within(await screen.findByRole('dialog'))
+    const said = (label: RegExp) =>
+      document.getElementById(dialog.getByLabelText(label).getAttribute('aria-describedby') ?? '')
+        ?.textContent ?? ''
+
+    expect(said(/^Rechtsgrundlage/)).not.toContain('Vorschlag')
+    await user.click(dialog.getByRole('button', { name: 'Vorschlag wiederherstellen' }))
+    // Both are saved as none again, and so nothing is confirmed.
+    expect(said(/^Rechtsgrundlage/)).toContain('steht er wieder als Vorschlag')
+    await user.type(dialog.getByLabelText(/^Zweck/), ' und mehr')
+    expect(said(/^Rechtsgrundlage/)).toContain('gilt er als bestätigt')
+    expect(said(/^Zweck/)).not.toContain('Vorschlag')
+    await user.type(dialog.getByLabelText(/^Rechtsgrundlage/), ' und mehr')
+    expect(said(/^Rechtsgrundlage/)).not.toContain('Vorschlag')
   })
 
   it('offers nothing to change to whoever does not lead the business', async () => {

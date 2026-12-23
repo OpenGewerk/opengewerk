@@ -88,11 +88,16 @@ function returnsListed(year: number, handedIn: readonly number[] = []) {
     )?.value
   const dayOf = (month: number, day: number) =>
     new Date(Date.UTC(year, month - 1, day)).toISOString().slice(0, 10)
-  const listed: { months: number; from: string; until: string }[] = []
+  const listed: { months: number; from: string; until: string; filed?: boolean }[] = []
 
   for (const first of [1, 4, 7, 10]) {
     if (handedIn.includes(first) || on('vat_return.months', dayOf(first + 3, 0)) === 3) {
-      listed.push({ months: 3, from: dayOf(first, 1), until: dayOf(first + 3, 0) })
+      listed.push({
+        months: 3,
+        from: dayOf(first, 1),
+        until: dayOf(first + 3, 0),
+        filed: handedIn.includes(first),
+      })
       continue
     }
 
@@ -111,14 +116,14 @@ function returnsListed(year: number, handedIn: readonly number[] = []) {
     prepays: extended.some(
       ({ months, until }) => months === 1 && on('vat_return.months', until) === 1,
     ),
-    periods: listed.map(({ from, until }) => ({
+    periods: listed.map(({ from, until, filed = false }) => ({
       key: from,
       label: from,
       from,
       until,
       dueOn: until,
-      state: 'open',
-      filedOn: null,
+      state: filed ? 'filed' : 'open',
+      filedOn: filed ? until : null,
       payableCents: null,
       setOff: false,
       setsOff: until === extended.at(-1)?.until,
@@ -1223,12 +1228,38 @@ describe('the VAT return in advance', () => {
       expect(locked().length).toBeGreaterThan(2)
       expect(new Set(locked())).toEqual(new Set([true]))
       expect(field().value).toBe('950')
+
+      let read = () => {}
+
+      late.set(
+        'GET /settings/parameters',
+        new Promise((resolve) => {
+          read = resolve
+        }),
+      )
       serverSays('GET', '/settings/parameters', now)
       await person.click(screen.getByRole('button', { name: 'Noch einmal laden' }))
+      // Not before it is there: until then the state shown is the old one.
+      await waitFor(() => {
+        expect(queries.isFetching({ queryKey: ['parameters'] })).toBe(1)
+      })
+      expect(new Set(locked())).toEqual(new Set([true]))
+      read()
       await waitFor(() => {
         expect(new Set(locked())).toEqual(new Set([false]))
       })
       expect(field().value).toBe('950')
+    })
+
+    it('says nothing of changing to whoever may only read', async () => {
+      signedInAs('office')
+      serverSays('GET', '/settings/parameters', now)
+
+      render(inQueries(<TaxScreen />))
+      await screen.findByText('Erklären kann das nur der Inhaber.')
+      serverSays('GET', '/settings/parameters', { message: 'Gerade nicht.' }, 503)
+      await act(() => queries.invalidateQueries({ queryKey: ['parameters'] }))
+      expect((await screen.findByText(/ließ sich nicht laden/)).textContent).not.toContain('Ändern')
     })
 
     it.each([

@@ -314,6 +314,92 @@ describe('the record of the processing', () => {
     })
   })
 
+  /** As it stands where it was confirmed before the update, and never sent since. */
+  const confirmedBefore = (column: 'purpose' | 'legal_basis', text: string) =>
+    admin.query(
+      `update processing_record_activities set ${column} = $2
+        where tenant_id = $1 and activity = 'staff'`,
+      [north, text],
+    )
+
+  it('asks for a purpose anew that was confirmed as an earlier version proposed it', async () => {
+    const earlier =
+      'Das Beschäftigungsverhältnis führen, Qualifikationen nachhalten, Urlaub und Krankheit erfassen'
+    const keep = (purpose: string) =>
+      keepActivity('staff', { purpose, legalBasis: 'Art. 88 DSGVO' })
+
+    // What the owner made of it stays.
+    expect(
+      activityOf((await keep(`${earlier}, Schulungen`).expect(200)).body as RecordShown, 'staff'),
+    ).toMatchObject({ purpose: `${earlier}, Schulungen` })
+    // Said, and not kept to be a proposal again in silence.
+    expect(((await keep(earlier).expect(400)).body as { message: string }).message).toMatch(
+      /^Der Zweck ist der Vorschlag einer früheren Fassung/,
+    )
+
+    const shown = async () =>
+      activityOf(
+        (await http().get('/privacy/record').set('x-test-identity', owner).expect(200))
+          .body as RecordShown,
+        'staff',
+      )
+
+    expect(await shown()).toMatchObject({ purpose: `${earlier}, Schulungen` })
+    await confirmedBefore('purpose', earlier)
+    expect(await shown()).toMatchObject({ purpose: null, legalBasis: 'Art. 88 DSGVO' })
+  })
+
+  it('asks the same of the legal basis, and counts neither as confirmed', async () => {
+    // Counted are the activities the business uses, this one with its first file.
+    await admin.query('insert into people (tenant_id, name) values ($1, $2)', [north, 'Bruno Büro'])
+
+    const counted = async () =>
+      (
+        (await http().get('/privacy/documents').set('x-test-identity', owner).expect(200)).body as {
+          record: { confirmed: number }
+        }
+      ).record.confirmed
+    const keep = async (legalBasis: string) =>
+      activityOf(
+        (await keepActivity('staff', { purpose: 'Eigener Zweck', legalBasis }).expect(200))
+          .body as RecordShown,
+        'staff',
+      )
+
+    expect(await keep('Art. 88 DSGVO')).toMatchObject({ legalBasis: 'Art. 88 DSGVO' })
+
+    const whole = await counted()
+    const earlier =
+      'Art. 6 Abs. 1 Buchst. b und c DSGVO; für Krankheiten Art. 9 Abs. 2 Buchst. b DSGVO'
+    const shown = async () =>
+      activityOf(
+        (await http().get('/privacy/record').set('x-test-identity', owner).expect(200))
+          .body as RecordShown,
+        'staff',
+      )
+
+    expect(
+      (
+        (await keepActivity('staff', { purpose: 'Eigener Zweck', legalBasis: earlier }).expect(400))
+          .body as { message: string }
+      ).message,
+    ).toMatch(/^Die Rechtsgrundlage ist der Vorschlag einer früheren Fassung/)
+    expect(await counted()).toBe(whole)
+    await confirmedBefore('legal_basis', earlier)
+    expect(await shown()).toMatchObject({ purpose: 'Eigener Zweck', legalBasis: null })
+    expect(await counted()).toBe(whole - 1)
+    // The other way round, too: the purpose an earlier version proposed, beside a legal
+    // basis of its own.
+    await keep('Art. 88 DSGVO')
+    expect(await counted()).toBe(whole)
+    await confirmedBefore(
+      'purpose',
+      'Das Beschäftigungsverhältnis führen, Qualifikationen nachhalten, Urlaub und Krankheit erfassen',
+    )
+    expect(await shown()).toMatchObject({ purpose: null, legalBasis: 'Art. 88 DSGVO' })
+    expect(await counted()).toBe(whole - 1)
+  })
+
   it('stays in its business', async () => {
     await http()
       .put('/privacy/record')

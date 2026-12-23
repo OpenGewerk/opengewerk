@@ -188,6 +188,12 @@ describe('the tables', () => {
       'leave_entitlements',
       'holiday_settings',
       'person_work_states',
+      'nights_away',
+      'payroll_settings',
+      'payroll_people',
+      'overtime_payouts',
+      'payroll_exports',
+      'payroll_lines',
     ])
     const prepared = new Set(
       rows
@@ -371,6 +377,14 @@ describe('the tables', () => {
       name === 'holiday_settings' ||
       // The state a person works in (#1294), read and set online with the absences.
       name === 'person_work_states' ||
+      // The nights somebody spent away (#347), entered in the office for the wages.
+      name === 'nights_away' ||
+      // What goes to the payroll (#348), read and written online by the office.
+      name === 'payroll_settings' ||
+      name === 'payroll_people' ||
+      name === 'overtime_payouts' ||
+      name === 'payroll_exports' ||
+      name === 'payroll_lines' ||
       // The address of a calendar (#291): a hash a device has no use for, and
       // the address itself comes from the route that makes it.
       name === 'calendar_feeds' ||

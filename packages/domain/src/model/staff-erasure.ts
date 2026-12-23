@@ -59,14 +59,17 @@ export function personErasureDueOn(leftOn: IsoDate, today: IsoDate, rules: RuleS
  * What keeps the file of somebody who left although it is due: an access to
  * this business that has not ended. The data of an account go only after its
  * last day (`removeAccountData` in the foundation), and a person who can still
- * sign in has not left in the sense that matters here.
+ * sign in has not left in the sense that matters here. And overtime paid out,
+ * or put right, that the payroll has not heard of yet (#348): with the file
+ * goes the number it would go out under, and no month after it could go out.
  */
-export const personHolds = ['access_open'] as const
+export const personHolds = ['access_open', 'payout_waiting'] as const
 
 export type PersonHold = (typeof personHolds)[number]
 
 const personHoldWords: Readonly<Record<PersonHold, string>> = {
   access_open: 'Ihr Zugang hat keinen letzten Tag, der vorbei ist.',
+  payout_waiting: 'Eine Auszahlung von Überstunden ist noch nicht an die Lohnabrechnung übergeben.',
 }
 
 /** What the office reads about a hold, as the reason a file is not deleted. */

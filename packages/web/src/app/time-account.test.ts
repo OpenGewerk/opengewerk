@@ -7,6 +7,7 @@ import {
   countedText,
   countingText,
   monthsOf,
+  paidOutText,
   standingText,
   weekBalanceText,
 } from './time-account.js'
@@ -44,20 +45,22 @@ const account = (over: Partial<TimeAccount>): TimeAccount => ({
   countedUntil: '2026-11-04' as IsoDate,
   state: 'DE-BW',
   balanceBeforeMinutes: 390,
+  paidOut: [],
   balanceMinutes: 1485,
   days: [],
   ...over,
 })
 
 describe('the months of a year', () => {
+  // Every day of the year 480 agreed, 485 recorded on the 1st of a month.
+  const year = account({
+    days: days('2026-01-01', '2026-12-31', '2026-11-04', (on) => [
+      480,
+      on.endsWith('-01') ? 485 : 480,
+    ]),
+  })
+
   it('stand at what came over plus each month, and the last one says until when', () => {
-    const year = account({
-      // Every day of the year 480 agreed, 485 recorded on the 1st of a month.
-      days: days('2026-01-01', '2026-12-31', '2026-11-04', (on) => [
-        480,
-        on.endsWith('-01') ? 485 : 480,
-      ]),
-    })
     const months = monthsOf(year)
 
     expect(
@@ -74,6 +77,38 @@ describe('the months of a year', () => {
       ['September', 5, 435],
       ['Oktober', 5, 440],
       ['November, bis 04.11.', 5, 445],
+    ])
+  })
+
+  it('stand without the overtime paid out of them, from that month on (#348)', () => {
+    const months = monthsOf({ ...year, paidOut: [{ month: '2026-09', minutes: 120 }] })
+
+    expect(
+      months.slice(7).map((month) => [month.label, month.paidOutMinutes, month.standingMinutes]),
+    ).toEqual([
+      ['August', 0, 430],
+      ['September', 120, 315],
+      ['Oktober', 0, 320],
+      ['November, bis 04.11.', 0, 325],
+    ])
+    expect(months.slice(7, 9).map(paidOutText)).toEqual(['', ' · 2:00 Std. ausgezahlt'])
+  })
+
+  it('show a month overtime was paid out of after somebody left (#348)', () => {
+    const left = account({
+      countedUntil: '2026-09-30' as IsoDate,
+      balanceBeforeMinutes: 0,
+      days: days('2026-09-01', '2026-12-31', '2026-09-30', (on) =>
+        on <= '2026-09-30' ? [480, 488] : [0, 0],
+      ),
+      paidOut: [{ month: '2026-10', minutes: 240 }],
+    })
+
+    expect(
+      monthsOf(left).map((month) => [month.label, month.paidOutMinutes, month.standingMinutes]),
+    ).toEqual([
+      ['September', 0, 240],
+      ['Oktober', 240, 0],
     ])
   })
 
