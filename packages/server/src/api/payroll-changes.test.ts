@@ -1356,6 +1356,8 @@ describe('the hours', () => {
     const of = await business({ from: '2026-12-01' })
 
     await of.worked('2026-11-10 08:00', '2026-11-10 16:00')
+    // Recorded twice, it is there once.
+    await of.worked('2026-11-10 10:00', '2026-11-10 12:00')
     expect(await of.month('2026-11')).toMatchObject({ unfiled: [], person: {} })
     await admin.query('update people set user_id = null where id = $1', [of.person])
     expect((await of.month('2026-11')).unfiled).toEqual([{ name: 'Jonas Monteur', minutes: 480 }])

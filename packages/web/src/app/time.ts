@@ -1,10 +1,12 @@
 import {
   berlinDay,
   correctionProblem,
+  countedOnce,
   effectiveEntries,
   germanYear,
   type IsoDate,
   minutesBetween,
+  minutesOfPiece,
   type RecordState,
   timeEntryKinds,
   type TimeEntryKind,
@@ -414,16 +416,24 @@ export function countingOn(entries: readonly RecordState[], on: IsoDate): Record
   return startingOn(effectiveEntries(entries), on)
 }
 
-/** Minutes of one kind, or of working time (work and travel) when none is named. */
+/**
+ * Minutes of one kind, or of working time (work and travel) when none is named, of the
+ * entries of one person. Where work and travel overlap, the time is there once, as in
+ * the time account.
+ */
 export function minutesOf(entries: readonly RecordState[], kind?: TimeEntryKind): number {
-  return entries
-    .filter((entry) =>
-      kind ? entry['kind'] === kind : entry['kind'] === 'work' || entry['kind'] === 'travel',
-    )
-    .reduce(
-      (sum, entry) => sum + minutesBetween(text(entry, 'startedAt'), text(entry, 'endedAt')),
-      0,
-    )
+  if (kind === 'break') {
+    return entries
+      .filter((entry) => entry['kind'] === 'break')
+      .reduce(
+        (sum, entry) => sum + minutesBetween(text(entry, 'startedAt'), text(entry, 'endedAt')),
+        0,
+      )
+  }
+
+  return countedOnce(entries)
+    .filter((piece) => kind === undefined || piece.entry['kind'] === kind)
+    .reduce((sum, piece) => sum + minutesOfPiece(piece), 0)
 }
 
 /** An entry as the working time rules read it. */

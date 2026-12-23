@@ -3,11 +3,12 @@ import {
   type AwayDay,
   awayDaysOf,
   berlinDay,
+  countedOnce,
   effectiveEntries,
   type HolidaySetting,
   isCalendarDay,
   type IsoDate,
-  minutesBetween,
+  minutesOfPiece,
   type PersonId,
   shippedRules,
   type SiteVisit,
@@ -398,15 +399,14 @@ export async function wageMonth(
         const away = nights.get(person.id) ?? []
         // Not said yet, the business is: the careful answer for what stays free of tax.
         const atBusiness = kept.get(person.id) ?? person.businessIsFirstWorkplace ?? true
+        const pieces = countedOnce(effectiveEntries(own))
         const minutesOf = (kind: 'work' | 'travel') =>
-          effectiveEntries(own)
-            .filter((entry) => entry.kind === kind)
-            .reduce((sum, entry) => {
-              const on = berlinDay(entry.startedAt)
+          pieces
+            .filter(({ entry }) => entry.kind === kind)
+            .reduce((sum, piece) => {
+              const on = berlinDay(piece.entry.startedAt)
 
-              return on < days.from || on > days.to
-                ? sum
-                : sum + minutesBetween(entry.startedAt, entry.endedAt)
+              return on < days.from || on > days.to ? sum : sum + minutesOfPiece(piece)
             }, 0)
 
         return {

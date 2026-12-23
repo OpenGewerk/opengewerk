@@ -622,25 +622,29 @@ interface Worked {
 /**
  * The time of a month that belongs to no file, or lies before its first or after
  * its last day, by its account. An entry over the turn of the month belongs to the
- * day it began, as the hours of everybody with a file do.
+ * day it began, and where two overlap the time is there once, as with everybody who
+ * has a file.
  */
 async function timeWithoutFile(
   tx: TenantTransaction,
   days: { readonly from: IsoDate; readonly to: IsoDate },
 ): Promise<PayrollMonth['unfiled']> {
   const { rows } = await tx.execute<{ user_id: string; minutes: number }>(sql`
-    select t.user_id, round(sum(extract(epoch from t.ended_at - t.started_at)) / 60)::int as minutes
-      from time_entries t
-     where t.kind <> 'break' and not t.withdrawn and t.deleted_at is null
-       and (t.started_at at time zone 'Europe/Berlin')::date between ${days.from} and ${days.to}
-       and not exists (select 1 from time_entries c
-                        where c.tenant_id = t.tenant_id and c.corrects_entry_id = t.id)
-       and not exists (select 1 from people p
-                        where p.tenant_id = t.tenant_id and p.user_id = t.user_id and p.deleted_at is null
-                          and (p.joined_on is null or p.joined_on <= (t.started_at at time zone 'Europe/Berlin')::date)
-                          and (p.left_on is null or p.left_on >= (t.started_at at time zone 'Europe/Berlin')::date))
-     group by t.user_id
-     order by t.user_id`)
+    select once.user_id, round(sum(extract(epoch from upper(span) - lower(span))) / 60)::int as minutes
+      from (select t.user_id, range_agg(tstzrange(t.started_at, t.ended_at)) as spans
+              from time_entries t
+             where t.kind <> 'break' and not t.withdrawn and t.deleted_at is null
+               and (t.started_at at time zone 'Europe/Berlin')::date between ${days.from} and ${days.to}
+               and not exists (select 1 from time_entries c
+                                where c.tenant_id = t.tenant_id and c.corrects_entry_id = t.id)
+               and not exists (select 1 from people p
+                                where p.tenant_id = t.tenant_id and p.user_id = t.user_id and p.deleted_at is null
+                                  and (p.joined_on is null or p.joined_on <= (t.started_at at time zone 'Europe/Berlin')::date)
+                                  and (p.left_on is null or p.left_on >= (t.started_at at time zone 'Europe/Berlin')::date))
+             group by t.user_id) once,
+           unnest(once.spans) as span
+     group by once.user_id
+     order by once.user_id`)
 
   return rows.map((row) => ({ userId: row.user_id, minutes: row.minutes }))
 }

@@ -9,6 +9,7 @@ import { SyncClient } from '../sync/client.js'
 import {
   entriesOf,
   instantOf,
+  minutesOf,
   parseStopwatch,
   recordEntry,
   startStopwatch,
@@ -34,6 +35,26 @@ describe('a clock time typed on site', () => {
   it('is nothing when the day or the clock is not one', () => {
     expect(instantOf('', '08:00')).toBeNull()
     expect(instantOf('2026-01-15', '8')).toBeNull()
+  })
+})
+
+describe('the sum of a day', () => {
+  it('has time once that two entries have, as the note on the day says (#1379)', () => {
+    const entry = (kind: string, from: string, until: string): RecordState => ({
+      kind,
+      startedAt: `2026-11-02T${from}:00.000Z`,
+      endedAt: `2026-11-02T${until}:00.000Z`,
+    })
+    const day = [
+      entry('work', '07:00', '11:00'),
+      entry('travel', '09:00', '11:30'),
+      entry('break', '10:00', '10:20'),
+    ]
+
+    expect(minutesOf(day)).toBe(270)
+    expect(minutesOf(day, 'work')).toBe(120)
+    expect(minutesOf(day, 'travel')).toBe(150)
+    expect(minutesOf(day, 'break')).toBe(20)
   })
 })
 

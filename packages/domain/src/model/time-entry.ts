@@ -232,3 +232,96 @@ export function effectiveEntries<
 
   return entries.filter((entry) => !corrected.has(entry.id) && entry.withdrawn !== true)
 }
+
+/** A piece of the time of an entry, in milliseconds since 1970. */
+export interface TimePiece<Entry> {
+  readonly entry: Entry
+  readonly start: number
+  readonly end: number
+  /** Where the time began that runs to this piece without a gap, from which its minutes are counted. */
+  readonly since: number
+}
+
+/**
+ * Work and travel of one person with every moment there once (#1379): nobody works
+ * twice at the same time, and the recording of it may overlap. Such time belongs to
+ * the entry begun last, which says more exactly what somebody did than the one it
+ * lies in, but never to one that gives way to another by `goesFirst`.
+ *
+ * Expects the entries that count (`effectiveEntries`).
+ */
+export function countedOnce<
+  Entry extends {
+    readonly id?: unknown
+    readonly kind?: unknown
+    readonly startedAt?: unknown
+    readonly endedAt?: unknown
+  },
+>(
+  entries: readonly Entry[],
+  goesFirst: (entry: Entry) => boolean = () => false,
+): TimePiece<Entry>[] {
+  // Of two begun at once the shorter one, and always the same of two alike.
+  const spans = entries
+    .filter((entry) => entry.kind !== 'break')
+    .map((entry) => ({
+      entry,
+      start: instant(entry.startedAt) ?? 0,
+      end: instant(entry.endedAt) ?? 0,
+    }))
+    .toSorted(
+      (left, right) =>
+        left.start - right.start ||
+        right.end - left.end ||
+        String(left.entry.id).localeCompare(String(right.entry.id)),
+    )
+  const pieces: TimePiece<Entry>[] = []
+  // What has begun, the last one at the end.
+  const first: typeof spans = []
+  const others: typeof spans = []
+  let at = -Infinity
+  let since = -Infinity
+
+  const running = () => {
+    for (const open of [first, others]) {
+      while ((open.at(-1)?.end ?? Infinity) <= at) {
+        open.pop()
+      }
+    }
+
+    return first.at(-1) ?? others.at(-1)
+  }
+  const goTo = (until: number) => {
+    for (let now = running(); now !== undefined && at < until; now = running()) {
+      const end = Math.min(now.end, until)
+
+      pieces.push({ entry: now.entry, start: at, end, since })
+      at = end
+    }
+  }
+
+  for (const span of spans) {
+    goTo(span.start)
+
+    if (running() === undefined) {
+      since = span.start
+    }
+
+    at = span.start
+    ;(goesFirst(span.entry) ? first : others).push(span)
+  }
+
+  goTo(Infinity)
+
+  return pieces
+}
+
+/**
+ * The minutes of a piece. Counted from where its time began, so that the pieces of
+ * it are together as long as it is, also where one ends within a minute.
+ */
+export function minutesOfPiece(piece: Omit<TimePiece<unknown>, 'entry'>): number {
+  const minutesTo = (at: number) => Math.round((at - piece.since) / 60_000)
+
+  return minutesTo(piece.end) - minutesTo(piece.start)
+}

@@ -232,6 +232,17 @@ describe('the wages of a month', () => {
     expect((await month('2026-09')).person).toMatchObject({ workMinutes: 120, supplements: [] })
   })
 
+  it('count time once that two entries have, for the hours and for the supplements', async () => {
+    await set('wage.sunday_basis_points', 5_000)
+    await recorded('jonas', '2026-10-04 08:00', '2026-10-04 12:00')
+    await recorded('jonas', '2026-10-04 10:00', '2026-10-04 11:00', { kind: 'travel' })
+    expect((await month('2026-10')).person).toMatchObject({
+      workMinutes: 180,
+      travelMinutes: 60,
+      supplements: [{ kind: 'sunday', minutes: 240 }],
+    })
+  })
+
   it('count the entry that corrects another, and the emergency call by its job', async () => {
     await set('wage.sunday_basis_points', 5_000)
     await set('wage.holiday_basis_points', 12_500)
