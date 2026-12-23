@@ -76,8 +76,13 @@ describe('a number in the text of a bank', () => {
 
     expect(namesNumber('RE-2026-00421', 'RE-2026-0042')).toBe(false)
     expect(namesNumber('RE-2026-0042', 'RE-2026-004')).toBe(false)
-    expect(namesNumber('RE-2026-0042-1', 'RE-2026-0042')).toBe(false)
+    // The bank breaks its lines on either side of the hyphen.
+    for (const longer of ['RE-2026-0042-1', 'RE-2026-0042- 1', 'RE-2026-0042\n-1']) {
+      expect([longer, namesNumber(longer, 'RE-2026-0042')]).toEqual([longer, false])
+    }
+
     expect(namesNumber('RE-2026-0042 20.11.2026', 'RE-2026-0042')).toBe(true)
+    expect(namesNumber('RE-2026-0042 - 20.11.2026', 'RE-2026-0042')).toBe(true)
     expect(namesNumber('Kundennr 9912345', '12345')).toBe(false)
     expect(namesNumber('Beleg 12345.', '12345')).toBe(true)
     // Three digits are in half the texts.

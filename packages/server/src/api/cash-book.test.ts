@@ -1209,6 +1209,20 @@ describe('cash noted at a job', () => {
           .set('x-test-identity', of.owner)
           .send({ kind: 'refund', id: found?.proposals[0]?.recorded.id })
           .expect(204)
+
+        expect(
+          Object.fromEntries(
+            (await atTheBank())
+              .filter((each) => each.amountCents === -1_000)
+              .map((each) => [
+                each.purpose,
+                [each.openCents, each.links.map(({ kind: of }) => of)],
+              ]),
+          ),
+        ).toEqual({
+          'Etwas anderes': [-1_000, []],
+          'Rückzahlung drei': [0, ['refund']],
+        })
       }
 
       // The payment in its place came in when the customer paid, which a

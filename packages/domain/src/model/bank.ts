@@ -143,6 +143,13 @@ export const batchPurpose = 'Sammelbuchung'
 const letters = (text: string): string => text.toUpperCase().replace(/[^\p{L}\p{N}]/gu, '')
 
 /**
+ * What may not follow a number, for a longer one goes on there: a digit, or a
+ * hyphen and a digit, also where the bank broke its line beside the hyphen.
+ * With a space on both sides it is a dash, before a date, say.
+ */
+const goesOn = String.raw`(?!\p{N}|-\s?\p{N}|\s-\p{N})`
+
+/**
  * Whether a text names a number: all of its letters and digits in order, with
  * at most two other characters between them, because a bank breaks its lines
  * where it likes. It is not the beginning or the end of a longer number:
@@ -152,7 +159,7 @@ export function namesNumber(text: string, number: string): boolean {
   // Three digits stand in half the texts of a bank.
   return (
     letters(number).length >= 4 &&
-    new RegExp(`${written(number, [])}(?!-?\\p{N})`, 'u').test(text.toUpperCase())
+    new RegExp(`${written(number, [])}${goesOn}`, 'u').test(text.toUpperCase())
   )
 }
 
@@ -218,7 +225,7 @@ function meantIn(text: string, numbers: readonly string[]): ReadonlySet<string> 
     meant.add(number)
     // Taken out where it was found, also before a word the bank wrote right behind it. More
     // between than a bank breaks a number with, so that none grows together here.
-    rest = rest.replace(new RegExp(`${written(number, numbers)}(?!-?\\p{N})`, 'gu'), '    ')
+    rest = rest.replace(new RegExp(`${written(number, numbers)}${goesOn}`, 'gu'), '    ')
   }
 
   return meant

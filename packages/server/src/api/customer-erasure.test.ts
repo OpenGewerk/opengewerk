@@ -1304,9 +1304,10 @@ describe('deleting a customer (#845)', () => {
     const bank = await read()
 
     expect(bank.openTotal).toBe(0)
+    // Each by its id: emptied, one looks like the other.
     expect(bank.transactions).toMatchObject([
-      { partnerName: null, partnerIban: null, purpose: '', openCents: 0 },
-      { partnerName: null, partnerIban: null, purpose: '', openCents: 0 },
+      { id: transaction, partnerName: null, partnerIban: null, purpose: '', openCents: 0 },
+      { id: out, partnerName: null, partnerIban: null, purpose: '', openCents: 0 },
     ])
   })
 
