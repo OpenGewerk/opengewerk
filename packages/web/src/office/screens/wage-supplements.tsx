@@ -175,8 +175,8 @@ function Form({
   // all of the rest taken back, what is typed then has nothing to do with it.
   const [begun, setBegun] = useState<{
     readonly from: IsoDate
-    /** The day for what was kept from then on already, if there was any, and for which. */
-    readonly later: { readonly from: IsoDate; readonly keys: readonly string[] } | null
+    /** What was sent since, and for which day: what is kept of it says from when the rest is. */
+    readonly sent: readonly { readonly key: string; readonly from: IsoDate }[]
     /** What was to be kept, with what stood before: where that stands no more, it is done. */
     readonly over: Readonly<Record<string, string>>
   } | null>(null)
@@ -233,38 +233,49 @@ function Form({
     const later = changes.flatMap(([key]) =>
       (periodOf(key)?.validFrom ?? '') < since ? [] : [key as string],
     )
-    // That day again, where something of it is kept from then on.
-    const before = goesOn ? begun.later : null
-    const kept =
-      before !== null &&
-      own.some(({ key, validFrom }) => validFrom === before.from && before.keys.includes(key))
-        ? before
-        : null
-    const from = proposedFrom(
-      own.filter((period) => later.includes(period.key)),
-      kept?.from ?? month,
+    // That day again for the rest of what broke off, where something of it is kept
+    // from then on: what is typed once more since does not put it off.
+    const sent = goesOn ? begun.sent : []
+    const keptFrom = (day: IsoDate) =>
+      own.some(
+        ({ key, validFrom }) =>
+          validFrom === day && sent.some((each) => each.key === key && each.from === day),
+      )
+    const rest = new Map(
+      later.flatMap((key) => {
+        const day = sent.findLast((each) => each.key === key)?.from
+
+        return day !== undefined &&
+          begun?.over[key] === stateOf(key as TenantParameterKey) &&
+          keptFrom(day)
+          ? [[key, day] as const]
+          : []
+      }),
     )
+    const from = proposedFrom(
+      own.filter((period) => later.includes(period.key) && !rest.has(period.key)),
+      [...rest.values()].toSorted().at(-1) ?? month,
+    )
+    const dayOf = (key: string) => (later.includes(key) ? (rest.get(key) ?? from) : since)
+    const begins = [...new Set(changes.map(([key]) => dayOf(key)))].toSorted()
 
     setBusy(true)
     setBegun({
       from: since,
-      later:
-        later.length > 0
-          ? { from, keys: [...later, ...(kept?.from === from ? kept.keys : [])] }
-          : null,
+      sent: [...sent, ...changes.map(([key]) => ({ key, from: dayOf(key) }))],
       over: Object.fromEntries(changes.map(([key]) => [key, stateOf(key)])),
     })
 
     try {
       for (const [key, value] of changes) {
-        await setParameter({ key, from: later.includes(key) ? from : since, value, note: null })
+        await setParameter({ key, from: dayOf(key), value, note: null })
       }
 
       setBegun(null)
       setSaved(
         changes.length === 0
           ? 'Es gilt schon alles so, zu ändern gab es nichts.'
-          : `Gespeichert, gilt ab dem ${date(later.length < changes.length ? since : from)}.${later.length > 0 && later.length < changes.length ? ` Was ab dann schon gespeichert war, ändert sich ab dem ${date(from)}.` : ''}`,
+          : `Gespeichert, gilt ab dem ${begins.map(date).join('. Was ab dann schon gespeichert war, ändert sich ab dem ')}.`,
       )
     } catch (error) {
       setTrouble(error instanceof RequestRefused ? error.message : 'Das ließ sich nicht speichern.')
