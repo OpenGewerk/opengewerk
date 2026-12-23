@@ -262,14 +262,21 @@ describe('what is due', () => {
 
 describe('deletions from before that are not finished (#1171)', () => {
   const unfinished = [
-    { id: 'e-1', kind: 'customer', label: 'Privatkunde', erasedAt: '2026-10-01', mails: 2 },
-    { id: 'e-2', kind: 'site', label: 'Objekt', erasedAt: '2026-10-02', mails: 1 },
+    {
+      id: 'e-1',
+      kind: 'customer',
+      label: 'Privatkunde',
+      erasedAt: '2026-10-01',
+      mails: 2,
+      records: 0,
+    },
+    { id: 'e-2', kind: 'site', label: 'Objekt', erasedAt: '2026-10-02', mails: 1, records: 0 },
   ]
 
   it('says so and lets whoever leads black out what is left, after asking', async () => {
     signedInAs('owner')
     overview(true, [], [], [], due, unfinished)
-    serverSays('POST', '/privacy/unfinished-erasures', { emptied: 3 })
+    serverSays('POST', '/privacy/unfinished-erasures', { emptied: 3, records: 0 })
     render(inQueries(<PrivacyScreen />))
 
     const user = userEvent.setup()
@@ -297,6 +304,35 @@ describe('deletions from before that are not finished (#1171)', () => {
     })
     // Done is no warning.
     expect((await screen.findByText('3 Mails geschwärzt.')).getAttribute('role')).toBeNull()
+  })
+
+  it('says what a deletion left in the change log, alone or beside its mails', async () => {
+    signedInAs('owner')
+    overview(true, [], [], [], due, [{ ...unfinished[0], mails: 0, records: 1 }])
+    serverSays('POST', '/privacy/unfinished-erasures', { emptied: 1, records: 2 })
+    render(inQueries(<PrivacyScreen />))
+
+    const user = userEvent.setup()
+
+    expect(
+      await screen.findByText(
+        /^1 Löschung von früher ist nicht vollständig: 1 Rest im Änderungsprotokoll nennt noch, wen sie gelöscht hat\./,
+      ),
+    ).toBeTruthy()
+
+    await user.click(screen.getByRole('button', { name: 'Reste schwärzen' }))
+
+    const question = await screen.findByRole('alertdialog')
+
+    // No mail is emptied where there is none.
+    expect(question.textContent).toContain(
+      'Die Werte im Änderungsprotokoll werden in deinem Namen geschwärzt.',
+    )
+    expect(question.textContent).not.toContain('Mail')
+    await user.click(within(question).getByRole('button', { name: 'Jetzt schwärzen' }))
+    expect(
+      await screen.findByText('1 Mail und 2 Reste im Änderungsprotokoll geschwärzt.'),
+    ).toBeTruthy()
   })
 
   it('offers nothing to press to whoever does not lead', async () => {

@@ -1017,6 +1017,10 @@ describe('what is due (#845)', () => {
 describe('deleting a customer (#845)', () => {
   it('empties it and everything of it, keeps the site, and leaves its name nowhere', async () => {
     const { family, customer, site, job, invoice, report, installation } = await vossberg()
+    // The same kind of rows of somebody else, which nothing of this touches.
+    const neighbour = newId<'customer'>()
+    const theirs = newId<'maintenance-contract'>()
+    const removed = newId<'maintenance-contract'>()
 
     // A customer of the business, the notice on the objection confirmed (#1026).
     await admin.query(
@@ -1027,6 +1031,8 @@ describe('deleting a customer (#845)', () => {
     // The Mahnwesen (#328): an issued reminder that names her, a hold whose
     // reason does, and the way she is dunned.
     const reminder = newId<'document'>()
+    const offer = newId<'document'>()
+    const nextDoor = newId<'document'>()
 
     await admin.query(`
       insert into documents (id, tenant_id, customer_id, kind, status, document_date)
@@ -1043,6 +1049,24 @@ describe('deleting a customer (#845)', () => {
       insert into dunning_holds (tenant_id, document_id, reason)
         values ('${north}', '${invoice}', 'Frau ${family} bestreitet die Rechnung');
       insert into customer_dunning (tenant_id, customer_id, mode) values ('${north}', '${customer}', 'none');
+      -- An offer she declined and wanted after all, and a contract that never
+      -- ran: gone as rows before she is, with what they said of her.
+      insert into documents (id, tenant_id, customer_id, kind, status, number, document_date)
+        values ('${offer}', '${north}', '${customer}', 'quote', 'issued', 'AN-2017-0001', '2017-01-15');
+      insert into offer_declines (tenant_id, document_id, declined_on, reason)
+        values ('${north}', '${offer}', '2017-01-20', 'Frau ${family} ist es zu teuer');
+      delete from offer_declines where document_id = '${offer}';
+      insert into customers (id, tenant_id, kind, name) values ('${neighbour}', '${north}', 'private', 'Nachbar');
+      insert into documents (id, tenant_id, customer_id, kind, status, number, document_date)
+        values ('${nextDoor}', '${north}', '${neighbour}', 'quote', 'issued', 'AN-2017-0002', '2017-01-15');
+      insert into maintenance_contracts (id, tenant_id, customer_id, quote_id, number, designation, starts_on,
+                                         first_visit_on, interval_months, term_months, renewal, notice_months, price_kind)
+        select each.id::uuid, '${north}', each.customer::uuid, each.quote::uuid, each.number, each.designation,
+               '2017-02-01', '2017-02-01', 12, 12, 'none', 1, 'effort'
+          from (values ('${removed}', '${customer}', '${offer}', 'WV-2017-0001', 'Wartung bei ${family}'),
+                       ('${theirs}', '${neighbour}', '${nextDoor}', 'WV-2017-0002', 'Wartung nebenan'))
+            as each (id, customer, quote, number, designation);
+      delete from maintenance_contracts where id in ('${removed}', '${theirs}');
     `)
     await record(customer).expect(201)
 
@@ -1077,6 +1101,17 @@ describe('deleting a customer (#845)', () => {
     expect(
       (await admin.query('select 1 from installations where id = $1', [installation])).rowCount,
     ).toBe(1)
+
+    expect(
+      (
+        await admin.query<{ old_value: string | null }>(
+          `select old_value from audit_entries
+            where table_name = 'maintenance_contracts' and record_id = $1
+              and operation = 'delete' and field = 'designation'`,
+          [theirs],
+        )
+      ).rows,
+    ).toEqual([{ old_value: 'Wartung nebenan' }])
 
     // What travels is an empty row marked as deleted.
     const marked = await admin.query<{ name: string; deleted: boolean }>(
@@ -2064,7 +2099,7 @@ describe('deleting a customer (#845)', () => {
       .set('x-test-identity', owner)
       .expect(201)
 
-    expect(done.body).toEqual({ emptied: 9 })
+    expect(done.body).toEqual({ emptied: 9, records: 0 })
     expect(
       (await admin.query('select last_error from mail_outbox where id = $1', [bounced])).rows,
     ).toEqual([{ last_error: 'Kunde gelöscht' }])
@@ -2095,7 +2130,77 @@ describe('deleting a customer (#845)', () => {
     expect(
       (await http().post('/privacy/unfinished-erasures').set('x-test-identity', owner).expect(201))
         .body,
-    ).toEqual({ emptied: 0 })
+    ).toEqual({ emptied: 0, records: 0 })
+  })
+
+  it('blacks out what was removed of a customer before a deletion that left it in the log', async () => {
+    const [gone, neighbour] = [newId<'customer'>(), newId<'customer'>()]
+    const [offer, nextDoor, invoice] = [
+      newId<'document'>(),
+      newId<'document'>(),
+      newId<'document'>(),
+    ]
+    const family = 'Rosenkranz'
+    const contract = (customer: string, quote: string, number: string, designation: string) => `
+      insert into maintenance_contracts (tenant_id, customer_id, quote_id, number, designation, starts_on,
+                                         first_visit_on, interval_months, term_months, renewal, notice_months, price_kind)
+        values ('${north}', '${customer}', '${quote}', '${number}', '${designation}', '2017-02-01', '2017-02-01', 12, 12,
+                'none', 1, 'effort');
+      delete from maintenance_contracts where number = '${number}';`
+    const unfinished = async () =>
+      (
+        (await http().get('/privacy').set('x-test-identity', owner).expect(200)).body as {
+          unfinished: { label: string; mails: number; records: number }[]
+        }
+      ).unfinished.filter((row) => row.label === 'Privatkunde von damals')
+    const logged = async (words: string) =>
+      (
+        await admin.query(
+          'select 1 from audit_entries where old_value ~ $1 or new_value ~ $1 limit 1',
+          [words],
+        )
+      ).rowCount
+
+    await admin.query(`
+      insert into customers (id, tenant_id, kind, name)
+        values ('${gone}', '${north}', 'private', 'Gelöschter Kunde'), ('${neighbour}', '${north}', 'private', 'Nachbar');
+      insert into documents (id, tenant_id, customer_id, kind, status, number, document_date)
+        values ('${offer}', '${north}', '${gone}', 'quote', 'issued', 'AN-2017-0003', '2017-01-15'),
+               ('${nextDoor}', '${north}', '${neighbour}', 'quote', 'issued', 'AN-2017-0004', '2017-01-15'),
+               ('${invoice}', '${north}', '${gone}', 'final_invoice', 'issued', 'RE-2017-0003', '2017-01-15');
+      insert into offer_declines (tenant_id, document_id, declined_on, reason)
+        values ('${north}', '${offer}', '2017-01-20', 'Frau ${family} ist es zu teuer'),
+               ('${north}', '${nextDoor}', '2017-01-20', 'Nebenan zu teuer');
+      delete from offer_declines where document_id in ('${offer}', '${nextDoor}');
+      insert into dunning_holds (tenant_id, document_id, reason)
+        values ('${north}', '${invoice}', 'Frau ${family} war im Urlaub');
+      delete from dunning_holds where document_id = '${invoice}';
+      ${contract(gone, offer, 'WV-2017-0003', `Wartung bei ${family}`)}
+      ${contract(neighbour, nextDoor, 'WV-2017-0004', 'Wartung nebenan')}
+    `)
+    // Deleted by a version that left those, and an emptied contract removed since.
+    await admin.query(
+      `begin; set local session_replication_role = replica;
+       insert into erasures (tenant_id, kind, record_id, label, automatic, redactions, created_by)
+         values ('${north}', 'customer', '${gone}', 'Privatkunde von damals', false, 0, 'bruno');
+       commit;`,
+    )
+    await admin.query(contract(gone, offer, 'WV-2017-0005', 'Gelöscht'))
+
+    expect(await unfinished()).toEqual([expect.objectContaining({ mails: 0, records: 3 })])
+    expect(await logged(family)).toBe(1)
+
+    const done = await http()
+      .post('/privacy/unfinished-erasures')
+      .set('x-test-identity', owner)
+      .expect(201)
+
+    expect(done.body).toEqual({ emptied: 0, records: 3 })
+    expect(await unfinished()).toEqual([])
+    expect(await logged(family)).toBe(0)
+    // Of somebody else nothing.
+    expect(await logged('Wartung nebenan')).toBe(1)
+    expect(await logged('Nebenan zu teuer')).toBe(1)
   })
 
   // Deletions only grow, and every visit to the privacy settings asks what is

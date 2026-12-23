@@ -1196,8 +1196,9 @@ export async function eraseByItself(
  * what it deleted (#1171): one done before 0170 by somebody who no longer
  * led the business when it ran, which finished only the deletions of those
  * who did, or one that left the answer of a mail server naming his address
- * on a failed mail (opengewerk#1214). How many mails are left, and nothing
- * of them.
+ * on a failed mail (opengewerk#1214). Or what it left in the change log: a
+ * record of the customer removed by hand before. How many mails and records
+ * are left, and nothing of them.
  */
 export interface UnfinishedErasure {
   readonly id: string
@@ -1205,6 +1206,7 @@ export interface UnfinishedErasure {
   readonly label: string
   readonly erasedAt: string
   readonly mails: number
+  readonly records: number
 }
 
 /**
@@ -1226,6 +1228,23 @@ const firstErasures = sql`(
     join erasures e on e.id = m.erasure_id
    order by m.mail_id, e.created_at, e.id)`
 
+/**
+ * Every record of a deleted customer that was removed by hand before the
+ * deletion and that the log still tells of. One blacked out names nobody any
+ * more, not even the customer or the document it hung on, so it is not found.
+ */
+const leftInTheLog = sql`(
+  select e.id as erasure_id, a.table_name, a.record_id
+    from audit_entries a
+    join erasures e on e.kind = 'customer' and e.record_id::text = a.old_value and e.created_at > a.changed_at
+   where a.table_name = 'maintenance_contracts' and a.operation = 'delete' and a.field = 'customer_id'
+  union
+  select e.id, a.table_name, a.record_id
+    from audit_entries a
+    join documents d on d.id::text = a.old_value
+    join erasures e on e.kind = 'customer' and e.record_id = d.customer_id and e.created_at > a.changed_at
+   where a.table_name in ('offer_declines', 'dunning_holds') and a.operation = 'delete' and a.field = 'document_id')`
+
 async function unfinishedRows(tx: TenantTransaction) {
   const { rows } = await tx.execute<{
     id: string
@@ -1233,20 +1252,24 @@ async function unfinishedRows(tx: TenantTransaction) {
     label: string
     created_at: string
     mails: number
+    records: number
   }>(sql`
     select e.id, e.kind::text as kind, e.label, e.created_at::text as created_at,
-           count(*)::int as mails
-      from ${firstErasures} as f
-      join erasures e on e.id = f.erasure_id
-      join mail_outbox o on o.id = f.mail_id
-     where ${unemptied}
+           sum(remains.mails)::int as mails, sum(remains.records)::int as records
+      from (select f.erasure_id, 1 as mails, 0 as records
+              from ${firstErasures} as f
+              join mail_outbox o on o.id = f.mail_id
+             where ${unemptied}
+            union all
+            select l.erasure_id, 0, 1 from ${leftInTheLog} as l) as remains
+      join erasures e on e.id = remains.erasure_id
      group by e.id
      order by e.created_at, e.id`)
 
   return rows
 }
 
-/** The deletions whose mails still name what they deleted, oldest first (#1171). */
+/** The deletions that still name what they deleted, oldest first (#1171). */
 export async function unfinishedErasuresOf(
   tx: TenantTransaction,
 ): Promise<readonly UnfinishedErasure[]> {
@@ -1256,6 +1279,7 @@ export async function unfinishedErasuresOf(
     label: row.label,
     erasedAt: row.created_at,
     mails: row.mails,
+    records: row.records,
   }))
 }
 
@@ -1264,15 +1288,27 @@ export async function unfinishedErasuresOf(
  * the name of whoever asks, who has to lead the business: their mails are
  * emptied, one still waiting is given up, and every value of them in the log
  * is blacked out, as the deletion does today and 0170 did for the others.
+ * So is every value of the records it left in the log (`leftInTheLog`).
  * The write locks of the business come first, before a row of the outbox, as
  * every pass over the outbox takes them (opengewerk#1172). Returns how many
- * mails it emptied.
+ * mails it emptied, and how many records it blacked out.
  */
 export async function finishErasures(
   tx: TenantTransaction,
   input: { readonly tenantId: TenantId; readonly userId: string },
-): Promise<number> {
+): Promise<{ readonly emptied: number; readonly records: number }> {
   await holdTenantWrites(tx)
+
+  /** Every value of these records the log still holds, ones just written included. */
+  const blackOut = (table: string, records: readonly string[], kind: 'customer' | 'site') =>
+    tx.execute(sql`
+      insert into audit_redactions (tenant_id, entry_id, side, reason, redacted_by)
+      select a.tenant_id, a.id, s.side, ${erasureKindWords[kind].reason}, ${input.userId}
+        from audit_entries a
+       cross join lateral (values ('old', a.old_value is not null), ('new', a.new_value is not null))
+         as s (side, filled)
+       where a.table_name = ${table} and a.record_id = any(${idArray(records)}) and s.filled
+      on conflict (entry_id, side) do nothing`)
 
   const { rows } = await tx.execute<{ id: string; kind: 'customer' | 'site' }>(sql`
     update mail_outbox o
@@ -1287,20 +1323,20 @@ export async function finishErasures(
   for (const kind of ['customer', 'site'] as const) {
     const mails = rows.filter((mail) => mail.kind === kind).map((mail) => mail.id)
 
-    if (mails.length === 0) {
-      continue
+    if (mails.length > 0) {
+      await blackOut('mail_outbox', mails, kind)
     }
-
-    // Every value of these mails in the log, the ones just written included.
-    await tx.execute(sql`
-      insert into audit_redactions (tenant_id, entry_id, side, reason, redacted_by)
-      select a.tenant_id, a.id, s.side, ${erasureKindWords[kind].reason}, ${input.userId}
-        from audit_entries a
-       cross join lateral (values ('old', a.old_value is not null), ('new', a.new_value is not null))
-         as s (side, filled)
-       where a.table_name = 'mail_outbox' and a.record_id = any(${idArray(mails)}) and s.filled
-      on conflict (entry_id, side) do nothing`)
   }
 
-  return rows.length
+  const { rows: left } = await tx.execute<{ table_name: string; record_id: string }>(
+    sql`select l.table_name, l.record_id from ${leftInTheLog} as l`,
+  )
+
+  for (const table of new Set(left.map((row) => row.table_name))) {
+    const records = left.filter((row) => row.table_name === table).map((row) => row.record_id)
+
+    await blackOut(table, records, 'customer')
+  }
+
+  return { emptied: rows.length, records: left.length }
 }

@@ -155,7 +155,7 @@ export class PrivacyController {
   @RequiresPermission('settings.read')
   finishUnfinished(
     @CurrentIdentity() identity: RequestIdentity,
-  ): Promise<{ readonly emptied: number }> {
+  ): Promise<{ readonly emptied: number; readonly records: number }> {
     const erasing = { tenantId: identity.tenantId, userId: identity.userId, reason: erasureReason }
 
     return this.database.forTenant(erasing, async (tx) => {
@@ -163,9 +163,7 @@ export class PrivacyController {
         throw new ForbiddenException(finishingLeadersOnly)
       }
 
-      return {
-        emptied: await finishErasures(tx, { tenantId: identity.tenantId, userId: identity.userId }),
-      }
+      return finishErasures(tx, { tenantId: identity.tenantId, userId: identity.userId })
     })
   }
 
