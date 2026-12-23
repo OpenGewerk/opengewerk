@@ -623,6 +623,26 @@ describe('overtime', () => {
     })
 
     it.each([
+      ['stands as taken back', { payoutMinutes: 0 }, false],
+      // The month names everybody something is paid out to.
+      ['left nothing the month would name the person for', null, false],
+      ['stands as it was', {}, true],
+    ])('says nothing of one taken back once it %s', async (_, person, says) => {
+      november({ payoutMinutes: 90 })
+      shown(<PayrollPanel month="2026-11" />)
+      await screen.findByDisplayValue('1:30')
+      november(person === null ? null : { payoutMinutes: 90, ...person })
+      lost = true
+      await enter('0')
+      await waitFor(() => {
+        const field = screen.queryByLabelText('Überstunden von Jonas Monteur auszahlen')
+
+        expect(field === null || !(field as HTMLInputElement).disabled).toBe(true)
+      })
+      expect(screen.queryByRole('alert') !== null).toBe(says)
+    })
+
+    it.each([
       ['nothing is left on the account', { balanceMinutes: 0 }, {}],
       ['the month takes nothing more', {}, { blocked: 'Erst geht der Oktober hinaus.' }],
       ['the month does not name the person any more', null, {}],
@@ -815,6 +835,39 @@ describe('overtime', () => {
     await user.click(screen.getByRole('button', { name: 'Übernehmen' }))
     await waitFor(() => {
       expect(sent().map((call) => call.body)).toEqual([{ minutes: 180, seen: 45, exported: false }])
+    })
+  })
+
+  it('drops what was typed into a month handed over meanwhile, which it was not meant for', async () => {
+    const people = open.people.map((each) => ({ ...each, payoutMinutes: 90 }))
+
+    answers.set('/payroll/months/2026-11', { ...open, people })
+    shown(<PayrollPanel month="2026-11" />)
+
+    const user = userEvent.setup()
+    const field = await screen.findByLabelText('Überstunden von Jonas Monteur auszahlen')
+
+    await user.clear(field)
+    await user.type(field, 'zwei')
+    await user.click(screen.getByRole('button', { name: 'Übernehmen' }))
+    expect((await screen.findByRole('alert')).textContent).toContain('Bitte Stunden eintragen')
+    // Handed over by somebody else, and read anew here: nothing else about the payout changed.
+    answers.set('/payroll/months/2026-11', {
+      ...open,
+      exported: { at: '2026-12-02T09:00:00Z', last: false, payable: true, files: [] },
+      people,
+    })
+    await act(() => client.invalidateQueries())
+    await waitFor(() => {
+      expect(field).toHaveProperty('value', '1:30')
+    })
+    // What was wrong with it is gone with it.
+    expect(screen.queryByRole('alert')).toBeNull()
+    await user.clear(field)
+    await user.type(field, '3')
+    await user.click(screen.getByRole('button', { name: 'Übernehmen' }))
+    await waitFor(() => {
+      expect(sent().map((call) => call.body)).toEqual([{ minutes: 180, seen: 90, exported: true }])
     })
   })
 })

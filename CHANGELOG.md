@@ -47,12 +47,14 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   zwei steuerfreie Anteile, teilen sich zwei Zuschläge oder ein Zuschlag und die Arbeitszeit eine Lohnart oder steht die
   steuerfreie Auslöse unter der Lohnart der steuerpflichtigen, sagt es die Seite, und die CSV-Tabelle nennt
   beides je Zeile. Steht in Lohn und Gehalt eine Lohnart für Stunden und für die Auslöse, hält das die Übergabe an,
-  denn das Programm läse den Betrag sonst als Stunden; liegt es an der früheren Lohnart eines Nachtrags, sagt es die Seite nur. Ein Nachtrag rundet so wie die Datei des Monats, damit beide zusammen aufgehen. Krankheitstage
+  denn das Programm läse den Betrag sonst als Stunden; liegt es an der früheren Lohnart eines Nachtrags, sagt es die Seite nur. In LODAS
+  geht ein Betrag unter einer Nummer ab 9000 als Netto-Bezug hinaus, etwa die steuerfreie Auslöse unter 9979, sonst als Lohnart; Stunden unter so einer Nummer halten die Übergabe an, bis eine andere eingetragen ist. Ein Nachtrag rundet so wie die Datei des Monats, damit beide zusammen aufgehen. Krankheitstage
   bleiben in den Lohnzeilen eines übergebenen Monats als Lohnunterlage und gehen erst mit dem Jahr dieses Monats,
   frühestens acht Jahre nach seinem Ende; das sagen jetzt auch Löschkonzept, Auskunft und Verzeichnis der Verarbeitungstätigkeiten. Ein Nachtrag nimmt unter
   der Lohnart zurück, unter der eine Art für seinen Monat zuerst hinausging, ob mit ihm oder mit einem früheren
   Nachtrag, solange das Programm dasselbe ist; hat sich seitdem eine Personal-, Berater- oder Mandantennummer
-  geändert, sagt die Seite das. Zeit ohne Mitarbeiterakte nennt sie auch, wenn die Person vor dem Monat ausgetreten ist. Geht ein
+  geändert, sagt die Seite das. Zeit ohne Mitarbeiterakte nennt sie auch, wenn die Person vor dem Monat ausgetreten ist. Ging die
+  letzte Schicht am letzten Tag eines Monats über Mitternacht, stehen ihre Zuschläge danach im nächsten Monat, ebenso der Tag der Rückreise nach einer letzten Nacht auswärts. Geht ein
   Monat erst mehr als ein Jahr nach seinem Beginn zum ersten Mal hinaus, können Krankheiten daraus schon gelöscht sein
   und als Arbeitszeit darin stehen; die Seite weist vor der Übergabe darauf hin. Übergeben, zurückgenommen, ausgezahlt und
   heruntergeladen wird nur der Stand, den die Seite zeigte, und eine Auszahlung, die erst nach Ablauf des Jahres als
@@ -89,7 +91,7 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   den Satz für Weihnachten und für Feiertage gibt, sagt der Betrieb mit einem Häkchen, denn Feiertage sind beide nicht. Ein übergebener Monat behält die Angabe von seiner Übergabe, wie das Gehalt. Eine Schicht über Mitternacht zählt für die drei Tage in der Woche an einem Ort an beiden
   Tagen. Für die Pauschale zählt sie ohne Übernachtung an dem Tag, auf den der größere Teil fällt; hat der andere Tag
   allein mehr als acht Stunden auswärts, zählt er ebenso, und keine Stunde zählt doppelt. Ab 24 Stunden am Stück sind es
-  28 € auch ohne Übernachtung. Einschränkungen:
+  28 € auch ohne Übernachtung (BMF-Schreiben vom 25.11.2020, Rn. 47 und Beispiel 31). Einschränkungen:
   Örtliche Feiertage des Betriebs zählen im ganzen eigenen Bundesland, auch wo sie nicht gelten. Für Tage im Ausland
   und für die Rückreise von dort nennt OpenGewerk keine Pauschale. Den Stundenlohn kennt OpenGewerk nicht, die Grenzen dafür prüft die
   Lohnabrechnung. Stellt der Betrieb das Essen, kürzt sie auch die Pauschale. Fachlich abgenommen ist das Regelpaket
@@ -491,6 +493,11 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   Abwesenheiten der Plantafel, beim Eingang einer Kündigung am Wartungsvertrag und bei der Grundlage für Erinnerungen
   mit einem Satz ab, und einen 13. Monat auch bei den ausgenommenen Tagen einer Terminserie (#1362). Warum: Statt des
   Satzes kam dort ein Fehler 500. Über die Datumsfelder der Oberfläche kam so ein Tag nicht zustande.
+- Nimmt jemand einer Person die Rolle der Leitung, gibt ihr einen letzten Tag oder sperrt sie, während im selben
+  Augenblick ein Gerät etwas überträgt, das eine Leitung nennt, wartet die eine Seite kurz auf die andere (#1368).
+  Bisher konnte die Datenbank eine von beiden abbrechen; das Gerät übertrug dann beim nächsten Abgleich noch einmal,
+  oder im Büro stand „bitte noch einmal versuchen“. Warum: Die Änderung hielt die Zugänge der Leitungen strenger fest als
+  nötig. Dass sich zwei Leitungen nicht im selben Moment gegenseitig die Rolle nehmen (#478), bleibt so.
 - Abwesenheiten einer Person bieten auf dem Telefon dieselben Handlungen an wie die Tabelle: Freigeben und Ablehnen an
   einem Antrag, Ändern und Entfernen an einem Eintrag (#1334). Warum: auf den Karten fehlten die Knöpfe, und für Ändern
   und Entfernen gab es dort keinen anderen Weg.
@@ -601,6 +608,12 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Sicherheit
 
+- Das PDF der technischen und organisatorischen Maßnahmen liest die Angaben der Instanz jetzt, bevor es die des Betriebs
+  liest (GHSA-3f5j-j523-m729). Bisher brauchte ein Abruf zwei Verbindungen zur Datenbank zugleich, und viele Abrufe im
+  selben Moment konnten die Instanz für alle Betriebe aufhalten. Abrufen kann es nur, wer die Einstellungen lesen darf.
+  Daten wurden dabei nicht sichtbar und nicht verändert. Damit so etwas nicht wiederkommt, lehnen die Tests eine zweite
+  Verbindung innerhalb einer Transaktion jetzt ab. Eine Anwendung auf dem Fundament sagt der Liste der Fristen dafür nur
+  noch, welche Konten sie nennt, und bekommt deren Namen, sobald die Transaktion vorbei ist.
 - Eine Aufgabe, deren Frist jemand nicht sehen darf, kommt nicht mehr auf sein Gerät und nicht mehr als Mail am Tag der
   Fälligkeit (#338). Bisher stand die Aufgabe „Auskunft beantworten“ mit dem Tag der Anfrage auch beim Büro, dem die Liste
   der Fristen sie verbirgt. Den Namen der Person nannte sie nicht.

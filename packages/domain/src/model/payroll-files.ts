@@ -156,44 +156,72 @@ function needsWageType(salaried: boolean, kind: PayrollKind): boolean {
   return !(salaried && dayKinds.has(kind))
 }
 
+/**
+ * From this number on LODAS keeps what is paid beside the wages, the net pay, each
+ * number with its own meaning: 9979 is the allowance for meals free of tax. Its kinds
+ * of pay end before (DATEV, documents 9244013 and 5303223).
+ */
+const firstNetNumber = 9_000
+
 /** The kinds of pay of a correction: those told for its month before, and today's for the rest. */
 const typesOf = (
   settings: PayrollSettings,
   correction: PayrollPerson['corrections'][number],
 ): PayrollSettings['wageTypes'] => ({ ...settings.wageTypes, ...correction.wageTypes })
 
-const linesOf = (person: PayrollPerson): readonly PayrollLine[] => [
-  ...person.lines,
-  ...person.corrections.flatMap((each) => each.lines),
-]
-
-/** What goes out under a number: a month under today's, a correction under those of its month. */
-function writtenLines(
-  settings: PayrollSettings,
-  people: readonly PayrollPerson[],
-): readonly { readonly kind: PayrollKind; readonly wageType: number | undefined }[] {
-  return people
-    .flatMap((person) => [
-      { ...person, types: settings.wageTypes },
-      ...person.corrections.map((correction) => ({
-        salaried: correction.salaried,
-        types: typesOf(settings, correction),
-        // Where a day off changed, Lohn und Gehalt takes all the days of the month anew.
-        lines:
-          settings.program === 'lohn_und_gehalt' &&
-          correction.lines.some((own) => calendarKeys[own.kind] !== undefined)
-            ? [...correction.lines, ...correction.now.filter((own) => calendarKeys[own.kind])]
-            : correction.lines,
-      })),
-    ])
-    .flatMap(({ salaried, types, lines }) =>
-      lines
-        .filter(
-          (own) => needsWageType(salaried, own.kind) && (own.minutes !== 0 || own.cents !== 0),
-        )
-        .map(({ kind }) => ({ kind, wageType: types[kind] })),
-    )
+/**
+ * What a file has of somebody: a month under today's numbers, a correction under
+ * those of its month. One sum of a kind, as the files write it, so that two
+ * shares that cancel each other out leave none.
+ */
+function sumsOut(settings: PayrollSettings, person: PayrollPerson) {
+  return [
+    { ...person, month: null, types: settings.wageTypes },
+    ...person.corrections.map((correction) => ({
+      month: correction.month,
+      salaried: correction.salaried,
+      types: typesOf(settings, correction),
+      // Where a day off changed, Lohn und Gehalt takes all the days of the month
+      // anew, and none that is no day off any more.
+      lines:
+        settings.program === 'lohn_und_gehalt' &&
+        correction.lines.some((own) => calendarKeys[own.kind] !== undefined)
+          ? [
+              ...correction.lines.filter((own) => calendarKeys[own.kind] === undefined),
+              ...correction.now.filter((own) => calendarKeys[own.kind] !== undefined),
+            ]
+          : correction.lines,
+    })),
+  ].flatMap(({ month, salaried, types, lines }) =>
+    sumsOf(lines).map((sum) => ({
+      /** The month before that a correction is for. */
+      month,
+      kind: sum.kind,
+      halfDays: sum.halfDays,
+      wageType: types[sum.kind],
+      /** Whether it goes out under a number: nothing does that comes to nothing. */
+      numbered: needsWageType(salaried, sum.kind) && (sum.minutes !== 0 || sum.cents !== 0),
+    })),
+  )
 }
+
+/** What goes out under a number of a kind of pay. */
+const writtenLines = (settings: PayrollSettings, people: readonly PayrollPerson[]) =>
+  people.flatMap((person) => sumsOut(settings, person).filter((sum) => sum.numbered))
+
+/**
+ * Whether the file names somebody at all, by the number of the person. Beside
+ * what is paid it is days: LODAS takes how many were leave or a sickness, and
+ * Lohn und Gehalt each day off with its key, one nobody works as well.
+ */
+const isNamed = (settings: PayrollSettings, person: PayrollPerson): boolean =>
+  sumsOut(settings, person).some(
+    (sum) =>
+      sum.numbered ||
+      (settings.program === 'lodas'
+        ? lodasDays[sum.kind] !== undefined && sum.halfDays !== 0
+        : calendarKeys[sum.kind] !== undefined),
+  )
 
 /**
  * The numbers that stand for hours and for an amount in what goes out. LODAS tells of
@@ -222,6 +250,18 @@ function mixedNumbers(settings: PayrollSettings, people: readonly PayrollPerson[
               sentence: `Lohnart ${String(wageType)} steht für Stunden und für einen Betrag: ${kinds.map((kind) => payrollKindLabel[kind]).join('; ')}. In Lohn und Gehalt geht nur eines von beiden.`,
               /** Whether today's numbers are the same, and not one a month before went out under. */
               today: both(kinds.filter((kind) => settings.wageTypes[kind] === wageType)),
+              /** The months before with something under it that has another number today. */
+              months: [
+                ...new Set(
+                  written.flatMap(({ month, ...each }) =>
+                    month !== null &&
+                    each.wageType === wageType &&
+                    settings.wageTypes[each.kind] !== wageType
+                      ? [month]
+                      : [],
+                  ),
+                ),
+              ].toSorted(),
             },
           ]
         : []
@@ -242,14 +282,24 @@ export function payrollGaps(
   }
 
   const gaps: string[] = []
-  const told = people.filter((person) => linesOf(person).length > 0)
-  const unnumbered = told.filter((person) => person.personnelNumber === null)
-  const written = writtenLines(settings, told)
+  const unnumbered = people.filter(
+    (person) => person.personnelNumber === null && isNamed(settings, person),
+  )
+  const written = writtenLines(settings, people)
   const without = payrollKinds.filter((kind) =>
     written.some((each) => each.kind === kind && each.wageType === undefined),
   )
+  // Net pay is an amount: hours under its number are none the program could book. No month
+  // goes out with any there, so that no correction has one (`kindsWithNumber`), and another
+  // number in the settings lets the month go out.
+  const hoursAsNet = payrollKinds.filter(
+    (kind) =>
+      settings.program === 'lodas' &&
+      !amountKinds.has(kind) &&
+      written.some((each) => each.kind === kind && (each.wageType ?? 0) >= firstNetNumber),
+  )
   // Only what the settings can take apart holds a month back: the number of a correction stays.
-  const mixed = mixedNumbers(settings, told).filter((each) => each.today)
+  const mixed = mixedNumbers(settings, people).filter((each) => each.today)
 
   const numbers = [
     ...(settings.adviserNumber === null ? ['Beraternummer'] : []),
@@ -266,6 +316,12 @@ export function payrollGaps(
 
   if (without.length > 0) {
     gaps.push(`Ohne Lohnart: ${without.map((kind) => payrollKindLabel[kind]).join(', ')}.`)
+  }
+
+  if (hoursAsNet.length > 0) {
+    gaps.push(
+      `Eine Nummer ab 9000 ist in LODAS ein Netto-Bezug und nimmt keine Stunden. Bitte eine andere Lohnart eintragen für: ${hoursAsNet.map((kind) => payrollKindLabel[kind]).join(', ')}.`,
+    )
   }
 
   return [...gaps, ...mixed.map((each) => each.sentence)]
@@ -450,7 +506,7 @@ export function payrollNotes(
     each.today
       ? []
       : [
-          `${each.sentence} Ein Nachtrag behält die Lohnart, unter der sein Monat hinausging, bitte der Kanzlei dazu sagen.`,
+          `${each.sentence} Nachträge für ${each.months.map(shown).join(', ')} behalten die Lohnart von damals, bitte der Kanzlei dazu sagen.`,
         ],
   )
 
@@ -499,6 +555,22 @@ function sumsOf(lines: readonly PayrollLine[]): readonly PayrollLine[] {
   })
 }
 
+/**
+ * The kinds a file booked under a number for what it told of somebody. Those for
+ * DATEV have none on a day without hours, and LODAS none for a leave that only
+ * moved. Lohn und Gehalt names such a leave with all days off of the month, whose
+ * last file stands for them, so that no number has to be kept for it either. A
+ * table has each line with its number.
+ */
+export function kindsWithNumber(
+  program: PayrollProgram,
+  lines: readonly PayrollLine[],
+): readonly PayrollKind[] {
+  return sumsOf(lines)
+    .filter((sum) => program === 'csv' || sum.minutes !== 0 || sum.cents !== 0)
+    .map((sum) => sum.kind)
+}
+
 /** The files of a month. Nothing is missing any more, `payrollGaps` was asked before. */
 export function payrollFiles(
   settings: PayrollSettings,
@@ -529,7 +601,7 @@ function lodasFile(
   month: string,
   people: readonly PayrollPerson[],
 ): PayrollFile {
-  // Key 1 is hours and 2 an amount, each with a kind of pay.
+  // Key 1 is hours and 2 an amount, each with a kind of pay; 3 is an amount of net pay.
   const valuesOf = (
     person: PayrollPerson,
     { salaried, lines }: Pick<PayrollPerson, 'salaried' | 'lines'>,
@@ -549,7 +621,11 @@ function lodasFile(
         ...(sum.minutes !== 0 && needsWageType(salaried, sum.kind)
           ? [`${number};${wageType};1;${told};`]
           : []),
-        ...(sum.cents === 0 ? [] : [`${number};${wageType};2;${amount(sum.cents)};`]),
+        ...(sum.cents === 0
+          ? []
+          : [
+              `${number};${wageType};${Number(wageType) >= firstNetNumber ? '3' : '2'};${amount(sum.cents)};`,
+            ]),
         ...(days === undefined || sum.halfDays === 0
           ? []
           : [`${number};;${String(days)};${decimal(sum.halfDays / 2, 1)};`]),

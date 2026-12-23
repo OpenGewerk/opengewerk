@@ -6,6 +6,9 @@
 // and the two roles to look through.
 export * from './database/test-database.js'
 
+// No second connection inside a transaction, for the setup file of the tests.
+export * from './database/one-connection.js'
+
 // The database described by its own catalogue, and the foundation built from
 // its building blocks alone, to hold the first against the second.
 export * from './database/catalogue.js'

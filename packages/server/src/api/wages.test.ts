@@ -333,6 +333,39 @@ describe('the wages of a month', () => {
     }
   })
 
+  it('have what the last day of somebody left to the month after, and nobody else who is gone', async () => {
+    const inMay = async () => (await month('2026-05')).person
+
+    await admin.query("update people set left_on = '2026-04-30' where id = $1", [jonas])
+    // Gone with April, and nothing of it is in May.
+    expect(await inMay()).toBeUndefined()
+
+    // Into the first of May, a holiday: the hours after midnight are none of April.
+    await recorded('jonas', '2026-04-30 20:00', '2026-05-01 02:00')
+    expect((await month('2026-04')).person).toMatchObject({ workMinutes: 360, supplements: [] })
+    expect(await inMay()).toMatchObject({
+      workMinutes: 0,
+      supplements: [{ kind: 'high_holiday', minutes: 120 }],
+      daysAway: [],
+    })
+    // Gone the day before that shift, it was not for the business any more.
+    await admin.query("update people set left_on = '2026-04-29' where id = $1", [jonas])
+    expect(await inMay()).toBeUndefined()
+
+    // The way home from the last night away is a day of May, too.
+    await admin.query("update people set left_on = '2026-03-31' where id = $1", [jonas])
+    await call('put', `/wages/people/${jonas}/nights/2026-03-31`, 204)
+    expect((await month('2026-04')).person).toMatchObject({
+      workMinutes: 0,
+      supplements: [],
+      daysAway: [{ on: '2026-04-01', allowanceCents: 1_400 }],
+    })
+    expect(await inMay()).toBeUndefined()
+
+    await call('delete', `/wages/people/${jonas}/nights/2026-03-31`, 204)
+    await admin.query('update people set left_on = null where id = $1', [jonas])
+  })
+
   it('wait for the deletion of a file, and leave no night behind it', async () => {
     const client = await admin.connect()
     const pid = (await client.query<{ pid: number }>('select pg_backend_pid() as pid')).rows[0]?.pid
@@ -359,7 +392,12 @@ describe('the wages of a month', () => {
       // Its failure is awaited below.
       night.catch(() => undefined)
 
-      while (!answered && (await waiting()) === 0) {
+      // Counted, as the clock stands: waiting for something else it would never come here.
+      for (let tries = 0; !answered && (await waiting()) === 0; tries += 1) {
+        if (tries === 200) {
+          throw new Error('The night waits, but not for the deletion.')
+        }
+
         await new Promise((resolve) => setTimeout(resolve, 20))
       }
 

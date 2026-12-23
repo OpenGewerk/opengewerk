@@ -5,6 +5,7 @@ export default mergeConfig(shared, {
   test: {
     name: 'platform-server',
     environment: 'node',
+    setupFiles: ['./test-setup.ts'],
     // The tests that talk to a database share one and empty it before they
     // run. Side by side they would pull the schema out from under each other.
     // The same database is the one the tests of an application use, which is

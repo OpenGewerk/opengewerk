@@ -13,6 +13,7 @@ import {
   standingLines,
 } from './payroll.js'
 import {
+  kindsWithNumber,
   payrollFiles,
   payrollGaps,
   payrollNotes,
@@ -113,6 +114,32 @@ describe('the payroll lines of a month', () => {
         }),
       ),
     ).toEqual([
+      ['public_holiday', '2026-10-06', 480, 2, 0],
+      ['sickness', '2026-10-06', 0, 0, 0],
+    ])
+  })
+
+  it('leave a holiday one where only half of it is sick, whatever is paid', () => {
+    const lines = (salaried: boolean, ...own: Parameters<typeof payrollLinesOf>[0]['away']) =>
+      short(
+        payrollLinesOf({
+          ...october,
+          salaried,
+          workMinutes: 0,
+          isHoliday: (on) => on === '2026-10-06',
+          away: own,
+        }),
+      )
+    const from = { ...away('sickness', '2026-10-06', '2026-10-07'), startsAtNoon: true }
+    const until = { ...away('sickness', '2026-10-06', '2026-10-06'), endsAtNoon: true }
+
+    expect(lines(false, from)).toEqual([
+      ['public_holiday', '2026-10-06', 480, 2, 0],
+      ['sickness', '2026-10-07', 480, 2, 0],
+    ])
+    expect(lines(true, from)).toEqual([['sickness', '2026-10-07', 480, 2, 0]])
+    // One until noon and one from then on are a whole day of it.
+    expect(lines(true, until, from).slice(0, 2)).toEqual([
       ['public_holiday', '2026-10-06', 480, 2, 0],
       ['sickness', '2026-10-06', 0, 0, 0],
     ])
@@ -458,6 +485,94 @@ describe('the file for LODAS', () => {
     ])
   })
 
+  it('tells an amount under a number of net pay with the key of its own', () => {
+    // DATEV books the allowance for meals free of tax as net pay 9979 with key 3, also
+    // for a month before. A number below 9000 is a kind of pay, whose key is 2.
+    const away = {
+      ...anna,
+      lines: [
+        of('work', { minutes: 60 }),
+        of('allowance_free', { cents: 5_600 }),
+        of('allowance_taxed', { cents: 600 }),
+      ],
+      corrections: [
+        {
+          month: '2026-10',
+          salaried: false,
+          lines: [of('allowance_free', { cents: -1_400 })],
+          now: [],
+        },
+      ],
+    }
+    const told = (free: number, taxed: number) =>
+      payrollFiles(
+        {
+          ...settings,
+          wageTypes: { ...settings.wageTypes, allowance_free: free, allowance_taxed: taxed },
+        },
+        '2026-11',
+        [away],
+      )
+        .flatMap((each) => each.text.split('\r\n'))
+        .filter((each) => /^[12];01/.test(each))
+
+    expect(told(9_979, 8_999)).toEqual([
+      '1;01.11.2026;1001;440;1;1,00;',
+      '1;01.11.2026;1001;9979;3;56,00;',
+      '1;01.11.2026;1001;8999;2;6,00;',
+      '2;01.11.2026;01.10.2026;1001;9979;3;-14,00;',
+    ])
+    // The first of the numbers a business gives itself.
+    expect(told(460, 9_000).slice(1)).toEqual([
+      '1;01.11.2026;1001;460;2;56,00;',
+      '1;01.11.2026;1001;9000;3;6,00;',
+      '2;01.11.2026;01.10.2026;1001;460;2;-14,00;',
+    ])
+  })
+
+  it('takes no hours under a number of net pay, which is an amount', () => {
+    const gaps = (work: number, program: PayrollSettings['program'] = 'lodas') =>
+      payrollGaps(
+        {
+          ...settings,
+          program,
+          wageTypes: { ...settings.wageTypes, work, vacation: 9_100, allowance_free: 9_979 },
+        },
+        [
+          {
+            ...anna,
+            lines: [of('work', { minutes: 60 }), of('allowance_free', { cents: 1_400 })],
+            corrections: [],
+          },
+        ],
+      )
+
+    // Only what the month has: leave is under one as well, and nobody took any.
+    expect(gaps(9_000)).toEqual([
+      'Eine Nummer ab 9000 ist in LODAS ein Netto-Bezug und nimmt keine Stunden. Bitte eine andere Lohnart eintragen für: Arbeitszeit.',
+    ])
+    expect(gaps(8_999)).toEqual([])
+    // Lohn und Gehalt has kinds of pay up there, too.
+    expect(gaps(9_000, 'lohn_und_gehalt')).toEqual([])
+  })
+
+  it('names a number only beside what is left to book, but for a table', () => {
+    const lines = [
+      of('work', { minutes: 60 }),
+      of('sickness', { on: day('2026-10-25') }),
+      // Moved from one day to the other.
+      of('vacation', { on: day('2026-10-06'), minutes: -480, halfDays: -2 }),
+      of('vacation', { on: day('2026-10-07'), minutes: 480, halfDays: 2 }),
+      of('allowance_free', { cents: 1_400 }),
+    ]
+
+    expect(kindsWithNumber('lodas', lines)).toEqual(['work', 'allowance_free'])
+    expect(kindsWithNumber('lohn_und_gehalt', lines)).toEqual(['work', 'allowance_free'])
+    expect(new Set(kindsWithNumber('csv', lines))).toEqual(
+      new Set(['work', 'sickness', 'vacation', 'allowance_free']),
+    )
+  })
+
   it('takes a month back under the kinds of pay it went out with', () => {
     // The work went out under 439 and is numbered 440 today: what is taken back is 439.
     const later = {
@@ -738,12 +853,21 @@ describe('what is missing before a month goes out', () => {
     }
     const swapped = {
       ...anna,
-      corrections: anna.corrections.map((each) => ({ ...each, wageTypes: { work: 440 } })),
+      corrections: [
+        ...anna.corrections.map((each) => ({ ...each, wageTypes: { work: 440 } })),
+        // This one went out under the numbers of today, its allowance under the same one.
+        {
+          month: '2026-09',
+          salaried: false,
+          lines: [of('work', { minutes: 60 }), of('allowance_free', { cents: 1_400 })],
+          now: [],
+        },
+      ],
     }
 
     expect(payrollGaps(since, [swapped])).toEqual([])
     expect(payrollNotes(since, [swapped])).toEqual([
-      `${sentence} Ein Nachtrag behält die Lohnart, unter der sein Monat hinausging, bitte der Kanzlei dazu sagen.`,
+      `${sentence} Nachträge für 10/2026 behalten die Lohnart von damals, bitte der Kanzlei dazu sagen.`,
     ])
     expect(payrollNotes({ ...since, wageTypes: shared }, [anna])).toEqual([])
     // Two amounts under one, and hours that share theirs, go out as a sum.
@@ -788,6 +912,94 @@ describe('what is missing before a month goes out', () => {
     expect(
       payrollGaps({ ...settings, wageTypes: without }, [{ ...anna, lines: [], corrections: sick }]),
     ).toEqual([])
+  })
+
+  it('is no number of a person the file has nothing of', () => {
+    const gaps = (
+      program: 'lodas' | 'lohn_und_gehalt',
+      salaried: boolean,
+      own: Pick<PayrollPerson, 'lines' | 'corrections'>,
+    ) =>
+      payrollGaps({ ...settings, program }, [
+        { ...anna, salaried, personnelNumber: null, ...own },
+      ]).filter((each) => each.startsWith('Ohne Personalnummer'))
+    const missing = ['Ohne Personalnummer: Anna Weber.']
+    const month = (...lines: readonly PayrollLine[]) => ({ lines, corrections: [] })
+    // Sick on a Sunday, which is a day of the calendar and of nothing else.
+    const sunday = of('sickness', { on: day('2026-11-08') })
+    const holiday = of('public_holiday', { on: day('2026-11-02'), minutes: 480, halfDays: 2 })
+    const leave = of('vacation', { on: day('2026-11-03'), minutes: 480, halfDays: 2 })
+
+    expect(gaps('lodas', false, month(sunday))).toEqual([])
+    expect(gaps('lohn_und_gehalt', false, month(sunday))).toEqual(missing)
+    // On a salary a holiday has no hours of its own, and leave has its days alone.
+    expect(gaps('lodas', true, month(holiday))).toEqual([])
+    expect(gaps('lodas', false, month(holiday))).toEqual(missing)
+    expect(gaps('lohn_und_gehalt', true, month(holiday))).toEqual(missing)
+    expect(gaps('lodas', true, month(leave))).toEqual(missing)
+
+    // Leave of the month before that is none any more: hours go off, or nothing can say so.
+    const gone = {
+      lines: [],
+      corrections: [
+        {
+          month: '2026-10',
+          salaried: false,
+          lines: [of('vacation', { on: day('2026-10-05'), minutes: -480, halfDays: -2 })],
+          now: [],
+        },
+      ],
+    }
+
+    expect(gaps('lodas', false, gone)).toEqual(missing)
+    expect(gaps('lohn_und_gehalt', false, gone)).toEqual([])
+    expect(
+      payrollFiles({ ...settings, program: 'lohn_und_gehalt' }, '2026-11', [
+        { ...anna, personnelNumber: null, ...gone },
+      ])
+        .map((file) => file.text)
+        .join(''),
+    ).not.toContain('null')
+  })
+
+  it('is no kind of pay for what cancels out in the file, but for each day in a calendar', () => {
+    const { night: _, vacation: __, ...without } = settings.wageTypes
+    const changed = (lines: readonly PayrollLine[], now: readonly PayrollLine[] = []) => [
+      {
+        ...anna,
+        lines: [],
+        corrections: [{ month: '2026-10', salaried: false, lines, now }],
+      },
+    ]
+    const gaps = (program: 'lodas' | 'lohn_und_gehalt', people: ReturnType<typeof changed>) =>
+      payrollGaps({ ...settings, program, wageTypes: without }, people)
+    // The share changed, and the hours did not.
+    const share = [
+      of('night', { minutes: 60, basisPoints: 3_000 }),
+      of('night', { minutes: -60, basisPoints: 2_500 }),
+    ]
+    // A day off moved by one, and one that is none any more.
+    const taken = of('vacation', { on: day('2026-10-06'), minutes: 480, halfDays: 2 })
+    const gone = of('vacation', { on: day('2026-10-05'), minutes: -480, halfDays: -2 })
+
+    for (const program of ['lodas', 'lohn_und_gehalt'] as const) {
+      expect(gaps(program, changed(share))).toEqual([])
+      expect(
+        gaps(program, changed([...share, of('night', { minutes: 30, basisPoints: 2_500 })])),
+      ).toEqual(['Ohne Lohnart: Zuschlag Nacht.'])
+    }
+
+    expect(gaps('lodas', changed([taken, gone], [taken]))).toEqual([])
+    expect(gaps('lohn_und_gehalt', changed([taken, gone], [taken]))).toEqual([
+      'Ohne Lohnart: Urlaub.',
+    ])
+    // The hours of it go off one, and the other cannot write that there is none.
+    expect(gaps('lodas', changed([gone]))).toEqual(['Ohne Lohnart: Urlaub.'])
+    expect(gaps('lohn_und_gehalt', changed([gone]))).toEqual([])
+    // It is still told that the share changed, for the file says nothing of it.
+    expect(payrollNotes(settings, changed(share))).toEqual([
+      expect.stringContaining('Zuschlag Nacht steht mit mehreren Sätzen darin (25 %, 30 %)'),
+    ])
   })
 
   it('is no share of a supplement: two of them are told, for the file has one', () => {

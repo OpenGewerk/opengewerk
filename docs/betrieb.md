@@ -1162,9 +1162,10 @@ Datei aber vielleicht schon eingelesen. Vor dem Weg zurück deshalb:
 
 - die Dateien jedes übergebenen Monats speichern und notieren, welche davon die
   Kanzlei schon hat. Fehlt ihr eine, bekommt sie später die gespeicherte;
-- notieren, womit die Monate hinausgingen: ausgezahlte Überstunden, Übernachtungen,
-  Lohnzuschläge, Lohnarten, Personalnummern, wer ab wann Gehalt bekommt und für wen
-  der Betrieb die erste Tätigkeitsstätte ist;
+- notieren, womit die Monate hinausgingen: vereinbarte Arbeitszeiten mit ihrem
+  Beginn, ausgezahlte Überstunden, Übernachtungen, Lohnzuschläge, Lohnarten,
+  Personalnummern, wer ab wann Gehalt bekommt und für wen der Betrieb die erste
+  Tätigkeitsstätte ist;
 - notieren, was sich erst nach der letzten Übergabe geändert hat, etwa eine
   nachgereichte Krankmeldung.
 
@@ -1177,10 +1178,32 @@ Stundenlohn oder eine andere Lohnart, erst nach der früheren umstellen. Was sei
 letzten Übergabe dazukam, kommt ganz zum Schluss, sonst steht es in einer Datei, die
 niemand bekommt, und der Nachtrag fehlt.
 
-Zum Schluss die neuen Dateien mit den gespeicherten vergleichen. Was damals als
-Nachtrag in einem späteren Monat stand, steht jetzt im Monat selbst; in der Summe
-muss je Person dasselbe herauskommen. Tut es das nicht, zuerst mit der Kanzlei
-klären, was sie eingelesen hat.
+Zwei Dinge lassen sich so nicht nachholen: eine vereinbarte Arbeitszeit, deren Beginn
+schon vorbei ist, denn OpenGewerk nimmt sie nur ab dem heutigen Tag an, und ein Monat
+vor dem Januar des letzten Jahres, denn der geht nicht mehr hinaus. Eine Ausnahme ist
+die erste Arbeitszeit, die mit einer neuen Mitarbeiterakte angelegt wird: Sie darf
+früher beginnen, dafür „Gültig ab“ gleich auf den alten Tag setzen. Je eher das
+nächste Update kommt, desto weniger ist davon betroffen. Für einen übergebenen Monat,
+den es trifft, gilt die gespeicherte Datei, und OpenGewerk rechnet seine Nachträge
+falsch oder gar nicht: Was sich an ihm noch ändert, gehört unmittelbar an die Kanzlei.
+
+Nach der letzten erneuten Übergabe, und bevor etwas Neues eingetragen wird, die neuen
+Dateien mit den gespeicherten vergleichen. Was damals als Nachtrag in einem späteren
+Monat stand, etwa eine nachgereichte Krankmeldung, kann jetzt im Monat selbst stehen,
+und einzelne Dateien weichen dann ab. Gleich sein muss, was nach allen Dateien zusammen
+für jede Person und jeden Monat gilt:
+
+- in LODAS die Summe je Lohnart, Nachträge mitgezählt;
+- in der CSV-Tabelle dieselbe Summe, bei Zuschlägen je Prozentsatz und steuerfreiem
+  Anteil. Die Dateien von DATEV nennen beide nicht; ob die Lohnzuschläge wieder
+  stimmen, zeigt dort nur die Seite „Lohnvorbereitung“;
+- in Lohn und Gehalt dieselbe Summe für Zeilen ohne Kalendertag. Urlaub, Krankheit und
+  Feiertage nennt ein Nachtrag dort für den ganzen Monat neu, es gilt also die letzte
+  Datei, die sie nennt. Dass ein solcher Tag weggefallen ist, steht in keiner Datei,
+  sondern nur als Hinweis auf der Seite. Fiel damals der letzte solche Tag eines Monats
+  weg, nennt ihn deshalb die gespeicherte Datei noch und die neue nicht mehr.
+
+Bleibt eine Abweichung, zuerst mit der Kanzlei klären, was sie eingelesen hat.
 
 Zurück geht es in dieser Reihenfolge: zuerst die neue Fassung anhalten,
 

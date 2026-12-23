@@ -1202,6 +1202,10 @@ async function membershipOf(
  * one waits until the first is done, reads the rows as they are then and is
  * refused. The same holds for two who step down or shut each other out at
  * once, since both ways come through here.
+ *
+ * Locked against a change and not against being named (#1368): this waits for
+ * the write locks of the tenant next, and whoever holds them, a device that
+ * sends something about one of these people, checks the key of the membership.
  */
 async function refuseIfLastLead(
   access: Pick<AccessRules, 'sentences'>,
@@ -1214,7 +1218,7 @@ async function refuseIfLastLead(
     .from(memberships)
     .where(and(eq(memberships.tenantId, tenantId), leadsItsTenant()))
     .orderBy(memberships.userId)
-    .for('update')
+    .for('no key update')
 
   const [row] = await tx
     .select({ others: count() })

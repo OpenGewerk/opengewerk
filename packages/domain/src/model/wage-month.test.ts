@@ -645,6 +645,8 @@ describe('the days away', () => {
   })
 
   it('give the whole allowance to a shift over midnight of 24 hours, for the one day it counts', () => {
+    // The letter of the tax office of 25 November 2020, number 47 and example 31 at its end:
+    // 28 euros for 24 hours without a night away, though no calendar day is full.
     const allowed = (
       visits: readonly SiteVisit[],
       nights: readonly string[],
@@ -766,31 +768,25 @@ describe('the days away', () => {
     ])
   })
 
-  it('count January 2020 with a shift that began in December 2019', () => {
-    const december = [work(['2019-12-30', '20:00'], ['2019-12-31', '06:00'])]
+  it('count a shift of December 2019 for its own day, and one over the turn for the day it is on', () => {
+    const counted = (month: '2019-12' | '2020-01', ...entries: readonly WageEntry[]) =>
+      awayDaysOf(
+        entries,
+        new Set(),
+        [],
+        { from: day(`${month}-01`), to: day(`${month}-31`) },
+        () => none,
+        shippedRules,
+        true,
+      ).map((each) => [each.on, each.minutes, each.allowanceCents])
+    const before = work(['2019-12-30', '20:00'], ['2019-12-31', '06:00'])
+    const over = work(['2019-12-31', '20:00'], ['2020-01-01', '06:00'])
 
-    expect(
-      awayDaysOf(
-        december,
-        new Set(),
-        [],
-        { from: day('2020-01-01'), to: day('2020-01-31') },
-        () => none,
-        shippedRules,
-        true,
-      ),
-    ).toEqual([])
-    expect(
-      awayDaysOf(
-        december,
-        new Set(),
-        [],
-        { from: day('2019-12-01'), to: day('2019-12-31') },
-        () => none,
-        shippedRules,
-        true,
-      ),
-    ).toMatchObject([{ on: '2019-12-31', allowanceCents: 1_200 }])
+    // Twelve euros until 2019, fourteen since, and nothing in both months or in neither.
+    expect(counted('2019-12', before)).toEqual([['2019-12-31', 600, 1_200]])
+    expect(counted('2020-01', before)).toEqual([])
+    expect(counted('2019-12', over)).toEqual([])
+    expect(counted('2020-01', over)).toEqual([['2020-01-01', 600, 1_400]])
   })
 
   it('know the place after a thousand nights without an entry, and walk them once', () => {
@@ -802,6 +798,32 @@ describe('the days away', () => {
         asked += 1
 
         return super.has(value)
+      }
+
+      // Gone through from the start is as many as there are.
+      override values() {
+        asked += this.size
+
+        return super.values()
+      }
+
+      override [Symbol.iterator]() {
+        return this.values()
+      }
+
+      override keys() {
+        return this.values()
+      }
+
+      override entries() {
+        asked += this.size
+
+        return super.entries()
+      }
+
+      override forEach(...how: Parameters<Set<IsoDate>['forEach']>) {
+        asked += this.size
+        super.forEach(...how)
       }
     }
 
@@ -1581,6 +1603,28 @@ describe('the days away', () => {
       ['2026-10-14', 'edge', true],
     ])
   })
+})
+
+describe('a great many nights away', () => {
+  // Half a second, and seven times that on a busy machine. Looking through a copy of them
+  // for each, which the count of the questions above does not see, takes over twenty.
+  it('takes time by their number, not by its square', () => {
+    const nights = Array.from({ length: 40_000 }, (_, index) => addDays(day('2027-01-01'), index))
+    const to = nights.at(-1) ?? day('2027-01-01')
+    const visits = [{ siteId: 's-1', on: day('2027-01-01'), abroad: true }]
+    const counted = awayDaysOf(
+      [],
+      new Set(nights),
+      visits,
+      { from: addDays(to, -20), to },
+      () => usual,
+      shippedRules,
+      true,
+    )
+
+    expect(counted.length).toBe(21)
+    expect(counted.every((each) => each.abroad)).toBe(true)
+  }, 10_000)
 })
 
 describe('a month with a great many entries', () => {

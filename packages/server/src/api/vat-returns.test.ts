@@ -3,6 +3,7 @@ import { Test } from '@nestjs/testing'
 import type { IsoDate, TenantId } from '@opengewerk/domain'
 import { invoiceParticulars } from '@opengewerk/domain/incoming-invoice'
 import { Database, newId } from '@opengewerk/platform-server'
+import { asSomebodyElse } from '@opengewerk/platform-server/testing'
 import type { Pool } from 'pg'
 import request from 'supertest'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -497,10 +498,12 @@ describe('what goes back at 0 %', () => {
     await corrected(of, id, 100_000, '2026-10-20')
     await database.forTenant({ tenantId: of.id, userId: 'test' }, async (tx) => {
       // This one began first and writes last.
-      await call('post', `/payments/${payment.id}/refunds`, of.office, 201, {
-        amountCents: 10_000,
-        on: '2026-11-03',
-      })
+      await asSomebodyElse(() =>
+        call('post', `/payments/${payment.id}/refunds`, of.office, 201, {
+          amountCents: 10_000,
+          on: '2026-11-03',
+        }),
+      )
       await refundCredit(
         tx,
         of.id,
@@ -1386,7 +1389,7 @@ describe('a VAT return handed in', () => {
 
     await database.forTenant({ tenantId: of.id }, async (tx) => {
       // The closing has begun, and the payment comes in and is through before it closes.
-      await paid(of, id, 100_000, '2026-09-20')
+      await asSomebodyElse(() => paid(of, id, 100_000, '2026-09-20'))
       await closePeriod(tx, of.id, { year: 2026, month: 9 })
     })
     expect(await fields(of, '2026-09')).toEqual({ 87: 1_000, 83: 0 })

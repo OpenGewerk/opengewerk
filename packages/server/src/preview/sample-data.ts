@@ -2511,7 +2511,7 @@ async function plantWages(base: string, today: IsoDate, jobId: string): Promise<
       night: 460,
       night_late: 461,
       sunday: 462,
-      allowance_free: 470,
+      allowance_free: 9_979,
     },
   })
 

@@ -6,6 +6,7 @@ import {
   daysWithoutAgreedHours,
   type IsoDate,
   isPayrollProgram,
+  kindsWithNumber,
   monthAfter,
   paidWorkMinutes,
   payoutProblem,
@@ -320,7 +321,8 @@ async function membersOf(
  * How the business does its payroll. The people are all a month that can
  * still go out may name: without their number it would not, and every later
  * month waits for it. Somebody who left before is one of them, too, where
- * overtime was paid out in such a month.
+ * overtime was paid out in such a month, and who left the day before it, whose
+ * last shift may go past midnight into it.
  */
 export async function payrollSetup(tx: TenantTransaction, today: IsoDate): Promise<PayrollSetup> {
   const since = stillGoesOut(today)
@@ -332,7 +334,11 @@ export async function payrollSetup(tx: TenantTransaction, today: IsoDate): Promi
     .selectDistinct({ personId: payrollLines.personId })
     .from(payrollLines)
     .where(gte(payrollLines.forMonth, since))
-  const members = await membersOf(tx, since, new Set([...paid, ...told].map((row) => row.personId)))
+  const members = await membersOf(
+    tx,
+    addDays(since, -1),
+    new Set([...paid, ...told].map((row) => row.personId)),
+  )
 
   return {
     settings: await settingsOf(tx),
@@ -686,21 +692,24 @@ async function workedOut(tx: TenantTransaction, month: string, today: IsoDate): 
     .from(payrollLines)
     .where(gte(payrollLines.forMonth, earliest))
     .orderBy(asc(payrollLines.id))
+  // Looked up for each person and month many times over, so sorted out once.
+  const keptOf = new Map<string, typeof kept>()
+
+  for (const row of kept) {
+    const key = `${row.personId} ${row.forMonth}`
+    const own = keptOf.get(key)
+
+    if (own === undefined) {
+      keptOf.set(key, [row])
+    } else {
+      own.push(row)
+    }
+  }
+
   const payouts = await tx
     .select()
     .from(overtimePayouts)
     .where(gte(overtimePayouts.month, earliest))
-  const members = await membersOf(
-    tx,
-    earliest,
-    new Set([...kept, ...payouts].map((row) => row.personId)),
-  )
-  const payoutOf = (personId: string, of: string) =>
-    payouts.find((each) => each.personId === personId && each.month === firstDay(of))?.minutes ?? 0
-  const holiday = holidaysOf(await holidaySettingOf(tx))
-  const ids = members.map((each) => each.personId)
-  const times = await timesOf(tx, ids)
-  const away = ids.length === 0 ? [] : await absencesBetween(tx, ids, earliest, days.to)
   const wages = new Map<string, Awaited<ReturnType<typeof wageMonth>>>()
   // The visits once for all the months, each a month looks at only up to its own days.
   const visits = await wageVisits(tx, days.to)
@@ -708,6 +717,21 @@ async function workedOut(tx: TenantTransaction, month: string, today: IsoDate): 
   for (const each of [...before, month]) {
     wages.set(each, await wageMonth(tx, each, visits))
   }
+
+  // Whoever has wages in one of the months is in it, too: a last shift past midnight
+  // leaves some to the month after the last day.
+  const waged = [...wages.values()].flatMap((each) => each.people)
+  const members = await membersOf(
+    tx,
+    earliest,
+    new Set([...kept, ...payouts, ...waged].map((row) => row.personId)),
+  )
+  const payoutOf = (personId: string, of: string) =>
+    payouts.find((each) => each.personId === personId && each.month === firstDay(of))?.minutes ?? 0
+  const holiday = holidaysOf(await holidaySettingOf(tx))
+  const ids = members.map((each) => each.personId)
+  const times = await timesOf(tx, ids)
+  const away = ids.length === 0 ? [] : await absencesBetween(tx, ids, earliest, days.to)
 
   /** As a month was worked out: one that went out keeps the answer it went out with. */
   const firstWorkplaceIn = (personId: string, of: string): boolean =>
@@ -733,8 +757,7 @@ async function workedOut(tx: TenantTransaction, month: string, today: IsoDate): 
     )
     const within = (each: AccountDay, from: IsoDate, to: IsoDate) =>
       each.on >= from && each.on <= to
-    const deliveredFor = (of: string) =>
-      kept.filter((row) => row.personId === member.personId && row.forMonth === firstDay(of))
+    const deliveredFor = (of: string) => keptOf.get(`${member.personId} ${firstDay(of)}`) ?? []
     // A month that went out keeps how the person was paid then.
     const salariedIn = (of: string) => deliveredFor(of)[0]?.salaried ?? member.salaried
     const linesFor = (of: string): PayrollLine[] => {
@@ -813,7 +836,7 @@ async function workedOut(tx: TenantTransaction, month: string, today: IsoDate): 
       }
 
       for (const told of toldFor(of).filter((each) => same(each.settings))) {
-        for (const { kind } of linesIn(told.rows)) {
+        for (const kind of kindsWithNumber(told.settings.program, linesIn(told.rows))) {
           // A change without a number of its own went out under the one of the month, too.
           say(kind, told.settings.wageTypes[kind] ?? ofMonth[kind])
         }

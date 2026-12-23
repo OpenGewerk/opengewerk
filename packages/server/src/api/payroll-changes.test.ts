@@ -535,7 +535,10 @@ describe('somebody who left', () => {
     await left(of, '2025-01-01')
     expect((await of.month('2025-01')).gaps).toContain('Ohne Personalnummer: Jonas Monteur.')
     expect(await listed()).toEqual([of.person])
+    // The last shift may go past midnight into it.
     await left(of, '2024-12-31')
+    expect(await listed()).toEqual([of.person])
+    await left(of, '2024-12-30')
     expect(await listed()).toEqual([])
 
     // Overtime of before, paid out in a month that still goes out, and what went out.
@@ -548,6 +551,41 @@ describe('somebody who left', () => {
       of.person,
     ])
     expect(await listed()).toEqual([])
+  })
+
+  it('is in the month after with what the last shift left to it, and only with that', async () => {
+    const of = await business()
+
+    await of.call('post', '/settings/parameters', 201, {
+      key: 'wage.sunday_basis_points',
+      from: '2025-01-01',
+      value: 5_000,
+    })
+    await of.call('put', '/payroll/settings', 204, {
+      ...numbers,
+      wageTypes: { ...numbers.wageTypes, sunday: 462 },
+    })
+    // The 31st of October is a Saturday.
+    await left(of, '2026-10-31')
+    expect((await of.month('2026-11')).person).toBeUndefined()
+    await of.worked('2026-10-31 22:00', '2026-11-01 02:00')
+    expect((await of.month('2026-10')).person?.lines.map((each) => each.kind)).not.toContain(
+      'sunday',
+    )
+    // November is the first month to go out, so that nothing went out for the person before.
+    expect(short((await of.month('2026-11')).person?.lines)).toEqual([['sunday', null, 120, 0]])
+    // Named in the file, so the number is needed, and the settings still offer it.
+    await of.call('put', `/payroll/people/${of.person}`, 204, { personnelNumber: null })
+    expect((await of.month('2026-11')).gaps).toEqual(['Ohne Personalnummer: Jonas Monteur.'])
+    await of.call('put', `/payroll/people/${of.person}`, 204, { personnelNumber: 1_001 })
+    await of.out('2026-11')
+    expect(
+      (await of.file('2026-11', 'LODAS_17_2026-11.txt')).filter((each) => /^[12];01/.test(each)),
+    ).toEqual(['1;01.11.2026;1001;462;1;2,00;'])
+    // It stands as it went out, and December has nothing of the person.
+    vi.setSystemTime(new Date('2027-01-05T10:00:00Z'))
+    expect((await of.month('2026-12')).person?.lines ?? []).toEqual([])
+    expect((await of.month('2026-12')).person?.corrections ?? []).toEqual([])
   })
 
   it('is still paid overtime in a month after, and the payroll hears of it', async () => {
@@ -833,6 +871,68 @@ describe('a sickness', () => {
       '2;01.11.2026;01.10.2026;1001;555;1;8,00;',
       '2;01.11.2026;01.10.2026;1001;;71;1,0;',
     ])
+  })
+
+  it.each([
+    ['net pay, which takes no hours', 9_100],
+    ['a slip, which no file named', 45],
+  ])('told without hours under %s takes the number put right since', async (_, wrong) => {
+    const of = await business()
+    const withSickness = (sickness: number) =>
+      of.call('put', '/payroll/settings', 204, {
+        ...numbers,
+        wageTypes: { ...numbers.wageTypes, sickness },
+      })
+    const later = async (month: string) =>
+      (await of.file(month, `LODAS_17_${month}.txt`)).filter((line) => /^2;01\..*;1;/.test(line))
+
+    // Sick on a Sunday: no hours, and so nothing that number stops.
+    await withSickness(wrong)
+    await of.absent('sickness', '2026-10-25')
+    await of.out('2026-10')
+    expect((await of.file('2026-10', 'LODAS_17_2026-10.txt')).join('\n')).not.toContain(
+      `;${String(wrong)};`,
+    )
+    await of.absent('sickness', '2026-10-26')
+
+    if (wrong === 9_100) {
+      await of.out('2026-11', 422)
+    }
+
+    await withSickness(451)
+    await of.out('2026-11')
+    expect(await later('2026-11')).toContain('2;01.11.2026;01.10.2026;1001;451;1;8,00;')
+
+    // Told there, and taken back there, not under the number of today.
+    await withSickness(600)
+    await of.erased()
+    vi.setSystemTime(new Date('2027-01-09T10:00:00Z'))
+    await of.out('2026-12')
+    expect(await later('2026-12')).toContain('2;01.12.2026;01.10.2026;1001;451;1;-8,00;')
+    expect((await later('2026-12')).join('\n')).not.toMatch(/;(600|9100|45);/)
+  })
+
+  it('told in a table without hours keeps its number, which a table names', async () => {
+    const of = await business()
+    const table = (sickness: number) =>
+      of.call('put', '/payroll/settings', 204, {
+        ...numbers,
+        program: 'csv',
+        wageTypes: { ...numbers.wageTypes, sickness },
+      })
+
+    await table(45)
+    await of.absent('sickness', '2026-10-25')
+    await of.out('2026-10')
+    await of.absent('sickness', '2026-10-26')
+    await table(451)
+    await of.out('2026-11')
+
+    const files = (await of.month('2026-11')).exported?.files ?? []
+    const rows = (await of.file('2026-11', String(files[0]))).filter((row) => /Krank/.test(row))
+
+    expect(rows.length).toBeGreaterThan(0)
+    expect(rows.filter((row) => !row.includes(';45;'))).toEqual([])
   })
 
   it('told anew after a change of program takes the numbers of the program it goes to', async () => {
