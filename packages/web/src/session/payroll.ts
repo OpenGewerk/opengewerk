@@ -13,7 +13,9 @@ export interface PayrollMember {
 
 export interface PayrollSetup {
   readonly settings: PayrollSettings | null
-  readonly people: readonly PayrollMember[]
+  /** Which writing of the settings this is, and of a person: a change names the one it was made on. */
+  readonly settingsVersion: number
+  readonly people: readonly (PayrollMember & { readonly version: number })[]
 }
 
 export interface PayrollMonthPerson extends PayrollMember {
@@ -58,11 +60,8 @@ export function payrollSetup(): Promise<PayrollSetup> {
   return request('/payroll/settings')
 }
 
-/** With what the page had, so that what somebody else set meanwhile is not set back. */
-export function savePayrollSettings(
-  settings: PayrollSettings,
-  seen: PayrollSettings | null,
-): Promise<unknown> {
+/** With the writing the page had, so that what somebody else set meanwhile is not set back. */
+export function savePayrollSettings(settings: PayrollSettings, seen: number): Promise<unknown> {
   return request('/payroll/settings', {
     method: 'PUT',
     body: JSON.stringify({ ...settings, seen }),
@@ -73,10 +72,11 @@ export function savePayrollSettings(
 export function savePayrollPerson(
   personId: string,
   values: Partial<Pick<PayrollMember, 'personnelNumber' | 'salaried' | 'businessIsFirstWorkplace'>>,
+  seen: number,
 ): Promise<unknown> {
   return request(`/payroll/people/${encodeURIComponent(personId)}`, {
     method: 'PUT',
-    body: JSON.stringify(values),
+    body: JSON.stringify({ ...values, seen }),
   })
 }
 

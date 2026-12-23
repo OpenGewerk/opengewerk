@@ -139,20 +139,14 @@ export function payrollSettingsProblem(settings: PayrollSettings): string | null
   return null
 }
 
-/** Whether the settings kept are the ones somebody names, which may leave anything out. */
-export function samePayrollSettings(
-  kept: PayrollSettings | null,
-  named: Partial<PayrollSettings> | null,
-): boolean {
-  if (kept === null || named === null) {
-    return kept === named
-  }
-
+/** Whether the settings kept are the ones somebody names. */
+export function samePayrollSettings(kept: PayrollSettings | null, named: PayrollSettings): boolean {
   return (
+    kept !== null &&
     kept.program === named.program &&
     kept.adviserNumber === named.adviserNumber &&
     kept.clientNumber === named.clientNumber &&
-    payrollKinds.every((kind) => kept.wageTypes[kind] === named.wageTypes?.[kind])
+    payrollKinds.every((kind) => kept.wageTypes[kind] === named.wageTypes[kind])
   )
 }
 

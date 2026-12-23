@@ -38,10 +38,25 @@ describe('the change log in the words of the office', () => {
   })
 
   it('says of everything a file keeps whose it is', () => {
-    const kept = audit.partsOf('people').map((part) => part.table)
+    // Named here one by one: taken from the vocabulary, one missing there would be missed here.
+    const kept = [
+      'absences',
+      'leave_entitlements',
+      'nights_away',
+      'overtime_payouts',
+      'payroll_lines',
+      'payroll_people',
+      'person_work_states',
+      'qualifications',
+      'working_times',
+    ]
 
-    expect(kept).toContain('absences')
-    expect(kept).toContain('overtime_payouts')
+    expect(
+      audit
+        .partsOf('people')
+        .map((part) => part.table)
+        .toSorted(),
+    ).toEqual(kept)
 
     for (const table of kept) {
       expect(audit.standsAt(table, { person_id: 'p-1' }), table).toEqual({
