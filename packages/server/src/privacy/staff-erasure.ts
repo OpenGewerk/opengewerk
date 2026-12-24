@@ -468,7 +468,7 @@ async function takeName(
       'people',
       sql`update people
              set name = ${erasedPersonName}, joined_on = null, left_on = null,
-                 deleted_at = coalesce(deleted_at, now()), updated_at = now()
+                 deleted_at = coalesce(deleted_at, clock_timestamp()), updated_at = now()
            where id = ${personId} returning id`,
     ),
     ...(await goneBefore(tx, personId, null)),
@@ -927,7 +927,7 @@ export async function takePerson(
         tx,
         'people',
         sql`update people
-               set joined_on = null, left_on = null, deleted_at = coalesce(deleted_at, now()),
+               set joined_on = null, left_on = null, deleted_at = coalesce(deleted_at, clock_timestamp()),
                    updated_at = now()
              where id = ${person.personId} returning id`,
       ),

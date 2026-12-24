@@ -1231,8 +1231,10 @@ export async function exportPayroll(
   // one that comes later has a higher number than what goes out (`timeWithoutFile`).
   await lockFileNaming(tx, tenantId)
 
-  // The day is read once the lock is held, which may have taken past midnight.
-  const today = todayInGermany()
+  // The day is read once the lock is held, which may have taken past midnight, and the month
+  // keeps that moment, not when it was asked for: it says which changes went out with it.
+  const now = new Date()
+  const today = todayInGermany(now)
 
   const {
     view,
@@ -1265,7 +1267,7 @@ export async function exportPayroll(
 
   const [made] = await tx
     .insert(payrollExports)
-    .values({ tenantId, month: firstDay(month), settings })
+    .values({ tenantId, month: firstDay(month), settings, createdAt: now })
     .returning({ id: payrollExports.id })
 
   if (made === undefined) {

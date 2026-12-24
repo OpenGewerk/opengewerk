@@ -208,11 +208,6 @@ async function business(
           'update people set joined_on = null, left_on = null, deleted_at = $2 where id = $1',
           [person, new Date()],
         )
-        // What went out has the time of the database, and here it is the one of the test.
-        await client.query('update payroll_exports set created_at = $2 where tenant_id = $1', [
-          id,
-          new Date(),
-        ])
         await client.query('commit')
       } finally {
         client.release()
@@ -224,10 +219,14 @@ async function business(
       return { ...answer, person: answer.people.find((each) => each.name === 'Jonas Monteur') }
     },
     /** Handed over as the page shows it. */
-    out: async (of: string, status = 204) =>
-      call('post', `/payroll/months/${of}/export`, status, {
+    out: async (of: string, status = 204) => {
+      // The clock of the test stands still, and no two handovers are of one moment.
+      vi.setSystemTime(Date.now() + 1_000)
+
+      return call('post', `/payroll/months/${of}/export`, status, {
         version: (await call('get', `/payroll/months/${of}`, 200)).version,
-      }),
+      })
+    },
     /** Taken back as the page shows it. */
     back: async (of: string, status = 204) =>
       call('delete', `/payroll/months/${of}/export`, status, {
@@ -1568,10 +1567,55 @@ describe('the hours', () => {
       await of.worked('2026-10-20 08:00', '2026-10-20 10:00')
       vi.setSystemTime(new Date(`${day}T10:00:00Z`))
       await of.out('2026-11')
+      // The day of the handover counts, and not the one the file goes.
+      vi.setSystemTime(new Date('2027-10-05T10:00:00Z'))
       await of.fileGone()
       expect((await of.month('2026-10')).unfiled).toEqual(unfiled)
     },
   )
+
+  it('of a file deleted since are named where the handover had to wait past midnight', async () => {
+    const of = await business()
+    // Somebody else, who stays: the months go out for them.
+    const { rows } = await admin.query<{ id: string }>(
+      "insert into people (tenant_id, name) values ($1, 'Petra Prüfer') returning id",
+      [of.id],
+    )
+
+    await of.call('put', `/payroll/people/${rows[0]?.id ?? ''}`, 204, { personnelNumber: 1_002 })
+    await of.call('put', `/payroll/people/${of.person}`, 204, {
+      personnelNumber: 1_001,
+      salaried: true,
+    })
+    await of.worked('2026-10-06 08:00', '2026-10-06 16:00')
+    await admin.query("update people set left_on = '2026-10-31' where id = $1", [of.person])
+    await of.out('2026-10')
+    // Paid by the month: it changes no line, neither before midnight nor after.
+    await of.worked('2026-10-20 08:00', '2026-10-20 10:00')
+    // The last minute a change in October is told, and then the first one it is not.
+    vi.setSystemTime(new Date('2027-09-30T21:59:00Z'))
+
+    const { version } = await of.month('2026-11')
+    const first = heldOpen(database, of.id, (tx) => holdExports(tx))
+
+    await first.open
+
+    const answer = of.call('post', '/payroll/months/2026-11/export', 422, { version })
+
+    try {
+      await untilWaiting(admin, answer)
+      vi.setSystemTime(new Date('2027-09-30T22:01:00Z'))
+    } finally {
+      first.release()
+    }
+
+    await first.done
+    // October is none of its months any more, and somebody looks at it again without it.
+    expect(String((await answer).message)).toContain('hat sich geändert, seit er geladen wurde')
+    await of.out('2026-11')
+    await of.fileGone()
+    expect((await of.month('2026-10')).unfiled).toEqual([{ name: 'Jonas Monteur', minutes: 120 }])
+  })
 
   it('of a file deleted since went out with a handover that had nothing to tell of them', async () => {
     const of = await business()
