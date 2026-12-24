@@ -1653,6 +1653,40 @@ describe('an import from DATANORM', () => {
       await delivered('061026', 'Z;N;6200003;1;3;AG;3;1400;1500;1600;1000;')
       expect(await held()).toEqual([{ kind: 'table', figures: '1500/1600/1400' }])
     })
+
+    it('keeps its mass and price unit, and is written anew where the price unit changes', async () => {
+      // Copper for 100 kg, and an amount for the article's price unit: 2 stands for 100, 0 for one.
+      const terminal = (day: string, priceUnit: 0 | 2) =>
+        preview([
+          {
+            name: 'Datanorm.075',
+            bytes: cp850([
+              header(day),
+              `A;N;6200004;00;Klemme;35 mm²;1;${String(priceUnit)};Stck;950;RG30;042;;`,
+              'Z;N;6200004;1;3;CU;3;317;525;575;10;',
+            ]),
+          },
+        ])
+      const kept = async () =>
+        (
+          await admin.query<{ line: string }>(
+            `select concat_ws('/', c.kilograms, c.per, c.from_euros, c.to_euros, c.cents) as line
+               from supplier_article_metal_scales c join supplier_articles s on s.id = c.supplier_article_id
+              where s.supplier_id = $1 and s.supplier_number = '6200004'`,
+            [hansa],
+          )
+        ).rows.map(({ line }) => line)
+
+      await takeOver((await terminal('071026', 2)).id)
+      expect(await kept()).toEqual(['100/100/525/575/317'])
+
+      const again = await terminal('081026', 2)
+
+      expect(again.summary).toMatchObject({ updated: 0 })
+      await send('post', `/suppliers/${hansa}/imports/${again.id}/discard`, {}, 200)
+      await takeOver((await terminal('091026', 0)).id)
+      expect(await kept()).toEqual(['100/1/525/575/317'])
+    })
   })
 
   it('leaves the texts of the articles of the business as they are', async () => {
