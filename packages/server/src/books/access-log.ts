@@ -87,7 +87,10 @@ export class AccessLogInterceptor implements NestInterceptor {
           throw error
         }
 
-        this.logger.error(`Ein Zugriff ließ sich nicht protokollieren: ${String(error)}`)
+        // The reason is what the database said: the error itself only repeats the statement.
+        const reason: unknown = error instanceof Error ? (error.cause ?? error) : error
+
+        this.logger.error(`Ein Zugriff ließ sich nicht protokollieren: ${String(reason)}`)
       }
     }
 

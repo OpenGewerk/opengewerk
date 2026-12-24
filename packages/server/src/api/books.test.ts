@@ -2,13 +2,13 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import type { INestApplication } from '@nestjs/common'
+import { type INestApplication, Logger } from '@nestjs/common'
 import { Test } from '@nestjs/testing'
 import { type RoleKey, type TenantId } from '@opengewerk/domain'
 import { Database, FileStore, newId, type Renderer } from '@opengewerk/platform-server'
 import type { Pool } from 'pg'
 import request from 'supertest'
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { applicationDatabaseUrl, connect, resetToMigrated } from '../database/test-database.js'
 import { ApiModule } from './api.module.js'
@@ -556,12 +556,20 @@ describe('what somebody from outside was shown', () => {
 
       expect(answer.status).toBeGreaterThanOrEqual(400)
       expect(JSON.stringify(answer.body)).not.toContain('Familie Berg')
+
+      const head = await request(app.getHttpServer())
+        .head('/books/documents')
+        .set('x-test-identity', adviser)
+
+      expect(head.status).toBeGreaterThanOrEqual(400)
     } finally {
       await admin.query('grant insert on access_log to opengewerk_app')
     }
   })
 
   it('says of what somebody wrote how it went, also where that cannot be written down', async () => {
+    const logged = vi.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined)
+
     await admin.query('revoke insert on access_log from opengewerk_app')
 
     try {
@@ -571,7 +579,9 @@ describe('what somebody from outside was shown', () => {
       await call('post', '/inquiries', 422, adviser, { ...question, body: '  ' })
       // There once, so nobody asks it a second time.
       expect(await list('/inquiries?show=all', office)).toMatchObject([{ id }])
+      expect(logged).toHaveBeenCalledWith(expect.stringContaining('permission denied'))
     } finally {
+      logged.mockRestore()
       await admin.query('grant insert on access_log to opengewerk_app')
     }
   })
