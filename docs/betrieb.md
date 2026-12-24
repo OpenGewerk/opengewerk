@@ -526,8 +526,8 @@ Zusage aus ADR 0007.
 ### Der Virenscanner
 
 Seit #340 prüft ClamAV jede Datei, bevor sie gespeichert wird: Fotos und
-Dateien aus der Baustelle und dem Büro, das Logo des Briefkopfs und die
-Dateien eines Artikelimports. Findet er etwas, wird die Datei nicht
+Dateien aus der Baustelle und dem Büro, das Logo des Briefkopfs, die Dateien
+eines Artikelimports, E-Rechnungen, die Belege dazu und Kontoauszüge. Findet er etwas, wird die Datei nicht
 gespeichert, wer sie geschickt hat, bekommt den Grund genannt, und jeder
 Inhaber eine Aufgabe am Tag, die jeden Fund mit Absender und Prüfsumme nennt,
 die ersten zwanzig einzeln und den Rest als Zahl. Ist der Scanner nicht zu
@@ -1459,12 +1459,14 @@ Was darüber hinaus zu wissen ist, auch für einen anderen Proxy wie Caddy:
   Ob es stimmt, zeigt nach einer Anmeldung „Konto“ unter „Angemeldete Geräte“:
   dort steht beim eigenen Gerät die Netzadresse, von der es kam. Steht dort
   keine, ergänzt der Proxy den Header nicht.
-- **Der Proxy begrenzt Anfragen je Pfad: groß nur für Dateien, den
-  Postausgang und die Dateien eines Imports.** Eine Datei für die Ablage an
-  `/files/` darf 25 MB haben und eine Übertragung des Postausgangs an
-  `POST /sync` 8 MB; der Proxy lässt dort 50 MB durch. Eine Datei eines Imports
+- **Der Proxy begrenzt Anfragen je Pfad: groß nur, wo Dateien hereinkommen,
+  und für den Postausgang.** Eine Datei für die Ablage an `/files/` darf 25 MB
+  haben, ebenso ein Kontoauszug an `POST /bank/statements`, eine E-Rechnung an
+  `POST /received-invoices` und der Beleg zu einer Eingangsrechnung an
+  `POST /incoming-invoices/<Rechnung>/file`. Eine Übertragung des Postausgangs an
+  `POST /sync` darf 8 MB haben. Der Proxy lässt an diesen Pfaden 50 MB durch. Eine Datei eines Imports
   aus DATANORM an `PUT /suppliers/<Lieferant>/imports/files/<Prüfsumme>` darf
-  200 MB haben, und der Proxy lässt sie bis dahin durch. Alle drei liest die
+  200 MB haben, und der Proxy lässt sie bis dahin durch. Alle diese Pfade liest die
   Anwendung erst, wenn feststeht, wer sie schickt, und die Grenze, die für einen
   Betrieb gilt, setzt sie selbst, mit einem Satz dazu. Überall sonst reichen 2 MB: das Größte dort ist das Logo im
   Briefkopf mit 1 MB, die Anmeldung unter `/api/auth/` nimmt höchstens 64 kB an

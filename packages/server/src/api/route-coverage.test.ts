@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+
 import { authenticationPath, Database } from '@opengewerk/platform-server'
 import { foundationPaths, serverPaths } from '@opengewerk/domain'
 import {
@@ -219,6 +221,54 @@ describe('every route', () => {
       .filter((name) => name.includes(` ${authenticationPath}`))
 
     expect(underneath).toEqual([])
+  })
+
+  /**
+   * The templates for a reverse proxy let 2 MB through and more only at the
+   * paths they name, so a route that takes a file and is not named there gets
+   * a 413 without a sentence for whatever is larger (#1155, #1385). The logo
+   * of the letterhead comes as a picture and stays below.
+   */
+  it('that takes a file is let through by both templates for a proxy, beyond their 2 MB', () => {
+    const template = (name: string) =>
+      readFileSync(new URL(`../../../../docker/proxy/${name}`, import.meta.url), 'utf8')
+    const paths = routesOf(controllers)
+      .filter((route) => route.takes.includes('application/octet-stream'))
+      .map((route) =>
+        route.name
+          .replace(/^\w+ /, '')
+          .replace(':sha256', 'a'.repeat(64))
+          .replaceAll(/:\w+/g, '0199'),
+      )
+    const beyond = /-gt 2097152 && ! %\{REQUEST_URI\} =~ m#(.+)#"/.exec(
+      template('apache.conf'),
+    )?.[1]
+    const blocks = [
+      ...template('nginx.conf').matchAll(
+        /location (=|~)? ?"?([^\s"]+)"? \{\s+client_max_body_size/g,
+      ),
+    ].map(([, how, path = '']) =>
+      how === '~'
+        ? (asked: string) => new RegExp(path).test(asked)
+        : (asked: string) => (how === '=' ? asked === path : asked.startsWith(path)),
+    )
+
+    expect(paths.length).toBeGreaterThanOrEqual(5)
+    expect(paths.filter((path) => !new RegExp(beyond ?? '^$').test(path))).toEqual([])
+    expect(paths.filter((path) => !blocks.some((matches) => matches(path)))).toEqual([])
+    // And nothing beside them, such as the list of what came in at another path.
+    for (const path of [
+      '/bank',
+      '/payments',
+      '/received-invoices/0199',
+      '/incoming-invoices/0199',
+    ]) {
+      expect(new RegExp(beyond ?? '').test(path), path).toBe(false)
+      expect(
+        blocks.some((matches) => matches(path)),
+        path,
+      ).toBe(false)
+    }
   })
 
   it('that issues a document asks for the right to issue, not the right to write', () => {
