@@ -77,6 +77,11 @@ stored() {
 if [ -n "${DUMP_SWEEPS:-}" ]; then
   rm -f "$(stored "$DUMP_SWEEPS")"
 fi
+# One under a name FileStore would never make.
+if [ -n "${DUMP_WRITES_AT:-}" ]; then
+  mkdir -p "$(dirname "$DUMP_WRITES_AT")"
+  printf 'x' > "$DUMP_WRITES_AT"
+fi
 if [ -n "${DUMP_UPLOADS:-}" ]; then
   uploaded=$(stored "$(printf '%s' "$DUMP_UPLOADS" | sha256sum | cut -d' ' -f1)")
   mkdir -p "$(dirname "$uploaded")"
@@ -2029,8 +2034,11 @@ grep -q '^AGE-SECRET-KEY-PQ-1' "$work/key.txt"
 classic=$("$real_age-keygen" -y "$work/classic.txt")
 taken env POSTGRES_DB=opengewerk BACKUP_KEEP=0 BACKUP_PREFIX=classic BACKUP_AGE_RECIPIENT="$classic" \
   sh "$work/bin/backup.sh"
+# What docs/betrieb.md announces: age warns of such a key, in either way.
+grep -q '^age: warning' "$work/out"
 taken env POSTGRES_DB=opengewerk BACKUP_PREFIX=classic BACKUP_AGE_RECIPIENT="$classic" \
   BACKUP_AGE_IDENTITY="$work/classic.txt" sh "$work/bin/restore.sh" latest
+grep -q '^age: warning' "$work/out"
 grep -q '^Sicherung: classic-.*\.tar\.gz\.age$' "$work/out"
 grep -q '^pg_restore ' "$CALLS"
 check 'Schlüssel: ein Paar von vor age 1.4 verschlüsselt und öffnet Sicherungen weiter'
@@ -2253,7 +2261,7 @@ if printf '%s\n' "$late_names" | grep -q -e 'unterwegs.part' -e "$kept_hash"; th
   exit 1
 fi
 for leftover in vanished.patterns storage.err storage.listing storage.entries storage.names \
-  storage.first storage.now \
+  storage.first storage.found storage.now \
   storage-late.list storage-late.err storage-late.files storage-late.raw storage-late; do
   if [ -e "$work/around/$leftover" ]; then
     echo "FEHLER: die Arbeitsdatei $leftover steht im Archiv"
@@ -2548,6 +2556,32 @@ for broken_line in second first; do
 done
 check 'Dateispeicher: ein Name über mehrere Zeilen beendet die Sicherung'
 
+# The same for one that comes while the dump runs, which only the second part
+# meets: once no line of it reads like a stored file, once the first does.
+for broken_line in none first; do
+  case "$broken_line" in
+    none) broken_path="$STORAGE_PATH/ab/x
+y" ;;
+    first) broken_path="$broken_place
+y" ;;
+  esac
+  archives_before=$(ls "$work/backups" | wc -l)
+  if DUMP_WRITES_AT="$broken_path" run_backup; then
+    printf 'FEHLER: ein Name über mehrere Zeilen kam während der Sicherung und ließ sie durch (%s)\n' "$broken_line"
+    exit 1
+  fi
+  test -f "$broken_path"
+  grep -q 'Name über mehrere Zeilen' "$work/out" || {
+    printf 'FEHLER: ein Name über mehrere Zeilen im zweiten Teil beendete die Sicherung nicht an seiner Stelle (%s)\n' "$broken_line"
+    cat "$work/out"
+    exit 1
+  }
+  grep -q 'Nachträge im Dateispeicher' "$work/out"
+  test "$(ls "$work/backups" | wc -l)" = "$archives_before"
+  "$real_rm" -f "$broken_path"
+done
+check 'Dateispeicher: ein Name über mehrere Zeilen, der während der Sicherung kommt, beendet sie auch'
+
 # A link or pipe in the second part that rm could not take ends the backup.
 pipe_text='Pipe, die bleibt'
 pipe_hash=$(hash_of "$pipe_text")
@@ -2641,7 +2675,7 @@ rm -f "$work/timeout-calls"
 DUMP_UPLOADS="$limited_text" TIMEOUT_CALLS="$work/timeout-calls" backed_up 'eine Sicherung mit Zeitgrenze scheiterte'
 grep -q -- "tar --create --file .*/storage.tar --directory $STORAGE_PATH " "$work/timeout-calls" &&
   grep -q -- "tar --create --no-recursion .* -T " "$work/timeout-calls" &&
-  grep -q -- " find \. -type f\$" "$work/timeout-calls" || {
+  grep -q -- " find \. -type f -print0\$" "$work/timeout-calls" || {
   echo 'FEHLER: nicht jedes tar über den Speicher lief mit der Zeitgrenze'
   cat "$work/timeout-calls"
   exit 1

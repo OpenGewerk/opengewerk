@@ -399,6 +399,13 @@ echo "  Nachträge im Dateispeicher werden gesichert."
 # lays them out; a hash under any other folders is no stored file.
 layout='^\./\([0-9a-f][0-9a-f]\)/\([0-9a-f][0-9a-f]\)/\1\2[0-9a-f]\{60\}$'
 
+# Ends the backup at a name with a line break, in either part.
+broken_name() {
+	echo "  Im Dateispeicher steht ein Name über mehrere Zeilen, den der Speicher nie anlegt;" >&2
+	echo "  die Sicherung bricht ab." >&2
+	exit 1
+}
+
 # grep says 1 when no line fits, which here is an empty list and no error.
 names_of() {
 	grep "$layout" "$1" || [ $? -eq 1 ]
@@ -435,11 +442,11 @@ fi
 # An older one breaks the line in both, and there a rest that does not start
 # with "./" tells.
 odd_lines=$(grep -cv '^\./' "${work}/storage.entries" || true)
-if [ "$odd_lines" != 0 ] ||
-	[ "$(wc -l <"${work}/storage.listing")" -ne "$(wc -l <"${work}/storage.entries")" ]; then
-	echo "  Im Dateispeicher steht ein Name über mehrere Zeilen, den der Speicher nie anlegt;" >&2
-	echo "  die Sicherung bricht ab." >&2
-	exit 1
+# Counted before they are compared, so a count that fails ends the backup.
+listing_lines=$(wc -l <"${work}/storage.listing")
+entry_lines=$(wc -l <"${work}/storage.entries")
+if [ "$odd_lines" != 0 ] || [ "$listing_lines" -ne "$entry_lines" ]; then
+	broken_name
 fi
 names_of "${work}/storage.names" | sort >"${work}/storage.first"
 
@@ -448,11 +455,20 @@ names_of "${work}/storage.names" | sort >"${work}/storage.first"
 # within the twelve hours like tar.
 left=$(time_left) || exit 1
 status=0
-(cd "$STORAGE_PATH" && timeout "$left" find . -type f) >"${work}/storage.now" 2>"${work}/storage-late.err" ||
-	status=$?
+(cd "$STORAGE_PATH" && timeout "$left" find . -type f -print0) >"${work}/storage.found" \
+	2>"${work}/storage-late.err" || status=$?
 out_of_time "$status"
 if [ "$status" -ne 0 ]; then
 	only_vanished "${work}/storage-late.err" || exit 1
+fi
+# As above, for a name with a line break that came since the first part was
+# read: find ends each name with a NUL, which none can hold, so there are as
+# many of them as lines unless a name breaks one.
+tr '\000' '\n' <"${work}/storage.found" >"${work}/storage.now"
+now_lines=$(wc -l <"${work}/storage.now")
+now_names=$(tr -cd '\000' <"${work}/storage.found" | wc -c)
+if [ "$now_lines" -ne "$now_names" ]; then
+	broken_name
 fi
 names_of "${work}/storage.now" | sort | comm -13 "${work}/storage.first" - >"${work}/storage-late.list"
 
@@ -512,7 +528,7 @@ if [ $((read_done - started)) -ge 43200 ]; then
 fi
 rm -rf "${work}/storage-late" "${work}/storage-late.files" "${work}/storage-late.list" \
 	"${work}/storage-late.err" "${work}/storage.listing" "${work}/storage.entries" \
-	"${work}/storage.names" "${work}/storage.first" "${work}/storage.now" \
+	"${work}/storage.names" "${work}/storage.first" "${work}/storage.found" "${work}/storage.now" \
 	"${work}/vanished.patterns"
 
 # --- 5. The manifest -------------------------------------------------------

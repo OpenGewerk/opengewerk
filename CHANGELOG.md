@@ -704,9 +704,9 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   gelöscht ist; dann nimmt es die Verknüpfung zurück und lehnt ab. Eine Mail mit dieser Datei geht nicht hinaus.
 - Die Sicherung bricht bei jedem Dateinamen über mehrere Zeilen im Dateispeicher ab (GHSA-xh5q-rp58-jj8m, #1390).
   Bisher ging einer durch, dessen zweite Zeile mit `./` beginnt. Er konnte eine andere Datei als schon gesichert
-  ausgeben, und sie fehlte dann in dieser einen Sicherung. OpenGewerk legt solche Namen nie an, dafür braucht es
-  Schreibrechte im Dateispeicher selbst. Aufgefallen ist es mit BusyBox 1.38, dessen `tar` einen Zeilenumbruch in einer
-  seiner beiden Listen als Fragezeichen zeigt.
+  ausgeben, und sie fehlte dann in dieser einen Sicherung. Auch einer, der erst während der Sicherung entsteht, beendet
+  sie jetzt. OpenGewerk legt solche Namen nie an, dafür braucht es Schreibrechte im Dateispeicher selbst. Aufgefallen
+  ist es mit BusyBox 1.38, dessen `tar` einen Zeilenumbruch in einer seiner beiden Listen als Fragezeichen zeigt.
 
 ## [0.11.0] - 2026-12-10
 
