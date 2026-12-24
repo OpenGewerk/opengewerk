@@ -264,12 +264,22 @@ function ConflictCard({
             ]
           : Object.keys(conflict.wanted)
   const onlyOnDevice = group !== null && known === null
-  const deleting = group !== null && Object.keys(conflict.wanted).length === 0
+  // Said by the mark it would have set, and before #1397 by nothing at all,
+  // which outside a group is also what a conflict without its values says.
+  const deletes = Object.hasOwn(conflict.wanted, 'deletedAt')
+  const deleting =
+    (deletes && (known !== null || group !== null)) ||
+    (group !== null && Object.keys(conflict.wanted).length === 0)
   const entry = useEntry()
   // Nobody can decide about answers that are not to be seen, and taken without
   // being put together they would take back what others entered since.
   const unread = takeApart === 'loading' || takeApart === 'failed'
   const rows = involved.flatMap((field): readonly Row[] => {
+    // It is about the whole record, and said in a sentence.
+    if (deleting) {
+      return []
+    }
+
     if (many?.along?.includes(field) && !conflict.fields.includes(field)) {
       return []
     }
@@ -315,10 +325,12 @@ function ConflictCard({
         // `edit`): a curve that does not go with the protective device
         // somebody changed meanwhile is refused here with its sentence.
         const answers = many && apart(known?.[many.field])
-        const again = await client.update(conflict.entity, conflict.recordId, {
-          ...conflict.wanted,
-          ...(answers && { [many.field]: answers.taken }),
-        })
+        const again = deleting
+          ? await client.remove(conflict.entity, conflict.recordId)
+          : await client.update(conflict.entity, conflict.recordId, {
+              ...conflict.wanted,
+              ...(answers && { [many.field]: answers.taken }),
+            })
 
         if (again.outcome === 'refused') {
           // It can be refused a second time, and then the device's version
@@ -374,7 +386,8 @@ function ConflictCard({
     }
   }
 
-  if (withheld(conflict)) {
+  // A deletion of what is not to be seen has nothing left to decide either.
+  if (withheld(conflict) || (deletes && !deleting)) {
     const recorded = `Erfasst ${moment(conflict.recordedAt)} ${madeOn(conflict, client.deviceId)}.`
 
     if (entry === 'office') {

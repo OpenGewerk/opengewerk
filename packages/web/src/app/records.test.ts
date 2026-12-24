@@ -20,7 +20,10 @@ describe('the words of this application for a record', () => {
   })
 
   it('write a day and the state of a protocol as they are read', () => {
-    expect(records.valueText('performedOn', '2026-10-03')).toBe('03.10.2026')
+    for (const day of ['performedOn', 'documentDate', 'serviceFrom', 'taxExemptionValidUntil']) {
+      expect(records.valueText(day, '2026-10-03')).toBe('03.10.2026')
+    }
+
     expect(records.valueText('status', 'signed')).toBe('Unterschrieben')
     expect(records.valueText('status', 'draft')).toBe('Entwurf')
     expect(records.valueText('status', 'open')).toBeNull()
@@ -35,6 +38,7 @@ describe('the words of this application for a record', () => {
     expect(records.valueText('unit', 3)).toBeNull()
     expect(records.valueText('quantityMilli', '1500')).toBeNull()
     expect(records.valueText('designation', 'Arbeitszeit')).toBeNull()
+    expect(records.valueText('designation', '2026-10-03')).toBeNull()
   })
 
   it('name kinds, fields and records in German, and fall back to the raw name', () => {

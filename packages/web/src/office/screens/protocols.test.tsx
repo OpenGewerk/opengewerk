@@ -1039,4 +1039,56 @@ describe('an acceptance at a job alone in the office (#310)', () => {
       screen.getByText('Mit diesem Tag beginnt die Gewährleistung (§ 634a Abs. 2 BGB).'),
     ).toBeTruthy()
   })
+
+  it('asks once more where another photo stands there by now, though it has the same title (#1366)', async () => {
+    const user = userEvent.setup()
+    const file = (at: number) => `0190a000-0000-7000-8000-00000000000${String(at)}`
+    const draft = (photo?: string) => ({
+      id: 'a-1',
+      definitionKey: 'acceptance',
+      definitionVersion: 1,
+      installationId: null,
+      applianceId: null,
+      jobId: 'j-1',
+      performedOn: '2026-10-14',
+      status: 'draft',
+      values: JSON.stringify({ client: 'Familie Berg', ...(photo && { photo }) }),
+    })
+
+    server.put('jobs', { id: 'j-1', customerId: 'c-1', siteId: 's-1', designation: 'Zähler' })
+
+    for (const [at, title] of ['Abdeckung', 'Messung', 'Messung'].entries()) {
+      server.put('attachments', { id: file(at), jobId: 'j-1', title })
+      server.put('attachment_versions', {
+        id: `v-${String(at)}`,
+        attachmentId: file(at),
+        fileName: 'foto.jpg',
+        mediaType: 'image/jpeg',
+      })
+    }
+
+    server.put('form_records', { ...draft(), version: 1 })
+
+    const { client } = await mount('/pruefprotokolle/a-1')
+    const elsewhere = async (photo: string, version: number) => {
+      server.put('form_records', { ...draft(photo), version })
+      await act(() => client.synchronise())
+    }
+    const save = () => user.click(screen.getByRole('button', { name: 'Speichern' }))
+    const told = /^Noch nicht gespeichert.*Foto: Messung$/
+
+    await user.selectOptions(await screen.findByLabelText('Foto'), file(0))
+    await elsewhere(file(1), 2)
+    await save()
+    await screen.findByText(told)
+    await elsewhere(file(2), 3)
+    await save()
+    expect(screen.getByText(told)).toBeTruthy()
+    expect(server.operations()).toEqual([])
+
+    await save()
+    await waitFor(() => {
+      expect(server.operations()).toHaveLength(1)
+    })
+  })
 })

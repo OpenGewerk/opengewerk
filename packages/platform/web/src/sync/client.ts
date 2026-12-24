@@ -113,6 +113,16 @@ const sameRecord = (one: Operation, other: Operation): boolean =>
   one.entity === other.entity && one.recordId === other.recordId
 
 /**
+ * Whether a change the server took may be in the version a deletion was made
+ * on already. Answered a second time it was applied some time before, and
+ * where the row had moved on since the change was made, nobody can tell
+ * whether that was the change itself. Counted, it would stand for a version
+ * somebody else made since, and the deletion would go over it unseen.
+ */
+const maybeIn = (change: Operation, answeredAgain: boolean, deletedOn: number | null): boolean =>
+  answeredAgain && change.baseVersion !== deletedOn
+
+/**
  * The deletions that wait behind changes of the same record the server has
  * answered, each on the version it stands on by now (opengewerk#1397).
  *
@@ -120,7 +130,9 @@ const sameRecord = (one: Operation, other: Operation): boolean =>
  * that up as one of anybody else does: sent as it was made, it was a conflict
  * with the person's own change every time. Where the server kept the change
  * back, the deletion is not to go through either: there is something to
- * decide about the record, and it would be gone.
+ * decide about the record, and it would be gone. Not where it is gone already:
+ * what is deleted twice is no conflict, and the server goes by the version of
+ * the deletion for what it took away itself.
  */
 function deletionsBehind(
   waiting: readonly Operation[],
@@ -134,14 +146,26 @@ function deletionsBehind(
 
     const answers = sent
       .filter((each) => sameRecord(each, deletion))
-      .flatMap((each) => receipts.get(each.id) ?? [])
-    const baseVersion = answers.some(({ outcome }) => outcome === 'conflict')
+      .flatMap((change) => {
+        const receipt = receipts.get(change.id)
+
+        return receipt ? [{ change, receipt }] : []
+      })
+    const baseVersion = answers.some(
+      ({ receipt }) =>
+        receipt.outcome === 'conflict' &&
+        !(receipt.reason === 'record_missing' && receipt.fields.length === 0),
+    )
       ? noVersion
       : past(
           deletion.baseVersion,
           answers
-            .filter(({ outcome }) => outcome === 'applied')
-            .map(({ version }) => version ?? null),
+            .filter(
+              ({ change, receipt }) =>
+                receipt.outcome === 'applied' &&
+                !maybeIn(change, receipt.reason === 'already_seen', deletion.baseVersion),
+            )
+            .map(({ receipt }) => receipt.version ?? null),
         )
 
     return baseVersion === deletion.baseVersion ? [] : [{ ...deletion, baseVersion }]
@@ -544,6 +568,8 @@ export class SyncClient {
    * goes through.
    */
   private settledAt = new Map<OperationId, number | null>()
+  /** Those of them the server had taken before, and answered a second time. */
+  private readonly settledAgain = new Set<OperationId>()
   /** What is laid over the server's rows: what settles, then what waits. */
   private laid: ReadonlyMap<string, Operation[]> = new Map()
   private readonly listeners = new Set<() => void>()
@@ -1247,7 +1273,11 @@ export class SyncClient {
             baseVersion: past(
               version,
               this.settling
-                .filter((each) => sameRecord(each, operation))
+                .filter(
+                  (each) =>
+                    sameRecord(each, operation) &&
+                    !maybeIn(each, this.settledAgain.has(each.id), version),
+                )
                 .map((each) => this.settledAt.get(each.id) ?? null)
                 .filter((at) => at === null || version === null || at > version),
             ),
@@ -1408,6 +1438,7 @@ export class SyncClient {
       if (pulled.complete && this.settling.length > 0) {
         this.settling = []
         this.settledAt.clear()
+        this.settledAgain.clear()
         this.regroup()
       }
       await this.refreshConflicts()
@@ -1559,6 +1590,10 @@ export class SyncClient {
           receipt.operationId,
           typeof receipt.version === 'number' ? receipt.version : null,
         )
+
+        if (receipt.reason === 'already_seen') {
+          this.settledAgain.add(receipt.operationId)
+        }
       }
     }
 

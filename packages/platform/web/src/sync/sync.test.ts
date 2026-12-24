@@ -2573,6 +2573,74 @@ describe('an exchange with the server', () => {
       expect(at.version).toBe(4)
     })
 
+    it.each([
+      ['waits', true],
+      ['is made after the answer', false],
+    ])(
+      'is on the version it saw where that may hold the change already, and somebody changed the record since: it %s',
+      async (_, waits) => {
+        const { client } = await withoutNetwork(rename('By the window'))
+
+        // The server took the change and its answer got lost. Something else it
+        // refuses holds the outbox up, and the pull goes on.
+        transport.refusing = ([first]) =>
+          new RequestRefused(400, 'Not now', {
+            statusCode: 400,
+            message: 'Not now',
+            operationId: first?.id,
+          })
+        await holding(client, transport, {
+          entity: 'notes',
+          rows: [row({ ...shelf, title: 'By the window', version: 3 })],
+        })
+        if (waits) {
+          await remove(client)
+        }
+
+        transport.refusing = null
+        transport.receipts = (operations) =>
+          operations.map(({ id }) => ({
+            operationId: id,
+            outcome: 'applied' as const,
+            reason: 'already_seen',
+            fields: [],
+            version: 4,
+          }))
+
+        if (!waits) {
+          const pull = transport.pull.bind(transport)
+
+          transport.pull = () => Promise.reject(new TypeError('Failed to fetch'))
+          await client.synchronise()
+          await remove(client)
+          transport.pull = pull
+        }
+
+        await client.synchronise()
+        expect(sent().at(-1)).toEqual([['delete', 3]])
+      },
+    )
+
+    it.each([
+      ['the record is gone', [], 2],
+      ['what a field of it names is gone', ['shelfId'], 0],
+    ])(
+      'is sent behind a change kept back because %s, and is held back itself only where the record is there',
+      async (_, fields, version) => {
+        const { client } = await withoutNetwork(rename('By the window'), remove)
+
+        transport.receipts = (operations) =>
+          operations.map(({ id }) => ({
+            operationId: id,
+            outcome: 'conflict' as const,
+            reason: 'record_missing',
+            fields,
+          }))
+        await client.synchronise()
+        expect(sent().at(-1)).toEqual([['delete', version]])
+      },
+    )
+
     it('stands on it as well where the server took the change and no pull has brought it back', async () => {
       const at = serving(2)
       const { client } = await withoutNetwork(rename('By the window'))
