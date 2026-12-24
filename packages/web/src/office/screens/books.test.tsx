@@ -280,32 +280,76 @@ describe('the questions in the office', () => {
 })
 
 describe('an answer somebody began', () => {
-  it('stays while the questions already done are fetched as well', async () => {
+  const closed = question({ id: 'q-2', state: 'closed', askedBy: 'Kurt Kanzlei' })
+  const theAnswer = async () =>
+    within(
+      await screen.findByRole('article', { name: /^Rückfrage von Karla Kanzlei/ }),
+    ).getByLabelText<HTMLTextAreaElement>('Antwort')
+  const turnTo = async (name: string) => {
+    await userEvent.click(screen.getByRole('button', { name }))
+  }
+
+  beforeEach(() => {
     signedInAs('office')
-    answers.set('/inquiries?show=all', [
-      question(),
-      question({ id: 'q-2', state: 'closed', askedBy: 'Kurt Kanzlei' }),
-    ])
+    answers.set('/inquiries?show=all', [question(), closed])
     open('/rueckfragen')
-    await userEvent.type(await screen.findByLabelText('Antwort'), 'Ein Zähler')
-    await userEvent.click(screen.getByRole('button', { name: 'Auch erledigte' }))
-    expect(await screen.findByRole('article', { name: /^Rückfrage von Kurt Kanzlei/ })).toBeTruthy()
-    expect(screen.getByRole('region', { name: 'Alle Rückfragen' })).toBeTruthy()
-
-    const one = within(screen.getByRole('article', { name: /^Rückfrage von Karla Kanzlei/ }))
-
-    expect(one.getByLabelText<HTMLTextAreaElement>('Antwort').value).toBe('Ein Zähler')
   })
 
-  it('has a list that says what it shows until the other one is there', async () => {
-    signedInAs('office')
-    answers.set('/inquiries?show=open', [])
-    answers.set('/inquiries?show=all', [question({ state: 'closed' })])
-    open('/rueckfragen')
-    await screen.findByText('Es ist keine Rückfrage offen.')
-    await userEvent.click(screen.getByRole('button', { name: 'Auch erledigte' }))
-    expect(screen.queryByText(/^Es gibt noch keine Rückfrage/)).toBeNull()
-    expect(await screen.findByRole('article')).toBeTruthy()
+  it('stays when the questions already done are asked for as well', async () => {
+    await userEvent.type(await theAnswer(), 'Ein Zähler')
+    await turnTo('Auch erledigte')
+    expect(await screen.findByRole('article', { name: /^Rückfrage von Kurt Kanzlei/ })).toBeTruthy()
+    expect((await theAnswer()).value).toBe('Ein Zähler')
+  })
+
+  it('stays when those could not be loaded', async () => {
+    await userEvent.type(await theAnswer(), 'Ein Zähler')
+    failing = 500
+    failingUnder = '/inquiries?show=all'
+    await turnTo('Auch erledigte')
+    expect(await screen.findByText('Das geht gerade nicht.')).toBeTruthy()
+    await turnTo('Nur offene')
+    expect((await theAnswer()).value).toBe('Ein Zähler')
+  })
+
+  it('stays when those were read before its question was asked', async () => {
+    answers.set('/inquiries?show=all', [closed])
+    await theAnswer()
+    await turnTo('Auch erledigte')
+    await screen.findByRole('article', { name: /^Rückfrage von Kurt Kanzlei/ })
+    await turnTo('Nur offene')
+    await userEvent.type(await theAnswer(), 'Ein Zähler')
+    answers.set('/inquiries?show=all', [question(), closed])
+    await turnTo('Auch erledigte')
+    expect((await theAnswer()).value).toBe('Ein Zähler')
+  })
+
+  it('keeps the filter where it is while it is on its way, and is gone once it arrived', async () => {
+    const waiting: (() => void)[] = []
+    const answered = globalThis.fetch
+
+    vi.stubGlobal('fetch', async (path: string, init?: RequestInit) => {
+      if (init?.method !== undefined) {
+        await new Promise<void>((done) => {
+          waiting.push(done)
+        })
+      }
+
+      return answered(path, init)
+    })
+    await userEvent.type(await theAnswer(), 'Ein Zähler')
+    await turnTo('Antworten')
+
+    const filter = screen.getByRole<HTMLButtonElement>('button', { name: 'Auch erledigte' })
+
+    expect(filter.disabled).toBe(true)
+    waiting.shift()?.()
+    await waitFor(() => {
+      expect(filter.disabled).toBe(false)
+    })
+    await turnTo('Auch erledigte')
+    expect((await theAnswer()).value).toBe('')
+    expect(sent.map(({ path }) => path)).toEqual(['/inquiries/q-1/answers'])
   })
 })
 

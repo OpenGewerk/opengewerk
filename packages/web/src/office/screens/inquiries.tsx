@@ -1,7 +1,7 @@
 import { inquiryStateLabel, type InquirySubject, inquiryTextProblem } from '@opengewerk/domain'
 import { Button, Panel, Status, TextArea } from '@opengewerk/platform-web'
 import { Empty, PageHead, Screen } from '@opengewerk/platform-web/office'
-import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { MessageCircleQuestionMark } from 'lucide-react'
 import { type FormEvent, useState } from 'react'
@@ -60,20 +60,56 @@ function useWriting() {
   return { problem, setProblem, busy, write }
 }
 
+/**
+ * What somebody has begun to write, by the question it belongs to. The page
+ * holds it and not the question: with the filter, or once a list could not be
+ * loaded, a question leaves the page and comes back, and its text with it.
+ */
+function useBegun() {
+  const [texts, setTexts] = useState<Readonly<Record<string, string>>>({})
+  const [underway, setUnderway] = useState(0)
+
+  return {
+    of: (id: string) => texts[id] ?? '',
+    write: (id: string, text: string) => {
+      setTexts((all) => ({ ...all, [id]: text }))
+    },
+    /** Whether something is on its way whose refusal is said at its question. */
+    sending: underway > 0,
+    async during<T>(run: Promise<T>): Promise<T> {
+      setUnderway((count) => count + 1)
+
+      try {
+        return await run
+      } finally {
+        setUnderway((count) => count - 1)
+      }
+    },
+  }
+}
+
+type Begun = ReturnType<typeof useBegun>
+
+/** Of the question nobody has asked yet. */
+const another = 'another'
+
 /** One text and its button, for a question and for an answer. */
 function Writing({
   label,
   action,
+  body,
+  onBody,
   held = false,
   onWrite,
 }: {
   readonly label: string
   readonly action: string
+  readonly body: string
+  readonly onBody: (body: string) => void
   /** Whether nothing is sent just now, as something else about the question is on its way. */
   readonly held?: boolean
   readonly onWrite: (body: string) => Promise<unknown>
 }) {
-  const [body, setBody] = useState('')
   const { problem, setProblem, busy: sending, write } = useWriting()
   const busy = sending || held
 
@@ -90,7 +126,7 @@ function Writing({
 
     void write(() => onWrite(body)).then((made) => {
       if (made) {
-        setBody('')
+        onBody('')
       }
     })
   }
@@ -103,7 +139,7 @@ function Writing({
         readOnly={busy}
         value={body}
         onChange={(event) => {
-          setBody(event.target.value)
+          onBody(event.target.value)
         }}
         {...(problem === null ? {} : { problem })}
       />
@@ -116,7 +152,15 @@ function Writing({
   )
 }
 
-function One({ inquiry, linked }: { readonly inquiry: Inquiry; readonly linked: boolean }) {
+function One({
+  inquiry,
+  linked,
+  begun,
+}: {
+  readonly inquiry: Inquiry
+  readonly linked: boolean
+  readonly begun: Begun
+}) {
   const { problem, busy, write } = useWriting()
   // Closed while an addition is on its way, the question would refuse it, and
   // the form with its text would be gone: one after the other, then.
@@ -157,11 +201,15 @@ function One({ inquiry, linked }: { readonly inquiry: Inquiry; readonly linked: 
           <Writing
             label={inquiry.mine ? 'Nachtrag' : 'Antwort'}
             action={inquiry.mine ? 'Nachtrag senden' : 'Antworten'}
+            body={begun.of(inquiry.id)}
+            onBody={(body) => {
+              begun.write(inquiry.id, body)
+            }}
             held={busy}
             onWrite={(body) => {
               setAdding(true)
 
-              return answerInquiry(inquiry.id, body).finally(() => {
+              return begun.during(answerInquiry(inquiry.id, body)).finally(() => {
                 setAdding(false)
               })
             }}
@@ -172,7 +220,7 @@ function One({ inquiry, linked }: { readonly inquiry: Inquiry; readonly linked: 
                 size="small"
                 disabled={busy || adding}
                 onClick={() => {
-                  void write(() => closeInquiry(inquiry.id))
+                  void write(() => begun.during(closeInquiry(inquiry.id)))
                 }}
               >
                 Als erledigt abschließen
@@ -208,6 +256,7 @@ export function InquiryPanel(props: InquiryPanelProps) {
 function QuestionsAbout({ subject, id, quiet = false }: InquiryPanelProps) {
   const may = useMay('inquiry.write')
   const [asking, setAsking] = useState(false)
+  const begun = useBegun()
   const asked = useQuery({
     queryKey: [...inquiriesKey, 'about', id],
     queryFn: () => inquiriesAbout(id),
@@ -249,11 +298,15 @@ function QuestionsAbout({ subject, id, quiet = false }: InquiryPanelProps) {
           <>
             <FromBefore asked={asked} />
             {asked.data?.map((inquiry) => (
-              <One key={inquiry.id} inquiry={inquiry} linked={false} />
+              <One key={inquiry.id} inquiry={inquiry} linked={false} begun={begun} />
             ))}
             <Writing
               label="Neue Rückfrage"
               action="Rückfrage stellen"
+              body={begun.of(another)}
+              onBody={(body) => {
+                begun.write(another, body)
+              }}
               onWrite={(body) => ask(subject, id, body)}
             />
           </>
@@ -266,14 +319,12 @@ function QuestionsAbout({ subject, id, quiet = false }: InquiryPanelProps) {
 export function InquiriesScreen() {
   const may = useMay('inquiry.write')
   const [show, setShow] = useState<'open' | 'all'>('open')
+  const begun = useBegun()
   const asked = useQuery({
     queryKey: [...inquiriesKey, show],
     queryFn: () => inquiries(show),
     enabled: may,
-    // The questions stay while the others are fetched, and with them an answer somebody began.
-    placeholderData: keepPreviousData,
   })
-  const shown = asked.isPlaceholderData ? (show === 'all' ? 'open' : 'all') : show
 
   return (
     <Screen>
@@ -284,6 +335,7 @@ export function InquiriesScreen() {
           may ? (
             <Button
               aria-pressed={show === 'all'}
+              disabled={begun.sending}
               onClick={() => {
                 setShow(show === 'all' ? 'open' : 'all')
               }}
@@ -306,17 +358,17 @@ export function InquiriesScreen() {
           <FromBefore asked={asked} />
           {asked.data.length === 0 ? (
             <Empty>
-              {shown === 'all'
+              {show === 'all'
                 ? 'Es gibt noch keine Rückfrage. Gestellt wird sie am Beleg.'
                 : 'Es ist keine Rückfrage offen.'}
             </Empty>
           ) : (
-            <Panel title={shown === 'all' ? 'Alle Rückfragen' : 'Offene Rückfragen'}>
+            <Panel title={show === 'all' ? 'Alle Rückfragen' : 'Offene Rückfragen'}>
               <div className="flex flex-col gap-3">
                 {asked.data.map((inquiry) => (
-                  <One key={inquiry.id} inquiry={inquiry} linked />
+                  <One key={inquiry.id} inquiry={inquiry} linked begun={begun} />
                 ))}
-                {shown === 'open' || asked.data.length < shownAtMost ? null : (
+                {show === 'open' || asked.data.length < shownAtMost ? null : (
                   <p className="m-0 text-[13px] text-ink-muted">
                     {`Gezeigt werden die letzten ${String(shownAtMost)}. Ältere stehen an ihrem Beleg.`}
                   </p>

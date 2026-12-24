@@ -130,6 +130,9 @@ async function balances(): Promise<Record<string, number>> {
   return Object.fromEntries(rows.map((row) => [row.account, Number(row.cents)]))
 }
 
+const planted = async (statement: string, values: unknown[]) =>
+  String((await admin.query<{ id: string }>(`${statement} returning id`, values)).rows[0]?.id)
+
 beforeAll(async () => {
   admin = await connect()
   await resetToMigrated()
@@ -151,9 +154,6 @@ beforeAll(async () => {
   app = built.createNestApplication()
   await app.init()
   await admin.query("insert into chart_choices (tenant_id, chart) values ($1, 'skr03')", [north.id])
-
-  const planted = async (statement: string, values: unknown[]) =>
-    String((await admin.query<{ id: string }>(`${statement} returning id`, values)).rows[0]?.id)
 
   supplier = await planted('insert into suppliers (tenant_id, name) values ($1, $2)', [
     north.id,
@@ -218,7 +218,17 @@ describe('an incoming invoice entered', () => {
   })
 
   it('says no more what its job is called once the customer of it is restricted (#326)', async () => {
-    const { id } = await entered({ positions: [part({ jobId: job })] })
+    const other = await planted(
+      "insert into customers (tenant_id, kind, name) values ($1, 'private', 'Familie Lang')",
+      [north.id],
+    )
+    const theirs = await planted(
+      "insert into jobs (tenant_id, customer_id, kind, designation) values ($1, $2, 'project', 'Wallbox Lang')",
+      [north.id, other],
+    )
+    const { id } = await entered({
+      positions: [part({ jobId: job }), part({ jobId: theirs, netCents: 5_000, taxCents: 950 })],
+    })
 
     await admin.query(
       `begin; set local app.user_id = 'test';
@@ -228,13 +238,21 @@ describe('an incoming invoice entered', () => {
     )
 
     try {
-      expect(await one(id)).toMatchObject({ positions: [{ jobId: job, jobDesignation: null }] })
+      expect(await one(id)).toMatchObject({
+        positions: [
+          { jobId: job, jobDesignation: null },
+          { jobId: theirs, jobDesignation: 'Wallbox Lang' },
+        ],
+      })
     } finally {
       await admin.query('delete from erasure_requests')
     }
 
     expect(await one(id)).toMatchObject({
-      positions: [{ jobId: job, jobDesignation: 'Zählerschrank erneuern' }],
+      positions: [
+        { jobId: job, jobDesignation: 'Zählerschrank erneuern' },
+        { jobId: theirs, jobDesignation: 'Wallbox Lang' },
+      ],
     })
   })
 
