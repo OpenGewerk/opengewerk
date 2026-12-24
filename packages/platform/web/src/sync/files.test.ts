@@ -2,13 +2,18 @@ import 'fake-indexeddb/auto'
 
 import { createHash } from 'node:crypto'
 
-import { fileNotChecked, syncRules } from '@opengewerk/platform-domain'
-import type { OperationId, RecordState } from '@opengewerk/platform-domain'
+import {
+  fileNotChecked,
+  fileSentAgainAfterDays,
+  syncRules,
+  unfiledFileDays,
+} from '@opengewerk/platform-domain'
+import type { Operation, OperationId, RecordState } from '@opengewerk/platform-domain'
 import { probePolicies } from '@opengewerk/platform-domain/testing'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { mostTransmittedOperations, SyncClient } from './client.js'
-import { openLocalStore } from './store.js'
+import { type LocalStore, openLocalStore } from './store.js'
 import { TestServer } from './test-server.js'
 import { RequestRefused } from './transport.js'
 
@@ -885,6 +890,413 @@ describe('a file made on the device', () => {
     // Sent once and not again: the next exchange has nothing left to upload.
     await client.synchronise()
     expect(server.log.filter((entry) => entry.startsWith('upload'))).toHaveLength(1)
+  })
+
+  describe('that was sent long ago and is named only now (opengewerk#1388)', () => {
+    const day = 24 * 60 * 60 * 1000
+    const start0 = Date.UTC(2026, 11, 1)
+
+    afterEach(() => {
+      vi.restoreAllMocks()
+    })
+
+    /** How often the photo went up. */
+    const uploads = () => server.log.filter((entry) => entry.startsWith('upload')).length
+
+    /** Sends a photo with nothing that names it, and names it after so many days. */
+    async function namedAfter(days: number) {
+      const clock = vi.spyOn(Date, 'now').mockReturnValue(start0)
+      const client = await start()
+      const { sha256, sizeBytes } = await client.keepFile(photo, 'image/jpeg')
+
+      await client.synchronise()
+      expect(uploads()).toBe(1)
+
+      clock.mockReturnValue(start0 + days * day)
+      await attach(client, sha256, sizeBytes)
+      await client.synchronise()
+      expect(client.status().pending).toBe(0)
+
+      return { client, clock, sha256, sizeBytes }
+    }
+
+    it('goes up again ahead of the record, before the server lets go of it', async () => {
+      expect(fileSentAgainAfterDays).toBeLessThan(unfiledFileDays)
+
+      const { client, sha256, sizeBytes } = await namedAfter(fileSentAgainAfterDays + 1)
+      const parcel = server.log.findIndex((entry) => entry.includes('parcels'))
+
+      expect(uploads()).toBe(2)
+      expect(server.log.lastIndexOf(`upload ${sha256.slice(0, 8)}`)).toBeLessThan(parcel)
+
+      // It counts as sent just now: naming it once more sends nothing.
+      await attach(client, sha256, sizeBytes)
+      await client.synchronise()
+      expect(uploads()).toBe(2)
+    })
+
+    it('goes up again ahead of a record made while another file was going up', async () => {
+      const clock = vi.spyOn(Date, 'now').mockReturnValue(start0)
+      const client = await start()
+      const old = await client.keepFile(photo, 'image/jpeg')
+
+      await client.synchronise()
+      clock.mockReturnValue(start0 + (fileSentAgainAfterDays + 1) * day)
+
+      const other = new TextEncoder().encode('another photo').buffer as ArrayBuffer
+      const upload = server.upload.bind(server)
+      let made = false
+
+      await client.keepFile(other, 'image/jpeg')
+      server.upload = async (sha256, bytes, mediaType) => {
+        await upload(sha256, bytes, mediaType)
+
+        // While it was going up: a record that names the file of long ago.
+        if (!made) {
+          made = true
+          await attach(client, old.sha256, old.sizeBytes)
+        }
+      }
+      await client.synchronise()
+
+      const parcel = server.log.findIndex((entry) => entry.includes('parcels'))
+
+      expect(client.status().pending).toBe(0)
+      expect(uploads()).toBe(3)
+      expect(server.log.lastIndexOf(`upload ${old.sha256.slice(0, 8)}`)).toBeLessThan(parcel)
+    })
+
+    /**
+     * A round with a file and its record made just now, stopped between the
+     * look for files sent long ago and the push, where `then` happens.
+     */
+    async function beforeThePush(
+      then: (
+        client: SyncClient,
+        old: { sha256: string; sizeBytes: number },
+        store: LocalStore,
+      ) => Promise<void>,
+    ) {
+      const clock = vi.spyOn(Date, 'now').mockReturnValue(start0)
+      const store = await openLocalStore(`files${String((counter += 1))}`)
+      const client = await SyncClient.start({
+        store,
+        transport: server,
+        writer: server,
+        rules,
+        deviceId: 'phone',
+        entities: ['notes', 'parcels'],
+        onSignedOut: () => {},
+      })
+      const old = await client.keepFile(photo, 'image/jpeg')
+
+      await client.synchronise()
+      clock.mockReturnValue(start0 + (fileSentAgainAfterDays + 1) * day)
+      server.offline = true
+
+      const other = new TextEncoder().encode('another photo').buffer as ArrayBuffer
+      const made = await client.keepFile(other, 'image/jpeg')
+
+      await attach(client, made.sha256, made.sizeBytes)
+      await client.synchronise()
+      server.offline = false
+
+      const sendAgain = store.sendAgain.bind(store)
+      let done = false
+
+      store.sendAgain = async (hashes, sentBefore) => {
+        const waiting = await sendAgain(hashes, sentBefore)
+
+        if (!done && server.uploaded.has(made.sha256)) {
+          done = true
+          await then(client, old, store)
+        }
+
+        return waiting
+      }
+      await client.synchronise()
+      expect(done).toBe(true)
+      expect(client.status().pending).toBe(0)
+
+      return { old }
+    }
+
+    it('goes up again ahead of a record made just before the push', async () => {
+      const { old } = await beforeThePush((client, { sha256, sizeBytes }) =>
+        attach(client, sha256, sizeBytes),
+      )
+      const naming = server
+        .operations()
+        .filter((operation) => operation.patches.some((patch) => patch.to === old.sha256))
+
+      expect(naming).toHaveLength(1)
+      expect(uploads()).toBe(3)
+      expect(server.log.lastIndexOf(`upload ${old.sha256.slice(0, 8)}`)).toBeLessThan(
+        server.log.findLastIndex((entry) => entry.includes('parcels')),
+      )
+    })
+
+    it('sends nothing that was let go of just before the push', async () => {
+      await beforeThePush(async (client, _old, store) => {
+        const parcel = (await store.readOutbox()).find(
+          (operation) => operation.entity === 'parcels',
+        )
+
+        if (parcel === undefined) {
+          throw new Error('No parcel waits.')
+        }
+
+        // Not awaited: it ends with a round of its own, after this one.
+        void client.discard(parcel.id)
+        await vi.waitFor(async () => {
+          expect(await store.readOutbox()).toHaveLength(1)
+          expect(client.status().pending).toBe(1)
+        })
+      })
+
+      expect(server.operations().map((operation) => operation.entity)).toEqual(['notes'])
+    })
+
+    it('goes up again when the clock was turned back past the time it was sent', async () => {
+      const clock = vi.spyOn(Date, 'now').mockReturnValue(start0)
+      const client = await start()
+      const kept = await client.keepFile(photo, 'image/jpeg')
+
+      await client.synchronise()
+      clock.mockReturnValue(start0 - day)
+      await attach(client, kept.sha256, kept.sizeBytes)
+      await client.synchronise()
+
+      expect(uploads()).toBe(2)
+    })
+
+    it('leaves nothing behind of when it was sent once it is dropped', async () => {
+      const store = await openLocalStore(`files${String((counter += 1))}`)
+      const sha256 = hashOf(photo)
+      const file = { sha256, bytes: photo, mediaType: 'image/jpeg' }
+
+      // From the server first, which never goes up, then dropped and made here.
+      await store.keepFile(file, false)
+      expect(await store.sendAgain([sha256], Date.now() + day)).toBe(0)
+      expect(await store.dropFile(sha256)).toBe(true)
+      expect(await store.readMeta(`sent:${sha256}`)).toBeNull()
+
+      await store.keepFile(file, true)
+      await store.fileSent(sha256)
+      expect(await store.readMeta(`sent:${sha256}`)).toBeTypeOf('number')
+      store.close()
+    })
+
+    it('takes the time it was sent along when another account takes the store over or leaves', async () => {
+      const name = `files${String((counter += 1))}`
+      const sha256 = hashOf(photo)
+      const file = { sha256, bytes: photo, mediaType: 'image/jpeg' }
+      const annas = await openLocalStore(name, 'anna')
+
+      await annas.keepFile(file, true)
+      await annas.fileSent(sha256)
+      annas.close()
+
+      const berts = await openLocalStore(name, 'bert')
+
+      expect(await berts.readFile(sha256)).toBeNull()
+      expect(await berts.readMeta(`sent:${sha256}`)).toBeNull()
+
+      // Sent, back on the list for a change of theirs, and gone with them.
+      await berts.keepFile(file, true)
+      await berts.fileSent(sha256)
+      expect(await berts.sendAgain([sha256], Date.now() + day)).toBe(1)
+      berts.close()
+
+      // A tab of the account signed in since, which `leave` asks for by name.
+      const carlas = await openLocalStore(name, 'carla')
+
+      expect(await carlas.readMeta(`sent:${sha256}`)).toBeTypeOf('number')
+      expect(await carlas.leave('bert', 'carla')).toBe(true)
+      expect(await carlas.readMeta(`sent:${sha256}`)).toBeNull()
+      carlas.close()
+    })
+
+    /**
+     * Sent, but the change that names it did not go before the next account
+     * signed in on the device: taken off here as well, it was gone on both
+     * sides once the server had let go of it.
+     */
+    it('stays for the change that names it while another account uses the store, and goes with it', async () => {
+      const name = `files${String((counter += 1))}`
+      const sha256 = hashOf(photo)
+      const naming = (id: string): Operation => ({
+        deviceId: 'phone',
+        id: id as Operation['id'],
+        entity: 'parcels',
+        recordId: `parcel-${id}`,
+        kind: 'create',
+        baseVersion: null,
+        recordedAt: new Date(start0),
+        patches: [{ field: 'sha256', from: null, to: sha256 }],
+      })
+      const annas = await openLocalStore(name, 'anna')
+
+      await annas.keepFile({ sha256, bytes: photo, mediaType: 'image/jpeg' }, true)
+      await annas.fileSent(sha256)
+      await annas.queue(naming('annas'))
+      annas.close()
+
+      const berts = await openLocalStore(name, 'bert')
+
+      await berts.queue(naming('berts'))
+      berts.close()
+
+      // Back again: the bytes are here, and go up again ahead of the change.
+      const back = await openLocalStore(name, 'anna')
+
+      expect((await back.readFile(sha256))?.bytes.byteLength).toBe(photo.byteLength)
+      expect(await back.sendAgain([sha256], Date.now() + day)).toBe(1)
+      await back.fileSent(sha256)
+      back.close()
+
+      // Anna signs out for good, and later Bert: it goes with the last who needs it.
+      const carlas = await openLocalStore(name, 'carla')
+
+      expect(await carlas.leave('anna', 'carla')).toBe(true)
+      expect(await carlas.readFile(sha256)).not.toBeNull()
+      // Still known as sent a moment ago, by Anna's session.
+      expect(await carlas.sendAgain([sha256], 0)).toBe(0)
+      expect(await carlas.leave('bert', 'carla')).toBe(true)
+      expect(await carlas.readFile(sha256)).toBeNull()
+      expect(await carlas.readMeta(`sent:${sha256}`)).toBeNull()
+      carlas.close()
+    })
+
+    /**
+     * The same bytes, wanted by both: Anna's change names them, and Bert
+     * looked at them. Taken with Anna's sign out, Bert's tab in the cellar had
+     * nothing to show.
+     */
+    it('stays for the account that fetched it when the one whose change names it signs out', async () => {
+      const sha256 = hashOf(photo)
+      const file = { sha256, bytes: photo, mediaType: 'image/jpeg' }
+      const left = async (name: string) => {
+        const annas = await openLocalStore(name, 'anna')
+
+        await annas.keepFile(file, true)
+        await annas.fileSent(sha256)
+        await annas.queue({
+          id: 'annas' as Operation['id'],
+          deviceId: 'phone',
+          entity: 'parcels',
+          recordId: 'parcel-anna',
+          kind: 'create',
+          baseVersion: null,
+          recordedAt: new Date(start0),
+          patches: [{ field: 'sha256', from: null, to: sha256 }],
+        })
+        annas.close()
+
+        const berts = await openLocalStore(name, 'bert')
+
+        await berts.keepFile(file, false)
+
+        return berts
+      }
+
+      const berts = await left(`files${String((counter += 1))}`)
+
+      expect(await berts.leave('anna', 'bert')).toBe(true)
+      expect(await berts.readFile(sha256)).not.toBeNull()
+      // Still as one from the server, which does not go up again.
+      expect(await berts.sendAgain([sha256], Date.now() + day)).toBe(0)
+      berts.close()
+
+      // With Bert gone from the device it is nobody's but Anna's again.
+      const name = `files${String((counter += 1))}`
+
+      ;(await left(name)).close()
+
+      const carlas = await openLocalStore(name, 'carla')
+
+      expect(await carlas.leave('anna', 'carla')).toBe(true)
+      expect(await carlas.readFile(sha256)).toBeNull()
+      carlas.close()
+    })
+
+    it('is waited for as well when another tab put it back on the list', async () => {
+      const clock = vi.spyOn(Date, 'now').mockReturnValue(start0)
+      const name = `files${String((counter += 1))}`
+      const store = await openLocalStore(name)
+      const otherTab = await openLocalStore(name)
+      const sha256 = hashOf(photo)
+
+      await store.keepFile({ sha256, bytes: photo, mediaType: 'image/jpeg' }, true)
+      await store.fileSent(sha256)
+      clock.mockReturnValue(start0 + 2 * day)
+
+      expect(await otherTab.sendAgain([sha256], start0 + day)).toBe(1)
+      expect(await store.sendAgain([sha256, hashOf(new ArrayBuffer(1))], start0 + day)).toBe(1)
+      expect(await store.countWaitingFiles()).toBe(1)
+      store.close()
+      otherTab.close()
+    })
+
+    it('does not go up again while the server still has it for certain', async () => {
+      await namedAfter(fileSentAgainAfterDays - 1)
+
+      expect(uploads()).toBe(1)
+    })
+
+    it('does not go up when it came from the server', async () => {
+      const clock = vi.spyOn(Date, 'now').mockReturnValue(start0)
+      const client = await start()
+
+      await client.rememberFile(hashOf(photo), photo, 'image/jpeg')
+      clock.mockReturnValue(start0 + 2 * unfiledFileDays * day)
+      await attach(client, hashOf(photo), photo.byteLength)
+      await client.synchronise()
+
+      expect(uploads()).toBe(0)
+      expect(client.status().pending).toBe(0)
+    })
+
+    it('goes up again when an earlier build sent it and kept no time', async () => {
+      const name = `files${String((counter += 1))}`
+      const store = await openLocalStore(name)
+
+      await store.keepFile({ sha256: hashOf(photo), bytes: photo, mediaType: 'image/jpeg' }, true)
+      // What a build before did when the server had it: off the list and nothing else.
+      await new Promise<void>((resolve, reject) => {
+        const opening = indexedDB.open(`opengewerk.${name}`)
+
+        opening.onerror = () => {
+          reject(new Error('The store did not open.'))
+        }
+        opening.onsuccess = () => {
+          const transaction = opening.result.transaction(['uploads'], 'readwrite')
+
+          transaction.objectStore('uploads').clear()
+          transaction.oncomplete = () => {
+            opening.result.close()
+            resolve()
+          }
+        }
+      })
+
+      const client = await SyncClient.start({
+        store,
+        transport: server,
+        writer: server,
+        rules,
+        deviceId: 'phone',
+        entities: ['notes', 'parcels'],
+        onSignedOut: () => {},
+      })
+
+      await client.synchronise()
+      expect(uploads()).toBe(0)
+
+      await attach(client, hashOf(photo), photo.byteLength)
+      await client.synchronise()
+      expect(uploads()).toBe(1)
+    })
   })
 
   it('is let go when the server refuses it, and the rest of the outbox still goes', async () => {

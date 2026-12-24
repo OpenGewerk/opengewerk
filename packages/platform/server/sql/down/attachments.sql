@@ -22,6 +22,8 @@ BEGIN
 	END LOOP;
 END
 $$;--> statement-breakpoint
+DROP FUNCTION IF EXISTS "take_unfiled_files"(uuid, text[]);--> statement-breakpoint
+DROP FUNCTION IF EXISTS "unfiled_files"(timestamp with time zone, text, integer);--> statement-breakpoint
 DROP FUNCTION IF EXISTS "purge_attachment"(uuid, text);--> statement-breakpoint
 DROP FUNCTION IF EXISTS "version_takes_its_files"();--> statement-breakpoint
 DROP FUNCTION IF EXISTS "file_named_by_a_value"(uuid, text);--> statement-breakpoint

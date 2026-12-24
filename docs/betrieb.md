@@ -688,6 +688,17 @@ abgebrochener Schreibvorgänge. Eine Sicherung, die eine solche Datei noch
 enthält, bringt sie beim Zurückspielen mit ihrer Zeile zurück; eine ohne Zeile
 geht am nächsten Tag wieder. Eine geschlossene Instanz räumt nicht auf.
 
+**Eine Datei, die hochgeladen und nie abgelegt wurde, geht nach 30 Tagen** (#1388).
+Das passiert, wenn jemand ein Formular nach dem Hochladen schließt, die Verbindung
+abbricht oder der Server den Datensatz ablehnt. Derselbe Lauf nimmt dann zuerst
+ihre Zeile und danach die Bytes, und das Änderungsprotokoll hält es fest. Gezählt
+wird ab dem letzten Hochladen, gleich von wem. Eine Datei, die ein Datensatz nennt,
+bleibt. Ist ihr Datensatz weg, geht sie mit dem nächsten Lauf, wenn das letzte
+Hochladen 30 Tage her ist, zum Beispiel ein ersetztes Logo, das in keinem Beleg
+steht. Ein Gerät, das länger offline war, schickt eine Datei nach 20 Tagen von
+selbst noch einmal, bevor es den Datensatz dazu überträgt. Der erste Lauf nach dem
+Update nimmt auch, was sich bis dahin angesammelt hat.
+
 **Die Sicherung meldet sich als Superuser an**, nicht als Eigentümer der
 Tabellen. Row-Level Security ist auf jeder Tabelle mit `FORCE` gesetzt und gilt
 damit auch für den Eigentümer; ein Dump unter dieser Rolle käme entweder mit
