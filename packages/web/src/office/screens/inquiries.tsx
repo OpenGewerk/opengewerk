@@ -1,7 +1,7 @@
 import { inquiryStateLabel, type InquirySubject, inquiryTextProblem } from '@opengewerk/domain'
 import { Button, Panel, Status, TextArea } from '@opengewerk/platform-web'
 import { Empty, PageHead, Screen } from '@opengewerk/platform-web/office'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { MessageCircleQuestionMark } from 'lucide-react'
 import { type FormEvent, useState } from 'react'
@@ -270,7 +270,10 @@ export function InquiriesScreen() {
     queryKey: [...inquiriesKey, show],
     queryFn: () => inquiries(show),
     enabled: may,
+    // The questions stay while the others are fetched, and with them an answer somebody began.
+    placeholderData: keepPreviousData,
   })
+  const shown = asked.isPlaceholderData ? (show === 'all' ? 'open' : 'all') : show
 
   return (
     <Screen>
@@ -303,17 +306,17 @@ export function InquiriesScreen() {
           <FromBefore asked={asked} />
           {asked.data.length === 0 ? (
             <Empty>
-              {show === 'all'
+              {shown === 'all'
                 ? 'Es gibt noch keine Rückfrage. Gestellt wird sie am Beleg.'
                 : 'Es ist keine Rückfrage offen.'}
             </Empty>
           ) : (
-            <Panel title={show === 'all' ? 'Alle Rückfragen' : 'Offene Rückfragen'}>
+            <Panel title={shown === 'all' ? 'Alle Rückfragen' : 'Offene Rückfragen'}>
               <div className="flex flex-col gap-3">
                 {asked.data.map((inquiry) => (
                   <One key={inquiry.id} inquiry={inquiry} linked />
                 ))}
-                {show === 'open' || asked.data.length < shownAtMost ? null : (
+                {shown === 'open' || asked.data.length < shownAtMost ? null : (
                   <p className="m-0 text-[13px] text-ink-muted">
                     {`Gezeigt werden die letzten ${String(shownAtMost)}. Ältere stehen an ihrem Beleg.`}
                   </p>

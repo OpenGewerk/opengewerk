@@ -279,6 +279,36 @@ describe('the questions in the office', () => {
   })
 })
 
+describe('an answer somebody began', () => {
+  it('stays while the questions already done are fetched as well', async () => {
+    signedInAs('office')
+    answers.set('/inquiries?show=all', [
+      question(),
+      question({ id: 'q-2', state: 'closed', askedBy: 'Kurt Kanzlei' }),
+    ])
+    open('/rueckfragen')
+    await userEvent.type(await screen.findByLabelText('Antwort'), 'Ein Zähler')
+    await userEvent.click(screen.getByRole('button', { name: 'Auch erledigte' }))
+    expect(await screen.findByRole('article', { name: /^Rückfrage von Kurt Kanzlei/ })).toBeTruthy()
+    expect(screen.getByRole('region', { name: 'Alle Rückfragen' })).toBeTruthy()
+
+    const one = within(screen.getByRole('article', { name: /^Rückfrage von Karla Kanzlei/ }))
+
+    expect(one.getByLabelText<HTMLTextAreaElement>('Antwort').value).toBe('Ein Zähler')
+  })
+
+  it('has a list that says what it shows until the other one is there', async () => {
+    signedInAs('office')
+    answers.set('/inquiries?show=open', [])
+    answers.set('/inquiries?show=all', [question({ state: 'closed' })])
+    open('/rueckfragen')
+    await screen.findByText('Es ist keine Rückfrage offen.')
+    await userEvent.click(screen.getByRole('button', { name: 'Auch erledigte' }))
+    expect(screen.queryByText(/^Es gibt noch keine Rückfrage/)).toBeNull()
+    expect(await screen.findByRole('article')).toBeTruthy()
+  })
+})
+
 describe('a question of a colleague in the office', () => {
   it('is answered like any other, and closed for them', async () => {
     signedInAs('office')
