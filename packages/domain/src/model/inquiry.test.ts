@@ -25,9 +25,13 @@ describe('a question about a document', () => {
 
 describe('the tax adviser', () => {
   it('only reads the books and asks, with a second factor, and is written down', () => {
-    const { permissions, secondFactor, logged } = roles.tax_adviser
+    const { permissions, secondFactor, logged, leads } = roles.tax_adviser
 
-    expect([secondFactor, logged]).toEqual([true, true])
+    expect({ secondFactor, logged, leads }).toEqual({
+      secondFactor: true,
+      logged: true,
+      leads: false,
+    })
     // These and no other: without the sync nothing of the business is put on
     // a computer that is not its own.
     expect([...permissions].sort()).toEqual([
