@@ -138,6 +138,14 @@ export const records: RecordWords = {
     document_signatures:
       'Die Unterschrift gilt nicht, weil sich der Bericht geändert hat, während unterschrieben ' +
       'wurde. Der Bericht ist wieder offen; bitte ansehen und noch einmal unterschreiben lassen.',
+    // Signed over what the appliance is no more: its limits are others by now,
+    // and the same facts would be refused again (opengewerk#1367).
+    form_records: (conflict) =>
+      conflict.fields.includes('applianceFacts')
+        ? 'Die Unterschrift gilt nicht, weil sich die Angaben des Geräts geändert haben, aus denen ' +
+          'die Grenzwerte entstehen. Das Protokoll ist noch ein Entwurf; bitte die Messwerte mit ' +
+          'den neuen Grenzwerten ansehen und noch einmal unterschreiben.'
+        : null,
   },
   otherWay: newDraft,
   manyInOne: {

@@ -607,6 +607,10 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   ein Konflikt offen ist, sagt es im Büro und auf der Baustelle und führt zur Entscheidung (#1367). Warum: Mit „Stand
   im System behalten“ ging der Rest der Änderung verloren, ohne dass es jemand las, und nach der Unterschrift lässt
   sich die Fassung vom Gerät nicht mehr übernehmen.
+- Hat jemand die Angaben eines Geräts berichtigt, während auf der Baustelle ohne Netz dessen Prüfung unterschrieben
+  wurde, sagt die Karte unter „Konflikte“ jetzt, dass die Messwerte mit den neuen Grenzwerten anzusehen sind und noch
+  einmal unterschrieben werden muss (#1367). Warum: „Fassung vom Gerät übernehmen“ schickte dieselben Angaben noch
+  einmal und führte in denselben Konflikt.
 - Die eigenen Angaben eines Berichts nehmen auf der Baustelle auf, was ein anderer inzwischen eingetragen hat (#1369).
   Warum: Wer den Bericht offen hatte und eine Angabe eintrug, schrieb die anderen so zurück, wie sie beim Öffnen
   standen.

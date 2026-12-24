@@ -321,6 +321,10 @@ describe('the fields of a report on site (#78)', () => {
     await waitFor(() => {
       expect(kept()).toEqual({ field_1: 'trocken', field_2: 25_000 })
     })
+    // To be read once the focus moved on, and gone with the next thing typed.
+    expect(screen.getByText(/^Inzwischen war anders eingetragen/)).toBeTruthy()
+    await user.type(screen.getByLabelText('Anfahrt in km'), '0')
+    expect(screen.queryByText(/^Inzwischen war anders eingetragen/)).toBeNull()
   })
 
   it('are filled in without a network, read before signing and signed with the report', async () => {

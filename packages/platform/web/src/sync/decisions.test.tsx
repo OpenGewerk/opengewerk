@@ -9,7 +9,7 @@ import type {
   SyncValue,
 } from '@opengewerk/platform-domain'
 import { probePolicies } from '@opengewerk/platform-domain/testing'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -364,6 +364,20 @@ describe('a conflict in the office', () => {
     expect(row(/Gewicht/)).toEqual(['2,5 kg', '2 kg', '2 kg'])
   })
 
+  it('shows of a record the server refused to make only what it names (opengewerk#1367)', async () => {
+    server.open = [
+      conflict({
+        fields: ['text'],
+        wanted: { text: 'Regal drei leeren', madeWith: 'Mozilla/5.0' },
+        seen: {},
+        found: {},
+      }),
+    ]
+    inOffice(await client())
+
+    expect(screen.getAllByRole('rowheader').map((cell) => cell.textContent)).toEqual(['Text'])
+  })
+
   it('shows the fields the server names where the device wanted nothing, and no deletion', async () => {
     server.open = [conflict({ wanted: {} })]
     inOffice(await client({ notes: [note] }))
@@ -443,6 +457,27 @@ describe('a conflict in the office', () => {
     expect((await screen.findByRole('alert')).textContent).toBe(
       'Die Entscheidung ließ sich nicht übertragen. Ohne Verbindung geht das nicht.',
     )
+  })
+
+  it('leaves the choice where the application asks what the conflict is about, and has no sentence', async () => {
+    const records = {
+      ...probeRecords,
+      settledElsewhere: {
+        notes: (asked: SyncConflict) =>
+          asked.fields.includes('weightGrams') ? 'Bitte neu wiegen.' : null,
+      },
+    }
+
+    server.open = [conflict({ fields: ['text'] })]
+    inOffice(await client({ notes: [note] }), probeApplication({ records }))
+    expect(screen.queryByText('Bitte neu wiegen.')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Fassung vom Gerät übernehmen' })).toBeTruthy()
+    cleanup()
+
+    server.open = [conflict({ fields: ['weightGrams'] })]
+    inOffice(await client({ notes: [note] }), probeApplication({ records }))
+    expect(screen.getByText('Bitte neu wiegen.')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Fassung vom Gerät übernehmen' })).toBeNull()
   })
 
   it('offers only to close a conflict the application says no version settles, in its sentence', async () => {
@@ -1050,6 +1085,18 @@ describe('a field that holds many answers at once (opengewerk#1367)', () => {
       screen.getByRole<HTMLButtonElement>('button', { name: 'Fassung vom Gerät übernehmen' })
         .disabled,
     ).toBe(true)
+  })
+
+  it('shows what only travels along where the conflict is about it', async () => {
+    server.open = [{ ...clashing, fields: ['weightGrams'], found: { weightGrams: 7 } }]
+    inOffice(
+      await client({ notes: [{ ...note, text: 'Farbe: rot; Größe: 3; Ort: hier' }] }),
+      listing(() => Promise.resolve(apart)),
+    )
+
+    await screen.findByRole('row', { name: /Gewicht/ })
+    expect(row(/Gewicht/)).toEqual(['0,005 kg', '0,007 kg', '0,004 kg'])
+    expect(screen.queryByText('Auf dem Gerät und im System steht inzwischen dasselbe.')).toBeNull()
   })
 
   it('says that both sides came to the same', async () => {

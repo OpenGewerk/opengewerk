@@ -181,8 +181,12 @@ export interface RecordWords {
   /**
    * Kinds of record whose conflict no choice of a version settles, with the
    * sentence that says what to do instead. The card offers only to close it.
+   * Where it hangs on what the conflict is about, the sentence is asked for
+   * each, and null leaves the choice (opengewerk#1367).
    */
-  readonly settledElsewhere: Readonly<Record<string, string>>
+  readonly settledElsewhere: Readonly<
+    Record<string, string | ((conflict: SyncConflict) => string | null)>
+  >
   /** Another way out of a conflict, where the application has one. */
   readonly otherWay?: ConflictWay
   /**
@@ -213,7 +217,7 @@ export interface RecordWords {
 /** A field that holds many answers at once, and what takes it apart. */
 export interface ManyInOne {
   readonly field: string
-  /** Fields that only travel with it, and say nothing to anybody on a card. */
+  /** Fields that only travel with it, and say nothing on a card that is not about them. */
   readonly along?: readonly string[]
   readonly load: () => Promise<TakeApart>
 }

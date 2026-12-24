@@ -232,7 +232,8 @@ function ConflictCard({
   const confirmed = client.confirmed(conflict.entity, conflict.recordId)
   const inSystem = (field: string): SyncValue | undefined =>
     Object.hasOwn(conflict.found, field) ? conflict.found[field] : confirmed?.[field]
-  const settled = words.settledElsewhere[conflict.entity]
+  const sentence = words.settledElsewhere[conflict.entity] ?? null
+  const settled = typeof sentence === 'function' ? sentence(conflict) : sentence
   const named = words.manyInOne?.[conflict.entity]
   const many = named && Object.hasOwn(conflict.wanted, named.field) ? named : null
   const takeApart = useTakeApart(many)
@@ -255,8 +256,11 @@ function ConflictCard({
             // with it where the state in the system stays (opengewerk#1367).
             [
               ...conflict.fields,
+              // Not of a record the server refused to make: there is nothing
+              // beside it, and the keys and marks of it would bury the reason.
               ...Object.keys(conflict.wanted).filter(
                 (field) =>
+                  known !== null &&
                   !conflict.fields.includes(field) &&
                   !sameValue(conflict.wanted[field], inSystem(field)),
               ),
@@ -269,7 +273,7 @@ function ConflictCard({
   // being put together they would take back what others entered since.
   const unread = takeApart === 'loading' || takeApart === 'failed'
   const rows = involved.flatMap((field): readonly Row[] => {
-    if (many?.along?.includes(field)) {
+    if (many?.along?.includes(field) && !conflict.fields.includes(field)) {
       return []
     }
 
