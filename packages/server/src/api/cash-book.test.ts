@@ -56,6 +56,7 @@ interface Line {
   readonly reversedBy: string | null
   readonly paymentId: string | null
   readonly customerId: string | null
+  readonly customerName: string | null
   readonly invoiceNumber: string | null
   readonly balanceCents: number
 }
@@ -411,7 +412,12 @@ describe('the cash book', () => {
       key: newId(),
     }
     const named = async () =>
-      (await book(of)).lines.map((item) => [item.kind, item.text, item.customerId])
+      (await book(of)).lines.map((item) => [
+        item.kind,
+        item.text,
+        item.customerId,
+        item.customerName,
+      ])
 
     await write(of, {
       kind: 'contribution',
@@ -426,8 +432,8 @@ describe('the cash book', () => {
     await write(of, { ...line, customerId: of.customerId.toUpperCase() })
     await write(of, { ...line, customerId: null }, 422)
     expect(await named()).toEqual([
-      ['contribution', 'Wechselgeld', null],
-      ['withdrawal', 'Rückgabe Pfand', of.customerId],
+      ['contribution', 'Wechselgeld', null, null],
+      ['withdrawal', 'Rückgabe Pfand', of.customerId, 'Familie Weber'],
     ])
 
     // A customer of another business, none at all, and a kind that names none.
@@ -445,8 +451,8 @@ describe('the cash book', () => {
     // stays, and no new one names him.
     await restrict(of)
     expect(await named()).toEqual([
-      ['contribution', 'Wechselgeld', null],
-      ['withdrawal', 'Rückgabe Pfand', null],
+      ['contribution', 'Wechselgeld', null, null],
+      ['withdrawal', 'Rückgabe Pfand', null, null],
     ])
 
     // In the same words as for one that is not there: who books learns of no request.

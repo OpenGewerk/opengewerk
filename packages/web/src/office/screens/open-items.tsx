@@ -28,6 +28,7 @@ import { Link } from '@tanstack/react-router'
 import { Check, Lock, Plus } from 'lucide-react'
 import { type FormEvent, useMemo, useState } from 'react'
 
+import { CustomerLink } from '../customer-link.js'
 import { useMay } from '../../app/queries.js'
 import { answeredNo, problemOf, sentenceFor, useMoneyRequest } from '../../app/money-request.js'
 import {
@@ -380,6 +381,11 @@ const note =
   'Schlussrechnung abzieht, fordert ihren Rest über die Schlussrechnung. Zahlt ein Kunde mehr, als offen ist, wird der ' +
   'Rest sein Guthaben: es wird mit einer späteren Rechnung verrechnet oder zurückgezahlt.'
 
+/** What a card is about, without a name where the server gives none: of a restricted customer (#326). */
+function titled(kind: string, row: { readonly customerName: string }): string {
+  return row.customerName === '' ? kind : `${kind}, ${row.customerName}`
+}
+
 /** The mark of a credit whose customer is restricted on a request for deletion (#1169). */
 function RestrictedMark() {
   return (
@@ -479,9 +485,7 @@ function ItemsTable({
     </Link>
   )
   const customerLink = (customerId: string, name: string) => (
-    <Link to={`/kunden/${customerId}`} className="text-ink no-underline">
-      {name}
-    </Link>
+    <CustomerLink id={customerId} name={name} />
   )
 
   return (
@@ -519,7 +523,7 @@ function ItemsTable({
         })),
         ...credits.map((credit) => ({
           key: credit.paymentId,
-          title: `Guthaben, ${credit.customerName}`,
+          title: titled('Guthaben', credit),
           sub: (
             <>
               {`aus der Zahlung vom ${date(credit.receivedOn)}`}
@@ -544,7 +548,7 @@ function ItemsTable({
         })),
         ...claims.map((claim) => ({
           key: claim.paymentId,
-          title: `Forderung, ${claim.customerName}`,
+          title: titled('Forderung', claim),
           sub: (
             <>
               {claimNote(claim)}

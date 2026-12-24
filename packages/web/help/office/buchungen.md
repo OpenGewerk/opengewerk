@@ -15,4 +15,4 @@ Hier stehen die Buchungen des Betriebs, Monat für Monat, jede mit ihren Zeilen 
 - Ein festgeschriebener Monat nimmt keine Buchung mehr an und öffnet sich nicht wieder. Eine spätere Korrektur geht in einen offenen Monat; ein Storno steht dabei am Tag der Buchung oder danach.
 - Von Hand gebucht wird nichts mit Umsatzsteuer und nichts auf Kasse, Forderungen oder Verbindlichkeiten. Das kommt aus Rechnungen, Eingangsrechnungen und dem Kassenbuch, damit die Voranmeldung stimmt.
 - Soll und Haben einer Buchung sind immer gleich. Die Nummer einer Buchung zählt je Jahr ab 1, ohne Lücke.
-- Das Journal sehen und bebuchen Inhaber und Buchhaltung.
+- Das Journal sehen und bebuchen Inhaber und Buchhaltung. Die Rolle Steuerberater sieht es nur.

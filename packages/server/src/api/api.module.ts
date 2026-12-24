@@ -71,7 +71,9 @@ import { IncomingInvoicesController } from './incoming-invoices.controller.js'
 import { IncomeStatementsController } from './income-statements.controller.js'
 import { MonthlyAnalysesController } from './monthly-analyses.controller.js'
 import { VatReturnsController } from './vat-returns.controller.js'
+import { AccessLogInterceptor } from '../books/access-log.js'
 import { BankController } from './bank.controller.js'
+import { AccessLogController, BooksController, InquiriesController } from './books.controller.js'
 import { PayrollController } from './payroll.controller.js'
 import { WagesController } from './wages.controller.js'
 import { ReceivedInvoicesController } from './received-invoices.controller.js'
@@ -419,6 +421,9 @@ export class ApiModule {
         WagesController,
         PayrollController,
         BankController,
+        BooksController,
+        InquiriesController,
+        AccessLogController,
         ...syncing.controllers,
         SettingsController,
         ReportFieldsController,
@@ -466,6 +471,8 @@ export class ApiModule {
         // which know the account, before the route writes anything.
         { provide: WriteLimits, useValue: options.writeLimits ?? new WriteLimits() },
         { provide: APP_INTERCEPTOR, useClass: WriteLimitInterceptor },
+        // What somebody from outside is shown is written down (#326), before it leaves.
+        { provide: APP_INTERCEPTOR, useClass: AccessLogInterceptor },
         // No answer says who changed a record last, from which device and
         // when; the change log keeps it for the owner.
         { provide: APP_INTERCEPTOR, useClass: StampInterceptor },

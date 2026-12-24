@@ -3131,6 +3131,17 @@ async function creditsOf(tx: TenantTransaction, customerId?: CustomerId): Promis
   })
 }
 
+/**
+ * The same without the names of customers restricted on a request for
+ * deletion, for whoever may not pay one back what the business owes him: that
+ * is what the name still stands there for (Art. 18 Abs. 2 DSGVO, #326).
+ */
+export function withoutRestrictedNames<
+  Row extends { readonly customerName: string; readonly restricted: boolean },
+>(rows: readonly Row[]): Row[] {
+  return rows.map((row) => (row.restricted ? { ...row, customerName: '' } : row))
+}
+
 /** One payment of a customer as the file of the customer lists it (#1165). */
 export interface CustomerPayment extends Credit {
   /** The day it was reversed, null while it stands. A reversed payment has no credit. */

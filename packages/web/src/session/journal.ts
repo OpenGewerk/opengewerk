@@ -23,6 +23,7 @@ export interface JournalEntryView {
   readonly text: string
   /** The customer an opening is about (#1291), as long as he is in the lists. */
   readonly customerId: string | null
+  readonly customerName: string | null
   /** The booking a reversal cancels. */
   readonly reverses: string | null
   /** The reversal that cancels this booking, in whichever month it stands. */

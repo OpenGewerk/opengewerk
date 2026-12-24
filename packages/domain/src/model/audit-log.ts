@@ -273,6 +273,9 @@ const titleFieldsByTable: Readonly<Record<string, readonly string[]>> = {
   person_work_states: ['state'],
   // A night away by its day (#347).
   nights_away: ['night_of'],
+  // A question about a document and what was written to it (#326), by their text.
+  inquiries: ['body'],
+  inquiry_answers: ['body'],
   // What goes to the payroll (#348), each by its month.
   payroll_settings: ['program'],
   payroll_people: ['personnel_number'],

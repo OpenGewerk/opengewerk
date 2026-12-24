@@ -991,6 +991,20 @@ export const auditTables: Readonly<Record<string, AuditTableWords>> = {
       personnel_number: 'Personalnummer',
     },
   },
+  inquiries: {
+    label: 'Rückfrage',
+    fields: {
+      document_id: 'Beleg',
+      incoming_invoice_id: 'Eingangsrechnung',
+      body: 'Text',
+      state: 'Stand',
+      created_by: 'Gestellt von',
+    },
+  },
+  inquiry_answers: {
+    label: 'Antwort auf eine Rückfrage',
+    fields: { inquiry_id: 'Rückfrage', body: 'Text', created_by: 'Geschrieben von' },
+  },
   nights_away: {
     label: 'Übernachtung auswärts',
     fields: {

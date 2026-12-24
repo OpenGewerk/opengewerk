@@ -193,6 +193,8 @@ describe('the tables', () => {
       'payroll_people',
       'overtime_payouts',
       'time_account_carries',
+      'inquiries',
+      'inquiry_answers',
       'payroll_exports',
       'payroll_lines',
       'bank_accounts',
@@ -393,6 +395,11 @@ describe('the tables', () => {
       name === 'overtime_payouts' ||
       // Where a time account stood (#1329), worked out on the server.
       name === 'time_account_carries' ||
+      // A question about a document and what somebody from outside was shown
+      // (#326), read and written at their routes.
+      name === 'inquiries' ||
+      name === 'inquiry_answers' ||
+      name === 'access_log' ||
       name === 'payroll_exports' ||
       name === 'payroll_lines' ||
       // The bank (#333), read and booked online by the bookkeeping.

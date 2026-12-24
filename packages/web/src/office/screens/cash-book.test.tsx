@@ -1,3 +1,4 @@
+import { roles } from '@opengewerk/domain'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { render, screen, waitFor, within } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
@@ -59,6 +60,7 @@ const line = {
   paymentId: null,
   noteId: null,
   customerId: null,
+  customerName: null,
   reverses: null,
   reversedBy: null,
   invoiceNumber: null,
@@ -156,7 +158,7 @@ const october: CashBookMonth = {
 function mount() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
 
-  render(
+  return render(
     <QueryClientProvider client={client}>
       <InRouter>
         <CashBookScreen />
@@ -300,6 +302,21 @@ describe('the cash book', () => {
         }) as HTMLButtonElement
       ).disabled,
     ).toBe(true)
+  })
+
+  it('leads to the job of a note for nobody who has no jobs (#326)', async () => {
+    signedInAs(roles.tax_adviser.permissions)
+
+    const { unmount } = mount()
+
+    expect(await screen.findByText(/bar erhalten am/)).toBeTruthy()
+    expect(screen.queryByRole('link', { name: /Auftrag|A-/ })).toBeNull()
+    unmount()
+    signedInAs()
+    mount()
+    expect((await screen.findByRole('link', { name: /Auftrag|A-/ })).getAttribute('href')).toBe(
+      '/auftraege/j-1',
+    )
   })
 
   it('offers every month back to the first of the book', async () => {
@@ -462,7 +479,9 @@ describe('the cash book', () => {
     serverSays('GET', '/cash-book?month=2026-10', {
       ...october,
       lines: october.lines.map((item) =>
-        item.kind === 'contribution' ? { ...item, customerId: 'c-1', text: 'Pfand' } : item,
+        item.kind === 'contribution'
+          ? { ...item, customerId: 'c-1', customerName: 'Weber, Familie', text: 'Pfand' }
+          : item,
       ),
     })
     serverSays('POST', '/cash-book', {}, 201)

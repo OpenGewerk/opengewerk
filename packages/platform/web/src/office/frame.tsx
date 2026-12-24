@@ -8,6 +8,7 @@ import { useHeadingFocus } from '../shell/heading-focus.js'
 import { EntrySuggestion } from '../shell/suggestion.js'
 import { useUpdateOnNavigation } from '../shell/update-hooks.js'
 import { SyncStatusBar } from '../sync/bar.js'
+import { useExchangeShown } from './exchanges.js'
 import { HelpDrawer } from './help.js'
 import type { HelpSource } from './help.js'
 import { Drawer, Sidebar } from './navigation.js'
@@ -103,6 +104,7 @@ export function OfficeFrame({
   const frame = useRef<HTMLDivElement>(null)
 
   useHeadingFocus(frame)
+  const exchanges = useExchangeShown()
   useUpdateOnNavigation()
 
   return (
@@ -135,13 +137,15 @@ export function OfficeFrame({
 
         {/* In the order of the board "Leisten im Büro": what cannot wait first,
             the offers last. */}
-        <SyncStatusBar
-          conflictsLink={(className) => (
-            <Link to="/konflikte" className={className}>
-              Ansehen
-            </Link>
-          )}
-        />
+        {exchanges ? (
+          <SyncStatusBar
+            conflictsLink={(className) => (
+              <Link to="/konflikte" className={className}>
+                Ansehen
+              </Link>
+            )}
+          />
+        ) : null}
         {strips}
         <EntrySuggestion here="office" />
 

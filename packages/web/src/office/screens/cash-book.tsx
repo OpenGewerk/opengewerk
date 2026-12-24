@@ -24,7 +24,6 @@ import { date, euros, parseEuros, today } from '@opengewerk/platform-web/format'
 import { Empty, PageHead, Screen } from '@opengewerk/platform-web/office'
 import { RequestRefused, text as textOf, useRecord } from '@opengewerk/platform-web/sync'
 import { type QueryClient, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Link } from '@tanstack/react-router'
 import { Check, Plus } from 'lucide-react'
 import { type FormEvent, useState } from 'react'
 
@@ -46,7 +45,8 @@ import {
 import { openItems } from '../../session/open-items.js'
 import { EarlierRequest } from '../earlier-request.js'
 import { Fact, Facts } from '../layout.js'
-import { NamedCustomerField, useCustomerNames } from '../named-customer.js'
+import { JobLink } from '../job-link.js'
+import { NamedCustomerField } from '../named-customer.js'
 import { UnansweredBookings } from '../unanswered-bookings.js'
 import { incomingChanged } from './incoming-invoices.js'
 import { openItemsKey, paymentsChanged } from './open-items.js'
@@ -347,9 +347,9 @@ function NoteRow({
           {` bar erhalten am ${noted(note)}, von ${author(note.createdBy)}`}
         </span>
         <span className="text-[13px] text-ink-faint">
-          <Link to={`/auftraege/${note.jobId}`} className="text-ink-faint">
+          <JobLink id={note.jobId} className="text-ink-faint">
             {job ? textOf(job, 'number') || 'Auftrag' : 'Auftrag'}
-          </Link>
+          </JobLink>
           {` ${job ? textOf(job, 'designation') : ''}${customer ? `, ${textOf(customer, 'name')}` : ''}`}
         </span>
       </span>
@@ -369,12 +369,12 @@ function NoteRow({
   )
 }
 
-function textOfLine(line: CashBookLine, customer: string | null): string {
+function textOfLine(line: CashBookLine): string {
   if (line.kind === 'reversal') {
     return line.text
   }
 
-  const parts = [line.invoiceNumber, line.supplierName, customer, line.text].filter(
+  const parts = [line.invoiceNumber, line.supplierName, line.customerName, line.text].filter(
     (part): part is string => part !== null && part !== '',
   )
 
@@ -426,8 +426,6 @@ function LinesTable({
   readonly mayWrite: boolean
   readonly onReverse: (line: CashBookLine) => void
 }) {
-  const nameOf = useCustomerNames()
-  const textOf = (line: CashBookLine) => textOfLine(line, nameOf(line.customerId ?? null))
   const reversible = (line: CashBookLine) =>
     mayWrite && line.kind !== 'reversal' && line.reversedBy === null
   const days = [
@@ -464,7 +462,7 @@ function LinesTable({
               title: `Nr. ${String(row.line.number)}, ${row.line.label}`,
               sub: (
                 <>
-                  {`${date(row.line.on)}${textOf(row.line) === '' ? '' : `, ${textOf(row.line)}`}`}
+                  {`${date(row.line.on)}${textOfLine(row.line) === '' ? '' : `, ${textOfLine(row.line)}`}`}
                   <span className="block">{`Bestand danach ${euros(row.line.balanceCents)}`}</span>
                   {row.line.reversedBy !== null ? (
                     <span className="mt-1 block">
@@ -540,7 +538,7 @@ function LinesTable({
             <LineRows
               key={row.line.id}
               line={row.line}
-              text={textOf(row.line)}
+              text={textOfLine(row.line)}
               closesDay={closesDay(index)}
               reversible={reversible(row.line)}
               onReverse={onReverse}

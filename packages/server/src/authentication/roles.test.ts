@@ -63,6 +63,11 @@ const people = {
   office: { email: 'buero@nord.example.de', name: 'Beate Büro', roles: ['office'] },
   technician: { email: 'monteur@nord.example.de', name: 'Max Monteur', roles: ['technician'] },
   bookkeeping: { email: 'buchhaltung@nord.example.de', name: 'Bernd Buch', roles: ['bookkeeping'] },
+  tax_adviser: {
+    email: 'kanzlei@steuer.example',
+    name: 'Karla Kanzlei',
+    roles: ['tax_adviser'],
+  },
   both: { email: 'beides@nord.example.de', name: 'Bodo Beides', roles: ['office', 'technician'] },
 } as const satisfies Record<string, { email: string; name: string; roles: readonly RoleKey[] }>
 
@@ -190,6 +195,7 @@ beforeAll(async () => {
 
   await setUpSecondFactor(people.owner.email)
   await setUpSecondFactor(people.bookkeeping.email)
+  await setUpSecondFactor(people.tax_adviser.email)
 })
 
 afterAll(async () => {
@@ -238,12 +244,12 @@ describe('what the shipped roles may do', () => {
   })
 
   /**
-   * The owner is the role that leads a business, and with bookkeeping one of
-   * the two that work only with a second factor (ADR 0006, #325); office and
-   * technician are neither. These are the two things about a role that are
+   * The owner is the role that leads a business, and with bookkeeping and the
+   * tax adviser one of the three that work only with a second factor (ADR
+   * 0006, #325, #326); office and technician are neither. These are the two things about a role that are
    * not rights, and they are in the rows as well.
    */
-  it('names the owner as the role that leads, and owner and bookkeeping with a second factor', async () => {
+  it('names the owner as the role that leads, and those of the books with a second factor', async () => {
     expect(
       (await rolesIn(north.id)).map(({ key, leads, secondFactor }) => ({
         key,
@@ -255,6 +261,7 @@ describe('what the shipped roles may do', () => {
       { key: 'office', leads: false, secondFactor: false },
       { key: 'technician', leads: false, secondFactor: false },
       { key: 'bookkeeping', leads: false, secondFactor: true },
+      { key: 'tax_adviser', leads: false, secondFactor: true },
     ])
   })
 })

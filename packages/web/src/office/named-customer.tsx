@@ -41,17 +41,3 @@ export function NamedCustomerField({
     />
   )
 }
-
-/** The name of a customer a text of the books is about, or null for none this device knows. */
-export function useCustomerNames(): (customerId: string | null) => string | null {
-  const customers = useRecords('customers')
-  const names = useMemo(
-    () =>
-      new Map(
-        customers.map((customer) => [String(customer['id']), String(customer['name'] ?? '')]),
-      ),
-    [customers],
-  )
-
-  return (customerId) => (customerId === null ? null : (names.get(customerId) ?? null))
-}

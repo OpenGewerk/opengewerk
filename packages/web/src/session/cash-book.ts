@@ -28,6 +28,7 @@ export interface CashBookLine {
   readonly supplierName: string | null
   /** The customer a line without an invoice is about (#1291), as long as he is in the lists. */
   readonly customerId: string | null
+  readonly customerName: string | null
   readonly reverses: string | null
   readonly reversedBy: string | null
   readonly invoiceNumber: string | null

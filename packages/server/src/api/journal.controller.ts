@@ -239,7 +239,9 @@ export class JournalController {
         text: entry.text,
         reverses: entry.reverses,
         // The customer an opening is about (#1291).
-        customerId: named.get(entry.id) ?? null,
+        customerId: named.get(entry.id)?.id ?? null,
+        // Said here: a device of the tax adviser holds no customers (#326).
+        customerName: named.get(entry.id)?.name ?? null,
         // In any month: a booking of January shows that February cancelled it.
         reversedBy: reversed.get(entry.id) ?? null,
         lines: entry.lines.map((line) => ({

@@ -45,6 +45,7 @@ import {
   standardText,
   type DunningLevel,
 } from '../dunning/dunning.js'
+import { customerRestricted } from '../privacy/customer-erasure.js'
 import { todayInGermany } from '../today.js'
 import { RequiresPermission } from './authorization.js'
 import { CurrentIdentity, type RequestIdentity } from './identity.js'
@@ -164,6 +165,16 @@ export class DunningController {
       if (
         document === undefined ||
         (document.kind !== 'dunning_notice' && document.kind !== 'dunning_cancellation')
+      ) {
+        throw new NotFoundException()
+      }
+
+      // Not out yet, it is a draft like any other: of the documents, and not
+      // for whoever only reads the books (#326). Nor is one that is out to a
+      // customer restricted since, whose name its text may hold.
+      if (
+        !isAllowed(identity, 'document.read') &&
+        (document.status === 'draft' || (await customerRestricted(tx, document.customerId)))
       ) {
         throw new NotFoundException()
       }

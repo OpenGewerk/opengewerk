@@ -14,6 +14,7 @@ import { todayInGermany } from '../today.js'
 import {
   admitPreviewUser,
   dateSampleYears,
+  plantInquiry,
   defaultPreviewDatabaseUrl,
   previewDatabaseUrl,
   previewIdentity,
@@ -135,6 +136,7 @@ describe('the sample data', () => {
 
     await plantSampleData(base, today)
     await dateSampleYears(admin, tenant.id)
+    await plantInquiry(admin, tenant.id)
   })
 
   afterAll(async () => {

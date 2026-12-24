@@ -15,6 +15,7 @@ import { probeApplication } from '../probe-application.js'
 import { entryChoiceKey } from '../shell/entry.js'
 import { Strip } from '../components/strip.js'
 import { standInWorker } from '../shell/test-updates.js'
+import type { SyncSnapshot } from '../sync/client.js'
 import { TestServer } from '../sync/test-server.js'
 import { RequestRefused } from '../sync/transport.js'
 import { OfficeFrame } from './frame.js'
@@ -417,6 +418,40 @@ describe('the navigation beside the screen', () => {
       true,
     ])
   })
+
+  it.each([
+    [['shelf.settings'], ['Einstellungen']],
+    // Known to be none, which is not the same as not known yet.
+    [[], []],
+  ])(
+    'says nothing of the exchange to a role with %j, unless something is left on the device',
+    async (rights, more) => {
+      signedIn(server, [aTenant({ rights })])
+
+      const guarded = probeApplication({
+        settings: probeApplication().settings.filter((entry) => entry.right !== undefined),
+      })
+      const { client } = await frame({}, { application: guarded })
+      const nav = await sidebar()
+
+      await waitFor(() => {
+        expect(entries(nav)).toEqual(['Regale *', 'Notizen', 'Briefe', ...more])
+      })
+      expect(screen.queryByText(/ohne Person/)).toBeNull()
+
+      // As a version from before the device recorded whose a change is left it.
+      act(() => {
+        ;(client as unknown as { publish: (change: Partial<SyncSnapshot>) => void }).publish({
+          unowned: {
+            operations: [{ id: 'op-1' }],
+            files: [],
+          } as unknown as SyncSnapshot['unowned'],
+        })
+      })
+      expect(entries(nav)).toEqual(['Regale *', 'Notizen', 'Briefe', 'Abgleich', ...more])
+      expect(screen.getByText(/Auf diesem Gerät wartet .* ohne Person\./)).toBeTruthy()
+    },
+  )
 
   it('lights an entry of the application at the foot on its own screen', async () => {
     await frame({ foot: ownFoot }, { at: '/verzeichnis' })
