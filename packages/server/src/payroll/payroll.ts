@@ -673,11 +673,11 @@ interface Worked {
  * day it began, and where two overlap the time is there once, as with everybody who
  * has a file. A file deleted since has it where the month went out with the person:
  * nobody makes another one for it. What was recorded only after the last handover
- * with them went out with none, and is named; an entry put right is as old as
- * the first one it stands for. That handover may be of a later month: they go
- * out one after the other, and each tells what changed in those before it, for
- * as long as a change is told at all. It need not have a line for this one:
- * the hours of somebody paid by the month are none.
+ * while it was there went out with none, and is named; an entry put right is as
+ * old as the first one it stands for. That handover may be of a later month: they
+ * go out one after the other, and each looks for what changed in those before it,
+ * for as long as a change is told at all. It need not have a line of the person:
+ * a late hour changes nothing for somebody paid by the month.
  *
  * What lay before the first day or after the last of a deleted file is not told
  * apart from it any more: both days are erased with the file, and that is meant.
@@ -707,13 +707,13 @@ async function timeWithoutFile(
                       and exists (select 1 from payroll_lines l
                                    where l.tenant_id = p.tenant_id and l.person_id = p.id
                                      and l.for_month = ${month})
-                      and exists (select 1 from payroll_lines l
-                                    join payroll_exports e on e.tenant_id = l.tenant_id and e.id = l.export_id
-                                   where l.tenant_id = p.tenant_id and l.person_id = p.id
+                      and exists (select 1 from payroll_exports e
+                                   where e.tenant_id = p.tenant_id and e.created_at <= p.deleted_at
                                      -- As \`stillTold\` has it, on the day it went out.
                                      and (e.month = ${month}
-                                          or (e.created_at at time zone 'Europe/Berlin')::date < ${month} + interval '1 year')
-                                     and l.change_sequence > (
+                                          or (e.month > ${month}
+                                              and (e.created_at at time zone 'Europe/Berlin')::date < ${month} + interval '1 year'))
+                                     and e.change_sequence > (
                                        with recursive first as (
                                          select t.corrects_entry_id, t.change_sequence
                                          union all

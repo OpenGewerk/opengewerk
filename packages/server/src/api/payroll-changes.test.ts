@@ -205,8 +205,8 @@ async function business(
         }
 
         await client.query(
-          'update people set joined_on = null, left_on = null, deleted_at = now() where id = $1',
-          [person],
+          'update people set joined_on = null, left_on = null, deleted_at = $2 where id = $1',
+          [person, new Date()],
         )
         // What went out has the time of the database, and here it is the one of the test.
         await client.query('update payroll_exports set created_at = $2 where tenant_id = $1', [
@@ -1572,6 +1572,41 @@ describe('the hours', () => {
       expect((await of.month('2026-10')).unfiled).toEqual(unfiled)
     },
   )
+
+  it('of a file deleted since went out with a handover that had nothing to tell of them', async () => {
+    const of = await business()
+    // Somebody else, who stays: the months go out for them.
+    const { rows } = await admin.query<{ id: string }>(
+      "insert into people (tenant_id, name) values ($1, 'Petra Prüfer') returning id",
+      [of.id],
+    )
+
+    await of.call('put', `/payroll/people/${rows[0]?.id ?? ''}`, 204, { personnelNumber: 1_002 })
+    await of.call('put', `/payroll/people/${of.person}`, 204, {
+      personnelNumber: 1_001,
+      salaried: true,
+    })
+    await of.worked('2026-09-08 08:00', '2026-09-08 16:00')
+    await admin.query("update people set left_on = '2026-09-30' where id = $1", [of.person])
+    await of.out('2026-09')
+    // Of somebody paid by the month a late hour changes nothing, and October says nothing of them.
+    await of.worked('2026-09-21 08:00', '2026-09-21 10:00')
+    await of.out('2026-10')
+    expect(
+      (
+        await admin.query(
+          "select 1 from payroll_lines l join payroll_exports e on e.id = l.export_id where l.person_id = $1 and e.month = '2026-10-01'",
+          [of.person],
+        )
+      ).rows,
+    ).toEqual([])
+    await of.fileGone()
+    expect((await of.month('2026-09')).unfiled).toEqual([])
+    // And without the file no handover looks for what comes then.
+    await of.worked('2026-09-22 08:00', '2026-09-22 11:00')
+    await of.out('2026-11')
+    expect((await of.month('2026-09')).unfiled).toEqual([{ name: 'Jonas Monteur', minutes: 180 }])
+  })
 
   it('of a file deleted since went out with their own month, however late that was', async () => {
     const of = await business()
