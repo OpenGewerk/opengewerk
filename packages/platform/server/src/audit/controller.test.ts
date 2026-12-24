@@ -35,6 +35,7 @@ import {
 } from '../authentication/probe-application.js'
 import { Database } from '../database/database.js'
 import { newId } from '../database/identifier.js'
+import { asSomebodyElse } from '../database/one-connection.js'
 import type { TenantTransaction } from '../database/database.js'
 import { memberships } from '../database/schema/memberships.js'
 import { invitations } from '../schema.js'
@@ -618,7 +619,7 @@ describe('the check of the chain', () => {
             answered += 1
 
             if (answered === 1) {
-              await shelf(north.id, 'mia', 'Zwischenregal')
+              await asSomebodyElse(() => shelf(north.id, 'mia', 'Zwischenregal'))
             }
 
             return result
@@ -1066,6 +1067,14 @@ describe('a record told apart by what it stands at', () => {
       at: { table: 'shelves', id: northShelves['other'] },
     })
     expect(found.titles[northShelves['other'] ?? '']?.title).toBe('Ersatzteile')
+
+    // Taken away since, the change before says both all the same.
+    await admin.query('delete from notes where id = $1', [id])
+
+    const since = await page('lea', '?person=mia&table=notes')
+
+    expect(since.changes.map((change) => change.recordId)).toEqual([id])
+    expect(since.titles[id]).toEqual(found.titles[id])
   })
 
   it('says nothing of the kind about a record of a table that names no such field', async () => {

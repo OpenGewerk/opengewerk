@@ -404,13 +404,12 @@ async function fileGone(tx: TenantTransaction, personId: string): Promise<boolea
 }
 
 /**
- * Whose rows can go before their year does (#347, #348): a night or a payout
- * taken out again, the lines of a month taken back. By table, the field with
- * the day it counts in.
+ * Whose rows can go before their year does (#347, #348): a night taken out
+ * again, the lines of a month taken back. By table, the field with the day it
+ * counts in. A payout taken back stays with nothing, as a record of its year.
  */
 const takenBack: Readonly<Record<string, string>> = {
   nights_away: 'night_of',
-  overtime_payouts: 'month',
   payroll_lines: 'for_month',
 }
 
@@ -923,12 +922,14 @@ export async function takePerson(
   }
 
   if (await keepsAYear(tx, person.personId)) {
+    // When it goes, and not when this began to wait: what went out until then had the file
+    // still, which the payroll asks for the times of the years kept (`timeWithoutFile`).
     touched.push(
       await taken(
         tx,
         'people',
         sql`update people
-               set joined_on = null, left_on = null, deleted_at = coalesce(deleted_at, now()),
+               set joined_on = null, left_on = null, deleted_at = coalesce(deleted_at, clock_timestamp()),
                    updated_at = now()
              where id = ${person.personId} returning id`,
       ),

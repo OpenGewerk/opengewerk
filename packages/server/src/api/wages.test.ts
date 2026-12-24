@@ -3,7 +3,7 @@ import { Test } from '@nestjs/testing'
 import { Database, newId } from '@opengewerk/platform-server'
 import type { Pool } from 'pg'
 import request from 'supertest'
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { applicationDatabaseUrl, connect, resetToMigrated } from '../database/test-database.js'
 import { ApiModule } from './api.module.js'
@@ -16,16 +16,17 @@ import { as, testIdentities as identities } from './test-identity.js'
  * sees the people of another. What a supplement is, the tests in `domain` hold.
  */
 
-const north = { id: newId<'tenant'>(), name: 'Elektro Nord GmbH' }
 const south = { id: newId<'tenant'>(), name: 'Elektro Süd GmbH' }
-const owner = as(north.id, 'owner')
-const office = as(north.id, 'office')
-const technician = as(north.id, 'technician')
 const elsewhere = as(south.id, 'owner')
 
 let admin: Pool
 let database: Database
 let app: INestApplication
+// A business of its own for every test, which says and records itself what it needs.
+let north: { readonly id: ReturnType<typeof newId<'tenant'>> }
+let owner: string
+let office: string
+let technician: string
 let jonas: string
 let foreign: string
 let job: string
@@ -94,6 +95,10 @@ async function recorded(
     await client.query('commit')
 
     return String(rows[0]?.id)
+  } catch (error) {
+    await client.query('rollback')
+
+    throw error
   } finally {
     client.release()
   }
@@ -125,12 +130,7 @@ beforeAll(async () => {
   vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-09T10:00:00Z') })
   admin = await connect()
   await resetToMigrated()
-  await admin.query('insert into tenants (id, name) values ($1, $2), ($3, $4)', [
-    north.id,
-    north.name,
-    south.id,
-    south.name,
-  ])
+  await admin.query('insert into tenants (id, name) values ($1, $2)', [south.id, south.name])
   await admin.query(
     `insert into auth_users (id, name, email) values
        ('test', 'Petra Prüfer', 'petra@example.de'),
@@ -139,9 +139,8 @@ beforeAll(async () => {
   )
   await admin.query(
     `insert into memberships (tenant_id, user_id, roles) values
-       ($1, 'test', '{owner}'), ($1, 'jonas', '{technician}'),
-       ($2, 'test', '{owner}'), ($2, 'frida', '{technician}')`,
-    [north.id, south.id],
+       ($1, 'test', '{owner}'), ($1, 'frida', '{technician}')`,
+    [south.id],
   )
   database = Database.connect(applicationDatabaseUrl())
 
@@ -151,13 +150,26 @@ beforeAll(async () => {
 
   app = built.createNestApplication()
   await app.init()
-  jonas = await planted(
-    "insert into people (tenant_id, name, user_id) values ($1, 'Jonas Monteur', 'jonas')",
-    [north.id],
-  )
   foreign = await planted(
     "insert into people (tenant_id, name, user_id) values ($1, 'Frida Fremd', 'frida')",
     [south.id],
+  )
+})
+
+beforeEach(async () => {
+  north = { id: newId<'tenant'>() }
+  owner = as(north.id, 'owner')
+  office = as(north.id, 'office')
+  technician = as(north.id, 'technician')
+  await admin.query("insert into tenants (id, name) values ($1, 'Elektro Nord GmbH')", [north.id])
+  await admin.query(
+    `insert into memberships (tenant_id, user_id, roles) values
+       ($1, 'test', '{owner}'), ($1, 'jonas', '{technician}')`,
+    [north.id],
+  )
+  jonas = await planted(
+    "insert into people (tenant_id, name, user_id) values ($1, 'Jonas Monteur', 'jonas')",
+    [north.id],
   )
 
   const customer = await planted(
@@ -224,8 +236,23 @@ describe('the wages of a month', () => {
     expect((await month('2026-09')).person).toMatchObject({ workMinutes: 120, supplements: [] })
   })
 
+  it('count time once that two entries have, for the hours and for the supplements', async () => {
+    await set('wage.sunday_basis_points', 5_000)
+    await recorded('jonas', '2026-10-04 08:00', '2026-10-04 12:00')
+    await recorded('jonas', '2026-10-04 10:00', '2026-10-04 11:00', { kind: 'travel' })
+    expect((await month('2026-10')).person).toMatchObject({
+      workMinutes: 180,
+      travelMinutes: 60,
+      supplements: [{ kind: 'sunday', minutes: 240 }],
+    })
+  })
+
   it('count the entry that corrects another, and the emergency call by its job', async () => {
+    await set('wage.sunday_basis_points', 5_000)
+    await set('wage.holiday_basis_points', 12_500)
     await set('wage.emergency_basis_points', 3_000)
+    // One that nothing corrects.
+    await recorded('jonas', '2026-10-03 08:00', '2026-10-03 12:00')
 
     const wrong = await recorded('jonas', '2026-10-11 08:00', '2026-10-11 16:00')
 
@@ -237,7 +264,7 @@ describe('the wages of a month', () => {
     await recorded('jonas', '2026-08-17 08:00', '2026-08-17 12:00', { corrects: misplaced })
     await recorded('jonas', '2026-10-13 08:00', '2026-10-13 09:30', { jobId: emergency })
     expect((await month('2026-10')).person?.supplements).toMatchObject([
-      { kind: 'sunday', minutes: 120 },
+      { kind: 'sunday', minutes: 60 },
       { kind: 'holiday', minutes: 240 },
       { kind: 'emergency', minutes: 90, taxFreeBasisPoints: 0 },
     ])
@@ -333,6 +360,40 @@ describe('the wages of a month', () => {
     }
   })
 
+  it('have what the last day of somebody left to the month after, and nobody else who is gone', async () => {
+    const inMay = async () => (await month('2026-05')).person
+
+    await set('wage.holiday_basis_points', 12_500)
+    await admin.query("update people set left_on = '2026-04-30' where id = $1", [jonas])
+    // Gone with April, and nothing of it is in May.
+    expect(await inMay()).toBeUndefined()
+
+    // Into the first of May, a holiday: the hours after midnight are none of April.
+    await recorded('jonas', '2026-04-30 20:00', '2026-05-01 02:00')
+    expect((await month('2026-04')).person).toMatchObject({ workMinutes: 360, supplements: [] })
+    expect(await inMay()).toMatchObject({
+      workMinutes: 0,
+      supplements: [{ kind: 'high_holiday', minutes: 120 }],
+      daysAway: [],
+    })
+    // Gone the day before that shift, it was not for the business any more.
+    await admin.query("update people set left_on = '2026-04-29' where id = $1", [jonas])
+    expect(await inMay()).toBeUndefined()
+
+    // The way home from the last night away is a day of May, too.
+    await admin.query("update people set left_on = '2026-03-31' where id = $1", [jonas])
+    await call('put', `/wages/people/${jonas}/nights/2026-03-31`, 204)
+    expect((await month('2026-04')).person).toMatchObject({
+      workMinutes: 0,
+      supplements: [],
+      daysAway: [{ on: '2026-04-01', allowanceCents: 1_400 }],
+    })
+    expect(await inMay()).toBeUndefined()
+
+    await call('delete', `/wages/people/${jonas}/nights/2026-03-31`, 204)
+    await admin.query('update people set left_on = null where id = $1', [jonas])
+  })
+
   it('wait for the deletion of a file, and leave no night behind it', async () => {
     const client = await admin.connect()
     const pid = (await client.query<{ pid: number }>('select pg_backend_pid() as pid')).rows[0]?.pid
@@ -359,7 +420,12 @@ describe('the wages of a month', () => {
       // Its failure is awaited below.
       night.catch(() => undefined)
 
-      while (!answered && (await waiting()) === 0) {
+      // Counted, as the clock stands: waiting for something else it would never come here.
+      for (let tries = 0; !answered && (await waiting()) === 0; tries += 1) {
+        if (tries === 200) {
+          throw new Error('The night waits, but not for the deletion.')
+        }
+
         await new Promise((resolve) => setTimeout(resolve, 20))
       }
 
@@ -451,6 +517,7 @@ describe('a holiday', () => {
     const holiday = async () =>
       (await month('2026-01')).person?.supplements.find((each) => each.kind === 'holiday')?.minutes
 
+    await set('wage.holiday_basis_points', 12_500)
     // Epiphany is a holiday in Baden-Württemberg, where the business is, and none in Hesse.
     await recorded('jonas', '2026-01-06 08:00', '2026-01-06 12:00', { jobId: await at('60311') })
     expect(await holiday()).toBeUndefined()
@@ -465,6 +532,8 @@ describe('a holiday', () => {
         .filter((each) => ['sunday', 'holiday'].includes(String(each.kind)))
         .map((each) => [each.kind, each.taxFreeBasisPoints, each.minutes])
 
+    await set('wage.sunday_basis_points', 5_000)
+    await set('wage.holiday_basis_points', 12_500)
     await recorded('jonas', '2026-12-06 08:00', '2026-12-06 12:00', { jobId: await at('60311') })
     expect(await sunday()).toEqual([['sunday', 5_000, 240]])
     await recorded('jonas', '2026-12-13 08:00', '2026-12-13 12:00', { jobId: null })
@@ -527,6 +596,21 @@ describe('a holiday', () => {
       abroad: false,
     })
     expect(await first()).toMatchObject({ stay: 'edge', abroad: false, allowanceCents: 1_400 })
+
+    // However long that is: still in Basel two months after the last entry.
+    const april = Array.from({ length: 30 }, (_, n) => `2027-04-${String(n + 1).padStart(2, '0')}`)
+
+    for (const night of ['2027-03-03', ...april]) {
+      await call('put', `/wages/people/${jonas}/nights/${night}`, 204)
+    }
+
+    expect((await month('2027-05')).person?.daysAway).toMatchObject([
+      { on: '2027-05-01', stay: 'edge', abroad: true, allowanceCents: 0 },
+    ])
+
+    for (const night of april) {
+      await call('delete', `/wages/people/${jonas}/nights/${night}`, 204)
+    }
 
     for (const night of nights) {
       await call('delete', `/wages/people/${jonas}/nights/${night}`, 204)
@@ -617,8 +701,7 @@ describe('a holiday', () => {
       ).map((each) => [each.on, each.limited])
 
     // Each shift counts for the day with its greater part, the one after midnight.
-    // On the 1st a journey back from the nights of February is there as well.
-    expect((await limited('2026-03')).filter(([on]) => on !== '2026-03-01')).toEqual(
+    expect(await limited('2026-03')).toEqual(
       ['03', '05', '10', '12', '17', '19', '24', '26', '31'].map((day) => [
         `2026-03-${day}`,
         false,
@@ -667,7 +750,8 @@ describe('a holiday', () => {
         .filter((each) => ['holiday', 'high_holiday'].includes(String(each.kind)))
         .map((each) => [each.kind, each.minutes])
 
-    // From noon to four, paid from two on; the night of Christmas Day stands there already.
+    await set('wage.holiday_basis_points', 12_500)
+    // From noon to four, paid from two on.
     await set('wage.eves', 1, '2026-12-24')
     await recorded('jonas', '2026-12-24 12:00', '2026-12-24 16:00')
     expect(await eves('2026-12')).toEqual([['high_holiday', 120]])
@@ -677,6 +761,8 @@ describe('a holiday', () => {
       await recorded('jonas', `${on} 12:00`, `${on} 16:00`)
     }
 
+    // Christmas itself is paid all the same.
+    await recorded('jonas', '2027-12-25 22:00', '2027-12-26 02:00')
     expect(await eves('2027-12')).toEqual([['high_holiday', 240]])
     await set('wage.eves', 1, '2027-12-25')
     expect(await eves('2027-12')).toEqual([
@@ -696,7 +782,8 @@ describe('who may', () => {
     })
 
     await call('get', '/wages/2026-10', 403, {}, technician)
-    await call('get', '/wages/2026-10', 200, {}, reader)
+    await recorded('jonas', '2026-10-05 08:00', '2026-10-05 10:00')
+    expect((await month('2026-10', reader)).person).toMatchObject({ workMinutes: 120 })
     await call('put', `/wages/people/${jonas}/nights/2026-11-20`, 403, {}, reader)
     await call('delete', `/wages/people/${jonas}/nights/2026-11-20`, 403, {}, technician)
     await call('delete', `/wages/people/${jonas}/nights/2026-11-20`, 403, {}, reader)

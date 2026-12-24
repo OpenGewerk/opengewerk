@@ -50,6 +50,7 @@ const open: PayrollMonth = {
       balanceMinutes: 270,
       balanceNowMinutes: 270,
       payoutMinutes: 0,
+      payoutVersion: 0,
       lines: [
         line('work', { minutes: 9_600 }),
         line('vacation', { on: '2026-11-05', minutes: 480, halfDays: 2 }),
@@ -75,6 +76,7 @@ const setup: PayrollSetup = {
     clientNumber: null,
     wageTypes: { work: 440 },
   },
+  settingsVersion: 4,
   people: [
     {
       personId: 'p-1',
@@ -82,6 +84,7 @@ const setup: PayrollSetup = {
       personnelNumber: null,
       salaried: false,
       businessIsFirstWorkplace: true,
+      version: 2,
     },
   ],
 }
@@ -173,6 +176,27 @@ describe('what a month tells the payroll', () => {
     expect(payrollTexts(person?.corrections[0]?.lines ?? [], true)).toEqual([
       'Arbeitszeit −8:00 Std.',
       'Krankheit +1 Tag, +8:00 Std.',
+    ])
+  })
+
+  it('names a holiday nobody agreed hours for, beside one with hours', () => {
+    const holiday = {
+      kind: 'public_holiday',
+      on: '2026-10-03',
+      basisPoints: null,
+      taxFreeBasisPoints: null,
+      minutes: 0,
+      halfDays: 2,
+      cents: 0,
+      count: 1,
+    } as const
+    const paid = { ...holiday, on: '2026-10-31', minutes: 480 }
+
+    expect(payrollTexts([paid])).toEqual(['Feiertag, frei 8:00 Std.'])
+    expect(payrollTexts([holiday])).toEqual(['Feiertag, frei 1 Tag ohne Stunden'])
+    expect(payrollTexts([holiday, paid])).toEqual(['Feiertag, frei 8:00 Std., 1 Tag ohne Stunden'])
+    expect(payrollTexts([{ ...holiday, halfDays: -2, count: -1 }], true)).toEqual([
+      'Feiertag, frei −1 Tag ohne Stunden',
     ])
   })
 
@@ -271,9 +295,16 @@ describe('what a month tells the payroll', () => {
     answers.set('/wages/2026-11', { month: '2026-11', policySet: true, state: 'DE-BW', people: [] })
     shown(<WagesScreen />)
     await screen.findByText(/Noch keine Mitarbeiterakte/)
-    expect(
-      (await screen.findByRole<HTMLButtonElement>('button', { name: 'Monat übergeben' })).disabled,
-    ).toBe(false)
+
+    const user = userEvent.setup()
+
+    await user.click(await screen.findByRole('button', { name: 'Monat übergeben' }))
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Übergeben' }))
+    await waitFor(() => {
+      expect(sent().map((call) => [call.method, call.path, call.body])).toEqual([
+        ['POST', '/payroll/months/2026-11/export', { version: 'v-1' }],
+      ])
+    })
   })
 
   it('waits for what is missing, and says where it is entered', async () => {
@@ -393,7 +424,7 @@ describe('overtime', () => {
     // Read anew after it is kept, the month shows what was paid out.
     answers.set('/payroll/months/2026-11', {
       ...open,
-      people: open.people.map((each) => ({ ...each, payoutMinutes: 270 })),
+      people: open.people.map((each) => ({ ...each, payoutMinutes: 270, payoutVersion: 1 })),
     })
     await user.clear(field)
     await user.type(field, '4:30')
@@ -413,8 +444,8 @@ describe('overtime', () => {
     await user.click(screen.getByRole('button', { name: 'Übernehmen' }))
     await waitFor(() => {
       expect(sent().map((call) => [call.path, call.body])).toEqual([
-        ['/payroll/months/2026-11/people/p-1/payout', { minutes: 270, seen: 0 }],
-        ['/payroll/months/2026-11/people/p-1/payout', { minutes: 0, seen: 270 }],
+        ['/payroll/months/2026-11/people/p-1/payout', { minutes: 270, seen: 0, exportedAt: null }],
+        ['/payroll/months/2026-11/people/p-1/payout', { minutes: 0, seen: 1, exportedAt: null }],
       ])
     })
     await waitFor(() => {
@@ -501,7 +532,7 @@ describe('overtime', () => {
 
     answers.set('/payroll/months/2026-11', {
       ...open,
-      people: open.people.map((each) => ({ ...each, payoutMinutes: minutes })),
+      people: open.people.map((each) => ({ ...each, payoutMinutes: minutes, payoutVersion: 1 })),
     })
     lost = true
     await enter('4:30')
@@ -510,8 +541,8 @@ describe('overtime', () => {
     lost = false
     await enter('5:00')
     expect(sent().map((call) => call.body)).toEqual([
-      { minutes: 270, seen: 0 },
-      { minutes: 300, seen: minutes },
+      { minutes: 270, seen: 0, exportedAt: null },
+      { minutes: 300, seen: 1, exportedAt: null },
     ])
   })
 
@@ -602,6 +633,26 @@ describe('overtime', () => {
     })
 
     it.each([
+      ['stands as taken back', { payoutMinutes: 0 }, false],
+      // The month names everybody something is paid out to.
+      ['left nothing the month would name the person for', null, false],
+      ['stands as it was', {}, true],
+    ])('says nothing of one taken back once it %s', async (_, person, says) => {
+      november({ payoutMinutes: 90 })
+      shown(<PayrollPanel month="2026-11" />)
+      await screen.findByDisplayValue('1:30')
+      november(person === null ? null : { payoutMinutes: 90, ...person })
+      lost = true
+      await enter('0')
+      await waitFor(() => {
+        const field = screen.queryByLabelText('Überstunden von Jonas Monteur auszahlen')
+
+        expect(field === null || !(field as HTMLInputElement).disabled).toBe(true)
+      })
+      expect(screen.queryByRole('alert') !== null).toBe(says)
+    })
+
+    it.each([
       ['nothing is left on the account', { balanceMinutes: 0 }, {}],
       ['the month takes nothing more', {}, { blocked: 'Erst geht der Oktober hinaus.' }],
       ['the month does not name the person any more', null, {}],
@@ -641,7 +692,7 @@ describe('overtime', () => {
     answers.set('/payroll/months/2026-11', {
       ...open,
       exported: { at: '2026-12-02T09:00:00Z', last: false, payable: true, files: [] },
-      people: open.people.map((each) => ({ ...each, payoutMinutes: 90 })),
+      people: open.people.map((each) => ({ ...each, payoutMinutes: 90, payoutVersion: 3 })),
     })
     shown(<PayrollPanel month="2026-11" />)
 
@@ -653,7 +704,10 @@ describe('overtime', () => {
     await user.click(screen.getByRole('button', { name: 'Übernehmen' }))
     await waitFor(() => {
       expect(sent().map((call) => [call.path, call.body])).toEqual([
-        ['/payroll/months/2026-11/people/p-1/payout', { minutes: 60, seen: 90 }],
+        [
+          '/payroll/months/2026-11/people/p-1/payout',
+          { minutes: 60, seen: 3, exportedAt: '2026-12-02T09:00:00Z' },
+        ],
       ])
     })
   })
@@ -661,7 +715,12 @@ describe('overtime', () => {
   it('can still be taken back of somebody who has no account of time any more', async () => {
     answers.set('/payroll/months/2026-11', {
       ...open,
-      people: open.people.map((each) => ({ ...each, balanceMinutes: null, payoutMinutes: 90 })),
+      people: open.people.map((each) => ({
+        ...each,
+        balanceMinutes: null,
+        payoutMinutes: 90,
+        payoutVersion: 3,
+      })),
     })
     shown(<PayrollPanel month="2026-11" />)
 
@@ -671,7 +730,7 @@ describe('overtime', () => {
     expect(screen.getByText(/Ein Zeitkonto gibt es hier nicht mehr/)).toBeTruthy()
     await user.click(screen.getByRole('button', { name: 'Übernehmen' }))
     await waitFor(() => {
-      expect(sent().map((call) => call.body)).toEqual([{ minutes: 0, seen: 90 }])
+      expect(sent().map((call) => call.body)).toEqual([{ minutes: 0, seen: 3, exportedAt: null }])
     })
   })
 
@@ -752,7 +811,7 @@ describe('overtime', () => {
   it('names the payout it showed, so that one set meanwhile is not set over', async () => {
     answers.set('/payroll/months/2026-11', {
       ...open,
-      people: open.people.map((each) => ({ ...each, payoutMinutes: 90 })),
+      people: open.people.map((each) => ({ ...each, payoutMinutes: 90, payoutVersion: 3 })),
     })
     shown(<PayrollPanel month="2026-11" />)
 
@@ -763,19 +822,19 @@ describe('overtime', () => {
     await user.type(field, '2')
     await user.click(screen.getByRole('button', { name: 'Übernehmen' }))
     await waitFor(() => {
-      expect(sent().map((call) => call.body)).toEqual([{ minutes: 120, seen: 90 }])
+      expect(sent().map((call) => call.body)).toEqual([{ minutes: 120, seen: 3, exportedAt: null }])
     })
   })
 
   it('shows one set meanwhile instead of what is typed, and goes by it from then on', async () => {
-    const set = (payoutMinutes: number) => {
+    const set = (payoutMinutes: number, payoutVersion: number) => {
       answers.set('/payroll/months/2026-11', {
         ...open,
-        people: open.people.map((each) => ({ ...each, payoutMinutes })),
+        people: open.people.map((each) => ({ ...each, payoutMinutes, payoutVersion })),
       })
     }
 
-    set(90)
+    set(90, 1)
     shown(<PayrollPanel month="2026-11" />)
 
     const user = userEvent.setup()
@@ -784,7 +843,7 @@ describe('overtime', () => {
     await user.clear(field)
     await user.type(field, '2')
     // Read anew, as on the way back to the window.
-    set(45)
+    set(45, 2)
     await act(() => client.invalidateQueries())
     await waitFor(() => {
       expect(field).toHaveProperty('value', '0:45')
@@ -793,7 +852,95 @@ describe('overtime', () => {
     await user.type(field, '3')
     await user.click(screen.getByRole('button', { name: 'Übernehmen' }))
     await waitFor(() => {
-      expect(sent().map((call) => call.body)).toEqual([{ minutes: 180, seen: 45 }])
+      expect(sent().map((call) => call.body)).toEqual([{ minutes: 180, seen: 2, exportedAt: null }])
+    })
+  })
+
+  it('shows what stands also where it was set and set back meanwhile', async () => {
+    const stands = (payoutVersion: number) => {
+      answers.set('/payroll/months/2026-11', {
+        ...open,
+        people: open.people.map((each) => ({ ...each, payoutMinutes: 90, payoutVersion })),
+      })
+    }
+
+    stands(3)
+    shown(<PayrollPanel month="2026-11" />)
+
+    const user = userEvent.setup()
+    const field = await screen.findByLabelText('Überstunden von Jonas Monteur auszahlen')
+    const enter = async (text: string) => {
+      await user.clear(field)
+      await user.type(field, text)
+      await user.click(screen.getByRole('button', { name: 'Übernehmen' }))
+    }
+
+    // What nobody could read is gone with the field, and with it what was said of it.
+    await enter('viel')
+    expect((await screen.findByRole('alert')).textContent).toContain('Bitte Stunden eintragen')
+    stands(5)
+    await act(() => client.invalidateQueries())
+    await waitFor(() => {
+      expect(field).toHaveProperty('value', '1:30')
+    })
+    expect(screen.queryByRole('alert')).toBeNull()
+    // Kept, and set back by somebody else before the month is read anew.
+    stands(7)
+    await enter('4')
+    await waitFor(() => {
+      expect(field).toHaveProperty('disabled', false)
+    })
+    expect(field).toHaveProperty('value', '1:30')
+    expect(sent().map((call) => call.body)).toEqual([{ minutes: 240, seen: 5, exportedAt: null }])
+  })
+
+  it('drops what was typed into a month handed over meanwhile, which it was not meant for', async () => {
+    const people = open.people.map((each) => ({ ...each, payoutMinutes: 90, payoutVersion: 3 }))
+
+    answers.set('/payroll/months/2026-11', { ...open, people })
+    shown(<PayrollPanel month="2026-11" />)
+
+    const user = userEvent.setup()
+    const field = await screen.findByLabelText('Überstunden von Jonas Monteur auszahlen')
+
+    await user.clear(field)
+    await user.type(field, 'zwei')
+    await user.click(screen.getByRole('button', { name: 'Übernehmen' }))
+    expect((await screen.findByRole('alert')).textContent).toContain('Bitte Stunden eintragen')
+    // Handed over by somebody else, and read anew here: nothing else about the payout changed.
+    answers.set('/payroll/months/2026-11', {
+      ...open,
+      exported: { at: '2026-12-02T09:00:00Z', last: false, payable: true, files: [] },
+      people,
+    })
+    await act(() => client.invalidateQueries())
+    await waitFor(() => {
+      expect(field).toHaveProperty('value', '1:30')
+    })
+    // What was wrong with it is gone with it.
+    expect(screen.queryByRole('alert')).toBeNull()
+    // Taken back and handed over anew, it is another one again.
+    await user.clear(field)
+    await user.type(field, 'drei')
+    await user.click(screen.getByRole('button', { name: 'Übernehmen' }))
+    await screen.findByRole('alert')
+    answers.set('/payroll/months/2026-11', {
+      ...open,
+      exported: { at: '2026-12-03T09:00:00Z', last: false, payable: true, files: [] },
+      people,
+    })
+    await act(() => client.invalidateQueries())
+    await waitFor(() => {
+      expect(field).toHaveProperty('value', '1:30')
+    })
+    expect(screen.queryByRole('alert')).toBeNull()
+    await user.clear(field)
+    await user.type(field, '3')
+    await user.click(screen.getByRole('button', { name: 'Übernehmen' }))
+    await waitFor(() => {
+      expect(sent().map((call) => call.body)).toEqual([
+        { minutes: 180, seen: 3, exportedAt: '2026-12-03T09:00:00Z' },
+      ])
     })
   })
 })
@@ -814,7 +961,6 @@ describe('the numbers of the payroll program', () => {
     await user.type(client, '17')
     await user.type(form.getByLabelText('Urlaub'), '450')
     await user.clear(form.getByLabelText('Arbeitszeit'))
-    await user.click(form.getByRole('button', { name: 'Speichern' }))
 
     const kept = {
       program: 'lodas',
@@ -823,17 +969,19 @@ describe('the numbers of the payroll program', () => {
       wageTypes: { vacation: 450 },
     }
 
+    // Written once more, which the next change goes by.
+    answers.set('/payroll/settings', { ...setup, settings: kept, settingsVersion: 5 })
+    await user.click(form.getByRole('button', { name: 'Speichern' }))
     await waitFor(() => {
       expect(sent().map((call) => [call.path, call.body])).toEqual([
-        ['/payroll/settings', { ...kept, seen: setup.settings }],
+        ['/payroll/settings', { ...kept, seen: 4 }],
       ])
     })
-    // Whatever was kept last is what the next change goes by.
     await form.findByRole('status')
     await user.type(form.getByLabelText('Urlaub'), '1')
     await user.click(form.getByRole('button', { name: 'Speichern' }))
     await waitFor(() => {
-      expect(sent()[1]?.body).toEqual({ ...kept, wageTypes: { vacation: 4_501 }, seen: kept })
+      expect(sent()[1]?.body).toEqual({ ...kept, wageTypes: { vacation: 4_501 }, seen: 5 })
     })
   })
 
@@ -852,6 +1000,16 @@ describe('the numbers of the payroll program', () => {
       }).checked,
     ).toBe(true)
     await user.click(row.getByRole('checkbox', { name: 'Erste Tätigkeitsstätte ist der Betrieb' }))
+
+    const kept = { personnelNumber: 1_001, salaried: true, businessIsFirstWorkplace: false }
+
+    // Written once more, which the next change goes by.
+    answers.set('/payroll/settings', {
+      ...setup,
+      people: setup.people.map((each) =>
+        each.personId === 'p-1' ? { ...each, ...kept, version: 3 } : each,
+      ),
+    })
     await user.click(row.getByRole('button', { name: 'Speichern' }))
     expect((await row.findByRole('status')).textContent).toBe('Gespeichert.')
     // Only what was changed, now and after: what somebody else set meanwhile stays.
@@ -860,11 +1018,8 @@ describe('the numbers of the payroll program', () => {
     await user.click(row.getByRole('button', { name: 'Speichern' }))
     await waitFor(() => {
       expect(sent().map((call) => [call.path, call.body])).toEqual([
-        [
-          '/payroll/people/p-1',
-          { personnelNumber: 1_001, salaried: true, businessIsFirstWorkplace: false },
-        ],
-        ['/payroll/people/p-1', { salaried: false }],
+        ['/payroll/people/p-1', { ...kept, seen: 2 }],
+        ['/payroll/people/p-1', { salaried: false, seen: 3 }],
       ])
     })
   })
@@ -887,7 +1042,10 @@ describe('the numbers of the payroll program', () => {
     expect(row.queryByRole('alert')).toBeNull()
     await user.click(row.getByRole('button', { name: 'Speichern' }))
     expect((await row.findByRole('status')).textContent).toBe('Gespeichert.')
-    expect(sent().map((call) => call.body)).toEqual([{ salaried: true }, { salaried: false }])
+    expect(sent().map((call) => call.body)).toEqual([
+      { salaried: true, seen: 2 },
+      { salaried: false, seen: 2 },
+    ])
   })
 
   it('of a person stay emptied where the answer to it got lost', async () => {
@@ -906,7 +1064,10 @@ describe('the numbers of the payroll program', () => {
     await row.findByRole('alert')
     lost = false
     // It never arrived, and somebody else changed the pay meanwhile.
-    answers.set('/payroll/settings', { ...setup, people: [{ ...person, salaried: true }] })
+    answers.set('/payroll/settings', {
+      ...setup,
+      people: [{ ...person, salaried: true, version: 3 }],
+    })
     await act(() => client.invalidateQueries())
     await waitFor(() => {
       expect(
@@ -917,8 +1078,8 @@ describe('the numbers of the payroll program', () => {
     await user.click(row.getByRole('button', { name: 'Speichern' }))
     await row.findByRole('status')
     expect(sent().map((call) => call.body)).toEqual([
-      { personnelNumber: null },
-      { personnelNumber: null },
+      { personnelNumber: null, seen: 2 },
+      { personnelNumber: null, seen: 3 },
     ])
   })
 
@@ -942,9 +1103,11 @@ describe('the numbers of the payroll program', () => {
     await user.type(row.getByLabelText('Personalnummer'), '1001')
     answers.set('/payroll/settings', {
       settings: now,
+      settingsVersion: 6,
       people: [
         {
           ...setup.people[0],
+          version: 9,
           personnelNumber: 7,
           salaried: true,
           businessIsFirstWorkplace: false,
@@ -966,7 +1129,7 @@ describe('the numbers of the payroll program', () => {
     // Saved over what is there now, with the changes made here alone.
     await user.click(row.getByRole('button', { name: 'Speichern' }))
     await waitFor(() => {
-      expect(sent().map((call) => call.body)).toEqual([{ personnelNumber: 1_001 }])
+      expect(sent().map((call) => call.body)).toEqual([{ personnelNumber: 1_001, seen: 9 }])
     })
     await user.click(screen.getAllByRole('button', { name: 'Speichern' })[0] as HTMLElement)
     await waitFor(() => {
@@ -974,7 +1137,7 @@ describe('the numbers of the payroll program', () => {
         ...now,
         adviserNumber: 4_711,
         wageTypes: { work: 1_440, vacation: 450 },
-        seen: now,
+        seen: 6,
       })
     })
   })
@@ -1028,6 +1191,7 @@ describe('the numbers of the payroll program', () => {
     lost = true
     answers.set('/payroll/settings', {
       settings: { ...setup.settings, ...(form === 0 && { adviserNumber: 4_711 }) },
+      settingsVersion: form === 0 ? 5 : 4,
       people: setup.people.map((each) => ({
         ...each,
         ...(form === 1 && { personnelNumber: 4_711 }),
@@ -1059,15 +1223,20 @@ describe('the numbers of the payroll program', () => {
     const row = within(await screen.findByRole('form', { name: 'Jonas Monteur' }))
     const number = row.getByLabelText<HTMLInputElement>('Personalnummer')
     const adviser = screen.getByLabelText<HTMLInputElement>('Beraternummer')
-    const says = async (personnelNumber: number, adviserNumber: number) => {
+    const says = async (
+      personnelNumber: number,
+      adviserNumber: number,
+      settingsVersion: number,
+    ) => {
       answers.set('/payroll/settings', {
         settings: { program: 'lodas', adviserNumber, clientNumber: null, wageTypes: {} },
+        settingsVersion,
         people: [{ ...setup.people[0], personnelNumber }],
       })
       await act(() => client.invalidateQueries())
     }
 
-    await says(1_001, 4_711)
+    await says(1_001, 4_711, 5)
     await waitFor(() => {
       expect(number.value).toBe('1001')
     })
@@ -1076,7 +1245,7 @@ describe('the numbers of the payroll program', () => {
     await user.clear(adviser)
     await user.type(adviser, ' 04711')
     // Somebody else gives others, and these are no changes made here.
-    await says(2_002, 30_000)
+    await says(2_002, 30_000, 6)
     await waitFor(() => {
       expect(number.value).toBe('2002')
     })
@@ -1105,18 +1274,19 @@ describe('the numbers of the payroll program', () => {
     answers.set('/payroll/settings', {
       ...setup,
       settings: theirs,
+      settingsVersion: 5,
       people: setup.people.map((each) => ({ ...each, personnelNumber: 99 })),
     })
     await act(() => client.invalidateQueries())
+    answer()
     await waitFor(() => {
       expect(screen.getByLabelText<HTMLInputElement>('Mandantennummer').value).toBe('17')
       expect(row.getByLabelText<HTMLInputElement>('Personalnummer').value).toBe('99')
     })
-    answer()
     await row.findByRole('status')
     await save()
     await waitFor(() => {
-      expect(sent()[2]?.body).toMatchObject({ clientNumber: 17, seen: theirs })
+      expect(sent()[2]?.body).toMatchObject({ clientNumber: 17, seen: 5 })
     })
     // The number is theirs, and not one entered here.
     await user.click(row.getByRole('checkbox', { name: /^Erste Tätigkeitsstätte/ }))
@@ -1126,6 +1296,57 @@ describe('the numbers of the payroll program', () => {
       expect(sent()).toHaveLength(4)
     })
   })
+
+  it.each([
+    ['after the answer', false],
+    ['before the answer', true],
+  ])(
+    'show what stands where somebody else took back what is saved here, read %s',
+    async (_, early) => {
+      let answer = () => {}
+
+      held = new Promise((resolve) => {
+        answer = resolve
+      })
+      shown(<PayrollSettingsScreen />)
+
+      const user = userEvent.setup()
+      const adviser = await screen.findByLabelText<HTMLInputElement>('Beraternummer')
+      const row = within(screen.getByRole('form', { name: 'Jonas Monteur' }))
+      const number = row.getByLabelText<HTMLInputElement>('Personalnummer')
+
+      await user.clear(adviser)
+      await user.type(adviser, '4711')
+      await user.click(screen.getAllByRole('button', { name: 'Speichern' })[0] as HTMLElement)
+      await user.type(number, '1001')
+      await user.click(row.getByRole('button', { name: 'Speichern' }))
+      // Both read as before, and were written twice since. Somebody new shows that it was read.
+      answers.set('/payroll/settings', {
+        ...setup,
+        settingsVersion: 6,
+        people: setup.people.flatMap((each) => [
+          { ...each, version: 3 },
+          { ...each, personId: 'p-9', name: 'Mira Neu' },
+        ]),
+      })
+
+      if (early) {
+        await act(() => client.invalidateQueries())
+        await screen.findByRole('form', { name: 'Mira Neu' })
+      }
+
+      answer()
+      await waitFor(() => {
+        expect(adviser.value).toBe('28547')
+        expect(number.value).toBe('')
+      })
+      await user.type(screen.getByLabelText('Urlaub'), '450')
+      await user.click(screen.getAllByRole('button', { name: 'Speichern' })[0] as HTMLElement)
+      await waitFor(() => {
+        expect(sent()[2]?.body).toMatchObject({ adviserNumber: 28_547, seen: 6 })
+      })
+    },
+  )
 
   it.each([
     ['a refusal', 'outrun'],
@@ -1141,7 +1362,7 @@ describe('the numbers of the payroll program', () => {
 
     await user.type(await screen.findByLabelText('Urlaub'), '450')
     // Somebody else entered the number of the client before.
-    answers.set('/payroll/settings', { ...setup, settings: now })
+    answers.set('/payroll/settings', { ...setup, settings: now, settingsVersion: 5 })
     lost = how === 'lost'
     outrun = how === 'outrun'
     await save()
@@ -1156,7 +1377,7 @@ describe('the numbers of the payroll program', () => {
       expect(sent()[1]?.body).toEqual({
         ...now,
         wageTypes: { work: 440, vacation: 450 },
-        seen: now,
+        seen: 5,
       })
     })
   })

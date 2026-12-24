@@ -33,17 +33,17 @@ afterAll(async () => {
 
 /** Whether the table is still there after the rollback, in a transaction thrown away. */
 async function tableAfter(
-  there: 'nothing' | 'a payout' | 'a month that went out',
+  there: 'nothing' | 'a payout' | 'a payout taken back' | 'a month that went out',
 ): Promise<boolean> {
   const client = await admin.connect()
 
   try {
     await client.query('begin')
 
-    if (there === 'a payout') {
+    if (there === 'a payout' || there === 'a payout taken back') {
       await client.query(
-        "insert into overtime_payouts (tenant_id, person_id, month, minutes) values ($1, $2, '2026-11-01', 60)",
-        [tenant, person],
+        "insert into overtime_payouts (tenant_id, person_id, month, minutes) values ($1, $2, '2026-11-01', $3)",
+        [tenant, person, there === 'a payout' ? 60 : 0],
       )
     }
 
@@ -71,8 +71,9 @@ async function tableAfter(
 }
 
 describe('the rollback of the payroll', () => {
-  it('takes the tables where no month went out', async () => {
+  it('takes the tables where no month went out, and nothing is paid out any more', async () => {
     expect(await tableAfter('nothing')).toBe(false)
+    expect(await tableAfter('a payout taken back')).toBe(false)
   })
 
   it.each(['a payout', 'a month that went out'] as const)(

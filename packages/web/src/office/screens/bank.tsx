@@ -10,12 +10,14 @@ import {
 } from '@opengewerk/platform-web'
 import { date, euros } from '@opengewerk/platform-web/format'
 import { Empty, NoteBox, PageHead, Screen } from '@opengewerk/platform-web/office'
+import { accountTurn, stillTurn } from '@opengewerk/platform-web/sync'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { Check, Plus } from 'lucide-react'
 import { type FormEvent, useRef, useState } from 'react'
 
 import { useMay } from '../../app/queries.js'
+import { uncheckedFiles } from '../../app/unchecked-files.js'
 import {
   bank,
   bankKey,
@@ -75,19 +77,31 @@ const linkText = {
   entry: 'Buchung',
 } as const
 
+const whatOf = (row: BankTransactionRow): string =>
+  `${row.partnerName ?? 'Ohne Namen'}, ${euros(row.amountCents)} am ${date(row.bookedOn)}`
+
 export function BankScreen() {
   const mayRead = useMay('journal.read')
   const mayWrite = useMay('journal.write')
+  const mayPay = useMay('payment.write')
+  const readsCustomers = useMay('payment.read')
+  const readsSuppliers = useMay('incoming_invoice.read')
   const queries = useQueryClient()
   const chooser = useRef<HTMLInputElement>(null)
   const [show, setShow] = useState<'open' | 'all'>('open')
   const [page, setPage] = useState(0)
   const [reading, setReading] = useState(false)
   const [told, setTold] = useState<readonly string[]>([])
+  /** What the server last refused, and at which transaction. */
+  const [refused, setRefused] = useState<{ readonly id: string; readonly text: string } | null>(
+    null,
+  )
   const asked = useQuery({
     queryKey: [...bankKey, show, page],
     queryFn: () => bank(show, page),
     enabled: mayRead,
+    // Payments, the journal and the cash book change it from many a screen: read afresh with each visit.
+    staleTime: 0,
   })
   const view = mayRead && !missing(asked) ? asked.data : undefined
 
@@ -96,6 +110,7 @@ export function BankScreen() {
     setTold([])
 
     const said: string[] = []
+    const turn = accountTurn()
 
     for (const file of files) {
       try {
@@ -106,6 +121,13 @@ export function BankScreen() {
         )
       } catch (error) {
         said.push(`„${file.name}“: ${sentenceOf(error)}`)
+      }
+
+      // Another tenant or another account since: the files after it belong to the one before.
+      if (!stillTurn(turn)) {
+        setReading(false)
+
+        return
       }
     }
 
@@ -120,8 +142,9 @@ export function BankScreen() {
     (view === undefined ? 0 : show === 'open' ? view.openTotal : view.total) / bankPageSize,
   )
 
-  // The last one of the last page is booked: what is left is on the page before.
-  if (view !== undefined && page > 0 && page >= pages) {
+  // The last one of the last page is booked: what is left is on the page before. Not
+  // while it is read: what was kept of an empty page knows nothing of what came since.
+  if (view !== undefined && !asked.isFetching && page > 0 && page >= pages) {
     setPage(Math.max(0, pages - 1))
   }
 
@@ -165,6 +188,9 @@ export function BankScreen() {
           ) : null
         }
       />
+      {mayWrite && view?.scanned === false ? (
+        <p className="m-0 text-[13px] leading-[1.4] text-ink-muted">{uncheckedFiles}</p>
+      ) : null}
       {told.length === 0 ? null : (
         <NoteBox tone="neutral">
           <span role="status">{told.join(' ')}</span>
@@ -208,14 +234,22 @@ export function BankScreen() {
                 onClick={() => {
                   setShow(which)
                   setPage(0)
+                  setRefused(null)
                 }}
               >
                 {label}
               </Button>
             ))}
           </div>
+          {/* Booked by somebody else meanwhile, it is gone from the list and cannot say so itself. */}
+          {refused === null || view.transactions.some((each) => each.id === refused.id) ? null : (
+            <Problem text={refused.text} />
+          )}
           {view.transactions.length === 0 ? (
-            <Empty>Alles gebucht. Offen ist kein Umsatz mehr.</Empty>
+            // Empty behind the first page is only what was kept of it, until it is read.
+            <Empty>
+              {page > 0 ? 'Wird geladen.' : 'Alles gebucht. Offen ist kein Umsatz mehr.'}
+            </Empty>
           ) : (
             <Panel title="Umsätze">
               <ul className="m-0 flex list-none flex-col p-0">
@@ -229,7 +263,19 @@ export function BankScreen() {
                         : null
                     }
                     mayBook={mayWrite && view.chart !== null}
+                    mayPay={{
+                      customers: mayPay && readsCustomers,
+                      suppliers: mayPay && readsSuppliers,
+                    }}
                     chargesAccount={view.chargesAccount}
+                    transitAccount={view.transitAccount}
+                    onRefused={(refusal) => {
+                      setRefused(
+                        refusal === null
+                          ? null
+                          : { id: row.id, text: `${whatOf(row)}: ${refusal}` },
+                      )
+                    }}
                   />
                 ))}
               </ul>
@@ -242,6 +288,7 @@ export function BankScreen() {
                 disabled={page === 0}
                 onClick={() => {
                   setPage(page - 1)
+                  setRefused(null)
                 }}
               >
                 Neuere
@@ -252,6 +299,7 @@ export function BankScreen() {
                 disabled={page + 1 >= pages}
                 onClick={() => {
                   setPage(page + 1)
+                  setRefused(null)
                 }}
               >
                 Ältere
@@ -266,21 +314,26 @@ export function BankScreen() {
 }
 
 /** Sends a change of the bank and loads again what it touches. */
-function useBankChange() {
+function useBankChange(onRefused?: (refusal: string | null) => void) {
   const queries = useQueryClient()
   const [problem, setProblem] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
 
   async function change(work: () => Promise<unknown>): Promise<boolean> {
+    const say = (refusal: string | null) => {
+      setProblem(refusal)
+      onRefused?.(refusal)
+    }
+
     setBusy(true)
-    setProblem(null)
+    say(null)
 
     try {
       await work()
 
       return true
     } catch (error) {
-      setProblem(sentenceOf(error))
+      say(sentenceOf(error))
 
       return false
     } finally {
@@ -304,21 +357,43 @@ function Problem({ text }: { readonly text: string | null }) {
   )
 }
 
+/** Whose invoices somebody may pay here, which takes to read them. */
+interface MayPay {
+  readonly customers: boolean
+  readonly suppliers: boolean
+}
+
 function Transaction({
   row,
   account,
   mayBook,
+  mayPay,
   chargesAccount,
+  transitAccount,
+  onRefused,
 }: {
   readonly row: BankTransactionRow
   readonly account: string | null
   readonly mayBook: boolean
+  readonly mayPay: MayPay
   readonly chargesAccount: string | null
+  readonly transitAccount: string | null
+  readonly onRefused: (refusal: string | null) => void
 }) {
-  const { problem, busy, change } = useBankChange()
+  const { problem, setProblem, busy, change } = useBankChange(onRefused)
   const [byHand, setByHand] = useState(false)
   const name = row.partnerName ?? 'Ohne Namen'
-  const what = `${name}, ${euros(row.amountCents)} am ${date(row.bookedOn)}`
+  const what = whatOf(row)
+  // The form says it itself while it is open, and leaves it here where it closes on it.
+  const say = (refusal: string | null) => {
+    setProblem(refusal)
+    onRefused(refusal)
+  }
+
+  // Somebody else booked it, or this one may not any more: the form for it is gone for good.
+  if (byHand && (!mayBook || row.openCents === 0)) {
+    setByHand(false)
+  }
 
   return (
     <li
@@ -360,7 +435,7 @@ function Transaction({
         <div key={link.id} className="flex flex-wrap items-center gap-3 text-[13px]">
           <Status tone="done">{link.made ? 'Gebucht' : 'Zugeordnet'}</Status>
           <span>{`${linkText[link.kind]} ${link.label}, ${euros(link.amountCents)}`}</span>
-          {mayBook && !link.made ? (
+          {mayBook && !link.made && !link.hidden ? (
             <Button
               size="small"
               disabled={busy}
@@ -423,14 +498,18 @@ function Transaction({
           </div>
         </>
       )}
-      <Problem text={problem} />
+      <Problem text={byHand ? null : problem} />
       {byHand ? (
         <ByHand
           row={row}
           what={what}
+          mayPay={mayPay}
           chargesAccount={chargesAccount}
+          transitAccount={transitAccount}
+          onRefused={say}
           onClose={() => {
             setByHand(false)
+            say(null)
           }}
         />
       ) : null}
@@ -442,38 +521,70 @@ function Transaction({
 function ByHand({
   row,
   what,
+  mayPay,
   chargesAccount,
+  transitAccount,
+  onRefused,
   onClose,
 }: {
   readonly row: BankTransactionRow
   readonly what: string
+  readonly mayPay: MayPay
   readonly chargesAccount: string | null
+  readonly transitAccount: string | null
+  readonly onRefused: (refusal: string | null) => void
   readonly onClose: () => void
 }) {
   const incoming = row.openCents > 0
   const amount = Math.abs(row.openCents)
-  const { problem, setProblem, busy, change } = useBankChange()
+  const { problem, setProblem, busy, change } = useBankChange(onRefused)
   const [on, setOn] = useState<'invoice' | 'account'>('account')
   const [invoice, setInvoice] = useState('')
   const [account, setAccount] = useState('')
   const [text, setText] = useState('')
   const [remember, setRemember] = useState(false)
   const [contains, setContains] = useState(row.partnerName ?? '')
+  // '' for none of them, and null as long as the account takes none.
+  const [cashLine, setCashLine] = useState<string | null>(null)
+  const inTransit = account.trim() === transitAccount
+  const openLines = inTransit
+    ? row.cashLines.map(({ id, number, on }) => ({
+        value: id,
+        label: `Nr. ${String(number)} vom ${date(on)}`,
+      }))
+    : []
+  // It stood there, and is settled elsewhere since: no other takes its place unasked.
+  const lineIsGone = inTransit && !!cashLine && !openLines.some(({ value }) => value === cashLine)
+  const cashLines = lineIsGone
+    ? [{ value: cashLine, label: 'Nicht mehr offen' }, ...openLines]
+    : openLines
+  const settled = cashLines.length === 0 ? '' : (cashLine ?? '')
+
+  // The first that fits stands there from now on, as if somebody had chosen it,
+  // also where the list brings it only later.
+  if (cashLine === null && openLines[0] !== undefined) {
+    setCashLine(openLines[0].value)
+  }
+
+  const ofCustomers = incoming && mayPay.customers
   const customers = useQuery({
     queryKey: [...openItemsKey, 'bank'],
     queryFn: () => openItems(),
-    enabled: on === 'invoice' && incoming,
+    enabled: on === 'invoice' && ofCustomers,
   })
   const suppliers = useQuery({
     queryKey: [...incomingInvoicesKey, 'bank'],
     queryFn: paymentProposal,
-    enabled: on === 'invoice',
+    enabled: on === 'invoice' && mayPay.suppliers,
   })
-  const asked = [customers, suppliers]
-  const loading = asked.some((each) => each.isLoading)
+  // A question for customers that failed before is still known to have failed,
+  // and is none for money that went out.
+  const asked = [...(ofCustomers ? [customers] : []), ...(mayPay.suppliers ? [suppliers] : [])]
+  // Without a connection the question waits, and nothing is known all the same.
+  const loading = asked.some((each) => each.isPending)
   const unread = asked.some((each) => each.isError)
   const choices: readonly (readonly [string, string, BankProposal])[] = [
-    ...(incoming ? (customers.data?.invoices ?? []) : []).map((each) => {
+    ...(ofCustomers ? (customers.data?.invoices ?? []) : []).map((each) => {
       const paid = Math.min(each.openCents, amount)
 
       return [
@@ -487,6 +598,7 @@ function ByHand({
             {
               documentId: each.documentId,
               number: each.number ?? '',
+              openCents: each.openCents,
               amountCents: paid,
               discountCents: 0,
             },
@@ -497,7 +609,7 @@ function ByHand({
         },
       ] as const
     }),
-    ...(suppliers.data ?? [])
+    ...(mayPay.suppliers ? (suppliers.data ?? []) : [])
       .filter((each) => each.creditNote === incoming)
       .map(
         (each) =>
@@ -511,6 +623,7 @@ function ByHand({
                 {
                   invoiceId: each.id,
                   number: each.number,
+                  openCents: each.openCents,
                   amountCents: Math.min(each.openCents, amount),
                   discountCents: 0,
                 },
@@ -523,6 +636,11 @@ function ByHand({
   ]
 
   const chosen = choices.find(([key]) => key === invoice)?.[2]
+
+  // The right to it went while the form is open.
+  if (on === 'invoice' && asked.length === 0) {
+    setOn('account')
+  }
 
   async function submit(event: FormEvent) {
     event.preventDefault()
@@ -543,6 +661,12 @@ function ByHand({
       return
     }
 
+    if (on === 'account' && lineIsGone) {
+      setProblem('Die gewählte Zeile im Kassenbuch ist nicht mehr offen. Bitte neu wählen.')
+
+      return
+    }
+
     const done = await change(() =>
       on === 'invoice' && chosen !== undefined
         ? bookProposal(row, chosen)
@@ -550,6 +674,7 @@ function ByHand({
             account: account.trim(),
             text: text.trim(),
             remember: remember ? contains.trim() : null,
+            cashEntryId: settled === '' ? null : settled,
           }),
     )
 
@@ -562,119 +687,144 @@ function ByHand({
     <Dialog title="Umsatz buchen" width={520} onClose={busy ? () => undefined : onClose}>
       <form noValidate className="flex flex-col gap-3" onSubmit={(event) => void submit(event)}>
         <p className="m-0 text-[14px] leading-normal">{what}</p>
-        <SelectField
-          label="Buchen auf"
-          value={on}
-          options={[
-            { value: 'account', label: 'ein Konto' },
-            {
-              value: 'invoice',
-              label: incoming ? 'eine offene Rechnung' : 'eine Eingangsrechnung',
-            },
-          ]}
-          onChange={(value) => {
-            setOn(value === 'invoice' ? 'invoice' : 'account')
-            setProblem(null)
-          }}
-        />
-        {on === 'invoice' ? (
-          <>
+        {row.openCents === row.amountCents ? null : (
+          <p role="status" className="m-0 text-[13px] leading-normal text-waiting">
+            {`Ein Teil ist schon gebucht. Offen sind noch ${euros(row.openCents)}.`}
+          </p>
+        )}
+        <fieldset disabled={busy} className="m-0 flex min-w-0 flex-col gap-3 border-0 p-0">
+          {asked.length === 0 ? null : (
             <SelectField
-              label="Rechnung"
-              value={invoice}
+              label="Buchen auf"
+              value={on}
               options={[
+                { value: 'account', label: 'ein Konto' },
                 {
-                  value: '',
-                  label:
-                    choices.length > 0
-                      ? 'Bitte wählen'
-                      : loading
-                        ? 'Wird geladen'
-                        : unread
-                          ? 'Nicht geladen'
-                          : 'Keine offen',
+                  value: 'invoice',
+                  label: incoming ? 'eine offene Rechnung' : 'eine Eingangsrechnung',
                 },
-                ...choices.map(([value, label]) => ({ value, label })),
               ]}
-              hint={
-                chosen === undefined
-                  ? undefined
-                  : chosen.kind === 'receivables'
-                    ? 'Was mehr eingegangen ist als offen, wird Guthaben des Kunden.'
-                    : 'Bezahlt wird höchstens, was offen ist. Der Rest des Umsatzes bleibt offen.'
-              }
               onChange={(value) => {
-                setInvoice(value)
+                setOn(value === 'invoice' ? 'invoice' : 'account')
                 setProblem(null)
               }}
             />
-            {unread ? (
-              <div className="flex flex-wrap items-center gap-2">
-                <p role="status" className="m-0 text-[13px] leading-normal text-ink-muted">
-                  Nicht alle offenen Rechnungen ließen sich laden.
-                </p>
-                <Button
-                  size="small"
-                  onClick={() => {
-                    for (const each of asked) {
-                      if (each.isError) {
-                        void each.refetch()
-                      }
-                    }
-                  }}
-                >
-                  Noch einmal laden
-                </Button>
-              </div>
-            ) : null}
-          </>
-        ) : (
-          <>
-            <Field
-              label="Konto"
-              numeric
-              starred
-              value={account}
-              hint={`${
-                chargesAccount === null ? '' : `Etwa ${chargesAccount} für Bankgebühren. `
-              }Was Umsatzsteuer enthält, gehört zu einer Eingangsrechnung.`}
-              onChange={(event) => {
-                setAccount(event.target.value)
-                setProblem(null)
-              }}
-            />
-            <Field
-              label="Text"
-              starred
-              value={text}
-              onChange={(event) => {
-                setText(event.target.value)
-                setProblem(null)
-              }}
-            />
-            <label className="flex items-center gap-2.5 text-[14px]">
-              <input
-                type="checkbox"
-                className="size-4 accent-copper-solid"
-                checked={remember}
-                onChange={(event) => {
-                  setRemember(event.target.checked)
-                }}
-              />
-              Beim nächsten Mal genauso vorschlagen
-            </label>
-            {remember ? (
-              <Field
-                label="Wenn Name oder Verwendungszweck enthält"
-                value={contains}
-                onChange={(event) => {
-                  setContains(event.target.value)
+          )}
+          {on === 'invoice' ? (
+            <>
+              <SelectField
+                label="Rechnung"
+                value={invoice}
+                options={[
+                  {
+                    value: '',
+                    label:
+                      choices.length > 0
+                        ? 'Bitte wählen'
+                        : loading
+                          ? 'Wird geladen'
+                          : unread
+                            ? 'Nicht geladen'
+                            : 'Keine offen',
+                  },
+                  ...choices.map(([value, label]) => ({ value, label })),
+                ]}
+                hint={
+                  chosen === undefined
+                    ? undefined
+                    : chosen.kind === 'receivables'
+                      ? 'Was mehr eingegangen ist als offen, wird Guthaben des Kunden.'
+                      : 'Bezahlt wird höchstens, was offen ist. Der Rest des Umsatzes bleibt offen.'
+                }
+                onChange={(value) => {
+                  setInvoice(value)
                   setProblem(null)
                 }}
               />
-            ) : null}
-          </>
-        )}
+              {unread ? (
+                <div className="flex flex-wrap items-center gap-2">
+                  <p role="status" className="m-0 text-[13px] leading-normal text-ink-muted">
+                    Nicht alle offenen Rechnungen ließen sich laden.
+                  </p>
+                  <Button
+                    size="small"
+                    onClick={() => {
+                      for (const each of asked) {
+                        if (each.isError) {
+                          void each.refetch()
+                        }
+                      }
+                    }}
+                  >
+                    Noch einmal laden
+                  </Button>
+                </div>
+              ) : null}
+            </>
+          ) : (
+            <>
+              <Field
+                label="Konto"
+                numeric
+                starred
+                value={account}
+                hint={`${
+                  chargesAccount === null ? '' : `Etwa ${chargesAccount} für Bankgebühren. `
+                }Was Umsatzsteuer enthält, gehört zu einer Eingangsrechnung.`}
+                onChange={(event) => {
+                  setAccount(event.target.value)
+                  setProblem(null)
+                }}
+              />
+              {cashLines.length === 0 ? null : (
+                <SelectField
+                  label="Zeile im Kassenbuch"
+                  value={settled}
+                  options={[...cashLines, { value: '', label: 'Keine davon' }]}
+                  hint={
+                    settled !== '' && !lineIsGone
+                      ? 'Sie ist damit erledigt und wird keinem anderen Umsatz mehr vorgeschlagen.'
+                      : undefined
+                  }
+                  onChange={(value) => {
+                    setCashLine(value)
+                    setProblem(null)
+                  }}
+                />
+              )}
+              <Field
+                label="Text"
+                starred
+                value={text}
+                onChange={(event) => {
+                  setText(event.target.value)
+                  setProblem(null)
+                }}
+              />
+              <label className="flex items-center gap-2.5 text-[14px]">
+                <input
+                  type="checkbox"
+                  className="size-4 accent-copper-solid"
+                  checked={remember}
+                  onChange={(event) => {
+                    setRemember(event.target.checked)
+                  }}
+                />
+                Beim nächsten Mal genauso vorschlagen
+              </label>
+              {remember ? (
+                <Field
+                  label="Wenn Name oder Verwendungszweck enthält"
+                  value={contains}
+                  onChange={(event) => {
+                    setContains(event.target.value)
+                    setProblem(null)
+                  }}
+                />
+              ) : null}
+            </>
+          )}
+        </fieldset>
         <Problem text={problem} />
         <DialogActions>
           <Button onClick={onClose} disabled={busy}>
@@ -717,9 +867,16 @@ function AccountName({ account }: { readonly account: BankView['accounts'][numbe
   const { problem, setProblem, busy, change } = useBankChange()
   // Only what is typed here: a name somebody else gave the account comes in by itself.
   const [typed, setTyped] = useState<string | null>(null)
+  /** The name one on its way to the server takes the place of, until it has. */
+  const [before, setBefore] = useState<string | null>(null)
   const name = typed ?? account.name
 
-  if (typed === account.name) {
+  if (before !== null && before !== account.name) {
+    setBefore(null)
+  }
+
+  // Typed anew while another one is saved, the name from before is a draft like any other.
+  if (typed === account.name && typed !== before) {
     setTyped(null)
   }
 
@@ -731,7 +888,17 @@ function AccountName({ account }: { readonly account: BankView['accounts'][numbe
         className="flex flex-wrap items-end gap-3"
         onSubmit={(event) => {
           event.preventDefault()
-          void change(() => renameBankAccount(account.id, name))
+
+          // As the server keeps it, or the draft would never be the name of the account.
+          const wanted = name.trim()
+
+          setTyped(wanted)
+          setBefore(wanted === account.name ? null : account.name)
+          void change(() => renameBankAccount(account.id, wanted)).then((done) => {
+            if (!done) {
+              setBefore(null)
+            }
+          })
         }}
       >
         <div className="w-full max-w-[280px]">

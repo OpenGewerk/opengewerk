@@ -4,14 +4,14 @@
 -- Which they are, this shows:
 --
 --   select month, created_at from payroll_exports order by month;
---   select person_id, month, minutes from overtime_payouts order by month;
+--   select person_id, month, minutes from overtime_payouts where minutes > 0 order by month;
 --
 -- The numbers of the tax firm and of the people go with their tables. Run as
 -- the superuser, like every rollback.
 LOCK TABLE "payroll_exports", "overtime_payouts" IN ACCESS EXCLUSIVE MODE;--> statement-breakpoint
 DO $$
 BEGIN
-	IF EXISTS (SELECT 1 FROM "payroll_exports") OR EXISTS (SELECT 1 FROM "overtime_payouts") THEN
+	IF EXISTS (SELECT 1 FROM "payroll_exports") OR EXISTS (SELECT 1 FROM "overtime_payouts" WHERE "minutes" > 0) THEN
 		RAISE EXCEPTION 'Es gibt übergebene Monate oder ausgezahlte Überstunden. Sie stehen nirgends sonst; die Rücknahme von 0203 bricht ab. Welche es sind, zeigen die Abfragen in der Rücknahme.';
 	END IF;
 END

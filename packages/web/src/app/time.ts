@@ -1,10 +1,14 @@
 import {
+  addDays,
   berlinDay,
   correctionProblem,
+  countedOnce,
+  daysBeside,
   effectiveEntries,
   germanYear,
   type IsoDate,
   minutesBetween,
+  minutesOfPiece,
   type RecordState,
   timeEntryKinds,
   type TimeEntryKind,
@@ -409,21 +413,80 @@ export function startingOn(entries: readonly RecordState[], on: IsoDate): Record
   return entries.filter((entry) => berlinDay(text(entry, 'startedAt')) === on)
 }
 
-/** The entries of a day that count. */
-export function countingOn(entries: readonly RecordState[], on: IsoDate): RecordState[] {
-  return startingOn(effectiveEntries(entries), on)
+/**
+ * Minutes of one kind, or of working time (work and travel) when none is named, of the
+ * entries of one person that count; of a day those that begin on it. Where work and travel
+ * overlap, the time is there once, as in the time account, also with an entry of the day
+ * before or after.
+ */
+export function minutesOf(
+  entries: readonly RecordState[],
+  kind?: TimeEntryKind,
+  on?: IsoDate,
+): number {
+  const ofTheDay = (entry: RecordState) =>
+    on === undefined || berlinDay(text(entry, 'startedAt')) === on
+
+  if (kind === 'break') {
+    return entries
+      .filter(ofTheDay)
+      .filter((entry) => entry['kind'] === 'break')
+      .reduce(
+        (sum, entry) => sum + minutesBetween(text(entry, 'startedAt'), text(entry, 'endedAt')),
+        0,
+      )
+  }
+
+  const near =
+    on === undefined
+      ? entries
+      : entries.filter(
+          (entry) =>
+            text(entry, 'startedAt') >= addDays(on, -daysBeside) &&
+            text(entry, 'startedAt') < addDays(on, daysBeside + 1),
+        )
+
+  return countedOnce(near)
+    .filter(({ entry }) => (kind === undefined || entry['kind'] === kind) && ofTheDay(entry))
+    .reduce((sum, piece) => sum + minutesOfPiece(piece), 0)
 }
 
-/** Minutes of one kind, or of working time (work and travel) when none is named. */
-export function minutesOf(entries: readonly RecordState[], kind?: TimeEntryKind): number {
-  return entries
-    .filter((entry) =>
-      kind ? entry['kind'] === kind : entry['kind'] === 'work' || entry['kind'] === 'travel',
+/**
+ * What counts at one job, by person, whoever was there first at the front. Counted over
+ * all the time of each: what overlaps time at another job is at one of the two, as in the
+ * time account.
+ */
+export function minutesAtJob(
+  entries: readonly RecordState[],
+  jobId: string,
+): { readonly userId: string; readonly work: number; readonly travel: number }[] {
+  const byPerson = new Map<string, RecordState[]>()
+  const here = new Set<string>()
+
+  for (const entry of effectiveEntries(entries)) {
+    const userId = maybeText(entry, 'userId') ?? ''
+    const own = byPerson.get(userId) ?? []
+
+    own.push(entry)
+    byPerson.set(userId, own)
+
+    if (maybeText(entry, 'jobId') === jobId) {
+      here.add(userId)
+    }
+  }
+
+  return [...here].map((userId) => {
+    const pieces = countedOnce(byPerson.get(userId) ?? []).filter(
+      ({ entry }) => maybeText(entry, 'jobId') === jobId,
     )
-    .reduce(
-      (sum, entry) => sum + minutesBetween(text(entry, 'startedAt'), text(entry, 'endedAt')),
-      0,
-    )
+    const of = (kind: TimeEntryKind) =>
+      pieces.reduce(
+        (sum, piece) => (piece.entry['kind'] === kind ? sum + minutesOfPiece(piece) : sum),
+        0,
+      )
+
+    return { userId, work: of('work'), travel: of('travel') }
+  })
 }
 
 /** An entry as the working time rules read it. */

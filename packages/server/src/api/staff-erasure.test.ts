@@ -2261,7 +2261,7 @@ describe('what of the staff is due (#846)', () => {
     // Put right since, and taken out again, it goes out as a change with the next.
     await paidOut(monthsAgo(2), 30)
     expect(await offered()).toBe(false)
-    await admin.query('delete from overtime_payouts where person_id = $1', [dennis.person])
+    await paidOut(monthsAgo(2), 0)
     expect(await offered()).toBe(false)
 
     const second = await handover(monthsAgo(1))
@@ -2316,7 +2316,7 @@ describe('what of the staff is due (#846)', () => {
     const paid = http()
       .put(`/payroll/months/${String(thisYear - 1)}-12/people/${dennis.person}/payout`)
       .set('x-test-identity', owner)
-      .send({ minutes: 60, seen: 0 })
+      .send({ minutes: 60, seen: 0, exportedAt: null })
       .then((answer) => answer)
 
     await untilWaiting(stopped.holder(), undefined, undefined, undefined, 2).finally(
@@ -2334,6 +2334,34 @@ describe('what of the staff is due (#846)', () => {
         table,
       ).toBe(0)
     }
+  })
+
+  it('says when a file went, and not when the deletion began to wait for a handover (#333)', async () => {
+    const dennis = await kraft()
+
+    await pass()
+
+    const { asked, handedOver } = await ownTransaction(async (client) => {
+      await client.query(`select pg_advisory_xact_lock(hashtextextended('payroll:${north}', 0))`)
+
+      const answer = erase('person', [dennis.person]).then((response) => response)
+
+      await waitingFor(admin, client, answer)
+
+      // What goes out now still has the file, and the payroll compares the two moments.
+      const { rows } = await client.query<{ now: Date }>('select clock_timestamp() as now')
+
+      return { asked: answer, handedOver: rows[0]?.now ?? new Date(Number.NaN) }
+    })
+
+    expect((await asked).status).toBe(201)
+
+    const { rows } = await admin.query<{ deleted_at: Date }>(
+      'select deleted_at from people where id = $1',
+      [dennis.person],
+    )
+
+    expect(rows[0]?.deleted_at.getTime()).toBeGreaterThanOrEqual(handedOver.getTime())
   })
 
   it('refuses what is not due, and deletes none of those asked for', async () => {
@@ -2675,27 +2703,36 @@ describe('the file of somebody who left', () => {
     ).toBe(1)
   })
 
-  it('takes out of the log what went before it: a month taken back, a payout and a night taken out again (#348)', async () => {
+  it('takes out of the log what went before it: a month taken back and a night taken out again (#348)', async () => {
     const dennis = await kraft(false)
-    const rows = { old: newId<'person'>(), other: newId<'person'>() }
+    // One key for each table, so that none is found under that of another.
+    const keys = () => ({
+      payroll_exports: newId<'person'>(),
+      payroll_lines: newId<'person'>(),
+      nights_away: newId<'person'>(),
+    })
+    const rows = { old: keys(), other: keys() }
     // As the application does it, with the log: written, and gone again.
-    const passing = async (key: string, year: number) => {
+    const passing = async (key: typeof rows.old, year: number) => {
       await admin.query(
         `insert into payroll_exports (id, tenant_id, month, settings) values ($1, $2, $3, '{}')`,
-        [key, north, `${String(year)}-03-01`],
+        [key.payroll_exports, north, `${String(year)}-03-01`],
       )
       await admin.query(
         `insert into payroll_lines (id, tenant_id, export_id, person_id, for_month, kind, on_day, minutes, count, salaried, personnel_number)
-           values ($1, $2, $1, $3, $4, 'sickness', $5, 480, 1, false, 4711)`,
-        [key, north, dennis.person, `${String(year)}-03-01`, `${String(year)}-03-09`],
-      )
-      await admin.query(
-        'insert into overtime_payouts (id, tenant_id, person_id, month, minutes) values ($1, $2, $3, $4, 90)',
-        [key, north, dennis.person, `${String(year)}-03-01`],
+           values ($1, $2, $3, $4, $5, 'sickness', $6, 480, 1, false, 4711)`,
+        [
+          key.payroll_lines,
+          north,
+          key.payroll_exports,
+          dennis.person,
+          `${String(year)}-03-01`,
+          `${String(year)}-03-09`,
+        ],
       )
       await admin.query(
         'insert into nights_away (id, tenant_id, person_id, night_of) values ($1, $2, $3, $4)',
-        [key, north, dennis.person, `${String(year)}-03-10`],
+        [key.nights_away, north, dennis.person, `${String(year)}-03-10`],
       )
 
       // In one transaction, as the application takes a month back: a line goes only with it.
@@ -2704,13 +2741,8 @@ describe('the file of somebody who left', () => {
       try {
         await client.query('begin')
 
-        for (const table of [
-          'payroll_lines',
-          'payroll_exports',
-          'overtime_payouts',
-          'nights_away',
-        ]) {
-          await client.query(`delete from ${table} where id = $1`, [key])
+        for (const table of ['payroll_lines', 'payroll_exports', 'nights_away'] as const) {
+          await client.query(`delete from ${table} where id = $1`, [key[table]])
         }
 
         await client.query('commit')
@@ -2719,17 +2751,17 @@ describe('the file of somebody who left', () => {
       }
     }
     // By table and by what was done, so that none covers for another.
-    const said = async (key: string) => {
+    const said = async (key: typeof rows.old) => {
       const { rows: found } = await admin.query<{
         table_name: string
         operation: string
         n: number
       }>(
         `select table_name, operation, count(*)::int as n from audit_entries
-          where table_name in ('payroll_lines', 'overtime_payouts', 'nights_away') and record_id = $1
+          where table_name in ('payroll_lines', 'nights_away') and record_id = any($1)
             and (old_value is not null or new_value is not null)
           group by table_name, operation order by table_name, operation::text`,
-        [key],
+        [Object.values(key)],
       )
 
       return found
@@ -2741,7 +2773,7 @@ describe('the file of somebody who left', () => {
 
     const other = await said(rows.other)
 
-    const both = ['nights_away', 'overtime_payouts', 'payroll_lines'].flatMap((table) => [
+    const both = ['nights_away', 'payroll_lines'].flatMap((table) => [
       [table, 'delete'],
       [table, 'insert'],
     ])
@@ -2782,8 +2814,10 @@ describe('the file of somebody who left', () => {
       )
     }
 
+    // One of them taken back, which stays with nothing until its year goes.
     await admin.query(
-      'insert into overtime_payouts (tenant_id, person_id, month, minutes) values ($1, $2, $3, 90)',
+      `insert into overtime_payouts (tenant_id, person_id, month, minutes)
+         values ($1, $2, $3, 90), ($1, $2, $3::date + interval '1 month', 0)`,
       [north, dennis.person, month],
     )
     // Written back then: a year counts from the last thing that was written in it.
@@ -2807,7 +2841,7 @@ describe('the file of somebody who left', () => {
       ),
     ]
 
-    expect(await left()).toEqual([2, 1, 1, expect.any(Number)])
+    expect(await left()).toEqual([2, 2, 1, expect.any(Number)])
     // Each row was written with its entries: with none, the last line would prove nothing.
     expect(
       await count(
@@ -2816,7 +2850,7 @@ describe('the file of somebody who left', () => {
             and operation = 'insert' and new_value is not null`,
         [rows.map((row) => row.id)],
       ),
-    ).toBe(3)
+    ).toBe(4)
     await pass()
     await erase('staff_year', [staffYearKey(dennis.person, oldYear)]).expect(201)
     expect(await left()).toEqual([0, 0, 1, 0])

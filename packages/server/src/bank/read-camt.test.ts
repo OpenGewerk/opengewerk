@@ -40,6 +40,7 @@ describe('a statement', () => {
               partnerIban: 'DE89370400440532013000',
               // The lines of the bank are put together with a space, wherever they broke.
               purpose: (came.purpose?.match(/.{1,35}/gsu) ?? []).join(' ').replace(/ +/g, ' '),
+              whole: null,
               reference: null,
               occurrence: 1,
               entry: null,
@@ -53,6 +54,7 @@ describe('a statement', () => {
               partnerIban: null,
               // Nothing said about it but by the bank itself.
               purpose: 'Buchung der Bank',
+              whole: null,
               reference: null,
               occurrence: 1,
               entry: null,
@@ -62,6 +64,115 @@ describe('a statement', () => {
         },
       ])
     }
+  })
+
+  it('names who is on the other side also where money came back, whatever roles the bank keeps', () => {
+    const other = { name: 'Thomas Berg', iban: 'DE89370400440532013000' }
+
+    for (const version of [2, 8] as const) {
+      // A transfer nobody could be found for, and a debit the bank took back.
+      for (const cents of [11_900, -11_900]) {
+        for (const returnedTo of [undefined, iban]) {
+          expect(
+            read(
+              [
+                {
+                  on: '2026-11-20',
+                  cents,
+                  ...other,
+                  ...(returnedTo !== undefined && { returnedTo }),
+                },
+              ],
+              { version },
+            ),
+          ).toMatchObject([
+            { amountCents: cents, partnerName: other.name, partnerIban: other.iban },
+          ])
+        }
+      }
+    }
+  })
+
+  it.each([
+    ['<Dt>2026-11-20</Dt>', '2026-11-20'],
+    ['<Dt>2026-11-20+01:00</Dt>', '2026-11-20'],
+    ['<DtTm>2026-11-20T10:00:00</DtTm>', '2026-11-20'],
+    ['<DtTm>2026-11-20T23:30:00.000+01:00</DtTm>', '2026-11-20'],
+    // Half past midnight here.
+    ['<DtTm>2026-11-20T23:30:00Z</DtTm>', '2026-11-21'],
+    // The end of a day, however it is written.
+    ['<DtTm>2026-12-31T24:00:00</DtTm>', '2026-12-31'],
+    ['<DtTm>2026-12-31T24:00:00+01:00</DtTm>', '2026-12-31'],
+    ['<DtTm>2027-01-01T00:00:00+01:00</DtTm>', '2027-01-01'],
+    ['<Dt>2026-11-20x</Dt>', null],
+    ['<Dt>2026-11-31</Dt>', null],
+    ['<Dt>2026-11-20T10:00:00</Dt>', null],
+    ['<DtTm>2026-11-20</DtTm>', null],
+    ['<DtTm>2026-11-20Tmorgens</DtTm>', null],
+    ['<DtTm>2026-11-20T25:00:00</DtTm>', null],
+    // No place is further from Greenwich than 14 hours.
+    ['<Dt>2026-11-20+14:00</Dt>', '2026-11-20'],
+    ['<DtTm>2026-11-20T10:00:00+14:00</DtTm>', '2026-11-19'],
+    ['<Dt>2026-11-20+14:01</Dt>', null],
+    ['<DtTm>2026-11-20T10:00:00-15:00</DtTm>', null],
+    ['<Dt>2026-11-20+01:60</Dt>', null],
+  ])('is booked on the day %s names', (written, day) => {
+    const file = camtStatement(iban, [came]).replace(
+      '<BookgDt><Dt>2026-11-20</Dt></BookgDt>',
+      `<BookgDt>${written}</BookgDt>`,
+    )
+    const days = () =>
+      readStatements(bytes(file))[0]?.transactions.map((each) => each.bookedOn as string)
+
+    if (day === null) {
+      expect(days).toThrow(/ohne lesbaren Betrag oder Tag/)
+    } else {
+      expect(days()).toEqual([day])
+    }
+  })
+
+  it('says the numbers a payer gave in fields of their own, each once', () => {
+    const invoice = (number: string) => `<RfrdDocInf><Nb>${number}</Nb></RfrdDocInf>`
+    const reference = (number: string) => `<CdtrRefInf><Ref>${number}</Ref></CdtrRefInf>`
+    const said = (strd: string, purpose = '<Ustrd>Danke</Ustrd>') =>
+      readStatements(
+        bytes(
+          camtStatement(iban, [{ ...came, purpose: 'Danke' }]).replace(
+            '<Ustrd>Danke</Ustrd>',
+            `${purpose}<Strd>${strd}</Strd>`,
+          ),
+        ),
+      )[0]?.transactions[0]?.purpose
+
+    expect(said(invoice('RE-2026-0042') + invoice('RE-2026-0043'))).toBe(
+      'Danke RE-2026-0042 RE-2026-0043',
+    )
+    expect(said(invoice('RE-2026-0042') + reference('RF18539007547034'), '')).toBe(
+      'RE-2026-0042 RF18539007547034',
+    )
+    expect(said(invoice('RE-2026-0042') + reference('RE-2026-0042'))).toBe('Danke RE-2026-0042')
+  })
+
+  it('goes by the sign where the bank names both, and the other side has another account', () => {
+    const both = camtStatement(iban, [came]).replace(
+      '<RltdPties>',
+      '<RltdPties><Cdtr><Pty><Nm>Elektro Nord GmbH</Nm></Pty></Cdtr>',
+    )
+
+    expect(readStatements(bytes(both))[0]?.transactions).toMatchObject([
+      { partnerName: came.name, partnerIban: came.iban },
+    ])
+  })
+
+  it('keeps the name beside the account of the statement where nobody else is named', () => {
+    const cash = { on: '2026-11-20', cents: 50_000, name: 'Thomas Berg', iban }
+
+    // Cash paid in, say: the bank names nobody but the one who brought it.
+    expect(read([cash])).toMatchObject([{ partnerName: 'Thomas Berg', partnerIban: iban }])
+    // The account of the statement on both sides.
+    expect(read([{ ...cash, returnedTo: iban }])).toMatchObject([
+      { partnerName: 'Elektro Nord GmbH', partnerIban: iban },
+    ])
   })
 
   it('has the number of the bank for each, and counts those alike within itself alone', () => {
@@ -165,6 +276,44 @@ describe('a statement', () => {
     expect(entries([{ ...batch, reference: 'NONREF' }])).toEqual([null])
   })
 
+  it('tells two apart that differ only behind what is kept of a long purpose', () => {
+    const long = 'Rechnung RE-2026-0042 und weitere, '.repeat(40)
+    const told = (entries: readonly CamtEntry[]) =>
+      read(entries).map((each) => [each.occurrence, [...each.purpose].length, each.whole !== null])
+    const entry = { on: '2026-11-20', cents: 119_000 }
+    // Parts that do not add up: one transaction with what all of them say.
+    const batch = (last: string) => ({
+      ...entry,
+      parts: [
+        { cents: 100, purpose: long },
+        { cents: 200, purpose: last },
+      ],
+    })
+
+    for (const [one, other] of [
+      [
+        { ...entry, purpose: `${long}A` },
+        { ...entry, purpose: `${long}B` },
+      ],
+      [batch('A'), batch('B')],
+      // Also where one of the parts alone is longer than what is kept.
+      [batch(`${long}A`), batch(`${long}B`)],
+    ] as const) {
+      expect(told([one, other])).toEqual([
+        [1, 1_000, true],
+        [1, 1_000, true],
+      ])
+      // The very same twice in one statement are still two of the same.
+      expect(told([one, one])).toEqual([
+        [1, 1_000, true],
+        [2, 1_000, true],
+      ])
+    }
+
+    // With the spaces where the bank breaks it, just as long as what is kept: nothing is missing.
+    expect(told([{ ...entry, purpose: 'A'.repeat(973) }])).toEqual([[1, 1_000, false]])
+  })
+
   it('goes through a long text of the bank once, and not for each payer of the entry', () => {
     const parts = Array.from({ length: 400 }, () => ({ cents: 100 }))
     const text = camtStatement(iban, [{ on: '2026-11-20', cents: 40_000, parts }]).replace(
@@ -177,6 +326,21 @@ describe('a statement', () => {
     expect(found).toHaveLength(400)
     expect(found[399]?.purpose).toHaveLength(1_000)
   }, 5_000)
+
+  it('has the parts of a batch that makes nothing together, and nothing else of no amount', () => {
+    const batch = (...cents: readonly number[]): CamtEntry => ({
+      on: '2026-11-20',
+      cents: 0,
+      purpose: 'Sammler',
+      parts: cents.map((each) => ({ cents: each, purpose: `Teil ${String(each)}` })),
+    })
+
+    expect(read([batch(11_900, -11_900)]).map((each) => [each.amountCents, each.purpose])).toEqual([
+      [11_900, 'Teil 11900'],
+      [-11_900, 'Teil -11900'],
+    ])
+    expect(read([batch(), batch(11_900, -10_000), batch(100, 0, -100)])).toEqual([])
+  })
 
   it('has no more than 50,000, counted over all of its entries and files', async () => {
     const batch = (count: number): CamtEntry => ({

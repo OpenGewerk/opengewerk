@@ -190,6 +190,7 @@ describe('the numbers of the payroll', () => {
     await call('put', '/payroll/settings', 204, { ...settings, clientNumber: null }, owner)
     expect(await call('get', '/payroll/settings', 200)).toEqual({
       settings: { ...settings, clientNumber: null },
+      settingsVersion: 1,
       people: [
         {
           personId: jonas,
@@ -197,6 +198,7 @@ describe('the numbers of the payroll', () => {
           personnelNumber: null,
           salaried: false,
           businessIsFirstWorkplace: true,
+          version: 0,
         },
         {
           personId: lena,
@@ -204,15 +206,17 @@ describe('the numbers of the payroll', () => {
           personnelNumber: null,
           salaried: false,
           businessIsFirstWorkplace: true,
+          version: 0,
         },
       ],
     })
   })
 
   it('are not set back to what a page still shows, after somebody else changed them', async () => {
-    const seen = { ...settings, clientNumber: null }
-    const theirs = { ...seen, wageTypes: { ...seen.wageTypes, work: 999 } }
-    const mine = { ...seen, adviserNumber: 28_999 }
+    const before = { ...settings, clientNumber: null }
+    const theirs = { ...before, wageTypes: { ...before.wageTypes, work: 999 } }
+    const mine = { ...before, adviserNumber: 28_999 }
+    const seen = 1
 
     await call('put', '/payroll/settings', 422, { ...theirs, seen: null }, owner)
     await call('put', '/payroll/settings', 204, { ...theirs, seen }, owner)
@@ -220,11 +224,46 @@ describe('the numbers of the payroll', () => {
       message: expect.stringContaining('inzwischen geändert') as string,
     })
     await call('put', '/payroll/settings', 422, { ...mine, seen: 'x' }, owner)
-    await call('put', '/payroll/settings', 422, { ...mine, seen: { program: 'lodas' } }, owner)
     // An answer that got lost: the same again is kept already.
     await call('put', '/payroll/settings', 204, { ...theirs, seen }, owner)
-    expect(await call('get', '/payroll/settings', 200)).toMatchObject({ settings: theirs })
-    await call('put', '/payroll/settings', 204, { ...seen, seen: theirs }, owner)
+    expect(await call('get', '/payroll/settings', 200)).toMatchObject({
+      settings: theirs,
+      settingsVersion: 2,
+    })
+    await call('put', '/payroll/settings', 204, { ...before, seen: 2 }, owner)
+    // Put back to what it was, and only now the first one comes once more.
+    await call('put', '/payroll/settings', 422, { ...theirs, seen }, owner)
+    // Kept as it stands, one sent before that on the same counts for no more either.
+    await call('put', '/payroll/settings', 204, { ...before, seen: 3 }, owner)
+    await call('put', '/payroll/settings', 422, { ...theirs, seen: 3 }, owner)
+    expect(await call('get', '/payroll/settings', 200)).toMatchObject({ settings: before })
+  })
+
+  it('of a person are not set back either, by an older page or a request that comes late', async () => {
+    const path = `/payroll/people/${jonas}`
+    const entered = async () =>
+      ((await call('get', '/payroll/settings', 200)) as unknown as { people: object[] }).people[0]
+
+    await call('put', path, 204, { salaried: true, seen: 0 })
+    expect(await entered()).toMatchObject({ salaried: true, version: 1 })
+    // An answer that got lost: the same again is kept already.
+    await call('put', path, 204, { salaried: true, seen: 0 })
+    await call('put', path, 204, { salaried: false, seen: 1 })
+    // Put right, and only now the first one comes once more.
+    expect(sentence(await call('put', path, 422, { salaried: true, seen: 0 }))).toContain(
+      'inzwischen geändert',
+    )
+    await call('put', path, 422, { businessIsFirstWorkplace: false, seen: 1 })
+    await call('put', path, 422, { personnelNumber: 7, seen: null })
+    // Kept as it stands, one sent before that on the same counts for no more either.
+    await call('put', path, 204, { salaried: false, seen: 2 })
+    await call('put', path, 422, { salaried: true, seen: 2 })
+    expect(await entered()).toMatchObject({
+      personnelNumber: null,
+      salaried: false,
+      businessIsFirstWorkplace: true,
+      version: 3,
+    })
   })
 
   it('of a person are theirs alone', async () => {
@@ -276,15 +315,17 @@ describe('a month', () => {
 
     const payout = `/payroll/months/2026-09/people/${jonas}/payout`
 
-    await call('put', payout, 422, { minutes: 241, seen: 0 })
-    await call('put', payout, 204, { minutes: 240, seen: 0 })
+    await call('put', payout, 422, { minutes: 241, seen: 0, exportedAt: null })
+    await call('put', payout, 204, { minutes: 240, seen: 0, exportedAt: null })
     // Set again it replaces the first, and does not add to it.
-    await call('put', payout, 204, { minutes: 180, seen: 240 })
+    await call('put', payout, 204, { minutes: 180, seen: 1, exportedAt: null })
     // A page that showed what was before is not set over what was set meanwhile, nor one that says nothing.
-    expect(sentence(await call('put', payout, 422, { minutes: 120, seen: 240 }))).toBe(
-      'Die Auszahlung wurde inzwischen geändert. Bitte prüfen und noch einmal eintragen.',
-    )
-    await call('put', payout, 422, { minutes: 120 })
+    for (const seen of [1, undefined]) {
+      expect(
+        sentence(await call('put', payout, 422, { minutes: 120, seen, exportedAt: null })),
+      ).toBe('Die Auszahlung wurde inzwischen geändert. Bitte prüfen und noch einmal eintragen.')
+    }
+
     await call('put', payout, 422, null)
 
     const { person } = await month('2026-09')
@@ -326,6 +367,7 @@ describe('a month', () => {
     await call('put', `/payroll/months/2024-12/people/${jonas}/payout`, 422, {
       minutes: 0,
       seen: 0,
+      exportedAt: null,
     })
     await call('post', '/payroll/months/2026-13/export', 422)
     await call('post', '/payroll/months/2026-09/export', 204, {

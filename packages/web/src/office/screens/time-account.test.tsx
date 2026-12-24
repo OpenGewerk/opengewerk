@@ -113,8 +113,9 @@ describe('the time account in the office', () => {
         .getAllByRole('row')
         .find((row) => row.textContent.startsWith(month))?.textContent
 
-    expect(rowOf('Oktober')).toMatch(/^Oktober10:00 Std\. ausgezahlt/)
+    expect(rowOf('Oktober')).toMatch(/^Oktober10:00 Std\. ausgezahlt.*\+8:30 Std\.$/)
     expect(rowOf('September')).not.toContain('ausgezahlt')
+    expect(rowOf('September')).toMatch(/\+17:00 Std\.$/)
     // Ten hours less than without it, in the month after as well, and where the server has it.
     expect(rowOf('November')).toMatch(/\+10:00 Std\.$/)
     expect(screen.getByText('Stand bis gestern, 04.11.2026: +10:00 Std.')).toBeTruthy()
@@ -134,6 +135,7 @@ describe('the time account in the office', () => {
     await screen.findByRole('list', { name: 'Zeitkonto 2026 nach Monaten' })
     expect(cardOf('Oktober')).toMatch(/ · 10:00 Std\. ausgezahlt · Stand \+8:30 Std\./)
     expect(cardOf('September')).not.toContain('ausgezahlt')
+    expect(cardOf('September')).toMatch(/ · Stand \+17:00 Std\./)
     expect(cardOf('November')).toMatch(/ · Stand \+10:00 Std\./)
   })
 

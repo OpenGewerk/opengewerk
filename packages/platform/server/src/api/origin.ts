@@ -17,7 +17,7 @@ import { TRUSTED_ORIGINS } from './handed-in.js'
 /** The methods that change something, and so the ones a foreign page would send. */
 const changing = new Set(['POST', 'PUT', 'PATCH', 'DELETE'])
 
-const ACCEPTS_METADATA = 'opengewerk:accepts'
+export const ACCEPTS_METADATA = 'opengewerk:accepts'
 
 /** What a route takes as a body other than JSON, and the sentence for anything else. */
 interface Accepted {

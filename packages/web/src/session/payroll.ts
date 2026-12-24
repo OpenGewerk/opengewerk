@@ -13,7 +13,9 @@ export interface PayrollMember {
 
 export interface PayrollSetup {
   readonly settings: PayrollSettings | null
-  readonly people: readonly PayrollMember[]
+  /** Which writing of the settings this is, and of a person: a change names the one it was made on. */
+  readonly settingsVersion: number
+  readonly people: readonly (PayrollMember & { readonly version: number })[]
 }
 
 export interface PayrollMonthPerson extends PayrollMember {
@@ -22,6 +24,8 @@ export interface PayrollMonthPerson extends PayrollMember {
   /** Where it stands by now, with what was taken off or paid out since. */
   readonly balanceNowMinutes: number | null
   readonly payoutMinutes: number
+  /** Which writing of the payout this is, as with the settings. */
+  readonly payoutVersion: number
   readonly lines: readonly PayrollLine[]
   readonly corrections: readonly {
     readonly month: string
@@ -58,11 +62,8 @@ export function payrollSetup(): Promise<PayrollSetup> {
   return request('/payroll/settings')
 }
 
-/** With what the page had, so that what somebody else set meanwhile is not set back. */
-export function savePayrollSettings(
-  settings: PayrollSettings,
-  seen: PayrollSettings | null,
-): Promise<unknown> {
+/** With the writing the page had, so that what somebody else set meanwhile is not set back. */
+export function savePayrollSettings(settings: PayrollSettings, seen: number): Promise<unknown> {
   return request('/payroll/settings', {
     method: 'PUT',
     body: JSON.stringify({ ...settings, seen }),
@@ -73,10 +74,11 @@ export function savePayrollSettings(
 export function savePayrollPerson(
   personId: string,
   values: Partial<Pick<PayrollMember, 'personnelNumber' | 'salaried' | 'businessIsFirstWorkplace'>>,
+  seen: number,
 ): Promise<unknown> {
   return request(`/payroll/people/${encodeURIComponent(personId)}`, {
     method: 'PUT',
-    body: JSON.stringify(values),
+    body: JSON.stringify({ ...values, seen }),
   })
 }
 
@@ -85,18 +87,19 @@ export function payrollMonth(month: string): Promise<PayrollMonth> {
 }
 
 /**
- * Pays overtime of a month out; nothing leaves all of it on the account. `seen` is
- * the minutes the page showed, so that nothing set meanwhile is set over.
+ * Pays overtime of a month out; nothing leaves all of it on the account. `shown` is
+ * what the page showed: nothing set meanwhile is set over, and in a month that
+ * went out meanwhile, or went out anew, nothing is changed that was meant for another.
  */
 export function setPayout(
   month: string,
   personId: string,
   minutes: number,
-  seen: number,
+  shown: { readonly version: number; readonly exportedAt: string | null },
 ): Promise<unknown> {
   return request(`/payroll/months/${month}/people/${encodeURIComponent(personId)}/payout`, {
     method: 'PUT',
-    body: JSON.stringify({ minutes, seen }),
+    body: JSON.stringify({ minutes, seen: shown.version, exportedAt: shown.exportedAt }),
   })
 }
 

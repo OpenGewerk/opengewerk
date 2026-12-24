@@ -1,6 +1,6 @@
 import 'fake-indexeddb/auto'
 
-import { germanYear, type RecordState } from '@opengewerk/domain'
+import { germanYear, type IsoDate, type RecordState } from '@opengewerk/domain'
 import { openLocalStore } from '@opengewerk/platform-web/sync'
 import { TestServer } from '@opengewerk/platform-web/testing'
 import { describe, expect, it } from 'vitest'
@@ -9,6 +9,8 @@ import { SyncClient } from '../sync/client.js'
 import {
   entriesOf,
   instantOf,
+  minutesAtJob,
+  minutesOf,
   parseStopwatch,
   recordEntry,
   startStopwatch,
@@ -34,6 +36,84 @@ describe('a clock time typed on site', () => {
   it('is nothing when the day or the clock is not one', () => {
     expect(instantOf('', '08:00')).toBeNull()
     expect(instantOf('2026-01-15', '8')).toBeNull()
+  })
+})
+
+describe('the sum of a day', () => {
+  it('has time once that two entries have, as the note on the day says (#1379)', () => {
+    const entry = (kind: string, from: string, until: string): RecordState => ({
+      kind,
+      startedAt: `2026-11-02T${from}:00.000Z`,
+      endedAt: `2026-11-02T${until}:00.000Z`,
+    })
+    const day = [
+      entry('work', '07:00', '11:00'),
+      entry('travel', '09:00', '11:30'),
+      entry('break', '10:00', '10:20'),
+    ]
+
+    expect(minutesOf(day)).toBe(270)
+    expect(minutesOf(day, 'work')).toBe(120)
+    expect(minutesOf(day, 'travel')).toBe(150)
+    expect(minutesOf(day, 'break')).toBe(20)
+  })
+
+  it('has what overlaps at midnight on one of its days, as the time account does', () => {
+    const entry = (kind: string, startedAt: string, endedAt: string): RecordState => ({
+      kind,
+      startedAt: `${startedAt}:00.000Z`,
+      endedAt: `${endedAt}:00.000Z`,
+    })
+    const night = [
+      entry('work', '2026-11-02T18:00', '2026-11-03T04:00'),
+      entry('break', '2026-11-02T20:00', '2026-11-02T20:30'),
+      // From three in the morning in Germany.
+      entry('work', '2026-11-03T02:00', '2026-11-03T06:00'),
+      entry('travel', '2026-11-05T07:00', '2026-11-05T08:00'),
+    ]
+    const of = (on: string, kind?: 'work' | 'travel' | 'break') =>
+      minutesOf(night, kind, on as IsoDate)
+
+    expect([of('2026-11-02'), of('2026-11-03'), of('2026-11-05')]).toEqual([480, 240, 60])
+    expect([of('2026-11-02', 'break'), of('2026-11-03', 'break')]).toEqual([30, 0])
+    expect(of('2026-11-05', 'work')).toBe(0)
+  })
+})
+
+describe('the time at a job', () => {
+  it('is at one of two jobs where they overlap, for each person by themselves (#1379)', () => {
+    const entry = (
+      userId: string,
+      jobId: string | null,
+      from: string,
+      until: string,
+      more: Partial<RecordState> = {},
+    ): RecordState => ({
+      id: `${userId}-${from}`,
+      userId,
+      jobId,
+      kind: 'work',
+      startedAt: `2026-11-02T${from}:00.000Z`,
+      endedAt: `2026-11-02T${until}:00.000Z`,
+      ...more,
+    })
+    const entries = [
+      entry('jonas', 'a', '07:00', '15:00'),
+      entry('jonas', 'b', '09:00', '11:00'),
+      entry('jonas', 'a', '15:00', '15:30', { kind: 'travel' }),
+      // Somebody else at the same time takes nothing away.
+      entry('max', 'a', '09:00', '10:00'),
+      // Nor does what counts no more, or a break.
+      entry('max', 'b', '09:15', '09:45', { withdrawn: true }),
+      entry('max', null, '09:30', '09:40', { kind: 'break' }),
+    ]
+
+    expect(minutesAtJob(entries, 'a')).toEqual([
+      { userId: 'jonas', work: 360, travel: 30 },
+      { userId: 'max', work: 60, travel: 0 },
+    ])
+    expect(minutesAtJob(entries, 'b')).toEqual([{ userId: 'jonas', work: 120, travel: 0 }])
+    expect(minutesAtJob(entries, 'c')).toEqual([])
   })
 })
 

@@ -103,6 +103,9 @@ const registry = deadlineRegistry<ProbeKind>(
 /** What followed a change, by the application, in order. */
 let followed: string[]
 
+/** Whose parcel it is, by its number: what an application names a person for. */
+let receivers: ReadonlyMap<string, string>
+
 /** The people the probe application keeps out of the place of every deadline (opengewerk-haustechnik#473). */
 let outside: ReadonlySet<string>
 
@@ -116,7 +119,15 @@ const rules: DeadlineRules<ProbeKind, ProbeDeadlineColumns> = {
     // With who asks, so that an application names what another right hides only to its holder.
     followed.push(`describe ${String(rows.length)} for ${identity.userId}`)
 
-    return (row) => ({ parcelNumber: row.parcelNumber })
+    return {
+      // Who receives a parcel is named by the number on it, in here.
+      people: rows.flatMap((row) => receivers.get(row.parcelNumber ?? '') ?? []),
+      of: (row, accounts) => ({
+        parcelNumber: row.parcelNumber,
+        receiver: accounts.get(receivers.get(row.parcelNumber ?? '') ?? '')?.name ?? null,
+        accounts: [...accounts],
+      }),
+    }
   },
   searchIn: (pattern) => ilike(probeDeadlines.parcelNumber, pattern),
   filters: {
@@ -309,6 +320,7 @@ beforeAll(async () => {
 beforeEach(async () => {
   outside = new Set()
   hidden = new Map()
+  receivers = new Map()
   await foundation.empty()
   await foundation.tenants(admin, [north, south])
 
@@ -357,6 +369,29 @@ describe('the list of deadlines', () => {
     expect(followed).toEqual(['describe 2 for mia'])
     expect(await list('mia', 'all')).toHaveLength(3)
     expect(await list('mia', 'done')).toHaveLength(1)
+  })
+
+  // Accounts belong to the instance, and the application is asked inside the
+  // transaction of the tenant: it says whom it names, and gets the names after.
+  it('hands the application the accounts it asked for once the list is read, and nobody else', async () => {
+    receivers = new Map([
+      ['P-1', 'gero'],
+      ['P-2', 'nobody'],
+    ])
+    await aDeadline({ label: 'Paket P-1', dueOn: '2037-03-09', parcel: 'P-1' })
+    await aDeadline({ label: 'Paket P-2', dueOn: '2037-03-10', parcel: 'P-2' })
+
+    // Mia answers for both, and is named for that alone.
+    const named = [['gero', { name: 'Gero Probe' }]]
+
+    const told = (await list('mia')) as unknown as readonly Record<string, unknown>[]
+
+    expect(told).toMatchObject([
+      { responsible: { name: 'Mia Probe' }, receiver: 'Gero Probe' },
+      { responsible: { name: 'Mia Probe' }, receiver: null },
+    ])
+    // To the letter: no address and nothing else of an account.
+    expect(told.map((entry) => entry['accounts'])).toEqual([named, named])
   })
 
   it('names whoever leads for a kind that names nobody, and stays in its tenant', async () => {

@@ -4,7 +4,9 @@ import {
   accountStart,
   addDays,
   balanceOf,
+  berlinDay,
   countedUntil,
+  effectiveEntries,
   type HolidaySetting,
   type IsoDate,
   monthAfter,
@@ -12,7 +14,7 @@ import {
   workedByDay,
 } from '@opengewerk/domain'
 import type { TenantTransaction } from '@opengewerk/platform-server'
-import { and, eq, isNull } from 'drizzle-orm'
+import { and, eq, gt, isNull } from 'drizzle-orm'
 
 import {
   absencesBetween,
@@ -115,7 +117,16 @@ export async function accountOfFile(
     times,
     away,
     isHoliday: holidaysOf(setting),
-    worked: workedByDay(entries),
+    // As for the wages: what was recorded outside the employment takes no time from
+    // an entry within it. What a correction replaced is gone all the same.
+    worked: workedByDay(
+      effectiveEntries(entries).filter(({ startedAt }) => {
+        const on = berlinDay(startedAt)
+        const joinedOn = person?.joinedOn ?? null
+
+        return (joinedOn === null || on >= joinedOn) && (leftOn === null || on <= leftOn)
+      }),
+    ),
     startsOn,
     leftOn,
     until,
@@ -131,7 +142,7 @@ export async function accountOfFile(
           await tx
             .select({ month: overtimePayouts.month, minutes: overtimePayouts.minutes })
             .from(overtimePayouts)
-            .where(eq(overtimePayouts.personId, person.id))
+            .where(and(eq(overtimePayouts.personId, person.id), gt(overtimePayouts.minutes, 0)))
         ).map((row) => ({
           month: row.month.slice(0, 7),
           leftOn: lastDayOf(row.month as IsoDate),

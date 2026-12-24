@@ -136,7 +136,7 @@ CREATE UNIQUE INDEX "bank_links_incoming_once" ON "bank_links" USING btree ("ten
 CREATE UNIQUE INDEX "bank_links_booking_once" ON "bank_links" USING btree ("tenant_id","journal_entry_id");--> statement-breakpoint
 CREATE INDEX "bank_links_by_transaction" ON "bank_links" USING btree ("tenant_id","transaction_id");--> statement-breakpoint
 CREATE INDEX "bank_links_by_cash_entry" ON "bank_links" USING btree ("tenant_id","cash_entry_id");--> statement-breakpoint
-CREATE UNIQUE INDEX "bank_rules_once" ON "bank_rules" USING btree ("tenant_id","direction","contains");--> statement-breakpoint
+CREATE UNIQUE INDEX "bank_rules_once" ON "bank_rules" USING btree ("tenant_id","direction",lower("contains"));--> statement-breakpoint
 CREATE INDEX "bank_transactions_by_day" ON "bank_transactions" USING btree ("tenant_id","booked_on");--> statement-breakpoint
 CREATE INDEX "bank_transactions_by_entry" ON "bank_transactions" USING btree ("tenant_id","account_id","entry_key");--> statement-breakpoint
 CREATE POLICY "tenant_isolation" ON "bank_accounts" AS PERMISSIVE FOR ALL TO "opengewerk_app" USING ("bank_accounts"."tenant_id" = nullif(current_setting('app.tenant_id', true), '')::uuid) WITH CHECK ("bank_accounts"."tenant_id" = nullif(current_setting('app.tenant_id', true), '')::uuid);--> statement-breakpoint
