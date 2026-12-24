@@ -67,6 +67,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  vi.useRealTimers()
   vi.unstubAllGlobals()
 })
 
@@ -100,6 +101,27 @@ describe('the settings of the surcharges (#293)', () => {
       ['emergency.weekend_basis_points', 5000],
       ['emergency.weekend_flat_cents', 0],
     ])
+  })
+
+  it('apply from the day they are saved on, not from the one the page was opened on (#1378)', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-22T21:00:00Z') })
+    mount('owner')
+
+    const weekend = (await screen.findByRole('heading', { name: 'Wochenende' })).closest(
+      'section',
+    ) as HTMLElement
+
+    await userEvent.type(within(weekend).getByLabelText('Betrag in €'), '60')
+    // The next morning, with nothing touched in between.
+    vi.setSystemTime(new Date('2026-12-23T06:00:00Z'))
+    await userEvent.click(within(weekend).getByRole('button', { name: 'Speichern' }))
+
+    expect(await within(weekend).findByText('Gespeichert, gilt ab dem 23.12.2026.')).toBeTruthy()
+    expect(
+      calls
+        .filter((call) => call.method === 'POST')
+        .map((call) => (call.body as { from: string }).from),
+    ).toEqual(['2026-12-23', '2026-12-23'])
   })
 
   it('save the night with its hours', async () => {

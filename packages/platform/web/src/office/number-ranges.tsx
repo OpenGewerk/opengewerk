@@ -8,7 +8,9 @@ import { Button } from '../components/button.js'
 import { Panel, TablePanel } from '../components/panel.js'
 import { Cell, Column } from '../components/table.js'
 import { useRight } from '../session/queries.js'
+import { readAnew } from '../session/read-anew.js'
 import { request, RequestRefused } from '../sync/transport.js'
+import { AsRead } from './from-before.js'
 import { SettingsPage, SettingsText } from './settings.js'
 
 /** One sequence of a tenant as the route of the settings shows it. */
@@ -96,21 +98,17 @@ export function NumberRangesScreen<Key extends string>({ rights, words }: Number
     <SettingsPage active="nummernkreise" title="Nummernkreise" sub={words.sub}>
       <SettingsText>{words.explanation}</SettingsText>
 
-      {loaded.isPending ? (
-        <SettingsText muted>Wird geladen.</SettingsText>
-      ) : loaded.isError ? (
-        <SettingsText muted>
-          {saidWhy(loaded.error, 'Die Nummernkreise kamen nicht an.')}
-        </SettingsText>
-      ) : (
-        <NumberRangeTable
-          ranges={loaded.data}
-          words={words}
-          mayWrite={mayWrite}
-          said={said}
-          onSaid={setSaid}
-        />
-      )}
+      <AsRead asked={loaded} otherwise="Die Nummernkreise kamen nicht an." locked={mayWrite}>
+        {(ranges) => (
+          <NumberRangeTable
+            ranges={ranges}
+            words={words}
+            mayWrite={mayWrite}
+            said={said}
+            onSaid={setSaid}
+          />
+        )}
+      </AsRead>
     </SettingsPage>
   )
 }
@@ -279,7 +277,8 @@ function NumberRangeRow<Key extends string>({
       }),
     onSuccess: (saved) => {
       onSaid({ tone: 'status', text: words.saved(range.key, saved.next) })
-      void queries.invalidateQueries({ queryKey: ['number-ranges'] })
+
+      return readAnew(queries, ['number-ranges'])
     },
     onError: (error) => {
       onSaid({ tone: 'alert', text: saidWhy(error, 'Der Nummernkreis ließ sich nicht speichern.') })
@@ -297,6 +296,7 @@ function NumberRangeRow<Key extends string>({
   )
   const patternField = mayWrite ? (
     <RowInput
+      readOnly={save.isPending}
       label={`Muster der ${title}`}
       problem={problem}
       name="pattern"
@@ -313,6 +313,7 @@ function NumberRangeRow<Key extends string>({
   )
   const nextField = mayWrite ? (
     <RowInput
+      readOnly={save.isPending}
       label={`Nächste Nummer der ${title}`}
       problem={counterProblem}
       name="nextValue"

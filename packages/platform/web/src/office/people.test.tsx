@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
 import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -32,6 +32,7 @@ interface Call {
   readonly body: unknown
 }
 
+let queries: QueryClient
 let calls: Call[]
 let answers: Map<string, { status: number; body: unknown }>
 
@@ -45,6 +46,8 @@ function sent(method: string, path: string): unknown[] {
 
 function inQueries(node: ReactNode) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+
+  queries = client
 
   return (
     <QueryClientProvider client={client}>
@@ -507,5 +510,29 @@ describe('the own file under "Konto"', () => {
       expect(calls.some((call) => call.path === '/people/mine')).toBe(true)
     })
     expect(container.textContent).not.toContain('Meine Akte')
+  })
+})
+
+describe('a file that could not be read (opengewerk#1365)', () => {
+  it.each([
+    [404, 'Diese Akte gibt es nicht oder nicht mehr.'],
+    [503, 'Diese Akte ließ sich nicht laden.'],
+  ])('says so in its own words (%i)', async (status, words) => {
+    serverSays('GET', '/people/anna', { message: 'Nein.' }, status)
+    render(inQueries(<PersonScreen {...screenProps} personId="anna" mayWrite />))
+    expect(await screen.findByText(words)).toBeTruthy()
+  })
+
+  it('stays on the screen where only reading it anew failed, and goes where it is gone', async () => {
+    render(inQueries(<PersonScreen {...screenProps} personId="anna" mayWrite />))
+    await screen.findByRole('heading', { name: 'Anna Weber' })
+    serverSays('GET', '/people/anna', { message: 'Gerade nicht.' }, 503)
+    await act(() => queries.invalidateQueries())
+    expect(await screen.findByText(/ließ sich nicht laden/)).toBeTruthy()
+    expect(screen.getByRole('heading', { name: 'Anna Weber' })).toBeTruthy()
+    serverSays('GET', '/people/anna', { message: 'Nein.' }, 404)
+    await act(() => queries.invalidateQueries())
+    expect(await screen.findByText('Diese Akte gibt es nicht oder nicht mehr.')).toBeTruthy()
+    expect(screen.queryByRole('heading', { name: 'Anna Weber' })).toBeNull()
   })
 })

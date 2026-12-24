@@ -11,17 +11,27 @@ import {
 } from '@opengewerk/domain'
 import { Button, Field, Panel, SelectField, TextArea } from '@opengewerk/platform-web'
 import { centsAsInput, date, euros, parseEuros, today } from '@opengewerk/platform-web/format'
-import { Saved, SettingsPage, SettingsState, SettingsText } from '@opengewerk/platform-web/office'
+import {
+  AsRead,
+  missing,
+  Saved,
+  SettingsPage,
+  SettingsState,
+  SettingsText,
+} from '@opengewerk/platform-web/office'
+import { readAnew } from '@opengewerk/platform-web/session'
 import { RequestRefused } from '@opengewerk/platform-web/sync'
 import { notifyManager, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { type ReactNode, useState } from 'react'
 
 import { useMay } from '../../app/queries.js'
-import { readAnew } from '../../app/read-anew.js'
 import {
-  type ParameterPeriod,
-  type ParameterSetting,
+  latestPeriod,
+  overSeen,
   parameterHistory,
+  type ParameterPeriod,
+  readWhereChanged,
+  type SeenSetting,
   setParameter,
   setParametersTogether,
 } from '../../session/parameters.js'
@@ -31,7 +41,6 @@ import {
   vatReturnsKey,
   vatReturnsOf,
 } from '../../session/vat-returns.js'
-import { FromBefore, missing, UntilRead } from '../from-before.js'
 
 /** The claim of section 27 (38) number 2 UStG, the transition of 2027. */
 const transitionKey = 'e_invoice.transition_claimed'
@@ -137,17 +146,6 @@ function latestStart(periods: readonly Pick<ParameterPeriod, 'validFrom'>[]): Is
   return periods.reduce<IsoDate | null>(
     (last, period) => (last === null || period.validFrom > last ? period.validFrom : last),
     null,
-  )
-}
-
-/**
- * The newest period, which says what the business states from now on: every
- * new period begins after it. Not the one covering today, which a statement
- * made for a day still ahead would leave saying the opposite.
- */
-export function latestPeriod(periods: readonly ParameterPeriod[]): ParameterPeriod | null {
-  return (
-    [...periods].sort((left, right) => right.validFrom.localeCompare(left.validFrom))[0] ?? null
   )
 }
 
@@ -372,19 +370,12 @@ export function TaxScreen() {
         Zeit stehen.
       </SettingsText>
 
-      {history.isPending ? (
-        <SettingsText muted>Wird geladen.</SettingsText>
-      ) : missing(history) ? (
-        <SettingsText muted>
-          {saidWhy(history.error, 'Die Erklärungen kamen nicht an.')}
-        </SettingsText>
-      ) : (
-        <>
-          <FromBefore asked={history} locked={mayWrite} />
-          {mayWrite ? null : (
-            <p className="text-[14px] font-semibold">Erklären kann das nur der Inhaber.</p>
-          )}
-          <UntilRead asked={history}>
+      <AsRead asked={history} otherwise="Die Erklärungen kamen nicht an." locked={mayWrite}>
+        {() => (
+          <>
+            {mayWrite ? null : (
+              <p className="text-[14px] font-semibold">Erklären kann das nur der Inhaber.</p>
+            )}
             <SmallBusinessSection periods={of('small_business.claimed')} mayWrite={mayWrite} />
             <CashAccountingSection periods={of('cash_accounting.permitted')} mayWrite={mayWrite} />
             <VatReturnSection
@@ -401,9 +392,9 @@ export function TaxScreen() {
                 mayWrite={mayWrite}
               />
             ))}
-          </UntilRead>
-        </>
-      )}
+          </>
+        )}
+      </AsRead>
     </SettingsPage>
   )
 }
@@ -532,14 +523,18 @@ function VatReturnSection({
 
 /** The list of a year, for as long as the settings are the ones it was read for. */
 function useReturnsOf(year: number, settings: readonly string[], enabled: boolean): Listing {
-  const { data, isError } = useQuery({
+  const asked = useQuery({
     queryKey: [...vatReturnsKey, 'year', year, 'by', ...settings],
     queryFn: () => vatReturnsOf(year),
     enabled,
   })
 
-  // What was read before the right to see it was taken away stays in the cache.
-  return enabled ? { data, isError } : { data: undefined, isError: false }
+  // What was read before the right to see it was taken away stays in the
+  // cache, whether this device knows of that already or only the server.
+  return {
+    data: enabled && !missing(asked) ? asked.data : undefined,
+    isError: enabled && asked.isError,
+  }
 }
 
 /**
@@ -592,13 +587,13 @@ function RhythmForm({
     : earliest !== null && from < earliest
       ? `Frühestens ab dem ${date(earliest)}, davor gilt, was zuletzt eingetragen wurde.`
       : null
-  const saving = useSaving(() =>
-    setParameter({
-      key: 'vat_return.months',
-      from: from as IsoDate,
-      value: Number(chosen),
-      note: null,
-    }),
+  // Until the settings are read anew: a second click would enter it once more.
+  const [busy, setBusy] = useState(false)
+  const saving = useSaving(
+    (sent: SeenSetting) => setParameter(sent),
+    () => {
+      setBusy(false)
+    },
   )
 
   return (
@@ -607,8 +602,16 @@ function RhythmForm({
       onSubmit={(event) => {
         event.preventDefault()
 
-        if (problem === null) {
-          saving.mutate()
+        if (!busy && problem === null) {
+          setBusy(true)
+          saving.mutate(
+            overSeen(periods, {
+              key: 'vat_return.months',
+              from: from as IsoDate,
+              value: Number(chosen),
+              note: null,
+            }),
+          )
         }
       }}
     >
@@ -620,6 +623,7 @@ function RhythmForm({
             value: String(each),
             label: vatReturnRhythmLabels[each],
           }))}
+          disabled={busy}
           onChange={setChosen}
         />
         <Field
@@ -629,13 +633,14 @@ function RhythmForm({
           min={earliest ?? undefined}
           hint="In der Regel der 1. Januar."
           problem={problem ?? undefined}
+          disabled={busy}
           onChange={(event) => {
             setFrom(event.target.value)
           }}
         />
       </div>
       <div>
-        <Button type="submit" disabled={saving.isPending || problem !== null}>
+        <Button type="submit" disabled={busy || problem !== null}>
           Zeitraum speichern
         </Button>
       </div>
@@ -758,11 +763,12 @@ function ExtensionForm({
   const setOffOn = isOver(year) ? null : setOffDayOf(year)
   const withPrepayment = setOffOn !== null
   const prepaidFrom = proposedFrom(prepayment, `${String(year)}-01-01` as IsoDate)
-  const proposed = useQuery({
+  const proposal = useQuery({
     queryKey: [...vatReturnsKey, 'special-prepayment', year],
     queryFn: () => proposedPrepayment(year),
     enabled: withPrepayment,
-  }).data?.proposed
+  })
+  const proposed = missing(proposal) ? undefined : proposal.data?.proposed
   const listed = listing.data?.periods
   const returned = setOffAlready(listing)
   // Nothing typed is no answer yet. A prepayment of 0 € is one.
@@ -800,7 +806,7 @@ function ExtensionForm({
     entered !== null &&
     entered.over !== paid
   const saving = useSaving(
-    (changes: readonly ParameterSetting[]) => setParametersTogether(changes),
+    (changes: readonly SeenSetting[]) => setParametersTogether(changes),
     (kept) => {
       setBusy(false)
 
@@ -816,25 +822,29 @@ function ExtensionForm({
   )
 
   /** What is changed, as it stands in the form at the click. */
-  function changesHere(): ParameterSetting[] {
-    const changes: ParameterSetting[] = []
+  function changesHere(): SeenSetting[] {
+    const changes: SeenSetting[] = []
 
     if (changing) {
-      changes.push({
-        key: 'vat_return.extension',
-        from: from as IsoDate,
-        value: wanted === 'yes' ? 1 : 0,
-        note: null,
-      })
+      changes.push(
+        overSeen(extension, {
+          key: 'vat_return.extension',
+          from: from as IsoDate,
+          value: wanted === 'yes' ? 1 : 0,
+          note: null,
+        }),
+      )
     }
 
     if (entering) {
-      changes.push({
-        key: 'vat_return.special_prepayment_cents',
-        from: prepaidFrom,
-        value: cents ?? 0,
-        note: null,
-      })
+      changes.push(
+        overSeen(prepayment, {
+          key: 'vat_return.special_prepayment_cents',
+          from: prepaidFrom,
+          value: cents ?? 0,
+          note: null,
+        }),
+      )
     }
 
     return changes
@@ -1050,23 +1060,20 @@ function PeriodForm({
       : null
 
   const change = useMutation({
-    mutationFn: () =>
-      setParameter({
-        key: setting,
-        from: from as IsoDate,
-        value: stated ? 0 : 1,
-        note: stated || note.trim() === '' ? null : note.trim(),
-      }),
+    mutationFn: setParameter,
     onSuccess: () => {
       setTrouble(null)
       setNote('')
       setPicked(null)
       setSaved(true)
-      void queries.invalidateQueries({ queryKey: ['parameters'] })
+
+      return readAnew(queries, ['parameters'])
     },
     onError: (error) => {
       setSaved(false)
       setTrouble(saidWhy(error, 'Die Erklärung ließ sich nicht speichern.'))
+
+      return readWhereChanged(queries, error)
     },
   })
 
@@ -1077,7 +1084,14 @@ function PeriodForm({
         event.preventDefault()
 
         if (problem === null) {
-          change.mutate()
+          change.mutate(
+            overSeen(periods, {
+              key: setting,
+              from: from as IsoDate,
+              value: stated ? 0 : 1,
+              note: stated || note.trim() === '' ? null : note.trim(),
+            }),
+          )
         }
       }}
     >
@@ -1319,22 +1333,19 @@ function TransitionSection({
   const start = nextStart(periods, transition, now)
 
   const change = useMutation({
-    mutationFn: () =>
-      setParameter({
-        key: transitionKey,
-        from: start,
-        value: claimed ? 0 : 1,
-        note: claimed || note.trim() === '' ? null : note.trim(),
-      }),
+    mutationFn: setParameter,
     onSuccess: () => {
       setTrouble(null)
       setNote('')
       setSaved(true)
-      void queries.invalidateQueries({ queryKey: ['parameters'] })
+
+      return readAnew(queries, ['parameters'])
     },
     onError: (error) => {
       setSaved(false)
       setTrouble(saidWhy(error, 'Die Erklärung ließ sich nicht speichern.'))
+
+      return readWhereChanged(queries, error)
     },
   })
 
@@ -1377,7 +1388,14 @@ function TransitionSection({
             className="flex flex-col gap-[11px]"
             onSubmit={(event) => {
               event.preventDefault()
-              change.mutate()
+              change.mutate(
+                overSeen(periods, {
+                  key: transitionKey,
+                  from: start,
+                  value: claimed ? 0 : 1,
+                  note: claimed || note.trim() === '' ? null : note.trim(),
+                }),
+              )
             }}
           >
             {claimed ? null : (

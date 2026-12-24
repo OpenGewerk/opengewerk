@@ -23,14 +23,16 @@ import {
 } from '@opengewerk/platform-web'
 import {
   Empty,
+  FromBefore,
   ListCard,
   ListScreen,
+  missing,
   PageHead,
   RecordColumns,
   Screen,
 } from '@opengewerk/platform-web/office'
 import type { ListColumn } from '@opengewerk/platform-web/office'
-import { RequestRefused, useSyncStatus } from '@opengewerk/platform-web/sync'
+import { isRefusedForGood, RequestRefused, useSyncStatus } from '@opengewerk/platform-web/sync'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate, useParams } from '@tanstack/react-router'
 import { ArrowDown, ArrowUp, Check, Eye, HandCoins, Plus, Trash2 } from 'lucide-react'
@@ -228,23 +230,22 @@ export function FundingProgramScreen() {
     retry: false,
   })
 
-  if (!online) {
-    return (
+  // Without a connection what was read stays, and with it what is typed.
+  if (one.data === undefined || missing(one)) {
+    return !online ? (
       <Frame title="Förderprogramme">
         Die Förderprogramme liegen auf dem Server, dafür braucht es Verbindung.
       </Frame>
+    ) : !one.isError ? null : isRefusedForGood(one.error) ? (
+      <Frame title="Nicht gefunden">Dieses Förderprogramm gibt es nicht mehr.</Frame>
+    ) : (
+      <Frame title="Nicht geladen">Das Förderprogramm ließ sich nicht laden.</Frame>
     )
   }
 
-  if (one.isError) {
-    return <Frame title="Nicht gefunden">Dieses Förderprogramm gibt es nicht mehr.</Frame>
-  }
-
-  if (!one.data) {
-    return null
-  }
-
-  return <FundingProgramForm key={one.data.id} entry={one.data} />
+  return (
+    <FundingProgramForm key={one.data.id} entry={one.data} notice={<FromBefore asked={one} />} />
+  )
 }
 
 const sourceOptions = fundingEvidenceSources.map((source) => ({
@@ -252,7 +253,14 @@ const sourceOptions = fundingEvidenceSources.map((source) => ({
   label: fundingSourceLabel[source],
 }))
 
-function FundingProgramForm({ entry }: { readonly entry: FundingProgramEntry | undefined }) {
+function FundingProgramForm({
+  entry,
+  notice,
+}: {
+  readonly entry: FundingProgramEntry | undefined
+  /** What there is to say about reading it anew. */
+  readonly notice?: ReactNode
+}) {
   const writes = useMay('funding_program.write')
   const { online } = useSyncStatus()
   const navigate = useNavigate()
@@ -547,6 +555,7 @@ function FundingProgramForm({ entry }: { readonly entry: FundingProgramEntry | u
             ) : null
           }
         />
+        {notice}
 
         {trouble ? (
           <p role="alert" className="text-[13px] font-semibold text-conflict">

@@ -14,6 +14,7 @@ import { Confirm } from '../components/confirm.js'
 import { Field, SelectField } from '../components/field.js'
 import { Panel } from '../components/panel.js'
 import { date } from '../format.js'
+import { FromBefore, missing, UntilRead } from '../office/from-before.js'
 import { Reconfirmation } from '../office/passkeys.js'
 import { SettingsText } from '../office/settings.js'
 import {
@@ -24,6 +25,7 @@ import {
   removeInstanceMailServer,
   saveInstanceMailServer,
 } from '../session/instance.js'
+import { readAnew } from '../session/read-anew.js'
 import { RequestRefused } from '../sync/transport.js'
 
 function saidWhy(error: unknown, fallback: string): string {
@@ -102,11 +104,11 @@ export function InstanceMailServer() {
     <Panel title="Mailserver der Instanz" roomy>
       <div className="flex flex-col gap-3">
         <SettingsText muted>{sentences.accountMail}</SettingsText>
-        {state.isPending ? (
-          <SettingsText muted>Wird geladen.</SettingsText>
-        ) : state.isError ? (
+        {state.data === undefined || missing(state) ? (
           <SettingsText muted>
-            {saidWhy(state.error, 'Der Mailserver der Instanz kam nicht an.')}
+            {state.isError
+              ? saidWhy(state.error, 'Der Mailserver der Instanz kam nicht an.')
+              : 'Wird geladen.'}
           </SettingsText>
         ) : !state.data.sends ? (
           <SettingsText muted>
@@ -115,6 +117,7 @@ export function InstanceMailServer() {
           </SettingsText>
         ) : (
           <>
+            <FromBefore asked={state} locked />
             {state.data.server === null ? (
               <div
                 role="note"
@@ -129,16 +132,18 @@ export function InstanceMailServer() {
                 <span>{sentences.accountMailMissing}</span>
               </div>
             ) : null}
-            <MailServerForm
-              // A form reads once what it begins with: a server saved or removed is another form.
-              key={
-                state.data.server
-                  ? `${state.data.server.host}:${String(state.data.server.passwordSetAt)}`
-                  : 'none'
-              }
-              stored={state.data.server}
-              onSaid={setSaid}
-            />
+            <UntilRead asked={state}>
+              <MailServerForm
+                // A form reads once what it begins with: a server saved or removed is another form.
+                key={
+                  state.data.server
+                    ? `${state.data.server.host}:${String(state.data.server.passwordSetAt)}`
+                    : 'none'
+                }
+                stored={state.data.server}
+                onSaid={setSaid}
+              />
+            </UntilRead>
             {said ? (
               <p
                 role={said.tone}
@@ -193,16 +198,16 @@ function MailServerForm({
     }
   }
 
-  function refresh() {
-    void queries.invalidateQueries({ queryKey: ['instance-mail-server'] })
-  }
+  // The form stays held until it is there.
+  const refresh = () => readAnew(queries, ['instance-mail-server'])
 
   const save = useMutation({
     mutationFn: () => saveInstanceMailServer(input()),
     onSuccess: (saved) => {
       onSaid(saidOfSaving(saved))
       setPassword('')
-      refresh()
+
+      return refresh()
     },
     onError: (error) => {
       onSaid({ tone: 'alert', text: saidWhy(error, 'Die Angaben ließen sich nicht speichern.') })
@@ -222,7 +227,8 @@ function MailServerForm({
     onSuccess: () => {
       setAsking(false)
       onSaid({ tone: 'status', text: 'Der Mailserver ist entfernt, samt Anmeldung.' })
-      refresh()
+
+      return refresh()
     },
     onError: (error) => {
       setAsking(false)
@@ -245,6 +251,7 @@ function MailServerForm({
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1.3fr)_minmax(0,0.8fr)]">
           <div className="min-w-0 sm:col-span-2 lg:col-span-1">
             <Field
+              readOnly={working}
               label="Server"
               name="host"
               autoComplete="off"
@@ -255,6 +262,7 @@ function MailServerForm({
             />
           </div>
           <SelectField
+            disabled={working}
             label="Verschlüsselung"
             value={security}
             options={smtpSecurities.map((value) => ({ value, label: securityLabels[value] }))}
@@ -269,6 +277,7 @@ function MailServerForm({
             }}
           />
           <Field
+            readOnly={working}
             label="Port"
             name="port"
             inputMode="numeric"
@@ -283,6 +292,7 @@ function MailServerForm({
         </div>
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           <Field
+            readOnly={working}
             label="Benutzername"
             name="username"
             autoComplete="off"
@@ -292,6 +302,7 @@ function MailServerForm({
             }}
           />
           <Field
+            readOnly={working}
             label="Passwort"
             name="password"
             type="password"
@@ -312,6 +323,7 @@ function MailServerForm({
                 : {})}
           />
           <Field
+            readOnly={working}
             label="Absenderadresse"
             name="fromAddress"
             type="email"

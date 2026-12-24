@@ -294,6 +294,63 @@ describe('a setting a business makes', () => {
     }
   })
 
+  /**
+   * With what the page has shown (#1370): once somebody else has set it, the
+   * change is not a wrong one but a late one, and the page has to tell the two
+   * apart to read the settings anew.
+   */
+  it('is not set over a period the page has not shown, alone and together', async () => {
+    const set = (body: object, path = '/settings/parameters') =>
+      http().post(path).set('x-test-identity', owner()).send(body)
+    const history = async (key: string) =>
+      (
+        await http().get('/settings/parameters').set('x-test-identity', owner()).expect(200)
+      ).body.filter((each: { key: string }) => each.key === key)
+    const term = { key: 'invoice.payment_term_days', value: 14 }
+    const first = await set({ ...term, from: '2033-01-01', over: null }).expect(201)
+    const refused = await set({ ...term, from: '2034-01-01', over: null }).expect(409)
+
+    expect(refused.body.message).toBe(
+      'Für das Zahlungsziel ist inzwischen ein Wert ab 01.01.2033 gespeichert. ' +
+        'Bitte ansehen, was jetzt gilt, und dann noch einmal speichern.',
+    )
+    // Neither an id nor none is none that was shown.
+    for (const over of [7, true, {}, [first.body.id]]) {
+      await set({ ...term, from: '2034-01-01', over }).expect(400)
+    }
+    expect(await history(term.key)).toHaveLength(1)
+    // As it was seen, and from a page that says nothing about it.
+    await set({ ...term, from: '2034-01-01', over: first.body.id }).expect(201)
+    await set({ ...term, from: '2035-01-01' }).expect(201)
+
+    const [extension, prepayment] = [
+      { key: 'vat_return.extension', from: '2033-01-01', value: 1 },
+      { key: 'vat_return.special_prepayment_cents', from: '2033-01-01', value: 90_000 },
+    ]
+    const together = '/settings/parameters/together'
+
+    // The first of them would do, and does not stay without the second.
+    await set(
+      {
+        settings: [
+          { ...extension, over: null },
+          { ...prepayment, over: first.body.id },
+        ],
+      },
+      together,
+    ).expect(409)
+    expect([await history(extension.key), await history(prepayment.key)]).toEqual([[], []])
+    await set(
+      {
+        settings: [
+          { ...extension, over: null },
+          { ...prepayment, over: null },
+        ],
+      },
+      together,
+    ).expect(201)
+  })
+
   it('refuses a value that is not a whole number', async () => {
     await http()
       .post('/settings/parameters')

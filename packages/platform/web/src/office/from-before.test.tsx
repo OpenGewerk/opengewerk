@@ -1,0 +1,231 @@
+import { QueryClient, QueryClientProvider, useMutation, useQuery } from '@tanstack/react-query'
+import { act, render, screen, waitFor } from '@testing-library/react'
+import { userEvent } from '@testing-library/user-event'
+import { useState } from 'react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { readAnew } from '../session/read-anew.js'
+import { RequestRefused } from '../sync/transport.js'
+import { AsRead } from './from-before.js'
+
+/**
+ * A page of settings over what it asked for: a form that saves, and is held
+ * until the state after the save is read. What the server answers is in the
+ * hands of each test.
+ */
+
+const sentence = /ließ sich nicht laden/
+
+let queries: QueryClient
+let answer: () => Promise<string>
+
+function Form({ kept }: { readonly kept: string }) {
+  const [typed, setTyped] = useState(kept)
+  const save = useMutation({
+    mutationFn: () => Promise.resolve(),
+    onSuccess: () => readAnew(queries, ['kept']),
+  })
+
+  return (
+    <form
+      onSubmit={(event) => {
+        event.preventDefault()
+        save.mutate()
+      }}
+    >
+      <p>{`Es gilt ${kept}.`}</p>
+      <input
+        aria-label="Wert"
+        value={typed}
+        disabled={save.isPending}
+        onChange={(event) => {
+          setTyped(event.target.value)
+        }}
+      />
+      <button type="submit" disabled={save.isPending}>
+        Speichern
+      </button>
+    </form>
+  )
+}
+
+function Page({ locked }: { readonly locked?: boolean }) {
+  const asked = useQuery({ queryKey: ['kept'], queryFn: () => answer() })
+
+  return (
+    <AsRead
+      asked={asked}
+      otherwise="Der Wert kam nicht an."
+      {...(locked === undefined ? {} : { locked })}
+    >
+      {(kept) => <Form kept={kept} />}
+    </AsRead>
+  )
+}
+
+function open(props: { readonly locked?: boolean } = {}) {
+  render(
+    <QueryClientProvider client={queries}>
+      <Page {...props} />
+    </QueryClientProvider>,
+  )
+}
+
+const field = () => screen.getByLabelText<HTMLInputElement>('Wert')
+const failing = () => Promise.reject(new TypeError('fetch failed'))
+const again = () => act(() => queries.invalidateQueries({ queryKey: ['kept'] }))
+
+beforeEach(() => {
+  queries = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  answer = () => Promise.resolve('eins')
+})
+
+afterEach(() => {
+  vi.restoreAllMocks()
+})
+
+describe('what there is to see of what a page asked for', () => {
+  it('is a sentence until it is there, and the sentence of the page where it never came', async () => {
+    let fail: (error: Error) => void = () => undefined
+
+    answer = () =>
+      new Promise((_, reject) => {
+        fail = reject
+      })
+    open()
+    expect(screen.getByText('Wird geladen.')).toBeTruthy()
+    act(() => {
+      fail(new TypeError('fetch failed'))
+    })
+    expect(await screen.findByText('Der Wert kam nicht an.')).toBeTruthy()
+  })
+
+  it('is what the server says where it refuses, also where something was read before', async () => {
+    open()
+    await screen.findByLabelText('Wert')
+    answer = () => Promise.reject(new RequestRefused(403, 'Dafür fehlt das Recht.'))
+    await again()
+    expect(await screen.findByText('Dafür fehlt das Recht.')).toBeTruthy()
+    expect(screen.queryByLabelText('Wert')).toBeNull()
+  })
+
+  it('stays with what is typed where it could not be read anew, held until it is', async () => {
+    const person = userEvent.setup()
+
+    open()
+    await person.type(await screen.findByLabelText('Wert'), ' und zwei')
+    answer = failing
+    await again()
+    expect((await screen.findByText(sentence)).textContent).toContain('Ändern lässt es sich erst')
+    expect(field().value).toBe('eins und zwei')
+    expect(field().matches(':disabled') || field().closest('fieldset[disabled]')).toBeTruthy()
+
+    answer = () => Promise.resolve('drei')
+    await person.click(screen.getByRole('button', { name: 'Noch einmal laden' }))
+    expect(await screen.findByText('Es gilt drei.')).toBeTruthy()
+    expect(screen.queryByText(sentence)).toBeNull()
+    expect(field().value).toBe('eins und zwei')
+    expect(field().closest('fieldset[disabled]')).toBeNull()
+  })
+
+  it('says nothing of changing to whoever may not', async () => {
+    open({ locked: false })
+    await screen.findByLabelText('Wert')
+    answer = failing
+    await again()
+    expect((await screen.findByText(sentence)).textContent).not.toContain('Ändern')
+  })
+})
+
+describe('the focus of a form that is held after it saved', () => {
+  /** A browser takes the focus from what is locked, and gives it none meanwhile. */
+  function asInABrowser() {
+    const { focus } = HTMLElement.prototype
+    const { setAttribute } = Element.prototype
+
+    vi.spyOn(Element.prototype, 'setAttribute').mockImplementation(function (
+      this: Element,
+      ...[attribute, value]
+    ) {
+      if (attribute === 'disabled' && this.contains(document.activeElement)) {
+        ;(document.activeElement as HTMLElement).blur()
+      }
+
+      setAttribute.call(this, attribute, value)
+    })
+    vi.spyOn(HTMLElement.prototype, 'focus').mockImplementation(function (this: HTMLElement) {
+      if (!this.hasAttribute('disabled') && this.closest('fieldset[disabled]') === null) {
+        focus.call(this)
+      }
+    })
+  }
+
+  /** Saved, and the state after it could not be read. The form stays busy until it is. */
+  async function savedAndUnread() {
+    const person = userEvent.setup()
+
+    asInABrowser()
+    open()
+    await screen.findByLabelText('Wert')
+    answer = failing
+    await person.click(field())
+    await again()
+    await screen.findByText(sentence)
+    expect(document.activeElement?.getAttribute('role')).toBe('status')
+
+    return person
+  }
+
+  it('waits in the notice, and goes back as soon as the field takes it', async () => {
+    const person = await savedAndUnread()
+
+    answer = () => Promise.resolve('drei')
+    await person.click(screen.getByRole('button', { name: 'Noch einmal laden' }))
+    await waitFor(() => {
+      expect(screen.queryByText(sentence)).toBeNull()
+    })
+    expect(document.activeElement).toBe(field())
+  })
+
+  it('goes back also where the field stays locked a moment longer than the notice stands', async () => {
+    const person = await savedAndUnread()
+
+    // Its own lock, as that of a form that is not done saving.
+    act(() => {
+      field().setAttribute('disabled', '')
+    })
+    answer = () => Promise.resolve('drei')
+    await person.click(screen.getByRole('button', { name: 'Noch einmal laden' }))
+    await waitFor(() => {
+      expect(screen.queryByText(sentence)).toBeNull()
+    })
+    expect(document.activeElement).toBe(document.body)
+    act(() => {
+      field().removeAttribute('disabled')
+    })
+    await waitFor(() => {
+      expect(document.activeElement).toBe(field())
+    })
+  })
+
+  it('does not go back once somebody is somewhere else', async () => {
+    const person = await savedAndUnread()
+    const elsewhere = document.body.appendChild(document.createElement('input'))
+
+    act(() => {
+      field().setAttribute('disabled', '')
+    })
+    answer = () => Promise.resolve('drei')
+    await person.click(screen.getByRole('button', { name: 'Noch einmal laden' }))
+    await waitFor(() => {
+      expect(screen.queryByText(sentence)).toBeNull()
+    })
+    elsewhere.focus()
+    act(() => {
+      field().removeAttribute('disabled')
+    })
+    await act(() => new Promise((done) => setTimeout(done, 20)))
+    expect(document.activeElement).toBe(elsewhere)
+    elsewhere.remove()
+  })
+})

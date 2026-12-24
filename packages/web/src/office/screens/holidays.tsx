@@ -1,13 +1,21 @@
 import { type FederalState, federalStates, ruleScopeNames } from '@opengewerk/domain'
 import { Button, Cell, Column, Panel, SelectField, TablePanel } from '@opengewerk/platform-web'
 import { date, today } from '@opengewerk/platform-web/format'
-import { Saved, SettingsPage, SettingsText } from '@opengewerk/platform-web/office'
+import {
+  FromBefore,
+  missing,
+  Saved,
+  SettingsPage,
+  SettingsText,
+} from '@opengewerk/platform-web/office'
+import { readAnew } from '@opengewerk/platform-web/session'
 import { RequestRefused } from '@opengewerk/platform-web/sync'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Check } from 'lucide-react'
 import { useState } from 'react'
 
 import { useMay } from '../../app/queries.js'
+import { sentenceOf } from '../../app/sentence-of.js'
 import { absencesKey, holidaySettings, setHolidaySettings } from '../../session/absences.js'
 
 /**
@@ -36,28 +44,33 @@ export function HolidaysScreen() {
   const [look, setLook] = useState<FederalState | null>(null)
   const [local, setLocal] = useState<readonly string[] | null>(null)
   const [saved, setSaved] = useState(false)
+  const [busy, setBusy] = useState(false)
   const [problem, setProblem] = useState<string | null>(null)
   const view = useQuery({
     queryKey: [...absencesKey, 'holidays', year, look],
     queryFn: () => holidaySettings(year, look ?? undefined),
   })
-  const data = view.data
-  const shown = data?.shown ?? null
+  const data = missing(view) ? undefined : view.data
+  // The state chosen stands there at once, its holidays as soon as they are read.
+  const shown = look ?? data?.shown ?? null
   const chosen = local ?? (data && data.state === shown ? data.local : [])
-  const unchanged = data !== undefined && data.state === shown && local === null
+  const unchanged = data === undefined || (data.state === shown && local === null)
 
   async function save() {
     if (shown === null) {
       return
     }
 
+    setBusy(true)
+
     try {
       await setHolidaySettings(shown, chosen)
       setProblem(null)
       setSaved(true)
+      // The state looked at stays the one asked for: what was read without one
+      // is from before, and would stand there again until it is read anew.
+      await readAnew(queries, absencesKey)
       setLocal(null)
-      setLook(null)
-      await queries.invalidateQueries({ queryKey: absencesKey })
     } catch (error) {
       setSaved(false)
       setProblem(
@@ -65,6 +78,8 @@ export function HolidaysScreen() {
           ? error.message
           : 'Die Feiertage ließen sich nicht speichern.',
       )
+    } finally {
+      setBusy(false)
     }
   }
 
@@ -74,6 +89,7 @@ export function HolidaysScreen() {
       title="Feiertage"
       sub="Nach welchen Feiertagen Urlaub, Zeitkonto und Lohn zählen."
     >
+      {data ? <FromBefore asked={view} locked={mayWrite} /> : null}
       <Panel title="Bundesland" roomy>
         <div className="flex flex-col gap-3">
           <SettingsText>
@@ -83,7 +99,7 @@ export function HolidaysScreen() {
             <SelectField
               label="Bundesland"
               value={shown ?? ''}
-              disabled={!mayWrite}
+              disabled={!mayWrite || busy}
               options={[
                 ...(shown === null ? [{ value: '', label: 'Noch keins gewählt' }] : []),
                 ...[...federalStates]
@@ -99,7 +115,11 @@ export function HolidaysScreen() {
               }}
             />
           </div>
-          {shown === null ? (
+          {data === undefined ? (
+            <SettingsText muted>
+              {view.isError ? sentenceOf(view.error) : 'Wird geladen.'}
+            </SettingsText>
+          ) : shown === null ? (
             <SettingsText muted>
               Ohne Bundesland zählt OpenGewerk keine Feiertage, und jeder Werktag der Arbeitszeit
               ist ein Urlaubstag.
@@ -128,7 +148,7 @@ export function HolidaysScreen() {
                     <input
                       type="checkbox"
                       className="mt-0.5"
-                      disabled={!mayWrite}
+                      disabled={!mayWrite || busy || view.isError}
                       checked={chosen.includes(option.key)}
                       onChange={(event) => {
                         setSaved(false)
@@ -156,7 +176,12 @@ export function HolidaysScreen() {
       ) : null}
       {mayWrite && shown !== null ? (
         <div className="flex flex-wrap items-center gap-3">
-          <Button tone="primary" icon={Check} disabled={unchanged} onClick={() => void save()}>
+          <Button
+            tone="primary"
+            icon={Check}
+            disabled={unchanged || busy || view.isError}
+            onClick={() => void save()}
+          >
             Speichern
           </Button>
           {saved ? (

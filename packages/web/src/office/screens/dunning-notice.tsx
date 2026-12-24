@@ -10,7 +10,8 @@ import {
   TextArea,
 } from '@opengewerk/platform-web'
 import { date, euros } from '@opengewerk/platform-web/format'
-import { NoteBox } from '@opengewerk/platform-web/office'
+import { FromBefore, missing, NoteBox, UntilRead } from '@opengewerk/platform-web/office'
+import { readAnew } from '@opengewerk/platform-web/session'
 import { RequestRefused } from '@opengewerk/platform-web/sync'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
@@ -80,7 +81,7 @@ export function ReminderCard({
     return <p className="text-[13px] text-ink-muted">Wird geladen.</p>
   }
 
-  if (notice.isError) {
+  if (notice.data === undefined || missing(notice)) {
     // Gone on the server, as after the deletion of its customer, it is not a
     // matter of the connection (#1262).
     const gone = notice.error instanceof RequestRefused && notice.error.status === 404
@@ -104,15 +105,18 @@ export function ReminderCard({
 
   return (
     <>
+      <FromBefore asked={notice} locked={editable} />
       {editable ? (
-        // Drawn anew from what the server answers after a save.
-        <ReminderForm
-          key={`${documentId}|${String(notice.data.levelPosition)}|${notice.data.payUntil}|${notice.data.text}`}
-          documentId={documentId}
-          notice={notice.data}
-          saved={saved}
-          setSaved={setSaved}
-        />
+        <UntilRead asked={notice}>
+          <ReminderForm
+            // Drawn anew from what the server answers after a save.
+            key={`${documentId}|${String(notice.data.levelPosition)}|${notice.data.payUntil}|${notice.data.text}`}
+            documentId={documentId}
+            notice={notice.data}
+            saved={saved}
+            setSaved={setSaved}
+          />
+        </UntilRead>
       ) : (
         <Panel title="Kopf und Text">
           <dl className="grid grid-cols-[130px_1fr] gap-x-3 gap-y-1.5 text-[14px]">
@@ -180,8 +184,8 @@ function ReminderForm({
         payUntil: payUntil as Notice['payUntil'],
         text,
       })
-      await queries.invalidateQueries({ queryKey: noticeKey(documentId) })
       setSaved(true)
+      await readAnew(queries, noticeKey(documentId))
     } catch (error) {
       setProblem(
         error instanceof RequestRefused && error.message

@@ -9,23 +9,24 @@ import {
 } from '@opengewerk/domain'
 import { Button, Field, Panel } from '@opengewerk/platform-web'
 import { centsAsInput, date, euros, parseEuros, today } from '@opengewerk/platform-web/format'
-import { SettingsPage, SettingsText } from '@opengewerk/platform-web/office'
+import { AsRead, SettingsPage, SettingsText } from '@opengewerk/platform-web/office'
+import { readAnew } from '@opengewerk/platform-web/session'
 import { RequestRefused } from '@opengewerk/platform-web/sync'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Check } from 'lucide-react'
 import { type FormEvent, useState } from 'react'
 
 import { useMay } from '../../app/queries.js'
-import { readAnew } from '../../app/read-anew.js'
 import {
-  type ParameterPeriod,
+  latestPeriod,
+  overSeen,
   parameterHistory,
+  type ParameterPeriod,
   setParametersTogether,
 } from '../../session/parameters.js'
 import { payrollKey } from '../../session/payroll.js'
 import { wagesKey } from '../../session/wages.js'
-import { FromBefore, missing, UntilRead } from '../from-before.js'
-import { latestPeriod, proposedFrom } from './taxes.js'
+import { proposedFrom } from './taxes.js'
 
 /**
  * What the business pays on top of the wage (#347): supplements in percent,
@@ -235,7 +236,9 @@ function Form({
     try {
       if (changes.length > 0) {
         await setParametersTogether(
-          changes.map(([key, value]) => ({ key, from: dayOf(key), value, note: null })),
+          changes.map(([key, value]) =>
+            overSeen(own, { key, from: dayOf(key), value, note: null }),
+          ),
         )
       }
 
@@ -349,18 +352,9 @@ export function WageSupplementsScreen() {
         sagt. Daraus rechnet „Lohnvorbereitung“ für jeden Monat die Stunden und Tage. Ein leeres
         Feld heißt kein Zuschlag, wenn dort nichts anderes steht.
       </SettingsText>
-      {history.data === undefined || missing(history) ? (
-        <SettingsText muted>
-          {history.isError ? 'Die Einstellungen kamen nicht an.' : 'Wird geladen.'}
-        </SettingsText>
-      ) : (
-        <>
-          <FromBefore asked={history} locked={mayWrite} />
-          <UntilRead asked={history}>
-            <Form periods={history.data} mayWrite={mayWrite} />
-          </UntilRead>
-        </>
-      )}
+      <AsRead asked={history} otherwise="Die Einstellungen kamen nicht an." locked={mayWrite}>
+        {(periods) => <Form periods={periods} mayWrite={mayWrite} />}
+      </AsRead>
     </SettingsPage>
   )
 }

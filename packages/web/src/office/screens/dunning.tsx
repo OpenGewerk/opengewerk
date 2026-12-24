@@ -12,6 +12,7 @@ import {
 } from '@opengewerk/platform-web'
 import { date, euros } from '@opengewerk/platform-web/format'
 import { Empty, PageHead, Screen } from '@opengewerk/platform-web/office'
+import { readAnew } from '@opengewerk/platform-web/session'
 import { RequestRefused, useSync } from '@opengewerk/platform-web/sync'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate } from '@tanstack/react-router'
@@ -491,7 +492,8 @@ export function CustomerDunningCard({ customerId }: { readonly customerId: strin
             customerId,
             value === 'none' || value === 'automatic' ? value : 'proposed',
           )
-            .then(() => queries.invalidateQueries({ queryKey: key }))
+            // Until it is read, the choice before it would stand there as the one that holds.
+            .then(() => readAnew(queries, key))
             .catch((error: unknown) => {
               setProblem(problemOf(error))
             })

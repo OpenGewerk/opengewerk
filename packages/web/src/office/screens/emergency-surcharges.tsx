@@ -10,15 +10,22 @@ import {
 } from '@opengewerk/domain'
 import { Button, Choice, Field, Panel } from '@opengewerk/platform-web'
 import { date, euros, parseEuros, today } from '@opengewerk/platform-web/format'
-import { SettingsPage, SettingsState, SettingsText } from '@opengewerk/platform-web/office'
+import { AsRead, SettingsPage, SettingsState, SettingsText } from '@opengewerk/platform-web/office'
+import { readAnew } from '@opengewerk/platform-web/session'
 import { RequestRefused } from '@opengewerk/platform-web/sync'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Check } from 'lucide-react'
 import { useState } from 'react'
 
 import { useMay } from '../../app/queries.js'
-import { type ParameterPeriod, parameterHistory, setParameter } from '../../session/parameters.js'
-import { latestPeriod, proposedFrom } from './taxes.js'
+import {
+  latestPeriod,
+  overSeen,
+  parameterHistory,
+  type ParameterPeriod,
+  setParameter,
+} from '../../session/parameters.js'
+import { proposedFrom } from './taxes.js'
 
 /**
  * What an emergency call costs the customer extra (#293, Feature-Gliederung
@@ -91,7 +98,8 @@ function KindSection({
     clock(untilPeriod?.value ?? defaultNight.untilMinute),
   )
   const [trouble, setTrouble] = useState<string | null>(null)
-  const [saved, setSaved] = useState(false)
+  // The day it applies from, as it was sent: the next change begins later.
+  const [saved, setSaved] = useState<IsoDate | null>(null)
   const [working, setWorking] = useState(false)
 
   const relevant = periods.filter(
@@ -100,7 +108,6 @@ function KindSection({
       period.key === key(kind, 'percent') ||
       (night && period.key.startsWith('emergency.night_')),
   )
-  const from = proposedFrom(relevant, today() as IsoDate)
   const standing =
     standingMode === 'percent' && percent
       ? `${markupLabel(percent.value)} auf die Arbeitszeit seit dem ${date(percent.validFrom)}.`
@@ -110,7 +117,7 @@ function KindSection({
 
   async function save() {
     setTrouble(null)
-    setSaved(false)
+    setSaved(null)
 
     const amount =
       typed.trim() === ''
@@ -142,32 +149,30 @@ function KindSection({
       return
     }
 
+    // The day of saving, not the one the page was opened on.
+    const from = proposedFrom(relevant, today() as IsoDate)
+
     setWorking(true)
 
     try {
-      await setParameter({ key: key(kind, mode), from, value: amount, note: null })
-      await setParameter({
-        key: key(kind, mode === 'flat' ? 'percent' : 'flat'),
-        from,
-        value: 0,
-        note: null,
-      })
+      const send = (sent: TenantParameterKey, value: number) =>
+        setParameter(overSeen(relevant, { key: sent, from, value, note: null }))
+
+      await send(key(kind, mode), amount)
+      await send(key(kind, mode === 'flat' ? 'percent' : 'flat'), 0)
 
       if (night && startsAt !== null && endsAt !== null) {
-        await setParameter({
-          key: 'emergency.night_from_minute',
-          from,
-          value: startsAt,
-          note: null,
-        })
-        await setParameter({ key: 'emergency.night_until_minute', from, value: endsAt, note: null })
+        await send('emergency.night_from_minute', startsAt)
+        await send('emergency.night_until_minute', endsAt)
       }
 
-      setSaved(true)
-      await queries.invalidateQueries({ queryKey: ['parameters'] })
+      setSaved(from)
     } catch (error) {
       setTrouble(saidWhy(error, 'Der Zuschlag ließ sich nicht speichern.'))
     } finally {
+      // Also where it stopped in between: what was kept by then is not sent a
+      // second time from the same day.
+      await readAnew(queries, ['parameters'])
       setWorking(false)
     }
   }
@@ -181,6 +186,8 @@ function KindSection({
             <Choice
               label="Art"
               value={mode}
+              // Changed while it is being saved, it would stand there as saved.
+              disabled={working}
               options={[
                 {
                   value: 'flat',
@@ -194,6 +201,7 @@ function KindSection({
                 },
               ]}
               onChange={(value) => {
+                setSaved(null)
                 setMode(value)
                 setTyped('')
               }}
@@ -205,7 +213,9 @@ function KindSection({
                   numeric
                   value={typed}
                   hint="Leer heißt kein Zuschlag."
+                  readOnly={working}
                   onChange={(event) => {
+                    setSaved(null)
                     setTyped(event.target.value)
                   }}
                 />
@@ -216,7 +226,9 @@ function KindSection({
                     <Field
                       label="Nacht von"
                       value={nightFrom}
+                      readOnly={working}
                       onChange={(event) => {
+                        setSaved(null)
                         setNightFrom(event.target.value)
                       }}
                     />
@@ -225,7 +237,9 @@ function KindSection({
                     <Field
                       label="bis"
                       value={nightUntil}
+                      readOnly={working}
                       onChange={(event) => {
+                        setSaved(null)
                         setNightUntil(event.target.value)
                       }}
                     />
@@ -240,7 +254,7 @@ function KindSection({
             ) : null}
             {saved ? (
               <p role="status" className="text-[13px] text-done">
-                {`Gespeichert, gilt ab dem ${date(from)}.`}
+                {`Gespeichert, gilt ab dem ${date(saved)}.`}
               </p>
             ) : null}
             <div>
@@ -286,17 +300,13 @@ export function EmergencySurchargesScreen() {
           </SettingsText>
         </div>
       </Panel>
-      {history.isPending ? (
-        <SettingsText muted>Wird geladen.</SettingsText>
-      ) : history.isError ? (
-        <SettingsText muted>
-          {saidWhy(history.error, 'Die Einstellungen kamen nicht an.')}
-        </SettingsText>
-      ) : (
-        emergencyKinds.map((kind) => (
-          <KindSection key={kind} kind={kind} periods={history.data} mayWrite={mayWrite} />
-        ))
-      )}
+      <AsRead asked={history} otherwise="Die Einstellungen kamen nicht an." locked={mayWrite}>
+        {(periods) =>
+          emergencyKinds.map((kind) => (
+            <KindSection key={kind} kind={kind} periods={periods} mayWrite={mayWrite} />
+          ))
+        }
+      </AsRead>
     </SettingsPage>
   )
 }

@@ -7,7 +7,7 @@ import {
   logoMediaTypes,
 } from '@opengewerk/domain'
 import { Button, Confirm, Field, Panel, SelectField } from '@opengewerk/platform-web'
-import { SettingsPage, SettingsText } from '@opengewerk/platform-web/office'
+import { AsRead, SettingsPage, SettingsText } from '@opengewerk/platform-web/office'
 import { RequestRefused } from '@opengewerk/platform-web/sync'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Check, Upload } from 'lucide-react'
@@ -156,25 +156,26 @@ export function LetterheadScreen() {
         Ein festgeschriebener Beleg behält den Briefkopf, mit dem er festgeschrieben wurde.
       </SettingsText>
 
-      {loaded.isPending ? (
-        <SettingsText muted>Wird geladen.</SettingsText>
-      ) : loaded.isError ? (
-        <SettingsText muted>{saidWhy(loaded.error, 'Der Briefkopf kam nicht an.')}</SettingsText>
-      ) : (
-        <>
-          {mayWrite ? null : (
-            <p className="text-[14px] font-semibold">Ändern kann den Briefkopf nur der Inhaber.</p>
-          )}
-          <LogoSection view={loaded.data} mayWrite={mayWrite} />
-          <LetterheadForm
-            key={JSON.stringify(loaded.data)}
-            view={loaded.data}
-            mayWrite={mayWrite}
-            saved={saved}
-            onSaved={setSaved}
-          />
-        </>
-      )}
+      <AsRead asked={loaded} otherwise="Der Briefkopf kam nicht an." locked={mayWrite}>
+        {(view) => (
+          <>
+            {mayWrite ? null : (
+              <p className="text-[14px] font-semibold">
+                Ändern kann den Briefkopf nur der Inhaber.
+              </p>
+            )}
+            <LogoSection view={view} mayWrite={mayWrite} />
+            <LetterheadForm
+              // Without the logo: a new one does not take what is typed below it.
+              key={JSON.stringify({ ...view, logo: null })}
+              view={view}
+              mayWrite={mayWrite}
+              saved={saved}
+              onSaved={setSaved}
+            />
+          </>
+        )}
+      </AsRead>
     </SettingsPage>
   )
 }
@@ -238,7 +239,7 @@ function LetterheadForm({
             ? countryOptions
             : [...countryOptions, { value: values[field], label: values[field] }]
         }
-        disabled={!mayWrite}
+        disabled={!mayWrite || save.isPending}
         onChange={(value) => {
           onSaved(false)
           setValues({ ...values, [field]: value })
@@ -251,7 +252,7 @@ function LetterheadForm({
         name={field}
         type={type ?? 'text'}
         autoComplete={autoComplete ?? 'off'}
-        readOnly={!mayWrite}
+        readOnly={!mayWrite || save.isPending}
         value={values[field]}
         placeholder={field === 'companyName' ? businessName.trim() || view.businessName : undefined}
         hint={hint}
@@ -274,7 +275,7 @@ function LetterheadForm({
         // address book (#276).
         autoComplete="off"
         maxLength={businessNameMaxLength}
-        readOnly={!mayWrite}
+        readOnly={!mayWrite || save.isPending}
         value={businessName}
         hint="Steht oben in der Kopfleiste und bei „Betrieb wählen“."
         problem={nameProblem ?? undefined}

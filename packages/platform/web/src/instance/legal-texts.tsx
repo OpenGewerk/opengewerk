@@ -13,6 +13,7 @@ import { TextArea } from '../components/field.js'
 import { Markdown } from '../components/markdown.js'
 import { Panel } from '../components/panel.js'
 import { date } from '../format.js'
+import { AsRead } from '../office/from-before.js'
 import { Saved, SettingsText } from '../office/settings.js'
 import { instanceLegalTexts, saveInstanceLegalTexts } from '../session/instance.js'
 import { legalTextsQuery } from '../session/queries.js'
@@ -46,16 +47,14 @@ export function InstanceLegalTextsScreen() {
       title="Rechtstexte"
       sub="Impressum und Datenschutzhinweise der Instanz. Sie stehen nicht im Quelltext."
     >
-      {texts.isPending ? (
-        <SettingsText muted>Wird geladen.</SettingsText>
-      ) : texts.isError ? (
-        <SettingsText muted>{saidWhy(texts.error, 'Die Rechtstexte kamen nicht an.')}</SettingsText>
-      ) : (
-        <>
-          <LegalText kind="imprint" texts={texts.data} rows={7} />
-          <LegalText kind="privacy" texts={texts.data} rows={6} />
-        </>
-      )}
+      <AsRead asked={texts} otherwise="Die Rechtstexte kamen nicht an.">
+        {(read) => (
+          <>
+            <LegalText kind="imprint" texts={read} rows={7} />
+            <LegalText kind="privacy" texts={read} rows={6} />
+          </>
+        )}
+      </AsRead>
     </InstancePage>
   )
 }
@@ -134,6 +133,7 @@ function LegalText({
           </SettingsText>
         ) : null}
         <TextArea
+          readOnly={save.isPending}
           label={titles[kind]}
           rows={rows}
           value={text}

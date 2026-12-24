@@ -19,7 +19,9 @@ import {
   type SavedMailServer,
   saveMailServer,
 } from '../session/mail.js'
+import { readAnew } from '../session/read-anew.js'
 import { RequestRefused } from '../sync/transport.js'
+import { AsRead } from './from-before.js'
 import { Saved, SettingsText } from './settings.js'
 
 function saidWhy(error: unknown, fallback: string): string {
@@ -173,21 +175,21 @@ export function MailServerSection({
           {`${words.what} Die Angaben stehen beim E-Mail-Anbieter, meist unter „SMTP“ oder „Postausgangsserver“.`}
         </SettingsText>
 
-        {stored.isPending ? (
-          <SettingsText muted>Wird geladen.</SettingsText>
-        ) : stored.isError ? (
-          <SettingsText muted>
-            {saidWhy(stored.error, 'Die Angaben zum Mailserver kamen nicht an.')}
-          </SettingsText>
-        ) : (
-          <MailServerForm
-            key={keyOf(stored.data)}
-            stored={stored.data}
-            mayWrite={mayWrite}
-            words={words}
-            onSaid={setSaid}
-          />
-        )}
+        <AsRead
+          asked={stored}
+          otherwise="Die Angaben zum Mailserver kamen nicht an."
+          locked={mayWrite}
+        >
+          {(server) => (
+            <MailServerForm
+              key={keyOf(server)}
+              stored={server}
+              mayWrite={mayWrite}
+              words={words}
+              onSaid={setSaid}
+            />
+          )}
+        </AsRead>
 
         {said?.tone === 'status' ? <Saved>{said.text}</Saved> : null}
         {said?.tone === 'alert' ? (
@@ -240,16 +242,15 @@ function MailServerForm({
     }
   }
 
-  function refresh() {
-    void queries.invalidateQueries({ queryKey: ['mail-server'] })
-    void queries.invalidateQueries({ queryKey: ['mail-status'] })
-  }
+  // The form stays held until it is there, and is drawn anew with it.
+  const refresh = () => readAnew(queries, ['mail-server'], ['mail-status'])
 
   const save = useMutation({
     mutationFn: () => saveMailServer(input()),
     onSuccess: (saved) => {
       onSaid(saidOfSaving(saved))
-      refresh()
+
+      return refresh()
     },
     onError: (error) => {
       onSaid({ tone: 'alert', text: saidWhy(error, 'Die Angaben ließen sich nicht speichern.') })
@@ -277,7 +278,8 @@ function MailServerForm({
           'Der Mailserver ist entfernt, samt Anmeldung. E-Mails, die noch warteten, gehen nicht ' +
           'mehr hinaus.',
       })
-      refresh()
+
+      return refresh()
     },
     onError: (error) => {
       setAsking(false)
@@ -300,6 +302,7 @@ function MailServerForm({
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1.3fr)_minmax(0,0.8fr)]">
           <div className="min-w-0 sm:col-span-2 lg:col-span-1">
             <Field
+              readOnly={working}
               label="Server"
               name="host"
               autoComplete="off"
@@ -312,6 +315,7 @@ function MailServerForm({
             />
           </div>
           <SelectField
+            disabled={working}
             label="Verschlüsselung"
             value={security}
             options={smtpSecurities.map((value) => ({ value, label: securityLabels[value] }))}
@@ -326,6 +330,7 @@ function MailServerForm({
             }}
           />
           <Field
+            readOnly={working}
             label="Port"
             name="port"
             inputMode="numeric"
@@ -340,6 +345,7 @@ function MailServerForm({
         </div>
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           <Field
+            readOnly={working}
             label="Benutzername"
             name="username"
             autoComplete="off"
@@ -355,7 +361,7 @@ function MailServerForm({
             type="password"
             autoComplete="new-password"
             value={password}
-            disabled={username.trim() === ''}
+            disabled={username.trim() === '' || working}
             onChange={(event) => {
               setPassword(event.target.value)
             }}
@@ -374,6 +380,7 @@ function MailServerForm({
           />
           <div className="min-w-0 sm:col-span-2 lg:col-span-1">
             <Field
+              readOnly={working}
               label="Absenderadresse"
               name="fromAddress"
               type="email"
@@ -389,6 +396,7 @@ function MailServerForm({
         </div>
         <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)]">
           <TextArea
+            readOnly={working}
             label="Signatur"
             name="signature"
             rows={4}

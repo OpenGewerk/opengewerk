@@ -117,6 +117,7 @@ describe('the payment term, as the owner sets it', () => {
         from: '2026-09-22',
         value: 30,
         note: null,
+        over: null,
       })
     })
     expect(await screen.findByRole('status')).toBeTruthy()

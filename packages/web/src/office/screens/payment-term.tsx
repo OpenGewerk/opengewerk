@@ -7,20 +7,29 @@ import {
 import { Button, Field, Panel } from '@opengewerk/platform-web'
 import { date, today } from '@opengewerk/platform-web/format'
 import {
+  AsRead,
   Saved,
   SettingsHistory,
   SettingsPage,
   SettingsState,
   SettingsText,
 } from '@opengewerk/platform-web/office'
+import { readAnew } from '@opengewerk/platform-web/session'
 import { RequestRefused } from '@opengewerk/platform-web/sync'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Check } from 'lucide-react'
 import { useState } from 'react'
 
 import { useMay } from '../../app/queries.js'
-import { type ParameterPeriod, parameterHistory, setParameter } from '../../session/parameters.js'
-import { latestPeriod, proposedFrom } from './taxes.js'
+import {
+  latestPeriod,
+  overSeen,
+  parameterHistory,
+  type ParameterPeriod,
+  readWhereChanged,
+  setParameter,
+} from '../../session/parameters.js'
+import { proposedFrom } from './taxes.js'
 
 /** The setting this screen changes: the payment term of every document without its own. */
 export const paymentTermSetting = 'invoice.payment_term_days'
@@ -79,18 +88,14 @@ export function PaymentTermScreen() {
       title="Zahlungsziel"
       sub="Wie viel Zeit Kunden zum Bezahlen haben."
     >
-      {history.isPending ? (
-        <SettingsText muted>Wird geladen.</SettingsText>
-      ) : history.isError ? (
-        <SettingsText muted>
-          {saidWhy(history.error, 'Die Einstellungen kamen nicht an.')}
-        </SettingsText>
-      ) : (
-        <PaymentTermSection
-          periods={history.data.filter((period) => period.key === paymentTermSetting)}
-          mayWrite={mayWrite}
-        />
-      )}
+      <AsRead asked={history} otherwise="Die Einstellungen kamen nicht an." locked={mayWrite}>
+        {(periods) => (
+          <PaymentTermSection
+            periods={periods.filter((period) => period.key === paymentTermSetting)}
+            mayWrite={mayWrite}
+          />
+        )}
+      </AsRead>
     </SettingsPage>
   )
 }
@@ -115,16 +120,18 @@ function PaymentTermSection({
   const unchanged = 'days' in read && read.days === current
 
   const save = useMutation({
-    mutationFn: (days: number) =>
-      setParameter({ key: paymentTermSetting, from, value: days, note: null }),
+    mutationFn: setParameter,
     onSuccess: () => {
       setTrouble(null)
       setSaved(true)
-      void queries.invalidateQueries({ queryKey: ['parameters'] })
+
+      return readAnew(queries, ['parameters'])
     },
     onError: (error) => {
       setSaved(false)
       setTrouble(saidWhy(error, 'Das Zahlungsziel ließ sich nicht speichern.'))
+
+      return readWhereChanged(queries, error)
     },
   })
 
@@ -158,7 +165,14 @@ function PaymentTermSection({
               setSaved(false)
 
               if ('days' in read) {
-                save.mutate(read.days)
+                save.mutate(
+                  overSeen(periods, {
+                    key: paymentTermSetting,
+                    from,
+                    value: read.days,
+                    note: null,
+                  }),
+                )
               }
             }}
           >
@@ -171,7 +185,10 @@ function PaymentTermSection({
                 numeric
                 required
                 value={typed}
+                // Typed while it is being saved, it would stand there as saved.
+                readOnly={save.isPending}
                 onChange={(event) => {
+                  setSaved(false)
                   setTyped(event.target.value)
                 }}
                 {...(problem === null ? {} : { problem })}

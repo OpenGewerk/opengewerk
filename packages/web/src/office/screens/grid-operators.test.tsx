@@ -12,7 +12,7 @@ import {
   createRouter,
   RouterProvider,
 } from '@tanstack/react-router'
-import { render, screen, within } from '@testing-library/react'
+import { act, render, screen, within } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -125,6 +125,7 @@ async function mount(path: string) {
 
   await client.synchronise()
 
+  const queries = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   const root = createRootRoute()
   const router = createRouter({
     routeTree: root.addChildren([
@@ -153,20 +154,22 @@ async function mount(path: string) {
   })
 
   render(
-    <QueryClientProvider
-      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
-    >
+    <QueryClientProvider client={queries}>
       <SyncProvider client={client}>
         <RouterProvider router={router} />
       </SyncProvider>
     </QueryClientProvider>,
   )
 
-  return { client, router }
+  return { client, router, queries }
 }
+
+/** The answer to one entry, where it is not the entry. */
+let refusedWith: number | null = null
 
 beforeEach(() => {
   server = new TestServer()
+  refusedWith = null
   posted.length = 0
 
   vi.stubGlobal('fetch', (path: string, init?: RequestInit) => {
@@ -202,6 +205,10 @@ beforeEach(() => {
     }
 
     if (path === '/grid-operators/g-1') {
+      if (refusedWith !== null) {
+        return answer(refusedWith, { message: 'Nein.' })
+      }
+
       return answer(200, { ...operators[0], named: [] })
     }
 
@@ -381,5 +388,42 @@ describe('the grid operators of the business', () => {
         },
       ])
     })
+  })
+})
+
+describe('one entry that is read anew (#1365)', () => {
+  const nameField = () => screen.getAllByLabelText<HTMLInputElement>(/^Name/)[0] as HTMLInputElement
+
+  it.each([
+    [404, 'Diesen Netzbetreiber gibt es nicht mehr.'],
+    [503, 'Der Netzbetreiber ließ sich nicht laden.'],
+  ])('says in its own words that it did not come (%i)', async (status, words) => {
+    refusedWith = status
+    await mount('/netzbetreiber/g-1')
+    expect(await screen.findByText(words)).toBeTruthy()
+  })
+
+  it('keeps what is typed without a connection and where reading it anew failed', async () => {
+    const { queries } = await mount('/netzbetreiber/g-1')
+
+    await userEvent.type(await screen.findByDisplayValue(operators[0]?.name ?? ''), ' neu')
+
+    const typed = nameField().value
+
+    expect(typed.endsWith(' neu')).toBe(true)
+    refusedWith = 503
+    await act(() => queries.invalidateQueries())
+    expect(await screen.findByText(/ließ sich nicht laden/)).toBeTruthy()
+    expect(nameField().value).toBe(typed)
+    act(() => {
+      window.dispatchEvent(new Event('offline'))
+    })
+    // Without a connection there is nothing to save with, and still what is typed.
+    await vi.waitFor(() => {
+      expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Speichern' }).disabled).toBe(
+        true,
+      )
+    })
+    expect(nameField().value).toBe(typed)
   })
 })

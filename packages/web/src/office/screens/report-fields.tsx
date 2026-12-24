@@ -11,7 +11,8 @@ import {
   reportFieldsProblems,
 } from '@opengewerk/domain'
 import { Button, Confirm, Field, Panel, SelectField, TextArea } from '@opengewerk/platform-web'
-import { Saved, SettingsPage, SettingsText } from '@opengewerk/platform-web/office'
+import { AsRead, Saved, SettingsPage, SettingsText } from '@opengewerk/platform-web/office'
+import { readAnew } from '@opengewerk/platform-web/session'
 import { RequestRefused } from '@opengewerk/platform-web/sync'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import clsx from 'clsx'
@@ -111,13 +112,9 @@ export function ReportFieldsScreen() {
       title="Felder des Regieberichts"
       sub="Was ein Bericht neben Arbeitszeit und Material festhält."
     >
-      {current.isPending ? (
-        <SettingsText muted>Wird geladen.</SettingsText>
-      ) : current.isError ? (
-        <SettingsText muted>{saidWhy(current.error, 'Die Felder kamen nicht an.')}</SettingsText>
-      ) : (
-        <FieldsSection definition={current.data} mayWrite={mayWrite} />
-      )}
+      <AsRead asked={current} otherwise="Die Felder kamen nicht an." locked={mayWrite}>
+        {(definition) => <FieldsSection definition={definition} mayWrite={mayWrite} />}
+      </AsRead>
     </SettingsPage>
   )
 }
@@ -163,7 +160,8 @@ function FieldsSection({
     onSuccess: (written) => {
       setTrouble(null)
       setSaved(written.version)
-      void queries.invalidateQueries({ queryKey: ['report-fields'] })
+
+      return readAnew(queries, ['report-fields'])
     },
     onError: (error) => {
       setSaved(null)
@@ -236,6 +234,7 @@ function FieldsSection({
                 </legend>
                 <div className={clsx('grid gap-3 sm:grid-cols-2', columnsOf[field.kind])}>
                   <Field
+                    readOnly={save.isPending}
                     label="Beschriftung"
                     value={field.label}
                     onChange={(event) => {
@@ -243,6 +242,7 @@ function FieldsSection({
                     }}
                   />
                   <SelectField
+                    disabled={save.isPending}
                     label="Art"
                     value={field.kind}
                     options={reportFieldKinds.map((kind) => ({
@@ -256,6 +256,7 @@ function FieldsSection({
                   {field.kind === 'number' ? (
                     <>
                       <SelectField
+                        disabled={save.isPending}
                         label="Einheit"
                         value={field.unit}
                         options={reportUnits.map((unit) => ({
@@ -267,6 +268,7 @@ function FieldsSection({
                         }}
                       />
                       <SelectField
+                        disabled={save.isPending}
                         label="Nachkommastellen"
                         value={String(field.decimals)}
                         options={['0', '1', '2', '3'].map((places) => ({
@@ -282,6 +284,7 @@ function FieldsSection({
                   {field.kind === 'choice' ? (
                     <div className="min-w-0 sm:col-span-2 lg:col-span-1">
                       <TextArea
+                        readOnly={save.isPending}
                         label="Möglichkeiten"
                         hint="Eine je Zeile, mindestens zwei."
                         rows={3}
@@ -298,7 +301,7 @@ function FieldsSection({
                   <Button
                     size="small"
                     icon={ArrowUp}
-                    disabled={index === 0}
+                    disabled={save.isPending || index === 0}
                     onClick={() => {
                       move(index, -1)
                     }}
@@ -308,7 +311,7 @@ function FieldsSection({
                   <Button
                     size="small"
                     icon={ArrowDown}
-                    disabled={index === fields.length - 1}
+                    disabled={save.isPending || index === fields.length - 1}
                     onClick={() => {
                       move(index, 1)
                     }}
@@ -317,6 +320,7 @@ function FieldsSection({
                   </Button>
                   <Button
                     size="small"
+                    disabled={save.isPending}
                     onClick={() => {
                       setRemoving(field)
                     }}
@@ -354,7 +358,7 @@ function FieldsSection({
             <div className="flex flex-wrap items-center gap-2.5">
               <Button
                 icon={Plus}
-                disabled={fields.length >= mostReportFields}
+                disabled={save.isPending || fields.length >= mostReportFields}
                 onClick={() => {
                   setSaved(null)
                   setFields((all) => [

@@ -199,6 +199,10 @@ export {
   useSettingsEntries,
 } from './settings.js'
 
+// A page over what it asked the server for: what was read before stays, with
+// what is typed in it, where reading it anew failed.
+export { AsRead, FromBefore, missing, UntilRead } from './from-before.js'
+
 // How a tenant sends mail: its mail server for whoever may see it, with the
 // signature under every message, and one sentence for everybody else. What
 // goes out through it and what a signature may hold, the application says.

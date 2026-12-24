@@ -44,6 +44,9 @@ export interface TenantParameterLists<Key extends string, Unit extends string> {
 /** A setting that is not written, with the sentence saying why. */
 export class ParameterError extends Error {}
 
+/** One not written because it changed since whoever wants to change it read it. */
+export class ParameterChangedError extends ParameterError {}
+
 /** The settings of the tenants of one application, read for a day and written from a day on. */
 export interface TenantParameterStore<Key extends string, Unit extends string> {
   /**
@@ -66,11 +69,22 @@ export interface TenantParameterStore<Key extends string, Unit extends string> {
    * a new one begins, so that what applied last year keeps applying to last
    * year. Overwriting the row instead would quietly rewrite everything that
    * had already been judged by it.
+   *
+   * With `over`, the id of the newest period whoever changes it has seen, or
+   * null where there was none, it is refused once another one is there
+   * (opengewerk#1370): nobody replaces what they never saw. Left out, nothing
+   * is compared.
    */
   setParameter(
     tx: TenantTransaction,
     tenantId: TenantId,
-    setting: { key: Key; from: IsoDate; value: number; note?: string | null },
+    setting: {
+      key: Key
+      from: IsoDate
+      value: number
+      note?: string | null
+      over?: string | null | undefined
+    },
   ): Promise<TenantParameterRow<Key, Unit>>
   /** Everything a tenant has set, by setting, newest period first. */
   parameterHistory(tx: TenantTransaction): Promise<TenantParameterRow<Key, Unit>[]>
@@ -142,12 +156,25 @@ export function tenantParameterStore<const Key extends string, const Unit extend
         throw new ParameterError(problem)
       }
 
+      // One after the other: the newest period read next is still the newest
+      // when the one after it is written. One lock for all settings of a
+      // tenant, so that several set in one transaction never wait in a circle.
+      await tx.execute(
+        sql`select pg_advisory_xact_lock(hashtextextended(${`tenant-parameters:${tenantId}`}, 0))`,
+      )
+
       const [latest] = await tx
-        .select({ validFrom: tenantParameters.validFrom })
+        .select({ id: tenantParameters.id, validFrom: tenantParameters.validFrom })
         .from(tenantParameters)
         .where(eq(tenantParameters.key, setting.key))
         .orderBy(desc(tenantParameters.validFrom))
         .limit(1)
+
+      if (setting.over !== undefined && setting.over !== (latest?.id ?? null)) {
+        throw new ParameterChangedError(
+          `Für ${lists.names[setting.key]} ist inzwischen ${latest ? `ein Wert ab ${germanDay(latest.validFrom)}` : 'etwas anderes'} gespeichert. Bitte ansehen, was jetzt gilt, und dann noch einmal speichern.`,
+        )
+      }
 
       if (latest && latest.validFrom >= setting.from) {
         // Forward only. A period slipped in behind an existing one would leave

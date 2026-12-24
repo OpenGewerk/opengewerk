@@ -24,6 +24,8 @@ import {
   storesOf,
   type StoreSummary,
 } from '../session/stock.js'
+import { isRefusedForGood } from '../sync/transport.js'
+import { FromBefore, missing } from './from-before.js'
 import { Empty, NoteBox, PageHead, Screen } from './kit.js'
 
 /**
@@ -330,11 +332,20 @@ export function StoreScreen(props: StoreScreenProps) {
     placeholderData: keepPreviousData,
   })
 
-  if (store.isError) {
+  if (missing(store)) {
+    const gone = isRefusedForGood(store.error)
+
     return (
       <Screen>
-        <PageHead title="Nicht gefunden" crumbs={[{ to: paths.stores, label: 'Lager' }]} />
-        <Empty>Diesen Lagerort gibt es nicht oder nicht mehr.</Empty>
+        <PageHead
+          title={gone ? 'Nicht gefunden' : 'Nicht geladen'}
+          crumbs={[{ to: paths.stores, label: 'Lager' }]}
+        />
+        <Empty>
+          {gone
+            ? 'Diesen Lagerort gibt es nicht oder nicht mehr.'
+            : 'Dieser Lagerort ließ sich nicht laden.'}
+        </Empty>
       </Screen>
     )
   }
@@ -387,6 +398,7 @@ export function StoreScreen(props: StoreScreenProps) {
           ) : null
         }
       />
+      <FromBefore asked={store} />
       {below.map((row) => (
         <NoteBox
           key={row.articleId}

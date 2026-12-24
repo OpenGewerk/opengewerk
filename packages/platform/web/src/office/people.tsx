@@ -47,6 +47,8 @@ import {
   storeCertificate,
   type WorkingTimeRow,
 } from '../session/people.js'
+import { isRefusedForGood } from '../sync/transport.js'
+import { FromBefore, missing } from './from-before.js'
 import { Empty, PageHead, RecordColumns, Screen } from './kit.js'
 
 /**
@@ -300,11 +302,18 @@ export function PersonScreen({
     setAsking(null)
   }
 
-  if (file.isError) {
+  if (missing(file)) {
+    const gone = isRefusedForGood(file.error)
+
     return (
       <Screen>
-        <PageHead title="Nicht gefunden" crumbs={[{ to: paths.people, label: 'Mitarbeiter' }]} />
-        <Empty>Diese Akte gibt es nicht oder nicht mehr.</Empty>
+        <PageHead
+          title={gone ? 'Nicht gefunden' : 'Nicht geladen'}
+          crumbs={[{ to: paths.people, label: 'Mitarbeiter' }]}
+        />
+        <Empty>
+          {gone ? 'Diese Akte gibt es nicht oder nicht mehr.' : 'Diese Akte ließ sich nicht laden.'}
+        </Empty>
       </Screen>
     )
   }
@@ -351,6 +360,7 @@ export function PersonScreen({
           ) : null
         }
       />
+      <FromBefore asked={file} />
       {current ? (
         <RecordColumns
           sideWidth={282}

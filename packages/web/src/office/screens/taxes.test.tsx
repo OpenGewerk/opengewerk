@@ -258,6 +258,7 @@ describe('the tax screen for the owner', () => {
       from: '2027-01-01',
       value: 1,
       note: 'Umsatz 2026: 412.000 Euro',
+      over: null,
     })
   })
 
@@ -289,6 +290,7 @@ describe('the tax screen for the owner', () => {
       from: '2027-01-02',
       value: 0,
       note: null,
+      over: 'p-1',
     })
   })
 
@@ -484,6 +486,7 @@ describe('the small business rule', () => {
       from: '2026-01-01',
       value: 1,
       note: 'Umsatz 2025: 19.400 Euro',
+      over: null,
     })
   })
 
@@ -529,6 +532,7 @@ describe('the small business rule', () => {
         from: '2027-01-01',
         value: 0,
         note: null,
+        over: 'p-3',
       })
     })
   })
@@ -611,6 +615,7 @@ describe('cash accounting', () => {
         from: '2026-07-01',
         value: 1,
         note: null,
+        over: null,
       })
     })
   })
@@ -643,6 +648,36 @@ describe('cash accounting', () => {
     ).toBeTruthy()
     expect(await screen.findByText('Erklären kann das nur der Inhaber.')).toBeTruthy()
     expect(within(section).queryByRole('button')).toBeNull()
+  })
+})
+
+/** Stated by somebody else after the page was read (#1370). */
+describe('a statement over one the page has not shown', () => {
+  const refusal = 'Es ist inzwischen ein Wert gespeichert.'
+
+  it.each([
+    ['Übergangsfrist', 'e_invoice.transition_claimed', 'Übergang erklären'],
+    ['Kleinunternehmerregelung', 'small_business.claimed', 'Kleinunternehmerregelung erklären'],
+  ] as const)('is refused, and the page shows that one: %s', async (_, key, button) => {
+    signedInAs('owner')
+    serverSays('GET', '/settings/parameters', [])
+    serverSays('POST', '/settings/parameters', { message: refusal }, 409)
+    render(inQueries(<TaxScreen />))
+
+    const person = userEvent.setup()
+    const save = await screen.findByRole('button', { name: button })
+
+    serverSays('GET', '/settings/parameters', [
+      { ...claimed, id: 'theirs', key, note: 'Bescheid der Kollegin' },
+    ])
+    await person.click(save)
+    expect(await screen.findByText(refusal)).toBeTruthy()
+    expect(await screen.findByText(/Bescheid der Kollegin/)).toBeTruthy()
+    // What the button does now is taking it back, and nobody has clicked that.
+    expect(screen.queryByRole('button', { name: button })).toBeNull()
+    expect(calls.filter(({ method }) => method !== 'GET')).toMatchObject([
+      { body: { key, value: 1, over: null } },
+    ])
   })
 })
 
@@ -681,9 +716,71 @@ describe('the VAT return in advance', () => {
     await person.click(section.getByRole('button', { name: 'Zeitraum speichern' }))
     await waitFor(() => {
       expect(set()).toEqual([
-        { key: 'vat_return.months', from: '2026-01-01', value: 3, note: null },
+        { key: 'vat_return.months', from: '2026-01-01', value: 3, note: null, over: null },
       ])
     })
+  })
+
+  it('enters the rhythm once, held until the settings are read anew (#1365)', async () => {
+    signedInAs('owner')
+    render(inQueries(<TaxScreen />))
+    await screen.findByRole('region', { name })
+
+    const section = within(region(name))
+    const person = userEvent.setup()
+    const save = () =>
+      section.getByRole<HTMLButtonElement>('button', { name: 'Zeitraum speichern' })
+    // Held, a button goes on being reachable and says so.
+    const isHeld = () => save().getAttribute('aria-disabled') === 'true'
+    let answer = () => {}
+
+    await person.selectOptions(section.getByLabelText('Voranmeldung'), '3')
+    late.set(
+      'GET /settings/parameters',
+      new Promise((resolve) => {
+        answer = resolve
+      }),
+    )
+    await person.click(save())
+    await waitFor(() => {
+      expect(set()).toHaveLength(1)
+    })
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)))
+    expect(isHeld()).toBe(true)
+    expect(section.getByLabelText<HTMLSelectElement>('Voranmeldung').disabled).toBe(true)
+    await person.click(save())
+    expect(set()).toHaveLength(1)
+    answer()
+    await waitFor(() => {
+      expect(isHeld()).toBe(false)
+    })
+  })
+
+  it('shows none of the returns any more once the server refuses them (#1365)', async () => {
+    signedInAs('owner')
+    serverSays('GET', '/settings/parameters', [
+      period('vat_return.months', 1),
+      period('vat_return.extension', 1),
+    ])
+    render(inQueries(<TaxScreen />))
+    await screen.findByRole('region', { name })
+
+    const section = within(region(name))
+    const amount = () => section.getByLabelText<HTMLInputElement>(/^Sondervorauszahlung 2026/)
+
+    await returnsRead(2026)
+    await userEvent.type(amount(), '950')
+    expect(section.queryByText(/ließen sich nicht laden/)).toBeNull()
+    serverSays('GET', '/vat-returns?year=2026', { message: 'Das darfst du nicht.' }, 403)
+    await act(() => queries.invalidateQueries())
+    // Known no more, the amount waits as where they never came.
+    expect(
+      await section.findByText(/Die Voranmeldungen für 2026 ließen sich nicht laden/),
+    ).toBeTruthy()
+    expect(
+      section.getByRole<HTMLButtonElement>('button', { name: 'Dauerfristverlängerung speichern' })
+        .disabled,
+    ).toBe(true)
   })
 
   it('takes the extension with the special prepayment, where every month is returned', async () => {
@@ -705,12 +802,13 @@ describe('the VAT return in advance', () => {
     await person.click(section.getByRole('button', { name: 'Dauerfristverlängerung speichern' }))
     await waitFor(() => {
       expect(set()).toEqual([
-        { key: 'vat_return.extension', from: '2026-01-01', value: 1, note: null },
+        { key: 'vat_return.extension', from: '2026-01-01', value: 1, note: null, over: null },
         {
           key: 'vat_return.special_prepayment_cents',
           from: '2026-01-01',
           value: 114_000,
           note: null,
+          over: null,
         },
       ])
     })
@@ -742,7 +840,13 @@ describe('the VAT return in advance', () => {
     await person.click(section.getByRole('button', { name: 'Dauerfristverlängerung speichern' }))
     await waitFor(() => {
       expect(set()).toEqual([
-        { key: 'vat_return.extension', from: '2026-09-01', value: 0, note: null },
+        {
+          key: 'vat_return.extension',
+          from: '2026-09-01',
+          value: 0,
+          note: null,
+          over: 'vat_return.extension-2026-01-01',
+        },
       ])
     })
   })
@@ -774,6 +878,7 @@ describe('the VAT return in advance', () => {
           from: '2026-01-01',
           value: 114_000,
           note: null,
+          over: null,
         },
       ])
     })
@@ -808,6 +913,7 @@ describe('the VAT return in advance', () => {
           from: '2025-01-01',
           value: 90_000,
           note: null,
+          over: null,
         },
       ])
     })
@@ -836,6 +942,7 @@ describe('the VAT return in advance', () => {
           from: '2025-01-01',
           value: 90_000,
           note: null,
+          over: null,
         },
       ])
     })
@@ -1035,6 +1142,56 @@ describe('the VAT return in advance', () => {
     expect(section.getByLabelText<HTMLInputElement>(/^Sondervorauszahlung 2026/).value).toBe(
       '900,00',
     )
+  })
+
+  it('reads anew what somebody else has set, and goes over that at the second click', async () => {
+    const refusal = 'Es ist inzwischen ein Wert ab 01.01.2026 gespeichert.'
+
+    signedInAs('owner')
+    serverSays('GET', '/settings/parameters', [period('vat_return.months', 1)])
+    serverSays('POST', '/settings/parameters', { message: refusal }, 409)
+    serverSays('POST', '/settings/parameters/together', { message: refusal }, 409)
+    render(inQueries(<TaxScreen />))
+    await screen.findByRole('region', { name })
+    await returnsRead(2026)
+
+    const section = within(region(name))
+    const person = userEvent.setup()
+    const extended = () => section.getByLabelText<HTMLSelectElement>('Dauerfristverlängerung')
+
+    await person.selectOptions(extended(), 'Ja')
+    serverSays('GET', '/settings/parameters', [
+      period('vat_return.months', 1),
+      period('vat_return.extension', 1),
+    ])
+    await person.click(section.getByRole('button', { name: 'Dauerfristverlängerung speichern' }))
+    expect(await section.findByText(refusal)).toBeTruthy()
+    expect(set()).toMatchObject([{ key: 'vat_return.extension', over: null }])
+    expect(await section.findByText(/Mit Dauerfristverlängerung/)).toBeTruthy()
+
+    await person.selectOptions(section.getByLabelText('Voranmeldung'), '3')
+    serverSays('GET', '/settings/parameters', [
+      period('vat_return.months', 0, '2026-02-01'),
+      { ...period('vat_return.months', 1), validUntil: '2026-01-31' },
+      period('vat_return.extension', 1),
+    ])
+    await person.click(section.getByRole('button', { name: 'Zeitraum speichern' }))
+    await waitFor(() => {
+      expect(set()).toHaveLength(2)
+      expect(queries.isFetching()).toBe(0)
+    })
+    expect(set().at(-1)).toMatchObject({
+      key: 'vat_return.months',
+      value: 3,
+      over: 'vat_return.months-2026-01-01',
+    })
+    serverSays('POST', '/settings/parameters', {})
+    await person.selectOptions(section.getByLabelText('Voranmeldung'), '3')
+    await person.click(section.getByRole('button', { name: 'Zeitraum speichern' }))
+    await waitFor(() => {
+      expect(set()).toHaveLength(3)
+    })
+    expect(set().at(-1)).toMatchObject({ value: 3, over: 'vat_return.months-2026-02-01' })
   })
 
   describe('while a change is on its way to the server', () => {
@@ -1569,7 +1726,13 @@ describe('the VAT return in advance', () => {
       onlineManager.setOnline(true)
       await unlocked()
       expect(set()).toEqual([
-        { key: 'vat_return.extension', from: '2026-10-01', value: 0, note: null },
+        {
+          key: 'vat_return.extension',
+          from: '2026-10-01',
+          value: 0,
+          note: null,
+          over: 'vat_return.extension-2026-01-01',
+        },
       ])
     })
   })
@@ -1648,6 +1811,7 @@ describe('the VAT return in advance', () => {
           from: '2026-01-01',
           value: 95_000,
           note: null,
+          over: null,
         },
       ])
     })
@@ -1757,6 +1921,7 @@ describe('the VAT return in advance', () => {
           from: '2026-01-01',
           value: 90_000,
           note: null,
+          over: null,
         },
       ])
     })
@@ -1825,12 +1990,19 @@ describe('the VAT return in advance', () => {
     await person.click(section.getByRole('button', { name: 'Dauerfristverlängerung speichern' }))
     await waitFor(() => {
       expect(set()).toEqual([
-        { key: 'vat_return.extension', from: '2027-01-01', value: 1, note: null },
+        {
+          key: 'vat_return.extension',
+          from: '2027-01-01',
+          value: 1,
+          note: null,
+          over: 'vat_return.extension-2026-07-01',
+        },
         {
           key: 'vat_return.special_prepayment_cents',
           from: '2026-01-01',
           value: 90_000,
           note: null,
+          over: null,
         },
       ])
     })
@@ -1861,6 +2033,7 @@ describe('the VAT return in advance', () => {
           from: '2026-10-02',
           value: 95_000,
           note: null,
+          over: 'vat_return.special_prepayment_cents-2026-10-01',
         },
       ])
     })
@@ -1932,6 +2105,7 @@ describe('the VAT return in advance', () => {
           from: '2026-01-01',
           value: 90_000,
           note: null,
+          over: 'vat_return.special_prepayment_cents-2025-01-01',
         },
       ])
     })
@@ -1966,7 +2140,13 @@ describe('the VAT return in advance', () => {
     await person.click(save)
     await waitFor(() => {
       expect(set()).toEqual([
-        { key: 'vat_return.special_prepayment_cents', from: '2026-01-01', value: 0, note: null },
+        {
+          key: 'vat_return.special_prepayment_cents',
+          from: '2026-01-01',
+          value: 0,
+          note: null,
+          over: null,
+        },
       ])
     })
   })
@@ -2018,6 +2198,7 @@ describe('the VAT return in advance', () => {
           from: '2026-01-02',
           value: 95_000,
           note: null,
+          over: 'vat_return.special_prepayment_cents-2026-01-01',
         },
       ])
     })
@@ -2064,12 +2245,19 @@ describe('the VAT return in advance', () => {
           method: 'POST',
           body: {
             settings: [
-              { key: 'vat_return.extension', from: '2026-07-01', value: 0, note: null },
+              {
+                key: 'vat_return.extension',
+                from: '2026-07-01',
+                value: 0,
+                note: null,
+                over: 'vat_return.extension-2026-01-01',
+              },
               {
                 key: 'vat_return.special_prepayment_cents',
                 from: '2026-01-02',
                 value: 95_000,
                 note: null,
+                over: 'vat_return.special_prepayment_cents-2026-01-01',
               },
             ],
           },
@@ -2707,12 +2895,13 @@ describe('the VAT return in advance', () => {
     await person.click(save)
     await waitFor(() => {
       expect(set()).toEqual([
-        { key: 'vat_return.extension', from: '2026-01-01', value: 1, note: null },
+        { key: 'vat_return.extension', from: '2026-01-01', value: 1, note: null, over: null },
         {
           key: 'vat_return.special_prepayment_cents',
           from: '2026-01-01',
           value: 90_000,
           note: null,
+          over: null,
         },
       ])
     })

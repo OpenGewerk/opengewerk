@@ -1,8 +1,8 @@
 import type { RoleKey } from '@opengewerk/domain'
 import { SyncProvider } from '@opengewerk/platform-web/sync'
 import type { SyncClient } from '@opengewerk/platform-web/sync'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor } from '@testing-library/react'
+import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { act, render, screen, waitFor } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
 import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -27,6 +27,7 @@ interface Call {
   readonly body: unknown
 }
 
+let queries: QueryClient
 let calls: Call[]
 let answers: Map<string, { status: number; body: unknown }>
 let synchronised: number
@@ -37,6 +38,8 @@ function serverSays(method: string, path: string, body: unknown, status = 200): 
 
 function inQueries(node: ReactNode) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+
+  queries = client
   const sync = {
     synchronise: () => {
       synchronised += 1
@@ -329,6 +332,33 @@ describe('the Mahnwesen in the file of a customer', () => {
     })
   })
 
+  it('offers the choice before it no more where the connection goes before the new one is read (#1365)', async () => {
+    signedInAs(['office'])
+    render(inQueries(<CustomerDunningCard customerId="c-1" />))
+
+    const choice = () => screen.getByLabelText<HTMLSelectElement>('Mahnen')
+
+    await screen.findByLabelText('Mahnen')
+
+    try {
+      onlineManager.setOnline(false)
+      await userEvent.selectOptions(choice(), 'none')
+      await waitFor(() => {
+        expect(calls.some((call) => call.method === 'PUT')).toBe(true)
+      })
+      await act(() => new Promise((resolve) => setTimeout(resolve, 20)))
+      expect(choice().disabled).toBe(true)
+      serverSays('GET', '/dunning/customers/c-1', { mode: 'none' })
+    } finally {
+      onlineManager.setOnline(true)
+    }
+
+    await waitFor(() => {
+      expect(choice().disabled).toBe(false)
+    })
+    expect(choice().value).toBe('none')
+  })
+
   it('saves that his reminders are written and sent by themselves', async () => {
     signedInAs(['office'])
     render(inQueries(<CustomerDunningCard customerId="c-1" />))
@@ -543,6 +573,31 @@ describe('a reminder in its document', () => {
       ),
     ).toBeTruthy()
     expect(screen.queryByText(/Sie steht in den offenen Posten/)).toBeNull()
+  })
+
+  it('keeps the words typed where the reminder could not be read anew, held until it is (#1365)', async () => {
+    const draft = { ...cancellation, cancels: null, figures: null, text: 'Bitte zahlen.' }
+
+    signedInAs(['office'])
+    serverSays('GET', '/dunning/notices/d-7', draft)
+    render(inQueries(<ReminderCard documentId="d-7" editable issued={false} />))
+
+    const user = userEvent.setup()
+    const words = () => screen.getByLabelText<HTMLTextAreaElement>(/^Text/)
+
+    await user.type(await screen.findByLabelText(/^Text/), ' Danke.')
+    serverSays('GET', '/dunning/notices/d-7', { message: 'Gerade nicht.' }, 503)
+    await act(() => queries.invalidateQueries())
+    expect(await screen.findByText(/ließ sich nicht laden/)).toBeTruthy()
+    expect(words().value).toBe('Bitte zahlen. Danke.')
+    expect(words().closest('fieldset[disabled]')).not.toBeNull()
+
+    serverSays('GET', '/dunning/notices/d-7', draft)
+    await user.click(screen.getByRole('button', { name: 'Noch einmal laden' }))
+    await waitFor(() => {
+      expect(words().closest('fieldset[disabled]')).toBeNull()
+    })
+    expect(words().value).toBe('Bitte zahlen. Danke.')
   })
 
   it('says a reminder is gone rather than out of reach (#1262)', async () => {

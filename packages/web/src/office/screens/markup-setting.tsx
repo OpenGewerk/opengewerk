@@ -2,20 +2,29 @@ import { basisPointsFrom, type IsoDate, markupLabel } from '@opengewerk/domain'
 import { Button, Field, Panel } from '@opengewerk/platform-web'
 import { date, today } from '@opengewerk/platform-web/format'
 import {
+  AsRead,
   Saved,
   SettingsHistory,
   SettingsPage,
   SettingsState,
   SettingsText,
 } from '@opengewerk/platform-web/office'
+import { readAnew } from '@opengewerk/platform-web/session'
 import { RequestRefused } from '@opengewerk/platform-web/sync'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Check } from 'lucide-react'
 import { useState } from 'react'
 
 import { useMay } from '../../app/queries.js'
-import { type ParameterPeriod, parameterHistory, setParameter } from '../../session/parameters.js'
-import { History, latestPeriod, proposedFrom } from './taxes.js'
+import {
+  latestPeriod,
+  overSeen,
+  parameterHistory,
+  type ParameterPeriod,
+  readWhereChanged,
+  setParameter,
+} from '../../session/parameters.js'
+import { History, proposedFrom } from './taxes.js'
 
 /** The setting this screen changes: the markup on material of the whole business (#463). */
 export const markupSetting = 'material.markup_basis_points'
@@ -48,24 +57,20 @@ export function MarkupSettingScreen() {
       title="Aufschlag auf Material"
       sub="Wie aus dem Einkaufspreis eines Artikels sein Verkaufspreis wird."
     >
-      {history.isPending ? (
-        <SettingsText muted>Wird geladen.</SettingsText>
-      ) : history.isError ? (
-        <SettingsText muted>
-          {saidWhy(history.error, 'Die Einstellungen kamen nicht an.')}
-        </SettingsText>
-      ) : (
-        <>
-          <MarkupSection
-            periods={history.data.filter((period) => period.key === markupSetting)}
-            mayWrite={mayWrite}
-          />
-          <MetalSection
-            periods={history.data.filter((period) => period.key === metalSetting)}
-            mayWrite={mayWrite}
-          />
-        </>
-      )}
+      <AsRead asked={history} otherwise="Die Einstellungen kamen nicht an." locked={mayWrite}>
+        {(periods) => (
+          <>
+            <MarkupSection
+              periods={periods.filter((period) => period.key === markupSetting)}
+              mayWrite={mayWrite}
+            />
+            <MetalSection
+              periods={periods.filter((period) => period.key === metalSetting)}
+              mayWrite={mayWrite}
+            />
+          </>
+        )}
+      </AsRead>
       <Panel title="Gut zu wissen" roomy>
         <div className="flex flex-col gap-2">
           <SettingsText>
@@ -103,16 +108,18 @@ function MarkupSection({
   const unchanged = 'basisPoints' in read && read.basisPoints === standing?.value
 
   const save = useMutation({
-    mutationFn: (basisPoints: number) =>
-      setParameter({ key: markupSetting, from, value: basisPoints, note: null }),
+    mutationFn: setParameter,
     onSuccess: () => {
       setTrouble(null)
       setSaved(true)
-      void queries.invalidateQueries({ queryKey: ['parameters'] })
+
+      return readAnew(queries, ['parameters'])
     },
     onError: (error) => {
       setSaved(false)
       setTrouble(saidWhy(error, 'Der Aufschlag ließ sich nicht speichern.'))
+
+      return readWhereChanged(queries, error)
     },
   })
 
@@ -147,7 +154,14 @@ function MarkupSection({
               setSaved(false)
 
               if ('basisPoints' in read) {
-                save.mutate(read.basisPoints)
+                save.mutate(
+                  overSeen(periods, {
+                    key: markupSetting,
+                    from,
+                    value: read.basisPoints,
+                    note: null,
+                  }),
+                )
               }
             }}
           >
@@ -161,7 +175,10 @@ function MarkupSection({
                 required
                 unit="%"
                 value={typed}
+                // Typed while it is being saved, it would stand there as saved.
+                readOnly={save.isPending}
                 onChange={(event) => {
+                  setSaved(false)
                   setTyped(event.target.value)
                 }}
                 {...(problem === null ? {} : { problem })}
@@ -218,15 +235,18 @@ function MetalSection({
   const from = proposedFrom(periods, today() as IsoDate)
 
   const change = useMutation({
-    mutationFn: () => setParameter({ key: metalSetting, from, value: on ? 0 : 1, note: null }),
+    mutationFn: setParameter,
     onSuccess: () => {
       setTrouble(null)
       setSaved(true)
-      void queries.invalidateQueries({ queryKey: ['parameters'] })
+
+      return readAnew(queries, ['parameters'])
     },
     onError: (error) => {
       setSaved(false)
       setTrouble(saidWhy(error, 'Die Einstellung ließ sich nicht speichern.'))
+
+      return readWhereChanged(queries, error)
     },
   })
 
@@ -253,7 +273,9 @@ function MetalSection({
               disabled={change.isPending}
               onClick={() => {
                 setSaved(false)
-                change.mutate()
+                change.mutate(
+                  overSeen(periods, { key: metalSetting, from, value: on ? 0 : 1, note: null }),
+                )
               }}
             >
               {change.isPending ? 'Einen Moment' : on ? 'Ausschalten' : 'Einschalten'}

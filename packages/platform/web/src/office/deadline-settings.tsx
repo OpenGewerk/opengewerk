@@ -15,6 +15,7 @@ import { Button } from '../components/button.js'
 import { Field, SelectField } from '../components/field.js'
 import { Panel } from '../components/panel.js'
 import { useRight } from '../session/queries.js'
+import { readAnew } from '../session/read-anew.js'
 import { RequestRefused } from '../sync/transport.js'
 import {
   type DeadlineKindView,
@@ -23,6 +24,7 @@ import {
   setDeadlineSetting,
 } from './deadline-requests.js'
 import type { DeadlinePeople } from './deadlines.js'
+import { AsRead } from './from-before.js'
 import { NoteBox } from './kit.js'
 import { Saved, SettingsPage, SettingsText } from './settings.js'
 
@@ -90,20 +92,16 @@ export function DeadlineSettingsScreen<Kind extends DeadlineKindView>(
       title="Fristen"
       sub="Wann an Fristen erinnert wird und wer sie bekommt, je Art."
     >
-      {kinds.isPending ? (
-        <SettingsText muted>Wird geladen.</SettingsText>
-      ) : kinds.isError ? (
-        <SettingsText muted>
-          {saidWhy(kinds.error, 'Die Einstellungen kamen nicht an.')}
-        </SettingsText>
-      ) : (
-        <>
-          {(Array.isArray(kinds.data) ? kinds.data : []).map((kind) => (
-            <KindCard key={kind.key} kind={kind} mayWrite={mayWrite} props={props} />
-          ))}
-          <NoteBox>{props.note}</NoteBox>
-        </>
-      )}
+      <AsRead asked={kinds} otherwise="Die Einstellungen kamen nicht an." locked={mayWrite}>
+        {(read) => (
+          <>
+            {(Array.isArray(read) ? read : []).map((kind) => (
+              <KindCard key={kind.key} kind={kind} mayWrite={mayWrite} props={props} />
+            ))}
+            <NoteBox>{props.note}</NoteBox>
+          </>
+        )}
+      </AsRead>
     </SettingsPage>
   )
 }
@@ -180,8 +178,9 @@ function KindCard<Kind extends DeadlineKindView>({
     onSuccess: () => {
       setTrouble(null)
       setSaved(true)
-      void queries.invalidateQueries({ queryKey: ['settings', 'deadlines'] })
       void queries.invalidateQueries({ queryKey: ['deadlines'] })
+
+      return readAnew(queries, ['settings', 'deadlines'])
     },
     onError: (error) => {
       setSaved(false)
@@ -215,7 +214,7 @@ function KindCard<Kind extends DeadlineKindView>({
               unit={months === null ? 'Tage' : 'Monate'}
               className="sm:max-w-[96px]"
               value={intervalText}
-              disabled={!mayWrite}
+              disabled={!mayWrite || save.isPending}
               onChange={(event) => {
                 setIntervalText(event.target.value)
                 setSaved(false)
@@ -232,7 +231,7 @@ function KindCard<Kind extends DeadlineKindView>({
               unit="Tage"
               className="sm:max-w-[96px]"
               value={lead}
-              disabled={!mayWrite}
+              disabled={!mayWrite || save.isPending}
               onChange={(event) => {
                 setLead(event.target.value)
                 setSaved(false)
@@ -244,7 +243,7 @@ function KindCard<Kind extends DeadlineKindView>({
           <SelectField
             label="Verantwortlich"
             value={responsible}
-            disabled={!mayWrite}
+            disabled={!mayWrite || save.isPending}
             onChange={(value) => {
               setResponsible(value)
               setSaved(false)
@@ -255,7 +254,7 @@ function KindCard<Kind extends DeadlineKindView>({
             <SelectField
               label="Erinnerung"
               value={reminder}
-              disabled={!mayWrite}
+              disabled={!mayWrite || save.isPending}
               onChange={(value) => {
                 setReminder(value as DeadlineReminder)
                 setSaved(false)

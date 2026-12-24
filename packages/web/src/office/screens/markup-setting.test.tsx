@@ -116,6 +116,7 @@ describe('the markup on material, as the owner sets it', () => {
         from: '2026-09-22',
         value: 2250,
         note: null,
+        over: null,
       })
     })
     expect(
@@ -181,6 +182,7 @@ describe('the markup on the metal surcharge (#462)', () => {
         from: '2026-09-22',
         value: 1,
         note: null,
+        over: null,
       })
     })
   })

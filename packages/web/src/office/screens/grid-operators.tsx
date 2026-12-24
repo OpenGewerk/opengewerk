@@ -8,15 +8,17 @@ import { Button, Confirm, Field, Panel, Status, TextArea } from '@opengewerk/pla
 import { date, today } from '@opengewerk/platform-web/format'
 import {
   Empty,
+  FromBefore,
   ListCard,
   ListScreen,
+  missing,
   NoteBox,
   PageHead,
   RecordColumns,
   Screen,
 } from '@opengewerk/platform-web/office'
 import type { ListColumn } from '@opengewerk/platform-web/office'
-import { RequestRefused, useSyncStatus } from '@opengewerk/platform-web/sync'
+import { isRefusedForGood, RequestRefused, useSyncStatus } from '@opengewerk/platform-web/sync'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate, useParams } from '@tanstack/react-router'
 import { CalendarClock, Check, Trash2, UtilityPole } from 'lucide-react'
@@ -274,30 +276,37 @@ export function GridOperatorScreen() {
     retry: false,
   })
 
-  if (!online) {
-    return (
+  // Without a connection what was read stays, and with it what is typed.
+  if (one.data === undefined || missing(one)) {
+    return !online ? (
       <Frame title="Netzbetreiber">
         Die Netzbetreiber liegen auf dem Server, dafür braucht es Verbindung.
       </Frame>
+    ) : !one.isError ? null : isRefusedForGood(one.error) ? (
+      <Frame title="Nicht gefunden">Diesen Netzbetreiber gibt es nicht mehr.</Frame>
+    ) : (
+      <Frame title="Nicht geladen">Der Netzbetreiber ließ sich nicht laden.</Frame>
     )
   }
 
-  if (one.isError) {
-    return <Frame title="Nicht gefunden">Diesen Netzbetreiber gibt es nicht mehr.</Frame>
-  }
-
-  if (!one.data) {
-    return null
-  }
-
-  return <GridOperatorForm key={one.data.id} entry={one.data} named={one.data.named} />
+  return (
+    <GridOperatorForm
+      key={one.data.id}
+      entry={one.data}
+      named={one.data.named}
+      notice={<FromBefore asked={one} />}
+    />
+  )
 }
 
 function GridOperatorForm({
   entry,
   named = [],
+  notice,
 }: {
   readonly entry: GridOperatorEntry | undefined
+  /** What there is to say about reading it anew. */
+  readonly notice?: ReactNode
   readonly named?: readonly {
     readonly id: string
     readonly designation: string
@@ -492,6 +501,7 @@ function GridOperatorForm({
             ) : null
           }
         />
+        {notice}
 
         {trouble ? (
           <p role="alert" className="text-[13px] font-semibold text-conflict">

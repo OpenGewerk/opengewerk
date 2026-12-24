@@ -1,6 +1,7 @@
 import { Button, Field, Panel } from '@opengewerk/platform-web'
 import { centsAsInput, parseEuros } from '@opengewerk/platform-web/format'
-import { SettingsPage, SettingsText } from '@opengewerk/platform-web/office'
+import { AsRead, SettingsPage, SettingsText } from '@opengewerk/platform-web/office'
+import { readAnew } from '@opengewerk/platform-web/session'
 import { RequestRefused } from '@opengewerk/platform-web/sync'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Check, Plus } from 'lucide-react'
@@ -92,20 +93,18 @@ export function DunningLevelsScreen() {
 
   return (
     <SettingsPage active="mahnwesen" title="Mahnwesen" sub="Mahnstufen, Fristen und Gebühren.">
-      {levels.isPending ? (
-        <SettingsText muted>Wird geladen.</SettingsText>
-      ) : levels.isError ? (
-        <SettingsText muted>{saidWhy(levels.error, 'Die Mahnstufen kamen nicht an.')}</SettingsText>
-      ) : (
-        <LevelsForm
-          // Drawn anew from what the server answers after a save.
-          key={JSON.stringify(levels.data)}
-          levels={levels.data}
-          mayWrite={mayWrite}
-          saved={saved}
-          setSaved={setSaved}
-        />
-      )}
+      <AsRead asked={levels} otherwise="Die Mahnstufen kamen nicht an." locked={mayWrite}>
+        {(read) => (
+          <LevelsForm
+            // Drawn anew from what the server answers after a save.
+            key={JSON.stringify(read)}
+            levels={read}
+            mayWrite={mayWrite}
+            saved={saved}
+            setSaved={setSaved}
+          />
+        )}
+      </AsRead>
       <Panel title="Was das Gesetz vorgibt" roomy>
         <SettingsText>
           Im Verzug ist eine Rechnung ab dem Zugang der ersten Mahnung, ohne Mahnung 30 Tage nach
@@ -155,7 +154,7 @@ function LevelsForm({
       setTrouble(null)
       setSaved(true)
 
-      return queries.invalidateQueries({ queryKey: levelsKey })
+      return readAnew(queries, levelsKey)
     },
     onError: (error) => {
       setSaved(false)

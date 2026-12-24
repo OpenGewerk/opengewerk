@@ -2,6 +2,7 @@ import type { IsoDate, TenantParameterKey } from '@opengewerk/domain'
 import { Button, Panel } from '@opengewerk/platform-web'
 import { date, today } from '@opengewerk/platform-web/format'
 import {
+  AsRead,
   MailServerSection,
   MailStatusSection,
   Saved,
@@ -9,15 +10,23 @@ import {
   SettingsState,
   SettingsText,
 } from '@opengewerk/platform-web/office'
+import { readAnew } from '@opengewerk/platform-web/session'
 import { RequestRefused } from '@opengewerk/platform-web/sync'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { useState } from 'react'
 
 import { useMay } from '../../app/queries.js'
-import { type ParameterPeriod, parameterHistory, setParameter } from '../../session/parameters.js'
+import {
+  latestPeriod,
+  overSeen,
+  parameterHistory,
+  type ParameterPeriod,
+  readWhereChanged,
+  setParameter,
+} from '../../session/parameters.js'
 import { mailServerWords, mailStatusWords } from './mail-words.js'
-import { History, latestPeriod, proposedFrom } from './taxes.js'
+import { History, proposedFrom } from './taxes.js'
 
 /**
  * The sentences of a switch for a mail to the customer: the setting, the name
@@ -135,21 +144,21 @@ export function MailSettingsScreen() {
         <MailStatusSection words={mailStatusWords} />
       )}
 
-      {history.isPending ? null : history.isError ? (
-        <SettingsText muted>
-          {saidWhy(history.error, 'Die Einstellungen kamen nicht an.')}
-        </SettingsText>
-      ) : (
-        [reportWords, deliveryWords, appointmentWords, receivedWords, reminderWords].map(
-          (words) => (
-            <SignedSection
-              key={words.setting}
-              words={words}
-              periods={history.data.filter((period) => period.key === words.setting)}
-              mayWrite={mayWrite}
-            />
-          ),
-        )
+      {history.isPending ? null : (
+        <AsRead asked={history} otherwise="Die Einstellungen kamen nicht an." locked={mayWrite}>
+          {(periods) =>
+            [reportWords, deliveryWords, appointmentWords, receivedWords, reminderWords].map(
+              (words) => (
+                <SignedSection
+                  key={words.setting}
+                  words={words}
+                  periods={periods.filter((period) => period.key === words.setting)}
+                  mayWrite={mayWrite}
+                />
+              ),
+            )
+          }
+        </AsRead>
       )}
     </SettingsPage>
   )
@@ -183,15 +192,18 @@ function SignedSection({
   const from = proposedFrom(periods, today() as IsoDate)
 
   const change = useMutation({
-    mutationFn: () => setParameter({ key: words.setting, from, value: on ? 0 : 1, note: null }),
+    mutationFn: setParameter,
     onSuccess: () => {
       setTrouble(null)
       setSaved(true)
-      void queries.invalidateQueries({ queryKey: ['parameters'] })
+
+      return readAnew(queries, ['parameters'])
     },
     onError: (error) => {
       setSaved(false)
       setTrouble(saidWhy(error, 'Die Einstellung ließ sich nicht speichern.'))
+
+      return readWhereChanged(queries, error)
     },
   })
 
@@ -215,7 +227,10 @@ function SignedSection({
             <Button
               disabled={change.isPending}
               onClick={() => {
-                change.mutate()
+                setSaved(false)
+                change.mutate(
+                  overSeen(periods, { key: words.setting, from, value: on ? 0 : 1, note: null }),
+                )
               }}
             >
               {change.isPending ? 'Einen Moment' : on ? 'Ausschalten' : 'Einschalten'}

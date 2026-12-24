@@ -1,6 +1,6 @@
 import type { RoleKey } from '@opengewerk/domain'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
 import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -20,6 +20,7 @@ interface Call {
   readonly body: unknown
 }
 
+let queries: QueryClient
 let calls: Call[]
 let answers: Map<string, { status: number; body: unknown }>
 
@@ -29,6 +30,8 @@ function serverSays(method: string, path: string, body: unknown, status = 200): 
 
 function inQueries(node: ReactNode) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+
+  queries = client
 
   // In a router, for the links at the side of every settings screen (#219).
   return (
@@ -197,5 +200,35 @@ describe('the number ranges', () => {
     await person.type(next, '9')
 
     expect(within(row('Rechnungen')).getByText(/kann nur steigen, von 14 an/)).toBeTruthy()
+  })
+})
+
+describe('a sequence around the reading after a save (#1365)', () => {
+  const fields = () => {
+    const at = within(row('Rechnungen'))
+
+    return [
+      at.getByLabelText<HTMLInputElement>('Muster der Rechnungen'),
+      at.getByLabelText<HTMLInputElement>('Nächste Nummer der Rechnungen'),
+    ] as const
+  }
+
+  it('keeps the pattern typed where the new state could not be read, held until it is', async () => {
+    signedInAs('owner')
+    render(inQueries(<NumberRangesScreen />))
+
+    const person = userEvent.setup()
+
+    await screen.findByLabelText('Muster der Rechnungen')
+    await person.clear(fields()[0])
+    await person.type(fields()[0], 'R-{{number:5}')
+    serverSays('GET', '/settings/number-ranges', { message: 'Gerade nicht.' }, 503)
+    await act(() => queries.invalidateQueries())
+    expect(await screen.findByText(/ließ sich nicht laden/)).toBeTruthy()
+    expect(fields()[0].value).toBe('R-{number:5}')
+    expect(fields().map((field) => field.closest('fieldset[disabled]') !== null)).toEqual([
+      true,
+      true,
+    ])
   })
 })

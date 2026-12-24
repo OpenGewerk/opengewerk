@@ -26,7 +26,7 @@ import {
 } from '@opengewerk/platform-web'
 import { date, moment, today } from '@opengewerk/platform-web/format'
 import { NoteBox, SettingsPage, SettingsText } from '@opengewerk/platform-web/office'
-import { useRights } from '@opengewerk/platform-web/session'
+import { readAnew, useRights } from '@opengewerk/platform-web/session'
 import { RequestRefused } from '@opengewerk/platform-web/sync'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
@@ -730,7 +730,7 @@ function AutomaticSection({ overview }: { readonly overview: PrivacyOverview }) 
 
     try {
       await switchAutomation(kind, on)
-      await queries.invalidateQueries({ queryKey: privacyKey })
+      await readAnew(queries, privacyKey)
     } catch (error) {
       setProblem(saidWhy(error, 'Das Umstellen ging nicht durch.'))
     } finally {

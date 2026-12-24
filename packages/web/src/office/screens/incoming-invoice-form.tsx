@@ -29,6 +29,7 @@ import { Check, TriangleAlert, X } from 'lucide-react'
 import { type FormEvent, useMemo, useState } from 'react'
 
 import { useMay } from '../../app/queries.js'
+import { sentenceOf } from '../../app/sentence-of.js'
 import {
   changeIncomingInvoice,
   enterIncomingInvoice,
@@ -39,7 +40,6 @@ import {
   type IncomingInvoiceView,
 } from '../../session/incoming-invoices.js'
 import { incomingChanged } from './incoming-invoices.js'
-import { sentenceOf } from './received-invoices.js'
 
 /**
  * Entering and changing an invoice of a supplier (#338), after the board

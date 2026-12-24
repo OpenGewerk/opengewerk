@@ -1,11 +1,11 @@
 import type { IsoDate, TenantId } from '@opengewerk/platform-domain'
 import type { Pool } from 'pg'
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { type ProbeFoundation, probeFoundation } from '../authentication/probe-application.js'
 import { Database, type TenantTransaction } from './database.js'
 import { newId } from './identifier.js'
-import { ParameterError, tenantParameterStore } from './parameters.js'
+import { ParameterChangedError, ParameterError, tenantParameterStore } from './parameters.js'
 import { probeParameters } from './probe-schema.js'
 
 /**
@@ -156,6 +156,98 @@ describe('a setting of a tenant', () => {
     }
 
     // And nothing came of the refused ones.
+    expect(await inTenant(north.id, (tx) => store.parameterHistory(tx))).toHaveLength(1)
+  })
+
+  /**
+   * Whoever changes a setting answers what they were shown (opengewerk#1370).
+   * Said by the id of the newest period and not by its value: somebody who set
+   * the same again, or set it and took it back, changed it all the same.
+   */
+  it('is not written over a period whoever changes it has not seen', async () => {
+    const set = (from: string, value: number, over?: string | null) =>
+      inTenant(north.id, (tx) =>
+        store.setParameter(tx, north.id, {
+          key: 'notes.kept_days',
+          from: day(from),
+          value,
+          ...(over === undefined ? {} : { over }),
+        }),
+      )
+
+    // Nothing there, as was seen, and the first one goes in.
+    const first = await set('2037-03-01', 30, null)
+
+    for (const over of [null, newId<'tenant'>()]) {
+      const refused = set('2038-01-01', 90, over)
+
+      await expect(refused).rejects.toBeInstanceOf(ParameterChangedError)
+      await expect(refused).rejects.toThrow(
+        'Für die Aufbewahrung der Notizen ist inzwischen ein Wert ab 01.03.2037 gespeichert.',
+      )
+    }
+
+    // The one refused is not half written: the period before still has no end.
+    expect(await inTenant(north.id, (tx) => store.parameterHistory(tx))).toMatchObject([
+      { id: first.id, value: 30, validUntil: null },
+    ])
+
+    // Seen, it is superseded, and that one by whoever says nothing about it.
+    expect(await set('2038-01-01', 90, first.id)).toMatchObject({ value: 90 })
+    expect(await set('2039-01-01', 60)).toMatchObject({ value: 60 })
+  })
+
+  it('says so as well where nothing is there any more of what was seen', async () => {
+    await expect(
+      inTenant(north.id, (tx) =>
+        store.setParameter(tx, north.id, {
+          key: 'notes.kept_days',
+          from: day('2037-03-01'),
+          value: 30,
+          over: newId<'tenant'>(),
+        }),
+      ),
+    ).rejects.toThrow('Für die Aufbewahrung der Notizen ist inzwischen etwas anderes gespeichert.')
+  })
+
+  /** Both have seen that there is none. The second waits, and then sees the one of the first. */
+  it('takes one of two at the same time', async () => {
+    let written = () => {}
+    let release = () => {}
+    const isWritten = new Promise<void>((resolve) => (written = resolve))
+    const released = new Promise<void>((resolve) => (release = resolve))
+    const set = (tx: TenantTransaction, from: string) =>
+      store.setParameter(tx, north.id, {
+        key: 'notes.kept_days',
+        from: day(from),
+        value: 30,
+        over: null,
+      })
+    const first = inTenant(north.id, async (tx) => {
+      await set(tx, '2037-03-01')
+      written()
+      await released
+    })
+
+    await isWritten
+
+    let settled = false
+    const second = inTenant(north.id, (tx) => set(tx, '2037-06-01')).then(
+      () => null,
+      (error: unknown) => error,
+    )
+
+    void second.then(() => (settled = true))
+    await vi.waitFor(async () => {
+      const { rowCount } = await admin.query(
+        "select 1 from pg_locks where locktype = 'advisory' and not granted",
+      )
+
+      expect(settled || rowCount !== 0).toBe(true)
+    })
+    release()
+    await first
+    expect(await second).toBeInstanceOf(ParameterChangedError)
     expect(await inTenant(north.id, (tx) => store.parameterHistory(tx))).toHaveLength(1)
   })
 

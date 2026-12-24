@@ -1,4 +1,12 @@
-import { BadRequestException, Body, Controller, Get, Post, Query } from '@nestjs/common'
+import {
+  BadRequestException,
+  Body,
+  ConflictException,
+  Controller,
+  Get,
+  Post,
+  Query,
+} from '@nestjs/common'
 import {
   isCalendarDay,
   type IsoDate,
@@ -6,7 +14,12 @@ import {
   type TenantParameterKey,
   tenantParameterKeys,
 } from '@opengewerk/domain'
-import { Database, ParameterError, type TenantTransaction } from '@opengewerk/platform-server'
+import {
+  Database,
+  ParameterChangedError,
+  ParameterError,
+  type TenantTransaction,
+} from '@opengewerk/platform-server'
 import { sql } from 'drizzle-orm'
 
 import { parameterAt, parameterHistory, setParameter } from '../database/parameters.js'
@@ -55,6 +68,11 @@ interface Wanted {
   readonly from: IsoDate
   readonly value: number
   readonly note: string | null
+  /**
+   * The newest period the form showed, null for none. Undefined from a page of
+   * the version before, which says nothing about it and is not held up.
+   */
+  readonly over: string | null | undefined
 }
 
 function asWanted(body: unknown): Wanted {
@@ -63,16 +81,21 @@ function asWanted(body: unknown): Wanted {
   const from = asDate(fields['from'], 'Der Beginn')
   const value = fields['value']
   const note = fields['note']
+  const over = fields['over']
 
   if (!Number.isInteger(value)) {
     throw new BadRequestException('Der Wert muss eine ganze Zahl sein.')
+  }
+
+  if (over !== undefined && over !== null && typeof over !== 'string') {
+    throw new BadRequestException('Der zuletzt gesehene Zeitraum ist eine Kennung oder leer.')
   }
 
   // What the value has to be for this setting is asked where it is stored
   // (`tenantParameterProblem` in `domain`): the payment term has the range a
   // document may state, a yes or no is a 1 or a 0. The refusal comes back
   // from there with its sentence.
-  return { key, from, value: value as number, note: typeof note === 'string' ? note : null }
+  return { key, from, value: value as number, note: typeof note === 'string' ? note : null, over }
 }
 
 /** Stores one of the VAT return, under the lock its transaction took first. */
@@ -101,6 +124,10 @@ async function lockWageSettings(tx: TenantTransaction, tenantId: TenantId): Prom
 
 /** A refusal of the store, said to whoever asked. */
 function refused(error: unknown): unknown {
+  if (error instanceof ParameterChangedError) {
+    return new ConflictException(error.message)
+  }
+
   return error instanceof ParameterError ? new BadRequestException(error.message) : error
 }
 

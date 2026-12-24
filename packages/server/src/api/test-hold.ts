@@ -88,15 +88,18 @@ export function holdQuery(
  * it go only once the request it holds up is really held up by it. Fails when
  * `work` is done first or nothing waits for the holder in time, so that a
  * test never goes on believing it raced when it did not.
+ *
+ * With `count`, until that many wait: a second request behind the first.
  */
 export async function waitingFor(
   pool: Pool,
   holder: PoolClient,
   work: Promise<unknown>,
+  count = 1,
 ): Promise<void> {
   const { rows } = await holder.query<{ pid: number }>('select pg_backend_pid() as pid')
 
-  await waitingForProcess(pool, rows[0]?.pid ?? 0, work)
+  await waitingForProcess(pool, rows[0]?.pid ?? 0, work, count)
 }
 
 /** The same for a holder known by its process, as the one of a statement held (`HeldQuery`). */
@@ -104,6 +107,7 @@ export async function waitingForProcess(
   pool: Pool,
   pid: number,
   work: Promise<unknown>,
+  count = 1,
 ): Promise<void> {
   let done = false
 
@@ -122,7 +126,7 @@ export async function waitingForProcess(
       [pid],
     )
 
-    if ((waiting[0]?.waiting ?? 0) > 0) {
+    if ((waiting[0]?.waiting ?? 0) >= count) {
       return
     }
 
