@@ -32,7 +32,7 @@ import {
 } from '@opengewerk/domain'
 import { createHash } from 'node:crypto'
 
-import { isUuid, type TenantTransaction } from '@opengewerk/platform-server'
+import { isUuid, lockFileNaming, type TenantTransaction } from '@opengewerk/platform-server'
 import { auditEntries } from '@opengewerk/platform-server/schema'
 import { and, asc, count, desc, eq, gt, gte, inArray, isNull, lte, ne, sql } from 'drizzle-orm'
 
@@ -139,14 +139,14 @@ function lostWithout(
 }
 
 /**
- * The last day a month taken back still goes out again with everything it had,
- * or null where nothing of it runs out before the month itself does: a change
- * to an earlier month is told for a year, and so long a sickness stays.
+ * The last day a month taken back still goes out again with everything it had:
+ * a change to an earlier month is told for a year, and so long a sickness
+ * stays. Without either it is the last day the month goes out at all.
  */
 function completeUntil(
   handover: string,
   lines: readonly { readonly forMonth: string; readonly kind: string }[],
-): IsoDate | null {
+): IsoDate {
   const [first] = lines
     .filter((each) =>
       each.forMonth < handover ? each.kind !== 'person' : each.kind === 'sickness',
@@ -154,7 +154,9 @@ function completeUntil(
     .map((each) => each.forMonth)
     .toSorted()
 
-  return first === undefined ? null : toldUntil(first)
+  return first === undefined
+    ? (`${String(Number(handover.slice(0, 4)) + 1)}-12-31` as IsoDate)
+    : toldUntil(first)
 }
 
 /**
@@ -590,6 +592,8 @@ export async function setPayrollPerson(
 export interface PayrollMonthPerson extends PayrollMember {
   /** Where the account of time stands at the end of the month, or null without one. */
   readonly balanceMinutes: number | null
+  /** Where it stands by now, with every payout: hours taken off since are gone from it. */
+  readonly balanceNowMinutes: number | null
   readonly payoutMinutes: number
   /** Which writing of the payout this is, 0 before the first, as with the settings. */
   readonly payoutVersion: number
@@ -620,8 +624,8 @@ export interface PayrollMonth {
     readonly at: string
     /** Whether it may be taken back: the last month that went out, while it could go out again. */
     readonly last: boolean
-    /** Taken back, until when it goes out again with everything it had; null where nothing of it runs out earlier. */
-    readonly completeUntil: IsoDate | null
+    /** Taken back, until when it goes out again with everything it had. */
+    readonly completeUntil: IsoDate
     /** Whether overtime may still be paid out of it, or that be put right, as a change to it. */
     readonly payable: boolean
     readonly files: readonly string[]
@@ -646,7 +650,7 @@ const lineOf = (row: Kept & { readonly kind: PayrollLine['kind'] }): PayrollLine
   count: row.count,
 })
 
-type WorkedOut = Omit<PayrollMonthPerson, 'payoutVersion'> &
+type WorkedOut = Omit<PayrollMonthPerson, 'balanceNowMinutes' | 'payoutVersion'> &
   Pick<PayrollPerson, 'corrections' | 'withoutAgreedHours'>
 
 interface Worked {
@@ -667,22 +671,57 @@ interface Worked {
  * The time of a month that belongs to no file, or lies before its first or after
  * its last day, by its account. An entry over the turn of the month belongs to the
  * day it began, and where two overlap the time is there once, as with everybody who
- * has a file.
+ * has a file. A file deleted since has it where the month went out with the person:
+ * nobody makes another one for it. What was recorded only after the last handover
+ * while it was there went out with none, and is named; an entry put right is as
+ * old as the first one it stands for. That handover may be of a later month: they
+ * go out one after the other, and each looks for what changed in those before it,
+ * for as long as a change is told at all. It need not have a line of the person:
+ * a late hour changes nothing for somebody paid by the month.
+ *
+ * What lay before the first day or after the last of a deleted file is not told
+ * apart from it any more: both days are erased with the file, and that is meant.
+ *
+ * Before and after it is told by the counter of the business, not by the clock:
+ * an entry may have begun before the handover, and be there only after it read.
  */
 async function timeWithoutFile(
   tx: TenantTransaction,
   days: { readonly from: IsoDate; readonly to: IsoDate },
 ): Promise<PayrollMonth['unfiled']> {
+  const month = sql`date_trunc('month', t.started_at at time zone 'Europe/Berlin')::date`
   // A few days more on both sides, for the minutes: `daysBeside` says why and how many.
   const { rows } = await tx.execute<{
     id: string
     user_id: string
     started: number
     ended: number
+    /** Went out with a file that is deleted since. */
+    out: boolean
   }>(sql`
     select t.id, t.user_id,
            extract(epoch from t.started_at)::float8 * 1000 as started,
-           extract(epoch from t.ended_at)::float8 * 1000 as ended
+           extract(epoch from t.ended_at)::float8 * 1000 as ended,
+           exists (select 1 from people p
+                    where p.tenant_id = t.tenant_id and p.user_id = t.user_id and p.deleted_at is not null
+                      and exists (select 1 from payroll_lines l
+                                   where l.tenant_id = p.tenant_id and l.person_id = p.id
+                                     and l.for_month = ${month})
+                      and exists (select 1 from payroll_exports e
+                                   where e.tenant_id = p.tenant_id and e.created_at <= p.deleted_at
+                                     -- As \`stillTold\` has it, on the day it went out.
+                                     and (e.month = ${month}
+                                          or (e.month > ${month}
+                                              and (e.created_at at time zone 'Europe/Berlin')::date < ${month} + interval '1 year'))
+                                     and e.change_sequence > (
+                                       with recursive first as (
+                                         select t.corrects_entry_id, t.change_sequence
+                                         union all
+                                         select o.corrects_entry_id, o.change_sequence
+                                           from first
+                                           join time_entries o on o.tenant_id = t.tenant_id
+                                                              and o.id = first.corrects_entry_id)
+                                       select min(change_sequence) from first))) as out
       from time_entries t
      where t.kind <> 'break' and not t.withdrawn and t.deleted_at is null
        and (t.started_at at time zone 'Europe/Berlin')::date between ${addDays(days.from, -daysBeside)} and ${addDays(days.to, daysBeside)}
@@ -693,20 +732,29 @@ async function timeWithoutFile(
                           and (p.joined_on is null or p.joined_on <= (t.started_at at time zone 'Europe/Berlin')::date)
                           and (p.left_on is null or p.left_on >= (t.started_at at time zone 'Europe/Berlin')::date))
      order by t.user_id`)
-  const byAccount = new Map<string, { id: string; startedAt: Date; endedAt: Date }[]>()
+  const byAccount = new Map<
+    string,
+    { id: string; startedAt: Date; endedAt: Date; out: boolean }[]
+  >()
 
   for (const row of rows) {
     const own = byAccount.get(row.user_id) ?? []
 
-    own.push({ id: row.id, startedAt: new Date(row.started), endedAt: new Date(row.ended) })
+    own.push({
+      id: row.id,
+      startedAt: new Date(row.started),
+      endedAt: new Date(row.ended),
+      out: row.out,
+    })
     byAccount.set(row.user_id, own)
   }
 
   return [...byAccount].flatMap(([userId, entries]) => {
-    const minutes = countedOnce(entries).reduce((sum, piece) => {
+    // What went out has its time first: something entered later within it is no time beside it.
+    const minutes = countedOnce(entries, ({ out }) => out).reduce((sum, piece) => {
       const on = berlinDay(piece.entry.startedAt)
 
-      return on < days.from || on > days.to ? sum : sum + minutesOfPiece(piece)
+      return piece.entry.out || on < days.from || on > days.to ? sum : sum + minutesOfPiece(piece)
     }, 0)
 
     return minutes === 0 ? [] : [{ userId, minutes }]
@@ -798,6 +846,8 @@ async function workedOut(tx: TenantTransaction, month: string, today: IsoDate): 
     members.find((each) => each.personId === personId)?.businessIsFirstWorkplace ??
     true
   const found: WorkedOut[] = []
+  // Beside what the month says, and no part of its version: it changes with every entry of today.
+  const standsNow = new Map<string, number>()
 
   for (const member of members) {
     const account = await accountOfFile(
@@ -947,6 +997,10 @@ async function workedOut(tx: TenantTransaction, month: string, today: IsoDate): 
           [...payouts]
             .filter((each) => each.personId === member.personId && each.month <= days.from)
             .reduce((sum, each) => sum + each.minutes, 0)
+
+    if (balance !== null) {
+      standsNow.set(member.personId, account.balanceMinutes)
+    }
 
     const lines =
       own === undefined
@@ -1102,6 +1156,7 @@ async function workedOut(tx: TenantTransaction, month: string, today: IsoDate): 
             },
       people: listed.map(({ withoutAgreedHours: _, ...each }) => ({
         ...each,
+        balanceNowMinutes: standsNow.get(each.personId) ?? null,
         payoutVersion:
           payouts.find((row) => row.personId === each.personId && row.month === days.from)
             ?.version ?? 0,
@@ -1172,9 +1227,14 @@ export async function exportPayroll(
   version?: unknown,
 ): Promise<void> {
   await holdExports(tx)
+  // And the counter, as what is written here takes it: an entry begun already is read, and
+  // one that comes later has a higher number than what goes out (`timeWithoutFile`).
+  await lockFileNaming(tx, tenantId)
 
-  // The day is read once the lock is held, which may have taken past midnight.
-  const today = todayInGermany()
+  // The day is read once the lock is held, which may have taken past midnight, and the month
+  // keeps that moment, not when it was asked for: it says which changes went out with it.
+  const now = new Date()
+  const today = todayInGermany(now)
 
   const {
     view,
@@ -1207,7 +1267,7 @@ export async function exportPayroll(
 
   const [made] = await tx
     .insert(payrollExports)
-    .values({ tenantId, month: firstDay(month), settings })
+    .values({ tenantId, month: firstDay(month), settings, createdAt: now })
     .returning({ id: payrollExports.id })
 
   if (made === undefined) {

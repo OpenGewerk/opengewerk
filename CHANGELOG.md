@@ -9,6 +9,21 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Hinzugefügt
 
+- Kontoauszug einlesen und Umsätze buchen (#333). Unter „Buchhaltung“, „Bank“ liest das Büro den Kontoauszug im Format
+  CAMT ein, wie ihn die Bank im Online-Banking anbietet. Zu jedem Umsatz schlägt OpenGewerk vor, wohin er gehört: zu
+  einer offenen Rechnung, auch abzüglich Skonto, zu einer Eingangsrechnung, zu Zahlungen, die schon von Hand erfasst
+  sind, zur Einzahlung aus der Kasse oder nach einer eigenen Regel auf ein Konto. Dabei steht der Grund, und gebucht wird
+  erst mit einem Klick. In der EÜR zählt der Tag der Bank, auch wenn der Monat schon festgeschrieben ist und das Journal
+  den Umsatz später führt. Überschneiden sich zwei Auszüge, erkennt OpenGewerk einen Umsatz an der Nummer der Bank wieder,
+  auch eine Sammelbuchung, die der eine als Ganzes und der andere in Teilen nennt; ohne Nummer nur, wenn auch Name und
+  Verwendungszweck gleich geblieben sind. Bisher verglich das Büro Kontoauszug und offene Posten von Hand. Einschränkungen: Umsätze direkt
+  von der Bank abrufen kann OpenGewerk noch nicht (#332), und ein Umsatz mit Umsatzsteuer gehört zuerst unter
+  „Eingangsrechnungen“. Gelöscht werden Kontoauszüge nach Ablauf der Aufbewahrungsfrist noch nicht (#1331). In der Auskunft
+  an einen Kunden steht ein Umsatz nur, wenn er ganz auf ihn gebucht ist und die Bank genau seinen Namen nennt, denn Name und IBAN
+  können sonst von jemand anderem sein. Eine Rechnung bezahlt auch hier nur, wer Zahlungen erfassen darf, und
+  vorgeschlagen bekommt sie nur, wer sie sehen darf. Eine IBAN aus
+  dem SEPA-Raum muss jetzt auch die Länge haben, die ihr Land vorschreibt, ebenso im Briefkopf: Eine Null zu viel fiel an
+  der Prüfsumme nicht auf. Die Migration 0204 bringt fünf Tabellen.
 - Monat an die Lohnabrechnung übergeben, für DATEV LODAS, DATEV Lohn und Gehalt und als Tabelle (#348). Unter
   „Lohnvorbereitung“ steht je Mitarbeiter, was hinausgeht: Arbeitszeit, ausgezahlte Überstunden, Urlaub, Krankheit,
   Feiertage, Zuschläge und Auslöse. Bisher musste das Büro die Zahlen abtippen. Ein übergebener Monat steht fest, auch
@@ -17,7 +32,8 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   Monatsende. Programm, Lohnarten und Personalnummern stehen unter „Einstellungen“,
   „Lohnabrechnung“. Einschränkungen: Gebaut sind die Dateien nach den Beschreibungen von DATEV (LODAS Juni 2026),
   eingelesen hat sie noch keine Kanzlei. Vor dem ersten echten Monat bitte einen Probeimport machen (#1356). Ein Monat, der noch
-  nicht begonnen hat, wird nicht gerechnet, denn mit vielen Mitarbeitern dauerte das Sekunden (#1357). Wird der Zugang
+  nicht begonnen hat, wird nicht gerechnet, denn mit vielen Mitarbeitern dauerte das Sekunden (#1357). Hat jemand
+  seit dem Monatsende Stunden abgefeiert, steht neben dem Feld für die Auszahlung auch der Stand bis gestern (#1358). Wird der Zugang
   einer Akte nach einer Übergabe entfernt oder gewechselt, nimmt der nächste Nachtrag ihre Zuschläge und ihre Auslöse
   zurück, ohne vereinbarte Arbeitszeit auch die erfassten Stunden (#1351). Ist keine Arbeitszeit vereinbart, gehen
   Urlaub, Krankheit und Feiertage ohne Stunden hinaus, nur als ganzer oder halber Tag, und die Seite nennt Name und
@@ -50,8 +66,8 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   Arbeitszeiten der anderen sieht. Einen Monat, der zu lange her ist, um ihn neu zu übergeben, nimmt die Seite nicht
   mehr zurück. Ebenso wenig einen, mit dem etwas hinausging, das danach fehlen würde: ein Nachtrag für einen Monat,
   der inzwischen vor mehr als einem Jahr begann, eigene Krankheitstage, wenn er selbst so lange her ist, oder Angaben
-  zu einer Person, deren Akte inzwischen gelöscht ist. Sind Nachträge oder Krankheitstage dabei, die er mit der
-  Zeit verliert, nennt die Seite vor dem Zurücknehmen den Tag, bis zu dem er vollständig neu hinausgeht. Die Dateien von
+  zu einer Person, deren Akte inzwischen gelöscht ist. Vor dem Zurücknehmen nennt die
+  Seite den Tag, bis zu dem er vollständig neu hinausgeht. Die Dateien von
   DATEV ordnen die Personen nach der Personalnummer, damit ein Monat nach einer Namensänderung unverändert herunterkommt. Eine Akte, die zum Löschen fällig ist, bleibt, bis eine
   Auszahlung von Überstunden übergeben ist, sonst fehlte dem Monat ihre Personalnummer und kein Monat ginge mehr
   hinaus; ist deren Monat zu lange her, um noch hinauszugehen, wird die Akte trotz offener Auszahlung gelöscht. Während ein Monat hinausgeht, wartet jede Änderung an Personalnummer und erster Tätigkeitsstätte.
@@ -357,6 +373,11 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Geändert
 
+- Die Vorlagen für den Proxy (`docker/proxy/apache.conf`, `docker/proxy/nginx.conf`) lassen Kontoauszüge, E-Rechnungen und
+  den Beleg zu einer Eingangsrechnung über 2 MB durch (#1385). Wer seinen Proxy nach einer der Vorlagen eingerichtet hat,
+  übernimmt die Änderung von Hand: bei nginx den neuen Block, bei Apache die erste Bedingung. Sonst antwortet er auf
+  größere Dateien mit 413. Warum: Die Anwendung nimmt sie bis 25 MB an, und ein Kontoauszug über ein ganzes Jahr oder ein
+  PDF mit eingescannten Anhängen liegt leicht über 2 MB.
 - Zuständig für eine Frist kann nur noch jemand sein, der sehen darf, worum es geht (#338). Das gilt für Zahlungen an
   Lieferanten, überfällige Rechnungen, Auskunfts- und Löschanfragen und die Löschfristen. Steht in den Einstellungen
   jemand ohne das passende Recht, übergeht OpenGewerk die Person und nimmt den Nächsten, zuletzt den Inhaber. Bisher
@@ -441,6 +462,9 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Behoben
 
+- Wer unter „Eingangsrechnungen“ mehrere E-Rechnungen auf einmal aufnimmt und dabei den Betrieb wechselt, nimmt die
+  übrigen nicht mehr in den neuen Betrieb auf (#1380). Sie lagen dort sonst für dessen Leute sichtbar, und im richtigen
+  Betrieb fehlten sie. Eine veröffentlichte Fassung war nicht betroffen.
 - Das Änderungsprotokoll nennt bei Einträgen, die zu einer Mitarbeiterakte gehören, jetzt auch die Person (#1382), etwa
   „01.08.2026, Jonas Monteur“: bei Abwesenheiten, Arbeitszeiten, Qualifikationen, Urlaubstagen, Übernachtungen,
   Auszahlungen und den Angaben für die Lohnabrechnung. Bisher stand dort nur der Tag, der Monat oder die Art. Was

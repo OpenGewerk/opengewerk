@@ -1,20 +1,12 @@
-import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
-
 import { newId } from '@opengewerk/platform-server'
 import type { Pool } from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
-import { migrationsFolder } from './migrations.js'
-import { connect, resetToMigrated } from './test-database.js'
+import { connect, resetToMigrated, rollbackTo } from './test-database.js'
 
 /** The rollback of 0196 (#337), on a business with and without an invoice. */
 
-const down = (name: string) => readFileSync(join(migrationsFolder, 'down', name), 'utf8')
-const rollback = down('0196_received_invoices.sql')
-// The invoices of #338 point at what came in, and the cash book of #1324 at
-// their payments: both are taken back before it, the newest first.
-const later = `${down('0200_supplier_cash.sql')}\n${down('0197_incoming_invoices.sql')}`
+const rollback = rollbackTo('0196_received_invoices.sql')
 const tenant = newId<'tenant'>()
 
 let admin: Pool
@@ -41,7 +33,6 @@ async function rolledBack(before: string) {
   try {
     await client.query('begin')
     await client.query(before)
-    await client.query(later)
     await client.query(rollback)
 
     const { rows } = await client.query<{ rights: string[]; left: string | null }>(

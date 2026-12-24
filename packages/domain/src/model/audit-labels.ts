@@ -875,6 +875,47 @@ export const auditTables: Readonly<Record<string, AuditTableWords>> = {
       carried_half_days: 'Übertrag in halben Tagen',
     },
   },
+  bank_accounts: {
+    label: 'Bankkonto',
+    fields: { name: 'Name', iban: 'IBAN' },
+  },
+  bank_statements: {
+    label: 'Kontoauszug',
+    fields: { file_sha256: 'Datei', file_name: 'Dateiname' },
+  },
+  bank_transactions: {
+    label: 'Bankumsatz',
+    fields: {
+      account_id: 'Bankkonto',
+      statement_id: 'Kontoauszug',
+      key: 'Kennzeichen',
+      entry_key: 'Kennzeichen der ganzen Buchung',
+      booked_on: 'Buchungstag',
+      value_on: 'Wertstellung',
+      amount_cents: 'Betrag',
+      partner_name: 'Name der Gegenseite',
+      partner_iban: 'IBAN der Gegenseite',
+      purpose: 'Verwendungszweck',
+      ignored: 'Ohne Buchung',
+    },
+  },
+  bank_links: {
+    label: 'Zuordnung eines Bankumsatzes',
+    fields: {
+      transaction_id: 'Bankumsatz',
+      amount_cents: 'Betrag',
+      payment_id: 'Zahlung',
+      allocation_id: 'Rückzahlung',
+      incoming_payment_id: 'Zahlung an einen Lieferanten',
+      journal_entry_id: 'Buchung',
+      cash_entry_id: 'Zeile im Kassenbuch',
+      made: 'Daraus gebucht',
+    },
+  },
+  bank_rules: {
+    label: 'Regel für Bankumsätze',
+    fields: { contains: 'Enthält', direction: 'Richtung', account: 'Konto', text: 'Text' },
+  },
   payroll_settings: {
     label: 'Einstellungen für die Lohnabrechnung',
     fields: {

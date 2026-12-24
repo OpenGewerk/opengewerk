@@ -48,6 +48,7 @@ const open: PayrollMonth = {
       salaried: false,
       businessIsFirstWorkplace: true,
       balanceMinutes: 270,
+      balanceNowMinutes: 270,
       payoutMinutes: 0,
       payoutVersion: 0,
       lines: [
@@ -348,7 +349,7 @@ describe('what a month tells the payroll', () => {
     const exported = {
       at: '2026-12-02T09:00:00Z',
       last: false,
-      completeUntil: null,
+      completeUntil: '2027-12-31',
       payable: false,
       files: ['LODAS_17_2026-11.txt'],
     }
@@ -782,6 +783,29 @@ describe('overtime', () => {
     await screen.findByText(/Anna Weber/)
     expect(entry(/Anna Weber/).getByText(/^Zeitkonto zum Monatsende \+4:30 Std\./)).toBeTruthy()
     expect(entry(/Jonas Monteur/).queryByText(/Zeitkonto/)).toBeNull()
+  })
+
+  it('says where the account stands by now, where hours were taken off since', async () => {
+    const at = (balanceNowMinutes: number) => ({
+      ...open,
+      people: open.people.map((each) => ({ ...each, balanceNowMinutes })),
+    })
+
+    answers.set('/payroll/months/2026-11', at(-90))
+    const { unmount } = shown(<PayrollPanel month="2026-11" />)
+
+    expect(
+      await screen.findByText(
+        /zum Monatsende \+4:30 Std\., bis gestern sind es nur noch −1:30 Std\./,
+      ),
+    ).toBeTruthy()
+    unmount()
+
+    // More than then takes nothing from what may be paid out.
+    answers.set('/payroll/months/2026-11', at(600))
+    shown(<PayrollPanel month="2026-11" />)
+    expect(await screen.findByText(/^Auf dem Zeitkonto bleiben \+4:30 Std\./)).toBeTruthy()
+    expect(screen.queryByText(/bis gestern/)).toBeNull()
   })
 
   it('names the payout it showed, so that one set meanwhile is not set over', async () => {

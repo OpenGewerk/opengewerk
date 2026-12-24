@@ -2,11 +2,14 @@ import {
   auditLanguage,
   auditVocabulary,
   type PersonalSubject,
+  isWholeName,
   personalDataCatalogue,
   withheldAuditValue,
 } from '@opengewerk/domain'
-import { type TenantTransaction } from '@opengewerk/platform-server'
+import { idArray, type TenantTransaction } from '@opengewerk/platform-server'
 import { type SQL, sql } from 'drizzle-orm'
+
+import { counts, customerOfLink } from '../bank/whose.js'
 
 /**
  * What the business holds about one person (#318, Art. 15 and 20 DSGVO),
@@ -98,7 +101,14 @@ export const accessRoots: Readonly<Record<PersonalSubject, string>> = {
  * (`user_id`, `…_by`) is read by that column as well (`accountColumns`).
  */
 export const accessWays: Readonly<Record<PersonalSubject, readonly string[]>> = {
-  customer: ['audit_entries', 'mail_outbox', 'mail_subjects', 'secrets', 'sync_conflicts'],
+  customer: [
+    'audit_entries',
+    'bank_transactions',
+    'mail_outbox',
+    'mail_subjects',
+    'secrets',
+    'sync_conflicts',
+  ],
   contact: ['access_requests', 'audit_entries', 'communications', 'mail_outbox'],
   prospect: ['audit_entries', 'mail_outbox'],
   person: ['audit_entries', 'invitations', 'memberships'],
@@ -758,6 +768,35 @@ async function customerReport(
 
   reached.add('secrets', await rowsWhere(tx, schema, 'secrets', 'record_id', ids))
   reached.add('sync_conflicts', await rowsWhere(tx, schema, 'sync_conflicts', 'record_id', ids))
+  // What the bank told about its payments (#333), or what a booking by hand has
+  // of it: a link names the transaction, which names nobody here by a key. Only
+  // where the link still counts: booked on the wrong customer and reversed, the
+  // transaction is somebody else's. And only where all of it is booked for this
+  // one (Art. 15 (4) DSGVO): of a transfer for two customers its name, account
+  // and purpose may be the other's, also once the other part is reversed and
+  // open, or booked on an account since. So they are where somebody else paid
+  // for this one, whom the bank names. The link says what of it was for this one.
+  const { rows: told } = await tx.execute<{ id: string; partner_name: string | null }>(sql`
+    select t.id, t.partner_name
+      from bank_transactions t
+      join bank_links l on l.transaction_id = t.id and ${counts}
+     where t.id in (select h.transaction_id from bank_links h where h.id = any(${idArray(ids)}))
+     group by t.id
+    having bool_and(coalesce(${customerOfLink} = ${customerId}::uuid, false))
+       and sum(l.amount_cents) = t.amount_cents`)
+
+  reached.add(
+    'bank_transactions',
+    await rowsWhere(
+      tx,
+      schema,
+      'bank_transactions',
+      'id',
+      told
+        .filter((row) => isWholeName(row.partner_name, String(customer['name'])))
+        .map((row) => row.id),
+    ),
+  )
   reached.add('mail_outbox', await mailsTo(tx, schema, [customer['email']]))
   // Which mails were about it when they were written, with the sites each
   // named then, its own or since another's (opengewerk#1215): keys alone. A

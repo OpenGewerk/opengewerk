@@ -20,6 +20,9 @@ import {
 /** A file that is no invoice OpenGewerk can read, with the sentence that says why. */
 export class UnreadableInvoice extends Error {}
 
+/** One too large to be read, whatever is in it: whoever reads something else says so in its own words. */
+export class OversizedInvoice extends UnreadableInvoice {}
+
 /** The most the XML of an invoice may weigh; the parser builds a tree many times its size. */
 export const largestInvoiceXmlBytes = 10_000_000
 
@@ -53,13 +56,13 @@ export function withInvoiceXml<Result>(
   budget: TagBudget = { tags: invoiceTags },
 ): Result {
   if (bytes.byteLength > largestInvoiceXmlBytes) {
-    throw new UnreadableInvoice('Die XML-Datei ist größer als 10 MB und wird nicht gelesen.')
+    throw new OversizedInvoice('Die XML-Datei ist größer als 10 MB und wird nicht gelesen.')
   }
 
   const tags = tagsIn(bytes, budget.tags)
 
   if (tags > budget.tags) {
-    throw new UnreadableInvoice('Die XML-Datei hat mehr Elemente, als eine Rechnung je hat.')
+    throw new OversizedInvoice('Die XML-Datei hat mehr Elemente, als eine Rechnung je hat.')
   }
 
   budget.tags -= tags
@@ -113,7 +116,11 @@ const valueNamespaces = new Set([
 export class Part {
   private byName: ReadonlyMap<string, readonly Part[]> | undefined
 
-  constructor(private readonly element: XmlElement | null) {}
+  constructor(
+    private readonly element: XmlElement | null,
+    /** The namespaces its values stand in: those of an invoice, unless another file is read (#333). */
+    private readonly namespaces: ReadonlySet<string> = valueNamespaces,
+  ) {}
 
   get exists(): boolean {
     return this.element !== null
@@ -133,13 +140,13 @@ export class Part {
       const byName = new Map<string, Part[]>()
 
       for (let node = this.element?.firstChild ?? null; node !== null; node = node.next) {
-        if (isPart(node)) {
+        if (this.isPart(node)) {
           const named = byName.get(node.name)
 
           if (named === undefined) {
-            byName.set(node.name, [new Part(node)])
+            byName.set(node.name, [new Part(node, this.namespaces)])
           } else {
-            named.push(new Part(node))
+            named.push(new Part(node, this.namespaces))
           }
         }
       }
@@ -156,7 +163,11 @@ export class Part {
   }
 
   private first(name: string): Part {
-    return this.children().get(name)?.[0] ?? new Part(null)
+    return this.children().get(name)?.[0] ?? new Part(null, this.namespaces)
+  }
+
+  private isPart(node: XmlNode): node is XmlElement {
+    return node instanceof XmlElement && this.namespaces.has(node.namespaceUri)
   }
 
   /** The text along a way of names, trimmed, or null where there is none. */
@@ -172,9 +183,6 @@ export class Part {
     return value === undefined || value === '' ? null : value
   }
 }
-
-const isPart = (node: XmlNode): node is XmlElement =>
-  node instanceof XmlElement && valueNamespaces.has(node.namespaceUri)
 
 /**
  * The values of one file, with what could not be read kept by its business

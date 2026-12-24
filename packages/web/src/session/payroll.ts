@@ -19,7 +19,10 @@ export interface PayrollSetup {
 }
 
 export interface PayrollMonthPerson extends PayrollMember {
+  /** Where the account of time stands at the end of the month, or null without one. */
   readonly balanceMinutes: number | null
+  /** Where it stands by now, with what was taken off or paid out since. */
+  readonly balanceNowMinutes: number | null
   readonly payoutMinutes: number
   /** Which writing of the payout this is, as with the settings. */
   readonly payoutVersion: number
@@ -44,8 +47,8 @@ export interface PayrollMonth {
   readonly exported: {
     readonly at: string
     readonly last: boolean
-    /** Taken back, until when it goes out again with everything it had; null where nothing of it runs out earlier. */
-    readonly completeUntil: IsoDate | null
+    /** Taken back, until when it goes out again with everything it had. */
+    readonly completeUntil: IsoDate
     /** Whether overtime may still be paid out of it, as a change to it. */
     readonly payable: boolean
     readonly files: readonly string[]

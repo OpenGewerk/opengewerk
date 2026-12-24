@@ -393,8 +393,8 @@ describe('the name of a file', () => {
       'RE.pdf',
       'ab.xml',
       '%E0%A4%A.xml',
-      'Rechnung',
-      'Rechnung',
+      'Datei',
+      'Datei',
     ])
     expect(receivedFileName('x'.repeat(400))).toHaveLength(255)
   })

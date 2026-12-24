@@ -51,6 +51,7 @@ export const serverPaths = [
   'vat-returns',
   'wages',
   'payroll',
+  'bank',
   // Leave and sickness, and the public holidays they count with (#288).
   'absences',
   'holidays',

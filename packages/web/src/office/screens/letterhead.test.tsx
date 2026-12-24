@@ -188,7 +188,7 @@ describe('the letterhead screen for the owner', () => {
     serverSays(
       'PUT',
       '/settings/letterhead',
-      { message: 'Die IBAN stimmt nicht, ihre Prüfziffern gehen nicht auf.' },
+      { message: 'Die IBAN stimmt nicht, ihre Länge oder ihre Prüfziffern passen nicht.' },
       400,
     )
     render(inQueries(<LetterheadScreen />))

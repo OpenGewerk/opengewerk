@@ -24,6 +24,7 @@ import {
 import { isUuid, type TenantTransaction } from '@opengewerk/platform-server'
 import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm'
 
+import { carryRefundLink } from '../bank/bank.js'
 import { chosenChartOf, firstOpenDayFrom } from '../database/document-bookings.js'
 import { book, BookingRefused, bookingOf, reverse } from '../database/journal.js'
 import { parameterAt } from '../database/parameters.js'
@@ -851,8 +852,9 @@ export async function rebookCashPayment(
     // What was paid back of it stays paid back: the money left the bank. Paid
     // back again from the payment in its place, while the reversal of the old
     // one gives the old refund back, both today.
-    const [refunded] = await tx
-      .select({ cents: sql<string>`coalesce(sum(${paymentAllocations.amountCents}), 0)` })
+    // One by one, for each may have settled a transaction of the bank.
+    const refunds = await tx
+      .select({ id: paymentAllocations.id, amountCents: paymentAllocations.amountCents })
       .from(paymentAllocations)
       .where(
         and(
@@ -860,10 +862,12 @@ export async function rebookCashPayment(
           eq(paymentAllocations.kind, 'refund'),
         ),
       )
-    const refundedCents = Number(refunded?.cents ?? 0)
+      .orderBy(asc(paymentAllocations.id))
 
-    if (refundedCents > 0) {
-      await refundCredit(tx, tenantId, again, { amountCents: refundedCents, on: today }, today)
+    for (const { id, amountCents } of refunds) {
+      const refund = await refundCredit(tx, tenantId, again, { amountCents, on: today }, today)
+
+      await carryRefundLink(tx, tenantId, id, refund.id)
     }
 
     // What of it covered a claim (#1318) covers it again from the payment in

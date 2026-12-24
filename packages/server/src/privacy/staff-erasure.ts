@@ -922,12 +922,14 @@ export async function takePerson(
   }
 
   if (await keepsAYear(tx, person.personId)) {
+    // When it goes, and not when this began to wait: what went out until then had the file
+    // still, which the payroll asks for the times of the years kept (`timeWithoutFile`).
     touched.push(
       await taken(
         tx,
         'people',
         sql`update people
-               set joined_on = null, left_on = null, deleted_at = coalesce(deleted_at, now()),
+               set joined_on = null, left_on = null, deleted_at = coalesce(deleted_at, clock_timestamp()),
                    updated_at = now()
              where id = ${person.personId} returning id`,
       ),

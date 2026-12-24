@@ -194,6 +194,11 @@ describe('the tables', () => {
       'overtime_payouts',
       'payroll_exports',
       'payroll_lines',
+      'bank_accounts',
+      'bank_links',
+      'bank_rules',
+      'bank_statements',
+      'bank_transactions',
     ])
     const prepared = new Set(
       rows
@@ -385,6 +390,8 @@ describe('the tables', () => {
       name === 'overtime_payouts' ||
       name === 'payroll_exports' ||
       name === 'payroll_lines' ||
+      // The bank (#333), read and booked online by the bookkeeping.
+      name.startsWith('bank_') ||
       // The address of a calendar (#291): a hash a device has no use for, and
       // the address itself comes from the route that makes it.
       name === 'calendar_feeds' ||

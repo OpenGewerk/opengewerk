@@ -354,6 +354,18 @@ export const personalDataCatalogue: Readonly<Record<string, PersonalData>> = {
   people: ofPerson('name', 'user_id', 'joined_on', 'left_on'),
   // Where somebody slept on a job away (#347), for the allowance of those days.
   nights_away: ofPerson('person_id', 'night_of'),
+  // What the bank told (#333). The account is the business's own. A transaction
+  // has the name and the account of whoever paid, and is reached from a
+  // customer through the payment it was booked as, by a way of its own in the
+  // answer: the link names the transaction, and not the other way round.
+  bank_accounts: business('name', 'iban'),
+  bank_statements: business('file_name'),
+  bank_transactions: {
+    about: ['customer'],
+    columns: ['partner_name', 'partner_iban', 'purpose', 'booked_on', 'amount_cents'],
+  },
+  bank_links: { about: ['customer'], columns: ['payment_id', 'allocation_id', 'amount_cents'] },
+  bank_rules: business('contains', 'text'),
   // What went to the payroll about somebody (#348), and the number there.
   payroll_settings: business('program', 'adviser_number', 'client_number'),
   payroll_people: ofPerson(
