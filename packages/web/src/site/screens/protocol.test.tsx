@@ -918,6 +918,35 @@ describe('a test protocol on site (#79)', () => {
     })
   })
 
+  it('says nothing any more once what was typed is taken back, and asks anew about the same answer later (#1366)', async () => {
+    const { user, office, save } = await shared({})
+    const enters = (thousandths: number) =>
+      office({ values: JSON.stringify({ next_inspection_months: thousandths }) })
+    const stands = (value: string) =>
+      vi.waitFor(() => {
+        expect(screen.getByLabelText(months)).toHaveProperty('value', value)
+      })
+
+    await user.type(screen.getByLabelText(months), '48')
+    await enters(36_000)
+    save()
+    await screen.findByText(told)
+
+    // The answer of the office stands, and with it nothing is unsaved here.
+    await user.clear(screen.getByLabelText(months))
+    await stands('36')
+    expect(screen.queryByText(told)).toBeNull()
+
+    await enters(24_000)
+    await stands('24')
+    await user.clear(screen.getByLabelText(months))
+    await user.type(screen.getByLabelText(months), '48')
+    await enters(36_000)
+    save()
+    await screen.findByText(told)
+    expect(server.operations()).toEqual([])
+  })
+
   it('says nothing any more where the office came to the same answer (#1366)', async () => {
     const { user, office, save } = await shared({})
 

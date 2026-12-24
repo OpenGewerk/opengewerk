@@ -223,5 +223,16 @@ describe('the answers of a protocol changed on two sides (#1366)', () => {
       values: { circuits: [block(null, { remark: 'hier' })] },
       clashes: [[null, 'Stromkreise', 'circuits', theirs]],
     })
+
+    // Nor where the circuit is not named at all, which the server takes as well.
+    const nameless = (remark: string) => ({ values: { remark } }) as unknown as GroupBlock
+    const both = [nameless('dort'), nameless('daneben')]
+
+    expect(
+      merged({ circuits: [nameless('')] }, { circuits: [nameless('hier')] }, { circuits: both }),
+    ).toEqual({
+      values: { circuits: [nameless('hier')] },
+      clashes: [[null, 'Stromkreise', 'circuits', both]],
+    })
   })
 })

@@ -90,7 +90,8 @@ export function mergedAnswers(
 
     if (
       field?.kind !== 'group' ||
-      lists.some((blocks) => blocks.some((block) => block.circuitId === null))
+      // Without the key as well, which the server takes for a free block.
+      lists.some((blocks) => blocks.some((block) => typeof block.circuitId !== 'string'))
     ) {
       clashes.push({ block: null, field, key, theirs: theirs[key] })
 

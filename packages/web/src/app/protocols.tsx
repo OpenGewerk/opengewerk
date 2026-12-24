@@ -1518,6 +1518,10 @@ export function useProtocolDraft(record: RecordState): ProtocolDraft {
     setDraft(valuesOf(record))
     setPerformedOn(text(record, 'performedOn'))
     setGeneration((count) => count + 1)
+    // What the last save named is taken over with it: nothing is left to
+    // decide here, and the same answer typed later is a new question.
+    setTold([])
+    setTrouble(null)
   }
 
   function set(key: string, value: FormValue | undefined) {
