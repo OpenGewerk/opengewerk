@@ -2390,10 +2390,199 @@ describe('an exchange with the server', () => {
     await client.synchronise()
 
     // Without one the server would compare nothing, and take it.
-    expect(transport.sent.at(-1)?.map(({ kind, baseVersion }) => [kind, baseVersion])).toEqual([
+    expect(transport.sent.flat().map(({ kind, baseVersion }) => [kind, baseVersion])).toEqual([
       ['update', null],
       ['delete', 2],
     ])
+  })
+
+  describe('a deletion behind a change of the same record (opengewerk#1397)', () => {
+    /** A server that has the record at a version, and answers as the real one compares. */
+    function serving(version: number) {
+      const at = { version }
+
+      transport.receipts = (operations) =>
+        operations.map(({ id, kind, baseVersion }) => {
+          const kept = kind === 'delete' ? baseVersion !== at.version : false
+
+          if (!kept) {
+            at.version += 1
+          }
+
+          return {
+            operationId: id,
+            outcome: kept ? ('conflict' as const) : ('applied' as const),
+            reason: kept ? 'changed_elsewhere' : null,
+            fields: [],
+            ...(!kept && { version: at.version }),
+          }
+        })
+
+      return at
+    }
+
+    const shelf = { id: 'n-1', title: 'Shelf', kind: 'task', version: 2 }
+    /** What went out, a list for each transmission. */
+    const sent = () =>
+      transport.sent.map((part) => part.map(({ kind, baseVersion }) => [kind, baseVersion]))
+
+    async function withoutNetwork(
+      ...changes: readonly ((client: SyncClient) => Promise<unknown>)[]
+    ) {
+      const name = `t${String((counter += 1))}`
+      const client = await start(transport, name)
+
+      await holding(client, transport, { entity: 'notes', rows: [row(shelf)] })
+      transport.refuse = new TypeError('Failed to fetch')
+
+      for (const change of changes) {
+        await change(client)
+      }
+
+      transport.refuse = null
+
+      return { client, name }
+    }
+
+    const rename = (title: string) => (client: SyncClient) =>
+      client.update('notes', 'n-1', { title })
+    const remove = (client: SyncClient) => client.remove('notes', 'n-1')
+
+    it('goes after it, on the version that change made', async () => {
+      const at = serving(2)
+      const { client } = await withoutNetwork(
+        rename('By the window'),
+        rename('By the wall'),
+        remove,
+      )
+
+      await client.synchronise()
+      expect(sent()).toEqual([
+        [
+          ['update', 2],
+          ['update', 2],
+        ],
+        [['delete', 4]],
+      ])
+      expect(at.version).toBe(5)
+      expect(client.status().pending).toBe(0)
+    })
+
+    it('stays on the version it was made on where somebody else changed the record before', async () => {
+      const at = serving(3)
+      const { client } = await withoutNetwork(rename('By the window'), remove)
+
+      await client.synchronise()
+      expect(sent()).toEqual([[['update', 2]], [['delete', 2]]])
+      // The change merged, the deletion is for a person to decide.
+      expect(at.version).toBe(4)
+    })
+
+    it('does not go through where the change became a conflict, though the version is the same', async () => {
+      const { client } = await withoutNetwork(rename('By the window'), remove)
+
+      transport.receipts = (operations) =>
+        operations.map(({ id }) => ({
+          operationId: id,
+          outcome: 'conflict' as const,
+          reason: 'changed_elsewhere',
+          fields: ['title'],
+        }))
+      await client.synchronise()
+      expect(sent()).toEqual([[['update', 2]], [['delete', 0]]])
+    })
+
+    it('leaves deletions of other records alone, and one of a record made here goes along with it', async () => {
+      serving(2)
+
+      const { client } = await withoutNetwork(rename('By the window'), async (each) => {
+        await each.create('notes', { title: 'New', kind: 'task' })
+        await each.remove(
+          'notes',
+          String(each.list('notes').find((note) => note['id'] !== 'n-1')?.['id']),
+        )
+      })
+
+      await client.synchronise()
+      expect(sent()).toEqual([
+        [
+          ['update', 2],
+          ['create', null],
+          ['delete', null],
+        ],
+      ])
+    })
+
+    it('stands on the version of now where the answer to several changes came only the second time', async () => {
+      const { client } = await withoutNetwork(
+        rename('By the window'),
+        rename('By the wall'),
+        remove,
+      )
+
+      transport.receipts = (operations) =>
+        operations.map(({ id }) => ({
+          operationId: id,
+          outcome: 'applied' as const,
+          reason: 'already_seen',
+          fields: [],
+          version: 4,
+        }))
+      await client.synchronise()
+      expect(sent().at(-1)).toEqual([['delete', 4]])
+    })
+
+    it('stands on it also where it was made while the change was on its way', async () => {
+      const at = serving(2)
+      const { client } = await withoutNetwork(rename('By the window'))
+      const answer = transport.push.bind(transport)
+      let removed: Promise<unknown> = Promise.resolve()
+
+      transport.push = async (deviceId, operations) => {
+        const receipts = await answer(deviceId, operations)
+
+        if (operations[0]?.kind === 'update') {
+          removed = client.remove('notes', 'n-1')
+        }
+
+        return receipts
+      }
+      await client.synchronise()
+      await removed
+      await client.synchronise()
+      expect(sent()).toEqual([[['update', 2]], [['delete', 3]]])
+      expect(at.version).toBe(4)
+    })
+
+    it('stands on that version also where the page was closed before it went', async () => {
+      const at = serving(2)
+      const { client, name } = await withoutNetwork(rename('By the window'), remove)
+
+      // The answer to the change came, and the deletion did not get out any more.
+      transport.refusing = ([first]) =>
+        first?.kind === 'delete' ? new TypeError('Failed to fetch') : null
+      await client.synchronise()
+      expect(sent()).toEqual([[['update', 2]]])
+      transport.refusing = null
+
+      const again = await start(transport, name)
+
+      await again.synchronise()
+      expect(sent().at(-1)).toEqual([['delete', 3]])
+      expect(at.version).toBe(4)
+    })
+
+    it('stands on it as well where the server took the change and no pull has brought it back', async () => {
+      const at = serving(2)
+      const { client } = await withoutNetwork(rename('By the window'))
+
+      transport.pull = () => Promise.reject(new TypeError('Failed to fetch'))
+      await client.synchronise()
+      await client.remove('notes', 'n-1')
+      await client.synchronise()
+      expect(sent()).toEqual([[['update', 2]], [['delete', 3]]])
+      expect(at.version).toBe(4)
+    })
   })
 
   it('says along with the change that closes a record what is confirmed by it, changed or not (opengewerk#1366)', async () => {

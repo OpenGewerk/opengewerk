@@ -211,7 +211,13 @@ export interface LocalStore {
    * transaction that keeps the operation, so two tabs never give the same one.
    */
   queue(operation: Operation): Promise<Operation>
-  dequeue(ids: readonly OperationId[]): Promise<void>
+  /**
+   * Takes operations off that the server has answered, and keeps `moved`,
+   * those that wait behind them, as they stand with that answer
+   * (opengewerk#1397): in one transaction, or a page closed in between would
+   * send them as they were. One of `moved` that is gone by now stays gone.
+   */
+  dequeue(ids: readonly OperationId[], moved?: readonly Operation[]): Promise<void>
 
   readConflicts(): Promise<readonly SyncConflict[]>
   writeConflicts(conflicts: readonly SyncConflict[]): Promise<void>
@@ -1420,12 +1426,18 @@ export async function openLocalStore(
       return queued
     },
 
-    async dequeue(ids) {
+    async dequeue(ids, moved = []) {
       const transaction = transact([outboxStore], 'readwrite')
       const store = transaction.objectStore(outboxStore)
 
       for (const id of ids) {
         store.delete(id)
+      }
+
+      for (const operation of moved) {
+        if ((await promised<unknown>(store.get(operation.id))) !== undefined) {
+          store.put(toStored(operation, owner))
+        }
       }
 
       await finished(transaction)
