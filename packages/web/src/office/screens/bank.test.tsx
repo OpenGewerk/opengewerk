@@ -1,5 +1,5 @@
 import type { BankProposal } from '@opengewerk/domain'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -11,16 +11,29 @@ import { BankScreen, proposalText } from './bank.js'
 
 /** The bank account of the business (#333), on the screen. */
 
+/** How often the page changed its account or its tenant. */
+const page = vi.hoisted(() => ({ turn: 0 }))
+
 vi.mock('@opengewerk/platform-web/sync', async (original) => ({
   ...(await original<typeof import('@opengewerk/platform-web/sync')>()),
   useSyncStatus: () => ({ online: true }),
+  accountTurn: () => page.turn,
+  stillTurn: (turn: number) => turn === page.turn,
 }))
 
 const invoice: BankProposal = {
   kind: 'receivables',
   customerId: 'c-1',
   customerName: 'Familie Berg',
-  shares: [{ documentId: 'd-1', number: 'RE-1', amountCents: 116_620, discountCents: 2_380 }],
+  shares: [
+    {
+      documentId: 'd-1',
+      number: 'RE-1',
+      openCents: 119_000,
+      amountCents: 116_620,
+      discountCents: 2_380,
+    },
+  ],
   restCents: 0,
   reason: 'Rechnung RE-1 im Verwendungszweck, der Betrag stimmt abzüglich Skonto',
   exact: true,
@@ -38,6 +51,7 @@ const row = (change: Partial<BankTransactionRow> = {}): BankTransactionRow => ({
   openCents: 116_620,
   links: [],
   proposals: [invoice],
+  cashLines: [],
   ...change,
 })
 
@@ -49,6 +63,8 @@ const view = (transactions: readonly BankTransactionRow[], change: Partial<BankV
   rules: [],
   chart: 'skr03' as const,
   chargesAccount: '4970',
+  transitAccount: '1360',
+  scanned: true,
   ...change,
 })
 
@@ -58,6 +74,18 @@ let answers: Map<string, unknown>
 let refused: Set<string>
 /** With what the server answers a question for the bank instead of its content. */
 let failing: number | null
+/** What the server says to every change, where it takes none. */
+let declined: string | null
+/** What the answer to a change waits for. */
+let held: Promise<void> | null
+
+const mayAll = [
+  'journal.read',
+  'journal.write',
+  'payment.read',
+  'payment.write',
+  'incoming_invoice.read',
+]
 
 function signedInAs(rights: readonly string[]) {
   answers.set('/api/auth/get-session', {
@@ -82,8 +110,10 @@ beforeEach(() => {
   calls = []
   refused = new Set()
   failing = null
+  declined = null
+  held = null
   answers = new Map<string, unknown>([['/bank?show=open&page=0', view([row()])]])
-  signedInAs(['journal.read', 'journal.write', 'payment.read', 'incoming_invoice.read'])
+  signedInAs(mayAll)
   vi.stubGlobal('fetch', (path: string, init?: RequestInit) => {
     const method = init?.method ?? 'GET'
 
@@ -106,9 +136,15 @@ beforeEach(() => {
       )
     }
 
+    if (declined !== null && method !== 'GET') {
+      const answer = new Response(JSON.stringify({ message: declined }), { status: 422 })
+
+      return (held ?? Promise.resolve()).then(() => answer)
+    }
+
     const answer = method === 'GET' ? answers.get(path) : (answers.get(`${method} ${path}`) ?? null)
 
-    return Promise.resolve(
+    return (method === 'GET' ? Promise.resolve() : (held ?? Promise.resolve())).then(() =>
       method !== 'GET' && answer === null
         ? new Response(null, { status: 204 })
         : new Response(JSON.stringify(answer ?? {}), { status: answer === undefined ? 404 : 200 }),
@@ -135,7 +171,15 @@ describe('a proposal', () => {
     const supplier = {
       kind: 'payables',
       supplierName: 'Müller',
-      payments: [{ invoiceId: 'i-1', number: 'RG-7', amountCents: 5_000, discountCents: 0 }],
+      payments: [
+        {
+          invoiceId: 'i-1',
+          number: 'RG-7',
+          openCents: 5_000,
+          amountCents: 5_000,
+          discountCents: 0,
+        },
+      ],
       reason: '',
       exact: true,
     } as const
@@ -155,7 +199,9 @@ describe('a proposal', () => {
           {
             openCents: 116_620,
             customerId: 'c-1',
-            shares: [{ documentId: 'd-1', amountCents: 116_620, discountCents: 2_380 }],
+            shares: [
+              { documentId: 'd-1', openCents: 119_000, amountCents: 116_620, discountCents: 2_380 },
+            ],
           },
         ],
       ])
@@ -170,8 +216,8 @@ describe('a proposal', () => {
           proposals: [
             {
               kind: 'recorded',
-              recorded: { kind: 'payment', id: 'p-9', label: 'Familie Berg' },
-              reason: 'Schon gebucht, Betrag und Tag passen',
+              recorded: { kind: 'payment', ids: ['p-9', 'p-10'], label: 'Familie Berg' },
+              reason: 'Schon gebucht in 2 Buchungen, Betrag und Tag passen',
               exact: true,
             },
           ],
@@ -185,7 +231,7 @@ describe('a proposal', () => {
         [
           'POST',
           '/bank/transactions/t-1/links',
-          { openCents: 116_620, kind: 'payment', id: 'p-9' },
+          { openCents: 116_620, kind: 'payment', ids: ['p-9', 'p-10'] },
         ],
       ])
     })
@@ -241,10 +287,181 @@ describe('by hand', () => {
         [null, 'Volksbank'].map((remember) => [
           'POST',
           '/bank/transactions/t-1/booking',
-          { openCents: -890, account: '4970', text: 'Gebühr', remember },
+          { openCents: -890, account: '4970', text: 'Gebühr', remember, cashEntryId: null },
         ]),
       )
     })
+  })
+
+  it('a transaction in transit says which line of the cash book it settles, or none', async () => {
+    // Also of one booked in part, which has no proposal any more.
+    answers.set(
+      '/bank?show=open&page=0',
+      view([
+        row({
+          openCents: 50_000,
+          proposals: [],
+          cashLines: [
+            { id: 'k-12', number: 12, on: '2026-11-19' as never, amountCents: 50_000 },
+            { id: 'k-9', number: 9, on: '2026-11-17' as never, amountCents: 50_000 },
+          ],
+        }),
+      ]),
+    )
+    shown()
+
+    const user = userEvent.setup()
+    const lines = () => screen.queryByLabelText<HTMLSelectElement>('Zeile im Kassenbuch')
+
+    for (const choice of [null, 'Nr. 9 vom 17.11.2026', 'Keine davon']) {
+      await user.click(await screen.findByRole('button', { name: 'Von Hand buchen' }))
+
+      const form = within(screen.getByRole('dialog'))
+
+      await user.type(form.getByLabelText(/^Konto/), '136')
+      expect(lines()).toBeNull()
+      await user.type(form.getByLabelText(/^Konto/), '0')
+      expect([...(lines()?.options ?? [])].map(({ text }) => text)).toEqual([
+        'Nr. 12 vom 19.11.2026',
+        'Nr. 9 vom 17.11.2026',
+        'Keine davon',
+      ])
+
+      if (choice !== null) {
+        await user.selectOptions(lines() as HTMLSelectElement, choice)
+      }
+
+      expect(form.queryByText(/^Sie ist damit erledigt/) === null).toBe(choice === 'Keine davon')
+
+      await user.type(form.getByLabelText(/^Text/), 'Bargeld')
+      await user.click(form.getByRole('button', { name: 'Buchen' }))
+      await waitFor(() => {
+        expect(screen.queryByRole('dialog')).toBeNull()
+      })
+    }
+
+    // Each for what is open, and not for all of the transaction.
+    expect(sent().map(([, , body]) => body)).toMatchObject([
+      { openCents: 50_000, cashEntryId: 'k-12' },
+      { openCents: 50_000, cashEntryId: 'k-9' },
+      { openCents: 50_000, cashEntryId: null },
+    ])
+  })
+
+  it.each([
+    ['chosen', 'k-9', [12], [12, 9]],
+    ['there from the beginning', 'k-12', [9], [12, 9]],
+    ['there once the list brought it', 'k-12', [9], []],
+  ])(
+    'a line of the cash book %s, settled since, gives way to no other unasked',
+    async (_, stood, others, first) => {
+      const line = (number: number) => ({
+        id: `k-${String(number)}`,
+        number,
+        on: '2026-11-19' as never,
+        amountCents: 50_000,
+      })
+      const withLines = (...numbers: readonly number[]) =>
+        view([row({ proposals: [], cashLines: numbers.map(line) })])
+      const queries = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+
+      answers.set('/bank?show=open&page=0', withLines(...first))
+      shown(queries)
+
+      const user = userEvent.setup()
+
+      await user.click(await screen.findByRole('button', { name: 'Von Hand buchen' }))
+
+      const form = within(screen.getByRole('dialog'))
+      const lines = () => form.getByLabelText<HTMLSelectElement>('Zeile im Kassenbuch')
+      const offered = () => [...lines().options].map(({ text }) => text)
+
+      await user.type(form.getByLabelText(/^Konto/), '1360')
+      await user.type(form.getByLabelText(/^Text/), 'Bargeld')
+      answers.set('/bank?show=open&page=0', withLines(12, 9))
+      await act(() => queries.invalidateQueries())
+      await waitFor(() => {
+        expect(lines().value).toBe('k-12')
+      })
+
+      if (lines().value !== stood) {
+        await user.selectOptions(lines(), stood)
+      }
+
+      for (const left of [others, []]) {
+        answers.set('/bank?show=open&page=0', withLines(...left))
+        await act(() => queries.invalidateQueries())
+        await waitFor(() => {
+          expect(offered()).toEqual([
+            'Nicht mehr offen',
+            ...left.map((number) => `Nr. ${String(number)} vom 19.11.2026`),
+            'Keine davon',
+          ])
+        })
+        expect(lines().value).toBe(stood)
+        await user.click(form.getByRole('button', { name: 'Buchen' }))
+        expect(form.getByRole('alert').textContent).toContain('nicht mehr offen')
+        expect(sent()).toEqual([])
+      }
+
+      await user.selectOptions(lines(), 'Keine davon')
+      await user.click(form.getByRole('button', { name: 'Buchen' }))
+      await waitFor(() => {
+        expect(sent()).toMatchObject([['POST', expect.anything(), { cashEntryId: null }]])
+      })
+    },
+  )
+
+  it('a booking of the journal takes the line of the cash book along that it settles', async () => {
+    const recorded = (change: object): BankProposal => ({
+      kind: 'recorded',
+      recorded: { kind: 'entry', ids: ['e-1'], label: 'Bargeld', ...change },
+      reason: 'Schon gebucht',
+      exact: true,
+    })
+
+    for (const change of [{ cashEntryId: 'k-12' }, {}]) {
+      answers.set('/bank?show=open&page=0', view([row({ proposals: [recorded(change)] })]))
+
+      const { unmount } = shown()
+
+      await userEvent.setup().click(await screen.findByRole('button', { name: 'Zuordnen' }))
+      await waitFor(() => {
+        expect(sent().at(-1)).toEqual([
+          'POST',
+          '/bank/transactions/t-1/links',
+          { openCents: 116_620, kind: 'entry', ids: ['e-1'], ...change },
+        ])
+      })
+      unmount()
+    }
+  })
+
+  it('takes no other word while it is booked, and does again once it is refused', async () => {
+    let answered = () => undefined as void
+
+    declined = 'Dieses Konto gibt es nicht.'
+    held = new Promise((resolve) => {
+      answered = resolve
+    })
+    shown()
+
+    const user = userEvent.setup()
+
+    await user.click(await screen.findByRole('button', { name: 'Von Hand buchen' }))
+
+    const form = within(screen.getByRole('dialog'))
+    const text = () => form.getByLabelText<HTMLInputElement>(/^Text/)
+
+    await user.type(form.getByLabelText(/^Konto/), '4970')
+    await user.type(text(), 'Gebühr')
+    await user.click(form.getByRole('button', { name: 'Buchen' }))
+    await user.type(text(), ' vom November')
+    expect(text().value).toBe('Gebühr')
+    answered()
+    await form.findByRole('alert')
+    await user.type(text(), ' vom November')
+    expect(text().value).toBe('Gebühr vom November')
   })
 
   it('pays an invoice of a supplier with no more than is open', async () => {
@@ -277,9 +494,72 @@ describe('by hand', () => {
           '/bank/transactions/t-1/payables',
           {
             openCents: -20_000,
-            payments: [{ invoiceId: 'i-1', amountCents: 11_900, discountCents: 0 }],
+            payments: [
+              { invoiceId: 'i-1', openCents: 11_900, amountCents: 11_900, discountCents: 0 },
+            ],
           },
         ],
+      ])
+    })
+  })
+
+  it.each([
+    [
+      'a customer',
+      20_000,
+      'eine offene Rechnung',
+      'c d-1',
+      'receivables',
+      {
+        customerId: 'c-1',
+        shares: [{ documentId: 'd-1', openCents: 50_000, amountCents: 20_000, discountCents: 0 }],
+      },
+    ],
+    [
+      'a supplier',
+      -20_000,
+      'eine Eingangsrechnung',
+      's i-1',
+      'payables',
+      {
+        payments: [{ invoiceId: 'i-1', openCents: 50_000, amountCents: 20_000, discountCents: 0 }],
+      },
+    ],
+  ])('pays an invoice of %s with no more than moved', async (_, cents, what, which, path, body) => {
+    answers.set(
+      '/bank?show=open&page=0',
+      view([row({ amountCents: cents, openCents: cents, proposals: [] })]),
+    )
+    answers.set('/payments/open-items', {
+      invoices: [
+        {
+          documentId: 'd-1',
+          number: 'RE-1',
+          customerId: 'c-1',
+          customerName: 'Thomas Berg',
+          openCents: 50_000,
+        },
+      ],
+      credits: [],
+    })
+    answers.set('/incoming-invoices/proposal', [
+      { id: 'i-1', number: 'RG-1', supplierName: 'Müller', creditNote: false, openCents: 50_000 },
+    ])
+    shown()
+
+    const user = userEvent.setup()
+
+    await user.click(await screen.findByRole('button', { name: 'Von Hand buchen' }))
+
+    const dialog = within(screen.getByRole('dialog'))
+
+    await user.selectOptions(dialog.getByLabelText('Buchen auf'), what)
+    await dialog.findByRole('option', { name: /-1, / })
+    await user.selectOptions(dialog.getByLabelText('Rechnung'), which)
+    await user.click(dialog.getByRole('button', { name: 'Buchen' }))
+    await waitFor(() => {
+      expect(sent()).toMatchObject([
+        ['POST', `/bank/transactions/t-1/${path}`, { openCents: cents, ...body }],
       ])
     })
   })
@@ -307,12 +587,47 @@ describe('the open invoices to choose from', () => {
     const { user, dialog } = await chosen()
 
     // Those of the suppliers answered with an error.
+    expect(await dialog.findByRole('option', { name: 'Nicht geladen' })).toBeTruthy()
     await user.click(await dialog.findByRole('button', { name: 'Noch einmal laden' }))
     expect(dialog.queryByRole('option', { name: 'Keine offen' })).toBeNull()
     answers.set('/incoming-invoices/proposal', [])
     await user.click(await dialog.findByRole('button', { name: 'Noch einmal laden' }))
     expect(await dialog.findByRole('option', { name: 'Keine offen' })).toBeTruthy()
     expect(dialog.queryByRole('status')).toBeNull()
+  })
+
+  it('of customers that could not be read are no trouble for money that went out', async () => {
+    answers.set('/incoming-invoices/proposal', [])
+    answers.set(
+      '/bank?show=open&page=0',
+      view([
+        row({ proposals: [] }),
+        row({ id: 't-2', amountCents: -20_000, openCents: -20_000, proposals: [] }),
+      ]),
+    )
+    shown()
+
+    const user = userEvent.setup()
+    const opened = async (at: number, what: string) => {
+      const buttons = await screen.findAllByRole('button', { name: 'Von Hand buchen' })
+
+      await user.click(buttons[at]!)
+
+      const dialog = within(screen.getByRole('dialog'))
+
+      await user.selectOptions(dialog.getByLabelText('Buchen auf'), what)
+
+      return dialog
+    }
+    const cameIn = await opened(0, 'eine offene Rechnung')
+
+    await cameIn.findByRole('button', { name: 'Noch einmal laden' })
+    await user.click(cameIn.getByRole('button', { name: 'Abbrechen' }))
+
+    const wentOut = await opened(1, 'eine Eingangsrechnung')
+
+    expect(await wentOut.findByRole('option', { name: 'Keine offen' })).toBeTruthy()
+    expect(wentOut.queryByRole('button', { name: 'Noch einmal laden' })).toBeNull()
   })
 
   it('promise a credit only for what a customer paid', async () => {
@@ -352,8 +667,30 @@ describe('what is done', () => {
           openCents: 0,
           proposals: [],
           links: [
-            { id: 'l-1', kind: 'payment', amountCents: 100, label: 'Berg', made: true },
-            { id: 'l-2', kind: 'entry', amountCents: 100, label: 'Miete', made: false },
+            {
+              id: 'l-1',
+              kind: 'payment',
+              amountCents: 100,
+              label: 'Berg',
+              made: true,
+              hidden: false,
+            },
+            {
+              id: 'l-2',
+              kind: 'entry',
+              amountCents: 100,
+              label: 'Miete',
+              made: false,
+              hidden: false,
+            },
+            {
+              id: 'l-3',
+              kind: 'refund',
+              amountCents: 100,
+              label: 'gesperrter oder gelöschter Kunde',
+              made: false,
+              hidden: true,
+            },
           ],
         }),
       ]),
@@ -362,6 +699,8 @@ describe('what is done', () => {
     await screen.findByText(/Zahlung von Berg/)
     expect(screen.queryByRole('button', { name: 'Buchen' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Von Hand buchen' })).toBeNull()
+    // Nor what belongs to a customer nobody is to be told of.
+    expect(screen.getByText(/Rückzahlung an gesperrter oder gelöschter Kunde/)).toBeTruthy()
     expect(screen.getAllByRole('button', { name: /lösen$/ })).toHaveLength(1)
     await userEvent.click(screen.getByRole('button', { name: 'Zuordnung zu Miete lösen' }))
     await waitFor(() => {
@@ -393,12 +732,43 @@ describe('what is done', () => {
     })
   })
 
+  it('reads no file into the tenant somebody changed to meanwhile', async () => {
+    answers.set('POST /bank/statements', { added: 12, known: 3 })
+    shown()
+    await screen.findByRole('button', { name: 'Kontoauszug einlesen' })
+
+    const send = globalThis.fetch
+
+    vi.stubGlobal('fetch', async (path: string, init?: RequestInit) => {
+      const answer = await send(path, init)
+
+      if (init?.method === 'POST') {
+        page.turn += 1
+      }
+
+      return answer
+    })
+    await userEvent.upload(screen.getByLabelText('Kontoauszüge auswählen'), [
+      new File(['<Document/>'], 'erster.xml', { type: 'application/xml' }),
+      new File(['<Document/>'], 'zweiter.xml', { type: 'application/xml' }),
+    ])
+    await waitFor(() => {
+      expect(sent()).toHaveLength(1)
+    })
+    // Long enough for a second one to have gone out.
+    await act(() => new Promise((done) => setTimeout(done, 50)))
+    expect(sent()).toHaveLength(1)
+  })
+
   it('leaves no empty page behind once its last transaction is booked', async () => {
     const page = (number: number) => `/bank?show=open&page=${String(number)}`
 
     answers.set(page(0), view([row()], { total: 51, openTotal: 51 }))
     answers.set(page(1), view([row({ id: 't-51', partnerName: 'Letzter' })], { openTotal: 51 }))
-    shown()
+
+    const queries = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+
+    shown(queries)
     await userEvent.click(await screen.findByRole('button', { name: 'Ältere' }))
     await screen.findByText('Letzter')
     answers.set(page(0), view([row()], { total: 51, openTotal: 50 }))
@@ -406,6 +776,16 @@ describe('what is done', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Buchen' }))
     await screen.findByText('Thomas Berg')
     expect(screen.queryByText(/Alles gebucht/)).toBeNull()
+
+    // Another statement brings one onto that page again: it is not empty any more.
+    answers.set(page(0), view([row()], { total: 52, openTotal: 51 }))
+    answers.set(
+      page(1),
+      view([row({ id: 't-52', partnerName: 'Neuer' })], { total: 52, openTotal: 51 }),
+    )
+    await act(() => queries.invalidateQueries())
+    await userEvent.click(await screen.findByRole('button', { name: 'Ältere' }))
+    await screen.findByText('Neuer')
   })
 })
 
@@ -450,7 +830,162 @@ describe('read anew and not answered', () => {
   })
 })
 
+describe('booked by somebody else meanwhile', () => {
+  it('a transaction loses the form for it, and gets none back once it is open again', async () => {
+    const queries = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const now = async (change: Partial<BankTransactionRow>) => {
+      answers.set('/bank?show=open&page=0', view([row(change)]))
+      await act(() => queries.invalidateQueries())
+    }
+
+    shown(queries)
+    await userEvent.click(await screen.findByRole('button', { name: 'Von Hand buchen' }))
+    expect(within(screen.getByRole('dialog')).queryByText(/Teil ist schon gebucht/)).toBeNull()
+    // A part of it is booked: the rest still is, and that is what the form books now.
+    await now({ openCents: 100 })
+    expect(
+      await within(screen.getByRole('dialog')).findByText(/schon gebucht. Offen sind noch 1,00/),
+    ).toBeTruthy()
+    await now({ openCents: 0 })
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).toBeNull()
+    })
+    await now({})
+    expect(await screen.findByRole('button', { name: 'Von Hand buchen' })).toBeTruthy()
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+})
+
+describe('refused, because somebody else booked it', () => {
+  const done = 'Dieser Umsatz ist schon erledigt.'
+
+  it.each([
+    ['is told where it is gone from the list', view([row({ id: 't-2' })]), 'Thomas Berg, '],
+    ['is told at the transaction where it stands there still', view([row({ openCents: 0 })]), ''],
+  ])('%s, from the form and from a proposal', async (_, after, who) => {
+    const user = userEvent.setup()
+    const refusal = () => screen.getAllByRole('alert').map((each) => each.textContent)
+
+    declined = done
+
+    for (const byHand of [true, false]) {
+      answers.set('/bank?show=open&page=0', view([row()]))
+      shown()
+
+      if (byHand) {
+        await user.click(await screen.findByRole('button', { name: 'Von Hand buchen' }))
+
+        const dialog = within(screen.getByRole('dialog'))
+
+        await user.type(dialog.getByLabelText(/^Konto/), '4970')
+        await user.type(dialog.getByLabelText(/^Text/), 'Gebühr')
+      } else {
+        await screen.findByRole('button', { name: 'Buchen' })
+      }
+
+      answers.set('/bank?show=open&page=0', after)
+      await user.click(
+        byHand
+          ? within(screen.getByRole('dialog')).getByRole('button', { name: 'Buchen' })
+          : screen.getByRole('button', { name: 'Buchen' }),
+      )
+      await waitFor(() => {
+        expect(screen.queryByRole('dialog')).toBeNull()
+        expect(refusal()).toEqual([expect.stringMatching(new RegExp(`^${who}.*${done}$`))])
+      })
+      expect(refusal()[0]?.startsWith(done)).toBe(who === '')
+
+      // Of another list it says nothing.
+      if (who !== '') {
+        await user.click(screen.getByRole('button', { name: /^Offen/ }))
+        expect(screen.queryByRole('alert')).toBeNull()
+      }
+
+      cleanup()
+    }
+  })
+})
+
+describe('a refusal that leaves the transaction open', () => {
+  it('is said once, where it was asked for, and goes with the form', async () => {
+    declined = 'Das passt nicht mehr zu diesem Umsatz.'
+    shown()
+
+    const user = userEvent.setup()
+
+    await user.click(await screen.findByRole('button', { name: 'Buchen' }))
+    expect((await screen.findByRole('alert')).textContent).toBe(declined)
+    await user.click(screen.getByRole('button', { name: 'Von Hand buchen' }))
+    expect(screen.queryByRole('alert')).toBeNull()
+
+    const form = within(screen.getByRole('dialog'))
+
+    await user.type(form.getByLabelText(/^Konto/), '4970')
+    await user.type(form.getByLabelText(/^Text/), 'Gebühr')
+    await user.click(form.getByRole('button', { name: 'Buchen' }))
+    expect((await form.findByRole('alert')).textContent).toBe(declined)
+    expect(screen.getAllByRole('alert')).toHaveLength(1)
+    await user.click(form.getByRole('button', { name: 'Abbrechen' }))
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+})
+
+describe('without a connection', () => {
+  afterEach(() => {
+    onlineManager.setOnline(true)
+  })
+
+  it('no invoice is said to be open where none could be asked for', async () => {
+    shown()
+
+    const user = userEvent.setup()
+
+    await user.click(await screen.findByRole('button', { name: 'Von Hand buchen' }))
+    onlineManager.setOnline(false)
+
+    const form = within(screen.getByRole('dialog'))
+
+    await user.selectOptions(form.getByLabelText('Buchen auf'), 'eine offene Rechnung')
+    expect(await form.findByRole('option', { name: 'Wird geladen' })).toBeTruthy()
+    expect(form.queryByRole('option', { name: 'Keine offen' })).toBeNull()
+  })
+})
+
 describe('who may', () => {
+  it('read a statement in is told where nothing checks it for viruses', async () => {
+    const said = () => screen.queryByText(/läuft kein Virenscanner/)
+    const seen = async (scanned: boolean, rights: readonly string[] = mayAll) => {
+      cleanup()
+      signedInAs(rights)
+      // Also before the first statement, and that is the one it is said for.
+      answers.set('/bank?show=open&page=0', view([], { total: 0, scanned }))
+      shown()
+      await screen.findByText(/^Noch kein Umsatz/)
+    }
+
+    await seen(false)
+    expect(await screen.findByRole('button', { name: 'Kontoauszug einlesen' })).toBeTruthy()
+    expect(said()).toBeTruthy()
+    await seen(true)
+    expect(said()).toBeNull()
+    await seen(false, ['journal.read'])
+    expect(said()).toBeNull()
+  })
+
+  it('book no more loses the form for it, too', async () => {
+    const queries = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+
+    shown(queries)
+    await userEvent.click(await screen.findByRole('button', { name: 'Von Hand buchen' }))
+    expect(screen.getByRole('dialog')).toBeTruthy()
+    signedInAs(['journal.read', 'payment.read', 'incoming_invoice.read'])
+    await act(() => queries.invalidateQueries())
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).toBeNull()
+    })
+    expect(screen.getByText('Thomas Berg')).toBeTruthy()
+  })
+
   it('names an account as somebody else did meanwhile, until a name is typed here', async () => {
     const queries = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     const named = async (name: string) => {
@@ -486,6 +1021,157 @@ describe('who may', () => {
     expect(rename().disabled).toBe(true)
     await named('Konto Süd')
     expect(field()).toHaveProperty('value', 'Konto Süd')
+    // The server keeps no space at its ends, so neither does what is typed here.
+    await user.type(field(), ' 2 ')
+    await user.click(rename())
+    expect(sent()).toEqual([['PATCH', '/bank/accounts/a-1', { name: 'Konto Süd 2' }]])
+    await named('Konto Süd 2')
+    await named('Konto West')
+    expect(field()).toHaveProperty('value', 'Konto West')
+    // And only a space more is the name it has already.
+    await user.type(field(), ' ')
+    await user.click(rename())
+    await named('Konto Ost')
+    expect(field()).toHaveProperty('value', 'Konto Ost')
+  })
+
+  it.each([
+    ['saved', null],
+    ['refused', 'Diesen Namen gibt es schon.'],
+  ])(
+    'keeps the name of an account typed while the one before is on its way, which is then %s',
+    async (_, refusal) => {
+      const queries = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+      const field = () =>
+        within(screen.getByRole('region', { name: 'Konten' })).getByLabelText<HTMLInputElement>(
+          'Name',
+        )
+      const rename = () => screen.getByRole<HTMLButtonElement>('button', { name: 'Umbenennen' })
+      const user = userEvent.setup()
+      const typed = async (name: string) => {
+        await user.clear(field())
+        await user.type(field(), name)
+      }
+      const named = (name: string) => {
+        answers.set('/bank?show=open&page=0', {
+          ...view([row()]),
+          accounts: view([row()]).accounts.map((account) => ({ ...account, name })),
+        })
+      }
+      let answered = () => undefined as void
+
+      held = new Promise((resolve) => {
+        answered = resolve
+      })
+      declined = refusal
+      shown(queries)
+      await screen.findByText('Thomas Berg')
+      await typed('Hauptkonto')
+      await user.click(rename())
+      // Back to the name the account still has, which another one is about to replace.
+      await typed('Girokonto')
+
+      if (refusal === null) {
+        named('Hauptkonto')
+      }
+
+      answered()
+      await screen.findByRole('form', { name: refusal === null ? 'Hauptkonto' : 'Girokonto' })
+      await waitFor(() => {
+        expect(rename().disabled).toBe(refusal !== null)
+      })
+      expect(field().value).toBe('Girokonto')
+
+      // Called so by then, it is no draft any more, and the next name comes in by itself.
+      named('Girokonto')
+      await act(() => queries.invalidateQueries())
+      await screen.findByRole('form', { name: 'Girokonto' })
+      named('Konto Nord')
+      await act(() => queries.invalidateQueries())
+      await screen.findByRole('form', { name: 'Konto Nord' })
+      expect(field().value).toBe('Konto Nord')
+    },
+  )
+
+  it('is read afresh with each visit, whatever was reversed elsewhere meanwhile', async () => {
+    const queries = new QueryClient({
+      defaultOptions: { queries: { retry: false, staleTime: 30_000 } },
+    })
+    const asked = () => calls.filter((call) => call.path.startsWith('/bank?')).length
+
+    shown(queries)
+    await screen.findByText('Thomas Berg')
+    expect(asked()).toBe(1)
+    cleanup()
+    shown(queries)
+    await waitFor(() => {
+      expect(asked()).toBe(2)
+    })
+  })
+
+  it('not pay or not read invoices is offered none by hand, and asks for none', async () => {
+    const queries = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const asked = () =>
+      calls
+        .map((call) => call.path)
+        .filter((path) => path === '/payments/open-items' || path === '/incoming-invoices/proposal')
+    const having = async (...rights: readonly string[]) => {
+      signedInAs(['journal.read', 'journal.write', ...rights])
+      await act(() => queries.invalidateQueries())
+    }
+    const askedAfresh = async () => {
+      calls = []
+      await act(() => queries.invalidateQueries())
+
+      return asked()
+    }
+
+    answers.set('/payments/open-items', {
+      invoices: [
+        {
+          documentId: 'd-1',
+          number: 'RE-1',
+          customerId: 'c-1',
+          customerName: 'Berg',
+          openCents: 5_000,
+        },
+      ],
+      credits: [],
+    })
+    answers.set('/incoming-invoices/proposal', [
+      { id: 'i-2', number: 'GS-1', supplierName: 'Müller', creditNote: true, openCents: 5_000 },
+    ])
+    signedInAs(['journal.read', 'journal.write', 'payment.write', 'payment.read'])
+    shown(queries)
+
+    const user = userEvent.setup()
+
+    await user.click(await screen.findByRole('button', { name: 'Von Hand buchen' }))
+
+    const dialog = within(screen.getByRole('dialog'))
+    const offered = () => dialog.queryAllByRole('option').map((each) => each.textContent)
+
+    await user.selectOptions(dialog.getByLabelText('Buchen auf'), 'eine offene Rechnung')
+    await dialog.findByRole('option', { name: /RE-1/ })
+    expect(asked()).toEqual(['/payments/open-items'])
+
+    // Those of customers are not shown any more, although they were read before.
+    await having('payment.write', 'incoming_invoice.read')
+    await dialog.findByRole('option', { name: /GS-1/ })
+    expect(offered().filter((each) => each.includes('RE-1'))).toEqual([])
+    expect(await askedAfresh()).toEqual(['/incoming-invoices/proposal'])
+    await having('payment.write', 'payment.read')
+    await dialog.findByRole('option', { name: /RE-1/ })
+    expect(offered().filter((each) => each.includes('GS-1'))).toEqual([])
+
+    // Without the right to pay there is only an account left, also in the form that is open.
+    await having('payment.read', 'incoming_invoice.read')
+    await waitFor(() => {
+      expect(dialog.queryByLabelText('Buchen auf')).toBeNull()
+    })
+    expect(dialog.getByLabelText(/^Konto/)).toBeTruthy()
+    expect(offered()).toEqual([])
+    expect(await askedAfresh()).toEqual([])
   })
 
   it('only read books nothing, and who may not read sees nothing and asks for nothing', async () => {
@@ -500,7 +1186,14 @@ describe('who may', () => {
             partnerName: 'Zugeordnet',
             openCents: 0,
             links: [
-              { id: 'l-1', kind: 'entry', label: 'Miete', amountCents: 116_620, made: false },
+              {
+                id: 'l-1',
+                kind: 'entry',
+                label: 'Miete',
+                amountCents: 116_620,
+                made: false,
+                hidden: false,
+              },
             ],
           }),
         ],
@@ -520,7 +1213,7 @@ describe('who may', () => {
       'Wieder öffnen',
       /lösen$/,
       'Umbenennen',
-      /^Entfernen|entfernen$/,
+      /entfernen$/,
     ]
 
     // Who may book sees each of them, so that none is missing below for want of data.
@@ -543,8 +1236,21 @@ describe('who may', () => {
     cleanup()
     calls = []
     signedInAs(['payment.read'])
-    shown()
-    await screen.findByText(/wer das Journal ansehen darf/)
+
+    const queries = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+
+    shown(queries)
+    // Until the rights are known nobody has any, and the screen says the same.
+    await waitFor(() => {
+      const known = queries
+        .getQueryCache()
+        .getAll()
+        .filter((each) => each.state.data !== undefined)
+
+      expect(known).toHaveLength(2)
+    })
+    await act(() => new Promise((done) => setTimeout(done, 20)))
+    expect(screen.getByText(/wer das Journal ansehen darf/)).toBeTruthy()
     expect(calls.filter((call) => call.path.startsWith('/bank'))).toEqual([])
   })
 })

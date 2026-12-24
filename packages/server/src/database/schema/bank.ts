@@ -212,7 +212,12 @@ export const bankRules = pgTable(
   (table) => [
     tenantIsolation(table.tenantId),
     unique('bank_rules_tenant_id_key').on(table.tenantId, table.id),
-    uniqueIndex('bank_rules_once').on(table.tenantId, table.direction, table.contains),
+    // Whether it applies asks nothing of capitals either.
+    uniqueIndex('bank_rules_once').on(
+      table.tenantId,
+      table.direction,
+      sql`lower(${table.contains})`,
+    ),
     check('bank_rules_direction', sql`${table.direction} in ('in', 'out')`),
     check('bank_rules_contains', sql`char_length(${table.contains}) between 3 and 100`),
     check('bank_rules_text', sql`char_length(${table.text}) between 1 and 200`),

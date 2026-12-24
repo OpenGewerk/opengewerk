@@ -2,12 +2,11 @@ import {
   type IsoDate,
   markupOnMetalOf,
   type Metal,
-  metals,
   type PriceBase,
   type PricedMetal,
 } from '@opengewerk/domain'
 import type { TenantTransaction } from '@opengewerk/platform-server'
-import { type SQL, sql } from 'drizzle-orm'
+import { sql } from 'drizzle-orm'
 
 import { parameterAt } from '../database/parameters.js'
 
@@ -49,92 +48,83 @@ export async function articleMetalsOn(
     wanted.map((id) => sql`${id}::uuid`),
     sql`, `,
   )
-  // The price of the day for a metal of the link, and what each says of the markup on it.
-  const priceOfDay = (metal: SQL) => sql`
+  // Base and weight, and a table of a metal that has none beside it (#798), its lines from the lowest
+  // on. Both in one statement: a line of a document is priced in a transaction where each statement
+  // sees what is stored by then, and an import puts the one in the place of the other. Read apart, the
+  // metal would count twice or not at all.
+  const rows = await tx.execute(sql`
+    select l.article_id, s.name as supplier_name, e.metal, e.base_euros, e.grams_per_thousand,
+           e.kilograms, e.per, e.steps, p.cents_per_hundred_kg, p.valid_from::text as price_from,
+           am.markup_on_metal as article_says, sm.markup_on_metal as supplier_says
+      from supplier_articles l
+      join suppliers s on s.id = l.supplier_id
+      join lateral (
+        select m.metal, m.base_euros, m.grams_per_thousand,
+               null::int as kilograms, null::int as per, null::json as steps
+          from supplier_article_metals m
+         where m.supplier_article_id = l.id
+        union all
+        select c.metal, null, null, c.kilograms, c.per,
+               json_agg(json_build_array(c.from_euros, c.to_euros, c.cents) order by c.from_euros)
+          from supplier_article_metal_scales c
+         where c.supplier_article_id = l.id
+           and not exists (
+             select 1 from supplier_article_metals m
+              where m.supplier_article_id = l.id and m.metal = c.metal)
+         group by c.metal, c.kilograms, c.per
+      ) e on true
       left join lateral (
         select q.price_cents as cents_per_hundred_kg, q.valid_from
           from supplier_metal_prices q
-         where q.supplier_id = l.supplier_id and q.metal = ${metal} and q.valid_from <= ${day}::date
+         where q.supplier_id = l.supplier_id and q.metal = e.metal and q.valid_from <= ${day}::date
          order by q.valid_from desc
          limit 1
       ) p on true
       left join article_markups am on am.article_id = l.article_id
-      left join supplier_markups sm on sm.supplier_id = l.supplier_id`
-  const rows = await tx.execute(sql`
-    select l.article_id, s.name as supplier_name, m.metal, m.base_euros, m.grams_per_thousand,
-           p.cents_per_hundred_kg, p.valid_from::text as price_from,
-           am.markup_on_metal as article_says, sm.markup_on_metal as supplier_says
-      from supplier_articles l
-      join suppliers s on s.id = l.supplier_id
-      join supplier_article_metals m on m.supplier_article_id = l.id
-      ${priceOfDay(sql`m.metal`)}
-     where l.main and l.article_id in (${ids})`)
-  // A table of a metal that has no base and weight beside it (#798), its lines from the lowest on.
-  const scaled = await tx.execute(sql`
-    select l.article_id, s.name as supplier_name, c.metal, c.kilograms, c.per,
-           json_agg(json_build_array(c.from_euros, c.to_euros, c.cents) order by c.from_euros) as steps,
-           p.cents_per_hundred_kg, p.valid_from::text as price_from,
-           am.markup_on_metal as article_says, sm.markup_on_metal as supplier_says
-      from supplier_articles l
-      join suppliers s on s.id = l.supplier_id
-      join supplier_article_metal_scales c on c.supplier_article_id = l.id
-      ${priceOfDay(sql`c.metal`)}
+      left join supplier_markups sm on sm.supplier_id = l.supplier_id
      where l.main and l.article_id in (${ids})
-       and not exists (
-         select 1 from supplier_article_metals m
-          where m.supplier_article_id = l.id and m.metal = c.metal)
-     group by l.article_id, s.name, c.metal, c.kilograms, c.per, p.cents_per_hundred_kg,
-              p.valid_from, am.markup_on_metal, sm.markup_on_metal`)
+     order by e.metal`)
 
   const business = (await parameterAt(tx, 'material.markup_on_metal', day))?.value === 1
   const found = new Map<string, ArticleMetalOnDay>()
-  const add = (row: Record<string, unknown>, metal: MetalOfDay) => {
+
+  for (const row of rows.rows) {
     const articleId = row['article_id'] as string
-    const held = found.get(articleId)
+    const cents = row['cents_per_hundred_kg']
+    const steps = row['steps'] as [number, number, number][] | null
+    const priced = {
+      metal: row['metal'] as Metal,
+      centsPerHundredKg: cents === null ? null : Number(cents),
+      priceFrom: (row['price_from'] as IsoDate | null) ?? null,
+    }
+    const metal: MetalOfDay =
+      steps === null
+        ? {
+            ...priced,
+            baseEuros: Number(row['base_euros']),
+            gramsPerThousand: Number(row['grams_per_thousand']),
+          }
+        : {
+            ...priced,
+            scale: {
+              kilograms: Number(row['kilograms']) as 1 | 100,
+              per: Number(row['per']) as PriceBase,
+              steps: steps.map(([fromEuros, toEuros, stepCents]) => ({
+                fromEuros,
+                toEuros,
+                cents: stepCents,
+              })),
+            },
+          }
 
     found.set(articleId, {
       supplierName: row['supplier_name'] as string,
-      // In the order of the metals, as the rows of one query came before (#462).
-      metals: [...(held?.metals ?? []), metal].toSorted(
-        (left, right) => metals.indexOf(left.metal) - metals.indexOf(right.metal),
-      ),
+      metals: [...(found.get(articleId)?.metals ?? []), metal],
       markupOnMetal: markupOnMetalOf(
         row['article_says'] as boolean | null,
         row['supplier_says'] as boolean | null,
         business,
       ),
-    })
-  }
-  const priced = (row: Record<string, unknown>) => {
-    const cents = row['cents_per_hundred_kg']
-
-    return {
-      metal: row['metal'] as Metal,
-      centsPerHundredKg: cents === null ? null : Number(cents),
-      priceFrom: (row['price_from'] as IsoDate | null) ?? null,
-    }
-  }
-
-  for (const row of rows.rows) {
-    add(row, {
-      ...priced(row),
-      baseEuros: Number(row['base_euros']),
-      gramsPerThousand: Number(row['grams_per_thousand']),
-    })
-  }
-
-  for (const row of scaled.rows) {
-    add(row, {
-      ...priced(row),
-      scale: {
-        kilograms: Number(row['kilograms']) as 1 | 100,
-        per: Number(row['per']) as PriceBase,
-        steps: (row['steps'] as [number, number, number][]).map(([fromEuros, toEuros, cents]) => ({
-          fromEuros: Number(fromEuros),
-          toEuros: Number(toEuros),
-          cents: Number(cents),
-        })),
-      },
     })
   }
 

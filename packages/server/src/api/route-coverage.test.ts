@@ -1,5 +1,7 @@
+import { readFileSync } from 'node:fs'
+
 import { authenticationPath, Database } from '@opengewerk/platform-server'
-import { foundationPaths, serverPaths } from '@opengewerk/domain'
+import { foundationPaths, importFileBytes, largestFileBytes, serverPaths } from '@opengewerk/domain'
 import {
   firstSegmentOf,
   outsideOf,
@@ -219,6 +221,69 @@ describe('every route', () => {
       .filter((name) => name.includes(` ${authenticationPath}`))
 
     expect(underneath).toEqual([])
+  })
+
+  /**
+   * The templates for a reverse proxy let 2 MB through and more only at the
+   * paths they name, so a route that takes a file and is not named there gets
+   * a 413 without a sentence for whatever is larger (#1155, #1385). Only the
+   * logo of the letterhead stays below, which alone comes as a picture.
+   */
+  it('that takes a file is let through by both templates for a proxy, beyond their 2 MB', () => {
+    const template = (name: string) =>
+      readFileSync(new URL(`../../../../docker/proxy/${name}`, import.meta.url), 'utf8')
+    const paths = routesOf(controllers)
+      .filter((route) => route.takes.some((type) => !type.startsWith('image/')))
+      .map((route) =>
+        route.name
+          .replace(/^\w+ /, '')
+          .replace(':sha256', 'a'.repeat(64))
+          .replaceAll(/:\w+/g, '0199'),
+      )
+    const beyond = /-gt 2097152 && ! %\{REQUEST_URI\} =~ m#(.+)#"/.exec(
+      template('apache.conf'),
+    )?.[1]
+    // Of its two servers the one people work at, not the one that sends them there, and no comment.
+    const nginx =
+      template('nginx.conf')
+        .replaceAll(/#.*/g, '')
+        .split(/^server \{$/m)[2] ?? ''
+    const sizeIn = (text: string) => /client_max_body_size (\d+)m;/.exec(text)?.[1]
+    const blocks = [...nginx.matchAll(/location (?:(=|~) )?"?([^\s"]+)"? \{([^}]*)\}/g)].map(
+      ([, how, path = '', inside = '']) => ({
+        how,
+        path,
+        bytes: Number(sizeIn(inside) ?? sizeIn(nginx)) * 1024 * 1024,
+      }),
+    )
+    // The one nginx takes: the very path, else the first pattern, else the longest beginning.
+    const lets = (asked: string) =>
+      (
+        blocks.find(({ how, path }) => how === '=' && path === asked) ??
+        blocks.find(({ how, path }) => how === '~' && new RegExp(path).test(asked)) ??
+        blocks
+          .filter(({ how, path }) => how === undefined && asked.startsWith(path))
+          .toSorted((one, other) => other.path.length - one.path.length)[0]
+      )?.bytes ?? 0
+    // As much as the application takes there itself.
+    const largest = (path: string) =>
+      path.includes('/imports/') ? importFileBytes : largestFileBytes
+
+    expect(paths.length).toBeGreaterThanOrEqual(5)
+    // Another kind of block, such as ^~, goes before some of these: then this has to learn it.
+    expect(nginx.match(/^\s*location\b/gm)).toHaveLength(blocks.length)
+    expect(paths.filter((path) => !new RegExp(beyond ?? '^$').test(path))).toEqual([])
+    expect(paths.filter((path) => lets(path) < largest(path))).toEqual([])
+    // And nothing beside them, such as the list of what came in at another path.
+    for (const path of [
+      '/bank',
+      '/payments',
+      '/received-invoices/0199',
+      '/incoming-invoices/0199',
+    ]) {
+      expect(new RegExp(beyond ?? '').test(path), path).toBe(false)
+      expect(lets(path), path).toBe(2 * 1024 * 1024)
+    }
   })
 
   it('that issues a document asks for the right to issue, not the right to write', () => {

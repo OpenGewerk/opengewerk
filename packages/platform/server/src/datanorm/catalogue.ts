@@ -378,9 +378,9 @@ export function readCatalogue(files: readonly CatalogueFile[]): Catalogue {
   const metalTables = new Map<Metal, number>()
 
   for (const [number, entry] of pending) {
-    const { article, ean, eanLine, group, metals, fromZ, tables, unread, dimension } = entry
+    const { article, ean, eanLine, group, metals, fromZ, tables, unread, gone, dimension } = entry
 
-    const notRead = new Set(unread)
+    const notRead = new Set([...unread, ...gone])
 
     // A table in cents states the metal, unless a Z record with base and
     // weight did; a table that is not read counts for the preview.
@@ -399,8 +399,9 @@ export function readCatalogue(files: readonly CatalogueFile[]): Catalogue {
       }
     }
 
-    // A table not read or an unread Z record names the metal; the second
-    // record's "none" does not take away what the link holds for it.
+    // A table not read, an unread Z record or one that takes a surcharge back
+    // names the metal; the second record's "none" does not take away what the
+    // link holds for it.
     for (const metal of notRead) {
       if (!fromZ.has(metal) && metals.get(metal) === null) {
         metals.delete(metal)

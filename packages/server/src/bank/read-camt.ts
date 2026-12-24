@@ -1,4 +1,12 @@
-import { batchPurpose, ibanIsValid, type IsoDate, isCalendarDay } from '@opengewerk/domain'
+import { createHash } from 'node:crypto'
+
+import {
+  batchPurpose,
+  berlinDay,
+  ibanIsValid,
+  type IsoDate,
+  isCalendarDay,
+} from '@opengewerk/domain'
 import { centsOfAmount } from '@opengewerk/domain/received-invoice'
 import { isZip, unzip, ZipRefused } from '@opengewerk/platform-server'
 
@@ -28,6 +36,8 @@ export interface ReadTransaction {
   readonly partnerName: string | null
   readonly partnerIban: string | null
   readonly purpose: string
+  /** What all of the purpose comes to where only its beginning is kept: two may differ behind it. */
+  readonly whole: string | null
   /** The bank's own number for it, which another statement over the same day repeats, or null. */
   readonly reference: string | null
   /** Which of several it is that its statement says the very same about, from 1 on. */
@@ -67,19 +77,52 @@ const noStatement =
 /** One transaction a day never has two of: what the database takes as whole cents. */
 const largestCents = 2_000_000_000
 
-const inOneLine = (text: string, most: number): string =>
-  [...text.replace(/[\s\p{C}]+/gu, ' ').trim()].slice(0, most).join('')
+const inOneLine = (text: string): string => text.replace(/[\s\p{C}]+/gu, ' ').trim()
 
 const lineOrNull = (text: string | null, most: number): string | null => {
-  const line = inOneLine(text ?? '', most)
+  const line = [...inOneLine(text ?? '')].slice(0, most).join('')
 
   return line === '' ? null : line
 }
 
-function dayOf(part: Part): IsoDate | null {
-  const day = (part.text('Dt') ?? part.text('DtTm') ?? '').slice(0, 10)
+/** The most that is kept of what a transaction is for. */
+const longestPurpose = 1_000
 
-  return isCalendarDay(day) ? (day as IsoDate) : null
+type Purpose = Pick<ReadTransaction, 'purpose' | 'whole'>
+
+function purposeOf(text: string): Purpose {
+  const line = inOneLine(text)
+  const signs = [...line]
+
+  return signs.length <= longestPurpose
+    ? { purpose: line, whole: null }
+    : {
+        purpose: signs.slice(0, longestPurpose).join(''),
+        whole: createHash('sha256').update(line).digest('hex'),
+      }
+}
+
+/** A day or a moment, each with its zone or without: none is further than 14 hours away. */
+const written =
+  /^(\d{4}-\d{2}-\d{2})(T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)?(Z|[+-](?:(?:0\d|1[0-3]):[0-5]\d|14:00))?$/
+
+/** The day of a date, or of a moment: in Germany, where it says of which place its hours are. */
+function dayOf(part: Part): IsoDate | null {
+  const date = part.text('Dt')
+  const [all, day = '', time, zone] = written.exec((date ?? part.text('DtTm') ?? '').trim()) ?? []
+
+  if (all === undefined || !isCalendarDay(day) || (time === undefined) !== (date !== null)) {
+    return null
+  }
+
+  if (time === undefined) {
+    return day as IsoDate
+  }
+
+  // In ISO 20022 24:00 is the end of its day, and not the beginning of the next as in XML Schema.
+  const at = new Date(zone === undefined ? `${all}Z` : all).getTime() - (/^T24/.test(time) ? 1 : 0)
+
+  return Number.isNaN(at) ? null : zone === undefined ? (day as IsoDate) : berlinDay(new Date(at))
 }
 
 /** The signed cents of an amount, with the side it stands on. The side is its sign: one with its own says nothing sure. */
@@ -93,17 +136,32 @@ function centsOf(amount: Part, side: string | null): number | null {
       : -cents
 }
 
-/** Who is on the other side, and what is written about it. */
-function partyOf(details: Part, incoming: boolean) {
-  const parties = details.at('RltdPties')
-  const role = incoming ? 'Dbtr' : 'Cdtr'
-  const party = parties.at(role)
+const plainIban = (iban: string | null): string => (iban ?? '').replaceAll(/\s/g, '').toUpperCase()
 
-  return {
-    // Version 8 puts the name one level deeper, into `Pty`.
-    partnerName: lineOrNull(party.text('Nm') ?? party.text('Pty', 'Nm'), 200),
-    partnerIban: lineOrNull(parties.text(`${role}Acct`, 'Id', 'IBAN'), 34),
+/**
+ * Who is on the other side, and what is written about it. Money that came back
+ * may name the parties of the transfer it undoes: where the business itself
+ * would be the other side, by the account of the statement, it is the other
+ * one, as long as somebody else is named there.
+ */
+function partyOf(details: Part, incoming: boolean, own: string) {
+  const parties = details.at('RltdPties')
+  const [usual, other] = incoming ? ['Dbtr', 'Cdtr'] : ['Cdtr', 'Dbtr']
+  const named = (role: string) => {
+    const party = parties.at(role)
+
+    return {
+      // Version 8 puts the name one level deeper, into `Pty`.
+      partnerName: lineOrNull(party.text('Nm') ?? party.text('Pty', 'Nm'), 200),
+      partnerIban: lineOrNull(parties.text(`${role}Acct`, 'Id', 'IBAN'), 34),
+    }
   }
+  const [first, second] = [named(usual), named(other)]
+  const somebodyElse =
+    plainIban(second.partnerIban) !== own &&
+    (second.partnerName !== null || second.partnerIban !== null)
+
+  return plainIban(first.partnerIban) === own && somebodyElse ? second : first
 }
 
 /**
@@ -112,27 +170,29 @@ function partyOf(details: Part, incoming: boolean) {
  * through all the others, or through megabytes of text.
  */
 interface Said {
-  readonly about: string
+  readonly about: Purpose
   readonly reference: string | null
 }
 
-function purposeOf(details: Part, entry: Said): string {
+/** What the details themselves say it is for, or null where they leave that to the entry. */
+function ownWordsOf(details: Part): string | null {
   const about = details.at('RmtInf')
   const said = [
     ...about.all('Ustrd').map((part) => part.text() ?? ''),
-    ...about.all('Strd').map((part) => part.text('CdtrRefInf', 'Ref') ?? ''),
+    // The numbers in fields of their own: the invoices paid, and the reference of the payee.
+    ...about
+      .all('Strd')
+      .flatMap((part) => [
+        ...new Set([
+          ...part.all('RfrdDocInf').map((each) => each.text('Nb') ?? ''),
+          part.text('CdtrRefInf', 'Ref') ?? '',
+        ]),
+      ]),
   ]
     .filter((each) => each !== '')
     .join(' ')
 
-  if (said !== '') {
-    return inOneLine(said, 1_000)
-  }
-
-  const told = details.text('AddtlTxInf')
-
-  // What the entry says is cut already, once for all of its details.
-  return told === null ? entry.about : inOneLine(told, 1_000)
+  return said === '' ? details.text('AddtlTxInf') : said
 }
 
 /** What banks write where they have no number for a transaction. */
@@ -158,7 +218,13 @@ function referenceOf(details: Part, entry: Said): string | null {
  */
 export function identityOf(each: ToldTransaction): readonly unknown[] {
   return each.reference === null
-    ? [each.bookedOn, each.amountCents, each.partnerName, each.partnerIban, each.purpose]
+    ? [
+        each.bookedOn,
+        each.amountCents,
+        each.partnerName,
+        each.partnerIban,
+        each.whole ?? each.purpose,
+      ]
     : [each.bookedOn, each.amountCents, each.reference]
 }
 
@@ -218,7 +284,7 @@ function takeRoom(room: Room, transactions: number): void {
   }
 }
 
-function entryOf(entry: Part, room: Room): ToldEntry {
+function entryOf(entry: Part, room: Room, own: string): ToldEntry {
   // What is only announced is not on the account yet.
   if (entry.text('Sts') !== 'BOOK') {
     return nothingTold
@@ -257,20 +323,26 @@ function entryOf(entry: Part, room: Room): ToldEntry {
     details.length > 1 &&
     parts.every((part) => part !== null && part !== 0 && Math.abs(part) <= largestCents) &&
     parts.reduce<number>((sum, part) => sum + (part ?? 0), 0) === cents
+  const about = entry.text('AddtlNtryInf') ?? ''
   const said: Said = {
-    about: inOneLine(entry.text('AddtlNtryInf') ?? '', 1_000),
+    about: purposeOf(about),
     reference: numberIn(entry.text('AcctSvcrRef')),
   }
-  const one = (about: Part, amountCents: number) => ({
-    bookedOn,
-    valueOn,
-    amountCents,
-    ...partyOf(about, amountCents > 0),
-    purpose: purposeOf(about, said),
-    reference: referenceOf(about, said),
-  })
+  const one = (each: Part, amountCents: number) => {
+    const words = ownWordsOf(each)
 
-  if (cents === 0) {
+    return {
+      bookedOn,
+      valueOn,
+      amountCents,
+      ...partyOf(each, amountCents > 0, own),
+      ...(words === null ? said.about : purposeOf(words)),
+      reference: referenceOf(each, said),
+    }
+  }
+
+  // Of parts that make nothing together, each moved its money all the same.
+  if (cents === 0 && !splits) {
     return nothingTold
   }
 
@@ -291,14 +363,13 @@ function entryOf(entry: Part, room: Room): ToldEntry {
       ? [
           {
             ...one(new Part(null), cents),
-            purpose: inOneLine(
+            ...purposeOf(
               `${batchPurpose}: ${
                 details
-                  .map((each) => purposeOf(each, { about: '', reference: null }))
+                  .map((each) => inOneLine(ownWordsOf(each) ?? ''))
                   .filter((each) => each !== '')
-                  .join('; ') || said.about
+                  .join('; ') || about
               }`,
-              1_000,
             ),
           },
         ]
@@ -323,7 +394,7 @@ function statementsOf(root: Part, room: Room): ToldStatement[] {
   }
 
   return reports.map((report) => {
-    const iban = (report.text('Acct', 'Id', 'IBAN') ?? '').replaceAll(/\s/g, '').toUpperCase()
+    const iban = plainIban(report.text('Acct', 'Id', 'IBAN'))
 
     if (!ibanIsValid(iban)) {
       throw new UnreadableStatement('Im Kontoauszug steht keine gültige IBAN.')
@@ -332,7 +403,7 @@ function statementsOf(root: Part, room: Room): ToldStatement[] {
     return {
       iban,
       bank: lineOrNull(report.text('Acct', 'Svcr', 'FinInstnId', 'Nm'), 80),
-      transactions: counted(report.all('Ntry').map((entry) => entryOf(entry, room))),
+      transactions: counted(report.all('Ntry').map((entry) => entryOf(entry, room, iban))),
     }
   })
 }

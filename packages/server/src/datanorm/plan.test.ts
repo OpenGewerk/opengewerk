@@ -553,21 +553,20 @@ describe('an article the supplier sells already', () => {
     expect(plan.summary.metalTables).toEqual([])
     expect(plan.summary.metals).toEqual([{ metal: 'copper', articles: 1 }])
 
-    // Held as the delivery has it, it is not written again; with another amount it is.
-    const held = { ...cableLink, metals: new Map([['copper', scale]] as const) }
-    const other = {
-      ...cableLink,
-      metals: new Map([
-        ['copper', { ...scale, steps: [scale.steps[0], { ...scale.steps[1], cents: 351 }] }],
-      ] as const),
-    }
+    // Held as the delivery has it, it is not written again; with another amount, mass or
+    // price unit it is.
+    for (const [content, written] of [
+      [scale, []],
+      [{ ...scale, steps: [scale.steps[0], { ...scale.steps[1], cents: 351 }] }, plan.metals],
+      [{ ...scale, kilograms: 1 }, plan.metals],
+      [{ ...scale, per: 1 }, plan.metals],
+    ] as const) {
+      const held = { ...cableLink, metals: new Map([['copper', content]] as const) }
 
-    expect(
-      planImport(lines, holdings({ articles: [heldCable], links: [held] }), options()).metals,
-    ).toEqual([])
-    expect(
-      planImport(lines, holdings({ articles: [heldCable], links: [other] }), options()).metals,
-    ).toEqual([{ linkId: 'link-2', metal: 'copper', content: scale }])
+      expect(
+        planImport(lines, holdings({ articles: [heldCable], links: [held] }), options()).metals,
+      ).toEqual(written)
+    }
   })
 
   it('leaves the metals as well where the business counts the article in another unit (#798)', () => {

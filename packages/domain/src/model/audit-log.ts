@@ -421,6 +421,10 @@ export const auditVocabulary: AuditVocabulary = {
   references: auditReferences,
   personFields: auditPersonFields,
   titles: auditTitles,
+  // What a file keeps of a day, a month or a kind is told apart by whose it is (#1382).
+  standsAt: Object.fromEntries(
+    (auditParts['people'] ?? []).map(({ table, column }) => [table, [column]]),
+  ),
   reasons: reasonWords,
   rights: permissionLabel,
   roles: Object.fromEntries(roleKeys.map((key) => [key, roles[key].label])),

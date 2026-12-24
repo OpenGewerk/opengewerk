@@ -103,7 +103,7 @@ const groups: readonly Group[] = [
       { field: 'bankName' },
       {
         field: 'iban',
-        hint: 'Wird beim Speichern gegen ihre Prüfziffern gehalten.',
+        hint: 'Länge und Prüfziffern werden beim Speichern geprüft.',
       },
       { field: 'bic' },
     ],

@@ -4,7 +4,7 @@ import { type IsoDate, shippedRules, vatOn } from '@opengewerk/domain'
 import { Database, newId } from '@opengewerk/platform-server'
 import type { Pool } from 'pg'
 import request from 'supertest'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import { applicationDatabaseUrl, connect, resetToMigrated } from '../database/test-database.js'
 import { ApiModule } from './api.module.js'
@@ -155,7 +155,80 @@ describe('a setting a business makes', () => {
       .expect(403)
   })
 
-  it('sets together only what belongs to the VAT return, and by the owner alone', async () => {
+  it('sets what is paid on top of the wage in one go, each from its day, all of it or nothing', async () => {
+    const together = (settings: unknown) =>
+      http()
+        .post('/settings/parameters/together')
+        .set('x-test-identity', owner())
+        .send({ settings })
+    const kept = async () => {
+      const { body } = await http().get('/settings/parameters').set('x-test-identity', owner())
+
+      return (body as { key: string; validFrom: string; validUntil: unknown; value: number }[])
+        .filter(({ key }) => key.startsWith('wage.'))
+        .map(({ key, validFrom, validUntil, value }) => ({ key, validFrom, validUntil, value }))
+    }
+    const night = { key: 'wage.night_basis_points', from: '2033-02-01', value: 2_500 }
+    const sunday = { key: 'wage.sunday_basis_points', from: '2033-03-01', value: 5_000 }
+    const both = [
+      { key: night.key, validFrom: night.from, validUntil: null, value: 2_500 },
+      { key: sunday.key, validFrom: sunday.from, validUntil: null, value: 5_000 },
+    ]
+
+    await together([night, sunday]).expect(201)
+    expect(await kept()).toEqual(both)
+
+    // The second is refused from the same day, and the first is not kept either.
+    const refused = await together([{ ...night, from: '2033-04-01', value: 3_000 }, sunday])
+
+    expect(refused.status).toBe(400)
+    expect(refused.body.message).toContain(
+      'Für den Sonntagszuschlag gilt bereits ein Wert ab 01.03.2033.',
+    )
+    expect(await kept()).toEqual(both)
+
+    // Two at once on the same one, alone and together with another, begin only one after the
+    // other: before either has written what the other would wait for.
+    const from = '2034-01-01'
+    const before = await admin.connect()
+
+    try {
+      await before.query('begin')
+      await before.query('select pg_advisory_xact_lock(hashtextextended($1, 0))', [
+        `wage-settings:${north.id}`,
+      ])
+
+      const answers = Promise.all([
+        together([
+          { ...night, from },
+          { ...sunday, from },
+        ]),
+        http()
+          .post('/settings/parameters')
+          .set('x-test-identity', owner())
+          .send({ ...sunday, from }),
+      ])
+
+      await vi.waitFor(async () => {
+        const { rows } = await admin.query<{ waiting: number }>(
+          `select count(*)::int as waiting from pg_stat_activity
+            where wait_event_type = 'Lock' and datname = current_database()
+              and query like 'select pg_advisory_xact_lock(%'`,
+        )
+
+        expect(rows).toEqual([{ waiting: 2 }])
+      }, 5_000)
+      await before.query('commit')
+
+      // One is kept, the other told so.
+      expect((await answers).map(({ status }) => status).toSorted()).toEqual([201, 400])
+    } finally {
+      await before.query('rollback')
+      before.release()
+    }
+  })
+
+  it('sets together only what belongs together, and by the owner alone', async () => {
     const extension = { key: 'vat_return.extension', from: '2031-01-01', value: 1 }
     const together = (who: string, settings: unknown) =>
       http().post('/settings/parameters/together').set('x-test-identity', who).send({ settings })
@@ -168,6 +241,10 @@ describe('a setting a business makes', () => {
       [],
       [extension, { key: 'invoice.payment_term_days', from: '2031-01-01', value: 14 }],
       [extension, { ...extension, key: 'vat.standard' }],
+      [{ key: 'invoice.payment_term_days', from: '2031-01-01', value: 14 }],
+      [{ key: 'wage.eves', from: '2031-01-01', value: 1 }, extension],
+      [extension, { key: 'wage.eves', from: '2031-01-01', value: 1 }],
+      [null],
     ]) {
       await together(owner(), settings).expect(400)
     }

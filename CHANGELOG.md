@@ -23,15 +23,19 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   Import ihn als gültige Angabe. Weggenommen wird am Artikel nichts, das bleibt beim Büro. Die Migration 0205 bringt eine Tabelle.
 - Kontoauszug einlesen und Umsätze buchen (#333). Unter „Buchhaltung“, „Bank“ liest das Büro den Kontoauszug im Format
   CAMT ein, wie ihn die Bank im Online-Banking anbietet. Zu jedem Umsatz schlägt OpenGewerk vor, wohin er gehört: zu
-  einer offenen Rechnung, auch abzüglich Skonto, zu einer Eingangsrechnung, zu einer Zahlung, die schon von Hand erfasst
-  ist, zur Einzahlung aus der Kasse oder nach einer eigenen Regel auf ein Konto. Dabei steht der Grund, und gebucht wird
+  einer offenen Rechnung, auch abzüglich Skonto, zu einer Eingangsrechnung, zu Zahlungen, die schon von Hand erfasst
+  sind, zur Einzahlung aus der Kasse oder nach einer eigenen Regel auf ein Konto. Dabei steht der Grund, und gebucht wird
   erst mit einem Klick. In der EÜR zählt der Tag der Bank, auch wenn der Monat schon festgeschrieben ist und das Journal
   den Umsatz später führt. Überschneiden sich zwei Auszüge, erkennt OpenGewerk einen Umsatz an der Nummer der Bank wieder,
   auch eine Sammelbuchung, die der eine als Ganzes und der andere in Teilen nennt; ohne Nummer nur, wenn auch Name und
   Verwendungszweck gleich geblieben sind. Bisher verglich das Büro Kontoauszug und offene Posten von Hand. Einschränkungen: Umsätze direkt
   von der Bank abrufen kann OpenGewerk noch nicht (#332), und ein Umsatz mit Umsatzsteuer gehört zuerst unter
-  „Eingangsrechnungen“. Gelöscht werden Kontoauszüge nach Ablauf der Aufbewahrungsfrist noch nicht (#1331). Die
-  Migration 0204 bringt fünf Tabellen.
+  „Eingangsrechnungen“. Gelöscht werden Kontoauszüge nach Ablauf der Aufbewahrungsfrist noch nicht (#1331). In der Auskunft
+  an einen Kunden steht ein Umsatz nur, wenn er ganz auf ihn gebucht ist und die Bank genau seinen Namen nennt, denn Name und IBAN
+  können sonst von jemand anderem sein. Eine Rechnung bezahlt auch hier nur, wer Zahlungen erfassen darf, und
+  vorgeschlagen bekommt sie nur, wer sie sehen darf. Eine IBAN aus
+  dem SEPA-Raum muss jetzt auch die Länge haben, die ihr Land vorschreibt, ebenso im Briefkopf: Eine Null zu viel fiel an
+  der Prüfsumme nicht auf. Die Migration 0204 bringt fünf Tabellen.
 - Monat an die Lohnabrechnung übergeben, für DATEV LODAS, DATEV Lohn und Gehalt und als Tabelle (#348). Unter
   „Lohnvorbereitung“ steht je Mitarbeiter, was hinausgeht: Arbeitszeit, ausgezahlte Überstunden, Urlaub, Krankheit,
   Feiertage, Zuschläge und Auslöse. Bisher musste das Büro die Zahlen abtippen. Ein übergebener Monat steht fest, auch
@@ -51,16 +55,20 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   übergebenen Monat eine Abwesenheit weg, nennt die Seite den Tag, denn die Datei für Lohn und Gehalt kann ihn im
   Kalender nicht leeren. Ein Feiertag in einer Krankheit steht dort als „Krank am Feiertag“, bei Gehalt ohne Lohnart,
   sonst hätte die Krankheit eine Lücke oder die Kanzlei sähe den Feiertag nicht. Haben zwei Personen die Seite „Lohnabrechnung“ offen, lehnt der Server ab, was eine Änderung am
-  Lohnprogramm zurücksetzen würde. Die Dateien von DATEV nennen je Lohnart nur die Stunden; hat ein Zuschlag zwei Sätze oder
+  Lohnprogramm, an den Angaben einer Person oder an einer Auszahlung zurücksetzen würde, auch wenn eine Anfrage erst nach der Korrektur
+  ankommt, ebenso eine Auszahlung in einen Monat, der inzwischen übergeben, zurückgenommen
+  oder neu übergeben ist. Die Dateien von DATEV nennen je Lohnart nur die Stunden; hat ein Zuschlag zwei Sätze oder
   zwei steuerfreie Anteile, teilen sich zwei Zuschläge oder ein Zuschlag und die Arbeitszeit eine Lohnart oder steht die
   steuerfreie Auslöse unter der Lohnart der steuerpflichtigen, sagt es die Seite, und die CSV-Tabelle nennt
   beides je Zeile. Steht in Lohn und Gehalt eine Lohnart für Stunden und für die Auslöse, hält das die Übergabe an,
-  denn das Programm läse den Betrag sonst als Stunden; liegt es an der früheren Lohnart eines Nachtrags, sagt es die Seite nur. Ein Nachtrag rundet so wie die Datei des Monats, damit beide zusammen aufgehen. Krankheitstage
+  denn das Programm läse den Betrag sonst als Stunden; liegt es an der früheren Lohnart eines Nachtrags, sagt es die Seite nur. In LODAS
+  geht ein Betrag unter einer Nummer ab 9000 als Netto-Bezug hinaus, etwa die steuerfreie Auslöse unter 9979, sonst als Lohnart; Stunden unter so einer Nummer halten die Übergabe an, bis eine andere eingetragen ist. Ein Nachtrag rundet so wie die Datei des Monats, damit beide zusammen aufgehen. Krankheitstage
   bleiben in den Lohnzeilen eines übergebenen Monats als Lohnunterlage und gehen erst mit dem Jahr dieses Monats,
   frühestens acht Jahre nach seinem Ende; das sagen jetzt auch Löschkonzept, Auskunft und Verzeichnis der Verarbeitungstätigkeiten. Ein Nachtrag nimmt unter
   der Lohnart zurück, unter der eine Art für seinen Monat zuerst hinausging, ob mit ihm oder mit einem früheren
   Nachtrag, solange das Programm dasselbe ist; hat sich seitdem eine Personal-, Berater- oder Mandantennummer
-  geändert, sagt die Seite das. Zeit ohne Mitarbeiterakte nennt sie auch, wenn die Person vor dem Monat ausgetreten ist. Geht ein
+  geändert, sagt die Seite das. Zeit ohne Mitarbeiterakte nennt sie auch, wenn die Person vor dem Monat ausgetreten ist. Ging die
+  letzte Schicht am letzten Tag eines Monats über Mitternacht, stehen ihre Zuschläge danach im nächsten Monat, ebenso der Tag der Rückreise nach einer letzten Nacht auswärts. Geht ein
   Monat erst mehr als ein Jahr nach seinem Beginn zum ersten Mal hinaus, können Krankheiten daraus schon gelöscht sein
   und als Arbeitszeit darin stehen; die Seite weist vor der Übergabe darauf hin. Übergeben, zurückgenommen, ausgezahlt und
   heruntergeladen wird nur der Stand, den die Seite zeigte, und eine Auszahlung, die erst nach Ablauf des Jahres als
@@ -92,12 +100,12 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   der Zeiterfassung gehen sie nicht hervor. Ob ein Tag Feiertag ist, sagt das Bundesland des Objekts; ein gewöhnlicher
   Sonntag bleibt auch in Hessen ein Sonntag. Je Person steht
   unter „Lohnabrechnung“, ob der Betrieb ihre erste Tätigkeitsstätte ist, vorbelegt mit Ja; dann zählt die Zeit dort
-  nicht als Abwesenheit, samt einer Pause direkt davor oder danach. Die Auslöse ohne Übernachtung gibt es wie die Pauschale erst ab mehr als acht Stunden
+  nicht als Abwesenheit, samt einer Pause direkt davor, danach oder darum herum. Die Auslöse ohne Übernachtung gibt es wie die Pauschale erst ab mehr als acht Stunden
   auswärts, und fällt ein Feiertag auf einen Sonntag, zählt der höhere der beiden Zuschläge. Ob es am 24. und am 31. Dezember ab 14 Uhr
   den Satz für Weihnachten und für Feiertage gibt, sagt der Betrieb mit einem Häkchen, denn Feiertage sind beide nicht. Ein übergebener Monat behält die Angabe von seiner Übergabe, wie das Gehalt. Eine Schicht über Mitternacht zählt für die drei Tage in der Woche an einem Ort an beiden
   Tagen. Für die Pauschale zählt sie ohne Übernachtung an dem Tag, auf den der größere Teil fällt; hat der andere Tag
   allein mehr als acht Stunden auswärts, zählt er ebenso, und keine Stunde zählt doppelt. Ab 24 Stunden am Stück sind es
-  28 € auch ohne Übernachtung. Einschränkungen:
+  28 € auch ohne Übernachtung (BMF-Schreiben vom 25.11.2020, Rn. 47 und Beispiel 31). Einschränkungen:
   Örtliche Feiertage des Betriebs zählen im ganzen eigenen Bundesland, auch wo sie nicht gelten. Für Tage im Ausland
   und für die Rückreise von dort nennt OpenGewerk keine Pauschale. Den Stundenlohn kennt OpenGewerk nicht, die Grenzen dafür prüft die
   Lohnabrechnung. Stellt der Betrieb das Essen, kürzt sie auch die Pauschale. Fachlich abgenommen ist das Regelpaket
@@ -375,6 +383,11 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Geändert
 
+- Die Vorlagen für den Proxy (`docker/proxy/apache.conf`, `docker/proxy/nginx.conf`) lassen Kontoauszüge, E-Rechnungen und
+  den Beleg zu einer Eingangsrechnung über 2 MB durch (#1385). Wer seinen Proxy nach einer der Vorlagen eingerichtet hat,
+  übernimmt die Änderung von Hand: bei nginx den neuen Block, bei Apache die erste Bedingung. Sonst antwortet er auf
+  größere Dateien mit 413. Warum: Die Anwendung nimmt sie bis 25 MB an, und ein Kontoauszug über ein ganzes Jahr oder ein
+  PDF mit eingescannten Anhängen liegt leicht über 2 MB.
 - Zuständig für eine Frist kann nur noch jemand sein, der sehen darf, worum es geht (#338). Das gilt für Zahlungen an
   Lieferanten, überfällige Rechnungen, Auskunfts- und Löschanfragen und die Löschfristen. Steht in den Einstellungen
   jemand ohne das passende Recht, übergeht OpenGewerk die Person und nimmt den Nächsten, zuletzt den Inhaber. Bisher
@@ -459,6 +472,22 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Behoben
 
+- Wer unter „Eingangsrechnungen“ mehrere E-Rechnungen auf einmal aufnimmt und dabei den Betrieb wechselt, nimmt die
+  übrigen nicht mehr in den neuen Betrieb auf (#1380). Sie lagen dort sonst für dessen Leute sichtbar, und im richtigen
+  Betrieb fehlten sie. Eine veröffentlichte Fassung war nicht betroffen.
+- Das Änderungsprotokoll nennt bei Einträgen, die zu einer Mitarbeiterakte gehören, jetzt auch die Person (#1382), etwa
+  „01.08.2026, Jonas Monteur“: bei Abwesenheiten, Arbeitszeiten, Qualifikationen, Urlaubstagen, Übernachtungen,
+  Auszahlungen und den Angaben für die Lohnabrechnung. Bisher stand dort nur der Tag, der Monat oder die Art. Was
+  inzwischen entfernt ist, steht jetzt auch in den Änderungen davor mit seinem letzten Namen statt „ohne Bezeichnung“.
+  Warum: Wer nach dem Weg zurück auf eine Sicherung wiederholt, was seitdem geschah, muss sehen, für wen es galt.
+- Überschneiden sich zwei Zeiteinträge einer Person, zählt die gemeinsame Zeit im Zeitkonto, in der Tagessumme und am
+  Auftrag nur noch einmal (#1379). Sie gehört zu dem Eintrag, der später begonnen hat, bei Arbeit und Fahrt zur
+  selben Zeit wie bei zwei Aufträgen. Warum:
+  Bisher zählte sie doppelt, und der Saldo war zu hoch, obwohl der Hinweis am Tag das Gegenteil sagte. Wo es solche
+  Einträge gibt, sinkt der Stand des Zeitkontos mit dem Update.
+- Ein halber Tag Urlaub und ein halber Tag Krankheit am selben Tag nehmen im Zeitkonto jetzt den ganzen Tag vom Soll, wenn
+  der eine den Vormittag und der andere den Nachmittag betrifft (#348). Bisher zählte nur einer der beiden, und der
+  Person fehlte die Hälfte ihres Tagessolls. Betreffen beide dieselbe Hälfte, bleibt die andere wie bisher im Soll.
 - Ein DATANORM-Import übernimmt keine Metallangaben mehr, wenn der Betrieb den Artikel in einer anderen Einheit zählt
   als der Großhändler (#1371). Das Kupfer eines Rings stand sonst am Artikel in Metern, und eine Position rechnete
   den Zuschlag eines Rings auf jeden Meter. Die Vorschau sagt, dass Preise und Metallangaben bleiben, wie sie sind.
@@ -473,8 +502,6 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   lassen sich keine Überstunden mehr auszahlen, aus jedem späteren schon; eine Auszahlung, die dort noch steht, lässt
   sich zurücknehmen, und die Stunden kommen aufs Zeitkonto zurück. Die Migration 0206 bringt die Tabelle
   `time_account_carries`.
-- Ein halber Tag Urlaub und ein halber Tag Krankheit am selben Tag nehmen im Zeitkonto jetzt den ganzen Tag vom Soll (#348).
-  Bisher zählte nur einer der beiden, und es fehlten vier Stunden.
 - „Einstellungen“, „Steuern“ zeigt das Feld für die Sondervorauszahlung jetzt nach der Liste der Voranmeldungen (#1348).
   Warum: Das Formular rechnete selbst nach und lag in zwei seltenen Fällen daneben. Hat ein Betrieb nur noch Quartale
   und steht für das Jahr trotzdem ein Betrag da, rechnet ihn die letzte Voranmeldung mit Verlängerung an, aber zu
@@ -512,6 +539,11 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   Abwesenheiten der Plantafel, beim Eingang einer Kündigung am Wartungsvertrag und bei der Grundlage für Erinnerungen
   mit einem Satz ab, und einen 13. Monat auch bei den ausgenommenen Tagen einer Terminserie (#1362). Warum: Statt des
   Satzes kam dort ein Fehler 500. Über die Datumsfelder der Oberfläche kam so ein Tag nicht zustande.
+- Nimmt jemand einer Person die Rolle der Leitung, gibt ihr einen letzten Tag oder sperrt sie, während im selben
+  Augenblick ein Gerät etwas überträgt, das eine Leitung nennt, wartet die eine Seite kurz auf die andere (#1368).
+  Bisher konnte die Datenbank eine von beiden abbrechen; das Gerät übertrug dann beim nächsten Abgleich noch einmal,
+  oder im Büro stand „bitte noch einmal versuchen“. Warum: Die Änderung hielt die Zugänge der Leitungen strenger fest als
+  nötig. Dass sich zwei Leitungen nicht im selben Moment gegenseitig die Rolle nehmen (#478), bleibt so.
 - Abwesenheiten einer Person bieten auf dem Telefon dieselben Handlungen an wie die Tabelle: Freigeben und Ablehnen an
   einem Antrag, Ändern und Entfernen an einem Eintrag (#1334). Warum: auf den Karten fehlten die Knöpfe, und für Ändern
   und Entfernen gab es dort keinen anderen Weg.
@@ -622,6 +654,12 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Sicherheit
 
+- Das PDF der technischen und organisatorischen Maßnahmen liest die Angaben der Instanz jetzt, bevor es die des Betriebs
+  liest (GHSA-3f5j-j523-m729). Bisher brauchte ein Abruf zwei Verbindungen zur Datenbank zugleich, und viele Abrufe im
+  selben Moment konnten die Instanz für alle Betriebe aufhalten. Abrufen kann es nur, wer die Einstellungen lesen darf.
+  Daten wurden dabei nicht sichtbar und nicht verändert. Damit so etwas nicht wiederkommt, lehnen die Tests eine zweite
+  Verbindung innerhalb einer Transaktion jetzt ab. Eine Anwendung auf dem Fundament sagt der Liste der Fristen dafür nur
+  noch, welche Konten sie nennt, und bekommt deren Namen, sobald die Transaktion vorbei ist.
 - Eine Aufgabe, deren Frist jemand nicht sehen darf, kommt nicht mehr auf sein Gerät und nicht mehr als Mail am Tag der
   Fälligkeit (#338). Bisher stand die Aufgabe „Auskunft beantworten“ mit dem Tag der Anfrage auch beim Büro, dem die Liste
   der Fristen sie verbirgt. Den Namen der Person nannte sie nicht.
@@ -630,6 +668,11 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   startet ihn nie so, und das Abbild enthält Vite nicht. Betroffen sein konnte nur, wer am Code arbeitet. Dazu `semver`
   7.8.6 und 6.3.2 (GHSA-rfgr-cjwv-66j6), weil ein präparierter Versionsbereich die alten Fassungen lange rechnen ließ;
   auch das steckt nur in Werkzeugen zum Bauen und Prüfen.
+- pnpm 12.30.1 statt 12.4.2 (#1376). Vor 12.10.0 konnte ein präpariertes Paket beim Installieren Dateien außerhalb
+  des globalen virtuellen Stores schreiben (GHSA-jg5c-8mvg-5wph). OpenGewerk schaltet diesen Store nirgends ein, und
+  das Abbild enthält pnpm nicht. Warum trotzdem: Wer ihn auf dem eigenen Rechner eingeschaltet hat, war beim Arbeiten
+  am Code betroffen. Corepack holt die neue Fassung beim nächsten Aufruf von selbst. Das Abbild wird dabei gut 30 MB
+  kleiner: Die alte Fassung nahm `drizzle-kit` und dessen Werkzeuge mit hinein, die nur zum Entwickeln da sind.
 - Die PDF-Datei eines Belegs bleibt nicht mehr stehen, wenn sein Kunde gelöscht wird, während sie zum ersten Mal
   entsteht (GHSA-pq99-h7vp-hvpw). Bisher las OpenGewerk Beleg und Stand, druckte die Datei und legte sie in einer
   zweiten Transaktion ab. Lief die Löschung dazwischen, nahm sie die Dateien mit, die es gab, und danach kam ein PDF

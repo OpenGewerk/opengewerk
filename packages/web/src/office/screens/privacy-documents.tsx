@@ -509,16 +509,19 @@ function ActivityDialog({
   const [restored, setRestored] = useState(false)
   const [busy, setBusy] = useState(false)
   const [problem, setProblem] = useState<string | null>(null)
-  // Said once: below the last of the two that is a proposal.
-  const proposed =
-    restored || activity.legalBasis === null
-      ? 'legalBasis'
-      : activity.purpose === null
-        ? 'purpose'
-        : null
+  // Which of the two is a proposal that nobody has written over here.
+  const [proposed, setProposed] = useState({
+    purpose: activity.purpose === null,
+    legalBasis: activity.legalBasis === null,
+  })
+  // Said once: below the last one.
   const hintOf = (field: 'purpose' | 'legalBasis') =>
-    proposed === field
-      ? { hint: 'Vorschlag der Anwendung. Mit dem Speichern gilt er als bestätigt.' }
+    proposed[field] && (field === 'legalBasis' || !proposed.legalBasis)
+      ? {
+          hint: restored
+            ? 'Vorschlag der Anwendung. Mit dem Speichern steht er wieder als Vorschlag im Verzeichnis.'
+            : 'Vorschlag der Anwendung. Mit dem Speichern gilt er als bestätigt.',
+        }
       : {}
 
   return (
@@ -561,6 +564,7 @@ function ActivityDialog({
           {...hintOf('purpose')}
           onChange={(event) => {
             setPurpose(event.target.value)
+            setProposed((now) => ({ ...now, purpose: false }))
             setRestored(false)
           }}
         />
@@ -573,6 +577,7 @@ function ActivityDialog({
           {...hintOf('legalBasis')}
           onChange={(event) => {
             setLegalBasis(event.target.value)
+            setProposed((now) => ({ ...now, legalBasis: false }))
             setRestored(false)
           }}
         />
@@ -597,6 +602,7 @@ function ActivityDialog({
             onClick={() => {
               setPurpose(activity.proposedPurpose)
               setLegalBasis(activity.proposedLegalBasis)
+              setProposed({ purpose: true, legalBasis: true })
               setRestored(true)
             }}
           >

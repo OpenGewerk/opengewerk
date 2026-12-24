@@ -13,6 +13,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { type ProbeFoundation, probeFoundation } from '../authentication/probe-application.js'
 import { Database, type TenantTransaction } from '../database/database.js'
 import { newId } from '../database/identifier.js'
+import { asSomebodyElse } from '../database/one-connection.js'
 import { standingInLine } from '../database/test-database.js'
 import {
   closeConflict,
@@ -2717,7 +2718,7 @@ describe('two transmissions to the same record (opengewerk#1074)', () => {
           if (between) {
             const change = between
             between = null
-            await change()
+            await asSomebodyElse(change)
           }
 
           return read === 'Zähler ablesen'

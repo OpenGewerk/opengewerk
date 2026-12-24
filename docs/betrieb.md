@@ -526,8 +526,8 @@ Zusage aus ADR 0007.
 ### Der Virenscanner
 
 Seit #340 prüft ClamAV jede Datei, bevor sie gespeichert wird: Fotos und
-Dateien aus der Baustelle und dem Büro, das Logo des Briefkopfs und die
-Dateien eines Artikelimports. Findet er etwas, wird die Datei nicht
+Dateien aus der Baustelle und dem Büro, das Logo des Briefkopfs, die Dateien
+eines Artikelimports, E-Rechnungen, die Belege dazu und Kontoauszüge. Findet er etwas, wird die Datei nicht
 gespeichert, wer sie geschickt hat, bekommt den Grund genannt, und jeder
 Inhaber eine Aufgabe am Tag, die jeden Fund mit Absender und Prüfsumme nennt,
 die ersten zwanzig einzeln und den Rest als Zahl. Ist der Scanner nicht zu
@@ -581,7 +581,7 @@ wird jede Datei ungeprüft gespeichert. Das steht dann überall, wo Dateien
 hereinkommen, für jeden, der dort welche hinzufügen darf: auf der Karte
 „Dateien“ im Büro, auf der Baustelle bei Fotos und Dateien, Mängeln, Protokoll
 und Bericht, am Mangel im Büro, beim Logo des Briefkopfs, beim Artikelimport, bei den
-Eingangsrechnungen und beim Nachweis einer Qualifikation in der Mitarbeiterakte. Der Wert wird als
+Eingangsrechnungen, bei den Kontoauszügen und beim Nachweis einer Qualifikation in der Mitarbeiterakte. Der Wert wird als
 Zahl gelesen wie von Docker Compose, `00` schaltet den Scanner also ebenso ab.
 
 > Das Abbild `ghcr.io/browserless/chromium` bringt eine fertige PDF-Schnittstelle
@@ -1143,18 +1143,82 @@ ob alles stimmt, und vor dem Weg zurück notieren, was seitdem dazugekommen ist.
 Rechnungen danach zuerst und in derselben Reihenfolge wieder festschreiben, damit
 jede ihre Nummer zurückbekommt: Der Zähler steht wieder auf dem Stand der Sicherung.
 
-Manches davon kennt die alte Fassung vielleicht noch gar nicht, etwa Buchungen
-von Hand oder vermerkte Voranmeldungen. Es bleibt dann bis zum nächsten Update
-außerhalb von OpenGewerk und wird erst danach wieder eingetragen. Vor dem Weg
-zurück deshalb allen sagen, dass ab jetzt niemand mehr bucht oder vermerkt. Dann
-jede vermerkte Voranmeldung als CSV speichern und ihren Tag der Abgabe notieren,
-der in der Datei nicht steht. Buchungen von Hand mit Tag, Text und je Zeile Konto,
-Soll oder Haben und Betrag notieren, dazu die Nummer der letzten Buchung im Journal. Das
-Archiv des jetzigen Stands entsteht erst nach dem Anhalten, wie unten: So hat es
-alles, was bis dahin geschrieben wurde, auch was nach dem Notieren noch dazukam.
-Steht im Journal eine spätere Nummer als notiert, ist das der Teil, der in den
-Notizen fehlt. Dieses Archiv gehört auf ein anderes Gerät; zurückspielen lässt es
-sich nur mit der neuen Fassung.
+Manches davon kennt die alte Fassung vielleicht noch gar nicht, etwa Buchungen von Hand
+oder vermerkte Voranmeldungen. Es bleibt dann bis zum nächsten Update außerhalb von
+OpenGewerk und wird erst danach wieder eingetragen. Vor dem Weg zurück deshalb allen
+sagen, dass ab jetzt niemand mehr bucht, vermerkt oder etwas an der Lohnabrechnung
+ändert, also auch nichts auszahlt oder übergibt. Dann jede vermerkte Voranmeldung als
+CSV speichern und ihren Tag der Abgabe notieren, der in der Datei nicht steht. Buchungen
+von Hand mit Tag, Text und je Zeile Konto, Soll oder Haben und Betrag notieren, dazu die
+Nummer der letzten Buchung im Journal. Das Archiv des jetzigen Stands entsteht erst nach
+dem Anhalten, wie unten: So hat es alles, was bis dahin geschrieben wurde, auch was nach
+dem Notieren noch dazukam. Steht im Journal eine spätere Nummer als notiert, ist das der
+Teil, der in den Notizen fehlt. Dieses Archiv gehört auf ein anderes Gerät;
+zurückspielen lässt es sich nur mit der neuen Fassung.
+
+Für die **Lohnabrechnung** gilt eine Regel: Was seit der Sicherung geschah, wird nach dem
+nächsten Update in derselben Reihenfolge wiederholt, in der es geschah. Nur so stehen
+Auszahlungen, Übergaben und Nachträge danach wieder da wie vorher. Vor dem Weg zurück
+deshalb:
+
+- der Reihe nach aufschreiben, was seit der Sicherung geschah: jede Auszahlung von
+  Überstunden mit Name, Monat und Stunden, auch eine geänderte oder auf 0 gesetzte, jeden
+  übergebenen und jeden zurückgenommenen Monat, und dazwischen, was sich an Arbeitszeiten,
+  Abwesenheiten, Übernachtungen, Lohnzuschlägen, Lohnarten, Personalnummern und den übrigen
+  Angaben für die Lohnabrechnung geändert hat. Unter „Einstellungen“, „Änderungsprotokoll“
+  steht all das mit seinem Zeitpunkt;
+- die Dateien jedes übergebenen Monats speichern und notieren, welche davon die Kanzlei
+  schon hat. Fehlt ihr eine, bekommt sie später die gespeicherte.
+
+Unmittelbar vor dem Anhalten alles noch einmal mit den Notizen vergleichen: Was danach
+noch geändert wurde, steht nur im Archiv des jetzigen Stands.
+
+Nach dem Weg zurück weiß OpenGewerk von alledem nichts mehr, und auch das nächste Update
+bringt es nicht zurück. Ausgezahlte Stunden stehen wieder auf dem Zeitkonto, und ein seit
+der Sicherung zurückgenommener Monat gilt wieder als übergeben. Bis alles wiederholt ist,
+nichts Neues auszahlen und keinen weiteren Monat übergeben.
+
+Nach dem nächsten Update die Liste von oben nach unten abarbeiten, das Zurücknehmen eines
+Monats eingeschlossen. Vor einer Übergabe muss alles eingetragen sein, was damals vor ihr
+eingetragen war, auch fehlende Stunden und Abwesenheiten, und nichts, was erst nach ihr
+dazukam. Die neuen Dateien **nicht** weitergeben: Erst mit den wiederholten Übergaben hat
+OpenGewerk wieder den Stand, gegen den es Nachträge rechnet.
+
+Lehnt OpenGewerk dabei einen Schritt ab, etwa weil es für eine Auszahlung, eine Übergabe
+oder ihr Zurücknehmen inzwischen zu spät ist, den Unterschied außerhalb von OpenGewerk
+festhalten und mit der Kanzlei klären, bevor es weitergeht. Lehnt es das Zurücknehmen eines
+Monats ab, seine Auszahlungen danach nicht noch einmal eintragen: Sie gingen sonst ein
+zweites Mal hinaus.
+
+Drei Dinge lassen sich so nicht nachholen: eine vereinbarte Arbeitszeit, deren Beginn
+schon vorbei ist, denn OpenGewerk nimmt sie nur ab dem heutigen Tag an; Lohnzuschläge für
+vergangene Monate, denn eine Änderung gilt erst ab dem laufenden, nur beim ersten Speichern
+schon ab dem letzten; und ein Monat vor dem Januar des letzten Jahres, denn der geht nicht
+mehr hinaus. Eine Ausnahme ist die erste Arbeitszeit, die mit einer neuen Mitarbeiterakte
+angelegt wird: Sie darf früher beginnen, dafür „Gültig ab“ gleich auf den alten Tag setzen.
+Je eher das nächste Update kommt, desto weniger ist davon betroffen. Für einen übergebenen
+Monat, den es trifft, gilt die gespeicherte Datei, und OpenGewerk rechnet seine Nachträge
+falsch oder gar nicht: Was sich an ihm noch ändert, gehört unmittelbar an die Kanzlei.
+
+Nach der letzten erneuten Übergabe, und bevor etwas Neues eingetragen wird, die neuen
+Dateien mit den gespeicherten vergleichen. Ließ sich die Reihenfolge nicht überall
+einhalten, kann jetzt im Monat selbst stehen, was damals als Nachtrag in einem späteren
+stand, etwa eine nachgereichte Krankmeldung, und einzelne Dateien weichen dann ab. Gleich
+sein muss, was nach allen Dateien zusammen für jede Person und jeden Monat gilt:
+
+- in LODAS die Summe je Lohnart, Nachträge mitgezählt, dazu die Zahl der Urlaubstage
+  (Schlüssel 71) und der Krankheitstage (72), die dort ohne Lohnart stehen. Mit Gehalt
+  sind sie alles, was die Datei von einem solchen Tag nennt;
+- in der CSV-Tabelle die Summe der Stunden, Tage und Beträge je Lohnart, bei Zuschlägen
+  je Prozentsatz und steuerfreiem Anteil. Die Dateien von DATEV nennen beide nicht; ob
+  die Lohnzuschläge wieder stimmen, zeigt dort nur die Seite „Lohnvorbereitung“;
+- in Lohn und Gehalt die Summe je Lohnart für Zeilen ohne Kalendertag. Urlaub, Krankheit
+  und Feiertage nennt ein Nachtrag dort für den ganzen Monat neu, es gilt also die letzte
+  Datei, die sie nennt. Dass ein solcher Tag weggefallen ist, steht in keiner Datei,
+  sondern nur als Hinweis auf der Seite. Fiel damals der letzte solche Tag eines Monats
+  weg, nennt ihn deshalb die gespeicherte Datei noch und die neue nicht mehr.
+
+Bleibt eine Abweichung, zuerst mit der Kanzlei klären, was sie eingelesen hat.
 
 Zurück geht es in dieser Reihenfolge: zuerst die neue Fassung anhalten,
 
@@ -1395,12 +1459,14 @@ Was darüber hinaus zu wissen ist, auch für einen anderen Proxy wie Caddy:
   Ob es stimmt, zeigt nach einer Anmeldung „Konto“ unter „Angemeldete Geräte“:
   dort steht beim eigenen Gerät die Netzadresse, von der es kam. Steht dort
   keine, ergänzt der Proxy den Header nicht.
-- **Der Proxy begrenzt Anfragen je Pfad: groß nur für Dateien, den
-  Postausgang und die Dateien eines Imports.** Eine Datei für die Ablage an
-  `/files/` darf 25 MB haben und eine Übertragung des Postausgangs an
-  `POST /sync` 8 MB; der Proxy lässt dort 50 MB durch. Eine Datei eines Imports
+- **Der Proxy begrenzt Anfragen je Pfad: groß nur, wo Dateien hereinkommen,
+  und für den Postausgang.** Eine Datei für die Ablage an `/files/` darf 25 MB
+  haben, ebenso ein Kontoauszug an `POST /bank/statements`, eine E-Rechnung an
+  `POST /received-invoices` und der Beleg zu einer Eingangsrechnung an
+  `POST /incoming-invoices/<Rechnung>/file`. Eine Übertragung des Postausgangs an
+  `POST /sync` darf 8 MB haben. Der Proxy lässt an diesen Pfaden 50 MB durch. Eine Datei eines Imports
   aus DATANORM an `PUT /suppliers/<Lieferant>/imports/files/<Prüfsumme>` darf
-  200 MB haben, und der Proxy lässt sie bis dahin durch. Alle drei liest die
+  200 MB haben, und der Proxy lässt sie bis dahin durch. Alle diese Pfade liest die
   Anwendung erst, wenn feststeht, wer sie schickt, und die Grenze, die für einen
   Betrieb gilt, setzt sie selbst, mit einem Satz dazu. Überall sonst reichen 2 MB: das Größte dort ist das Logo im
   Briefkopf mit 1 MB, die Anmeldung unter `/api/auth/` nimmt höchstens 64 kB an

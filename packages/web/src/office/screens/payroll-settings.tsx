@@ -19,7 +19,6 @@ import { useMay } from '../../app/queries.js'
 import { readAnew } from '../../app/read-anew.js'
 import {
   payrollKey,
-  type PayrollMember,
   type PayrollSetup,
   payrollSetup,
   savePayrollPerson,
@@ -79,13 +78,15 @@ function ProgramForm({ setup }: { readonly setup: PayrollSetup }) {
   const [problem, setProblem] = useState<string | null>(null)
   const [saved, setSaved] = useState(false)
   const [busy, setBusy] = useState(false)
-  const [read, setRead] = useState(setup.settings)
+  const [read, setRead] = useState(setup.settingsVersion)
 
-  // Somebody else saved meanwhile: what was not changed here is shown as it is now.
-  if (read !== setup.settings) {
+  // Somebody else saved meanwhile: what was not changed here is shown as it is now. By the
+  // writing and not by what it says, for what was taken back says the same as before.
+  // Not before the answer to what is being saved, which says what the fields began with.
+  if (read !== setup.settingsVersion && !busy) {
     const now = setup.settings
 
-    setRead(now)
+    setRead(setup.settingsVersion)
     setKept(now)
     setProgram((was) => (was === (kept?.program ?? 'lodas') ? (now?.program ?? 'lodas') : was))
     setAdviser(takenOver(kept?.adviserNumber, now?.adviserNumber))
@@ -129,9 +130,8 @@ function ProgramForm({ setup }: { readonly setup: PayrollSetup }) {
     setBusy(true)
 
     try {
-      await savePayrollSettings(values, kept)
-      // Unless a later one was read while the answer was on its way.
-      setKept((was) => (was === kept ? values : was))
+      await savePayrollSettings(values, setup.settingsVersion)
+      setKept(values)
       setSaved(true)
     } catch (error) {
       setProblem(sentenceOf(error))
@@ -217,7 +217,7 @@ function ProgramForm({ setup }: { readonly setup: PayrollSetup }) {
   )
 }
 
-function PersonRow({ person }: { readonly person: PayrollMember }) {
+function PersonRow({ person }: { readonly person: PayrollSetup['people'][number] }) {
   const queries = useQueryClient()
   const [number, setNumber] = useState(shown(person.personnelNumber))
   const [salaried, setSalaried] = useState(person.salaried)
@@ -234,7 +234,7 @@ function PersonRow({ person }: { readonly person: PayrollMember }) {
   const [read, setRead] = useState(person)
 
   // As in the form above. What was sent and never answered stays as it was typed.
-  if (read !== person) {
+  if (read !== person && !busy) {
     setRead(person)
     setKept({
       personnelNumber: person.personnelNumber,
@@ -284,8 +284,8 @@ function PersonRow({ person }: { readonly person: PayrollMember }) {
     setBusy(true)
 
     try {
-      await savePayrollPerson(person.personId, changed)
-      setKept((was) => (was === kept ? now : was))
+      await savePayrollPerson(person.personId, changed, person.version)
+      setKept(now)
       setSaved(true)
     } catch (error) {
       // An answer that got lost says nothing of what the server has now: these are sent again.

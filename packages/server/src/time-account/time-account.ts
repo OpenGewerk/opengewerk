@@ -4,8 +4,10 @@ import {
   accountStart,
   addDays,
   balanceOf,
+  berlinDay,
   carryThrough,
   countedUntil,
+  effectiveEntries,
   type HolidaySetting,
   type IsoDate,
   monthAfter,
@@ -14,7 +16,7 @@ import {
   workedByDay,
 } from '@opengewerk/domain'
 import type { TenantTransaction } from '@opengewerk/platform-server'
-import { and, asc, eq, isNull, lt, or } from 'drizzle-orm'
+import { and, asc, eq, gt, isNull, lt, or } from 'drizzle-orm'
 
 import {
   absencesBetween,
@@ -156,11 +158,22 @@ export async function accountOfFile(
           })
           .from(timeEntries)
           .where(and(eq(timeEntries.userId, userId), isNull(timeEntries.deletedAt)))
+  // As for the wages: what was recorded outside the employment takes no time from
+  // an entry within it. What a correction replaced is gone all the same.
+  const workedOf = (recorded: typeof entries) =>
+    workedByDay(
+      effectiveEntries(recorded).filter(({ startedAt }) => {
+        const on = berlinDay(startedAt)
+        const joinedOn = person?.joinedOn ?? null
+
+        return (joinedOn === null || on >= joinedOn) && (leftOn === null || on <= leftOn)
+      }),
+    )
   const days = accountDays({
     times,
     away,
     isHoliday: holidaysOf(setting),
-    worked: workedByDay(entries),
+    worked: workedOf(entries),
     startsOn,
     leftOn,
     until,
@@ -173,7 +186,7 @@ export async function accountOfFile(
   // is in no sum: what it changes goes on top, for the days the account counts.
   // What was deleted since is in neither of the two and changes nothing.
   const summedUp = (of: typeof entries) =>
-    [...workedByDay(of)].reduce(
+    [...workedOf(of)].reduce(
       (sum, [on, minutes]) =>
         carriedThrough !== null &&
         startsOn !== null &&
@@ -204,7 +217,7 @@ export async function accountOfFile(
           await tx
             .select({ month: overtimePayouts.month, minutes: overtimePayouts.minutes })
             .from(overtimePayouts)
-            .where(eq(overtimePayouts.personId, person.id))
+            .where(and(eq(overtimePayouts.personId, person.id), gt(overtimePayouts.minutes, 0)))
         )
           .map((row) => ({
             month: row.month.slice(0, 7),

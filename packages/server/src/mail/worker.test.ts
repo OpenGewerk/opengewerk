@@ -12,7 +12,12 @@ import {
 import { eq } from 'drizzle-orm'
 import type { Pool, PoolClient } from 'pg'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { aMailServer, fakeSmtpServer, testKey } from '@opengewerk/platform-server/testing'
+import {
+  aMailServer,
+  asSomebodyElse,
+  fakeSmtpServer,
+  testKey,
+} from '@opengewerk/platform-server/testing'
 
 import { customers, mailOutbox, tasks } from '../database/schema/index.js'
 import { taskDue } from '../notifications/notify.js'
@@ -1216,8 +1221,10 @@ describe('a message out while its mail server is removed', () => {
     const transport: MailTransport = {
       send: async () => {
         // The office removes the server while the mail goes out.
-        removal = database.forTenant({ tenantId: north, reason: 'mail' }, (tx) =>
-          outbox.giveUpPending(tx, 'Der Mailserver wurde entfernt.', morning),
+        removal = asSomebodyElse(() =>
+          database.forTenant({ tenantId: north, reason: 'mail' }, (tx) =>
+            outbox.giveUpPending(tx, 'Der Mailserver wurde entfernt.', morning),
+          ),
         )
         await sessionWaitsForALock(admin, 'update "mail_outbox"%')
       },

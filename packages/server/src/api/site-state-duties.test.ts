@@ -2,6 +2,7 @@ import type { INestApplication } from '@nestjs/common'
 import { Test } from '@nestjs/testing'
 import type { TenantId } from '@opengewerk/domain'
 import { Database, newId } from '@opengewerk/platform-server'
+import { asSomebodyElse } from '@opengewerk/platform-server/testing'
 import { sql } from 'drizzle-orm'
 import type { Pool } from 'pg'
 import request from 'supertest'
@@ -782,8 +783,10 @@ describe('an inspection made (#1307)', () => {
         if (only === undefined && (asked += 1) === 2) {
           const { rows } = await tx.execute<{ pid: number }>(sql`select pg_backend_pid() as pid`)
 
-          answer = inspected(id, { inspectedOn: '2026-05-04', dueOn: '2026-06-18' }).then(
-            (response) => response,
+          answer = asSomebodyElse(() =>
+            inspected(id, { inspectedOn: '2026-05-04', dueOn: '2026-06-18' }).then(
+              (response) => response,
+            ),
           )
           await behind(rows[0]?.pid ?? 0)
         }

@@ -229,15 +229,12 @@ export function auditTextWords(screen: AuditValueWords, format: AuditFormat): Au
   }
 
   const recordTitle = (table: string, id: string, page: AuditNames): string => {
-    const own = ownName(id, page)
-
-    if (own === null) {
-      return `${language.tableLabel(table)} ohne Bezeichnung`
-    }
+    const own = ownName(id, page) ?? `${language.tableLabel(table)} ohne Bezeichnung`
 
     // A record told apart by what it stands at is followed by the name of
-    // that record, one step and no further; where the page has no name for
-    // it, the record's own says what there is to say.
+    // that record, one step and no further, and one without a name of its own
+    // all the more; where the page has no name for it, the record's own says
+    // what there is to say.
     const at = held(page.titles, id)?.at
     const where = at === undefined ? null : ownName(at.id, page)
 

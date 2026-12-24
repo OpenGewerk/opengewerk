@@ -98,7 +98,9 @@ export const payrollPeople = pgTable(
 
 /**
  * Overtime of a month that is paid out (#348): it leaves the account of time
- * at the end of that month, and what is not paid out stays there.
+ * at the end of that month, and what is not paid out stays there. Taken back
+ * it stays with nothing: gone, its next writing would count from the start,
+ * and a request from before could pass for one made on it.
  */
 export const overtimePayouts = pgTable(
   'overtime_payouts',
@@ -121,7 +123,7 @@ export const overtimePayouts = pgTable(
     }),
     uniqueIndex('overtime_payouts_once').on(table.tenantId, table.personId, table.month),
     check('overtime_payouts_month', firstOfMonth(table.month)),
-    check('overtime_payouts_minutes', sql`${table.minutes} > 0`),
+    check('overtime_payouts_minutes', sql`${table.minutes} >= 0`),
   ],
 )
 
