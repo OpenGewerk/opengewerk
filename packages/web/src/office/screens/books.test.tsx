@@ -148,6 +148,16 @@ describe('the documents of the tax adviser', () => {
     expect(row).toContain('2 offen')
   })
 
+  it('lead back from a page behind the last one', async () => {
+    answers.set('/books/documents?page=0', { documents: [invoice], more: true })
+    answers.set('/books/documents?page=1', { documents: [], more: false })
+    open('/belege')
+    await userEvent.click(await screen.findByRole('button', { name: 'Älter' }))
+    expect(await screen.findByText('Ältere gibt es nicht mehr.')).toBeTruthy()
+    await userEvent.click(screen.getByRole('button', { name: 'Neuer' }))
+    expect(await screen.findByRole('row', { name: /RE-2026-0042/ })).toBeTruthy()
+  })
+
   it('open with their questions, where another is asked', async () => {
     open('/belege/d-1')
     expect(await screen.findByRole('heading', { level: 1, name: /RE-2026-0042/ })).toBeTruthy()
@@ -275,7 +285,12 @@ describe('a question of a colleague in the office', () => {
     answers.set('/inquiries?show=open', [question({ askedBy: 'Britta Büro', closable: true })])
     open('/rueckfragen')
     expect(await screen.findByLabelText('Antwort')).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Als erledigt abschließen' })).toBeTruthy()
+    await userEvent.click(screen.getByRole('button', { name: 'Als erledigt abschließen' }))
+    await waitFor(() => {
+      expect(sent.map(({ method, path }) => [method, path])).toEqual([
+        ['PUT', '/inquiries/q-1/closed'],
+      ])
+    })
   })
 })
 

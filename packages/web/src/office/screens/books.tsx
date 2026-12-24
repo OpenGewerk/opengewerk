@@ -35,6 +35,8 @@ import { sentenceOf } from './received-invoices.js'
 const restrictedCustomer = 'Kunde gesperrt'
 const unseen = 'Belege der Buchhaltung sieht, wer das Journal lesen darf.'
 const back = { to: '/belege', label: 'Belege' }
+/** On a page behind the last one, whose rows went meanwhile. */
+const noneOlder = 'Ältere gibt es nicht mehr.'
 
 /** "Älter" and "Neuer" under a list the server hands out page by page. */
 function Pages({
@@ -94,7 +96,10 @@ export function BookDocumentsScreen() {
           <Pages page={page} more={false} onPage={setPage} />
         </>
       ) : asked.data.documents.length === 0 ? (
-        <Empty>Es ist noch keine Rechnung ausgestellt.</Empty>
+        <>
+          <Empty>{page === 0 ? 'Es ist noch keine Rechnung ausgestellt.' : noneOlder}</Empty>
+          <Pages page={page} more={false} onPage={setPage} />
+        </>
       ) : (
         <>
           <TablePanel
@@ -329,7 +334,12 @@ export function AccessLogScreen() {
           <Pages page={page} more={false} onPage={setPage} />
         </>
       ) : asked.data.entries.length === 0 ? (
-        <Empty>Noch hat niemand mit dieser Rolle etwas angesehen.</Empty>
+        <>
+          <Empty>
+            {page === 0 ? 'Noch hat niemand mit dieser Rolle etwas angesehen.' : noneOlder}
+          </Empty>
+          <Pages page={page} more={false} onPage={setPage} />
+        </>
       ) : (
         <>
           <TablePanel

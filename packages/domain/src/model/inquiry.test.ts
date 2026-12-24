@@ -12,6 +12,9 @@ describe('a question about a document', () => {
     expect(inquiryTextProblem(undefined)).toContain('fehlt')
     expect(inquiryTextProblem('x'.repeat(5_000))).toBeNull()
     expect(inquiryTextProblem('x'.repeat(5_001))).toContain('5.000')
+    // Counted as somebody reads them: a sign of two units is one.
+    expect(inquiryTextProblem('😀'.repeat(5_000))).toBeNull()
+    expect(inquiryTextProblem('😀'.repeat(5_001))).toContain('5.000')
   })
 
   it('is answered by anybody but the one who asked, who opens it again', () => {

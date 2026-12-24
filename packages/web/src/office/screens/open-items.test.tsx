@@ -1137,6 +1137,13 @@ describe('the open items', () => {
   } as const
 
   it('name a card by its kind alone where the server gives no name (#326)', async () => {
+    // As on a phone, where the rows are cards.
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: false,
+      media: query,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }))
     signedInAs(roles.tax_adviser.permissions)
     serverSays('GET', '/payments/open-items', {
       ...items,
@@ -1148,7 +1155,8 @@ describe('the open items', () => {
     expect(await screen.findAllByText('Kunde gesperrt')).not.toHaveLength(0)
     expect(screen.getAllByText('Guthaben')).not.toHaveLength(0)
     expect(screen.getAllByText('Forderung')).not.toHaveLength(0)
-    expect(screen.queryByText(/^(Guthaben|Forderung), /)).toBeNull()
+    // Without a blank behind the comma: the search takes it off the end of a text.
+    expect(screen.queryByText(/^(Guthaben|Forderung),/)).toBeNull()
   })
 
   it('list a claim on a customer and set a credit of his off against it (#1318)', async () => {
