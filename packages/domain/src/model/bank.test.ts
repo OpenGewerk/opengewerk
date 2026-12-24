@@ -594,6 +594,19 @@ describe('money that came in', () => {
         recorded: [...same.slice(1), to('p-6', 'Kabel Nord', 'RG-1002')],
       }).filter(({ kind, exact }) => kind === 'recorded' && exact),
     ).toEqual([])
+    // Nor beside two that are together of all the numbers the bank names.
+    expect(
+      told(
+        'RG-1234 RG-1001',
+        'Licht Süd GmbH',
+        ...same.slice(1),
+        { ...to('p-7', 'Kabel Nord', 'RG-1234'), amountCents: -6_000 },
+        { ...to('p-8', 'Kabel Nord', 'RG-1001'), amountCents: -4_000 },
+      ),
+    ).toEqual([
+      ['p-4', false],
+      ['p-7,p-8', false],
+    ])
     // Nor where it names an invoice of each.
     expect(
       told('RG-1234 RG-1001', 'Licht Süd GmbH', ...same.slice(1), both).filter(

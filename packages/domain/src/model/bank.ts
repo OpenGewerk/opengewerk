@@ -913,11 +913,8 @@ function recordedFor(
   invoices: readonly (Candidate & { readonly partner: string; readonly own: boolean })[],
   /** The numbers of all that is known, whatever its amount. */
   numbers: readonly Numbered[],
-  /**
-   * Whether an invoice the bank names is of the partner of a booking, and of
-   * nobody else, or not of the one of another booking alone.
-   */
-  theirs: (each: Booked, meant: ReadonlySet<string>, beside?: Booked) => boolean,
+  /** Whether an invoice the bank names is of the partner of a booking, and of nobody else. */
+  theirs: (each: Booked, meant: ReadonlySet<string>) => boolean,
   /** Whose open invoice it is for certain. */
   sure: ReadonlySet<string>,
   /** Whom the name of the bank fits. */
@@ -992,9 +989,13 @@ function recordedFor(
    */
   const fitting = (each: Booked): BankProposal => {
     const named = near.filter(isMeant)
-    // One of somebody else with the same number is out where the name tells them apart.
+    const own = new Set(each.numbers.map(letters))
+    const hasMore = (other: Booked) =>
+      other.numbers.some((number) => meant.has(number) && !own.has(letters(number)))
+    // One of somebody else with the same number is out where the name tells them
+    // apart, unless it has another one that the bank names, too.
     const alike = isMeant(each)
-      ? named.filter((other) => theirs(other, meant, each))
+      ? named.filter((other) => hasMore(other) || theirs(other, meant))
       : near.filter((other) => other.partner === each.partner)
     const isBesideNamed = named.length > 0 && !isMeant(each)
 
@@ -1364,10 +1365,10 @@ export function bankProposals(
     invoices,
     numbers,
     // Only by what the bank names: a payment may be for more than that.
-    (each, meant, beside) =>
+    (each, meant) =>
       isTheirs(
         { ...claimOf(each, true), numbers: each.numbers.filter((number) => meant.has(number)) },
-        beside === undefined ? claims : [claimOf(beside, true)],
+        claims,
       ),
     new Set(looked.flatMap(({ partner, spread }) => (spread.exact ? [partner] : []))),
     named,
