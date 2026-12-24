@@ -544,7 +544,7 @@ function ByHand({
   const [text, setText] = useState('')
   const [remember, setRemember] = useState(false)
   const [contains, setContains] = useState(row.partnerName ?? '')
-  // As long as nobody chose: the first that fits, and '' for none of them.
+  // '' for none of them, and null as long as the account takes none.
   const [cashLine, setCashLine] = useState<string | null>(null)
   const inTransit = account.trim() === transitAccount
   const openLines = inTransit
@@ -553,7 +553,7 @@ function ByHand({
         label: `Nr. ${String(number)} vom ${date(on)}`,
       }))
     : []
-  // Chosen, and settled elsewhere since: no other takes its place unasked.
+  // It stood there, and is settled elsewhere since: no other takes its place unasked.
   const lineIsGone = inTransit && !!cashLine && !openLines.some(({ value }) => value === cashLine)
   const cashLines = lineIsGone
     ? [{ value: cashLine, label: 'Nicht mehr offen' }, ...openLines]
@@ -767,6 +767,11 @@ function ByHand({
                 onChange={(event) => {
                   setAccount(event.target.value)
                   setProblem(null)
+
+                  // The first that fits stands there from now on, as if somebody had chosen it.
+                  if (event.target.value.trim() === transitAccount) {
+                    setCashLine((was) => was ?? row.cashLines[0]?.id ?? null)
+                  }
                 }}
               />
               {cashLines.length === 0 ? null : (
