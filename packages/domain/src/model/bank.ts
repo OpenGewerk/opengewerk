@@ -238,7 +238,8 @@ function soughtOf(number: string): Sought {
 }
 
 /** What two of the same number have in common: "RG-88123 / 2" is not RG-88123 + 2. */
-const keyOf = (number: string, { signs, wide }: Sought): string => (wide ? number : signs)
+const keyOf = (number: string, { signs, wide }: Sought): string =>
+  wide ? number.toUpperCase().replace(/\s+/gu, ' ') : signs
 
 /** What stands where a number was taken out: no sign, so that none begins or ends inside it. */
 const taken = ' '

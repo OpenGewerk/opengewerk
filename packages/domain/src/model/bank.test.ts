@@ -628,6 +628,15 @@ describe('money that came in', () => {
         to('p-12', 'Licht Süd', 'RG-88123 + 2'),
       ).filter(([, exact]) => exact),
     ).toEqual([])
+    // Small letters and another space make no other number of it.
+    expect(
+      told(
+        'RG-88123 / 2',
+        'Kabel Nord GmbH',
+        to('p-13', 'Kabel Nord', 'rg-88123 / 2'),
+        to('p-14', 'Licht Süd', 'RG-88123  / 2'),
+      ).filter(([, exact]) => exact),
+    ).toEqual([['p-13', true]])
     // Nor where it names an invoice of each.
     expect(
       told('RG-1234 RG-1001', 'Licht Süd GmbH', ...same.slice(1), both).filter(
