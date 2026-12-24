@@ -608,9 +608,10 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   im System behalten“ ging der Rest der Änderung verloren, ohne dass es jemand las, und nach der Unterschrift lässt
   sich die Fassung vom Gerät nicht mehr übernehmen.
 - Hat jemand die Angaben eines Geräts berichtigt, während auf der Baustelle ohne Netz dessen Prüfung unterschrieben
-  wurde, sagt die Karte unter „Konflikte“ jetzt, dass die Messwerte mit den neuen Grenzwerten anzusehen sind und noch
-  einmal unterschrieben werden muss (#1367). Warum: „Fassung vom Gerät übernehmen“ schickte dieselben Angaben noch
-  einmal und führte in denselben Konflikt.
+  wurde, sagt die Karte unter „Konflikte“ jetzt, dass die Messwerte mit den neuen Grenzwerten anzusehen sind und es
+  eine neue Unterschrift braucht (#1367). Dasselbe gilt, wenn ein Foto aus dem Protokoll inzwischen gelöscht oder
+  woanders abgelegt wurde (#1398). Warum: „Fassung vom Gerät übernehmen“ schickte dieselbe Unterschrift noch einmal und
+  führte in denselben Konflikt, und beim Foto hieß es, den Datensatz gebe es nicht mehr.
 - Die eigenen Angaben eines Berichts nehmen auf der Baustelle auf, was ein anderer inzwischen eingetragen hat (#1369).
   Warum: Wer den Bericht offen hatte und eine Angabe eintrug, schrieb die anderen so zurück, wie sie beim Öffnen
   standen.

@@ -1119,6 +1119,19 @@ describe('a protocol with a conflict nobody has decided (#1367)', () => {
     expect(screen.queryByText(waits)).toBeNull()
   })
 
+  it('warns of no signature where there is no version to take over any more (#1398)', async () => {
+    const nothing = { ...about('p-open', 'k-1'), fields: ['applianceFacts'] }
+    const gone = { ...about('p-open', 'k-2'), reason: 'record_missing' }
+    const client = await open('draft', nothing, gone)
+
+    expect(screen.getByText(waits)).toBeTruthy()
+    expect(screen.queryByText(lost)).toBeNull()
+
+    server.conflicts = () => Promise.resolve([nothing, gone, about('p-open', 'k-3')] as never)
+    await act(() => client.synchronise())
+    expect(screen.getByText(lost)).toBeTruthy()
+  })
+
   it('counts more than one, and not those about anything else', async () => {
     await open('draft', about('p-open', 'k-1'), about('p-open', 'k-2'), about('p-other'))
 

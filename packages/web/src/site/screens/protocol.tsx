@@ -79,7 +79,6 @@ import {
   UnknownVersion,
   useProtocolDraft,
   valuesOf,
-  signedOverConflict,
   useConflictNotice,
 } from '../../app/protocols.js'
 import {
@@ -385,9 +384,9 @@ function OpenConflict({ record }: { readonly record: RecordState }) {
 
   return notice === null ? null : (
     <div className="flex flex-col gap-2.5 rounded-[6px] border border-conflict-edge bg-conflict-fill px-3.5 py-3">
-      <p className="text-[16px] leading-[1.45] font-semibold text-conflict">{notice}</p>
-      {isSigned(record) ? null : (
-        <p className="text-[16px] leading-[1.45] text-conflict-ink">{signedOverConflict}</p>
+      <p className="text-[16px] leading-[1.45] font-semibold text-conflict">{notice.waiting}</p>
+      {notice.signing === null ? null : (
+        <p className="text-[16px] leading-[1.45] text-conflict-ink">{notice.signing}</p>
       )}
       <Link
         to="/konflikte"

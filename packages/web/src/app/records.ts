@@ -6,6 +6,7 @@ import { amount, date, euros } from '@opengewerk/platform-web/format'
 import { draftFromFixed, fixedDocumentOf } from './fixed-draft.js'
 import { lineUnitLabel, vatRateLabel } from './labels.js'
 import { entityLabel, fieldLabel, titleOf } from './naming.js'
+import { voidSignature } from './void-signature.js'
 
 /**
  * What this application says about its records where a screen of the
@@ -138,14 +139,7 @@ export const records: RecordWords = {
     document_signatures:
       'Die Unterschrift gilt nicht, weil sich der Bericht geändert hat, während unterschrieben ' +
       'wurde. Der Bericht ist wieder offen; bitte ansehen und noch einmal unterschreiben lassen.',
-    // Signed over what the appliance is no more: its limits are others by now,
-    // and the same facts would be refused again (opengewerk#1367).
-    form_records: (conflict) =>
-      conflict.fields.includes('applianceFacts')
-        ? 'Die Unterschrift gilt nicht, weil sich die Angaben des Geräts geändert haben, aus denen ' +
-          'die Grenzwerte entstehen. Das Protokoll ist noch ein Entwurf; bitte die Messwerte mit ' +
-          'den neuen Grenzwerten ansehen und noch einmal unterschreiben.'
-        : null,
+    form_records: voidSignature,
   },
   otherWay: newDraft,
   manyInOne: {

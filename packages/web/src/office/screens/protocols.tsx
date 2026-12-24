@@ -61,7 +61,6 @@ import {
   ProtocolPdfLink,
   ProtocolsList,
   shownValue,
-  signedOverConflict,
   UnknownVersion,
   useConflictNotice,
   useProtocolDraft,
@@ -224,7 +223,7 @@ function OfficeProtocol({
             </Link>
           }
         >
-          {signed ? notice : `${notice} ${signedOverConflict}`}
+          {[notice.waiting, notice.signing].filter(Boolean).join(' ')}
         </NoteBox>
       )}
 

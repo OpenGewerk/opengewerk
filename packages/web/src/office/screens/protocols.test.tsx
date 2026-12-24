@@ -647,7 +647,15 @@ describe('a test protocol in the office (#79)', () => {
         values: JSON.stringify({ tester: 'Paul Prüfer' }),
       })
       server.conflicts = () =>
-        Promise.resolve([{ id: 'k-1', entity: 'form_records', recordId: 'p-3' }] as never)
+        Promise.resolve([
+          {
+            id: 'k-1',
+            entity: 'form_records',
+            recordId: 'p-3',
+            reason: 'changed_elsewhere',
+            fields: ['values'],
+          },
+        ] as never)
 
       await mount('/pruefprotokolle/p-3')
 

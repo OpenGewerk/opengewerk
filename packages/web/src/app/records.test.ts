@@ -50,12 +50,20 @@ describe('the words of this application for a record', () => {
     expect(records.settledElsewhere['document_signatures']).toMatch(/^Die Unterschrift gilt nicht/)
     expect(Object.keys(records.settledElsewhere)).toEqual(['document_signatures', 'form_records'])
 
-    // One of a protocol only where it was signed over facts the appliance has no more (#1367).
+    // One of a protocol only where it was signed over facts the appliance has no more (#1367),
+    // or over a photo that is gone (#1398).
     const settled = records.settledElsewhere['form_records']
-    const over = (fields: readonly string[]) =>
-      typeof settled === 'function' ? settled({ fields } as SyncConflict) : settled
+    const over = (fields: readonly string[], reason = 'changed_elsewhere') =>
+      typeof settled === 'function' ? settled({ fields, reason } as SyncConflict) : settled
 
-    expect(over(['applianceFacts'])).toMatch(/^Die Unterschrift gilt nicht/)
+    expect(over(['applianceFacts'])).toMatch(
+      /^Diese Unterschrift gilt nicht, weil sich die Angaben/,
+    )
+    expect(over(['values'], 'record_missing')).toMatch(
+      /^Diese Unterschrift gilt nicht, weil ein Foto/,
+    )
+    expect(over(['values'])).toBeNull()
+    expect(over(['applianceId'], 'record_missing')).toBeNull()
     expect(over(['performedOn'])).toBeNull()
   })
 

@@ -321,13 +321,26 @@ describe('a conflict in the office', () => {
 
   it('names a record neither side has by what the device wanted, and one without a name by its kind', async () => {
     server.open = [
-      conflict({ id: 'k-1', recordId: 'n-9', reason: 'record_missing' }),
+      conflict({ id: 'k-1', recordId: 'n-9', reason: 'record_missing', fields: [] }),
       conflict({ id: 'k-2', recordId: 'n-8', fields: ['weightGrams'], wanted: { weightGrams: 1 } }),
+      conflict({
+        id: 'k-3',
+        recordId: 'n-7',
+        reason: 'record_missing',
+        fields: ['shelfId'],
+        wanted: { text: 'Regal vier leeren', shelfId: 's-9' },
+      }),
     ]
     inOffice(await client())
 
     expect(screen.getByRole('region', { name: 'Regal drei leeren' })).toBeTruthy()
     expect(screen.getByText('Den Datensatz gibt es nicht mehr.')).toBeTruthy()
+    // Not the record is gone there, but what a field of it names (opengewerk#1398).
+    expect(
+      within(screen.getByRole('region', { name: 'Regal vier leeren' })).getByText(
+        'Etwas, worauf sich die Änderung bezieht, gibt es nicht mehr.',
+      ),
+    ).toBeTruthy()
     // Both versions all the same: only the other way shows what the device
     // wanted alone.
     expect(

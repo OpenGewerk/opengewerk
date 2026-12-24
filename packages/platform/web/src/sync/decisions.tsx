@@ -1,11 +1,5 @@
 import { isPicture, sameValue } from '@opengewerk/platform-domain'
-import type {
-  ConflictReason,
-  Operation,
-  RecordState,
-  SyncConflict,
-  SyncValue,
-} from '@opengewerk/platform-domain'
+import type { Operation, RecordState, SyncConflict, SyncValue } from '@opengewerk/platform-domain'
 import { FileText, ImageIcon, Server, Smartphone } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import { Fragment, useEffect, useId, useState } from 'react'
@@ -42,8 +36,11 @@ import type { UnownedChanges, WaitingFile } from './store.js'
  * question answered at two moments: before sending, when the device could work
  * it out itself, and after, when only the server could.
  */
-function reasonText(reason: ConflictReason): string {
-  return refusalText[reason]
+function reasonText({ reason, fields }: SyncConflict): string {
+  // With a field it is not the record that is gone, but what the field names.
+  return reason === 'record_missing' && fields.length > 0
+    ? 'Etwas, worauf sich die Änderung bezieht, gibt es nicht mehr.'
+    : refusalText[reason]
 }
 
 /**
@@ -487,7 +484,7 @@ function ConflictCard({
       <ConflictFrame
         kind={words.entityLabel(conflict.entity)}
         title={name}
-        reason={reasonText(conflict.reason)}
+        reason={reasonText(conflict)}
       >
         {settled ? (
           <p className="text-[14px] leading-[1.5] text-ink">{settled}</p>
@@ -620,7 +617,7 @@ function ConflictCard({
     <SiteConflictFrame
       kind={words.entityLabel(conflict.entity)}
       title={words.titleOf(conflict.entity, record)}
-      reason={reasonText(conflict.reason)}
+      reason={reasonText(conflict)}
     >
       {settled ? (
         <p className="text-[17px] leading-[1.45]">{settled}</p>

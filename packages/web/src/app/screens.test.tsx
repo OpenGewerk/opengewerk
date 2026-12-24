@@ -310,9 +310,7 @@ describe('the conflict screen', () => {
     )
 
     expect(
-      screen.getByText(
-        /weil sich die Angaben des Geräts geändert haben.*noch einmal unterschreiben/,
-      ),
+      screen.getByText(/weil sich die Angaben des Geräts geändert haben.*Es braucht eine neue/),
     ).toBeDefined()
     expect(screen.queryByRole('table')).toBeNull()
     expect(screen.queryByRole('button', { name: 'Fassung vom Gerät übernehmen' })).toBeNull()

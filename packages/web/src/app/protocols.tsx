@@ -87,6 +87,7 @@ import { useBlockCircuits } from './electrical.js'
 import { mergedAnswers } from './merged-answers.js'
 import type { Clash } from './merged-answers.js'
 import { useBlockStrings, useInstallationStructure } from './photovoltaic.js'
+import { voidSignature } from './void-signature.js'
 
 /**
  * The test protocol of #79 on both entries, over the form engine of #78.
@@ -186,23 +187,30 @@ export function isSigned(record: RecordState): boolean {
  * What a protocol says at its top while the sync holds a conflict about it
  * that nobody has decided (#1367), null while there is none. It can be signed
  * all the same: the decision needs a connection, and the cellar has none.
+ * `signing` is what a signature decides about it, null where the protocol has
+ * one or there is no version to choose.
  */
-export function useConflictNotice(record: RecordState): string | null {
+export function useConflictNotice(
+  record: RecordState,
+): { readonly waiting: string; readonly signing: string | null } | null {
   const { conflicts } = useSyncStatus()
   const open = conflicts.filter(
     (conflict) => conflict.entity === 'form_records' && conflict.recordId === record['id'],
-  ).length
+  )
 
-  return open === 0
+  return open.length === 0
     ? null
-    : open === 1
-      ? 'Für dieses Protokoll wartet ein Konflikt auf eine Entscheidung.'
-      : `Für dieses Protokoll warten ${String(open)} Konflikte auf eine Entscheidung.`
+    : {
+        waiting:
+          open.length === 1
+            ? 'Für dieses Protokoll wartet ein Konflikt auf eine Entscheidung.'
+            : `Für dieses Protokoll warten ${String(open.length)} Konflikte auf eine Entscheidung.`,
+        signing:
+          isSigned(record) || open.every((conflict) => voidSignature(conflict) !== null)
+            ? null
+            : 'Nach der Unterschrift lässt sich die Fassung vom Gerät nicht mehr übernehmen.',
+      }
 }
-
-/** What a signature decides about such a conflict, for a protocol that is still to be signed. */
-export const signedOverConflict =
-  'Nach der Unterschrift lässt sich die Fassung vom Gerät nicht mehr übernehmen.'
 
 /** The protocols of an installation, or of an appliance of the register (#303), the newest test first. */
 export function useProtocols(

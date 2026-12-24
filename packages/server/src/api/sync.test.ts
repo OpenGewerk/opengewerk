@@ -2415,9 +2415,9 @@ describe('what a device gets back', () => {
           },
         ],
       })
-    const signedWith = async (photo: string) =>
+    const signedWith = async (photo: string, signing = who) =>
       (
-        (await push(who, 'telefon-monteur', [acceptance(photo)])).receipts as unknown as {
+        (await push(signing, 'telefon-monteur', [acceptance(photo)])).receipts as unknown as {
           outcome: string
           reason: string
           fields: string[]
@@ -2428,6 +2428,8 @@ describe('what a device gets back', () => {
     expect(await signedWith(outOfSight)).toEqual([
       { outcome: 'conflict', reason: 'record_missing', fields: ['values'] },
     ])
+    // And to whoever sees it as one this protocol no longer has (#1398).
+    expect(await signedWith(outOfSight, office())).toEqual(await signedWith(newId()))
 
     // Beside a job out of sight, its customer is out of sight as well: a task
     // on the other job and its customer is answered as one on ids that are
