@@ -730,7 +730,6 @@ describe('the answer to a customer', () => {
     const cases = [
       ['Allein', 7_000, [paid(customer, 7_000)]],
       ['Zwei seiner', 9_000, [paid(customer, 7_000), paid(customer, 2_000)]],
-      ['Mit Gebühr', 7_100, [paid(customer, 7_000), byHand(await entry('Gebühr', null))]],
       ['Mit Vortrag', 7_100, [paid(customer, 7_000), byHand(await entry('Vortrag', customer))]],
       ['Nur Vortrag', 100, [byHand(await entry('Vorgetragen', customer))]],
       ['Falsch, dann richtig', 7_000, [paid(other, 7_000, true), paid(customer, 7_000)]],
@@ -739,9 +738,10 @@ describe('the answer to a customer', () => {
       ['Fremd: zurück', 6_000, [paid(customer, 7_000), refunded(other, 1_000)]],
       ['Fremd: Vortrag', 7_100, [paid(customer, 7_000), byHand(await entry('Anders', other))]],
       ['Fremd: Lieferant', 6_000, [paid(customer, 7_000), toSupplier(1_000)]],
-      // Booked for both, and then the other part reversed, or only let go.
+      // Booked for both, and then the other part reversed, or only let go, and booked on an account.
       ['Fremd: storniert', 9_000, [paid(customer, 7_000), paid(other, 2_000, true)]],
       ['Fremd: gelöst', 9_000, [paid(customer, 7_000)]],
+      ['Fremd: Rest', 7_100, [paid(customer, 7_000), byHand(await entry('Rest', null))]],
       [
         'Sammelbuchung: er; Fremd',
         7_100,

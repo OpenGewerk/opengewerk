@@ -1,7 +1,6 @@
 import {
   auditLanguage,
   auditVocabulary,
-  batchPurpose,
   type PersonalSubject,
   personalDataCatalogue,
   withheldAuditValue,
@@ -771,12 +770,10 @@ async function customerReport(
   // What the bank told about its payments (#333), or what a booking by hand has
   // of it: a link names the transaction, which names nobody here by a key. Only
   // where the link still counts: booked on the wrong customer and reversed, the
-  // transaction is somebody else's. And only where it is about nobody else
-  // (Art. 15 (4) DSGVO): put to payments of two customers, its name, account and
-  // purpose may be the other's. Nor where something of it is open: all of it is
-  // booked at once, so that the part of somebody else was reversed or let go. A
-  // batch names several payers, and has to be this one's as a whole. The link
-  // says what of it was booked for this one.
+  // transaction is somebody else's. And only where all of it is booked for this
+  // one (Art. 15 (4) DSGVO): of a transfer for two customers its name, account
+  // and purpose may be the other's, also once the other part is reversed and
+  // open, or booked on an account since. The link says what of it was for this one.
   const id = sql`${customerId}::uuid`
   const whose = sql`coalesce(p.customer_id, r.customer_id, e.customer_id)`
   const { rows: told } = await tx.execute<{ id: string }>(sql`
@@ -789,11 +786,8 @@ async function customerReport(
       left join journal_entries e on e.id = l.journal_entry_id
      where t.id in (select h.transaction_id from bank_links h where h.id = any(${idArray(ids)}))
      group by t.id
-    having bool_or(${whose} = ${id})
-       and bool_and(l.incoming_payment_id is null and coalesce(${whose}, ${id}) = ${id})
-       and sum(l.amount_cents) = t.amount_cents
-       and (t.purpose not like ${`${batchPurpose}%`}
-            or sum(l.amount_cents) filter (where ${whose} = ${id}) = t.amount_cents)`)
+    having bool_and(coalesce(${whose} = ${id}, false))
+       and sum(l.amount_cents) = t.amount_cents`)
 
   reached.add(
     'bank_transactions',

@@ -19,8 +19,8 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   Verwendungszweck gleich geblieben sind. Bisher verglich das Büro Kontoauszug und offene Posten von Hand. Einschränkungen: Umsätze direkt
   von der Bank abrufen kann OpenGewerk noch nicht (#332), und ein Umsatz mit Umsatzsteuer gehört zuerst unter
   „Eingangsrechnungen“. Gelöscht werden Kontoauszüge nach Ablauf der Aufbewahrungsfrist noch nicht (#1331). In der Auskunft
-  an einen Kunden stehen die Umsätze zu seinen Zahlungen; betrifft einer auch jemand anderen oder ist etwas davon offen,
-  fehlt er dort. Eine IBAN aus
+  an einen Kunden steht ein Umsatz nur, wenn er ganz auf ihn gebucht ist, denn Name und IBAN können sonst von jemand
+  anderem sein. Eine IBAN aus
   dem SEPA-Raum muss jetzt auch die Länge haben, die ihr Land vorschreibt, ebenso im Briefkopf: Eine Null zu viel fiel an
   der Prüfsumme nicht auf. Die Migration 0204 bringt fünf Tabellen.
 - Monat an die Lohnabrechnung übergeben, für DATEV LODAS, DATEV Lohn und Gehalt und als Tabelle (#348). Unter
