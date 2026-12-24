@@ -67,10 +67,10 @@ import {
 
 /** What the change log calls a deletion under the concept, and its switch. */
 export const erasureReason = 'privacy.erase'
+export const automationReason = 'privacy.automation'
 
 /** Why the time accounts are summed up, also where a deletion does it (#1329). */
 const carryReason = 'time_account.carry'
-export const automationReason = 'privacy.automation'
 
 /** Why somebody who does not lead finishes no deletion of somebody else (#1171). */
 export const finishingLeadersOnly =
@@ -418,13 +418,15 @@ async function eraseCustomers(
   return emptyMails(tx, input, written)
 }
 
-/** One record of the staff that is due (#846), as the list shows it and the deletion takes it. */
+/** What a record of the staff says once it is held for its deletion. */
 interface HeldStaffRecord {
   readonly dueOn: IsoDate
   readonly label: string
+  /** Whether records of time go with it (#1329). */
   readonly takesTime?: boolean
 }
 
+/** One record of the staff that is due (#846), as the list shows it and the deletion takes it. */
 interface StaffRecord {
   readonly deadlineId: string
   readonly recordId: string
