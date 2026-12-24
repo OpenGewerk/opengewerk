@@ -673,9 +673,7 @@ export async function bankView(
   const isToPropose = (row: (typeof rows)[number]) => openOf(row) !== 0 && !links.has(row.id)
   // Also for what is left of a transaction booked in part, which no proposal is made for.
   const cash =
-    chart === null || oldest === undefined || !rows.some((row) => openOf(row) !== 0)
-      ? []
-      : await cashSince(tx, addDays(oldest, -10))
+    chart === null || oldest === undefined ? [] : await cashSince(tx, addDays(oldest, -10))
   const transitAccount = chart === null ? null : accountFor(chart, 'transit', today).number
   const known =
     chart === null || oldest === undefined || !rows.some(isToPropose)

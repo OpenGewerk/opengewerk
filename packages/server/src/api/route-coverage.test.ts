@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 
 import { authenticationPath, Database } from '@opengewerk/platform-server'
-import { foundationPaths, serverPaths } from '@opengewerk/domain'
+import { foundationPaths, importFileBytes, largestFileBytes, serverPaths } from '@opengewerk/domain'
 import {
   firstSegmentOf,
   outsideOf,
@@ -245,17 +245,28 @@ describe('every route', () => {
     )?.[1]
     const blocks = [
       ...template('nginx.conf').matchAll(
-        /location (=|~)? ?"?([^\s"]+)"? \{\s+client_max_body_size/g,
+        /location (=|~)? ?"?([^\s"]+)"? \{\s+client_max_body_size (\d+)m;/g,
       ),
-    ].map(([, how, path = '']) =>
-      how === '~'
-        ? (asked: string) => new RegExp(path).test(asked)
-        : (asked: string) => (how === '=' ? asked === path : asked.startsWith(path)),
-    )
+    ].map(([, how, path = '', megabytes]) => ({
+      bytes: Number(megabytes) * 1024 * 1024,
+      matches: (asked: string) =>
+        how === '~'
+          ? new RegExp(path).test(asked)
+          : how === '='
+            ? asked === path
+            : asked.startsWith(path),
+    }))
+    // As much as the application takes there itself.
+    const largest = (path: string) =>
+      path.includes('/imports/') ? importFileBytes : largestFileBytes
 
     expect(paths.length).toBeGreaterThanOrEqual(5)
     expect(paths.filter((path) => !new RegExp(beyond ?? '^$').test(path))).toEqual([])
-    expect(paths.filter((path) => !blocks.some((matches) => matches(path)))).toEqual([])
+    expect(
+      paths.filter(
+        (path) => !blocks.some(({ bytes, matches }) => matches(path) && bytes >= largest(path)),
+      ),
+    ).toEqual([])
     // And nothing beside them, such as the list of what came in at another path.
     for (const path of [
       '/bank',
@@ -265,7 +276,7 @@ describe('every route', () => {
     ]) {
       expect(new RegExp(beyond ?? '').test(path), path).toBe(false)
       expect(
-        blocks.some((matches) => matches(path)),
+        blocks.some(({ matches }) => matches(path)),
         path,
       ).toBe(false)
     }

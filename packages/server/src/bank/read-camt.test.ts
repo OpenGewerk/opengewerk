@@ -327,6 +327,21 @@ describe('a statement', () => {
     expect(found[399]?.purpose).toHaveLength(1_000)
   }, 5_000)
 
+  it('has the parts of a batch that makes nothing together, and nothing else of no amount', () => {
+    const batch = (...cents: readonly number[]): CamtEntry => ({
+      on: '2026-11-20',
+      cents: 0,
+      purpose: 'Sammler',
+      parts: cents.map((each) => ({ cents: each, purpose: `Teil ${String(each)}` })),
+    })
+
+    expect(read([batch(11_900, -11_900)]).map((each) => [each.amountCents, each.purpose])).toEqual([
+      [11_900, 'Teil 11900'],
+      [-11_900, 'Teil -11900'],
+    ])
+    expect(read([batch(), batch(11_900, -10_000), batch(100, 0, -100)])).toEqual([])
+  })
+
   it('has no more than 50,000, counted over all of its entries and files', async () => {
     const batch = (count: number): CamtEntry => ({
       on: '2026-11-20',

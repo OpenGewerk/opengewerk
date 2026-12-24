@@ -341,7 +341,8 @@ function entryOf(entry: Part, room: Room, own: string): ToldEntry {
     }
   }
 
-  if (cents === 0) {
+  // Of parts that make nothing together, each moved its money all the same.
+  if (cents === 0 && !splits) {
     return nothingTold
   }
 

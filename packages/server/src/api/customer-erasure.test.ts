@@ -1546,10 +1546,13 @@ describe('deleting a customer (#845)', () => {
           purpose: string
         }[]
       }
-      const { rows } = await admin.query<{ record_id: string }>(
-        `select distinct record_id from audit_entries
-          where table_name = 'bank_transactions' and field = 'partner_name' and new_value is not null
-            and record_id = any($1)`,
+      const { rows } = await admin.query<{ record_id: string; field: string }>(
+        `select distinct record_id, field from audit_entries
+          where table_name = 'bank_transactions'
+            and field in ('partner_name', 'partner_iban', 'purpose')
+            and (old_value is not null or new_value is not null)
+            and record_id = any($1)
+          order by field`,
         [[...made.values()]],
       )
 
@@ -1560,21 +1563,22 @@ describe('deleting a customer (#845)', () => {
         return [
           name,
           row && [row.partnerName, row.partnerIban, row.purpose],
-          rows.some((each) => each.record_id === made.get(name)),
+          rows.filter((each) => each.record_id === made.get(name)).map(({ field }) => field),
         ]
       })
     }
     const asOf = (name: string, shown: boolean) =>
       shown ? [name, 'DE89370400440532013000', 'Betrag'] : [null, null, '']
+    const inLog = (kept: boolean) => (kept ? ['partner_iban', 'partner_name', 'purpose'] : [])
 
-    expect(await told()).toEqual(cases.map(([name]) => [name, asOf(name, true), true]))
+    expect(await told()).toEqual(cases.map(([name]) => [name, asOf(name, true), inLog(true)]))
     await record(customer).expect(201)
 
     const gone = await erase(customer)
 
     expect([gone.status, gone.body]).toEqual([201, expect.anything()])
     expect(await told()).toEqual(
-      cases.map(([name, , , page, log]) => [name, asOf(name, page), log]),
+      cases.map(([name, , , page, log]) => [name, asOf(name, page), inLog(log)]),
     )
   })
 

@@ -347,6 +347,55 @@ describe('by hand', () => {
     ])
   })
 
+  it('a line of the cash book that was chosen and is settled since gives way to no other unasked', async () => {
+    const line = (number: number) => ({
+      id: `k-${String(number)}`,
+      number,
+      on: '2026-11-19' as never,
+      amountCents: 50_000,
+    })
+    const withLines = (...numbers: readonly number[]) =>
+      view([row({ proposals: [], cashLines: numbers.map(line) })])
+    const queries = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+
+    answers.set('/bank?show=open&page=0', withLines(12, 9))
+    shown(queries)
+
+    const user = userEvent.setup()
+
+    await user.click(await screen.findByRole('button', { name: 'Von Hand buchen' }))
+
+    const form = within(screen.getByRole('dialog'))
+    const lines = () => form.getByLabelText<HTMLSelectElement>('Zeile im Kassenbuch')
+    const offered = () => [...lines().options].map(({ text }) => text)
+
+    await user.type(form.getByLabelText(/^Konto/), '1360')
+    await user.type(form.getByLabelText(/^Text/), 'Bargeld')
+    await user.selectOptions(lines(), 'k-9')
+
+    for (const left of [[12], []]) {
+      answers.set('/bank?show=open&page=0', withLines(...left))
+      await act(() => queries.invalidateQueries())
+      await waitFor(() => {
+        expect(offered()).toEqual([
+          'Nicht mehr offen',
+          ...left.map((number) => `Nr. ${String(number)} vom 19.11.2026`),
+          'Keine davon',
+        ])
+      })
+      expect(lines().value).toBe('k-9')
+      await user.click(form.getByRole('button', { name: 'Buchen' }))
+      expect(form.getByRole('alert').textContent).toContain('nicht mehr offen')
+      expect(sent()).toEqual([])
+    }
+
+    await user.selectOptions(lines(), 'Keine davon')
+    await user.click(form.getByRole('button', { name: 'Buchen' }))
+    await waitFor(() => {
+      expect(sent()).toMatchObject([['POST', expect.anything(), { cashEntryId: null }]])
+    })
+  })
+
   it('a booking of the journal takes the line of the cash book along that it settles', async () => {
     const recorded = (change: object): BankProposal => ({
       kind: 'recorded',

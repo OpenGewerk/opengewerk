@@ -546,17 +546,19 @@ function ByHand({
   const [contains, setContains] = useState(row.partnerName ?? '')
   // As long as nobody chose: the first that fits, and '' for none of them.
   const [cashLine, setCashLine] = useState<string | null>(null)
-  const cashLines =
-    account.trim() === transitAccount
-      ? row.cashLines.map(({ id, number, on }) => ({
-          value: id,
-          label: `Nr. ${String(number)} vom ${date(on)}`,
-        }))
-      : []
-  const settled =
-    cashLine === '' || cashLines.some(({ value }) => value === cashLine)
-      ? cashLine
-      : cashLines[0]?.value
+  const inTransit = account.trim() === transitAccount
+  const openLines = inTransit
+    ? row.cashLines.map(({ id, number, on }) => ({
+        value: id,
+        label: `Nr. ${String(number)} vom ${date(on)}`,
+      }))
+    : []
+  // Chosen, and settled elsewhere since: no other takes its place unasked.
+  const lineIsGone = inTransit && !!cashLine && !openLines.some(({ value }) => value === cashLine)
+  const cashLines = lineIsGone
+    ? [{ value: cashLine, label: 'Nicht mehr offen' }, ...openLines]
+    : openLines
+  const settled = cashLines.length === 0 ? '' : (cashLine ?? cashLines[0]?.value ?? '')
   const ofCustomers = incoming && mayPay.customers
   const customers = useQuery({
     queryKey: [...openItemsKey, 'bank'],
@@ -652,6 +654,12 @@ function ByHand({
       return
     }
 
+    if (on === 'account' && lineIsGone) {
+      setProblem('Die gewählte Zeile im Kassenbuch ist nicht mehr offen. Bitte neu wählen.')
+
+      return
+    }
+
     const done = await change(() =>
       on === 'invoice' && chosen !== undefined
         ? bookProposal(row, chosen)
@@ -659,7 +667,7 @@ function ByHand({
             account: account.trim(),
             text: text.trim(),
             remember: remember ? contains.trim() : null,
-            cashEntryId: cashLines.length > 0 && settled ? settled : null,
+            cashEntryId: settled === '' ? null : settled,
           }),
     )
 
@@ -764,10 +772,10 @@ function ByHand({
               {cashLines.length === 0 ? null : (
                 <SelectField
                   label="Zeile im Kassenbuch"
-                  value={settled ?? ''}
+                  value={settled}
                   options={[...cashLines, { value: '', label: 'Keine davon' }]}
                   hint={
-                    settled
+                    settled !== '' && !lineIsGone
                       ? 'Sie ist damit erledigt und wird keinem anderen Umsatz mehr vorgeschlagen.'
                       : undefined
                   }
