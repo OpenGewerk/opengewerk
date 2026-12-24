@@ -447,7 +447,23 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   und nur ohne Namen „Mahnung“ (#1262). Warum: Bisher stand auf jeder Stufe „Mahnung“, und der Kunde sah nicht, wie
   weit das Mahnwesen schon war.
 
-- Der Renderer für die PDFs läuft auf browserless/chromium 2.66.0 statt 2.65.0, im Betrieb wie in der Prüfung der E-Rechnung und in `docs/entwicklung.md` (#1264). Warum: Es ist die neueste Fassung, mit puppeteer-core 26, Node 26.15.0 und festgelegten Digests der Basisabbilder, und die CI prüft die PDFs mit demselben Renderer, mit dem eine Instanz sie erzeugt.
+- Der Renderer für die PDFs läuft auf browserless/chromium 2.67.0 statt 2.65.0, im Betrieb wie in der Prüfung der
+  E-Rechnung und in `docs/entwicklung.md` (#1264, #1389). Warum: Es ist die neueste Fassung. Seit 2.66.1 prüft sie
+  Anfragen strenger und liefert nur noch Dateien aus ihren öffentlichen Ordnern aus, und die CI prüft die PDFs mit
+  demselben Renderer, mit dem eine Instanz sie erzeugt.
+- Die Datenbank läuft auf dem neueren Abbild von PostgreSQL 19.0, und die Sicherung baut auf demselben (#1390). Das
+  Abbild von 18 für den Umzug älterer Installationen ist ebenso angehoben. Warum: Beide stehen jetzt auf Alpine 3.25,
+  mit den Korrekturen von OpenSSL und den übrigen Bibliotheken. An der Datenbank selbst ändert sich nichts, auch die
+  Sortierung bleibt, und es ist nichts neu aufzubauen.
+- Neue Schlüssel für die Sicherung erzeugt age 1.4 in einer Form, die auch einem künftigen Quantencomputer standhalten
+  soll (#1390). Der öffentliche Schlüssel ist dadurch rund 2.000 Zeichen lang. Bestehende Schlüssel gelten weiter, beim
+  Sichern und Zurückspielen mit ihnen steht aber eine Warnung von age im Protokoll. Wie man umsteigt, steht in
+  `docs/betrieb.md` unter „Verschlüsselung und Aufbewahrung“. Warum: age kommt mit dem neuen Abbild und hat seine
+  Vorgabe geändert.
+- Der Dienst für Aktualisierungen prüft die Signaturen mit cosign 3.1.7 und spricht mit Docker über die CLI 29.10.2
+  (#1391, #1392). Warum: Er ist der einzige Teil des Stapels mit Rechten auf dem Host. Die neue CLI bringt
+  Sicherheitskorrekturen in der Laufzeit von Go und in den Bibliotheken für das Netz mit, und cosign kommt mit den
+  Schlüsseln zurecht, auf die Sigstore umsteigen will.
 - Der Abgleich auf dem Server lässt eine Anwendung einen neuen Datensatz selbst schreiben (`SyncApplication.insert`):
   gefragt nach allen Prüfungen, mit den Werten, wie sie geschrieben würden, für genau diese eine Operation. So kommt eine
   Spur auch dann an, wenn der Ort inzwischen außerhalb dessen liegt, was die sendende Person sieht, ohne dass die übrigen
@@ -698,6 +714,12 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   zweiten Transaktion ab. Lief die Löschung dazwischen, nahm sie die Dateien mit, die es gab, und danach kam ein PDF
   mit Name und Adresse des Gelöschten dazu. Jetzt liest das Ablegen nach dem Schreiben nach, ob der Kunde inzwischen
   gelöscht ist; dann nimmt es die Verknüpfung zurück und lehnt ab. Eine Mail mit dieser Datei geht nicht hinaus.
+- Die Sicherung bricht bei jedem Dateinamen über mehrere Zeilen im Dateispeicher ab (GHSA-xh5q-rp58-jj8m, #1390).
+  Bisher ging einer durch, dessen zweite Zeile mit `./` beginnt. Er konnte eine andere Datei als schon gesichert
+  ausgeben, und sie fehlte dann in dieser einen Sicherung. Auch einer, der während der Sicherung dazukommt, bevor sie
+  den Speicher zum zweiten Mal liest, beendet sie jetzt, ebenso eine Zählung des Speichers, die scheitert. OpenGewerk
+  legt solche Namen nie an, dafür braucht es Schreibrechte im Dateispeicher selbst. Aufgefallen ist es mit
+  BusyBox 1.38, dessen `tar` einen Zeilenumbruch in einer seiner beiden Listen als Fragezeichen zeigt.
 
 ## [0.11.0] - 2026-12-10
 
