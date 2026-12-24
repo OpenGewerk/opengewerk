@@ -1580,6 +1580,14 @@ describe('the hours', () => {
     expect((await after.month('2026-10')).unfiled).toEqual([
       { name: 'Jonas Monteur', minutes: 120 },
     ])
+
+    // Begun half an hour after midnight here, when it is still October in UTC.
+    const early = await business()
+
+    await early.worked('2026-11-01 00:30', '2026-11-01 04:30')
+    await early.out('2026-11')
+    await early.fileGone()
+    expect((await early.month('2026-11')).unfiled).toEqual([])
   })
 
   it('that come while a month goes out are read, or named once the file is deleted', async () => {
