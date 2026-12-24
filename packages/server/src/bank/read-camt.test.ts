@@ -110,6 +110,12 @@ describe('a statement', () => {
     ['<DtTm>2026-11-20</DtTm>', null],
     ['<DtTm>2026-11-20Tmorgens</DtTm>', null],
     ['<DtTm>2026-11-20T25:00:00</DtTm>', null],
+    // No place is further from Greenwich than 14 hours.
+    ['<Dt>2026-11-20+14:00</Dt>', '2026-11-20'],
+    ['<DtTm>2026-11-20T10:00:00+14:00</DtTm>', '2026-11-19'],
+    ['<Dt>2026-11-20+14:01</Dt>', null],
+    ['<DtTm>2026-11-20T10:00:00-15:00</DtTm>', null],
+    ['<Dt>2026-11-20+01:60</Dt>', null],
   ])('is booked on the day %s names', (written, day) => {
     const file = camtStatement(iban, [came]).replace(
       '<BookgDt><Dt>2026-11-20</Dt></BookgDt>',

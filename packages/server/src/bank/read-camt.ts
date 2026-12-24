@@ -102,7 +102,9 @@ function purposeOf(text: string): Purpose {
       }
 }
 
-const written = /^(\d{4}-\d{2}-\d{2})(T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)?(Z|[+-]\d{2}:\d{2})?$/
+/** A day or a moment, each with its zone or without: none is further than 14 hours away. */
+const written =
+  /^(\d{4}-\d{2}-\d{2})(T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)?(Z|[+-](?:(?:0\d|1[0-3]):[0-5]\d|14:00))?$/
 
 /** The day of a date, or of a moment: in Germany, where it says of which place its hours are. */
 function dayOf(part: Part): IsoDate | null {
