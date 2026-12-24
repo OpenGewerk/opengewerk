@@ -183,6 +183,7 @@ export const valueWords: Readonly<Record<string, Readonly<Record<string, Words>>
   },
   // Copper and aluminium by name (#462).
   supplier_article_metals: { metal: metalNames },
+  supplier_article_metal_scales: { metal: metalNames },
   supplier_metal_prices: { metal: metalNames },
   // The deletion concept and the requests for access (#845, #318).
   erasure_requests: { channel: erasureRequestChannelLabel, status: erasureRequestStatusLabel },

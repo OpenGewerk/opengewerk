@@ -1,4 +1,13 @@
-import type { Copper, IsoDate, LineUnit, Metal, PriceBase, SupplierId } from '@opengewerk/domain'
+import type {
+  IsoDate,
+  LineUnit,
+  Metal,
+  MetalContent,
+  MetalScale,
+  ScaleStep,
+  PriceBase,
+  SupplierId,
+} from '@opengewerk/domain'
 import type { TenantTransaction } from '@opengewerk/platform-server'
 import { type SQL, sql } from 'drizzle-orm'
 
@@ -89,9 +98,10 @@ export async function holdingsOf(
   // A link without the supplier's number cannot be found by one; the oldest
   // where a number stands twice.
   // The metals of a link stand beside it since #462, each in a row of its
-  // own; gathered once per link, so that a link with four metals is one row.
+  // own, and so do the lines of a table (#798); gathered once per link, so
+  // that a link with four metals is one row.
   const linkRows = await tx.execute(sql`
-    select s.id, s.article_id, s.supplier_number, s.discount_group, s.main, m.metals
+    select s.id, s.article_id, s.supplier_number, s.discount_group, s.main, m.metals, c.lines
       from supplier_articles s
       left join (
         select supplier_article_id,
@@ -99,6 +109,13 @@ export async function holdingsOf(
           from supplier_article_metals
          group by supplier_article_id
       ) m on m.supplier_article_id = s.id
+      left join (
+        select supplier_article_id,
+               json_agg(json_build_array(metal, kilograms, per, from_euros, to_euros, cents)
+                        order by metal, from_euros) as lines
+          from supplier_article_metal_scales
+         group by supplier_article_id
+      ) c on c.supplier_article_id = s.id
      where s.supplier_id = ${supplierId}
        and s.supplier_number is not null ${ofLinks}
      order by s.created_at desc, s.id desc`)
@@ -111,13 +128,9 @@ export async function holdingsOf(
         articleId: row['article_id'] as string,
         supplierNumber: row['supplier_number'] as string,
         discountGroup: (row['discount_group'] as string | null) ?? null,
-        metals: new Map<Metal, Copper>(
-          ((row['metals'] as [Metal, number, number][] | null) ?? []).map(
-            ([metal, baseEuros, gramsPerThousand]) => [
-              metal,
-              { baseEuros: Number(baseEuros), gramsPerThousand: Number(gramsPerThousand) },
-            ],
-          ),
+        metals: metalsOfLink(
+          (row['metals'] as [Metal, number, number][] | null) ?? [],
+          (row['lines'] as [Metal, 1 | 100, PriceBase, number, number, number][] | null) ?? [],
         ),
         main: row['main'] === true,
       },
@@ -177,4 +190,44 @@ export async function holdingsOf(
     purchasePrices: heldPrices(purchasePrices.rows),
     sellingPrices: heldPrices(sellingPrices.rows),
   }
+}
+
+/**
+ * The metals of a link: base and weight, and the table of a metal without
+ * them (#798), whose lines come from the lowest bound on.
+ */
+function metalsOfLink(
+  weighed: readonly (readonly [Metal, number, number])[],
+  lines: readonly (readonly [Metal, 1 | 100, PriceBase, number, number, number])[],
+): Map<Metal, MetalContent> {
+  const metals = new Map<Metal, MetalContent>(
+    weighed.map(([metal, baseEuros, gramsPerThousand]) => [
+      metal,
+      { baseEuros: Number(baseEuros), gramsPerThousand: Number(gramsPerThousand) },
+    ]),
+  )
+  const scales = new Map<Metal, MetalScale & { readonly steps: ScaleStep[] }>()
+
+  for (const [metal, kilograms, per, fromEuros, toEuros, cents] of lines) {
+    const step = { fromEuros: Number(fromEuros), toEuros: Number(toEuros), cents: Number(cents) }
+    const held = scales.get(metal)
+
+    if (held) {
+      held.steps.push(step)
+    } else {
+      scales.set(metal, {
+        kilograms: Number(kilograms) as 1 | 100,
+        per: Number(per) as PriceBase,
+        steps: [step],
+      })
+    }
+  }
+
+  for (const [metal, scale] of scales) {
+    if (!metals.has(metal)) {
+      metals.set(metal, scale)
+    }
+  }
+
+  return metals
 }

@@ -28,6 +28,7 @@ import {
   RuleError,
   shippedRules,
   showsPrices,
+  stepOf,
   totalsFor,
   unitCentsFrom,
   vatRates,
@@ -1575,18 +1576,34 @@ function Totals({
 
 /**
  * Where the metal surcharge of a position comes from (#462): each metal with
- * the supplier's price of the day, the base and the weight, or that the
- * supplier has no price for it yet and the unit price holds no surcharge.
+ * the supplier's price of the day, the base and the weight or the step of
+ * the supplier's table it falls into (#798), or that the supplier has no
+ * price for it yet and the unit price holds no surcharge.
  */
 function metalHint(metal: MetalOnDay, unit: LineUnit, markedUp: boolean): string {
-  const parts = metal.metals.map((entry) =>
-    entry.centsPerHundredKg === null || entry.priceFrom === null
-      ? `Für ${metalNames[entry.metal]} ist bei ${metal.supplierName} noch kein Metallpreis ` +
+  const parts = metal.metals.map((entry) => {
+    if (entry.centsPerHundredKg === null || entry.priceFrom === null) {
+      return (
+        `Für ${metalNames[entry.metal]} ist bei ${metal.supplierName} noch kein Metallpreis ` +
         'eingetragen; der Einzelpreis enthält dafür keinen Zuschlag.'
-      : `${metalNames[entry.metal]} zu ${euros(entry.centsPerHundredKg)} je 100 kg ab dem ` +
-        `${date(entry.priceFrom)}, Basis ${String(entry.baseEuros)} €, ` +
-        `${kilogramsLabel(entry.gramsPerThousand)} kg je ${priceBaseLabel(1000, unit)}.`,
-  )
+      )
+    }
+
+    const priced = `${metalNames[entry.metal]} zu ${euros(entry.centsPerHundredKg)} je 100 kg ab dem ${date(entry.priceFrom)}`
+
+    if (entry.scale === undefined) {
+      return (
+        `${priced}, Basis ${String(entry.baseEuros)} €, ` +
+        `${kilogramsLabel(entry.gramsPerThousand)} kg je ${priceBaseLabel(1000, unit)}.`
+      )
+    }
+
+    const step = stepOf(entry.scale, entry.centsPerHundredKg)
+
+    return step === null
+      ? `${priced}, außerhalb der Staffel des Lieferanten; dafür kein Zuschlag.`
+      : `${priced}, nach der Staffel des Lieferanten ${euros(step.cents)} je ${priceBaseLabel(entry.scale.per, unit)}.`
+  })
 
   return `${parts.join(' ')} ${markedUp ? 'Mit' : 'Ohne'} Aufschlag.`
 }

@@ -226,17 +226,54 @@ describe('a record of DATANORM 4', () => {
     })
   })
 
-  it('knows a line of a surcharge table, and what it cannot read of a Z record (#782)', () => {
+  it('knows a line of a surcharge table, and what it cannot read of a Z record (#782, #798)', () => {
+    // Kind 1 is a percentage, kind 3 cents; 10 says the bounds are for 100 kg, 1000 for 1 kg.
     expect(recordOf('Z;N;1059899;1;3;MS;1;500;150;163;10;', 6)).toEqual({
       kind: 'metal-table',
       line: 6,
       number: '1059899',
       metal: 'brass',
+      step: 'percent',
     })
+    expect(recordOf('Z;N;2001402;1;3;AG;3;1327;1500;1550;1000;', 6)).toEqual({
+      kind: 'metal-table',
+      line: 6,
+      number: '2001402',
+      metal: 'silver',
+      step: { kilograms: 1, fromEuros: 1500, toEuros: 1550, cents: 1327 },
+    })
+    expect(recordOf('Z;N;2001402;46;3;CU;3;082;525;575;10;', 6)).toMatchObject({
+      metal: 'copper',
+      step: { kilograms: 100, fromEuros: 525, toEuros: 575, cents: 82 },
+    })
+
+    // Another mass, bounds the wrong way round, another kind, an amount too long or with a comma.
+    for (const line of [
+      'Z;N;2001402;46;3;CU;3;082;525;575;100;',
+      'Z;N;2001402;46;3;CU;3;082;525;575;constructor;',
+      'Z;N;2001402;46;3;CU;3;082;575;525;10;',
+      'Z;N;2001402;46;3;CU;2;082;525;575;10;',
+      'Z;N;2001402;46;3;CU;3;12345678;525;575;10;',
+      'Z;N;2001402;46;3;CU;3;0,82;525;575;10;',
+      'Z;N;2001402;46;3;CU;3;082;525;1000000;10;',
+    ]) {
+      expect(recordOf(line, 6)).toMatchObject({ kind: 'metal-table', step: 'unreadable' })
+    }
+
     expect(recordOf('Z;N;1059899;1;4;MS-Zuschlag: abhängig v. Auftragseingang;', 7)).toEqual({
       line: 7,
       reason: 'Ein Zuschlag von 1059899 nennt kein bekanntes Metall.',
     })
+    // Taken back by the supplier, it states nothing, whichever form it has.
+    for (const form of ['4;CU;000150;000010;000960;000100;', '3;CU;3;082;525;575;10;']) {
+      expect(recordOf(`Z;L;1059899;1;${form}`, 9)).toEqual({
+        kind: 'metal-gone',
+        line: 9,
+        number: '1059899',
+        metal: 'copper',
+      })
+    }
+
     expect(recordOf('Z;N;1059899;1;5;CU;000150;000010;000960;000100;', 8)).toEqual({
       line: 8,
       reason: 'Ein Zuschlag von 1059899 ist von unbekannter Art.',
@@ -398,6 +435,171 @@ describe('a delivery read into a catalogue', () => {
     expect(files.map((file) => file.name)).toEqual(['DATANORM.001'])
     expect(catalogue.articles.get('5709912')?.designation).toBe('Kabelbinder 200 × 4,8 mm schwarz')
     expect(catalogue.ignored.get('T')).toBe(1)
+  })
+
+  it('takes a surcharge table in cents as the metal of an article, and counts one it does not read (#798)', () => {
+    const { catalogue } = readDelivery([
+      {
+        name: 'DATANORM.001',
+        bytes: cp850([
+          header(),
+          'A;N;2001402;00;Schütz 3RT2028;38 A;1;0;Stck;45000;RG10;042;;',
+          'B;N;2001402; ; ; ;0;;; ; ;0420;0;0; ; ;',
+          // In any order; a line in percent leaves the copper as it is.
+          'Z;N;2001402;2;3;AG;3;1373;1550;1600;1000;',
+          'Z;N;2001402;1;3;AG;3;1327;1500;1550;1000;',
+          'Z;N;2001402;46;3;CU;3;082;525;575;10;',
+          'Z;N;2001402;47;3;CU;1;150;575;625;10;',
+          // For 1000 pieces; and steps that overlap, which say nothing.
+          'A;N;2001404;00;Schütz 3RT2015;7 A;1;3;Stck;900000;RG10;042;;',
+          'Z;N;2001404;1;3;AG;3;30000;1500;1550;1000;',
+          'Z;N;2001404;2;3;CU;3;5000;525;600;10;',
+          'Z;N;2001404;3;3;CU;3;6000;575;625;10;',
+          // Two masses in one table, and a table beside base and weight, which stand.
+          'A;N;2001405;00;Hilfsschalter;;1;0;Stck;2000;RG10;042;;',
+          'Z;N;2001405;1;3;MS;3;10;150;163;10;',
+          'Z;N;2001405;2;3;MS;3;11;163;176;1000;',
+          'Z;N;2001405;3;4;AG;000001;000010;000256;000001;',
+          'Z;N;2001405;4;3;AG;3;300;1500;1550;1000;',
+          // An article without a price has no unit a table could be for.
+          'A;N;2001406;00;Hilfsschalter;;1;0;Stck;;RG10;042;;',
+          'Z;N;2001406;1;3;AG;3;300;1500;1550;1000;',
+        ]),
+      },
+    ])
+
+    expect(catalogue.articles.get('2001402')?.metals).toEqual(
+      new Map([
+        [
+          'silver',
+          {
+            kilograms: 1,
+            per: 1,
+            steps: [
+              { fromEuros: 1500, toEuros: 1550, cents: 1327 },
+              { fromEuros: 1550, toEuros: 1600, cents: 1373 },
+            ],
+          },
+        ],
+      ]),
+    )
+    expect(catalogue.articles.get('2001404')?.metals).toEqual(
+      new Map([
+        [
+          'silver',
+          { kilograms: 1, per: 1000, steps: [{ fromEuros: 1500, toEuros: 1550, cents: 30000 }] },
+        ],
+      ]),
+    )
+    expect(catalogue.articles.get('2001405')?.metals).toEqual(
+      new Map([['silver', { baseEuros: 1, gramsPerThousand: 2_560 }]]),
+    )
+    expect(catalogue.articles.get('2001406')?.metals).toEqual(new Map())
+    expect(catalogue.metalTables).toEqual(
+      new Map([
+        ['copper', 2],
+        ['brass', 1],
+        ['silver', 1],
+      ]),
+    )
+  })
+
+  it('reads a surcharge table of a thousand lines, and none that is longer (#798)', () => {
+    const tableOf = (lines: number) =>
+      readDelivery([
+        {
+          name: 'DATANORM.001',
+          bytes: cp850([
+            header('010926'),
+            'A;N;2001402;00;Schütz 3RT2015;7 A;1;0;Stck;9000;RG10;042;;',
+            ...Array.from(
+              { length: lines },
+              (_, at) =>
+                `Z;N;2001402;${String(at)};3;AG;3;1327;${String(at)};${String(at + 1)};1000;`,
+            ),
+          ]),
+        },
+      ]).catalogue
+
+    expect(tableOf(1_000).articles.get('2001402')?.metals.get('silver')).toMatchObject({
+      steps: { length: 1_000 },
+    })
+    expect(tableOf(1_001).articles.get('2001402')?.metals).toEqual(new Map())
+    expect(tableOf(1_001).metalTables).toEqual(new Map([['silver', 1]]))
+  })
+
+  it('takes a surcharge table before the copper of the second record (#798)', () => {
+    const { catalogue } = readDelivery([
+      {
+        name: 'DATANORM.001',
+        bytes: cp850([
+          header('010926'),
+          'A;N;1001009;00;KAB+LTG H05V-U 1 SW;;1;2;mtr;1418;RG10;104;;',
+          'B;N;1001009;H05VU1SW;; ;1;150;96; ; ;1040;0;0; ; ;',
+          'Z;N;1001009;1;3;CU;3;317;525;575;10;',
+        ]),
+      },
+    ])
+
+    expect(catalogue.articles.get('1001009')?.metals.get('copper')).toMatchObject({
+      kilograms: 100,
+      steps: [{ cents: 317 }],
+    })
+  })
+
+  it('names a surcharge the supplier takes back once, for an article it brings (#798)', () => {
+    const { catalogue } = readDelivery([
+      {
+        name: 'DATANORM.001',
+        bytes: cp850([
+          header('010926'),
+          'A;N;1001009;00;KAB+LTG H05V-U 1 SW;;1;2;mtr;1418;RG10;104;;',
+          'Z;L;1001009;1;3;CU;3;317;525;575;10;',
+          'Z;L;1001009;2;3;CU;3;367;575;625;10;',
+          'Z;L;1001009;3;4;AL;000150;000010;000960;000100;',
+          'Z;L;1001009;4;3;AL;3;317;525;575;10;',
+          'Z;L;1059899;1;4;CU;000150;000010;000960;000100;',
+        ]),
+      },
+    ])
+
+    expect(catalogue.articles.get('1001009')?.metals).toEqual(new Map())
+    expect(catalogue.problems).toEqual([
+      {
+        file: 'DATANORM.001',
+        line: 3,
+        reason:
+          'Der Katalog löscht einen Zuschlag für Kupfer von 1001009. Der Import übernimmt das nicht, bitte die Metallangabe am Artikel prüfen.',
+      },
+      {
+        file: 'DATANORM.001',
+        line: 5,
+        reason:
+          'Der Katalog löscht einen Zuschlag für Aluminium von 1001009. Der Import übernimmt das nicht, bitte die Metallangabe am Artikel prüfen.',
+      },
+    ])
+  })
+
+  it('keeps the copper it says it keeps, also where the second record names none (#798)', () => {
+    const copperOf = (...lines: string[]) =>
+      readDelivery([
+        {
+          name: 'DATANORM.001',
+          bytes: cp850([
+            header('010926'),
+            'A;N;1001009;00;KAB+LTG H05V-U 1 SW;;1;2;mtr;1418;RG10;104;;',
+            'B;N;1001009;H05VU1SW;; ;0;;; ; ;1040;0;0; ; ;',
+            ...lines,
+          ]),
+        },
+      ]).catalogue.articles.get('1001009')?.metals
+
+    // The second record alone takes the copper of the link away.
+    expect(copperOf()).toEqual(new Map([['copper', null]]))
+    // With a surcharge taken back the import says it leaves the copper as it is, and does.
+    expect(copperOf('Z;L;1001009;1;3;CU;3;317;525;575;10;')).toEqual(new Map())
+    // One for another metal has no say in the copper.
+    expect(copperOf('Z;L;1001009;1;3;AL;3;317;525;575;10;')).toEqual(new Map([['copper', null]]))
   })
 
   it('reads no line of a file in another version of DATANORM', () => {

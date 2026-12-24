@@ -10,6 +10,7 @@ import request from 'supertest'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 import { applicationDatabaseUrl, connect, resetToMigrated } from '../database/test-database.js'
+import { articleMetalsOn } from '../pricing/metal-surcharges.js'
 import { SellingPrices } from '../pricing/selling-prices.js'
 import { todayInGermany } from '../today.js'
 import { ApiModule } from './api.module.js'
@@ -314,6 +315,120 @@ describe('the price a line takes on a day', () => {
     // Before the first metal price, the selling price alone.
     expect(await lineCents('1002', '2020-03-01')).toBe(500)
     expect(await lineCents('1002', today)).toBe(1703)
+  })
+
+  it("holds the step of a supplier's table, for a metal without base and weight beside it (#798)", async () => {
+    // A contactor with a fixed price of 450 €, its silver by the wholesaler's table, as an import writes it.
+    const contactor = (
+      await send('post', '/articles', {
+        number: '1003',
+        designation: 'Schütz 3RT2028',
+        unit: 'piece',
+        price: { unitPriceCents: 45_000, priceBase: 1, validFrom: '2020-01-01' },
+      })
+    ).id
+    const link = (
+      await send('post', `/articles/${contactor}/suppliers`, { supplierId: wholesaler })
+    ).id
+    const table = `insert into supplier_article_metal_scales
+        (tenant_id, supplier_article_id, metal, kilograms, per, from_euros, to_euros, cents)
+        values ($1, $2, 'silver', 1, 1, 1500, 1550, 1327), ($1, $2, 'silver', 1, 1, 1550, 1600, 1373)`
+
+    await admin.query(table, [north.id, link])
+    // Without a price for silver the fixed price alone.
+    expect(await lineCents('1003', today)).toBe(45_000)
+    // 1.520 € for 1 kg are 152.000 € for 100 kg: the first step, 13,27 € a piece.
+    await send('post', `/suppliers/${wholesaler}/metal-prices`, {
+      metal: 'silver',
+      validFrom: '2021-01-01',
+      priceCents: 15_200_000,
+    })
+    expect(await lineCents('1003', '2021-06-01')).toBe(46_327)
+    expect((await get(`/articles/${contactor}/purchase?on=2021-06-01`))['metal']).toEqual({
+      supplierName: 'Elektro-Großhandel Rhein-Neckar GmbH',
+      metals: [
+        {
+          metal: 'silver',
+          centsPerHundredKg: 15_200_000,
+          priceFrom: '2021-01-01',
+          scale: {
+            kilograms: 1,
+            per: 1,
+            steps: [
+              { fromEuros: 1500, toEuros: 1550, cents: 1327 },
+              { fromEuros: 1550, toEuros: 1600, cents: 1373 },
+            ],
+          },
+        },
+      ],
+      markupOnMetal: false,
+    })
+    // From July on 1.550 € for 1 kg, where the second step begins: 13,73 €.
+    await send('post', `/suppliers/${wholesaler}/metal-prices`, {
+      metal: 'silver',
+      validFrom: '2021-07-01',
+      priceCents: 15_500_000,
+    })
+    expect(await lineCents('1003', '2021-06-30')).toBe(46_327)
+    expect(await lineCents('1003', '2021-07-01')).toBe(46_373)
+
+    // An import that puts base and weight in the place of the table while a line is priced: the
+    // metal counts once, as it was or as it is, not twice and not never.
+    const swapped = await database.forTenant({ tenantId: north.id }, async (tx) => {
+      let first = true
+      const swapping = new Proxy(tx, {
+        get(target, name) {
+          const value: unknown = Reflect.get(target, name, target)
+
+          if (name !== 'execute' || typeof value !== 'function') {
+            return typeof value === 'function' ? value.bind(target) : value
+          }
+
+          return async (...given: unknown[]) => {
+            const answer: unknown = await value.apply(target, given)
+
+            if (first) {
+              first = false
+              await admin.query(
+                `with gone as (delete from supplier_article_metals where supplier_article_id = $2)
+                   insert into supplier_article_metals
+                     (tenant_id, supplier_article_id, metal, base_euros, grams_per_thousand)
+                     values ($1, $2, 'silver', 0, 1000)`,
+                [north.id, link],
+              )
+            }
+
+            return answer
+          }
+        },
+      })
+
+      return articleMetalsOn(swapping, [contactor], '2021-06-01')
+    })
+
+    expect(swapped.get(contactor)?.metals).toHaveLength(1)
+
+    // Base and weight entered by hand go before the table.
+    await send('put', `/articles/${contactor}/suppliers/${link}/metals`, {
+      metals: [{ metal: 'silver', baseEuros: 0, gramsPerThousand: 1_000 }],
+    })
+    // 152.000 € for 100 kg, 1 kg in 1000 pieces: 1 g, 1,52 € a piece.
+    expect(await lineCents('1003', '2021-06-01')).toBe(45_152)
+
+    // Bounds for 100 kg and amounts for 100 pieces: at 1.500 € for 100 kg it
+    // is 5,00 €, 5 cents a piece.
+    await admin.query(
+      `insert into supplier_article_metal_scales
+         (tenant_id, supplier_article_id, metal, kilograms, per, from_euros, to_euros, cents)
+         values ($1, $2, 'brass', 100, 100, 1000, 2000, 500)`,
+      [north.id, link],
+    )
+    await send('post', `/suppliers/${wholesaler}/metal-prices`, {
+      metal: 'brass',
+      validFrom: '2021-01-01',
+      priceCents: 150_000,
+    })
+    expect(await lineCents('1003', '2021-06-01')).toBe(45_157)
   })
 
   it('names the surcharge beside the purchase price, for the office only', async () => {

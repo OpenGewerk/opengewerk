@@ -60,3 +60,50 @@ export interface Copper {
 
 /** The largest copper figures a catalogue writes, seven digits each. */
 export const copperLimits = { baseEuros: 9_999_999, gramsPerThousand: 999_999_900 } as const
+
+/**
+ * A metal as a surcharge table of DATANORM states it (#798): for a metal price
+ * from one bound to below the next, an amount that comes on for the article's
+ * price unit. The bounds are prices in euros for 100 kg or for 1 kg, as the
+ * table writes them; the steps follow each other from the lowest on.
+ */
+export interface MetalScale {
+  /** The mass the bounds are prices for. */
+  readonly kilograms: 1 | 100
+  /** The units of the article an amount is for: its price unit. */
+  readonly per: PriceBase
+  readonly steps: readonly ScaleStep[]
+}
+
+/** One line of a surcharge table: from a metal price, to below another one, an amount in cents. */
+export interface ScaleStep {
+  readonly fromEuros: number
+  readonly toEuros: number
+  readonly cents: number
+}
+
+/** What a catalogue states of a metal: its base and weight, or a surcharge table. */
+export type MetalContent = Copper | MetalScale
+
+/** The largest figures of a surcharge table: six digits for a bound, seven for an amount. */
+export const scaleLimits = { euros: 999_999, cents: 9_999_999 } as const
+
+/** Whether a metal is stated as a surcharge table. */
+export function isScale(content: MetalContent): content is MetalScale {
+  return 'steps' in content
+}
+
+/**
+ * The step of a table a metal price falls into, in cents for 100 kg, or null
+ * where it lies below the first or from the last bound on. A price on a bound
+ * belongs to the step that begins there.
+ */
+export function stepOf(scale: MetalScale, centsPerHundredKg: number): ScaleStep | null {
+  // Euros for `kilograms` kg are the price times kilograms over 10,000, compared without a fraction.
+  const price = centsPerHundredKg * scale.kilograms
+
+  return (
+    scale.steps.find((step) => step.fromEuros * 10_000 <= price && price < step.toEuros * 10_000) ??
+    null
+  )
+}

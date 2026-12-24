@@ -1359,6 +1359,13 @@ const crossings: readonly {
       sql`insert into supplier_article_metals (tenant_id, supplier_article_id, metal, base_euros, grams_per_thousand)
             values (${own.tenant}, ${other.supplierArticle}, 'copper', 150, 43200)`,
   },
+  {
+    // A line of a supplier's surcharge table (#798), like the metal beside it.
+    key: 'supplier_article_metal_scales_link_in_tenant',
+    write: (own, other) =>
+      sql`insert into supplier_article_metal_scales (tenant_id, supplier_article_id, metal, kilograms, per, from_euros, to_euros, cents)
+            values (${own.tenant}, ${other.supplierArticle}, 'silver', 1, 1, 1500, 1550, 1327)`,
+  },
   // A report names the store its material comes from (#298). A new one, since
   // only a report may name a store and the document planted here is none.
   {

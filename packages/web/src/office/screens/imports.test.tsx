@@ -509,7 +509,7 @@ describe('the preview of an import', () => {
     ).toBeTruthy()
     expect(
       screen.getByText(
-        'Kupfer bei 96, Silber bei 104 und Messing bei 31 Artikeln. Eine Staffel aus den Z-Sätzen wird noch nicht übernommen.',
+        'Kupfer bei 96, Silber bei 104 und Messing bei 31 Artikeln. Eine Staffel in Prozent oder eine, die sich nicht lesen lässt, wird noch nicht übernommen.',
       ),
     ).toBeTruthy()
     expect(screen.getByText('„Rol“ bei 2 Artikeln; sie kommen in Stück.')).toBeTruthy()

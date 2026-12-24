@@ -1,6 +1,12 @@
 import type { Id, IsoDate, Metal, TenantOwned } from '@opengewerk/platform-domain'
 
-import { copperLimits, priceCentsMax, type SupplierArticleId } from './article.js'
+import {
+  copperLimits,
+  type MetalScale,
+  priceCentsMax,
+  stepOf,
+  type SupplierArticleId,
+} from './article.js'
 import type { PriceBase } from './document-line.js'
 import type { SupplierId } from './supplier.js'
 
@@ -76,13 +82,25 @@ export function metalPriceProblem(cents: unknown): string | null {
   return null
 }
 
-/** One metal of an article with the price that applies to it, or none. */
-export interface PricedMetal {
+/** One metal of an article with the price that applies to it: by base and weight, or by a table. */
+export type PricedMetal = WeighedMetal | ScaledMetal
+
+/** A metal by its base and weight, with the price that applies to it, or none. */
+export interface WeighedMetal {
   readonly metal: Metal
   readonly baseEuros: number
   readonly gramsPerThousand: number
   /** The supplier's price for 100 kg on the day, null where none was entered by then. */
   readonly centsPerHundredKg: number | null
+  readonly scale?: undefined
+}
+
+/** A metal by the supplier's surcharge table (#798), with the price that applies to it, or none. */
+export interface ScaledMetal {
+  readonly metal: Metal
+  /** The supplier's price for 100 kg on the day, null where none was entered by then. */
+  readonly centsPerHundredKg: number | null
+  readonly scale: MetalScale
 }
 
 /**
@@ -90,12 +108,15 @@ export interface PricedMetal {
  * cent up: for each metal what the price on the day lies above the base, for
  * its weight, together. A metal without a price adds nothing, nor does one
  * whose price lies below the base: the purchase price already holds the base,
- * and the surcharge never takes anything off it. With a markup the
+ * and the surcharge never takes anything off it. A metal by a table adds the
+ * amount of the step its price falls into, for the units the table is for
+ * (#798); a price outside the table adds nothing. With a markup the
  * surcharge is marked up before it is rounded.
  *
  * In whole numbers: a price over the base in cents for 100 kg (100,000 g),
- * times grams for 1000 units, is a price for 10^8 units. BigInt, because the
- * largest product of the limits is far beyond 2^53.
+ * times grams for 1000 units, is a price for 10^8 units, and so is an amount
+ * for a table's units times 10^8 over them. BigInt, because the largest
+ * product of the limits is far beyond 2^53.
  */
 export function metalSurchargeCents(
   priced: readonly PricedMetal[],
@@ -106,6 +127,13 @@ export function metalSurchargeCents(
 
   for (const metal of priced) {
     if (metal.centsPerHundredKg === null) {
+      continue
+    }
+
+    if (metal.scale !== undefined) {
+      const step = stepOf(metal.scale, metal.centsPerHundredKg)
+
+      above += BigInt(step?.cents ?? 0) * BigInt(100_000_000 / metal.scale.per)
       continue
     }
 

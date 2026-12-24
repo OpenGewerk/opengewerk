@@ -364,6 +364,8 @@ describe('the tables', () => {
       name === 'selling_price_runs' ||
       // The metal of an article and a supplier's metal prices (#462), like a purchase price.
       name === 'supplier_article_metals' ||
+      // A supplier's surcharge table (#798), like the metal beside it.
+      name === 'supplier_article_metal_scales' ||
       name === 'supplier_metal_prices' ||
       // The search over the catalogue (#461), which no device asks: one
       // without a network searches what it holds.
