@@ -292,6 +292,46 @@ describe('the tax adviser', () => {
     await call('put', `/inquiries/${String(id)}/closed`, 204, colleague)
   })
 
+  it('and the business each close what their side asked, whoever of it did', async () => {
+    const asks = async (who: string) =>
+      String(
+        (
+          await call('post', '/inquiries', 201, who, {
+            subject: 'document',
+            id: invoice.id,
+            body: '?',
+          })
+        )['id'],
+      )
+    const seen = async (id: string, who: string) =>
+      (await list('/inquiries', who)).find((each) => each['id'] === id)
+    const works = (roles: string) =>
+      admin.query(`update memberships set roles = $1 where tenant_id = $2 and user_id = 'kurt'`, [
+        roles,
+        north.id,
+      ])
+
+    // Of the business: an answer of a colleague is one, and still the colleague closes it.
+    const ours = await asks(office)
+
+    expect(await seen(ours, owner)).toMatchObject({ mine: false, closable: true })
+    expect(await seen(ours, adviser)).toMatchObject({ mine: false, closable: false })
+    await call('put', `/inquiries/${ours}/closed`, 422, adviser)
+    await call('put', `/inquiries/${ours}/closed`, 204, owner)
+
+    // Of the firm, and whoever asked works for the business by now: its question went with them.
+    const theirs = await asks(colleague)
+
+    try {
+      await works('{bookkeeping}')
+      expect(await seen(theirs, adviser)).toMatchObject({ mine: false, closable: false })
+      expect(await seen(theirs, office)).toMatchObject({ mine: false, closable: true })
+      await call('put', `/inquiries/${theirs}/closed`, 204, office)
+    } finally {
+      await works('{tax_adviser}')
+    }
+  })
+
   it('sees the whole of a final invoice, also where progress invoices are taken off', async () => {
     const billed = (cents: number) =>
       admin.query(

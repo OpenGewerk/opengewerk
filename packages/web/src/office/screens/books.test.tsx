@@ -48,6 +48,7 @@ const question = (change: Partial<Inquiry> = {}): Inquiry => ({
   askedBy: 'Karla Kanzlei',
   askedAt: '2026-11-05T09:00:00.000Z',
   mine: false,
+  closable: false,
   answers: [],
   ...change,
 })
@@ -103,7 +104,7 @@ beforeEach(() => {
   answers = new Map<string, unknown>([
     ['/books/documents?page=0', { documents: [invoice], more: false }],
     ['/books/documents/d-1', invoice],
-    ['/inquiries?about=d-1', [question({ mine: true })]],
+    ['/inquiries?about=d-1', [question({ mine: true, closable: true })]],
     ['/inquiries?show=open', [question()]],
   ])
   signedInAs('tax_adviser')
@@ -198,6 +199,44 @@ describe('the documents of the tax adviser', () => {
     expect(screen.queryByLabelText('Neue Rückfrage')).toBeNull()
   })
 
+  it('take no word to a question while it is being closed, and close none while one is sent', async () => {
+    const waiting: (() => void)[] = []
+    const answered = globalThis.fetch
+
+    vi.stubGlobal('fetch', async (path: string, init?: RequestInit) => {
+      if (init?.method !== undefined) {
+        await new Promise<void>((done) => {
+          waiting.push(done)
+        })
+      }
+
+      return answered(path, init)
+    })
+    open('/belege/d-1')
+
+    const close = await screen.findByRole<HTMLButtonElement>('button', {
+      name: 'Als erledigt abschließen',
+    })
+    const send = screen.getByRole<HTMLButtonElement>('button', { name: 'Nachtrag senden' })
+
+    await userEvent.type(screen.getByLabelText('Nachtrag'), 'Und die Anfahrt?')
+    await userEvent.click(send)
+    expect(close.disabled).toBe(true)
+    waiting.shift()?.()
+    await waitFor(() => {
+      expect(close.disabled).toBe(false)
+    })
+    await userEvent.click(close)
+    expect(send.disabled).toBe(true)
+    waiting.shift()?.()
+    await waitFor(() => {
+      expect(sent.map(({ path }) => path)).toEqual([
+        '/inquiries/q-1/answers',
+        '/inquiries/q-1/closed',
+      ])
+    })
+  })
+
   it('let whoever asked close a question', async () => {
     open('/belege/d-1')
     await userEvent.click(await screen.findByRole('button', { name: 'Als erledigt abschließen' }))
@@ -227,6 +266,16 @@ describe('the questions in the office', () => {
         { method: 'POST', path: '/inquiries/q-1/answers', body: { body: 'Ein Zählerschrank.' } },
       ])
     })
+  })
+})
+
+describe('a question of a colleague in the office', () => {
+  it('is answered like any other, and closed for them', async () => {
+    signedInAs('office')
+    answers.set('/inquiries?show=open', [question({ askedBy: 'Britta Büro', closable: true })])
+    open('/rueckfragen')
+    expect(await screen.findByLabelText('Antwort')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Als erledigt abschließen' })).toBeTruthy()
   })
 })
 

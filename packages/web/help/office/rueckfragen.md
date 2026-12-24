@@ -6,7 +6,7 @@ Hier stehen Fragen zu Belegen und die Antworten darauf, zum Beispiel von der Ste
 
 1. Auf die Nummer klicken, um den Beleg zu sehen, um den es geht.
 2. Unter „Antwort“ schreiben und auf „Antworten“ klicken. Die Frage steht danach auf „Beantwortet“.
-3. Wer gefragt hat, schließt die Frage mit „Als erledigt abschließen“, bei der Kanzlei auch eine Kollegin. Fehlt noch etwas, öffnet ein Nachtrag sie wieder.
+3. Die Seite, die gefragt hat, schließt die Frage mit „Als erledigt abschließen“: die Kanzlei ihre Fragen, der Betrieb seine, auch für eine Kollegin. Fehlt noch etwas, öffnet ein Nachtrag sie wieder.
 
 ## Gut zu wissen
 

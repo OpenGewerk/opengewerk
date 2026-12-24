@@ -163,6 +163,15 @@ function sameSide(firm: ReadonlySet<string>, one: string, other: string): boolea
   return one === other || (firm.has(one) && firm.has(other))
 }
 
+/**
+ * Whether this person closes the question of that one: the firm its own, the
+ * business its own. Wider than `sameSide`, so that no question stays open for
+ * good once whoever asked it is away, or works for the other side by now.
+ */
+function closes(firm: ReadonlySet<string>, who: string, askedBy: string): boolean {
+  return firm.has(who) === firm.has(askedBy)
+}
+
 export interface InquiryView {
   readonly id: string
   readonly subject: InquirySubject
@@ -173,8 +182,10 @@ export interface InquiryView {
   readonly state: InquiryState
   readonly askedBy: string
   readonly askedAt: string
-  /** Whether the side of the reader asked it, which alone closes it. */
+  /** Whether the reader asked it, or somebody of the same firm: what they write adds to it. */
   readonly mine: boolean
+  /** Whether the reader may close it: somebody of the side that asked. */
+  readonly closable: boolean
   readonly answers: readonly {
     readonly id: string
     readonly body: string
@@ -243,10 +254,22 @@ export async function inquiriesOf(
           .orderBy(asc(inquiryAnswers.createdAt), asc(inquiryAnswers.id))
 
   const firm = rows.length === 0 ? new Set<string>() : await firmOf(tx, reader.tenantId)
+  const answersTo = new Map<string, (typeof answers)[number][]>()
+
+  for (const answer of answers) {
+    const before = answersTo.get(answer.inquiryId)
+
+    if (before === undefined) {
+      answersTo.set(answer.inquiryId, [answer])
+    } else {
+      before.push(answer)
+    }
+  }
 
   return rows.map((row) => ({
     id: row.id,
     mine: sameSide(firm, row.askedBy, reader.userId),
+    closable: closes(firm, reader.userId, row.askedBy),
     subject: row.documentId === null ? 'incoming_invoice' : 'document',
     subjectId: row.documentId ?? row.incomingInvoiceId ?? '',
     about:
@@ -257,14 +280,12 @@ export async function inquiriesOf(
     state: row.state,
     askedBy: row.askedBy,
     askedAt: row.askedAt.toISOString(),
-    answers: answers
-      .filter((answer) => answer.inquiryId === row.id)
-      .map((answer) => ({
-        id: answer.id,
-        body: answer.body,
-        writtenBy: answer.createdBy,
-        writtenAt: answer.createdAt.toISOString(),
-      })),
+    answers: (answersTo.get(row.id) ?? []).map((answer) => ({
+      id: answer.id,
+      body: answer.body,
+      writtenBy: answer.createdBy,
+      writtenAt: answer.createdAt.toISOString(),
+    })),
   }))
 }
 
@@ -403,8 +424,8 @@ export async function answer(
 export async function closeInquiry(tx: TenantTransaction, who: Writer, id: string): Promise<void> {
   const inquiry = await held(tx, id)
 
-  if (!sameSide(await firmOf(tx, who.tenantId), inquiry.createdBy, who.userId)) {
-    throw new BooksRefused('Erledigt meldet eine Rückfrage, wer sie gestellt hat.')
+  if (!closes(await firmOf(tx, who.tenantId), who.userId, inquiry.createdBy)) {
+    throw new BooksRefused('Erledigt meldet eine Rückfrage die Seite, die sie gestellt hat.')
   }
 
   if (inquiry.problem !== null) {

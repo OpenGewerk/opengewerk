@@ -30,8 +30,10 @@ export interface Inquiry {
   readonly state: InquiryState
   readonly askedBy: string
   readonly askedAt: string
-  /** Whether the side of the person signed in asked it, which alone closes it. */
+  /** Whether the person signed in asked it, or somebody of the same firm. */
   readonly mine: boolean
+  /** Whether they may close it: somebody of the side that asked. */
+  readonly closable: boolean
   readonly answers: readonly {
     readonly id: string
     readonly body: string

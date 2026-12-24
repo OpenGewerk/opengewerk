@@ -64,14 +64,18 @@ function useWriting() {
 function Writing({
   label,
   action,
+  held = false,
   onWrite,
 }: {
   readonly label: string
   readonly action: string
+  /** Whether nothing is sent just now, as something else about the question is on its way. */
+  readonly held?: boolean
   readonly onWrite: (body: string) => Promise<unknown>
 }) {
   const [body, setBody] = useState('')
-  const { problem, setProblem, busy, write } = useWriting()
+  const { problem, setProblem, busy: sending, write } = useWriting()
+  const busy = sending || held
 
   function submit(event: FormEvent) {
     event.preventDefault()
@@ -114,6 +118,9 @@ function Writing({
 
 function One({ inquiry, linked }: { readonly inquiry: Inquiry; readonly linked: boolean }) {
   const { problem, busy, write } = useWriting()
+  // Closed while an addition is on its way, the question would refuse it, and
+  // the form with its text would be gone: one after the other, then.
+  const [adding, setAdding] = useState(false)
 
   return (
     <article
@@ -150,13 +157,20 @@ function One({ inquiry, linked }: { readonly inquiry: Inquiry; readonly linked: 
           <Writing
             label={inquiry.mine ? 'Nachtrag' : 'Antwort'}
             action={inquiry.mine ? 'Nachtrag senden' : 'Antworten'}
-            onWrite={(body) => answerInquiry(inquiry.id, body)}
+            held={busy}
+            onWrite={(body) => {
+              setAdding(true)
+
+              return answerInquiry(inquiry.id, body).finally(() => {
+                setAdding(false)
+              })
+            }}
           />
-          {inquiry.mine ? (
+          {inquiry.closable ? (
             <div>
               <Button
                 size="small"
-                disabled={busy}
+                disabled={busy || adding}
                 onClick={() => {
                   void write(() => closeInquiry(inquiry.id))
                 }}

@@ -940,7 +940,8 @@ describe('money that came in', () => {
     }
 
     // A page has fifty of them and reckons them in one go, while the server answers nobody.
-  }, 2_000)
+    // It once took thirteen seconds. The limit leaves room for a runner busy with others.
+  }, 10_000)
 
   it('takes all that is open of a name less the discount, too', () => {
     const discount = (amountCents: number) => ({
