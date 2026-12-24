@@ -264,13 +264,18 @@ describe('the tax adviser', () => {
   it('sees every open question, and of all there ever were the newest', async () => {
     await admin.query(
       `begin; set local app.user_id = 'kanzlei';
-       insert into inquiries (tenant_id, document_id, body, created_by)
-         select '${north.id}', '${invoice.id}', 'Frage ' || n, 'kanzlei' from generate_series(1, 201) as n;
+       insert into inquiries (tenant_id, document_id, body, created_by, created_at)
+         select '${north.id}', '${invoice.id}', 'Frage ' || n, 'kanzlei', now() - (201 - n) * interval '1 minute'
+           from generate_series(1, 201) as n;
        commit;`,
     )
-    expect(await list('/inquiries', adviser)).toHaveLength(201)
-    expect(await list(`/inquiries?about=${invoice.id}`, adviser)).toHaveLength(201)
-    expect(await list('/inquiries?show=all', adviser)).toHaveLength(200)
+
+    const newest = Array.from({ length: 201 }, (_, at) => `Frage ${String(201 - at)}`)
+    const bodies = async (path: string) => (await list(path, adviser)).map(({ body }) => body)
+
+    expect(await bodies('/inquiries')).toEqual(newest)
+    expect(await bodies(`/inquiries?about=${invoice.id}`)).toEqual(newest)
+    expect(await bodies('/inquiries?show=all')).toEqual(newest.slice(0, 200))
   })
 
   it('is one side of a question with everybody of the firm', async () => {
