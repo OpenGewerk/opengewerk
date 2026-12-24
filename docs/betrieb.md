@@ -1013,11 +1013,24 @@ Archiv nicht mit dazu.
 docker compose -f docker/compose.yaml --profile backup run --rm --no-deps backup age-keygen
 ```
 
-Die Zeile mit `age1…` ist der öffentliche Schlüssel und gehört als
-`BACKUP_AGE_RECIPIENT` in die `.env`. Die Zeile mit `AGE-SECRET-KEY-…` gehört
-woanders hin, nicht auf diese Maschine: ein Schlüssel, der neben dem Archiv
-liegt, schützt vor nichts. Zum Zurückspielen wird er für genau diesen einen
-Lauf hineingereicht, wie unter „Zurückspielen“ gezeigt.
+Was hinter `public key:` steht und mit `age1…` beginnt, ist der öffentliche
+Schlüssel und gehört als `BACKUP_AGE_RECIPIENT` in die `.env`. Er ist rund 2.000
+Zeichen lang und muss vollständig in eine Zeile. Die Zeile mit
+`AGE-SECRET-KEY-…` gehört woanders hin, nicht auf diese Maschine: ein Schlüssel,
+der neben dem Archiv liegt, schützt vor nichts. Zum Zurückspielen wird er für
+genau diesen einen Lauf hineingereicht, wie unter „Zurückspielen“ gezeigt.
+
+Schlüssel aus einer früheren Fassung sind kürzer (rund 60 Zeichen) und gelten
+weiter. Bei jeder Sicherung mit einem solchen und bei jedem Zurückspielen steht
+jetzt eine englische Warnung von age im Protokoll: Was damit verschlüsselt ist, könnte ein künftiger
+Quantencomputer lesen. Die neuen Schlüssel sind dagegen gebaut. Zum Umsteigen
+legt man mit dem Befehl oben ein neues Paar an, trägt den öffentlichen Schlüssel
+in die `.env` ein und führt `sh docker/start.sh` aus. Bis dahin verschlüsselt die
+nächtliche Sicherung weiter mit dem alten. Steht `BACKUP_AGE_RECIPIENT` auch in der
+Umgebung der Shell, gilt dieser Wert vor der `.env`; dann vor dem Start
+`unset BACKUP_AGE_RECIPIENT` ausführen. Der alte private Schlüssel wird noch
+gebraucht, solange es Archive gibt, die mit ihm verschlüsselt sind. Wer ein Archiv
+ohne OpenGewerk öffnen will, braucht für die neuen Schlüssel age ab Fassung 1.3.
 
 Ohne gesetzten Empfänger läuft die Sicherung trotzdem, gibt aber eine Warnung
 aus. Sie enthält Kundendaten, Belege und das Audit-Log.

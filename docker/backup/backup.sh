@@ -399,6 +399,13 @@ echo "  Nachträge im Dateispeicher werden gesichert."
 # lays them out; a hash under any other folders is no stored file.
 layout='^\./\([0-9a-f][0-9a-f]\)/\([0-9a-f][0-9a-f]\)/\1\2[0-9a-f]\{60\}$'
 
+# Ends the backup at a name with a line break, in either part.
+broken_name() {
+	echo "  Im Dateispeicher steht ein Name über mehrere Zeilen, den der Speicher nie anlegt;" >&2
+	echo "  die Sicherung bricht ab." >&2
+	exit 1
+}
+
 # grep says 1 when no line fits, which here is an empty list and no error.
 names_of() {
 	grep "$layout" "$1" || [ $? -eq 1 ]
@@ -410,32 +417,36 @@ names_of() {
 # its last word: a file named "./Import ./ab/cd/<hash>" is not that hash. Cut
 # from the line as it is, column by column, and not by setting the columns,
 # which would build the line anew and take a blank at the end of the name.
-tar --list --verbose --file "${work}/storage.tar" |
-	awk '$1 ~ /^-/ { name = $0; for (i = 1; i <= 5; i++) sub(/^[^ ]+ +/, "", name); print name }' \
-		>"${work}/storage.names"
-# Every entry of the first part on a line of its own: a name with a line
-# break could let a part of it pass for an entry in the listing above. tar
-# lists every name of the first part starting with "./", so a line that does
-# not is the rest of one, and the only kind of rest that could pass for an
-# entry there, which starts with the type of a file. The store never makes
-# such a name; the backup stops instead of guessing. A rest that starts with
-# "./" passes for no entry in the listing (no type in front), so it is let be.
-odd_lines=$(tar --list --file "${work}/storage.tar" | grep -cv '^\./' || true)
-if [ "$odd_lines" != 0 ]; then
-	echo "  Im Dateispeicher steht ein Name über mehrere Zeilen, den der Speicher nie anlegt;" >&2
+tar --list --verbose --file "${work}/storage.tar" >"${work}/storage.listing"
+tar --list --file "${work}/storage.tar" >"${work}/storage.entries"
+awk '$1 ~ /^-/ { name = $0; for (i = 1; i <= 5; i++) sub(/^[^ ]+ +/, "", name); print name }' \
+	"${work}/storage.listing" >"${work}/storage.names"
+# Nothing in the store but files and folders. A link, a pipe or any other kind
+# of entry is nothing FileStore makes, and the target of a link stands only in
+# the verbose listing, where a line break in it could pass for an entry. A line
+# there that starts with neither the type of a file or a folder nor with "./"
+# stops the backup; it may as well be the rest of a name with a line break.
+odd_kinds=$(grep -Ecv '^([-d]|\./)' "${work}/storage.listing" || true)
+if [ "$odd_kinds" != 0 ]; then
+	echo "  Im Dateispeicher liegt etwas, das weder Datei noch Ordner ist, etwa ein Link," >&2
+	echo "  oder etwas mit einem Zeilenumbruch im Namen; der Speicher legt so etwas nie an," >&2
 	echo "  die Sicherung bricht ab." >&2
 	exit 1
 fi
-# And nothing in the store but files and folders. A link, a pipe or any other
-# kind of entry is nothing FileStore makes, and the target of a link stands
-# only in the verbose listing, where a line break in it could pass for an
-# entry as well. A line there that starts with neither the type of a file or
-# a folder nor with "./" (the rest of a name, see above) stops the backup.
-odd_kinds=$(tar --list --verbose --file "${work}/storage.tar" | grep -Ecv '^([-d]|\./)' || true)
-if [ "$odd_kinds" != 0 ]; then
-	echo "  Im Dateispeicher liegt etwas, das weder Datei noch Ordner ist, etwa ein Link;" >&2
-	echo "  der Speicher legt so etwas nie an, die Sicherung bricht ab." >&2
-	exit 1
+# And every entry on a line of its own. With a line break in a name, its first
+# line or its rest could pass for another entry in the listing above, and the
+# file really stored under that name would count as held. The store never makes
+# such a name; the backup stops instead of guessing. The names alone come from
+# BusyBox 1.38 on with a ? for the line break, one line for each entry, while
+# the listing breaks the line: with any line break it is the longer of the two.
+# An older one breaks the line in both, and there a rest that does not start
+# with "./" tells.
+odd_lines=$(grep -cv '^\./' "${work}/storage.entries" || true)
+# Counted before they are compared, so a count that fails ends the backup.
+listing_lines=$(wc -l <"${work}/storage.listing")
+entry_lines=$(wc -l <"${work}/storage.entries")
+if [ "$odd_lines" != 0 ] || [ "$listing_lines" -ne "$entry_lines" ]; then
+	broken_name
 fi
 names_of "${work}/storage.names" | sort >"${work}/storage.first"
 
@@ -444,11 +455,20 @@ names_of "${work}/storage.names" | sort >"${work}/storage.first"
 # within the twelve hours like tar.
 left=$(time_left) || exit 1
 status=0
-(cd "$STORAGE_PATH" && timeout "$left" find . -type f) >"${work}/storage.now" 2>"${work}/storage-late.err" ||
-	status=$?
+(cd "$STORAGE_PATH" && timeout "$left" find . -type f -print0) >"${work}/storage.found" \
+	2>"${work}/storage-late.err" || status=$?
 out_of_time "$status"
 if [ "$status" -ne 0 ]; then
 	only_vanished "${work}/storage-late.err" || exit 1
+fi
+# As above, for a name with a line break that came since the first part was
+# read: find ends each name with a NUL, which none can hold, so there are as
+# many of them as lines unless a name breaks one.
+tr '\000' '\n' <"${work}/storage.found" >"${work}/storage.now"
+now_lines=$(wc -l <"${work}/storage.now")
+now_names=$(tr -cd '\000' <"${work}/storage.found" | wc -c)
+if [ "$now_lines" -ne "$now_names" ]; then
+	broken_name
 fi
 names_of "${work}/storage.now" | sort | comm -13 "${work}/storage.first" - >"${work}/storage-late.list"
 
@@ -494,8 +514,11 @@ tar --create --file "${work}/storage-late.tar" --directory "${work}/storage-late
 
 # What the archive holds, counted from its two parts and not from the store,
 # which goes on changing: a .part renamed while find walked it would end the
-# backup here.
-storage_files=$(($(wc -l <"${work}/storage.first") + $(find "${work}/storage-late" -type f | wc -l)))
+# backup here. Each count by itself first: within the sum a failed one would
+# pass for nothing.
+first_files=$(wc -l <"${work}/storage.first")
+late_files=$(find "${work}/storage-late" -type f | wc -l)
+storage_files=$((first_files + late_files))
 
 # The store is read. Did that take half the grace of the sweep or more, the
 # second part may lack a file the sweep took meanwhile; this backup stops.
@@ -507,7 +530,8 @@ if [ $((read_done - started)) -ge 43200 ]; then
 	exit 1
 fi
 rm -rf "${work}/storage-late" "${work}/storage-late.files" "${work}/storage-late.list" \
-	"${work}/storage-late.err" "${work}/storage.names" "${work}/storage.first" "${work}/storage.now" \
+	"${work}/storage-late.err" "${work}/storage.listing" "${work}/storage.entries" \
+	"${work}/storage.names" "${work}/storage.first" "${work}/storage.found" "${work}/storage.now" \
 	"${work}/vanished.patterns"
 
 # --- 5. The manifest -------------------------------------------------------
