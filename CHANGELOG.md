@@ -599,6 +599,17 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   unterschrieben (#1374). Ein Satz sagt es und schickt zurück ins Protokoll. Warum: Der Schritt zeigt keine Antworten,
   und die Unterschrift galt für einen Stand, den dort niemand gesehen hatte. Ein halb getippter Tag aus einer früheren
   Fassung steht jetzt unter dem, was vor der Unterschrift fehlt.
+- Haben zwei dieselbe Antwort eines Prüfprotokolls geändert, zeigt die Karte unter „Konflikte“ diese Antwort mit Name,
+  Stromkreis und Einheit statt zweier Rohtexte. „Fassung vom Gerät übernehmen“ setzt nur noch die Antworten, die auf
+  der Karte stehen; ein unterschriebenes Protokoll geht hinein, wie es unterschrieben wurde (#1367). Warum: Der Knopf
+  schrieb alle Antworten, und was andere seit dem Konflikt eingetragen hatten, war danach weg.
+- Eine Karte unter „Konflikte“ nennt jetzt auch, was mit dem Strittigen zurückgehalten wird. Ein Prüfprotokoll, zu dem
+  ein Konflikt offen ist, sagt es im Büro und auf der Baustelle und führt zur Entscheidung (#1367). Warum: Mit „Stand
+  im System behalten“ ging der Rest der Änderung verloren, ohne dass es jemand las, und nach der Unterschrift lässt
+  sich die Fassung vom Gerät nicht mehr übernehmen.
+- Die eigenen Angaben eines Berichts nehmen auf der Baustelle auf, was ein anderer inzwischen eingetragen hat (#1369).
+  Warum: Wer den Bericht offen hatte und eine Angabe eintrug, schrieb die anderen so zurück, wie sie beim Öffnen
+  standen.
 - Endet eine Terminserie an einem Tag, den es nicht gibt, lehnt der Server sie jetzt ab, und in der Plantafel ist dieser
   Tag ein Pflichtfeld (#1363). Warum: Aus dem 30. Februar wurde still der 1. März, ein 13. Monat gab einen Fehler 500,
   und bei leerem Feld tat „Speichern“ nichts, ohne es zu sagen.

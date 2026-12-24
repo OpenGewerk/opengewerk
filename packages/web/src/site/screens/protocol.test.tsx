@@ -1024,6 +1024,81 @@ describe('a test protocol on site (#79)', () => {
   })
 })
 
+describe('a protocol with a conflict nobody has decided (#1367)', () => {
+  const waits = /^Für dieses Protokoll wart/
+  const lost = 'Nach der Unterschrift lässt sich die Fassung vom Gerät nicht mehr übernehmen.'
+  const about = (recordId: string, id = `k-${recordId}`) => ({
+    id,
+    entity: 'form_records',
+    recordId,
+    reason: 'changed_elsewhere',
+    fields: ['values'],
+    wanted: {},
+    seen: {},
+    found: {},
+    recordedAt: '2026-09-25T07:30:00.000Z',
+  })
+  const open = async (status: string, ...conflicts: readonly object[]) => {
+    server.put('form_records', {
+      id: 'p-open',
+      definitionKey: 'vde-0100-600',
+      definitionVersion: 4,
+      installationId: 'i-1',
+      jobId: 'j-1',
+      performedOn: '2026-09-25',
+      status,
+      values: JSON.stringify({ tester: 'Paul Prüfer' }),
+    })
+    server.conflicts = () => Promise.resolve(conflicts as never)
+
+    const { client } = await mount('/auftraege/j-1/pruefprotokolle/p-open')
+
+    await screen.findByRole('heading', { level: 1, name: 'Prüfprotokoll' })
+
+    return client
+  }
+
+  it('says so over every step, with the way there, until it is decided', async () => {
+    const client = await open('draft', about('p-open'))
+
+    expect(screen.getByText(waits).textContent).toBe(
+      'Für dieses Protokoll wartet ein Konflikt auf eine Entscheidung.',
+    )
+    expect(screen.getByText(lost)).toBeTruthy()
+    expect(screen.getByRole('link', { name: 'Zum Konflikt' }).getAttribute('href')).toBe(
+      '/konflikte',
+    )
+    await userEvent.setup().click(row('Besichtigen'))
+    await screen.findByLabelText(/^Basisschutz/)
+    expect(screen.getByText(waits)).toBeTruthy()
+
+    server.conflicts = () => Promise.resolve([])
+    await act(() => client.synchronise())
+    expect(screen.queryByText(waits)).toBeNull()
+  })
+
+  it('counts more than one, and not those about anything else', async () => {
+    await open('draft', about('p-open', 'k-1'), about('p-open', 'k-2'), about('p-other'))
+
+    expect(screen.getByText(waits).textContent).toBe(
+      'Für dieses Protokoll warten 2 Konflikte auf eine Entscheidung.',
+    )
+  })
+
+  it('says nothing of a conflict about another protocol', async () => {
+    await open('draft', about('p-other'), { ...about('p-open'), entity: 'documents' })
+
+    expect(screen.queryByText(waits)).toBeNull()
+  })
+
+  it('speaks of the signature only while it is still to come', async () => {
+    await open('signed', about('p-open'))
+
+    expect(screen.getByText(waits)).toBeTruthy()
+    expect(screen.queryByText(lost)).toBeNull()
+  })
+})
+
 describe('the commissioning protocol after VDE-AR-N 4105 on site (#304)', () => {
   const title = 'Inbetriebsetzungsprotokoll nach VDE-AR-N 4105 anlegen'
 

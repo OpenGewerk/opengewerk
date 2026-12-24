@@ -6,13 +6,14 @@ import type {
   OperationReceipt,
   RecordState,
   SyncConflict,
+  SyncValue,
 } from '@opengewerk/platform-domain'
 import { probePolicies } from '@opengewerk/platform-domain/testing'
 import { render, screen, waitFor, within } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import type { InterfaceApplication } from '../application.js'
+import type { InterfaceApplication, TakeApart } from '../application.js'
 import { Shell } from '../components/surface.js'
 import { clockTime, moment } from '../format.js'
 import { SyncNote } from '../office/navigation.js'
@@ -343,6 +344,24 @@ describe('a conflict in the office', () => {
       'Text',
       'Gewicht',
     ])
+  })
+
+  it('shows what is held back with a field that collided, unless the system says the same (opengewerk#1367)', async () => {
+    server.open = [
+      conflict({
+        fields: ['text'],
+        wanted: { text: 'Regal drei leeren', weightGrams: 2500, fragile: true },
+        seen: { text: 'Regal drei prüfen', weightGrams: 2000, fragile: false },
+        found: { text: 'Regal drei umräumen' },
+      }),
+    ]
+    inOffice(await client({ notes: [{ ...note, weightGrams: 2000, fragile: true }] }))
+
+    expect(screen.getAllByRole('rowheader').map((cell) => cell.textContent)).toEqual([
+      'Text',
+      'Gewicht',
+    ])
+    expect(row(/Gewicht/)).toEqual(['2,5 kg', '2 kg', '2 kg'])
   })
 
   it('shows the fields the server names where the device wanted nothing, and no deletion', async () => {
@@ -901,6 +920,148 @@ describe('the other way out of a conflict', () => {
       'Stand',
       'place',
     ])
+  })
+})
+
+describe('a field that holds many answers at once (opengewerk#1367)', () => {
+  /** A label that lists what lies on a shelf, "Farbe: rot; Größe: 3". */
+  const read = (value: SyncValue | undefined) =>
+    Object.fromEntries(
+      (typeof value === 'string' ? value : '')
+        .split('; ')
+        .filter(Boolean)
+        .map((part) => part.split(': ') as [string, string]),
+    )
+  const listed = (answers: Record<string, string>) =>
+    Object.entries(answers)
+      .map((pair) => pair.join(': '))
+      .join('; ')
+
+  /** Every answer the device changed, over what is there by now. */
+  const apart: TakeApart = (_client, asked, _record, found) => {
+    const [wanted, seen, theirs] = [
+      read(asked.wanted['text']),
+      read(asked.seen['text']),
+      read(found),
+    ]
+    const mine = Object.keys(wanted).filter((key) => wanted[key] !== seen[key])
+    const taken = { ...theirs, ...Object.fromEntries(mine.map((key) => [key, wanted[key] ?? ''])) }
+
+    return {
+      answers: Object.keys(taken)
+        .filter((key) => taken[key] !== theirs[key])
+        .map((key) => ({
+          key,
+          label: key,
+          wanted: taken[key] ?? 'fehlt',
+          seen: seen[key] ?? 'fehlt',
+          found: theirs[key] ?? 'fehlt',
+        })),
+      taken: listed(taken),
+    }
+  }
+
+  const listing = (load: () => Promise<TakeApart>) =>
+    probeApplication({
+      records: {
+        ...probeRecords,
+        manyInOne: { notes: { field: 'text', along: ['weightGrams'], load } },
+      },
+    })
+
+  const clashing = conflict({
+    wanted: { text: 'Farbe: rot; Größe: 3; Ort: hier', weightGrams: 5 },
+    seen: { text: 'Farbe: blau; Größe: 3; Ort: hier', weightGrams: 4 },
+    found: { text: 'Farbe: grün; Größe: 3; Ort: hier' },
+  })
+
+  it('stands on the card as its answers, those alone that the device would change', async () => {
+    server.open = [clashing]
+    inOffice(
+      await client({ notes: [{ ...note, text: 'Farbe: grün; Größe: 3; Ort: hier' }] }),
+      listing(() => Promise.resolve(apart)),
+    )
+
+    await screen.findByRole('row', { name: /^Farbe/ })
+    expect(row(/^Farbe/)).toEqual(['rot', 'grün', 'blau'])
+    // The two others hold the same on both sides, and what only travels along says nothing.
+    expect(screen.getAllByRole('row')).toHaveLength(2)
+  })
+
+  it('takes over the answers of the device and leaves those entered since', async () => {
+    server.open = [clashing]
+    // Another tab or person went on after the conflict: a new size.
+    onSite(
+      await client({ notes: [{ ...note, text: 'Farbe: grün; Größe: 4; Ort: hier' }] }),
+      listing(() => Promise.resolve(apart)),
+    )
+
+    await screen.findByText('Feld: Farbe')
+    // What was put down with the conflict is older than what the server sent last.
+    expect(screen.queryByText('Feld: Größe')).toBeNull()
+    await userEvent
+      .setup()
+      .click(screen.getByRole('button', { name: 'Fassung vom Gerät übernehmen' }))
+    await waitFor(() => {
+      expect(server.operations().at(-1)?.values['text']).toBe('Farbe: rot; Größe: 4; Ort: hier')
+    })
+  })
+
+  it('is not taken over before the answers are to be seen', async () => {
+    let come: (take: TakeApart) => void = () => {}
+    const load = () =>
+      new Promise<TakeApart>((resolve) => {
+        come = resolve
+      })
+
+    server.open = [clashing]
+    inOffice(await client({ notes: [note] }), listing(load))
+
+    const take = screen.getByRole<HTMLButtonElement>('button', {
+      name: 'Fassung vom Gerät übernehmen',
+    })
+
+    expect(screen.getByText('Wird geladen.')).toBeTruthy()
+    expect(take.disabled).toBe(true)
+    expect(
+      screen.getByRole<HTMLButtonElement>('button', { name: 'Stand im System behalten' }).disabled,
+    ).toBe(false)
+
+    come(apart)
+
+    await screen.findByRole('row', { name: /^Farbe/ })
+    expect(take.disabled).toBe(false)
+  })
+
+  it.each([
+    ['office', inOffice],
+    ['site', onSite],
+  ])('says so where the answers could not be loaded, and takes none over (%s)', async (_, show) => {
+    server.open = [clashing]
+    show(
+      await client({ notes: [note] }),
+      listing(() => Promise.reject(new Error('offline'))),
+    )
+
+    expect(
+      await screen.findByText('Die Angaben ließen sich nicht laden. Bitte die Seite neu laden.'),
+    ).toBeTruthy()
+    expect(
+      screen.getByRole<HTMLButtonElement>('button', { name: 'Fassung vom Gerät übernehmen' })
+        .disabled,
+    ).toBe(true)
+  })
+
+  it('says that both sides came to the same', async () => {
+    server.open = [clashing]
+    inOffice(
+      await client({ notes: [{ ...note, text: 'Farbe: rot; Größe: 3; Ort: hier' }] }),
+      listing(() => Promise.resolve(apart)),
+    )
+
+    expect(
+      await screen.findByText('Auf dem Gerät und im System steht inzwischen dasselbe.'),
+    ).toBeTruthy()
   })
 })
 

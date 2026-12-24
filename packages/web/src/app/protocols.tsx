@@ -182,6 +182,28 @@ export function isSigned(record: RecordState): boolean {
   return record['status'] === 'signed'
 }
 
+/**
+ * What a protocol says at its top while the sync holds a conflict about it
+ * that nobody has decided (#1367), null while there is none. It can be signed
+ * all the same: the decision needs a connection, and the cellar has none.
+ */
+export function useConflictNotice(record: RecordState): string | null {
+  const { conflicts } = useSyncStatus()
+  const open = conflicts.filter(
+    (conflict) => conflict.entity === 'form_records' && conflict.recordId === record['id'],
+  ).length
+
+  return open === 0
+    ? null
+    : open === 1
+      ? 'Für dieses Protokoll wartet ein Konflikt auf eine Entscheidung.'
+      : `Für dieses Protokoll warten ${String(open)} Konflikte auf eine Entscheidung.`
+}
+
+/** What a signature decides about such a conflict, for a protocol that is still to be signed. */
+export const signedOverConflict =
+  'Nach der Unterschrift lässt sich die Fassung vom Gerät nicht mehr übernehmen.'
+
 /** The protocols of an installation, or of an appliance of the register (#303), the newest test first. */
 export function useProtocols(
   id: string | undefined,
@@ -921,7 +943,10 @@ export function shownValue(
 }
 
 /** An answer changed elsewhere as well, with what was saved there. */
-function clashText({ block, field, key, theirs }: Clash, photos: readonly PhotoOption[]): string {
+export function clashText(
+  { block, field, key, theirs }: Clash,
+  photos: readonly PhotoOption[],
+): string {
   const label = [block === null ? null : blockHeading(block, 0), field?.label ?? key]
     .filter(Boolean)
     .join(', ')

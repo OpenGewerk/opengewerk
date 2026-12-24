@@ -77,7 +77,7 @@ async function withClient(server: Quiet, rows: Record<string, RecordState[]> = {
     transport: server,
     writer: server,
     deviceId: 'device',
-    entities: ['customers', 'jobs', 'documents', 'document_lines'],
+    entities: ['customers', 'jobs', 'documents', 'document_lines', 'form_records'],
     onSignedOut: () => {},
   })
 
@@ -194,6 +194,65 @@ describe('the conflict screen', () => {
       expect(server.resolved).toEqual(['k-1'])
       expect(server.sent.at(-1)?.[0]?.patches).toEqual([
         { field: 'designation', from: 'Zähler prüfen', to: 'Zählerwechsel' },
+      ])
+    })
+  })
+
+  it('shows the answers of a protocol one by one, and takes them without those entered since (#1367)', async () => {
+    const values = (answers: object) => JSON.stringify(answers)
+
+    server.open = [
+      conflict({
+        entity: 'form_records',
+        recordId: 'p-1',
+        fields: ['values'],
+        wanted: { values: values({ tester: 'Paul Prüfer', nominal_voltage: 400_000 }) },
+        seen: { values: values({ tester: 'Paul Prüfer' }) },
+        found: { values: values({ tester: 'Paul Prüfer', nominal_voltage: 230_000 }) },
+      }),
+    ]
+
+    const now = values({ tester: 'Paul Prüfer', nominal_voltage: 230_000, defects: 'Klemme lose' })
+    const client = await withClient(server, {
+      form_records: [
+        {
+          id: 'p-1',
+          definitionKey: 'vde-0100-600',
+          definitionVersion: 4,
+          performedOn: '2026-09-25',
+          status: 'draft',
+          values: now,
+          version: 3,
+          deletedAt: null,
+        },
+      ],
+    })
+
+    render(
+      <InApplication>
+        <SyncProvider client={client}>
+          <ConflictScreen />
+        </SyncProvider>
+      </InApplication>,
+    )
+
+    const row = within(await screen.findByRole('row', { name: /Nennspannung/ }))
+
+    expect(row.getByText('400 V')).toBeDefined()
+    expect(row.getByText('230 V')).toBeDefined()
+    expect(row.getByText('nicht angegeben')).toBeDefined()
+    // The head of the table and the one answer: neither the text nor what stayed the same.
+    expect(screen.getAllByRole('row')).toHaveLength(2)
+
+    await userEvent.click(screen.getByRole('button', { name: 'Fassung vom Gerät übernehmen' }))
+    await waitFor(() => {
+      expect(server.resolved).toEqual(['k-1'])
+      expect(server.sent.at(-1)?.[0]?.patches).toEqual([
+        {
+          field: 'values',
+          from: now,
+          to: values({ tester: 'Paul Prüfer', nominal_voltage: 400_000, defects: 'Klemme lose' }),
+        },
       ])
     })
   })

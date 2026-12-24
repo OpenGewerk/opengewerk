@@ -43,7 +43,7 @@ import {
   SiteTrouble,
 } from '@opengewerk/platform-web/site'
 import { maybeText, refusalFor, text, useRecord, useSync } from '@opengewerk/platform-web/sync'
-import { useNavigate, useParams } from '@tanstack/react-router'
+import { Link, useNavigate, useParams } from '@tanstack/react-router'
 import clsx from 'clsx'
 import {
   Camera,
@@ -79,6 +79,8 @@ import {
   UnknownVersion,
   useProtocolDraft,
   valuesOf,
+  signedOverConflict,
+  useConflictNotice,
 } from '../../app/protocols.js'
 import {
   applianceHeading,
@@ -361,6 +363,7 @@ export function SiteProtocolScreen() {
         }
         sub={[kindOfProtocol(record), place].filter((part) => part !== '').join(', ')}
       />
+      <OpenConflict record={record} />
       {isSigned(record) ? (
         <>
           <SiteText muted>{`${date(record['performedOn'])}, unterschrieben`}</SiteText>
@@ -373,6 +376,26 @@ export function SiteProtocolScreen() {
         <DraftProtocol key={recordId} record={record} jobId={jobId} place={place} />
       )}
     </SiteScreen>
+  )
+}
+
+/** A conflict about this protocol nobody has decided, over every step and over the signing. */
+function OpenConflict({ record }: { readonly record: RecordState }) {
+  const notice = useConflictNotice(record)
+
+  return notice === null ? null : (
+    <div className="flex flex-col gap-2.5 rounded-[6px] border border-conflict-edge bg-conflict-fill px-3.5 py-3">
+      <p className="text-[16px] leading-[1.45] font-semibold text-conflict">{notice}</p>
+      {isSigned(record) ? null : (
+        <p className="text-[16px] leading-[1.45] text-conflict-ink">{signedOverConflict}</p>
+      )}
+      <Link
+        to="/konflikte"
+        className="flex min-h-[52px] items-center justify-center rounded-control border border-control bg-surface px-4 text-[17px] font-semibold text-ink no-underline"
+      >
+        Zum Konflikt
+      </Link>
+    </div>
   )
 }
 

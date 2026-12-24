@@ -18,6 +18,16 @@ describe('the words of this application for a record', () => {
     expect(records.valueText('vatRate', 'reduced')).toBe('Ermäßigt')
   })
 
+  it('write a day and the state of a protocol as they are read', () => {
+    expect(records.valueText('performedOn', '2026-10-03')).toBe('03.10.2026')
+    expect(records.valueText('status', 'signed')).toBe('Unterschrieben')
+    expect(records.valueText('status', 'draft')).toBe('Entwurf')
+    expect(records.valueText('status', 'open')).toBeNull()
+    expect(records.titleOf('form_records', { performedOn: '2026-10-03' })).toBe(
+      'Protokoll vom 03.10.2026',
+    )
+  })
+
   it('leave everything else to the foundation, a value of a kind they do not know included', () => {
     expect(records.valueText('unit', 'quatsch')).toBeNull()
     expect(records.valueText('vatRate', 'toString')).toBeNull()

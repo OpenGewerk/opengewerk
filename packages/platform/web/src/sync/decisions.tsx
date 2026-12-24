@@ -1,4 +1,4 @@
-import { isPicture } from '@opengewerk/platform-domain'
+import { isPicture, sameValue } from '@opengewerk/platform-domain'
 import type {
   ConflictReason,
   Operation,
@@ -12,7 +12,7 @@ import { Fragment, useEffect, useId, useState } from 'react'
 import type { ReactNode } from 'react'
 
 import { useApplication } from '../application.js'
-import type { RecordWords } from '../application.js'
+import type { ManyInOne, RecordWords, TakeApart } from '../application.js'
 import { Button } from '../components/button.js'
 import { Panel, TablePanel } from '../components/panel.js'
 import { Card, useEntry } from '../components/surface.js'
@@ -61,6 +61,50 @@ function shown(words: RecordWords, field: string, value: SyncValue | undefined):
   }
 
   return words.valueText(field, value) ?? String(value)
+}
+
+/**
+ * What takes the field of a conflict apart, once it is there: 'loading' until
+ * then, 'failed' where it could not be loaded, and null where there is nothing
+ * to take apart.
+ */
+function useTakeApart(many: ManyInOne | null): TakeApart | 'loading' | 'failed' | null {
+  const [loaded, setLoaded] = useState<{
+    readonly of: ManyInOne
+    readonly take: TakeApart | 'failed'
+  } | null>(null)
+
+  useEffect(() => {
+    if (many === null) {
+      return
+    }
+
+    let gone = false
+    const say = (take: TakeApart | 'failed') => {
+      if (!gone) {
+        setLoaded({ of: many, take })
+      }
+    }
+
+    many.load().then(say, () => {
+      say('failed')
+    })
+
+    return () => {
+      gone = true
+    }
+  }, [many])
+
+  return many === null ? null : loaded?.of === many ? loaded.take : 'loading'
+}
+
+/** One row of the card: a field, or one of the answers it holds. */
+interface Row {
+  readonly key: string
+  readonly label: string
+  readonly wanted: string
+  readonly seen: string
+  readonly found: string
 }
 
 /**
@@ -189,6 +233,12 @@ function ConflictCard({
   const inSystem = (field: string): SyncValue | undefined =>
     Object.hasOwn(conflict.found, field) ? conflict.found[field] : confirmed?.[field]
   const settled = words.settledElsewhere[conflict.entity]
+  const named = words.manyInOne?.[conflict.entity]
+  const many = named && Object.hasOwn(conflict.wanted, named.field) ? named : null
+  const takeApart = useTakeApart(many)
+  /** The field in its answers, over what it holds by now. */
+  const apart = (found: SyncValue | undefined) =>
+    typeof takeApart === 'function' ? takeApart(client, conflict, record, found) : null
 
   // Where the other way is open, the server names the field that stops the
   // change, and that is no row anybody can decide on. What the device wrote
@@ -201,11 +251,57 @@ function ConflictCard({
       : conflict.reason === 'record_is_fixed' && Object.keys(conflict.wanted).length > 0
         ? Object.keys(conflict.wanted)
         : conflict.fields.length > 0
-          ? conflict.fields
+          ? // What nobody else changed is held back with what collided, and lost
+            // with it where the state in the system stays (opengewerk#1367).
+            [
+              ...conflict.fields,
+              ...Object.keys(conflict.wanted).filter(
+                (field) =>
+                  !conflict.fields.includes(field) &&
+                  !sameValue(conflict.wanted[field], inSystem(field)),
+              ),
+            ]
           : Object.keys(conflict.wanted)
   const onlyOnDevice = group !== null && known === null
   const deleting = group !== null && Object.keys(conflict.wanted).length === 0
   const entry = useEntry()
+  // Nobody can decide about answers that are not to be seen, and taken without
+  // being put together they would take back what others entered since.
+  const unread = takeApart === 'loading' || takeApart === 'failed'
+  const rows = involved.flatMap((field): readonly Row[] => {
+    if (many?.along?.includes(field)) {
+      return []
+    }
+
+    // As the server sent it last: what it put down with the conflict may be
+    // older, and the answers entered since are not the device's to change.
+    const answers =
+      field === many?.field ? apart(confirmed?.[field] ?? inSystem(field))?.answers : undefined
+
+    return (
+      answers ?? [
+        {
+          key: field,
+          label: words.fieldLabel(field),
+          wanted: shown(words, field, conflict.wanted[field]),
+          seen: shown(words, field, conflict.seen[field]),
+          found: shown(words, field, inSystem(field)),
+        },
+      ]
+    )
+  })
+  // Said where the rows would be: they are still on their way, or both sides
+  // came to the same.
+  const without =
+    settled || deleting
+      ? null
+      : takeApart === 'loading'
+        ? 'Wird geladen.'
+        : takeApart === 'failed'
+          ? 'Die Angaben ließen sich nicht laden. Bitte die Seite neu laden.'
+          : rows.length === 0
+            ? 'Auf dem Gerät und im System steht inzwischen dasselbe.'
+            : null
 
   async function decide(takeMine: boolean) {
     setWorking(true)
@@ -217,7 +313,11 @@ function ConflictCard({
         // the server asks for a part of the structure (opengewerk#1072, in
         // `edit`): a curve that does not go with the protective device
         // somebody changed meanwhile is refused here with its sentence.
-        const again = await client.update(conflict.entity, conflict.recordId, conflict.wanted)
+        const answers = many && apart(known?.[many.field])
+        const again = await client.update(conflict.entity, conflict.recordId, {
+          ...conflict.wanted,
+          ...(answers && { [many.field]: answers.taken }),
+        })
 
         if (again.outcome === 'refused') {
           // It can be refused a second time, and then the device's version
@@ -354,7 +454,7 @@ function ConflictCard({
           ) : (
             <Button
               tone="primary"
-              disabled={working}
+              disabled={working || unread}
               onClick={() => {
                 void decide(true)
               }}
@@ -391,13 +491,15 @@ function ConflictCard({
           <p className="text-[14px] leading-[1.5] text-ink">
             Das Gerät wollte den Eintrag löschen.
           </p>
+        ) : without !== null ? (
+          <p className="text-[14px] leading-[1.5] text-ink">{without}</p>
         ) : onlyOnDevice ? (
           <TablePanel
             caption={`Was das Gerät an ${name} schreiben wollte`}
-            cards={involved.map((field) => ({
-              key: field,
-              title: words.fieldLabel(field),
-              sub: `Auf dem Gerät: ${shown(words, field, conflict.wanted[field])}`,
+            cards={rows.map((row) => ({
+              key: row.key,
+              title: row.label,
+              sub: `Auf dem Gerät: ${row.wanted}`,
             }))}
           >
             <thead>
@@ -407,12 +509,10 @@ function ConflictCard({
               </tr>
             </thead>
             <tbody>
-              {involved.map((field) => (
-                <tr key={field}>
-                  <FieldName>{words.fieldLabel(field)}</FieldName>
-                  <Cell className="font-semibold">
-                    {shown(words, field, conflict.wanted[field])}
-                  </Cell>
+              {rows.map((row) => (
+                <tr key={row.key}>
+                  <FieldName>{row.label}</FieldName>
+                  <Cell className="font-semibold">{row.wanted}</Cell>
                 </tr>
               ))}
             </tbody>
@@ -420,14 +520,14 @@ function ConflictCard({
         ) : (
           <TablePanel
             caption={`Die beiden Stände von ${name}`}
-            cards={involved.map((field) => ({
-              key: field,
-              title: words.fieldLabel(field),
+            cards={rows.map((row) => ({
+              key: row.key,
+              title: row.label,
               sub: (
                 <>
-                  <span className="block">{`Auf dem Gerät: ${shown(words, field, conflict.wanted[field])}`}</span>
-                  <span className="block">{`Im System: ${shown(words, field, inSystem(field))}`}</span>
-                  <span className="block">{`Das Gerät sah: ${shown(words, field, conflict.seen[field])}`}</span>
+                  <span className="block">{`Auf dem Gerät: ${row.wanted}`}</span>
+                  <span className="block">{`Im System: ${row.found}`}</span>
+                  <span className="block">{`Das Gerät sah: ${row.seen}`}</span>
                 </>
               ),
             }))}
@@ -441,14 +541,12 @@ function ConflictCard({
               </tr>
             </thead>
             <tbody>
-              {involved.map((field) => (
-                <tr key={field}>
-                  <FieldName>{words.fieldLabel(field)}</FieldName>
-                  <Cell className="font-semibold">
-                    {shown(words, field, conflict.wanted[field])}
-                  </Cell>
-                  <Cell className="font-semibold">{shown(words, field, inSystem(field))}</Cell>
-                  <Cell>{shown(words, field, conflict.seen[field])}</Cell>
+              {rows.map((row) => (
+                <tr key={row.key}>
+                  <FieldName>{row.label}</FieldName>
+                  <Cell className="font-semibold">{row.wanted}</Cell>
+                  <Cell className="font-semibold">{row.found}</Cell>
+                  <Cell>{row.seen}</Cell>
                 </tr>
               ))}
             </tbody>
@@ -497,7 +595,7 @@ function ConflictCard({
               tone="dark"
               wide
               height={56}
-              disabled={working}
+              disabled={working || unread}
               onClick={() => void decide(true)}
             >
               Fassung vom Gerät übernehmen
@@ -524,21 +622,21 @@ function ConflictCard({
         <p className="text-[17px] leading-[1.45]">{settled}</p>
       ) : deleting ? (
         <p className="text-[17px] leading-[1.45]">Das Gerät wollte den Eintrag löschen.</p>
+      ) : without !== null ? (
+        <p className="text-[17px] leading-[1.45]">{without}</p>
       ) : (
-        involved.map((field) => (
-          <div key={field} className="flex flex-col gap-2">
-            <SiteFieldHead>{`Feld: ${words.fieldLabel(field)}`}</SiteFieldHead>
+        rows.map((row) => (
+          <div key={row.key} className="flex flex-col gap-2">
+            <SiteFieldHead>{`Feld: ${row.label}`}</SiteFieldHead>
             <SiteVersion icon={Smartphone} head="Auf dem Gerät">
-              {shown(words, field, conflict.wanted[field])}
+              {row.wanted}
             </SiteVersion>
             {onlyOnDevice ? null : (
               <>
                 <SiteVersion icon={Server} head="Im System">
-                  {shown(words, field, inSystem(field))}
+                  {row.found}
                 </SiteVersion>
-                <p className="text-[15px] text-ink-muted">
-                  {`Das Gerät sah: ${shown(words, field, conflict.seen[field])}`}
-                </p>
+                <p className="text-[15px] text-ink-muted">{`Das Gerät sah: ${row.seen}`}</p>
               </>
             )}
           </div>

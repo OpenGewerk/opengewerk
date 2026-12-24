@@ -40,9 +40,9 @@ import { date } from '@opengewerk/platform-web/format'
 import { Chip, Empty, NoteBox, PageHead, Screen } from '@opengewerk/platform-web/office'
 import type { Crumb } from '@opengewerk/platform-web/office'
 import { text, useRecord } from '@opengewerk/platform-web/sync'
-import { useNavigate, useParams } from '@tanstack/react-router'
+import { Link, useNavigate, useParams } from '@tanstack/react-router'
 import clsx from 'clsx'
-import { Check, Plus } from 'lucide-react'
+import { Check, Plus, TriangleAlert } from 'lucide-react'
 import { useId, useState } from 'react'
 import type { ReactNode } from 'react'
 
@@ -61,7 +61,9 @@ import {
   ProtocolPdfLink,
   ProtocolsList,
   shownValue,
+  signedOverConflict,
   UnknownVersion,
+  useConflictNotice,
   useProtocolDraft,
 } from '../../app/protocols.js'
 import type { ProtocolDraft } from '../../app/protocols.js'
@@ -180,6 +182,7 @@ function OfficeProtocol({
   const formId = useId()
   const recordId = String(record['id'])
   const signed = isSigned(record)
+  const notice = useConflictNotice(record)
 
   return (
     <Screen>
@@ -210,6 +213,20 @@ function OfficeProtocol({
           </>
         }
       />
+
+      {notice === null ? null : (
+        <NoteBox
+          tone="conflict"
+          icon={TriangleAlert}
+          action={
+            <Link to="/konflikte" className="text-copper-text underline underline-offset-2">
+              Zum Konflikt
+            </Link>
+          }
+        >
+          {signed ? notice : `${notice} ${signedOverConflict}`}
+        </NoteBox>
+      )}
 
       <NoteBox tone={signed ? 'done' : 'neutral'} icon={statusIcons.sign}>
         {signed

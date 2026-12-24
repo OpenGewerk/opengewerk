@@ -17,7 +17,8 @@ import { Panel } from '@opengewerk/platform-web'
 import { refusalFor, useRecords, useSync } from '@opengewerk/platform-web/sync'
 import { useMemo, useState } from 'react'
 
-import { FieldInput } from './protocols.js'
+import { mergedAnswers, same } from './merged-answers.js'
+import { clashText, FieldInput } from './protocols.js'
 
 /**
  * The fields a business gives its reports (#78) on both entries: filled in
@@ -29,24 +30,27 @@ import { FieldInput } from './protocols.js'
  * saved, and keeps it from then on.
  */
 
-/** Every version of the business's report fields this device holds, by version. */
+/** Every version of the business's report fields among these records, by version. */
+export function reportDefinitionsIn(
+  records: readonly RecordState[],
+): ReadonlyMap<number, FormDefinition> {
+  return new Map(
+    records.flatMap((record) => {
+      const version = record['definitionVersion']
+      const definition = readFormDefinition(record['definition'])
+
+      return record['key'] === reportDefinitionKey && typeof version === 'number' && definition
+        ? [[version, definition] as const]
+        : []
+    }),
+  )
+}
+
+/** Those this device holds. */
 export function useReportDefinitions(): ReadonlyMap<number, FormDefinition> {
   const records = useRecords('form_definitions')
 
-  return useMemo(
-    () =>
-      new Map(
-        records.flatMap((record) => {
-          const version = record['definitionVersion']
-          const definition = readFormDefinition(record['definition'])
-
-          return record['key'] === reportDefinitionKey && typeof version === 'number' && definition
-            ? [[version, definition] as const]
-            : []
-        }),
-      ),
-    [records],
-  )
+  return useMemo(() => reportDefinitionsIn(records), [records])
 }
 
 /** The version a report shows its fields in: its own, or the newest while it has none. */
@@ -131,9 +135,36 @@ export function ReportFieldsForm({ report }: { readonly report: RecordState }) {
   const client = useSync()
   const definitions = useReportDefinitions()
   const definition = reportDefinitionFor(report, definitions)
-  const saved = formValuesText(valuesOfReport(report))
-  const [draft, setDraft] = useState<FormValues>(() => valuesOfReport(report))
+  const theirs = valuesOfReport(report)
+  const saved = formValuesText(theirs)
+  const [draft, setDraft] = useState<FormValues>(theirs)
+  const [base, setBase] = useState(saved)
+  const [drawn, setDrawn] = useState<Readonly<Record<string, number>>>({})
+  const [told, setTold] = useState<readonly string[]>([])
   const [trouble, setTrouble] = useState<string | null>(null)
+
+  // The fields travel as one text. Saved the way they stood when the screen
+  // opened, they would take back what somebody else entered since (#1369):
+  // that is taken up here, and what is being typed stays.
+  if (definition && base !== saved) {
+    const { values, clashes } = mergedAnswers(definition, draft, readFormValues(base) ?? {}, theirs)
+
+    const fresh = reportFieldsOf(definition).filter(
+      (field) => !same(values[field.key], draft[field.key]),
+    )
+
+    setBase(saved)
+    setDraft(values)
+    // An input keeps what was typed into it: one with a new value is drawn afresh.
+    setDrawn((times) => ({
+      ...times,
+      ...Object.fromEntries(fresh.map((field) => [field.key, (times[field.key] ?? 0) + 1])),
+    }))
+
+    if (clashes.length > 0) {
+      setTold(clashes.map((clash) => clashText(clash, [])))
+    }
+  }
 
   const fields = reportFieldsOf(definition)
 
@@ -180,7 +211,7 @@ export function ReportFieldsForm({ report }: { readonly report: RecordState }) {
       >
         {fields.map((field) => (
           <FieldInput
-            key={field.key}
+            key={`${field.key} ${String(drawn[field.key] ?? 0)}`}
             field={field}
             value={draft[field.key] as FieldValue | undefined}
             circuit={null}
@@ -204,6 +235,11 @@ export function ReportFieldsForm({ report }: { readonly report: RecordState }) {
             }}
           />
         ))}
+        {told.length > 0 ? (
+          <p role="status" className="text-[16px]">
+            {`Inzwischen war anders eingetragen: ${told.join('; ')}. Es gilt, was hier steht.`}
+          </p>
+        ) : null}
         {trouble ? (
           <p role="alert" className="text-[16px] font-semibold text-conflict">
             {trouble}

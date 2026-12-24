@@ -633,6 +633,36 @@ describe('a test protocol in the office (#79)', () => {
     ])
   })
 
+  it.each(['draft', 'signed'])(
+    'says of a conflict about it, and what a signature would decide while it is a %s one (#1367)',
+    async (status) => {
+      server.put('form_records', {
+        id: 'p-3',
+        definitionKey: 'vde-0100-600',
+        definitionVersion: 1,
+        installationId: 'i-1',
+        jobId: null,
+        performedOn: '2026-09-25',
+        status,
+        values: JSON.stringify({ tester: 'Paul Prüfer' }),
+      })
+      server.conflicts = () =>
+        Promise.resolve([{ id: 'k-1', entity: 'form_records', recordId: 'p-3' }] as never)
+
+      await mount('/pruefprotokolle/p-3')
+
+      const link = await screen.findByRole('link', { name: 'Zum Konflikt' })
+
+      expect(link.getAttribute('href')).toBe('/konflikte')
+      expect(screen.getByText(/^Für dieses Protokoll/).textContent).toBe(
+        'Für dieses Protokoll wartet ein Konflikt auf eine Entscheidung.' +
+          (status === 'draft'
+            ? ' Nach der Unterschrift lässt sich die Fassung vom Gerät nicht mehr übernehmen.'
+            : ''),
+      )
+    },
+  )
+
   it('keeps a day out of the outbox that is none, and says so (#1363)', async () => {
     const user = userEvent.setup()
 

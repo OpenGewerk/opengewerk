@@ -186,6 +186,14 @@ export interface RecordWords {
   /** Another way out of a conflict, where the application has one. */
   readonly otherWay?: ConflictWay
   /**
+   * By kind of record, the field that holds many answers at once, a filled
+   * form kept as one text (opengewerk#1367). The card of a conflict shows the
+   * answers in its place, and the version of the device writes those alone.
+   * Loaded when a card needs it: whoever has no conflict never waits for the
+   * forms.
+   */
+  readonly manyInOne?: Readonly<Record<string, ManyInOne>>
+  /**
    * A conflict the application decides in a card of its own, where neither a
    * version nor one more button says what there is to decide: a record that
    * may be there already, shown beside the one it may be. It answers with the
@@ -201,6 +209,38 @@ export interface RecordWords {
     conflicts: readonly SyncConflict[],
   ) => ReactElement | null | undefined
 }
+
+/** A field that holds many answers at once, and what takes it apart. */
+export interface ManyInOne {
+  readonly field: string
+  /** Fields that only travel with it, and say nothing to anybody on a card. */
+  readonly along?: readonly string[]
+  readonly load: () => Promise<TakeApart>
+}
+
+/**
+ * Takes the field apart: what the device made of it and what it began from
+ * stand in the conflict, `found` is what it holds by now. Null where the
+ * application cannot read it, and the card shows it as it is.
+ */
+export type TakeApart = (
+  client: SyncClient,
+  conflict: SyncConflict,
+  /** The record, or what the device wanted of one that is nowhere. */
+  record: RecordState,
+  found: SyncValue | undefined,
+) => {
+  /** Every answer the version of the device would change, as it is read. */
+  readonly answers: readonly {
+    readonly key: string
+    readonly label: string
+    readonly wanted: string
+    readonly seen: string
+    readonly found: string
+  }[]
+  /** What the field holds once the version of the device is taken over `found`. */
+  readonly taken: SyncValue
+} | null
 
 /**
  * A way out of a conflict besides the two versions, where the application has

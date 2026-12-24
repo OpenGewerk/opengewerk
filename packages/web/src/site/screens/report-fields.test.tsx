@@ -17,7 +17,7 @@ import {
   createRouter,
   RouterProvider,
 } from '@tanstack/react-router'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
 import { beforeEach, describe, expect, it } from 'vitest'
 
@@ -247,6 +247,79 @@ describe('the fields of a report on site (#78)', () => {
           'next_inspection_months'
         ],
       ).toBe(1_000)
+    })
+  })
+
+  /** A report open on site, and what comes in while somebody types. */
+  async function open(values: Record<string, unknown>) {
+    const report = {
+      id: 'd-1',
+      kind: 'field_report',
+      status: 'draft',
+      customerId: 'c-1',
+      jobId: 'j-1',
+      documentDate: '2026-12-22',
+      fieldsVersion: 1,
+      fieldValues: JSON.stringify(values),
+      createdBy: 'device',
+    }
+
+    server.put('documents', report)
+
+    const { client } = await mount('/auftraege/j-1/berichte/d-1')
+
+    await screen.findByLabelText('Anfahrt in km')
+
+    return {
+      user: userEvent.setup(),
+      kept: () => readFormValues(client.get('documents', 'd-1')?.['fieldValues']),
+      comesIn: async (theirs: Record<string, unknown>) => {
+        server.put('documents', { ...report, fieldValues: JSON.stringify(theirs) })
+        await act(() => client.synchronise())
+      },
+    }
+  }
+
+  const field = (label: string) =>
+    screen.getByLabelText<HTMLInputElement | HTMLSelectElement>(label).value
+
+  it('take up what somebody else entered meanwhile, and keep what is typed (#1369)', async () => {
+    const { user, kept, comesIn } = await open({ field_2: 12_000 })
+
+    await user.clear(screen.getByLabelText('Anfahrt in km'))
+    await user.type(screen.getByLabelText('Anfahrt in km'), '25')
+    await comesIn({ field_1: 'Regen', field_2: 12_000 })
+
+    expect(field('Wetter')).toBe('Regen')
+    expect(field('Anfahrt in km')).toBe('25')
+    expect(document.activeElement).toBe(screen.getByLabelText('Anfahrt in km'))
+
+    await user.tab()
+    await waitFor(() => {
+      expect(kept()).toEqual({ field_1: 'Regen', field_2: 25_000 })
+    })
+    expect(screen.queryByText(/^Inzwischen war anders eingetragen/)).toBeNull()
+
+    // A figure as well, whose input keeps what was typed into it.
+    await comesIn({ field_1: 'Regen', field_2: 31_000 })
+    expect(field('Anfahrt in km')).toBe('31')
+  })
+
+  it('say what stood there where both entered the same one (#1369)', async () => {
+    const { user, kept, comesIn } = await open({ field_1: 'trocken' })
+
+    await user.type(screen.getByLabelText('Anfahrt in km'), '25')
+    await comesIn({ field_1: 'trocken', field_2: 31_000 })
+
+    expect(
+      screen.getByText(
+        'Inzwischen war anders eingetragen: Anfahrt: 31 km. Es gilt, was hier steht.',
+      ),
+    ).toBeTruthy()
+
+    await user.tab()
+    await waitFor(() => {
+      expect(kept()).toEqual({ field_1: 'trocken', field_2: 25_000 })
     })
   })
 

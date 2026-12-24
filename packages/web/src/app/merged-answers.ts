@@ -29,7 +29,7 @@ const asText = (value: unknown) =>
       : each,
   )
 
-const same = (one: unknown, other: unknown) => asText(one) === asText(other)
+export const same = (one: unknown, other: unknown) => asText(one) === asText(other)
 
 /**
  * Three versions of the same answers put together, key by key: what was
