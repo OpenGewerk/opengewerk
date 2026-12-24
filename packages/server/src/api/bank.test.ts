@@ -234,14 +234,23 @@ async function approved(number: string, netCents: number): Promise<string> {
   return String(id)
 }
 
-/** Whether the instance has a virus scanner, which finds nothing in any statement here. */
+/** Whether the instance has a virus scanner, and what it was given: it finds something in all that speaks of it. */
 let scans = false
+let scanned: Buffer[] = []
 const scanner: FileScanner = {
   available: () => Promise.resolve(scans),
   get switchedOn() {
     return scans
   },
-  scan: () => Promise.resolve({ state: 'clean' }),
+  scan: (bytes) => {
+    const given = Buffer.from(bytes)
+
+    scanned.push(given)
+
+    return Promise.resolve(
+      given.includes('EICAR') ? { state: 'infected', signature: 'Eicar-Test' } : { state: 'clean' },
+    )
+  },
 }
 
 /** Debit less credit of an account in the journal of the business. */
@@ -317,8 +326,31 @@ describe('a statement', () => {
   it('is checked for viruses where the instance has a scanner, and the page says which', async () => {
     expect(await bank()).toMatchObject({ scanned: false })
     scans = true
-    expect(await bank()).toMatchObject({ scanned: true })
-    scans = false
+
+    try {
+      expect(await bank()).toMatchObject({ scanned: true })
+
+      const before = (await bank()).total
+      const infected = [{ ...fee, purpose: 'EICAR' }]
+      const clean = [{ ...fee, on: '2026-11-18', purpose: 'Geprüft' }]
+
+      scanned = []
+      expect(await send(infected, bookkeeping, 422)).toMatchObject({
+        message: expect.stringContaining('Eicar-Test') as string,
+      })
+      expect((await bank()).total).toBe(before)
+      expect(await send(clean)).toEqual({ added: 1, known: 0 })
+      // Each whole, as it was sent.
+      expect(scanned.map(String)).toEqual(
+        [infected, clean].map((each) => camtStatement(iban, each)),
+      )
+    } finally {
+      scans = false
+      await admin.query(
+        "delete from bank_transactions where tenant_id = $1 and purpose = 'Geprüft'",
+        [north.id],
+      )
+    }
   })
 
   it('brings its account and each transaction once, also when a later one overlaps', async () => {
@@ -1699,7 +1731,7 @@ describe('money that went out', () => {
     )
     expect(await balance('1360')).toBe(before - 59_500)
 
-    // By hand or by a rule it is settled as well, and by two at once only one time.
+    // By two at once it is settled only one time.
     await line('to_bank', '2026-11-19', 59_500, 'Einzahlung')
 
     const [next] = await proposed('Einzahlung B')
@@ -1724,10 +1756,15 @@ describe('money that went out', () => {
       { on: '2026-11-24', cents: 12_300, purpose: 'Von Hand eins' },
       { on: '2026-11-25', cents: 12_300, purpose: 'Von Hand zwei' },
     ])
-    expect(await proposed('Hand zwei')).toHaveLength(1)
+
+    const [last] = await proposed('Hand zwei')
+
+    expect(last).toMatchObject({ cashLine: { on: '2026-11-24' } })
+    // By hand it is settled as well, where somebody says so.
     await call('post', `/bank/transactions/${(await about('Hand eins')).id}/booking`, 204, {
       account: '1360',
       text: 'Bargeld',
+      cashEntryId: last?.cashEntryId,
     })
     expect(await proposed('Hand zwei')).toEqual([])
 
@@ -1768,8 +1805,16 @@ describe('money that went out', () => {
       "select id from journal_entries where tenant_id = $1 and text = 'Einzahlung mit Erlös'",
       [north.id],
     )
-    const putTo = (await about('Hand eins')).id
+    const { id: putTo, proposals: beside } = await about('Hand eins')
 
+    expect(beside.flatMap((each) => (each.kind === 'recorded' ? [each.recorded] : []))).toEqual([
+      { kind: 'entry', ids: [mixed[0]?.id], label: 'Einzahlung mit Erlös' },
+    ])
+    await call('post', `/bank/transactions/${putTo}/links`, 422, {
+      kind: 'entry',
+      ids: [mixed[0]?.id],
+      cashEntryId: last?.cashEntryId,
+    })
     await call('post', `/bank/transactions/${putTo}/links`, 204, {
       kind: 'entry',
       ids: [mixed[0]?.id],
@@ -1808,10 +1853,63 @@ describe('money that went out', () => {
       throw new Error('The booking by hand is not proposed.')
     }
 
+    expect(recorded.recorded.cashEntryId).toBe(last?.cashEntryId)
     await call('post', `/bank/transactions/${(await about('Hand eins')).id}/links`, 204, {
       ...recorded.recorded,
     })
     expect(await proposed('Hand zwei')).toEqual([])
+  })
+
+  it('leaves a line of the cash book alone that nobody named, whoever books in transit', async () => {
+    await call(
+      'post',
+      '/cash-book',
+      201,
+      { kind: 'to_bank', on: '2026-11-24', amountCents: 6_600, text: 'Einzahlung' },
+      owner,
+    )
+    await call(
+      'post',
+      '/journal/manual',
+      201,
+      {
+        bookedOn: '2026-11-24',
+        text: 'Kartenzahlungen gesammelt',
+        chart: 'skr03',
+        lines: [
+          { account: '1200', side: 'debit', amountCents: 6_600 },
+          { account: '1360', side: 'credit', amountCents: 6_600 },
+        ],
+      },
+      owner,
+    )
+    await send([
+      { on: '2026-11-24', cents: 6_600, purpose: 'Kartenumsatz eins' },
+      { on: '2026-11-24', cents: 6_600, purpose: 'Kartenumsatz zwei' },
+      { on: '2026-11-24', cents: 6_600, purpose: 'Kartenumsatz drei' },
+      { on: '2026-11-24', cents: 6_600, purpose: 'Bargeld vom Vortag' },
+    ])
+
+    const booking = async (text: string, more: Body) =>
+      call('post', `/bank/transactions/${(await about(text)).id}/booking`, 204, {
+        account: '1360',
+        text: 'Kartenzahlungen',
+        ...more,
+      })
+    const { rows } = await admin.query<{ id: string }>(
+      "select id from journal_entries where tenant_id = $1 and text = 'Kartenzahlungen gesammelt'",
+      [north.id],
+    )
+
+    await booking('Kartenumsatz eins', {})
+    await booking('Kartenumsatz zwei', { cashEntryId: null })
+    await call('post', `/bank/transactions/${(await about('Kartenumsatz drei')).id}/links`, 204, {
+      kind: 'entry',
+      ids: [rows[0]?.id],
+    })
+    expect((await about('Bargeld vom Vortag')).proposals).toMatchObject([
+      { kind: 'account', cashLine: { on: '2026-11-24' } },
+    ])
   })
 
   it('says where the line of the cash book it settles was reversed since', async () => {
@@ -1853,10 +1951,13 @@ describe('money that went out', () => {
     const proposed = async (text: string) =>
       (await about(text)).proposals.filter((each) => each.kind === 'account')
 
-    expect(await proposed('Geldautomat zwei')).toHaveLength(1)
+    const [line] = await proposed('Geldautomat zwei')
+
+    expect(line).toMatchObject({ cashEntryId: expect.any(String) as unknown })
     await call('post', `/bank/transactions/${(await about('Geldautomat eins')).id}/booking`, 204, {
       account: '1360',
       text: 'Bargeld',
+      cashEntryId: line?.cashEntryId,
     })
     expect(await proposed('Geldautomat zwei')).toEqual([])
   })
@@ -1898,11 +1999,12 @@ describe('money that went out', () => {
       [north.id],
     )
     const rows = [await about('Bargeld links'), await about('Bargeld rechts')]
-    const put = (index: number) =>
+    const [line] = rows[0]?.proposals.filter((each) => each.kind === 'account') ?? []
+    const put = (index: number, cashEntryId: string | null = line?.cashEntryId ?? null) =>
       request(app.getHttpServer())
         .post(`/bank/transactions/${rows[index]?.id ?? ''}/links`)
         .set('x-test-identity', bookkeeping)
-        .send({ kind: 'entry', ids: [entries[index]?.id] })
+        .send({ kind: 'entry', ids: [entries[index]?.id], cashEntryId })
     const waiting = async () => {
       const { rows: found } = await admin.query<{ n: number }>(
         "select count(*)::int as n from pg_stat_activity where wait_event_type = 'Lock' and datname = current_database()",
@@ -1929,8 +2031,9 @@ describe('money that went out', () => {
 
     expect(answers.map((each) => each.status).toSorted()).toEqual([204, 422])
     expect((answers[lost]?.body as Body).message).toContain('anderen Umsatz zugeordnet')
-    // Asked once more, it is put to its booking, and the line stays with the first.
-    expect((await put(lost)).status).toBe(204)
+    // Without the line it is put to its booking, and the line stays with the first.
+    expect((await put(lost)).status).toBe(422)
+    expect((await put(lost, null)).status).toBe(204)
 
     const { rows: settled } = await admin.query(
       `select l.id from bank_links l join cash_entries c on c.id = l.cash_entry_id

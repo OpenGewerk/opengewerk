@@ -538,6 +538,22 @@ function ByHand({
   const [text, setText] = useState('')
   const [remember, setRemember] = useState(false)
   const [contains, setContains] = useState(row.partnerName ?? '')
+  // As long as nobody chose: the first that fits, and '' for none of them.
+  const [cashLine, setCashLine] = useState<string | null>(null)
+  const cashLines = row.proposals.flatMap((each) =>
+    each.kind === 'account' && each.cashLine !== undefined && each.account === account.trim()
+      ? [
+          {
+            value: each.cashEntryId ?? '',
+            label: `Nr. ${String(each.cashLine.number)} vom ${date(each.cashLine.on)}`,
+          },
+        ]
+      : [],
+  )
+  const settled =
+    cashLine === '' || cashLines.some(({ value }) => value === cashLine)
+      ? cashLine
+      : cashLines[0]?.value
   const ofCustomers = incoming && mayPay.customers
   const customers = useQuery({
     queryKey: [...openItemsKey, 'bank'],
@@ -640,6 +656,7 @@ function ByHand({
             account: account.trim(),
             text: text.trim(),
             remember: remember ? contains.trim() : null,
+            cashEntryId: cashLines.length > 0 && settled ? settled : null,
           }),
     )
 
@@ -741,6 +758,18 @@ function ByHand({
                   setProblem(null)
                 }}
               />
+              {cashLines.length === 0 ? null : (
+                <SelectField
+                  label="Zeile im Kassenbuch"
+                  value={settled ?? ''}
+                  options={[...cashLines, { value: '', label: 'Keine davon' }]}
+                  hint="Sie ist damit erledigt und wird keinem anderen Umsatz mehr vorgeschlagen."
+                  onChange={(value) => {
+                    setCashLine(value)
+                    setProblem(null)
+                  }}
+                />
+              )}
               <Field
                 label="Text"
                 starred

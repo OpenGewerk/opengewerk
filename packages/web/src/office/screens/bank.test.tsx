@@ -285,10 +285,103 @@ describe('by hand', () => {
         [null, 'Volksbank'].map((remember) => [
           'POST',
           '/bank/transactions/t-1/booking',
-          { openCents: -890, account: '4970', text: 'Gebühr', remember },
+          { openCents: -890, account: '4970', text: 'Gebühr', remember, cashEntryId: null },
         ]),
       )
     })
+  })
+
+  it('a transaction in transit says which line of the cash book it settles, or none', async () => {
+    const line = (number: number, on: string): BankProposal => ({
+      kind: 'account',
+      account: '1360',
+      text: 'Einzahlung aus der Kasse',
+      cashEntryId: `k-${String(number)}`,
+      cashLine: { number, on: on as never },
+      reason: `Kassenbuch Nr. ${String(number)}, Betrag und Tag passen`,
+      exact: false,
+    })
+
+    answers.set(
+      '/bank?show=open&page=0',
+      view([
+        row({
+          proposals: [
+            line(12, '2026-11-19'),
+            line(9, '2026-11-17'),
+            // A rule names the same line, which is offered once all the same.
+            {
+              kind: 'account',
+              account: '1360',
+              text: 'Bargeld',
+              cashEntryId: 'k-12',
+              reason: 'Regel „SB“, Kassenbuch Nr. 12',
+              exact: false,
+            },
+          ],
+        }),
+      ]),
+    )
+    shown()
+
+    const user = userEvent.setup()
+    const lines = () => screen.queryByLabelText<HTMLSelectElement>('Zeile im Kassenbuch')
+
+    for (const choice of [null, 'Nr. 9 vom 17.11.2026', 'Keine davon']) {
+      await user.click(await screen.findByRole('button', { name: 'Von Hand buchen' }))
+
+      const form = within(screen.getByRole('dialog'))
+
+      await user.type(form.getByLabelText(/^Konto/), '136')
+      expect(lines()).toBeNull()
+      await user.type(form.getByLabelText(/^Konto/), '0')
+      expect([...(lines()?.options ?? [])].map(({ text }) => text)).toEqual([
+        'Nr. 12 vom 19.11.2026',
+        'Nr. 9 vom 17.11.2026',
+        'Keine davon',
+      ])
+
+      if (choice !== null) {
+        await user.selectOptions(lines() as HTMLSelectElement, choice)
+      }
+
+      await user.type(form.getByLabelText(/^Text/), 'Bargeld')
+      await user.click(form.getByRole('button', { name: 'Buchen' }))
+      await waitFor(() => {
+        expect(screen.queryByRole('dialog')).toBeNull()
+      })
+    }
+
+    expect(sent().map(([, , body]) => (body as { cashEntryId: unknown }).cashEntryId)).toEqual([
+      'k-12',
+      'k-9',
+      null,
+    ])
+  })
+
+  it('a booking of the journal takes the line of the cash book along that it settles', async () => {
+    const recorded = (change: object): BankProposal => ({
+      kind: 'recorded',
+      recorded: { kind: 'entry', ids: ['e-1'], label: 'Bargeld', ...change },
+      reason: 'Schon gebucht',
+      exact: true,
+    })
+
+    for (const change of [{ cashEntryId: 'k-12' }, {}]) {
+      answers.set('/bank?show=open&page=0', view([row({ proposals: [recorded(change)] })]))
+
+      const { unmount } = shown()
+
+      await userEvent.setup().click(await screen.findByRole('button', { name: 'Zuordnen' }))
+      await waitFor(() => {
+        expect(sent().at(-1)).toEqual([
+          'POST',
+          '/bank/transactions/t-1/links',
+          { openCents: 116_620, kind: 'entry', ids: ['e-1'], ...change },
+        ])
+      })
+      unmount()
+    }
   })
 
   it('takes no other word while it is booked, and does again once it is refused', async () => {

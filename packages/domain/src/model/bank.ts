@@ -62,6 +62,8 @@ export interface RecordedOnBank {
   readonly partnerName: string | null
   /** The invoices it pays. */
   readonly numbers: readonly string[]
+  /** A booking by hand that has all of its money in transit, as cash on its way to the bank does. */
+  readonly inTransit?: boolean
 }
 
 /** A number of an invoice or another document, and whose it is. */
@@ -114,6 +116,8 @@ export type BankProposal =
       readonly recorded: Pick<RecordedOnBank, 'kind' | 'label'> & {
         /** More than one where several bookings of one partner went over the bank together. */
         readonly ids: readonly string[]
+        /** As with an account: a booking by hand may be what became of a line of the cash book. */
+        readonly cashEntryId?: string
       }
       readonly reason: string
       /** Whether more than the amount and the day speaks for it. */
@@ -143,6 +147,8 @@ export type BankProposal =
       readonly text: string
       /** The line of the cash book it settles, which no other transaction does then. */
       readonly cashEntryId?: string
+      /** That line, where it is what the proposal goes by. */
+      readonly cashLine?: Pick<CashOnTheWay, 'number' | 'on'>
       readonly reason: string
       readonly exact: boolean
     }
@@ -1269,9 +1275,10 @@ export function bankProposals(
     }
   }
 
-  if (known.transitAccount !== null) {
-    const lines = cashFor(transaction, known.cash)
+  const lines = known.transitAccount === null ? [] : cashFor(transaction, known.cash)
+  const [nearest] = lines
 
+  if (known.transitAccount !== null) {
     for (const line of lines) {
       const exact = standsOut(line, lines, bookedOn)
 
@@ -1280,6 +1287,7 @@ export function bankProposals(
         account: known.transitAccount,
         text: inflow ? 'Einzahlung aus der Kasse' : 'Abhebung für die Kasse',
         cashEntryId: line.id,
+        cashLine: { number: line.number, on: line.on },
         reason: `Kassenbuch Nr. ${String(line.number)}, Betrag und Tag passen${exact ? '' : `, ${amongSeveral}`}`,
         exact,
       })
@@ -1290,12 +1298,19 @@ export function bankProposals(
 
   for (const rule of known.rules) {
     if ((rule.direction === 'in') === inflow && words.includes(rule.contains.toUpperCase())) {
+      // Booked in transit, it settles a line of the cash book as well, and says which.
+      const line = rule.account === known.transitAccount ? nearest : undefined
+      const exact = line === undefined || standsOut(line, lines, bookedOn)
+
       others.push({
         kind: 'account',
         account: rule.account,
         text: rule.text,
-        reason: `Regel „${rule.contains}“`,
-        exact: true,
+        ...(line !== undefined && { cashEntryId: line.id }),
+        reason: `Regel „${rule.contains}“${
+          line === undefined ? '' : `, Kassenbuch Nr. ${String(line.number)}`
+        }${exact ? '' : `, ${amongSeveral}`}`,
+        exact,
       })
     }
   }
@@ -1360,6 +1375,20 @@ export function bankProposals(
   // nothing twice, and what stands first is what is clicked. An invoice named
   // with another amount goes behind cash, and only before what is doubted.
   const partly = those(({ byNumber, right }) => byNumber && !right)
+  // The line of the cash book such a booking by hand settles, for whoever clicks to see.
+  const withLine = (each: BankProposal): BankProposal =>
+    nearest !== undefined &&
+    each.kind === 'recorded' &&
+    near.some(({ id, inTransit }) => inTransit === true && each.recorded.ids.includes(id))
+      ? {
+          ...each,
+          recorded: { ...each.recorded, cashEntryId: nearest.id },
+          reason: each.reason.replace(
+            /^Schon gebucht/,
+            `$&, erledigt Kassenbuch Nr. ${String(nearest.number)}`,
+          ),
+        }
+      : each
   const isDoubted = recorded.doubted.length > 0
 
   return [
@@ -1370,10 +1399,10 @@ export function bankProposals(
     ...(isDoubted ? partly : []),
     ...recorded.doubted,
     ...those(({ spread, byNumber }) => spread.exact && !byNumber),
-    ...recorded.byHand,
+    ...recorded.byHand.map(withLine),
     ...others,
     ...(isDoubted ? [] : partly),
-    ...recorded.unsure,
+    ...recorded.unsure.map(withLine),
     ...those(({ spread, byNumber }) => !spread.exact && !byNumber),
   ]
 }

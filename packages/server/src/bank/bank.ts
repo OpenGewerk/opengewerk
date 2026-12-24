@@ -464,6 +464,10 @@ async function recordedSince(
       on: journalEntries.bookedOn,
       label: sql<string>`case when ${isHidden(journalEntries.customerId)} then ${hiddenName} else ${journalEntries.text} end`,
       cents: sql<string>`sum(case when ${journalLines.side} = 'debit' then ${journalLines.amountCents} else -${journalLines.amountCents} end)`,
+      transitCents: sql<string>`(
+        select coalesce(sum(case when t.side = 'credit' then t.amount_cents else -t.amount_cents end), 0)
+          from journal_lines t
+         where t.entry_id = ${journalEntries.id} and t.account = ${accountFor(chart, 'transit', today).number})`,
     })
     .from(journalEntries)
     .innerJoin(journalLines, eq(journalLines.entryId, journalEntries.id))
@@ -519,6 +523,7 @@ async function recordedSince(
       partner: null,
       partnerName: null,
       numbers: [],
+      inTransit: row.transitCents === row.cents,
     })),
   ]
 }
@@ -1003,9 +1008,10 @@ export async function bookPayables(
 }
 
 /**
- * The line of the cash book a booking settles that has the money in transit,
- * or null: whether it came from a proposal, a rule or somebody's own hand,
- * the line is not proposed to another transaction any more.
+ * The line of the cash book a booking settles, which is not proposed to
+ * another transaction any more, or null. Only the one that was asked for, as
+ * proposals and the form by hand name it: which of several it was, or that it
+ * was none, the server cannot tell.
  */
 async function cashSettledBy(
   tx: TenantTransaction,
@@ -1013,8 +1019,12 @@ async function cashSettledBy(
   row: { readonly bookedOn: IsoDate; readonly openCents: number },
   /** Its own day tells the account: that of the bank may lie before the chart begins. */
   entry: { readonly id: string; readonly on: IsoDate },
-  asked?: unknown,
+  asked: unknown,
 ): Promise<string | null> {
+  if (asked === undefined || asked === null) {
+    return null
+  }
+
   // As much as the transaction, and not only a part of what the booking says.
   const [inTransit] = await tx
     .select({
@@ -1034,10 +1044,6 @@ async function cashSettledBy(
           { bookedOn: row.bookedOn, amountCents: row.openCents },
           await cashSince(tx, addDays(row.bookedOn, -10)),
         )
-
-  if (asked === undefined || asked === null) {
-    return lines[0]?.id ?? null
-  }
 
   const line = lines.find((each) => each.id === asKept(asked))
 
@@ -1164,7 +1170,12 @@ export async function linkRecorded(
   tx: TenantTransaction,
   tenantId: TenantId,
   id: string,
-  input: { readonly kind?: unknown; readonly ids?: unknown; readonly openCents?: unknown },
+  input: {
+    readonly kind?: unknown
+    readonly ids?: unknown
+    readonly cashEntryId?: unknown
+    readonly openCents?: unknown
+  },
   today: IsoDate,
 ): Promise<void> {
   const row = await heldOpen(tx, id, input.openCents)
@@ -1205,7 +1216,7 @@ export async function linkRecorded(
             ? { incomingPaymentId: each.id }
             : {
                 journalEntryId: each.id,
-                cashEntryId: await cashSettledBy(tx, chart, row, each),
+                cashEntryId: await cashSettledBy(tx, chart, row, each, input.cashEntryId),
               },
       false,
     ).catch((error: unknown) => {

@@ -81,6 +81,9 @@ export function bookProposal({ id, openCents }: Seen, proposal: BankProposal): P
         openCents,
         kind: proposal.recorded.kind,
         ids: proposal.recorded.ids,
+        ...(proposal.recorded.cashEntryId !== undefined && {
+          cashEntryId: proposal.recorded.cashEntryId,
+        }),
       })
     case 'receivables':
       return post(`${one(id)}/receivables`, {
@@ -115,7 +118,13 @@ export function bookProposal({ id, openCents }: Seen, proposal: BankProposal): P
 
 export function bookOnAccount(
   { id, openCents }: Seen,
-  booking: { readonly account: string; readonly text: string; readonly remember: string | null },
+  booking: {
+    readonly account: string
+    readonly text: string
+    readonly remember: string | null
+    /** The line of the cash book it settles, or null for none. */
+    readonly cashEntryId: string | null
+  },
 ): Promise<unknown> {
   return post(`${one(id)}/booking`, { openCents, ...booking })
 }

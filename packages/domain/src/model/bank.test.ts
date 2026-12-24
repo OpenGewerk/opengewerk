@@ -2289,11 +2289,70 @@ describe('what is booked already', () => {
         account: '1360',
         text: 'Einzahlung aus der Kasse',
         cashEntryId: 'k-12',
+        cashLine: { number: 12, on: '2026-11-19' },
         reason: 'Kassenbuch Nr. 12, Betrag und Tag passen',
         exact: true,
       },
     ])
     expect(bankProposals(came(-50_000, 'Automat'), { ...nothing, cash })).toEqual([])
+  })
+
+  it('names the line of the cash book a rule or a booking by hand settles, and only in transit', () => {
+    const cash = [{ id: 'k-12', number: 12, on: day('2026-11-19'), amountCents: 50_000 }]
+    const rule = (account: string) => ({
+      id: 'r-1',
+      contains: 'SB-Einzahlung',
+      direction: 'in' as const,
+      account,
+      text: 'Bargeld',
+    })
+    const entry = (inTransit: boolean) =>
+      recorded('e-1', {
+        kind: 'entry',
+        amountCents: 50_000,
+        label: 'Bargeld zur Bank',
+        partner: null,
+        partnerName: null,
+        inTransit,
+      })
+    const settles = (known: Partial<typeof nothing>) =>
+      bankProposals(came(50_000, 'SB-Einzahlung'), { ...nothing, cash, ...known } as never).flatMap(
+        (each) =>
+          each.kind === 'account' && each.cashLine === undefined
+            ? [[each.cashEntryId, each.reason, each.exact]]
+            : each.kind === 'recorded'
+              ? [[each.recorded.cashEntryId, each.reason, each.exact]]
+              : [],
+      )
+    const twice = [...cash, { id: 'k-13', number: 13, on: day('2026-11-17'), amountCents: 50_000 }]
+
+    expect(settles({ rules: [rule('1360')] as never })).toEqual([
+      ['k-12', 'Regel „SB-Einzahlung“, Kassenbuch Nr. 12', true],
+    ])
+    expect(settles({ rules: [rule('1360')] as never, cash: twice as never })).toEqual([
+      ['k-12', 'Regel „SB-Einzahlung“, Kassenbuch Nr. 12, aber bei mehreren, bitte prüfen', false],
+    ])
+    expect(settles({ rules: [rule('1590')] as never, cash: twice as never })).toEqual([
+      [undefined, 'Regel „SB-Einzahlung“', true],
+    ])
+    expect(settles({ rules: [rule('1360')] as never, cash: [] })).toEqual([
+      [undefined, 'Regel „SB-Einzahlung“', true],
+    ])
+
+    const [[id, reason] = []] = settles({ recorded: [entry(true)] as never })
+
+    expect(id).toBe('k-12')
+    expect(reason).toMatch(/^Schon gebucht, erledigt Kassenbuch Nr\. 12, /)
+    expect(settles({ recorded: [entry(false)] as never })[0]?.[0]).toBeUndefined()
+    expect(settles({ recorded: [entry(true)] as never, cash: [] })[0]?.[1]).not.toMatch(
+      /Kassenbuch/,
+    )
+    // Beside another one that is in transit, only that one settles the line.
+    expect(
+      settles({ recorded: [entry(true), { ...entry(false), id: 'e-2' }] as never }).map(
+        ([line]) => line,
+      ),
+    ).toEqual(['k-12', undefined])
   })
 
   it('is cash of the nearest day first, and none of another time', () => {
