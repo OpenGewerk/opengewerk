@@ -17,7 +17,11 @@ import { type FormEvent, useState } from 'react'
 
 import { useMay } from '../../app/queries.js'
 import { readAnew } from '../../app/read-anew.js'
-import { type ParameterPeriod, parameterHistory, setParameter } from '../../session/parameters.js'
+import {
+  type ParameterPeriod,
+  parameterHistory,
+  setParametersTogether,
+} from '../../session/parameters.js'
 import { payrollKey } from '../../session/payroll.js'
 import { wagesKey } from '../../session/wages.js'
 import { FromBefore, missing, UntilRead } from '../from-before.js'
@@ -149,12 +153,6 @@ function Form({
   const periodOf = (key: TenantParameterKey) =>
     latestPeriod(own.filter((period) => period.key === key))
   const standing = (key: TenantParameterKey) => periodOf(key)?.value
-  // The first time it holds for the month that is over, whose wages are due now.
-  const month = `${today().slice(0, 7)}-01` as IsoDate
-  const from = proposedFrom(
-    own,
-    own.length === 0 ? (`${addDays(month, -1).slice(0, 7)}-01` as IsoDate) : month,
-  )
   // Only what was changed here, with what stood when it was: once something else
   // stands, saved here or by somebody else, that is shown, and not written over.
   const [changed, setChanged] = useState<
@@ -177,8 +175,6 @@ function Form({
   const [trouble, setTrouble] = useState<string | null>(null)
   const [saved, setSaved] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
-  // Broken off halfway, the rest is from the same day on as what is kept already.
-  const [begun, setBegun] = useState<IsoDate | null>(null)
 
   async function save(event: FormEvent) {
     event.preventDefault()
@@ -218,32 +214,41 @@ function Form({
 
       return value !== before && !(before === undefined && value === lawOf(key))
     })
-    const since = begun ?? from
-    // One kept already and typed anew is from its own day on after all: two
-    // from the same day are refused. The rest stays with the day it began with.
-    const dayOf = (key: TenantParameterKey) =>
-      (periodOf(key)?.validFrom ?? '') < since ? since : from
-    const later = changes.filter(([key]) => dayOf(key) !== since)
+    // The month it is saved in: the page may be open since the one before.
+    const month = `${today().slice(0, 7)}-01` as IsoDate
+    // The first time it holds for the month that is over, whose wages are due now.
+    const since = own.length === 0 ? (`${addDays(month, -1).slice(0, 7)}-01` as IsoDate) : month
+    // Two from the same day are refused, so that one kept from then on already is
+    // changed on a later day. The rest does not wait for it.
+    const later = changes.flatMap(([key]) =>
+      (periodOf(key)?.validFrom ?? '') < since ? [] : [key as string],
+    )
+    const from = proposedFrom(
+      own.filter((period) => later.includes(period.key)),
+      month,
+    )
+    const dayOf = (key: string) => (later.includes(key) ? from : since)
+    const begins = [...new Set(changes.map(([key]) => dayOf(key)))].toSorted()
 
     setBusy(true)
-    setBegun(since)
 
     try {
-      for (const [key, value] of changes) {
-        await setParameter({ key, from: dayOf(key), value, note: null })
+      if (changes.length > 0) {
+        await setParametersTogether(
+          changes.map(([key, value]) => ({ key, from: dayOf(key), value, note: null })),
+        )
       }
 
-      setBegun(null)
       setSaved(
         changes.length === 0
           ? 'Es gilt schon alles so, zu ändern gab es nichts.'
-          : `Gespeichert, gilt ab dem ${date(later.length < changes.length ? since : from)}.${later.length > 0 && later.length < changes.length ? ` Was ab dann schon gespeichert war, ändert sich ab dem ${date(from)}.` : ''}`,
+          : `Gespeichert, gilt ab dem ${begins.map(date).join('. Was ab dann schon gespeichert war, ändert sich ab dem ')}.`,
       )
     } catch (error) {
       setTrouble(error instanceof RequestRefused ? error.message : 'Das ließ sich nicht speichern.')
     } finally {
-      // Saving again waits for the history read anew, so that what was kept
-      // already is not sent a second time from the same day.
+      // Saving again waits for the history read anew: where only the answer got
+      // lost, all of it is kept, and a second time from the same day is refused.
       await readAnew(queries, ['parameters'], wagesKey, payrollKey)
       setBusy(false)
     }

@@ -1024,7 +1024,11 @@ describe('cash noted at a job', () => {
               amountCents: number
               openCents: number
               links: { kind: string }[]
-              proposals: { kind: string; reason: string; recorded: { kind: string; id: string } }[]
+              proposals: {
+                kind: string
+                reason: string
+                recorded: { kind: string; ids: string[] }
+              }[]
             }[]
           }
         ).transactions.toSorted((left, right) => left.amountCents - right.amountCents)
@@ -1060,7 +1064,7 @@ describe('cash noted at a job', () => {
           await http()
             .post(`/bank/transactions/${id}/links`)
             .set('x-test-identity', of.owner)
-            .send({ kind: 'refund', id: refunds[index] })
+            .send({ kind: 'refund', ids: [refunds[index]] })
             .expect(204)
         }
       }
@@ -1207,8 +1211,22 @@ describe('cash noted at a job', () => {
         await http()
           .post(`/bank/transactions/${found?.id ?? ''}/links`)
           .set('x-test-identity', of.owner)
-          .send({ kind: 'refund', id: found?.proposals[0]?.recorded.id })
+          .send({ kind: 'refund', ids: found?.proposals[0]?.recorded.ids })
           .expect(204)
+
+        expect(
+          Object.fromEntries(
+            (await atTheBank())
+              .filter((each) => each.amountCents === -1_000)
+              .map((each) => [
+                each.purpose,
+                [each.openCents, each.links.map(({ kind: of }) => of)],
+              ]),
+          ),
+        ).toEqual({
+          'Etwas anderes': [-1_000, []],
+          'Rückzahlung drei': [0, ['refund']],
+        })
       }
 
       // The payment in its place came in when the customer paid, which a

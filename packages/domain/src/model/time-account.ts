@@ -11,7 +11,7 @@ import {
 import { berlinDay, hoursText } from '../rules/working-time.js'
 import { type Absence, type AbsenceSpan, halvesCovered } from './absence.js'
 import { daysFrom } from './holiday.js'
-import { effectiveEntries, minutesBetween, type TimeEntryKind } from './time-entry.js'
+import { countedOnce, effectiveEntries, minutesOfPiece, type TimeEntryKind } from './time-entry.js'
 
 /**
  * The time account (#289, Feature-Gliederung 4.4): what was agreed against
@@ -103,16 +103,17 @@ export function targetOn(
   return agreed - minutesOfHalves(agreed, { morning, afternoon })
 }
 
-/** Work and travel of each day from the entries that count, by the day an entry begins in Germany. */
+/**
+ * Work and travel of each day from the entries that count, by the day an entry
+ * begins in Germany. Where entries overlap, the time is there once.
+ */
 export function workedByDay(entries: readonly Recorded[]): ReadonlyMap<IsoDate, number> {
   const byDay = new Map<IsoDate, number>()
 
-  for (const entry of effectiveEntries(entries)) {
-    if (entry.kind !== 'break') {
-      const on = berlinDay(entry.startedAt)
+  for (const piece of countedOnce(effectiveEntries(entries))) {
+    const on = berlinDay(piece.entry.startedAt)
 
-      byDay.set(on, (byDay.get(on) ?? 0) + minutesBetween(entry.startedAt, entry.endedAt))
-    }
+    byDay.set(on, (byDay.get(on) ?? 0) + minutesOfPiece(piece))
   }
 
   return byDay

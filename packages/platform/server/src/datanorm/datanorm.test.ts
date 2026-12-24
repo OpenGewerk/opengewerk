@@ -580,6 +580,28 @@ describe('a delivery read into a catalogue', () => {
     ])
   })
 
+  it('keeps the copper it says it keeps, also where the second record names none (#798)', () => {
+    const copperOf = (...lines: string[]) =>
+      readDelivery([
+        {
+          name: 'DATANORM.001',
+          bytes: cp850([
+            header('010926'),
+            'A;N;1001009;00;KAB+LTG H05V-U 1 SW;;1;2;mtr;1418;RG10;104;;',
+            'B;N;1001009;H05VU1SW;; ;0;;; ; ;1040;0;0; ; ;',
+            ...lines,
+          ]),
+        },
+      ]).catalogue.articles.get('1001009')?.metals
+
+    // The second record alone takes the copper of the link away.
+    expect(copperOf()).toEqual(new Map([['copper', null]]))
+    // With a surcharge taken back the import says it leaves the copper as it is, and does.
+    expect(copperOf('Z;L;1001009;1;3;CU;3;317;525;575;10;')).toEqual(new Map())
+    // One for another metal has no say in the copper.
+    expect(copperOf('Z;L;1001009;1;3;AL;3;317;525;575;10;')).toEqual(new Map([['copper', null]]))
+  })
+
   it('reads no line of a file in another version of DATANORM', () => {
     const { catalogue } = readDelivery([
       {

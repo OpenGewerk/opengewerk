@@ -18074,8 +18074,8 @@
               "nulls": "last"
             },
             {
-              "expression": "contains",
-              "isExpression": false,
+              "expression": "lower(\"contains\")",
+              "isExpression": true,
               "asc": true,
               "nulls": "last"
             }
@@ -22861,7 +22861,7 @@
         },
         "overtime_payouts_minutes": {
           "name": "overtime_payouts_minutes",
-          "value": "\"overtime_payouts\".\"minutes\" > 0"
+          "value": "\"overtime_payouts\".\"minutes\" >= 0"
         }
       },
       "isRLSEnabled": false
@@ -24193,6 +24193,19 @@
           "type": "integer",
           "primaryKey": false,
           "notNull": true
+        },
+        "worked_minutes": {
+          "name": "worked_minutes",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "user_id": {
+          "name": "user_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
         },
         "entries_until": {
           "name": "entries_until",

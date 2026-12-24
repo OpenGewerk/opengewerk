@@ -22,6 +22,7 @@ import {
 } from '@opengewerk/platform-server/schema'
 import { and, eq, inArray, isNotNull, isNull, ne, sql } from 'drizzle-orm'
 
+import { centsOfSomebody, counts, customerOfLink } from '../bank/whose.js'
 import {
   customers,
   documents,
@@ -372,6 +373,17 @@ export async function emptyCustomer(
     and not exists (select 1 from bank_links b
                      where b.payment_id = p.id
                         or b.allocation_id in (select a.id from payment_allocations a where a.payment_id = p.id)))`
+  // Its transactions stay with their statement, and the bank tells nothing of them any more
+  // (#333): nor does the change log. Once put to it, one is somebody else's only where the
+  // link counts no more and all of it is booked for others. What is still open is told by the
+  // page until somebody books it, on an account perhaps, and by the log not even then.
+  await take(
+    'bank_transactions',
+    sql`select id from bank_transactions
+         where exists (select 1 from bank_links l
+                        where l.transaction_id = bank_transactions.id and ${customerOfLink} = ${k}
+                          and (${counts} or ${centsOfSomebody} <> bank_transactions.amount_cents))`,
+  )
   await take(
     'payment_allocations',
     sql`delete from payment_allocations where payment_id in ${unbookedPaymentsOf} returning id`,

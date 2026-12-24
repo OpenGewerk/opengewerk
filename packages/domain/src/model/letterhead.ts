@@ -119,8 +119,58 @@ export type LogoMediaType = (typeof logoMediaTypes)[number]
 export const largestLogoBytes = 1_000_000
 
 /**
- * Whether an IBAN adds up, by the check digits every IBAN carries (ISO 13616,
- * modulo 97). It does not say the account exists, only that nothing was
+ * How long an IBAN is, for the countries that pay by SEPA. A zero too many at
+ * the front of the account passes the check digits, and only the length shows
+ * it. Of any other country the check digits have to do.
+ */
+const ibanLengths: Readonly<Record<string, number>> = {
+  AD: 24,
+  AL: 28,
+  AT: 20,
+  BE: 16,
+  BG: 22,
+  CH: 21,
+  CY: 28,
+  CZ: 24,
+  DE: 22,
+  DK: 18,
+  EE: 20,
+  ES: 24,
+  FI: 18,
+  FR: 27,
+  GB: 22,
+  GI: 23,
+  GR: 27,
+  HR: 21,
+  HU: 28,
+  IE: 22,
+  IS: 26,
+  IT: 27,
+  LI: 21,
+  LT: 20,
+  LU: 20,
+  LV: 21,
+  MC: 27,
+  MD: 24,
+  ME: 22,
+  MK: 19,
+  MT: 31,
+  NL: 18,
+  NO: 15,
+  PL: 28,
+  PT: 25,
+  RO: 24,
+  RS: 22,
+  SE: 24,
+  SI: 19,
+  SK: 24,
+  SM: 27,
+  VA: 22,
+}
+
+/**
+ * Whether an IBAN adds up, by the length of its country and the check digits
+ * every IBAN carries (ISO 13616, modulo 97). It does not say the account exists, only that nothing was
  * mistyped, and a mistyped IBAN in a letterhead is printed on every invoice
  * until a customer's transfer bounces.
  *
@@ -130,6 +180,10 @@ export function ibanIsValid(value: string): boolean {
   const compact = value.replaceAll(/\s+/g, '').toUpperCase()
 
   if (!/^[A-Z]{2}\d{2}[A-Z0-9]{11,30}$/.test(compact)) {
+    return false
+  }
+
+  if ((ibanLengths[compact.slice(0, 2)] ?? compact.length) !== compact.length) {
     return false
   }
 

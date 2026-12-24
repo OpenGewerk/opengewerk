@@ -20,6 +20,7 @@ import {
   type TenantId,
 } from '@opengewerk/domain'
 import {
+  type Database,
   databaseCode,
   holdTenantWrites,
   idArray,
@@ -45,7 +46,8 @@ import {
   redactRecords,
 } from './customer-erasure.js'
 import { holdExports } from '../payroll/payroll.js'
-import { carryAccounts } from '../time-account/time-account.js'
+import { accountsToCarry, carryAccounts } from '../time-account/time-account.js'
+import { todayInGermany } from '../today.js'
 import { dueSites, emptySite } from './site-erasure.js'
 import {
   duePeople,
@@ -662,7 +664,9 @@ async function eraseStaff(
   // A sickness or a year gone, its days would count as not worked: the time
   // accounts are summed up before (#1329), and before the first line as well.
   if (kind !== 'person') {
-    await carryAccounts(tx, input.tenantId, input.today, waiting).catch((error: unknown) => {
+    const whose = chosen.map((record) => record.personId)
+
+    await carryAccounts(tx, input.tenantId, input.today, waiting, whose).catch((error: unknown) => {
       throw databaseCode(error) === '55P03' ? busy() : error
     })
   }
@@ -692,10 +696,16 @@ async function eraseStaff(
     const touched = await record.take(tx).catch((error: unknown) => {
       // A record that something written meanwhile still points at
       // (`on delete restrict` answers 23001, `no action` 23503), or one that
-      // came into the year while it went.
+      // came into the year while it went. Nor does the database let a record of
+      // time go (OG001, 0131) whose account left the file meanwhile.
       const code = databaseCode(error)
 
-      if (error instanceof StaffYearChanged || code === '23001' || code === '23503') {
+      if (
+        error instanceof StaffYearChanged ||
+        code === '23001' ||
+        code === '23503' ||
+        (kind === 'staff_year' && code === 'OG001')
+      ) {
         throw new ErasureInterrupted(
           `${erasureKindWords[kind].one}: ein ausgewählter Eintrag hat sich während des Löschens ` +
             'geändert. Gelöscht ist nichts; ob er noch fällig ist, sagt die Liste neu.',
@@ -1207,6 +1217,39 @@ export async function eraseByItself(
 
     throw error
   }
+}
+
+/**
+ * Sums the time accounts of a business up to a new month once it has begun
+ * (#1329), where records of its staff go by themselves or went before. Done
+ * with a deletion alone, the day the accounts are summed up to would move on in
+ * the middle of a month, and say that somebody was sick a year ago. What
+ * somebody works on meanwhile is left for the next pass.
+ */
+export function carryWithTheMonth(
+  database: Database,
+  tenantId: TenantId,
+  now: Date,
+): Promise<boolean> {
+  const today = todayInGermany(now)
+
+  return database
+    .forTenant({ tenantId, reason: erasureReason }, async (tx) => {
+      if (!(await accountsToCarry(tx, today)) || !(await holdExports(tx, 'give up'))) {
+        return false
+      }
+
+      await carryAccounts(tx, tenantId, today, 'give up')
+
+      return true
+    })
+    .catch((error: unknown) => {
+      if (databaseCode(error) === '55P03') {
+        return false
+      }
+
+      throw error
+    })
 }
 
 /**

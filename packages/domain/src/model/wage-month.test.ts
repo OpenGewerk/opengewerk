@@ -97,6 +97,33 @@ describe('the supplements', () => {
     expect(paid([work(['2026-10-04', '07:00'], ['2026-10-04', '16:00'])], none)).toEqual([])
   })
 
+  it('are paid once for time two entries have, and as an emergency call where one is', () => {
+    const sunday = '2026-10-04'
+    const all = { ...usual, emergencyBasisPoints: 3_000 }
+    const call = work([sunday, '10:00'], [sunday, '13:00'], { emergency: true })
+
+    expect(
+      paid([
+        work([sunday, '08:00'], [sunday, '12:00']),
+        work([sunday, '10:00'], [sunday, '12:00']),
+      ]),
+    ).toEqual([['sunday', 5_000, 5_000, 240]])
+    // The job begun during the call is none of it as long as it lasts.
+    expect(
+      paid(
+        [
+          work([sunday, '08:00'], [sunday, '11:00']),
+          call,
+          work([sunday, '12:00'], [sunday, '15:00']),
+        ],
+        all,
+      ),
+    ).toEqual([
+      ['sunday', 5_000, 5_000, 420],
+      ['emergency', 3_000, 0, 180],
+    ])
+  })
+
   it('are for the night from 20 to 6, more from midnight to four where it began before', () => {
     // Monday 18:00 to Tuesday 07:00.
     expect(paid([work(['2026-10-05', '18:00'], ['2026-10-06', '07:00'])])).toEqual([
@@ -219,15 +246,19 @@ describe('the supplements', () => {
       ['holiday', 10_000, 10_000, 180],
     ])
     // Christmas Eve of 2028 is a Sunday, in its afternoon as before, and free of tax as Christmas.
-    expect(
-      paid([work(['2028-12-24', '12:00'], ['2028-12-24', '16:00'])], only, {
-        from: day('2028-12-01'),
-        to: day('2028-12-31'),
-      }),
-    ).toEqual([
-      ['sunday', 6_000, 6_000, 120],
-      ['sunday', 6_000, 5_000, 120],
-    ])
+    // Each side of two o'clock by itself: together both would be the same the wrong way round.
+    for (const [start, end, free] of [
+      ['12:00', '14:00', 5_000],
+      ['14:00', '16:00', 6_000],
+    ] as const) {
+      expect(
+        paid([work(['2028-12-24', start], ['2028-12-24', end])], only, {
+          from: day('2028-12-01'),
+          to: day('2028-12-31'),
+        }),
+      ).toEqual([['sunday', 6_000, free, 120]])
+    }
+
     // A holiday on another day has nothing of a Sunday.
     expect(paid([work(['2026-10-03', '08:00'], ['2026-10-03', '09:00'])], less)).toEqual([
       ['holiday', 2_500, 2_500, 60],
@@ -246,11 +277,16 @@ describe('the supplements', () => {
 
   it('are higher at Christmas and on the 1st of May, from the afternoon of the eves on where that is paid', () => {
     const eves = { ...usual, eves: true }
-    const christmasEve = [work(['2026-12-24', '12:00'], ['2026-12-24', '16:00'])]
-    const newYearsEve = [work(['2026-12-31', '12:00'], ['2026-12-31', '16:00'])]
+    const christmasEve = [work(['2026-12-24', '14:00'], ['2026-12-24', '16:00'])]
+    const newYearsEve = [work(['2026-12-31', '14:00'], ['2026-12-31', '16:00'])]
 
     expect(paid(christmasEve, eves)).toEqual([['high_holiday', 15_000, 15_000, 120]])
     expect(paid(newYearsEve, eves)).toEqual([['holiday', 12_500, 12_500, 120]])
+
+    for (const on of ['2026-12-24', '2026-12-31']) {
+      expect(paid([work([on, '12:00'], [on, '14:00'])], eves)).toEqual([])
+    }
+
     // Neither is a holiday, and nobody is paid what the business has not said.
     expect(paid(christmasEve)).toEqual([])
     expect(paid(newYearsEve)).toEqual([])
@@ -459,6 +495,79 @@ describe('the days away', () => {
         work(['2026-10-06', '12:00'], ['2026-10-06', '16:00']),
       ]),
     ).toMatchObject([{ on: '2026-10-06', minutes: 540, allowanceCents: 1_400 }])
+    // Of times that overlap only what somebody was at right before and after it counts:
+    // with a job that goes on, neither an hour at the business in it that is over, nor
+    // one that comes hours later. Each time more than eight hours, and less without the break.
+    const shop = (from: string, until: string) =>
+      work(['2026-10-06', from], ['2026-10-06', until], { jobId: null, siteId: null })
+    const lunch = work(['2026-10-06', '12:00'], ['2026-10-06', '12:30'], pause)
+
+    expect(
+      away([work(['2026-10-06', '07:00'], ['2026-10-06', '16:15']), shop('08:00', '09:00'), lunch]),
+    ).toMatchObject([{ on: '2026-10-06', minutes: 495 }])
+    expect(
+      away([
+        work(['2026-10-06', '08:00'], ['2026-10-06', '16:15']),
+        lunch,
+        shop('16:15', '17:00'),
+        work(['2026-10-06', '17:00'], ['2026-10-06', '17:10']),
+      ]),
+    ).toMatchObject([{ on: '2026-10-06', minutes: 505 }])
+    // The last hour before it was at the business, whatever else was still running.
+    expect(
+      away([
+        work(['2026-10-06', '07:00'], ['2026-10-06', '12:00']),
+        shop('11:00', '12:00'),
+        lunch,
+        work(['2026-10-06', '12:30'], ['2026-10-06', '16:15']),
+      ]),
+    ).toEqual([])
+    // Out of a day recorded at the business the job in it was out there all the same.
+    expect(
+      away([shop('06:00', '18:00'), work(['2026-10-06', '07:00'], ['2026-10-06', '17:00'])]),
+    ).toMatchObject([{ on: '2026-10-06', minutes: 600, allowanceCents: 1_400 }])
+    expect(
+      away([shop('07:00', '17:00'), work(['2026-10-06', '06:00'], ['2026-10-06', '18:00'])]),
+    ).toEqual([])
+    // Nor was anybody back there on a day whose every hour belongs to a job begun since.
+    expect(
+      away(
+        [
+          shop('08:00', '17:00'),
+          work(['2026-10-06', '08:00'], ['2026-10-06', '12:00']),
+          work(['2026-10-06', '12:00'], ['2026-10-06', '18:00']),
+        ],
+        ['2026-10-05', '2026-10-06'],
+      ).map((each) => each.allowanceCents),
+    ).toEqual([1_400, 2_800, 1_400])
+    // Told twice for the same hours, at the business and for a job, one of them counts.
+    const same = (id: string, change: object = {}) =>
+      work(['2026-10-06', '06:00'], ['2026-10-06', '18:00'], { id, ...change })
+
+    expect(away([same('a'), same('b', { jobId: null, siteId: null })])).toEqual([])
+    expect(away([same('b'), same('a', { jobId: null, siteId: null })])).toMatchObject([
+      { minutes: 720 },
+    ])
+    // Back there in the middle of the break, all of it was beside the business, as it
+    // would be with a break before and one after.
+    const lunches = (...pauses: (readonly [string, string])[]) => [
+      work(['2026-10-06', '07:00'], ['2026-10-06', '12:00']),
+      ...pauses.map(([from, until]) => work(['2026-10-06', from], ['2026-10-06', until], pause)),
+      shop('12:15', '12:30'),
+      work(['2026-10-06', '13:00'], ['2026-10-06', '16:00']),
+    ]
+
+    expect(away(lunches(['12:00', '13:00']))).toEqual([])
+    expect(away(lunches(['12:00', '12:15'], ['12:30', '13:00']))).toEqual([])
+    // And so the first one after it.
+    expect(
+      away([
+        work(['2026-10-06', '07:00'], ['2026-10-06', '12:00']),
+        lunch,
+        work(['2026-10-06', '12:15'], ['2026-10-06', '16:15']),
+        shop('12:30', '13:30'),
+      ]),
+    ).toEqual([])
     // The journey from the business to the site is away already.
     expect(
       away([
@@ -622,13 +731,36 @@ describe('the days away', () => {
       ['2026-10-06', 1_400],
       ['2026-10-07', 2_800],
     ])
-    // The day the clocks go back has 25 hours, and 24 of them are not all of it.
+    // The day the clocks go forward is a whole one with its 23 hours.
+    expect(
+      awayDaysOf(
+        [work(['2026-03-28', '18:00'], ['2026-03-30', '06:00'])],
+        new Set(),
+        [],
+        { from: day('2026-03-01'), to: day('2026-03-31') },
+        () => none,
+        shippedRules,
+        true,
+      ),
+    ).toMatchObject([{ on: '2026-03-29', allowanceCents: 2_800 }])
+    // The day they go back has 25, and 24 of them are enough.
     expect(allowed([], [], work(['2026-10-24', '18:00'], ['2026-10-26', '06:00']))).toEqual([
       ['2026-10-25', 2_800],
     ])
     expect(allowed([], [], work(['2026-10-25', '01:00'], ['2026-10-26', '00:00']))).toEqual([
+      ['2026-10-25', 2_800],
+    ])
+    expect(allowed([], [], work(['2026-10-25', '01:15'], ['2026-10-26', '00:00']))).toEqual([
       ['2026-10-25', 1_400],
     ])
+    expect(
+      allowed(
+        [],
+        [],
+        work(['2026-10-25', '00:00'], ['2026-10-25', '01:00'], { jobId: null }),
+        work(['2026-10-25', '01:00'], ['2026-10-26', '00:00']),
+      ),
+    ).toEqual([['2026-10-25', 1_400]])
     // Nor has a shift over midnight that ends before its 24 hours are full.
     expect(allowed([], [], work(['2026-10-06', '06:00'], ['2026-10-07', '05:30']))).toEqual([
       ['2026-10-06', 1_400],
@@ -645,6 +777,8 @@ describe('the days away', () => {
   })
 
   it('give the whole allowance to a shift over midnight of 24 hours, for the one day it counts', () => {
+    // The letter of the tax office of 25 November 2020, number 47 and example 31 at its end:
+    // 28 euros for 24 hours without a night away, though no calendar day is full.
     const allowed = (
       visits: readonly SiteVisit[],
       nights: readonly string[],
@@ -766,31 +900,84 @@ describe('the days away', () => {
     ])
   })
 
-  it('count January 2020 with a shift that began in December 2019', () => {
-    const december = [work(['2019-12-30', '20:00'], ['2019-12-31', '06:00'])]
+  it('count a shift of December 2019 for its own day, and one over the turn for the day it is on', () => {
+    const counted = (month: '2019-12' | '2020-01', ...entries: readonly WageEntry[]) =>
+      awayDaysOf(
+        entries,
+        new Set(),
+        [],
+        { from: day(`${month}-01`), to: day(`${month}-31`) },
+        () => none,
+        shippedRules,
+        true,
+      ).map((each) => [each.on, each.minutes, each.allowanceCents])
+    const before = work(['2019-12-30', '20:00'], ['2019-12-31', '06:00'])
+    const over = work(['2019-12-31', '20:00'], ['2020-01-01', '06:00'])
 
-    expect(
-      awayDaysOf(
-        december,
-        new Set(),
-        [],
-        { from: day('2020-01-01'), to: day('2020-01-31') },
-        () => none,
-        shippedRules,
-        true,
-      ),
-    ).toEqual([])
-    expect(
-      awayDaysOf(
-        december,
-        new Set(),
-        [],
-        { from: day('2019-12-01'), to: day('2019-12-31') },
-        () => none,
-        shippedRules,
-        true,
-      ),
-    ).toMatchObject([{ on: '2019-12-31', allowanceCents: 1_200 }])
+    // Twelve euros until 2019, fourteen since, and nothing in both months or in neither.
+    expect(counted('2019-12', before)).toEqual([['2019-12-31', 600, 1_200]])
+    expect(counted('2020-01', before)).toEqual([])
+    expect(counted('2019-12', over)).toEqual([])
+    expect(counted('2020-01', over)).toEqual([['2020-01-01', 600, 1_400]])
+  })
+
+  it('know the place after a thousand nights without an entry, and walk them once', () => {
+    let asked = 0
+
+    // Counted and not timed: with each day walking the nights left again it is half a million.
+    class Counted extends Set<IsoDate> {
+      override has(value: IsoDate) {
+        asked += 1
+
+        return super.has(value)
+      }
+
+      // Gone through from the start is as many as there are.
+      override values() {
+        asked += this.size
+
+        return super.values()
+      }
+
+      override [Symbol.iterator]() {
+        return this.values()
+      }
+
+      override keys() {
+        return this.values()
+      }
+
+      override entries() {
+        asked += this.size
+
+        return super.entries()
+      }
+
+      override forEach(...how: Parameters<Set<IsoDate>['forEach']>) {
+        asked += this.size
+        super.forEach(...how)
+      }
+    }
+
+    const nights = new Counted(
+      Array.from({ length: 1_092 }, (_, night) => addDays(day('2024-01-05'), night)),
+    )
+
+    const found = awayDaysOf(
+      [],
+      nights,
+      [{ siteId: 's-1', on: day('2024-01-05'), abroad: true }],
+      october,
+      () => none,
+      shippedRules,
+      true,
+    )
+
+    expect(found).toHaveLength(31)
+    // Still abroad, where nothing is granted: the month begins almost three years after.
+    expect(found.every((each) => each.abroad && each.allowanceCents === 0)).toBe(true)
+    expect(nights.size).toBe(1_092)
+    expect(asked).toBeLessThan(20 * nights.size)
   })
 
   it('count shift after shift so that most days have an allowance, the three months in mind', () => {
@@ -1258,6 +1445,49 @@ describe('the days away', () => {
     ).toMatchObject({ on: '2026-10-06', stay: 'edge', limited: false })
   })
 
+  it('take the place from the job that counts where two overlap', () => {
+    const at = (siteId: string, from: string, until: string, change: object = {}) =>
+      work(['2026-10-06', from], ['2026-10-06', until], { siteId, ...change })
+    const visits = [...there('2026-07-06', 14, 3), { siteId: 's-2', on: '2026-10-06' as IsoDate }]
+    const limited = (entries: Parameters<typeof away>[0], nights: string[] = []) =>
+      away(entries, nights, {}, visits)
+        .filter((each) => each.on === '2026-10-06')
+        .map((each) => [each.limited, each.allowanceCents])
+
+    // Ten hours at the place since July out of a day told for the new one, and the other way round.
+    const old = [at('s-2', '06:00', '18:00'), at('s-1', '07:00', '17:00')]
+    const fresh = [at('s-1', '06:00', '18:00'), at('s-2', '07:00', '17:00')]
+
+    expect(limited(old)).toEqual([[true, 0]])
+    expect(limited(old, ['2026-10-06'])).toEqual([[true, 0]])
+    expect(limited(fresh)).toEqual([[false, 1_400]])
+    expect(limited(fresh, ['2026-10-06'])).toEqual([[false, 1_400]])
+
+    // A break that names the job was there: with it, half of the day is no time away.
+    const pause = at('s-1', '10:00', '12:00', { kind: 'break' })
+    const around = [at('s-2', '07:00', '10:00'), at('s-2', '12:00', '16:30')]
+
+    expect(limited([...around, pause])).toEqual([[true, 0]])
+    expect(limited([...around, { ...pause, siteId: null, jobId: null }])).toEqual([[false, 1_400]])
+  })
+
+  it('end with the time at the business that a job still runs into', () => {
+    const shift = [
+      work(['2026-10-06', '06:00'], ['2026-10-06', '18:00']),
+      work(['2026-10-06', '18:00'], ['2026-10-07', '08:00']),
+    ]
+    const back = (from: string) =>
+      work(['2026-10-07', from], ['2026-10-07', '12:00'], { jobId: null, siteId: null })
+
+    // Twenty-five hours without having been back, and twenty-three.
+    expect(away([...shift, back('07:00')])).toMatchObject([
+      { minutes: 1_500, allowanceCents: 2_800 },
+    ])
+    expect(away([...shift, back('05:00')])).toMatchObject([
+      { minutes: 1_380, allowanceCents: 1_400 },
+    ])
+  })
+
   it('are not whole between two nights where somebody was at the business that day', () => {
     const nights = ['2026-10-06', '2026-10-07']
     const inside = (change: object = {}) =>
@@ -1550,6 +1780,28 @@ describe('the days away', () => {
   })
 })
 
+describe('a great many nights away', () => {
+  // Half a second, and seven times that on a busy machine. Looking through a copy of them
+  // for each, which the count of the questions above does not see, takes over twenty.
+  it('takes time by their number, not by its square', () => {
+    const nights = Array.from({ length: 40_000 }, (_, index) => addDays(day('2027-01-01'), index))
+    const to = nights.at(-1) ?? day('2027-01-01')
+    const visits = [{ siteId: 's-1', on: day('2027-01-01'), abroad: true }]
+    const counted = awayDaysOf(
+      [],
+      new Set(nights),
+      visits,
+      { from: addDays(to, -20), to },
+      () => usual,
+      shippedRules,
+      true,
+    )
+
+    expect(counted.length).toBe(21)
+    expect(counted.every((each) => each.abroad)).toBe(true)
+  }, 10_000)
+})
+
 describe('a month with a great many entries', () => {
   // Nothing limits how many somebody records, and the server answers nobody while it counts.
   const from = at('2026-10-05', '06:00').getTime()
@@ -1571,7 +1823,7 @@ describe('a month with a great many entries', () => {
 
     // Of every sixteen entries two are at the business, and so overlapping that they fill the day.
     expect(awayDaysOf(many, new Set(), [], days, () => usual, shippedRules, true)).toEqual([])
-    // A minute for each that works after eight, and for 37 half of one or more.
-    expect(paid(many, usual, days)).toEqual([['night', 2_500, 2_500, 12_037]])
+    // From eight to the end of the last one that works, each minute once.
+    expect(paid(many, usual, days)).toEqual([['night', 2_500, 2_500, 161]])
   }, 20_000)
 })

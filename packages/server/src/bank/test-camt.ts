@@ -21,6 +21,8 @@ export interface CamtEntry {
   readonly ownReference?: string
   /** The single transfers of a batch, each with its own amount. */
   readonly parts?: readonly Pick<CamtEntry, 'cents' | 'name' | 'purpose' | 'currency'>[]
+  /** The account of the statement, where money came back and the parties are those of what it undoes. */
+  readonly returnedTo?: string
 }
 
 const escaped = (text: string): string =>
@@ -29,11 +31,15 @@ const escaped = (text: string): string =>
 const amountOf = (cents: number): string => (Math.abs(cents) / 100).toFixed(2)
 
 function details(
-  entry: Pick<CamtEntry, 'cents' | 'name' | 'iban' | 'purpose' | 'ownReference' | 'currency'>,
+  entry: Pick<
+    CamtEntry,
+    'cents' | 'name' | 'iban' | 'purpose' | 'ownReference' | 'currency' | 'returnedTo'
+  >,
   version: 2 | 8,
   own: boolean,
 ): string {
-  const role = entry.cents > 0 ? 'Dbtr' : 'Cdtr'
+  const back = entry.returnedTo !== undefined
+  const [role, business] = entry.cents > 0 !== back ? ['Dbtr', 'Cdtr'] : ['Cdtr', 'Dbtr']
   const side = entry.cents > 0 ? 'CRDT' : 'DBIT'
   const name = `<Nm>${escaped(entry.name ?? '')}</Nm>`
   const amount = `<Amt Ccy="${entry.currency ?? 'EUR'}">${amountOf(entry.cents)}</Amt>`
@@ -44,10 +50,14 @@ function details(
     (own && version === 2 ? `<AmtDtls><TxAmt>${amount}</TxAmt></AmtDtls>` : '') +
     (entry.ownReference === undefined
       ? ''
-      : `<Refs><AcctSvcrRef>${entry.ownReference}</AcctSvcrRef></Refs>`) +
+      : `<Refs><AcctSvcrRef>${escaped(entry.ownReference)}</AcctSvcrRef></Refs>`) +
     (entry.name === undefined && entry.iban === undefined
       ? ''
       : '<RltdPties>' +
+        (back
+          ? `<${business}><Nm>Elektro Nord GmbH</Nm></${business}>` +
+            `<${business}Acct><Id><IBAN>${entry.returnedTo ?? ''}</IBAN></Id></${business}Acct>`
+          : '') +
         (entry.name === undefined
           ? ''
           : `<${role}>${version === 8 ? `<Pty>${name}</Pty>` : name}</${role}>`) +
@@ -83,7 +93,9 @@ export function camtStatement(
       `<CdtDbtInd>${entry.cents > 0 ? 'CRDT' : 'DBIT'}</CdtDbtInd>` +
       `<Sts>${version === 8 ? `<Cd>${status}</Cd>` : status}</Sts>` +
       `<BookgDt><Dt>${entry.on}</Dt></BookgDt><ValDt><Dt>${entry.valueOn ?? entry.on}</Dt></ValDt>` +
-      (entry.reference === undefined ? '' : `<AcctSvcrRef>${entry.reference}</AcctSvcrRef>`) +
+      (entry.reference === undefined
+        ? ''
+        : `<AcctSvcrRef>${escaped(entry.reference)}</AcctSvcrRef>`) +
       `<NtryDtls>${(entry.parts ?? [entry])
         .map((part) => details(part, version, entry.parts !== undefined))
         .join('')}</NtryDtls>` +

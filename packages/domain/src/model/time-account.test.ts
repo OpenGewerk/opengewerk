@@ -173,6 +173,15 @@ describe('what was recorded on a day', () => {
     ])
   })
 
+  it('is there once where two entries overlap (#1379)', () => {
+    const worked = workedByDay([
+      entry('work', '2026-11-02T07:00:00Z', '2026-11-02T11:00:00Z'),
+      entry('travel', '2026-11-02T09:00:00Z', '2026-11-02T11:30:00Z'),
+    ])
+
+    expect([...worked]).toEqual([['2026-11-02', 270]])
+  })
+
   it('takes a correction in the place of what it corrects, on the day its own time lies', () => {
     const wrong = entry('work', '2026-11-02T07:00:00Z', '2026-11-02T19:15:00Z', { id: 'wrong' })
     const moved = entry('work', '2026-11-03T07:00:00Z', '2026-11-03T15:00:00Z', {

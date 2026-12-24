@@ -35,7 +35,7 @@ import { assignNumber } from '../database/number-ranges.js'
 import type { ApplicationDeadlineColumns } from '../database/schema/deadlines.js'
 import { deadlines, jobs, maintenanceContracts, sites, tasks } from '../database/schema/index.js'
 import { remindCustomer } from '../notifications/customer-reminder.js'
-import { eraseByItself, lockErasureTarget } from '../privacy/erasure.js'
+import { carryWithTheMonth, eraseByItself, lockErasureTarget } from '../privacy/erasure.js'
 import { finishErasedAccounts } from '../privacy/staff-erasure.js'
 import { grantDeemedEducationLeave } from '../absences/education-leave.js'
 import { forgetEarlierMarks } from '../notifications/infected-file.js'
@@ -528,6 +528,7 @@ export async function runDeadlinesOf(
   const report = await runFoundationDeadlinesOf(bound(job), tenantId, now)
 
   await finishErasedAccounts(job.database, tenantId)
+  await carryWithTheMonth(job.database, tenantId, now)
   await remindByThemselves(job.database, tenantId, now)
 
   return report
@@ -551,6 +552,16 @@ export async function runDeadlineCycle(job: DeadlineJob): Promise<DeadlineReport
     } catch (error) {
       console.error(
         `Die Konten gelöschter Akten des Betriebs ${tenantId} sind nicht bereinigt.`,
+        error,
+      )
+    }
+
+    // The time accounts summed up to the new month (#1329).
+    try {
+      await carryWithTheMonth(job.database, tenantId, job.now ? job.now() : new Date())
+    } catch (error) {
+      console.error(
+        `Die Zeitkonten des Betriebs ${tenantId} sind nicht bis zum neuen Monat festgehalten.`,
         error,
       )
     }

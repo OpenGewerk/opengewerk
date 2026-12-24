@@ -934,6 +934,13 @@ export async function payIncomingInvoice(
   const before = await livingPayments(tx, [row.id])
   const open = openOfIncoming(row.grossCents, before)
 
+  // What the page of the bank showed (#333), which books on the invoice as it is, in whatever version.
+  if (input['openCents'] !== undefined && input['openCents'] !== open) {
+    throw new IncomingInvoiceRefused(
+      `Auf der Rechnung ${row.number} ist inzwischen ein anderer Betrag offen. Bitte noch einmal ansehen und dann buchen.`,
+    )
+  }
+
   if (amountCents + discountCents > open) {
     throw new IncomingInvoiceRefused('Das ist mehr, als auf der Rechnung noch offen ist.')
   }
@@ -1274,6 +1281,7 @@ export async function openPayables(tx: TenantTransaction): Promise<OpenPayable[]
     return {
       invoiceId: row.id,
       number: row.number,
+      supplierId: row.supplierId,
       supplierName: row.supplierName,
       creditNote: row.creditNote,
       openCents,

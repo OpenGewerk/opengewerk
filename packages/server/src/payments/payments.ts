@@ -1277,6 +1277,14 @@ export async function recordPayment(
     }
 
     const open = await openOf(tx, invoice)
+
+    if (share.openCents !== undefined && share.openCents !== open) {
+      throw new PaymentRefused(
+        `Auf der Rechnung ${invoice.number ?? ''} ist inzwischen ein anderer Betrag offen, ` +
+          `${euros(open)}. Bitte noch einmal ansehen und dann buchen.`,
+      )
+    }
+
     // Cash in hand of a restricted customer (#1289): what goes beyond the
     // invoice is credit. An invoice paid off in the meantime is refused below
     // like for anybody else: the office chose it, and chooses again.

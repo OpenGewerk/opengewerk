@@ -50,10 +50,10 @@ import {
   type Activity,
   clockOf,
   consentQuery,
-  countingOn,
   discardStopwatch,
   entriesOf,
   instantOf,
+  minutesAtJob,
   minutesOf,
   recordEntry,
   shiftDay,
@@ -289,7 +289,10 @@ export function TodayTime() {
   const entries = useTimeEntries()
   const timing = useTiming()
   const on = today() as IsoDate
-  const worked = useMemo(() => minutesOf(countingOn(entriesOf(entries, me), on)), [entries, me, on])
+  const worked = useMemo(
+    () => minutesOf(effectiveEntries(entriesOf(entries, me)), undefined, on),
+    [entries, me, on],
+  )
 
   if (!records) {
     return null
@@ -330,13 +333,15 @@ export function JobTime({ job }: { readonly job: RecordState }) {
   const entries = useTimeEntries()
   const timing = useTiming()
   const jobId = String(job['id'])
-  const here = useMemo(
-    () =>
-      effectiveEntries(entriesOf(entries, me)).filter(
-        (entry) => maybeText(entry, 'jobId') === jobId,
-      ),
-    [entries, me, jobId],
-  )
+  // Of one person at the most, and none before the first time here.
+  const here = useMemo(() => {
+    const [own] = minutesAtJob(
+      entriesOf(entries, me).map((entry) => ({ ...entry, userId: me })),
+      jobId,
+    )
+
+    return own ?? { work: 0, travel: 0 }
+  }, [entries, me, jobId])
 
   if (!records) {
     return null
@@ -347,9 +352,7 @@ export function JobTime({ job }: { readonly job: RecordState }) {
   return (
     <Panel title="Deine Zeit hier">
       <div className="flex flex-col gap-1.5">
-        <SiteText>
-          {`${hoursText(minutesOf(here, 'work'))} Arbeit, ${hoursText(minutesOf(here, 'travel'))} Fahrt.`}
-        </SiteText>
+        <SiteText>{`${hoursText(here.work)} Arbeit, ${hoursText(here.travel)} Fahrt.`}</SiteText>
         {workingHere ? (
           <SiteText muted>{`Die Arbeit hier läuft seit ${clockOf(running.startedAt)}.`}</SiteText>
         ) : (
@@ -869,7 +872,7 @@ export function SiteTimeScreen() {
             <div key={kind} className="flex flex-col-reverse">
               <dt className="text-[15px] text-ink-muted">{timeEntryKindLabel[kind]}</dt>
               <dd className="numeric text-[24px] font-bold">
-                {hoursText(minutesOf(ofTheDay, kind))}
+                {hoursText(minutesOf(counting, kind, on as IsoDate))}
               </dd>
             </div>
           ))}

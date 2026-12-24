@@ -2,7 +2,7 @@ import type { AccountDay, IsoDate } from '@opengewerk/domain'
 import { addDays } from '@opengewerk/domain'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
-import type { ReactNode } from 'react'
+import { type ReactNode, useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { InRouter } from '../../app/in-router.js'
@@ -122,6 +122,60 @@ describe('the time account in the office', () => {
     ).toContain('+6:30 Std.')
   })
 
+  it('leads back out of a year the account of the next person does not reach (#1329)', async () => {
+    const account = {
+      hasFile: true,
+      startsOn: '2023-03-01',
+      countedUntil: '2026-11-04',
+      carriedThrough: null,
+      state: 'DE-BW',
+      balanceBeforeMinutes: 0,
+      paidOut: [],
+      balanceMinutes: 0,
+      days: [],
+    }
+    const offered = async () =>
+      within(await screen.findByRole('group', { name: 'Jahr' }))
+        .getAllByRole('button')
+        .map((each) => each.textContent)
+
+    // The panel stays while the person above it changes, as on the screen.
+    function OfSomebody() {
+      const [userId, setUserId] = useState('anna')
+
+      return (
+        <>
+          <button
+            onClick={() => {
+              setUserId('lena')
+            }}
+          >
+            Lena
+          </button>
+          <AccountPanel userId={userId} />
+        </>
+      )
+    }
+
+    serving(account)
+    render(inQueries(<OfSomebody />))
+
+    expect(await offered()).toEqual(['2023', '2024', '2025', '2026'])
+    fireEvent.click(screen.getByRole('button', { name: '2025' }))
+    await screen.findByRole('table', { name: 'Zeitkonto 2025 nach Monaten' })
+
+    // Summed up to the end of 2025, only this year is left to choose.
+    serving({ ...account, carriedThrough: '2025-12-31' })
+    fireEvent.click(screen.getByRole('button', { name: 'Lena' }))
+    await vi.waitFor(async () => {
+      expect(await offered()).toEqual(['2025', '2026'])
+    })
+    fireEvent.click(screen.getByRole('button', { name: '2026' }))
+    await screen.findByRole('table', { name: 'Zeitkonto 2026 nach Monaten' })
+    expect(asked.at(-1)).toContain('userId=lena&from=2026-01-01')
+    expect(screen.queryByRole('group', { name: 'Jahr' })).toBeNull()
+  })
+
   it('takes what was paid out off where the account stands, and names it at its month', async () => {
     serving({
       hasFile: true,
@@ -142,8 +196,9 @@ describe('the time account in the office', () => {
         .getAllByRole('row')
         .find((row) => row.textContent.startsWith(month))?.textContent
 
-    expect(rowOf('Oktober')).toMatch(/^Oktober10:00 Std\. ausgezahlt/)
+    expect(rowOf('Oktober')).toMatch(/^Oktober10:00 Std\. ausgezahlt.*\+8:30 Std\.$/)
     expect(rowOf('September')).not.toContain('ausgezahlt')
+    expect(rowOf('September')).toMatch(/\+17:00 Std\.$/)
     // Ten hours less than without it, in the month after as well, and where the server has it.
     expect(rowOf('November')).toMatch(/\+10:00 Std\.$/)
     expect(screen.getByText('Stand bis gestern, 04.11.2026: +10:00 Std.')).toBeTruthy()
@@ -163,6 +218,7 @@ describe('the time account in the office', () => {
     await screen.findByRole('list', { name: 'Zeitkonto 2026 nach Monaten' })
     expect(cardOf('Oktober')).toMatch(/ · 10:00 Std\. ausgezahlt · Stand \+8:30 Std\./)
     expect(cardOf('September')).not.toContain('ausgezahlt')
+    expect(cardOf('September')).toMatch(/ · Stand \+17:00 Std\./)
     expect(cardOf('November')).toMatch(/ · Stand \+10:00 Std\./)
   })
 
