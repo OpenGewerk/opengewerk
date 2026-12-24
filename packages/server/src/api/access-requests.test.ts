@@ -729,7 +729,6 @@ describe('the answer to a customer', () => {
     const byHand = (id: string) => ({ column: 'journal_entry_id', id, cents: 100, sql: '' })
     const cases = [
       ['Allein', 7_000, [paid(customer, 7_000)]],
-      ['Mit Rest', 8_000, [paid(customer, 7_000)]],
       ['Zwei seiner', 9_000, [paid(customer, 7_000), paid(customer, 2_000)]],
       ['Mit Gebühr', 7_100, [paid(customer, 7_000), byHand(await entry('Gebühr', null))]],
       ['Mit Vortrag', 7_100, [paid(customer, 7_000), byHand(await entry('Vortrag', customer))]],
@@ -740,7 +739,14 @@ describe('the answer to a customer', () => {
       ['Fremd: zurück', 6_000, [paid(customer, 7_000), refunded(other, 1_000)]],
       ['Fremd: Vortrag', 7_100, [paid(customer, 7_000), byHand(await entry('Anders', other))]],
       ['Fremd: Lieferant', 6_000, [paid(customer, 7_000), toSupplier(1_000)]],
-      ['Sammelbuchung: er; Fremd', 9_000, [paid(customer, 7_000)]],
+      // Booked for both, and then the other part reversed, or only let go.
+      ['Fremd: storniert', 9_000, [paid(customer, 7_000), paid(other, 2_000, true)]],
+      ['Fremd: gelöst', 9_000, [paid(customer, 7_000)]],
+      [
+        'Sammelbuchung: er; Fremd',
+        7_100,
+        [paid(customer, 7_000), byHand(await entry('Teil', null))],
+      ],
     ] as const
 
     for (const [index, [purpose, cents, parts]] of cases.entries()) {
@@ -773,7 +779,7 @@ describe('the answer to a customer', () => {
         .toSorted(),
     )
     // What was booked for him is there all the same.
-    expect(json.tables['bank_links']).toHaveLength(16)
+    expect(json.tables['bank_links']).toHaveLength(17)
     expect(`${text}${html}`).not.toMatch(/Fremd|Boris/)
   })
 

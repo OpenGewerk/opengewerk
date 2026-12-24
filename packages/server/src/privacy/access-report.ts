@@ -772,9 +772,11 @@ async function customerReport(
   // of it: a link names the transaction, which names nobody here by a key. Only
   // where the link still counts: booked on the wrong customer and reversed, the
   // transaction is somebody else's. And only where it is about nobody else
-  // (Art. 15 (4) DSGVO): put to payments of two customers, or a batch of several
-  // payers with something left of it, its name, account and purpose may be the
-  // other's. The link says what of it was booked for this one.
+  // (Art. 15 (4) DSGVO): put to payments of two customers, its name, account and
+  // purpose may be the other's. Nor where something of it is open: all of it is
+  // booked at once, so that the part of somebody else was reversed or let go. A
+  // batch names several payers, and has to be this one's as a whole. The link
+  // says what of it was booked for this one.
   const id = sql`${customerId}::uuid`
   const whose = sql`coalesce(p.customer_id, r.customer_id, e.customer_id)`
   const { rows: told } = await tx.execute<{ id: string }>(sql`
@@ -789,6 +791,7 @@ async function customerReport(
      group by t.id
     having bool_or(${whose} = ${id})
        and bool_and(l.incoming_payment_id is null and coalesce(${whose}, ${id}) = ${id})
+       and sum(l.amount_cents) = t.amount_cents
        and (t.purpose not like ${`${batchPurpose}%`}
             or sum(l.amount_cents) filter (where ${whose} = ${id}) = t.amount_cents)`)
 
