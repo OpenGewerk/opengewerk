@@ -8,7 +8,7 @@ import {
 import { idArray, type TenantTransaction } from '@opengewerk/platform-server'
 import { type SQL, sql } from 'drizzle-orm'
 
-import { counts } from '../bank/bank.js'
+import { counts, customerOfLink } from '../bank/whose.js'
 
 /**
  * What the business holds about one person (#318, Art. 15 and 20 DSGVO),
@@ -774,19 +774,13 @@ async function customerReport(
   // one (Art. 15 (4) DSGVO): of a transfer for two customers its name, account
   // and purpose may be the other's, also once the other part is reversed and
   // open, or booked on an account since. The link says what of it was for this one.
-  const id = sql`${customerId}::uuid`
-  const whose = sql`coalesce(p.customer_id, r.customer_id, e.customer_id)`
   const { rows: told } = await tx.execute<{ id: string }>(sql`
     select t.id
       from bank_transactions t
       join bank_links l on l.transaction_id = t.id and ${counts}
-      left join payments p on p.id = l.payment_id
-      left join payment_allocations a on a.id = l.allocation_id
-      left join payments r on r.id = a.payment_id
-      left join journal_entries e on e.id = l.journal_entry_id
      where t.id in (select h.transaction_id from bank_links h where h.id = any(${idArray(ids)}))
      group by t.id
-    having bool_and(coalesce(${whose} = ${id}, false))
+    having bool_and(coalesce(${customerOfLink} = ${customerId}::uuid, false))
        and sum(l.amount_cents) = t.amount_cents`)
 
   reached.add(

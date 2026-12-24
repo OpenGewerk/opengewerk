@@ -59,6 +59,7 @@ import { openItems, recordPayment } from '../payments/payments.js'
 import { notRestricted } from '../privacy/customer-erasure.js'
 import { openPayables, payIncomingInvoice } from '../purchase/incoming-invoices.js'
 import { identityOf, type ReadStatement, type ReadTransaction } from './read-camt.js'
+import { centsOfSomebody, counts, customerOfLink } from './whose.js'
 
 /**
  * The bank account against the books (#333, Feature-Gliederung 4.8): what a
@@ -219,15 +220,6 @@ export async function keepStatements(
 
 // --- What is booked of a transaction -----------------------------------------
 
-/** Whether what a link points at still counts, as SQL over `bank_links l`. */
-export const counts = sql`(
-  (l.payment_id is not null and exists (select 1 from payments p where p.id = l.payment_id and p.reversed_at is null))
-  or (l.allocation_id is not null and exists (select 1 from payment_allocations a join payments p on p.id = a.payment_id
-        where a.id = l.allocation_id and (p.reversed_at is null or p.refunds_kept)))
-  or (l.incoming_payment_id is not null and exists (select 1 from incoming_payments i where i.id = l.incoming_payment_id and i.cancelled_at is null))
-  or (l.journal_entry_id is not null and not exists (select 1 from journal_entries r where r.reverses_id = l.journal_entry_id))
-)`
-
 /**
  * The cents of a transaction that are booked. Its column is written out: in a
  * select over one table drizzle leaves the name of the table away, and inside
@@ -284,12 +276,8 @@ const isHidden = (id: SQL | typeof journalEntries.customerId) =>
   sql<boolean>`exists (select 1 from customers c
     where c.id = ${id} and (c.deleted_at is not null or not ${notRestricted(sql`c.id`)}))`
 
-/** Whether what a link points at is of such a customer, a booking by hand that names one included, as SQL over `bank_links l`. */
-const ofHiddenCustomer = isHidden(sql`coalesce(
-    (select p.customer_id from payments p where p.id = l.payment_id),
-    (select p.customer_id from payment_allocations a join payments p on p.id = a.payment_id
-      where a.id = l.allocation_id),
-    (select e.customer_id from journal_entries e where e.id = l.journal_entry_id))`)
+/** Whether what a link points at is of such a customer, as SQL over `bank_links l`. */
+const ofHiddenCustomer = isHidden(customerOfLink)
 
 async function linksOf(
   tx: TenantTransaction,
@@ -600,6 +588,7 @@ export async function bankView(
       purpose: bankTransactions.purpose,
       ignored: bankTransactions.ignored,
       booked: bookedCents,
+      ofSomebody: centsOfSomebody,
       wasHidden: sql<boolean>`exists (select 1 from bank_links l
         where l.transaction_id = bank_transactions.id and ${ofHiddenCustomer})`,
     })
@@ -658,16 +647,16 @@ export async function bankView(
     chart,
     chargesAccount: chart === null ? null : accountFor(chart, 'bank_charges', today).number,
     transactions: rows.map((each) => {
-      const { booked: _, wasHidden, ...row } = each
+      const { booked: _, ofSomebody, wasHidden, ...row } = each
       const own = links.get(row.id) ?? []
       const openCents = openOf(each)
 
       // Whose name is not shown, the bank does not tell either (Art. 18 DSGVO).
       // Their payment reversed, somebody has to book the transaction anew and sees
-      // whom it is of; booked on nobody else then, it may be theirs all the same.
+      // whom it is of; not all of it booked for others then, it may be theirs all the same.
       const hidden =
         own.some((each) => each.hidden) ||
-        (wasHidden && openCents === 0 && own.every((each) => each.kind === 'entry'))
+        (wasHidden && openCents === 0 && Number(ofSomebody) !== row.amountCents)
 
       return {
         ...row,

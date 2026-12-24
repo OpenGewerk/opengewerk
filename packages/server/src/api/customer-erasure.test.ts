@@ -1414,14 +1414,152 @@ describe('deleting a customer (#845)', () => {
 
     expect(await read()).toEqual(bank)
 
-    // Nor in the change log, which keeps what belongs to somebody else.
-    for (const id of [transaction, out, stays, opened]) {
-      expect(await logged(id)).not.toMatch(/Vossberg|DE89370400440532013000/)
+    // Nor in the change log, also of what nobody has booked anew.
+    for (const id of [transaction, out, stays, opened, ...theirs]) {
+      expect(await logged(id)).not.toMatch(/Vossberg|Lindner|DE89370400440532013000/)
+    }
+  })
+
+  it('leaves of what the bank told only what is booked for others as a whole (#333)', async () => {
+    const { customer } = await vossberg()
+    const [other, account, statement] = [
+      newId<'customer'>(),
+      newId<'bank-account'>(),
+      newId<'bank-statement'>(),
+    ]
+
+    await admin.query(
+      `begin; set local app.user_id = 'test';
+       insert into customers (id, tenant_id, kind, name) values ('${other}', '${north}', 'private', 'Rosa Bleibt');
+       insert into bank_accounts (id, tenant_id, iban, name)
+         values ('${account}', '${north}', 'DE27100777770209299700', 'Zweitkonto');
+       insert into files (tenant_id, sha256, size_bytes, media_type)
+         values ('${north}', '${'e'.repeat(64)}', 10, 'application/xml') on conflict do nothing;
+       insert into bank_statements (id, tenant_id, file_sha256, file_name)
+         values ('${statement}', '${north}', '${'e'.repeat(64)}', 'zwei.xml');
+       commit;`,
+    )
+
+    let number = 9_100
+    /** A part of a transaction: the column of its link, and the row made for it. */
+    const paid = (whose: string, cents: number, reversed = false) => {
+      const id = newId<'payment'>()
+
+      return {
+        column: 'payment_id',
+        id,
+        cents,
+        // Paid back as far as it counts, or the credit would hold the customer.
+        sql: `insert into payments (id, tenant_id, customer_id, amount_cents, received_on, journal, reversed_on, reversed_at)
+                values ('${id}', '${north}', '${whose}', ${String(cents)}, '2019-04-01', 'outside', ${reversed ? "'2019-04-02', '2019-04-02T09:00:00Z'" : 'null, null'});
+              ${reversed ? '' : `insert into payment_allocations (tenant_id, payment_id, kind, amount_cents, allocated_on) values ('${north}', '${id}', 'refund', ${String(cents)}, '2019-04-02');`}`,
+      }
+    }
+    const refunded = (whose: string, cents: number) => {
+      const [of, id] = [paid(whose, cents, true), newId<'payment-allocation'>()]
+
+      return {
+        column: 'allocation_id',
+        id,
+        cents: -cents,
+        sql: `${of.sql} insert into payment_allocations (id, tenant_id, payment_id, kind, amount_cents, allocated_on)
+                values ('${id}', '${north}', '${of.id}', 'refund', ${String(cents)}, '2019-04-02');`,
+      }
+    }
+    // Its invoice is not needed here, and the keys do not look.
+    const toSupplier = (cents: number) => {
+      const id = newId<'incoming-payment'>()
+
+      return {
+        column: 'incoming_payment_id',
+        id,
+        cents: -cents,
+        sql: `insert into incoming_payments (id, tenant_id, invoice_id, paid_on, amount_cents, discount_cents, journal_entry_id)
+                values ('${id}', '${north}', '${newId()}', '2019-04-01', ${String(cents)}, 0, '${newId()}');`,
+      }
+    }
+    const byHand = (whose: string | null, cents: number) => {
+      const id = newId<'journal-entry'>()
+
+      number += 1
+
+      return {
+        column: 'journal_entry_id',
+        id,
+        cents,
+        sql: `insert into journal_entries (id, tenant_id, chart, year, number, kind, booked_on, document_date, text, customer_id)
+                values ('${id}', '${north}', 'skr03', 2019, ${String(number)}, 'opening', '2019-04-01', '2019-04-01', 'Von Hand', ${whose === null ? 'null' : `'${whose}'`});`,
+      }
+    }
+    // What it is put to, and whether the page and the log tell of it after the erasure.
+    const cases = [
+      ['Neben anderem', 1_000, [paid(customer, 400), paid(other, 600)], false, false],
+      ['Ganz auf andere', 1_000, [paid(customer, 1_000, true), paid(other, 1_000)], true, true],
+      ['An Lieferanten', -1_000, [refunded(customer, 1_000), toSupplier(1_000)], true, true],
+      ['Von Hand', 1_000, [paid(customer, 1_000, true), byHand(other, 1_000)], true, true],
+      ['Auf ein Konto', 1_000, [paid(customer, 1_000, true), byHand(null, 1_000)], false, false],
+      ['Ohne Buchung', 1_000, [paid(customer, 1_000, true)], false, false],
+      [
+        'Ein Teil auf ein Konto',
+        1_000,
+        [paid(customer, 400, true), byHand(null, 400), paid(other, 600)],
+        false,
+        false,
+      ],
+      // Somebody has to book it, on an account perhaps, and the log would tell of it for ever.
+      ['Noch offen', 1_000, [paid(customer, 1_000, true)], true, false],
+      ['Nie dort', 1_000, [paid(other, 1_000)], true, true],
+    ] as const
+    const made = new Map<string, string>()
+
+    for (const [name, cents, parts] of cases) {
+      const id = newId<'bank-transaction'>()
+
+      made.set(name, id)
+      await admin.query(
+        `begin; set local session_replication_role = replica; ${parts.map((each) => each.sql).join('\n')} commit;`,
+      )
+      await admin.query(
+        `insert into bank_transactions (id, tenant_id, account_id, statement_id, key, booked_on, amount_cents, partner_name, partner_iban, purpose, ignored)
+           values ('${id}', '${north}', '${account}', '${statement}', '${id.replaceAll('-', '').repeat(2)}', '2019-04-01', ${String(cents)}, '${name}', 'DE89370400440532013000', 'Betrag', ${String(name === 'Ohne Buchung')});
+         ${parts
+           .map(
+             (each) =>
+               `insert into bank_links (tenant_id, transaction_id, amount_cents, made, ${each.column})
+                  values ('${north}', '${id}', ${String(each.cents)}, false, '${each.id}');`,
+           )
+           .join('\n')}`,
+      )
     }
 
-    for (const id of theirs) {
-      expect(await logged(id)).toContain('Betrag Ottokar Lindner')
+    const told = async () => {
+      const page = (
+        await request(app.getHttpServer())
+          .get('/bank?show=all&page=0')
+          .set('x-test-identity', owner)
+          .expect(200)
+      ).body as { transactions: { id: string; partnerName: string | null }[] }
+      const { rows } = await admin.query<{ record_id: string }>(
+        `select distinct record_id from audit_entries
+          where table_name = 'bank_transactions' and field = 'partner_name' and new_value is not null
+            and record_id = any($1)`,
+        [[...made.values()]],
+      )
+
+      return cases.map(([name]) => [
+        name,
+        page.transactions.some((each) => each.id === made.get(name) && each.partnerName === name),
+        rows.some((each) => each.record_id === made.get(name)),
+      ])
     }
+
+    expect(await told()).toEqual(cases.map(([name]) => [name, true, true]))
+    await record(customer).expect(201)
+
+    const gone = await erase(customer)
+
+    expect([gone.status, gone.body]).toEqual([201, expect.anything()])
+    expect(await told()).toEqual(cases.map(([name, , , page, log]) => [name, page, log]))
   })
 
   it('refuses a customer that something holds or that is not due, and deletes none of those asked for', async () => {
