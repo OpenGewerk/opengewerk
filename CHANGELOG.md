@@ -644,6 +644,11 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   startet ihn nie so, und das Abbild enthält Vite nicht. Betroffen sein konnte nur, wer am Code arbeitet. Dazu `semver`
   7.8.6 und 6.3.2 (GHSA-rfgr-cjwv-66j6), weil ein präparierter Versionsbereich die alten Fassungen lange rechnen ließ;
   auch das steckt nur in Werkzeugen zum Bauen und Prüfen.
+- pnpm 12.30.1 statt 12.4.2 (#1376). Vor 12.10.0 konnte ein präpariertes Paket beim Installieren Dateien außerhalb
+  des globalen virtuellen Stores schreiben (GHSA-jg5c-8mvg-5wph). OpenGewerk schaltet diesen Store nirgends ein, und
+  das Abbild enthält pnpm nicht. Warum trotzdem: Wer ihn auf dem eigenen Rechner eingeschaltet hat, war beim Arbeiten
+  am Code betroffen. Corepack holt die neue Fassung beim nächsten Aufruf von selbst. Das Abbild wird dabei gut 30 MB
+  kleiner: Die alte Fassung nahm `drizzle-kit` und dessen Werkzeuge mit hinein, die nur zum Entwickeln da sind.
 - Die PDF-Datei eines Belegs bleibt nicht mehr stehen, wenn sein Kunde gelöscht wird, während sie zum ersten Mal
   entsteht (GHSA-pq99-h7vp-hvpw). Bisher las OpenGewerk Beleg und Stand, druckte die Datei und legte sie in einer
   zweiten Transaktion ab. Lief die Löschung dazwischen, nahm sie die Dateien mit, die es gab, und danach kam ein PDF
