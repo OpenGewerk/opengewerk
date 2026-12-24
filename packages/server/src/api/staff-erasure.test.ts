@@ -2684,7 +2684,7 @@ describe('the time account of somebody records go of (#1329)', () => {
         admin.query('update people set user_id = $2 where id = $1', [file, userId]),
       goes: async (on: IsoDate, month: string) => {
         await database.forTenant({ tenantId: north, userId: 'lena' }, (tx) =>
-          carryAccounts(tx, north, on, 'wait', [file]),
+          carryAccounts(tx, north, on, 'wait'),
         )
         await admin.query(
           `begin; set local session_replication_role = replica;
