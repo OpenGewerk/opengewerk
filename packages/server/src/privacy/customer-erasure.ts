@@ -335,7 +335,7 @@ async function ids(tx: TenantTransaction, query: ReturnType<typeof sql>): Promis
  */
 function goneFrom(
   table: 'dunning_holds' | 'maintenance_contracts' | 'offer_declines',
-  field: 'customer_id' | 'document_id',
+  field: 'customer_id' | 'document_id' | 'quote_id',
   of: ReturnType<typeof sql>,
 ): ReturnType<typeof sql> {
   return sql`select distinct tie.record_id as id from audit_entries tie
@@ -551,8 +551,13 @@ export async function emptyCustomer(
     sql`update maintenance_contracts set designation = 'Gelöscht', services = null
      where customer_id = ${k} returning id`,
   )
-  // A contract without a job or an invoice may have been removed by hand.
-  await take('maintenance_contracts', goneFrom('maintenance_contracts', 'customer_id', sql`(${k})`))
+  // A contract without a job or an invoice may have been removed by hand. The
+  // offer it came from tells whose it was as well.
+  await take(
+    'maintenance_contracts',
+    sql`${goneFrom('maintenance_contracts', 'customer_id', sql`(${k})`)}
+        union ${goneFrom('maintenance_contracts', 'quote_id', documentsOf)}`,
+  )
   // The ways into its sites go with the customer, with their sealed values.
   const accesses = await ids(
     tx,

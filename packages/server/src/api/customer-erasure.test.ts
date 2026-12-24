@@ -99,6 +99,17 @@ function blackOutTies(ties: readonly string[]) {
          and field in ('customer_id', 'document_id') and old_value = any('{${ties.join(',')}}')`)
 }
 
+/** The same of a contract in every entry of its, so that only its offer tells whose it was. */
+function blackOutCustomerOf(contract: string) {
+  return asApplication(`
+    insert into audit_redactions (tenant_id, entry_id, side, reason, redacted_by)
+      select tenant_id, id, side, 'Auf Wunsch', 'lena'
+        from audit_entries, lateral (values ('old', old_value), ('new', new_value)) as value (side, held)
+       where table_name = 'maintenance_contracts' and field = 'customer_id' and held is not null
+         and record_id in (select record_id from audit_entries
+                            where table_name = 'maintenance_contracts' and field = 'number' and new_value = '${contract}')`)
+}
+
 interface Fixture {
   /** The family name of this one, unlike every other test's. */
   readonly family: string
@@ -1033,6 +1044,7 @@ describe('deleting a customer (#845)', () => {
     const neighbour = newId<'customer'>()
     const theirs = newId<'maintenance-contract'>()
     const removed = newId<'maintenance-contract'>()
+    const ofTheOffer = newId<'maintenance-contract'>()
 
     // A customer of the business, the notice on the objection confirmed (#1026).
     await admin.query(
@@ -1079,8 +1091,14 @@ describe('deleting a customer (#845)', () => {
                        ('${theirs}', '${neighbour}', '${nextDoor}', 'WV-2017-0002', 'Wartung nebenan'))
             as each (id, customer, quote, number, designation);
       delete from maintenance_contracts where id in ('${removed}', '${theirs}');
+      insert into maintenance_contracts (id, tenant_id, customer_id, quote_id, number, designation, starts_on,
+                                         first_visit_on, interval_months, term_months, renewal, notice_months, price_kind)
+        values ('${ofTheOffer}', '${north}', '${customer}', '${offer}', 'WV-2017-0009', 'Wartung im Haus ${family}',
+                '2017-02-01', '2017-02-01', 12, 12, 'none', 1, 'effort');
+      delete from maintenance_contracts where id = '${ofTheOffer}';
     `)
     await blackOutTies([customer, invoice, offer])
+    await blackOutCustomerOf('WV-2017-0009')
     await record(customer).expect(201)
 
     const answer = await erase(customer).expect(201)
@@ -2564,6 +2582,7 @@ describe('deleting a customer (#845)', () => {
         values ('${north}', '${invoice}', 'Frau ${family} war im Urlaub');
       delete from dunning_holds where document_id = '${invoice}';
       ${contract(gone, offer, 'WV-2017-0003', `Wartung bei ${family}`)}
+      ${contract(gone, offer, 'WV-2017-0006', `Wartung im Haus ${family}`)}
       ${contract(neighbour, nextDoor, 'WV-2017-0004', 'Wartung nebenan')}
     `)
     // Deleted by a version that left those, and an emptied contract removed since.
@@ -2577,8 +2596,9 @@ describe('deleting a customer (#845)', () => {
     // Whose they were was blacked out at their removal by itself; what else
     // the log says of them still tells (GHSA-j5j6-vv34-2hwf).
     await blackOutTies([gone, offer, invoice])
+    await blackOutCustomerOf('WV-2017-0006')
 
-    expect(await unfinished()).toEqual([expect.objectContaining({ mails: 0, records: 3 })])
+    expect(await unfinished()).toEqual([expect.objectContaining({ mails: 0, records: 4 })])
     expect(await logged(family)).toBe(1)
 
     const done = await http()
@@ -2586,7 +2606,7 @@ describe('deleting a customer (#845)', () => {
       .set('x-test-identity', owner)
       .expect(201)
 
-    expect(done.body).toEqual({ emptied: 0, records: 3 })
+    expect(done.body).toEqual({ emptied: 0, records: 4 })
     expect(await unfinished()).toEqual([])
     expect(await logged(family)).toBe(0)
     // Of somebody else nothing.

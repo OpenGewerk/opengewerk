@@ -1370,7 +1370,9 @@ const leftInTheLog = sql`(
     from audit_entries tie
     join documents d on d.id::text = coalesce(tie.new_value, tie.old_value)
     join erasures e on e.kind = 'customer' and e.record_id = d.customer_id
-   where tie.table_name in ('offer_declines', 'dunning_holds') and tie.field = 'document_id' and ${removedBefore})`
+   where (tie.table_name, tie.field) in (('offer_declines', 'document_id'), ('dunning_holds', 'document_id'),
+                                         ('maintenance_contracts', 'quote_id'))
+     and ${removedBefore})`
 
 /**
  * The leads deleted by hand that the log still tells of: under the concept it
