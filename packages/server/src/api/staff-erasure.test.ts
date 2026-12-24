@@ -2824,6 +2824,21 @@ describe('the time account of somebody records go of (#1329)', () => {
     expect((await standing('lena')).balanceMinutes).toBe(wrong.balanceMinutes)
   })
 
+  it('is not summed up to an earlier day by a deletion that waited past the turn of the month', async () => {
+    const of = await sickIn(['2025-10', '2025-11'])
+    const before = await standing('kurt')
+
+    await of.goes('2026-12-01' as IsoDate, '2025-11')
+    // The deletion of a year, of the day before.
+    await database.forTenant({ tenantId: north, userId: 'lena' }, (tx) =>
+      carryAccounts(tx, north, '2026-11-30' as IsoDate, 'wait', [of.file]),
+    )
+    expect(await standing('kurt')).toMatchObject({
+      balanceMinutes: before.balanceMinutes,
+      carriedThrough: '2025-12-31',
+    })
+  })
+
   it('is summed up for whoever the file signs in with by now, where all the time before is there', async () => {
     const of = await sickIn(['2025-10', '2025-11'])
 
