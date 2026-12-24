@@ -9,10 +9,10 @@ import { BrandMark } from '../components/brand-mark.js'
 import { ThemeSwitch } from '../components/theme-switch.js'
 import { useTheme } from '../components/theme.js'
 import { sinceThen } from '../format.js'
-import { useExchanges } from '../session/queries.js'
 import { useWho } from '../session/who.js'
 import { exchangeRefusal, noConnection, outdatedBuild } from '../sync/client.js'
 import { useSyncStatus } from '../sync/provider.js'
+import { useExchangeShown } from './exchanges.js'
 import { helpLabel } from './help.js'
 import { useSettingsEntries } from './settings.js'
 import { DrawerTenant } from './tenants.js'
@@ -70,9 +70,9 @@ const syncPath = '/konflikte'
  * navigation.
  */
 function useFoot(own: readonly NavigationEntry[]): readonly NavigationEntry[] {
-  const { conflicts, pending } = useSyncStatus()
+  const { conflicts } = useSyncStatus()
   const settings = useSettingsEntries()
-  const exchanges = useExchanges() || pending > 0 || conflicts.length > 0
+  const exchanges = useExchangeShown()
 
   return [
     // Quiet like the two after them, whatever the application said: the foot

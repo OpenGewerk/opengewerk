@@ -56,6 +56,7 @@ let answers: Map<string, unknown>
 /** With what the server answers a question for the inquiries instead of its content. */
 let failing: number | null
 let queries: QueryClient
+let asked: string[]
 let sent: { readonly method: string; readonly path: string; readonly body: unknown }[]
 
 function signedInAs(role: string) {
@@ -91,6 +92,7 @@ function open(at: string) {
 }
 
 beforeEach(() => {
+  asked = []
   sent = []
   failing = null
   queries = new QueryClient({ defaultOptions: { queries: { retry: false } } })
@@ -109,6 +111,8 @@ beforeEach(() => {
 
       return Promise.resolve(new Response(null, { status: 204 }))
     }
+
+    asked.push(path)
 
     if (failing !== null && path.startsWith('/inquiries')) {
       return Promise.resolve(
@@ -274,6 +278,14 @@ describe('questions read anew and not answered', () => {
 })
 
 describe('an invoice in the office', () => {
+  it('says why there is no question to be asked, where they could not be read', async () => {
+    failing = 500
+    signedInAs('office')
+    open('/rechnung')
+    expect(await screen.findByText('Rückfragen: Das geht gerade nicht.')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Rückfrage stellen' })).toBeNull()
+  })
+
   it('has a button alone until somebody asks', async () => {
     signedInAs('office')
     answers.set('/inquiries?about=d-1', [])
@@ -339,5 +351,7 @@ describe('the log of what was shown', () => {
     signedInAs('office')
     open('/einstellungen/zugriffe')
     expect(await screen.findByText('Das Zugriffsprotokoll sieht nur der Inhaber.')).toBeTruthy()
+    // Nor is it asked for.
+    expect(asked.filter((path) => path.startsWith('/access-log'))).toEqual([])
   })
 })

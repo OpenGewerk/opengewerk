@@ -196,7 +196,7 @@ export async function inquiriesOf(
     return []
   }
 
-  const rows = await tx
+  const found = tx
     .select({
       id: inquiries.id,
       documentId: inquiries.documentId,
@@ -224,8 +224,10 @@ export async function inquiriesOf(
       ),
     )
     .orderBy(desc(inquiries.createdAt), desc(inquiries.id))
-    // Of all there ever were the newest; what is open or about one document is whole.
-    .limit(which.all && which.subjectId === undefined ? inquiriesShown : 5_000)
+  // Of all there ever were the newest; what is open or about one document is whole.
+  const rows = await (which.all && which.subjectId === undefined
+    ? found.limit(inquiriesShown)
+    : found)
   const answers =
     rows.length === 0
       ? []

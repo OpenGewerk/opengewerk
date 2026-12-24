@@ -311,9 +311,10 @@ describe('the navigation of the office', () => {
       { id: 'q-1', state: 'open', mine: false },
       { id: 'q-2', state: 'open', mine: true },
       { id: 'q-3', state: 'answered', mine: false },
+      { id: 'q-4', state: 'open', mine: false },
     ])
     await mount()
-    expect(await screen.findByRole('link', { name: 'Rückfragen, eine offen' })).toBeTruthy()
+    expect(await screen.findByRole('link', { name: 'Rückfragen, 2 offen' })).toBeTruthy()
   })
 
   it.each([

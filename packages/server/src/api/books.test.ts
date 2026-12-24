@@ -4,7 +4,7 @@ import { join } from 'node:path'
 
 import type { INestApplication } from '@nestjs/common'
 import { Test } from '@nestjs/testing'
-import { berlinClock, type RoleKey, type TenantId } from '@opengewerk/domain'
+import { type RoleKey, type TenantId } from '@opengewerk/domain'
 import { Database, FileStore, newId, type Renderer } from '@opengewerk/platform-server'
 import type { Pool } from 'pg'
 import request from 'supertest'
@@ -37,7 +37,7 @@ let admin: Pool
 let database: Database
 let app: INestApplication
 let storageRoot: string
-let invoice: { id: string; number: string }
+let invoice: { id: string; number: string; issuedOn: string }
 let draft = ''
 let customer = ''
 
@@ -143,7 +143,13 @@ beforeAll(async () => {
   const id = await written(customer)
   const { number } = await call('post', `/documents/${id}/issue`, 201, office)
 
-  invoice = { id, number: String(number) }
+  // An invoice carries the day it was issued on, whatever day it is read.
+  const { rows: issued } = await admin.query<{ on: string }>(
+    'select document_date::text as "on" from documents where id = $1',
+    [id],
+  )
+
+  invoice = { id, number: String(number), issuedOn: issued[0]?.on ?? '' }
   draft = await written(customer)
 })
 
@@ -168,8 +174,7 @@ describe('the tax adviser', () => {
           id: invoice.id,
           kind: 'final_invoice',
           number: invoice.number,
-          // An invoice carries the day it was issued on.
-          documentDate: berlinClock(new Date()).day,
+          documentDate: invoice.issuedOn,
           recipient: 'Familie Berg',
           grossCents: 119_000,
           restricted: false,
@@ -179,11 +184,18 @@ describe('the tax adviser', () => {
       false,
     ])
 
-    const picture = await request(app.getHttpServer())
-      .get(`/books/documents/${invoice.id}/pdf`)
-      .set('x-test-identity', adviser)
-      .expect(200)
+    const pictureFor = (who: string, path: string) =>
+      request(app.getHttpServer())
+        .get(`${path}/${invoice.id}/pdf`)
+        .set('x-test-identity', who)
+        .responseType('blob')
+        .expect(200)
+    const picture = await pictureFor(adviser, '/books/documents')
+    const kept = (await pictureFor(office, '/documents')).body as Buffer
 
+    // The very bytes the business has.
+    expect(kept.byteLength).toBeGreaterThan(0)
+    expect(kept.equals(picture.body as Buffer)).toBe(true)
     expect(picture.headers['content-type']).toBe('application/pdf')
     expect(picture.headers['cache-control']).toBe('no-store')
     expect(await call('get', `/books/documents/${invoice.id}`, 200, adviser)).toMatchObject({
@@ -247,6 +259,18 @@ describe('the tax adviser', () => {
     expect(await list('/inquiries', adviser)).toEqual([])
     expect(await list('/inquiries?show=all', adviser)).toMatchObject([{ state: 'closed' }])
     await call('post', `/inquiries/${String(id)}/answers`, 422, office, { body: 'Zu spät.' })
+  })
+
+  it('sees every open question, and of all there ever were the newest', async () => {
+    await admin.query(
+      `begin; set local app.user_id = 'kanzlei';
+       insert into inquiries (tenant_id, document_id, body, created_by)
+         select '${north.id}', '${invoice.id}', 'Frage ' || n, 'kanzlei' from generate_series(1, 201) as n;
+       commit;`,
+    )
+    expect(await list('/inquiries', adviser)).toHaveLength(201)
+    expect(await list(`/inquiries?about=${invoice.id}`, adviser)).toHaveLength(201)
+    expect(await list('/inquiries?show=all', adviser)).toHaveLength(200)
   })
 
   it('is one side of a question with everybody of the firm', async () => {

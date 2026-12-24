@@ -204,8 +204,14 @@ function QuestionsAbout({ subject, id, quiet = false }: InquiryPanelProps) {
     return null
   }
 
+  if (quiet && !asking && missing(asked)) {
+    return (
+      <p className="m-0 text-[13px] text-ink-muted">{`Rückfragen: ${sentenceOf(asked.error)}`}</p>
+    )
+  }
+
   if (quiet && !asking && (asked.data ?? []).length === 0) {
-    return asked.data === undefined || missing(asked) ? null : (
+    return asked.data === undefined ? null : (
       <div>
         <Button
           size="small"
