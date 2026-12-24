@@ -67,6 +67,9 @@ import {
 
 /** What the change log calls a deletion under the concept, and its switch. */
 export const erasureReason = 'privacy.erase'
+
+/** Why the time accounts are summed up, also where a deletion does it (#1329). */
+const carryReason = 'time_account.carry'
 export const automationReason = 'privacy.automation'
 
 /** Why somebody who does not lead finishes no deletion of somebody else (#1171). */
@@ -416,6 +419,12 @@ async function eraseCustomers(
 }
 
 /** One record of the staff that is due (#846), as the list shows it and the deletion takes it. */
+interface HeldStaffRecord {
+  readonly dueOn: IsoDate
+  readonly label: string
+  readonly takesTime?: boolean
+}
+
 interface StaffRecord {
   readonly deadlineId: string
   readonly recordId: string
@@ -430,12 +439,10 @@ interface StaffRecord {
    * Reads the record again in the transaction of the deletion, under the
    * locks it needs, before any line of the protocol: its day and what the
    * protocol calls it, as read now, or null when it is gone or not due any
-   * more. A sickness and a year of a person have one (opengewerk#1033).
+   * more. A sickness and a year of a person have one (opengewerk#1033), and
+   * a year says whether records of time go with it.
    */
-  readonly hold?: (
-    tx: TenantTransaction,
-    waiting: Waiting,
-  ) => Promise<{ readonly dueOn: IsoDate; readonly label: string } | null>
+  readonly hold?: (tx: TenantTransaction, waiting: Waiting) => Promise<HeldStaffRecord | null>
   readonly take: (tx: TenantTransaction) => Promise<StaffTouched[]>
 }
 
@@ -486,7 +493,11 @@ async function staffRecords(
 
           return held === undefined
             ? null
-            : { dueOn: held.dueOn, label: staffYearErasureLabel(year.year) }
+            : {
+                dueOn: held.dueOn,
+                label: staffYearErasureLabel(year.year),
+                takesTime: held.entries.length > 0,
+              }
         },
         take: (inner) => {
           if (held === undefined) {
@@ -642,7 +653,7 @@ async function eraseStaff(
   // row before them. Held after a line, a row could wait for a write that
   // waits for the chain, and PostgreSQL would break one of them off. What
   // the line says is what was read here.
-  const read = new Map<StaffRecord, { readonly dueOn: IsoDate; readonly label: string }>()
+  const read = new Map<StaffRecord, HeldStaffRecord>()
 
   for (const record of [...chosen].sort((one, other) =>
     one.recordId.localeCompare(other.recordId),
@@ -665,12 +676,21 @@ async function eraseStaff(
   // accounts are summed up before (#1329), and before the first line as well.
   if (kind !== 'person') {
     // Only with a year goes time that may have come on top of the sum since.
-    // Summed up anew with a sickness, the change log would say whose it was.
-    const whose = kind === 'staff_year' ? chosen.map((record) => record.personId) : []
+    // Summed up anew with a sickness, the change log would say whose it was. And
+    // with a year without time, the sum would leave the access before for nothing.
+    const whose = chosen
+      .filter((record) => read.get(record)?.takesTime === true)
+      .map((record) => record.personId)
+    const { rows } = await tx.execute<{ reason: string | null }>(
+      sql`select current_setting('app.reason', true) as reason`,
+    )
 
+    // In the change log a sum is one, also where the pass left it to the deletion.
+    await tx.execute(sql`select set_config('app.reason', ${carryReason}, true)`)
     await carryAccounts(tx, input.tenantId, input.today, waiting, whose).catch((error: unknown) => {
       throw databaseCode(error) === '55P03' ? busy() : error
     })
+    await tx.execute(sql`select set_config('app.reason', ${rows[0]?.reason ?? ''}, true)`)
   }
 
   const written: Erasure[] = []
@@ -1238,7 +1258,7 @@ export function carryWithTheMonth(
   return (
     database
       // A reason of its own: nothing is deleted with it.
-      .forTenant({ tenantId, reason: 'time_account.carry' }, async (tx) => {
+      .forTenant({ tenantId, reason: carryReason }, async (tx) => {
         if (!(await accountsToCarry(tx, today)) || !(await holdExports(tx, 'give up'))) {
           return false
         }

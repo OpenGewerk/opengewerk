@@ -3040,6 +3040,51 @@ describe('the time account of somebody records go of (#1329)', () => {
     expect((await standing('kurt')).balanceMinutes).toBe(before.balanceMinutes)
   })
 
+  it('stays with the access before where a year goes in which the one by mistake recorded nothing', async () => {
+    const dennis = await kraft()
+    const signsInAs = (userId: string) =>
+      admin.query('update people set user_id = $2 where id = $1', [dennis.person, userId])
+
+    await byItself('sickness')
+    expect(await carryWithTheMonth(database, north, new Date())).toBe(true)
+
+    const before = await standing('kurt')
+
+    // What was recorded in the year is in the sum alone.
+    await admin.query(
+      `begin; set local session_replication_role = replica;
+       delete from time_entries where user_id = 'kurt' and started_at < '${String(oldYear + 1)}-01-01';
+       delete from on_call_shifts where user_id = 'kurt'; commit;`,
+    )
+    expect((await standing('kurt')).balanceMinutes).toBe(before.balanceMinutes)
+    await signsInAs('bruno')
+    await pass()
+    // Its leave goes, and no time of the other.
+    await erase('staff_year', [staffYearKey(dennis.person, oldYear)]).expect(201)
+    await signsInAs('kurt')
+    expect((await standing('kurt')).balanceMinutes).toBe(before.balanceMinutes)
+  })
+
+  it('is in the change log as what it is, also where the deletion sums it up itself', async () => {
+    const dennis = await kraft()
+
+    await pass()
+    await erase('sickness', [dennis.dueSickness]).expect(201)
+
+    const { rows } = await admin.query<{ table_name: string; reason: string }>(
+      `select distinct table_name, reason from audit_entries
+        where (table_name = 'time_account_carries' and record_id in (select id from time_account_carries))
+           or (table_name = 'absences' and operation = 'delete' and record_id = $1)
+        order by table_name`,
+      [dennis.dueSickness],
+    )
+
+    expect(rows).toEqual([
+      { table_name: 'absences', reason: 'privacy.erase' },
+      { table_name: 'time_account_carries', reason: 'time_account.carry' },
+    ])
+  })
+
   it('is told to nobody but its own person, also where the file had the access of another', async () => {
     const of = await sickIn(['2025-10'])
 
