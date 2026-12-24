@@ -763,7 +763,11 @@ function ByHand({
                   label="Zeile im Kassenbuch"
                   value={settled ?? ''}
                   options={[...cashLines, { value: '', label: 'Keine davon' }]}
-                  hint="Sie ist damit erledigt und wird keinem anderen Umsatz mehr vorgeschlagen."
+                  hint={
+                    settled
+                      ? 'Sie ist damit erledigt und wird keinem anderen Umsatz mehr vorgeschlagen.'
+                      : undefined
+                  }
                   onChange={(value) => {
                     setCashLine(value)
                     setProblem(null)

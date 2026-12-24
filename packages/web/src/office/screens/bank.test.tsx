@@ -345,6 +345,8 @@ describe('by hand', () => {
         await user.selectOptions(lines() as HTMLSelectElement, choice)
       }
 
+      expect(form.queryByText(/^Sie ist damit erledigt/) === null).toBe(choice === 'Keine davon')
+
       await user.type(form.getByLabelText(/^Text/), 'Bargeld')
       await user.click(form.getByRole('button', { name: 'Buchen' }))
       await waitFor(() => {
