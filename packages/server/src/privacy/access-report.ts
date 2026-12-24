@@ -980,7 +980,12 @@ async function personReport(
         const rows = await rowsWhere(tx, schema, table, column, [userId])
 
         if (onlyAboutStaff(table)) {
-          reached.add(table, rows)
+          // The row of somebody else's file is theirs, whatever account it
+          // names: a file may have hung on this one by mistake (#1329).
+          reached.add(
+            table,
+            rows.filter((row) => (row['person_id'] ?? personId) === personId),
+          )
         } else {
           rows.forEach((row) => {
             acted(table, column, row)

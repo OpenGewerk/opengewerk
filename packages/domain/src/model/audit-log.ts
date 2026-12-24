@@ -27,6 +27,8 @@ const reasonWords: Readonly<Record<string, string>> = {
   // the pass, and switching a kind to go by itself.
   'privacy.erase': 'Gelöscht nach dem Löschkonzept',
   'privacy.automation': 'Löschkonzept: automatisch löschen eingestellt',
+  // The time accounts summed up to a new month, with nothing deleted (#1329).
+  'time_account.carry': 'Zeitkonto bis zum neuen Monat zusammengefasst',
   // A request for deletion recorded, and the customer restricted on it (#845).
   'privacy.request': 'Löschanfrage erfasst',
   'privacy.restrict': 'Kunde gesperrt auf eine Löschanfrage',
