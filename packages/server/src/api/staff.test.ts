@@ -238,6 +238,7 @@ describe('the people of a business', () => {
       ['Büro', false],
       ['Monteur', false],
       ['Buchhaltung', true],
+      ['Steuerberater', true],
     ])
   })
 
@@ -328,7 +329,7 @@ describe('changing what somebody may do', () => {
 
     const unknown = await change(['chief']).expect(400)
     expect(unknown.body.message).toBe(
-      'Unbekannte Rollen: chief. Es gibt owner, office, technician, bookkeeping.',
+      'Unbekannte Rollen: chief. Es gibt owner, office, technician, bookkeeping, tax_adviser.',
     )
 
     const before = (await deadlines()).status

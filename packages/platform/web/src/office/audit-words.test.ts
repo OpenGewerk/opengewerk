@@ -289,6 +289,18 @@ describe('records and devices', () => {
     )
   })
 
+  it('says what a record without a name of its own stands at', () => {
+    const at = { table: 'shelves', id: ids.shelf }
+    const nameless = { table: 'notes', field: null, title: null, kind: null, at }
+
+    expect(
+      words.recordTitle('notes', 'note-without-text', {
+        ...page,
+        titles: { ...page.titles, 'note-without-text': nameless },
+      }),
+    ).toBe('Notiz ohne Bezeichnung, Werkzeug')
+  })
+
   it('says the own name alone where the page has no name for what the record stands at, and goes one step and no further', () => {
     expect(words.recordTitle('notes', 'note-on-a-shelf-unknown', page)).toBe('Zange fehlt')
     expect(words.recordTitle('notes', 'note-on-a-note', page)).toBe('Auch hier, Zange fehlt')

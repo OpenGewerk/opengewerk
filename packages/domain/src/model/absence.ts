@@ -294,7 +294,10 @@ export interface AbsenceCount {
 type Counted = Pick<Absence, 'kind' | 'state'> & AbsenceSpan
 
 /** Which halves of a day a span covers: the morning, the afternoon, both or none. */
-function halvesCovered(span: AbsenceSpan, on: IsoDate): { morning: boolean; afternoon: boolean } {
+export function halvesCovered(
+  span: AbsenceSpan,
+  on: IsoDate,
+): { morning: boolean; afternoon: boolean } {
   if (on < span.firstDay || on > span.lastDay) {
     return { morning: false, afternoon: false }
   }

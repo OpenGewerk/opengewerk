@@ -66,8 +66,12 @@ export interface ProcessingActivity {
   readonly deletion: string
   /** The purpose the application proposes. */
   readonly purpose: string
+  /** What it proposed before, for whoever confirmed that as it was. */
+  readonly earlierPurposes?: readonly string[]
   /** The legal basis the application proposes. */
   readonly legalBasis: string
+  /** What it proposed before, as for the purpose. */
+  readonly earlierLegalBases?: readonly string[]
   readonly uses: ProcessingUse
   /** The kinds of person whose answer to a request for access names the recipients of the activity (#318). */
   readonly answers: readonly PersonalSubject[]
@@ -186,13 +190,20 @@ export const processingActivities = [
     key: 'staff',
     title: 'Mitarbeiterakte, Urlaub und Krankheit',
     subjects: 'Beschäftigte',
-    data: 'Akte mit Eintritt und Austritt, vereinbarter Arbeitszeit und Qualifikationen mit Zertifikat, Urlaub, Urlaubsanspruch, Krankheit nur in ihrer Dauer',
+    data: 'Akte mit Eintritt und Austritt, vereinbarter Arbeitszeit und Qualifikationen mit Zertifikat, Urlaub, Urlaubsanspruch, Krankheit nur in ihrer Dauer, Übernachtungen auswärts, Personalnummer und die Lohnzeilen der Monate, die an die Lohnabrechnung gingen, mit ausgezahlten Überstunden und Krankheitstagen',
     deletion:
-      'Krankheit zwölf Monate nach ihrem letzten Tag, Urlaub mit den Arbeitszeiten seines Jahres, die Akte drei Jahre nach dem Ende des Austrittsjahres',
+      'Krankheit zwölf Monate nach ihrem letzten Tag, ihre Tage in den Lohnzeilen eines übergebenen Monats mit deren Jahr; Urlaub, Übernachtungen, ausgezahlte Überstunden und Lohnzeilen samt der Personalnummer darin mit den Arbeitszeiten ihres Jahres, die Akte mit ihrer Personalnummer drei Jahre nach dem Ende des Austrittsjahres',
     purpose:
+      'Das Beschäftigungsverhältnis führen, Qualifikationen nachhalten, Urlaub und Krankheit erfassen, den Lohn vorbereiten und an die Lohnabrechnung übergeben',
+    // Until 0.11.0, before the wages were prepared here (#347).
+    earlierPurposes: [
       'Das Beschäftigungsverhältnis führen, Qualifikationen nachhalten, Urlaub und Krankheit erfassen',
+    ],
     legalBasis:
+      'Art. 6 Abs. 1 Buchst. b und c DSGVO mit § 147 AO; für Krankheiten Art. 9 Abs. 2 Buchst. b DSGVO',
+    earlierLegalBases: [
       'Art. 6 Abs. 1 Buchst. b und c DSGVO; für Krankheiten Art. 9 Abs. 2 Buchst. b DSGVO',
+    ],
     uses: 'staff',
     answers: ['person'],
   },
@@ -267,6 +278,32 @@ export interface ProcessingActivityEntry {
   readonly purpose: string | null
   readonly legalBasis: string | null
   readonly recipients: string | null
+}
+
+/** Purpose and legal basis of an activity, as the owner confirmed them. */
+export type ConfirmedTexts = Pick<ProcessingActivityEntry, 'purpose' | 'legalBasis'>
+
+/**
+ * The two as the owner confirmed them, each null where that was the proposal of
+ * an earlier version, taken as it was: the application proposes another by now,
+ * and that is to be confirmed. What the owner wrote stays.
+ */
+export function confirmedTexts(key: ProcessingActivityKey, kept: ConfirmedTexts): ConfirmedTexts {
+  const activity: ProcessingActivity | undefined = processingActivities.find(
+    (each) => each.key === key,
+  )
+  const unless = (earlier: readonly string[] | undefined, text: string | null) =>
+    text !== null && earlier?.includes(text) === true ? null : text
+
+  return {
+    purpose: unless(activity?.earlierPurposes, kept.purpose),
+    legalBasis: unless(activity?.earlierLegalBases, kept.legalBasis),
+  }
+}
+
+/** Whether nothing of an activity is a proposal any more. */
+export function isActivityConfirmed(kept: ConfirmedTexts | undefined): boolean {
+  return kept !== undefined && kept.purpose !== null && kept.legalBasis !== null
 }
 
 /** What the owner wrote for the whole record. */

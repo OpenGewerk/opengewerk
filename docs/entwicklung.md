@@ -150,7 +150,7 @@ Was diese Vorlage bewusst noch nicht kann: Skonto, Reverse Charge mit den Angabe
 Ein PDF lokal ansehen geht mit demselben Renderer wie im Betrieb:
 
 ```bash
-docker run -d --rm --name renderer -p 127.0.0.1:3999:3000 -e TOKEN=probe ghcr.io/browserless/chromium:v2.66.0@sha256:8682b53d1709109055daa0a9f55e3d9253210c902749d696469ed90fcf357429
+docker run -d --rm --name renderer -p 127.0.0.1:3999:3000 -e TOKEN=probe ghcr.io/browserless/chromium:v2.67.0@sha256:33a1c40c9da0801c2ef9a8c360c20289081c245e1e23ed585f2d14205e87c7d9
 ```
 
 und dann `RENDERER_URL=http://127.0.0.1:3999` und `RENDERER_TOKEN=probe` für den Server. Die Tests der Route arbeiten mit einem Ersatz, der feste Bytes zurückgibt. Den echten Renderer fragen in der CI zwei Jobs: der zur E-Rechnung, der mit ihm Muster für Mustang druckt, und der Betrieb über Docker Compose, der aus dem Standardstapel ein PDF holt.
@@ -365,7 +365,7 @@ Die Arbeitszeit aus Abschnitt 4.4 der Feature-Gliederung: auf der Baustelle, ohn
 
 **Ein Standort nur mit Einwilligung und nur bei Start und Stopp.** Die Einwilligung gibt und widerruft jede Person unter "Zeiten" für sich selbst (`GET` und `PUT /time/consent`), und jede Antwort ist eine neue Zeile, sodass feststeht, wann sie galt. Ohne sie fragt das Gerät gar nicht erst nach dem Standort, und der Server lässt einen mitgeschickten Standort fallen, wenn die letzte Antwort nein ist; der Eintrag selbst kommt trotzdem an.
 
-Was nicht dazugehört: Zuschläge, Auslöse, Verpflegungsmehraufwand und der Lohnexport kommen in Phase 3, die SOKA-BAU-Meldung später. Überstunden zählt seit 0.7.0 das Zeitkonto aus der vereinbarten Arbeitszeit in der Mitarbeiterakte (#287, #289); ausgezahlt oder übertragen werden sie mit dem Lohnexport in Phase 3 (#141).
+Zuschläge, Auslöse und Verpflegungsmehraufwand rechnet die Lohnvorbereitung aus denselben Einträgen (#347), und als Datei gehen sie mit den Stunden an die Lohnabrechnung (#348). Überstunden zählt seit 0.7.0 das Zeitkonto aus der vereinbarten Arbeitszeit in der Mitarbeiterakte (#287, #289). Auszahlen lassen sie sich, indem das Büro je Person und Monat einträgt, wie viel: Das geht mit der Übergabe des Monats hinaus, und ist er schon übergeben, als Nachtrag mit dem nächsten. Was nicht dazugehört, ist die SOKA-BAU-Meldung, sie kommt später.
 
 ## Steuern
 

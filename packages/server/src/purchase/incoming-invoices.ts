@@ -7,6 +7,7 @@ import {
   type IsoDate,
   type JobId,
   type JournalEntryId,
+  type OpenPayable,
   shippedNumbers,
   type SupplierId,
   type TenantId,
@@ -64,6 +65,7 @@ import {
 } from '../database/schema/index.js'
 import { parameterAt } from '../database/parameters.js'
 import { incomingPaymentKind } from '../deadlines/may-answer.js'
+import { notRestricted } from '../privacy/customer-erasure.js'
 
 /**
  * Incoming invoices (#338): entered from an e-invoice or a paper, approved and
@@ -933,6 +935,13 @@ export async function payIncomingInvoice(
   const before = await livingPayments(tx, [row.id])
   const open = openOfIncoming(row.grossCents, before)
 
+  // What the page of the bank showed (#333), which books on the invoice as it is, in whatever version.
+  if (input['openCents'] !== undefined && input['openCents'] !== open) {
+    throw new IncomingInvoiceRefused(
+      `Auf der Rechnung ${row.number} ist inzwischen ein anderer Betrag offen. Bitte noch einmal ansehen und dann buchen.`,
+    )
+  }
+
   if (amountCents + discountCents > open) {
     throw new IncomingInvoiceRefused('Das ist mehr, als auf der Rechnung noch offen ist.')
   }
@@ -1196,7 +1205,10 @@ export async function incomingInvoice(tx: TenantTransaction, id: string, today: 
       taxCents: incomingInvoicePositions.taxCents,
       jobId: incomingInvoicePositions.jobId,
       jobNumber: jobs.number,
-      jobDesignation: jobs.designation,
+      // Often with the name of the customer in it, and then not for one who is restricted (#326).
+      jobDesignation: sql<
+        string | null
+      >`case when ${notRestricted(sql`${jobs.customerId}`)} then ${jobs.designation} end`,
     })
     .from(incomingInvoicePositions)
     .leftJoin(jobs, eq(jobs.id, incomingInvoicePositions.jobId))
@@ -1243,6 +1255,48 @@ export async function incomingInvoice(tx: TenantTransaction, id: string, today: 
       invoice.taxCents > 0 &&
       (await taxationOf(tx, row.invoice)).deducts,
   }
+}
+
+/**
+ * Every approved invoice with something open, and every credit note of a
+ * supplier, as a transaction of the bank is matched with them (#333): with
+ * the discount that pays all of it on a day.
+ */
+export async function openPayables(tx: TenantTransaction): Promise<OpenPayable[]> {
+  const settled = sql<string>`coalesce((select sum(p.amount_cents + p.discount_cents) from incoming_payments p
+    where p.invoice_id = ${incomingInvoices.id} and p.cancelled_at is null), 0)`
+  const rows = await tx
+    .select({ ...listed, settled })
+    .from(incomingInvoices)
+    .innerJoin(suppliers, eq(suppliers.id, incomingInvoices.supplierId))
+    .where(
+      and(eq(incomingInvoices.state, 'approved'), sql`${incomingInvoices.grossCents} > ${settled}`),
+    )
+  const holiday = holidaysOf(await holidaySettingOf(tx))
+  const paid = await livingPaymentsBy(
+    tx,
+    rows.map((row) => row.id),
+  )
+
+  return rows.map((row) => {
+    const openCents = row.grossCents - Number(row.settled)
+    const steps = row.creditNote ? [] : incomingDiscountSteps(row, holiday)
+
+    return {
+      invoiceId: row.id,
+      number: row.number,
+      supplierId: row.supplierId,
+      supplierName: row.supplierName,
+      creditNote: row.creditNote,
+      openCents,
+      discountOn: (day) =>
+        discountWithin(
+          { grossCents: row.grossCents, steps, payments: paid.get(row.id) ?? [] },
+          day,
+          openCents,
+        ),
+    }
+  })
 }
 
 /**

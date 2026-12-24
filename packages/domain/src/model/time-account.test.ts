@@ -9,6 +9,7 @@ import {
   accountStart,
   balanceOf,
   balanceText,
+  carryThrough,
   countedUntil,
   targetOn,
   workedByDay,
@@ -122,7 +123,16 @@ describe('the target of a day (#289)', () => {
       target('2026-11-02', afternoon),
       target('2026-11-03', afternoon),
       target('2026-11-02', both),
-    ]).toEqual([240, 0, 0])
+      // Leave until noon and sick from noon on are the whole day as well.
+      target('2026-11-02', [
+        absence('vacation', 'approved', '2026-11-02', '2026-11-02', { endsAtNoon: true }),
+        absence('sickness', 'approved', '2026-11-02', '2026-11-02', { startsAtNoon: true }),
+      ]),
+      target('2026-11-02', [
+        absence('vacation', 'approved', '2026-11-02', '2026-11-02', { endsAtNoon: true }),
+        absence('sickness', 'approved', '2026-11-02', '2026-11-02', { endsAtNoon: true }),
+      ]),
+    ]).toEqual([240, 0, 0, 0, 240])
   })
 
   it('adds up to the months of the board "Zeiterfassung mit Zeitkonto"', () => {
@@ -135,6 +145,7 @@ describe('the target of a day (#289)', () => {
         startsOn: '2023-03-01' as IsoDate,
         leftOn: null,
         until: '2026-11-04' as IsoDate,
+        carriedThrough: null,
         from: `2026-${month}-01` as IsoDate,
         to: `2026-${month}-${new Date(Date.UTC(2026, Number(month), 0)).getUTCDate()}` as IsoDate,
       })
@@ -160,6 +171,15 @@ describe('what was recorded on a day', () => {
       ['2026-11-02', 280],
       ['2026-11-04', 90],
     ])
+  })
+
+  it('is there once where two entries overlap (#1379)', () => {
+    const worked = workedByDay([
+      entry('work', '2026-11-02T07:00:00Z', '2026-11-02T11:00:00Z'),
+      entry('travel', '2026-11-02T09:00:00Z', '2026-11-02T11:30:00Z'),
+    ])
+
+    expect([...worked]).toEqual([['2026-11-02', 270]])
   })
 
   it('takes a correction in the place of what it corrects, on the day its own time lies', () => {
@@ -220,6 +240,7 @@ describe('an account', () => {
       startsOn: '2026-11-02' as IsoDate,
       leftOn: '2026-11-05' as IsoDate,
       until: '2026-11-03' as IsoDate,
+      carriedThrough: null,
       from: '2026-10-30' as IsoDate,
       to: '2026-11-06' as IsoDate,
     })
@@ -247,5 +268,33 @@ describe('an account', () => {
       '−1:30 Std.',
       '+0:00 Std.',
     ])
+  })
+})
+
+describe('an account summed up before its records go (#1329)', () => {
+  it('is so to the end of the month a year ago, whoever it is and whatever goes', () => {
+    expect(
+      ['2026-12-20', '2026-03-31', '2027-01-01', '2025-02-28', '2024-02-29'].map((today) =>
+        carryThrough(today as IsoDate),
+      ),
+    ).toEqual(['2025-12-31', '2025-03-31', '2026-01-31', '2024-02-29', '2023-02-28'])
+  })
+
+  it('counts no day up to there any more, and keeps what was agreed on it to be read', () => {
+    const days = accountDays({
+      times,
+      away: [],
+      isHoliday: noHoliday,
+      worked: new Map(),
+      startsOn: '2026-11-02' as IsoDate,
+      leftOn: null,
+      until: '2026-11-04' as IsoDate,
+      carriedThrough: '2026-11-03' as IsoDate,
+      from: '2026-11-02' as IsoDate,
+      to: '2026-11-04' as IsoDate,
+    })
+
+    expect(days.map((day) => day.counted)).toEqual([false, false, true])
+    expect(days.map((day) => day.targetMinutes)).toEqual([480, 480, 480])
   })
 })

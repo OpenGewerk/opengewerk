@@ -11,9 +11,13 @@ export interface TimeAccount {
   readonly hasFile: boolean
   readonly startsOn: IsoDate | null
   readonly countedUntil: IsoDate | null
+  /** The day everything before is summed up to (#1329). */
+  readonly carriedThrough: IsoDate | null
   readonly state: FederalState | null
   readonly balanceBeforeMinutes: number
   readonly balanceMinutes: number
+  /** Overtime paid out of the months that end in the days asked for (#348). */
+  readonly paidOut: readonly { readonly month: string; readonly minutes: number }[]
   readonly days: readonly AccountDay[]
 }
 

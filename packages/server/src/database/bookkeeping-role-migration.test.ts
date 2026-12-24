@@ -107,7 +107,14 @@ describe('the businesses from before 0187', () => {
   it('get Buchhaltung with the rights and the second factor the code gives it', async () => {
     const rows = await rolesOf(withRoles)
 
-    expect(rows.map((row) => row.key)).toEqual(['owner', 'office', 'technician', 'bookkeeping'])
+    // The tax adviser came with 0207 (#326).
+    expect(rows.map((row) => row.key)).toEqual([
+      'owner',
+      'office',
+      'technician',
+      'bookkeeping',
+      'tax_adviser',
+    ])
 
     const added = rows.find((row) => row.key === 'bookkeeping')
 
@@ -123,12 +130,16 @@ describe('the businesses from before 0187', () => {
   it('keep the rows they had as they were, but for what a later migration adds', async () => {
     const rows = await rolesOf(withRoles)
     // 0196 gives the invoices others write to whoever handles them (#337), and
-    // 0197 their approval to the owner (#338).
+    // 0197 their approval to the owner (#338); 0207 the questions about a
+    // document to whoever works with the books (#326).
     const incoming = ['incoming_invoice.read', 'incoming_invoice.write']
 
     expect(rows.slice(0, 3).map(({ key, rights }) => ({ key, rights }))).toEqual([
-      { key: 'owner', rights: ['journal.read', ...incoming, 'incoming_invoice.approve'] },
-      { key: 'office', rights: ['payment.read', ...incoming] },
+      {
+        key: 'owner',
+        rights: ['journal.read', ...incoming, 'incoming_invoice.approve', 'inquiry.write'],
+      },
+      { key: 'office', rights: ['payment.read', ...incoming, 'inquiry.write'] },
       { key: 'technician', rights: ['job.read'] },
     ])
   })
@@ -164,7 +175,7 @@ describe('the rollback of 0187', () => {
   it('takes the role from every business while nobody holds it', async () => {
     expect(await rolledBack('select 1')).toEqual({
       error: null,
-      keys: ['owner', 'office', 'technician'],
+      keys: ['owner', 'office', 'technician', 'tax_adviser'],
     })
   })
 

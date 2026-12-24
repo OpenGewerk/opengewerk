@@ -23,7 +23,7 @@ import { Check, ChevronLeft, ChevronRight, Lock, Plus, Trash2, X } from 'lucide-
 import { type FormEvent, Fragment, useState } from 'react'
 
 import { useMay } from '../../app/queries.js'
-import { NamedCustomerField, useCustomerNames } from '../named-customer.js'
+import { NamedCustomerField } from '../named-customer.js'
 import {
   bookEntry,
   closeMonth,
@@ -315,10 +315,9 @@ function EntriesTable({
   readonly onReverse: (entry: JournalEntryView) => void
 }) {
   const caption = `Buchungen im ${view.period.label}`
-  const nameOf = useCustomerNames()
   // What a booking is, and the customer an opening is about (#1291).
   const kindOf = (entry: JournalEntryView) =>
-    [entry.kindLabel, nameOf(entry.customerId ?? null)].filter(Boolean).join(', ')
+    [entry.kindLabel, entry.customerName].filter(Boolean).join(', ')
 
   if (view.entries.length === 0) {
     return <Empty>{`Im ${view.period.label} ist nichts gebucht.`}</Empty>

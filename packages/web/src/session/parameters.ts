@@ -32,7 +32,10 @@ export function parameterHistory(): Promise<readonly ParameterPeriod[]> {
   return request<readonly ParameterPeriod[]>(path)
 }
 
-/** Sets several of the VAT return, all of them or none: no return is handed in between them. */
+/**
+ * Sets several that belong together, all of them or none: those of the VAT return, with no
+ * return handed in between them, or what is paid on top of the wage, which is never kept by half.
+ */
 export function setParametersTogether(
   settings: readonly ParameterSetting[],
 ): Promise<readonly ParameterPeriod[]> {

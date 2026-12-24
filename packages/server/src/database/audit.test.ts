@@ -47,6 +47,8 @@ const outsideTheLog = {
     'article_search',
     'mail_subjects',
     'infected_file_marks',
+    // A log itself (#326): what somebody from outside was shown, written once.
+    'access_log',
   ],
 }
 
@@ -735,7 +737,8 @@ describe('an import of articles', () => {
       'audit_changes articles',
       'audit_changes list_prices',
       'audit_changes purchase_prices',
-      // The metal a catalogue names (#462).
+      // The metal a catalogue names (#462), and its surcharge table (#798).
+      'audit_changes supplier_article_metal_scales',
       'audit_changes supplier_article_metals',
       'audit_changes supplier_articles',
       'stamp_sync_columns article_prices',

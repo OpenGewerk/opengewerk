@@ -1277,6 +1277,14 @@ export async function recordPayment(
     }
 
     const open = await openOf(tx, invoice)
+
+    if (share.openCents !== undefined && share.openCents !== open) {
+      throw new PaymentRefused(
+        `Auf der Rechnung ${invoice.number ?? ''} ist inzwischen ein anderer Betrag offen, ` +
+          `${euros(open)}. Bitte noch einmal ansehen und dann buchen.`,
+      )
+    }
+
     // Cash in hand of a restricted customer (#1289): what goes beyond the
     // invoice is credit. An invoice paid off in the meantime is refused below
     // like for anybody else: the office chose it, and chooses again.
@@ -3121,6 +3129,17 @@ async function creditsOf(tx: TenantTransaction, customerId?: CustomerId): Promis
           },
         ]
   })
+}
+
+/**
+ * The same without the names of customers restricted on a request for
+ * deletion, for whoever may not pay one back what the business owes him: that
+ * is what the name still stands there for (Art. 18 Abs. 2 DSGVO, #326).
+ */
+export function withoutRestrictedNames<
+  Row extends { readonly customerName: string; readonly restricted: boolean },
+>(rows: readonly Row[]): Row[] {
+  return rows.map((row) => (row.restricted ? { ...row, customerName: '' } : row))
 }
 
 /** One payment of a customer as the file of the customer lists it (#1165). */

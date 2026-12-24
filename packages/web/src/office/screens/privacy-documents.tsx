@@ -1,4 +1,5 @@
 import {
+  isActivityConfirmed,
   type PrivacyDocumentKind,
   privacyDocumentTitles,
   type PrivacyDocumentsSummary,
@@ -398,10 +399,10 @@ function ControllerPanel({ record }: { readonly record: ProcessingRecordView }) 
 }
 
 function stateOf(activity: ProcessingActivityView) {
-  return activity.purpose === null ? (
-    <Status tone="waiting">Vorschlag</Status>
-  ) : (
+  return isActivityConfirmed(activity) ? (
     <Status tone="done">Bestätigt</Status>
+  ) : (
+    <Status tone="waiting">Vorschlag</Status>
   )
 }
 
@@ -414,7 +415,7 @@ function ActivitiesTable({
   readonly leads: boolean
   readonly onEdit: (activity: ProcessingActivityView) => void
 }) {
-  const confirmed = activities.filter((activity) => activity.purpose !== null).length
+  const confirmed = activities.filter(isActivityConfirmed).length
   // Offered only to whoever leads the business: the column, each row and each card ask.
   const edit = (activity: ProcessingActivityView) => (
     <Button
@@ -508,6 +509,20 @@ function ActivityDialog({
   const [restored, setRestored] = useState(false)
   const [busy, setBusy] = useState(false)
   const [problem, setProblem] = useState<string | null>(null)
+  // Which of the two is a proposal that nobody has written over here.
+  const [proposed, setProposed] = useState({
+    purpose: activity.purpose === null,
+    legalBasis: activity.legalBasis === null,
+  })
+  // Said once: below the last one.
+  const hintOf = (field: 'purpose' | 'legalBasis') =>
+    proposed[field] && (field === 'legalBasis' || !proposed.legalBasis)
+      ? {
+          hint: restored
+            ? 'Vorschlag der Anwendung. Mit dem Speichern steht er wieder als Vorschlag im Verzeichnis.'
+            : 'Vorschlag der Anwendung. Mit dem Speichern gilt er als bestätigt.',
+        }
+      : {}
 
   return (
     <Dialog title={activity.title} width={600} onClose={onClose}>
@@ -546,8 +561,10 @@ function ActivityDialog({
           required
           starred
           value={purpose}
+          {...hintOf('purpose')}
           onChange={(event) => {
             setPurpose(event.target.value)
+            setProposed((now) => ({ ...now, purpose: false }))
             setRestored(false)
           }}
         />
@@ -557,11 +574,10 @@ function ActivityDialog({
           required
           starred
           value={legalBasis}
-          {...(activity.purpose === null || restored
-            ? { hint: 'Vorschlag der Anwendung. Mit dem Speichern gilt er als bestätigt.' }
-            : {})}
+          {...hintOf('legalBasis')}
           onChange={(event) => {
             setLegalBasis(event.target.value)
+            setProposed((now) => ({ ...now, legalBasis: false }))
             setRestored(false)
           }}
         />
@@ -586,6 +602,7 @@ function ActivityDialog({
             onClick={() => {
               setPurpose(activity.proposedPurpose)
               setLegalBasis(activity.proposedLegalBasis)
+              setProposed({ purpose: true, legalBasis: true })
               setRestored(true)
             }}
           >

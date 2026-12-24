@@ -66,14 +66,14 @@ export function erasureWhen(kind: ErasureKind, settings: DeletionSettings): stri
     case 'customer':
       return `wenn mit dem Kunden nichts mehr läuft, ${months(settings.customerMonths)} nach dem letzten Kontakt oder auf seine Anfrage; vorher gesperrt, solange Belege oder eine Gewährleistung ihn halten`
     case 'sickness':
-      return 'zwölf Monate nach ihrem letzten Tag'
+      return 'zwölf Monate nach ihrem letzten Tag; ihre Tage in einem Monat, der an die Lohnabrechnung ging, bleiben als Lohnunterlage in dessen Lohnzeilen und gehen mit deren Jahr'
     case 'staff_year':
       // § 28f SGB IV is a reservation the business checks before it confirms,
       // not a day OpenGewerk keeps: the engine does not know when the pension
       // insurance last audited, and a kind set to go by itself does not ask.
       return settings.automatic.includes('staff_year')
-        ? 'die Arbeitszeiten, die Rufbereitschaft, der Urlaub und der Urlaubsanspruch eines Jahres acht Jahre nach dessen Ende, bei einem später erfassten oder berichtigten Eintrag oder einem, der ins nächste Jahr reicht, acht Jahre nach dem Ende dieses späteren Jahres. Ob die Rentenversicherung das Jahr bis dahin geprüft hat (§ 28f Abs. 1 SGB IV), weiß der Lauf nicht; er löscht es trotzdem'
-        : 'die Arbeitszeiten, die Rufbereitschaft, der Urlaub und der Urlaubsanspruch eines Jahres acht Jahre nach dessen Ende, bei einem später erfassten oder berichtigten Eintrag oder einem, der ins nächste Jahr reicht, acht Jahre nach dem Ende dieses späteren Jahres. Ein Jahr, das die Rentenversicherung noch nicht geprüft hat, bleibt bis zum Ende des Jahres nach ihrer Prüfung (§ 28f Abs. 1 SGB IV); das prüft der Betrieb, bevor er das Löschen bestätigt'
+        ? 'die Arbeitszeiten, die Rufbereitschaft, der Urlaub, der Urlaubsanspruch, die Übernachtungen, die ausgezahlten Überstunden und die Lohnzeilen eines Jahres, mit den Krankheitstagen darin, acht Jahre nach dessen Ende, bei einem später erfassten oder berichtigten Eintrag oder einem, der ins nächste Jahr reicht, acht Jahre nach dem Ende dieses späteren Jahres. Ob die Rentenversicherung das Jahr bis dahin geprüft hat (§ 28f Abs. 1 SGB IV), weiß der Lauf nicht; er löscht es trotzdem'
+        : 'die Arbeitszeiten, die Rufbereitschaft, der Urlaub, der Urlaubsanspruch, die Übernachtungen, die ausgezahlten Überstunden und die Lohnzeilen eines Jahres, mit den Krankheitstagen darin, acht Jahre nach dessen Ende, bei einem später erfassten oder berichtigten Eintrag oder einem, der ins nächste Jahr reicht, acht Jahre nach dem Ende dieses späteren Jahres. Ein Jahr, das die Rentenversicherung noch nicht geprüft hat, bleibt bis zum Ende des Jahres nach ihrer Prüfung (§ 28f Abs. 1 SGB IV); das prüft der Betrieb, bevor er das Löschen bestätigt'
     case 'person':
       return 'die Akte einer ausgetretenen Person drei Jahre nach dem Ende ihres Austrittsjahres, sobald ihr Zugang geendet hat'
     case 'site':

@@ -376,7 +376,8 @@ async function withDevices(
 
 /**
  * What each record is called, from the last values its naming fields carried
- * in the log, and its kind where it has one.
+ * in the log, and its kind where it has one. One that is gone is called what it
+ * was called last: only its deletion says so, and names what it takes away.
  */
 async function titlesOf(
   tx: TenantTransaction,
@@ -404,7 +405,8 @@ async function titlesOf(
 
   const result = await tx.execute(sql`
     select distinct on (e.table_name, e.record_id, e.field)
-           e.table_name, e.record_id::text as record_id, e.field, e.new_value
+           e.table_name, e.record_id::text as record_id, e.field,
+           case when e.operation = 'delete' then e.old_value else e.new_value end as new_value
       from audit_entries e
       join unnest(${textArray(places.map((place) => place.table))},
                   ${textArray(places.map((place) => place.id))}) as wanted(table_name, record_id)

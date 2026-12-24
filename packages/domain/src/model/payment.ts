@@ -150,6 +150,12 @@ export interface Share {
    * it on the day of the payment is `cashDiscountRefusal`.
    */
   readonly discountCents?: number
+  /**
+   * What was open on the invoice where somebody chose it at the bank (#333):
+   * with another amount since, it is not what they saw, and perhaps this very
+   * payment, recorded meanwhile. Nothing where nobody was shown one.
+   */
+  readonly openCents?: number
 }
 
 /**

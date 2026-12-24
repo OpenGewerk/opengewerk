@@ -1,0 +1,809 @@
+import type { INestApplication } from '@nestjs/common'
+import { Test } from '@nestjs/testing'
+import { Database, newId } from '@opengewerk/platform-server'
+import type { Pool } from 'pg'
+import request from 'supertest'
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { applicationDatabaseUrl, connect, resetToMigrated } from '../database/test-database.js'
+import { ApiModule } from './api.module.js'
+import { as, testIdentities as identities } from './test-identity.js'
+
+/**
+ * The wages of a month (#347): that the supplements come from the entries that
+ * count and the settings of their day, the days away from the jobs and the
+ * nights the office enters, who reads and enters them, and that no business
+ * sees the people of another. What a supplement is, the tests in `domain` hold.
+ */
+
+const south = { id: newId<'tenant'>(), name: 'Elektro Süd GmbH' }
+const elsewhere = as(south.id, 'owner')
+
+let admin: Pool
+let database: Database
+let app: INestApplication
+// A business of its own for every test, which says and records itself what it needs.
+let north: { readonly id: ReturnType<typeof newId<'tenant'>> }
+let owner: string
+let office: string
+let technician: string
+let jonas: string
+let foreign: string
+let job: string
+let emergency: string
+
+type Body = Record<string, unknown>
+
+async function call(
+  method: 'get' | 'post' | 'put' | 'delete',
+  path: string,
+  status: number,
+  body: Body = {},
+  who = owner,
+): Promise<Body> {
+  const answer = await request(app.getHttpServer())
+    [method](path)
+    .set('x-test-identity', who)
+    .send(method === 'get' ? undefined : body)
+
+  expect([answer.status, path, answer.body]).toEqual([status, path, expect.anything()])
+
+  return answer.body as Body
+}
+
+const set = (key: string, value: number, from = '2026-01-01') =>
+  call('post', '/settings/parameters', 201, { key, from, value })
+
+async function planted(statement: string, values: unknown[]): Promise<string> {
+  return String(
+    (await admin.query<{ id: string }>(`${statement} returning id`, values)).rows[0]?.id,
+  )
+}
+
+/** Records time for somebody, in the clock of Germany. */
+async function recorded(
+  userId: string,
+  from: string,
+  until: string,
+  change: {
+    readonly jobId?: string | null
+    readonly kind?: string
+    readonly corrects?: string
+  } = {},
+): Promise<string> {
+  const client = await admin.connect()
+
+  try {
+    await client.query('begin')
+    await client.query("select set_config('app.user_id', $1, true)", [userId])
+
+    const { rows } = await client.query<{ id: string }>(
+      `insert into time_entries (tenant_id, user_id, kind, job_id, started_at, ended_at, corrects_entry_id)
+         values ($1, $2, $3, $4, $5::timestamp at time zone 'Europe/Berlin', $6::timestamp at time zone 'Europe/Berlin', $7)
+       returning id`,
+      [
+        north.id,
+        userId,
+        change.kind ?? 'work',
+        change.jobId === undefined ? job : change.jobId,
+        from,
+        until,
+        change.corrects ?? null,
+      ],
+    )
+
+    await client.query('commit')
+
+    return String(rows[0]?.id)
+  } catch (error) {
+    await client.query('rollback')
+
+    throw error
+  } finally {
+    client.release()
+  }
+}
+
+async function month(of: string, who = owner) {
+  const answer = (await call('get', `/wages/${of}`, 200, {}, who)) as unknown as {
+    policySet: boolean
+    people: {
+      name: string
+      workMinutes: number
+      supplements: { kind: string; minutes: number; taxFreeBasisPoints: number }[]
+      daysAway: {
+        on: string
+        stay: string
+        minutes: number
+        allowanceCents: number
+        paidCents: number
+      }[]
+      nights: string[]
+    }[]
+  }
+
+  return { ...answer, person: answer.people.find((each) => each.name === 'Jonas Monteur') }
+}
+
+beforeAll(async () => {
+  // The days below are of 2026, and a night is entered from the year before to the next one.
+  vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-09T10:00:00Z') })
+  admin = await connect()
+  await resetToMigrated()
+  await admin.query('insert into tenants (id, name) values ($1, $2)', [south.id, south.name])
+  await admin.query(
+    `insert into auth_users (id, name, email) values
+       ('test', 'Petra Prüfer', 'petra@example.de'),
+       ('jonas', 'Jonas Monteur', 'jonas@example.de'),
+       ('frida', 'Frida Fremd', 'frida@example.de')`,
+  )
+  await admin.query(
+    `insert into memberships (tenant_id, user_id, roles) values
+       ($1, 'test', '{owner}'), ($1, 'frida', '{technician}')`,
+    [south.id],
+  )
+  database = Database.connect(applicationDatabaseUrl())
+
+  const built = await Test.createTestingModule({
+    imports: [ApiModule.create(database, identities)],
+  }).compile()
+
+  app = built.createNestApplication()
+  await app.init()
+  foreign = await planted(
+    "insert into people (tenant_id, name, user_id) values ($1, 'Frida Fremd', 'frida')",
+    [south.id],
+  )
+})
+
+beforeEach(async () => {
+  north = { id: newId<'tenant'>() }
+  owner = as(north.id, 'owner')
+  office = as(north.id, 'office')
+  technician = as(north.id, 'technician')
+  await admin.query("insert into tenants (id, name) values ($1, 'Elektro Nord GmbH')", [north.id])
+  await admin.query(
+    `insert into memberships (tenant_id, user_id, roles) values
+       ($1, 'test', '{owner}'), ($1, 'jonas', '{technician}')`,
+    [north.id],
+  )
+  jonas = await planted(
+    "insert into people (tenant_id, name, user_id) values ($1, 'Jonas Monteur', 'jonas')",
+    [north.id],
+  )
+
+  const customer = await planted(
+    "insert into customers (tenant_id, kind, name) values ($1, 'private', 'Familie Berg')",
+    [north.id],
+  )
+  const site = await planted(
+    "insert into sites (tenant_id, customer_id, designation) values ($1, $2, 'Haus Berg')",
+    [north.id, customer],
+  )
+
+  job = await planted(
+    `insert into jobs (tenant_id, customer_id, site_id, kind, designation)
+       values ($1, $2, $3, 'project', 'Zählerschrank erneuern')`,
+    [north.id, customer, site],
+  )
+  emergency = await planted(
+    `insert into jobs (tenant_id, customer_id, site_id, kind, designation, emergency_at)
+       values ($1, $2, $3, 'service', 'Stromausfall', '2026-10-06T06:00:00Z')`,
+    [north.id, customer, site],
+  )
+  await admin.query("insert into holiday_settings (tenant_id, state) values ($1, 'DE-BW')", [
+    north.id,
+  ])
+})
+
+afterAll(async () => {
+  vi.useRealTimers()
+  await app.close()
+  await database.close()
+  await admin.end()
+})
+
+describe('the wages of a month', () => {
+  it('have no supplement until the business says what it pays, from the day it says on', async () => {
+    // The 27th of September 2026 and the 4th of October are Sundays, the 3rd is a holiday.
+    await recorded('jonas', '2026-09-27 08:00', '2026-09-27 10:00')
+    await recorded('jonas', '2026-10-03 08:00', '2026-10-03 12:00')
+    await recorded('jonas', '2026-10-04 08:00', '2026-10-04 10:00')
+    expect(await month('2026-10')).toMatchObject({
+      policySet: false,
+      person: { workMinutes: 360, supplements: [] },
+    })
+
+    // Which one counts of several pays nothing by itself.
+    await set('wage.only_highest', 1, '2026-03-01')
+    await set('wage.only_highest', 0, '2026-04-01')
+    await set('wage.eves', 1, '2026-03-01')
+    await set('wage.eves', 0, '2026-04-01')
+    expect((await month('2026-03')).policySet).toBe(false)
+    await set('wage.holiday_basis_points', 12_500)
+    // Agreed in the middle of the month: the Sunday before it brings nothing.
+    await recorded('jonas', '2026-10-11 18:00', '2026-10-11 19:00')
+    await set('wage.sunday_basis_points', 5_000, '2026-10-05')
+    expect(await month('2026-10')).toMatchObject({
+      policySet: true,
+      person: {
+        supplements: [
+          { kind: 'sunday', minutes: 60, taxFreeBasisPoints: 5_000 },
+          { kind: 'holiday', minutes: 240, taxFreeBasisPoints: 12_500 },
+        ],
+      },
+    })
+    expect((await month('2026-09')).person).toMatchObject({ workMinutes: 120, supplements: [] })
+  })
+
+  it('count time once that two entries have, for the hours and for the supplements', async () => {
+    await set('wage.sunday_basis_points', 5_000)
+    await recorded('jonas', '2026-10-04 08:00', '2026-10-04 12:00')
+    await recorded('jonas', '2026-10-04 10:00', '2026-10-04 11:00', { kind: 'travel' })
+    expect((await month('2026-10')).person).toMatchObject({
+      workMinutes: 180,
+      travelMinutes: 60,
+      supplements: [{ kind: 'sunday', minutes: 240 }],
+    })
+  })
+
+  it('count the entry that corrects another, and the emergency call by its job', async () => {
+    await set('wage.sunday_basis_points', 5_000)
+    await set('wage.holiday_basis_points', 12_500)
+    await set('wage.emergency_basis_points', 3_000)
+    // One that nothing corrects.
+    await recorded('jonas', '2026-10-03 08:00', '2026-10-03 12:00')
+
+    const wrong = await recorded('jonas', '2026-10-11 08:00', '2026-10-11 16:00')
+
+    await recorded('jonas', '2026-10-11 08:00', '2026-10-11 09:00', { corrects: wrong })
+
+    // One that belonged to another month: what corrects it is not read here.
+    const misplaced = await recorded('jonas', '2026-10-18 08:00', '2026-10-18 12:00')
+
+    await recorded('jonas', '2026-08-17 08:00', '2026-08-17 12:00', { corrects: misplaced })
+    await recorded('jonas', '2026-10-13 08:00', '2026-10-13 09:30', { jobId: emergency })
+    expect((await month('2026-10')).person?.supplements).toMatchObject([
+      { kind: 'sunday', minutes: 60 },
+      { kind: 'holiday', minutes: 240 },
+      { kind: 'emergency', minutes: 90, taxFreeBasisPoints: 0 },
+    ])
+  })
+
+  it('hold the days away with the nights the office enters, and what is paid for them', async () => {
+    await set('wage.away_day_cents', 1_000)
+    await set('wage.away_night_cents', 3_500)
+    await recorded('jonas', '2026-11-03 07:00', '2026-11-03 16:30')
+    await call('put', `/wages/people/${jonas}/nights/2026-11-10`, 204, {}, office)
+    await call('put', `/wages/people/${jonas}/nights/2026-11-11`, 204, {}, office)
+    // Said twice, it is one night.
+    await call('put', `/wages/people/${jonas}/nights/2026-11-11`, 204, {}, office)
+
+    const { person } = await month('2026-11', office)
+
+    expect(person?.nights).toEqual(['2026-11-10', '2026-11-11'])
+    expect(
+      person?.daysAway.map((each) => [each.on, each.stay, each.allowanceCents, each.paidCents]),
+    ).toEqual([
+      ['2026-11-03', 'none', 1_400, 1_000],
+      ['2026-11-10', 'edge', 1_400, 3_500],
+      ['2026-11-11', 'whole', 2_800, 3_500],
+      ['2026-11-12', 'edge', 1_400, 3_500],
+    ])
+    await call('delete', `/wages/people/${jonas}/nights/2026-11-11`, 204, {}, office)
+    expect((await month('2026-11')).person?.daysAway).toHaveLength(3)
+  })
+
+  it('give the night over the turn of a month to both of its days', async () => {
+    await call('put', `/wages/people/${jonas}/nights/2026-12-31`, 204)
+    expect((await month('2026-12')).person?.daysAway).toMatchObject([{ on: '2026-12-31' }])
+    expect((await month('2027-01')).person?.daysAway).toMatchObject([{ on: '2027-01-01' }])
+  })
+
+  it('come to the same answer in both months for a shift over their turn', async () => {
+    // The 30th is one away beside the night before it, and needs none of its hours: those
+    // after midnight count for the 1st, which has more than eight with them.
+    await call('put', `/wages/people/${jonas}/nights/2026-11-29`, 204)
+    await recorded('jonas', '2026-11-30 19:00', '2026-12-01 04:00')
+    await recorded('jonas', '2026-12-01 12:00', '2026-12-01 17:00')
+
+    const inNovember = (await month('2026-11')).person
+    const inDecember = (await month('2026-12')).person
+
+    expect(inNovember?.nights).toContain('2026-11-29')
+    expect(inNovember?.daysAway.slice(-2)).toMatchObject([
+      { on: '2026-11-29', stay: 'edge', allowanceCents: 1_400 },
+      { on: '2026-11-30', stay: 'edge', allowanceCents: 1_400 },
+    ])
+    expect(inDecember?.daysAway[0]).toMatchObject({
+      on: '2026-12-01',
+      stay: 'none',
+      minutes: 540,
+      allowanceCents: 1_400,
+    })
+    // A night of the month before that is none of the 1st is not listed here.
+    expect(inDecember?.nights).not.toContain('2026-11-29')
+    await call('delete', `/wages/people/${jonas}/nights/2026-11-29`, 204)
+    // Without it the 30th needs them.
+    expect((await month('2026-11')).person?.daysAway.at(-1)).toMatchObject({
+      on: '2026-11-30',
+      minutes: 540,
+    })
+    expect((await month('2026-12')).person?.daysAway[0]?.on).not.toBe('2026-12-01')
+  })
+
+  it('leave out a night after the last day or before the first, entered before that was said', async () => {
+    const nights = ['2026-06-04', '2026-06-10', '2026-06-11']
+    const june = async () => {
+      const { person } = await month('2026-06')
+
+      // The office still sees every one of them, to take it out.
+      expect(person?.nights).toEqual(nights)
+
+      return person?.daysAway.map((each) => each.on)
+    }
+
+    for (const night of nights) {
+      await call('put', `/wages/people/${jonas}/nights/${night}`, 204)
+    }
+
+    await admin.query("update people set left_on = '2026-06-05' where id = $1", [jonas])
+    expect(await june()).toEqual(['2026-06-04', '2026-06-05'])
+    await admin.query("update people set left_on = null, joined_on = '2026-06-10' where id = $1", [
+      jonas,
+    ])
+    expect(await june()).toEqual(['2026-06-10', '2026-06-11', '2026-06-12'])
+    await admin.query('update people set joined_on = null where id = $1', [jonas])
+
+    for (const night of nights) {
+      await call('delete', `/wages/people/${jonas}/nights/${night}`, 204)
+    }
+  })
+
+  it('have what the last day of somebody left to the month after, and nobody else who is gone', async () => {
+    const inMay = async () => (await month('2026-05')).person
+
+    await set('wage.holiday_basis_points', 12_500)
+    await admin.query("update people set left_on = '2026-04-30' where id = $1", [jonas])
+    // Gone with April, and nothing of it is in May.
+    expect(await inMay()).toBeUndefined()
+
+    // Into the first of May, a holiday: the hours after midnight are none of April.
+    await recorded('jonas', '2026-04-30 20:00', '2026-05-01 02:00')
+    expect((await month('2026-04')).person).toMatchObject({ workMinutes: 360, supplements: [] })
+    expect(await inMay()).toMatchObject({
+      workMinutes: 0,
+      supplements: [{ kind: 'high_holiday', minutes: 120 }],
+      daysAway: [],
+    })
+    // Gone the day before that shift, it was not for the business any more.
+    await admin.query("update people set left_on = '2026-04-29' where id = $1", [jonas])
+    expect(await inMay()).toBeUndefined()
+
+    // The way home from the last night away is a day of May, too.
+    await admin.query("update people set left_on = '2026-03-31' where id = $1", [jonas])
+    await call('put', `/wages/people/${jonas}/nights/2026-03-31`, 204)
+    expect((await month('2026-04')).person).toMatchObject({
+      workMinutes: 0,
+      supplements: [],
+      daysAway: [{ on: '2026-04-01', allowanceCents: 1_400 }],
+    })
+    expect(await inMay()).toBeUndefined()
+
+    await call('delete', `/wages/people/${jonas}/nights/2026-03-31`, 204)
+    await admin.query('update people set left_on = null where id = $1', [jonas])
+  })
+
+  it('wait for the deletion of a file, and leave no night behind it', async () => {
+    const client = await admin.connect()
+    const pid = (await client.query<{ pid: number }>('select pg_backend_pid() as pid')).rows[0]?.pid
+    // Behind this deletion and no other session.
+    const waiting = async () =>
+      Number(
+        (
+          await admin.query<{ waiting: string }>(
+            `select count(*) as waiting from pg_stat_activity
+              where wait_event_type = 'Lock' and $1 = any(pg_blocking_pids(pid))`,
+            [pid],
+          )
+        ).rows[0]?.waiting,
+      )
+
+    try {
+      await client.query('begin')
+      await client.query('update people set deleted_at = now() where id = $1', [jonas])
+
+      let answered = false
+      const night = call('put', `/wages/people/${jonas}/nights/2026-06-20`, 422).finally(() => {
+        answered = true
+      })
+      // Its failure is awaited below.
+      night.catch(() => undefined)
+
+      // Counted, as the clock stands: waiting for something else it would never come here.
+      for (let tries = 0; !answered && (await waiting()) === 0; tries += 1) {
+        if (tries === 200) {
+          throw new Error('The night waits, but not for the deletion.')
+        }
+
+        await new Promise((resolve) => setTimeout(resolve, 20))
+      }
+
+      // Answered by now, it looked past the row instead of waiting for it.
+      expect(answered).toBe(false)
+      await client.query('commit')
+      expect((await night)['message']).toBe('Diese Person gibt es hier nicht.')
+      expect(
+        (await admin.query("select 1 from nights_away where night_of = '2026-06-20'")).rowCount,
+      ).toBe(0)
+    } finally {
+      // Nothing to take back once it is committed, and a lock left behind otherwise.
+      await client.query('rollback')
+      client.release()
+      await admin.query('update people set deleted_at = null where id = $1', [jonas])
+      await admin.query("delete from nights_away where night_of = '2026-06-20'")
+    }
+  })
+
+  it('refuse a month and a night that are none, and a setting out of its range', async () => {
+    await call('get', '/wages/2026-13', 422)
+    // Before the rules on supplements and meals begin there is a sentence, too.
+    await call('get', '/wages/2019-12', 422)
+    await call('get', '/wages/2020-01', 200)
+    await call('put', `/wages/people/${jonas}/nights/2026-02-30`, 422)
+    await call('put', `/wages/people/${newId()}/nights/2026-11-10`, 422)
+
+    await call('put', `/wages/people/${jonas}/nights/2024-12-31`, 422)
+    await call('put', `/wages/people/${jonas}/nights/2028-01-01`, 422)
+    await call('put', `/wages/people/${jonas}/nights/2025-01-01`, 204)
+    await call('delete', `/wages/people/${jonas}/nights/2025-01-01`, 204)
+    // An answer alone would not say that the night is gone.
+    const nights = async () =>
+      (
+        await admin.query<{ night: string }>(
+          'select night_of::text as night from nights_away where person_id = $1 and night_of = any($2) order by 1',
+          [jonas, ['2025-01-01', '2026-11-20']],
+        )
+      ).rows.map((row) => row.night)
+
+    expect(await nights()).toEqual([])
+    // Who has left spends no night away for the business any more; up to that day it counts.
+    await admin.query("update people set left_on = '2026-11-20' where id = $1", [jonas])
+    await call('put', `/wages/people/${jonas}/nights/2026-11-21`, 422)
+    await call('put', `/wages/people/${jonas}/nights/2026-11-20`, 204)
+    expect(await nights()).toEqual(['2026-11-20'])
+    await admin.query("update people set left_on = '2026-11-19' where id = $1", [jonas])
+    await call('delete', `/wages/people/${jonas}/nights/2026-11-20`, 204)
+    expect(await nights()).toEqual([])
+    await admin.query('update people set left_on = null where id = $1', [jonas])
+    // Nor before the first day; one entered before that was put right can go.
+    await admin.query("update people set joined_on = '2026-11-20' where id = $1", [jonas])
+    await call('put', `/wages/people/${jonas}/nights/2026-11-19`, 422)
+    await call('put', `/wages/people/${jonas}/nights/2026-11-20`, 204)
+    await admin.query("update people set joined_on = '2026-11-21' where id = $1", [jonas])
+    await call('delete', `/wages/people/${jonas}/nights/2026-11-20`, 204)
+    expect(await nights()).toEqual([])
+    await admin.query('update people set joined_on = null where id = $1', [jonas])
+
+    for (const [key, value] of [
+      ['wage.night_from_minute', 300],
+      ['wage.night_until_minute', 800],
+      ['wage.night_basis_points', 60_000],
+      ['wage.away_day_cents', 200_000],
+      ['wage.only_highest', 2],
+      ['wage.eves', 2],
+    ] as const) {
+      await call('post', '/settings/parameters', 400, { key, from: '2026-01-01', value })
+    }
+  })
+})
+
+describe('a holiday', () => {
+  const at = async (postalCode: string) => {
+    const site = await planted(
+      `insert into sites (tenant_id, customer_id, designation, postal_code)
+         select tenant_id, id, 'Anlage', $2 from customers where tenant_id = $1 limit 1`,
+      [north.id, postalCode],
+    )
+
+    return planted(
+      `insert into jobs (tenant_id, customer_id, site_id, kind, designation)
+         select tenant_id, customer_id, id, 'project', 'Anlage prüfen' from sites where id = $1`,
+      [site],
+    )
+  }
+
+  it('is one where the work is done, not where the business is', async () => {
+    const holiday = async () =>
+      (await month('2026-01')).person?.supplements.find((each) => each.kind === 'holiday')?.minutes
+
+    await set('wage.holiday_basis_points', 12_500)
+    // Epiphany is a holiday in Baden-Württemberg, where the business is, and none in Hesse.
+    await recorded('jonas', '2026-01-06 08:00', '2026-01-06 12:00', { jobId: await at('60311') })
+    expect(await holiday()).toBeUndefined()
+    await recorded('jonas', '2026-01-06 13:00', '2026-01-06 14:00', { jobId: await at('70173') })
+    await recorded('jonas', '2026-01-06 14:00', '2026-01-06 14:30', { jobId: null })
+    expect(await holiday()).toBe(90)
+  })
+
+  it('is no ordinary Sunday in Hesse, neither at a site there nor for a business there', async () => {
+    const sunday = async () =>
+      (await month('2026-12')).person?.supplements
+        .filter((each) => ['sunday', 'holiday'].includes(String(each.kind)))
+        .map((each) => [each.kind, each.taxFreeBasisPoints, each.minutes])
+
+    await set('wage.sunday_basis_points', 5_000)
+    await set('wage.holiday_basis_points', 12_500)
+    await recorded('jonas', '2026-12-06 08:00', '2026-12-06 12:00', { jobId: await at('60311') })
+    expect(await sunday()).toEqual([['sunday', 5_000, 240]])
+    await recorded('jonas', '2026-12-13 08:00', '2026-12-13 12:00', { jobId: null })
+    await admin.query("update holiday_settings set state = 'DE-HE' where tenant_id = $1", [
+      north.id,
+    ])
+    expect(await sunday()).toEqual([['sunday', 5_000, 480]])
+    await admin.query("update holiday_settings set state = 'DE-BW' where tenant_id = $1", [
+      north.id,
+    ])
+  })
+
+  it('abroad names no allowance for meals, for its own is not the one of Germany', async () => {
+    const site = await planted(
+      `insert into sites (tenant_id, customer_id, designation, country)
+         select tenant_id, id, 'Werk Basel', 'CH' from customers where tenant_id = $1 limit 1`,
+      [north.id],
+    )
+    const basel = await planted(
+      `insert into jobs (tenant_id, customer_id, site_id, kind, designation)
+         select tenant_id, customer_id, id, 'project', 'Anlage prüfen' from sites where id = $1`,
+      [site],
+    )
+
+    await recorded('jonas', '2026-02-10 07:00', '2026-02-10 17:00', { jobId: basel })
+    expect((await month('2026-02')).person?.daysAway).toMatchObject([
+      { on: '2026-02-10', abroad: true, allowanceCents: 0 },
+    ])
+
+    // Back from Basel on the 26th, and at the site here until the evening: that is where the
+    // days without an entry are, in the month after too.
+    await recorded('jonas', '2026-02-26 06:00', '2026-02-26 09:00', { jobId: basel })
+    await recorded('jonas', '2026-02-26 12:00', '2026-02-26 16:00')
+
+    for (const night of ['2026-02-26', '2026-02-27', '2026-02-28']) {
+      await call('put', `/wages/people/${jonas}/nights/${night}`, 204)
+    }
+
+    expect((await month('2026-03')).person?.daysAway).toContainEqual(
+      expect.objectContaining({ on: '2026-03-01', stay: 'edge', abroad: false }),
+    )
+
+    // In Basel since the 2nd, without an entry after it: the days are there as long as nobody
+    // was at home in between, also in the month after, as this one says of its own.
+    const nights = Array.from({ length: 30 }, (_, n) => `2027-03-${String(n + 2).padStart(2, '0')}`)
+
+    await recorded('jonas', '2027-03-02 08:00', '2027-03-02 16:00', { jobId: basel })
+
+    for (const night of nights) {
+      await call('put', `/wages/people/${jonas}/nights/${night}`, 204)
+    }
+
+    const first = async () =>
+      (await month('2027-04')).person?.daysAway.find((each) => each.on === '2027-04-01')
+
+    expect(await first()).toMatchObject({ stay: 'edge', abroad: true, allowanceCents: 0 })
+    await call('delete', `/wages/people/${jonas}/nights/2027-03-03`, 204)
+    expect((await month('2027-03')).person?.daysAway.at(-1)).toMatchObject({
+      on: '2027-03-31',
+      abroad: false,
+    })
+    expect(await first()).toMatchObject({ stay: 'edge', abroad: false, allowanceCents: 1_400 })
+
+    // However long that is: still in Basel two months after the last entry.
+    const april = Array.from({ length: 30 }, (_, n) => `2027-04-${String(n + 1).padStart(2, '0')}`)
+
+    for (const night of ['2027-03-03', ...april]) {
+      await call('put', `/wages/people/${jonas}/nights/${night}`, 204)
+    }
+
+    expect((await month('2027-05')).person?.daysAway).toMatchObject([
+      { on: '2027-05-01', stay: 'edge', abroad: true, allowanceCents: 0 },
+    ])
+
+    for (const night of april) {
+      await call('delete', `/wages/people/${jonas}/nights/${night}`, 204)
+    }
+
+    for (const night of nights) {
+      await call('delete', `/wages/people/${jonas}/nights/${night}`, 204)
+    }
+  })
+
+  it('count the time at the business as none away, where it is the first place of work of the person', async () => {
+    await recorded('jonas', '2026-04-14 06:00', '2026-04-14 10:00', { jobId: null })
+    await recorded('jonas', '2026-04-14 10:00', '2026-04-14 15:00')
+
+    const april = async () =>
+      ((await month('2026-04')).person?.daysAway ?? []).map((each) => each.on)
+
+    // Not said yet, the business is: five hours at the site are not more than eight.
+    expect(await april()).toEqual([])
+    await call('put', `/payroll/people/${jonas}`, 204, { businessIsFirstWorkplace: false })
+    expect(await april()).toEqual(['2026-04-14'])
+    await call('put', `/payroll/people/${jonas}`, 204, { businessIsFirstWorkplace: true })
+    expect(await april()).toEqual([])
+  })
+
+  it('keep the three months at a place running from a start long ago', async () => {
+    const site = await planted(
+      `insert into sites (tenant_id, customer_id, designation)
+         select tenant_id, id, 'Klinikum Süd' from customers where tenant_id = $1 limit 1`,
+      [north.id],
+    )
+    const works = await planted(
+      `insert into jobs (tenant_id, customer_id, site_id, kind, designation)
+         select tenant_id, customer_id, id, 'project', 'Notstrom erweitern' from sites where id = $1`,
+      [site],
+    )
+    const dayOf = (days: number) => new Date(Date.UTC(2023, 0, 2 + days)).toISOString().slice(0, 10)
+
+    // Three days in the first week of 2023, then every Monday, never four weeks away.
+    for (const on of [0, 1, 2]) {
+      await recorded('jonas', `${dayOf(on)} 07:00`, `${dayOf(on)} 16:30`, { jobId: works })
+    }
+
+    for (let week = 1; dayOf(week * 7) < '2024-10-01'; week += 1) {
+      await recorded('jonas', `${dayOf(week * 7)} 07:00`, `${dayOf(week * 7)} 16:30`, {
+        jobId: works,
+      })
+    }
+
+    const september = ((await month('2024-09')).person?.daysAway ?? []) as unknown as {
+      on: string
+      limited: boolean
+    }[]
+
+    expect(
+      september.filter((each) => ['2024-09-16', '2024-09-23', '2024-09-30'].includes(each.on)),
+    ).toEqual([
+      expect.objectContaining({ on: '2024-09-16', limited: true }),
+      expect.objectContaining({ on: '2024-09-23', limited: true }),
+      expect.objectContaining({ on: '2024-09-30', limited: true }),
+    ])
+  })
+
+  it('count a shift past midnight for both of its days at a place, for the three months there', async () => {
+    const site = await planted(
+      `insert into sites (tenant_id, customer_id, designation)
+         select tenant_id, id, 'Umspannwerk Nord' from customers where tenant_id = $1 limit 1`,
+      [north.id],
+    )
+    const works = await planted(
+      `insert into jobs (tenant_id, customer_id, site_id, kind, designation)
+         select tenant_id, customer_id, id, 'project', 'Schaltanlage tauschen' from sites where id = $1`,
+      [site],
+    )
+    const dayOf = (days: number) => new Date(Date.UTC(2026, 2, 2 + days)).toISOString().slice(0, 10)
+
+    // Monday and Wednesday from eight in the evening to six: four days there each week.
+    for (let week = 0; week < 18; week += 1) {
+      for (const offset of [0, 2]) {
+        const on = week * 7 + offset
+
+        await recorded('jonas', `${dayOf(on)} 20:00`, `${dayOf(on + 1)} 06:00`, { jobId: works })
+      }
+    }
+
+    const limited = async (of: string) =>
+      (
+        ((await month(of)).person?.daysAway ?? []) as unknown as {
+          on: string
+          limited: boolean
+        }[]
+      ).map((each) => [each.on, each.limited])
+
+    // Each shift counts for the day with its greater part, the one after midnight.
+    expect(await limited('2026-03')).toEqual(
+      ['03', '05', '10', '12', '17', '19', '24', '26', '31'].map((day) => [
+        `2026-03-${day}`,
+        false,
+      ]),
+    )
+    expect((await limited('2026-06')).filter(([on]) => String(on) > '2026-06-05')).toEqual([
+      ['2026-06-09', true],
+      ['2026-06-11', true],
+      ['2026-06-16', true],
+      ['2026-06-18', true],
+      ['2026-06-23', true],
+      ['2026-06-25', true],
+      ['2026-06-30', true],
+    ])
+  })
+
+  it('and a late night pay what a holiday and a night pay, where their own is emptied', async () => {
+    await set('wage.night_basis_points', 2_500, '2027-01-01')
+    await set('wage.holiday_basis_points', 10_000, '2027-01-01')
+
+    for (const key of ['wage.night_late_basis_points', 'wage.high_holiday_basis_points']) {
+      await set(key, 4_000, '2027-01-01')
+      await set(key, 0, '2027-06-01')
+    }
+
+    await recorded('jonas', '2027-12-25 22:00', '2027-12-26 02:00')
+
+    const rows = (await call('get', '/wages/2027-12', 200)) as unknown as {
+      people: { name: string; supplements: { kind: string; basisPoints: number }[] }[]
+    }
+
+    expect(
+      rows.people
+        .find((each) => each.name === 'Jonas Monteur')
+        ?.supplements.map((each) => [each.kind, each.basisPoints]),
+    ).toEqual([
+      ['night', 2_500],
+      ['night_late', 2_500],
+      ['high_holiday', 10_000],
+    ])
+  })
+
+  it('and the afternoons of the eves are paid like that only from the day the business says so', async () => {
+    const eves = async (of: string) =>
+      (await month(of)).person?.supplements
+        .filter((each) => ['holiday', 'high_holiday'].includes(String(each.kind)))
+        .map((each) => [each.kind, each.minutes])
+
+    await set('wage.holiday_basis_points', 12_500)
+    // From noon to four, paid from two on.
+    await set('wage.eves', 1, '2026-12-24')
+    await recorded('jonas', '2026-12-24 12:00', '2026-12-24 16:00')
+    expect(await eves('2026-12')).toEqual([['high_holiday', 120]])
+    await set('wage.eves', 0, '2027-01-01')
+
+    for (const on of ['2027-12-24', '2027-12-31']) {
+      await recorded('jonas', `${on} 12:00`, `${on} 16:00`)
+    }
+
+    // Christmas itself is paid all the same.
+    await recorded('jonas', '2027-12-25 22:00', '2027-12-26 02:00')
+    expect(await eves('2027-12')).toEqual([['high_holiday', 240]])
+    await set('wage.eves', 1, '2027-12-25')
+    expect(await eves('2027-12')).toEqual([
+      ['holiday', 120],
+      ['high_holiday', 240],
+    ])
+  })
+})
+
+describe('who may', () => {
+  it('read the month: whoever reads the time of others; enter a night: whoever keeps absences', async () => {
+    const reader = JSON.stringify({
+      userId: 'test',
+      tenantId: north.id,
+      roles: [],
+      rights: ['time.read'],
+    })
+
+    await call('get', '/wages/2026-10', 403, {}, technician)
+    await recorded('jonas', '2026-10-05 08:00', '2026-10-05 10:00')
+    expect((await month('2026-10', reader)).person).toMatchObject({ workMinutes: 120 })
+    await call('put', `/wages/people/${jonas}/nights/2026-11-20`, 403, {}, reader)
+    await call('delete', `/wages/people/${jonas}/nights/2026-11-20`, 403, {}, technician)
+    await call('delete', `/wages/people/${jonas}/nights/2026-11-20`, 403, {}, reader)
+  })
+
+  it('sees nobody of another business, and enters nothing there', async () => {
+    const answer = (await call('get', '/wages/2026-10', 200, {}, elsewhere)) as unknown as {
+      people: { name: string }[]
+    }
+
+    expect(answer.people.map((each) => each.name)).toEqual(['Frida Fremd'])
+    await call('put', `/wages/people/${foreign}/nights/2026-11-10`, 422)
+    // A file without an access has no time, and so no night away either.
+    const unlinked = await planted(
+      "insert into people (tenant_id, name) values ($1, 'Ohne Zugang')",
+      [north.id],
+    )
+
+    expect(
+      String((await call('put', `/wages/people/${unlinked}/nights/2026-11-10`, 422)).message),
+    ).toContain('nur für eine Akte mit Zugang')
+  })
+})

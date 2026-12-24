@@ -100,7 +100,10 @@ export function IncomeStatementScreen() {
         }
       />
       {!mayRead ? (
-        <Empty>Die EÜR kommt aus der Buchhaltung. Sehen können sie Inhaber und Buchhaltung.</Empty>
+        <Empty>
+          Die EÜR kommt aus der Buchhaltung. Sehen können sie Inhaber, Buchhaltung und
+          Steuerberater.
+        </Empty>
       ) : asked.isPending ? (
         <p className="m-0 text-[13px] text-ink-muted">Wird geladen.</p>
       ) : asked.isError ? (

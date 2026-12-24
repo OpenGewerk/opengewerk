@@ -114,8 +114,8 @@ function letterheadFrom(body: unknown): Record<LetterheadField, string | null> {
 
   if (read.iban !== null && !ibanIsValid(read.iban)) {
     throw new BadRequestException(
-      'Die IBAN stimmt nicht, ihre Prüfziffern gehen nicht auf. Meistens ist beim Abtippen ' +
-        'ein Zeichen verrutscht.',
+      'Die IBAN stimmt nicht, ihre Länge oder ihre Prüfziffern passen nicht. Meistens ist beim ' +
+        'Abtippen ein Zeichen verrutscht.',
     )
   }
 

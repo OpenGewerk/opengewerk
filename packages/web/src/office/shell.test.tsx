@@ -188,9 +188,11 @@ describe('the navigation of the office', () => {
       'Personal',
       'Mitarbeiter',
       'Abwesenheiten',
+      'Lohnvorbereitung',
       // The journal, the owner's alone for now (#321), and the open items (#327).
       'Buchhaltung',
       'Journal',
+      'Bank',
       'Eingangsrechnungen',
       'Offene Posten',
       'Kassenbuch',
@@ -198,6 +200,7 @@ describe('the navigation of the office', () => {
       'Umsatzsteuer',
       'EÜR',
       'BWA',
+      'Rückfragen',
       ...foot,
       'Einstellungen',
     ])
@@ -225,12 +228,14 @@ describe('the navigation of the office', () => {
       // The office keeps leave and sickness (#288), decided on 01.11.2026.
       'Personal',
       'Abwesenheiten',
+      'Lohnvorbereitung',
       // The office reads and records payments (#189), so it keeps the open items (#327).
       'Buchhaltung',
       'Eingangsrechnungen',
       'Offene Posten',
       'Kassenbuch',
       'Mahnwesen',
+      'Rückfragen',
       ...foot,
       'Einstellungen',
     ])
@@ -274,8 +279,42 @@ describe('the navigation of the office', () => {
       'Arbeit',
       'Aufträge',
       'Aufgaben',
-      ...foot,
+      // Without the right to exchange anything there is nothing to say of it (#326).
     ])
+  })
+
+  it('leaves the tax adviser the books, and nothing of an exchange they have no part in (#326)', async () => {
+    signedInAs('tax_adviser')
+    await mount('/auftraege')
+
+    const nav = screen.getByRole('navigation', { name: 'Hauptbereiche' })
+
+    await within(nav).findByRole('link', { name: 'Journal' })
+    expect(listed(nav)).toEqual([
+      'Buchhaltung',
+      'Belege',
+      'Journal',
+      'Bank',
+      'Eingangsrechnungen',
+      'Offene Posten',
+      'Kassenbuch',
+      'Mahnwesen',
+      'Umsatzsteuer',
+      'EÜR',
+      'BWA',
+      'Rückfragen',
+    ])
+  })
+
+  it('counts the questions that wait for an answer beside "Rückfragen" (#326)', async () => {
+    answers.set('/inquiries?show=open', [
+      { id: 'q-1', state: 'open', mine: false },
+      { id: 'q-2', state: 'open', mine: true },
+      { id: 'q-3', state: 'answered', mine: false },
+      { id: 'q-4', state: 'open', mine: false },
+    ])
+    await mount()
+    expect(await screen.findByRole('link', { name: 'Rückfragen, 2 offen' })).toBeTruthy()
   })
 
   it.each([

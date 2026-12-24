@@ -188,6 +188,20 @@ describe('the tables', () => {
       'leave_entitlements',
       'holiday_settings',
       'person_work_states',
+      'nights_away',
+      'payroll_settings',
+      'payroll_people',
+      'overtime_payouts',
+      'time_account_carries',
+      'inquiries',
+      'inquiry_answers',
+      'payroll_exports',
+      'payroll_lines',
+      'bank_accounts',
+      'bank_links',
+      'bank_rules',
+      'bank_statements',
+      'bank_transactions',
     ])
     const prepared = new Set(
       rows
@@ -353,6 +367,8 @@ describe('the tables', () => {
       name === 'selling_price_runs' ||
       // The metal of an article and a supplier's metal prices (#462), like a purchase price.
       name === 'supplier_article_metals' ||
+      // A supplier's surcharge table (#798), like the metal beside it.
+      name === 'supplier_article_metal_scales' ||
       name === 'supplier_metal_prices' ||
       // The search over the catalogue (#461), which no device asks: one
       // without a network searches what it holds.
@@ -371,6 +387,23 @@ describe('the tables', () => {
       name === 'holiday_settings' ||
       // The state a person works in (#1294), read and set online with the absences.
       name === 'person_work_states' ||
+      // The nights somebody spent away (#347), entered in the office for the wages.
+      name === 'nights_away' ||
+      // What goes to the payroll (#348), read and written online by the office.
+      name === 'payroll_settings' ||
+      name === 'payroll_people' ||
+      name === 'overtime_payouts' ||
+      // Where a time account stood (#1329), worked out on the server.
+      name === 'time_account_carries' ||
+      // A question about a document and what somebody from outside was shown
+      // (#326), read and written at their routes.
+      name === 'inquiries' ||
+      name === 'inquiry_answers' ||
+      name === 'access_log' ||
+      name === 'payroll_exports' ||
+      name === 'payroll_lines' ||
+      // The bank (#333), read and booked online by the bookkeeping.
+      name.startsWith('bank_') ||
       // The address of a calendar (#291): a hash a device has no use for, and
       // the address itself comes from the route that makes it.
       name === 'calendar_feeds' ||

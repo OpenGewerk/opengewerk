@@ -7,6 +7,7 @@ import {
   tenantParameterKeys,
 } from '@opengewerk/domain'
 import { Database, ParameterError, type TenantTransaction } from '@opengewerk/platform-server'
+import { sql } from 'drizzle-orm'
 
 import { parameterAt, parameterHistory, setParameter } from '../database/parameters.js'
 import { SellingPrices } from '../pricing/selling-prices.js'
@@ -21,6 +22,12 @@ import { CurrentIdentity, type RequestIdentity } from './identity.js'
 
 /** The settings of the VAT return, which a filing reads under one lock. */
 const ofVatReturn = tenantParameterKeys.filter((key) => key.startsWith('vat_return.'))
+
+/** What is paid on top of the wage (#347), which is one form. */
+const ofWages = tenantParameterKeys.filter((key) => key.startsWith('wage.'))
+
+/** What is set in one go, each of them by itself. */
+const setTogether = [ofVatReturn, ofWages]
 
 function asKey(value: unknown): TenantParameterKey {
   if (typeof value !== 'string' || !(tenantParameterKeys as readonly string[]).includes(value)) {
@@ -80,6 +87,16 @@ async function setOfVatReturn(tx: TenantTransaction, tenantId: TenantId, wanted:
   }
 
   return setParameter(tx, tenantId, wanted)
+}
+
+/**
+ * One change of what is paid on top of the wage after the other: two at once on the same
+ * setting, one of them with others beside it, would wait for each other and break off.
+ */
+async function lockWageSettings(tx: TenantTransaction, tenantId: TenantId): Promise<void> {
+  await tx.execute(
+    sql`select pg_advisory_xact_lock(hashtextextended(${`wage-settings:${tenantId}`}, 0))`,
+  )
 }
 
 /** A refusal of the store, said to whoever asked. */
@@ -152,6 +169,10 @@ export class SettingsController {
           return await setOfVatReturn(tx, identity.tenantId, wanted)
         }
 
+        if (ofWages.includes(key)) {
+          await lockWageSettings(tx, identity.tenantId)
+        }
+
         // First, before the setting is written and logged (`request`).
         if (markup) {
           await this.sellingPrices.request(tx, {
@@ -184,10 +205,12 @@ export class SettingsController {
   }
 
   /**
-   * Sets several of the VAT return, all of them or none: giving the extension
-   * up and correcting its special prepayment is one answer. One after the
-   * other, a return handed in between the two would set off the amount that is
-   * about to be corrected, and it could not be any more.
+   * Sets several that belong together, all of them or none. Of the VAT return,
+   * giving the extension up and correcting its special prepayment is one
+   * answer: one after the other, a return handed in between the two would set
+   * off the amount that is about to be corrected, and it could not be any more.
+   * What is paid on top of the wage is one form (#347): kept by half, the rest
+   * would begin on another day.
    */
   @Post('together')
   @RequiresPermission('settings.write')
@@ -198,29 +221,36 @@ export class SettingsController {
       throw new BadRequestException('Es fehlt, was eingestellt werden soll.')
     }
 
-    if (settings.length > ofVatReturn.length) {
+    const first = asKey((settings[0] as { readonly key?: unknown } | null)?.key)
+    const group = setTogether.find((keys) => keys.includes(first))
+
+    if (group !== undefined && settings.length > group.length) {
       throw new BadRequestException(
-        `Zusammen lassen sich höchstens ${String(ofVatReturn.length)} Einstellungen speichern.`,
+        `Zusammen lassen sich höchstens ${String(group.length)} Einstellungen speichern.`,
       )
     }
 
     const wanted = settings.map(asWanted)
 
     // The others have locks and drafts of their own, which `set` sees to.
-    if (wanted.some(({ key }) => !ofVatReturn.includes(key))) {
+    if (group === undefined || wanted.some(({ key }) => !group.includes(key))) {
       throw new BadRequestException(
-        'Zusammen lassen sich nur Einstellungen der Voranmeldung speichern.',
+        'Zusammen lassen sich nur die Einstellungen der Voranmeldung oder die Lohnzuschläge speichern.',
       )
     }
 
     try {
       return await this.database.forTenant(identity, async (tx) => {
-        await lockVatSettings(tx, identity.tenantId)
+        await (group === ofVatReturn ? lockVatSettings : lockWageSettings)(tx, identity.tenantId)
 
         const stored = []
 
         for (const each of wanted) {
-          stored.push(await setOfVatReturn(tx, identity.tenantId, each))
+          stored.push(
+            group === ofVatReturn
+              ? await setOfVatReturn(tx, identity.tenantId, each)
+              : await setParameter(tx, identity.tenantId, each),
+          )
         }
 
         return stored

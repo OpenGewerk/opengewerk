@@ -37,6 +37,7 @@ import { useAuthorName } from '../../app/defects.js'
 import {
   erase,
   finishErasures,
+  type HeldFile,
   type PrivacyOverview,
   privacyKey,
   privacyOverview,
@@ -122,11 +123,11 @@ export const withCustomer =
 
 /** What goes with a year of a person (#846), before it goes. */
 export const withYear =
-  'Mit einem Jahr gehen die Arbeitszeiten, die Rufbereitschaft, der Urlaub und der Urlaubsanspruch dieses Jahres. Lohnunterlagen eines Jahres, das die Rentenversicherung noch nicht geprüft hat, bleiben bis zum Ende des Jahres nach ihrer Prüfung (§ 28f Abs. 1 SGB IV).'
+  'Mit einem Jahr gehen die Arbeitszeiten, die Rufbereitschaft, der Urlaub, der Urlaubsanspruch, die Übernachtungen, die ausgezahlten Überstunden und die Lohnzeilen dieses Jahres, auch die Krankheitstage darin. Lohnunterlagen eines Jahres, das die Rentenversicherung noch nicht geprüft hat, bleiben bis zum Ende des Jahres nach ihrer Prüfung (§ 28f Abs. 1 SGB IV).'
 
 /** What goes with the file of somebody who left (#846), and what stays a while. */
 export const withPerson =
-  'Mit einer Akte gehen die vereinbarte Arbeitszeit, die Qualifikationen mit ihren Zertifikaten und der Zugang; werden von der Person noch Arbeitszeiten aufbewahrt, bleibt ihr Name, bis das letzte Jahr geht.'
+  'Mit einer Akte gehen die vereinbarte Arbeitszeit, die Qualifikationen mit ihren Zertifikaten, die Angaben für die Lohnabrechnung mit der Personalnummer und der Zugang; werden von der Person noch Arbeitszeiten oder andere Lohnunterlagen aufbewahrt, bleibt ihr Name, bis das letzte Jahr geht.'
 
 /** What goes with the site of a deleted customer (#848), and what stays of it. */
 export const withSite =
@@ -302,7 +303,33 @@ function DueSection({ overview }: { readonly overview: PrivacyOverview }) {
     )
   }
 
-  return <DueTable due={overview.due} leads={overview.leads} />
+  return (
+    <>
+      <DueTable due={overview.due} leads={overview.leads} />
+      <HeldFiles held={overview.held} />
+    </>
+  )
+}
+
+/** The files that are due and stay, with what to do about it (#1381); nothing while there is none. */
+function HeldFiles({ held }: { readonly held: readonly HeldFile[] }) {
+  return held.length === 0 ? null : (
+    <Panel title="Fällige Akten, die noch bleiben" roomy>
+      <ul className="flex flex-col gap-3">
+        {held.map((file) => (
+          <li key={file.personId} className="flex flex-col gap-px">
+            <span>{file.name}</span>
+            <span className="text-[12px] text-ink-faint">{file.detail}</span>
+            {file.reasons.map((reason) => (
+              <span key={reason} className="text-[13px]">
+                {reason}
+              </span>
+            ))}
+          </li>
+        ))}
+      </ul>
+    </Panel>
+  )
 }
 
 function DueTable({
@@ -511,9 +538,9 @@ const automaticWords: Readonly<Record<ErasureKind, string>> = {
   customer:
     'Eingeschaltet löscht der Lauf jeden fälligen Kunden von selbst, wie die Leads; die auf eine Löschanfrage eingeschlossen.',
   sickness:
-    'Eingeschaltet löscht der Lauf jede Krankheit zwölf Monate nach ihrem letzten Tag von selbst. Danach zählt ein Tag darin, der in einem Urlaub lag, wieder als Urlaub.',
+    'Eingeschaltet löscht der Lauf jede Krankheit zwölf Monate nach ihrem letzten Tag von selbst. Danach zählt ein Tag darin, der in einem Urlaub lag, wieder als Urlaub. Die Krankheitstage in den Lohnzeilen eines Monats, der an die Lohnabrechnung ging, bleiben als Lohnunterlage und gehen erst mit dem Jahr dieses Monats, frühestens acht Jahre nach dem Ende dieses Jahres.',
   staff_year:
-    'Eingeschaltet löscht der Lauf die Arbeitszeiten, die Rufbereitschaft, den Urlaub und den Urlaubsanspruch eines Jahres von selbst, sobald sie als Lohnunterlage nicht mehr aufzubewahren sind. Ob die Rentenversicherung das Jahr bis dahin geprüft hat (§ 28f Abs. 1 SGB IV), weiß der Lauf nicht.',
+    'Eingeschaltet löscht der Lauf die Arbeitszeiten, die Rufbereitschaft, den Urlaub, den Urlaubsanspruch, die Übernachtungen, die ausgezahlten Überstunden und die Lohnzeilen eines Jahres von selbst, sobald sie als Lohnunterlage nicht mehr aufzubewahren sind. Ob die Rentenversicherung das Jahr bis dahin geprüft hat (§ 28f Abs. 1 SGB IV), weiß der Lauf nicht.',
   person:
     'Eingeschaltet löscht der Lauf die Akte einer ausgetretenen Person von selbst, mit ihrer Arbeitszeit, ihren Qualifikationen und ihrem Zugang.',
   site: 'Eingeschaltet löscht der Lauf das Objekt eines gelöschten Kunden dreißig Jahre nach dem letzten unterschriebenen Protokoll oder abgeschlossenen Auftrag dort, je nachdem, was später kam, von selbst, mit seinen Anlagen, Geräten, Protokollen, Mängeln und Dateien.',

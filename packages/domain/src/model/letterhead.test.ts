@@ -25,6 +25,13 @@ describe('an IBAN', () => {
     expect(ibanIsValid('DE89 3704 0044 0532 0103 00')).toBe(false)
   })
 
+  it('does not add up with a zero too many, which the check digits let pass', () => {
+    expect(ibanIsValid('DE02 1203 0000 0000 2020 51')).toBe(true)
+    expect(ibanIsValid('DE02 0120 3000 0000 0202 051')).toBe(false)
+    // A country whose length is not known here goes by the check digits.
+    expect(ibanIsValid('SA03 8000 0000 6080 1016 7519')).toBe(true)
+  })
+
   it('is refused when it is not shaped like one at all', () => {
     expect(ibanIsValid('')).toBe(false)
     expect(ibanIsValid('DE89')).toBe(false)

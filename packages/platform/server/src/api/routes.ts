@@ -9,6 +9,7 @@ import {
   PUBLIC_METADATA,
   SESSION_METADATA,
 } from './authorization.js'
+import { ACCEPTS_METADATA } from './origin.js'
 
 // Every route a module registers, with what it asks of whoever calls it. Not a
 // list kept by hand: the controllers come out of the module itself, so a
@@ -40,6 +41,8 @@ export interface Route {
   readonly needsOperator: boolean
   /** For whoever works for the tenant, with no right asked (`RequiresMembership`). */
   readonly needsMembershipOnly: boolean
+  /** The media types of the body it takes as it comes, a file, and none where it takes JSON (`AcceptsBody`). */
+  readonly takes: readonly string[]
 }
 
 /** The routes of these controllers, as a module lists them under `controllers`. */
@@ -79,6 +82,11 @@ export function routesOf(controllers: readonly unknown[]): Route[] {
         needsSessionOnly: Reflect.getMetadata(SESSION_METADATA, handler) === true,
         needsOperator: Reflect.getMetadata(OPERATOR_METADATA, handler) === true,
         needsMembershipOnly: Reflect.getMetadata(MEMBERSHIP_METADATA, handler) === true,
+        takes:
+          (
+            Reflect.getMetadata(ACCEPTS_METADATA, handler) as
+              { readonly mediaTypes: readonly string[] } | undefined
+          )?.mediaTypes ?? [],
       })
     }
   }

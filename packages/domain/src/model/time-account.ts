@@ -9,9 +9,9 @@ import {
 } from '@opengewerk/platform-domain'
 
 import { berlinDay, hoursText } from '../rules/working-time.js'
-import { type Absence, type AbsenceSpan, halvesOn } from './absence.js'
+import { type Absence, type AbsenceSpan, halvesCovered } from './absence.js'
 import { daysFrom } from './holiday.js'
-import { effectiveEntries, minutesBetween, type TimeEntryKind } from './time-entry.js'
+import { countedOnce, effectiveEntries, minutesOfPiece, type TimeEntryKind } from './time-entry.js'
 
 /**
  * The time account (#289, Feature-Gliederung 4.4): what was agreed against
@@ -60,10 +60,21 @@ export function agreedMinutesOn(times: readonly Week[], on: IsoDate): number {
   return time === null || weekday === undefined ? 0 : time[weekdayMinutes[weekday]]
 }
 
+/** The minutes of the halves of a day. Of an uneven number the morning has the one more. */
+export function minutesOfHalves(
+  agreed: number,
+  halves: { readonly morning: boolean; readonly afternoon: boolean },
+): number {
+  const morning = Math.ceil(agreed / 2)
+
+  return (halves.morning ? morning : 0) + (halves.afternoon ? agreed - morning : 0)
+}
+
 /**
  * The target of a day: the agreed minutes, nothing on a public holiday, and
  * less by each half of the day somebody was away with approved leave or sick.
- * Leave and a sickness on the same half take that half once.
+ * Leave and a sickness on the same half take that half once, and on the two
+ * halves of a day the whole of it.
  */
 export function targetOn(
   times: readonly Week[],
@@ -77,27 +88,32 @@ export function targetOn(
     return 0
   }
 
-  let halves = 0
+  let morning = false
+  let afternoon = false
 
   for (const absence of away) {
     if (absence.state === 'approved') {
-      halves = Math.max(halves, halvesOn(absence, on))
+      const covered = halvesCovered(absence, on)
+
+      morning ||= covered.morning
+      afternoon ||= covered.afternoon
     }
   }
 
-  return halves >= 2 ? 0 : halves === 1 ? Math.round(agreed / 2) : agreed
+  return agreed - minutesOfHalves(agreed, { morning, afternoon })
 }
 
-/** Work and travel of each day from the entries that count, by the day an entry begins in Germany. */
+/**
+ * Work and travel of each day from the entries that count, by the day an entry
+ * begins in Germany. Where entries overlap, the time is there once.
+ */
 export function workedByDay(entries: readonly Recorded[]): ReadonlyMap<IsoDate, number> {
   const byDay = new Map<IsoDate, number>()
 
-  for (const entry of effectiveEntries(entries)) {
-    if (entry.kind !== 'break') {
-      const on = berlinDay(entry.startedAt)
+  for (const piece of countedOnce(effectiveEntries(entries))) {
+    const on = berlinDay(piece.entry.startedAt)
 
-      byDay.set(on, (byDay.get(on) ?? 0) + minutesBetween(entry.startedAt, entry.endedAt))
-    }
+    byDay.set(on, (byDay.get(on) ?? 0) + minutesOfPiece(piece))
   }
 
   return byDay
@@ -135,7 +151,8 @@ export function countedUntil(
  * The days of an account from one day to another. A day before the account
  * begins or after it ends has no target and counts nothing; a day after the
  * last counted day shows its target and what was recorded so far, and counts
- * nothing yet.
+ * nothing yet. A day up to the one the account is summed up to counts in that
+ * sum and no more by itself.
  */
 export function accountDays(input: {
   readonly times: readonly Week[]
@@ -145,6 +162,8 @@ export function accountDays(input: {
   readonly startsOn: IsoDate | null
   readonly leftOn: IsoDate | null
   readonly until: IsoDate | null
+  /** The day everything before is summed up to, or null. */
+  readonly carriedThrough: IsoDate | null
   readonly from: IsoDate
   readonly to: IsoDate
 }): AccountDay[] {
@@ -158,9 +177,26 @@ export function accountDays(input: {
       on,
       targetMinutes: open ? targetOn(input.times, input.away, input.isHoliday, on) : 0,
       workedMinutes: open ? (input.worked.get(on) ?? 0) : 0,
-      counted: open && input.until !== null && on <= input.until,
+      counted:
+        open &&
+        input.until !== null &&
+        on <= input.until &&
+        (input.carriedThrough === null || on > input.carriedThrough),
     }
   })
+}
+
+/**
+ * The day the accounts of a business are summed up to before records of them
+ * are deleted (#1329): the last one of the month a year ago. A sickness goes a
+ * year after its last day and a year of a person later than that, so neither
+ * reaches past it. The same day for everybody, whoever was sick: nothing is to
+ * be seen from it.
+ */
+export function carryThrough(today: IsoDate): IsoDate {
+  const [year = 0, month = 1] = today.split('-').map(Number)
+
+  return new Date(Date.UTC(year - 1, month, 0)).toISOString().slice(0, 10) as IsoDate
 }
 
 /** What the counted days of a stretch add up to: target, recorded, and the balance of the two. */

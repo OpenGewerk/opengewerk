@@ -39,7 +39,8 @@ export default defineConfig({
     // JSON.
     proxy: Object.fromEntries(
       [...foundationPaths, ...serverPaths].map((path) => [
-        `/${path}`,
+        // Up to the end of the segment: the screen `/bankkonto` is no `/bank` of the server.
+        `^/${path}(?:[/?]|$)`,
         { target: 'http://127.0.0.1:23700', changeOrigin: false },
       ]),
     ),

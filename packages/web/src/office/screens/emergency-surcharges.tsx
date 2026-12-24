@@ -282,8 +282,7 @@ export function EmergencySurchargesScreen() {
             die Nacht.
           </SettingsText>
           <SettingsText muted>
-            Zuschläge für die Mitarbeiter (Nacht, Sonntag, Notdienst) gehören zum Lohnexport und
-            stehen nicht hier.
+            Was die Mitarbeiter dafür bekommen, steht unter „Lohnzuschläge“.
           </SettingsText>
         </div>
       </Panel>

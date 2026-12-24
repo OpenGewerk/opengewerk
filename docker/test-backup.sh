@@ -77,6 +77,11 @@ stored() {
 if [ -n "${DUMP_SWEEPS:-}" ]; then
   rm -f "$(stored "$DUMP_SWEEPS")"
 fi
+# One under a name FileStore would never make.
+if [ -n "${DUMP_WRITES_AT:-}" ]; then
+  mkdir -p "$(dirname "$DUMP_WRITES_AT")"
+  printf 'x' > "$DUMP_WRITES_AT"
+fi
 if [ -n "${DUMP_UPLOADS:-}" ]; then
   uploaded=$(stored "$(printf '%s' "$DUMP_UPLOADS" | sha256sum | cut -d' ' -f1)")
   mkdir -p "$(dirname "$uploaded")"
@@ -497,12 +502,12 @@ if [ -n "\${FIND_MISSES:-}" ]; then
   exit 1
 fi
 FAKE
-# wc as it is, unless WC_FAILS_AT is set: then the Nth count of lines read
-# from stdin (wc -l) fails without a number, counted in WC_COUNT.
+# wc as it is, unless WC_FAILS_AT is set: then the Nth count of lines or bytes
+# read from stdin (wc -l, wc -c) fails without a number, counted in WC_COUNT.
 real_wc=$(command -v wc)
 cat > "$work/bin/wc" <<FAKE
 #!/bin/sh
-if [ -n "\${WC_FAILS_AT:-}" ] && [ "\$*" = -l ]; then
+if [ -n "\${WC_FAILS_AT:-}" ] && { [ "\$*" = -l ] || [ "\$*" = -c ]; }; then
   wc_number=\$((\$(cat "\$WC_COUNT" 2>/dev/null || echo 0) + 1))
   echo "\$wc_number" > "\$WC_COUNT"
   if [ "\$wc_number" = "\$WC_FAILS_AT" ]; then
@@ -2021,6 +2026,23 @@ grep -qx "Sicherung: $streamed" "$work/out"
 grep -q '^pg_restore ' "$CALLS"
 check 'Verzeichnis: Name und Prüfsumme der Sicherung auf der Instanz, das Rückspielen nimmt sie'
 
+# A key pair from before age 1.4, which makes another kind by itself since: an
+# installation that has one keeps it, and its backups go on as before.
+"$real_age-keygen" -pq=false -o "$work/classic.txt" 2> /dev/null
+grep -q '^AGE-SECRET-KEY-1' "$work/classic.txt"
+grep -q '^AGE-SECRET-KEY-PQ-1' "$work/key.txt"
+classic=$("$real_age-keygen" -y "$work/classic.txt")
+taken env POSTGRES_DB=opengewerk BACKUP_KEEP=0 BACKUP_PREFIX=classic BACKUP_AGE_RECIPIENT="$classic" \
+  sh "$work/bin/backup.sh"
+# What docs/betrieb.md announces: age warns of such a key, in either way.
+grep -q '^age: warning' "$work/out"
+taken env POSTGRES_DB=opengewerk BACKUP_PREFIX=classic BACKUP_AGE_RECIPIENT="$classic" \
+  BACKUP_AGE_IDENTITY="$work/classic.txt" sh "$work/bin/restore.sh" latest
+grep -q '^age: warning' "$work/out"
+grep -q '^Sicherung: classic-.*\.tar\.gz\.age$' "$work/out"
+grep -q '^pg_restore ' "$CALLS"
+check 'Schlüssel: ein Paar von vor age 1.4 verschlüsselt und öffnet Sicherungen weiter'
+
 # The checksum in the record is the one of the bytes this backup wrote, taken
 # on their way to the target, and never read back from there. Here the hidden
 # file on the target is replaced after the writing and before the record, by
@@ -2238,7 +2260,8 @@ if printf '%s\n' "$late_names" | grep -q -e 'unterwegs.part' -e "$kept_hash"; th
   echo 'FEHLER: im zweiten Teil steht ein Schreibvorgang oder eine Datei aus dem ersten'
   exit 1
 fi
-for leftover in vanished.patterns storage.err storage.names storage.first storage.now \
+for leftover in vanished.patterns storage.err storage.listing storage.entries storage.names \
+  storage.first storage.found storage.now \
   storage-late.list storage-late.err storage-late.files storage-late.raw storage-late; do
   if [ -e "$work/around/$leftover" ]; then
     echo "FEHLER: die Arbeitsdatei $leftover steht im Archiv"
@@ -2498,32 +2521,81 @@ printf '%s\n' "$trailing_names" | grep -q "^\./$(stored "$trailing_hash" | sed "
 rm -rf "$(dirname "$(stored "$trailing_hash")")"
 check 'Dateispeicher: ein Name mit Leerzeichen im ersten Teil hält keine Datei aus dem zweiten'
 
-# A name with a line break whose second line reads like an entry of the
+# A name with a line break of which one line reads like an entry of the
 # listing, for a file uploaded under that hash during the dump: the backup
-# stops instead of taking the file for held.
+# stops instead of taking the file for held. Once it is the second line, once
+# the first, with a rest that looks like the start of any other path. A name
+# can hold no slash, so the line break sits in a folder, and what is left of
+# the path follows below it.
 broken_text='Zeilenumbruch im Namen'
 broken_hash=$(hash_of "$broken_text")
-broken_tail=$(stored "$broken_hash" | sed "s|^$STORAGE_PATH/||")
-# A name can hold no slash, so the line break sits in the first folder, and
-# the rest of the path follows below it.
-broken_path="$STORAGE_PATH/x
--rw-r--r-- 0/0 1 2031-01-01 00:00:00 ./$broken_tail"
-mkdir -p "$(dirname "$broken_path")"
-printf 'x' > "$broken_path"
-archives_before=$(ls "$work/backups" | wc -l)
-if DUMP_UPLOADS="$broken_text" run_backup; then
-  echo 'FEHLER: ein Name über mehrere Zeilen im Speicher ließ die Sicherung durch'
-  exit 1
-fi
-grep -q 'Name über mehrere Zeilen' "$work/out" || {
-  echo 'FEHLER: ein Name über mehrere Zeilen beendete die Sicherung nicht an seiner Stelle'
-  cat "$work/out"
-  exit 1
-}
-test "$(ls "$work/backups" | wc -l)" = "$archives_before"
-"$real_rm" -rf "$STORAGE_PATH/x
--rw-r--r-- 0" "$(dirname "$(stored "$broken_hash")")"
+broken_place=$(stored "$broken_hash")
+broken_tail=${broken_place#"$STORAGE_PATH"/}
+for broken_line in second first; do
+  case "$broken_line" in
+    second) broken_path="$STORAGE_PATH/x
+-rw-r--r-- 0/0 1 2031-01-01 00:00:00 ./$broken_tail" ;;
+    first) broken_path="$broken_place
+./x" ;;
+  esac
+  mkdir -p "$(dirname "$broken_path")"
+  printf 'x' > "$broken_path"
+  archives_before=$(ls "$work/backups" | wc -l)
+  if DUMP_UPLOADS="$broken_text" run_backup; then
+    printf 'FEHLER: ein Name über mehrere Zeilen im Speicher ließ die Sicherung durch (%s)\n' "$broken_line"
+    exit 1
+  fi
+  grep -q 'Name über mehrere Zeilen' "$work/out" || {
+    printf 'FEHLER: ein Name über mehrere Zeilen beendete die Sicherung nicht an seiner Stelle (%s)\n' "$broken_line"
+    cat "$work/out"
+    exit 1
+  }
+  test "$(ls "$work/backups" | wc -l)" = "$archives_before"
+  "$real_rm" -rf "$STORAGE_PATH/x
+-rw-r--r-- 0" "$(dirname "$broken_place")"
+done
 check 'Dateispeicher: ein Name über mehrere Zeilen beendet die Sicherung'
+
+# The same for one that comes while the dump runs, which only the second part
+# meets: once no line of it reads like a stored file, once the first does.
+for broken_line in none first; do
+  case "$broken_line" in
+    none) broken_path="$STORAGE_PATH/ab/x
+y" ;;
+    first) broken_path="$broken_place
+y" ;;
+  esac
+  archives_before=$(ls "$work/backups" | wc -l)
+  if DUMP_WRITES_AT="$broken_path" run_backup; then
+    printf 'FEHLER: ein Name über mehrere Zeilen kam während der Sicherung und ließ sie durch (%s)\n' "$broken_line"
+    exit 1
+  fi
+  test -f "$broken_path"
+  grep -q 'Name über mehrere Zeilen' "$work/out" || {
+    printf 'FEHLER: ein Name über mehrere Zeilen im zweiten Teil beendete die Sicherung nicht an seiner Stelle (%s)\n' "$broken_line"
+    cat "$work/out"
+    exit 1
+  }
+  grep -q 'Nachträge im Dateispeicher' "$work/out"
+  test "$(ls "$work/backups" | wc -l)" = "$archives_before"
+  "$real_rm" -f "$broken_path"
+done
+check 'Dateispeicher: ein Name über mehrere Zeilen, der während der Sicherung kommt, beendet sie auch'
+
+# A count of the store that fails ends the backup: the two listings of the
+# first part, the lines and the names found after it, and the files of both
+# parts for the manifest. Nothing goes on with a number it lacks.
+for wc_at in 1 2 3 4 5 6; do
+  rm -f "$work/wc-count"
+  archives_before=$(ls "$work/backups" | wc -l)
+  if WC_FAILS_AT="$wc_at" WC_COUNT="$work/wc-count" run_backup; then
+    printf 'FEHLER: eine Zählung des Dateispeichers scheiterte, und die Sicherung lief durch (%s)\n' "$wc_at"
+    exit 1
+  fi
+  test "$(cat "$work/wc-count")" = "$wc_at"
+  test "$(ls "$work/backups" | wc -l)" = "$archives_before"
+done
+check 'Dateispeicher: eine Zählung, die scheitert, beendet die Sicherung'
 
 # A link or pipe in the second part that rm could not take ends the backup.
 pipe_text='Pipe, die bleibt'
@@ -2618,7 +2690,7 @@ rm -f "$work/timeout-calls"
 DUMP_UPLOADS="$limited_text" TIMEOUT_CALLS="$work/timeout-calls" backed_up 'eine Sicherung mit Zeitgrenze scheiterte'
 grep -q -- "tar --create --file .*/storage.tar --directory $STORAGE_PATH " "$work/timeout-calls" &&
   grep -q -- "tar --create --no-recursion .* -T " "$work/timeout-calls" &&
-  grep -q -- " find \. -type f\$" "$work/timeout-calls" || {
+  grep -q -- " find \. -type f -print0\$" "$work/timeout-calls" || {
   echo 'FEHLER: nicht jedes tar über den Speicher lief mit der Zeitgrenze'
   cat "$work/timeout-calls"
   exit 1

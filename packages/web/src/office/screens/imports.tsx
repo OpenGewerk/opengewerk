@@ -1039,13 +1039,13 @@ function LeftOut({ summary }: { readonly summary: ImportSummary }) {
     lines.push(['Langtexte', `${name} bringt nur Langtexte und wird nicht gebraucht.`])
   }
 
-  // What its amounts mean is described nowhere (#782).
+  // A table in percent says nothing of what it is a share of (#782, #798).
   const tables = summary.metalTables ?? []
 
   if (tables.length > 0) {
     lines.push([
       'Zuschlagsstaffel',
-      `${countedMetals(tables)}. Eine Staffel aus den Z-Sätzen wird noch nicht übernommen.`,
+      `${countedMetals(tables)}. Eine Staffel in Prozent oder eine, die sich nicht lesen lässt, wird noch nicht übernommen.`,
     ])
   }
 

@@ -27,6 +27,8 @@ const reasonWords: Readonly<Record<string, string>> = {
   // the pass, and switching a kind to go by itself.
   'privacy.erase': 'Gelöscht nach dem Löschkonzept',
   'privacy.automation': 'Löschkonzept: automatisch löschen eingestellt',
+  // The time accounts summed up to a new month, with nothing deleted (#1329).
+  'time_account.carry': 'Zeitkonto bis zum neuen Monat zusammengefasst',
   // A request for deletion recorded, and the customer restricted on it (#845).
   'privacy.request': 'Löschanfrage erfasst',
   'privacy.restrict': 'Kunde gesperrt auf eine Löschanfrage',
@@ -75,9 +77,15 @@ const auditParts: Readonly<Record<string, readonly AuditPart[]>> = {
   people: [
     { table: 'working_times', column: 'person_id' },
     { table: 'qualifications', column: 'person_id' },
+    { table: 'replaced_certificates', column: 'person_id' },
     { table: 'absences', column: 'person_id' },
     { table: 'leave_entitlements', column: 'person_id' },
     { table: 'person_work_states', column: 'person_id' },
+    { table: 'nights_away', column: 'person_id' },
+    { table: 'payroll_people', column: 'person_id' },
+    { table: 'overtime_payouts', column: 'person_id' },
+    { table: 'time_account_carries', column: 'person_id' },
+    { table: 'payroll_lines', column: 'person_id' },
   ],
   // A store with what it keeps and its bookings (#298).
   stores: [
@@ -90,6 +98,7 @@ const auditParts: Readonly<Record<string, readonly AuditPart[]>> = {
   supplier_articles: [
     { table: 'purchase_prices', column: 'supplier_article_id' },
     { table: 'supplier_article_metals', column: 'supplier_article_id' },
+    { table: 'supplier_article_metal_scales', column: 'supplier_article_id' },
   ],
   sites: [
     { table: 'contacts', column: 'site_id' },
@@ -246,8 +255,10 @@ const titleFieldsByTable: Readonly<Record<string, readonly string[]>> = {
   article_price_origins: ['basis_points'],
   selling_price_runs: ['from_day'],
   article_markups: ['basis_points'],
-  // A metal by its name, its price by the day it begins (#462).
+  // A metal by its name, its price by the day it begins (#462), and a line of
+  // a surcharge table by the metal price it begins at (#798).
   supplier_article_metals: ['metal'],
+  supplier_article_metal_scales: ['metal', 'from_euros'],
   supplier_metal_prices: ['metal', 'valid_from'],
   article_imports: ['supplier_id'],
   // A person by their name, a working time by the day it begins, a
@@ -261,6 +272,25 @@ const titleFieldsByTable: Readonly<Record<string, readonly string[]>> = {
   leave_entitlements: ['year'],
   holiday_settings: ['state'],
   person_work_states: ['state'],
+  // A night away by its day (#347).
+  nights_away: ['night_of'],
+  // A question about a document and what was written to it (#326), by their text.
+  inquiries: ['body'],
+  inquiry_answers: ['body'],
+  // What goes to the payroll (#348), each by its month.
+  payroll_settings: ['program'],
+  payroll_people: ['personnel_number'],
+  overtime_payouts: ['month'],
+  // Where a time account stood before records of it went (#1329).
+  time_account_carries: ['through_day'],
+  payroll_exports: ['month'],
+  payroll_lines: ['for_month', 'kind'],
+  // The bank (#333): an account by its name, a transaction by its day and amount.
+  bank_accounts: ['name'],
+  bank_statements: ['file_name'],
+  bank_transactions: ['booked_on', 'amount_cents'],
+  bank_links: ['amount_cents'],
+  bank_rules: ['contains'],
   // A store by its name, what it keeps by the article, a booking by its kind (#298).
   stores: ['name'],
   store_articles: ['article_id'],
@@ -397,6 +427,10 @@ export const auditVocabulary: AuditVocabulary = {
   references: auditReferences,
   personFields: auditPersonFields,
   titles: auditTitles,
+  // What a file keeps of a day, a month or a kind is told apart by whose it is (#1382).
+  standsAt: Object.fromEntries(
+    (auditParts['people'] ?? []).map(({ table, column }) => [table, [column]]),
+  ),
   reasons: reasonWords,
   rights: permissionLabel,
   roles: Object.fromEntries(roleKeys.map((key) => [key, roles[key].label])),

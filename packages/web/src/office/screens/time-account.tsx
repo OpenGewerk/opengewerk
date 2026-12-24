@@ -1,11 +1,11 @@
 import { addDays, balanceText, hoursText, type IsoDate } from '@opengewerk/domain'
 import { Button, Cell, Column, Panel, TablePanel } from '@opengewerk/platform-web'
 import type { TableCard } from '@opengewerk/platform-web'
-import { today } from '@opengewerk/platform-web/format'
+import { date, today } from '@opengewerk/platform-web/format'
 import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 
-import { countingText, monthsOf, standingText } from '../../app/time-account.js'
+import { countingText, monthsOf, paidOutText, standingText } from '../../app/time-account.js'
 import { type TimeAccount, timeAccountOf } from '../../session/time-account.js'
 
 /**
@@ -112,27 +112,39 @@ export function AccountPanel({ userId }: { readonly userId: string }) {
     )
   }
 
-  const first = Number((account.data.startsOn ?? from).slice(0, 4))
-  const years = Array.from(
+  // Summed up to a day, no year before the one after it has anything to show.
+  const through = account.data.carriedThrough
+  const first = Number(
+    (through === null ? (account.data.startsOn ?? from) : addDays(through, 1)).slice(0, 4),
+  )
+  const known = Array.from(
     { length: now - Math.max(first, now - 4) + 1 },
     (_, at) => Math.max(first, now - 4) + at,
   )
+  // The year stays when somebody else is chosen, whose account may begin after
+  // it: offered with the others, there is a way back out of it.
+  const years = known.includes(year) ? known : [year, ...known]
   const rows = monthsOf(account.data)
-  const carried = account.data.startsOn !== null && account.data.startsOn < from
+  const carried =
+    through !== null && through >= from
+      ? `Stand am ${date(through)}`
+      : account.data.startsOn !== null && account.data.startsOn < from
+        ? `Übertrag aus ${String(year - 1)}`
+        : null
   const cards: TableCard[] = [
-    ...(carried
-      ? [
+    ...(carried === null
+      ? []
+      : [
           {
             key: 'carried',
-            title: `Übertrag aus ${String(year - 1)}`,
+            title: carried,
             right: balanceText(account.data.balanceBeforeMinutes),
           },
-        ]
-      : []),
+        ]),
     ...rows.map((row) => ({
       key: row.label,
       title: row.label,
-      sub: `Soll ${hoursText(row.targetMinutes)} · Ist ${hoursText(row.workedMinutes)} · Stand ${balanceText(row.standingMinutes)}`,
+      sub: `Soll ${hoursText(row.targetMinutes)} · Ist ${hoursText(row.workedMinutes)}${paidOutText(row)} · Stand ${balanceText(row.standingMinutes)}`,
       right: balanceCell(row.balanceMinutes),
     })),
   ]
@@ -170,9 +182,9 @@ export function AccountPanel({ userId }: { readonly userId: string }) {
         </tr>
       </thead>
       <tbody>
-        {carried ? (
+        {carried === null ? null : (
           <tr>
-            <Cell className="text-ink-muted">{`Übertrag aus ${String(year - 1)}`}</Cell>
+            <Cell className="text-ink-muted">{carried}</Cell>
             <Cell numeric>{''}</Cell>
             <Cell numeric>{''}</Cell>
             <Cell numeric>{''}</Cell>
@@ -180,10 +192,17 @@ export function AccountPanel({ userId }: { readonly userId: string }) {
               {balanceText(account.data.balanceBeforeMinutes)}
             </Cell>
           </tr>
-        ) : null}
+        )}
         {rows.map((row) => (
           <tr key={row.label}>
-            <Cell className="whitespace-nowrap">{row.label}</Cell>
+            <Cell className="whitespace-nowrap">
+              {row.label}
+              {row.paidOutMinutes === 0 ? null : (
+                <span className="block text-[12px] text-ink-muted">
+                  {`${hoursText(row.paidOutMinutes)} ausgezahlt`}
+                </span>
+              )}
+            </Cell>
             <Cell numeric className="whitespace-nowrap">
               {hoursText(row.targetMinutes)}
             </Cell>
@@ -198,7 +217,7 @@ export function AccountPanel({ userId }: { readonly userId: string }) {
             </Cell>
           </tr>
         ))}
-        {rows.length === 0 && !carried ? (
+        {rows.length === 0 && carried === null ? (
           <tr>
             <Cell className="text-ink-muted">In diesem Jahr ist noch kein Tag gezählt.</Cell>
             <Cell numeric>{''}</Cell>

@@ -77,10 +77,11 @@ export const application: InterfaceApplication = {
         'Wenn es zu dieser Adresse einen Zugang gibt und ein Betrieb, in dem er arbeitet, E-Mails verschickt, ist ein Link zu einem neuen Passwort unterwegs.',
       resetHelp: 'Kommt keiner an, hilft der Inhaber des Betriebs weiter.',
       secondFactor:
-        'Für die Rollen Inhaber und Buchhaltung ist der zweite Faktor Pflicht, für alle anderen empfohlen.',
+        'Für die Rollen Inhaber, Buchhaltung und Steuerberater ist der zweite Faktor Pflicht, für alle anderen empfohlen.',
     },
     secondFactor: {
-      required: 'Für die Rollen Inhaber und Buchhaltung ist ein zweiter Faktor Pflicht.',
+      required:
+        'Für die Rollen Inhaber, Buchhaltung und Steuerberater ist ein zweiter Faktor Pflicht.',
       newCodes:
         'Unter "Konto" im Büro lassen sich neue erzeugen und der zweite Faktor auf einem neuen Telefon einrichten.',
     },
@@ -112,7 +113,7 @@ export const application: InterfaceApplication = {
     account: {
       themeElsewhere: 'Auf dem Tablet im Keller lässt sich unabhängig davon dunkel wählen.',
       secondFactorFor:
-        'Für die Rollen Inhaber und Buchhaltung ist er Pflicht, für alle anderen empfohlen.',
+        'Für die Rollen Inhaber, Buchhaltung und Steuerberater ist er Pflicht, für alle anderen empfohlen.',
     },
     entry: {
       name: { office: 'Büro', site: 'Baustelle' },

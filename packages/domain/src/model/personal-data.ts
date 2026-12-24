@@ -251,6 +251,15 @@ export const personalDataCatalogue: Readonly<Record<string, PersonalData>> = {
   invitations: ofPerson('email', 'name', 'invited_by', 'token_hash'),
   job_assignments: ofPerson('job_id', 'user_id'),
   job_notes: { about: ['customer', 'person'], columns: ['job_id', 'text', 'created_by'] },
+  // A question about a document and its answers (#326): the text may name the
+  // customer of the document, and both say who wrote them. They go with the
+  // document. The log says which document whom from outside was shown.
+  inquiries: {
+    about: ['customer', 'person'],
+    columns: ['document_id', 'incoming_invoice_id', 'body', 'created_by'],
+  },
+  inquiry_answers: { about: ['customer', 'person'], columns: ['inquiry_id', 'body', 'created_by'] },
+  access_log: ofPerson('user_id', 'occurred_at', 'path', 'resource_id'),
   // The cash book of #336: what a customer paid in cash at a job and who
   // noted it, and who wrote a line, whose text may name a customer. The line
   // then names him in `customer_id` (#1291), by which an answer finds it. Kept
@@ -352,6 +361,53 @@ export const personalDataCatalogue: Readonly<Record<string, PersonalData>> = {
   },
   payments: { about: ['customer'], columns: ['customer_id', 'amount_cents', 'received_on'] },
   people: ofPerson('name', 'user_id', 'joined_on', 'left_on'),
+  // Where somebody slept on a job away (#347), for the allowance of those days.
+  nights_away: ofPerson('person_id', 'night_of'),
+  // What the bank told (#333). The account is the business's own. A transaction
+  // has the name and the account of whoever paid, and is reached from a
+  // customer through the payment it was booked as, by a way of its own in the
+  // answer: the link names the transaction, and not the other way round.
+  bank_accounts: business('name', 'iban'),
+  bank_statements: business('file_name'),
+  bank_transactions: {
+    about: ['customer'],
+    columns: ['partner_name', 'partner_iban', 'purpose', 'booked_on', 'amount_cents'],
+  },
+  bank_links: { about: ['customer'], columns: ['payment_id', 'allocation_id', 'amount_cents'] },
+  bank_rules: business('contains', 'text'),
+  // What went to the payroll about somebody (#348), and the number there.
+  payroll_settings: business('program', 'adviser_number', 'client_number'),
+  payroll_people: ofPerson(
+    'person_id',
+    'personnel_number',
+    'salaried',
+    'business_is_first_workplace',
+  ),
+  overtime_payouts: ofPerson('person_id', 'month', 'minutes'),
+  time_account_carries: ofPerson(
+    'person_id',
+    'through_day',
+    'balance_minutes',
+    'worked_minutes',
+    'user_id',
+    'entries_until',
+  ),
+  payroll_exports: none,
+  payroll_lines: ofPerson(
+    'person_id',
+    'for_month',
+    'kind',
+    'on_day',
+    'basis_points',
+    'tax_free_basis_points',
+    'minutes',
+    'half_days',
+    'amount_cents',
+    'count',
+    'salaried',
+    'business_is_first_workplace',
+    'personnel_number',
+  ),
   person_work_states: ofPerson('person_id', 'state'),
   // What the record of the processing says (#319): the business, its data
   // protection officer and its own words on the activities, no subject.
@@ -420,6 +476,7 @@ export const personalDataCatalogue: Readonly<Record<string, PersonalData>> = {
   },
   store_articles: none,
   stores: business('name'),
+  supplier_article_metal_scales: none,
   supplier_article_metals: none,
   supplier_articles: none,
   supplier_markups: none,

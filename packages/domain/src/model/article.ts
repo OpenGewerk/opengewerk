@@ -196,7 +196,16 @@ export const priceCentsMax = 99_999_999
 // The copper of an article at a supplier, as the second record of DATANORM
 // carries it (#297, #462), and its limits are the foundation's
 // (opengewerk-haustechnik#652).
-export { type Copper, copperLimits } from '@opengewerk/platform-domain'
+export {
+  type Copper,
+  copperLimits,
+  isScale,
+  type MetalContent,
+  type MetalScale,
+  type ScaleStep,
+  scaleLimits,
+  stepOf,
+} from '@opengewerk/platform-domain'
 
 /**
  * What is wrong with the fields of an article, by field, as the form shows it

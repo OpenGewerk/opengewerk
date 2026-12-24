@@ -20,6 +20,7 @@ import {
 import { type SQL, sql } from 'drizzle-orm'
 
 import { access } from '../authentication/access.js'
+import { payoutsWaiting } from '../payroll/payroll.js'
 
 /**
  * The staff under the deletion concept (#846, decided on 04.11.2026): which
@@ -136,11 +137,13 @@ function lastYearDue(today: IsoDate): number {
  * Year is a paper of that year's pay.
  */
 function yearsOf(upTo: number | null): SQL {
+  const monthYear = (month: SQL) => sql`extract(year from ${month})::int`
   const bound = (year: SQL) => (upTo === null ? sql`true` : sql`${year} <= ${upTo}`)
   const entered = (table: SQL) =>
     sql`extract(year from (${table}.updated_at at time zone 'Europe/Berlin'))::int`
   const callYear = sql`extract(year from (s.starts_at at time zone 'Europe/Berlin'))::int`
   const absenceYear = sql`extract(year from a.first_day)::int`
+  const nightYear = sql`extract(year from n.night_of)::int`
 
   return sql`(
     select t.year, t.entered from time_years t
@@ -154,6 +157,12 @@ function yearsOf(upTo: number | null): SQL {
      where a.person_id = p.id and ${bound(absenceYear)}
     union select l.year, ${entered(sql`l`)} from leave_entitlements l
      where l.person_id = p.id and ${bound(sql`l.year`)}
+    union select ${nightYear}, ${entered(sql`n`)} from nights_away n
+     where n.person_id = p.id and ${bound(nightYear)}
+    union select ${monthYear(sql`o.month`)}, ${entered(sql`o`)} from overtime_payouts o
+     where o.person_id = p.id and ${bound(monthYear(sql`o.month`))}
+    union select ${monthYear(sql`w.for_month`)}, ${entered(sql`w`)} from payroll_lines w
+     where w.person_id = p.id and ${bound(monthYear(sql`w.for_month`))}
   )`
 }
 
@@ -253,6 +262,38 @@ async function keepsAYear(tx: TenantTransaction, personId: string): Promise<bool
   return rows[0]?.kept === true
 }
 
+/**
+ * Of these files, those of somebody who worked after the last day entered for
+ * them (#1381): time as it stands, corrections followed, or a month that went
+ * to the payroll. A shift that begins on the last day may go on in the next, in
+ * an entry of its own and with supplements in the month after, and overtime is
+ * paid out after somebody left: none of it speaks against the day.
+ */
+async function workedAfterLeaving(
+  tx: TenantTransaction,
+  personIds: readonly string[],
+): Promise<ReadonlySet<string>> {
+  if (personIds.length === 0) {
+    return new Set()
+  }
+
+  const { rows } = await tx.execute<{ id: string }>(sql`
+    select p.id from people p
+     where p.id = any(${uuids(personIds)})
+       and (exists (select 1 from time_entries t
+                     where t.tenant_id = p.tenant_id and t.user_id = p.user_id and not t.withdrawn
+                       and t.started_at >= (p.left_on + 2)::timestamp at time zone 'Europe/Berlin'
+                       and not exists (select 1 from time_entries c
+                                        where c.tenant_id = t.tenant_id and c.corrects_entry_id = t.id))
+         or exists (select 1 from payroll_lines l
+                     where l.tenant_id = p.tenant_id and l.person_id = p.id
+                       and l.kind not in ('person', 'overtime') and l.for_month > p.left_on + 1
+                     group by l.for_month, l.kind
+                    having sum(l.minutes) <> 0 or sum(l.half_days) <> 0 or sum(l.amount_cents) <> 0))`)
+
+  return new Set(rows.map((row) => row.id))
+}
+
 /** The file of somebody who left, due or held. */
 export interface DuePerson {
   readonly personId: string
@@ -267,6 +308,8 @@ export interface DuePerson {
  * The files of the people who left that are due today and not deleted yet,
  * or of those asked for, with what holds each. An access to this business
  * that has not ended holds the file: its account goes only after its last day.
+ * So do overtime paid out that has not gone to the payroll yet (#348) and work
+ * after the day they are said to have left (#1381).
  */
 export async function duePeople(
   tx: TenantTransaction,
@@ -289,22 +332,29 @@ export async function duePeople(
        ${only === undefined ? sql`` : sql`and p.id = any(${uuids(only)})`}
      order by p.left_on, p.name, p.id`)
 
-  return rows.flatMap((row) => {
+  const due = rows.flatMap((row) => {
     const dueOn = personErasureDueOn(row.left_on as IsoDate, today, shippedRules)
 
-    return dueOn > today
-      ? []
-      : [
-          {
-            personId: row.id,
-            personName: row.name,
-            userId: row.user_id,
-            leftOn: row.left_on as IsoDate,
-            dueOn,
-            holds: row.open ? (['access_open'] as const) : [],
-          },
-        ]
+    return dueOn > today ? [] : [{ row, dueOn }]
   })
+  const waiting = due.length === 0 ? new Set<string>() : await payoutsWaiting(tx, today)
+  const after = await workedAfterLeaving(
+    tx,
+    due.map(({ row }) => row.id),
+  )
+
+  return due.map(({ row, dueOn }) => ({
+    personId: row.id,
+    personName: row.name,
+    userId: row.user_id,
+    leftOn: row.left_on as IsoDate,
+    dueOn,
+    holds: [
+      ...(row.open ? (['access_open'] as const) : []),
+      ...(waiting.has(row.id) ? (['payout_waiting'] as const) : []),
+      ...(after.has(row.id) ? (['worked_after'] as const) : []),
+    ],
+  }))
 }
 
 /**
@@ -392,6 +442,53 @@ async function fileGone(tx: TenantTransaction, personId: string): Promise<boolea
 }
 
 /**
+ * Whose rows can go before their year does (#347, #348): a night taken out
+ * again, the lines of a month taken back. By table, the field with the day it
+ * counts in. A payout taken back stays with nothing, as a record of its year.
+ */
+const takenBack: Readonly<Record<string, string>> = {
+  nights_away: 'night_of',
+  payroll_lines: 'for_month',
+}
+
+/**
+ * The rows of a person that went before the deletion came, found by the change
+ * log, which still holds their values: a sickness with its day, the number in
+ * the payroll. Those of a year go with it, and with the name every one there
+ * is, for a year nothing else was left of is never due itself.
+ */
+async function goneBefore(
+  tx: TenantTransaction,
+  personId: string,
+  year: number | null,
+): Promise<StaffTouched[]> {
+  const touched: StaffTouched[] = []
+
+  for (const [table, day] of Object.entries(takenBack)) {
+    const ofYear =
+      year === null
+        ? sql``
+        : sql`and exists (
+            select 1 from audit_entries d
+             where d.tenant_id = p.tenant_id and d.table_name = p.table_name
+               and d.record_id = p.record_id and d.field = ${day}
+               and left(coalesce(d.new_value, d.old_value), 4) = ${String(year)})`
+
+    touched.push(
+      await taken(
+        tx,
+        table,
+        sql`select distinct p.record_id as id from audit_entries p
+             where p.table_name = ${table} and p.field = 'person_id'
+               and coalesce(p.new_value, p.old_value) = ${personId} ${ofYear}`,
+      ),
+    )
+  }
+
+  return touched
+}
+
+/**
  * Takes the name of a person whose file went and of whom no year is kept any
  * more: the empty file keeps its key and the key of the account, and the
  * answers about recording the place go, which nothing needs once no record of
@@ -412,6 +509,7 @@ async function takeName(
                  deleted_at = coalesce(deleted_at, now()), updated_at = now()
            where id = ${personId} returning id`,
     ),
+    ...(await goneBefore(tx, personId, null)),
   ]
 
   if (userId !== null) {
@@ -453,6 +551,9 @@ export interface HeldStaffYear {
   readonly onCall: readonly string[]
   readonly absences: readonly string[]
   readonly entitlements: readonly string[]
+  readonly nights: readonly string[]
+  readonly payouts: readonly string[]
+  readonly payrollLines: readonly string[]
 }
 
 /**
@@ -576,7 +677,25 @@ export async function holdStaffYear(
   const entitlements = await read(sql`select id, ${written} as written from leave_entitlements
      where person_id = ${year.personId} and year = ${year.year}
      order by id ${held(waiting)}`)
-  const rows = [...entries, ...onCall, ...absences, ...entitlements]
+  const nights = await read(sql`select id, ${written} as written from nights_away
+     where person_id = ${year.personId} and extract(year from night_of)::int = ${year.year}
+     order by id ${held(waiting)}`)
+  const payouts = await read(sql`select id, ${written} as written from overtime_payouts
+     where person_id = ${year.personId} and extract(year from month)::int = ${year.year}
+     order by id ${held(waiting)}`)
+  // Not held: a line is written once and never changed, as a record of time is.
+  const payrollLines = await read(sql`select id, ${written} as written from payroll_lines
+     where person_id = ${year.personId} and extract(year from for_month)::int = ${year.year}
+     order by id`)
+  const rows = [
+    ...entries,
+    ...onCall,
+    ...absences,
+    ...entitlements,
+    ...nights,
+    ...payouts,
+    ...payrollLines,
+  ]
 
   // Nothing left: another deletion took the year meanwhile, and a line of the
   // protocol would report a deletion that removed nothing.
@@ -599,6 +718,9 @@ export async function holdStaffYear(
     onCall: onCall.map((row) => row.id),
     absences: absences.map((row) => row.id),
     entitlements: entitlements.map((row) => row.id),
+    nights: nights.map((row) => row.id),
+    payouts: payouts.map((row) => row.id),
+    payrollLines: payrollLines.map((row) => row.id),
   }
 }
 
@@ -637,6 +759,7 @@ export async function holdPerson(
     sql`select 1 from working_times where person_id = ${person.personId}`,
     sql`select 1 from qualifications where person_id = ${person.personId}`,
     sql`select 1 from person_work_states where person_id = ${person.personId}`,
+    sql`select 1 from payroll_people where person_id = ${person.personId}`,
     ...(person.userId === null
       ? []
       : [
@@ -714,6 +837,23 @@ export async function takeStaffYear(
       'leave_entitlements',
       sql`delete from leave_entitlements where id = any(${uuids(held.entitlements)}) returning id`,
     ),
+    await taken(
+      tx,
+      'nights_away',
+      sql`delete from nights_away where id = any(${uuids(held.nights)}) returning id`,
+    ),
+    // What was paid out of the year and what went to the payroll for it (#348).
+    await taken(
+      tx,
+      'overtime_payouts',
+      sql`delete from overtime_payouts where id = any(${uuids(held.payouts)}) returning id`,
+    ),
+    await taken(
+      tx,
+      'payroll_lines',
+      sql`delete from payroll_lines where id = any(${uuids(held.payrollLines)}) returning id`,
+    ),
+    ...(await goneBefore(tx, year.personId, year.year)),
   )
 
   // Nothing of the year left that came in after it was read: the year has one
@@ -736,7 +876,13 @@ export async function takeStaffYear(
          + (select count(*) from absences
              where person_id = ${year.personId} and extract(year from first_day)::int = ${year.year})
          + (select count(*) from leave_entitlements
-             where person_id = ${year.personId} and year = ${year.year}) as n`)
+             where person_id = ${year.personId} and year = ${year.year})
+         + (select count(*) from nights_away
+             where person_id = ${year.personId} and extract(year from night_of)::int = ${year.year})
+         + (select count(*) from overtime_payouts
+             where person_id = ${year.personId} and extract(year from month)::int = ${year.year})
+         + (select count(*) from payroll_lines
+             where person_id = ${year.personId} and extract(year from for_month)::int = ${year.year}) as n`)
 
   if (Number(left[0]?.n ?? 0) > 0) {
     throw new StaffYearChanged()
@@ -785,6 +931,16 @@ export async function takePerson(
       'person_work_states',
       sql`delete from person_work_states where person_id = ${person.personId} returning id`,
     ),
+    await taken(
+      tx,
+      'payroll_people',
+      sql`delete from payroll_people where person_id = ${person.personId} returning id`,
+    ),
+    await taken(
+      tx,
+      'time_account_carries',
+      sql`delete from time_account_carries where person_id = ${person.personId} returning id`,
+    ),
   ]
 
   if (person.userId !== null) {
@@ -809,12 +965,14 @@ export async function takePerson(
   }
 
   if (await keepsAYear(tx, person.personId)) {
+    // When it goes, and not when this began to wait: what went out until then had the file
+    // still, which the payroll asks for the times of the years kept (`timeWithoutFile`).
     touched.push(
       await taken(
         tx,
         'people',
         sql`update people
-               set joined_on = null, left_on = null, deleted_at = coalesce(deleted_at, now()),
+               set joined_on = null, left_on = null, deleted_at = coalesce(deleted_at, clock_timestamp()),
                    updated_at = now()
              where id = ${person.personId} returning id`,
       ),

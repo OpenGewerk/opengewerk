@@ -59,10 +59,15 @@ interface Month {
   readonly targetMinutes: number
   readonly workedMinutes: number
   readonly balanceMinutes: number
+  /** Overtime paid out at its end (#348), which the standing is without. */
+  readonly paidOutMinutes: number
   readonly standingMinutes: number
 }
 
-/** The months of a year that have counted days, each with where the account stood at its end. */
+/**
+ * The months of a year that have counted days, or overtime paid out after
+ * somebody left, each with where the account stood at its end.
+ */
 export function monthsOf(account: TimeAccount): readonly Month[] {
   const rows: Month[] = []
   let standing = account.balanceBeforeMinutes
@@ -73,25 +78,34 @@ export function monthsOf(account: TimeAccount): readonly Month[] {
       (day) => day.counted && day.on.slice(5, 7) === month,
     )
     const last = days.at(-1)
+    const paidOutMinutes = account.paidOut
+      .filter((each) => each.month.slice(5) === month)
+      .reduce((sum, each) => sum + each.minutes, 0)
 
-    if (last === undefined) {
+    if (last === undefined && paidOutMinutes === 0) {
       return
     }
 
     const sums = balanceOf(days)
-    const monthEnds = addDays(last.on, 1).slice(5, 7) !== month
+    const monthEnds = last === undefined || addDays(last.on, 1).slice(5, 7) !== month
 
-    standing += sums.balanceMinutes
+    standing += sums.balanceMinutes - paidOutMinutes
     rows.push({
-      label: monthEnds ? name : `${name}, bis ${date(last.on).slice(0, 6)}`,
+      label: monthEnds ? name : `${name}, bis ${date(last?.on ?? '').slice(0, 6)}`,
       targetMinutes: sums.targetMinutes,
       workedMinutes: sums.workedMinutes,
       balanceMinutes: sums.balanceMinutes,
+      paidOutMinutes,
       standingMinutes: standing,
     })
   })
 
   return rows
+}
+
+/** " · 3:00 Std. ausgezahlt" behind a month overtime was paid out of, or nothing. */
+export function paidOutText(month: { readonly paidOutMinutes: number }): string {
+  return month.paidOutMinutes === 0 ? '' : ` · ${hoursText(month.paidOutMinutes)} ausgezahlt`
 }
 
 /** Until when the account counts: "Stand bis gestern, 04.11.2026", or the day somebody left. */

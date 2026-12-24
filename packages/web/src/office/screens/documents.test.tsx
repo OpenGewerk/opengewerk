@@ -433,7 +433,11 @@ beforeEach(() => {
 
     calls.push({ method, path, body })
 
-    const answer = answers.get(`${method} ${path}`)?.(body) ?? { status: 200, body: {} }
+    const answer = answers.get(`${method} ${path}`)?.(body) ?? {
+      status: 200,
+      // Nobody asked anything about the document (#326).
+      body: path.startsWith('/inquiries') ? [] : {},
+    }
 
     // Awaited, so that a test can hold an answer back.
     return Promise.resolve(answer).then(

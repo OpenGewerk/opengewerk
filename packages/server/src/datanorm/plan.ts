@@ -1,14 +1,15 @@
 import {
   articleLimits,
-  type Copper,
   type ImportPrice,
   type ImportSample,
   type ImportSummary,
   importSummaryLimits,
+  isScale,
   type IsoDate,
   type LineUnit,
   markupOf,
   type Metal,
+  type MetalContent,
   metals,
   type PriceBase,
   priceCentsMax,
@@ -82,7 +83,7 @@ export interface HeldLink {
   readonly articleId: string
   readonly supplierNumber: string
   readonly discountGroup: string | null
-  readonly metals: ReadonlyMap<Metal, Copper>
+  readonly metals: ReadonlyMap<Metal, MetalContent>
   /** Whether the supplier is the article's main supplier, whose purchase price makes the selling price. */
   readonly main: boolean
 }
@@ -136,14 +137,14 @@ export interface NewLink {
 /** One metal of a link, as an import writes it. */
 export interface LinkMetal {
   readonly metal: Metal
-  readonly content: Copper
+  readonly content: MetalContent
 }
 
 /** A metal of a link written anew, or taken away where its content is null. */
 export interface ChangedMetal {
   readonly linkId: string
   readonly metal: Metal
-  readonly content: Copper | null
+  readonly content: MetalContent | null
 }
 
 export interface NewPrice {
@@ -211,15 +212,29 @@ function heldPriceOf(held: HeldPrice | undefined): ImportPrice | null {
   return held === undefined ? null : { cents: held.cents, priceBase: held.priceBase }
 }
 
-function sameMetal(held: Copper | undefined, offered: Copper | null): boolean {
-  return (
-    (held ?? null)?.baseEuros === offered?.baseEuros &&
-    (held ?? null)?.gramsPerThousand === offered?.gramsPerThousand
+/** What a metal says, as one text: base and weight, or each line of a table from the lowest on. */
+function metalKey(content: MetalContent | null | undefined): string | null {
+  if (content === null || content === undefined) {
+    return null
+  }
+
+  return JSON.stringify(
+    isScale(content)
+      ? [
+          content.kilograms,
+          content.per,
+          content.steps.map((step) => [step.fromEuros, step.toEuros, step.cents]),
+        ]
+      : [content.baseEuros, content.gramsPerThousand],
   )
 }
 
+function sameMetal(held: MetalContent | undefined, offered: MetalContent | null): boolean {
+  return metalKey(held) === metalKey(offered)
+}
+
 /** The metals the delivery states for a new link, without those it says it has none of. */
-function linkMetals(offered: ReadonlyMap<Metal, Copper | null>): LinkMetal[] {
+function linkMetals(offered: ReadonlyMap<Metal, MetalContent | null>): LinkMetal[] {
   return [...offered].flatMap(([metal, content]) => (content === null ? [] : [{ metal, content }]))
 }
 
@@ -294,6 +309,13 @@ export function planImport(
     }
   }
 
+  /** Counts the metals an article brings, where the import takes them. */
+  const countMetals = (entry: CatalogueArticle) => {
+    for (const { metal } of linkMetals(entry.metals)) {
+      metalCounts.set(metal, (metalCounts.get(metal) ?? 0) + 1)
+    }
+  }
+
   /** Offers a price to one of the three tables; says whether it is new. */
   const offer = (
     target: NewPrice[],
@@ -315,26 +337,45 @@ export function planImport(
     return true
   }
 
+  /**
+   * Whether the supplier sells an article in another unit than the business
+   * counts it in. Its prices stay then, and so do its metals: the copper of a
+   * ring would stand for every metre.
+   */
+  const inAnotherUnit = (
+    article: { readonly number: string; readonly unit: LineUnit },
+    unit: LineUnit,
+    /** Whether the delivery brings anything to leave out: nothing to say where it does not. */
+    brings: boolean,
+    where: { readonly file: string; readonly line: number },
+  ): boolean => {
+    if (unit === article.unit) {
+      return false
+    }
+
+    if (!brings) {
+      return true
+    }
+
+    problems.push({
+      ...where,
+      reason:
+        `${article.number} hat bei Ihnen die Einheit ${unitWords[article.unit]}, der Katalog ` +
+        `verkauft den Artikel in ${unitWords[unit]}. Seine Preise und Metallangaben bleiben, ` +
+        'wie sie sind.',
+    })
+
+    return true
+  }
+
   /** The prices of one article from one supplier; says whether any is new. */
   const offerPrices = (
     article: { readonly id: string; readonly number: string; readonly unit: LineUnit },
     linkId: string,
     offered: readonly Offered[],
-    unit: LineUnit | null,
     where: { readonly file: string; readonly line: number },
   ): boolean => {
     if (offered.length === 0) {
-      return false
-    }
-
-    if (unit !== null && unit !== article.unit) {
-      problems.push({
-        ...where,
-        reason:
-          `${article.number} hat bei Ihnen die Einheit ${unitWords[article.unit]}, der Katalog ` +
-          `verkauft den Artikel in ${unitWords[unit]}. Seine Preise bleiben, wie sie sind.`,
-      })
-
       return false
     }
 
@@ -483,12 +524,6 @@ export function planImport(
 
     articleCount += 1
 
-    for (const [metal, content] of entry.metals) {
-      if (content !== null) {
-        metalCounts.set(metal, (metalCounts.get(metal) ?? 0) + 1)
-      }
-    }
-
     if (entry.unknownUnit !== null) {
       unknownUnits.set(entry.unknownUnit, (unknownUnits.get(entry.unknownUnit) ?? 0) + 1)
     }
@@ -500,18 +535,31 @@ export function planImport(
     const held = link === undefined ? undefined : holdings.articles.get(link.articleId)
 
     if (link !== undefined && held !== undefined) {
-      const changedPrices = offerPrices(held, link.id, offered, entry.unit, where)
+      const offeredMetals = [...entry.metals].filter(
+        ([metal, content]) => !sameMetal(link.metals.get(metal), content),
+      )
+      const another = inAnotherUnit(
+        held,
+        entry.unit,
+        offered.length > 0 || offeredMetals.length > 0,
+        where,
+      )
+      const changedPrices = !another && offerPrices(held, link.id, offered, where)
       const sellingPrice = followPurchase(held, link.id, link.main, where)
       const changedGroup = discountGroup !== null && discountGroup !== link.discountGroup
-      const metalChanges = [...entry.metals]
-        .filter(([metal, content]) => !sameMetal(link.metals.get(metal), content))
-        .map(([metal, content]) => ({ linkId: link.id, metal, content }))
+      const metalChanges = another
+        ? []
+        : offeredMetals.map(([metal, content]) => ({ linkId: link.id, metal, content }))
 
       if (changedGroup) {
         discountGroups.push({ linkId: link.id, discountGroup })
       }
 
       changedMetals.push(...metalChanges)
+
+      if (!another) {
+        countMetals(entry)
+      }
 
       if (changedPrices || changedGroup || metalChanges.length > 0 || sellingPrice !== null) {
         counts.updated += 1
@@ -539,15 +587,28 @@ export function planImport(
     if (found !== undefined && !sold.has(found.id)) {
       const linkId = options.newId()
 
+      const metals = linkMetals(entry.metals)
+      const another = inAnotherUnit(
+        found,
+        entry.unit,
+        offered.length > 0 || metals.length > 0,
+        where,
+      )
+
       sold.add(found.id)
       links.push({
         id: linkId,
         articleId: found.id,
         supplierNumber: entry.number,
         discountGroup,
-        metals: linkMetals(entry.metals),
+        metals: another ? [] : metals,
       })
-      offerPrices(found, linkId, offered, entry.unit, where)
+
+      if (!another) {
+        countMetals(entry)
+        offerPrices(found, linkId, offered, where)
+      }
+
       // The main supplier where the article has none yet.
       const sellingPrice = followPurchase(found, linkId, !found.supplied, where)
       counts.linked += 1
@@ -603,7 +664,8 @@ export function planImport(
       discountGroup,
       metals: linkMetals(entry.metals),
     })
-    offerPrices(article, linkId, offered, null, where)
+    countMetals(entry)
+    offerPrices(article, linkId, offered, where)
     const sellingPrice = followPurchase(article, linkId, true, where)
     counts.created += 1
 
@@ -654,7 +716,7 @@ export function planImport(
       { kind: change.kind, cents: change.cents, priceBase: previous?.priceBase ?? 1 },
     ]
 
-    const changedPrices = offerPrices(held, link.id, offered, null, where)
+    const changedPrices = offerPrices(held, link.id, offered, where)
     const sellingPrice = followPurchase(held, link.id, link.main, where)
 
     if (changedPrices || sellingPrice !== null) {

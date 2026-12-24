@@ -73,5 +73,11 @@ describe('the staff as the deletion names them', () => {
     expect(personHoldSentence('access_open')).toBe(
       'Ihr Zugang hat keinen letzten Tag, der vorbei ist.',
     )
+    expect(personHoldSentence('payout_waiting')).toBe(
+      'Eine Auszahlung von Überstunden ist noch nicht an die Lohnabrechnung übergeben.',
+    )
+    expect(personHoldSentence('worked_after')).toBe(
+      'Nach dem eingetragenen letzten Tag stehen noch Arbeitszeiten oder Lohnzeilen. Bitte den letzten Tag in der Akte prüfen.',
+    )
   })
 })

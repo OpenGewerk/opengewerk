@@ -46,8 +46,10 @@ import {
   payIncomingInvoice,
   rejectIncomingInvoice,
 } from '../../session/incoming-invoices.js'
+import { JobLink } from '../job-link.js'
 import { Fact, Facts } from '../layout.js'
 import { incomingChanged, signed, StandOf } from './incoming-invoices.js'
+import { InquiryPanel } from './inquiries.js'
 import { incomingInvoicesUnseen, sentenceOf } from './received-invoices.js'
 
 /**
@@ -338,6 +340,7 @@ function InvoicePage({ invoice }: { readonly invoice: IncomingInvoiceView }) {
           setAsking({ kind: 'take back', payment })
         }}
       />
+      <InquiryPanel subject="incoming_invoice" id={invoice.id} quiet={mayWrite} />
       <Confirm
         open={asking?.kind === 'approve'}
         title={`${kind} ${invoice.number} freigeben?`}
@@ -466,11 +469,11 @@ function Positions({ invoice }: { readonly invoice: IncomingInvoiceView }) {
               {position.jobId === null ? (
                 <span className="text-ink-faint">ohne</span>
               ) : (
-                <Link to="/auftraege/$jobId" params={{ jobId: position.jobId }}>
+                <JobLink id={position.jobId}>
                   {[position.jobNumber, position.jobDesignation]
                     .filter((each) => each !== null)
-                    .join(' ')}
-                </Link>
+                    .join(' ') || 'Auftrag'}
+                </JobLink>
               )}
             </Cell>
           </tr>

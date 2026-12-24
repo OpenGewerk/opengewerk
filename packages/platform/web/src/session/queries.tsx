@@ -1,4 +1,5 @@
 import { QueryClient, QueryClientProvider, queryOptions, useQuery } from '@tanstack/react-query'
+import { syncRights } from '@opengewerk/platform-domain'
 import { type ReactNode, useEffect } from 'react'
 
 import { accountChanged, isRefusedForGood, onOtherAccount } from '../sync/transport.js'
@@ -198,16 +199,29 @@ export function useRight(right: string): boolean {
 
 const none: readonly string[] = []
 
+/** The tenant they are working in. Nothing until both answers are there. */
+function useTenantHere() {
+  const account = useQuery(accountQuery)
+  const tenants = useQuery(tenantsQuery)
+
+  return tenants.data?.find((tenant) => tenant.id === account.data?.tenantId)
+}
+
+/**
+ * Whether the person exchanges data with the server here. Known not to only
+ * once their rights are: a page opened without a network shows its strip.
+ */
+export function useExchanges(): boolean {
+  const here = useTenantHere()
+
+  return here === undefined || here.rights.includes(syncRights.read)
+}
+
 /**
  * Every right of the person in the tenant they are working in, for a list
  * that is narrowed by them, as the settings an application lists with the
  * right each of them takes. Nothing until both answers are there.
  */
 export function useRights(): readonly string[] {
-  const account = useQuery(accountQuery)
-  const tenants = useQuery(tenantsQuery)
-
-  const here = tenants.data?.find((tenant) => tenant.id === account.data?.tenantId)
-
-  return here ? here.rights : none
+  return useTenantHere()?.rights ?? none
 }
