@@ -245,7 +245,7 @@ describe('every route', () => {
     )?.[1]
     const nginx = template('nginx.conf')
     const sizeIn = (text: string) => /client_max_body_size (\d+)m;/.exec(text)?.[1]
-    const blocks = [...nginx.matchAll(/location (?:(=|~) )?"?([^\s"]+)"? \{\n([^}]*)\}/g)].map(
+    const blocks = [...nginx.matchAll(/location (?:(=|~) )?"?([^\s"]+)"? \{([^}]*)\}/g)].map(
       ([, how, path = '', inside = '']) => ({
         how,
         path,
