@@ -1016,6 +1016,34 @@ describe('a record that was deleted while the device was away', () => {
     expect((listed.body as { id: string }[]).some((entry) => entry.id === board.id)).toBe(true)
   })
 
+  it('is deleted behind a change of the same device on the version its answer names, and on none of no record (opengewerk#1397)', async () => {
+    const board = await installation('Umbenannt und gelöscht')
+    const renamed = await push(technician(), 'telefon-anna', [
+      change({
+        recordId: board.id,
+        baseVersion: board.version,
+        patches: [{ field: 'designation', from: 'Umbenannt und gelöscht', to: 'Umbenannt' }],
+      }),
+    ])
+    const { version } = renamed.receipts[0] as unknown as { version: number }
+
+    expect(version).toBe(board.version + 1)
+
+    // What a device sends where its change was kept back as a conflict: the
+    // record stays, whatever version it has.
+    const kept = await push(technician(), 'telefon-anna', [
+      change({ recordId: board.id, kind: 'delete', baseVersion: 0 }),
+    ])
+
+    expect(kept.receipts[0]).toMatchObject({ outcome: 'conflict', reason: 'changed_elsewhere' })
+
+    const deleted = await push(technician(), 'telefon-anna', [
+      change({ recordId: board.id, kind: 'delete', baseVersion: version }),
+    ])
+
+    expect(deleted.receipts[0]?.outcome).toBe('applied')
+  })
+
   it('takes nothing new to hang on it either', async () => {
     const building = await http()
       .post('/sites')
