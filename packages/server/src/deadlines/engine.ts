@@ -35,7 +35,7 @@ import { assignNumber } from '../database/number-ranges.js'
 import type { ApplicationDeadlineColumns } from '../database/schema/deadlines.js'
 import { deadlines, jobs, maintenanceContracts, sites, tasks } from '../database/schema/index.js'
 import { remindCustomer } from '../notifications/customer-reminder.js'
-import { eraseByItself, lockErasureTarget } from '../privacy/erasure.js'
+import { carryWithTheMonth, eraseByItself, lockErasureTarget } from '../privacy/erasure.js'
 import { finishErasedAccounts } from '../privacy/staff-erasure.js'
 import { grantDeemedEducationLeave } from '../absences/education-leave.js'
 import { forgetEarlierMarks } from '../notifications/infected-file.js'
@@ -525,6 +525,8 @@ export async function runDeadlinesOf(
   tenantId: TenantId,
   now: Date,
 ): Promise<DeadlineReport> {
+  await carryWithTheMonth(job.database, tenantId, now)
+
   const report = await runFoundationDeadlinesOf(bound(job), tenantId, now)
 
   await finishErasedAccounts(job.database, tenantId)
@@ -543,6 +545,20 @@ export async function runDeadlinesOf(
  * not stop the others, and the next cycle tries it again.
  */
 export async function runDeadlineCycle(job: DeadlineJob): Promise<DeadlineReport> {
+  // The time accounts are summed up to the new month (#1329) before anything
+  // is deleted by itself: a deletion would otherwise do so where the server did
+  // not run at the turn of the month, and the change log would say with what.
+  for (const tenantId of await everyTenant(job.database)) {
+    try {
+      await carryWithTheMonth(job.database, tenantId, job.now ? job.now() : new Date())
+    } catch (error) {
+      console.error(
+        `Die Zeitkonten des Betriebs ${tenantId} sind nicht bis zum neuen Monat festgehalten.`,
+        error,
+      )
+    }
+  }
+
   const report = await runFoundationCycle(bound(job))
 
   for (const tenantId of await everyTenant(job.database)) {

@@ -1573,6 +1573,11 @@ const crossings: readonly {
       sql`insert into overtime_payouts (tenant_id, person_id, month, minutes) values (${own.tenant}, ${other.person}, '2026-09-01', 60)`,
   },
   {
+    key: 'time_account_carries_of_somebody_here',
+    write: (own, other) =>
+      sql`insert into time_account_carries (tenant_id, person_id, through_day, balance_minutes) values (${own.tenant}, ${other.person}, '2025-11-30', 60)`,
+  },
+  {
     key: 'payroll_lines_of_an_export_here',
     write: (own, other) =>
       sql`insert into payroll_lines (tenant_id, export_id, person_id, for_month, kind, count, salaried) values (${own.tenant}, ${other.payrollExport}, ${own.person}, '2026-09-01', 'work', 1, false)`,

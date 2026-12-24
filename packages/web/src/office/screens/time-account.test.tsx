@@ -1,8 +1,8 @@
 import type { AccountDay, IsoDate } from '@opengewerk/domain'
 import { addDays } from '@opengewerk/domain'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { cleanup, render, screen, within } from '@testing-library/react'
-import type { ReactNode } from 'react'
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { type ReactNode, useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { InRouter } from '../../app/in-router.js'
@@ -72,6 +72,7 @@ describe('the time account in the office', () => {
       hasFile: true,
       startsOn: '2023-03-01',
       countedUntil: '2026-11-04',
+      carriedThrough: null,
       state: 'DE-BW',
       balanceBeforeMinutes: 390,
       paidOut: [],
@@ -94,11 +95,93 @@ describe('the time account in the office', () => {
     )
   })
 
+  it('begins where it was summed up to, and offers no year before (#1329)', async () => {
+    serving({
+      hasFile: true,
+      startsOn: '2023-03-01',
+      countedUntil: '2026-11-04',
+      carriedThrough: '2025-11-30',
+      state: 'DE-BW',
+      balanceBeforeMinutes: 390,
+      paidOut: [],
+      balanceMinutes: 390,
+      days: year().map((each) => ({ ...each, counted: false })),
+    })
+    render(inQueries(<AccountPanel userId="anna" />))
+
+    const years = within(await screen.findByRole('group', { name: 'Jahr' }))
+
+    expect(years.getAllByRole('button').map((each) => each.textContent)).toEqual(['2025', '2026'])
+    fireEvent.click(years.getByRole('button', { name: '2025' }))
+
+    const table = await screen.findByRole('table', { name: 'Zeitkonto 2025 nach Monaten' })
+
+    expect(asked.at(-1)).toContain('from=2025-01-01&to=2025-12-31')
+    expect(
+      within(table).getByRole('row', { name: /^Stand am 30\.11\.2025/ }).textContent,
+    ).toContain('+6:30 Std.')
+  })
+
+  it('leads back out of a year the account of the next person does not reach (#1329)', async () => {
+    const account = {
+      hasFile: true,
+      startsOn: '2023-03-01',
+      countedUntil: '2026-11-04',
+      carriedThrough: null,
+      state: 'DE-BW',
+      balanceBeforeMinutes: 0,
+      paidOut: [],
+      balanceMinutes: 0,
+      days: [],
+    }
+    const offered = async () =>
+      within(await screen.findByRole('group', { name: 'Jahr' }))
+        .getAllByRole('button')
+        .map((each) => each.textContent)
+
+    // The panel stays while the person above it changes, as on the screen.
+    function OfSomebody() {
+      const [userId, setUserId] = useState('anna')
+
+      return (
+        <>
+          <button
+            onClick={() => {
+              setUserId('lena')
+            }}
+          >
+            Lena
+          </button>
+          <AccountPanel userId={userId} />
+        </>
+      )
+    }
+
+    serving(account)
+    render(inQueries(<OfSomebody />))
+
+    expect(await offered()).toEqual(['2023', '2024', '2025', '2026'])
+    fireEvent.click(screen.getByRole('button', { name: '2025' }))
+    await screen.findByRole('table', { name: 'Zeitkonto 2025 nach Monaten' })
+
+    // Summed up to the end of 2025, only this year is left to choose.
+    serving({ ...account, carriedThrough: '2025-12-31' })
+    fireEvent.click(screen.getByRole('button', { name: 'Lena' }))
+    await vi.waitFor(async () => {
+      expect(await offered()).toEqual(['2025', '2026'])
+    })
+    fireEvent.click(screen.getByRole('button', { name: '2026' }))
+    await screen.findByRole('table', { name: 'Zeitkonto 2026 nach Monaten' })
+    expect(asked.at(-1)).toContain('userId=lena&from=2026-01-01')
+    expect(screen.queryByRole('group', { name: 'Jahr' })).toBeNull()
+  })
+
   it('takes what was paid out off where the account stands, and names it at its month', async () => {
     serving({
       hasFile: true,
       startsOn: '2023-03-01',
       countedUntil: '2026-11-04',
+      carriedThrough: null,
       state: 'DE-BW',
       balanceBeforeMinutes: 390,
       paidOut: [{ month: '2026-10', minutes: 600 }],
@@ -144,6 +227,7 @@ describe('the time account in the office', () => {
       hasFile: false,
       startsOn: null,
       countedUntil: null,
+      carriedThrough: null,
       state: 'DE-BW',
       balanceBeforeMinutes: 0,
       paidOut: [],

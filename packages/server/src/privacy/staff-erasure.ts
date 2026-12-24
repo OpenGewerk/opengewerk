@@ -898,6 +898,11 @@ export async function takePerson(
       'payroll_people',
       sql`delete from payroll_people where person_id = ${person.personId} returning id`,
     ),
+    await taken(
+      tx,
+      'time_account_carries',
+      sql`delete from time_account_carries where person_id = ${person.personId} returning id`,
+    ),
   ]
 
   if (person.userId !== null) {

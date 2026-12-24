@@ -2063,6 +2063,118 @@ describe('the hours', () => {
     expect((await of.month('2026-11')).changesTold).toBe(true)
   })
 
+  it('are not paid out of a month the account is summed up past (#1329)', async () => {
+    const of = await business({ from: '2026-09-01' })
+
+    await of.absent('vacation', '2026-09-01', '2026-11-30')
+    await of.worked('2026-10-10 08:00', '2026-10-10 18:00')
+    await admin.query(
+      `insert into time_account_carries
+           (tenant_id, person_id, through_day, balance_minutes, worked_minutes, user_id, entries_until)
+         select $1, id, '2026-10-31', 600, 600, user_id, 9007199254740991 from people where id = $2`,
+      [of.id, of.person],
+    )
+    expect((await of.month('2026-10')).person).toMatchObject({ balanceMinutes: null })
+
+    const answer = await of.call('put', `/payroll/months/2026-10/people/${of.person}/payout`, 422, {
+      minutes: 60,
+      seen: 0,
+      exportedAt: null,
+    })
+
+    expect(answer['message']).toContain('bis zum 31.10.2026 zusammengefasst')
+    await of.call('put', `/payroll/months/2026-11/people/${of.person}/payout`, 204, {
+      minutes: 60,
+      seen: 0,
+      exportedAt: null,
+    })
+    expect((await of.month('2026-11')).person?.balanceMinutes).toBe(540)
+
+    // What was paid out of it before is in the sum, and only taken back: the hours return.
+    await admin.query(
+      `insert into overtime_payouts (tenant_id, person_id, month, minutes) values ($1, $2, '2026-10-01', 30)`,
+      [of.id, of.person],
+    )
+    await of.call('put', `/payroll/months/2026-10/people/${of.person}/payout`, 422, {
+      minutes: 20,
+      seen: 1,
+      exportedAt: null,
+    })
+    await of.call('put', `/payroll/months/2026-10/people/${of.person}/payout`, 204, {
+      minutes: 0,
+      seen: 1,
+      exportedAt: null,
+    })
+    expect((await of.month('2026-11')).person?.balanceMinutes).toBe(570)
+
+    // Taken back it stands with nothing, as everywhere else, and the hours return only once:
+    // not for the same page again, and not for one that shows it taken back.
+    for (const seen of [1, 2]) {
+      await of.call('put', `/payroll/months/2026-10/people/${of.person}/payout`, 422, {
+        minutes: 0,
+        seen,
+        exportedAt: null,
+      })
+    }
+
+    const { rows } = await admin.query<{ minutes: number; version: number }>(
+      `select minutes, version from overtime_payouts where person_id = $1 and month = '2026-10-01'`,
+      [of.person],
+    )
+
+    expect(rows).toEqual([{ minutes: 0, version: 2 }])
+    expect((await of.month('2026-11')).person?.balanceMinutes).toBe(570)
+
+    // Taken back while the file has no access, the hours are there once it has it again.
+    await admin.query(
+      `insert into overtime_payouts (tenant_id, person_id, month, minutes) values ($1, $2, '2026-09-01', 45)`,
+      [of.id, of.person],
+    )
+
+    const { rows: files } = await admin.query<{ user_id: string }>(
+      'select user_id from people where id = $1',
+      [of.person],
+    )
+
+    await admin.query('update people set user_id = null where id = $1', [of.person])
+    // Nothing is paid out without one, whatever month it is.
+    for (const month of ['2026-10', '2026-11']) {
+      await of.call('put', `/payroll/months/${month}/people/${of.person}/payout`, 422, {
+        minutes: month === '2026-11' ? 90 : 10,
+        seen: month === '2026-11' ? 1 : 2,
+        exportedAt: null,
+      })
+    }
+    await of.call('put', `/payroll/months/2026-09/people/${of.person}/payout`, 204, {
+      minutes: 0,
+      seen: 1,
+      exportedAt: null,
+    })
+    await admin.query('update people set user_id = $2 where id = $1', [
+      of.person,
+      files[0]?.user_id,
+    ])
+    expect((await of.month('2026-11')).person?.balanceMinutes).toBe(615)
+
+    // And while the account begins only after the sum, once the day of joining is put right.
+    await admin.query(
+      `update overtime_payouts set minutes = 15 where person_id = $1 and month = '2026-09-01'`,
+      [of.person],
+    )
+
+    const joined = (on: string | null) =>
+      admin.query('update people set joined_on = $2 where id = $1', [of.person, on])
+
+    await joined('2026-11-05')
+    await of.call('put', `/payroll/months/2026-09/people/${of.person}/payout`, 204, {
+      minutes: 0,
+      seen: 3,
+      exportedAt: null,
+    })
+    await joined(null)
+    expect((await of.month('2026-11')).person?.balanceMinutes).toBe(630)
+  })
+
   it('are not paid out of a month the payroll hears nothing of any more', async () => {
     const of = await business({ from: '2025-09-01' })
     const payout = async (month: string, status: number, seen = 0) =>

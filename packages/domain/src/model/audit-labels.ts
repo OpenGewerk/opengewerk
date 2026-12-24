@@ -954,6 +954,17 @@ export const auditTables: Readonly<Record<string, AuditTableWords>> = {
       minutes: 'Minuten',
     },
   },
+  time_account_carries: {
+    label: 'Stand des Zeitkontos',
+    fields: {
+      person_id: 'Person',
+      through_day: 'Bis',
+      entries_until: 'Letzter Eintrag darin',
+      balance_minutes: 'Stand in Minuten',
+      worked_minutes: 'Davon Arbeitszeit in Minuten',
+      user_id: 'Zugang',
+    },
+  },
   payroll_exports: {
     label: 'Monat an die Lohnabrechnung',
     fields: {

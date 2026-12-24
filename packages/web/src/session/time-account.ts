@@ -11,6 +11,8 @@ export interface TimeAccount {
   readonly hasFile: boolean
   readonly startsOn: IsoDate | null
   readonly countedUntil: IsoDate | null
+  /** The day everything before is summed up to (#1329). */
+  readonly carriedThrough: IsoDate | null
   readonly state: FederalState | null
   readonly balanceBeforeMinutes: number
   readonly balanceMinutes: number

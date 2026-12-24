@@ -49,9 +49,7 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   einer Akte nach einer Übergabe entfernt oder gewechselt, nimmt der nächste Nachtrag ihre Zuschläge und ihre Auslöse
   zurück, ohne vereinbarte Arbeitszeit auch die erfassten Stunden (#1351). Ist keine Arbeitszeit vereinbart, gehen
   Urlaub, Krankheit und Feiertage ohne Stunden hinaus, nur als ganzer oder halber Tag, und die Seite nennt Name und
-  Tage. Löscht das Löschkonzept
-  eine Krankheit, sinkt der Stand des Zeitkontos um ihre Stunden, und Überstunden lassen sich dann womöglich nicht mehr
-  ganz auszahlen (#1329). Ist von einem Jahr nur noch das
+  Tage. Ist von einem Jahr nur noch das
   Änderungsprotokoll da, etwa weil alle Monate einer Akte ohne Zugang zurückgenommen sind, gehen seine Werte erst mit
   dem Namen (#1352). Fällt in einem
   übergebenen Monat eine Abwesenheit weg, nennt die Seite den Tag, denn die Datei für Lohn und Gehalt kann ihn im
@@ -506,6 +504,23 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   den Zuschlag eines Rings auf jeden Meter. Die Vorschau sagt, dass Preise und Metallangaben bleiben, wie sie sind.
   Was ein früherer Import so eingetragen hat, bleibt stehen: Bei Artikeln mit abweichender Einheit bitte Basis und
   Gewicht am Artikel prüfen.
+- Das Zeitkonto fällt nicht mehr, wenn eine Krankheit oder ein altes Jahr nach dem Löschkonzept gelöscht wird (#1329).
+  Das vereinbarte Soll blieb stehen, und ohne den Eintrag galt der Tag als nicht gearbeitet: acht Stunden je
+  Krankheitstag, bei einem ganzen Jahr alle Stunden. Jetzt hält OpenGewerk vor dem Löschen fest, wo jedes Zeitkonto
+  des Betriebs steht, und zählt von dort weiter. Weil das für alle am selben Tag geschieht, ist nicht zu sehen, wer
+  krank war. Danach, und wo Krankheiten oder Jahre von selbst gelöscht werden, geht der Stand mit jedem neuen Monat
+  weiter, auch ohne eine Löschung: Sonst verriete der Zeitpunkt, dass vor einem Jahr jemand krank war. Verliert eine
+  Akte zwischendurch ihren Zugang oder hängt sie an einem falschen, stimmt ihr Konto wieder, sobald sie ihren
+  zurückhat. Die Tage davor zählen nicht mehr einzeln; eine spät nachgetragene oder berichtigte Arbeitszeit zählt
+  trotzdem. Einschränkungen: Wer für diese Tage eine Abwesenheit, die vereinbarte Arbeitszeit, den Eintritt oder den
+  letzten Arbeitstag ändert, ändert den Stand nicht mehr, und ein Eintritt danach lässt das Konto neu beginnen. Wird ein
+  Jahr mit Arbeitszeit des falschen Zugangs gelöscht, solange die Akte an ihm hängt, kommen früher gelöschte Stunden des
+  richtigen nicht zurück. Auf einer Instanz, die schon gelöscht hat, bleibt der Stand, wie er ist. Aus einem Monat davor lassen sich keine
+  Überstunden mehr auszahlen, aus jedem späteren schon; eine Auszahlung, die dort noch steht, lässt sich zurücknehmen,
+  und die Stunden kommen aufs Zeitkonto zurück. Die Migration 0206 bringt die Tabelle `time_account_carries`.
+- Wer im Zeitkonto ein früheres Jahr gewählt hat und zu einer Person wechselt, deren Konto erst danach beginnt, kommt
+  über die Jahresauswahl wieder ins laufende Jahr (#1329). Bisher verschwand die Auswahl, und es half nur, den
+  Bildschirm neu zu öffnen.
 - „Einstellungen“, „Steuern“ zeigt das Feld für die Sondervorauszahlung jetzt nach der Liste der Voranmeldungen (#1348).
   Warum: Das Formular rechnete selbst nach und lag in zwei seltenen Fällen daneben. Hat ein Betrieb nur noch Quartale
   und steht für das Jahr trotzdem ein Betrag da, rechnet ihn die letzte Voranmeldung mit Verlängerung an, aber zu

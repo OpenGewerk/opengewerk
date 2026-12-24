@@ -20,6 +20,7 @@ import {
   type TenantId,
 } from '@opengewerk/domain'
 import {
+  type Database,
   databaseCode,
   holdTenantWrites,
   idArray,
@@ -45,6 +46,8 @@ import {
   redactRecords,
 } from './customer-erasure.js'
 import { holdExports } from '../payroll/payroll.js'
+import { accountsToCarry, carryAccounts } from '../time-account/time-account.js'
+import { todayInGermany } from '../today.js'
 import { dueSites, emptySite } from './site-erasure.js'
 import {
   duePeople,
@@ -65,6 +68,9 @@ import {
 /** What the change log calls a deletion under the concept, and its switch. */
 export const erasureReason = 'privacy.erase'
 export const automationReason = 'privacy.automation'
+
+/** Why the time accounts are summed up, also where a deletion does it (#1329). */
+const carryReason = 'time_account.carry'
 
 /** Why somebody who does not lead finishes no deletion of somebody else (#1171). */
 export const finishingLeadersOnly =
@@ -412,6 +418,14 @@ async function eraseCustomers(
   return emptyMails(tx, input, written)
 }
 
+/** What a record of the staff says once it is held for its deletion. */
+interface HeldStaffRecord {
+  readonly dueOn: IsoDate
+  readonly label: string
+  /** Whether records of time go with it (#1329). */
+  readonly takesTime?: boolean
+}
+
 /** One record of the staff that is due (#846), as the list shows it and the deletion takes it. */
 interface StaffRecord {
   readonly deadlineId: string
@@ -427,12 +441,10 @@ interface StaffRecord {
    * Reads the record again in the transaction of the deletion, under the
    * locks it needs, before any line of the protocol: its day and what the
    * protocol calls it, as read now, or null when it is gone or not due any
-   * more. A sickness and a year of a person have one (opengewerk#1033).
+   * more. A sickness and a year of a person have one (opengewerk#1033), and
+   * a year says whether records of time go with it.
    */
-  readonly hold?: (
-    tx: TenantTransaction,
-    waiting: Waiting,
-  ) => Promise<{ readonly dueOn: IsoDate; readonly label: string } | null>
+  readonly hold?: (tx: TenantTransaction, waiting: Waiting) => Promise<HeldStaffRecord | null>
   readonly take: (tx: TenantTransaction) => Promise<StaffTouched[]>
 }
 
@@ -483,7 +495,11 @@ async function staffRecords(
 
           return held === undefined
             ? null
-            : { dueOn: held.dueOn, label: staffYearErasureLabel(year.year) }
+            : {
+                dueOn: held.dueOn,
+                label: staffYearErasureLabel(year.year),
+                takesTime: held.entries.length > 0,
+              }
         },
         take: (inner) => {
           if (held === undefined) {
@@ -602,10 +618,11 @@ async function eraseStaff(
     }
   }
 
-  // And the payroll, for a file (#348): a payout, a handover and one taken back
-  // take this lock before the row of a person, as here, and wait for the
-  // deletion or come first, so that no file goes while one of its payouts waits.
-  if (kind === 'person' && !(await holdExports(tx, waiting))) {
+  // And the payroll (#348): a payout, a handover and one taken back take this
+  // lock before the row of a person, as here, and wait for the deletion or come
+  // first. So no file goes while one of its payouts waits, no payout leaves an
+  // account while it is summed up (#1329), and no two deletions sum it up at once.
+  if (!(await holdExports(tx, waiting))) {
     throw busy()
   }
 
@@ -638,7 +655,7 @@ async function eraseStaff(
   // row before them. Held after a line, a row could wait for a write that
   // waits for the chain, and PostgreSQL would break one of them off. What
   // the line says is what was read here.
-  const read = new Map<StaffRecord, { readonly dueOn: IsoDate; readonly label: string }>()
+  const read = new Map<StaffRecord, HeldStaffRecord>()
 
   for (const record of [...chosen].sort((one, other) =>
     one.recordId.localeCompare(other.recordId),
@@ -655,6 +672,27 @@ async function eraseStaff(
 
       read.set(record, held)
     }
+  }
+
+  // A sickness or a year gone, its days would count as not worked: the time
+  // accounts are summed up before (#1329), and before the first line as well.
+  if (kind !== 'person') {
+    // Only with a year goes time that may have come on top of the sum since.
+    // Summed up anew with a sickness, the change log would say whose it was. And
+    // with a year without time, the sum would leave the access before for nothing.
+    const whose = chosen
+      .filter((record) => read.get(record)?.takesTime === true)
+      .map((record) => record.personId)
+    const { rows } = await tx.execute<{ reason: string | null }>(
+      sql`select current_setting('app.reason', true) as reason`,
+    )
+
+    // In the change log a sum is one, also where the pass left it to the deletion.
+    await tx.execute(sql`select set_config('app.reason', ${carryReason}, true)`)
+    await carryAccounts(tx, input.tenantId, input.today, waiting, whose).catch((error: unknown) => {
+      throw databaseCode(error) === '55P03' ? busy() : error
+    })
+    await tx.execute(sql`select set_config('app.reason', ${rows[0]?.reason ?? ''}, true)`)
   }
 
   const written: Erasure[] = []
@@ -682,10 +720,16 @@ async function eraseStaff(
     const touched = await record.take(tx).catch((error: unknown) => {
       // A record that something written meanwhile still points at
       // (`on delete restrict` answers 23001, `no action` 23503), or one that
-      // came into the year while it went.
+      // came into the year while it went. Nor does the database let a record of
+      // time go (OG001, 0131) whose account left the file meanwhile.
       const code = databaseCode(error)
 
-      if (error instanceof StaffYearChanged || code === '23001' || code === '23503') {
+      if (
+        error instanceof StaffYearChanged ||
+        code === '23001' ||
+        code === '23503' ||
+        (kind === 'staff_year' && code === 'OG001')
+      ) {
         throw new ErasureInterrupted(
           `${erasureKindWords[kind].one}: ein ausgewählter Eintrag hat sich während des Löschens ` +
             'geändert. Gelöscht ist nichts; ob er noch fällig ist, sagt die Liste neu.',
@@ -1197,6 +1241,42 @@ export async function eraseByItself(
 
     throw error
   }
+}
+
+/**
+ * Sums the time accounts of a business up to a new month once it has begun
+ * (#1329), where records of its staff go by themselves or went before. Done
+ * with a deletion alone, the day the accounts are summed up to would move on in
+ * the middle of a month, and say that somebody was sick a year ago. What
+ * somebody works on meanwhile is left for the next pass.
+ */
+export function carryWithTheMonth(
+  database: Database,
+  tenantId: TenantId,
+  now: Date,
+): Promise<boolean> {
+  const today = todayInGermany(now)
+
+  return (
+    database
+      // A reason of its own: nothing is deleted with it.
+      .forTenant({ tenantId, reason: carryReason }, async (tx) => {
+        if (!(await accountsToCarry(tx, today)) || !(await holdExports(tx, 'give up'))) {
+          return false
+        }
+
+        await carryAccounts(tx, tenantId, today, 'give up')
+
+        return true
+      })
+      .catch((error: unknown) => {
+        if (databaseCode(error) === '55P03') {
+          return false
+        }
+
+        throw error
+      })
+  )
 }
 
 /**

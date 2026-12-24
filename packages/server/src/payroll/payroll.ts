@@ -44,6 +44,7 @@ import {
   payrollPeople,
   payrollSettings,
   people,
+  timeAccountCarries,
 } from '../database/schema/index.js'
 import { accountOfFile } from '../time-account/time-account.js'
 import { daysOfMonth, wageMonth, wageVisits } from '../wages/wages.js'
@@ -79,6 +80,8 @@ const monthName = (month: string): string =>
 
 const beforeFirst =
   'Ein späterer Monat ist schon übergeben. Was sich hier noch ändert, erfährt die Lohnabrechnung nicht.'
+
+const germanDay = (on: IsoDate): string => on.split('-').toReversed().join('.')
 
 const longAgo = 'Dieser Monat ist zu lange her. Übergeben wird ab dem Januar des letzten Jahres.'
 
@@ -989,14 +992,16 @@ async function workedOut(tx: TenantTransaction, month: string, today: IsoDate): 
                   },
                 ]
           })
+    // Summed up past the end of the month, where it stood then is not known any more.
     const balance =
-      member.userId === null || account.startsOn === null || account.startsOn > days.to
+      member.userId === null ||
+      account.startsOn === null ||
+      account.startsOn > days.to ||
+      (account.carriedThrough !== null && account.carriedThrough >= days.to)
         ? null
         : account.balanceBeforeMinutes +
           balanceOf(account.days.filter((each) => each.on <= days.to)).balanceMinutes -
-          [...payouts]
-            .filter((each) => each.personId === member.personId && each.month <= days.from)
-            .reduce((sum, each) => sum + each.minutes, 0)
+          account.paidOut.reduce((sum, each) => sum + each.minutes, 0)
 
     if (balance !== null) {
       standsNow.set(member.personId, account.balanceMinutes)
@@ -1429,7 +1434,7 @@ export async function setPayout(
     eq(overtimePayouts.month, days.from),
   )
   const [kept] = await tx
-    .select({ version: overtimePayouts.version })
+    .select({ version: overtimePayouts.version, minutes: overtimePayouts.minutes })
     .from(overtimePayouts)
     .where(ofPerson)
 
@@ -1451,29 +1456,52 @@ export async function setPayout(
     )
   const months = [days.from, ...paid.map((each) => each.month)].toSorted()
   const until = addDays(firstDay(monthAfter((months.at(-1) ?? days.from).slice(0, 7))), -1)
-  const account =
-    person.userId === null
-      ? null
-      : await accountOfFile(
-          tx,
-          {
-            id: person.id,
-            joinedOn: person.joinedOn as IsoDate | null,
-            leftOn: person.leftOn as IsoDate | null,
-          },
-          person.userId,
-          days.from,
-          until,
-          today,
-        )
+  const account = await accountOfFile(
+    tx,
+    {
+      id: person.id,
+      joinedOn: person.joinedOn as IsoDate | null,
+      leftOn: person.leftOn as IsoDate | null,
+    },
+    person.userId,
+    days.from,
+    until,
+    today,
+  )
+
+  // Summed up past the month, the account cannot say what is left of it. What was
+  // paid out of it can only be taken back, and goes back on top of the sum: also
+  // while the file has no access, which it may get again, and while the account
+  // begins only after the sum, where the day of joining may be put right.
+  const [sum] = await tx
+    .select({ through: timeAccountCarries.throughDay })
+    .from(timeAccountCarries)
+    .where(eq(timeAccountCarries.personId, person.id))
+
+  if (sum !== undefined && sum.through >= days.to) {
+    if (minutes !== 0 || kept === undefined || kept.minutes === 0) {
+      throw new PayrollRefused(
+        `Das Zeitkonto ist bis zum ${germanDay(sum.through as IsoDate)} zusammengefasst. Ausgezahlt wird aus einem späteren Monat.`,
+      )
+    }
+
+    await tx.update(overtimePayouts).set({ minutes: 0 }).where(ofPerson)
+    await tx
+      .update(timeAccountCarries)
+      .set({ balanceMinutes: sql`${timeAccountCarries.balanceMinutes} + ${kept.minutes}` })
+      .where(eq(timeAccountCarries.personId, person.id))
+
+    return
+  }
+
   // What may still go at the end of this month, and of each later one something
   // was paid out of already, without what this replaces.
   const left = months.map((each) => {
     const end = addDays(firstDay(monthAfter(each.slice(0, 7))), -1)
 
     return (
-      (account?.balanceBeforeMinutes ?? 0) +
-      balanceOf((account?.days ?? []).filter((day) => day.on <= end)).balanceMinutes -
+      account.balanceBeforeMinutes +
+      balanceOf(account.days.filter((day) => day.on <= end)).balanceMinutes -
       paid
         .filter((other) => other.month > days.from && other.month <= each)
         .reduce((sum, other) => sum + other.minutes, 0)
