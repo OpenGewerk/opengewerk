@@ -2443,8 +2443,13 @@ describe('the time account of somebody records go of (#1329)', () => {
 
   /** Where each account of the business is summed up to. */
   async function carries() {
-    const { rows } = await admin.query<{ person_id: string; through: string; minutes: number }>(
-      `select person_id, through_day::text as through, balance_minutes as minutes
+    const { rows } = await admin.query<{
+      person_id: string
+      through: string
+      minutes: number
+      user_id: string | null
+    }>(
+      `select person_id, through_day::text as through, balance_minutes as minutes, user_id
          from time_account_carries order by person_id`,
     )
 
@@ -2772,6 +2777,63 @@ describe('the time account of somebody records go of (#1329)', () => {
     expect((await standing('kurt')).balanceMinutes).toBe(right.balanceMinutes)
   })
 
+  it('has the time gone with a year again after a month with another access by mistake', async () => {
+    const of = await sickIn(['2025-09', '2025-10', '2025-11'])
+    const summedUpFor = async () =>
+      (await carries()).find((each) => each.person_id === of.file)?.user_id
+
+    await admin.query(
+      `begin; set local app.user_id = 'lena';
+       insert into time_entries (tenant_id, user_id, kind, started_at, ended_at) values
+         ('${north}', 'lena', 'work', '2025-10-14 08:00+02', '2025-10-14 11:00+02'),
+         ('${north}', 'lena', 'work', '2025-11-14 08:00+01', '2025-11-14 12:00+01'); commit;`,
+    )
+
+    const right = await standing('kurt')
+
+    await of.goes('2026-10-12' as IsoDate, '2025-10')
+    await admin.query(
+      `begin; set local session_replication_role = replica;
+       delete from time_entries where user_id = 'kurt' and started_at < '2025-10-01'; commit;`,
+    )
+    await of.signsInAs('lena')
+
+    const wrong = await standing('lena')
+
+    // Three times ten hours of the one, three and four of the other.
+    expect(wrong.balanceMinutes).toBe(right.balanceMinutes - 3 * 600 + 180 + 240)
+    await of.goes('2026-11-12' as IsoDate, '2025-11')
+    expect(await standing('lena')).toMatchObject({
+      balanceMinutes: wrong.balanceMinutes,
+      carriedThrough: '2025-11-30',
+    })
+    await of.signsInAs('kurt')
+    expect((await standing('kurt')).balanceMinutes).toBe(right.balanceMinutes)
+
+    // Not by mistake: a year of the other goes with the file, and the sum is theirs.
+    await of.signsInAs('lena')
+    expect(await summedUpFor()).toBe('kurt')
+    await database.forTenant({ tenantId: north, userId: 'lena' }, (tx) =>
+      carryAccounts(tx, north, '2026-11-12' as IsoDate, 'wait', [of.file]),
+    )
+    expect(await summedUpFor()).toBe('lena')
+    await admin.query(
+      `begin; set local session_replication_role = replica;
+       delete from time_entries where tenant_id = '${north}' and user_id = 'lena'; commit;`,
+    )
+    expect((await standing('lena')).balanceMinutes).toBe(wrong.balanceMinutes)
+  })
+
+  it('is summed up for whoever the file signs in with by now, where all the time before is there', async () => {
+    const of = await sickIn(['2025-10', '2025-11'])
+
+    await of.signsInAs('lena')
+    await of.goes('2026-10-12' as IsoDate, '2025-10')
+    await of.signsInAs('kurt')
+    await of.goes('2026-11-12' as IsoDate, '2025-11')
+    expect((await carries()).find((each) => each.person_id === of.file)?.user_id).toBe('kurt')
+  })
+
   it('is no sum any more where somebody came back after the day it was summed up to', async () => {
     const of = await sickIn(['2025-10'])
 
@@ -2844,6 +2906,30 @@ describe('the time account of somebody records go of (#1329)', () => {
     await byItself('sickness')
     await runDeadlineCycle({ database, now: () => new Date('2026-11-01T01:00:00Z') })
     expect((await carries()).map((each) => each.through)).toEqual(['2025-11-30', '2025-11-30'])
+
+    const { rows } = await admin.query<{ reason: string }>(
+      `select distinct reason from audit_entries
+        where table_name = 'time_account_carries' and record_id in (select id from time_account_carries)`,
+    )
+
+    expect(rows).toEqual([{ reason: 'time_account.carry' }])
+  })
+
+  it('is summed up before the same pass deletes a sickness, also after months without one', async () => {
+    const of = await sickIn(['2025-10', '2025-11'])
+    const sicknesses = () =>
+      count(`select count(*) as n from absences where person_id = '${of.file}'`)
+    // By day: at night nothing is done about what is due.
+    const cycle = (on: string) =>
+      runDeadlineCycle({ database, now: () => new Date(`${on}T11:00:00Z`) })
+
+    await byItself('sickness')
+    await cycle('2026-09-20')
+    expect(await sicknesses()).toBe(2)
+    // The server was off since.
+    await cycle('2026-12-10')
+    expect(await sicknesses()).toBe(0)
+    expect((await carries()).map((each) => each.through)).toEqual(['2025-12-31', '2025-12-31'])
 
     const { rows } = await admin.query<{ reason: string }>(
       `select distinct reason from audit_entries

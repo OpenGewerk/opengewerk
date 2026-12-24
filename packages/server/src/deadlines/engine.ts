@@ -525,10 +525,11 @@ export async function runDeadlinesOf(
   tenantId: TenantId,
   now: Date,
 ): Promise<DeadlineReport> {
+  await carryWithTheMonth(job.database, tenantId, now)
+
   const report = await runFoundationDeadlinesOf(bound(job), tenantId, now)
 
   await finishErasedAccounts(job.database, tenantId)
-  await carryWithTheMonth(job.database, tenantId, now)
   await remindByThemselves(job.database, tenantId, now)
 
   return report
@@ -544,6 +545,20 @@ export async function runDeadlinesOf(
  * not stop the others, and the next cycle tries it again.
  */
 export async function runDeadlineCycle(job: DeadlineJob): Promise<DeadlineReport> {
+  // The time accounts are summed up to the new month (#1329) before anything
+  // is deleted by itself: a deletion would otherwise do so where the server did
+  // not run at the turn of the month, and the change log would say with what.
+  for (const tenantId of await everyTenant(job.database)) {
+    try {
+      await carryWithTheMonth(job.database, tenantId, job.now ? job.now() : new Date())
+    } catch (error) {
+      console.error(
+        `Die Zeitkonten des Betriebs ${tenantId} sind nicht bis zum neuen Monat festgehalten.`,
+        error,
+      )
+    }
+  }
+
   const report = await runFoundationCycle(bound(job))
 
   for (const tenantId of await everyTenant(job.database)) {
@@ -552,16 +567,6 @@ export async function runDeadlineCycle(job: DeadlineJob): Promise<DeadlineReport
     } catch (error) {
       console.error(
         `Die Konten gelöschter Akten des Betriebs ${tenantId} sind nicht bereinigt.`,
-        error,
-      )
-    }
-
-    // The time accounts summed up to the new month (#1329).
-    try {
-      await carryWithTheMonth(job.database, tenantId, job.now ? job.now() : new Date())
-    } catch (error) {
-      console.error(
-        `Die Zeitkonten des Betriebs ${tenantId} sind nicht bis zum neuen Monat festgehalten.`,
         error,
       )
     }

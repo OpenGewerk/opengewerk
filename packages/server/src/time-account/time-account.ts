@@ -79,11 +79,14 @@ export async function accountOf(
   to: IsoDate,
   today: IsoDate,
 ): Promise<TimeAccountView> {
-  const {
-    entriesUntil: _,
-    workedBeforeMinutes: __,
-    ...account
-  } = await accountOfFile(tx, await personOfUser(tx, userId), userId, from, to, today)
+  const { summing: _, ...account } = await accountOfFile(
+    tx,
+    await personOfUser(tx, userId),
+    userId,
+    from,
+    to,
+    today,
+  )
   const { carriedThrough } = account
 
   // Of a day summed up nothing is told: one with hours agreed and none
@@ -115,10 +118,15 @@ export async function accountOfFile(
   today: IsoDate,
 ): Promise<
   TimeAccountView & {
-    /** The change number of the youngest record of time this account has. */
-    readonly entriesUntil: number | null
-    /** What was worked in `balanceBeforeMinutes`, by whoever signs in with this account. */
-    readonly workedBeforeMinutes: number
+    /** What a sum of `balanceBeforeMinutes` keeps beside it. */
+    readonly summing: {
+      /** The change number of the youngest record of time this account has. */
+      readonly entriesUntil: number | null
+      /** What was worked in it, by whoever signs in with this account. */
+      readonly workedMinutes: number
+      /** Whether the sum there is holds time of this account that is recorded nowhere any more. */
+      readonly holdsWhatIsGone: boolean
+    }
   }
 > {
   const times = person === null ? [] : ((await timesOf(tx, [person.id])).get(person.id) ?? [])
@@ -208,10 +216,10 @@ export async function accountOfFile(
       0,
     )
   const inSum = carry !== undefined && carry.userId === userId ? carry : undefined
-  const carriedWorked =
-    (inSum?.worked ?? 0) +
-    summedUp(entries) -
-    summedUp(entries.filter((entry) => entry.sequence <= (inSum?.entriesUntil ?? -1)))
+  const stillRecorded = summedUp(
+    entries.filter((entry) => entry.sequence <= (inSum?.entriesUntil ?? -1)),
+  )
+  const carriedWorked = (inSum?.worked ?? 0) + summedUp(entries) - stillRecorded
   const carried = carry === undefined ? 0 : carry.minutes - carry.worked + carriedWorked
 
   // Paid out of a month, overtime leaves the account at its end (#348).
@@ -237,13 +245,21 @@ export async function accountOfFile(
 
   return {
     hasFile: person !== null,
-    entriesUntil: entries.length === 0 ? null : Math.max(...entries.map((entry) => entry.sequence)),
+    summing: {
+      // Not by `Math.max` of all of them, which takes only so many.
+      entriesUntil: entries.reduce<number | null>(
+        (youngest, { sequence }) =>
+          youngest === null || sequence > youngest ? sequence : youngest,
+        null,
+      ),
+      workedMinutes: carriedWorked + before.workedMinutes,
+      holdsWhatIsGone: inSum !== undefined && inSum.worked !== stillRecorded,
+    },
     startsOn,
     countedUntil: until,
     carriedThrough,
     state: setting?.state ?? null,
     balanceBeforeMinutes: carried + before.balanceMinutes - paidOut((on) => on < from),
-    workedBeforeMinutes: carriedWorked + before.workedMinutes,
     balanceMinutes: carried + balanceOf(days).balanceMinutes - paidOut(() => true),
     paidOut: payouts
       .filter((each) => each.leftOn >= from && each.leftOn <= to)
@@ -297,7 +313,10 @@ export async function accountsToCarry(tx: TenantTransaction, today: IsoDate): Pr
  * once for that day, it costs a look; whose time goes is summed up again, for
  * what was recorded since or by another account. The time of a file without an
  * account goes on being that of the one it had: should it get it back, it is
- * all there. The files are held first, each in the
+ * all there. So does the sum of a file that has another one by now, as long as
+ * it holds time of the one before that is recorded nowhere any more; only a
+ * year of the new one going with the file makes the sum its own. The files are
+ * held first, each in the
  * order of their keys: a row that names one waits for the deletion of a file,
  * and would otherwise do so with the counter of the business in hand, which
  * the first sum written takes: they are all worked out before it. The lock
@@ -316,7 +335,8 @@ export async function carryAccounts(
   const missing = tx
     .select({
       id: people.id,
-      userId: sql<string | null>`coalesce(${people.userId}, ${timeAccountCarries.userId})`,
+      userId: people.userId,
+      summedUpFor: timeAccountCarries.userId,
       joinedOn: people.joinedOn,
       leftOn: people.leftOn,
     })
@@ -337,18 +357,30 @@ export async function carryAccounts(
   }[] = []
 
   for (const file of await missing) {
-    const account = await accountOfFile(
-      tx,
-      {
-        id: file.id,
-        joinedOn: file.joinedOn as IsoDate | null,
-        leftOn: file.leftOn as IsoDate | null,
-      },
-      file.userId,
-      addDays(through, 1),
-      addDays(through, 1),
-      today,
-    )
+    const accountWith = (userId: string | null) =>
+      accountOfFile(
+        tx,
+        {
+          id: file.id,
+          joinedOn: file.joinedOn as IsoDate | null,
+          leftOn: file.leftOn as IsoDate | null,
+        },
+        userId,
+        addDays(through, 1),
+        addDays(through, 1),
+        today,
+      )
+    let userId = file.userId ?? file.summedUpFor
+    let account = await accountWith(userId)
+
+    if (file.summedUpFor !== null && file.summedUpFor !== userId && !whose.includes(file.id)) {
+      const before = await accountWith(file.summedUpFor)
+
+      if (before.summing.holdsWhatIsGone) {
+        userId = file.summedUpFor
+        account = before
+      }
+    }
 
     if (account.startsOn !== null && account.startsOn <= through) {
       sums.push({
@@ -356,9 +388,9 @@ export async function carryAccounts(
         sum: {
           throughDay: through,
           balanceMinutes: account.balanceBeforeMinutes,
-          workedMinutes: account.workedBeforeMinutes,
-          userId: file.userId,
-          entriesUntil: account.entriesUntil,
+          workedMinutes: account.summing.workedMinutes,
+          userId,
+          entriesUntil: account.summing.entriesUntil,
         },
       })
     }

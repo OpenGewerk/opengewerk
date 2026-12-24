@@ -507,10 +507,11 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   des Betriebs steht, und zählt von dort weiter. Weil das für alle am selben Tag geschieht, ist nicht zu sehen, wer
   krank war. Danach, und wo Krankheiten oder Jahre von selbst gelöscht werden, geht der Stand mit jedem neuen Monat
   weiter, auch ohne eine Löschung: Sonst verriete der Zeitpunkt, dass vor einem Jahr jemand krank war. Verliert eine
-  Akte zwischendurch ihren Zugang, stimmt ihr Konto wieder, sobald sie ihn zurückhat. Die Tage davor zählen nicht mehr
-  einzeln; eine spät nachgetragene oder berichtigte Arbeitszeit zählt trotzdem. Auf einer Instanz, die schon gelöscht hat, bleibt der Stand, wie er ist. Aus einem Monat davor
-  lassen sich keine Überstunden mehr auszahlen, aus jedem späteren schon; eine Auszahlung, die dort noch steht, lässt
-  sich zurücknehmen, und die Stunden kommen aufs Zeitkonto zurück. Die Migration 0206 bringt die Tabelle
+  Akte zwischendurch ihren Zugang oder hängt sie an einem falschen, stimmt ihr Konto wieder, sobald sie ihren
+  zurückhat. Die Tage davor zählen nicht mehr einzeln; eine spät nachgetragene oder berichtigte Arbeitszeit zählt
+  trotzdem. Auf einer Instanz, die schon gelöscht hat, bleibt der Stand, wie er ist. Aus einem Monat davor lassen sich
+  keine Überstunden mehr auszahlen, aus jedem späteren schon; eine Auszahlung, die dort noch steht, lässt sich
+  zurücknehmen, und die Stunden kommen aufs Zeitkonto zurück. Die Migration 0206 bringt die Tabelle
   `time_account_carries`.
 - Wer im Zeitkonto ein früheres Jahr gewählt hat und zu einer Person wechselt, deren Konto erst danach beginnt, kommt
   über die Jahresauswahl wieder ins laufende Jahr (#1329). Bisher verschwand die Auswahl, und es half nur, den

@@ -1471,11 +1471,17 @@ export async function setPayout(
 
   // Summed up past the month, the account cannot say what is left of it. What was
   // paid out of it can only be taken back, and goes back on top of the sum: also
-  // while the file has no access, which it may get again.
-  if (account.carriedThrough !== null && account.carriedThrough >= days.to) {
+  // while the file has no access, which it may get again, and while the account
+  // begins only after the sum, where the day of joining may be put right.
+  const [sum] = await tx
+    .select({ through: timeAccountCarries.throughDay })
+    .from(timeAccountCarries)
+    .where(eq(timeAccountCarries.personId, person.id))
+
+  if (sum !== undefined && sum.through >= days.to) {
     if (minutes !== 0 || kept === undefined || kept.minutes === 0) {
       throw new PayrollRefused(
-        `Das Zeitkonto ist bis zum ${germanDay(account.carriedThrough)} zusammengefasst. Ausgezahlt wird aus einem späteren Monat.`,
+        `Das Zeitkonto ist bis zum ${germanDay(sum.through as IsoDate)} zusammengefasst. Ausgezahlt wird aus einem späteren Monat.`,
       )
     }
 
