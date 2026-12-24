@@ -2021,6 +2021,20 @@ grep -qx "Sicherung: $streamed" "$work/out"
 grep -q '^pg_restore ' "$CALLS"
 check 'Verzeichnis: Name und Prüfsumme der Sicherung auf der Instanz, das Rückspielen nimmt sie'
 
+# A key pair from before age 1.4, which makes another kind by itself since: an
+# installation that has one keeps it, and its backups go on as before.
+"$real_age-keygen" -pq=false -o "$work/classic.txt" 2> /dev/null
+grep -q '^AGE-SECRET-KEY-1' "$work/classic.txt"
+grep -q '^AGE-SECRET-KEY-PQ-1' "$work/key.txt"
+classic=$("$real_age-keygen" -y "$work/classic.txt")
+taken env POSTGRES_DB=opengewerk BACKUP_KEEP=0 BACKUP_PREFIX=classic BACKUP_AGE_RECIPIENT="$classic" \
+  sh "$work/bin/backup.sh"
+taken env POSTGRES_DB=opengewerk BACKUP_PREFIX=classic BACKUP_AGE_RECIPIENT="$classic" \
+  BACKUP_AGE_IDENTITY="$work/classic.txt" sh "$work/bin/restore.sh" latest
+grep -q '^Sicherung: classic-.*\.tar\.gz\.age$' "$work/out"
+grep -q '^pg_restore ' "$CALLS"
+check 'Schlüssel: ein Paar von vor age 1.4 verschlüsselt und öffnet Sicherungen weiter'
+
 # The checksum in the record is the one of the bytes this backup wrote, taken
 # on their way to the target, and never read back from there. Here the hidden
 # file on the target is replaced after the writing and before the record, by

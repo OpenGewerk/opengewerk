@@ -410,9 +410,10 @@ names_of() {
 # its last word: a file named "./Import ./ab/cd/<hash>" is not that hash. Cut
 # from the line as it is, column by column, and not by setting the columns,
 # which would build the line anew and take a blank at the end of the name.
-tar --list --verbose --file "${work}/storage.tar" |
-	awk '$1 ~ /^-/ { name = $0; for (i = 1; i <= 5; i++) sub(/^[^ ]+ +/, "", name); print name }' \
-		>"${work}/storage.names"
+tar --list --verbose --file "${work}/storage.tar" >"${work}/storage.listing"
+tar --list --file "${work}/storage.tar" >"${work}/storage.entries"
+awk '$1 ~ /^-/ { name = $0; for (i = 1; i <= 5; i++) sub(/^[^ ]+ +/, "", name); print name }' \
+	"${work}/storage.listing" >"${work}/storage.names"
 # Every entry of the first part on a line of its own: a name with a line
 # break could let a part of it pass for an entry in the listing above. tar
 # lists every name of the first part starting with "./", so a line that does
@@ -420,8 +421,14 @@ tar --list --verbose --file "${work}/storage.tar" |
 # entry there, which starts with the type of a file. The store never makes
 # such a name; the backup stops instead of guessing. A rest that starts with
 # "./" passes for no entry in the listing (no type in front), so it is let be.
-odd_lines=$(tar --list --file "${work}/storage.tar" | grep -cv '^\./' || true)
-if [ "$odd_lines" != 0 ]; then
+#
+# From BusyBox 1.38 on the names alone come with a ? for the line break, one
+# line for each entry, while the listing above still breaks the line. There a
+# rest that passes for an entry makes more lines with a type than there are
+# entries.
+odd_lines=$(grep -cv '^\./' "${work}/storage.entries" || true)
+typed_lines=$(grep -c '^[-d]' "${work}/storage.listing" || true)
+if [ "$odd_lines" != 0 ] || [ "$typed_lines" -gt "$(wc -l <"${work}/storage.entries")" ]; then
 	echo "  Im Dateispeicher steht ein Name über mehrere Zeilen, den der Speicher nie anlegt;" >&2
 	echo "  die Sicherung bricht ab." >&2
 	exit 1
@@ -431,7 +438,7 @@ fi
 # only in the verbose listing, where a line break in it could pass for an
 # entry as well. A line there that starts with neither the type of a file or
 # a folder nor with "./" (the rest of a name, see above) stops the backup.
-odd_kinds=$(tar --list --verbose --file "${work}/storage.tar" | grep -Ecv '^([-d]|\./)' || true)
+odd_kinds=$(grep -Ecv '^([-d]|\./)' "${work}/storage.listing" || true)
 if [ "$odd_kinds" != 0 ]; then
 	echo "  Im Dateispeicher liegt etwas, das weder Datei noch Ordner ist, etwa ein Link;" >&2
 	echo "  der Speicher legt so etwas nie an, die Sicherung bricht ab." >&2

@@ -443,6 +443,13 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   Abbild von 18 für den Umzug älterer Installationen ist ebenso angehoben. Warum: Beide stehen jetzt auf Alpine 3.25,
   mit den Korrekturen von OpenSSL und den übrigen Bibliotheken. An der Datenbank selbst ändert sich nichts, auch die
   Sortierung bleibt, und es ist nichts neu aufzubauen.
+- Neue Schlüssel für die Sicherung erzeugt age 1.4 in einer Form, die auch einem künftigen Quantencomputer standhalten
+  soll (#1390). Der öffentliche Schlüssel ist dadurch rund 2.000 Zeichen lang. Bestehende Schlüssel gelten weiter, bei
+  jeder Sicherung mit ihnen steht aber eine Warnung von age im Protokoll. Wie man umsteigt, steht in `docs/betrieb.md`
+  unter „Verschlüsselung und Aufbewahrung“. Warum: age kommt mit dem neuen Abbild und hat seine Vorgabe geändert.
+- Die Sicherung erkennt einen Dateinamen über mehrere Zeilen im Dateispeicher auch mit BusyBox 1.38 (#1390). Warum:
+  Dessen `tar` zeigt den Zeilenumbruch in einer seiner beiden Listen als Fragezeichen. Ohne die Anpassung hätte ein
+  solcher Name eine andere Datei als schon gesichert ausgeben können.
 - Der Dienst für Aktualisierungen prüft die Signaturen mit cosign 3.1.7 und spricht mit Docker über die CLI 29.10.2
   (#1391, #1392). Warum: Er ist der einzige Teil des Stapels mit Rechten auf dem Host. Die neue CLI bringt
   Sicherheitskorrekturen in der Laufzeit von Go und in den Bibliotheken für das Netz mit, und cosign kommt mit den
