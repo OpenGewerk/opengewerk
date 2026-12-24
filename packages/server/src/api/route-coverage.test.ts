@@ -226,14 +226,14 @@ describe('every route', () => {
   /**
    * The templates for a reverse proxy let 2 MB through and more only at the
    * paths they name, so a route that takes a file and is not named there gets
-   * a 413 without a sentence for whatever is larger (#1155, #1385). The logo
-   * of the letterhead comes as a picture and stays below.
+   * a 413 without a sentence for whatever is larger (#1155, #1385). Only the
+   * logo of the letterhead stays below, which alone comes as a picture.
    */
   it('that takes a file is let through by both templates for a proxy, beyond their 2 MB', () => {
     const template = (name: string) =>
       readFileSync(new URL(`../../../../docker/proxy/${name}`, import.meta.url), 'utf8')
     const paths = routesOf(controllers)
-      .filter((route) => route.takes.includes('application/octet-stream'))
+      .filter((route) => route.takes.some((type) => !type.startsWith('image/')))
       .map((route) =>
         route.name
           .replace(/^\w+ /, '')
