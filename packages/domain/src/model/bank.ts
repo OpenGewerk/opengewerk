@@ -147,8 +147,6 @@ export type BankProposal =
       readonly text: string
       /** The line of the cash book it settles, which no other transaction does then. */
       readonly cashEntryId?: string
-      /** That line, where it is what the proposal goes by. */
-      readonly cashLine?: Pick<CashOnTheWay, 'number' | 'on'>
       readonly reason: string
       readonly exact: boolean
     }
@@ -1287,7 +1285,6 @@ export function bankProposals(
         account: known.transitAccount,
         text: inflow ? 'Einzahlung aus der Kasse' : 'Abhebung für die Kasse',
         cashEntryId: line.id,
-        cashLine: { number: line.number, on: line.on },
         reason: `Kassenbuch Nr. ${String(line.number)}, Betrag und Tag passen${exact ? '' : `, ${amongSeveral}`}`,
         exact,
       })

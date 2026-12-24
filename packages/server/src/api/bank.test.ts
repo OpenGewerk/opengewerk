@@ -105,6 +105,7 @@ interface Row {
   ignored: boolean
   links: { id: string; kind: string; amountCents: number; label: string; made: boolean }[]
   proposals: BankProposal[]
+  cashLines: { id: string; number: number; on: string; amountCents: number }[]
 }
 
 async function bank(show: 'open' | 'all' = 'all', who = bookkeeping, page = 0) {
@@ -1759,7 +1760,7 @@ describe('money that went out', () => {
 
     const [last] = await proposed('Hand zwei')
 
-    expect(last).toMatchObject({ cashLine: { on: '2026-11-24' } })
+    expect(last).toMatchObject({ cashEntryId: expect.any(String) as unknown })
     // By hand it is settled as well, where somebody says so.
     await call('post', `/bank/transactions/${(await about('Hand eins')).id}/booking`, 204, {
       account: '1360',
@@ -1907,9 +1908,46 @@ describe('money that went out', () => {
       kind: 'entry',
       ids: [rows[0]?.id],
     })
-    expect((await about('Bargeld vom Vortag')).proposals).toMatchObject([
-      { kind: 'account', cashLine: { on: '2026-11-24' } },
+    const left = await about('Bargeld vom Vortag')
+
+    expect(left.cashLines).toMatchObject([{ on: '2026-11-24', amountCents: 6_600 }])
+    expect(left.proposals).toMatchObject([{ kind: 'account', cashEntryId: left.cashLines[0]?.id }])
+  })
+
+  it('offers a line of the cash book for what is left of a transaction as well', async () => {
+    const bill = await approved('RG-40509', 5_000)
+    const { id: line } = await call(
+      'post',
+      '/cash-book',
+      201,
+      { kind: 'from_bank', on: '2026-11-24', amountCents: 4_050, text: 'Wechselgeld' },
+      owner,
+    )
+
+    await send([
+      { on: '2026-11-24', cents: -10_000, purpose: 'Rechnung und Bargeld' },
+      { on: '2026-11-24', cents: -4_050, purpose: 'Bargeld allein' },
     ])
+
+    const lines = async (text: string) => (await about(text)).cashLines.map((each) => each.id)
+    const { id } = await about('Rechnung und Bargeld')
+
+    expect([await lines('Rechnung und Bargeld'), await lines('Bargeld allein')]).toEqual([
+      [],
+      [line],
+    ])
+    await call('post', `/bank/transactions/${id}/payables`, 204, {
+      payments: [{ invoiceId: bill, amountCents: 5_950 }],
+    })
+    expect(await about('Rechnung und Bargeld')).toMatchObject({ proposals: [], openCents: -4_050 })
+    expect(await lines('Rechnung und Bargeld')).toEqual([line])
+    await call('post', `/bank/transactions/${id}/booking`, 204, {
+      account: '1360',
+      text: 'Wechselgeld',
+      cashEntryId: line,
+      openCents: -4_050,
+    })
+    expect([await lines('Rechnung und Bargeld'), await lines('Bargeld allein')]).toEqual([[], []])
   })
 
   it('says where the line of the cash book it settles was reversed since', async () => {

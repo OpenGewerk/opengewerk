@@ -2289,7 +2289,6 @@ describe('what is booked already', () => {
         account: '1360',
         text: 'Einzahlung aus der Kasse',
         cashEntryId: 'k-12',
-        cashLine: { number: 12, on: '2026-11-19' },
         reason: 'Kassenbuch Nr. 12, Betrag und Tag passen',
         exact: true,
       },
@@ -2318,7 +2317,7 @@ describe('what is booked already', () => {
     const settles = (known: Partial<typeof nothing>) =>
       bankProposals(came(50_000, 'SB-Einzahlung'), { ...nothing, cash, ...known } as never).flatMap(
         (each) =>
-          each.kind === 'account' && each.cashLine === undefined
+          each.kind === 'account' && each.reason.startsWith('Regel')
             ? [[each.cashEntryId, each.reason, each.exact]]
             : each.kind === 'recorded'
               ? [[each.recorded.cashEntryId, each.reason, each.exact]]

@@ -51,6 +51,7 @@ const row = (change: Partial<BankTransactionRow> = {}): BankTransactionRow => ({
   openCents: 116_620,
   links: [],
   proposals: [invoice],
+  cashLines: [],
   ...change,
 })
 
@@ -62,6 +63,7 @@ const view = (transactions: readonly BankTransactionRow[], change: Partial<BankV
   rules: [],
   chart: 'skr03' as const,
   chargesAccount: '4970',
+  transitAccount: '1360',
   scanned: true,
   ...change,
 })
@@ -292,32 +294,16 @@ describe('by hand', () => {
   })
 
   it('a transaction in transit says which line of the cash book it settles, or none', async () => {
-    const line = (number: number, on: string): BankProposal => ({
-      kind: 'account',
-      account: '1360',
-      text: 'Einzahlung aus der Kasse',
-      cashEntryId: `k-${String(number)}`,
-      cashLine: { number, on: on as never },
-      reason: `Kassenbuch Nr. ${String(number)}, Betrag und Tag passen`,
-      exact: false,
-    })
-
+    // Also of one booked in part, which has no proposal any more.
     answers.set(
       '/bank?show=open&page=0',
       view([
         row({
-          proposals: [
-            line(12, '2026-11-19'),
-            line(9, '2026-11-17'),
-            // A rule names the same line, which is offered once all the same.
-            {
-              kind: 'account',
-              account: '1360',
-              text: 'Bargeld',
-              cashEntryId: 'k-12',
-              reason: 'Regel „SB“, Kassenbuch Nr. 12',
-              exact: false,
-            },
+          openCents: 50_000,
+          proposals: [],
+          cashLines: [
+            { id: 'k-12', number: 12, on: '2026-11-19' as never, amountCents: 50_000 },
+            { id: 'k-9', number: 9, on: '2026-11-17' as never, amountCents: 50_000 },
           ],
         }),
       ]),

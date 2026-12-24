@@ -1,4 +1,4 @@
-import type { BankProposal, BankRule, Chart, IsoDate } from '@opengewerk/domain'
+import type { BankProposal, BankRule, CashOnTheWay, Chart, IsoDate } from '@opengewerk/domain'
 import { request } from '@opengewerk/platform-web/sync'
 
 /** The bank account against the books (#333), as the server keeps it. */
@@ -25,6 +25,8 @@ export interface BankTransactionRow {
   readonly openCents: number
   readonly links: readonly BankLink[]
   readonly proposals: readonly BankProposal[]
+  /** The lines of the cash book a booking in transit may settle, the nearest first. */
+  readonly cashLines: readonly CashOnTheWay[]
 }
 
 export interface BankView {
@@ -39,6 +41,7 @@ export interface BankView {
   readonly rules: readonly BankRule[]
   readonly chart: Chart | null
   readonly chargesAccount: string | null
+  readonly transitAccount: string | null
   /** Whether a statement is checked for viruses on this instance (#340). */
   readonly scanned: boolean
 }

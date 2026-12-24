@@ -251,6 +251,8 @@ export interface BankTransactionView {
   readonly openCents: number
   readonly links: readonly BankLinkView[]
   readonly proposals: readonly BankProposal[]
+  /** The lines of the cash book a booking in transit may settle with what is open, the nearest first. */
+  readonly cashLines: readonly CashOnTheWay[]
 }
 
 export interface BankView {
@@ -267,6 +269,8 @@ export interface BankView {
   readonly chart: Chart | null
   /** Where its chart has the charges of the bank, which are booked by hand. */
   readonly chargesAccount: string | null
+  /** Where it has the money in transit, which the cash book leaves there. */
+  readonly transitAccount: string | null
 }
 
 const hiddenName = 'gesperrter oder gelöschter Kunde'
@@ -667,6 +671,12 @@ export async function bankView(
     ignored ? 0 : amountCents - Number(booked)
   // Booked in part, somebody is at it by hand: what is left fits no proposal.
   const isToPropose = (row: (typeof rows)[number]) => openOf(row) !== 0 && !links.has(row.id)
+  // Also for what is left of a transaction booked in part, which no proposal is made for.
+  const cash =
+    chart === null || oldest === undefined || !rows.some((row) => openOf(row) !== 0)
+      ? []
+      : await cashSince(tx, addDays(oldest, -10))
+  const transitAccount = chart === null ? null : accountFor(chart, 'transit', today).number
   const known =
     chart === null || oldest === undefined || !rows.some(isToPropose)
       ? null
@@ -691,9 +701,9 @@ export async function bankView(
             tx,
             rows.map((row) => row.purpose),
           ),
-          cash: await cashSince(tx, addDays(oldest, -10)),
+          cash,
           rules,
-          transitAccount: accountFor(chart, 'transit', today).number,
+          transitAccount,
         }
 
   return {
@@ -706,6 +716,7 @@ export async function bankView(
     rules,
     chart,
     chargesAccount: chart === null ? null : accountFor(chart, 'bank_charges', today).number,
+    transitAccount,
     transactions: rows.map((each) => {
       const { booked: _, ofSomebody, wasHidden, ...row } = each
       const own = (links.get(row.id) ?? []).map((link) => {
@@ -728,6 +739,10 @@ export async function bankView(
         bookedOn: row.bookedOn as IsoDate,
         openCents,
         links: own,
+        cashLines:
+          openCents === 0
+            ? []
+            : cashFor({ bookedOn: row.bookedOn as IsoDate, amountCents: openCents }, cash),
         proposals:
           known === null || !isToPropose(each)
             ? []

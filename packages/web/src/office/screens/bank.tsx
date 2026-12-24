@@ -268,6 +268,7 @@ export function BankScreen() {
                       suppliers: mayPay && readsSuppliers,
                     }}
                     chargesAccount={view.chargesAccount}
+                    transitAccount={view.transitAccount}
                     onRefused={(refusal) => {
                       setRefused(
                         refusal === null
@@ -368,6 +369,7 @@ function Transaction({
   mayBook,
   mayPay,
   chargesAccount,
+  transitAccount,
   onRefused,
 }: {
   readonly row: BankTransactionRow
@@ -375,6 +377,7 @@ function Transaction({
   readonly mayBook: boolean
   readonly mayPay: MayPay
   readonly chargesAccount: string | null
+  readonly transitAccount: string | null
   readonly onRefused: (refusal: string | null) => void
 }) {
   const { problem, setProblem, busy, change } = useBankChange(onRefused)
@@ -502,6 +505,7 @@ function Transaction({
           what={what}
           mayPay={mayPay}
           chargesAccount={chargesAccount}
+          transitAccount={transitAccount}
           onRefused={say}
           onClose={() => {
             setByHand(false)
@@ -519,6 +523,7 @@ function ByHand({
   what,
   mayPay,
   chargesAccount,
+  transitAccount,
   onRefused,
   onClose,
 }: {
@@ -526,6 +531,7 @@ function ByHand({
   readonly what: string
   readonly mayPay: MayPay
   readonly chargesAccount: string | null
+  readonly transitAccount: string | null
   readonly onRefused: (refusal: string | null) => void
   readonly onClose: () => void
 }) {
@@ -540,16 +546,13 @@ function ByHand({
   const [contains, setContains] = useState(row.partnerName ?? '')
   // As long as nobody chose: the first that fits, and '' for none of them.
   const [cashLine, setCashLine] = useState<string | null>(null)
-  const cashLines = row.proposals.flatMap((each) =>
-    each.kind === 'account' && each.cashLine !== undefined && each.account === account.trim()
-      ? [
-          {
-            value: each.cashEntryId ?? '',
-            label: `Nr. ${String(each.cashLine.number)} vom ${date(each.cashLine.on)}`,
-          },
-        ]
-      : [],
-  )
+  const cashLines =
+    account.trim() === transitAccount
+      ? row.cashLines.map(({ id, number, on }) => ({
+          value: id,
+          label: `Nr. ${String(number)} vom ${date(on)}`,
+        }))
+      : []
   const settled =
     cashLine === '' || cashLines.some(({ value }) => value === cashLine)
       ? cashLine
