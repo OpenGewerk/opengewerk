@@ -1497,6 +1497,9 @@ describe('the hours', () => {
 
     expect(joined.unfiled).toEqual([{ name: 'Jonas Monteur', minutes: 480 }])
     expect(short(joined.person?.lines)).toEqual([['work', null, 480, 0]])
+    // Also once the month went out: only what is of a deleted file is out with it.
+    await of.out('2026-10')
+    expect((await of.month('2026-10')).unfiled).toEqual(joined.unfiled)
   })
 
   it('of a file deleted since are named only where the month went out without it', async () => {
@@ -1557,6 +1560,26 @@ describe('the hours', () => {
     // Of one that goes on after it, what goes on.
     await of.worked('2026-10-06 15:00', '2026-10-06 18:00')
     expect((await of.month('2026-10')).unfiled).toEqual([{ name: 'Jonas Monteur', minutes: 120 }])
+  })
+
+  it('of a file deleted since lie in a night that went out with the month it began in', async () => {
+    const [before, after] = [await business(), await business()]
+
+    // October went out, and with it the night into November, which did not.
+    await before.worked('2026-10-31 20:00', '2026-11-01 04:00')
+    await before.out('2026-10')
+    await before.fileGone()
+    await before.worked('2026-11-01 01:00', '2026-11-01 03:00')
+    expect((await before.month('2026-11')).unfiled).toEqual([])
+
+    // The night into October is of September, which never did.
+    await after.worked('2026-09-30 20:00', '2026-10-01 04:00')
+    await after.out('2026-10')
+    await after.fileGone()
+    await after.worked('2026-10-01 01:00', '2026-10-01 03:00')
+    expect((await after.month('2026-10')).unfiled).toEqual([
+      { name: 'Jonas Monteur', minutes: 120 },
+    ])
   })
 
   it('that come while a month goes out are read, or named once the file is deleted', async () => {

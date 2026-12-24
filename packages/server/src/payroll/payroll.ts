@@ -702,7 +702,7 @@ async function timeWithoutFile(
                     where p.tenant_id = t.tenant_id and p.user_id = t.user_id and p.deleted_at is not null
                       and exists (select 1 from payroll_lines l
                                    where l.tenant_id = p.tenant_id and l.person_id = p.id
-                                     and l.for_month = ${days.from})
+                                     and l.for_month = date_trunc('month', t.started_at at time zone 'Europe/Berlin')::date)
                       and exists (select 1 from payroll_lines l
                                    where l.tenant_id = p.tenant_id and l.person_id = p.id
                                      and l.change_sequence > (
