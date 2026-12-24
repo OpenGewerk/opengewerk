@@ -664,7 +664,9 @@ async function eraseStaff(
   // A sickness or a year gone, its days would count as not worked: the time
   // accounts are summed up before (#1329), and before the first line as well.
   if (kind !== 'person') {
-    const whose = chosen.map((record) => record.personId)
+    // Only with a year goes time that may have come on top of the sum since.
+    // Summed up anew with a sickness, the change log would say whose it was.
+    const whose = kind === 'staff_year' ? chosen.map((record) => record.personId) : []
 
     await carryAccounts(tx, input.tenantId, input.today, waiting, whose).catch((error: unknown) => {
       throw databaseCode(error) === '55P03' ? busy() : error
@@ -1233,23 +1235,26 @@ export function carryWithTheMonth(
 ): Promise<boolean> {
   const today = todayInGermany(now)
 
-  return database
-    .forTenant({ tenantId, reason: erasureReason }, async (tx) => {
-      if (!(await accountsToCarry(tx, today)) || !(await holdExports(tx, 'give up'))) {
-        return false
-      }
+  return (
+    database
+      // A reason of its own: nothing is deleted with it.
+      .forTenant({ tenantId, reason: 'time_account.carry' }, async (tx) => {
+        if (!(await accountsToCarry(tx, today)) || !(await holdExports(tx, 'give up'))) {
+          return false
+        }
 
-      await carryAccounts(tx, tenantId, today, 'give up')
+        await carryAccounts(tx, tenantId, today, 'give up')
 
-      return true
-    })
-    .catch((error: unknown) => {
-      if (databaseCode(error) === '55P03') {
-        return false
-      }
+        return true
+      })
+      .catch((error: unknown) => {
+        if (databaseCode(error) === '55P03') {
+          return false
+        }
 
-      throw error
-    })
+        throw error
+      })
+  )
 }
 
 /**
