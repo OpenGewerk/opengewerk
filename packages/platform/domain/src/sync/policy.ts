@@ -30,10 +30,11 @@ export interface SyncPolicy {
     readonly values: readonly SyncValue[]
     /**
      * What somebody confirms by leaving that state, as with a signature. The
-     * change that leaves it says these fields as well, also where it changes
-     * none of them (opengewerk#1366): one that somebody else changed meanwhile
-     * then holds the whole change back, and what was confirmed never stands
-     * over a value nobody saw.
+     * device says these fields along with the change that leaves it, also
+     * where it changes none of them (opengewerk#1366): one that somebody else
+     * changed meanwhile then holds the whole change back like any other that
+     * collides. The server asks for none of them: a device of an older version
+     * does not say them, and its change goes by what it did say.
      */
     readonly confirms?: readonly string[]
   }

@@ -668,6 +668,44 @@ describe('a test protocol on site (#79)', () => {
     expect(await screen.findByText('Messen, Stromkreis 2 von 2')).toBeTruthy()
   })
 
+  it('keeps a value that is no figure yet, and says what the office entered there', async () => {
+    const user = userEvent.setup()
+    const { client } = await mount('/auftraege/j-1')
+
+    await start(user)
+    await user.click(row('Messen'))
+
+    const input = await screen.findByLabelText<HTMLInputElement>('Isolationswiderstand Riso in MΩ')
+
+    await user.type(input, 'x')
+    await client.synchronise()
+
+    const [record] = client.list('form_records')
+    const answers = readFormValues(record?.['values']) ?? {}
+
+    server.put('form_records', {
+      ...record,
+      version: Number(record?.['version']) + 1,
+      values: JSON.stringify({
+        ...answers,
+        circuits: (answers['circuits'] as readonly GroupBlock[]).map((block, index) =>
+          index === 0 ? { ...block, values: { insulation_resistance: 550_000 } } : block,
+        ),
+      }),
+    } as RecordState)
+    await act(() => client.synchronise())
+
+    expect(input.value).toBe('x')
+    expect(screen.getByText('Eine Zahl, etwa 0,85. Inzwischen ist eingetragen: 550.')).toBeTruthy()
+
+    // It belongs to this circuit and not to the next one.
+    await user.click(screen.getByRole('button', { name: 'Weiter zu F2' }))
+    await screen.findByText('Messen, Stromkreis 2 von 2')
+    expect(screen.getByLabelText<HTMLInputElement>('Isolationswiderstand Riso in MΩ').value).toBe(
+      '',
+    )
+  })
+
   it('takes what was typed along when the screen is left by the header', async () => {
     const user = userEvent.setup()
     const { client, router } = await mount('/auftraege/j-1')

@@ -9,7 +9,7 @@ import type {
   SyncValue,
 } from '@opengewerk/platform-domain'
 import { probePolicies } from '@opengewerk/platform-domain/testing'
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -1128,6 +1128,47 @@ describe('a field that holds many answers at once (opengewerk#1367)', () => {
       expect(server.operations().at(-1)?.values['text']).toBe('Farbe: rot; Größe: 4; Ort: hier')
     })
   })
+
+  it.each([
+    // One size more is on its way into the outbox as somebody clicks: what is
+    // taken over was put together without it, and says so to the server.
+    [4, null],
+    [3, 7],
+  ])(
+    'goes out as put together over what stood on the card, a size of %d entered as somebody clicks',
+    async (size, baseVersion) => {
+      const text = 'Farbe: grün; Größe: 3; Ort: hier'
+
+      server.open = [clashing]
+
+      const started = await client({ notes: [{ ...note, version: 7, text }] })
+
+      inOffice(
+        started,
+        listing(() => Promise.resolve(apart)),
+      )
+      await screen.findByRole('row', { name: /^Farbe/ })
+      server.offline = true
+      void started.update('notes', 'n-1', {
+        text: `Farbe: grün; Größe: ${String(size)}; Ort: hier`,
+      })
+      fireEvent.click(screen.getByRole('button', { name: 'Fassung vom Gerät übernehmen' }))
+      await waitFor(() => {
+        expect(started.status().pending).toBe(size === 3 ? 1 : 2)
+      })
+      server.offline = false
+      await started.synchronise()
+
+      const taken = server.sent.flat().at(-1)
+
+      expect(taken?.baseVersion).toBe(baseVersion)
+      expect(taken?.patches.find((patch) => patch.field === 'text')).toEqual({
+        field: 'text',
+        from: text,
+        to: 'Farbe: rot; Größe: 3; Ort: hier',
+      })
+    },
+  )
 
   it('is not taken over before the answers are to be seen', async () => {
     let come: (take: TakeApart) => void = () => {}

@@ -327,10 +327,16 @@ function ConflictCard({
         const answers = many && apart(known?.[many.field])
         const again = deleting
           ? await client.remove(conflict.entity, conflict.recordId)
-          : await client.update(conflict.entity, conflict.recordId, {
-              ...conflict.wanted,
-              ...(answers && { [many.field]: answers.taken }),
-            })
+          : await client.update(
+              conflict.entity,
+              conflict.recordId,
+              { ...conflict.wanted, ...(answers && { [many.field]: answers.taken }) },
+              undefined,
+              // Put together over what the device held here. A change on its
+              // way into the outbox may move that on before this one follows
+              // it, and is not to be taken back without a word.
+              answers ? { [many.field]: known?.[many.field] } : undefined,
+            )
 
         if (again.outcome === 'refused') {
           // It can be refused a second time, and then the device's version

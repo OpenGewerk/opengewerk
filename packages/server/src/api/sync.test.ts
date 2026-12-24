@@ -1035,13 +1035,22 @@ describe('a record that was deleted while the device was away', () => {
       change({ recordId: board.id, kind: 'delete', baseVersion: 0 }),
     ])
 
+    const listed = async () =>
+      (
+        (await http().get('/installations').set('x-test-identity', office()).expect(200)).body as {
+          id: string
+        }[]
+      ).some((entry) => entry.id === board.id)
+
     expect(kept.receipts[0]).toMatchObject({ outcome: 'conflict', reason: 'changed_elsewhere' })
+    expect(await listed()).toBe(true)
 
     const deleted = await push(technician(), 'telefon-anna', [
       change({ recordId: board.id, kind: 'delete', baseVersion: version }),
     ])
 
     expect(deleted.receipts[0]?.outcome).toBe('applied')
+    expect(await listed()).toBe(false)
   })
 
   it('takes nothing new to hang on it either', async () => {
@@ -2457,7 +2466,7 @@ describe('what a device gets back', () => {
       { outcome: 'conflict', reason: 'record_missing', fields: ['values'] },
     ])
     // And to whoever sees it as one this protocol no longer has (#1398).
-    expect(await signedWith(outOfSight, office())).toEqual(await signedWith(newId()))
+    expect(await signedWith(outOfSight, office())).toEqual(await signedWith(newId(), office()))
 
     // Beside a job out of sight, its customer is out of sight as well: a task
     // on the other job and its customer is answered as one on ids that are

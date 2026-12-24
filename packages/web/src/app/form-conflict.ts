@@ -35,8 +35,9 @@ type Shown = (field: BlockField, value: FieldValue | undefined) => string
 /** An answer beside the others, as somebody reads it. */
 type Answer = NonNullable<ReturnType<TakeApart>>['answers'][number]
 
-const isSignature = (value: FormValue | undefined): value is SignatureValue =>
-  typeof value === 'object' && !Array.isArray(value) && 'signedAt' in value
+// Asked of whatever the text held: nobody checked what a conflict keeps.
+const isSignature = (value: unknown): value is SignatureValue =>
+  typeof value === 'object' && value !== null && !Array.isArray(value) && 'signedAt' in value
 
 const counted = (many: number) => (many === 1 ? '1 Angabe' : `${String(many)} Angaben`)
 

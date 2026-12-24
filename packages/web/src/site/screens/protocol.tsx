@@ -33,7 +33,7 @@ import {
   signerNameProblem,
 } from '@opengewerk/domain'
 import { Button, Field, Panel } from '@opengewerk/platform-web'
-import { amount, date, scaledNumber, today } from '@opengewerk/platform-web/format'
+import { date, scaledNumber, today } from '@opengewerk/platform-web/format'
 import {
   SignaturePad,
   SiteActionBar,
@@ -80,6 +80,7 @@ import {
   useProtocolDraft,
   valuesOf,
   useConflictNotice,
+  useFigure,
 } from '../../app/protocols.js'
 import {
   applianceHeading,
@@ -657,7 +658,7 @@ function Overview({
               <div className="flex flex-col gap-3">
                 {plainFields(resultSection).map((field) => (
                   <FieldInput
-                    key={`${field.key}-${String(protocol.generation)}`}
+                    key={field.key}
                     field={field}
                     value={protocol.draft[field.key] as FieldValue | undefined}
                     circuit={null}
@@ -823,7 +824,7 @@ function SectionStep({
         {plainFields(section).map((field) =>
           field.kind === 'measurement' ? (
             <MeasureCard
-              key={`${field.key}-${String(protocol.generation)}`}
+              key={field.key}
               field={field}
               value={protocol.draft[field.key] as FieldValue | undefined}
               circuit={null}
@@ -836,7 +837,7 @@ function SectionStep({
             />
           ) : (
             <FieldInput
-              key={`${field.key}-${String(protocol.generation)}`}
+              key={field.key}
               field={field}
               value={protocol.draft[field.key] as FieldValue | undefined}
               circuit={null}
@@ -978,9 +979,9 @@ function BlockStep({
         </div>
       </div>
 
-      {/* Keyed on the block and the draft's generation, so that a figure typed
-          for one circuit is never shown on the next. */}
-      <div key={`${String(step.index)}-${String(protocol.generation)}`} className="contents">
+      {/* Keyed on the block, so that a figure typed for one circuit is never
+          shown on the next, also where the circuits before it changed. */}
+      <div key={block.circuitId ?? step.index} className="contents">
         {group.fields.map((nested) =>
           nested.kind === 'measurement' ? (
             <MeasureCard
@@ -1099,8 +1100,8 @@ function MeasureCard({
   readonly onChange: (value: number | undefined) => void
 }) {
   const id = useId()
-  const [typed, setTyped] = useState(typeof value === 'number' ? amount(value) : '')
-  const [problem, setProblem] = useState<string | undefined>(undefined)
+  const figure = useFigure(value)
+  const { typed, problem } = figure
   const verdict = limitVerdict(field, typeof value === 'number' ? value : null, {
     rules: protocolRules,
     on: performedOn,
@@ -1158,15 +1159,13 @@ function MeasureCard({
             const input = event.target.value
             const read = scaledNumber(input, 3)
 
-            setTyped(input)
-
             if (input.trim() === '') {
-              setProblem(undefined)
+              figure.reads(input, undefined)
               onChange(undefined)
             } else if (read === null) {
-              setProblem('Eine Zahl, etwa 0,85.')
+              figure.doesNotRead(input, 'Eine Zahl, etwa 0,85.')
             } else {
-              setProblem(undefined)
+              figure.reads(input, read)
               onChange(read)
             }
           }}

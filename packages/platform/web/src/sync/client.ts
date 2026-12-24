@@ -81,14 +81,12 @@ function changedSince(opened: Draft, values: Draft): Draft {
  * the change was made over, and with it the server would compare nothing.
  */
 function asSeen(operation: Operation, seen: Draft): Operation {
-  return operation.patches.some((patch) => patch.field in seen)
-    ? {
-        ...operation,
-        baseVersion: null,
-        patches: operation.patches.map((patch) =>
-          patch.field in seen ? { ...patch, from: toSyncValue(seen[patch.field]) } : patch,
-        ),
-      }
+  const patches = operation.patches.map((patch) =>
+    patch.field in seen ? { ...patch, from: toSyncValue(seen[patch.field]) } : patch,
+  )
+
+  return patches.some((patch, at) => !sameValue(patch.from, operation.patches[at]?.from))
+    ? { ...operation, baseVersion: null, patches }
     : operation
 }
 

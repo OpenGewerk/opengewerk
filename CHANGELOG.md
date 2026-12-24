@@ -618,8 +618,9 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   woanders abgelegt wurde (#1398). Warum: „Fassung vom Gerät übernehmen“ schickte dieselbe Unterschrift noch einmal und
   führte in denselben Konflikt, und beim Foto hieß es, den Datensatz gebe es nicht mehr.
 - Die eigenen Angaben eines Berichts nehmen auf der Baustelle auf, was ein anderer inzwischen eingetragen hat (#1369).
-  Warum: Wer den Bericht offen hatte und eine Angabe eintrug, schrieb die anderen so zurück, wie sie beim Öffnen
-  standen.
+  Eine Zahl, die noch nicht fertig getippt ist, bleibt dabei im Feld, auch in einem Prüfprotokoll; darunter steht, was
+  dort inzwischen eingetragen ist. Warum: Wer den Bericht offen hatte und eine Angabe eintrug, schrieb die anderen so
+  zurück, wie sie beim Öffnen standen.
 - Endet eine Terminserie an einem Tag, den es nicht gibt, lehnt der Server sie jetzt ab, und in der Plantafel ist dieser
   Tag ein Pflichtfeld (#1363). Warum: Aus dem 30. Februar wurde still der 1. März, ein 13. Monat gab einen Fehler 500,
   und bei leerem Feld tat „Speichern“ nichts, ohne es zu sagen.

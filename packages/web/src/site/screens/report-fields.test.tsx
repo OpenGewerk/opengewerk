@@ -305,6 +305,32 @@ describe('the fields of a report on site (#78)', () => {
     expect(field('Anfahrt in km')).toBe('31')
   })
 
+  it('keep a figure that does not read yet, and say what somebody else entered there', async () => {
+    const { user, kept, comesIn } = await open({ field_2: 25_000 })
+    const input = screen.getByLabelText('Anfahrt in km')
+
+    await user.type(input, ',55')
+    expect(screen.getByText('Eine ganze Zahl, ohne Nachkommastellen.')).toBeTruthy()
+
+    await comesIn({ field_2: 31_000 })
+    expect(field('Anfahrt in km')).toBe('25,55')
+    expect(document.activeElement).toBe(input)
+    expect(
+      screen.getByText('Eine ganze Zahl, ohne Nachkommastellen. Inzwischen ist eingetragen: 31.'),
+    ).toBeTruthy()
+
+    await comesIn({})
+    expect(screen.getByText(/Inzwischen ist eingetragen: nichts\.$/)).toBeTruthy()
+
+    await user.clear(input)
+    await user.type(input, '26')
+    expect(screen.queryByText(/Inzwischen ist eingetragen/)).toBeNull()
+    await user.tab()
+    await waitFor(() => {
+      expect(kept()).toEqual({ field_2: 26_000 })
+    })
+  })
+
   it('say what stood there where both entered the same one (#1369)', async () => {
     const { user, kept, comesIn } = await open({ field_1: 'trocken' })
 

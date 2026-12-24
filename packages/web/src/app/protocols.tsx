@@ -706,6 +706,46 @@ export function Verdict({
 }
 
 /**
+ * What stands in the input of a figure: as somebody typed it, also while it
+ * does not read as one. Where the value is changed elsewhere meanwhile, the
+ * input shows the new one, except over a text that does not read yet: that
+ * would be gone without a word, and says what is entered by now instead.
+ */
+export function useFigure(
+  value: FieldValue | undefined,
+  problemOf: (value: number) => string | undefined = () => undefined,
+) {
+  const shown = (behind: FieldValue | undefined) => ({
+    typed: typeof behind === 'number' ? amount(behind) : '',
+    problem: typeof behind === 'number' ? problemOf(behind) : undefined,
+    /** The value behind it, which moves on by itself where it is changed elsewhere. */
+    behind,
+    unread: false,
+    movedOn: false,
+  })
+  const [figure, setFigure] = useState(() => shown(value))
+
+  if (!Object.is(figure.behind, value)) {
+    setFigure(figure.unread ? { ...figure, behind: value, movedOn: true } : shown(value))
+  }
+
+  return {
+    typed: figure.typed,
+    problem: figure.movedOn
+      ? `${figure.problem ?? ''} Inzwischen ist eingetragen: ${typeof value === 'number' ? amount(value) : 'nichts'}.`
+      : figure.problem,
+    /** Typed, and what it reads as; undefined for an input that was emptied. */
+    reads: (typed: string, as: number | undefined) => {
+      setFigure({ typed, problem: undefined, behind: as, unread: false, movedOn: false })
+    },
+    /** Typed, and no figure yet: the value stays what it was. */
+    doesNotRead: (typed: string, problem: string) => {
+      setFigure({ typed, problem, behind: value, unread: true, movedOn: false })
+    },
+  }
+}
+
+/**
  * A figure as typed, kept as text until it reads as one. A value that does
  * not read is not written into the draft, and the field says so; the draft
  * keeps the last one that did.
@@ -728,13 +768,10 @@ function FigureInput({
 }) {
   const places = placesOfField ? field.decimals : 3
 
-  const [typed, setTyped] = useState(typeof value === 'number' ? amount(value) : '')
   // A value with more places than the field, as a device of an earlier
   // version may have written it, says so from the start as typing it would.
-  const [problem, setProblem] = useState<string | undefined>(
-    typeof value === 'number' && value % 10 ** (3 - places) !== 0
-      ? tooManyPlaces(places)
-      : undefined,
+  const figure = useFigure(value, (shown) =>
+    shown % 10 ** (3 - places) !== 0 ? tooManyPlaces(places) : undefined,
   )
 
   return (
@@ -744,8 +781,8 @@ function FigureInput({
       inputMode="decimal"
       autoComplete="off"
       numeric
-      value={typed}
-      problem={problem}
+      value={figure.typed}
+      problem={figure.problem}
       onChange={(event) => {
         const input = event.target.value
         const read = scaledNumber(input, places)
@@ -754,19 +791,18 @@ function FigureInput({
         // any input takes (`largestStored`), as it was before #1090.
         const stored = read === null ? null : read * 10 ** (3 - places)
 
-        setTyped(input)
-
         if (input.trim() === '') {
-          setProblem(undefined)
+          figure.reads(input, undefined)
           onChange(undefined)
         } else if (stored === null || Math.abs(stored) > largestStored) {
-          setProblem(
+          figure.doesNotRead(
+            input,
             read === null && places < 3 && scaledNumber(input, 3) !== null
               ? tooManyPlaces(places)
               : 'Eine Zahl, etwa 0,85.',
           )
         } else {
-          setProblem(undefined)
+          figure.reads(input, stored)
           onChange(stored)
         }
       }}
@@ -1446,8 +1482,6 @@ export interface ProtocolDraft {
   readonly performedOn: string
   readonly setPerformedOn: (value: string) => void
   readonly unsaved: boolean
-  /** How often the draft was replaced from elsewhere: inputs keyed on it start afresh. */
-  readonly generation: number
   readonly trouble: string | null
   readonly working: boolean
   /**
@@ -1506,9 +1540,6 @@ export function useProtocolDraft(record: RecordState): ProtocolDraft {
   const [base, setBase] = useState({ values: saved, performedOn: text(record, 'performedOn') })
   const [trouble, setTrouble] = useState<string | null>(null)
   const [working, setWorking] = useState(false)
-  // Counts the times the draft was replaced from elsewhere. The inputs keep
-  // what was typed into them, so they are drawn afresh when that happens.
-  const [generation, setGeneration] = useState(0)
 
   // Which answers changed elsewhere the last save named instead of saving: the
   // next one means what stands here.
@@ -1526,7 +1557,6 @@ export function useProtocolDraft(record: RecordState): ProtocolDraft {
     setBase({ values: saved, performedOn: text(record, 'performedOn') })
     setDraft(valuesOf(record))
     setPerformedOn(text(record, 'performedOn'))
-    setGeneration((count) => count + 1)
     // What the last save named is taken over with it: nothing is left to
     // decide here, and the same answer typed later is a new question.
     setTold([])
@@ -1553,6 +1583,9 @@ export function useProtocolDraft(record: RecordState): ProtocolDraft {
     // Nothing typed, nothing to send: the button stays where it is drawn,
     // and a click on it writes no second copy of the same values.
     if (typed === base.values && performedOn === base.performedOn) {
+      // What it said was about something that is taken back by now.
+      setTrouble(null)
+
       return true
     }
 
@@ -1622,7 +1655,12 @@ export function useProtocolDraft(record: RecordState): ProtocolDraft {
         : []),
       ...clashes.map((clash) => ({
         said: clashText(clash, photos),
-        stands: JSON.stringify([clash.block?.circuitId ?? null, clash.key, clash.theirs ?? null]),
+        stands: JSON.stringify([
+          clash.group,
+          clash.block?.circuitId ?? null,
+          clash.key,
+          clash.theirs ?? null,
+        ]),
       })),
     ]
 
@@ -1707,7 +1745,6 @@ export function useProtocolDraft(record: RecordState): ProtocolDraft {
     performedOn,
     setPerformedOn,
     unsaved,
-    generation,
     trouble,
     working,
     save,
@@ -1739,7 +1776,6 @@ export function ProtocolSheet({
     performedOn,
     setPerformedOn,
     unsaved,
-    generation,
     trouble,
     working,
     save,
@@ -1771,7 +1807,7 @@ export function ProtocolSheet({
 
       {definition.sections.map((section) => (
         <section
-          key={`${section.key}-${String(generation)}`}
+          key={section.key}
           aria-label={section.title}
           className="flex flex-col gap-4 p-4 rounded-card border border-line bg-surface"
         >

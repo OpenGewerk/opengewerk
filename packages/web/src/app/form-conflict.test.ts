@@ -97,6 +97,12 @@ const signature = {
 }
 
 describe('the answers of a protocol on the card of a conflict', () => {
+  it('stand there as well where one was kept as nothing, which no form writes', () => {
+    const nothing = { tester: null } as unknown as FormValues
+
+    expect(onCard({ tester: 'Mara' }, nothing, { tester: 'Nora' }).answers?.[0]?.[1]).toBe('Mara')
+  })
+
   it('are those the version of the device changes, under the name they have in the form', () => {
     expect(
       onCard(
