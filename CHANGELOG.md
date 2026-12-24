@@ -592,9 +592,10 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   Ausgangsstand (#1366). Warum: Kam dazwischen der Stand eines anderen auf das Gerät, nahm der Server die zweite
   Änderung ohne Vergleich an, und sie überschrieb, worüber die erste gerade zum Konflikt geworden war.
 - Wer ohne Netz etwas ändert und danach löscht, bekommt dafür keinen Konflikt mehr, solange niemand anderes dazwischen
-  etwas geändert hat (#1397). Wurde die Änderung zum Konflikt, wird es jetzt auch das Löschen. Warum: Der Server zählte
-  die eigene Änderung als eine fremde, und umgekehrt ging das Löschen durch, während über die Änderung noch zu
-  entscheiden war.
+  etwas geändert hat (#1397). Wurde die Änderung zum Konflikt, wird es jetzt auch das Löschen. Die Karte sagt dann, dass
+  das Gerät den Eintrag löschen wollte, und lässt die Wahl; bisher stand dort, der Datensatz sei nicht mehr zu sehen.
+  Warum: Der Server zählte die eigene Änderung als eine fremde, und umgekehrt ging das Löschen durch, während über die
+  Änderung noch zu entscheiden war.
 - Die Unterschrift unter einem Prüfprotokoll nennt dem Server jetzt auch den Tag, der dabei auf dem Gerät stand (#1366).
   Hat das Büro ihn inzwischen geändert, wird sie zum Konflikt, und das Protokoll bleibt ein Entwurf. Warum: Der Server
   schrieb es bisher mit dem Tag des Büros fest, den die unterschreibende Person nicht gesehen hatte, und berichtigen

@@ -2408,7 +2408,14 @@ describe('the VAT return in advance', () => {
     await person.click(section.getByRole('button', { name: 'Dauerfristverlängerung speichern' }))
 
     expect(await section.findByText('Das geht so nicht.')).toBeTruthy()
-    expect(section.getByLabelText<HTMLSelectElement>('Dauerfristverlängerung').value).toBe('yes')
+
+    // Free again only once everything a refusal sets off is through.
+    const choice = section.getByLabelText<HTMLSelectElement>('Dauerfristverlängerung')
+
+    await waitFor(() => {
+      expect(choice.disabled).toBe(false)
+    })
+    expect(choice.value).toBe('yes')
   })
 
   it('does not call one missing where no return of the year would set it off', async () => {

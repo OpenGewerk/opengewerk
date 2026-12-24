@@ -581,7 +581,11 @@ describe('the conflict screen', () => {
    * as the device wanted it, the line the device deleted left out, and every
    * conflict about the document goes into that one draft.
    */
-  it('makes one draft of the whole document when the device changed it', async () => {
+  it.each([
+    ['', { deletedAt: '2026-09-20T07:30:00.000Z' }],
+    // Written before the server said that it was a deletion (#1397).
+    [', also by a conflict from before', {}],
+  ])('makes one draft of the whole document when the device changed it%s', async (_, wanted) => {
     server.open = [
       fixed({
         id: 'k-1',
@@ -599,7 +603,7 @@ describe('the conflict screen', () => {
         seen: { quantityMilli: 2000 },
         found: { quantityMilli: 2000 },
       }),
-      fixed({ id: 'k-3', entity: 'document_lines', recordId: 'l-2', wanted: {} }),
+      fixed({ id: 'k-3', entity: 'document_lines', recordId: 'l-2', wanted }),
     ]
 
     const client = await withClient(server, issuedReport)

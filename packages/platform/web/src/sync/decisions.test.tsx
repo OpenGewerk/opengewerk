@@ -767,6 +767,75 @@ describe('the version of the device of a circuit (opengewerk#1072)', () => {
   )
 })
 
+describe('a deletion the server kept back (opengewerk#1397)', () => {
+  const about = (recordId: string) =>
+    conflict({
+      recordId,
+      fields: [],
+      wanted: { deletedAt: '2026-09-20T07:30:00.000Z' },
+      seen: {},
+      found: {},
+    })
+
+  it.each([
+    ['in the office', inOffice],
+    ['on site', onSite],
+  ] as const)('is said to be one %s, and deletes once it is taken', async (_where, shown) => {
+    server.open = [about('n-1')]
+
+    const started = await client({ notes: [note] })
+
+    shown(started)
+
+    expect(screen.getByRole('region', { name: 'Regal drei umräumen' })).toBeTruthy()
+    expect(screen.getByText('Das Gerät wollte den Eintrag löschen.')).toBeTruthy()
+    expect(screen.queryByRole('table')).toBeNull()
+    expect(screen.queryByText(/steht inzwischen dasselbe/)).toBeNull()
+
+    await userEvent
+      .setup()
+      .click(screen.getByRole('button', { name: 'Fassung vom Gerät übernehmen' }))
+    await vi.waitFor(() => {
+      expect(server.resolved).toEqual(['k-1'])
+    })
+    await started.synchronise()
+
+    expect(server.operations()).toEqual([{ entity: 'notes', kind: 'delete', values: {} }])
+    expect(server.sent.flat().map(({ baseVersion }) => baseVersion)).toEqual([2])
+  })
+
+  it('leaves the record where the state in the system is kept', async () => {
+    server.open = [about('n-1')]
+
+    const started = await client({ notes: [note] })
+
+    inOffice(started)
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Stand im System behalten' }))
+    await screen.findByText('Keine Konflikte')
+    await started.synchronise()
+
+    expect(server.operations()).toEqual([])
+    expect(server.resolved).toEqual(['k-1'])
+  })
+
+  it('leaves nothing to decide where the record is not to be seen any more', async () => {
+    server.open = [about('n-9')]
+    inOffice(await client({ notes: [note] }))
+
+    expect(screen.getByRole('heading', { name: 'Nicht mehr sichtbar' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Fassung vom Gerät übernehmen' })).toBeNull()
+  })
+
+  it('is not read into a conflict that came without its values, though the record is here', async () => {
+    server.open = [conflict({ recordId: 'n-1', fields: [], wanted: {}, seen: {}, found: {} })]
+    inOffice(await client({ notes: [note] }))
+
+    expect(screen.queryByText('Das Gerät wollte den Eintrag löschen.')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Fassung vom Gerät übernehmen' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Schließen' })).toBeTruthy()
+  })
+})
+
 describe('a conflict whose record the person no longer sees', () => {
   const hidden = () => conflict({ recordId: 'n-9', fields: [], wanted: {}, seen: {}, found: {} })
 
@@ -945,12 +1014,17 @@ describe('the other way out of a conflict', () => {
     expect(row(/Text/)).toEqual(['Mit freundlichem Gruß'])
   })
 
-  it('says that the device wanted to delete where it wanted nothing written', async () => {
-    server.open = [aboutTheLetter({ wanted: {} })]
+  it.each([
+    ['wanted it marked as deleted', { deletedAt: '2026-09-20T07:30:00.000Z' }],
+    // Written before the server said so (opengewerk#1397).
+    ['wanted nothing written', {}],
+  ])('says that the device wanted to delete where it %s', async (_, wanted) => {
+    server.open = [aboutTheLetter({ wanted })]
     inOffice(await client({ letters: [sentLetter] }))
 
     expect(screen.getByText('Das Gerät wollte den Eintrag löschen.')).toBeTruthy()
     expect(screen.queryByRole('table')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Als Abschrift anlegen' })).toBeTruthy()
   })
 
   it('is not offered where the application has none', async () => {

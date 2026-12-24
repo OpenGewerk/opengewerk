@@ -316,6 +316,8 @@ describe('the fields of a report on site (#78)', () => {
         'Inzwischen war anders eingetragen: Anfahrt: 31 km. Es gilt, was hier steht.',
       ),
     ).toBeTruthy()
+    expect(field('Anfahrt in km')).toBe('25')
+    expect(document.activeElement).toBe(screen.getByLabelText('Anfahrt in km'))
 
     await user.tab()
     await waitFor(() => {

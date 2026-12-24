@@ -14,6 +14,9 @@ import { voidSignature } from './void-signature.js'
  * conflicts in both entries.
  */
 
+/** A field of a day by its name: a text that reads like one stays as somebody wrote it. */
+const isDayField = (field: string) => /(?:Date|From|On|Until)$/.test(field)
+
 /**
  * A value the way the screens show it: a line of a document reads "2" and
  * "48,50 €", not 2000 and 4850, and a day reads "03.10.2026". Null for
@@ -44,7 +47,7 @@ function valueText(field: string, value: SyncValue): string | null {
     return value === 'draft' ? 'Entwurf' : 'Unterschrieben'
   }
 
-  if (typeof value === 'string' && isCalendarDay(value)) {
+  if (typeof value === 'string' && isDayField(field) && isCalendarDay(value)) {
     return date(value)
   }
 

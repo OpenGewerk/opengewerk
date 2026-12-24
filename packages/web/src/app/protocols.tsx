@@ -168,9 +168,10 @@ export function withWholeDays(
                 group.fields,
                 block.values,
                 // The same block is the one of its circuit; a free one has nothing to tell it by.
-                (block.circuitId === null
-                  ? undefined
-                  : earlier.find((each) => each.circuitId === block.circuitId)
+                // Without the key as well, which the server takes for a free one.
+                (typeof block.circuitId === 'string'
+                  ? earlier.find((each) => each.circuitId === block.circuitId)
+                  : undefined
                 )?.values ?? {},
               ),
             })),
@@ -1613,15 +1614,22 @@ export function useProtocolDraft(record: RecordState): ProtocolDraft {
 
     // The same answer changed on both sides: said once, and then the person
     // who saves again decides (#1366).
+    // Told apart by what stands there and not by what is said of it: two
+    // photos of one title read the same, and so does a group filled in anew.
     const elsewhere = [
-      ...(dayClashes && definition ? [`${dayLabel(definition)}: ${date(theirDay)}`] : []),
-      ...clashes.map((clash) => clashText(clash, photos)),
+      ...(dayClashes && definition
+        ? [{ said: `${dayLabel(definition)}: ${date(theirDay)}`, stands: theirDay }]
+        : []),
+      ...clashes.map((clash) => ({
+        said: clashText(clash, photos),
+        stands: JSON.stringify([clash.block?.circuitId ?? null, clash.key, clash.theirs ?? null]),
+      })),
     ]
 
-    if (!leaving && elsewhere.some((each) => !told.includes(each))) {
-      setTold(elsewhere)
+    if (!leaving && elsewhere.some(({ stands }) => !told.includes(stands))) {
+      setTold(elsewhere.map(({ stands }) => stands))
       setTrouble(
-        `Noch nicht gespeichert, denn jemand anders hat inzwischen etwas anderes eingetragen. Noch einmal speichern, und es gilt, was hier steht. Gespeichert ist bisher: ${elsewhere.join('; ')}`,
+        `Noch nicht gespeichert, denn jemand anders hat inzwischen etwas anderes eingetragen. Noch einmal speichern, und es gilt, was hier steht. Gespeichert ist bisher: ${elsewhere.map(({ said }) => said).join('; ')}`,
       )
 
       return false

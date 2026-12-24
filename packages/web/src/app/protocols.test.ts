@@ -161,5 +161,9 @@ describe('the answers of a screen that closes', () => {
     expect(left([free('0026-09-25')], [free('2026-09-02')])).toEqual([
       { circuitId: null, circuit: null, values: {} },
     ])
+    // Without the key as well, which the server takes for a free one.
+    expect(left([{ values: { on: '0026-09-25' } }], [{ values: { on: '2026-09-02' } }])).toEqual([
+      { values: {} },
+    ])
   })
 })
