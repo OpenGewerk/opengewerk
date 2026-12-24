@@ -2432,7 +2432,10 @@ describe('an exchange with the server', () => {
       const name = `t${String((counter += 1))}`
       const client = await start(transport, name)
 
-      await holding(client, transport, { entity: 'notes', rows: [row(shelf)] })
+      await holding(client, transport, {
+        entity: 'notes',
+        rows: [row(shelf), row({ ...shelf, id: 'n-2' })],
+      })
       transport.refuse = new TypeError('Failed to fetch')
 
       for (const change of changes) {
@@ -2447,6 +2450,7 @@ describe('an exchange with the server', () => {
     const rename = (title: string) => (client: SyncClient) =>
       client.update('notes', 'n-1', { title })
     const remove = (client: SyncClient) => client.remove('notes', 'n-1')
+    const idOf = (record: RecordState | undefined) => String(record?.['id'])
 
     it('goes after it, on the version that change made', async () => {
       const at = serving(2)
@@ -2492,21 +2496,18 @@ describe('an exchange with the server', () => {
       expect(sent()).toEqual([[['update', 2]], [['delete', 0]]])
     })
 
-    it('leaves deletions of other records alone, and one of a record made here goes along with it', async () => {
-      serving(2)
-
+    it('holds back no deletion of another record, nor one of a record made here', async () => {
       const { client } = await withoutNetwork(rename('By the window'), async (each) => {
+        await each.remove('notes', 'n-2')
         await each.create('notes', { title: 'New', kind: 'task' })
-        await each.remove(
-          'notes',
-          String(each.list('notes').find((note) => note['id'] !== 'n-1')?.['id']),
-        )
+        await each.remove('notes', idOf(each.list('notes').find((note) => note['title'] === 'New')))
       })
 
       await client.synchronise()
       expect(sent()).toEqual([
         [
           ['update', 2],
+          ['delete', 2],
           ['create', null],
           ['delete', null],
         ],
