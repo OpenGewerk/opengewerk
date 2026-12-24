@@ -714,3 +714,33 @@ export async function probeFoundation(
 export function probeAuthenticator(): TestAuthenticator {
   return new TestAuthenticator(probeSite)
 }
+
+/**
+ * Makes the database refuse every such change of a table while `run` runs, as
+ * it does when a statement has waited too long: for what is left when the last
+ * of several steps fails. With `only`, for the rows of that tenant alone.
+ */
+export async function whileRefusing(
+  admin: Pool,
+  event: 'insert' | 'update' | 'delete',
+  table: string,
+  run: () => Promise<unknown>,
+  only?: TenantId,
+): Promise<void> {
+  const row = event === 'delete' ? 'old' : 'new'
+  const when = only === undefined ? '' : `when (${row}.tenant_id = '${only}')`
+
+  await admin.query(`
+    create function refused_by_a_test() returns trigger language plpgsql
+      as $$ begin raise exception 'refused by a test'; end $$;
+    create trigger refused_by_a_test before ${event} on ${table}
+      for each row ${when} execute function refused_by_a_test()`)
+
+  try {
+    await run()
+  } finally {
+    await admin.query(
+      `drop trigger refused_by_a_test on ${table}; drop function refused_by_a_test()`,
+    )
+  }
+}

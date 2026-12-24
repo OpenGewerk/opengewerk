@@ -375,7 +375,7 @@ describe('the count of the credentials of an account', () => {
       if (
         armed &&
         text.includes('"auth_users"') &&
-        /for update/i.test(text) &&
+        /for no key update/i.test(text) &&
         values?.includes(userId)
       ) {
         armed = false

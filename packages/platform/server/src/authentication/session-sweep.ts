@@ -4,6 +4,7 @@ import { and, asc, eq, inArray, isNull, lte, notInArray, or, sql } from 'drizzle
 import type { Database } from '../database/database.js'
 import { everyTenant } from '../database/every-tenant.js'
 import { authSessions, memberships, tenantSessions } from '../schema.js'
+import { recordGonePasskeys } from './gone-passkeys.js'
 import { beforeItsEnd, pastItsEnd } from './last-day.js'
 import { type RepeatingJob, startRepeating } from '../start/repeat.js'
 
@@ -1087,6 +1088,33 @@ async function closeOrphans(
 }
 
 /**
+ * One pass of the job below: the sessions, and with them the passkeys a tenant
+ * still has on record although they are gone, where the record failed after
+ * they went (opengewerk#1377). Those under the reason of a passkey removed,
+ * since who removed it, and how, is not known any more. A failure of the first
+ * does not keep the second from running, and is not hidden by one of its own.
+ */
+export async function sweepSignIns(database: Database): Promise<void> {
+  const failures: unknown[] = []
+
+  try {
+    await sweepExpiredSessions(database)
+  } catch (error) {
+    failures.push(error)
+  }
+
+  try {
+    await recordGonePasskeys(database, await everyTenant(database), 'passkey.remove')
+  } catch (error) {
+    failures.push(error)
+  }
+
+  if (failures.length > 0) {
+    throw failures.length === 1 ? failures[0] : new AggregateError(failures)
+  }
+}
+
+/**
  * The sweep of the sessions as a job of an instance: ten minutes after the
  * start, then every hour. The deletion concept promises that a session goes
  * at the latest a day after it ran out; a pass every hour keeps that with room
@@ -1099,11 +1127,11 @@ export function startSessionSweep(
   complain?: (line: string, error: unknown) => void,
 ): RepeatingJob {
   return startRepeating({
-    run: () => sweepExpiredSessions(database),
+    run: () => sweepSignIns(database),
     intervalMs: 60 * 60 * 1000,
     firstAfterMs: 10 * 60 * 1000,
     failure:
-      'Das Aufräumen abgelaufener Sitzungen ist gescheitert, der nächste Lauf kommt in einer Stunde.',
+      'Das Aufräumen der Anmeldungen (abgelaufene Sitzungen, gelöschte Passkeys) ist gescheitert, der nächste Lauf kommt in einer Stunde.',
     ...(complain === undefined ? {} : { complain }),
   })
 }

@@ -342,7 +342,9 @@ export class Database {
    * is the step that does it. Before it the `auth_` tables are in reach and
    * the business tables are empty; after it the other way round, by the same
    * policies as everywhere else. Nothing here widens what either half can see,
-   * it only walks from one to the other once.
+   * it only walks from one to the other, and never back. What belongs to every
+   * business of an account walks through one after the other, in the order of
+   * their keys, since each keeps the lock of its log until the end.
    *
    * Read committed is spelled out rather than left to the server's default,
    * because the first run setup depends on it: `create_first_tenant` takes a

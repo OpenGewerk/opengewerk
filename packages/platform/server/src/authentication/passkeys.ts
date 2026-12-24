@@ -3,7 +3,8 @@ import type { PasskeyEntry, TenantId } from '@opengewerk/platform-domain'
 import { and, asc, desc, eq, isNull, sql } from 'drizzle-orm'
 
 import type { Database } from '../database/database.js'
-import { authPasskeys, memberPasskeys, memberships } from '../schema.js'
+import { authPasskeys, authUsers, memberPasskeys, memberships } from '../schema.js'
+import { endStretchesOfRevoked, revokeCredentials, theSession } from './credentials.js'
 import { endOtherSessions } from './other-sessions.js'
 
 /**
@@ -87,6 +88,9 @@ async function recordChange(
             ...(removedAt === null ? {} : { removedAt }),
             updatedAt: sql`now()`,
           },
+          // One the hourly pass has marked in the meantime has its entry in
+          // the log already (`recordGonePasskeys`).
+          ...(removedAt === null ? {} : { setWhere: isNull(memberPasskeys.removedAt) }),
         }),
     )
   }
@@ -199,10 +203,12 @@ export async function recordWithdrawn(
  * the key is gone, but tenants still holding it as present are closed, and
  * only when there is nothing left to close is the answer "not there".
  *
- * Every other session of the account ends with the key, before the
- * tenants are told: one of them may have been opened with it, and nothing
- * on a session says which key that was (`endOtherSessions`). The session
- * that deletes it stays.
+ * Every other session of the account ends with the key, in the same
+ * transaction: one of them may have been opened with it, and nothing on a
+ * session says which key that was (`endOtherSessions`). Ended after it, a
+ * failure in between would leave them, and the same request again finds no
+ * key and, in an account no tenant has on record, nothing to finish
+ * (opengewerk#1377). The session that deletes it stays.
  */
 export async function removePasskey(
   database: Database,
@@ -210,17 +216,27 @@ export async function removePasskey(
   passkeyId: string,
   sessionId: string,
 ): Promise<{ readonly id: string } | null> {
-  const [removed] = await database.forInstance(
-    (tx) =>
-      tx
-        .delete(authPasskeys)
-        .where(and(eq(authPasskeys.id, passkeyId), eq(authPasskeys.userId, userId)))
-        .returning({ id: authPasskeys.id, name: authPasskeys.name }),
-    userId,
-  )
+  const removed = await database.forInstance(async (tx) => {
+    // The account before what belongs to it, as a reset of the second factor
+    // and the removal of an account take them.
+    await tx
+      .select({ id: authUsers.id })
+      .from(authUsers)
+      .where(eq(authUsers.id, userId))
+      .for('no key update')
+
+    const [passkey] = await tx
+      .delete(authPasskeys)
+      .where(and(eq(authPasskeys.id, passkeyId), eq(authPasskeys.userId, userId)))
+      .returning({ id: authPasskeys.id, name: authPasskeys.name })
+
+    return passkey
+      ? { ...passkey, revoked: await revokeCredentials(tx, userId, theSession(sessionId)) }
+      : null
+  }, userId)
 
   if (removed) {
-    await endOtherSessions(database, userId, sessionId, 'passkey.remove')
+    await endStretchesOfRevoked(database, userId, removed.revoked, 'passkey.remove')
     await recordChange(
       database,
       userId,
@@ -236,8 +252,8 @@ export async function removePasskey(
     return null
   }
 
-  // The same request again, after it failed: the sessions may not have
-  // ended the first time.
+  // The same request again, after it failed. One that broke off before the
+  // sessions went with the key may have left them.
   await endOtherSessions(database, userId, sessionId, 'passkey.remove')
 
   return { id: passkeyId }

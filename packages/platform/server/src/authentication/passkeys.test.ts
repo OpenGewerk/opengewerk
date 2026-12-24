@@ -1,12 +1,15 @@
 import type { PasskeyEntry, TenantId } from '@opengewerk/platform-domain'
 import type { Pool } from 'pg'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
+import type { Database } from '../database/database.js'
 import { newId } from '../database/identifier.js'
 import { applicationRole } from '../database/test-database.js'
 import { appointOperator } from '../instance/operators.js'
 import { authenticationPath } from './authentication.js'
+import { recordGonePasskeys } from './gone-passkeys.js'
 import type { PasskeyOwner, SecondFactorChange } from './notices.js'
+import { recordWithdrawn, removePasskey, renamePasskey } from './passkeys.js'
 import {
   cookiesOf,
   joined,
@@ -14,11 +17,13 @@ import {
   probeAuthenticator,
   type ProbeFoundation,
   probeFoundation,
+  whileRefusing,
   type ProbeInstance,
   probeInstance,
   probeOrigin as origin,
 } from './probe-application.js'
-import { secondFactorSessionRequired } from './second-factor.js'
+import { removeSecondFactor, secondFactorSessionRequired } from './second-factor.js'
+import { startSessionSweep } from './session-sweep.js'
 import type { StaffEntry } from './administration.js'
 import { addStaffMember } from './staff.js'
 import { currentCode, type TestAuthenticator } from './test-authenticator.js'
@@ -901,6 +906,252 @@ describe('the passkeys of an account', () => {
     expect(rows).toEqual([{ ended: true, reason: 'passkey.remove' }])
   })
 
+  /** Ended after the key, the sessions stayed when that failed (opengewerk#1377). */
+  it('keep the key when the other sessions cannot be ended with it', async () => {
+    await addPasskey(worker.email, 'Bleibt noch')
+    const userId = userIds.get(worker.email) ?? ''
+    const named = async () =>
+      (await passkeyRows(userId)).filter((row) => row.name === 'Bleibt noch')
+    const [passkey] = await named()
+    const elsewhere = await signIn(worker.email)
+    const cookies = await sessionToChange(worker.email)
+    const remove = () =>
+      http()
+        .delete(`/auth/passkeys/${passkey?.id ?? ''}`)
+        .set('cookie', cookies)
+        .set('origin', origin)
+
+    await whileRefusing(admin, 'delete', 'auth_sessions', async () => {
+      expect((await remove()).status).toBeGreaterThanOrEqual(400)
+    })
+
+    expect(await named()).toHaveLength(1)
+    await http().get('/auth/passkeys').set('cookie', elsewhere).expect(200)
+
+    await remove().expect(200)
+    expect(await named()).toEqual([])
+    await http().get('/auth/passkeys').set('cookie', elsewhere).expect(401)
+  })
+
+  /**
+   * "Konto" lists a passkey no longer once it is gone, so nobody asks again
+   * there: the pass makes up for a tenant that was not told (opengewerk#1377).
+   */
+  it('are marked as removed by the pass where a tenant was not told', async () => {
+    await addPasskey(worker.email, 'Nicht vermerkt')
+    const userId = userIds.get(worker.email) ?? ''
+    const [passkey] = (await passkeyRows(userId)).filter((row) => row.name === 'Nicht vermerkt')
+    const cookies = await sessionToChange(worker.email)
+    const recorded = async () => {
+      const { rows } = await admin.query<{ removed: boolean; reason: string | null }>(
+        `select m.removed_at is not null as removed, a.reason
+           from member_passkeys m
+           left join audit_entries a
+             on a.table_name = 'member_passkeys' and a.record_id = m.id and a.field = 'removed_at'
+          where m.passkey_id = $1`,
+        [passkey?.id ?? ''],
+      )
+
+      return rows
+    }
+
+    await whileRefusing(admin, 'update', 'member_passkeys', async () => {
+      const answer = await http()
+        .delete(`/auth/passkeys/${passkey?.id ?? ''}`)
+        .set('cookie', cookies)
+        .set('origin', origin)
+
+      expect(answer.status).toBeGreaterThanOrEqual(400)
+    })
+
+    expect(await recorded()).toEqual([
+      { removed: false, reason: null },
+      { removed: false, reason: null },
+    ])
+
+    // Also when the sessions, which come first in a pass, fail in it.
+    await admin.query(
+      `update auth_sessions set expires_at = now() - interval '1 hour'
+        where id = (select id from auth_sessions where user_id = $1 limit 1)`,
+      [userId],
+    )
+    await whileRefusing(admin, 'delete', 'auth_sessions', async () => {
+      expect(await aPass()).toHaveLength(1)
+    })
+
+    expect(await recorded()).toEqual([
+      { removed: true, reason: 'passkey.remove' },
+      { removed: true, reason: 'passkey.remove' },
+    ])
+
+    // One an account still has stays as it is in every tenant.
+    const { rows: kept } = await admin.query<{ marked: boolean }>(
+      `select m.removed_at is not null as marked
+         from member_passkeys m join auth_passkeys p on p.id = m.passkey_id`,
+    )
+
+    expect(kept).not.toEqual([])
+    expect(kept.filter((row) => row.marked)).toEqual([])
+  })
+
+  it('are marked in every tenant by the pass, also after one of them failed', async () => {
+    const userId = userIds.get(worker.email) ?? ''
+    const forTenant = instance.database.forTenant.bind(instance.database)
+
+    // Whichever of the two comes first in a pass, it is the one that fails once.
+    for (const [index, failing] of [north, south].entries()) {
+      const passkeyId = `weg-${String(index)}`
+
+      await admin.query(
+        `insert into member_passkeys (tenant_id, user_id, passkey_id, name)
+         values ($1, $3, $4, 'Telefon'), ($2, $3, $4, 'Telefon')`,
+        [north.id, south.id, userId, passkeyId],
+      )
+
+      const refusing = vi
+        .spyOn(instance.database, 'forTenant')
+        .mockImplementation(((
+          identity: Parameters<Database['forTenant']>[0],
+          work: Parameters<Database['forTenant']>[1],
+        ) =>
+          identity.tenantId === failing.id && identity.reason === 'passkey.remove'
+            ? Promise.reject(new Error('record failed'))
+            : forTenant(identity, work)) as unknown as Database['forTenant'])
+
+      try {
+        expect(await aPass()).toEqual([new Error('record failed')])
+      } finally {
+        refusing.mockRestore()
+      }
+
+      const { rows } = await admin.query<{ tenant: string }>(
+        `select tenant_id as tenant from member_passkeys
+          where passkey_id = $1 and removed_at is not null`,
+        [passkeyId],
+      )
+
+      expect(rows).toEqual([{ tenant: failing.id === north.id ? south.id : north.id }])
+    }
+
+    // The two that failed have their turn in the next.
+    expect(await aPass()).toEqual([])
+
+    const { rows: left } = await admin.query(
+      `select 1 from member_passkeys where passkey_id in ('weg-0', 'weg-1') and removed_at is null`,
+    )
+
+    expect(left).toEqual([])
+  })
+
+  it('are marked once when the pass comes in between', async () => {
+    await addPasskey(worker.email, 'Zugleich')
+    const [passkey] = (await passkeyRows(userIds.get(worker.email) ?? '')).filter(
+      (row) => row.name === 'Zugleich',
+    )
+    const cookies = await sessionToChange(worker.email)
+    const forTenant = instance.database.forTenant.bind(instance.database)
+    let passed = false
+    const between = vi.spyOn(instance.database, 'forTenant').mockImplementation((async (
+      identity: Parameters<Database['forTenant']>[0],
+      work: Parameters<Database['forTenant']>[1],
+    ) => {
+      // The key is gone and no tenant knows of it yet.
+      if (!passed && identity.reason === 'passkey.remove') {
+        passed = true
+        expect(await aPass()).toEqual([])
+      }
+
+      return forTenant(identity, work)
+    }) as unknown as Database['forTenant'])
+
+    try {
+      await http()
+        .delete(`/auth/passkeys/${passkey?.id ?? ''}`)
+        .set('cookie', cookies)
+        .set('origin', origin)
+        .expect(200)
+    } finally {
+      between.mockRestore()
+    }
+
+    expect(passed).toBe(true)
+
+    const { rows } = await admin.query<{ entries: number }>(
+      `select count(*)::int as entries
+         from member_passkeys m
+         join audit_entries a
+           on a.table_name = 'member_passkeys' and a.record_id = m.id and a.field = 'removed_at'
+        where m.passkey_id = $1
+        group by m.tenant_id`,
+      [passkey?.id ?? ''],
+    )
+
+    expect(rows).toEqual([{ entries: 1 }, { entries: 1 }])
+  })
+
+  it('are not marked again by the pass when their person was faster', async () => {
+    const userId = userIds.get(worker.email) ?? ''
+
+    await admin.query(
+      `insert into member_passkeys (tenant_id, user_id, passkey_id, name)
+       values ($1, $2, 'weg-dazwischen', 'Telefon')`,
+      [north.id, userId],
+    )
+
+    // After the look into the tenant and before the one at the accounts.
+    const forInstance = instance.database.forInstance.bind(instance.database)
+    const looking = vi.spyOn(instance.database, 'forInstance').mockImplementationOnce((async (
+      ...given: Parameters<Database['forInstance']>
+    ) => {
+      await recordWithdrawn(instance.database, userId, 'weg-dazwischen')
+
+      return forInstance(...given)
+    }) as unknown as Database['forInstance'])
+
+    try {
+      expect(await recordGonePasskeys(instance.database, [north.id], 'passkey.remove')).toBe(0)
+    } finally {
+      looking.mockRestore()
+    }
+
+    const { rows } = await admin.query<{ actor: string | null }>(
+      `select a.user_id as actor
+         from member_passkeys m
+         join audit_entries a
+           on a.table_name = 'member_passkeys' and a.record_id = m.id and a.field = 'removed_at'
+        where m.passkey_id = 'weg-dazwischen'`,
+    )
+
+    expect(rows).toEqual([{ actor: userId }])
+  })
+
+  it('are left alone by the pass when added while it looks', async () => {
+    const userId = userIds.get(worker.email) ?? ''
+    const forTenant = instance.database.forTenant.bind(instance.database)
+    const looking = vi.spyOn(instance.database, 'forTenant').mockImplementationOnce((async (
+      ...given: Parameters<Database['forTenant']>
+    ) => {
+      // The account has it and the tenant knows of it before the pass looks there.
+      await addPasskey(worker.email, 'Eben erst')
+
+      return forTenant(...given)
+    }) as unknown as Database['forTenant'])
+
+    try {
+      await recordGonePasskeys(instance.database, [north.id], 'passkey.remove')
+    } finally {
+      looking.mockRestore()
+    }
+
+    const { rows } = await admin.query<{ removed: boolean }>(
+      `select removed_at is not null as removed
+         from member_passkeys where tenant_id = $1 and user_id = $2 and name = 'Eben erst'`,
+      [north.id, userId],
+    )
+
+    expect(rows).toEqual([{ removed: false }])
+  })
+
   /**
    * A removal whose record broke off after the key was gone is finished by
    * the same request again, the other sessions ended with it, and only then
@@ -1220,6 +1471,224 @@ describe('taking a second factor away', () => {
     expect(await changesLogged(userId)).toHaveLength(1)
   })
 
+  /** Somebody who works in the north alone, with a passkey, signed in with it. */
+  async function withAPasskey(email: string) {
+    const { userId } = await addStaffMember(instance.authentication, instance.database, {
+      email,
+      name: 'Rolf Rest',
+      password,
+      tenantId: north.id,
+      roles: ['member'],
+    })
+    const theirs = cookiesOf(await passkeySignIn(await addPasskey(email, 'Telefon')))
+    const lead = await sessionToChange(leader.email)
+
+    await instance.chooseTenant(lead, north.id)
+
+    const reset = () =>
+      http().delete(`/staff/${userId}/second-factor`).set('cookie', lead).set('origin', origin)
+    // How the tenant has the passkey on record, and what the log says of its end.
+    const recorded = async () => {
+      const { rows } = await admin.query<{
+        removed: boolean
+        reason: string | null
+        actor: string | null
+      }>(
+        `select m.removed_at is not null as removed, a.reason, a.user_id as actor
+           from member_passkeys m
+           left join audit_entries a
+             on a.table_name = 'member_passkeys' and a.record_id = m.id and a.field = 'removed_at'
+          where m.user_id = $1`,
+        [userId],
+      )
+
+      return rows
+    }
+
+    return { userId, theirs, reset, recorded }
+  }
+
+  /**
+   * One transaction for all of it (opengewerk#1377). Step by step, a failure
+   * left the rest for good: the page offers the reset only while there is a
+   * factor, and the person was never told.
+   */
+  it.each([
+    ['the sessions cannot be ended', 'delete', 'auth_sessions'],
+    ['the log cannot take it down', 'insert', 'second_factor_changes'],
+    ['the passkey cannot be marked as removed', 'update', 'member_passkeys'],
+  ] as const)(
+    'changes nothing when %s, and does all of it when asked again',
+    async (_when, event, table) => {
+      const { userId, theirs, reset, recorded } = await withAPasskey(`ganz-${table}@example.de`)
+
+      await whileRefusing(admin, event, table, async () => {
+        expect((await reset()).status).toBeGreaterThanOrEqual(400)
+      })
+
+      expect(await passkeyRows(userId)).toHaveLength(1)
+      expect(await changesLogged(userId)).toEqual([])
+      expect(await recorded()).toEqual([{ removed: false, reason: null, actor: null }])
+      await http().get('/auth/passkeys').set('cookie', theirs).expect(200)
+
+      expect((await reset().expect(200)).body).toEqual({ userId, reset: true })
+      expect(await passkeyRows(userId)).toEqual([])
+      expect(await changesLogged(userId)).toHaveLength(1)
+      expect(await recorded()).toEqual([
+        { removed: true, reason: 'second-factor.reset', actor: userIds.get(leader.email) },
+      ])
+      await http().get('/auth/passkeys').set('cookie', theirs).expect(401)
+    },
+  )
+
+  /** Somebody with a passkey who works in both tenants, in the first one longer. */
+  async function atWorkInBoth(email: string, first: TenantId): Promise<string> {
+    const { userId } = await addStaffMember(instance.authentication, instance.database, {
+      email,
+      name: 'Bea Beide',
+      password,
+      tenantId: first,
+      roles: ['member'],
+    })
+
+    await joinTenant(userId, first === north.id ? south.id : north.id)
+    await addPasskey(email, 'Telefon')
+
+    return userId
+  }
+
+  /** In how many tenants the passkeys of an account are on record, and as removed. */
+  async function onRecord(userId: string): Promise<{ tenants: number; removed: number }> {
+    const { rows } = await admin.query<{ tenants: number; removed: number }>(
+      `select count(*)::int as tenants, count(removed_at)::int as removed
+         from member_passkeys where user_id = $1`,
+      [userId],
+    )
+
+    return rows[0] ?? { tenants: 0, removed: 0 }
+  }
+
+  it('is in the log of every tenant of the account, or in none', async () => {
+    const userId = await atWorkInBoth('beide-ganz@example.de', north.id)
+
+    // Whichever of the two has its turn last, the other keeps nothing of it.
+    for (const tenant of [north, south]) {
+      await whileRefusing(
+        admin,
+        'update',
+        'member_passkeys',
+        () => expect(removeSecondFactor(instance.database, userId)).rejects.toThrow(),
+        tenant.id,
+      )
+
+      expect(await passkeyRows(userId)).toHaveLength(1)
+      expect(await changesLogged(userId)).toEqual([])
+      expect(await onRecord(userId)).toEqual({ tenants: 2, removed: 0 })
+    }
+
+    expect(await removeSecondFactor(instance.database, userId)).toBe(true)
+    expect(await passkeyRows(userId)).toEqual([])
+    expect(await changesLogged(userId)).toEqual([
+      { tenantId: north.id, reason: 'second-factor.reset' },
+      { tenantId: south.id, reason: 'second-factor.reset' },
+    ])
+    expect(await onRecord(userId)).toEqual({ tenants: 2, removed: 2 })
+
+    for (const tenant of [north, south]) {
+      const { rows } = await admin.query<{ broken: string | null }>(
+        'select broken_at as broken from verify_audit_chain($1)',
+        [tenant.id],
+      )
+
+      expect(rows).toEqual([{ broken: null }])
+    }
+  })
+
+  it('takes the tenants of two accounts in one order when both are reset at once', async () => {
+    const accounts = [
+      await atWorkInBoth('beide-nord@example.de', north.id),
+      await atWorkInBoth('beide-sued@example.de', south.id),
+    ]
+
+    // The first to come here has the log of its tenant, its passkey being
+    // marked there. In one order the other waits for that log; each in its own
+    // order, it comes here as well, with the log the first one needs next.
+    await whileHeld('insert', 'second_factor_changes', async (release) => {
+      const resets = Promise.all(
+        accounts.map((userId) => removeSecondFactor(instance.database, userId)),
+      )
+
+      await waitingForALock(2)
+      await release()
+
+      expect(await resets).toEqual([true, true])
+    })
+
+    for (const userId of accounts) {
+      expect(await changesLogged(userId)).toHaveLength(2)
+    }
+  })
+
+  /**
+   * Both take the account first. A passkey taken before it, by one of the two,
+   * and each had what the other waited for.
+   */
+  it.each([
+    ['deleted', 'reset'],
+    ['reset', 'deleted'],
+  ] as const)(
+    'goes through when a passkey is %s and the factor %s at once',
+    async (first, _second) => {
+      const { userId } = await withAPasskey(`zugleich-${first}@example.de`)
+      const [passkey] = await passkeyRows(userId)
+      const removing = () => removePasskey(instance.database, userId, passkey?.id ?? '', 'none')
+      const resetting = () => removeSecondFactor(instance.database, userId)
+
+      await whileHeld('delete', 'auth_passkeys', async (release) => {
+        const one = first === 'deleted' ? removing() : resetting()
+
+        await waitingForALock(1)
+
+        const other = first === 'deleted' ? resetting() : removing()
+
+        await waitingForALock(2)
+        await release()
+
+        expect(await Promise.all([one, other])).toEqual(
+          first === 'deleted' ? [{ id: passkey?.id }, true] : [true, null],
+        )
+      })
+
+      expect(await passkeyRows(userId)).toEqual([])
+      expect(await onRecord(userId)).toEqual({ tenants: 1, removed: 1 })
+    },
+  )
+
+  it('lets a passkey be renamed first that somebody is at', async () => {
+    const { userId, reset, recorded } = await withAPasskey('benennt@example.de')
+    const [passkey] = await passkeyRows(userId)
+
+    // The renaming holds the row and has yet to come to the log. The reset
+    // comes to that row next, and must not have the log by then.
+    await whileHeld('update', 'member_passkeys', async (release) => {
+      const renamed = renamePasskey(instance.database, userId, passkey?.id ?? '', 'Neues Telefon')
+
+      await waitingForALock(1)
+
+      const answer = reset().then((response) => response.status)
+
+      await waitingForALock(2)
+      await release()
+
+      expect(await answer).toBe(200)
+      expect(await renamed).not.toBeNull()
+    })
+
+    expect(await recorded()).toEqual([
+      { removed: true, reason: 'second-factor.reset', actor: userIds.get(leader.email) },
+    ])
+  })
+
   it('is refused for an account that works for another tenant as well, and for one’s own', async () => {
     const lead = await sessionToChange(leader.email)
 
@@ -1246,6 +1715,65 @@ describe('taking a second factor away', () => {
     expect(await passkeyRows(userIds.get(leader.email) ?? '')).not.toEqual([])
   })
 })
+
+/** The first pass of the job of an instance, and what it complained about. */
+async function aPass(): Promise<unknown[]> {
+  const complaints: unknown[] = []
+
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+
+  try {
+    const job = startSessionSweep(instance.database, (_line, error) => complaints.push(error))
+
+    vi.advanceTimersByTime(10 * 60 * 1000)
+    vi.useRealTimers()
+    await job.stop()
+  } finally {
+    vi.useRealTimers()
+  }
+
+  return complaints
+}
+
+/**
+ * Holds every such change of a table up, its row taken and nothing written
+ * yet, until `release`: for what two transactions do to each other at one
+ * certain moment.
+ */
+async function whileHeld(
+  event: 'insert' | 'update' | 'delete',
+  table: string,
+  run: (release: () => Promise<unknown>) => Promise<void>,
+): Promise<void> {
+  const holding = await admin.connect()
+
+  await admin.query(`
+    create function held_by_a_test() returns trigger language plpgsql
+      as $$ begin perform pg_advisory_xact_lock_shared(1377); return coalesce(new, old); end $$;
+    create trigger held_by_a_test before ${event} on ${table}
+      for each row execute function held_by_a_test()`)
+
+  try {
+    await holding.query('select pg_advisory_lock(1377)')
+    await run(() => holding.query('select pg_advisory_unlock_all()'))
+  } finally {
+    await holding.query('select pg_advisory_unlock_all()')
+    holding.release()
+    await admin.query(`drop trigger held_by_a_test on ${table}; drop function held_by_a_test()`)
+  }
+}
+
+/** Waits until so many in this database wait for a lock. */
+async function waitingForALock(count: number): Promise<void> {
+  await vi.waitFor(async () => {
+    const { rows } = await admin.query(
+      `select 1 from pg_stat_activity
+        where datname = current_database() and wait_event_type = 'Lock'`,
+    )
+
+    expect(rows).toHaveLength(count)
+  })
+}
 
 /** Puts an account into a further tenant, as a member. */
 async function joinTenant(userId: string, tenantId: TenantId): Promise<void> {

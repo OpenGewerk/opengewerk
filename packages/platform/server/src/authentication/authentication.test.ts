@@ -14,6 +14,7 @@ import {
   probeAccess,
   type ProbeFoundation,
   probeFoundation,
+  whileRefusing,
   probeIdentities,
   type ProbeInstance,
   probeInstance,
@@ -2070,6 +2071,199 @@ describe('the work of a session a new password ends', () => {
     expect(await stretchesOf(userId)).toEqual([
       { open: false, reason: 'password.reset', user: null },
     ])
+  })
+})
+
+/**
+ * The session and the row that puts the start of the work into the log of the
+ * tenant are written together (opengewerk#1377): a session at work in a tenant
+ * whose log never said so was what a failure in between left behind, and
+ * nobody chose again, since the session had its tenant.
+ */
+describe('choosing a tenant that cannot take the start of the work down', () => {
+  const chosenBy = async (sessionId: string) => {
+    const { rows } = await admin.query<{ tenant: string | null }>(
+      'select active_tenant_id as tenant from auth_sessions where id = $1',
+      [sessionId],
+    )
+
+    return rows[0]?.tenant
+  }
+
+  const stretches = async (sessionId: string) => {
+    const { rows } = await admin.query<{
+      tenant: string
+      open: boolean
+      started: string | null
+      device: string | null
+    }>(
+      `select t.tenant_id as tenant, t.ended_at is null as open, a.reason as started,
+              t.device_id as device
+         from tenant_sessions t
+         join audit_entries a
+           on a.table_name = 'tenant_sessions' and a.record_id = t.id and a.field = 'started_at'
+        where t.session_id = $1
+        order by t.started_at, t.id`,
+      [sessionId],
+    )
+
+    return rows
+  }
+
+  const choose = (cookies: string, tenantId: string, deviceId?: string) =>
+    http()
+      .post('/auth/tenant')
+      .set('cookie', cookies)
+      .set('origin', origin)
+      .send({ tenantId, ...(deviceId === undefined ? {} : { deviceId }) })
+
+  const signedInAnew = async (email: string) => {
+    const before = new Set(await sessionsOf(email))
+    const cookies = await signIn(email)
+    const id = (await sessionsOf(email)).find((session) => !before.has(session)) ?? ''
+
+    return { cookies, id }
+  }
+
+  it('leaves the session without a tenant, and choosing again does both', async () => {
+    const { cookies, id } = await signedInAnew(member.email)
+
+    await whileRefusing(admin, 'insert', 'tenant_sessions', async () => {
+      expect((await choose(cookies, north.id)).status).toBeGreaterThanOrEqual(400)
+    })
+
+    expect(await chosenBy(id)).toBeNull()
+    expect(await stretches(id)).toEqual([])
+    await http().get('/probe/members').set('cookie', cookies).expect(401)
+
+    await choose(cookies, north.id, 'geraet-1377').expect(201)
+
+    expect(await chosenBy(id)).toBe(north.id)
+    expect(await stretches(id)).toEqual([
+      { tenant: north.id, open: true, started: 'session.start', device: 'geraet-1377' },
+    ])
+  })
+
+  it('leaves a session that switches at work where it was', async () => {
+    const { cookies, id } = await signedInAnew(both.email)
+
+    await choose(cookies, north.id).expect(201)
+    await whileRefusing(admin, 'insert', 'tenant_sessions', async () => {
+      expect((await choose(cookies, south.id)).status).toBeGreaterThanOrEqual(400)
+    })
+
+    expect(await chosenBy(id)).toBe(north.id)
+    expect(await stretches(id)).toEqual([
+      { tenant: north.id, open: true, started: 'session.start', device: null },
+    ])
+  })
+
+  /**
+   * The choice holds the session and, for the stretch it opens, looks at the
+   * account; a new password holds the account and takes the sessions out. With
+   * a lock on the account that waits for whoever only looks, the database
+   * broke one of the two off, and the old password went on working.
+   */
+  it.each([
+    [
+      'the command line',
+      (email: string) =>
+        replacePassword(instance.authentication, instance.database, { email, password }),
+    ],
+    [
+      'a link',
+      async (email: string) => {
+        const { password: hashing } = await instance.authentication.$context
+
+        return writePassword(
+          instance.database,
+          userIds.get(email) ?? '',
+          await hashing.hash(password),
+          undefined,
+        )
+      },
+    ],
+  ])('lets a new password by %s through, which then ends it', async (_by, renew) => {
+    const { cookies, id } = await signedInAnew(member.email)
+    const holding = await admin.connect()
+    const waitingFor = async (what: string) =>
+      vi.waitFor(async () => {
+        const { rows } = await admin.query(
+          `select 1 from pg_stat_activity
+            where datname = current_database() and wait_event_type = 'Lock' and query ilike $1`,
+          [what],
+        )
+
+        expect(rows).toHaveLength(1)
+      })
+
+    try {
+      // Holds the choice between the session and the stretch.
+      await holding.query('begin')
+      await holding.query(
+        'select 1 from memberships where tenant_id = $1 and user_id = $2 for update',
+        [north.id, userIds.get(member.email)],
+      )
+
+      const choice = choose(cookies, north.id).then((response) => response.status)
+
+      await waitingFor('%memberships%for share%')
+
+      // The account is taken, the session is waited for.
+      const renewal = renew(member.email)
+
+      await waitingFor('delete from "auth_sessions"%')
+      await holding.query('commit')
+
+      expect(await choice).toBe(201)
+      expect(await renewal).toBeTruthy()
+    } finally {
+      await holding.query('rollback')
+      holding.release()
+    }
+
+    expect(await chosenBy(id)).toBeUndefined()
+    expect((await stretches(id)).map((stretch) => stretch.open)).toEqual([false])
+    await http().get('/probe/members').set('cookie', cookies).expect(401)
+  })
+
+  it('goes nowhere when a block comes in while the choice is written', async () => {
+    const { cookies, id } = await signedInAnew(member.email)
+    const blocking = await admin.connect()
+
+    try {
+      await blocking.query('begin')
+      await blocking.query(
+        `update memberships set blocked_at = now()
+          where tenant_id = $1 and user_id = $2`,
+        [north.id, userIds.get(member.email)],
+      )
+
+      // Not blocked yet to whoever looks, and waited for once the choice is made.
+      const answer = choose(cookies, north.id).then((response) => response.status)
+
+      await vi.waitFor(async () => {
+        const { rows } = await admin.query(
+          `select 1 from pg_stat_activity
+            where datname = current_database() and wait_event_type = 'Lock'
+              and query ilike '%memberships%for share%'`,
+        )
+
+        expect(rows).toHaveLength(1)
+      })
+      await blocking.query('commit')
+
+      expect(await answer).toBe(403)
+    } finally {
+      await blocking.query('rollback')
+      blocking.release()
+      await admin.query('update memberships set blocked_at = null where user_id = $1', [
+        userIds.get(member.email),
+      ])
+    }
+
+    expect(await chosenBy(id)).toBeNull()
+    expect(await stretches(id)).toEqual([])
   })
 })
 

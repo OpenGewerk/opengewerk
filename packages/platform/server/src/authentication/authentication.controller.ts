@@ -19,7 +19,7 @@ import { and, eq, gt, isNull, sql } from 'drizzle-orm'
 import { RequiresSession } from '../api/authorization.js'
 import { pick } from '../api/body.js'
 import { CurrentUser, type SignedInUser } from '../api/identity.js'
-import { Database } from '../database/database.js'
+import { Database, type TenantTransaction } from '../database/database.js'
 import { isUuid } from '../database/identifier.js'
 import { ACCOUNT_MESSAGES, type AccountMessages, accountMails } from '../instance/account-mail.js'
 import { MAIL, type MailContext } from '../mail/context.js'
@@ -155,10 +155,14 @@ export class AuthenticationController {
    * sign in into that tenant's audit log, because the log is per tenant and
    * an entry without one has nowhere to go.
    *
+   * One transaction for both (opengewerk#1377). Written one after the other,
+   * a row that failed left the session at work in a tenant whose log never
+   * said so, and nobody chose again, since the session had its tenant. Failing
+   * now leaves the session where it was, and choosing again does both.
+   *
    * The membership is checked before either. Writing the tenant first and
-   * asking afterwards would leave a session pointing at a tenant somebody
-   * does not belong to, and row level security would then isolate that tenant
-   * perfectly for a stranger.
+   * asking afterwards would tell a tenant that does not exist, which the
+   * session cannot be stamped with, from one somebody does not belong to.
    */
   @Post('tenant')
   @RequiresSession()
@@ -176,8 +180,17 @@ export class AuthenticationController {
 
     const chosen = tenantId as TenantId
 
-    const allowed = await this.database.forInstance(async (tx) => {
-      const [row] = await tx
+    // A registered device gets the long session, everything else the short
+    // one (ADR 0006). The expiry moves with the flag, because the row is what
+    // decides: the cookie lives as long as the longest session either way
+    // (`session-lifetime.ts`).
+    const expiresAt = new Date(
+      Date.now() +
+        (deviceId ? sessionLifetimes.registeredDevice : sessionLifetimes.ordinary) * 1000,
+    )
+
+    const membership = (tx: TenantTransaction) =>
+      tx
         .select({ id: memberships.id })
         .from(memberships)
         .where(
@@ -190,66 +203,82 @@ export class AuthenticationController {
         )
         .limit(1)
 
-      return row !== undefined
-    }, user.userId)
+    // The same answer whether the tenant does not exist, this person is not in
+    // it, or they are blocked in it. Telling the three apart would turn this
+    // route into a way of finding out which tenants are on an instance.
+    // Blocking has to be checked here as well as on every request: a session
+    // that had chosen no tenant yet survives a block, and this is the route it
+    // would use to walk into one.
+    const refused = () => new ForbiddenException(this.access.sentences.noAccessToTenant)
 
-    if (!allowed) {
-      // The same answer whether the tenant does not exist, this person is
-      // not in it, or they are blocked in it. Telling the three apart would
-      // turn this route into a way of finding out which tenants are on an
-      // instance. Blocking has to be checked here as well as on every request:
-      // a session that had chosen no tenant yet survives a block, and this
-      // is the route it would use to walk into one.
-      throw new ForbiddenException(this.access.sentences.noAccessToTenant)
-    }
+    const previous = await this.database.forInstanceAndTenant(
+      // The reason the log of the tenant records, and with it how the session
+      // was signed in, so that a sign in with a passkey shows there (#167).
+      'session.start',
+      async ({ tx, enter }) => {
+        if ((await membership(tx)).length === 0) {
+          throw refused()
+        }
 
-    // A registered device gets the long session, everything else the short
-    // one (ADR 0006). The expiry moves with the flag, because the row is what
-    // decides: the cookie lives as long as the longest session either way
-    // (`session-lifetime.ts`).
-    const expiresAt = new Date(
-      Date.now() +
-        (deviceId ? sessionLifetimes.registeredDevice : sessionLifetimes.ordinary) * 1000,
-    )
+        // Locked until the choice is written: another request of the same
+        // session waits and reads the tenant this one leaves it in, not the one
+        // both found (#1047, CodeRabbit).
+        const [before] = await tx
+          .select({
+            activeTenantId: authSessions.activeTenantId,
+            signInMethod: authSessions.signInMethod,
+          })
+          .from(authSessions)
+          .where(eq(authSessions.id, user.sessionId))
+          .for('update')
 
-    const previous = await this.database.forInstance(async (tx) => {
-      // Locked until the choice is written: another request of the same
-      // session waits and reads the tenant this one leaves it in, not the one
-      // both found (#1047, CodeRabbit).
-      const [before] = await tx
-        .select({
-          activeTenantId: authSessions.activeTenantId,
-          signInMethod: authSessions.signInMethod,
+        // The row decides at the moment it is written, as when a session is
+        // renewed (opengewerk#1029): a session that ran out while the request
+        // was on its way is not brought back.
+        const [written] = await tx
+          .update(authSessions)
+          .set({ activeTenantId: chosen, deviceId, longLived: deviceId !== null, expiresAt })
+          .where(
+            and(
+              eq(authSessions.id, user.sessionId),
+              gt(authSessions.expiresAt, sql`clock_timestamp()`),
+            ),
+          )
+          // As text, to the microsecond: when the stretch below begins, and
+          // the bound of the closes after it.
+          .returning({ id: authSessions.id, at: sql<string>`clock_timestamp()::text` })
+
+        if (written === undefined) {
+          return null
+        }
+
+        await enter(chosen, user.userId)
+
+        // Shared, so that a block that comes in at the same moment waits and
+        // closes this stretch along with the others, as in `carryStretch`,
+        // and asked again, since one may have come in after the first look.
+        if ((await membership(tx).for('share')).length === 0) {
+          throw refused()
+        }
+
+        const signInMethod = before?.signInMethod ?? 'password'
+
+        // Begun when the session was written and not when the transaction
+        // began, which is earlier: the closes below take what began before the
+        // switch, and would take this one with it.
+        await tx.insert(tenantSessions).values({
+          tenantId: chosen,
+          userId: user.userId,
+          sessionId: user.sessionId,
+          deviceId,
+          signInMethod,
+          startedAt: sql`${written.at}::timestamptz`,
         })
-        .from(authSessions)
-        .where(eq(authSessions.id, user.sessionId))
-        .for('update')
 
-      // The row decides at the moment it is written, as when a session is
-      // renewed (opengewerk#1029): a session that ran out while the request
-      // was on its way is not brought back, or the sweep that read it a
-      // moment before would end the stretch this route opens below and leave
-      // the session working.
-      const [written] = await tx
-        .update(authSessions)
-        .set({ activeTenantId: chosen, deviceId, longLived: deviceId !== null, expiresAt })
-        .where(
-          and(
-            eq(authSessions.id, user.sessionId),
-            gt(authSessions.expiresAt, sql`clock_timestamp()`),
-          ),
-        )
-        // As text, to the microsecond: the bound of the closes below.
-        .returning({ id: authSessions.id, at: sql<string>`clock_timestamp()::text` })
-
-      return written === undefined
-        ? null
-        : {
-            tenantId: before?.activeTenantId ?? null,
-            signInMethod: before?.signInMethod ?? 'password',
-            switchedAt: written.at,
-          }
-    }, user.userId)
+        return { tenantId: before?.activeTenantId ?? null, switchedAt: written.at }
+      },
+      user.userId,
+    )
 
     if (previous === null) {
       throw new UnauthorizedException('Keine gültige Anmeldung.')
@@ -275,8 +304,8 @@ export class AuthenticationController {
     }
 
     // Back in a tenant it left while the close of its stretch there failed:
-    // that stretch ended when the session left, and closes now, before the
-    // new one opens (opengewerk#1030). The same tenant chosen again, to
+    // that stretch ended when the session left, and closes now, apart from
+    // the one just opened (opengewerk#1030). The same tenant chosen again, to
     // register the device, leaves the open stretch as it is.
     // Only what began before this switch: another request of the same
     // session may have chosen this tenant meanwhile and opened its stretch,
@@ -288,27 +317,6 @@ export class AuthenticationController {
         { reason: 'session.switch', actor: user.userId, startedBefore: previous.switchedAt },
       )
     }
-
-    // Inside the tenant now, so this row lands in its audit log with the
-    // user on it. The reason the log records comes from the route, as always,
-    // and with it how the session was signed in, so that a sign in with a
-    // passkey shows there (#167).
-    await this.database.forTenant(
-      {
-        tenantId: chosen,
-        userId: user.userId,
-        reason: 'session.start',
-        deviceId: deviceId ?? undefined,
-      },
-      (tx) =>
-        tx.insert(tenantSessions).values({
-          tenantId: chosen,
-          userId: user.userId,
-          sessionId: user.sessionId,
-          deviceId,
-          signInMethod: previous.signInMethod,
-        }),
-    )
 
     return { tenantId: chosen }
   }
