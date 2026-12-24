@@ -81,7 +81,8 @@ export async function recordAdded(
 /**
  * Writes a change into every tenant, as an update of the row where there
  * is one and a new row where there is not: a tenant the person joined after
- * the passkey was added learns of it from here on.
+ * the passkey was added learns of it from here on. One that fails does not keep
+ * the others from learning of it.
  */
 async function recordChange(
   database: Database,
@@ -90,24 +91,29 @@ async function recordChange(
   reason: string,
   removedAt: Date | null,
 ): Promise<void> {
-  for (const tenantId of await tenantsOf(database, userId)) {
-    await database.forTenant({ tenantId, userId, reason }, (tx) =>
-      tx
-        .insert(memberPasskeys)
-        .values({ tenantId, userId, passkeyId: passkey.id, name: passkey.name, removedAt })
-        .onConflictDoUpdate({
-          target: [memberPasskeys.tenantId, memberPasskeys.passkeyId],
-          set: {
-            name: passkey.name,
-            ...(removedAt === null ? {} : { removedAt }),
-            updatedAt: sql`now()`,
-          },
-          // One marked in the meantime, by the hourly pass or the same request
-          // sent twice, has its entry in the log already.
-          ...(removedAt === null ? {} : { setWhere: isNull(memberPasskeys.removedAt) }),
-        }),
-    )
-  }
+  const tenants = await tenantsOf(database, userId)
+
+  await eachInTurn(
+    tenants.map(
+      (tenantId) => () =>
+        database.forTenant({ tenantId, userId, reason }, (tx) =>
+          tx
+            .insert(memberPasskeys)
+            .values({ tenantId, userId, passkeyId: passkey.id, name: passkey.name, removedAt })
+            .onConflictDoUpdate({
+              target: [memberPasskeys.tenantId, memberPasskeys.passkeyId],
+              set: {
+                name: passkey.name,
+                ...(removedAt === null ? {} : { removedAt }),
+                updatedAt: sql`now()`,
+              },
+              // One marked in the meantime, by the hourly pass or the same request
+              // sent twice, has its entry in the log already.
+              ...(removedAt === null ? {} : { setWhere: isNull(memberPasskeys.removedAt) }),
+            }),
+        ),
+    ),
+  )
 }
 
 /** The passkeys of an account, the newest first, as "Konto" lists them. */
@@ -315,20 +321,28 @@ export async function removePasskey(
 
     const removal: Removal = { userId, name: passkey.name ?? 'Passkey' }
 
+    const removedAt = new Date()
+
     await tx.insert(authVerifications).values({
       id: removalNote(passkeyId),
       identifier: removalNote(passkeyId),
       value: JSON.stringify(removal),
       // Nothing it waits for has an end, and the library clears away what ran out.
       expiresAt: sql`now() + interval '10 years'`,
+      // The one moment every tenant has on record, whoever comes to tell it.
+      createdAt: removedAt,
     })
 
-    return { removal, revoked: await revokeCredentials(tx, userId, theSession(sessionId)) }
+    return {
+      removal,
+      removedAt,
+      revoked: await revokeCredentials(tx, userId, theSession(sessionId)),
+    }
   }, userId)
 
   if (removed) {
     await endStretchesOfRevoked(database, userId, removed.revoked, 'passkey.remove')
-    await tellOfRemoval(database, passkeyId, removed.removal, new Date())
+    await tellOfRemoval(database, passkeyId, removed.removal, removed.removedAt)
 
     return { id: passkeyId }
   }

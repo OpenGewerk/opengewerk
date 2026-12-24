@@ -1000,6 +1000,41 @@ describe('the passkeys of an account', () => {
       { tenantId: south.id, reason: 'passkey.remove', actor: userId },
     ])
     expect(await notesLeft()).toBe(0)
+
+    // The same moment in both, although the one learnt of it later.
+    const { rows: moments } = await admin.query(
+      'select distinct removed_at from member_passkeys where passkey_id = $1',
+      [passkeyId],
+    )
+
+    expect(moments).toHaveLength(1)
+  })
+
+  it.each([
+    ['the one joined first', north, south],
+    ['the one joined last', south, north],
+  ])('reach every other tenant while %s cannot be told', async (when, failing, other) => {
+    await addPasskey(worker.email, when)
+    const userId = userIds.get(worker.email) ?? ''
+    const [passkey] = (await passkeyRows(userId)).filter((row) => row.name === when)
+    const passkeyId = passkey?.id ?? ''
+    const told = async () => (await removalOf(passkeyId)).map((entry) => entry.tenantId)
+
+    await whileRefusing(
+      admin,
+      'update',
+      'member_passkeys',
+      async () => {
+        await expect(removePasskey(instance.database, userId, passkeyId, 'none')).rejects.toThrow()
+        expect(await told()).toEqual([other.id])
+        expect(await aPass()).toHaveLength(1)
+      },
+      failing.id,
+    )
+
+    expect(await aPass()).toEqual([])
+    expect(await told()).toEqual([north.id, south.id])
+    expect(await notesLeft()).toBe(0)
   })
 
   /** As a version before left them, which wrote no note (opengewerk#1377). */
