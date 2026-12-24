@@ -437,7 +437,18 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   und nur ohne Namen „Mahnung“ (#1262). Warum: Bisher stand auf jeder Stufe „Mahnung“, und der Kunde sah nicht, wie
   weit das Mahnwesen schon war.
 
-- Der Renderer für die PDFs läuft auf browserless/chromium 2.66.0 statt 2.65.0, im Betrieb wie in der Prüfung der E-Rechnung und in `docs/entwicklung.md` (#1264). Warum: Es ist die neueste Fassung, mit puppeteer-core 26, Node 26.15.0 und festgelegten Digests der Basisabbilder, und die CI prüft die PDFs mit demselben Renderer, mit dem eine Instanz sie erzeugt.
+- Der Renderer für die PDFs läuft auf browserless/chromium 2.67.0 statt 2.65.0, im Betrieb wie in der Prüfung der
+  E-Rechnung und in `docs/entwicklung.md` (#1264, #1389). Warum: Es ist die neueste Fassung. Seit 2.66.1 prüft sie
+  Anfragen strenger und liefert nur noch Dateien aus ihren öffentlichen Ordnern aus, und die CI prüft die PDFs mit
+  demselben Renderer, mit dem eine Instanz sie erzeugt.
+- Die Datenbank läuft auf dem neueren Abbild von PostgreSQL 19.0, und die Sicherung baut auf demselben (#1390). Das
+  Abbild von 18 für den Umzug älterer Installationen ist ebenso angehoben. Warum: Beide stehen jetzt auf Alpine 3.25,
+  mit den Korrekturen von OpenSSL und den übrigen Bibliotheken. An der Datenbank selbst ändert sich nichts, auch die
+  Sortierung bleibt, und es ist nichts neu aufzubauen.
+- Der Dienst für Aktualisierungen prüft die Signaturen mit cosign 3.1.7 und spricht mit Docker über die CLI 29.10.2
+  (#1391, #1392). Warum: Er ist der einzige Teil des Stapels mit Rechten auf dem Host. Die neue CLI bringt
+  Sicherheitskorrekturen in der Laufzeit von Go und in den Bibliotheken für das Netz mit, und cosign kommt mit den
+  Schlüsseln zurecht, auf die Sigstore umsteigen will.
 - Der Abgleich auf dem Server lässt eine Anwendung einen neuen Datensatz selbst schreiben (`SyncApplication.insert`):
   gefragt nach allen Prüfungen, mit den Werten, wie sie geschrieben würden, für genau diese eine Operation. So kommt eine
   Spur auch dann an, wenn der Ort inzwischen außerhalb dessen liegt, was die sendende Person sieht, ohne dass die übrigen
