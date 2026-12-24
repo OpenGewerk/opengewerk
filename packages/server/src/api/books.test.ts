@@ -67,6 +67,7 @@ const list = async (path: string, who: string) =>
 
 interface Entry {
   readonly who: string
+  readonly method: string
   readonly path: string
   readonly statusCode: number
   readonly resourceType: string
@@ -367,7 +368,7 @@ describe('the tax adviser', () => {
 
     try {
       expect((await call('get', '/books/documents', 200, adviser))['documents']).toMatchObject([
-        { number: invoice.number, recipient: '', restricted: true },
+        { number: invoice.number, recipient: '', restricted: true, inquiries: 0 },
       ])
 
       for (const kind of ['pdf', 'xrechnung']) {
@@ -383,6 +384,77 @@ describe('the tax adviser', () => {
       // Nor is one asked before answered or closed, from a page that still shows it.
       await call('post', `/inquiries/${String(id)}/answers`, 422, office, { body: 'Ja.' })
       await call('put', `/inquiries/${String(id)}/closed`, 422, adviser)
+    } finally {
+      await admin.query('delete from erasure_requests')
+    }
+  })
+
+  it('is not told the name of a restricted customer beside what is owed, whoever pays it back is', async () => {
+    const { id } = await call('post', '/customers', 201, office, {
+      kind: 'private',
+      name: 'Familie Guthaben',
+      ...invoiceable,
+    })
+    const paid = (amountCents: number) =>
+      call('post', '/payments', 201, office, {
+        customerId: id,
+        amountCents,
+        receivedOn: invoice.issuedOn,
+        shares: [],
+        key: newId(),
+      })
+
+    await paid(5_000)
+    await paid(3_000)
+    const back = String(
+      (await list(`/payments?customerId=${String(id)}`, office)).find(
+        (payment) => payment['paymentCents'] === 3_000,
+      )?.['paymentId'],
+    )
+
+    await call('post', `/payments/${back}/refunds`, 201, office, {
+      amountCents: 3_000,
+      on: invoice.issuedOn,
+      key: newId(),
+    })
+    // Reversed in the cash book since, which leaves a claim on the customer.
+    await admin.query(
+      `begin; set local session_replication_role = replica;
+       update payments set reversed_at = now(), reversed_on = received_on, refunds_kept = true where id = '${back}';
+       commit;`,
+    )
+
+    const names = async (who: string) => {
+      const { credits, claims } = (await call('get', '/payments/open-items', 200, who)) as {
+        credits: Body[]
+        claims: Body[]
+      }
+
+      return [credits, claims, await list(`/payments?customerId=${String(id)}`, who)].map(
+        (rows) => [...new Set(rows.map((row) => row['customerName']))],
+      )
+    }
+
+    // While nobody asked for a deletion, the books say who it is.
+    expect(await names(adviser)).toEqual([
+      ['Familie Guthaben'],
+      ['Familie Guthaben'],
+      ['Familie Guthaben'],
+    ])
+    await admin.query(
+      `begin; set local app.user_id = 'moritz';
+       insert into erasure_requests (tenant_id, customer_id, received_on, channel, status, answer_due_on, restricted_at)
+         values ('${north.id}', '${String(id)}', current_date, 'email', 'restricted', current_date + 30, now());
+       commit;`,
+    )
+
+    try {
+      expect(await names(adviser)).toEqual([[''], [''], ['']])
+      expect(await names(office)).toEqual([
+        ['Familie Guthaben'],
+        ['Familie Guthaben'],
+        ['Familie Guthaben'],
+      ])
     } finally {
       await admin.query('delete from erasure_requests')
     }
@@ -441,18 +513,25 @@ describe('what somebody from outside was shown', () => {
       .expect(200)
     await call('get', `/books/documents/${draft}/pdf`, 404, adviser)
     await call('get', '/payments/open-items', 200, adviser)
+    await call('post', '/inquiries', 201, adviser, {
+      subject: 'document',
+      id: invoice.id,
+      body: 'Wer war vor Ort?',
+    })
     expect(
-      (await log()).map(({ who, path, statusCode, resourceType, resourceId }) => [
+      (await log()).map(({ who, method, path, statusCode, resourceType, resourceId }) => [
         who,
+        method,
         path,
         statusCode,
         resourceType,
         resourceId,
       ]),
     ).toEqual([
-      ['Karla Kanzlei', '/payments/open-items', 200, 'payments', null],
-      ['Karla Kanzlei', `/books/documents/${draft}/pdf`, 404, 'books', draft],
-      ['Karla Kanzlei', `/books/documents/${invoice.id}/pdf`, 200, 'books', invoice.id],
+      ['Karla Kanzlei', 'POST', '/inquiries', 201, 'inquiries', null],
+      ['Karla Kanzlei', 'GET', '/payments/open-items', 200, 'payments', null],
+      ['Karla Kanzlei', 'GET', `/books/documents/${draft}/pdf`, 404, 'books', draft],
+      ['Karla Kanzlei', 'GET', `/books/documents/${invoice.id}/pdf`, 200, 'books', invoice.id],
     ])
   })
 

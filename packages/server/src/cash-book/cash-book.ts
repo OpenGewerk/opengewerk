@@ -1162,6 +1162,8 @@ export interface CashBookLine extends CashEntry {
   readonly invoiceNumber: string | null
   /** The supplier whose invoice a line paid (#1324), or null. */
   readonly supplierName: string | null
+  /** The name of the customer it is about (#1291), as long as he is in the lists. */
+  readonly customerName: string | null
   /** The balance after the line, counting every line and opening before it. */
   readonly balanceCents: number
 }
@@ -1274,15 +1276,15 @@ export async function cashBookOf(
   const named = [
     ...new Set(ofMonth.flatMap((row) => (row.customerId === null ? [] : [row.customerId]))),
   ]
-  const shown = new Set(
+  const shown = new Map(
     named.length === 0
       ? []
       : (
           await tx
-            .select({ id: customers.id })
+            .select({ id: customers.id, name: customers.name })
             .from(customers)
             .where(and(inArray(customers.id, named), inTheLists(customers.id)))
-        ).map((row) => row.id as string),
+        ).map((row) => [row.id as string, row.name] as const),
   )
   const incomingIds = ofMonth.flatMap((row) =>
     row.incomingPaymentId === null ? [] : [row.incomingPaymentId],
@@ -1339,6 +1341,7 @@ export async function cashBookOf(
   const lines: CashBookLine[] = ofMonth.map((row) => ({
     ...asEntry(row, reversedBy.get(row.id) ?? null),
     customerId: row.customerId !== null && shown.has(row.customerId) ? row.customerId : null,
+    customerName: row.customerId === null ? null : (shown.get(row.customerId) ?? null),
     text: textOf(row),
     label: cashEntryKindLabels[row.kind as CashEntryKind],
     invoiceNumber:

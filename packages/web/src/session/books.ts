@@ -46,6 +46,7 @@ export interface AccessEntry {
   readonly id: string
   readonly who: string
   readonly at: string
+  readonly method: string
   readonly path: string
   readonly statusCode: number
   readonly resourceType: string

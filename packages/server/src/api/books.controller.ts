@@ -220,6 +220,7 @@ export class AccessLogController {
         id: entry.id,
         who: name(entry.userId),
         at: entry.occurredAt.toISOString(),
+        method: entry.method,
         path: entry.path,
         statusCode: entry.statusCode,
         resourceType: entry.resourceType,

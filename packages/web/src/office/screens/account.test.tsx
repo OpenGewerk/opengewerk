@@ -152,7 +152,7 @@ describe('"Konto" in the office', () => {
 
     expect(
       await within(screen.getByRole('region', { name: 'Zweiter Faktor' })).findByText(
-        'Eingerichtet. Bei jeder Anmeldung fragt die Anwendung zusätzlich nach dem Code aus der App. Für die Rollen Inhaber und Buchhaltung ist er Pflicht, für alle anderen empfohlen.',
+        'Eingerichtet. Bei jeder Anmeldung fragt die Anwendung zusätzlich nach dem Code aus der App. Für die Rollen Inhaber, Buchhaltung und Steuerberater ist er Pflicht, für alle anderen empfohlen.',
       ),
     ).toBeTruthy()
   })
@@ -163,7 +163,7 @@ describe('"Konto" in the office', () => {
 
     expect(
       await within(screen.getByRole('region', { name: 'Zweiter Faktor' })).findByText(
-        'Noch nicht eingerichtet. Ein zweiter Faktor macht ein gestohlenes Passwort allein nutzlos. Für die Rollen Inhaber und Buchhaltung ist er Pflicht, für alle anderen empfohlen.',
+        'Noch nicht eingerichtet. Ein zweiter Faktor macht ein gestohlenes Passwort allein nutzlos. Für die Rollen Inhaber, Buchhaltung und Steuerberater ist er Pflicht, für alle anderen empfohlen.',
       ),
     ).toBeTruthy()
   })

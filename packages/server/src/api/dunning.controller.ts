@@ -168,6 +168,12 @@ export class DunningController {
         throw new NotFoundException()
       }
 
+      // Not out yet, it is a draft like any other: of the documents, and not
+      // for whoever only reads the books (#326).
+      if (document.status === 'draft' && !isAllowed(identity, 'document.read')) {
+        throw new NotFoundException()
+      }
+
       // The cancellation of a reminder (#1261) shows the head of the reminder
       // it takes back and its own figures, which turn round the claim.
       const noticeOf =

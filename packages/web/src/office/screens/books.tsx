@@ -251,6 +251,7 @@ const places: Readonly<Record<string, string>> = {
   bank: 'Bank',
   books: 'Belege',
   'cash-book': 'Kassenbuch',
+  documents: 'Zahlungen einer Rechnung',
   dunning: 'Mahnwesen',
   'income-statements': 'EÜR',
   'incoming-invoices': 'Eingangsrechnungen',
@@ -270,6 +271,7 @@ function pageOf({ resourceType, resourceId }: AccessEntry): string | null {
 
   switch (resourceType) {
     case 'books':
+    case 'documents':
       return `/belege/${resourceId}`
     case 'incoming-invoices':
       return `/eingangsrechnungen/${resourceId}`
@@ -301,7 +303,9 @@ export function AccessLogScreen() {
       </Link>
     )
   }
-  const result = (entry: AccessEntry) => (entry.statusCode < 400 ? 'gezeigt' : 'abgelehnt')
+  // A question or an answer is what the role writes; everything else it reads.
+  const result = (entry: AccessEntry) =>
+    entry.statusCode >= 400 ? 'abgelehnt' : entry.method === 'GET' ? 'gezeigt' : 'geschrieben'
 
   return (
     <Screen>

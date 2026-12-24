@@ -393,6 +393,7 @@ describe('the log of what was shown', () => {
       id: 'l-1',
       who: 'Karla Kanzlei',
       at: '2026-11-05T09:00:00.000Z',
+      method: 'GET',
       path: '/books/documents/d-1/pdf',
       statusCode: 200,
       resourceType: 'books',
@@ -413,6 +414,15 @@ describe('the log of what was shown', () => {
           resourceId: null,
           statusCode: 403,
         }),
+        entry({
+          id: 'l-3',
+          method: 'POST',
+          path: '/inquiries',
+          resourceType: 'inquiries',
+          resourceId: null,
+          statusCode: 201,
+        }),
+        entry({ id: 'l-4', path: '/documents/d-1/payments', resourceType: 'documents' }),
       ],
       more: false,
     })
@@ -427,6 +437,14 @@ describe('the log of what was shown', () => {
     const refused = within(screen.getByRole('row', { name: /Journal/ }))
 
     expect(refused.getByText('abgelehnt')).toBeTruthy()
+    expect(
+      within(screen.getByRole('row', { name: /Rückfragen/ })).getByText('geschrieben'),
+    ).toBeTruthy()
+    expect(
+      within(screen.getByRole('row', { name: /Zahlungen einer Rechnung/ }))
+        .getByRole('link')
+        .getAttribute('href'),
+    ).toBe('/belege/d-1')
     expect(refused.getByText('Kurt Kanzlei')).toBeTruthy()
     expect(refused.getByText(/06\.11\.2026, 11:30/)).toBeTruthy()
   })

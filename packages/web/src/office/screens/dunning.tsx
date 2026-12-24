@@ -78,6 +78,8 @@ export function DunningScreen() {
   const mayRead = useMay('payment.read')
   const mayWrite = useMay('payment.write')
   const mayWriteDocuments = useMay('document.write')
+  const mayReadDrafts = useMay('document.read')
+  const maySettings = useMay('settings.read')
   const queries = useQueryClient()
   const navigate = useNavigate()
   const client = useSync()
@@ -142,15 +144,17 @@ export function DunningScreen() {
         </Button>
       ) : null}
       {proposal.draftId !== null ? (
-        <Button
-          size="small"
-          aria-label={`Entwurf der Mahnung zur Rechnung ${proposal.invoice.number ?? ''} öffnen`}
-          onClick={() => {
-            void navigate({ to: `/belege/${proposal.draftId ?? ''}` })
-          }}
-        >
-          Entwurf öffnen
-        </Button>
+        mayReadDrafts ? (
+          <Button
+            size="small"
+            aria-label={`Entwurf der Mahnung zur Rechnung ${proposal.invoice.number ?? ''} öffnen`}
+            onClick={() => {
+              void navigate({ to: `/belege/${proposal.draftId ?? ''}` })
+            }}
+          >
+            Entwurf öffnen
+          </Button>
+        ) : null
       ) : mayWriteDocuments ? (
         <Button
           size="small"
@@ -192,9 +196,11 @@ export function DunningScreen() {
             : undefined
         }
         actions={
-          <Link to="/einstellungen/mahnwesen" className={settingsLook}>
-            Mahnstufen
-          </Link>
+          maySettings ? (
+            <Link to="/einstellungen/mahnwesen" className={settingsLook}>
+              Mahnstufen
+            </Link>
+          ) : null
         }
       />
       {!mayRead ? <Empty>Das Mahnwesen sieht, wer Zahlungen sehen darf.</Empty> : null}

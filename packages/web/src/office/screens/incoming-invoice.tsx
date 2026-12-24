@@ -46,6 +46,7 @@ import {
   payIncomingInvoice,
   rejectIncomingInvoice,
 } from '../../session/incoming-invoices.js'
+import { JobLink } from '../job-link.js'
 import { Fact, Facts } from '../layout.js'
 import { incomingChanged, signed, StandOf } from './incoming-invoices.js'
 import { InquiryPanel } from './inquiries.js'
@@ -468,11 +469,11 @@ function Positions({ invoice }: { readonly invoice: IncomingInvoiceView }) {
               {position.jobId === null ? (
                 <span className="text-ink-faint">ohne</span>
               ) : (
-                <Link to="/auftraege/$jobId" params={{ jobId: position.jobId }}>
+                <JobLink id={position.jobId}>
                   {[position.jobNumber, position.jobDesignation]
                     .filter((each) => each !== null)
                     .join(' ')}
-                </Link>
+                </JobLink>
               )}
             </Cell>
           </tr>

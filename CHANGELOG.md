@@ -10,7 +10,7 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 ### Hinzugefügt
 
 - Zugang für die Steuerkanzlei (#326). Die neue Rolle „Steuerberater“ liest ausgestellte Rechnungen mit PDF und
-  E-Rechnung, Eingangsrechnungen, Journal, Bank, offene Posten, Kassenbuch und Auswertungen und ändert nichts davon.
+  E-Rechnung, Eingangsrechnungen, Journal, Bank, offene Posten, Kassenbuch, Mahnwesen und Auswertungen und ändert nichts davon.
   Bisher musste der Betrieb der Kanzlei alles schicken oder ihr einen Zugang mit viel zu vielen Rechten geben. Zu einem
   Beleg stellt sie eine Rückfrage, die das Büro unter „Rückfragen“ oder am Beleg beantwortet. Auf ihrem Rechner liegt
   nichts vom Betrieb, jede Abfrage geht an den Server, und der Inhaber sieht sie unter „Einstellungen“,

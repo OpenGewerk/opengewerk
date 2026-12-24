@@ -1,3 +1,4 @@
+import { roles } from '@opengewerk/domain'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
@@ -1134,6 +1135,21 @@ describe('the open items', () => {
     openCents: 2_000,
     restricted: false,
   } as const
+
+  it('name a card by its kind alone where the server gives no name (#326)', async () => {
+    signedInAs(roles.tax_adviser.permissions)
+    serverSays('GET', '/payments/open-items', {
+      ...items,
+      credits: [{ ...credit, customerName: '', restricted: true }],
+      claims: [{ ...claim, customerName: '', restricted: true }],
+    })
+    mount()
+
+    expect(await screen.findAllByText('Kunde gesperrt')).not.toHaveLength(0)
+    expect(screen.getAllByText('Guthaben')).not.toHaveLength(0)
+    expect(screen.getAllByText('Forderung')).not.toHaveLength(0)
+    expect(screen.queryByText(/^(Guthaben|Forderung), /)).toBeNull()
+  })
 
   it('list a claim on a customer and set a credit of his off against it (#1318)', async () => {
     signedInAs()

@@ -98,8 +98,10 @@ function readBooks(tx: TenantTransaction, which: SQL | undefined) {
         then coalesce(${documentSnapshots.content} -> 'recipient' ->> 'name', '') else '' end`,
       grossCents: sql<string>`coalesce((${documentSnapshots.content} -> 'totals' ->> 'grossCents')::bigint, 0)`,
       restricted: sql<boolean>`not (${notRestricted(sql`${documents.customerId}`)})`,
+      // None where the customer is restricted: nobody sees or closes those any more.
       inquiries: sql<number>`(select count(*) from inquiries i
-        where i.document_id = ${documents.id} and i.state <> 'closed')::int`,
+        where i.document_id = ${documents.id} and i.state <> 'closed'
+          and ${notRestricted(sql`${documents.customerId}`)})::int`,
     })
     .from(documents)
     .innerJoin(documentSnapshots, eq(documentSnapshots.documentId, documents.id))
