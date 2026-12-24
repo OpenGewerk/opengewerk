@@ -247,6 +247,14 @@ describe('the documents of the tax adviser', () => {
     })
   })
 
+  it('hold an addition and another question somebody began, each by itself', async () => {
+    open('/belege/d-1')
+    await userEvent.type(await screen.findByLabelText('Nachtrag'), 'Und die Anfahrt?')
+    await userEvent.type(screen.getByLabelText('Neue Rückfrage'), 'Wer zahlt?')
+    expect(screen.getByLabelText<HTMLTextAreaElement>('Nachtrag').value).toBe('Und die Anfahrt?')
+    expect(screen.getByLabelText<HTMLTextAreaElement>('Neue Rückfrage').value).toBe('Wer zahlt?')
+  })
+
   it('let whoever asked close a question', async () => {
     open('/belege/d-1')
     await userEvent.click(await screen.findByRole('button', { name: 'Als erledigt abschließen' }))
@@ -289,6 +297,24 @@ describe('an answer somebody began', () => {
     await userEvent.click(screen.getByRole('button', { name }))
   }
 
+  /** Holds whatever is sent until it is let through. */
+  const held = () => {
+    const waiting: (() => void)[] = []
+    const answered = globalThis.fetch
+
+    vi.stubGlobal('fetch', async (path: string, init?: RequestInit) => {
+      if (init?.method !== undefined) {
+        await new Promise<void>((done) => {
+          waiting.push(done)
+        })
+      }
+
+      return answered(path, init)
+    })
+
+    return () => waiting.shift()?.()
+  }
+
   beforeEach(() => {
     signedInAs('office')
     answers.set('/inquiries?show=all', [question(), closed])
@@ -325,31 +351,38 @@ describe('an answer somebody began', () => {
   })
 
   it('keeps the filter where it is while it is on its way, and is gone once it arrived', async () => {
-    const waiting: (() => void)[] = []
-    const answered = globalThis.fetch
+    const letThrough = held()
 
-    vi.stubGlobal('fetch', async (path: string, init?: RequestInit) => {
-      if (init?.method !== undefined) {
-        await new Promise<void>((done) => {
-          waiting.push(done)
-        })
-      }
-
-      return answered(path, init)
-    })
     await userEvent.type(await theAnswer(), 'Ein Zähler')
     await turnTo('Antworten')
 
     const filter = screen.getByRole<HTMLButtonElement>('button', { name: 'Auch erledigte' })
 
     expect(filter.disabled).toBe(true)
-    waiting.shift()?.()
+    letThrough()
     await waitFor(() => {
       expect(filter.disabled).toBe(false)
     })
     await turnTo('Auch erledigte')
     expect((await theAnswer()).value).toBe('')
     expect(sent.map(({ path }) => path)).toEqual(['/inquiries/q-1/answers'])
+  })
+
+  it('keeps the filter where it is while its question is being closed', async () => {
+    answers.set('/inquiries?show=open', [question({ closable: true })])
+    await queries.invalidateQueries()
+
+    const letThrough = held()
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Als erledigt abschließen' }))
+
+    const filter = screen.getByRole<HTMLButtonElement>('button', { name: 'Auch erledigte' })
+
+    expect(filter.disabled).toBe(true)
+    letThrough()
+    await waitFor(() => {
+      expect(filter.disabled).toBe(false)
+    })
   })
 })
 
