@@ -2155,6 +2155,24 @@ describe('the hours', () => {
       files[0]?.user_id,
     ])
     expect((await of.month('2026-11')).person?.balanceMinutes).toBe(615)
+
+    // And while the account begins only after the sum, once the day of joining is put right.
+    await admin.query(
+      `update overtime_payouts set minutes = 15 where person_id = $1 and month = '2026-09-01'`,
+      [of.person],
+    )
+
+    const joined = (on: string | null) =>
+      admin.query('update people set joined_on = $2 where id = $1', [of.person, on])
+
+    await joined('2026-11-05')
+    await of.call('put', `/payroll/months/2026-09/people/${of.person}/payout`, 204, {
+      minutes: 0,
+      seen: 3,
+      exportedAt: null,
+    })
+    await joined(null)
+    expect((await of.month('2026-11')).person?.balanceMinutes).toBe(630)
   })
 
   it('are not paid out of a month the payroll hears nothing of any more', async () => {
