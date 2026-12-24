@@ -151,7 +151,8 @@ export function countedUntil(
  * The days of an account from one day to another. A day before the account
  * begins or after it ends has no target and counts nothing; a day after the
  * last counted day shows its target and what was recorded so far, and counts
- * nothing yet.
+ * nothing yet. A day up to the one the account is summed up to counts in that
+ * sum and no more by itself.
  */
 export function accountDays(input: {
   readonly times: readonly Week[]
@@ -161,6 +162,8 @@ export function accountDays(input: {
   readonly startsOn: IsoDate | null
   readonly leftOn: IsoDate | null
   readonly until: IsoDate | null
+  /** The day everything before is summed up to, or null. */
+  readonly carriedThrough: IsoDate | null
   readonly from: IsoDate
   readonly to: IsoDate
 }): AccountDay[] {
@@ -174,9 +177,26 @@ export function accountDays(input: {
       on,
       targetMinutes: open ? targetOn(input.times, input.away, input.isHoliday, on) : 0,
       workedMinutes: open ? (input.worked.get(on) ?? 0) : 0,
-      counted: open && input.until !== null && on <= input.until,
+      counted:
+        open &&
+        input.until !== null &&
+        on <= input.until &&
+        (input.carriedThrough === null || on > input.carriedThrough),
     }
   })
+}
+
+/**
+ * The day the accounts of a business are summed up to before records of them
+ * are deleted (#1329): the last one of the month a year ago. A sickness goes a
+ * year after its last day and a year of a person later than that, so neither
+ * reaches past it. The same day for everybody, whoever was sick: nothing is to
+ * be seen from it.
+ */
+export function carryThrough(today: IsoDate): IsoDate {
+  const [year = 0, month = 1] = today.split('-').map(Number)
+
+  return new Date(Date.UTC(year - 1, month, 0)).toISOString().slice(0, 10) as IsoDate
 }
 
 /** What the counted days of a stretch add up to: target, recorded, and the balance of the two. */

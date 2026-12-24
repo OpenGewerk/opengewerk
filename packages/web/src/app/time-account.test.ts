@@ -43,6 +43,7 @@ const account = (over: Partial<TimeAccount>): TimeAccount => ({
   hasFile: true,
   startsOn: '2023-03-01' as IsoDate,
   countedUntil: '2026-11-04' as IsoDate,
+  carriedThrough: null,
   state: 'DE-BW',
   balanceBeforeMinutes: 390,
   paidOut: [],
@@ -97,6 +98,7 @@ describe('the months of a year', () => {
   it('show a month overtime was paid out of after somebody left (#348)', () => {
     const left = account({
       countedUntil: '2026-09-30' as IsoDate,
+      carriedThrough: null,
       balanceBeforeMinutes: 0,
       days: days('2026-09-01', '2026-12-31', '2026-09-30', (on) =>
         on <= '2026-09-30' ? [480, 488] : [0, 0],

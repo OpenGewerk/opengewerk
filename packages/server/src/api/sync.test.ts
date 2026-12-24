@@ -192,6 +192,7 @@ describe('the tables', () => {
       'payroll_settings',
       'payroll_people',
       'overtime_payouts',
+      'time_account_carries',
       'payroll_exports',
       'payroll_lines',
       'bank_accounts',
@@ -390,6 +391,8 @@ describe('the tables', () => {
       name === 'payroll_settings' ||
       name === 'payroll_people' ||
       name === 'overtime_payouts' ||
+      // Where a time account stood (#1329), worked out on the server.
+      name === 'time_account_carries' ||
       name === 'payroll_exports' ||
       name === 'payroll_lines' ||
       // The bank (#333), read and booked online by the bookkeeping.
