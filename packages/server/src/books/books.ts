@@ -407,5 +407,9 @@ export async function closeInquiry(tx: TenantTransaction, who: Writer, id: strin
     throw new BooksRefused('Erledigt meldet eine Rückfrage, wer sie gestellt hat.')
   }
 
+  if (inquiry.problem !== null) {
+    throw new BooksRefused(inquiry.problem)
+  }
+
   await tx.update(inquiries).set({ state: 'closed' }).where(eq(inquiries.id, inquiry.id))
 }

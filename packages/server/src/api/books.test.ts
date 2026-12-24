@@ -307,11 +307,12 @@ describe('the tax adviser', () => {
   })
 
   it('is not told whose an invoice is once its customer is restricted, and not shown it', async () => {
-    await call('post', '/inquiries', 201, adviser, {
+    const { id } = await call('post', '/inquiries', 201, adviser, {
       subject: 'document',
       id: invoice.id,
       body: 'Zahlt Familie Berg?',
     })
+
     await admin.query(
       `begin; set local app.user_id = 'moritz';
        insert into erasure_requests (tenant_id, customer_id, received_on, channel, status, answer_due_on, restricted_at)
@@ -334,6 +335,9 @@ describe('the tax adviser', () => {
         id: invoice.id,
         body: 'Und jetzt?',
       })
+      // Nor is one asked before answered or closed, from a page that still shows it.
+      await call('post', `/inquiries/${String(id)}/answers`, 422, office, { body: 'Ja.' })
+      await call('put', `/inquiries/${String(id)}/closed`, 422, adviser)
     } finally {
       await admin.query('delete from erasure_requests')
     }

@@ -199,14 +199,22 @@ export function useRight(right: string): boolean {
 
 const none: readonly string[] = []
 
+/** The tenant they are working in. Nothing until both answers are there. */
+function useTenantHere() {
+  const account = useQuery(accountQuery)
+  const tenants = useQuery(tenantsQuery)
+
+  return tenants.data?.find((tenant) => tenant.id === account.data?.tenantId)
+}
+
 /**
  * Whether the person exchanges data with the server here. Known not to only
  * once their rights are: a page opened without a network shows its strip.
  */
 export function useExchanges(): boolean {
-  const rights = useRights()
+  const here = useTenantHere()
 
-  return rights.length === 0 || rights.includes(syncRights.read)
+  return here === undefined || here.rights.includes(syncRights.read)
 }
 
 /**
@@ -215,10 +223,5 @@ export function useExchanges(): boolean {
  * right each of them takes. Nothing until both answers are there.
  */
 export function useRights(): readonly string[] {
-  const account = useQuery(accountQuery)
-  const tenants = useQuery(tenantsQuery)
-
-  const here = tenants.data?.find((tenant) => tenant.id === account.data?.tenantId)
-
-  return here ? here.rights : none
+  return useTenantHere()?.rights ?? none
 }

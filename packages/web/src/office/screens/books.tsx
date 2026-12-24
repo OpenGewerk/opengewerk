@@ -20,6 +20,7 @@ import {
   bookFile,
   booksKey,
 } from '../../session/books.js'
+import { FromBefore, missing } from '../from-before.js'
 import { Fact, Facts } from '../layout.js'
 import { InquiryPanel } from './inquiries.js'
 import { sentenceOf } from './received-invoices.js'
@@ -171,7 +172,7 @@ export function BookDocumentScreen() {
     )
   }
 
-  if (!mayRead || asked.data === undefined) {
+  if (!mayRead || asked.data === undefined || missing(asked)) {
     return (
       <Screen>
         <PageHead title="Beleg" crumbs={[back]} phoneBack={back} />
@@ -220,6 +221,7 @@ export function BookDocumentScreen() {
           )
         }
       />
+      <FromBefore asked={asked} />
       {problem === null ? null : (
         <p role="alert" className="m-0 text-body font-semibold text-conflict">
           {problem}

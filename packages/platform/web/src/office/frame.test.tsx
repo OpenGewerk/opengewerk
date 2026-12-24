@@ -419,26 +419,39 @@ describe('the navigation beside the screen', () => {
     ])
   })
 
-  it('says nothing of the exchange to a role without one, unless something is left on the device', async () => {
-    signedIn(server, [aTenant({ rights: ['shelf.settings'] })])
+  it.each([
+    [['shelf.settings'], ['Einstellungen']],
+    // Known to be none, which is not the same as not known yet.
+    [[], []],
+  ])(
+    'says nothing of the exchange to a role with %j, unless something is left on the device',
+    async (rights, more) => {
+      signedIn(server, [aTenant({ rights })])
 
-    const { client } = await frame()
-    const nav = await sidebar()
-
-    await waitFor(() => {
-      expect(entries(nav)).toEqual(['Regale *', 'Notizen', 'Briefe', 'Einstellungen'])
-    })
-    expect(screen.queryByText(/ohne Person/)).toBeNull()
-
-    // As a version from before the device recorded whose a change is left it.
-    act(() => {
-      ;(client as unknown as { publish: (change: Partial<SyncSnapshot>) => void }).publish({
-        unowned: { operations: [{ id: 'op-1' }], files: [] } as unknown as SyncSnapshot['unowned'],
+      const guarded = probeApplication({
+        settings: probeApplication().settings.filter((entry) => entry.right !== undefined),
       })
-    })
-    expect(entries(nav)).toEqual(['Regale *', 'Notizen', 'Briefe', 'Abgleich', 'Einstellungen'])
-    expect(screen.getByText(/Auf diesem Gerät wartet .* ohne Person\./)).toBeTruthy()
-  })
+      const { client } = await frame({}, { application: guarded })
+      const nav = await sidebar()
+
+      await waitFor(() => {
+        expect(entries(nav)).toEqual(['Regale *', 'Notizen', 'Briefe', ...more])
+      })
+      expect(screen.queryByText(/ohne Person/)).toBeNull()
+
+      // As a version from before the device recorded whose a change is left it.
+      act(() => {
+        ;(client as unknown as { publish: (change: Partial<SyncSnapshot>) => void }).publish({
+          unowned: {
+            operations: [{ id: 'op-1' }],
+            files: [],
+          } as unknown as SyncSnapshot['unowned'],
+        })
+      })
+      expect(entries(nav)).toEqual(['Regale *', 'Notizen', 'Briefe', 'Abgleich', ...more])
+      expect(screen.getByText(/Auf diesem Gerät wartet .* ohne Person\./)).toBeTruthy()
+    },
+  )
 
   it('lights an entry of the application at the foot on its own screen', async () => {
     await frame({ foot: ownFoot }, { at: '/verzeichnis' })

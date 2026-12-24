@@ -486,7 +486,8 @@ export function DocumentScreen() {
   const booksOnly = useBooksOnly()
 
   if (booksOnly) {
-    return <BookDocumentScreen />
+    // Keyed as below: what went wrong with one is not said of the next.
+    return <BookDocumentScreen key={documentId} />
   }
 
   if (!document || !documentId) {

@@ -53,8 +53,9 @@ const question = (change: Partial<Inquiry> = {}): Inquiry => ({
 })
 
 let answers: Map<string, unknown>
-/** With what the server answers a question for the inquiries instead of its content. */
+/** With what the server answers instead of the content, for the inquiries unless said otherwise. */
 let failing: number | null
+let failingUnder: string
 let queries: QueryClient
 let asked: string[]
 let sent: { readonly method: string; readonly path: string; readonly body: unknown }[]
@@ -89,12 +90,15 @@ function open(at: string) {
       </InApplication>
     </QueryClientProvider>,
   )
+
+  return router
 }
 
 beforeEach(() => {
   asked = []
   sent = []
   failing = null
+  failingUnder = '/inquiries'
   queries = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   answers = new Map<string, unknown>([
     ['/books/documents?page=0', { documents: [invoice], more: false }],
@@ -114,7 +118,7 @@ beforeEach(() => {
 
     asked.push(path)
 
-    if (failing !== null && path.startsWith('/inquiries')) {
+    if (failing !== null && path.startsWith(failingUnder)) {
       return Promise.resolve(
         new Response(JSON.stringify({ message: 'Das geht gerade nicht.' }), { status: failing }),
       )
@@ -223,6 +227,37 @@ describe('the questions in the office', () => {
         { method: 'POST', path: '/inquiries/q-1/answers', body: { body: 'Ein Zählerschrank.' } },
       ])
     })
+  })
+})
+
+describe('an issued invoice of the tax adviser', () => {
+  it('stays with a notice where it could not be read anew, and is gone once it is refused', async () => {
+    open('/belege/d-1')
+    await screen.findByRole('heading', { level: 1, name: /RE-2026-0042/ })
+    failingUnder = '/books'
+    failing = 500
+    await act(() => queries.invalidateQueries({ queryKey: ['books'] }))
+    expect(await screen.findByRole('button', { name: 'Noch einmal laden' })).toBeTruthy()
+    expect(screen.getByText('Familie Berg', { selector: 'dd' })).toBeTruthy()
+    failing = 403
+    await act(() => queries.invalidateQueries({ queryKey: ['books'] }))
+    expect(await screen.findByText('Das geht gerade nicht.')).toBeTruthy()
+    expect(screen.queryByText('Familie Berg')).toBeNull()
+  })
+
+  it('says nothing of what went wrong with the one before', async () => {
+    answers.set('/books/documents/d-2', { ...invoice, id: 'd-2', number: 'RE-2026-0043' })
+    answers.set('/inquiries?about=d-2', [])
+
+    const router = open('/belege/d-1')
+
+    failingUnder = '/books/documents/d-1/pdf'
+    failing = 500
+    await userEvent.click(await screen.findByRole('button', { name: 'PDF' }))
+    expect((await screen.findByRole('alert')).textContent).toBe('Das geht gerade nicht.')
+    await act(() => router.navigate({ to: '/belege/d-2' as never }))
+    expect(await screen.findByRole('heading', { level: 1, name: /RE-2026-0043/ })).toBeTruthy()
+    expect(screen.queryByRole('alert')).toBeNull()
   })
 })
 

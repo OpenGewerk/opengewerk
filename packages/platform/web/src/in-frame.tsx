@@ -1,4 +1,4 @@
-import type { TenantId } from '@opengewerk/platform-domain'
+import { syncRights, type TenantId } from '@opengewerk/platform-domain'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import {
   createMemoryHistory,
@@ -75,13 +75,13 @@ export function standInServer(): StandIn {
   }
 }
 
-/** A tenant as the server lists it for the person signed in. */
+/** A tenant as the server lists it for the person signed in, who exchanges data with it. */
 export function aTenant(over: Partial<Omit<TenantChoice, 'id'>> & { id?: string } = {}) {
   return {
     name: 'Probewerk Nord',
     roles: ['member'],
     roleLabels: ['Mitglied'],
-    rights: [],
+    rights: [syncRights.read],
     secondFactor: false,
     ...over,
     id: (over.id ?? 't-1') as TenantId,
