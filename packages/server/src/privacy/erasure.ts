@@ -1359,6 +1359,9 @@ const removedBefore = sql`exists (
  * deletion and that the log still tells of, by any entry that says whose it
  * was, as `goneFrom` reads them. One blacked out names nobody any more, not
  * even the customer or the document it hung on, so it is not found.
+ *
+ * Tables and fields each in a list of their own: no table has both fields, and
+ * a list of pairs PostgreSQL may search anew for every document.
  */
 const leftInTheLog = sql`(
   select e.id as erasure_id, tie.table_name, tie.record_id
@@ -1370,8 +1373,8 @@ const leftInTheLog = sql`(
     from audit_entries tie
     join documents d on d.id::text = coalesce(tie.new_value, tie.old_value)
     join erasures e on e.kind = 'customer' and e.record_id = d.customer_id
-   where (tie.table_name, tie.field) in (('offer_declines', 'document_id'), ('dunning_holds', 'document_id'),
-                                         ('maintenance_contracts', 'quote_id'))
+   where tie.table_name in ('offer_declines', 'dunning_holds', 'maintenance_contracts')
+     and tie.field in ('document_id', 'quote_id')
      and ${removedBefore})`
 
 /**

@@ -267,7 +267,9 @@ async function keepsAYear(tx: TenantTransaction, personId: string): Promise<bool
  * them (#1381): time as it stands, corrections followed, or a month that went
  * to the payroll. A shift that begins on the last day may go on in the next, in
  * an entry of its own and with supplements in the month after, and overtime is
- * paid out after somebody left: none of it speaks against the day.
+ * paid out after somebody left: none of it speaks against the day. Nor does
+ * whatever else was worked on that next day: a last day entered a day too
+ * early moves the three years by nothing that matters.
  */
 async function workedAfterLeaving(
   tx: TenantTransaction,

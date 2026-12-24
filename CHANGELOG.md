@@ -503,9 +503,9 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 - Eine Akte bleibt stehen, wenn nach dem eingetragenen letzten Tag noch gearbeitet wurde (#1381). Hatte jemand
   versehentlich einen Tag eingetragen, der Jahre zurückliegt, war die Akte sofort zum Löschen fällig, und mit
   eingeschaltetem automatischen Löschen nahm der nächste Lauf sie mit. Jetzt halten sie Arbeitszeiten und Lohnzeilen aus
-  der Zeit danach. Die letzte Schicht darf über Mitternacht gehen, und eine Auszahlung von Überstunden nach dem Austritt
-  zählt nicht. Unter „Einstellungen, Datenschutz“ steht jetzt, welche fällige Akte noch bleibt und warum; bisher fiel
-  eine zurückgehaltene Akte niemandem auf.
+  der Zeit danach. Der Tag nach dem letzten zählt noch nicht, denn die letzte Schicht kann über Mitternacht gehen, und
+  eine Auszahlung von Überstunden nach dem Austritt auch nicht. Unter „Einstellungen, Datenschutz“ steht jetzt, welche
+  fällige Akte noch bleibt und warum; bisher fiel eine zurückgehaltene Akte niemandem auf.
 - Das Änderungsprotokoll nennt bei einem früheren Nachweis die Person (#1383). Bisher stand dort nur der Dateiname, und
   der sagt oft nicht, wessen Nachweis ersetzt wurde.
 - Wer unter „Eingangsrechnungen“ mehrere E-Rechnungen auf einmal aufnimmt und dabei den Betrieb wechselt, nimmt die
