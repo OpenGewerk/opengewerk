@@ -2336,6 +2336,34 @@ describe('what of the staff is due (#846)', () => {
     }
   })
 
+  it('says when a file went, and not when the deletion began to wait for a handover (#333)', async () => {
+    const dennis = await kraft()
+
+    await pass()
+
+    const { asked, handedOver } = await ownTransaction(async (client) => {
+      await client.query(`select pg_advisory_xact_lock(hashtextextended('payroll:${north}', 0))`)
+
+      const answer = erase('person', [dennis.person]).then((response) => response)
+
+      await waitingFor(admin, client, answer)
+
+      // What goes out now still has the file, and the payroll compares the two moments.
+      const { rows } = await client.query<{ now: Date }>('select clock_timestamp() as now')
+
+      return { asked: answer, handedOver: rows[0]?.now ?? new Date(Number.NaN) }
+    })
+
+    expect((await asked).status).toBe(201)
+
+    const { rows } = await admin.query<{ deleted_at: Date }>(
+      'select deleted_at from people where id = $1',
+      [dennis.person],
+    )
+
+    expect(rows[0]?.deleted_at.getTime()).toBeGreaterThanOrEqual(handedOver.getTime())
+  })
+
   it('refuses what is not due, and deletes none of those asked for', async () => {
     const dennis = await kraft()
 

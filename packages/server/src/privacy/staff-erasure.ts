@@ -468,7 +468,7 @@ async function takeName(
       'people',
       sql`update people
              set name = ${erasedPersonName}, joined_on = null, left_on = null,
-                 deleted_at = coalesce(deleted_at, clock_timestamp()), updated_at = now()
+                 deleted_at = coalesce(deleted_at, now()), updated_at = now()
            where id = ${personId} returning id`,
     ),
     ...(await goneBefore(tx, personId, null)),
@@ -922,6 +922,8 @@ export async function takePerson(
   }
 
   if (await keepsAYear(tx, person.personId)) {
+    // When it goes, and not when this began to wait: what went out until then had the file
+    // still, which the payroll asks for the times of the years kept (`timeWithoutFile`).
     touched.push(
       await taken(
         tx,
