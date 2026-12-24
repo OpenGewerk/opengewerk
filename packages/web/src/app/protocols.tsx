@@ -1554,7 +1554,7 @@ export function useProtocolDraft(record: RecordState): ProtocolDraft {
     // Leaving, a day by half is none, wherever it stands.
     const whole = (answers: FormValues, kept: FormValues) =>
       leaving && definition ? withWholeDays(definition, answers, kept) : answers
-    const merging = (standing: 'mine' | 'theirs') =>
+    const merging = (standing: 'mine' | 'theirs' | 'before') =>
       definition
         ? mergedAnswers(
             definition,
@@ -1622,7 +1622,9 @@ export function useProtocolDraft(record: RecordState): ProtocolDraft {
     // Leaving, nobody is there any more to be asked. What only this side
     // changed goes ahead by itself: a conflict holds back the whole of a
     // change, and names only what collided. The rest goes as seen when the
-    // draft began, comes back as a conflict, and both versions stay.
+    // draft began, comes back as a conflict, and both versions stay. As seen
+    // then stand only the answers that collided: whatever differs from it is
+    // the device's own on the card, and what the office entered is not.
     const contested = { values: leaving && clashes.length > 0, day: leaving && dayClashes }
     const agreed = contested.values ? formValuesText(merging('theirs').values) : values
     const parts = [
@@ -1640,7 +1642,7 @@ export function useProtocolDraft(record: RecordState): ProtocolDraft {
           ...(contested.day && { performedOn: typedDay }),
         },
         seen: {
-          ...(contested.values && { values: base.values }),
+          ...(contested.values && { values: formValuesText(merging('before').values) }),
           ...(contested.day && { performedOn: base.performedOn }),
         },
       },

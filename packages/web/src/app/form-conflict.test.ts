@@ -235,6 +235,17 @@ describe('the answers of a protocol on the card of a conflict', () => {
         { circuits: [free({ remark: 'eins' }), free({ remark: 'zwei' })] },
       ).answers,
     ).toEqual([['Block 2, Bemerkung', 'zwei neu', 'zwei', 'zwei']])
+
+    // Also one that does not name its circuit at all, which the server takes as well.
+    const nameless = (remark: string) => ({ values: { remark } }) as unknown as GroupBlock
+
+    expect(
+      onCard(
+        { circuits: [nameless('eins'), nameless('zwei neu')] },
+        { circuits: [nameless('eins'), nameless('zwei')] },
+        { circuits: [nameless('eins'), nameless('zwei')] },
+      ).answers,
+    ).toEqual([['Block 2, Bemerkung', 'zwei neu', 'zwei', 'zwei']])
   })
 
   it('show a picture by its name, where the device knows it', () => {

@@ -157,6 +157,33 @@ describe('the answers of a protocol changed on two sides (#1366)', () => {
     expect(clashes.map((each) => each.key)).toEqual(['tester', 'remark'])
   })
 
+  it('leave what both changed as it was before, and the rest as it is by now (#1367)', () => {
+    expect(
+      mergedAnswers(
+        form,
+        {
+          ...before,
+          tester: 'Jonas',
+          circuits: [
+            block('k-1', { remark: 'hier', button: true }),
+            block('k-2', { remark: 'neu hier' }),
+          ],
+        },
+        { ...before, circuits: [block('k-1', { remark: 'vorher' })] },
+        {
+          instrument: 'Fluke',
+          tester: 'Sabine',
+          circuits: [block('k-1', { remark: 'dort' }), block('k-2', { remark: 'neu dort' })],
+        },
+        'before',
+      ).values,
+    ).toEqual({
+      instrument: 'Fluke',
+      tester: before.tester,
+      circuits: [block('k-1', { remark: 'vorher', button: true }), block('k-2')],
+    })
+  })
+
   it('keep a circuit taken over on one side, and one that went only with what was entered since', () => {
     const [first, second] = [block('k-1', { remark: 'eins' }), block('k-2', { remark: 'zwei' })]
 

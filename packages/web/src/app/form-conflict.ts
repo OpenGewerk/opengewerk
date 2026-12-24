@@ -57,16 +57,17 @@ function answerText(field: FormField | null, value: FormValue | undefined, shown
     : shown(field, value as FieldValue)
 }
 
+/** Without the key as well, which the server takes for a free block. */
+const isFree = (block: GroupBlock): boolean => typeof block.circuitId !== 'string'
+
 /** The same block in another version: its circuit tells it, and a free one its place. */
 const inPlaceOf = (
   blocks: readonly GroupBlock[],
   block: GroupBlock,
   index: number,
 ): GroupBlock | undefined =>
-  block.circuitId === null
-    ? blocks[index]?.circuitId === null
-      ? blocks[index]
-      : undefined
+  isFree(block)
+    ? [blocks[index]].find((each) => each !== undefined && isFree(each))
     : blocks.find((each) => each.circuitId === block.circuitId)
 
 /** What a block took over from the circuit chart, in one line. */

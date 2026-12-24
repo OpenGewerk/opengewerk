@@ -283,6 +283,48 @@ describe('the conflict screen', () => {
   })
 
   /**
+   * A protocol signed without a network over facts of the appliance somebody
+   * put right meanwhile (#1367). Sent again it would be refused again, so the
+   * card says what it is about and what to do.
+   */
+  it('explains a protocol signed over what the appliance is no more', async () => {
+    server.open = [
+      conflict({
+        entity: 'form_records',
+        recordId: 'p-1',
+        fields: ['applianceFacts'],
+        wanted: { status: 'signed', values: '{}', applianceFacts: '{"protectionClass":"I"}' },
+        seen: { status: 'draft', values: '{}', applianceFacts: null },
+        found: { applianceFacts: null },
+      }),
+    ]
+
+    const client = await withClient(server)
+
+    render(
+      <InApplication>
+        <SyncProvider client={client}>
+          <ConflictScreen />
+        </SyncProvider>
+      </InApplication>,
+    )
+
+    expect(
+      screen.getByText(
+        /weil sich die Angaben des Geräts geändert haben.*noch einmal unterschreiben/,
+      ),
+    ).toBeDefined()
+    expect(screen.queryByRole('table')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Fassung vom Gerät übernehmen' })).toBeNull()
+
+    await userEvent.click(screen.getByRole('button', { name: 'Verstanden' }))
+    await waitFor(() => {
+      expect(server.resolved).toEqual(['k-1'])
+    })
+    expect(server.sent).toEqual([])
+  })
+
+  /**
    * A signature refused because the report changed under it. Taken anyway it
    * would stand under a page the customer never saw, so there is nothing to
    * choose between, and a table of two fingerprints would explain nothing.

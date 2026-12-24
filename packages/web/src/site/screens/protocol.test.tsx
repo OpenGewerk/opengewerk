@@ -966,10 +966,19 @@ describe('a test protocol on site (#79)', () => {
   it.each([
     [
       'answer',
-      { values: JSON.stringify({ next_inspection_months: 36_000 }) },
+      { values: JSON.stringify({ instrument: 'Benning', next_inspection_months: 36_000 }) },
       // The day and the other answer go ahead, beside what the office entered.
-      { values: { next_inspection_months: 36_000, defects: 'Keine' }, performedOn: '2026-09-26' },
-      { field: 'values', from: '{}', to: { next_inspection_months: 48_000, defects: 'Keine' } },
+      {
+        values: { instrument: 'Benning', next_inspection_months: 36_000, defects: 'Keine' },
+        performedOn: '2026-09-26',
+      },
+      // Changed here is the one answer alone: the instrument of the office among
+      // them would take back what the office puts right in it later (#1367).
+      {
+        field: 'values',
+        from: { instrument: 'Benning', defects: 'Keine' },
+        to: { instrument: 'Benning', next_inspection_months: 48_000, defects: 'Keine' },
+      },
     ],
     [
       'day',
@@ -1003,7 +1012,11 @@ describe('a test protocol on site (#79)', () => {
       // The server compares it with what the office saved, and keeps both.
       expect(second?.baseVersion).toBeNull()
       expect(
-        second?.patches.map(({ field, from, to }) => ({ field, from, to: read(field, to) })),
+        second?.patches.map(({ field, from, to }) => ({
+          field,
+          from: read(field, from),
+          to: read(field, to),
+        })),
       ).toEqual([contested])
     },
   )

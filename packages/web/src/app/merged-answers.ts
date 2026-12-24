@@ -70,7 +70,8 @@ const blocksIn = (value: FormValue | undefined): readonly GroupBlock[] =>
  * away without a word.
  *
  * Where both sides changed the same answer, the one from here stands, or with
- * `standing` theirs, and is named in `clashes`; whoever saves decides about it.
+ * `standing` theirs or the one from before, and is named in `clashes`; whoever
+ * saves decides about it.
  * A block is the same one where it is about the same circuit. Free blocks have
  * nothing to tell them by, and a group of them counts as one answer.
  */
@@ -79,7 +80,7 @@ export function mergedAnswers(
   mine: FormValues,
   before: FormValues,
   theirs: FormValues,
-  standing: 'mine' | 'theirs' = 'mine',
+  standing: 'mine' | 'theirs' | 'before' = 'mine',
 ): { readonly values: FormValues; readonly clashes: readonly Clash[] } {
   const clashes: Clash[] = []
   const fields = fieldsOf(definition)
@@ -95,7 +96,7 @@ export function mergedAnswers(
     ) {
       clashes.push({ block: null, field, key, theirs: theirs[key] })
 
-      return (standing === 'mine' ? mine : theirs)[key]
+      return { mine, theirs, before }[standing][key]
     }
 
     const circuits = new Set(
@@ -131,7 +132,7 @@ export function mergedAnswers(
                 theirs: there.values[nested],
               })
 
-              return (standing === 'mine' ? here : there).values[nested]
+              return { mine: here, theirs: there, before: earlier }[standing]?.values[nested]
             },
           ),
         },
