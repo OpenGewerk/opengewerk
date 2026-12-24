@@ -516,6 +516,11 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 - Ein halber Tag Urlaub und ein halber Tag Krankheit am selben Tag nehmen im Zeitkonto jetzt den ganzen Tag vom Soll, wenn
   der eine den Vormittag und der andere den Nachmittag betrifft (#348). Bisher zählte nur einer der beiden, und der
   Person fehlte die Hälfte ihres Tagessolls. Betreffen beide dieselbe Hälfte, bleibt die andere wie bisher im Soll.
+- Ein großer DATANORM-Import gelingt auch direkt nach einem anderen (#1372). Warum: Die Datenbank hatte die gerade
+  geschriebenen Zeilen noch nicht gezählt und ging für jeden Artikel alle Metalle von vorn durch. Schon bei
+  20.000 Artikeln endete die Vorschau nach zwei Minuten mit „Die Dateien ließen sich nicht lesen.“, bis die
+  Datenbank von selbst nachgezählt hatte. Jetzt steht sie bei 20.000 Artikeln nach gut zwei Sekunden da, bei 100.000
+  nach gut fünf.
 - Ein DATANORM-Import übernimmt keine Metallangaben mehr, wenn der Betrieb den Artikel in einer anderen Einheit zählt
   als der Großhändler (#1371). Das Kupfer eines Rings stand sonst am Artikel in Metern, und eine Position rechnete
   den Zuschlag eines Rings auf jeden Meter. Die Vorschau sagt, dass Preise und Metallangaben bleiben, wie sie sind.

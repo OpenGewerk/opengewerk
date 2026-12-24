@@ -95,27 +95,41 @@ export async function holdingsOf(
     ]),
   )
 
+  // The metals of the links stand beside them since #462, each in a row of its
+  // own, and so do the lines of a table (#798). Read by themselves and put
+  // together here: right after an import the database knows nothing of the rows
+  // it wrote, and gathered in the statement of the links they were gone through
+  // anew for every link, until the time limit ended the next import (#1372).
+  const metals = await tx.execute(sql`
+    select m.supplier_article_id as link, m.metal, m.base_euros, m.grams_per_thousand
+      from supplier_article_metals m
+      join supplier_articles s on s.id = m.supplier_article_id
+     where s.supplier_id = ${supplierId} ${ofLinks}`)
+  const scaleLines = await tx.execute(sql`
+    select c.supplier_article_id as link, c.metal, c.kilograms, c.per, c.from_euros, c.to_euros, c.cents
+      from supplier_article_metal_scales c
+      join supplier_articles s on s.id = c.supplier_article_id
+     where s.supplier_id = ${supplierId} ${ofLinks}
+     order by c.metal, c.from_euros`)
+  const weighedOf = byLink(metals.rows, (row): WeighedMetal => [
+    row['metal'] as Metal,
+    row['base_euros'] as number,
+    row['grams_per_thousand'] as number,
+  ])
+  const linesOf = byLink(scaleLines.rows, (row): ScaleLine => [
+    row['metal'] as Metal,
+    row['kilograms'] as 1 | 100,
+    row['per'] as PriceBase,
+    row['from_euros'] as number,
+    row['to_euros'] as number,
+    row['cents'] as number,
+  ])
+
   // A link without the supplier's number cannot be found by one; the oldest
   // where a number stands twice.
-  // The metals of a link stand beside it since #462, each in a row of its
-  // own, and so do the lines of a table (#798); gathered once per link, so
-  // that a link with four metals is one row.
   const linkRows = await tx.execute(sql`
-    select s.id, s.article_id, s.supplier_number, s.discount_group, s.main, m.metals, c.lines
+    select s.id, s.article_id, s.supplier_number, s.discount_group, s.main
       from supplier_articles s
-      left join (
-        select supplier_article_id,
-               json_agg(json_build_array(metal, base_euros, grams_per_thousand)) as metals
-          from supplier_article_metals
-         group by supplier_article_id
-      ) m on m.supplier_article_id = s.id
-      left join (
-        select supplier_article_id,
-               json_agg(json_build_array(metal, kilograms, per, from_euros, to_euros, cents)
-                        order by metal, from_euros) as lines
-          from supplier_article_metal_scales
-         group by supplier_article_id
-      ) c on c.supplier_article_id = s.id
      where s.supplier_id = ${supplierId}
        and s.supplier_number is not null ${ofLinks}
      order by s.created_at desc, s.id desc`)
@@ -129,8 +143,8 @@ export async function holdingsOf(
         supplierNumber: row['supplier_number'] as string,
         discountGroup: (row['discount_group'] as string | null) ?? null,
         metals: metalsOfLink(
-          (row['metals'] as [Metal, number, number][] | null) ?? [],
-          (row['lines'] as [Metal, 1 | 100, PriceBase, number, number, number][] | null) ?? [],
+          weighedOf.get(row['id'] as string) ?? [],
+          linesOf.get(row['id'] as string) ?? [],
         ),
         main: row['main'] === true,
       },
@@ -192,13 +206,40 @@ export async function holdingsOf(
   }
 }
 
+/** A metal of a link by base and weight, as its row holds it. */
+type WeighedMetal = readonly [Metal, number, number]
+
+/** A line of the table of a metal, as its row holds it. */
+type ScaleLine = readonly [Metal, 1 | 100, PriceBase, number, number, number]
+
+/** The rows of the links, by the link they belong to, in the order they came. */
+function byLink<Held>(
+  rows: readonly Record<string, unknown>[],
+  held: (row: Record<string, unknown>) => Held,
+): Map<string, Held[]> {
+  const found = new Map<string, Held[]>()
+
+  for (const row of rows) {
+    const link = row['link'] as string
+    const ofIt = found.get(link)
+
+    if (ofIt) {
+      ofIt.push(held(row))
+    } else {
+      found.set(link, [held(row)])
+    }
+  }
+
+  return found
+}
+
 /**
  * The metals of a link: base and weight, and the table of a metal without
  * them (#798), whose lines come from the lowest bound on.
  */
 function metalsOfLink(
-  weighed: readonly (readonly [Metal, number, number])[],
-  lines: readonly (readonly [Metal, 1 | 100, PriceBase, number, number, number])[],
+  weighed: readonly WeighedMetal[],
+  lines: readonly ScaleLine[],
 ): Map<Metal, MetalContent> {
   const metals = new Map<Metal, MetalContent>(
     weighed.map(([metal, baseEuros, gramsPerThousand]) => [

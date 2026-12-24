@@ -10,6 +10,7 @@ import type { INestApplication } from '@nestjs/common'
 import { Test } from '@nestjs/testing'
 import type { ArticleImport, IsoDate, SupplierId } from '@opengewerk/domain'
 import { Database, FileStore, newId } from '@opengewerk/platform-server'
+import { sql } from 'drizzle-orm'
 import type { Pool } from 'pg'
 import request from 'supertest'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
@@ -2174,5 +2175,66 @@ describe('a large delivery', () => {
     expect(delay.max / 1_000_000).toBeLessThan(750)
 
     await send('post', `/suppliers/${hansa}/imports/${read.id}/discard`, {}, 200)
+  })
+
+  it('is compared in time with one just taken over, of which the database has no figures yet (#1372)', async () => {
+    // Written and read at once, as with a second delivery right after the
+    // first: nothing has counted the rows yet, and the plan the database takes
+    // for a handful of them went through every metal anew for every link.
+    const wholesaler = newId()
+    const count = 4_000
+
+    await admin.query('insert into suppliers (id, tenant_id, name) values ($1, $2, $3)', [
+      wholesaler,
+      north.id,
+      'Elektro-Großhandel Weser',
+    ])
+    await admin.query(
+      `insert into articles (tenant_id, number, designation, unit)
+         select $1, 'weser-' || n, 'Artikel ' || n, 'piece' from generate_series(1, $2::int) n`,
+      [north.id, count],
+    )
+    await admin.query(
+      `insert into supplier_articles (tenant_id, article_id, supplier_id, supplier_number)
+         select tenant_id, id, $2, number from articles
+          where tenant_id = $1 and number like 'weser-%'`,
+      [north.id, wholesaler],
+    )
+    await admin.query(
+      `insert into supplier_article_metals
+         (tenant_id, supplier_article_id, metal, base_euros, grams_per_thousand)
+         select tenant_id, id, 'copper', 150, 9600 from supplier_articles where supplier_id = $1`,
+      [wholesaler],
+    )
+    await admin.query(
+      `insert into supplier_article_metal_scales
+         (tenant_id, supplier_article_id, metal, kilograms, per, from_euros, to_euros, cents)
+         select tenant_id, id, 'silver', 1, 1, 100 * n, 100 * n + 100, n
+           from supplier_articles, generate_series(2, 1, -1) n where supplier_id = $1`,
+      [wholesaler],
+    )
+
+    const { links } = await database.forTenant({ tenantId: north.id }, async (tx) => {
+      // Each takes a few hundredths of a second, and the one before took a quarter of a minute.
+      await tx.execute(sql`set local statement_timeout = '5s'`)
+
+      return holdingsOf(tx, wholesaler as SupplierId, today)
+    })
+
+    expect(links.size).toBe(count)
+    expect([...(links.get('weser-1')?.metals ?? [])]).toEqual([
+      ['copper', { baseEuros: 150, gramsPerThousand: 9600 }],
+      [
+        'silver',
+        {
+          kilograms: 1,
+          per: 1,
+          steps: [
+            { fromEuros: 100, toEuros: 200, cents: 1 },
+            { fromEuros: 200, toEuros: 300, cents: 2 },
+          ],
+        },
+      ],
+    ])
   })
 })
