@@ -267,9 +267,9 @@ async function keepsAYear(tx: TenantTransaction, personId: string): Promise<bool
  * them (#1381): time as it stands, corrections followed, or a month that went
  * to the payroll. A shift that begins on the last day may go on in the next, in
  * an entry of its own and with supplements in the month after, and overtime is
- * paid out after somebody left: none of it speaks against the day. Nor does
- * whatever else was worked on that next day: a last day entered a day too
- * early moves the three years by nothing that matters.
+ * paid out after somebody left: none of it speaks against the day. Nothing
+ * tells the rest of a shift from other work on that next day, so that a last
+ * day entered a single day too early is not found.
  */
 async function workedAfterLeaving(
   tx: TenantTransaction,
@@ -291,7 +291,8 @@ async function workedAfterLeaving(
                      where l.tenant_id = p.tenant_id and l.person_id = p.id
                        and l.kind not in ('person', 'overtime') and l.for_month > p.left_on + 1
                      group by l.for_month, l.kind
-                    having sum(l.minutes) <> 0 or sum(l.half_days) <> 0 or sum(l.amount_cents) <> 0))`)
+                    -- By its lines and not by what is in them: a day of a long sickness has no hours.
+                    having sum(l.count) > 0))`)
 
   return new Set(rows.map((row) => row.id))
 }

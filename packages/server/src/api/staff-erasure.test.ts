@@ -2327,6 +2327,19 @@ describe('what of the staff is due (#846)', () => {
       )
     }
 
+    const takenBack = (kind: string) =>
+      admin.query(
+        `with later as (
+           insert into payroll_exports (tenant_id, month, settings)
+             select e.tenant_id, (e.month + interval '1 month')::date, e.settings from payroll_exports e
+               join payroll_lines l on l.export_id = e.id where l.person_id = $1 and l.kind = $2
+           returning id)
+         insert into payroll_lines (tenant_id, export_id, person_id, for_month, kind, minutes, count, salaried, personnel_number)
+           select l.tenant_id, later.id, l.person_id, l.for_month, l.kind, -l.minutes, -1, l.salaried, l.personnel_number
+             from payroll_lines l, later where l.person_id = $1 and l.kind = $2`,
+        [dennis.person, kind],
+      )
+
     // The last shift goes on after midnight, and its supplements stand in the month after.
     await worked(`${String(left)}-07-01 00:30+02`, `${String(left)}-07-01 05:00+02`)
     await paid(`${String(left)}-07-01`, 'night', 270)
@@ -2358,17 +2371,13 @@ describe('what of the staff is due (#846)', () => {
     // A month that went to the payroll, until its hours are taken back in a later one.
     await paid(`${String(left)}-09-01`, 'work', 480)
     expect(await offered()).toBe(false)
-    await admin.query(
-      `with later as (
-         insert into payroll_exports (tenant_id, month, settings)
-           select e.tenant_id, (e.month + interval '1 month')::date, e.settings from payroll_exports e
-             join payroll_lines l on l.export_id = e.id where l.person_id = $1 and l.kind = 'work'
-         returning id)
-       insert into payroll_lines (tenant_id, export_id, person_id, for_month, kind, minutes, count, salaried, personnel_number)
-         select l.tenant_id, later.id, l.person_id, l.for_month, l.kind, -l.minutes, -1, l.salaried, l.personnel_number
-           from payroll_lines l, later where l.person_id = $1 and l.kind = 'work'`,
-      [dennis.person],
-    )
+    await takenBack('work')
+    expect(await offered()).toBe(true)
+
+    // A day of a long sickness is a line without any hours.
+    await paid(`${String(left)}-11-01`, 'sickness', 0)
+    expect(await offered()).toBe(false)
+    await takenBack('sickness')
     expect(await offered()).toBe(true)
     await erase('person', [dennis.person]).expect(201)
   })
