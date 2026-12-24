@@ -24,6 +24,8 @@ import { request, type RequestedFile, requestFile } from '@opengewerk/platform-w
 export interface PrivacyOverview {
   /** Null for somebody who may not read the records of the kinds that are due. */
   readonly due: readonly DueErasure[] | null
+  /** The files that are due and stay, with why (#1381). */
+  readonly held: readonly HeldFile[]
   readonly erasures: readonly Erasure[]
   readonly automations: readonly ErasureAutomation[]
   /** The requests for deletion that run; null for somebody who may not change customers. */
@@ -32,6 +34,13 @@ export interface PrivacyOverview {
   readonly leads: boolean
   /** Deletions whose mails still name what they deleted, to finish in one's own name (#1171). */
   readonly unfinished: readonly UnfinishedErasure[]
+}
+
+export interface HeldFile {
+  readonly personId: string
+  readonly name: string
+  readonly detail: string
+  readonly reasons: readonly string[]
 }
 
 export interface UnfinishedErasure {

@@ -253,6 +253,13 @@ async function dueFor(who: string): Promise<Due[] | null> {
   return (answer.body as { due: Due[] | null }).due
 }
 
+/** The files that are due and stay, as the page lists them. */
+async function heldFor(who: string): Promise<unknown> {
+  const answer = await http().get('/privacy').set('x-test-identity', who).expect(200)
+
+  return (answer.body as { held: unknown }).held
+}
+
 async function pass() {
   await noonPass()
 }
@@ -2333,6 +2340,18 @@ describe('what of the staff is due (#846)', () => {
     expect(refusal(await erase('person', [dennis.person]).expect(409))).toBe(
       'Eine ausgewählte Akte bleibt noch: Nach dem eingetragenen letzten Tag stehen noch Arbeitszeiten oder Lohnzeilen. Bitte den letzten Tag in der Akte prüfen.',
     )
+    // The page says so by itself, to whoever may read the files.
+    expect(await heldFor(owner)).toEqual([
+      {
+        personId: dennis.person,
+        name: `Dennis ${dennis.family}`,
+        detail: `Akte, Austritt 30.06.${String(left)}`,
+        reasons: [
+          'Nach dem eingetragenen letzten Tag stehen noch Arbeitszeiten oder Lohnzeilen. Bitte den letzten Tag in der Akte prüfen.',
+        ],
+      },
+    ])
+    expect(await heldFor(office)).toEqual([])
     await worked(`${String(left)}-07-02 07:00+02`, `${String(left)}-07-02 15:00+02`, later)
     expect(await offered()).toBe(true)
 

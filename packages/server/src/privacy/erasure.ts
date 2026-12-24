@@ -1057,6 +1057,30 @@ async function dueCustomersOf(tx: TenantTransaction, today: IsoDate): Promise<Du
   }))
 }
 
+/** A file that is due and stays, as the office reads it. */
+export interface HeldFile {
+  readonly personId: string
+  readonly name: string
+  readonly detail: string
+  readonly reasons: readonly string[]
+}
+
+/**
+ * The files of the people who left that are due and that something keeps.
+ * Nothing else tells of them, and a last day entered by mistake would hold one
+ * for good without anybody knowing (#1381).
+ */
+export async function heldFilesOf(tx: TenantTransaction, today: IsoDate): Promise<HeldFile[]> {
+  return (await duePeople(tx, today))
+    .filter((person) => person.holds.length > 0)
+    .map((person) => ({
+      personId: person.personId,
+      name: person.personName,
+      detail: personErasureLabel(person.leftOn),
+      reasons: person.holds.map(personHoldSentence),
+    }))
+}
+
 /** What of the staff is due, of the kinds the person may read (#846). */
 async function staffDueOf(
   tx: TenantTransaction,

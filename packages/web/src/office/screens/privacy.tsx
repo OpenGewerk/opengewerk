@@ -37,6 +37,7 @@ import { useAuthorName } from '../../app/defects.js'
 import {
   erase,
   finishErasures,
+  type HeldFile,
   type PrivacyOverview,
   privacyKey,
   privacyOverview,
@@ -288,7 +289,33 @@ function DueSection({ overview }: { readonly overview: PrivacyOverview }) {
     )
   }
 
-  return <DueTable due={overview.due} leads={overview.leads} />
+  return (
+    <>
+      <DueTable due={overview.due} leads={overview.leads} />
+      <HeldFiles held={overview.held} />
+    </>
+  )
+}
+
+/** The files that are due and stay, with what to do about it (#1381); nothing while there is none. */
+function HeldFiles({ held }: { readonly held: readonly HeldFile[] }) {
+  return held.length === 0 ? null : (
+    <Panel title="Fällige Akten, die noch bleiben" roomy>
+      <ul className="flex flex-col gap-3">
+        {held.map((file) => (
+          <li key={file.personId} className="flex flex-col gap-px">
+            <span>{file.name}</span>
+            <span className="text-[12px] text-ink-faint">{file.detail}</span>
+            {file.reasons.map((reason) => (
+              <span key={reason} className="text-[13px]">
+                {reason}
+              </span>
+            ))}
+          </li>
+        ))}
+      </ul>
+    </Panel>
+  )
 }
 
 function DueTable({

@@ -88,7 +88,15 @@ function overview(
   dueNow: unknown[] = due,
   unfinished: unknown[] = [],
 ) {
-  serverSays('GET', '/privacy', { due: dueNow, erasures, automations, requests, leads, unfinished })
+  serverSays('GET', '/privacy', {
+    due: dueNow,
+    held: [],
+    erasures,
+    automations,
+    requests,
+    leads,
+    unfinished,
+  })
 }
 
 function aRequest(
@@ -309,11 +317,43 @@ describe('deletions from before that are not finished (#1171)', () => {
   })
 })
 
+describe('a file that is due and stays', () => {
+  it('stands under what is due, with why it stays (#1381)', async () => {
+    const why =
+      'Nach dem eingetragenen letzten Tag stehen noch Arbeitszeiten oder Lohnzeilen. Bitte den letzten Tag in der Akte prüfen.'
+
+    signedInAs('owner')
+    serverSays('GET', '/privacy', {
+      due: [],
+      held: [
+        {
+          personId: 'p-1',
+          name: 'Dennis Kraft',
+          detail: 'Akte, Austritt 30.06.2022',
+          reasons: [why],
+        },
+      ],
+      erasures: [],
+      automations: [],
+      requests: [],
+      leads: true,
+      unfinished: [],
+    })
+    render(inQueries(<PrivacyScreen />))
+
+    const entry = (await screen.findByText('Dennis Kraft')).closest('li')
+
+    expect(entry?.textContent).toContain('Akte, Austritt 30.06.2022')
+    expect(entry?.textContent).toContain(why)
+  })
+})
+
 describe('what is due, for whoever may not see leads', () => {
   it('says who sees it instead of naming anybody', async () => {
     signedInAs('owner')
     serverSays('GET', '/privacy', {
       due: null,
+      held: [],
       erasures: [],
       automations: [],
       requests: null,
