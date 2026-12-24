@@ -3,6 +3,7 @@ import {
   type ExecutionContext,
   HttpException,
   Injectable,
+  Logger,
   type NestInterceptor,
 } from '@nestjs/common'
 import { Reflector } from '@nestjs/core'
@@ -21,6 +22,9 @@ import { accessLog } from '../database/schema/index.js'
  * answer of the server to a role that is written down. Written before the
  * answer leaves, so that there is none without its line; where it cannot be
  * written, nothing is shown.
+ *
+ * What somebody wrote is saved by then, and their name and the time are at
+ * it. A line that is missing does not say it failed: they would write it again.
  */
 
 /** Whether every role somebody has is one written down: whoever also works here is not from outside. */
@@ -35,6 +39,8 @@ const aboutOneself: ReadonlySet<string> = new Set(['push.write'])
 
 @Injectable()
 export class AccessLogInterceptor implements NestInterceptor {
+  private readonly logger = new Logger(AccessLogInterceptor.name)
+
   constructor(
     private readonly database: Database,
     private readonly reflector: Reflector,
@@ -60,7 +66,7 @@ export class AccessLogInterceptor implements NestInterceptor {
 
     const path = request.originalUrl.slice(0, 500)
     const [resourceType = ''] = path.slice(1).split(/[/?]/)
-    const write = (statusCode: number) =>
+    const line = (statusCode: number) =>
       this.database.forTenant(identity, (tx) =>
         tx.insert(accessLog).values({
           tenantId: identity.tenantId,
@@ -72,6 +78,18 @@ export class AccessLogInterceptor implements NestInterceptor {
           resourceId: Object.values(request.params).map(String).find(isUuid) ?? null,
         }),
       )
+    const reads = request.method === 'GET' || request.method === 'HEAD'
+    const write = async (statusCode: number) => {
+      try {
+        await line(statusCode)
+      } catch (error) {
+        if (reads) {
+          throw error
+        }
+
+        this.logger.error(`Ein Zugriff ließ sich nicht protokollieren: ${String(error)}`)
+      }
+    }
 
     return next.handle().pipe(
       catchError((error: unknown) =>

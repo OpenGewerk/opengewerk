@@ -560,6 +560,21 @@ describe('what somebody from outside was shown', () => {
       await admin.query('grant insert on access_log to opengewerk_app')
     }
   })
+
+  it('says of what somebody wrote how it went, also where that cannot be written down', async () => {
+    await admin.query('revoke insert on access_log from opengewerk_app')
+
+    try {
+      const question = { subject: 'document', id: invoice.id, body: 'Wer war vor Ort?' }
+      const { id } = await call('post', '/inquiries', 201, adviser, question)
+
+      await call('post', '/inquiries', 422, adviser, { ...question, body: '  ' })
+      // There once, so nobody asks it a second time.
+      expect(await list('/inquiries?show=all', office)).toMatchObject([{ id }])
+    } finally {
+      await admin.query('grant insert on access_log to opengewerk_app')
+    }
+  })
 })
 
 describe('who may', () => {
