@@ -1546,6 +1546,19 @@ describe('the hours', () => {
     expect(now.people).toEqual(sent.people)
   })
 
+  it('of a file deleted since are named without those that lie in what went out', async () => {
+    const of = await business()
+
+    await of.worked('2026-10-06 08:00', '2026-10-06 16:00')
+    await of.out('2026-10')
+    await of.fileGone()
+    await of.worked('2026-10-06 10:00', '2026-10-06 12:00')
+    expect((await of.month('2026-10')).unfiled).toEqual([])
+    // Of one that goes on after it, what goes on.
+    await of.worked('2026-10-06 15:00', '2026-10-06 18:00')
+    expect((await of.month('2026-10')).unfiled).toEqual([{ name: 'Jonas Monteur', minutes: 120 }])
+  })
+
   it('that come while a month goes out are read, or named once the file is deleted', async () => {
     const of = await business()
     const client = await admin.connect()

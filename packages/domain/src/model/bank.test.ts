@@ -1801,7 +1801,8 @@ describe('what is booked already', () => {
     expect(wrong).toEqual([])
     expect(booked).toBeGreaterThan(2_000)
     expect(inParts).toBeGreaterThan(400)
-  })
+    // A second on a machine at rest, and several where others work beside it.
+  }, 60_000)
 
   it('leaves open which line of the cash book it is, unless the day tells', () => {
     const told = (...days: readonly string[]) =>

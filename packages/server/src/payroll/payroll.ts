@@ -692,50 +692,61 @@ async function timeWithoutFile(
     user_id: string
     started: number
     ended: number
+    /** Went out with a file that is deleted since. */
+    out: boolean
   }>(sql`
     select t.id, t.user_id,
            extract(epoch from t.started_at)::float8 * 1000 as started,
-           extract(epoch from t.ended_at)::float8 * 1000 as ended
+           extract(epoch from t.ended_at)::float8 * 1000 as ended,
+           exists (select 1 from people p
+                    where p.tenant_id = t.tenant_id and p.user_id = t.user_id and p.deleted_at is not null
+                      and exists (select 1 from payroll_lines l
+                                   where l.tenant_id = p.tenant_id and l.person_id = p.id
+                                     and l.for_month = ${days.from})
+                      and exists (select 1 from payroll_lines l
+                                   where l.tenant_id = p.tenant_id and l.person_id = p.id
+                                     and l.change_sequence > (
+                                       with recursive first as (
+                                         select t.corrects_entry_id, t.change_sequence
+                                         union all
+                                         select o.corrects_entry_id, o.change_sequence
+                                           from first
+                                           join time_entries o on o.tenant_id = t.tenant_id
+                                                              and o.id = first.corrects_entry_id)
+                                       select min(change_sequence) from first))) as out
       from time_entries t
      where t.kind <> 'break' and not t.withdrawn and t.deleted_at is null
        and (t.started_at at time zone 'Europe/Berlin')::date between ${addDays(days.from, -daysBeside)} and ${addDays(days.to, daysBeside)}
        and not exists (select 1 from time_entries c
                         where c.tenant_id = t.tenant_id and c.corrects_entry_id = t.id)
        and not exists (select 1 from people p
-                        where p.tenant_id = t.tenant_id and p.user_id = t.user_id
-                          and case when p.deleted_at is null
-                                then (p.joined_on is null or p.joined_on <= (t.started_at at time zone 'Europe/Berlin')::date)
-                                 and (p.left_on is null or p.left_on >= (t.started_at at time zone 'Europe/Berlin')::date)
-                                else exists (select 1 from payroll_lines l
-                                              where l.tenant_id = p.tenant_id and l.person_id = p.id
-                                                and l.for_month = ${days.from})
-                                 and exists (select 1 from payroll_lines l
-                                              where l.tenant_id = p.tenant_id and l.person_id = p.id
-                                                and l.change_sequence > (
-                                                  with recursive first as (
-                                                    select t.corrects_entry_id, t.change_sequence
-                                                    union all
-                                                    select o.corrects_entry_id, o.change_sequence
-                                                      from first
-                                                      join time_entries o on o.tenant_id = t.tenant_id
-                                                                         and o.id = first.corrects_entry_id)
-                                                  select min(change_sequence) from first))
-                              end)
+                        where p.tenant_id = t.tenant_id and p.user_id = t.user_id and p.deleted_at is null
+                          and (p.joined_on is null or p.joined_on <= (t.started_at at time zone 'Europe/Berlin')::date)
+                          and (p.left_on is null or p.left_on >= (t.started_at at time zone 'Europe/Berlin')::date))
      order by t.user_id`)
-  const byAccount = new Map<string, { id: string; startedAt: Date; endedAt: Date }[]>()
+  const byAccount = new Map<
+    string,
+    { id: string; startedAt: Date; endedAt: Date; out: boolean }[]
+  >()
 
   for (const row of rows) {
     const own = byAccount.get(row.user_id) ?? []
 
-    own.push({ id: row.id, startedAt: new Date(row.started), endedAt: new Date(row.ended) })
+    own.push({
+      id: row.id,
+      startedAt: new Date(row.started),
+      endedAt: new Date(row.ended),
+      out: row.out,
+    })
     byAccount.set(row.user_id, own)
   }
 
   return [...byAccount].flatMap(([userId, entries]) => {
-    const minutes = countedOnce(entries).reduce((sum, piece) => {
+    // What went out has its time first: something entered later within it is no time beside it.
+    const minutes = countedOnce(entries, ({ out }) => out).reduce((sum, piece) => {
       const on = berlinDay(piece.entry.startedAt)
 
-      return on < days.from || on > days.to ? sum : sum + minutesOfPiece(piece)
+      return piece.entry.out || on < days.from || on > days.to ? sum : sum + minutesOfPiece(piece)
     }, 0)
 
     return minutes === 0 ? [] : [{ userId, minutes }]

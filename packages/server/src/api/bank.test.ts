@@ -723,6 +723,49 @@ describe('money booked by hand before', () => {
     await admin.query("delete from bank_rules where contains = 'Petra Hoffmann'")
   })
 
+  it('stands first also where the bank writes the number of a settled one in capitals', async () => {
+    await approved('groß-5521', 9_000)
+    await send([{ on: '2026-11-05', cents: -10_710, name: 'Müller', purpose: 'groß-5521' }])
+
+    const paid = await about('groß-5521')
+
+    await call('post', `/bank/transactions/${paid.id}/payables`, 204, paid.proposals[0] as never)
+    // Another one of theirs, paid by hand, and a transfer that says only whose it is.
+    await call(
+      'post',
+      `/incoming-invoices/${await approved('RG-55300', 4_000)}/payments`,
+      201,
+      { version: 2, paidOn: '2026-11-19', amountCents: 4_760, discountCents: 0 },
+      owner,
+    )
+    await admin.query(
+      `insert into bank_rules (tenant_id, contains, direction, account, text)
+         values ($1, 'Noch zu', 'out', '1800', 'Privatentnahme')`,
+      [north.id],
+    )
+
+    // One after the other: a number is looked for in all that is written on the page.
+    for (const purpose of ['Noch zu groß-5521', 'Noch zu GROSS-5521']) {
+      await send([{ on: '2026-11-20', cents: -4_760, purpose }])
+      expect((await about(purpose)).proposals.map((each) => each.kind)).toEqual([
+        'recorded',
+        'account',
+      ])
+    }
+
+    // Out of the way of what comes after.
+    const row = await about('Noch zu GROSS-5521')
+    const [first] = row.proposals
+
+    await call(
+      'post',
+      `/bank/transactions/${row.id}/links`,
+      204,
+      first?.kind === 'recorded' ? { kind: first.recorded.kind, ids: [...first.recorded.ids] } : {},
+    )
+    await admin.query("delete from bank_rules where contains = 'Noch zu'")
+  })
+
   it('one by one is put to the transfer that paid it all, and to no part of it', async () => {
     const both = [await approved('RG-51001', 5_000), await approved('RG-51002', 2_000)]
 
