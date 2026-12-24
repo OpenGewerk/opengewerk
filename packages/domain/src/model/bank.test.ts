@@ -546,6 +546,62 @@ describe('money that came in', () => {
     }
   })
 
+  it('tells payments booked already apart by what the bank names of them, and by its name', () => {
+    const to = (id: string, partner: string, ...numbers: readonly string[]) =>
+      recorded(id, {
+        kind: 'incoming_payment',
+        amountCents: -10_000,
+        partner,
+        partnerName: partner,
+        numbers,
+      })
+    const told = (text: string, name: string | null, ...some: readonly RecordedOnBank[]) =>
+      bankProposals(came(-10_000, text, name), { ...nothing, recorded: some }).map((each) => [
+        each.kind === 'recorded' && each.recorded.ids.join(),
+        each.exact,
+      ])
+    const both = to('p-1', 'Kabel Nord', 'RG-1001', 'RG-1002')
+    const second = to('p-2', 'Licht Süd', 'RG-1002')
+
+    // What the other one paid, too, is not named here, and where it is, it tells nobody apart.
+    expect(told('RG-1001', null, both, second)[0]).toEqual(['p-1', true])
+    expect(told('RG-1002', null, both, second)).toEqual([
+      ['p-1', false],
+      ['p-2', false],
+    ])
+    expect(told('RG-1001 RG-1002', null, both, second)).toEqual([
+      ['p-1', false],
+      ['p-2', false],
+    ])
+
+    // The same number at two of them: the name decides, but not between two of the one it fits.
+    const same = [to('p-3', 'Kabel Nord', 'RG-1234'), to('p-4', 'Licht Süd', 'RG-1234')]
+
+    expect(told('RG-1234', 'Licht Süd GmbH', ...same)[0]).toEqual(['p-4', true])
+    expect(told('RG-1234', null, ...same).filter(([, exact]) => exact)).toEqual([])
+    expect(
+      told('RG-1234', 'Licht Süd GmbH', ...same, to('p-5', 'Licht Süd', 'RG-1234')).filter(
+        ([, exact]) => exact,
+      ),
+    ).toEqual([])
+    // Nor beside one whose own number is of a third as well: the bank names that, too.
+    expect(
+      bankProposals(came(-10_000, 'RG-1234 RG-1002'), {
+        ...nothing,
+        payables: [
+          payable('RG-1002', 10_000, { supplierId: 's-3', supplierName: 'Dach und Fach AG' }),
+        ],
+        recorded: [...same.slice(1), to('p-6', 'Kabel Nord', 'RG-1002')],
+      }).filter(({ kind, exact }) => kind === 'recorded' && exact),
+    ).toEqual([])
+    // Nor where it names an invoice of each.
+    expect(
+      told('RG-1234 RG-1001', 'Licht Süd GmbH', ...same.slice(1), both).filter(
+        ([, exact]) => exact,
+      ),
+    ).toEqual([])
+  })
+
   it('takes two suppliers of the same name for two', () => {
     const payables = (second: string) => [
       payable('RG-88123', 10_000),

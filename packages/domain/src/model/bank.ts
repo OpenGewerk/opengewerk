@@ -913,8 +913,11 @@ function recordedFor(
   invoices: readonly (Candidate & { readonly partner: string; readonly own: boolean })[],
   /** The numbers of all that is known, whatever its amount. */
   numbers: readonly Numbered[],
-  /** Whether an invoice the bank names is of the partner of a booking, and of nobody else. */
-  theirs: (each: Booked) => boolean,
+  /**
+   * Whether an invoice the bank names is of the partner of a booking, and of
+   * nobody else, or not of the one of another booking alone.
+   */
+  theirs: (each: Booked, meant: ReadonlySet<string>, beside?: Booked) => boolean,
   /** Whose open invoice it is for certain. */
   sure: ReadonlySet<string>,
   /** Whom the name of the bank fits. */
@@ -989,7 +992,10 @@ function recordedFor(
    */
   const fitting = (each: Booked): BankProposal => {
     const named = near.filter(isMeant)
-    const alike = isMeant(each) ? named : near.filter((other) => other.partner === each.partner)
+    // One of somebody else with the same number is out where the name tells them apart.
+    const alike = isMeant(each)
+      ? named.filter((other) => theirs(other, meant, each))
+      : near.filter((other) => other.partner === each.partner)
     const isBesideNamed = named.length > 0 && !isMeant(each)
 
     return !isBesideNamed && standsOut(each, alike, transaction.bookedOn)
@@ -1030,7 +1036,7 @@ function recordedFor(
     if (each.partner === null) {
       byHand.push(fitting(each))
     } else if (isMeant(each)) {
-      if (theirs(each)) {
+      if (theirs(each, meant)) {
         put(each)
       } else {
         ;(isOpenToo(each) ? doubted : several).push(
@@ -1357,7 +1363,12 @@ export function bankProposals(
     near,
     invoices,
     numbers,
-    (each) => isTheirs(claimOf(each, true), claims),
+    // Only by what the bank names: a payment may be for more than that.
+    (each, meant, beside) =>
+      isTheirs(
+        { ...claimOf(each, true), numbers: each.numbers.filter((number) => meant.has(number)) },
+        beside === undefined ? claims : [claimOf(beside, true)],
+      ),
     new Set(looked.flatMap(({ partner, spread }) => (spread.exact ? [partner] : []))),
     named,
     whose,
