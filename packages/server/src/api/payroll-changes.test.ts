@@ -2078,12 +2078,14 @@ describe('the hours', () => {
     const answer = await of.call('put', `/payroll/months/2026-10/people/${of.person}/payout`, 422, {
       minutes: 60,
       seen: 0,
+      exportedAt: null,
     })
 
     expect(answer['message']).toContain('bis zum 31.10.2026 zusammengefasst')
     await of.call('put', `/payroll/months/2026-11/people/${of.person}/payout`, 204, {
       minutes: 60,
       seen: 0,
+      exportedAt: null,
     })
     expect((await of.month('2026-11')).person?.balanceMinutes).toBe(540)
 
@@ -2094,12 +2096,32 @@ describe('the hours', () => {
     )
     await of.call('put', `/payroll/months/2026-10/people/${of.person}/payout`, 422, {
       minutes: 20,
-      seen: 30,
+      seen: 1,
+      exportedAt: null,
     })
     await of.call('put', `/payroll/months/2026-10/people/${of.person}/payout`, 204, {
       minutes: 0,
-      seen: 30,
+      seen: 1,
+      exportedAt: null,
     })
+    expect((await of.month('2026-11')).person?.balanceMinutes).toBe(570)
+
+    // Taken back it stands with nothing, as everywhere else, and the hours return only once:
+    // not for the same page again, and not for one that shows it taken back.
+    for (const seen of [1, 2]) {
+      await of.call('put', `/payroll/months/2026-10/people/${of.person}/payout`, 422, {
+        minutes: 0,
+        seen,
+        exportedAt: null,
+      })
+    }
+
+    const { rows } = await admin.query<{ minutes: number; version: number }>(
+      `select minutes, version from overtime_payouts where person_id = $1 and month = '2026-10-01'`,
+      [of.person],
+    )
+
+    expect(rows).toEqual([{ minutes: 0, version: 2 }])
     expect((await of.month('2026-11')).person?.balanceMinutes).toBe(570)
   })
 

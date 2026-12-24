@@ -48,6 +48,7 @@ describe('the change log in the words of the office', () => {
       'payroll_people',
       'person_work_states',
       'qualifications',
+      'time_account_carries',
       'working_times',
     ]
 

@@ -2514,6 +2514,28 @@ describe('the time account of somebody records go of (#1329)', () => {
     // Not where the account had not begun yet, which counts no time at all.
     await hours(newId<'time-entry'>(), '12:00', '13:00', null, addDays(today, -430))
     expect((await standing('kurt')).balanceMinutes).toBe(before.balanceMinutes + 60 - 90)
+    // Where it overlaps with what is there, the time is there once, as in the account itself.
+    await hours(newId<'time-entry'>(), '12:30', '14:00')
+    expect((await standing('kurt')).balanceMinutes).toBe(before.balanceMinutes + 60 - 90 + 60)
+
+    // And what was recorded after the last day takes nothing from the last shift.
+    const lastDay = addDays(day, -5)
+
+    await admin.query(
+      `begin; set local app.user_id = 'lena';
+       update people set left_on = '${lastDay}' where id = '${sick}'; commit;`,
+    )
+
+    const left = await standing('kurt')
+
+    await admin.query(
+      `begin; set local app.user_id = 'kurt';
+       insert into time_entries (tenant_id, user_id, kind, started_at, ended_at) values
+         ('${north}', 'kurt', 'work', '${lastDay} 20:00+01', '${addDays(lastDay, 1)} 04:00+01'),
+         ('${north}', 'kurt', 'work', '${addDays(lastDay, 1)} 02:00+01', '${addDays(lastDay, 1)} 05:00+01');
+       commit;`,
+    )
+    expect((await standing('kurt')).balanceMinutes).toBe(left.balanceMinutes + 8 * 60)
   })
 
   it('is summed up by one deletion at a time, and stands as before after both', async () => {
