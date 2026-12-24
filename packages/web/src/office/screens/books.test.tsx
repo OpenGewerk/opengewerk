@@ -403,19 +403,19 @@ describe('an invoice in the office', () => {
 })
 
 describe('the log of what was shown', () => {
-  it('says who saw what and when, with the way to the document and what was refused', async () => {
-    const entry = (change: Partial<AccessEntry>): AccessEntry => ({
-      id: 'l-1',
-      who: 'Karla Kanzlei',
-      at: '2026-11-05T09:00:00.000Z',
-      method: 'GET',
-      path: '/books/documents/d-1/pdf',
-      statusCode: 200,
-      resourceType: 'books',
-      resourceId: 'd-1',
-      ...change,
-    })
+  const entry = (change: Partial<AccessEntry>): AccessEntry => ({
+    id: 'l-1',
+    who: 'Karla Kanzlei',
+    at: '2026-11-05T09:00:00.000Z',
+    method: 'GET',
+    path: '/books/documents/d-1/pdf',
+    statusCode: 200,
+    resourceType: 'books',
+    resourceId: 'd-1',
+    ...change,
+  })
 
+  it('says who saw what and when, with the way to the document and what was refused', async () => {
     signedInAs('owner')
     answers.set('/access-log?page=0', {
       entries: [
@@ -474,5 +474,16 @@ describe('the log of what was shown', () => {
     expect(await screen.findByText('Das Zugriffsprotokoll sieht nur der Inhaber.')).toBeTruthy()
     // Nor is it asked for.
     expect(asked.filter((path) => path.startsWith('/access-log'))).toEqual([])
+  })
+
+  it('leads back from a page behind the last one', async () => {
+    signedInAs('owner')
+    answers.set('/access-log?page=0', { entries: [entry({})], more: true })
+    answers.set('/access-log?page=1', { entries: [], more: false })
+    open('/einstellungen/zugriffe')
+    await userEvent.click(await screen.findByRole('button', { name: 'Älter' }))
+    expect(await screen.findByText('Ältere gibt es nicht mehr.')).toBeTruthy()
+    await userEvent.click(screen.getByRole('button', { name: 'Neuer' }))
+    expect(await screen.findByText('Karla Kanzlei')).toBeTruthy()
   })
 })
