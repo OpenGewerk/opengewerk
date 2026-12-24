@@ -11,7 +11,7 @@ import {
 } from '../schema.js'
 import { endStretchesOfRevoked, revokeCredentials } from './credentials.js'
 import type { SecondFactorChange } from './notices.js'
-import { tenantsOf } from './passkeys.js'
+import { tenantsIn, tenantsOf } from './passkeys.js'
 
 /**
  * A second factor guards the second factor (N6 of the security audit).
@@ -128,10 +128,6 @@ export async function removeSecondFactor(
     return false
   }
 
-  // By their key and not by when the person joined: each holds the lock of its
-  // log until the end, and two of these at once take them in one order.
-  const tenants = [...(await tenantsOf(database, userId))].sort()
-
   const revoked = await database.forInstanceAndTenant(
     reasons.reset,
     async ({ tx, enter }) => {
@@ -146,6 +142,12 @@ export async function removeSecondFactor(
         .update(authUsers)
         .set({ twoFactorEnabled: false, updatedAt: new Date() })
         .where(eq(authUsers.id, userId))
+
+      // Asked once the account is held: a tenant it came to while this waited
+      // has its passkeys on record as well. By their key and not by when the
+      // person joined: each holds the lock of its log until the end, and two of
+      // these at once take them in one order.
+      const tenants = [...(await tenantsIn(tx, userId))].sort()
 
       for (const tenantId of tenants) {
         await enter(tenantId, actor)
@@ -166,7 +168,9 @@ export async function removeSecondFactor(
 
       return ended
     },
-    actor,
+    // Whoever resets it comes with each tenant; outside of them only the
+    // account itself sees where it works.
+    userId,
   )
 
   // The stretches close in the name of whoever reset it (opengewerk#1048).

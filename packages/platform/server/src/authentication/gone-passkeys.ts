@@ -1,5 +1,5 @@
 import type { TenantId } from '@opengewerk/platform-domain'
-import { and, eq, isNull, sql } from 'drizzle-orm'
+import { and, eq, isNull, lt, sql } from 'drizzle-orm'
 
 import type { Database } from '../database/database.js'
 import { authPasskeys, memberPasskeys } from '../schema.js'
@@ -16,6 +16,10 @@ import { authPasskeys, memberPasskeys } from '../schema.js'
  * tenant learns of it, so one a tenant had on record and the account has not
  * when asked after is gone. The other way round, one added between the two
  * would be taken for gone.
+ *
+ * Only a row nobody touched within the last hour: the person may be deleting
+ * the passkey right now, and theirs is the entry that says who it was. The
+ * pass does not know and leaves that empty.
  *
  * A tenant that fails does not keep the others from theirs: the same one would
  * stop every pass at the same place. It throws once all of them had their turn.
@@ -52,7 +56,13 @@ async function recordGoneIn(
     tx
       .select({ id: memberPasskeys.id, passkeyId: memberPasskeys.passkeyId })
       .from(memberPasskeys)
-      .where(and(eq(memberPasskeys.tenantId, tenantId), isNull(memberPasskeys.removedAt))),
+      .where(
+        and(
+          eq(memberPasskeys.tenantId, tenantId),
+          isNull(memberPasskeys.removedAt),
+          lt(memberPasskeys.updatedAt, sql`now() - interval '1 hour'`),
+        ),
+      ),
   )
 
   if (present.length === 0) {

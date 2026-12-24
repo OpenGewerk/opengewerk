@@ -2,7 +2,7 @@ import { getAuthenticatorName } from '@better-auth/passkey'
 import type { PasskeyEntry, TenantId } from '@opengewerk/platform-domain'
 import { and, asc, desc, eq, isNull, sql } from 'drizzle-orm'
 
-import type { Database } from '../database/database.js'
+import type { Database, TenantTransaction } from '../database/database.js'
 import { authPasskeys, authUsers, memberPasskeys, memberships } from '../schema.js'
 import { endStretchesOfRevoked, revokeCredentials, theSession } from './credentials.js'
 import { endOtherSessions } from './other-sessions.js'
@@ -29,15 +29,22 @@ interface Recorded {
  * that blocked somebody may want to know what keys they hold.
  */
 export async function tenantsOf(database: Database, userId: string): Promise<readonly TenantId[]> {
-  const rows = await database.forInstance(
-    (tx) =>
-      tx
-        .select({ tenantId: memberships.tenantId })
-        .from(memberships)
-        .where(eq(memberships.userId, userId))
-        .orderBy(asc(memberships.createdAt)),
-    userId,
-  )
+  return database.forInstance((tx) => tenantsIn(tx, userId), userId)
+}
+
+/**
+ * The same inside a transaction that is outside any tenant. It has to be one
+ * of the account itself: nobody else sees its memberships from there.
+ */
+export async function tenantsIn(
+  tx: TenantTransaction,
+  userId: string,
+): Promise<readonly TenantId[]> {
+  const rows = await tx
+    .select({ tenantId: memberships.tenantId })
+    .from(memberships)
+    .where(eq(memberships.userId, userId))
+    .orderBy(asc(memberships.createdAt))
 
   return rows.map((row) => row.tenantId as TenantId)
 }
@@ -48,6 +55,10 @@ export async function tenantsOf(database: Database, userId: string): Promise<rea
  * one: a failure in the third leaves the first two with a passkey that then
  * does not exist, which says too much rather than too little, and the caller
  * takes the passkey back (`authentication.ts`).
+ *
+ * One a tenant has on record already is only touched, which is no entry in
+ * the log: `removePasskey` calls this before the passkey goes, and the pass
+ * leaves a row alone that was touched a moment ago (`recordGonePasskeys`).
  */
 export async function recordAdded(
   database: Database,
@@ -59,7 +70,10 @@ export async function recordAdded(
       tx
         .insert(memberPasskeys)
         .values({ tenantId, userId, passkeyId: passkey.id, name: passkey.name })
-        .onConflictDoNothing({ target: [memberPasskeys.tenantId, memberPasskeys.passkeyId] }),
+        .onConflictDoUpdate({
+          target: [memberPasskeys.tenantId, memberPasskeys.passkeyId],
+          set: { updatedAt: sql`now()` },
+        }),
     )
   }
 }
@@ -88,8 +102,8 @@ async function recordChange(
             ...(removedAt === null ? {} : { removedAt }),
             updatedAt: sql`now()`,
           },
-          // One the hourly pass has marked in the meantime has its entry in
-          // the log already (`recordGonePasskeys`).
+          // One marked in the meantime, by the same request sent twice, has
+          // its entry in the log already.
           ...(removedAt === null ? {} : { setWhere: isNull(memberPasskeys.removedAt) }),
         }),
     )
@@ -197,11 +211,19 @@ export async function recordWithdrawn(
  * The password is untouched: whoever deletes the last passkey signs in with
  * it as before (#248). Null as for renaming.
  *
- * The key goes first, because a key that is meant to be gone must stop
- * working whatever happens next. Should the record in a tenant then fail,
- * the route answers with an error and the same request again finishes it:
- * the key is gone, but tenants still holding it as present are closed, and
- * only when there is nothing left to close is the answer "not there".
+ * First every tenant has the key on record, also one the person joined after
+ * it was added; should that fail, nothing is deleted. Then the key goes, and
+ * the tenants are told after it: it must stop working whatever happens next.
+ * Should the record in a tenant then fail, the route answers with an error and
+ * the same request again finishes it: the key is gone, but tenants still
+ * holding it as present are closed, and only when there is nothing left to
+ * close is the answer "not there". Without the same request the hourly pass
+ * closes them, which only finds what a tenant has on record
+ * (`recordGonePasskeys`).
+ *
+ * Not one transaction through every tenant, as the reset of the second factor
+ * is: each would keep its log locked while the next one is waited for, and
+ * this is a thing anybody does for themself, on any day.
  *
  * Every other session of the account ends with the key, in the same
  * transaction: one of them may have been opened with it, and nothing on a
@@ -216,6 +238,19 @@ export async function removePasskey(
   passkeyId: string,
   sessionId: string,
 ): Promise<{ readonly id: string } | null> {
+  const [present] = await database.forInstance(
+    (tx) =>
+      tx
+        .select({ id: authPasskeys.id, name: authPasskeys.name })
+        .from(authPasskeys)
+        .where(and(eq(authPasskeys.id, passkeyId), eq(authPasskeys.userId, userId))),
+    userId,
+  )
+
+  if (present) {
+    await recordAdded(database, userId, { id: present.id, name: present.name ?? 'Passkey' })
+  }
+
   const removed = await database.forInstance(async (tx) => {
     // The account before what belongs to it, as a reset of the second factor
     // and the removal of an account take them.
