@@ -8,12 +8,15 @@ import {
   type IncomingTax,
   incomingTaxes,
   incomingTotals,
+  type OwnTax,
+  ownTaxes,
   proposedAccount,
 } from '../purchase/incoming-invoice.js'
 import { isBalanced, journalEntryProblem, type JournalLine } from './journal.js'
 import {
   discountShares,
   ownTaxDay,
+  ownTaxesByRule,
   purchaseBookingDay,
   purchasePaymentPosting,
   purchasePosting,
@@ -64,9 +67,7 @@ describe('the day an incoming invoice is booked on', () => {
 
 describe('the day the tax under section 13b arises', () => {
   const on = (issuedOn: string, suppliedOn: string | null) =>
-    ownTaxDay({ issuedOn, suppliedOn } as Parameters<typeof ownTaxDay>[0], [
-      { tax: 'reverse_charge' },
-    ])
+    ownTaxDay({ issuedOn, suppliedOn } as Parameters<typeof ownTaxDay>[0], 'reverse_charge')
 
   it('is the one of the invoice, whenever it came', () => {
     expect(on('2026-09-28', '2026-09-25')).toBe('2026-09-28')
@@ -139,21 +140,28 @@ describe('the booking of an incoming invoice', () => {
 
   it('books the tax of section 13b on its own where it arises on another day', () => {
     const positions = [part('reverse_charge', 10_000), part('standard', 1_000, 190)]
-    const of = (which: 'asked' | 'own_tax', deducts: boolean) =>
-      purchasePosting('skr03', { ...booked, ...usual, deducts, positions, part: which })
+    const of = (asked: boolean, deducts: boolean) =>
+      purchasePosting('skr03', {
+        ...booked,
+        ...usual,
+        deducts,
+        positions,
+        asked,
+        owed: asked ? [] : ['reverse_charge'],
+      })
 
-    expect(of('asked', true).lines).toEqual([
+    expect(of(true, true).lines).toEqual([
       debit('3120', 10_000),
       credit('1600', 11_190),
       debit('3400', 1_000),
       debit('1576', 190),
     ])
-    expect(of('own_tax', true)).toMatchObject({
+    expect(of(false, true)).toMatchObject({
       text: 'Steuer nach § 13b UStG zu R-4711',
       lines: [debit('1577', 1_900), credit('1787', 1_900)],
     })
     // A small business deducts none: the tax it owes is part of what it bought.
-    expect(of('own_tax', false).lines).toEqual([debit('3120', 1_900), credit('1787', 1_900)])
+    expect(of(false, false).lines).toEqual([debit('3120', 1_900), credit('1787', 1_900)])
   })
 
   it('books goods from the EU with the tax of their rate on both sides, and a service as section 13b (#1325)', () => {
@@ -194,16 +202,51 @@ describe('the booking of an incoming invoice', () => {
         ...booked,
         ...usual,
         positions: [part('eu_standard', 10_000, 0, '3425')],
-        part: 'own_tax',
+        asked: false,
       }).text,
     ).toBe('Erwerbsteuer zu R-4711')
+  })
+
+  it('books the taxes of goods and of a service on one invoice each by itself (#1349)', () => {
+    const positions = [
+      part('eu_standard', 10_000, 0, '3425'),
+      part('eu_service', 5_000, 0, '3123'),
+      part('reverse_charge', 1_000),
+    ]
+    const of = (asked: boolean, owed: readonly OwnTax[]) =>
+      purchasePosting('skr03', { ...booked, ...usual, positions, asked, owed })
+
+    expect(of(false, ownTaxesByRule.service)).toMatchObject({
+      text: 'Steuer nach § 13b UStG zu R-4711',
+      lines: [debit('1577', 950), credit('1787', 950)],
+    })
+    expect(of(false, ['eu_standard'])).toMatchObject({
+      text: 'Erwerbsteuer zu R-4711',
+      lines: [debit('1574', 1_900), credit('1774', 1_900)],
+    })
+    // The one that arises with the invoice stays with what the supplier asks for.
+    expect(of(true, ownTaxesByRule.service).lines).toEqual([
+      debit('3425', 10_000),
+      credit('1600', 16_000),
+      debit('3123', 5_000),
+      debit('1577', 950),
+      credit('1787', 950),
+      debit('3120', 1_000),
+    ])
+    expect([...ownTaxesByRule.service, ...ownTaxesByRule.others].sort()).toEqual(
+      [...ownTaxes].sort(),
+    )
   })
 
   it('owes the tax of a service from the EU with the service, whenever it was billed (#1325)', () => {
     const days = { issuedOn: '2026-11-04' as IsoDate, suppliedOn: '2026-10-31' as IsoDate }
 
-    expect(ownTaxDay(days, [{ tax: 'eu_service' }])).toBe('2026-10-31')
-    expect(ownTaxDay(days, [{ tax: 'eu_standard' }])).toBe('2026-11-04')
+    expect(ownTaxDay(days, 'eu_service')).toBe('2026-10-31')
+
+    // Of goods, those without a tax included, and of building work it is the invoice.
+    for (const tax of [...ownTaxesByRule.others, 'eu_zero'] as const) {
+      expect(ownTaxDay(days, tax)).toBe('2026-11-04')
+    }
   })
 
   it('makes the tax part of the expense for a small business, which deducts none', () => {
@@ -376,10 +419,12 @@ describe('incoming invoices and their payments, for any amounts', () => {
               0,
             )
 
-        // Booked on two days, the two parts are the whole.
-        const apart = (['asked', 'own_tax'] as const).flatMap(
-          (which) => purchasePosting(chart, { ...options, positions, part: which }).lines,
-        )
+        // Booked on three days, the parts are the whole.
+        const apart = [
+          { asked: true, owed: [] },
+          { asked: false, owed: ownTaxesByRule.service },
+          { asked: false, owed: ownTaxesByRule.others },
+        ].flatMap((which) => purchasePosting(chart, { ...options, ...which, positions }).lines)
         const sums = (lines: readonly JournalLine[]) =>
           Object.fromEntries(
             [...new Set(lines.map((line) => line.account))]

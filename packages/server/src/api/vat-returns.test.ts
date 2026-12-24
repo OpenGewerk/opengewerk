@@ -338,6 +338,141 @@ describe('the fields of a VAT return', () => {
     })
   })
 
+  it('take each tax the business owes itself in its own month, and goods without one as well (#1349)', async () => {
+    const of = await business('Elektro Grenznah GmbH')
+    const supplier = String(
+      (
+        await admin.query<{ id: string }>(
+          "insert into suppliers (tenant_id, name) values ($1, 'Grossiste') returning id",
+          [of.id],
+        )
+      ).rows[0]?.id,
+    )
+    const bill = async (number: string, body: Body) => {
+      const { id } = await call('post', '/incoming-invoices', of.office, 201, {
+        supplierId: supplier,
+        number,
+        creditNote: false,
+        dueOn: null,
+        discounts: [],
+        particulars: [...invoiceParticulars],
+        ...body,
+      })
+
+      await call('post', `/incoming-invoices/${String(id)}/approval`, of.owner, 200, { version: 1 })
+
+      return String(id)
+    }
+    const bought = (account: string, tax: string, netCents: number) => ({
+      account,
+      tax,
+      netCents,
+      taxCents: 0,
+      jobId: null,
+    })
+    const close = (month: number) =>
+      admin.query('insert into journal_periods (tenant_id, year, month) values ($1, 2026, $2)', [
+        of.id,
+        month,
+      ])
+
+    // A service of March, goods and building work billed in April, all of it there in May.
+    await bill('EU-1', {
+      suppliedOn: '2026-03-20',
+      issuedOn: '2026-04-10',
+      receivedOn: '2026-05-04',
+      positions: [
+        bought('3123', 'eu_service', 10_000),
+        bought('3425', 'eu_standard', 20_000),
+        bought('3120', 'reverse_charge', 30_000),
+        bought('3100', 'eu_zero', 40_000),
+      ],
+    })
+    expect(await fields(of, '2026-03')).toEqual({ 46: 100, 47: 1_900, 67: 1_900, 83: 0 })
+    expect(await fields(of, '2026-04')).toEqual({
+      84: 300,
+      85: 5_700,
+      89: 200,
+      90: 400,
+      61: 3_800,
+      67: 5_700,
+      83: 0,
+    })
+    expect(await fields(of, '2026-05')).toEqual({ 83: 0 })
+
+    // The day of both taxes is the same one here: each has a booking, and each its fields.
+    await bill('EU-2', {
+      suppliedOn: '2026-06-10',
+      issuedOn: '2026-06-10',
+      receivedOn: '2026-07-01',
+      positions: [bought('3123', 'eu_service', 10_000), bought('3120', 'reverse_charge', 30_000)],
+    })
+    expect(await fields(of, '2026-06')).toEqual({
+      46: 100,
+      47: 1_900,
+      84: 300,
+      85: 5_700,
+      67: 7_600,
+      83: 0,
+    })
+    expect(await fields(of, '2026-07')).toEqual({ 83: 0 })
+
+    // Only goods without a tax: no booking says their month, neither where the invoice is cancelled.
+    const modules = {
+      suppliedOn: '2026-01-10',
+      issuedOn: '2026-01-15',
+      receivedOn: '2026-02-03',
+      discounts: [{ until: '2026-02-20', hundredths: 200 }],
+      positions: [bought('3100', 'eu_zero', 50_000)],
+    }
+    const first = await bill('PV-1', modules)
+
+    expect(await fields(of, '2026-01')).toEqual({ 90: 500, 83: 0 })
+    expect(await fields(of, '2026-02')).toEqual({ 83: 0 })
+    await call('post', `/incoming-invoices/${first}/cancellation`, of.owner, 200, {
+      version: 2,
+      reason: 'Doppelt',
+    })
+    expect(await fields(of, '2026-01')).toEqual({ 83: 0 })
+    expect(await fields(of, '2026-02')).toEqual({ 83: 0 })
+
+    const second = await bill('PV-2', modules)
+
+    await close(1)
+    // January keeps what stood in it when it was closed, and so does the cancellation in February.
+    await call('post', `/incoming-invoices/${second}/cancellation`, of.owner, 200, {
+      version: 2,
+      reason: 'Doppelt',
+    })
+    expect(await fields(of, '2026-01')).toEqual({ 90: 500, 83: 0 })
+    expect(await fields(of, '2026-02')).toEqual({ 90: -500, 83: 0 })
+
+    // Approved now, it stands in the first month that is open, and the discount where it was taken.
+    const third = await bill('PV-3', modules)
+
+    expect(await fields(of, '2026-01')).toEqual({ 90: 500, 83: 0 })
+    expect(await fields(of, '2026-02')).toEqual({ 83: 0 })
+    await call('post', `/incoming-invoices/${third}/payments`, of.owner, 201, {
+      version: 2,
+      paidOn: '2026-02-18',
+      amountCents: 49_000,
+      discountCents: 1_000,
+    })
+    expect(await fields(of, '2026-02')).toEqual({ 90: -10, 83: 0 })
+
+    // A credit note lessens the base in the month it is there.
+    await bill('PV-4', {
+      ...modules,
+      creditNote: true,
+      discounts: [],
+      issuedOn: '2026-08-31',
+      receivedOn: '2026-09-02',
+      positions: [bought('3100', 'eu_zero', 5_000)],
+    })
+    expect(await fields(of, '2026-08')).toEqual({ 83: 0 })
+    expect(await fields(of, '2026-09')).toEqual({ 90: -50, 83: 0 })
+  })
+
   it('go by what came in, where the tax office permitted that', async () => {
     const of = await business('Elektro Ist GmbH', { cash: true })
     const { id } = await invoice(of, [{ cents: 100_000 }, { cents: 900_000, vatRate: 'zero' }])

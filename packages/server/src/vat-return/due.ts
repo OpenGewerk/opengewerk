@@ -20,6 +20,8 @@ import {
   discountShares,
   type IncomingPosition,
   isOwnTax,
+  ownTaxDay,
+  ownTaxesByRule,
 } from '@opengewerk/domain/incoming-invoice'
 import type { TenantTransaction } from '@opengewerk/platform-server'
 import { auditEntries } from '@opengewerk/platform-server/schema'
@@ -382,7 +384,12 @@ export async function givenBackOf(
   return found
 }
 
-/** What the business owes the tax for itself in the bookings of incoming invoices, by booking. */
+/**
+ * What the business owes the tax for itself in the bookings of incoming
+ * invoices, by booking. Goods at the zero rate book no tax: those of an
+ * invoice are read off it (`zeroGoodsOf`), what a discount takes back of them
+ * goes with the payment.
+ */
 async function ownPartsOf(
   tx: TenantTransaction,
   entryIds: Ids,
@@ -399,12 +406,14 @@ async function ownPartsOf(
       creditNote: incomingInvoices.creditNote,
       journalEntryId: incomingInvoices.journalEntryId,
       ownTaxEntryId: incomingInvoices.ownTaxEntryId,
+      serviceTaxEntryId: incomingInvoices.serviceTaxEntryId,
     })
     .from(incomingInvoices)
     .where(
       or(
         among(incomingInvoices.journalEntryId, entryIds),
         among(incomingInvoices.ownTaxEntryId, entryIds),
+        among(incomingInvoices.serviceTaxEntryId, entryIds),
       ),
     )
   const paid = await tx
@@ -445,14 +454,24 @@ async function ownPartsOf(
 
   for (const invoice of invoices) {
     const owed = owedOn(positions.get(invoice.id) ?? [], invoice.creditNote ? -1 : 1)
+    const withInvoice: OwnPart[] = []
 
     // The base goes with the tax, where that has a booking of its own.
-    if (invoice.journalEntryId !== null) {
-      found.set(invoice.journalEntryId, invoice.ownTaxEntryId === null ? owed : [])
+    for (const [entryId, taxes] of [
+      [invoice.serviceTaxEntryId, ownTaxesByRule.service],
+      [invoice.ownTaxEntryId, ownTaxesByRule.others],
+    ] as const) {
+      const parts = owed.filter((part) => taxes.some((tax) => tax === part.tax))
+
+      if (entryId === null) {
+        withInvoice.push(...parts)
+      } else {
+        found.set(entryId, parts)
+      }
     }
 
-    if (invoice.ownTaxEntryId !== null) {
-      found.set(invoice.ownTaxEntryId, owed)
+    if (invoice.journalEntryId !== null) {
+      found.set(invoice.journalEntryId, withInvoice)
     }
   }
 
@@ -634,12 +653,84 @@ export async function vatBookingsOf(
     }
   }
 
-  return read.map(({ entry, original }) => ({
-    bookedOn: entry.bookedOn as IsoDate,
-    lines: lines.get(entry.id) ?? [],
-    source: sourceOf(original),
-    reversal: entry.reversesId !== null,
-  }))
+  return [
+    ...read.map(({ entry, original }) => ({
+      bookedOn: entry.bookedOn as IsoDate,
+      lines: lines.get(entry.id) ?? [],
+      source: sourceOf(original),
+      reversal: entry.reversesId !== null,
+    })),
+    ...(await zeroGoodsOf(tx, chart, from, until)),
+  ]
+}
+
+/**
+ * Goods from the EU at the zero rate on the invoices of suppliers (#1349), on
+ * the day their tax would arise. No tax, no booking, and the one of the
+ * invoice may stand in another month: so they are read off the invoices, as a
+ * booking of nothing on the day it would stand, and one more where the invoice
+ * was cancelled. A credit note takes them back when it is booked, like a tax.
+ */
+async function zeroGoodsOf(
+  tx: TenantTransaction,
+  chart: Chart,
+  from: IsoDate,
+  until: IsoDate,
+): Promise<readonly VatBooking[]> {
+  const booking = alias(journalEntries, 'booking')
+  const reversal = alias(journalEntries, 'reversal')
+  const rows = await tx
+    .select({
+      creditNote: incomingInvoices.creditNote,
+      issuedOn: incomingInvoices.issuedOn,
+      suppliedOn: incomingInvoices.suppliedOn,
+      netCents: incomingInvoicePositions.netCents,
+      bookedOn: booking.bookedOn,
+      bookedAt: booking.createdAt,
+      reversedOn: reversal.bookedOn,
+      reversedAt: reversal.createdAt,
+    })
+    .from(incomingInvoicePositions)
+    .innerJoin(incomingInvoices, eq(incomingInvoices.id, incomingInvoicePositions.invoiceId))
+    .innerJoin(booking, eq(booking.id, incomingInvoices.journalEntryId))
+    .leftJoin(reversal, eq(reversal.reversesId, booking.id))
+    .where(and(eq(incomingInvoicePositions.tax, 'eu_zero'), lte(incomingInvoices.issuedOn, until)))
+
+  if (rows.length === 0) {
+    return []
+  }
+
+  const dayOf = await journalDays(tx, chart)
+
+  return rows.flatMap((row): readonly VatBooking[] => {
+    const arises = ownTaxDay(
+      { issuedOn: row.issuedOn as IsoDate, suppliedOn: row.suppliedOn as IsoDate | null },
+      'eu_zero',
+    )
+    const day = row.creditNote ? (row.bookedOn as IsoDate) : dayOf(arises, row.bookedAt)
+    const back =
+      row.reversedAt === null
+        ? null
+        : row.creditNote
+          ? (row.reversedOn as IsoDate)
+          : dayOf(day, row.reversedAt)
+    const of = (bookedOn: IsoDate | null, reverses: boolean): readonly VatBooking[] =>
+      bookedOn === null || bookedOn < from || until < bookedOn
+        ? []
+        : [
+            {
+              bookedOn,
+              lines: [],
+              source: {
+                kind: 'purchase',
+                own: [{ tax: 'eu_zero', netCents: (row.creditNote ? -1 : 1) * row.netCents }],
+              },
+              reversal: reverses,
+            },
+          ]
+
+    return [...of(day, false), ...of(back, true)]
+  })
 }
 
 /**
