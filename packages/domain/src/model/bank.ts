@@ -93,6 +93,8 @@ export interface BankRule {
 export interface ProposedShare {
   readonly documentId: string
   readonly number: string
+  /** What is open on the invoice before it, which goes back with the booking: changed since, it is refused. */
+  readonly openCents: number
   readonly amountCents: number
   readonly discountCents: number
 }
@@ -100,6 +102,8 @@ export interface ProposedShare {
 export interface ProposedPayment {
   readonly invoiceId: string
   readonly number: string
+  /** As with `ProposedShare`. */
+  readonly openCents: number
   readonly amountCents: number
   readonly discountCents: number
 }
@@ -1190,6 +1194,7 @@ export function bankProposals(
             shares: spread.items.map((item) => ({
               documentId: item.key,
               number: item.number,
+              openCents: item.openCents,
               amountCents: item.paid,
               discountCents: item.discount,
             })),
@@ -1237,6 +1242,7 @@ export function bankProposals(
           payments: spread.items.map((item) => ({
             invoiceId: item.key,
             number: item.number,
+            openCents: item.openCents,
             amountCents: item.paid,
             discountCents: item.discount,
           })),

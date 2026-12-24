@@ -156,6 +156,7 @@ describe('money that came in', () => {
           {
             documentId: 'd-RE-2026-0042',
             number: 'RE-2026-0042',
+            openCents: 119_000,
             amountCents: 119_000,
             discountCents: 0,
           },

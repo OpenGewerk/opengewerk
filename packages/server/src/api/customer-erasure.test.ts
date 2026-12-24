@@ -1538,7 +1538,14 @@ describe('deleting a customer (#845)', () => {
           .get('/bank?show=all&page=0')
           .set('x-test-identity', owner)
           .expect(200)
-      ).body as { transactions: { id: string; partnerName: string | null }[] }
+      ).body as {
+        transactions: {
+          id: string
+          partnerName: string | null
+          partnerIban: string | null
+          purpose: string
+        }[]
+      }
       const { rows } = await admin.query<{ record_id: string }>(
         `select distinct record_id from audit_entries
           where table_name = 'bank_transactions' and field = 'partner_name' and new_value is not null
@@ -1546,20 +1553,29 @@ describe('deleting a customer (#845)', () => {
         [[...made.values()]],
       )
 
-      return cases.map(([name]) => [
-        name,
-        page.transactions.some((each) => each.id === made.get(name) && each.partnerName === name),
-        rows.some((each) => each.record_id === made.get(name)),
-      ])
-    }
+      // Each has to be there, emptied or not: the statement of the bank keeps it.
+      return cases.map(([name]) => {
+        const row = page.transactions.find((each) => each.id === made.get(name))
 
-    expect(await told()).toEqual(cases.map(([name]) => [name, true, true]))
+        return [
+          name,
+          row && [row.partnerName, row.partnerIban, row.purpose],
+          rows.some((each) => each.record_id === made.get(name)),
+        ]
+      })
+    }
+    const asOf = (name: string, shown: boolean) =>
+      shown ? [name, 'DE89370400440532013000', 'Betrag'] : [null, null, '']
+
+    expect(await told()).toEqual(cases.map(([name]) => [name, asOf(name, true), true]))
     await record(customer).expect(201)
 
     const gone = await erase(customer)
 
     expect([gone.status, gone.body]).toEqual([201, expect.anything()])
-    expect(await told()).toEqual(cases.map(([name, , , page, log]) => [name, page, log]))
+    expect(await told()).toEqual(
+      cases.map(([name, , , page, log]) => [name, asOf(name, page), log]),
+    )
   })
 
   it('refuses a customer that something holds or that is not due, and deletes none of those asked for', async () => {

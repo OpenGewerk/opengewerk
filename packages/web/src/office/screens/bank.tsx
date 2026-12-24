@@ -547,6 +547,7 @@ function ByHand({
             {
               documentId: each.documentId,
               number: each.number ?? '',
+              openCents: each.openCents,
               amountCents: paid,
               discountCents: 0,
             },
@@ -571,6 +572,7 @@ function ByHand({
                 {
                   invoiceId: each.id,
                   number: each.number,
+                  openCents: each.openCents,
                   amountCents: Math.min(each.openCents, amount),
                   discountCents: 0,
                 },

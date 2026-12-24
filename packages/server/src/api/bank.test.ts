@@ -1908,6 +1908,68 @@ describe('money that went out', () => {
     expect(settled).toHaveLength(1)
   })
 
+  it('is not booked by a list from before a part of its invoice was paid elsewhere', async () => {
+    const invoice = await issued(lang, 50_000)
+    const bill = await approved('RG-6611', 10_000)
+
+    await send([
+      { on: '2026-11-20', cents: 20_000, name: 'Lang', purpose: `Rate ${invoice.number}` },
+      { on: '2026-11-20', cents: -5_000, name: 'Müller', purpose: 'Rate RG-6611' },
+    ])
+
+    const [came, went] = [await about(`Rate ${invoice.number}`), await about('Rate RG-6611')]
+
+    expect([came.proposals, went.proposals]).toMatchObject([
+      [{ shares: [{ openCents: 59_500, amountCents: 20_000 }] }],
+      [{ payments: [{ openCents: 11_900, amountCents: 5_000 }] }],
+    ])
+    // The same two payments, by the way of the invoices: both would still fit once more.
+    await call(
+      'post',
+      '/payments',
+      201,
+      {
+        customerId: lang,
+        amountCents: 20_000,
+        receivedOn: '2026-11-20',
+        shares: [{ documentId: invoice.id, amountCents: 20_000 }],
+      },
+      owner,
+    )
+    await call(
+      'post',
+      `/incoming-invoices/${bill}/payments`,
+      201,
+      { version: 2, paidOn: '2026-11-20', amountCents: 5_000, discountCents: 0 },
+      owner,
+    )
+
+    const before = await balance('1200')
+
+    for (const [path, row, number] of [
+      ['receivables', came, invoice.number],
+      ['payables', went, 'RG-6611'],
+    ] as const) {
+      const { message } = await call(
+        'post',
+        `/bank/transactions/${row.id}/${path}`,
+        422,
+        row.proposals[0] as never,
+      )
+
+      expect(message).toContain(
+        `Auf der Rechnung ${number} ist inzwischen ein anderer Betrag offen`,
+      )
+    }
+
+    expect(await balance('1200')).toBe(before)
+    // Read anew, the list puts them to what was recorded, and books nothing twice.
+    expect([
+      (await about(`Rate ${invoice.number}`)).proposals[0],
+      (await about('Rate RG-6611')).proposals[0],
+    ]).toMatchObject([{ kind: 'recorded' }, { kind: 'recorded' }])
+  })
+
   it('is not booked by a list that shows another amount as open', async () => {
     const id = await approved('RG-5511', 5_000)
 

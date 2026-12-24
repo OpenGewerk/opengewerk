@@ -84,8 +84,9 @@ export function bookProposal({ id, openCents }: Seen, proposal: BankProposal): P
       return post(`${one(id)}/receivables`, {
         openCents,
         customerId: proposal.customerId,
-        shares: proposal.shares.map(({ documentId, amountCents, discountCents }) => ({
+        shares: proposal.shares.map(({ documentId, openCents, amountCents, discountCents }) => ({
           documentId,
+          openCents,
           amountCents,
           discountCents,
         })),
@@ -93,8 +94,9 @@ export function bookProposal({ id, openCents }: Seen, proposal: BankProposal): P
     case 'payables':
       return post(`${one(id)}/payables`, {
         openCents,
-        payments: proposal.payments.map(({ invoiceId, amountCents, discountCents }) => ({
+        payments: proposal.payments.map(({ invoiceId, openCents, amountCents, discountCents }) => ({
           invoiceId,
+          openCents,
           amountCents,
           discountCents,
         })),

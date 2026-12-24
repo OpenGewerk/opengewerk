@@ -25,7 +25,15 @@ const invoice: BankProposal = {
   kind: 'receivables',
   customerId: 'c-1',
   customerName: 'Familie Berg',
-  shares: [{ documentId: 'd-1', number: 'RE-1', amountCents: 116_620, discountCents: 2_380 }],
+  shares: [
+    {
+      documentId: 'd-1',
+      number: 'RE-1',
+      openCents: 119_000,
+      amountCents: 116_620,
+      discountCents: 2_380,
+    },
+  ],
   restCents: 0,
   reason: 'Rechnung RE-1 im Verwendungszweck, der Betrag stimmt abzüglich Skonto',
   exact: true,
@@ -152,7 +160,15 @@ describe('a proposal', () => {
     const supplier = {
       kind: 'payables',
       supplierName: 'Müller',
-      payments: [{ invoiceId: 'i-1', number: 'RG-7', amountCents: 5_000, discountCents: 0 }],
+      payments: [
+        {
+          invoiceId: 'i-1',
+          number: 'RG-7',
+          openCents: 5_000,
+          amountCents: 5_000,
+          discountCents: 0,
+        },
+      ],
       reason: '',
       exact: true,
     } as const
@@ -172,7 +188,9 @@ describe('a proposal', () => {
           {
             openCents: 116_620,
             customerId: 'c-1',
-            shares: [{ documentId: 'd-1', amountCents: 116_620, discountCents: 2_380 }],
+            shares: [
+              { documentId: 'd-1', openCents: 119_000, amountCents: 116_620, discountCents: 2_380 },
+            ],
           },
         ],
       ])
@@ -321,7 +339,9 @@ describe('by hand', () => {
           '/bank/transactions/t-1/payables',
           {
             openCents: -20_000,
-            payments: [{ invoiceId: 'i-1', amountCents: 11_900, discountCents: 0 }],
+            payments: [
+              { invoiceId: 'i-1', openCents: 11_900, amountCents: 11_900, discountCents: 0 },
+            ],
           },
         ],
       ])
@@ -337,7 +357,7 @@ describe('by hand', () => {
       'receivables',
       {
         customerId: 'c-1',
-        shares: [{ documentId: 'd-1', amountCents: 20_000, discountCents: 0 }],
+        shares: [{ documentId: 'd-1', openCents: 50_000, amountCents: 20_000, discountCents: 0 }],
       },
     ],
     [
@@ -346,7 +366,9 @@ describe('by hand', () => {
       'eine Eingangsrechnung',
       's i-1',
       'payables',
-      { payments: [{ invoiceId: 'i-1', amountCents: 20_000, discountCents: 0 }] },
+      {
+        payments: [{ invoiceId: 'i-1', openCents: 50_000, amountCents: 20_000, discountCents: 0 }],
+      },
     ],
   ])('pays an invoice of %s with no more than moved', async (_, cents, what, which, path, body) => {
     answers.set(

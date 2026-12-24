@@ -886,7 +886,10 @@ export async function bookPayables(
   let left = Math.abs(row.openCents)
 
   for (const each of wanted) {
-    const { invoiceId, amountCents, discountCents } = (each ?? {}) as Record<string, unknown>
+    const { invoiceId, openCents, amountCents, discountCents } = (each ?? {}) as Record<
+      string,
+      unknown
+    >
     const [invoice] =
       typeof invoiceId === 'string' && isUuid(invoiceId)
         ? await tx
@@ -912,7 +915,7 @@ export async function bookPayables(
       tx,
       tenantId,
       invoiceId as string,
-      { version: invoice.version, paidOn: row.bookedOn, amountCents, discountCents },
+      { version: invoice.version, openCents, paidOn: row.bookedOn, amountCents, discountCents },
       today,
     )
 
