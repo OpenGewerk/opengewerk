@@ -2359,9 +2359,14 @@ describe('what of the staff is due (#846)', () => {
     await paid(`${String(left)}-09-01`, 'work', 480)
     expect(await offered()).toBe(false)
     await admin.query(
-      `insert into payroll_lines (tenant_id, export_id, person_id, for_month, kind, minutes, count, salaried, personnel_number)
-         select tenant_id, export_id, person_id, for_month, kind, -minutes, -1, salaried, personnel_number
-           from payroll_lines where person_id = $1 and kind = 'work'`,
+      `with later as (
+         insert into payroll_exports (tenant_id, month, settings)
+           select e.tenant_id, (e.month + interval '1 month')::date, e.settings from payroll_exports e
+             join payroll_lines l on l.export_id = e.id where l.person_id = $1 and l.kind = 'work'
+         returning id)
+       insert into payroll_lines (tenant_id, export_id, person_id, for_month, kind, minutes, count, salaried, personnel_number)
+         select l.tenant_id, later.id, l.person_id, l.for_month, l.kind, -l.minutes, -1, l.salaried, l.personnel_number
+           from payroll_lines l, later where l.person_id = $1 and l.kind = 'work'`,
       [dennis.person],
     )
     expect(await offered()).toBe(true)

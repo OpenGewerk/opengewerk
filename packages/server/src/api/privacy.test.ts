@@ -540,6 +540,28 @@ describe('a lead deleted by hand', () => {
       )
     ).rowCount
 
+  it('is still left where one of its values was blacked out by itself before (GHSA-r5rr-r595-rxq3)', async () => {
+    const mine = await lead({ name: 'Frieda Amsel', email: 'frieda@amsel.example' })
+
+    await http().delete(`/prospects/${mine}`).set('x-test-identity', office).expect(200)
+
+    const { rows } = await admin.query<{ id: string }>(
+      `select id from audit_entries
+        where table_name = 'prospects' and record_id = $1 and operation = 'delete' and field = 'name'`,
+      [mine],
+    )
+
+    await http()
+      .post(`/audit/entries/${rows[0]?.id ?? ''}/redactions`)
+      .set('x-test-identity', owner)
+      .send({ side: 'old', reason: 'Auf Wunsch' })
+      .expect(201)
+    expect((await unfinished()).map(({ id }) => id)).toEqual([mine])
+    await http().post('/privacy/unfinished-erasures').set('x-test-identity', owner).expect(201)
+    expect(await unfinished()).toEqual([])
+    expect(await logged('msel')).toBe(0)
+  })
+
   it('is left in the change log until whoever leads blacks it out', async () => {
     await http().post('/privacy/unfinished-erasures').set('x-test-identity', owner).expect(201)
 
@@ -572,7 +594,8 @@ describe('a lead deleted by hand', () => {
       ).rows,
     ).toEqual([
       {
-        reason: 'Gelöscht nach dem Löschkonzept: ein Lead, der nie Kunde wurde.',
+        // Not under the concept: no deadline took it.
+        reason: 'Von Hand gelöschter Lead, danach geschwärzt.',
         redacted_by: 'lena',
       },
     ])

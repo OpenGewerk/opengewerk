@@ -334,7 +334,7 @@ describe('deletions from before that are not finished (#1171)', () => {
 
     // No mail is emptied where there is none.
     expect(question.textContent).toContain(
-      'Die Werte im Änderungsprotokoll werden in deinem Namen geschwärzt.',
+      'Die Reste im Änderungsprotokoll werden in deinem Namen geschwärzt.',
     )
     expect(question.textContent).not.toContain('Mail')
     await user.click(within(question).getByRole('button', { name: 'Jetzt schwärzen' }))

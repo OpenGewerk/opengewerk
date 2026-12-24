@@ -43,6 +43,7 @@ import {
   contactMonthsOf,
   customerStandings,
   emptyCustomer,
+  redactedAtOnce,
   redactRecords,
 } from './customer-erasure.js'
 import { holdExports } from '../payroll/payroll.js'
@@ -1342,27 +1343,49 @@ const firstErasures = sql`(
    order by m.mail_id, e.created_at, e.id)`
 
 /**
+ * That the record of `tie` was removed before the deletion `e` was written.
+ * What came first is told by the place in the log: both times are those a
+ * transaction began at, which two under way at once can have in the other order.
+ */
+const removedBefore = sql`exists (
+  select 1 from audit_entries made
+    join audit_entries gone on gone.table_name = tie.table_name and gone.record_id = tie.record_id
+     and gone.operation = 'delete' and gone.sequence < made.sequence
+   where made.table_name = 'erasures' and made.record_id = e.id
+     and made.operation = 'insert' and made.field = 'record_id')`
+
+/**
  * Every record of a deleted customer that was removed by hand before the
- * deletion and that the log still tells of. One blacked out names nobody any
- * more, not even the customer or the document it hung on, so it is not found.
+ * deletion and that the log still tells of, by any entry that says whose it
+ * was, as `goneFrom` reads them. One blacked out names nobody any more, not
+ * even the customer or the document it hung on, so it is not found.
  */
 const leftInTheLog = sql`(
-  select e.id as erasure_id, a.table_name, a.record_id
-    from audit_entries a
-    join erasures e on e.kind = 'customer' and e.record_id::text = a.old_value and e.created_at > a.changed_at
-   where a.table_name = 'maintenance_contracts' and a.operation = 'delete' and a.field = 'customer_id'
+  select e.id as erasure_id, tie.table_name, tie.record_id
+    from audit_entries tie
+    join erasures e on e.kind = 'customer' and e.record_id::text = coalesce(tie.new_value, tie.old_value)
+   where tie.table_name = 'maintenance_contracts' and tie.field = 'customer_id' and ${removedBefore}
   union
-  select e.id, a.table_name, a.record_id
-    from audit_entries a
-    join documents d on d.id::text = a.old_value
-    join erasures e on e.kind = 'customer' and e.record_id = d.customer_id and e.created_at > a.changed_at
-   where a.table_name in ('offer_declines', 'dunning_holds') and a.operation = 'delete' and a.field = 'document_id')`
+  select e.id, tie.table_name, tie.record_id
+    from audit_entries tie
+    join documents d on d.id::text = coalesce(tie.new_value, tie.old_value)
+    join erasures e on e.kind = 'customer' and e.record_id = d.customer_id
+   where tie.table_name in ('offer_declines', 'dunning_holds') and tie.field = 'document_id' and ${removedBefore})`
 
-/** The leads deleted by hand that the log still tells of: under the concept it blacks them out at once. */
+/**
+ * The leads deleted by hand that the log still tells of: under the concept it
+ * blacks them out at once. Any value counts, for whoever leads may have
+ * blacked out one of them by itself, the name first (GHSA-r5rr-r595-rxq3).
+ */
 const leadsInTheLog = sql`(
-  select a.record_id, a.changed_at
+  select a.record_id, max(a.changed_at) filter (where a.operation = 'delete') as changed_at
     from audit_entries a
-   where a.table_name = 'prospects' and a.operation = 'delete' and a.field = 'name' and a.old_value is not null)`
+   where a.table_name = 'prospects'
+   group by a.record_id
+  having bool_or(a.operation = 'delete') and bool_or(a.old_value is not null or a.new_value is not null))`
+
+/** Why the values of a lead deleted by hand were blacked out: no deadline took it. */
+const leadByHand = 'Von Hand gelöschter Lead, danach geschwärzt.'
 
 async function unfinishedRows(tx: TenantTransaction) {
   const { rows } = await tx.execute<{
@@ -1422,16 +1445,24 @@ export async function finishErasures(
 ): Promise<{ readonly emptied: number; readonly records: number }> {
   await holdTenantWrites(tx)
 
-  /** Every value of these records the log still holds, ones just written included. */
-  const blackOut = (table: string, records: readonly string[], kind: UnfinishedErasure['kind']) =>
-    tx.execute(sql`
-      insert into audit_redactions (tenant_id, entry_id, side, reason, redacted_by)
-      select a.tenant_id, a.id, s.side, ${erasureKindWords[kind].reason}, ${input.userId}
-        from audit_entries a
-       cross join lateral (values ('old', a.old_value is not null), ('new', a.new_value is not null))
-         as s (side, filled)
-       where a.table_name = ${table} and a.record_id = any(${idArray(records)}) and s.filled
-      on conflict (entry_id, side) do nothing`)
+  /**
+   * Every value of these records the log still holds, ones just written
+   * included. So many at once, as `redactRecords` does: thousands of leads in
+   * one statement would run into its time limit, and in every further try.
+   */
+  const blackOut = async (table: string, records: readonly string[], reason: string) => {
+    for (let start = 0; start < records.length; start += redactedAtOnce) {
+      await tx.execute(sql`
+        insert into audit_redactions (tenant_id, entry_id, side, reason, redacted_by)
+        select a.tenant_id, a.id, s.side, ${reason}, ${input.userId}
+          from audit_entries a
+         cross join lateral (values ('old', a.old_value is not null), ('new', a.new_value is not null))
+           as s (side, filled)
+         where a.table_name = ${table} and s.filled
+           and a.record_id = any(${idArray(records.slice(start, start + redactedAtOnce))})
+        on conflict (entry_id, side) do nothing`)
+    }
+  }
 
   const { rows } = await tx.execute<{ id: string; kind: 'customer' | 'site' }>(sql`
     update mail_outbox o
@@ -1446,9 +1477,7 @@ export async function finishErasures(
   for (const kind of ['customer', 'site'] as const) {
     const mails = rows.filter((mail) => mail.kind === kind).map((mail) => mail.id)
 
-    if (mails.length > 0) {
-      await blackOut('mail_outbox', mails, kind)
-    }
+    await blackOut('mail_outbox', mails, erasureKindWords[kind].reason)
   }
 
   const { rows: left } = await tx.execute<{ table_name: string; record_id: string }>(
@@ -1458,20 +1487,18 @@ export async function finishErasures(
   for (const table of new Set(left.map((row) => row.table_name))) {
     const records = left.filter((row) => row.table_name === table).map((row) => row.record_id)
 
-    await blackOut(table, records, 'customer')
+    await blackOut(table, records, erasureKindWords.customer.reason)
   }
 
   const { rows: leads } = await tx.execute<{ record_id: string }>(
     sql`select l.record_id from ${leadsInTheLog} as l`,
   )
 
-  if (leads.length > 0) {
-    await blackOut(
-      'prospects',
-      leads.map((row) => row.record_id),
-      'prospect',
-    )
-  }
+  await blackOut(
+    'prospects',
+    leads.map((row) => row.record_id),
+    leadByHand,
+  )
 
   return { emptied: rows.length, records: left.length + leads.length }
 }

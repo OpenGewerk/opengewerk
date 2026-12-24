@@ -506,8 +506,8 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   der Zeit danach. Die letzte Schicht darf über Mitternacht gehen, und eine Auszahlung von Überstunden nach dem Austritt
   zählt nicht. Unter „Einstellungen, Datenschutz“ steht jetzt, welche fällige Akte noch bleibt und warum; bisher fiel
   eine zurückgehaltene Akte niemandem auf.
-- Das Änderungsprotokoll nennt bei einem früheren Nachweis die Person (#1383), und er steht im Verlauf ihrer Akte.
-  Bisher stand dort nur der Dateiname, und der sagt oft nicht, wessen Nachweis ersetzt wurde.
+- Das Änderungsprotokoll nennt bei einem früheren Nachweis die Person (#1383). Bisher stand dort nur der Dateiname, und
+  der sagt oft nicht, wessen Nachweis ersetzt wurde.
 - Wer unter „Eingangsrechnungen“ mehrere E-Rechnungen auf einmal aufnimmt und dabei den Betrieb wechselt, nimmt die
   übrigen nicht mehr in den neuen Betrieb auf (#1380). Sie lagen dort sonst für dessen Leute sichtbar, und im richtigen
   Betrieb fehlten sie. Eine veröffentlichte Fassung war nicht betroffen.
@@ -703,6 +703,8 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   Wartungsvertrags. Bisher fand das Löschen beides nur, solange es noch als Datensatz da war, und wer das
   Änderungsprotokoll lesen darf, konnte darin weiter über den Kunden lesen. Hat ein Betrieb schon Kunden gelöscht, zeigen
   die Einstellungen zum Datenschutz, was davon übrig ist, und wer den Betrieb führt, schwärzt es dort mit einem Knopf.
+  Gefunden wird, wovon das Protokoll noch sagt, zu wem es gehörte. Hat jemand gerade diese Angabe schon überall
+  geschwärzt, sind die übrigen Werte einzeln zu schwärzen.
 - Ein von Hand gelöschter Lead steht jetzt ebenfalls unter diesen Resten (GHSA-r5rr-r595-rxq3). Bisher blieben Name,
   Anliegen und Kontaktdaten ohne Frist im Änderungsprotokoll, denn geschwärzt wurde nur ein Lead, den das Löschkonzept
   gelöscht hat. Das Büro darf Leads löschen, schwärzen darf nur, wer den Betrieb führt; deshalb geschieht es nicht von

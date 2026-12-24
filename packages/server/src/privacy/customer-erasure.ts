@@ -327,18 +327,23 @@ async function ids(tx: TenantTransaction, query: ReturnType<typeof sql>): Promis
 }
 
 /**
- * The rows of a table that are gone, by what the change log says they hung on
- * when they went: just now with the deletion, or removed by hand before. Those
- * have no row any more, and what they said of the customer stands in the log.
+ * The rows of a table that are gone, by what the change log says they hung on:
+ * just now with the deletion, or removed by hand before. Those have no row any
+ * more, and what they said of the customer stands in the log. Any entry tells
+ * what a row hung on, for that never changes: whoever leads may have blacked
+ * out the one of its removal (GHSA-j5j6-vv34-2hwf).
  */
 function goneFrom(
   table: 'dunning_holds' | 'maintenance_contracts' | 'offer_declines',
   field: 'customer_id' | 'document_id',
   of: ReturnType<typeof sql>,
 ): ReturnType<typeof sql> {
-  return sql`select distinct record_id as id from audit_entries
-     where table_name = ${table} and operation = 'delete' and field = ${field}
-       and old_value::uuid in ${of}`
+  return sql`select distinct tie.record_id as id from audit_entries tie
+     where tie.table_name = ${table} and tie.field = ${field}
+       and coalesce(tie.new_value, tie.old_value)::uuid in ${of}
+       and exists (select 1 from audit_entries gone
+                    where gone.table_name = tie.table_name and gone.record_id = tie.record_id
+                      and gone.operation = 'delete')`
 }
 
 /**
@@ -597,7 +602,7 @@ export async function emptyCustomer(
 }
 
 /** The most entries blacked out in one statement. */
-const redactedAtOnce = 500
+export const redactedAtOnce = 500
 
 /**
  * Empties the conflicts of the sync about the rows a deletion touched

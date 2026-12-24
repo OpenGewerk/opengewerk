@@ -87,6 +87,18 @@ function asApplication(statement: string, userId = 'lena') {
   return database.forTenant({ tenantId: north, userId }, (tx) => tx.execute(sql.raw(statement)))
 }
 
+/**
+ * Whoever leads blacks out by itself whose the removed records were, a value
+ * the log shows with the name of the customer or the number of the document.
+ */
+function blackOutTies(ties: readonly string[]) {
+  return asApplication(`
+    insert into audit_redactions (tenant_id, entry_id, side, reason, redacted_by)
+      select tenant_id, id, 'old', 'Auf Wunsch', 'lena' from audit_entries
+       where table_name in ('dunning_holds', 'maintenance_contracts', 'offer_declines') and operation = 'delete'
+         and field in ('customer_id', 'document_id') and old_value = any('{${ties.join(',')}}')`)
+}
+
 interface Fixture {
   /** The family name of this one, unlike every other test's. */
   readonly family: string
@@ -1068,6 +1080,7 @@ describe('deleting a customer (#845)', () => {
             as each (id, customer, quote, number, designation);
       delete from maintenance_contracts where id in ('${removed}', '${theirs}');
     `)
+    await blackOutTies([customer, invoice, offer])
     await record(customer).expect(201)
 
     const answer = await erase(customer).expect(201)
@@ -2516,6 +2529,12 @@ describe('deleting a customer (#845)', () => {
         values ('${north}', '${customer}', '${quote}', '${number}', '${designation}', '2017-02-01', '2017-02-01', 12, 12,
                 'none', 1, 'effort');
       delete from maintenance_contracts where number = '${number}';`
+    // Both begin before anything is removed, so their times say the wrong order.
+    const [removal, deletion] = [await connect(), await connect()]
+
+    await removal.query('begin; select now()')
+    await deletion.query(`begin; select now(), set_config('app.user_id', 'bruno', true)`)
+
     const unfinished = async () =>
       (
         (await http().get('/privacy').set('x-test-identity', owner).expect(200)).body as {
@@ -2548,13 +2567,16 @@ describe('deleting a customer (#845)', () => {
       ${contract(neighbour, nextDoor, 'WV-2017-0004', 'Wartung nebenan')}
     `)
     // Deleted by a version that left those, and an emptied contract removed since.
-    await admin.query(
-      `begin; set local session_replication_role = replica;
-       insert into erasures (tenant_id, kind, record_id, label, automatic, redactions, created_by)
+    await deletion.query(
+      `insert into erasures (tenant_id, kind, record_id, label, automatic, redactions, created_by)
          values ('${north}', 'customer', '${gone}', 'Privatkunde von damals', false, 0, 'bruno');
        commit;`,
     )
-    await admin.query(contract(gone, offer, 'WV-2017-0005', 'Gelöscht'))
+    await removal.query(`${contract(gone, offer, 'WV-2017-0005', 'Gelöscht')} commit;`)
+    await Promise.all([deletion.end(), removal.end()])
+    // Whose they were was blacked out at their removal by itself; what else
+    // the log says of them still tells (GHSA-j5j6-vv34-2hwf).
+    await blackOutTies([gone, offer, invoice])
 
     expect(await unfinished()).toEqual([expect.objectContaining({ mails: 0, records: 3 })])
     expect(await logged(family)).toBe(1)
