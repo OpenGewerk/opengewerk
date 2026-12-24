@@ -483,15 +483,19 @@ const fillers = new Set([
   'FIRMA',
 ])
 
-/** The words of a name as a bank writes them, whose forms know no umlauts. */
-const wordsOf = (name: string): string[] =>
+/** Every word of a name as a bank writes them, whose forms know no umlauts. */
+const everyWordOf = (name: string): string[] =>
   name
     .toUpperCase()
     .replaceAll('Ä', 'AE')
     .replaceAll('Ö', 'OE')
     .replaceAll('Ü', 'UE')
     .split(/[^\p{L}\p{N}]+/u)
-    .filter((word) => word.length > 1 && !fillers.has(word))
+    .filter((word) => word !== '')
+
+/** The words of a name that tell somebody apart. */
+const wordsOf = (name: string): string[] =>
+  everyWordOf(name).filter((word) => word.length > 1 && !fillers.has(word))
 
 /** Whether a name of the bank is one of the business's: each word of the shorter is in the longer. */
 export function sameName(one: string | null, other: string): boolean {
@@ -505,6 +509,18 @@ export function sameName(one: string | null, other: string): boolean {
     left.length > 0 &&
     left.every((word) => right.includes(word))
   )
+}
+
+/**
+ * Whether the bank names just this one: the same words, whatever their order.
+ * `sameName` takes "M. Berg" and "Autohaus Berg GmbH" for the family Berg,
+ * which a person looks at before booking. Where the answer lets out what the
+ * bank says about somebody, a relative of the same name is somebody else.
+ */
+export function isWholeName(one: string | null, other: string): boolean {
+  const [left, right] = [one ?? '', other].map((name) => everyWordOf(name).toSorted().join(' '))
+
+  return left !== '' && left === right
 }
 
 /** One open item as the two sides have it in common. */

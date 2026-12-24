@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest'
 import {
   bankProposals,
   type BankTransaction,
+  isWholeName,
   mostPaidAtOnce,
   namesNumber,
   type OpenPayable,
@@ -130,6 +131,38 @@ describe('a name', () => {
     expect(sameName('Bergmann', 'Familie Berg')).toBe(false)
     expect(sameName(null, 'Familie Berg')).toBe(false)
     expect(sameName('GmbH', 'GmbH & Co. KG')).toBe(false)
+  })
+})
+
+describe('the whole name of somebody', () => {
+  it('is theirs in any order of its words, with capitals and without umlauts', () => {
+    for (const [bank, name] of [
+      ['Thomas Berg', 'Thomas Berg'],
+      ['BERG, THOMAS', 'Thomas Berg'],
+      ['Joerg Gross', 'Jörg Groß'],
+      ['MUELLER GMBH & CO. KG', 'Müller GmbH & Co KG'],
+      ['Familie Berg', 'Familie Berg'],
+    ] as const) {
+      expect(isWholeName(bank, name), bank).toBe(true)
+    }
+  })
+
+  it('is not theirs with a word more, a word less or only its first letter', () => {
+    for (const [bank, name] of [
+      ['Dr. Martin Berg', 'Familie Berg'],
+      ['Autohaus Berg GmbH', 'Familie Berg'],
+      ['Berg GmbH', 'Familie Berg'],
+      ['Thomas und Sabine Berg', 'Thomas Berg'],
+      ['M. Berg', 'Thomas Berg'],
+      ['T. Berg', 'Thomas Berg'],
+      ['Berg', 'Thomas Berg'],
+      ['Thomas Berg', 'Familie Berg'],
+      ['', 'Thomas Berg'],
+      [null, 'Thomas Berg'],
+      ['...', '&'],
+    ] as const) {
+      expect(isWholeName(bank, name), String(bank)).toBe(false)
+    }
   })
 })
 

@@ -19,7 +19,7 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   Verwendungszweck gleich geblieben sind. Bisher verglich das Büro Kontoauszug und offene Posten von Hand. Einschränkungen: Umsätze direkt
   von der Bank abrufen kann OpenGewerk noch nicht (#332), und ein Umsatz mit Umsatzsteuer gehört zuerst unter
   „Eingangsrechnungen“. Gelöscht werden Kontoauszüge nach Ablauf der Aufbewahrungsfrist noch nicht (#1331). In der Auskunft
-  an einen Kunden steht ein Umsatz nur, wenn er ganz auf ihn gebucht ist und die Bank ihn selbst nennt, denn Name und IBAN
+  an einen Kunden steht ein Umsatz nur, wenn er ganz auf ihn gebucht ist und die Bank genau seinen Namen nennt, denn Name und IBAN
   können sonst von jemand anderem sein. Eine Rechnung bezahlt auch hier nur, wer Zahlungen erfassen darf, und
   vorgeschlagen bekommt sie nur, wer sie sehen darf. Eine IBAN aus
   dem SEPA-Raum muss jetzt auch die Länge haben, die ihr Land vorschreibt, ebenso im Briefkopf: Eine Null zu viel fiel an

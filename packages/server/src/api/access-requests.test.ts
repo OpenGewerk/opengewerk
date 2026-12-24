@@ -747,18 +747,24 @@ describe('the answer to a customer', () => {
         7_100,
         [paid(customer, 7_000), byHand(await entry('Teil', null))],
       ],
-      // All of it is for him, and somebody else sent it.
-      ['Fremd: zahlt für ihn', 7_000, [paid(customer, 7_000)]],
-      ['Fremd: ohne Namen', 7_000, [paid(customer, 7_000)]],
+      // All of it is for him, and somebody else sent it, or nobody says who.
+      ['Fremd: anderer', 7_000, [paid(customer, 7_000)], 'Boris Anders'],
+      ['Fremd: Bruder', 7_000, [paid(customer, 7_000)], `Boris ${family}`],
+      ['Fremd: M.', 7_000, [paid(customer, 7_000)], `M. ${family}`],
+      ['Fremd: zu zweit', 7_000, [paid(customer, 7_000)], `Martina und Boris ${family}`],
+      ['Fremd: ohne Namen', 7_000, [paid(customer, 7_000)], null],
     ] as const
 
-    for (const [index, [purpose, cents, parts]] of cases.entries()) {
+    for (const [index, each] of cases.entries()) {
+      const [purpose, cents, parts] = each
+      // As a bank writes it, unless somebody else sent it.
+      const payer = each.length === 3 ? `${family.toUpperCase()}, Martina` : each[3]
       const id = newId<'bank-transaction'>()
 
       await admin.query(
         `begin; set local session_replication_role = replica;
          insert into bank_transactions (id, tenant_id, account_id, statement_id, key, booked_on, amount_cents, partner_name, purpose)
-           values ('${id}', '${north}', '${account}', '${statement}', '${String(index).padStart(64, 'f')}', '2026-11-20', ${String(cents)}, ${purpose.includes('ohne Namen') ? 'null' : `'${purpose.includes('zahlt') ? 'Boris Anders' : `${family}, Martina`}'`}, '${purpose}');
+           values ('${id}', '${north}', '${account}', '${statement}', '${String(index).padStart(64, 'f')}', '2026-11-20', ${String(cents)}, ${payer === null ? 'null' : `'${payer}'`}, '${purpose}');
          ${parts
            .map(
              (each) => `${each.sql}
@@ -782,7 +788,7 @@ describe('the answer to a customer', () => {
         .toSorted(),
     )
     // What was booked for him is there all the same.
-    expect(json.tables['bank_links']).toHaveLength(19)
+    expect(json.tables['bank_links']).toHaveLength(22)
     expect(`${text}${html}`).not.toMatch(/Fremd|Boris/)
   })
 

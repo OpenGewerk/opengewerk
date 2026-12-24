@@ -2,8 +2,8 @@ import {
   auditLanguage,
   auditVocabulary,
   type PersonalSubject,
+  isWholeName,
   personalDataCatalogue,
-  sameName,
   withheldAuditValue,
 } from '@opengewerk/domain'
 import { idArray, type TenantTransaction } from '@opengewerk/platform-server'
@@ -793,7 +793,7 @@ async function customerReport(
       'bank_transactions',
       'id',
       told
-        .filter((row) => sameName(row.partner_name, String(customer['name'])))
+        .filter((row) => isWholeName(row.partner_name, String(customer['name'])))
         .map((row) => row.id),
     ),
   )
