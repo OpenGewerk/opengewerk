@@ -243,8 +243,11 @@ describe('every route', () => {
     const beyond = /-gt 2097152 && ! %\{REQUEST_URI\} =~ m#(.+)#"/.exec(
       template('apache.conf'),
     )?.[1]
-    // Of its two servers the one people work at, not the one that sends them there.
-    const nginx = template('nginx.conf').split(/^server \{$/m)[2] ?? ''
+    // Of its two servers the one people work at, not the one that sends them there, and no comment.
+    const nginx =
+      template('nginx.conf')
+        .replaceAll(/#.*/g, '')
+        .split(/^server \{$/m)[2] ?? ''
     const sizeIn = (text: string) => /client_max_body_size (\d+)m;/.exec(text)?.[1]
     const blocks = [...nginx.matchAll(/location (?:(=|~) )?"?([^\s"]+)"? \{([^}]*)\}/g)].map(
       ([, how, path = '', inside = '']) => ({
