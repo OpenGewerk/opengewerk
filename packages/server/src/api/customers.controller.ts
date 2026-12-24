@@ -30,6 +30,7 @@ import { and, eq, isNull, sql } from 'drizzle-orm'
 import { customers, customerTags } from '../database/schema/index.js'
 import { RequiresPermission } from './authorization.js'
 import { setTags, tagChoiceFrom } from './tag-choice.js'
+import { requireDays } from './days.js'
 import { CurrentIdentity, type RequestIdentity } from './identity.js'
 import { notRestricted } from '../privacy/customer-erasure.js'
 
@@ -211,6 +212,7 @@ export class CustomersController {
   @RequiresPermission('customer.create')
   async create(@CurrentIdentity() identity: RequestIdentity, @Body() body: unknown) {
     const values = pick(body, writableFields)
+    requireDays('customers', values)
     requireFields(values, ['kind', 'name'])
     requireReminderGround(values)
     requirePaymentTerms(values)
@@ -236,6 +238,7 @@ export class CustomersController {
     @Body() body: unknown,
   ) {
     const values = pick(body, writableFields)
+    requireDays('customers', values)
     requireSomething(values)
 
     const [updated] = await this.database.forTenant(identity, async (tx) => {

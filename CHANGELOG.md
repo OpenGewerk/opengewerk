@@ -575,6 +575,33 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   Abwesenheiten der Plantafel, beim Eingang einer Kündigung am Wartungsvertrag und bei der Grundlage für Erinnerungen
   mit einem Satz ab, und einen 13. Monat auch bei den ausgenommenen Tagen einer Terminserie (#1362). Warum: Statt des
   Satzes kam dort ein Fehler 500. Über die Datumsfelder der Oberfläche kam so ein Tag nicht zustande.
+- Dasselbe gilt jetzt überall, wo ein Tag angenommen wird, auch beim Belegdatum, bei der Leistungszeit, bei Kunden,
+  Anlagen, Aufgaben und Protokollen, in den Filtern des Protokolls der Änderungen und bei dem, was ein Gerät überträgt,
+  und als Tag zählt nur einer ab dem Jahr 1000 (#1363). Die Datumsfelder lassen ein halb getipptes Jahr wie 0026 und
+  eines mit einer Ziffer zu viel wie 20266 nicht mehr durch, und ein Prüfprotokoll ohne Tag lässt sich nicht mehr
+  speichern. Warum: Ein solcher Tag kam als Fehler ohne Angabe des Feldes zurück oder wurde als Jahr 26 gespeichert. Ein
+  geleerter Tag im Prüfprotokoll hielt auf dem Gerät alles auf, was danach übertragen werden sollte.
+- Ein Prüfprotokoll überträgt seinen Tag und seine Werte nur noch, wenn sie auf diesem Gerät geändert wurden (#1363).
+  Warum: Hatte das Büro sie inzwischen geändert, stand nach dem Speichern auf der Baustelle wieder das Alte da.
+- Arbeiten Büro und Baustelle zugleich an einem Prüfprotokoll, bleiben jetzt die Antworten beider Seiten stehen, auch
+  innerhalb eines Stromkreises (#1366). Haben beide dieselbe Antwort geändert, nennt „Speichern“ die andere und speichert
+  erst beim zweiten Mal. Wird das Protokoll stattdessen verlassen, entsteht darüber ein Konflikt, in dem beide Fassungen
+  stehen, und alles andere geht wie sonst hinaus.
+  Warum: Alle Antworten reisen als ein Feld, und wer zuletzt speicherte, nahm die des anderen ohne ein Wort weg.
+- Wartet eine Änderung auf dem Gerät noch auf die Übertragung, gilt für die nächste am selben Datensatz derselbe
+  Ausgangsstand (#1366). Warum: Kam dazwischen der Stand eines anderen auf das Gerät, nahm der Server die zweite
+  Änderung ohne Vergleich an, und sie überschrieb, worüber die erste gerade zum Konflikt geworden war.
+- Die Unterschrift unter einem Prüfprotokoll nennt dem Server jetzt auch den Tag, der dabei auf dem Gerät stand (#1366).
+  Hat das Büro ihn inzwischen geändert, wird sie zum Konflikt, und das Protokoll bleibt ein Entwurf. Warum: Der Server
+  schrieb es bisher mit dem Tag des Büros fest, den die unterschreibende Person nicht gesehen hatte, und berichtigen
+  ließ er sich danach nicht mehr.
+- Ändert das Büro ein Prüfprotokoll, während auf der Baustelle das Unterschriftsfeld offen ist, wird nicht mehr
+  unterschrieben (#1374). Ein Satz sagt es und schickt zurück ins Protokoll. Warum: Der Schritt zeigt keine Antworten,
+  und die Unterschrift galt für einen Stand, den dort niemand gesehen hatte. Ein halb getippter Tag aus einer früheren
+  Fassung steht jetzt unter dem, was vor der Unterschrift fehlt.
+- Endet eine Terminserie an einem Tag, den es nicht gibt, lehnt der Server sie jetzt ab, und in der Plantafel ist dieser
+  Tag ein Pflichtfeld (#1363). Warum: Aus dem 30. Februar wurde still der 1. März, ein 13. Monat gab einen Fehler 500,
+  und bei leerem Feld tat „Speichern“ nichts, ohne es zu sagen.
 - Nimmt jemand einer Person die Rolle der Leitung, gibt ihr einen letzten Tag oder sperrt sie, während im selben
   Augenblick ein Gerät etwas überträgt, das eine Leitung nennt, wartet die eine Seite kurz auf die andere (#1368).
   Bisher konnte die Datenbank eine von beiden abbrechen; das Gerät übertrug dann beim nächsten Abgleich noch einmal,

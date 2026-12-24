@@ -11,7 +11,7 @@ import {
   createRouter,
   RouterProvider,
 } from '@tanstack/react-router'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
 import { beforeEach, describe, expect, it } from 'vitest'
 
@@ -631,6 +631,92 @@ describe('a test protocol in the office (#79)', () => {
       ['k-1', { loop_impedance: 3_410 }],
       ['k-3', { remark: 'Noch nicht angeschlossen' }],
     ])
+  })
+
+  it('keeps a day out of the outbox that is none, and says so (#1363)', async () => {
+    const user = userEvent.setup()
+
+    server.put('form_records', {
+      id: 'p-3',
+      definitionKey: 'vde-0100-600',
+      definitionVersion: 1,
+      installationId: 'i-1',
+      jobId: null,
+      performedOn: '2026-09-25',
+      status: 'draft',
+      values: JSON.stringify({ tester: 'Paul Prüfer' }),
+    })
+
+    await mount('/pruefprotokolle/p-3')
+
+    const day = await screen.findByLabelText('Tag der Prüfung')
+
+    for (const none of ['', '0026-09-25']) {
+      fireEvent.change(day, { target: { value: none } })
+      await user.click(screen.getByRole('button', { name: 'Speichern' }))
+
+      expect(
+        await screen.findByText('Der Tag des Protokolls ist kein Tag des Kalenders.'),
+      ).toBeTruthy()
+    }
+
+    expect(server.operations()).toEqual([])
+
+    fireEvent.change(day, { target: { value: '2026-09-26' } })
+    await user.click(screen.getByRole('button', { name: 'Speichern' }))
+
+    await waitFor(() => {
+      expect(server.operations().flatMap((operation) => operation.patches)).toMatchObject([
+        { field: 'performedOn', to: '2026-09-26' },
+      ])
+    })
+  })
+
+  it('keeps what the site entered meanwhile, and says it where that is the same answer (#1366)', async () => {
+    const user = userEvent.setup()
+    const block = (values: object) => ({ circuitId: 'k-1', circuit: kitchen, values })
+    const draft = {
+      id: 'p-4',
+      definitionKey: 'vde-0100-600',
+      definitionVersion: 1,
+      installationId: 'i-1',
+      jobId: null,
+      performedOn: '2026-09-25',
+      status: 'draft',
+      values: JSON.stringify({ tester: 'Paul Prüfer', circuits: [block({})] }),
+    }
+
+    server.put('form_records', draft)
+
+    const { client } = await mount('/pruefprotokolle/p-4')
+
+    await user.click(await screen.findByRole('button', { name: /F1 Steckdosen Küche/ }))
+    await user.type(screen.getByLabelText('Bemerkung'), 'Feuchte Dose')
+
+    // The site measures the same circuit, and enters a remark of its own.
+    server.put('form_records', {
+      ...draft,
+      version: 2,
+      values: JSON.stringify({
+        tester: 'Paul Prüfer',
+        circuits: [block({ loop_impedance: 780, remark: 'Dose getauscht' })],
+      }),
+    })
+    await act(() => client.synchronise())
+    await user.click(screen.getByRole('button', { name: 'Speichern' }))
+    expect(
+      await screen.findByText(
+        /Gespeichert ist bisher: F1 Steckdosen Küche, Bemerkung: Dose getauscht$/,
+      ),
+    ).toBeTruthy()
+    expect(server.operations()).toEqual([])
+
+    await user.click(screen.getByRole('button', { name: 'Speichern' }))
+    await waitFor(() => {
+      expect(readFormValues(server.row('form_records', 'p-4')?.['values'])?.['circuits']).toEqual([
+        block({ loop_impedance: 780, remark: 'Feuchte Dose' }),
+      ])
+    })
   })
 
   it('offers a draft the circuits the chart has gained since it was started', async () => {

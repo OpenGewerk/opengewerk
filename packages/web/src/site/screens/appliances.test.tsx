@@ -12,7 +12,7 @@ import {
   createRouter,
   RouterProvider,
 } from '@tanstack/react-router'
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -502,6 +502,64 @@ describe('the facts a test of an appliance is signed with', () => {
         .some((operation) => operation.patches.some((patch) => patch.field === 'status')),
     ).toBe(false)
   })
+
+  it.each([
+    ['an answer', { values: { ...lastYear, verdict: 'failed' } }, 'draft'],
+    ['the day', { performedOn: '2026-09-21' }, 'draft'],
+    ['only its version, and the order its answers stand in,', {}, 'signed'],
+  ])(
+    'are signed as they were when the signing opened, where %s changed meanwhile (#1374)',
+    async (_, change, status) => {
+      const user = userEvent.setup()
+      const draft = (values: object) => {
+        const { tester_signature: _signature, ...unsigned } = values as typeof lastYear
+
+        return JSON.stringify(unsigned)
+      }
+      const row = {
+        id: 'p-6',
+        definitionKey: 'dguv-v3',
+        definitionVersion: 1,
+        installationId: null,
+        applianceId: 'a-2',
+        jobId: 'j-1',
+        performedOn: '2026-09-22',
+        status: 'draft',
+        values: draft(lastYear),
+      }
+      const { client } = await mount('/auftraege/j-1/pruefprotokolle/p-6', {
+        form_records: [...(rows()['form_records'] ?? []), row],
+      })
+
+      await user.click(await screen.findByRole('button', { name: 'Unterschreiben' }))
+      // The office saves while the tester signs.
+      const { values = lastYear, ...rest } = change as { values?: object }
+
+      server.put('form_records', {
+        ...row,
+        ...rest,
+        values: draft(Object.fromEntries(Object.entries(values).toReversed())),
+        version: 2,
+      })
+      await act(() => client.synchronise())
+      signOn(screen.getByRole('img', { name: 'Unterschriftsfeld' }))
+      await user.click(screen.getByRole('button', { name: 'Unterschreiben' }))
+
+      if (status === 'draft') {
+        expect(await screen.findByText(/^Am Protokoll hat sich etwas geändert/)).toBeTruthy()
+      }
+
+      await vi.waitFor(async () => {
+        await client.synchronise()
+        expect(server.row('form_records', 'p-6')?.['status']).toBe(status)
+      })
+      expect(
+        server
+          .operations()
+          .some((operation) => operation.patches.some((patch) => patch.field === 'status')),
+      ).toBe(status === 'signed')
+    },
+  )
 
   it('stop a signature where the appliance is not on this device, which judged with no limits', async () => {
     const user = userEvent.setup()

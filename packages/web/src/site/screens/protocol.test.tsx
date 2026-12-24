@@ -18,7 +18,7 @@ import {
   createRouter,
   RouterProvider,
 } from '@tanstack/react-router'
-import { fireEvent, render, screen, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -688,6 +688,340 @@ describe('a test protocol on site (#79)', () => {
       expect(blocks?.[0]?.values).toEqual({ insulation_resistance: 550_000 })
     })
   })
+
+  it('takes it along with the day saved last where the day was emptied (#1363)', async () => {
+    const user = userEvent.setup()
+    const { client, router } = await mount('/auftraege/j-1')
+
+    server.offline = true
+    await start(user)
+
+    const day = client.list('form_records')[0]?.['performedOn']
+    const months = () =>
+      readFormValues(client.list('form_records')[0]?.['values'])?.['next_inspection_months']
+
+    await user.type(
+      screen.getByLabelText('Prüffrist bis zur ersten Wiederholungsprüfung in Mon.'),
+      '48',
+    )
+    fireEvent.change(screen.getByLabelText('Tag der Prüfung'), { target: { value: '' } })
+    // On the screen it is said, and nothing is put into the outbox.
+    await user.click(screen.getByRole('button', { name: 'Speichern' }))
+    expect(
+      await screen.findByText('Der Tag des Protokolls ist kein Tag des Kalenders.'),
+    ).toBeTruthy()
+    expect(months()).toBeUndefined()
+
+    await router.navigate({ to: '/auftraege/$jobId', params: { jobId: 'j-1' } })
+    await vi.waitFor(() => {
+      expect(months()).toBe(48_000)
+    })
+    expect(day).toBeTruthy()
+    expect(client.list('form_records')[0]?.['performedOn']).toBe(day)
+  })
+
+  it('takes the rest along where the day saved last is none itself (#1363)', async () => {
+    const user = userEvent.setup()
+    const { client, router } = await mount('/auftraege/j-1')
+
+    server.offline = true
+    await start(user)
+
+    // As the field kept half a year until now.
+    const id = String(client.list('form_records')[0]?.['id'])
+
+    await act(() => client.update('form_records', id, { performedOn: '0026-09-25' }))
+    await user.type(
+      screen.getByLabelText('Prüffrist bis zur ersten Wiederholungsprüfung in Mon.'),
+      '48',
+    )
+    await router.navigate({ to: '/auftraege/$jobId', params: { jobId: 'j-1' } })
+    await vi.waitFor(() => {
+      expect(
+        readFormValues(client.list('form_records')[0]?.['values'])?.['next_inspection_months'],
+      ).toBe(48_000)
+    })
+    expect(client.list('form_records')[0]?.['performedOn']).toBe('0026-09-25')
+  })
+
+  it.each([
+    ['saved', true],
+    ['left', false],
+  ])(
+    'takes the day put right here along where it is %s, and nothing else (#1363)',
+    async (_, saved) => {
+      const user = userEvent.setup()
+      const { client, router } = await mount('/auftraege/j-1')
+
+      server.offline = true
+      await start(user)
+      fireEvent.change(screen.getByLabelText('Tag der Prüfung'), {
+        target: { value: '2026-02-03' },
+      })
+
+      // The office enters something while the day is unsaved here, and it comes in.
+      const kept = client.list('form_records')[0]
+      const values = JSON.stringify({
+        ...(JSON.parse(String(kept?.['values'])) as object),
+        next_inspection_months: 36_000,
+      })
+
+      await act(() => client.update('form_records', String(kept?.['id']), { values }))
+      await (saved
+        ? user.click(screen.getByRole('button', { name: 'Speichern' }))
+        : router.navigate({ to: '/auftraege/$jobId', params: { jobId: 'j-1' } }))
+      await vi.waitFor(() => {
+        expect(client.list('form_records')[0]?.['performedOn']).toBe('2026-02-03')
+      })
+      expect(
+        readFormValues(client.list('form_records')[0]?.['values'])?.['next_inspection_months'],
+      ).toBe(36_000)
+
+      if (saved) {
+        // The screen shows it as well, now that nothing is unsaved.
+        expect(
+          await screen.findByLabelText('Prüffrist bis zur ersten Wiederholungsprüfung in Mon.'),
+        ).toHaveProperty('value', '36')
+      }
+    },
+  )
+
+  it.each([
+    ['was emptied and the page is left', '', false],
+    ['was left alone and the protocol is saved', null, true],
+  ] as const)('keeps the day set elsewhere where it %s (#1363)', async (_, typed, saved) => {
+    const user = userEvent.setup()
+    const { client, router } = await mount('/auftraege/j-1')
+
+    server.offline = true
+    await start(user)
+    await user.type(
+      screen.getByLabelText('Prüffrist bis zur ersten Wiederholungsprüfung in Mon.'),
+      '48',
+    )
+
+    // It comes in from the office while something is unsaved here.
+    const id = String(client.list('form_records')[0]?.['id'])
+
+    await act(() => client.update('form_records', id, { performedOn: '2026-01-05' }))
+
+    if (typed !== null) {
+      fireEvent.change(screen.getByLabelText('Tag der Prüfung'), { target: { value: typed } })
+    }
+
+    await (saved
+      ? user.click(screen.getByRole('button', { name: 'Speichern' }))
+      : router.navigate({ to: '/auftraege/$jobId', params: { jobId: 'j-1' } }))
+    await vi.waitFor(() => {
+      expect(
+        readFormValues(client.list('form_records')[0]?.['values'])?.['next_inspection_months'],
+      ).toBe(48_000)
+    })
+    expect(client.list('form_records')[0]?.['performedOn']).toBe('2026-01-05')
+  })
+
+  /** A draft the office has open as well, and what it saves while this screen is open. */
+  async function shared(values: object) {
+    server.put('form_records', {
+      id: 'p-both',
+      definitionKey: 'vde-0100-600',
+      definitionVersion: 4,
+      installationId: 'i-1',
+      jobId: 'j-1',
+      performedOn: '2026-09-25',
+      status: 'draft',
+      values: JSON.stringify(values),
+    })
+
+    const view = await mount('/auftraege/j-1/pruefprotokolle/p-both')
+
+    await screen.findByRole('list', { name: 'Abschnitte' })
+
+    return {
+      ...view,
+      user: userEvent.setup(),
+      leave: () => view.router.navigate({ to: '/auftraege/$jobId', params: { jobId: 'j-1' } }),
+      save: () => fireEvent.click(screen.getByRole('button', { name: 'Speichern' })),
+      kept: () => readFormValues(server.row('form_records', 'p-both')?.['values']),
+      office: async (change: object) => {
+        const row = server.row('form_records', 'p-both') ?? {}
+
+        server.put('form_records', {
+          ...row,
+          version: Number(row['version']) + 1,
+          ...change,
+        })
+        await act(() => view.client.synchronise())
+      },
+    }
+  }
+
+  const months = 'Prüffrist bis zur ersten Wiederholungsprüfung in Mon.'
+  const told = /^Noch nicht gespeichert, denn jemand anders hat inzwischen etwas anderes/
+
+  it.each([
+    ['saved', true],
+    ['left', false],
+  ])(
+    'keeps the answers of the office beside those entered here where it is %s (#1366)',
+    async (_, saved) => {
+      const { user, office, save, leave, kept } = await shared({ tester: 'Paul Prüfer' })
+
+      await user.type(screen.getByLabelText(months), '48')
+      await office({ values: JSON.stringify({ tester: 'Paul Prüfer', instrument: 'Benning' }) })
+      await (saved ? save() : leave())
+      await vi.waitFor(() => {
+        expect(kept()).toEqual({
+          tester: 'Paul Prüfer',
+          instrument: 'Benning',
+          next_inspection_months: 48_000,
+        })
+      })
+      // Changed over what the office saved, and nothing to decide.
+      expect(server.operations().at(-1)?.baseVersion).toBe(2)
+      expect(screen.queryByText(told)).toBeNull()
+    },
+  )
+
+  it('says what the office entered for the same answer, and takes the one from here only when it is saved again (#1366)', async () => {
+    const { user, office, save, kept } = await shared({ tester: 'Paul Prüfer' })
+
+    await user.type(screen.getByLabelText(months), '48')
+    fireEvent.change(screen.getByLabelText('Tag der Prüfung'), { target: { value: '2026-09-26' } })
+    await office({
+      values: JSON.stringify({ tester: 'Paul Prüfer', next_inspection_months: 36_000 }),
+      performedOn: '2026-09-24',
+    })
+    save()
+    expect((await screen.findByText(told)).textContent).toContain(
+      'Gespeichert ist bisher: Tag der Prüfung: 24.09.2026; Prüffrist bis zur ersten Wiederholungsprüfung: 36 Mon.',
+    )
+    expect(server.operations()).toEqual([])
+
+    // Changed there once more: that is said as well, before anything goes out.
+    await office({
+      values: JSON.stringify({ tester: 'Paul Prüfer', next_inspection_months: 24_000 }),
+    })
+    save()
+    await screen.findByText(/Prüffrist bis zur ersten Wiederholungsprüfung: 24 Mon\.$/)
+    expect(server.operations()).toEqual([])
+
+    save()
+    await vi.waitFor(() => {
+      expect(kept()).toEqual({ tester: 'Paul Prüfer', next_inspection_months: 48_000 })
+    })
+    expect(server.row('form_records', 'p-both')?.['performedOn']).toBe('2026-09-26')
+    // Decided here, so it goes out over what the office saved and is no conflict.
+    expect(server.operations().at(-1)?.baseVersion).toBe(3)
+    await vi.waitFor(() => {
+      expect(screen.queryByText(told)).toBeNull()
+    })
+  })
+
+  it('says nothing any more where the office came to the same answer (#1366)', async () => {
+    const { user, office, save } = await shared({})
+
+    await user.type(screen.getByLabelText(months), '48')
+    await office({ values: JSON.stringify({ next_inspection_months: 36_000 }) })
+    save()
+    await screen.findByText(told)
+    await office({ values: JSON.stringify({ next_inspection_months: 48_000 }) })
+    expect(screen.getByText(told)).toBeTruthy()
+    save()
+    await vi.waitFor(() => {
+      expect(screen.queryByText(told)).toBeNull()
+    })
+    expect(server.operations()).toEqual([])
+  })
+
+  it.each([
+    [
+      'answer',
+      { values: JSON.stringify({ next_inspection_months: 36_000 }) },
+      // The day and the other answer go ahead, beside what the office entered.
+      { values: { next_inspection_months: 36_000, defects: 'Keine' }, performedOn: '2026-09-26' },
+      { field: 'values', from: '{}', to: { next_inspection_months: 48_000, defects: 'Keine' } },
+    ],
+    [
+      'day',
+      { performedOn: '2026-09-24' },
+      { values: { next_inspection_months: 48_000, defects: 'Keine' } },
+      { field: 'performedOn', from: '2026-09-25', to: '2026-09-26' },
+    ],
+  ])(
+    'sends the same %s, changed on both sides, by itself and as changed from what stood here where it is left (#1366)',
+    async (_, change, agreed, contested) => {
+      const { user, office, leave } = await shared({})
+      const read = (field: string, value: unknown) =>
+        field === 'values' ? readFormValues(value) : value
+
+      await user.type(screen.getByLabelText(months), '48')
+      await user.type(screen.getByLabelText('Mängel'), 'Keine')
+      fireEvent.change(screen.getByLabelText('Tag der Prüfung'), {
+        target: { value: '2026-09-26' },
+      })
+      await office(change)
+      await leave()
+      await vi.waitFor(() => {
+        expect(server.operations()).toHaveLength(2)
+      })
+
+      const [first, second] = server.operations()
+
+      expect(
+        Object.fromEntries((first?.patches ?? []).map(({ field, to }) => [field, read(field, to)])),
+      ).toEqual(agreed)
+      // The server compares it with what the office saved, and keeps both.
+      expect(second?.baseVersion).toBeNull()
+      expect(
+        second?.patches.map(({ field, from, to }) => ({ field, from, to: read(field, to) })),
+      ).toEqual([contested])
+    },
+  )
+
+  it('signs for the day that stands in the protocol, so that the server never closes it with the one of the office (#1366)', async () => {
+    const checks = [
+      ...['basic_protection', 'protective_devices', 'conductors', 'identification'],
+      ...['fire_protection', 'documentation', 'rcd_test_button', 'switchgear'],
+    ]
+    const { user, client, office, router, leave } = await shared({
+      tester: 'Paul Prüfer',
+      occasion: 'new',
+      earthing_system: 'tn_s',
+      ...Object.fromEntries(checks.map((key) => [key, 'ok'])),
+      verdict: 'passed',
+      next_inspection_months: 48_000,
+    })
+
+    fireEvent.change(screen.getByLabelText('Tag der Prüfung'), { target: { value: '2026-09-26' } })
+    await office({ performedOn: '2026-09-24' })
+    server.offline = true
+    await leave()
+    await vi.waitFor(() => {
+      expect(client.get('form_records', 'p-both')?.['performedOn']).toBe('2026-09-26')
+    })
+    await router.navigate({
+      to: '/auftraege/$jobId/pruefprotokolle/$recordId',
+      params: { jobId: 'j-1', recordId: 'p-both' },
+    })
+    await user.click(await screen.findByRole('button', { name: 'Unterschreiben' }))
+    signOn(screen.getByRole('img', { name: 'Unterschriftsfeld' }))
+    await user.click(screen.getByRole('button', { name: 'Unterschreiben' }))
+    await screen.findByRole('img', { name: 'Unterschrift des Prüfers, Paul Prüfer' })
+    server.offline = false
+    await client.synchronise()
+
+    const signed = server.operations().at(-1)
+
+    expect(signed?.baseVersion).toBeNull()
+    expect(signed?.patches).toContainEqual({ field: 'status', from: 'draft', to: 'signed' })
+    // Not changed by the signature, and said all the same: the server compares it with its own.
+    expect(signed?.patches).toContainEqual({
+      field: 'performedOn',
+      from: '2026-09-26',
+      to: '2026-09-26',
+    })
+  })
 })
 
 describe('the commissioning protocol after VDE-AR-N 4105 on site (#304)', () => {
@@ -700,6 +1034,171 @@ describe('the commissioning protocol after VDE-AR-N 4105 on site (#304)', () => 
     })
 
     expect(screen.queryByRole('button', { name: title })).toBeNull()
+  })
+
+  it.each([
+    ['just typed over a whole one', '2026-09-25', '0026-09-25', '2026-09-25'],
+    ['just typed', undefined, '0026-09-25', undefined],
+    ['saved so by an earlier version', '0026-09-25', null, undefined],
+  ] as const)(
+    'takes the other answers along where a day among them is one by half, %s (#1363)',
+    async (_, before, typed, left) => {
+      const user = userEvent.setup()
+      const { client, router } = await mount('/auftraege/j-2')
+      const kept = () => readFormValues(client.list('form_records')[0]?.['values']) ?? {}
+
+      server.offline = true
+      await user.click(await screen.findByRole('button', { name: title }))
+      await screen.findByRole('list', { name: 'Abschnitte' })
+
+      if (before !== undefined) {
+        await act(() =>
+          client.update('form_records', String(client.list('form_records')[0]?.['id']), {
+            values: JSON.stringify({ ...kept(), grid_parallel_on: before }),
+          }),
+        )
+      }
+
+      if (typed !== null) {
+        fireEvent.change(screen.getByLabelText('Erster Netzparallelbetrieb'), {
+          target: { value: typed },
+        })
+      }
+
+      await user.selectOptions(screen.getByLabelText('Errichtet, eingewiesen und übergeben'), 'ja')
+
+      const answers = Object.keys(kept()).length
+
+      await router.navigate({ to: '/auftraege/$jobId', params: { jobId: 'j-2' } })
+      await vi.waitFor(() => {
+        expect(Object.values(kept())).toContain(true)
+      })
+      expect(kept()['grid_parallel_on']).toBe(left)
+      // One more than before, less the day that was none.
+      expect(Object.keys(kept())).toHaveLength(answers + (before === '0026-09-25' ? 0 : 1))
+    },
+  )
+
+  it.each([
+    ['left', 'put right', '2026-02-03', '2026-02-03', '2026-09-25'],
+    ['left', 'as it was', '2026-02-03', '2026-02-03', undefined],
+    ['left with its day emptied', 'put right', '', null, '2026-09-25'],
+    ['saved', 'put right', '2026-02-03', '2026-02-03', '2026-09-25'],
+  ] as const)(
+    'keeps what the office entered where only the day is changed here and it is %s, the half day %s (#1363)',
+    async (how, _, typed, sent, right) => {
+      const user = userEvent.setup()
+      const { client, router } = await mount('/auftraege/j-2')
+      const kept = () => client.list('form_records')[0]
+      const answers = () => readFormValues(kept()?.['values']) ?? {}
+      const enter = (values: object) =>
+        act(() =>
+          client.update('form_records', String(kept()?.['id']), {
+            values: JSON.stringify({ ...answers(), ...values }),
+          }),
+        )
+
+      server.offline = true
+      await user.click(await screen.findByRole('button', { name: title }))
+      await screen.findByRole('list', { name: 'Abschnitte' })
+      await enter({ grid_parallel_on: '0026-09-25' })
+
+      const day = kept()?.['performedOn']
+
+      fireEvent.change(screen.getByLabelText('Tag der Inbetriebsetzung'), {
+        target: { value: typed },
+      })
+      // The office saves while the day is unsaved here, and it comes in.
+      await enter({ installer_registration: 'E-4711', ...(right && { grid_parallel_on: right }) })
+
+      const update = vi.spyOn(client, 'update')
+
+      if (how === 'saved') {
+        await user.click(screen.getByRole('button', { name: 'Speichern' }))
+      } else {
+        await router.navigate({ to: '/auftraege/$jobId', params: { jobId: 'j-2' } })
+      }
+
+      if (sent === null) {
+        // Nothing to wait for: the page is left, and the day stays.
+        await screen.findByRole('button', { name: title })
+      }
+
+      await vi.waitFor(() => {
+        expect(kept()?.['performedOn']).toBe(sent ?? day)
+      })
+      expect(answers()['installer_registration']).toBe('E-4711')
+      // The answers go out only where one of them had to be left out.
+      expect(update.mock.calls.map(([, , changes]) => Object.keys(changes))).toEqual(
+        sent === null ? [] : [[...(right ? [] : ['values']), 'performedOn']],
+      )
+      expect(answers()['grid_parallel_on']).toBe(right)
+    },
+  )
+
+  it('is not signed under a day an earlier version saved by half (#1363)', async () => {
+    const user = userEvent.setup()
+    const { client } = await mount('/auftraege/j-2')
+    const sentence = 'Der Tag des Protokolls ist kein Tag des Kalenders.'
+    const sign = () => screen.getByRole<HTMLButtonElement>('button', { name: /^Unterschreiben/ })
+
+    server.offline = true
+    await user.click(await screen.findByRole('button', { name: title }))
+    await screen.findByRole('list', { name: 'Abschnitte' })
+    expect(screen.queryByText(sentence)).toBeNull()
+
+    const id = String(client.list('form_records')[0]?.['id'])
+
+    await act(() => client.update('form_records', id, { performedOn: '0026-09-25' }))
+    // Among what is missing before it is signed: the server would refuse the whole transmission.
+    expect(await screen.findByText(sentence)).toBeTruthy()
+    expect(sign().disabled).toBe(true)
+
+    await act(() => client.update('form_records', id, { performedOn: '2026-09-25' }))
+    await vi.waitFor(() => {
+      expect(screen.queryByText(sentence)).toBeNull()
+    })
+  })
+
+  it('sends nothing beside an answer an earlier version saved by half, nor is it signed with one (#1363)', async () => {
+    const user = userEvent.setup()
+    const { client, router } = await mount('/auftraege/j-2')
+    const sentence = 'Erster Netzparallelbetrieb: ein Tag des Kalenders.'
+    const kept = () => client.list('form_records')[0]
+
+    server.offline = true
+    await user.click(await screen.findByRole('button', { name: title }))
+    await screen.findByRole('list', { name: 'Abschnitte' })
+    await act(() =>
+      client.update('form_records', String(kept()?.['id']), {
+        values: JSON.stringify({
+          ...readFormValues(kept()?.['values']),
+          grid_parallel_on: '0026-09-25',
+        }),
+      }),
+    )
+    // Among what is missing before it is signed.
+    expect(await screen.findByText(sentence)).toBeTruthy()
+    expect(
+      screen.getByRole<HTMLButtonElement>('button', { name: /^Unterschreiben/ }).disabled,
+    ).toBe(true)
+
+    const day = kept()?.['performedOn']
+
+    fireEvent.change(screen.getByLabelText('Tag der Inbetriebsetzung'), {
+      target: { value: '2026-02-03' },
+    })
+    expect(screen.queryByText(sentence)).toBeNull()
+    await user.click(screen.getByRole('button', { name: 'Speichern' }))
+    expect(await screen.findByText(sentence)).toBeTruthy()
+    expect(kept()?.['performedOn']).toBe(day)
+
+    // Leaving, the day goes, and with it the answers without the half one.
+    await router.navigate({ to: '/auftraege/$jobId', params: { jobId: 'j-2' } })
+    await vi.waitFor(() => {
+      expect(kept()?.['performedOn']).toBe('2026-02-03')
+    })
+    expect(readFormValues(kept()?.['values'])).not.toHaveProperty('grid_parallel_on')
   })
 
   it('starts from the customer and the PV structure, and is signed by operator and business', async () => {

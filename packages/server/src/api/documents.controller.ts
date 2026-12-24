@@ -110,6 +110,7 @@ import { CashBookRefused, rebookCashPayment, triedCashBook } from '../cash-book/
 import { RequiresPermission } from './authorization.js'
 import { requireReferences } from './references.js'
 import { eInvoiceRefusals } from './e-invoice.controller.js'
+import { requireDays } from './days.js'
 import { CurrentIdentity, type RequestIdentity } from './identity.js'
 import { todayInGermany, yearInGermany } from '../today.js'
 import { movedTerm } from '../dunning/dunning.js'
@@ -393,6 +394,7 @@ export class DocumentsController {
   async create(@CurrentIdentity() identity: RequestIdentity, @Body() body: unknown) {
     const values = pick(body, writableFields)
     requireFields(values, ['customerId', 'kind', 'documentDate'])
+    requireDays('documents', values)
     checkPaymentTerm(values)
     checkCashDiscount(values)
     checkTexts(values)
@@ -435,6 +437,7 @@ export class DocumentsController {
   ) {
     const values = pick(body, writableFields)
     requireSomething(values)
+    requireDays('documents', values)
     checkPaymentTerm(values)
     checkTexts(values)
 
@@ -800,6 +803,7 @@ export class DocumentsController {
   ) {
     const values = pick(body, ['kind', 'documentDate'] as const)
     requireFields(values, ['kind'])
+    requireDays('documents', values)
 
     if (!(documentKinds as readonly string[]).includes(String(values.kind))) {
       throw new BadRequestException(`Unbekannte Belegart: ${String(values.kind)}`)

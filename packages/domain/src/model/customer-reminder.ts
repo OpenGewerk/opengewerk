@@ -1,6 +1,5 @@
 import type { IsoDate } from '@opengewerk/platform-domain'
-
-import { isCalendarDay } from './article.js'
+import { isCalendarDay } from '@opengewerk/platform-domain/calendar-day'
 
 /**
  * Reminders of a due inspection or maintenance to the customer (#316,

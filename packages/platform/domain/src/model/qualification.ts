@@ -2,6 +2,7 @@ import { addDays } from './calendar.js'
 import { fileHashProblem } from './file.js'
 import type { Id, IsoDate, Synced } from './identifier.js'
 import type { PersonId } from './person.js'
+import { isCalendarDay } from '../rules/calendar-day.js'
 
 /**
  * The qualifications of the people who work for a tenant (ADR 0012,
@@ -149,12 +150,6 @@ export function qualificationCheck(
 
 type Problems = Record<string, string>
 
-const calendarDay = (value: unknown): value is IsoDate =>
-  typeof value === 'string' &&
-  /^\d{4}-\d{2}-\d{2}$/.test(value) &&
-  !Number.isNaN(Date.parse(`${value}T00:00:00Z`)) &&
-  new Date(`${value}T00:00:00Z`).toISOString().startsWith(value)
-
 /** What is wrong with a kind of the tenant's own, by field. */
 export function qualificationKindProblems(
   kind: Readonly<Record<string, unknown>>,
@@ -205,7 +200,7 @@ export function qualificationProblems(
 
   const validUntil = qualification['validUntil'] ?? null
 
-  if (validUntil !== null && !calendarDay(validUntil)) {
+  if (validUntil !== null && !isCalendarDay(validUntil)) {
     problems['validUntil'] = 'Gültig bis ist ein Tag, geschrieben 2026-10-03, oder leer.'
   }
 

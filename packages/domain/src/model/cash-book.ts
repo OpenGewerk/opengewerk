@@ -1,8 +1,8 @@
 import { berlinClock, type IsoDate, type Synced } from '@opengewerk/platform-domain'
 
 import type { CashNoteId, JobId } from './identifier.js'
-import { isCalendarDay } from './article.js'
 import { amountTooLarge, largestPaymentCents } from './payment.js'
+import { isCalendarDay } from '@opengewerk/platform-domain/calendar-day'
 
 /**
  * The cash book without a till (#336, decided by Moritz on 15.12.2026): every
@@ -178,11 +178,6 @@ export function cashBalanceOn(movements: readonly CashMovement[], day: IsoDate):
     .reduce((sum, movement) => sum + movement.amountCents, 0)
 }
 
-/** A day of the calendar, checked as the journal checks the day of a booking. */
-function isDay(value: unknown): value is IsoDate {
-  return isCalendarDay(value)
-}
-
 function isCents(value: unknown): value is number {
   return typeof value === 'number' && Number.isInteger(value) && value > 0
 }
@@ -219,7 +214,7 @@ export function cashEntryProblem(
     return amountTooLarge
   }
 
-  if (!isDay(on)) {
+  if (!isCalendarDay(on)) {
     return 'Der Tag ist kein Datum.'
   }
 

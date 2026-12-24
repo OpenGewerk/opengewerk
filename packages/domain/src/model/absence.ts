@@ -11,6 +11,7 @@ import {
 } from '@opengewerk/platform-domain'
 
 import { daysFrom } from './holiday.js'
+import { isCalendarDay } from '@opengewerk/platform-domain/calendar-day'
 
 /**
  * Leave and sickness (#288, Feature-Gliederung 4.9).
@@ -117,12 +118,6 @@ export const absenceLimits = {
 
 type Problems = Record<string, string>
 
-const calendarDay = (value: unknown): value is IsoDate =>
-  typeof value === 'string' &&
-  /^\d{4}-\d{2}-\d{2}$/.test(value) &&
-  !Number.isNaN(Date.parse(`${value}T00:00:00Z`)) &&
-  new Date(`${value}T00:00:00Z`).toISOString().startsWith(value)
-
 /**
  * Whether a day lies in the years an absence and a year of leave can have.
  * Without it a span from the year 1 to 9999 passed, and counting it out
@@ -153,20 +148,20 @@ export function absenceProblems(absence: Readonly<Record<string, unknown>>): Rea
     problems['kind'] = 'Wählen Sie Urlaub, Krankheit oder Bildungsurlaub.'
   }
 
-  if (!calendarDay(firstDay)) {
+  if (!isCalendarDay(firstDay)) {
     problems['firstDay'] = 'Der erste Tag ist ein Tag, geschrieben 2026-10-03.'
   } else if (!inAbsenceYears(firstDay)) {
     problems['firstDay'] = absenceYearsWords
   }
 
-  if (!calendarDay(lastDay)) {
+  if (!isCalendarDay(lastDay)) {
     problems['lastDay'] = 'Der letzte Tag ist ein Tag, geschrieben 2026-10-03.'
-  } else if (calendarDay(firstDay) && lastDay < firstDay) {
+  } else if (isCalendarDay(firstDay) && lastDay < firstDay) {
     problems['lastDay'] = 'Der letzte Tag liegt nicht vor dem ersten.'
   } else if (!inAbsenceYears(lastDay)) {
     problems['lastDay'] = absenceYearsWords
   } else if (
-    calendarDay(firstDay) &&
+    isCalendarDay(firstDay) &&
     firstDay === lastDay &&
     absence['startsAtNoon'] === true &&
     absence['endsAtNoon'] === true

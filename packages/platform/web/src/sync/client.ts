@@ -10,6 +10,7 @@ import {
   type RecordState,
   structureProblem,
   type SyncConflict,
+  type SyncPolicy,
   type SyncRules,
   type SyncValue,
   jsonText,
@@ -75,6 +76,23 @@ function changedSince(opened: Draft, values: Draft): Draft {
 }
 
 /**
+ * A change as made over what somebody saw, where the device has come to hold
+ * something else since. Without a version, for the one it holds is not the one
+ * the change was made over, and with it the server would compare nothing.
+ */
+function asSeen(operation: Operation, seen: Draft): Operation {
+  return operation.patches.some((patch) => patch.field in seen)
+    ? {
+        ...operation,
+        baseVersion: null,
+        patches: operation.patches.map((patch) =>
+          patch.field in seen ? { ...patch, from: toSyncValue(seen[patch.field]) } : patch,
+        ),
+      }
+    : operation
+}
+
+/**
  * The patches with what the server puts along with them, so that the device
  * holds what the server will (CodeRabbit on #1074): a type of RCD taken away
  * takes selective along (#1021). Left to the server alone, the device went on
@@ -100,6 +118,31 @@ function alongWith(
           to: toSyncValue(to),
         })),
       ]
+}
+
+/**
+ * The patches with what somebody confirms by them: a change that leaves the
+ * state its record may be changed in says the fields the policy names as they
+ * stand on the device, also where it changes none of them.
+ */
+function confirming(
+  policy: SyncPolicy | null,
+  patches: readonly FieldPatch[],
+  current: RecordState | null,
+): readonly FieldPatch[] {
+  const gate = policy?.onlyWhile
+  const next = patches.find((patch) => patch.field === gate?.field)
+
+  if (!gate?.confirms || !next || gate.values.some((value) => sameValue(value, next.to))) {
+    return patches
+  }
+
+  return [
+    ...patches,
+    ...gate.confirms
+      .filter((field) => !patches.some((patch) => patch.field === field))
+      .map((field) => ({ field, from: current?.[field] ?? null, to: current?.[field] ?? null })),
+  ]
 }
 
 /**
@@ -904,7 +947,13 @@ export class SyncClient {
    * nobody able to correct an address at all, which was the first thing that
    * broke when the first screens were built.
    */
-  update(entity: string, id: string, values: Draft, opened?: Draft): Promise<EditResult> {
+  update(
+    entity: string,
+    id: string,
+    values: Draft,
+    opened?: Draft,
+    seen?: Draft,
+  ): Promise<EditResult> {
     // A form fixes what it shows when it is opened, and hands back every
     // field when it is saved. Compared with what the device holds by then, a
     // field another device changed while the form was open differed, and
@@ -916,11 +965,16 @@ export class SyncClient {
     // does: the form shows a value shaped for the person, a choice where
     // nothing was chosen yet, a number as text, and that is no value another
     // device wrote.
+    //
+    // `seen` is for a value that was changed over an older one than the device
+    // holds, where nobody can be asked about the one between: it goes out as
+    // changed from there, and the server answers with a conflict that keeps
+    // both.
     const changed = opened === undefined ? values : changedSince(opened, values)
 
     return this.needsConnection(entity)
       ? this.writeDirectly(entity, id, changed)
-      : this.edit(entity, id, 'update', changed)
+      : this.edit(entity, id, 'update', changed, seen)
   }
 
   remove(entity: string, id: string): Promise<EditResult> {
@@ -1039,8 +1093,9 @@ export class SyncClient {
     id: string,
     kind: OperationKind,
     values: Draft,
+    seen?: Draft,
   ): Promise<EditResult> {
-    const turn = this.editing.then(() => this.editNow(entity, id, kind, values))
+    const turn = this.editing.then(() => this.editNow(entity, id, kind, values, seen))
 
     this.editing = turn.catch(() => undefined)
 
@@ -1052,10 +1107,13 @@ export class SyncClient {
     id: string,
     kind: OperationKind,
     values: Draft,
+    seen: Draft = {},
   ): Promise<EditResult> {
     const current = kind === 'create' ? null : this.get(entity, id)
     const changed = this.patchesFor(entity, current, values)
-    const patches = kind === 'delete' ? changed : alongWith(entity, changed, current)
+    const along = kind === 'delete' ? changed : alongWith(entity, changed, current)
+    const patches =
+      kind === 'update' ? confirming(this.rules.policyFor(entity), along, current) : along
 
     if (kind === 'update' && patches.length === 0) {
       // Nothing changed. Queueing it would put an operation in front of the
@@ -1063,12 +1121,24 @@ export class SyncClient {
       return { outcome: 'queued', id }
     }
 
+    // A change stands on those of the same record that still wait, and not on
+    // the row, which may have come in anew since. Where the server keeps one of
+    // them as a conflict, it would find the version of the row in place,
+    // compare nothing, and take this one whole over what the conflict is about.
+    const waiting =
+      kind === 'update'
+        ? this.outbox.filter((each) => each.entity === entity && each.recordId === id)
+        : []
+    const version = typeof current?.['version'] === 'number' ? current['version'] : null
+
     const operation: Operation = {
       id: uuidv7() as OperationId,
       entity,
       recordId: id,
       kind,
-      baseVersion: typeof current?.['version'] === 'number' ? current['version'] : null,
+      baseVersion: waiting.some((each) => each.baseVersion === null)
+        ? null
+        : (waiting[0]?.baseVersion ?? version),
       patches,
       recordedAt: new Date(),
       deviceId: this.deviceId,
@@ -1100,7 +1170,7 @@ export class SyncClient {
       }
     }
 
-    const queued = await this.store.queue(operation)
+    const queued = await this.store.queue(asSeen(operation, seen))
 
     this.outbox = [...this.outbox, queued]
     this.regroup()

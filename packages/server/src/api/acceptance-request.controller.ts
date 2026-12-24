@@ -12,7 +12,7 @@ import {
   StreamableFile,
   UnprocessableEntityException,
 } from '@nestjs/common'
-import { isAllowed, type IsoDate, type JobId, missingPermission } from '@opengewerk/domain'
+import { isAllowed, isCalendarDay, type JobId, missingPermission } from '@opengewerk/domain'
 import {
   addressLines,
   Database,
@@ -31,19 +31,6 @@ import { todayInGermany } from '../today.js'
 import { RequiresPermission } from './authorization.js'
 import { CurrentIdentity, type RequestIdentity } from './identity.js'
 import { pdf, safe } from './pv-documents.controller.js'
-
-const calendarDay = /^\d{4}-\d{2}-\d{2}$/
-
-/** Whether a text is a day of the calendar, "2026-11-19", and not "2026-02-30". */
-function isDay(value: unknown): value is IsoDate {
-  if (typeof value !== 'string' || !calendarDay.test(value)) {
-    return false
-  }
-
-  const parsed = new Date(`${value}T00:00:00Z`)
-
-  return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value
-}
 
 /**
  * The request to accept a job within a deadline (#310, § 640 Abs. 2 BGB), as
@@ -81,7 +68,7 @@ export class AcceptanceRequestController {
     const on = todayInGermany()
 
     // A text and nothing else: a parameter given twice arrives as an array.
-    if (typeof until !== 'string' || !isDay(until) || until < on) {
+    if (!isCalendarDay(until) || until < on) {
       throw new UnprocessableEntityException(
         'Die Frist zur Abnahme ist ein Tag, heute oder später.',
       )

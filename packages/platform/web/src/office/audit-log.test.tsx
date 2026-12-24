@@ -5,7 +5,7 @@ import type {
   TenantId,
 } from '@opengewerk/platform-domain'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
 import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -210,6 +210,35 @@ describe('the change log', () => {
     expect(rows[1]?.textContent).toContain('Angelegt')
     expect(rows[1]?.textContent).toContain('Niemand')
     expect(rows[1]?.textContent).toContain('Direkt in der Datenbank')
+  })
+
+  it('asks for a day once its year is typed to the end', async () => {
+    signedInWith('audit.read')
+    render(inQueries(<AuditLogScreen />))
+    await screen.findByRole('table', { name: 'Änderungen' })
+
+    const asked = () => calls.filter((path) => path.startsWith('/audit/changes'))
+
+    for (const [label, name] of [
+      ['Von', 'since'],
+      ['Bis', 'until'],
+    ] as const) {
+      const before = asked().length
+
+      serverSays(`/audit/changes?${name}=2026-10-01`, aPage([aChange()]))
+
+      // As a date field tells it with each digit of the year.
+      for (const half of ['0002-10-01', '0020-10-01', '0202-10-01']) {
+        fireEvent.change(screen.getByLabelText(label), { target: { value: half } })
+        expect(screen.getByLabelText(label)).toHaveProperty('value', half)
+      }
+
+      fireEvent.change(screen.getByLabelText(label), { target: { value: '2026-10-01' } })
+      await waitFor(() => {
+        expect(asked().slice(before)).toEqual([`/audit/changes?${name}=2026-10-01`])
+      })
+      fireEvent.change(screen.getByLabelText(label), { target: { value: '' } })
+    }
   })
 
   it('is offered as a table, at the address of what it is narrowed to', async () => {

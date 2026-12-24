@@ -10,6 +10,7 @@ import {
   type AuditRedactionSide,
   auditRights,
 } from '@opengewerk/platform-domain'
+import { isCalendarDay } from '@opengewerk/platform-domain/calendar-day'
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate, useSearch } from '@tanstack/react-router'
 import clsx from 'clsx'
@@ -134,9 +135,14 @@ export function AuditLogScreen() {
     readonly field: AuditFieldChange
   } | null>(null)
 
+  // While a year is typed the field holds one like 0002, which is no day to ask for yet.
+  const days = {
+    since: isCalendarDay(since) ? since : '',
+    until: isCalendarDay(until) ? until : '',
+  }
   const filter: AuditFilterView = narrowed
-    ? { since, until, person, table: narrowed.table, record: narrowed.record }
-    : { since, until, person, table, record: '' }
+    ? { ...days, person, table: narrowed.table, record: narrowed.record }
+    : { ...days, person, table, record: '' }
 
   // What the log shows under its filter, whole, as a table (opengewerk-haustechnik#236).
   const asTable = useTableExport(auditTablePath(filter))

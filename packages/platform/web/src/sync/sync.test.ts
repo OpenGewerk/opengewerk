@@ -2269,6 +2269,180 @@ describe('an exchange with the server', () => {
     expect(client.get('notes', 'n-1')?.['kind']).toBe('task')
   })
 
+  it('queues what was changed over an older value than the device holds as changed from there, without a version (opengewerk#1366)', async () => {
+    const client = await start(transport)
+
+    await holding(client, transport, {
+      entity: 'notes',
+      rows: [
+        row({ id: 'n-1', title: 'Shelf by the door', kind: 'task', version: 2, changeSequence: 2 }),
+        row({ id: 'n-2', title: 'Shelf at the back', kind: 'task', version: 3 }),
+      ],
+    })
+
+    const saved = await client.update(
+      'notes',
+      'n-1',
+      { title: 'Shelf by the window', kind: 'warning' },
+      undefined,
+      { title: 'Shelf' },
+    )
+
+    expect(saved.outcome).toBe('queued')
+    expect(transport.sent.at(-1)?.[0]).toMatchObject({
+      baseVersion: null,
+      patches: [
+        { field: 'title', from: 'Shelf', to: 'Shelf by the window' },
+        // Nobody else changed this one: from what the device holds.
+        { field: 'kind', from: 'task', to: 'warning' },
+      ],
+    })
+    expect(client.get('notes', 'n-1')?.['title']).toBe('Shelf by the window')
+
+    // Seen, and not changed: nothing of it goes out, and the version stays.
+    await client.update('notes', 'n-2', { kind: 'remark' }, undefined, { title: 'Shelf' })
+    await vi.waitFor(() => {
+      expect(transport.sent.at(-1)?.at(-1)?.recordId).toBe('n-2')
+    })
+    expect(transport.sent.at(-1)?.at(-1)).toMatchObject({
+      baseVersion: 3,
+      patches: [{ field: 'kind', from: 'task', to: 'remark' }],
+    })
+  })
+
+  it('sends no version either with what changes such a record once more before the first change is answered (opengewerk#1366)', async () => {
+    const client = await start(transport)
+
+    await holding(client, transport, {
+      entity: 'notes',
+      rows: [row({ id: 'n-1', title: 'Shelf by the door', kind: 'task', version: 2 })],
+    })
+    transport.refuse = new TypeError('Failed to fetch')
+    await client.update('notes', 'n-1', { title: 'By the window' }, undefined, { title: 'Shelf' })
+    await client.update('notes', 'n-1', { title: 'By the wall' })
+    await client.update('notes', 'n-1', { kind: 'warning' })
+    transport.refuse = null
+    await client.synchronise()
+
+    expect(
+      transport.sent.at(-1)?.map(({ baseVersion, patches }) => [baseVersion, patches[0]]),
+    ).toEqual([
+      [null, { field: 'title', from: 'Shelf', to: 'By the window' }],
+      [null, { field: 'title', from: 'By the window', to: 'By the wall' }],
+      [null, { field: 'kind', from: 'task', to: 'warning' }],
+    ])
+  })
+
+  it('changes a record on the version its waiting change was made on, also when the row came in anew since (opengewerk#1366)', async () => {
+    const client = await start(transport)
+
+    await holding(client, transport, {
+      entity: 'notes',
+      rows: [row({ id: 'n-1', title: 'Shelf', kind: 'task', version: 2 })],
+    })
+    transport.refusing = (operations) =>
+      operations[0]
+        ? new RequestRefused(400, 'Not now', {
+            statusCode: 400,
+            message: 'Not now',
+            operationId: operations[0].id,
+          })
+        : null
+    await client.update('notes', 'n-1', { title: 'By the window' })
+    await client.synchronise()
+    // What cannot be sent does not keep the device from pulling.
+    transport.pulls = [
+      {
+        changes: [
+          {
+            entity: 'notes',
+            rows: [row({ id: 'n-1', title: 'By the door', kind: 'task', version: 3 })],
+          },
+        ],
+        cursor: 9,
+        hasMore: false,
+      },
+    ]
+    await client.synchronise()
+    await client.update('notes', 'n-1', { title: 'By the wall' })
+    transport.refusing = null
+    await client.synchronise()
+
+    expect(
+      transport.sent.flat().map(({ baseVersion, patches }) => [baseVersion, patches[0]]),
+    ).toEqual([
+      [2, { field: 'title', from: 'Shelf', to: 'By the window' }],
+      [2, { field: 'title', from: 'By the window', to: 'By the wall' }],
+    ])
+  })
+
+  it('deletes a record on the version the device holds, also behind a change that has none (opengewerk#1366)', async () => {
+    const client = await start(transport)
+
+    await holding(client, transport, {
+      entity: 'notes',
+      rows: [row({ id: 'n-1', title: 'Shelf by the door', kind: 'task', version: 2 })],
+    })
+    transport.refuse = new TypeError('Failed to fetch')
+    await client.update('notes', 'n-1', { title: 'By the window' }, undefined, { title: 'Shelf' })
+    await client.remove('notes', 'n-1')
+    transport.refuse = null
+    await client.synchronise()
+
+    // Without one the server would compare nothing, and take it.
+    expect(transport.sent.at(-1)?.map(({ kind, baseVersion }) => [kind, baseVersion])).toEqual([
+      ['update', null],
+      ['delete', 2],
+    ])
+  })
+
+  it('says along with the change that closes a record what is confirmed by it, changed or not (opengewerk#1366)', async () => {
+    const client = await Client.start({
+      store: await openLocalStore(`t${String((counter += 1))}`),
+      transport,
+      writer: new Writing(),
+      rules: syncRules({
+        protocols: {
+          create: true,
+          change: 'merge',
+          onlyWhile: { field: 'status', values: ['draft'], confirms: ['heldOn'] },
+        },
+      }),
+      deviceId: 'device',
+      entities: ['protocols'],
+      onSignedOut: () => {},
+    })
+    const draft = { status: 'draft', heldOn: '2026-09-25', result: 'open', version: 2 }
+
+    await holding(client, transport, {
+      entity: 'protocols',
+      rows: [
+        row({ id: 'p-1', ...draft }),
+        row({ id: 'p-2', ...draft }),
+        row({ id: 'p-3', ...draft }),
+      ],
+    })
+    transport.refuse = new TypeError('Failed to fetch')
+    await client.update('protocols', 'p-1', { status: 'signed' })
+    await client.update('protocols', 'p-2', { status: 'signed', heldOn: '2026-09-26' })
+    // Still open, and nothing confirmed.
+    await client.update('protocols', 'p-3', { result: 'good' })
+    transport.refuse = null
+    await client.synchronise()
+
+    expect(transport.sent.at(-1)?.map(({ patches }) => patches)).toEqual([
+      [
+        { field: 'status', from: 'draft', to: 'signed' },
+        { field: 'heldOn', from: '2026-09-25', to: '2026-09-25' },
+      ],
+      [
+        { field: 'status', from: 'draft', to: 'signed' },
+        { field: 'heldOn', from: '2026-09-25', to: '2026-09-26' },
+      ],
+      [{ field: 'result', from: 'open', to: 'good' }],
+    ])
+  })
+
   it('sends a field the form changed from what the device holds, with its version, however the form showed it (opengewerk#1057)', async () => {
     const client = await start(transport)
 

@@ -28,6 +28,14 @@ export interface SyncPolicy {
   readonly onlyWhile?: {
     readonly field: string
     readonly values: readonly SyncValue[]
+    /**
+     * What somebody confirms by leaving that state, as with a signature. The
+     * change that leaves it says these fields as well, also where it changes
+     * none of them (opengewerk#1366): one that somebody else changed meanwhile
+     * then holds the whole change back, and what was confirmed never stands
+     * over a value nobody saw.
+     */
+    readonly confirms?: readonly string[]
   }
   /**
    * Fields only the server ever writes, whatever a device sends.

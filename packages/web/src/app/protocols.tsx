@@ -26,6 +26,7 @@ import {
   type InstallationKind,
   type InstallationStructure,
   isApplianceFacts,
+  isCalendarDay,
   isNextInspection,
   isProtocolPhoto,
   type IsoDate,
@@ -83,6 +84,8 @@ import type { FormEvent, ReactNode } from 'react'
 import type { SyncClient } from '../sync/client.js'
 import { usePreview, useVersions } from './attachments.js'
 import { useBlockCircuits } from './electrical.js'
+import { mergedAnswers } from './merged-answers.js'
+import type { Clash } from './merged-answers.js'
 import { useBlockStrings, useInstallationStructure } from './photovoltaic.js'
 
 /**
@@ -109,6 +112,8 @@ export const protocolRegistry = formRegistry([...coreForms, ...elektroForms])
 /** The limits the verdicts are asked of, the day of the test deciding which apply. */
 export const protocolRules = elektroRules
 
+const noDayOfProtocol = 'Der Tag des Protokolls ist kein Tag des Kalenders.'
+
 export function definitionOf(record: RecordState): FormDefinition | null {
   const key = record['definitionKey']
   const version = record['definitionVersion']
@@ -120,6 +125,57 @@ export function definitionOf(record: RecordState): FormDefinition | null {
 
 export function valuesOf(record: RecordState): FormValues {
   return readFormValues(record['values']) ?? {}
+}
+
+/**
+ * The answers as they leave with a screen that closes. A day typed by half is
+ * none of the calendar, and the server refuses all of them for it: in its place
+ * goes the one saved before, or none (#1363).
+ */
+export function withWholeDays(
+  definition: FormDefinition,
+  answers: FormValues,
+  before: FormValues,
+): FormValues {
+  const whole = <Value,>(
+    fields: readonly { readonly key: string; readonly kind: string }[],
+    typed: Readonly<Record<string, Value>>,
+    kept: Readonly<Record<string, Value>>,
+  ): Readonly<Record<string, Value>> =>
+    Object.fromEntries(
+      Object.entries(typed).flatMap(([key, value]) => {
+        const day = fields.some((field) => field.key === key && field.kind === 'date')
+        const stands = !day || isCalendarDay(value) ? value : kept[key]
+
+        return stands === undefined || (day && !isCalendarDay(stands)) ? [] : [[key, stands]]
+      }),
+    )
+  const fields = fieldsOf(definition)
+
+  return Object.fromEntries(
+    Object.entries(whole(fields, answers, before)).map(([key, value]) => {
+      const group = fields.find((field) => field.key === key)
+      const earlier = blocksOf(before[key])
+
+      return [
+        key,
+        group?.kind !== 'group'
+          ? value
+          : blocksOf(value).map((block) => ({
+              ...block,
+              values: whole(
+                group.fields,
+                block.values,
+                // The same block is the one of its circuit; a free one has nothing to tell it by.
+                (block.circuitId === null
+                  ? undefined
+                  : earlier.find((each) => each.circuitId === block.circuitId)
+                )?.values ?? {},
+              ),
+            })),
+      ]
+    }),
+  )
 }
 
 export function isSigned(record: RecordState): boolean {
@@ -864,6 +920,18 @@ export function shownValue(
   }
 }
 
+/** An answer changed elsewhere as well, with what was saved there. */
+function clashText({ block, field, key, theirs }: Clash, photos: readonly PhotoOption[]): string {
+  const label = [block === null ? null : blockHeading(block, 0), field?.label ?? key]
+    .filter(Boolean)
+    .join(', ')
+
+  // A signature and a group say more than fits into a sentence.
+  return field === null || field.kind === 'signature' || field.kind === 'group'
+    ? label
+    : `${label}: ${shownValue(field, theirs as FieldValue | undefined, photos)}`
+}
+
 /**
  * The photo a protocol names, as a picture (#817): the version its page
  * prints, from this device where it has the picture.
@@ -1351,9 +1419,10 @@ export interface ProtocolDraft {
   /**
    * Whether what is typed is saved now, or was already: false when the form
    * refused it and says why in `trouble`, so a step that saves on leaving
-   * knows to stay.
+   * knows to stay. With `leaving`, for a screen that closes whatever it says,
+   * a day that is none does not hold back the rest: the day stays as it was.
    */
-  readonly save: () => Promise<boolean>
+  readonly save: (how?: { readonly leaving: boolean }) => Promise<boolean>
 }
 
 /**
@@ -1407,9 +1476,13 @@ export function useProtocolDraft(record: RecordState): ProtocolDraft {
   // what was typed into them, so they are drawn afresh when that happens.
   const [generation, setGeneration] = useState(0)
 
+  // Which answers changed elsewhere the last save named instead of saving: the
+  // next one means what stands here.
+  const [told, setTold] = useState<readonly string[]>([])
+
   // A change that arrives from elsewhere, the office saving what the site has
   // open, replaces the draft only while nothing here is unsaved. Otherwise
-  // the save that follows collides with it, and the conflict is shown.
+  // the answers changed here go into it when they are saved (#1366).
   const unsaved = formValuesText(draft) !== base.values || performedOn !== base.performedOn
 
   // A new version of the application waits while something here is unsaved.
@@ -1436,20 +1509,64 @@ export function useProtocolDraft(record: RecordState): ProtocolDraft {
     })
   }
 
-  async function save(): Promise<boolean> {
+  async function save({ leaving } = { leaving: false }): Promise<boolean> {
+    const typed = formValuesText(draft)
+
     // Nothing typed, nothing to send: the button stays where it is drawn,
     // and a click on it writes no second copy of the same values.
-    if (!unsaved) {
+    if (typed === base.values && performedOn === base.performedOn) {
       return true
     }
 
-    const values = formValuesText(draft)
-    const problem = formRecordProblem(protocolRegistry, {
-      definitionKey: definition?.key,
-      definitionVersion: definition?.version,
-      status: 'draft',
-      values,
-    })
+    // What the record holds by now: somebody else may have changed it since
+    // this screen took it over.
+    const theirs = valuesOf(record)
+    const before = readFormValues(base.values) ?? {}
+    // Leaving, a day by half is none, wherever it stands.
+    const whole = (answers: FormValues, kept: FormValues) =>
+      leaving && definition ? withWholeDays(definition, answers, kept) : answers
+    const merging = (standing: 'mine' | 'theirs') =>
+      definition
+        ? mergedAnswers(
+            definition,
+            whole(draft, before),
+            whole(before, {}),
+            whole(theirs, {}),
+            standing,
+          )
+        : { values: draft, clashes: [] }
+    const { values: merged, clashes } = merging('mine')
+    const values = formValuesText(merged)
+    const typedDay = leaving && !isCalendarDay(performedOn) ? base.performedOn : performedOn
+    const dayChanged = typedDay !== base.performedOn
+    const theirDay = text(record, 'performedOn')
+    const dayClashes = dayChanged && theirDay !== base.performedOn && theirDay !== typedDay
+    const day = dayChanged ? typedDay : theirDay
+
+    // Nothing to send where the other side saved the same, or a day alone was
+    // typed by half: by what stands on the screen nothing is unsaved then.
+    if (values === saved && !dayChanged) {
+      setBase({ values: typed, performedOn })
+      setTold([])
+      setTrouble(null)
+
+      return true
+    }
+
+    // A day emptied or typed by half the server refuses, and in the outbox
+    // that would hold up everything behind it (#1363).
+    // Leaving, it is one or stays what it was, and is not sent then. The answers
+    // are asked for also where only the day goes: the server looks at the whole
+    // protocol, and an earlier version let half a day stand in them.
+    const problem =
+      !leaving && !isCalendarDay(day)
+        ? noDayOfProtocol
+        : formRecordProblem(protocolRegistry, {
+            definitionKey: definition?.key,
+            definitionVersion: definition?.version,
+            status: 'draft',
+            values,
+          })
 
     if (problem !== null) {
       setTrouble(problem)
@@ -1457,22 +1574,72 @@ export function useProtocolDraft(record: RecordState): ProtocolDraft {
       return false
     }
 
+    // The same answer changed on both sides: said once, and then the person
+    // who saves again decides (#1366).
+    const elsewhere = [
+      ...(dayClashes && definition ? [`${dayLabel(definition)}: ${date(theirDay)}`] : []),
+      ...clashes.map((clash) => clashText(clash, photos)),
+    ]
+
+    if (!leaving && elsewhere.some((each) => !told.includes(each))) {
+      setTold(elsewhere)
+      setTrouble(
+        `Noch nicht gespeichert, denn jemand anders hat inzwischen etwas anderes eingetragen. Noch einmal speichern, und es gilt, was hier steht. Gespeichert ist bisher: ${elsewhere.join('; ')}`,
+      )
+
+      return false
+    }
+
+    // Leaving, nobody is there any more to be asked. What only this side
+    // changed goes ahead by itself: a conflict holds back the whole of a
+    // change, and names only what collided. The rest goes as seen when the
+    // draft began, comes back as a conflict, and both versions stay.
+    const contested = { values: leaving && clashes.length > 0, day: leaving && dayClashes }
+    const agreed = contested.values ? formValuesText(merging('theirs').values) : values
+    const parts = [
+      {
+        changes: {
+          // Not what is unchanged here: somebody else may have changed it meanwhile.
+          ...(agreed !== saved && { values: agreed }),
+          ...(dayChanged && !contested.day && { performedOn: typedDay }),
+        },
+        seen: undefined,
+      },
+      {
+        changes: {
+          ...(contested.values && { values }),
+          ...(contested.day && { performedOn: typedDay }),
+        },
+        seen: {
+          ...(contested.values && { values: base.values }),
+          ...(contested.day && { performedOn: base.performedOn }),
+        },
+      },
+    ].filter(({ changes }) => Object.keys(changes).length > 0)
+
     setTrouble(null)
     setWorking(true)
 
     try {
-      const result = await client.update('form_records', String(record['id']), {
-        values,
-        performedOn,
-      })
+      for (const { changes, seen } of parts) {
+        const result = await client.update(
+          'form_records',
+          String(record['id']),
+          changes,
+          undefined,
+          seen,
+        )
 
-      if (result.outcome === 'refused') {
-        setTrouble(refusalFor(result))
+        if (result.outcome === 'refused') {
+          setTrouble(refusalFor(result))
 
-        return false
+          return false
+        }
       }
 
-      setBase({ values, performedOn })
+      // By what stands on the screen: what the record holds beside it comes in then.
+      setBase({ values: typed, performedOn })
+      setTold([])
 
       return true
     } finally {
@@ -1680,11 +1847,24 @@ export function missingBeforeSigning(
     })),
   }
 
-  // What a field asks of the appliance (#1023) is asked of the one it is signed with.
-  return sealProblems(beforeSigning, valuesOf(record), {
-    seal: false,
-    subject: appliance as Readonly<Record<string, unknown>> | null,
+  // An answer an earlier version let stand, and the server refuses with the signatures on it (#1363).
+  const refused = formRecordProblem(protocolRegistry, {
+    definitionKey: definition.key,
+    definitionVersion: definition.version,
+    status: 'draft',
+    values: record['values'],
   })
+
+  return [
+    // The day goes out with the signature as well, and may stand there by half from before.
+    ...(isCalendarDay(record['performedOn']) ? [] : [noDayOfProtocol]),
+    ...(refused === null ? [] : [refused]),
+    // What a field asks of the appliance (#1023) is asked of the one it is signed with.
+    ...sealProblems(beforeSigning, valuesOf(record), {
+      seal: false,
+      subject: appliance as Readonly<Record<string, unknown>> | null,
+    }),
+  ]
 }
 
 /** The address of a protocol on paper. */

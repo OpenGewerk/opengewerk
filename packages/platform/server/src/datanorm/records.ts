@@ -5,6 +5,7 @@ import {
   type Metal,
   type PriceBase,
 } from '@opengewerk/platform-domain'
+import { isCalendarDay } from '@opengewerk/platform-domain/calendar-day'
 
 /**
  * The records of a DATANORM 4 file (#297), one per line, as the descriptions
@@ -320,11 +321,8 @@ function dayOf(text: string): IsoDate | null {
   const [, day, month, shortYear] = found
   const year = Number(shortYear) >= 80 ? `19${shortYear ?? ''}` : `20${shortYear ?? ''}`
   const iso = `${year}-${month ?? ''}-${day ?? ''}`
-  const parsed = new Date(`${iso}T00:00:00Z`)
 
-  return !Number.isNaN(parsed.getTime()) && parsed.toISOString().startsWith(iso)
-    ? (iso as IsoDate)
-    : null
+  return isCalendarDay(iso) ? iso : null
 }
 
 /**

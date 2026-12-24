@@ -20,6 +20,7 @@ const badRequestCodes = new Set([
   '23505', // unique_violation
   '23514', // check_violation
   '22007', // invalid_datetime_format
+  '22008', // datetime_field_overflow: 2026-02-30, or the year 0
   // A NUL in a text, which PostgreSQL holds in no text (opengewerk#1143).
   '22021', // character_not_in_repertoire, from a text column
   '22P05', // untranslatable_character, from a value of JSON

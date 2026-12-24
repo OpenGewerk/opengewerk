@@ -23,6 +23,7 @@ import {
   measuringConditions,
   type MeasuringConditions,
   type MeasurementField,
+  jsonText,
   measurementUnitSign,
   type RecordState,
   type RuleLimitKind,
@@ -400,7 +401,7 @@ function DraftProtocol({
   // only in a screen that closes. With nothing unsaved it sends nothing.
   useEffect(
     () => () => {
-      void latestSave.current()
+      void latestSave.current({ leaving: true })
     },
     [],
   )
@@ -1244,6 +1245,11 @@ function DefectPhoto({ record, jobId }: { readonly record: RecordState; readonly
   )
 }
 
+/** What a signature stands under: the day and the answers, in whatever order they came. */
+function signedOver(record: RecordState): string {
+  return jsonText([text(record, 'performedOn'), valuesOf(record)])
+}
+
 /**
  * The signatures are given: each one the form has, in its order, the one that
  * fixes the protocol last. A test has the tester's alone; a commissioning
@@ -1280,6 +1286,9 @@ function SigningStep({
     judged === null
       ? appliance === null
       : appliance !== null && sameApplianceFacts(judged, appliance)
+
+  // Nor does it show an answer: one the office changes meanwhile is one nobody here has seen (#1374).
+  const [opened] = useState(() => signedOver(record))
 
   async function sign(event: FormEvent) {
     event.preventDefault()
@@ -1322,6 +1331,14 @@ function SigningStep({
     if (text(record, 'applianceId') !== '' && appliance === null) {
       setTrouble(
         'Das Gerät dieses Protokolls fehlt hier noch. Mit Verbindung holt der Abgleich es, dann lässt sich unterschreiben.',
+      )
+
+      return
+    }
+
+    if (signedOver(record) !== opened) {
+      setTrouble(
+        'Am Protokoll hat sich etwas geändert, seit das Unterschriftsfeld offen ist. Bitte zurück zum Protokoll, es ansehen und dann unterschreiben.',
       )
 
       return
