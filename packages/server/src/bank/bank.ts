@@ -359,10 +359,13 @@ async function numbersIn(
   tx: TenantTransaction,
   texts: readonly string[],
 ): Promise<NumberOfPartner[]> {
-  // Capitals first: of "ß" they make two letters, which `bankProposals` compares as well.
+  // Capitals first, as in `bankProposals`: of "ß" they make two letters. The few other signs
+  // that become a letter from A to Z, "ſ" and "ﬁ" among them, are not taken apart in SQL: a
+  // number with one of them goes to `bankProposals` as it is.
   const signs = texts.map((text) => text.toUpperCase().replaceAll(/[^A-Z0-9]/g, '')).join(' ')
   const isThere = (number: SQL | typeof documents.number | typeof incomingInvoices.number) =>
-    sql`strpos(${signs}, upper(regexp_replace(replace(${number}, 'ß', 'ss'), '[^A-Za-z0-9]', '', 'g'))) > 0`
+    sql`(strpos(${signs}, upper(regexp_replace(replace(${number}, 'ß', 'ss'), '[^A-Za-z0-9]', '', 'g'))) > 0
+         or ${number} ~ '[ıŉſǰẖ-ẚﬀ-ﬆ]')`
   const own = await tx
     .select({ number: sql<string>`${documents.number}`, partner: documents.customerId })
     .from(documents)
