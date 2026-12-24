@@ -16,8 +16,10 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   Rechner liegt nichts vom Betrieb, jede Abfrage geht an den Server, und der Inhaber sieht sie unter „Einstellungen“,
   „Zugriffsprotokoll“. Ist ein Kunde nach einer Löschanfrage gesperrt, liest die Kanzlei seinen Namen nicht mehr, auch
   nicht in der Bank; an einer Eingangsrechnung fehlt dann für alle die Bezeichnung seines Auftrags. Eingeladen wird sie
-  unter „Zugänge“, ein zweiter Faktor ist Pflicht. Einschränkung: Auf einen Zeitraum, etwa ein Geschäftsjahr, lässt sich
-  der Zugang noch nicht begrenzen. Die Migration 0207 bringt drei Tabellen und gibt die Rolle bestehenden Betrieben.
+  unter „Zugänge“, ein zweiter Faktor ist Pflicht. Einschränkungen: Auf einen Zeitraum, etwa ein Geschäftsjahr, lässt
+  sich der Zugang noch nicht begrenzen. Und ein Umsatz der Bank, der weder eine Belegnummer nennt noch zu einer Zahlung
+  passt, steht wie im Kontoauszug da, auch wenn er von einem gesperrten Kunden ist. Die Migration 0207 bringt drei
+  Tabellen und gibt die Rolle bestehenden Betrieben.
 - Metallzuschlag nach der Zuschlagsstaffel eines DATANORM-Katalogs (#798). Viele Artikel von Siemens, Schneider und
   anderen Herstellern tragen ihr Metall nicht als Basis und Gewicht, sondern als Staffel in den Z-Sätzen: für einen
   Metallpreis von bis einen Betrag je Preiseinheit. Bisher zählte die Vorschau sie nur, und diese Artikel bekamen

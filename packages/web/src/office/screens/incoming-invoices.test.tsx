@@ -577,6 +577,22 @@ describe('an invoice of a supplier', () => {
     )
   })
 
+  it('leads to a job the server neither numbers nor names by the word alone (#326)', async () => {
+    serverSays('GET', '/incoming-invoices/i-1', {
+      ...view,
+      positions: view.positions.map((each) => ({
+        ...each,
+        jobNumber: null,
+        jobDesignation: null,
+      })),
+    })
+    shown(<IncomingInvoiceScreen />)
+
+    expect((await screen.findByRole('link', { name: 'Auftrag' })).getAttribute('href')).toBe(
+      '/auftraege/j-1',
+    )
+  })
+
   it('says what is missing on it, and is approved as it was shown', async () => {
     serverSays('POST', '/incoming-invoices/i-1/approval', { id: 'i-1' })
     shown(<IncomingInvoiceScreen />)

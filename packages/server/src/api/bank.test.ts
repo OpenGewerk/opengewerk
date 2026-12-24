@@ -1072,6 +1072,86 @@ describe('what is not to be shown or not booked any more', () => {
     expect(await shown()).toEqual(hidden)
   })
 
+  it('tells whoever does not book of nobody restricted, whose document a transaction names (#326)', async () => {
+    const { id } = await call(
+      'post',
+      '/customers',
+      201,
+      { kind: 'private', name: 'Familie Nummer', ...invoiceable },
+      office,
+    )
+    const numbers = []
+
+    for (const cents of [31_100, 32_200, 33_300, 34_400]) {
+      numbers.push((await issued(String(id), cents)).number)
+    }
+
+    const [open, ignored, booked, others] = numbers
+
+    // Amounts that fit no invoice: only the number says whose they are.
+    await send([
+      { on: '2026-11-20', cents: 1_011, name: 'Ina Nummer', purpose: `Offen ${String(open)}` },
+      { on: '2026-11-20', cents: 1_012, name: 'Ina Nummer', purpose: `Weg ${String(ignored)}` },
+      { on: '2026-11-20', cents: 1_013, name: 'Ina Nummer', purpose: `Konto ${String(booked)}` },
+      { on: '2026-11-20', cents: 1_014, name: 'Lang', purpose: `Statt ${String(others)}` },
+      { on: '2026-11-20', cents: 1_015, name: 'Ida Nummer', purpose: 'Ohne Beleg' },
+    ])
+
+    const rowOf = async (cents: number, who = bookkeeping) =>
+      (await bank('all', who)).transactions.find((each) => each.amountCents === cents)
+    const idOf = async (cents: number) => String((await rowOf(cents))?.id)
+
+    await call('put', `/bank/transactions/${await idOf(1_012)}/ignored`, 204)
+    await call('post', `/bank/transactions/${await idOf(1_013)}/booking`, 204, {
+      account: '1890',
+      text: 'Ohne Rechnung',
+    })
+
+    // Booked as a payment of somebody else, it is theirs, whatever it names.
+    const payment = newId<'payment'>()
+
+    await admin.query(
+      `insert into payments (id, tenant_id, customer_id, amount_cents, received_on, journal)
+         values ($1, $2, $3, 1014, '2026-11-20', 'outside')`,
+      [payment, north.id, lang],
+    )
+    await call('post', `/bank/transactions/${await idOf(1_014)}/links`, 204, {
+      kind: 'payment',
+      ids: [payment],
+    })
+
+    const shown = async (who: string) => {
+      const names = []
+
+      for (const cents of [1_011, 1_012, 1_013, 1_014, 1_015]) {
+        const row = await rowOf(cents, who)
+
+        names.push(row?.purpose === '' ? row.partnerName : [row?.partnerName, row?.purpose])
+      }
+
+      return names
+    }
+    const said = [
+      ['Ina Nummer', `Offen ${String(open)}`],
+      ['Ina Nummer', `Weg ${String(ignored)}`],
+      ['Ina Nummer', `Konto ${String(booked)}`],
+      ['Lang', `Statt ${String(others)}`],
+      ['Ida Nummer', 'Ohne Beleg'],
+    ]
+
+    expect(await shown(adviser)).toEqual(said)
+    await admin.query(
+      `begin; set local app.user_id = 'test';
+       insert into erasure_requests (tenant_id, customer_id, received_on, channel, status, restricted_at, answer_due_on)
+         values ('${north.id}', '${String(id)}', '2026-11-24', 'email', 'restricted', now(), '2026-12-24');
+       commit;`,
+    )
+
+    expect(await shown(adviser)).toEqual([null, null, null, said[3], said[4]])
+    expect(await shown(bookkeeping)).toEqual(said)
+    await admin.query('delete from erasure_requests where customer_id = $1', [id])
+  })
+
   it('names nobody who was deleted in what is proposed as booked already', async () => {
     const { id } = await call(
       'post',

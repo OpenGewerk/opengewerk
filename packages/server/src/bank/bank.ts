@@ -11,6 +11,7 @@ import {
   type Chart,
   type IsoDate,
   mostPaidAtOnce,
+  namesNumber,
   type NumberOfPartner,
   type RecordedOnBank,
   type TenantId,
@@ -276,7 +277,7 @@ export interface BankView {
 const hiddenName = 'gesperrter oder gelöschter Kunde'
 
 /** Whether a customer is restricted or deleted, by the SQL of their id. */
-const isHidden = (id: SQL | typeof journalEntries.customerId) =>
+const isHidden = (id: SQL | typeof journalEntries.customerId | typeof documents.customerId) =>
   sql<boolean>`exists (select 1 from customers c
     where c.id = ${id} and (c.deleted_at is not null or not ${notRestricted(sql`c.id`)}))`
 
@@ -349,12 +350,13 @@ async function linksOf(
  * without umlauts and the digits do.
  *
  * Also of customers whose name is not to be used: the number is one of the
- * business, and only says that their money is booked already.
+ * business, and only says that their money is booked already. Such a one is
+ * `hidden`: beside it the bank does not tell who it is either (#326).
  */
 async function numbersIn(
   tx: TenantTransaction,
   texts: readonly string[],
-): Promise<NumberOfPartner[]> {
+): Promise<(NumberOfPartner & { readonly hidden: boolean })[]> {
   // Capitals first, as in `bankProposals`: of "ß" they make two letters. The few other signs
   // that become a letter from A to Z, "ſ" and "ﬁ" among them, are not taken apart in SQL: a
   // number with one of them goes to `bankProposals` as it is.
@@ -363,7 +365,11 @@ async function numbersIn(
     sql`(strpos(${signs}, upper(regexp_replace(replace(${number}, 'ß', 'ss'), '[^A-Za-z0-9]', '', 'g'))) > 0
          or ${number} ~ '[ıŉſǰẖ-ẚﬀ-ﬆ]')`
   const own = await tx
-    .select({ number: sql<string>`${documents.number}`, partner: documents.customerId })
+    .select({
+      number: sql<string>`${documents.number}`,
+      partner: documents.customerId,
+      hidden: isHidden(documents.customerId),
+    })
     .from(documents)
     .where(and(isNotNull(documents.number), isThere(documents.number)))
   const theirs = await tx
@@ -373,7 +379,7 @@ async function numbersIn(
 
   return [
     ...own.map((each) => ({ ...each, own: true })),
-    ...theirs.map((each) => ({ ...each, own: false })),
+    ...theirs.map((each) => ({ ...each, own: false, hidden: false })),
   ]
 }
 
@@ -677,8 +683,19 @@ export async function bankView(
   const cash =
     chart === null || oldest === undefined ? [] : await cashSince(tx, addDays(oldest, -10))
   const transitAccount = chart === null ? null : accountFor(chart, 'transit', today).number
+  const proposing = chart !== null && oldest !== undefined && rows.some(isToPropose)
+  const everyNumber =
+    proposing || !may.book
+      ? await numbersIn(
+          tx,
+          rows.map((row) => row.purpose),
+        )
+      : []
+  const numbers = everyNumber.map(({ number }) => number)
+  const namesHidden = (purpose: string) =>
+    everyNumber.some(({ number, hidden }) => hidden && namesNumber(purpose, number, numbers))
   const known =
-    chart === null || oldest === undefined || !rows.some(isToPropose)
+    chart === null || oldest === undefined || !proposing
       ? null
       : {
           receivables: (await openItems(tx, today)).invoices.flatMap((each) =>
@@ -697,10 +714,7 @@ export async function bankView(
           ),
           payables: await openPayables(tx),
           recorded: await recordedSince(tx, addDays(oldest, -10), chart, today),
-          everyNumber: await numbersIn(
-            tx,
-            rows.map((row) => row.purpose),
-          ),
+          everyNumber,
           cash,
           rules,
           transitAccount,
@@ -741,10 +755,13 @@ export async function bankView(
       // Whose name is not shown, the bank does not tell either (Art. 18 DSGVO).
       // Their payment reversed, somebody has to book the transaction anew and sees
       // whom it is of; not all of it booked for others then, it may be theirs all the same.
-      // Whoever only reads the bank is not told in between, nor beside a proposal of theirs.
+      // Whoever only reads the bank is not told in between, nor beside a proposal of theirs or
+      // the number of a document of theirs, which the list of documents calls restricted.
       const hidden =
         own.some((each) => each.hidden) ||
-        (wasHidden && (openCents === 0 || !may.book) && Number(ofSomebody) !== row.amountCents) ||
+        (Number(ofSomebody) !== row.amountCents &&
+          ((wasHidden && (openCents === 0 || !may.book)) ||
+            (!may.book && namesHidden(row.purpose)))) ||
         (!may.book &&
           proposals.some((each) => each.kind === 'recorded' && each.recorded.label === hiddenName))
 

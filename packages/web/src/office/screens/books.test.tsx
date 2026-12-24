@@ -422,7 +422,12 @@ describe('the log of what was shown', () => {
           resourceId: null,
           statusCode: 201,
         }),
-        entry({ id: 'l-4', path: '/documents/d-1/payments', resourceType: 'documents' }),
+        entry({
+          id: 'l-4',
+          method: 'HEAD',
+          path: '/documents/d-1/payments',
+          resourceType: 'documents',
+        }),
       ],
       more: false,
     })
@@ -440,11 +445,10 @@ describe('the log of what was shown', () => {
     expect(
       within(screen.getByRole('row', { name: /Rückfragen/ })).getByText('geschrieben'),
     ).toBeTruthy()
-    expect(
-      within(screen.getByRole('row', { name: /Zahlungen einer Rechnung/ }))
-        .getByRole('link')
-        .getAttribute('href'),
-    ).toBe('/belege/d-1')
+    const payments = within(screen.getByRole('row', { name: /Zahlungen einer Rechnung/ }))
+
+    expect(payments.getByRole('link').getAttribute('href')).toBe('/belege/d-1')
+    expect(payments.getByText('gezeigt')).toBeTruthy()
     expect(refused.getByText('Kurt Kanzlei')).toBeTruthy()
     expect(refused.getByText(/06\.11\.2026, 11:30/)).toBeTruthy()
   })
