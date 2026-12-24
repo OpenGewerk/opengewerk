@@ -66,7 +66,7 @@ export class TimeAccountController {
 
     const stretch = stretchOf(from, to)
 
-    return this.database.forTenant(identity, (tx) =>
+    return this.database.readingTenant(identity, (tx) =>
       accountOf(tx, userId, stretch.from, stretch.to, todayInGermany()),
     )
   }
@@ -80,7 +80,7 @@ export class TimeAccountController {
   ) {
     const stretch = stretchOf(from, to)
 
-    return this.database.forTenant(identity, (tx) =>
+    return this.database.readingTenant(identity, (tx) =>
       accountOf(tx, identity.userId, stretch.from, stretch.to, todayInGermany()),
     )
   }

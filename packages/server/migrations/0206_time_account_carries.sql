@@ -15,6 +15,8 @@ CREATE TABLE "time_account_carries" (
 	"person_id" uuid NOT NULL,
 	"through_day" date NOT NULL,
 	"balance_minutes" integer NOT NULL,
+	"worked_minutes" integer DEFAULT 0 NOT NULL,
+	"user_id" text,
 	"entries_until" bigint,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,

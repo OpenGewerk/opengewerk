@@ -2069,8 +2069,9 @@ describe('the hours', () => {
     await of.absent('vacation', '2026-09-01', '2026-11-30')
     await of.worked('2026-10-10 08:00', '2026-10-10 18:00')
     await admin.query(
-      `insert into time_account_carries (tenant_id, person_id, through_day, balance_minutes, entries_until)
-         values ($1, $2, '2026-10-31', 600, 9007199254740991)`,
+      `insert into time_account_carries
+           (tenant_id, person_id, through_day, balance_minutes, worked_minutes, user_id, entries_until)
+         select $1, id, '2026-10-31', 600, 600, user_id, 9007199254740991 from people where id = $2`,
       [of.id, of.person],
     )
     expect((await of.month('2026-10')).person?.balanceMinutes ?? null).toBeNull()
@@ -2123,6 +2124,37 @@ describe('the hours', () => {
 
     expect(rows).toEqual([{ minutes: 0, version: 2 }])
     expect((await of.month('2026-11')).person?.balanceMinutes).toBe(570)
+
+    // Taken back while the file has no access, the hours are there once it has it again.
+    await admin.query(
+      `insert into overtime_payouts (tenant_id, person_id, month, minutes) values ($1, $2, '2026-09-01', 45)`,
+      [of.id, of.person],
+    )
+
+    const { rows: files } = await admin.query<{ user_id: string }>(
+      'select user_id from people where id = $1',
+      [of.person],
+    )
+
+    await admin.query('update people set user_id = null where id = $1', [of.person])
+    // Nothing is paid out without one, whatever month it is.
+    for (const month of ['2026-10', '2026-11']) {
+      await of.call('put', `/payroll/months/${month}/people/${of.person}/payout`, 422, {
+        minutes: month === '2026-11' ? 90 : 10,
+        seen: month === '2026-11' ? 1 : 2,
+        exportedAt: null,
+      })
+    }
+    await of.call('put', `/payroll/months/2026-09/people/${of.person}/payout`, 204, {
+      minutes: 0,
+      seen: 1,
+      exportedAt: null,
+    })
+    await admin.query('update people set user_id = $2 where id = $1', [
+      of.person,
+      files[0]?.user_id,
+    ])
+    expect((await of.month('2026-11')).person?.balanceMinutes).toBe(615)
   })
 
   it('are not paid out of a month the payroll hears nothing of any more', async () => {

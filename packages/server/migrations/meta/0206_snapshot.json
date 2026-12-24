@@ -23678,6 +23678,19 @@
           "primaryKey": false,
           "notNull": true
         },
+        "worked_minutes": {
+          "name": "worked_minutes",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "user_id": {
+          "name": "user_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "entries_until": {
           "name": "entries_until",
           "type": "bigint",

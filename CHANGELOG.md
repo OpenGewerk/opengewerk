@@ -497,8 +497,10 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   Das vereinbarte Soll blieb stehen, und ohne den Eintrag galt der Tag als nicht gearbeitet: acht Stunden je
   Krankheitstag, bei einem ganzen Jahr alle Stunden. Jetzt hält OpenGewerk vor dem Löschen fest, wo jedes Zeitkonto
   des Betriebs steht, und zählt von dort weiter. Weil das für alle am selben Tag geschieht, ist nicht zu sehen, wer
-  krank war. Die Tage davor zählen danach nicht mehr einzeln; eine spät nachgetragene oder berichtigte Arbeitszeit
-  zählt trotzdem. Auf einer Instanz, die schon gelöscht hat, bleibt der Stand, wie er ist. Aus einem Monat davor
+  krank war. Danach, und wo Krankheiten oder Jahre von selbst gelöscht werden, geht der Stand mit jedem neuen Monat
+  weiter, auch ohne eine Löschung: Sonst verriete der Zeitpunkt, dass vor einem Jahr jemand krank war. Verliert eine
+  Akte zwischendurch ihren Zugang, stimmt ihr Konto wieder, sobald sie ihn zurückhat. Die Tage davor zählen nicht mehr
+  einzeln; eine spät nachgetragene oder berichtigte Arbeitszeit zählt trotzdem. Auf einer Instanz, die schon gelöscht hat, bleibt der Stand, wie er ist. Aus einem Monat davor
   lassen sich keine Überstunden mehr auszahlen, aus jedem späteren schon; eine Auszahlung, die dort noch steht, lässt
   sich zurücknehmen, und die Stunden kommen aufs Zeitkonto zurück. Die Migration 0206 bringt die Tabelle
   `time_account_carries`.

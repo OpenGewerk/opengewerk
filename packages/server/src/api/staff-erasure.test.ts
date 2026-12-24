@@ -19,8 +19,9 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
 import { applicationDatabaseUrl, connect, resetToMigrated } from '../database/test-database.js'
 import { runDeadlinesOf } from '../deadlines/engine.js'
-import { ErasureBusy } from '../privacy/erasure.js'
+import { carryWithTheMonth, ErasureBusy } from '../privacy/erasure.js'
 import { dueStaffYears, holdStaffYear, staffYearKey } from '../privacy/staff-erasure.js'
+import { carryAccounts } from '../time-account/time-account.js'
 import { ApiModule } from './api.module.js'
 import { type HeldQuery, holdQuery, waitingFor } from './test-hold.js'
 import { testIdentities as identities } from './test-identity.js'
@@ -2643,6 +2644,237 @@ describe('the time account of somebody records go of (#1329)', () => {
     }
 
     expect((await standing('kurt')).balanceMinutes).toBe(before.balanceMinutes + 240)
+  })
+
+  /**
+   * A file agreed to work an hour a day since long before, with ten hours recorded and
+   * a sickness of one day in each of the months asked for, and what deletes one of
+   * them as the deletion of its month does.
+   */
+  async function sickIn(months: readonly string[]) {
+    const [file, other] = [newId<'person'>(), newId<'person'>()]
+
+    await admin.query(
+      `begin; set local app.user_id = 'lena';
+       insert into people (id, tenant_id, name, user_id) values
+         ('${file}', '${north}', 'Anna Eins', 'kurt'), ('${other}', '${north}', 'Bodo Zwei', null);
+       insert into working_times (tenant_id, person_id, valid_from, monday_minutes, tuesday_minutes,
+           wednesday_minutes, thursday_minutes, friday_minutes, saturday_minutes, sunday_minutes)
+         select '${north}', id, '2025-06-01', 60, 60, 60, 60, 60, 60, 60
+           from people where id in ('${file}', '${other}');
+       insert into absences (tenant_id, person_id, kind, state, first_day, last_day)
+         select '${north}', '${file}', 'sickness', 'approved', (month || '-03')::date, (month || '-03')::date
+           from unnest('{${months.join(',')}}'::text[]) as month;
+       set local app.user_id = 'kurt';
+       insert into time_entries (tenant_id, user_id, kind, started_at, ended_at)
+         select '${north}', 'kurt', 'work', (month || '-10 07:00+01')::timestamptz, (month || '-10 17:00+01')::timestamptz
+           from unnest('{${months.join(',')}}'::text[]) as month;
+       commit;`,
+    )
+
+    return {
+      file,
+      other,
+      /** Whom the file signs in with, or nobody. */
+      signsInAs: (userId: string | null) =>
+        admin.query('update people set user_id = $2 where id = $1', [file, userId]),
+      goes: async (on: IsoDate, month: string) => {
+        await database.forTenant({ tenantId: north, userId: 'lena' }, (tx) =>
+          carryAccounts(tx, north, on, 'wait', [file]),
+        )
+        await admin.query(
+          `begin; set local session_replication_role = replica;
+           delete from absences where person_id = '${file}' and first_day = '${month}-03'; commit;`,
+        )
+      },
+    }
+  }
+
+  it('stands as before after each of two deletions in different months', async () => {
+    const of = await sickIn(['2025-10', '2025-11'])
+    const before = await standing('kurt')
+
+    await of.goes('2026-10-12' as IsoDate, '2025-10')
+    expect(await standing('kurt')).toMatchObject({
+      balanceMinutes: before.balanceMinutes,
+      carriedThrough: '2025-10-31',
+    })
+    await of.goes('2026-11-12' as IsoDate, '2025-11')
+    expect(await standing('kurt')).toMatchObject({
+      balanceMinutes: before.balanceMinutes,
+      carriedThrough: '2025-11-30',
+    })
+  })
+
+  it('stands as before where the file had no access while it was summed up again', async () => {
+    const of = await sickIn(['2025-09', '2025-10', '2025-11'])
+    const before = await standing('kurt')
+
+    await of.goes('2026-10-12' as IsoDate, '2025-10')
+    // What went with its year is in the sum alone, and stays there.
+    await admin.query(
+      `begin; set local session_replication_role = replica;
+       delete from time_entries where user_id = 'kurt' and started_at < '2025-10-01'; commit;`,
+    )
+    await of.signsInAs(null)
+    // On to the end of November, whose ten hours come into the sum without the access.
+    await of.goes('2026-11-12' as IsoDate, '2025-11')
+    await of.signsInAs('kurt')
+    expect((await standing('kurt')).balanceMinutes).toBe(before.balanceMinutes)
+  })
+
+  it('stands as before where the access came after the sum, and a year went in the same month', async () => {
+    const of = await sickIn(['2025-10'])
+    const before = await standing('kurt')
+
+    await of.signsInAs(null)
+    await of.goes('2026-10-12' as IsoDate, '2025-10')
+    await of.signsInAs('kurt')
+    expect((await standing('kurt')).balanceMinutes).toBe(before.balanceMinutes)
+
+    // The records of time go, as with their year.
+    await database.forTenant({ tenantId: north, userId: 'lena' }, (tx) =>
+      carryAccounts(tx, north, '2026-10-12' as IsoDate, 'wait', [of.file]),
+    )
+    await admin.query(
+      `begin; set local session_replication_role = replica;
+       delete from time_entries where tenant_id = '${north}' and user_id = 'kurt'; commit;`,
+    )
+    expect((await standing('kurt')).balanceMinutes).toBe(before.balanceMinutes)
+  })
+
+  it('counts the time of whoever the file signs in with now, not of the access it had by mistake', async () => {
+    const of = await sickIn(['2025-10'])
+
+    await admin.query(
+      `begin; set local app.user_id = 'lena';
+       insert into time_entries (tenant_id, user_id, kind, started_at, ended_at)
+         values ('${north}', 'lena', 'work', '2025-10-14 08:00+02', '2025-10-14 11:00+02'); commit;`,
+    )
+
+    const right = await standing('kurt')
+
+    await of.signsInAs('lena')
+
+    const wrong = await standing('lena')
+
+    expect(wrong.balanceMinutes).toBe(right.balanceMinutes - 600 + 180)
+    await of.goes('2026-10-12' as IsoDate, '2025-10')
+    expect((await standing('lena')).balanceMinutes).toBe(wrong.balanceMinutes)
+    await of.signsInAs('kurt')
+    expect((await standing('kurt')).balanceMinutes).toBe(right.balanceMinutes)
+  })
+
+  it('is no sum any more where somebody came back after the day it was summed up to', async () => {
+    const of = await sickIn(['2025-10'])
+
+    await of.goes('2026-10-12' as IsoDate, '2025-10')
+    await admin.query('update people set joined_on = $2 where id = $1', [of.file, '2025-11-05'])
+
+    const back = await standing('kurt')
+
+    expect(back.carriedThrough).toBeNull()
+    await admin.query('delete from time_account_carries')
+    expect((await standing('kurt')).balanceMinutes).toBe(back.balanceMinutes)
+  })
+
+  it('is summed up with every new month where records of the staff go by themselves or went before', async () => {
+    const of = await sickIn(['2025-10'])
+    const throughOf = async () => (await carries()).map((each) => each.through)
+    const passOn = (on: string) => runDeadlinesOf({ database }, north, new Date(`${on}T01:00:00Z`))
+
+    // Where nothing of the staff is ever deleted, the account stays counted day by day.
+    await passOn('2026-10-02')
+    expect(await throughOf()).toEqual([])
+    // Leads that go by themselves are nobody of the staff.
+    await byItself('prospect')
+    await passOn('2026-10-02')
+    expect(await throughOf()).toEqual([])
+    await byItself('sickness')
+    await passOn('2026-10-02')
+    expect(await throughOf()).toEqual(['2025-10-31', '2025-10-31'])
+
+    // A file entered in the month waits for the next one: what was agreed may still be put right.
+    const late = newId<'person'>()
+
+    await admin.query(
+      `begin; set local app.user_id = 'lena';
+       insert into people (id, tenant_id, name) values ('${late}', '${north}', 'Cora Drei');
+       insert into working_times (tenant_id, person_id, valid_from, monday_minutes)
+         values ('${north}', '${late}', '2025-06-01', 480); commit;`,
+    )
+    await passOn('2026-10-20')
+    expect(await throughOf()).toHaveLength(2)
+
+    // Deleted by hand from then on, it goes on with every month all the same.
+    await admin.query('delete from erasure_automations')
+    await passOn('2026-11-01')
+    expect(await throughOf()).toEqual(['2025-11-30', '2025-11-30', '2025-11-30'])
+    expect((await carries()).map((each) => each.person_id).toSorted()).toEqual(
+      [of.file, of.other, late].toSorted(),
+    )
+  })
+
+  it('waits for the next pass with the new month while something of the payroll is under way', async () => {
+    await sickIn(['2025-10'])
+    await byItself('staff_year')
+    await ownTransaction(async (client) => {
+      await client.query(`select pg_advisory_xact_lock(hashtextextended('payroll:${north}', 0))`)
+      expect(await carryWithTheMonth(database, north, new Date('2026-10-02T01:00:00Z'))).toBe(false)
+    })
+    await ownTransaction(async (client) => {
+      await client.query(`select id from people where tenant_id = '${north}' for update`)
+      expect(await carryWithTheMonth(database, north, new Date('2026-10-02T01:00:00Z'))).toBe(false)
+    })
+    expect(await carries()).toEqual([])
+    expect(await carryWithTheMonth(database, north, new Date('2026-10-02T01:00:00Z'))).toBe(true)
+    // Once for the month.
+    expect(await carryWithTheMonth(database, north, new Date('2026-10-02T01:01:00Z'))).toBe(false)
+  })
+
+  it('is read as of one moment, also while a sickness goes', async () => {
+    const of = await sickIn(['2025-10'])
+    const before = await standing('kurt')
+    // It found nothing summed up, and asks for the absences next.
+    const stopped = holdQuery((statement) => /from "absences"/i.test(statement))
+    const read = standing('kurt')
+
+    await stopped.reached
+    await of.goes('2026-10-12' as IsoDate, '2025-10')
+    stopped.release()
+    expect(await read).toMatchObject({
+      balanceMinutes: before.balanceMinutes,
+      carriedThrough: null,
+    })
+    expect(await standing('kurt')).toMatchObject({
+      balanceMinutes: before.balanceMinutes,
+      carriedThrough: '2025-10-31',
+    })
+  })
+
+  it('says that the year changed where its file lost the access while it went', async () => {
+    const dennis = await kraft()
+
+    await pass()
+    await ownTransaction(async (client) => {
+      await client.query(
+        `select set_config('app.user_id', 'lena', true); update people set user_id = null where id = '${dennis.person}'`,
+      )
+
+      const asked = erase('staff_year', [staffYearKey(dennis.person, oldYear)]).then(
+        (answer) => answer,
+      )
+
+      // It read the file with its access, and waits for the counter this holds.
+      await waitingFor(admin, client, asked)
+      await client.query('commit')
+
+      const answer = await asked
+
+      expect(answer.status).toBe(409)
+      expect(refusal(answer)).toContain('hat sich während des Löschens geändert')
+    })
+    expect(await count('select count(*) as n from erasures')).toBe(0)
   })
 
   it('tells nothing of a day summed up, so that none is seen to lack a sickness', async () => {

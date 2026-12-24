@@ -1456,25 +1456,23 @@ export async function setPayout(
     )
   const months = [days.from, ...paid.map((each) => each.month)].toSorted()
   const until = addDays(firstDay(monthAfter((months.at(-1) ?? days.from).slice(0, 7))), -1)
-  const account =
-    person.userId === null
-      ? null
-      : await accountOfFile(
-          tx,
-          {
-            id: person.id,
-            joinedOn: person.joinedOn as IsoDate | null,
-            leftOn: person.leftOn as IsoDate | null,
-          },
-          person.userId,
-          days.from,
-          until,
-          today,
-        )
+  const account = await accountOfFile(
+    tx,
+    {
+      id: person.id,
+      joinedOn: person.joinedOn as IsoDate | null,
+      leftOn: person.leftOn as IsoDate | null,
+    },
+    person.userId,
+    days.from,
+    until,
+    today,
+  )
 
   // Summed up past the month, the account cannot say what is left of it. What was
-  // paid out of it can only be taken back, and goes back on top of the sum.
-  if (account !== null && account.carriedThrough !== null && account.carriedThrough >= days.to) {
+  // paid out of it can only be taken back, and goes back on top of the sum: also
+  // while the file has no access, which it may get again.
+  if (account.carriedThrough !== null && account.carriedThrough >= days.to) {
     if (minutes !== 0 || kept === undefined || kept.minutes === 0) {
       throw new PayrollRefused(
         `Das Zeitkonto ist bis zum ${germanDay(account.carriedThrough)} zusammengefasst. Ausgezahlt wird aus einem späteren Monat.`,
@@ -1496,8 +1494,8 @@ export async function setPayout(
     const end = addDays(firstDay(monthAfter(each.slice(0, 7))), -1)
 
     return (
-      (account?.balanceBeforeMinutes ?? 0) +
-      balanceOf((account?.days ?? []).filter((day) => day.on <= end)).balanceMinutes -
+      account.balanceBeforeMinutes +
+      balanceOf(account.days.filter((day) => day.on <= end)).balanceMinutes -
       paid
         .filter((other) => other.month > days.from && other.month <= each)
         .reduce((sum, other) => sum + other.minutes, 0)

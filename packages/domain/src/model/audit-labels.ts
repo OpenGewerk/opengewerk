@@ -961,6 +961,8 @@ export const auditTables: Readonly<Record<string, AuditTableWords>> = {
       through_day: 'Bis',
       entries_until: 'Letzter Eintrag darin',
       balance_minutes: 'Stand in Minuten',
+      worked_minutes: 'Davon Arbeitszeit in Minuten',
+      user_id: 'Zugang',
     },
   },
   payroll_exports: {

@@ -12,6 +12,7 @@ import {
   foreignKey,
   integer,
   pgTable,
+  text,
   unique,
   uniqueIndex,
 } from 'drizzle-orm/pg-core'
@@ -33,11 +34,16 @@ export const timeAccountCarries = pgTable(
     personId: reference<'person'>('person_id').notNull(),
     throughDay: date('through_day').notNull(),
     balanceMinutes: integer('balance_minutes').notNull(),
+    /** What was worked in it, and by which account to sign in: the file may get another one, or lose it. */
+    workedMinutes: integer('worked_minutes').default(0).notNull(),
+    userId: text('user_id'),
     /**
      * The change number of the youngest record of time in the sum: what has a
      * higher one was saved after it and counts on top. The number is given
      * out under the counter of the business, in the order of saving, which
-     * the moment a record was written is not.
+     * the moment a record was written is not. It stays the one of the record
+     * for good, since none is ever changed (0036): a migration that writes
+     * them all the same gives them new ones, and has to sum up again.
      */
     entriesUntil: bigint('entries_until', { mode: 'number' }),
     ...timestamps,
