@@ -9,7 +9,7 @@ import {
   Query,
   UnprocessableEntityException,
 } from '@nestjs/common'
-import type { CustomerId, DocumentId } from '@opengewerk/domain'
+import { type CustomerId, type DocumentId, isAllowed } from '@opengewerk/domain'
 import { Database, isUuid, pick } from '@opengewerk/platform-server'
 
 import {
@@ -25,6 +25,7 @@ import {
   repayClaim,
   setOffClaim,
   setOffCredit,
+  withoutRestrictedNames,
 } from '../payments/payments.js'
 import { todayInGermany } from '../today.js'
 import { RequiresPermission } from './authorization.js'
@@ -134,9 +135,11 @@ export class OpenPaymentsController {
       throw new NotFoundException()
     }
 
-    return this.database.forTenant(identity, (tx) =>
-      paymentsOfCustomer(tx, customerId as CustomerId),
-    )
+    return this.database.forTenant(identity, async (tx) => {
+      const rows = await paymentsOfCustomer(tx, customerId as CustomerId)
+
+      return isAllowed(identity, 'payment.write') ? rows : withoutRestrictedNames(rows)
+    })
   }
 
   /** The open items, of the business or of one customer. */
@@ -151,9 +154,17 @@ export class OpenPaymentsController {
     }
 
     // One state of the database for invoices, credits and claims (#1318).
-    return this.database.readingTenant(identity, (tx) =>
-      openItems(tx, todayInGermany(), customerId as CustomerId | undefined),
-    )
+    return this.database.readingTenant(identity, async (tx) => {
+      const items = await openItems(tx, todayInGermany(), customerId as CustomerId | undefined)
+
+      return isAllowed(identity, 'payment.write')
+        ? items
+        : {
+            ...items,
+            credits: withoutRestrictedNames(items.credits),
+            claims: withoutRestrictedNames(items.claims),
+          }
+    })
   }
 
   @Post()

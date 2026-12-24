@@ -36,6 +36,7 @@ interface Entry {
   readonly kind: string
   readonly text: string
   readonly customerId: string | null
+  readonly customerName: string | null
   readonly reverses: string | null
   readonly reversedBy: { year: number; number: number } | null
   readonly lines: readonly {
@@ -187,7 +188,11 @@ describe('the journal', () => {
         .set('x-test-identity', owner)
         .send({ ...opening('2025-12-01', 4_200), text: 'Anzahlung Familie Berg', ...body })
     const shown = async () =>
-      (await month(2025, 12)).entries.map((entry) => [entry.kind, entry.customerId])
+      (await month(2025, 12)).entries.map((entry) => [
+        entry.kind,
+        entry.customerId,
+        entry.customerName,
+      ])
 
     const restricted = await customerOf(north.id)
 
@@ -224,18 +229,18 @@ describe('the journal', () => {
       .send({ bookedOn: '2025-12-02' })
       .expect(201)
     expect(await shown()).toEqual([
-      ['opening', customerId],
-      ['opening', null],
-      ['reversal', null],
+      ['opening', customerId, 'Familie Berg'],
+      ['opening', null, null],
+      ['reversal', null, null],
     ])
 
     // Marked deleted he goes from the journal, and restricted on a request for
     // deletion just the same: nobody can tell one from the other there.
     await admin.query('update customers set deleted_at = now() where id = $1', [customerId])
     expect(await shown()).toEqual([
-      ['opening', null],
-      ['opening', null],
-      ['reversal', null],
+      ['opening', null, null],
+      ['opening', null, null],
+      ['reversal', null, null],
     ])
     await admin.query('update customers set deleted_at = null where id = $1', [customerId])
 
@@ -258,9 +263,9 @@ describe('the journal', () => {
     }
 
     expect(await shown()).toEqual([
-      ['opening', null],
-      ['opening', null],
-      ['reversal', null],
+      ['opening', null, null],
+      ['opening', null, null],
+      ['reversal', null, null],
     ])
     expect((await book({ customerId }).expect(409)).body.message).toBe(
       'Diesen Kunden gibt es nicht.',

@@ -123,7 +123,7 @@ describe('the gate of this application', () => {
 
     expect(
       screen.getByText(
-        'Für die Rollen Inhaber und Buchhaltung ist der zweite Faktor Pflicht, für alle anderen empfohlen. Nach dem Passwort folgt dann der Code aus der App; ein Passkey zählt selbst als zweiter Faktor.',
+        'Für die Rollen Inhaber, Buchhaltung und Steuerberater ist der zweite Faktor Pflicht, für alle anderen empfohlen. Nach dem Passwort folgt dann der Code aus der App; ein Passkey zählt selbst als zweiter Faktor.',
       ),
     ).toBeTruthy()
   })
@@ -178,7 +178,7 @@ describe('the gate of this application', () => {
 
     expect(
       screen.getByText(
-        'Für die Rollen Inhaber und Buchhaltung ist ein zweiter Faktor Pflicht. Richten Sie ihn mit einer Authenticator-App auf dem Telefon ein.',
+        'Für die Rollen Inhaber, Buchhaltung und Steuerberater ist ein zweiter Faktor Pflicht. Richten Sie ihn mit einer Authenticator-App auf dem Telefon ein.',
       ),
     ).toBeTruthy()
   })
@@ -365,6 +365,7 @@ describe('what each entry hands to the foundation', () => {
       'zugaenge',
       'datenschutz',
       'protokoll',
+      'zugriffe',
     ])
     expect(application.ownTenant).toBeUndefined()
     // A further business is made by an owner, on the card under "Konto".

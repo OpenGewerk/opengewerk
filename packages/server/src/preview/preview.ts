@@ -9,6 +9,7 @@ import {
   admitPreviewUser,
   dateDunningSamples,
   dateSampleYears,
+  plantInquiry,
   preparePreviewDatabase,
   previewDatabaseUrl,
   previewIdentity,
@@ -69,6 +70,7 @@ async function start(): Promise<void> {
   try {
     await plantSampleData(address, today())
     await dateSampleYears(admin, tenant.id)
+    await plantInquiry(admin, tenant.id)
     await dateDunningSamples(admin, tenant.id, dunningSampleSubject)
   } finally {
     await admin.end()

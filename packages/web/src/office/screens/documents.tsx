@@ -52,7 +52,7 @@ import type { ReactNode } from 'react'
 import { DocumentState } from '../../app/document-state.js'
 import { documentKindLabel, documentKindOf, documentStatusOf } from '../../app/labels.js'
 import { DeleteDraft } from '../../app/delete-draft.js'
-import { useMay } from '../../app/queries.js'
+import { useBooksOnly, useMay } from '../../app/queries.js'
 import { usePeople } from '../../app/tasks.js'
 import { useReportFieldLines } from '../../app/report-fields.js'
 import {
@@ -74,6 +74,7 @@ import {
   useSignature,
   WorkDoneCard,
 } from './document-cards.js'
+import { BookDocumentScreen } from './books.js'
 import { QuoteContractCard } from './contract-card.js'
 import { CorrectionCard } from './correction-card.js'
 import { OfferDeclineCard, useOfferDecline } from './offer-decline.js'
@@ -89,6 +90,7 @@ import { PaymentsCard } from './document-payments.js'
 import { CancelPanel, IssuePanel, reasonOf } from './document-steps.js'
 import { RecurringNotice, RenewPanel } from './recurring-notice.js'
 import { claimableTransitions } from './taxes.js'
+import { InquiryPanel } from './inquiries.js'
 
 /** Oldest first, the order the chain was written in. The id breaks a tie. */
 function byDate(left: RecordState, right: RecordState): number {
@@ -481,6 +483,12 @@ const chainIcons: Readonly<Record<DocumentStatus, LucideIcon>> = {
 export function DocumentScreen() {
   const { documentId } = useParams({ strict: false }) as { documentId?: string }
   const document = useRecord('documents', documentId)
+  const booksOnly = useBooksOnly()
+
+  if (booksOnly) {
+    // Keyed as below: what went wrong with one is not said of the next.
+    return <BookDocumentScreen key={documentId} />
+  }
 
   if (!document || !documentId) {
     return (
@@ -1126,6 +1134,9 @@ function DocumentView({ document }: { readonly document: RecordState }) {
       ) : null}
 
       {body}
+      {maybeText(document, 'number') !== null && isInvoice(kind) ? (
+        <InquiryPanel subject="document" id={documentId} quiet />
+      ) : null}
     </Screen>
   )
 }

@@ -12,10 +12,16 @@ import {
   type TenantId,
 } from '@opengewerk/domain'
 import type { TenantTransaction } from '@opengewerk/platform-server'
-import { and, asc, eq, gte, inArray, isNotNull, lt, sql } from 'drizzle-orm'
+import { and, asc, eq, gte, inArray, lt, sql } from 'drizzle-orm'
 
 import { inTheLists } from '../privacy/customer-erasure.js'
-import { journalEntries, journalLines, journalPeriods, ownAccounts } from './schema/index.js'
+import {
+  customers,
+  journalEntries,
+  journalLines,
+  journalPeriods,
+  ownAccounts,
+} from './schema/index.js'
 
 /**
  * The numbers of the own accounts of the business in its chart, held until
@@ -279,19 +285,16 @@ export async function bookingsOf(
 export async function namedCustomersOf(
   tx: TenantTransaction,
   period: JournalPeriod,
-): Promise<Map<string, string>> {
+): Promise<Map<string, { readonly id: string; readonly name: string }>> {
   const rows = await tx
-    .select({ id: journalEntries.id, customerId: journalEntries.customerId })
+    .select({ id: journalEntries.id, customerId: customers.id, name: customers.name })
     .from(journalEntries)
-    .where(
-      and(
-        bookedIn(period),
-        isNotNull(journalEntries.customerId),
-        inTheLists(sql`${journalEntries.customerId}`),
-      ),
-    )
+    .innerJoin(customers, eq(customers.id, journalEntries.customerId))
+    .where(and(bookedIn(period), inTheLists(sql`${journalEntries.customerId}`)))
 
-  return new Map(rows.map((row) => [row.id as string, row.customerId as string]))
+  return new Map(
+    rows.map((row) => [row.id as string, { id: row.customerId as string, name: row.name }]),
+  )
 }
 
 /**

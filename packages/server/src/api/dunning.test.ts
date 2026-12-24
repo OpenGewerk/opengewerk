@@ -684,6 +684,47 @@ describe('the Mahnwesen (#328)', () => {
     expect((second.body as { message: string }).message).toMatch(/schon den Entwurf/u)
   })
 
+  it('shows the tax adviser a reminder once it is out, and not its draft (#326)', async () => {
+    const west = await business('Elektro Westpfalz GmbH')
+
+    on('2026-09-05')
+
+    const someone = await customer(west)
+    const overdue = await invoice(west, someone)
+
+    on('2026-09-25')
+
+    const { id } = (
+      await http()
+        .post('/dunning/notices')
+        .set('x-test-identity', west.office)
+        .send({ invoiceIds: [overdue.id] })
+        .expect(201)
+    ).body as { id: string }
+    const read = (role: 'office' | 'bookkeeping' | 'tax_adviser') =>
+      http().get(`/dunning/notices/${id}`).set('x-test-identity', as(west.id, role))
+
+    await read('tax_adviser').expect(404)
+    await read('bookkeeping').expect(200)
+    await read('office').expect(200)
+    await http()
+      .post(`/documents/${id}/issue`)
+      .set('x-test-identity', west.office)
+      .send({})
+      .expect(201)
+    await read('tax_adviser').expect(200)
+
+    // Its text may name the customer, who is restricted since.
+    await admin.query(
+      `begin; set local app.user_id = 'test';
+       insert into erasure_requests (tenant_id, customer_id, received_on, channel, status, restricted_at, answer_due_on)
+         values ('${west.id}', '${someone}', '2026-09-25', 'email', 'restricted', now(), '2026-10-25');
+       commit;`,
+    )
+    await read('tax_adviser').expect(404)
+    await read('office').expect(200)
+  })
+
   it('asks a consumer for the fee only once the default began', async () => {
     const south = await business('Elektro Südpfalz GmbH')
     const someone = await customer(south, false)

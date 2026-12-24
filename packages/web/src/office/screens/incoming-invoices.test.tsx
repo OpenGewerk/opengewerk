@@ -1,3 +1,4 @@
+import { roles } from '@opengewerk/domain'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -559,6 +560,39 @@ describe('entering an invoice', () => {
 })
 
 describe('an invoice of a supplier', () => {
+  it('names the job of a position to everybody, and leads there whoever has the jobs (#326)', async () => {
+    const job = 'A-2026-0042 Zählerschrank'
+
+    signedInAs(roles.tax_adviser.permissions)
+
+    const { unmount } = shown(<IncomingInvoiceScreen />)
+
+    expect(await screen.findAllByText(job)).not.toHaveLength(0)
+    expect(screen.queryByRole('link', { name: job })).toBeNull()
+    unmount()
+    signedInAs(roles.bookkeeping.permissions)
+    shown(<IncomingInvoiceScreen />)
+    expect((await screen.findByRole('link', { name: job })).getAttribute('href')).toBe(
+      '/auftraege/j-1',
+    )
+  })
+
+  it('leads to a job the server neither numbers nor names by the word alone (#326)', async () => {
+    serverSays('GET', '/incoming-invoices/i-1', {
+      ...view,
+      positions: view.positions.map((each) => ({
+        ...each,
+        jobNumber: null,
+        jobDesignation: null,
+      })),
+    })
+    shown(<IncomingInvoiceScreen />)
+
+    expect((await screen.findByRole('link', { name: 'Auftrag' })).getAttribute('href')).toBe(
+      '/auftraege/j-1',
+    )
+  })
+
   it('says what is missing on it, and is approved as it was shown', async () => {
     serverSays('POST', '/incoming-invoices/i-1/approval', { id: 'i-1' })
     shown(<IncomingInvoiceScreen />)

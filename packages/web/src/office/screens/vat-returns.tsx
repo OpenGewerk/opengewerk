@@ -34,6 +34,7 @@ import {
 } from '../../session/vat-returns.js'
 import { Fact, Facts } from '../layout.js'
 import { ReportPreview } from '../report-preview.js'
+import { SettingsLink } from '../settings-link.js'
 import { sentenceOf } from './received-invoices.js'
 
 /**
@@ -43,7 +44,8 @@ import { sentenceOf } from './received-invoices.js'
  * "Umsatzsteuer-Voranmeldung, Abgabe vermerken" of the canvas.
  */
 
-const unseen = 'Die Umsatzsteuer kommt aus dem Journal. Sehen können sie Inhaber und Buchhaltung.'
+const unseen =
+  'Die Umsatzsteuer kommt aus dem Journal. Sehen können sie Inhaber, Buchhaltung und Steuerberater.'
 const unreached =
   'Die Umsatzsteuer wird auf dem Server gerechnet und lässt sich ohne Verbindung nicht anzeigen.'
 const noChart =
@@ -134,9 +136,9 @@ export function VatReturnsScreen() {
       ) : list.data.periods.length === 0 ? (
         <Empty>
           {`Für ${String(year)} gibt es hier keine Voranmeldung. Ob der Betrieb jeden Monat oder jedes Quartal voranmeldet, steht unter `}
-          <Link to="/einstellungen/steuern" className="text-copper-text underline">
+          <SettingsLink to="/einstellungen/steuern" className="text-copper-text underline">
             Einstellungen, Steuern
-          </Link>
+          </SettingsLink>
           .
         </Empty>
       ) : (

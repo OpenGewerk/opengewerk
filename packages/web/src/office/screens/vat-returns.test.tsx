@@ -1,3 +1,4 @@
+import { roles } from '@opengewerk/domain'
 import { focusManager, QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -258,6 +259,7 @@ describe('the VAT returns of a year', () => {
   })
 
   it('lead to the setting where the business has none, and to another year', async () => {
+    signedInAs(roles.bookkeeping.permissions)
     serverSays('GET', '/vat-returns?year=2025', { year: 2025, chart: 'skr03', periods: [] })
     shown(<VatReturnsScreen />)
     await userEvent.setup().click(await screen.findByRole('button', { name: '2025' }))
@@ -278,7 +280,9 @@ describe('the VAT returns of a year', () => {
       </>,
       client,
     )
-    expect(await screen.findByText(/Sehen können sie Inhaber und Buchhaltung/)).toBeTruthy()
+    expect(
+      await screen.findByText(/Sehen können sie Inhaber, Buchhaltung und Steuerberater/),
+    ).toBeTruthy()
     // The sentence stands before the rights came in. Once they did, the screen has them as
     // well, and whatever they let ask has asked by the time every query rests.
     expect(await screen.findByText('Rechte da')).toBeTruthy()
@@ -304,7 +308,9 @@ describe('the VAT returns of a year', () => {
     await act(() =>
       client.invalidateQueries({ predicate: ({ queryKey }) => queryKey[0] !== 'vat-returns' }),
     )
-    expect(await screen.findByText(/Sehen können sie Inhaber und Buchhaltung/)).toBeTruthy()
+    expect(
+      await screen.findByText(/Sehen können sie Inhaber, Buchhaltung und Steuerberater/),
+    ).toBeTruthy()
     expect(screen.queryByRole('table')).toBeNull()
   })
 })
@@ -721,6 +727,20 @@ describe('a VAT return', () => {
     serverSays('GET', '/vat-returns/2026-09', { ...view, bookedSince: '2026-09-14' })
     shown(<VatReturnScreen />)
     expect(await screen.findByText(/erste Buchung im Journal ist vom 14\.09\.2026/)).toBeTruthy()
+  })
+
+  it('leads to the settings only whoever may see them (#326)', async () => {
+    serverSays('GET', '/vat-returns?year=2026', { year: 2026, chart: 'skr03', periods: [] })
+    signedInAs(roles.tax_adviser.permissions)
+
+    const { unmount } = shown(<VatReturnsScreen />)
+
+    expect(await screen.findByText(/Einstellungen, Steuern/)).toBeTruthy()
+    expect(screen.queryByRole('link', { name: 'Einstellungen, Steuern' })).toBeNull()
+    unmount()
+    signedInAs(roles.bookkeeping.permissions)
+    shown(<VatReturnsScreen />)
+    expect(await screen.findByRole('link', { name: 'Einstellungen, Steuern' })).toBeTruthy()
   })
 
   it('tells a small business that it returns none, but for tax it owes itself', async () => {

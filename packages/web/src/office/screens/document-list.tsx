@@ -9,8 +9,9 @@ import { File } from 'lucide-react'
 import { useMemo } from 'react'
 
 import { documentKindLabel, documentKindOf, documentStatusOf } from '../../app/labels.js'
-import { useMay } from '../../app/queries.js'
+import { useBooksOnly, useMay } from '../../app/queries.js'
 import { openAmounts } from '../../session/documents.js'
+import { BookDocumentsScreen } from './books.js'
 import { useGrossByDocument } from './document-gross.js'
 import { DocumentMarker } from './document-marker.js'
 
@@ -49,6 +50,10 @@ const offers = new Set(['quote', 'cost_estimate'])
  * now a document was only found through its job or its customer.
  */
 export function DocumentList() {
+  return useBooksOnly() ? <BookDocumentsScreen /> : <OfficeDocumentList />
+}
+
+function OfficeDocumentList() {
   const documents = useRecords('documents')
   const customers = useRecords('customers')
   const gross = useGrossByDocument()

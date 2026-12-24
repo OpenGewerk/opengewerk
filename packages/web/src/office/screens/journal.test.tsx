@@ -102,6 +102,7 @@ function monthView(
         documentDate: day,
         text: 'Saldovortrag Bank',
         customerId: null,
+        customerName: null,
         reverses: null,
         reversedBy: null,
         lines: [
@@ -133,6 +134,7 @@ function monthView(
         documentDate: day,
         text: 'Saldovortrag Kasse',
         customerId: null,
+        customerName: null,
         reverses: null,
         reversedBy: { year: month.year, number: 3 },
         lines: [
@@ -226,7 +228,9 @@ describe('the journal', () => {
       pathOf(thisMonth),
       monthView(thisMonth, {
         entries: monthView(thisMonth).entries.map((entry) =>
-          entry.id === 'e-1' ? { ...entry, customerId: 'c-1' } : entry,
+          entry.id === 'e-1'
+            ? { ...entry, customerId: 'c-1', customerName: 'Berg, Familie' }
+            : entry,
         ),
       }),
     )

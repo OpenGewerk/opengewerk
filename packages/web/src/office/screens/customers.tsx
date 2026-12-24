@@ -60,7 +60,7 @@ import {
 } from '@opengewerk/platform-web/sync'
 import type { EditResult } from '@opengewerk/platform-web/sync'
 import { useQuery } from '@tanstack/react-query'
-import { Link, useNavigate, useParams, useSearch } from '@tanstack/react-router'
+import { Link, Navigate, useNavigate, useParams, useSearch } from '@tanstack/react-router'
 import { ArrowRight, Check, Clock, Pencil, Plus, Tag, Users, X } from 'lucide-react'
 import { Fragment, lazy, Suspense, useMemo, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
@@ -73,7 +73,7 @@ import {
   documentKindOf,
   jobStatusOf,
 } from '../../app/labels.js'
-import { useMay } from '../../app/queries.js'
+import { useBooksOnly, useMay } from '../../app/queries.js'
 import { prospects, type ProspectEntry, prospectsKey } from '../../session/prospects.js'
 import { setTags } from '../../session/tags.js'
 import {
@@ -305,6 +305,11 @@ function customerSummary(customer: RecordState, sites: number, running: number):
 }
 
 export function CustomerList() {
+  // Whoever reads the books alone (#326) has no customers, and starts at the documents.
+  return useBooksOnly() ? <Navigate to="/belege" replace /> : <Customers />
+}
+
+function Customers() {
   const customers = useRecords('customers')
   const counts = useCountsByCustomer()
   const tagged = useTagsBy('customer')

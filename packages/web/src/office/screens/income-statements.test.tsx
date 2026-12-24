@@ -191,7 +191,9 @@ describe('the profit of a year', () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
 
     shown(client, <RightsIn />)
-    expect(await screen.findByText(/Sehen können sie Inhaber und Buchhaltung/)).toBeTruthy()
+    expect(
+      await screen.findByText(/Sehen können sie Inhaber, Buchhaltung und Steuerberater/),
+    ).toBeTruthy()
     // The sentence stands before the rights came in. Once they did, the screen has them as
     // well, and whatever they let ask has asked by the time every query rests.
     expect(await screen.findByText('Rechte da')).toBeTruthy()

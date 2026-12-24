@@ -141,6 +141,8 @@ export const previewColleagues = [
   { id: 'preview-lena', name: 'Lena Hoffmann', role: 'technician' },
   { id: 'preview-max', name: 'Max Becker', role: 'technician' },
   { id: 'preview-moritz', name: 'Moritz Kohm', role: 'owner' },
+  // From the firm that keeps the books (#326).
+  { id: 'preview-karla', name: 'Karla Reiß', role: 'tax_adviser' },
 ] as const
 
 /** Owner, so that every screen is reachable, the ones only an owner sees included. */
@@ -264,6 +266,21 @@ export async function admitPreviewUser(
   } finally {
     client.release()
   }
+}
+
+/** What the firm looked at and asked (#326): the sample data speaks for nobody but the owner. */
+export async function plantInquiry(admin: Pool, tenantId: TenantId): Promise<void> {
+  await admin.query(
+    `with asking as (select set_config('app.user_id', 'preview-karla', false)),
+          about as (select d.id from documents d, asking
+                     where d.tenant_id = $1 and d.number is not null and d.kind = 'final_invoice'
+                     order by d.document_date desc, d.number desc limit 1),
+          seen as (insert into access_log (tenant_id, user_id, method, path, status_code, resource_type, resource_id)
+                     select $1, 'preview-karla', 'GET', '/books/documents/' || id || '/pdf', 200, 'books', id from about)
+     insert into inquiries (tenant_id, document_id, body)
+       select $1, id, 'Gehört die Anfahrt zur Lohnleistung oder zum Material?' from about`,
+    [tenantId],
+  )
 }
 
 /**

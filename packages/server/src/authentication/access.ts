@@ -78,7 +78,7 @@ export const access: AccessRules<Permission> = {
         `${email} gab es schon auf dieser Instanz. Die Rollen im Betrieb ${tenantId} ` +
         `stehen jetzt auf: ${roles.join(', ')}. Das Passwort ist unverändert.`,
       secondFactor:
-        'Für die Rollen "Inhaber" und "Buchhaltung" ist ein zweiter Faktor Pflicht. Die Anwendung ' +
+        'Für die Rollen "Inhaber", "Buchhaltung" und "Steuerberater" ist ein zweiter Faktor Pflicht. Die Anwendung ' +
         'fragt bei der ersten Anmeldung danach und richtet ihn ein.',
       noSuchTenant: (tenantId) =>
         `Den Betrieb ${tenantId} gibt es auf dieser Instanz nicht. Die Kennung eines ` +
@@ -120,7 +120,7 @@ export const access: AccessRules<Permission> = {
           `Der Betrieb "${name}" ist angelegt, Kennung ${tenantId}. ` +
           `${email} ist dort Inhaber; das Konto gab es schon, das Passwort ist unverändert.`,
         secondFactor:
-          'Für die Rollen "Inhaber" und "Buchhaltung" ist ein zweiter Faktor Pflicht. Die Anwendung ' +
+          'Für die Rollen "Inhaber", "Buchhaltung" und "Steuerberater" ist ein zweiter Faktor Pflicht. Die Anwendung ' +
           'fragt bei der ersten Anmeldung danach und richtet ihn ein.',
         failed: 'Der Betrieb konnte nicht angelegt werden.',
       },

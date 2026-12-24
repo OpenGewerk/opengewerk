@@ -338,7 +338,12 @@ export function namesNumber(text: string, number: string, others: readonly strin
   const said = saidIn(text)
   const sought = soughtOf(number)
 
-  return mayBeNamed(sought.signs) && isNamed(said, sought, onwardIn(said, others.map(soughtOf)))
+  // The others only where the signs stand at all: a business has many numbers.
+  return (
+    mayBeNamed(sought.signs) &&
+    said.run.includes(sought.signs) &&
+    isNamed(said, sought, onwardIn(said, others.map(soughtOf)))
+  )
 }
 
 /** Where each of the places ends at which a shorter number stands inside a longer one. */

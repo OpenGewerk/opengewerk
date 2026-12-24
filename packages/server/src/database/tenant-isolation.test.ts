@@ -1573,6 +1573,24 @@ const crossings: readonly {
       sql`insert into overtime_payouts (tenant_id, person_id, month, minutes) values (${own.tenant}, ${other.person}, '2026-09-01', 60)`,
   },
   {
+    key: 'inquiries_about_a_document_here',
+    write: (own, other) =>
+      sql`insert into inquiries (tenant_id, document_id, body)
+            select ${own.tenant}, ${other.document}, 'Wofür?' from (select set_config('app.user_id', ${own.user}, true)) as acting`,
+  },
+  {
+    key: 'inquiries_about_an_invoice_here',
+    write: (own, other) =>
+      sql`insert into inquiries (tenant_id, incoming_invoice_id, body)
+            select ${own.tenant}, ${other.incomingInvoice}, 'Wofür?' from (select set_config('app.user_id', ${own.user}, true)) as acting`,
+  },
+  {
+    key: 'inquiry_answers_to_one_here',
+    write: (own, other) =>
+      sql`insert into inquiry_answers (tenant_id, inquiry_id, body)
+            select ${own.tenant}, ${other.inquiry}, 'Dafür.' from (select set_config('app.user_id', ${own.user}, true)) as acting`,
+  },
+  {
     key: 'time_account_carries_of_somebody_here',
     write: (own, other) =>
       sql`insert into time_account_carries (tenant_id, person_id, through_day, balance_minutes) values (${own.tenant}, ${other.person}, '2025-11-30', 60)`,
@@ -2046,6 +2064,7 @@ interface Planted {
   /** An e-invoice received (#337), and two invoices entered: one waits, one is approved (#338). */
   readonly receivedInvoice: string
   readonly incomingInvoice: string
+  readonly inquiry: string
   readonly approvedInvoice: string
   readonly incomingPayment: string
   readonly payrollExport: string
@@ -2357,6 +2376,11 @@ async function plant(tenant: TenantId, slug: string): Promise<Planted> {
       [tenant, fileHash],
     ),
     incomingInvoice: await entered('E-1', 'entered', null),
+    inquiry: await one(
+      `insert into inquiries (tenant_id, incoming_invoice_id, body, created_by)
+         select $1, $2, 'Wofür?', $3 from (select set_config('app.user_id', $3, false)) as acting`,
+      [tenant, approvedInvoice, user],
+    ),
     approvedInvoice,
     bankAccount,
     bankStatement,

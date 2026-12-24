@@ -12,7 +12,6 @@ import { date, euros } from '@opengewerk/platform-web/format'
 import { Empty, NoteBox, PageHead, Screen } from '@opengewerk/platform-web/office'
 import { accountTurn, stillTurn } from '@opengewerk/platform-web/sync'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Link } from '@tanstack/react-router'
 import { Check, Plus } from 'lucide-react'
 import { type FormEvent, useRef, useState } from 'react'
 
@@ -35,6 +34,7 @@ import {
 import { incomingInvoicesKey, paymentProposal } from '../../session/incoming-invoices.js'
 import { openItems } from '../../session/open-items.js'
 import { FromBefore, missing } from '../from-before.js'
+import { SettingsLink } from '../settings-link.js'
 import { incomingChanged } from './incoming-invoices.js'
 import { openItemsKey, paymentsChanged } from './open-items.js'
 import { sentenceOf } from './received-invoices.js'
@@ -216,7 +216,10 @@ export function BankScreen() {
           {view.chart !== null ? null : (
             <NoteBox tone="waiting">
               Gebucht wird erst, wenn der Betrieb seinen Kontenrahmen gewählt hat. Das geht unter{' '}
-              <Link to="/einstellungen/kontenrahmen">Einstellungen, Kontenrahmen</Link>.
+              <SettingsLink to="/einstellungen/kontenrahmen">
+                Einstellungen, Kontenrahmen
+              </SettingsLink>
+              .
             </NoteBox>
           )}
           <div className="flex flex-wrap gap-1.5" role="group" aria-label="Anzeigen">

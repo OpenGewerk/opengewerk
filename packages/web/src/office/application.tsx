@@ -14,6 +14,7 @@ import {
   CalendarMinus,
   Clock,
   Euro,
+  Eye,
   File,
   FileOutput,
   HandCoins,
@@ -201,6 +202,14 @@ const settings = [
     title: 'Änderungsprotokoll',
     about: 'Wer wann was geändert hat, Feld für Feld, und ob das Protokoll unverändert ist.',
     icon: History,
+    right: 'audit.read',
+  },
+  {
+    key: 'zugriffe',
+    to: '/einstellungen/zugriffe',
+    title: 'Zugriffsprotokoll',
+    about: 'Was die Steuerkanzlei in der Buchhaltung angesehen hat, wann und welcher Beleg.',
+    icon: Eye,
     right: 'audit.read',
   },
 ] as const satisfies readonly (SettingsEntry & { readonly right: Permission })[]

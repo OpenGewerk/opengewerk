@@ -256,8 +256,9 @@ export const permissions = [
    * opening balance, reversing one and closing a month. The owner and the
    * bookkeeping (#325): the journal holds every figure of the business, and a
    * booking cannot be taken back, only reversed. Not the office, which enters
-   * what came in and leaves the books to whoever keeps them. The tax
-   * adviser's role comes with #326.
+   * what came in and leaves the books to whoever keeps them. Reading it
+   * includes the issued documents its bookings come from, one by one from the
+   * server: that is how the tax adviser sees them (#326).
    */
   'journal.read',
   'journal.write',
@@ -276,6 +277,13 @@ export const permissions = [
    * decides that the business pays it. The owner and the bookkeeping have it.
    */
   'incoming_invoice.approve',
+  /**
+   * Asking about a document and answering (#326): the tax adviser asks, the
+   * business answers, and each may do either. One right, because whoever may
+   * ask has to read the answer. Everybody who works with the documents of the
+   * books has it, and no technician.
+   */
+  'inquiry.write',
   /**
    * Giving somebody access to what the business holds about them (#318,
    * Art. 15 and 20 DSGVO): recording the request, drawing the ZIP with
@@ -376,6 +384,7 @@ export const permissionLabel: Readonly<Record<Permission, string>> = {
   'incoming_invoice.read': 'Eingangsrechnungen ansehen',
   'incoming_invoice.write': 'Eingangsrechnungen aufnehmen',
   'incoming_invoice.approve': 'Eingangsrechnungen freigeben und stornieren',
+  'inquiry.write': 'Rückfragen zu Belegen stellen und beantworten',
   'privacy.access': 'Auskünfte über Personen geben',
   'tenant.create': 'Weitere Betriebe anlegen',
   'push.write': 'Push-Nachrichten auf eigenen Geräten einschalten',
@@ -395,8 +404,8 @@ export function missingPermission(permission: Permission): string {
 
 /**
  * The roles a business starts with. The full list in ADR 0006 is longer; the
- * site manager and the read only role for the tax office arrive with the
- * phases that need them. Bookkeeping came with phase 3 (#325).
+ * site manager arrives with the phase that needs it. Bookkeeping came with
+ * phase 3 (#325), and the tax adviser, who only reads, after it (#326).
  *
  * Since ADR 0010 they are rows of the business, written when it comes into
  * being (`shippedRoles`), and what somebody may do is read from those rows.
@@ -404,7 +413,7 @@ export function missingPermission(permission: Permission): string {
  * existing one are held against by a test: a right added here needs a
  * migration that adds it to the rows that are there.
  */
-export const roleKeys = ['owner', 'office', 'technician', 'bookkeeping'] as const
+export const roleKeys = ['owner', 'office', 'technician', 'bookkeeping', 'tax_adviser'] as const
 
 export type RoleKey = (typeof roleKeys)[number]
 
@@ -422,10 +431,16 @@ export interface Role {
   /**
    * Whether somebody with this role works only with a second factor. ADR 0006
    * puts it on the role and not on a setting, and that is the point: a switch
-   * somebody can turn off is not a requirement. The owner and the
-   * bookkeeping have it, as ADR 0006 names the finance roles (#325).
+   * somebody can turn off is not a requirement. The owner, the bookkeeping
+   * and the tax adviser have it, as ADR 0006 names the finance roles (#325).
    */
   readonly secondFactor: boolean
+  /**
+   * Whether every answer somebody with this role alone gets about the
+   * business is written down (#326, Feature-Gliederung 4.13): who, when and
+   * which document or evaluation. It is for somebody from outside.
+   */
+  readonly logged: boolean
 }
 
 const officePermissions: readonly Permission[] = [
@@ -463,6 +478,7 @@ const officePermissions: readonly Permission[] = [
   'payment.write',
   'incoming_invoice.read',
   'incoming_invoice.write',
+  'inquiry.write',
   'task.read',
   'task.write',
   'deadline.read',
@@ -553,10 +569,30 @@ const bookkeepingPermissions: readonly Permission[] = [
   'incoming_invoice.read',
   'incoming_invoice.write',
   'incoming_invoice.approve',
+  'inquiry.write',
   // How the business is taxed, which the books follow; not setting it.
   'settings.read',
   // The office reads documents and customers from the device (#907).
   'sync.read',
+  'push.write',
+]
+
+/**
+ * The tax adviser reads what the books are made of and asks about it (#326,
+ * Feature-Gliederung 4.8): the way back for a firm without the hub of phase
+ * 3b. It writes nothing else.
+ *
+ * No `sync.read`, and none of `document.read` and `customer.read`: a device
+ * would hold every customer, job and draft of the business then, on a
+ * computer that is not the business's, and nobody could say what of it was
+ * looked at. Everything it sees comes from the server one answer at a time,
+ * and each of them is written down.
+ */
+const taxAdviserPermissions: readonly Permission[] = [
+  'journal.read',
+  'payment.read',
+  'incoming_invoice.read',
+  'inquiry.write',
   'push.write',
 ]
 
@@ -567,6 +603,7 @@ export const roles: Readonly<Record<RoleKey, Role>> = {
     permissions: permissions,
     leads: true,
     secondFactor: true,
+    logged: false,
   },
   office: {
     key: 'office',
@@ -574,6 +611,7 @@ export const roles: Readonly<Record<RoleKey, Role>> = {
     permissions: officePermissions,
     leads: false,
     secondFactor: false,
+    logged: false,
   },
   technician: {
     key: 'technician',
@@ -581,6 +619,7 @@ export const roles: Readonly<Record<RoleKey, Role>> = {
     permissions: technicianPermissions,
     leads: false,
     secondFactor: false,
+    logged: false,
   },
   bookkeeping: {
     key: 'bookkeeping',
@@ -588,6 +627,15 @@ export const roles: Readonly<Record<RoleKey, Role>> = {
     permissions: bookkeepingPermissions,
     leads: false,
     secondFactor: true,
+    logged: false,
+  },
+  tax_adviser: {
+    key: 'tax_adviser',
+    label: 'Steuerberater',
+    permissions: taxAdviserPermissions,
+    leads: false,
+    secondFactor: true,
+    logged: true,
   },
 }
 

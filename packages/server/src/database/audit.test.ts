@@ -47,6 +47,8 @@ const outsideTheLog = {
     'article_search',
     'mail_subjects',
     'infected_file_marks',
+    // A log itself (#326): what somebody from outside was shown, written once.
+    'access_log',
   ],
 }
 

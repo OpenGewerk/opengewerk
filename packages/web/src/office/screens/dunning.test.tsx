@@ -198,6 +198,27 @@ describe('the proposals of the Mahnwesen', () => {
     ).toBeNull()
   })
 
+  it('offers the draft and the levels to nobody who may not see them (#326)', async () => {
+    serverSays('GET', '/dunning/proposals', {
+      ...proposals,
+      proposed: proposals.proposed.map((each) => ({ ...each, draftId: 'notice-0' })),
+    })
+    const draft = { name: 'Entwurf der Mahnung zur Rechnung RE-2026-0005 öffnen' }
+
+    signedInAs(['tax_adviser'])
+
+    const { unmount } = render(inQueries(<DunningScreen />))
+
+    expect(await screen.findAllByText('noch nicht gemahnt, Entwurf liegt vor')).not.toHaveLength(0)
+    expect(screen.queryByRole('button', draft)).toBeNull()
+    expect(screen.queryByRole('link', { name: 'Mahnstufen' })).toBeNull()
+    unmount()
+    signedInAs(['bookkeeping'])
+    render(inQueries(<DunningScreen />))
+    expect(await screen.findByRole('button', draft)).toBeTruthy()
+    expect(screen.getByRole('link', { name: 'Mahnstufen' })).toBeTruthy()
+  })
+
   it('names a reminder written by itself that never went out', async () => {
     signedInAs(['office'])
     serverSays('GET', '/dunning/proposals', {
