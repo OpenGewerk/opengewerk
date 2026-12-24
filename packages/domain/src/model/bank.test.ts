@@ -607,6 +607,18 @@ describe('money that came in', () => {
       ['p-4', false],
       ['p-7,p-8', false],
     ])
+    // Nor by a number of its own that is written otherwise than the bank does.
+    expect(
+      told(
+        'RG-88123 / 2 und RG-1001',
+        'Kabel Nord GmbH',
+        to('p-9', 'Kabel Nord', 'RG-88123/2', 'RG-1001'),
+        to('p-10', 'Licht Süd', 'RG-88123 / 2'),
+      ),
+    ).toEqual([
+      ['p-9', false],
+      ['p-10', false],
+    ])
     // Nor where it names an invoice of each.
     expect(
       told('RG-1234 RG-1001', 'Licht Süd GmbH', ...same.slice(1), both).filter(

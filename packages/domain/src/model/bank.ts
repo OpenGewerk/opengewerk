@@ -989,9 +989,10 @@ function recordedFor(
    */
   const fitting = (each: Booked): BankProposal => {
     const named = near.filter(isMeant)
-    const own = new Set(each.numbers.map(letters))
-    const hasMore = (other: Booked) =>
-      other.numbers.some((number) => meant.has(number) && !own.has(letters(number)))
+    const meantOf = ({ numbers }: Booked) =>
+      numbers.filter((number) => meant.has(number)).map(letters)
+    const own = new Set(meantOf(each))
+    const hasMore = (other: Booked) => meantOf(other).some((number) => !own.has(number))
     // One of somebody else with the same number is out where the name tells them
     // apart, unless it has another one that the bank names, too.
     const alike = isMeant(each)
