@@ -502,6 +502,9 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   lassen sich keine Überstunden mehr auszahlen, aus jedem späteren schon; eine Auszahlung, die dort noch steht, lässt
   sich zurücknehmen, und die Stunden kommen aufs Zeitkonto zurück. Die Migration 0206 bringt die Tabelle
   `time_account_carries`.
+- Wer im Zeitkonto ein früheres Jahr gewählt hat und zu einer Person wechselt, deren Konto erst danach beginnt, kommt
+  über die Jahresauswahl wieder ins laufende Jahr (#1329). Bisher verschwand die Auswahl, und es half nur, den
+  Bildschirm neu zu öffnen.
 - „Einstellungen“, „Steuern“ zeigt das Feld für die Sondervorauszahlung jetzt nach der Liste der Voranmeldungen (#1348).
   Warum: Das Formular rechnete selbst nach und lag in zwei seltenen Fällen daneben. Hat ein Betrieb nur noch Quartale
   und steht für das Jahr trotzdem ein Betrag da, rechnet ihn die letzte Voranmeldung mit Verlängerung an, aber zu

@@ -117,10 +117,13 @@ export function AccountPanel({ userId }: { readonly userId: string }) {
   const first = Number(
     (through === null ? (account.data.startsOn ?? from) : addDays(through, 1)).slice(0, 4),
   )
-  const years = Array.from(
+  const known = Array.from(
     { length: now - Math.max(first, now - 4) + 1 },
     (_, at) => Math.max(first, now - 4) + at,
   )
+  // The year stays when somebody else is chosen, whose account may begin after
+  // it: offered with the others, there is a way back out of it.
+  const years = known.includes(year) ? known : [year, ...known]
   const rows = monthsOf(account.data)
   const carried =
     through !== null && through >= from
