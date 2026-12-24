@@ -9,6 +9,10 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Hinzugefügt
 
+- Der Basiszinssatz für das erste Halbjahr 2027 ist eingetragen: 2,02 Prozent ab 01.01.2027 (#1219). Warum: Das
+  Regelpaket endete am 31.12.2026, und ohne den neuen Satz ließe sich ab Januar keine Mahnung mit Verzugszinsen
+  festschreiben. Gegenüber Unternehmen sind es damit 11,02 Prozent Verzugszinsen, gegenüber Verbrauchern 7,02 Prozent.
+  Das Paket reicht jetzt bis zum 30.06.2027.
 - Zugang für die Steuerkanzlei (#326). Die neue Rolle „Steuerberater“ liest ausgestellte Rechnungen mit PDF und
   E-Rechnung, Eingangsrechnungen, Journal, Bank, offene Posten, Kassenbuch, Mahnwesen und Auswertungen und ändert
   nichts davon. Bisher musste der Betrieb der Kanzlei alles schicken oder ihr einen Zugang mit viel zu vielen Rechten
