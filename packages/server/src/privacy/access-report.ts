@@ -3,6 +3,7 @@ import {
   auditVocabulary,
   type PersonalSubject,
   personalDataCatalogue,
+  sameName,
   withheldAuditValue,
 } from '@opengewerk/domain'
 import { idArray, type TenantTransaction } from '@opengewerk/platform-server'
@@ -773,9 +774,10 @@ async function customerReport(
   // transaction is somebody else's. And only where all of it is booked for this
   // one (Art. 15 (4) DSGVO): of a transfer for two customers its name, account
   // and purpose may be the other's, also once the other part is reversed and
-  // open, or booked on an account since. The link says what of it was for this one.
-  const { rows: told } = await tx.execute<{ id: string }>(sql`
-    select t.id
+  // open, or booked on an account since. So they are where somebody else paid
+  // for this one, whom the bank names. The link says what of it was for this one.
+  const { rows: told } = await tx.execute<{ id: string; partner_name: string | null }>(sql`
+    select t.id, t.partner_name
       from bank_transactions t
       join bank_links l on l.transaction_id = t.id and ${counts}
      where t.id in (select h.transaction_id from bank_links h where h.id = any(${idArray(ids)}))
@@ -790,7 +792,9 @@ async function customerReport(
       schema,
       'bank_transactions',
       'id',
-      told.map((row) => row.id),
+      told
+        .filter((row) => sameName(row.partner_name, String(customer['name'])))
+        .map((row) => row.id),
     ),
   )
   reached.add('mail_outbox', await mailsTo(tx, schema, [customer['email']]))

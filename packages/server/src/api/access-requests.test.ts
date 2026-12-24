@@ -600,7 +600,7 @@ describe('the answer to a customer', () => {
   // Booked on the wrong customer, reversed, and booked on the right one: the
   // transaction names the right one, whom the answer to the other must not tell.
   it('holds what the bank told about his payments, and nothing of one reversed (#333)', async () => {
-    const { customer } = await seidel()
+    const { customer, family } = await seidel()
     const other = newId<'customer'>()
     const [account, statement] = [newId<'bank-account'>(), newId<'bank-statement'>()]
     const [his, theirs] = [newId<'bank-transaction'>(), newId<'bank-transaction'>()]
@@ -621,7 +621,7 @@ describe('the answer to a customer', () => {
        insert into bank_statements (id, tenant_id, file_sha256, file_name)
          values ('${statement}', '${north}', '${file}', 'auszug.xml');
        insert into bank_transactions (id, tenant_id, account_id, statement_id, key, booked_on, amount_cents, partner_name, partner_iban, purpose) values
-         ('${his}', '${north}', '${account}', '${statement}', '${'1'.repeat(64)}', '2026-11-20', 7000, 'M. Seidel', 'DE75512108001245126199', 'Anzahlung Seidel'),
+         ('${his}', '${north}', '${account}', '${statement}', '${'1'.repeat(64)}', '2026-11-20', 7000, 'Martina ${family}', 'DE75512108001245126199', 'Anzahlung Seidel'),
          ('${theirs}', '${north}', '${account}', '${statement}', '${'2'.repeat(64)}', '2026-11-20', 5000, 'Boris Anders', 'DE02100500000054540402', 'Anzahlung Boris');
        insert into bank_links (tenant_id, transaction_id, amount_cents, made, payment_id) values
          ('${north}', '${his}', 7000, false, '${paid}'), ('${north}', '${theirs}', 5000, false, '${wrong}'),
@@ -638,7 +638,7 @@ describe('the answer to a customer', () => {
     expect(told[0]).toMatchObject({
       booked_on: '2026-11-20',
       amount_cents: 7000,
-      partner_name: 'M. Seidel',
+      partner_name: `Martina ${family}`,
       partner_iban: 'DE75512108001245126199',
       purpose: 'Anzahlung Seidel',
     })
@@ -647,7 +647,7 @@ describe('the answer to a customer', () => {
 
   // One transfer for two customers, or a batch of several payers: the bank says it all in one text.
   it('holds no transaction of the bank that is about somebody else, too (#333)', async () => {
-    const { customer } = await seidel()
+    const { customer, family } = await seidel()
     const other = newId<'customer'>()
     const [account, statement] = [newId<'bank-account'>(), newId<'bank-statement'>()]
     const file = 'e'.repeat(64)
@@ -747,6 +747,9 @@ describe('the answer to a customer', () => {
         7_100,
         [paid(customer, 7_000), byHand(await entry('Teil', null))],
       ],
+      // All of it is for him, and somebody else sent it.
+      ['Fremd: zahlt für ihn', 7_000, [paid(customer, 7_000)]],
+      ['Fremd: ohne Namen', 7_000, [paid(customer, 7_000)]],
     ] as const
 
     for (const [index, [purpose, cents, parts]] of cases.entries()) {
@@ -755,7 +758,7 @@ describe('the answer to a customer', () => {
       await admin.query(
         `begin; set local session_replication_role = replica;
          insert into bank_transactions (id, tenant_id, account_id, statement_id, key, booked_on, amount_cents, partner_name, purpose)
-           values ('${id}', '${north}', '${account}', '${statement}', '${String(index).padStart(64, 'f')}', '2026-11-20', ${String(cents)}, 'Hausverwaltung', '${purpose}');
+           values ('${id}', '${north}', '${account}', '${statement}', '${String(index).padStart(64, 'f')}', '2026-11-20', ${String(cents)}, ${purpose.includes('ohne Namen') ? 'null' : `'${purpose.includes('zahlt') ? 'Boris Anders' : `${family}, Martina`}'`}, '${purpose}');
          ${parts
            .map(
              (each) => `${each.sql}
@@ -779,7 +782,7 @@ describe('the answer to a customer', () => {
         .toSorted(),
     )
     // What was booked for him is there all the same.
-    expect(json.tables['bank_links']).toHaveLength(17)
+    expect(json.tables['bank_links']).toHaveLength(19)
     expect(`${text}${html}`).not.toMatch(/Fremd|Boris/)
   })
 
