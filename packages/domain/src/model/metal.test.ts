@@ -57,6 +57,8 @@ describe('the metal surcharge', () => {
     // Marked up and beside a metal by base and weight, rounded once for both.
     expect(metalSurchargeCents([contactor(15_200_000)], 1, 2200)).toBe(1619)
     expect(metalSurchargeCents([cable(140_267), contactor(15_200_000)], 100)).toBe(133_903)
+    // 1.202,56 and 132,7 cents: each rounded for itself would be one cent more.
+    expect(metalSurchargeCents([cable(140_267), contactor(15_200_000, 1000)], 100)).toBe(1335)
   })
 
   it('reads the bounds of a table for 100 kg as they are (#798)', () => {

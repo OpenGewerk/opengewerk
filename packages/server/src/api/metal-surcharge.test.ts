@@ -10,6 +10,7 @@ import request from 'supertest'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 import { applicationDatabaseUrl, connect, resetToMigrated } from '../database/test-database.js'
+import { articleMetalsOn } from '../pricing/metal-surcharges.js'
 import { SellingPrices } from '../pricing/selling-prices.js'
 import { todayInGermany } from '../today.js'
 import { ApiModule } from './api.module.js'
@@ -362,6 +363,51 @@ describe('the price a line takes on a day', () => {
       ],
       markupOnMetal: false,
     })
+    // From July on 1.550 € for 1 kg, where the second step begins: 13,73 €.
+    await send('post', `/suppliers/${wholesaler}/metal-prices`, {
+      metal: 'silver',
+      validFrom: '2021-07-01',
+      priceCents: 15_500_000,
+    })
+    expect(await lineCents('1003', '2021-06-30')).toBe(46_327)
+    expect(await lineCents('1003', '2021-07-01')).toBe(46_373)
+
+    // An import that puts base and weight in the place of the table while a line is priced: the
+    // metal counts once, as it was or as it is, not twice and not never.
+    const swapped = await database.forTenant({ tenantId: north.id }, async (tx) => {
+      let first = true
+      const swapping = new Proxy(tx, {
+        get(target, name) {
+          const value: unknown = Reflect.get(target, name, target)
+
+          if (name !== 'execute' || typeof value !== 'function') {
+            return typeof value === 'function' ? value.bind(target) : value
+          }
+
+          return async (...given: unknown[]) => {
+            const answer: unknown = await value.apply(target, given)
+
+            if (first) {
+              first = false
+              await admin.query(
+                `with gone as (delete from supplier_article_metals where supplier_article_id = $2)
+                   insert into supplier_article_metals
+                     (tenant_id, supplier_article_id, metal, base_euros, grams_per_thousand)
+                     values ($1, $2, 'silver', 0, 1000)`,
+                [north.id, link],
+              )
+            }
+
+            return answer
+          }
+        },
+      })
+
+      return articleMetalsOn(swapping, [contactor], '2021-06-01')
+    })
+
+    expect(swapped.get(contactor)?.metals).toHaveLength(1)
+
     // Base and weight entered by hand go before the table.
     await send('put', `/articles/${contactor}/suppliers/${link}/metals`, {
       metals: [{ metal: 'silver', baseEuros: 0, gramsPerThousand: 1_000 }],
