@@ -2582,6 +2582,21 @@ y" ;;
 done
 check 'Dateispeicher: ein Name über mehrere Zeilen, der während der Sicherung kommt, beendet sie auch'
 
+# A count of the store that fails ends the backup: the two listings of the
+# first part, the names found after it, and the files of both parts for the
+# manifest. Nothing goes on with a number it lacks.
+for wc_at in 1 2 3 4 5; do
+  rm -f "$work/wc-count"
+  archives_before=$(ls "$work/backups" | wc -l)
+  if WC_FAILS_AT="$wc_at" WC_COUNT="$work/wc-count" run_backup; then
+    printf 'FEHLER: eine Zählung des Dateispeichers scheiterte, und die Sicherung lief durch (%s)\n' "$wc_at"
+    exit 1
+  fi
+  test "$(cat "$work/wc-count")" = "$wc_at"
+  test "$(ls "$work/backups" | wc -l)" = "$archives_before"
+done
+check 'Dateispeicher: eine Zählung, die scheitert, beendet die Sicherung'
+
 # A link or pipe in the second part that rm could not take ends the backup.
 pipe_text='Pipe, die bleibt'
 pipe_hash=$(hash_of "$pipe_text")

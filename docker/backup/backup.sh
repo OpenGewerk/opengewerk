@@ -514,8 +514,11 @@ tar --create --file "${work}/storage-late.tar" --directory "${work}/storage-late
 
 # What the archive holds, counted from its two parts and not from the store,
 # which goes on changing: a .part renamed while find walked it would end the
-# backup here.
-storage_files=$(($(wc -l <"${work}/storage.first") + $(find "${work}/storage-late" -type f | wc -l)))
+# backup here. Each count by itself first: within the sum a failed one would
+# pass for nothing.
+first_files=$(wc -l <"${work}/storage.first")
+late_files=$(find "${work}/storage-late" -type f | wc -l)
+storage_files=$((first_files + late_files))
 
 # The store is read. Did that take half the grace of the sweep or more, the
 # second part may lack a file the sweep took meanwhile; this backup stops.
