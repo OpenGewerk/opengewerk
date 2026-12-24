@@ -15,7 +15,7 @@ import { Database, newId, removedAddress } from '@opengewerk/platform-server'
 import { sql } from 'drizzle-orm'
 import type { Pool, PoolClient } from 'pg'
 import request from 'supertest'
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { applicationDatabaseUrl, connect, resetToMigrated } from '../database/test-database.js'
 import { runDeadlineCycle, runDeadlinesOf } from '../deadlines/engine.js'
@@ -2824,6 +2824,21 @@ describe('the time account of somebody records go of (#1329)', () => {
     expect((await standing('lena')).balanceMinutes).toBe(wrong.balanceMinutes)
   })
 
+  it('is not summed up to an earlier day by a deletion that waited past the turn of the month', async () => {
+    const of = await sickIn(['2025-10', '2025-11'])
+    const before = await standing('kurt')
+
+    await of.goes('2026-12-01' as IsoDate, '2025-11')
+    // The deletion of a year, of the day before.
+    await database.forTenant({ tenantId: north, userId: 'lena' }, (tx) =>
+      carryAccounts(tx, north, '2026-11-30' as IsoDate, 'wait', [of.file]),
+    )
+    expect(await standing('kurt')).toMatchObject({
+      balanceMinutes: before.balanceMinutes,
+      carriedThrough: '2025-12-31',
+    })
+  })
+
   it('is summed up for whoever the file signs in with by now, where all the time before is there', async () => {
     const of = await sickIn(['2025-10', '2025-11'])
 
@@ -2915,6 +2930,43 @@ describe('the time account of somebody records go of (#1329)', () => {
     expect(rows).toEqual([{ reason: 'time_account.carry' }])
   })
 
+  it('is summed up in every other business where that of one fails, and there with the next pass', async () => {
+    await sickIn(['2025-10'])
+    await byItself('sickness')
+
+    const elsewhere = newId<'person'>()
+
+    await admin.query(
+      `begin; set local app.user_id = 'sven';
+       insert into people (id, tenant_id, name) values ('${elsewhere}', '${south}', 'Doro Vier');
+       insert into working_times (tenant_id, person_id, valid_from, monday_minutes)
+         values ('${south}', '${elsewhere}', '2025-06-01', 480);
+       insert into erasure_automations (tenant_id, kind, created_by) values ('${south}', 'sickness', 'sven');
+       commit;`,
+    )
+
+    const cycle = () => runDeadlineCycle({ database, now: () => new Date('2026-11-01T01:00:00Z') })
+    const told = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+
+    await admin.query(
+      `alter table time_account_carries add constraint fails_in_the_north check (tenant_id <> '${north}')`,
+    )
+
+    try {
+      await cycle()
+      expect((await carries()).map((each) => each.person_id)).toEqual([elsewhere])
+      expect(told.mock.calls.map(([line]) => line as unknown)).toEqual([
+        `Die Zeitkonten des Betriebs ${north} sind nicht bis zum neuen Monat festgehalten.`,
+      ])
+    } finally {
+      told.mockRestore()
+      await admin.query('alter table time_account_carries drop constraint fails_in_the_north')
+    }
+
+    await cycle()
+    expect(await carries()).toHaveLength(3)
+  })
+
   it('is summed up before the same pass deletes a sickness, also after months without one', async () => {
     const of = await sickIn(['2025-10', '2025-11'])
     const sicknesses = () =>
@@ -2986,6 +3038,51 @@ describe('the time account of somebody records go of (#1329)', () => {
     await pass()
     await erase('staff_year', [staffYearKey(dennis.person, oldYear)]).expect(201)
     expect((await standing('kurt')).balanceMinutes).toBe(before.balanceMinutes)
+  })
+
+  it('stays with the access before where a year goes in which the one by mistake recorded nothing', async () => {
+    const dennis = await kraft()
+    const signsInAs = (userId: string) =>
+      admin.query('update people set user_id = $2 where id = $1', [dennis.person, userId])
+
+    await byItself('sickness')
+    expect(await carryWithTheMonth(database, north, new Date())).toBe(true)
+
+    const before = await standing('kurt')
+
+    // What was recorded in the year is in the sum alone.
+    await admin.query(
+      `begin; set local session_replication_role = replica;
+       delete from time_entries where user_id = 'kurt' and started_at < '${String(oldYear + 1)}-01-01';
+       delete from on_call_shifts where user_id = 'kurt'; commit;`,
+    )
+    expect((await standing('kurt')).balanceMinutes).toBe(before.balanceMinutes)
+    await signsInAs('bruno')
+    await pass()
+    // Its leave goes, and no time of the other.
+    await erase('staff_year', [staffYearKey(dennis.person, oldYear)]).expect(201)
+    await signsInAs('kurt')
+    expect((await standing('kurt')).balanceMinutes).toBe(before.balanceMinutes)
+  })
+
+  it('is in the change log as what it is, also where the deletion sums it up itself', async () => {
+    const dennis = await kraft()
+
+    await pass()
+    await erase('sickness', [dennis.dueSickness]).expect(201)
+
+    const { rows } = await admin.query<{ table_name: string; reason: string }>(
+      `select distinct table_name, reason from audit_entries
+        where (table_name = 'time_account_carries' and record_id in (select id from time_account_carries))
+           or (table_name = 'absences' and operation = 'delete' and record_id = $1)
+        order by table_name`,
+      [dennis.dueSickness],
+    )
+
+    expect(rows).toEqual([
+      { table_name: 'absences', reason: 'privacy.erase' },
+      { table_name: 'time_account_carries', reason: 'time_account.carry' },
+    ])
   })
 
   it('is told to nobody but its own person, also where the file had the access of another', async () => {

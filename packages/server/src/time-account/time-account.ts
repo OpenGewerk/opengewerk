@@ -337,6 +337,7 @@ export async function carryAccounts(
       id: people.id,
       userId: people.userId,
       summedUpFor: timeAccountCarries.userId,
+      summedUpTo: timeAccountCarries.throughDay,
       joinedOn: people.joinedOn,
       leftOn: people.leftOn,
     })
@@ -357,6 +358,10 @@ export async function carryAccounts(
   }[] = []
 
   for (const file of await missing) {
+    // A deletion that began before midnight and waited for the pass of the new
+    // month finds the sum further on than its own day: it never goes back.
+    const until =
+      file.summedUpTo !== null && file.summedUpTo > through ? (file.summedUpTo as IsoDate) : through
     const accountWith = (userId: string | null) =>
       accountOfFile(
         tx,
@@ -366,8 +371,8 @@ export async function carryAccounts(
           leftOn: file.leftOn as IsoDate | null,
         },
         userId,
-        addDays(through, 1),
-        addDays(through, 1),
+        addDays(until, 1),
+        addDays(until, 1),
         today,
       )
     let userId = file.userId ?? file.summedUpFor
@@ -382,11 +387,11 @@ export async function carryAccounts(
       }
     }
 
-    if (account.startsOn !== null && account.startsOn <= through) {
+    if (account.startsOn !== null && account.startsOn <= until) {
       sums.push({
         personId: file.id,
         sum: {
-          throughDay: through,
+          throughDay: until,
           balanceMinutes: account.balanceBeforeMinutes,
           workedMinutes: account.summing.workedMinutes,
           userId,
