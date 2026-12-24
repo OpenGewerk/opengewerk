@@ -679,6 +679,9 @@ interface Worked {
  * as long as a change is told at all. It need not have a line for this one:
  * the hours of somebody paid by the month are none.
  *
+ * What lay before the first day or after the last of a deleted file is not told
+ * apart from it any more: both days are erased with the file, and that is meant.
+ *
  * Before and after it is told by the counter of the business, not by the clock:
  * an entry may have begun before the handover, and be there only after it read.
  */
@@ -686,6 +689,7 @@ async function timeWithoutFile(
   tx: TenantTransaction,
   days: { readonly from: IsoDate; readonly to: IsoDate },
 ): Promise<PayrollMonth['unfiled']> {
+  const month = sql`date_trunc('month', t.started_at at time zone 'Europe/Berlin')::date`
   // A few days more on both sides, for the minutes: `daysBeside` says why and how many.
   const { rows } = await tx.execute<{
     id: string
@@ -702,9 +706,13 @@ async function timeWithoutFile(
                     where p.tenant_id = t.tenant_id and p.user_id = t.user_id and p.deleted_at is not null
                       and exists (select 1 from payroll_lines l
                                    where l.tenant_id = p.tenant_id and l.person_id = p.id
-                                     and l.for_month = date_trunc('month', t.started_at at time zone 'Europe/Berlin')::date)
+                                     and l.for_month = ${month})
                       and exists (select 1 from payroll_lines l
+                                    join payroll_exports e on e.tenant_id = l.tenant_id and e.id = l.export_id
                                    where l.tenant_id = p.tenant_id and l.person_id = p.id
+                                     -- As \`stillTold\` has it, on the day it went out.
+                                     and (e.month = ${month}
+                                          or (e.created_at at time zone 'Europe/Berlin')::date < ${month} + interval '1 year')
                                      and l.change_sequence > (
                                        with recursive first as (
                                          select t.corrects_entry_id, t.change_sequence

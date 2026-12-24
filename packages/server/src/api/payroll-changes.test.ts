@@ -208,6 +208,11 @@ async function business(
           'update people set joined_on = null, left_on = null, deleted_at = now() where id = $1',
           [person],
         )
+        // What went out has the time of the database, and here it is the one of the test.
+        await client.query('update payroll_exports set created_at = $2 where tenant_id = $1', [
+          id,
+          new Date(),
+        ])
         await client.query('commit')
       } finally {
         client.release()
@@ -1547,6 +1552,34 @@ describe('the hours', () => {
     expect(now.unfiled).toEqual([{ name: 'Jonas Monteur', minutes: 180 }])
     // What went out stands as it was.
     expect(now.people).toEqual(sent.people)
+  })
+
+  it.each([
+    ['2027-09-30', []],
+    // From then on a change in October is told no more, and November went out without it.
+    ['2027-10-01', [{ name: 'Jonas Monteur', minutes: 120 }]],
+  ])(
+    'of a file deleted since are named where a handover on %s told them or not',
+    async (day, unfiled) => {
+      const of = await business()
+
+      await of.worked('2026-10-06 08:00', '2026-10-06 16:00')
+      await of.out('2026-10')
+      await of.worked('2026-10-20 08:00', '2026-10-20 10:00')
+      vi.setSystemTime(new Date(`${day}T10:00:00Z`))
+      await of.out('2026-11')
+      await of.fileGone()
+      expect((await of.month('2026-10')).unfiled).toEqual(unfiled)
+    },
+  )
+
+  it('of a file deleted since went out with their own month, however late that was', async () => {
+    const of = await business()
+
+    await of.worked('2025-06-03 08:00', '2025-06-03 16:00')
+    await of.out('2025-06')
+    await of.fileGone()
+    expect((await of.month('2025-06')).unfiled).toEqual([])
   })
 
   it('of a file deleted since are named without those that lie in what went out', async () => {
