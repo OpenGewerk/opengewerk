@@ -502,12 +502,12 @@ if [ -n "\${FIND_MISSES:-}" ]; then
   exit 1
 fi
 FAKE
-# wc as it is, unless WC_FAILS_AT is set: then the Nth count of lines read
-# from stdin (wc -l) fails without a number, counted in WC_COUNT.
+# wc as it is, unless WC_FAILS_AT is set: then the Nth count of lines or bytes
+# read from stdin (wc -l, wc -c) fails without a number, counted in WC_COUNT.
 real_wc=$(command -v wc)
 cat > "$work/bin/wc" <<FAKE
 #!/bin/sh
-if [ -n "\${WC_FAILS_AT:-}" ] && [ "\$*" = -l ]; then
+if [ -n "\${WC_FAILS_AT:-}" ] && { [ "\$*" = -l ] || [ "\$*" = -c ]; }; then
   wc_number=\$((\$(cat "\$WC_COUNT" 2>/dev/null || echo 0) + 1))
   echo "\$wc_number" > "\$WC_COUNT"
   if [ "\$wc_number" = "\$WC_FAILS_AT" ]; then
@@ -2583,9 +2583,9 @@ done
 check 'Dateispeicher: ein Name über mehrere Zeilen, der während der Sicherung kommt, beendet sie auch'
 
 # A count of the store that fails ends the backup: the two listings of the
-# first part, the names found after it, and the files of both parts for the
-# manifest. Nothing goes on with a number it lacks.
-for wc_at in 1 2 3 4 5; do
+# first part, the lines and the names found after it, and the files of both
+# parts for the manifest. Nothing goes on with a number it lacks.
+for wc_at in 1 2 3 4 5 6; do
   rm -f "$work/wc-count"
   archives_before=$(ls "$work/backups" | wc -l)
   if WC_FAILS_AT="$wc_at" WC_COUNT="$work/wc-count" run_backup; then
