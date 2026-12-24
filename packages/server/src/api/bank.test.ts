@@ -1152,6 +1152,68 @@ describe('what is not to be shown or not booked any more', () => {
     await admin.query('delete from erasure_requests where customer_id = $1', [id])
   })
 
+  it('tells them of nobody restricted on a page with nothing left to book either (#326)', async () => {
+    // A business of its own, whose bank holds nothing else.
+    const west = newId<'tenant'>()
+    const [there, books] = [as(west, 'office'), as(west, 'owner')]
+
+    await admin.query("insert into tenants (id, name) values ($1, 'Elektro West GmbH')", [west])
+    await readyToInvoice(admin, west)
+
+    const { id: customer } = await call(
+      'post',
+      '/customers',
+      201,
+      { kind: 'private', name: 'Familie Still', ...invoiceable },
+      there,
+    )
+    const { id: invoice } = await call(
+      'post',
+      '/documents',
+      201,
+      {
+        customerId: customer,
+        kind: 'final_invoice',
+        documentDate: '2026-11-03',
+        serviceFrom: '2026-10-01',
+        serviceUntil: '2026-10-30',
+      },
+      there,
+    )
+
+    await call(
+      'post',
+      `/documents/${String(invoice)}/lines`,
+      201,
+      { designation: 'Prüfung', quantityMilli: 1000, unit: 'flat_rate', unitPriceCents: 5_000 },
+      there,
+    )
+
+    const { number } = await call('post', `/documents/${String(invoice)}/issue`, 201, {}, there)
+
+    await send(
+      [{ on: '2026-11-20', cents: 1_016, name: 'Ina Still', purpose: `Zu ${String(number)}` }],
+      books,
+    )
+
+    const [only] = (await bank('all', books)).transactions
+
+    await call('put', `/bank/transactions/${String(only?.id)}/ignored`, 204, {}, books)
+    await admin.query(
+      `begin; set local app.user_id = 'test';
+       insert into erasure_requests (tenant_id, customer_id, received_on, channel, status, restricted_at, answer_due_on)
+         values ('${west}', '${String(customer)}', '2026-11-24', 'email', 'restricted', now(), '2026-12-24');
+       commit;`,
+    )
+
+    const names = async (who: string) =>
+      (await bank('all', who)).transactions.map((each) => [each.partnerName, each.openCents])
+
+    expect(await names(as(west, 'tax_adviser'))).toEqual([[null, 0]])
+    expect(await names(books)).toEqual([['Ina Still', 0]])
+    await admin.query('delete from erasure_requests where customer_id = $1', [customer])
+  })
+
   it('names nobody who was deleted in what is proposed as booked already', async () => {
     const { id } = await call(
       'post',
