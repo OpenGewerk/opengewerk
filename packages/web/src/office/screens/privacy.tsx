@@ -194,7 +194,8 @@ function remainsOf(mails: number, records: number, ofMails = ''): string {
 
 /**
  * Deletions that left something naming what they deleted, a mail (#1171,
- * opengewerk#1214) or a record removed by hand that the log still tells of: whoever leads now blacks out what is left in their own name, and the log
+ * opengewerk#1214) or a record removed by hand that the log still tells of:
+ * whoever leads now blacks out what is left in their own name, and the log
  * names them. Shown only while there is any.
  */
 function UnfinishedNote({ overview }: { readonly overview: PrivacyOverview }) {
