@@ -262,6 +262,38 @@ async function keepsAYear(tx: TenantTransaction, personId: string): Promise<bool
   return rows[0]?.kept === true
 }
 
+/**
+ * Of these files, those of somebody who worked after the last day entered for
+ * them (#1381): time as it stands, corrections followed, or a month that went
+ * to the payroll. A shift that begins on the last day may go on in the next, in
+ * an entry of its own and with supplements in the month after, and overtime is
+ * paid out after somebody left: none of it speaks against the day.
+ */
+async function workedAfterLeaving(
+  tx: TenantTransaction,
+  personIds: readonly string[],
+): Promise<ReadonlySet<string>> {
+  if (personIds.length === 0) {
+    return new Set()
+  }
+
+  const { rows } = await tx.execute<{ id: string }>(sql`
+    select p.id from people p
+     where p.id = any(${uuids(personIds)})
+       and (exists (select 1 from time_entries t
+                     where t.tenant_id = p.tenant_id and t.user_id = p.user_id and not t.withdrawn
+                       and t.started_at >= (p.left_on + 2)::timestamp at time zone 'Europe/Berlin'
+                       and not exists (select 1 from time_entries c
+                                        where c.tenant_id = t.tenant_id and c.corrects_entry_id = t.id))
+         or exists (select 1 from payroll_lines l
+                     where l.tenant_id = p.tenant_id and l.person_id = p.id
+                       and l.kind not in ('person', 'overtime') and l.for_month > p.left_on + 1
+                     group by l.for_month, l.kind
+                    having sum(l.minutes) <> 0 or sum(l.half_days) <> 0 or sum(l.amount_cents) <> 0))`)
+
+  return new Set(rows.map((row) => row.id))
+}
+
 /** The file of somebody who left, due or held. */
 export interface DuePerson {
   readonly personId: string
@@ -276,7 +308,8 @@ export interface DuePerson {
  * The files of the people who left that are due today and not deleted yet,
  * or of those asked for, with what holds each. An access to this business
  * that has not ended holds the file: its account goes only after its last day.
- * So does overtime paid out that has not gone to the payroll yet (#348).
+ * So do overtime paid out that has not gone to the payroll yet (#348) and work
+ * after the day they are said to have left (#1381).
  */
 export async function duePeople(
   tx: TenantTransaction,
@@ -305,6 +338,10 @@ export async function duePeople(
     return dueOn > today ? [] : [{ row, dueOn }]
   })
   const waiting = due.length === 0 ? new Set<string>() : await payoutsWaiting(tx, today)
+  const after = await workedAfterLeaving(
+    tx,
+    due.map(({ row }) => row.id),
+  )
 
   return due.map(({ row, dueOn }) => ({
     personId: row.id,
@@ -315,6 +352,7 @@ export async function duePeople(
     holds: [
       ...(row.open ? (['access_open'] as const) : []),
       ...(waiting.has(row.id) ? (['payout_waiting'] as const) : []),
+      ...(after.has(row.id) ? (['worked_after'] as const) : []),
     ],
   }))
 }

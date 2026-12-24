@@ -2286,6 +2286,69 @@ describe('what of the staff is due (#846)', () => {
     await erase('person', [dennis.person]).expect(201)
   })
 
+  it('keeps a file while somebody worked after the last day entered for them, and says why (#1381)', async () => {
+    const dennis = await kraft()
+    const left = Number(leftOn.slice(0, 4))
+    const offered = async () => {
+      await pass()
+
+      return ((await dueFor(owner)) ?? []).some((entry) => entry.kind === 'person')
+    }
+    const worked = async (from: string, to: string, corrects: string | null = null) => {
+      const id = newId<'time-entry'>()
+
+      await admin.query(
+        `begin; set local app.user_id = 'kurt';
+         insert into time_entries (id, tenant_id, user_id, kind, started_at, ended_at, note, corrects_entry_id, withdrawn)
+           values ('${id}', '${north}', 'kurt', 'work', '${from}', '${to}', 'Baustelle', ${corrects === null ? 'null, false' : `'${corrects}', true`});
+         commit;`,
+      )
+
+      return id
+    }
+    const paid = async (month: string, kind: string, minutes: number) => {
+      const id = newId<'person'>()
+
+      await admin.query(
+        `insert into payroll_exports (id, tenant_id, month, settings) values ($1, $2, $3, '{}')`,
+        [id, north, month],
+      )
+      await admin.query(
+        `insert into payroll_lines (tenant_id, export_id, person_id, for_month, kind, minutes, count, salaried, personnel_number)
+           values ($1, $2, $3, $4, $5, $6, 1, false, 4711)`,
+        [north, id, dennis.person, month, kind, minutes],
+      )
+    }
+
+    // The last shift goes on after midnight, and its supplements stand in the month after.
+    await worked(`${String(left)}-07-01 00:30+02`, `${String(left)}-07-01 05:00+02`)
+    await paid(`${String(left)}-07-01`, 'night', 270)
+    await paid(`${String(left)}-08-01`, 'overtime', 600)
+    expect(await offered()).toBe(true)
+
+    // Time of a later day, until it is withdrawn.
+    const later = await worked(`${String(left)}-07-02 07:00+02`, `${String(left)}-07-02 15:00+02`)
+
+    expect(await offered()).toBe(false)
+    expect(refusal(await erase('person', [dennis.person]).expect(409))).toBe(
+      'Eine ausgewählte Akte bleibt noch: Nach dem eingetragenen letzten Tag stehen noch Arbeitszeiten oder Lohnzeilen. Bitte den letzten Tag in der Akte prüfen.',
+    )
+    await worked(`${String(left)}-07-02 07:00+02`, `${String(left)}-07-02 15:00+02`, later)
+    expect(await offered()).toBe(true)
+
+    // A month that went to the payroll, until its hours are taken back in a later one.
+    await paid(`${String(left)}-09-01`, 'work', 480)
+    expect(await offered()).toBe(false)
+    await admin.query(
+      `insert into payroll_lines (tenant_id, export_id, person_id, for_month, kind, minutes, count, salaried, personnel_number)
+         select tenant_id, export_id, person_id, for_month, kind, -minutes, -1, salaried, personnel_number
+           from payroll_lines where person_id = $1 and kind = 'work'`,
+      [dennis.person],
+    )
+    expect(await offered()).toBe(true)
+    await erase('person', [dennis.person]).expect(201)
+  })
+
   it('lets a payout and a file that is deleted wait for each other, and gives way by itself (#348)', async () => {
     const dennis = await kraft()
     const lock = `select pg_try_advisory_xact_lock(hashtextextended('payroll:${north}', 0)) as taken`

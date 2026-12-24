@@ -77,6 +77,7 @@ const auditParts: Readonly<Record<string, readonly AuditPart[]>> = {
   people: [
     { table: 'working_times', column: 'person_id' },
     { table: 'qualifications', column: 'person_id' },
+    { table: 'replaced_certificates', column: 'person_id' },
     { table: 'absences', column: 'person_id' },
     { table: 'leave_entitlements', column: 'person_id' },
     { table: 'person_work_states', column: 'person_id' },
