@@ -918,6 +918,35 @@ describe('a test protocol on site (#79)', () => {
     })
   })
 
+  it('says nothing any more once what was typed is taken back, and asks anew about the same answer later (#1366)', async () => {
+    const { user, office, save } = await shared({})
+    const enters = (thousandths: number) =>
+      office({ values: JSON.stringify({ next_inspection_months: thousandths }) })
+    const stands = (value: string) =>
+      vi.waitFor(() => {
+        expect(screen.getByLabelText(months)).toHaveProperty('value', value)
+      })
+
+    await user.type(screen.getByLabelText(months), '48')
+    await enters(36_000)
+    save()
+    await screen.findByText(told)
+
+    // The answer of the office stands, and with it nothing is unsaved here.
+    await user.clear(screen.getByLabelText(months))
+    await stands('36')
+    expect(screen.queryByText(told)).toBeNull()
+
+    await enters(24_000)
+    await stands('24')
+    await user.clear(screen.getByLabelText(months))
+    await user.type(screen.getByLabelText(months), '48')
+    await enters(36_000)
+    save()
+    await screen.findByText(told)
+    expect(server.operations()).toEqual([])
+  })
+
   it('says nothing any more where the office came to the same answer (#1366)', async () => {
     const { user, office, save } = await shared({})
 
@@ -937,10 +966,19 @@ describe('a test protocol on site (#79)', () => {
   it.each([
     [
       'answer',
-      { values: JSON.stringify({ next_inspection_months: 36_000 }) },
+      { values: JSON.stringify({ instrument: 'Benning', next_inspection_months: 36_000 }) },
       // The day and the other answer go ahead, beside what the office entered.
-      { values: { next_inspection_months: 36_000, defects: 'Keine' }, performedOn: '2026-09-26' },
-      { field: 'values', from: '{}', to: { next_inspection_months: 48_000, defects: 'Keine' } },
+      {
+        values: { instrument: 'Benning', next_inspection_months: 36_000, defects: 'Keine' },
+        performedOn: '2026-09-26',
+      },
+      // Changed here is the one answer alone: the instrument of the office among
+      // them would take back what the office puts right in it later (#1367).
+      {
+        field: 'values',
+        from: { instrument: 'Benning', defects: 'Keine' },
+        to: { instrument: 'Benning', next_inspection_months: 48_000, defects: 'Keine' },
+      },
     ],
     [
       'day',
@@ -974,7 +1012,11 @@ describe('a test protocol on site (#79)', () => {
       // The server compares it with what the office saved, and keeps both.
       expect(second?.baseVersion).toBeNull()
       expect(
-        second?.patches.map(({ field, from, to }) => ({ field, from, to: read(field, to) })),
+        second?.patches.map(({ field, from, to }) => ({
+          field,
+          from: read(field, from),
+          to: read(field, to),
+        })),
       ).toEqual([contested])
     },
   )
@@ -1075,6 +1117,19 @@ describe('a protocol with a conflict nobody has decided (#1367)', () => {
     server.conflicts = () => Promise.resolve([])
     await act(() => client.synchronise())
     expect(screen.queryByText(waits)).toBeNull()
+  })
+
+  it('warns of no signature where there is no version to take over any more (#1398)', async () => {
+    const nothing = { ...about('p-open', 'k-1'), fields: ['applianceFacts'] }
+    const gone = { ...about('p-open', 'k-2'), reason: 'record_missing' }
+    const client = await open('draft', nothing, gone)
+
+    expect(screen.getByText(waits)).toBeTruthy()
+    expect(screen.queryByText(lost)).toBeNull()
+
+    server.conflicts = () => Promise.resolve([nothing, gone, about('p-open', 'k-3')] as never)
+    await act(() => client.synchronise())
+    expect(screen.getByText(lost)).toBeTruthy()
   })
 
   it('counts more than one, and not those about anything else', async () => {

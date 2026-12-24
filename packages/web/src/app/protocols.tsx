@@ -87,6 +87,7 @@ import { useBlockCircuits } from './electrical.js'
 import { mergedAnswers } from './merged-answers.js'
 import type { Clash } from './merged-answers.js'
 import { useBlockStrings, useInstallationStructure } from './photovoltaic.js'
+import { voidSignature } from './void-signature.js'
 
 /**
  * The test protocol of #79 on both entries, over the form engine of #78.
@@ -186,23 +187,30 @@ export function isSigned(record: RecordState): boolean {
  * What a protocol says at its top while the sync holds a conflict about it
  * that nobody has decided (#1367), null while there is none. It can be signed
  * all the same: the decision needs a connection, and the cellar has none.
+ * `signing` is what a signature decides about it, null where the protocol has
+ * one or there is no version to choose.
  */
-export function useConflictNotice(record: RecordState): string | null {
+export function useConflictNotice(
+  record: RecordState,
+): { readonly waiting: string; readonly signing: string | null } | null {
   const { conflicts } = useSyncStatus()
   const open = conflicts.filter(
     (conflict) => conflict.entity === 'form_records' && conflict.recordId === record['id'],
-  ).length
+  )
 
-  return open === 0
+  return open.length === 0
     ? null
-    : open === 1
-      ? 'Für dieses Protokoll wartet ein Konflikt auf eine Entscheidung.'
-      : `Für dieses Protokoll warten ${String(open)} Konflikte auf eine Entscheidung.`
+    : {
+        waiting:
+          open.length === 1
+            ? 'Für dieses Protokoll wartet ein Konflikt auf eine Entscheidung.'
+            : `Für dieses Protokoll warten ${String(open.length)} Konflikte auf eine Entscheidung.`,
+        signing:
+          isSigned(record) || open.every((conflict) => voidSignature(conflict) !== null)
+            ? null
+            : 'Nach der Unterschrift lässt sich die Fassung vom Gerät nicht mehr übernehmen.',
+      }
 }
-
-/** What a signature decides about such a conflict, for a protocol that is still to be signed. */
-export const signedOverConflict =
-  'Nach der Unterschrift lässt sich die Fassung vom Gerät nicht mehr übernehmen.'
 
 /** The protocols of an installation, or of an appliance of the register (#303), the newest test first. */
 export function useProtocols(
@@ -1518,6 +1526,10 @@ export function useProtocolDraft(record: RecordState): ProtocolDraft {
     setDraft(valuesOf(record))
     setPerformedOn(text(record, 'performedOn'))
     setGeneration((count) => count + 1)
+    // What the last save named is taken over with it: nothing is left to
+    // decide here, and the same answer typed later is a new question.
+    setTold([])
+    setTrouble(null)
   }
 
   function set(key: string, value: FormValue | undefined) {
@@ -1550,7 +1562,7 @@ export function useProtocolDraft(record: RecordState): ProtocolDraft {
     // Leaving, a day by half is none, wherever it stands.
     const whole = (answers: FormValues, kept: FormValues) =>
       leaving && definition ? withWholeDays(definition, answers, kept) : answers
-    const merging = (standing: 'mine' | 'theirs') =>
+    const merging = (standing: 'mine' | 'theirs' | 'before') =>
       definition
         ? mergedAnswers(
             definition,
@@ -1618,7 +1630,9 @@ export function useProtocolDraft(record: RecordState): ProtocolDraft {
     // Leaving, nobody is there any more to be asked. What only this side
     // changed goes ahead by itself: a conflict holds back the whole of a
     // change, and names only what collided. The rest goes as seen when the
-    // draft began, comes back as a conflict, and both versions stay.
+    // draft began, comes back as a conflict, and both versions stay. As seen
+    // then stand only the answers that collided: whatever differs from it is
+    // the device's own on the card, and what the office entered is not.
     const contested = { values: leaving && clashes.length > 0, day: leaving && dayClashes }
     const agreed = contested.values ? formValuesText(merging('theirs').values) : values
     const parts = [
@@ -1636,7 +1650,7 @@ export function useProtocolDraft(record: RecordState): ProtocolDraft {
           ...(contested.day && { performedOn: typedDay }),
         },
         seen: {
-          ...(contested.values && { values: base.values }),
+          ...(contested.values && { values: formValuesText(merging('before').values) }),
           ...(contested.day && { performedOn: base.performedOn }),
         },
       },

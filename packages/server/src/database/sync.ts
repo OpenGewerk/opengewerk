@@ -597,13 +597,15 @@ const signedPhotos: Check = async ({ tx, tenantId, operation, values, current, s
       ),
     )
 
-  if (files.length < named.length || files.some((file) => file.deletedAt !== null)) {
-    return { kind: 'conflict', reason: 'record_missing', fields: ['values'] }
-  }
-
-  return files.every((file) => file[column] !== null && file[column] === at(column))
+  // One that lies elsewhere by now is gone for this protocol as one that was
+  // deleted. Said as somebody else's change of the answers, the card offered to
+  // take them from the device, and the signature was refused again (#1398).
+  return files.length === named.length &&
+    files.every(
+      (file) => file.deletedAt === null && file[column] !== null && file[column] === at(column),
+    )
     ? null
-    : { kind: 'conflict', reason: 'changed_elsewhere', fields: ['values'] }
+    : { kind: 'conflict', reason: 'record_missing', fields: ['values'] }
 }
 
 /**

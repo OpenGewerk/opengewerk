@@ -597,12 +597,16 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   Warum: Hatte das Büro sie inzwischen geändert, stand nach dem Speichern auf der Baustelle wieder das Alte da.
 - Arbeiten Büro und Baustelle zugleich an einem Prüfprotokoll, bleiben jetzt die Antworten beider Seiten stehen, auch
   innerhalb eines Stromkreises (#1366). Haben beide dieselbe Antwort geändert, nennt „Speichern“ die andere und speichert
-  erst beim zweiten Mal. Wird das Protokoll stattdessen verlassen, entsteht darüber ein Konflikt, in dem beide Fassungen
-  stehen, und alles andere geht wie sonst hinaus.
+  erst beim zweiten Mal. Wird das Protokoll auf der Baustelle stattdessen verlassen, entsteht darüber ein Konflikt, in dem
+  beide Fassungen stehen, und alles andere geht wie sonst hinaus.
   Warum: Alle Antworten reisen als ein Feld, und wer zuletzt speicherte, nahm die des anderen ohne ein Wort weg.
 - Wartet eine Änderung auf dem Gerät noch auf die Übertragung, gilt für die nächste am selben Datensatz derselbe
   Ausgangsstand (#1366). Warum: Kam dazwischen der Stand eines anderen auf das Gerät, nahm der Server die zweite
   Änderung ohne Vergleich an, und sie überschrieb, worüber die erste gerade zum Konflikt geworden war.
+- Wer ohne Netz etwas ändert und danach löscht, bekommt dafür keinen Konflikt mehr, solange niemand anderes dazwischen
+  etwas geändert hat (#1397). Wurde die Änderung zum Konflikt, wird es jetzt auch das Löschen. Warum: Der Server zählte
+  die eigene Änderung als eine fremde, und umgekehrt ging das Löschen durch, während über die Änderung noch zu
+  entscheiden war.
 - Die Unterschrift unter einem Prüfprotokoll nennt dem Server jetzt auch den Tag, der dabei auf dem Gerät stand (#1366).
   Hat das Büro ihn inzwischen geändert, wird sie zum Konflikt, und das Protokoll bleibt ein Entwurf. Warum: Der Server
   schrieb es bisher mit dem Tag des Büros fest, den die unterschreibende Person nicht gesehen hatte, und berichtigen
@@ -619,6 +623,11 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   ein Konflikt offen ist, sagt es im Büro und auf der Baustelle und führt zur Entscheidung (#1367). Warum: Mit „Stand
   im System behalten“ ging der Rest der Änderung verloren, ohne dass es jemand las, und nach der Unterschrift lässt
   sich die Fassung vom Gerät nicht mehr übernehmen.
+- Hat jemand die Angaben eines Geräts berichtigt, während auf der Baustelle ohne Netz dessen Prüfung unterschrieben
+  wurde, sagt die Karte unter „Konflikte“ jetzt, dass die Messwerte mit den neuen Grenzwerten anzusehen sind und es
+  eine neue Unterschrift braucht (#1367). Dasselbe gilt, wenn ein Foto aus dem Protokoll inzwischen gelöscht oder
+  woanders abgelegt wurde (#1398). Warum: „Fassung vom Gerät übernehmen“ schickte dieselbe Unterschrift noch einmal und
+  führte in denselben Konflikt, und beim Foto hieß es, den Datensatz gebe es nicht mehr.
 - Die eigenen Angaben eines Berichts nehmen auf der Baustelle auf, was ein anderer inzwischen eingetragen hat (#1369).
   Warum: Wer den Bericht offen hatte und eine Angabe eintrug, schrieb die anderen so zurück, wie sie beim Öffnen
   standen.
