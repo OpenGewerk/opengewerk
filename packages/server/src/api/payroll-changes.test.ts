@@ -2074,7 +2074,7 @@ describe('the hours', () => {
          select $1, id, '2026-10-31', 600, 600, user_id, 9007199254740991 from people where id = $2`,
       [of.id, of.person],
     )
-    expect((await of.month('2026-10')).person?.balanceMinutes ?? null).toBeNull()
+    expect((await of.month('2026-10')).person).toMatchObject({ balanceMinutes: null })
 
     const answer = await of.call('put', `/payroll/months/2026-10/people/${of.person}/payout`, 422, {
       minutes: 60,

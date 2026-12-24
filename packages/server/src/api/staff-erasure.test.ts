@@ -15,7 +15,7 @@ import { Database, newId, removedAddress } from '@opengewerk/platform-server'
 import { sql } from 'drizzle-orm'
 import type { Pool, PoolClient } from 'pg'
 import request from 'supertest'
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { applicationDatabaseUrl, connect, resetToMigrated } from '../database/test-database.js'
 import { runDeadlineCycle, runDeadlinesOf } from '../deadlines/engine.js'
@@ -2928,6 +2928,43 @@ describe('the time account of somebody records go of (#1329)', () => {
     )
 
     expect(rows).toEqual([{ reason: 'time_account.carry' }])
+  })
+
+  it('is summed up in every other business where that of one fails, and there with the next pass', async () => {
+    await sickIn(['2025-10'])
+    await byItself('sickness')
+
+    const elsewhere = newId<'person'>()
+
+    await admin.query(
+      `begin; set local app.user_id = 'sven';
+       insert into people (id, tenant_id, name) values ('${elsewhere}', '${south}', 'Doro Vier');
+       insert into working_times (tenant_id, person_id, valid_from, monday_minutes)
+         values ('${south}', '${elsewhere}', '2025-06-01', 480);
+       insert into erasure_automations (tenant_id, kind, created_by) values ('${south}', 'sickness', 'sven');
+       commit;`,
+    )
+
+    const cycle = () => runDeadlineCycle({ database, now: () => new Date('2026-11-01T01:00:00Z') })
+    const told = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+
+    await admin.query(
+      `alter table time_account_carries add constraint fails_in_the_north check (tenant_id <> '${north}')`,
+    )
+
+    try {
+      await cycle()
+      expect((await carries()).map((each) => each.person_id)).toEqual([elsewhere])
+      expect(told.mock.calls.map(([line]) => line as unknown)).toEqual([
+        `Die Zeitkonten des Betriebs ${north} sind nicht bis zum neuen Monat festgehalten.`,
+      ])
+    } finally {
+      told.mockRestore()
+      await admin.query('alter table time_account_carries drop constraint fails_in_the_north')
+    }
+
+    await cycle()
+    expect(await carries()).toHaveLength(3)
   })
 
   it('is summed up before the same pass deletes a sickness, also after months without one', async () => {
