@@ -645,6 +645,138 @@ describe('the answer to a customer', () => {
     expect(text).not.toMatch(/Boris|DE02100500000054540402/)
   })
 
+  // One transfer for two customers, or a batch of several payers: the bank says it all in one text.
+  it('holds no transaction of the bank that is about somebody else, too (#333)', async () => {
+    const { customer } = await seidel()
+    const other = newId<'customer'>()
+    const [account, statement] = [newId<'bank-account'>(), newId<'bank-statement'>()]
+    const file = 'e'.repeat(64)
+    const entry = async (text: string, customerId: string | null): Promise<string> => {
+      await http()
+        .post('/journal/opening')
+        .set('x-test-identity', owner)
+        .send({
+          chart: 'skr03',
+          bookedOn: today,
+          text,
+          lines: [
+            { account: '1200', side: 'debit', amountCents: 100 },
+            { account: '9000', side: 'credit', amountCents: 100 },
+          ],
+          customerId,
+        })
+        .expect(201)
+
+      const { rows } = await admin.query<{ id: string }>(
+        'select id from journal_entries where tenant_id = $1 and text = $2',
+        [north, text],
+      )
+
+      return String(rows[0]?.id)
+    }
+
+    await admin.query(
+      "insert into chart_choices (tenant_id, chart) values ($1, 'skr03') on conflict do nothing",
+      [north],
+    )
+    await admin.query(
+      `begin; set local app.user_id = 'bruno';
+       insert into customers (id, tenant_id, kind, name) values ('${other}', '${north}', 'private', 'Boris Anders');
+       insert into bank_accounts (id, tenant_id, iban, name)
+         values ('${account}', '${north}', 'DE27100777770209299700', 'Zweitkonto');
+       insert into files (tenant_id, sha256, size_bytes, media_type)
+         values ('${north}', '${file}', 10, 'application/xml');
+       insert into bank_statements (id, tenant_id, file_sha256, file_name)
+         values ('${statement}', '${north}', '${file}', 'zwei.xml');
+       commit;`,
+    )
+
+    /** What a part of a transaction was put to: its column, and the row made for it. */
+    const paid = (whose: string, cents: number, reversed = false) => {
+      const id = newId<'payment'>()
+
+      return {
+        column: 'payment_id',
+        id,
+        cents,
+        sql: `insert into payments (id, tenant_id, customer_id, amount_cents, received_on, journal, reversed_on, reversed_at)
+                values ('${id}', '${north}', '${whose}', ${String(cents)}, current_date, 'outside', ${reversed ? 'current_date, now()' : 'null, null'});`,
+      }
+    }
+    const refunded = (whose: string, cents: number) => {
+      const [of, id] = [paid(whose, cents), newId<'payment-allocation'>()]
+
+      return {
+        column: 'allocation_id',
+        id,
+        cents: -cents,
+        sql: `${of.sql} insert into payment_allocations (id, tenant_id, payment_id, kind, amount_cents, allocated_on)
+                values ('${id}', '${north}', '${of.id}', 'refund', ${String(cents)}, current_date);`,
+      }
+    }
+    // Of a supplier: its invoice is not needed here, and the keys do not look.
+    const toSupplier = (cents: number) => {
+      const id = newId<'incoming-payment'>()
+
+      return {
+        column: 'incoming_payment_id',
+        id,
+        cents: -cents,
+        sql: `insert into incoming_payments (id, tenant_id, invoice_id, paid_on, amount_cents, discount_cents, journal_entry_id)
+                values ('${id}', '${north}', '${newId()}', current_date, ${String(cents)}, 0, '${newId()}');`,
+      }
+    }
+    const byHand = (id: string) => ({ column: 'journal_entry_id', id, cents: 100, sql: '' })
+    const cases = [
+      ['Allein', 7_000, [paid(customer, 7_000)]],
+      ['Mit Rest', 8_000, [paid(customer, 7_000)]],
+      ['Zwei seiner', 9_000, [paid(customer, 7_000), paid(customer, 2_000)]],
+      ['Mit Gebühr', 7_100, [paid(customer, 7_000), byHand(await entry('Gebühr', null))]],
+      ['Mit Vortrag', 7_100, [paid(customer, 7_000), byHand(await entry('Vortrag', customer))]],
+      ['Nur Vortrag', 100, [byHand(await entry('Vorgetragen', customer))]],
+      ['Falsch, dann richtig', 7_000, [paid(other, 7_000, true), paid(customer, 7_000)]],
+      ['Sammelbuchung: er; er', 9_000, [paid(customer, 7_000), paid(customer, 2_000)]],
+      ['Fremd: zwei', 9_000, [paid(customer, 7_000), paid(other, 2_000)]],
+      ['Fremd: zurück', 6_000, [paid(customer, 7_000), refunded(other, 1_000)]],
+      ['Fremd: Vortrag', 7_100, [paid(customer, 7_000), byHand(await entry('Anders', other))]],
+      ['Fremd: Lieferant', 6_000, [paid(customer, 7_000), toSupplier(1_000)]],
+      ['Sammelbuchung: er; Fremd', 9_000, [paid(customer, 7_000)]],
+    ] as const
+
+    for (const [index, [purpose, cents, parts]] of cases.entries()) {
+      const id = newId<'bank-transaction'>()
+
+      await admin.query(
+        `begin; set local session_replication_role = replica;
+         insert into bank_transactions (id, tenant_id, account_id, statement_id, key, booked_on, amount_cents, partner_name, purpose)
+           values ('${id}', '${north}', '${account}', '${statement}', '${String(index).padStart(64, 'f')}', '2026-11-20', ${String(cents)}, 'Hausverwaltung', '${purpose}');
+         ${parts
+           .map(
+             (each) => `${each.sql}
+               insert into bank_links (tenant_id, transaction_id, amount_cents, made, ${each.column})
+                 values ('${north}', '${id}', ${String(each.cents)}, false, '${each.id}');`,
+           )
+           .join('\n')}
+         commit;`,
+      )
+    }
+
+    const id = (await record('customer', customer).expect(201)).body.request.id as string
+    const { json, text, html } = await answerOf(id)
+
+    expect(
+      (json.tables['bank_transactions'] ?? []).map((row) => row['purpose']).toSorted(),
+    ).toEqual(
+      cases
+        .map(([purpose]) => purpose)
+        .filter((purpose) => !purpose.includes('Fremd'))
+        .toSorted(),
+    )
+    // What was booked for him is there all the same.
+    expect(json.tables['bank_links']).toHaveLength(16)
+    expect(`${text}${html}`).not.toMatch(/Fremd|Boris/)
+  })
+
   // A site of another customer came to him: its history in the answer says
   // that it hung on somebody before, and not on whom (opengewerk#1218).
   it('keeps the key of another customer out of the history of his rows', async () => {

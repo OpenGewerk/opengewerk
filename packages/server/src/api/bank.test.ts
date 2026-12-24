@@ -880,6 +880,67 @@ describe('what is not to be shown or not booked any more', () => {
     await admin.query('delete from erasure_requests where customer_id = $1', [berg])
   })
 
+  it('names them no more either where a booking by hand does', async () => {
+    const byHand = (text: string) =>
+      call(
+        'post',
+        '/journal/manual',
+        201,
+        {
+          bookedOn: '2026-11-20',
+          text,
+          chart: 'skr03',
+          lines: [
+            { account: '1200', side: 'debit', amountCents: 4_321 },
+            { account: '1890', side: 'credit', amountCents: 4_321 },
+          ],
+          customerId: berg,
+        },
+        owner,
+      )
+
+    await byHand('Erstattung an Berg')
+    await send([{ on: '2026-11-20', cents: 4_321, name: 'Thomas Berg', purpose: 'Eins von Hand' }])
+
+    const row = await about('Eins von Hand')
+    const shown = async () => (await bank()).transactions.find((each) => each.id === row.id)
+
+    expect(row.proposals).toMatchObject([{ recorded: { label: 'Erstattung an Berg' } }])
+    await admin.query(
+      `begin; set local app.user_id = 'test';
+       insert into erasure_requests (tenant_id, customer_id, received_on, channel, status, restricted_at, answer_due_on)
+         values ('${north.id}', '${berg}', '2026-11-24', 'email', 'restricted', now(), '2026-12-24');
+       commit;`,
+    )
+
+    const proposal = (await shown())?.proposals[0]
+
+    if (proposal?.kind !== 'recorded') {
+      throw new Error('What was booked is not proposed.')
+    }
+
+    // Open, somebody has to book it: the bank still says of whom it is, and nothing else does.
+    expect([proposal.recorded.label, (await shown())?.partnerName]).toEqual([
+      'gesperrter oder gelöschter Kunde',
+      'Thomas Berg',
+    ])
+    await call('post', `/bank/transactions/${row.id}/links`, 204, {
+      kind: 'entry',
+      ids: [...proposal.recorded.ids],
+    })
+    expect(await shown()).toMatchObject({
+      partnerName: null,
+      partnerIban: null,
+      purpose: '',
+      links: [{ kind: 'entry', label: 'gesperrter oder gelöschter Kunde', hidden: true }],
+    })
+    await admin.query('delete from erasure_requests where customer_id = $1', [berg])
+    expect(await shown()).toMatchObject({
+      partnerName: 'Thomas Berg',
+      links: [{ label: 'Erstattung an Berg', hidden: false }],
+    })
+  })
+
   it('tells of one who was deleted once their payment is reversed only until it is booked anew', async () => {
     const { id } = await call(
       'post',

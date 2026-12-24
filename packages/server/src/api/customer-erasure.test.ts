@@ -1319,6 +1319,31 @@ describe('deleting a customer (#845)', () => {
       await reversed('2019-01-04', -600, 'Ottokar Lindner'),
     ]
     const stays = await reversed('2019-01-03', -500, 'Karla Vossberg', true)
+    // And two booked by hand on the customer, one of them reversed.
+    const byHand = async (day: string, cents: number, name: string, undone = false) => {
+      const [entry, id] = [newId<'journal-entry'>(), newId<'bank-transaction'>()]
+      const booked = (number: number, columns: string, values: string) =>
+        `insert into journal_entries (tenant_id, chart, year, number, booked_on, document_date, text, ${columns})
+           values ('${north}', 'skr03', 2019, ${String(number)}, '${day}', '${day}', 'Vortrag Vossberg', ${values});`
+
+      await admin.query(
+        `begin; set local session_replication_role = replica;
+         ${booked(undone ? 9_001 : 9_003, 'id, kind, customer_id', `'${entry}', 'opening', '${customer}'`)}
+         ${undone ? booked(9_002, 'kind, reverses_id', `'reversal', '${entry}'`) : ''}
+         commit;`,
+      )
+      await admin.query(
+        `insert into bank_transactions (id, tenant_id, account_id, statement_id, key, booked_on, amount_cents, partner_name, purpose)
+           values ('${id}', '${north}', '${account}', '${statement}', '${id.replaceAll('-', '').repeat(2)}', '${day}', ${String(cents)}, '${name}', 'Betrag ${name}');
+         insert into bank_links (tenant_id, transaction_id, amount_cents, made, journal_entry_id)
+           values ('${north}', '${id}', ${String(cents)}, false, '${entry}');`,
+      )
+
+      return id
+    }
+    const opened = await byHand('2019-01-02', 400, 'Karla Vossberg')
+
+    theirs.push(await byHand('2019-01-01', 300, 'Ottokar Lindner', true))
 
     const logged = async (id: string) =>
       JSON.stringify(
@@ -1348,6 +1373,8 @@ describe('deleting a customer (#845)', () => {
       { partnerName: 'Ottokar Lindner' },
       { partnerName: 'Ottokar Lindner' },
       { partnerName: 'Karla Vossberg' },
+      { partnerName: 'Karla Vossberg' },
+      { partnerName: 'Ottokar Lindner' },
     ])
     expect(await logged(transaction)).toContain('Karla Vossberg')
     expect(await logged(out)).toContain('Zurück an Vossberg')
@@ -1359,8 +1386,8 @@ describe('deleting a customer (#845)', () => {
 
     const bank = await read()
 
-    // Open again are the two that belong to somebody else.
-    expect(bank.openTotal).toBe(2)
+    // Open again are those that belong to somebody else.
+    expect(bank.openTotal).toBe(3)
     // Each by its id: emptied, one looks like the other.
     expect(bank.transactions).toMatchObject([
       { id: transaction, partnerName: null, partnerIban: null, purpose: '', openCents: 0 },
@@ -1368,6 +1395,8 @@ describe('deleting a customer (#845)', () => {
       { id: theirs[0], partnerName: 'Ottokar Lindner', openCents: 700 },
       { id: theirs[1], partnerName: 'Ottokar Lindner', openCents: -600 },
       { id: stays, partnerName: null, purpose: '', openCents: 0 },
+      { id: opened, partnerName: null, purpose: '', openCents: 0 },
+      { id: theirs[2], partnerName: 'Ottokar Lindner', openCents: 300 },
     ])
     // Nor in what it was put to.
     expect(JSON.stringify(bank)).not.toContain('Vossberg')
@@ -1386,7 +1415,7 @@ describe('deleting a customer (#845)', () => {
     expect(await read()).toEqual(bank)
 
     // Nor in the change log, which keeps what belongs to somebody else.
-    for (const id of [transaction, out, stays]) {
+    for (const id of [transaction, out, stays, opened]) {
       expect(await logged(id)).not.toMatch(/Vossberg|DE89370400440532013000/)
     }
 

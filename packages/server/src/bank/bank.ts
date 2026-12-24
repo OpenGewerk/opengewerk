@@ -220,7 +220,7 @@ export async function keepStatements(
 // --- What is booked of a transaction -----------------------------------------
 
 /** Whether what a link points at still counts, as SQL over `bank_links l`. */
-const counts = sql`(
+export const counts = sql`(
   (l.payment_id is not null and exists (select 1 from payments p where p.id = l.payment_id and p.reversed_at is null))
   or (l.allocation_id is not null and exists (select 1 from payment_allocations a join payments p on p.id = a.payment_id
         where a.id = l.allocation_id and (p.reversed_at is null or p.refunds_kept)))
@@ -279,13 +279,17 @@ export interface BankView {
 
 const hiddenName = 'gesperrter oder gelöschter Kunde'
 
-/** Whether what a link points at was paid by a customer who is restricted or deleted, as SQL over `bank_links l`. */
-const ofHiddenCustomer = sql<boolean>`exists (select 1 from customers c
-  where c.id = coalesce(
-          (select p.customer_id from payments p where p.id = l.payment_id),
-          (select p.customer_id from payment_allocations a join payments p on p.id = a.payment_id
-            where a.id = l.allocation_id))
-    and (c.deleted_at is not null or not ${notRestricted(sql`c.id`)}))`
+/** Whether a customer is restricted or deleted, by the SQL of their id. */
+const isHidden = (id: SQL | typeof journalEntries.customerId) =>
+  sql<boolean>`exists (select 1 from customers c
+    where c.id = ${id} and (c.deleted_at is not null or not ${notRestricted(sql`c.id`)}))`
+
+/** Whether what a link points at is of such a customer, a booking by hand that names one included, as SQL over `bank_links l`. */
+const ofHiddenCustomer = isHidden(sql`coalesce(
+    (select p.customer_id from payments p where p.id = l.payment_id),
+    (select p.customer_id from payment_allocations a join payments p on p.id = a.payment_id
+      where a.id = l.allocation_id),
+    (select e.customer_id from journal_entries e where e.id = l.journal_entry_id))`)
 
 async function linksOf(
   tx: TenantTransaction,
@@ -470,7 +474,7 @@ async function recordedSince(
     .select({
       id: journalEntries.id,
       on: journalEntries.bookedOn,
-      label: journalEntries.text,
+      label: sql<string>`case when ${isHidden(journalEntries.customerId)} then ${hiddenName} else ${journalEntries.text} end`,
       cents: sql<string>`sum(case when ${journalLines.side} = 'debit' then ${journalLines.amountCents} else -${journalLines.amountCents} end)`,
     })
     .from(journalEntries)

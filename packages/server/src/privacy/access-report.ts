@@ -1,12 +1,15 @@
 import {
   auditLanguage,
   auditVocabulary,
+  batchPurpose,
   type PersonalSubject,
   personalDataCatalogue,
   withheldAuditValue,
 } from '@opengewerk/domain'
 import { idArray, type TenantTransaction } from '@opengewerk/platform-server'
 import { type SQL, sql } from 'drizzle-orm'
+
+import { counts } from '../bank/bank.js'
 
 /**
  * What the business holds about one person (#318, Art. 15 and 20 DSGVO),
@@ -765,18 +768,29 @@ async function customerReport(
 
   reached.add('secrets', await rowsWhere(tx, schema, 'secrets', 'record_id', ids))
   reached.add('sync_conflicts', await rowsWhere(tx, schema, 'sync_conflicts', 'record_id', ids))
-  // What the bank told about its payments (#333): a link names the transaction,
-  // which names nobody here by a key. Only where the link still counts: booked
-  // on the wrong customer and reversed, the transaction is somebody else's.
-  const { rows: linked } = await tx.execute<{ transaction_id: string }>(sql`
-    select l.transaction_id
-      from bank_links l
+  // What the bank told about its payments (#333), or what a booking by hand has
+  // of it: a link names the transaction, which names nobody here by a key. Only
+  // where the link still counts: booked on the wrong customer and reversed, the
+  // transaction is somebody else's. And only where it is about nobody else
+  // (Art. 15 (4) DSGVO): put to payments of two customers, or a batch of several
+  // payers with something left of it, its name, account and purpose may be the
+  // other's. The link says what of it was booked for this one.
+  const id = sql`${customerId}::uuid`
+  const whose = sql`coalesce(p.customer_id, r.customer_id, e.customer_id)`
+  const { rows: told } = await tx.execute<{ id: string }>(sql`
+    select t.id
+      from bank_transactions t
+      join bank_links l on l.transaction_id = t.id and ${counts}
       left join payments p on p.id = l.payment_id
       left join payment_allocations a on a.id = l.allocation_id
       left join payments r on r.id = a.payment_id
-     where l.id = any(${idArray(ids)})
-       and ((p.id is not null and p.reversed_at is null)
-            or (r.id is not null and (r.reversed_at is null or r.refunds_kept)))`)
+      left join journal_entries e on e.id = l.journal_entry_id
+     where t.id in (select h.transaction_id from bank_links h where h.id = any(${idArray(ids)}))
+     group by t.id
+    having bool_or(${whose} = ${id})
+       and bool_and(l.incoming_payment_id is null and coalesce(${whose}, ${id}) = ${id})
+       and (t.purpose not like ${`${batchPurpose}%`}
+            or sum(l.amount_cents) filter (where ${whose} = ${id}) = t.amount_cents)`)
 
   reached.add(
     'bank_transactions',
@@ -785,7 +799,7 @@ async function customerReport(
       schema,
       'bank_transactions',
       'id',
-      linked.map((row) => row.transaction_id),
+      told.map((row) => row.id),
     ),
   )
   reached.add('mail_outbox', await mailsTo(tx, schema, [customer['email']]))

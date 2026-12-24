@@ -373,7 +373,7 @@ export async function emptyCustomer(
                      where b.payment_id = p.id
                         or b.allocation_id in (select a.id from payment_allocations a where a.payment_id = p.id)))`
   // Its transactions stay with their statement, and the bank tells nothing of them any more
-  // (#333): nor does the change log. Of a payment that was reversed the transaction is somebody
+  // (#333): nor does the change log. Of a payment or a booking that was reversed it is somebody
   // else's, as the report on the customer has it.
   await take(
     'bank_transactions',
@@ -382,8 +382,10 @@ export async function emptyCustomer(
           left join payments p on p.id = l.payment_id
           left join payment_allocations a on a.id = l.allocation_id
           left join payments r on r.id = a.payment_id
+          left join journal_entries e on e.id = l.journal_entry_id
          where (p.customer_id = ${k} and p.reversed_at is null)
-            or (r.customer_id = ${k} and (r.reversed_at is null or r.refunds_kept))`,
+            or (r.customer_id = ${k} and (r.reversed_at is null or r.refunds_kept))
+            or (e.customer_id = ${k} and not exists (select 1 from journal_entries s where s.reverses_id = e.id))`,
   )
   await take(
     'payment_allocations',
