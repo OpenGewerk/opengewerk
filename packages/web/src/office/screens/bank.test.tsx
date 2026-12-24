@@ -62,6 +62,7 @@ const view = (transactions: readonly BankTransactionRow[], change: Partial<BankV
   rules: [],
   chart: 'skr03' as const,
   chargesAccount: '4970',
+  scanned: true,
   ...change,
 })
 
@@ -805,6 +806,26 @@ describe('without a connection', () => {
 })
 
 describe('who may', () => {
+  it('read a statement in is told where nothing checks it for viruses', async () => {
+    const said = () => screen.queryByText(/läuft kein Virenscanner/)
+    const seen = async (scanned: boolean, rights: readonly string[] = mayAll) => {
+      cleanup()
+      signedInAs(rights)
+      // Also before the first statement, and that is the one it is said for.
+      answers.set('/bank?show=open&page=0', view([], { total: 0, scanned }))
+      shown()
+      await screen.findByText(/^Noch kein Umsatz/)
+    }
+
+    await seen(false)
+    expect(await screen.findByRole('button', { name: 'Kontoauszug einlesen' })).toBeTruthy()
+    expect(said()).toBeTruthy()
+    await seen(true)
+    expect(said()).toBeNull()
+    await seen(false, ['journal.read'])
+    expect(said()).toBeNull()
+  })
+
   it('book no more loses the form for it, too', async () => {
     const queries = new QueryClient({ defaultOptions: { queries: { retry: false } } })
 

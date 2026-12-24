@@ -11,7 +11,13 @@ import {
   type TenantId,
 } from '@opengewerk/domain'
 import { invoiceParticulars } from '@opengewerk/domain/incoming-invoice'
-import { Database, FileStore, newId, type Renderer } from '@opengewerk/platform-server'
+import {
+  Database,
+  type FileScanner,
+  FileStore,
+  newId,
+  type Renderer,
+} from '@opengewerk/platform-server'
 import type { Pool, PoolClient } from 'pg'
 import request, { type Response, type Test as Asked } from 'supertest'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
@@ -228,6 +234,16 @@ async function approved(number: string, netCents: number): Promise<string> {
   return String(id)
 }
 
+/** Whether the instance has a virus scanner, which finds nothing in any statement here. */
+let scans = false
+const scanner: FileScanner = {
+  available: () => Promise.resolve(scans),
+  get switchedOn() {
+    return scans
+  },
+  scan: () => Promise.resolve({ state: 'clean' }),
+}
+
 /** Debit less credit of an account in the journal of the business. */
 async function balance(account: string): Promise<number> {
   const { rows } = await admin.query<{ cents: string }>(
@@ -251,6 +267,7 @@ beforeAll(async () => {
       ApiModule.create(database, identities, {
         files: new FileStore(storageRoot),
         renderer: standIn,
+        scanner,
       }),
     ],
   }).compile()
@@ -297,6 +314,13 @@ afterAll(async () => {
 const fee: CamtEntry = { on: '2026-11-20', cents: -890, purpose: 'Kontoführung November' }
 
 describe('a statement', () => {
+  it('is checked for viruses where the instance has a scanner, and the page says which', async () => {
+    expect(await bank()).toMatchObject({ scanned: false })
+    scans = true
+    expect(await bank()).toMatchObject({ scanned: true })
+    scans = false
+  })
+
   it('brings its account and each transaction once, also when a later one overlaps', async () => {
     expect(await send([fee])).toEqual({ added: 1, known: 0 })
     // The same file again, and one that begins with what is there, twice on that day now.

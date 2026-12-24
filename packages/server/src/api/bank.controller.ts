@@ -70,7 +70,7 @@ export class BankController {
 
   @Get()
   @RequiresPermission('journal.read')
-  list(
+  async list(
     @CurrentIdentity() identity: RequestIdentity,
     @Query('show') show?: string,
     @Query('page') page = '0',
@@ -79,13 +79,16 @@ export class BankController {
       throw new BadRequestException('Diese Seite der Liste gibt es nicht.')
     }
 
-    return this.database.readingTenant(identity, (tx) =>
+    const view = await this.database.readingTenant(identity, (tx) =>
       bankView(tx, { open: show !== 'all', page: Number(page) }, todayInGermany(), {
         payInvoices: isAllowed(identity, 'payment.write'),
         readCustomers: isAllowed(identity, 'payment.read'),
         readSuppliers: isAllowed(identity, 'incoming_invoice.read'),
       }),
     )
+
+    // Whether a statement is checked for viruses (#340), as with the invoices that come in.
+    return { ...view, scanned: this.files.scanned }
   }
 
   /** Takes a statement in: the body is the file itself, its name in `X-File-Name`. */

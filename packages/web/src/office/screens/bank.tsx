@@ -17,6 +17,7 @@ import { Check, Plus } from 'lucide-react'
 import { type FormEvent, useRef, useState } from 'react'
 
 import { useMay } from '../../app/queries.js'
+import { uncheckedFiles } from '../../app/unchecked-files.js'
 import {
   bank,
   bankKey,
@@ -187,6 +188,9 @@ export function BankScreen() {
           ) : null
         }
       />
+      {mayWrite && view?.scanned === false ? (
+        <p className="m-0 text-[13px] leading-[1.4] text-ink-muted">{uncheckedFiles}</p>
+      ) : null}
       {told.length === 0 ? null : (
         <NoteBox tone="neutral">
           <span role="status">{told.join(' ')}</span>

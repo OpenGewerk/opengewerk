@@ -581,7 +581,7 @@ wird jede Datei ungeprüft gespeichert. Das steht dann überall, wo Dateien
 hereinkommen, für jeden, der dort welche hinzufügen darf: auf der Karte
 „Dateien“ im Büro, auf der Baustelle bei Fotos und Dateien, Mängeln, Protokoll
 und Bericht, am Mangel im Büro, beim Logo des Briefkopfs, beim Artikelimport, bei den
-Eingangsrechnungen und beim Nachweis einer Qualifikation in der Mitarbeiterakte. Der Wert wird als
+Eingangsrechnungen, bei den Kontoauszügen und beim Nachweis einer Qualifikation in der Mitarbeiterakte. Der Wert wird als
 Zahl gelesen wie von Docker Compose, `00` schaltet den Scanner also ebenso ab.
 
 > Das Abbild `ghcr.io/browserless/chromium` bringt eine fertige PDF-Schnittstelle

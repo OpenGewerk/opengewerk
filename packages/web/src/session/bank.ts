@@ -39,6 +39,8 @@ export interface BankView {
   readonly rules: readonly BankRule[]
   readonly chart: Chart | null
   readonly chargesAccount: string | null
+  /** Whether a statement is checked for viruses on this instance (#340). */
+  readonly scanned: boolean
 }
 
 export const bankKey = ['bank'] as const
