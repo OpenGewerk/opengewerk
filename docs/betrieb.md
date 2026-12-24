@@ -1021,8 +1021,8 @@ der neben dem Archiv liegt, schützt vor nichts. Zum Zurückspielen wird er für
 genau diesen einen Lauf hineingereicht, wie unter „Zurückspielen“ gezeigt.
 
 Schlüssel aus einer früheren Fassung sind kürzer (rund 60 Zeichen) und gelten
-weiter. Bei jeder Sicherung mit einem solchen steht jetzt eine englische Warnung
-von age im Protokoll: Was damit verschlüsselt ist, könnte ein künftiger
+weiter. Bei jeder Sicherung mit einem solchen und bei jedem Zurückspielen steht
+jetzt eine englische Warnung von age im Protokoll: Was damit verschlüsselt ist, könnte ein künftiger
 Quantencomputer lesen. Die neuen Schlüssel sind dagegen gebaut. Zum Umsteigen
 legt man mit dem Befehl oben ein neues Paar an und trägt den öffentlichen
 Schlüssel in die `.env` ein. Der alte private Schlüssel wird noch gebraucht,
