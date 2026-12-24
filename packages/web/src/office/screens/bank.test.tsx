@@ -76,6 +76,14 @@ let declined: string | null
 /** What the answer to a change waits for. */
 let held: Promise<void> | null
 
+const mayAll = [
+  'journal.read',
+  'journal.write',
+  'payment.read',
+  'payment.write',
+  'incoming_invoice.read',
+]
+
 function signedInAs(rights: readonly string[]) {
   answers.set('/api/auth/get-session', {
     user: { id: 'u-1', email: 'buch@nord.example.de', name: 'Bea Buch' },
@@ -102,7 +110,7 @@ beforeEach(() => {
   declined = null
   held = null
   answers = new Map<string, unknown>([['/bank?show=open&page=0', view([row()])]])
-  signedInAs(['journal.read', 'journal.write', 'payment.read', 'incoming_invoice.read'])
+  signedInAs(mayAll)
   vi.stubGlobal('fetch', (path: string, init?: RequestInit) => {
     const method = init?.method ?? 'GET'
 
@@ -133,7 +141,7 @@ beforeEach(() => {
 
     const answer = method === 'GET' ? answers.get(path) : (answers.get(`${method} ${path}`) ?? null)
 
-    return Promise.resolve(
+    return (method === 'GET' ? Promise.resolve() : (held ?? Promise.resolve())).then(() =>
       method !== 'GET' && answer === null
         ? new Response(null, { status: 204 })
         : new Response(JSON.stringify(answer ?? {}), { status: answer === undefined ? 404 : 200 }),
@@ -853,7 +861,70 @@ describe('who may', () => {
     await named('Konto Süd 2')
     await named('Konto West')
     expect(field()).toHaveProperty('value', 'Konto West')
+    // And only a space more is the name it has already.
+    await user.type(field(), ' ')
+    await user.click(rename())
+    await named('Konto Ost')
+    expect(field()).toHaveProperty('value', 'Konto Ost')
   })
+
+  it.each([
+    ['saved', null],
+    ['refused', 'Diesen Namen gibt es schon.'],
+  ])(
+    'keeps the name of an account typed while the one before is on its way, which is then %s',
+    async (_, refusal) => {
+      const queries = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+      const field = () =>
+        within(screen.getByRole('region', { name: 'Konten' })).getByLabelText<HTMLInputElement>(
+          'Name',
+        )
+      const rename = () => screen.getByRole<HTMLButtonElement>('button', { name: 'Umbenennen' })
+      const user = userEvent.setup()
+      const typed = async (name: string) => {
+        await user.clear(field())
+        await user.type(field(), name)
+      }
+      const named = (name: string) => {
+        answers.set('/bank?show=open&page=0', {
+          ...view([row()]),
+          accounts: view([row()]).accounts.map((account) => ({ ...account, name })),
+        })
+      }
+      let answered = () => undefined as void
+
+      held = new Promise((resolve) => {
+        answered = resolve
+      })
+      declined = refusal
+      shown(queries)
+      await screen.findByText('Thomas Berg')
+      await typed('Hauptkonto')
+      await user.click(rename())
+      // Back to the name the account still has, which another one is about to replace.
+      await typed('Girokonto')
+
+      if (refusal === null) {
+        named('Hauptkonto')
+      }
+
+      answered()
+      await screen.findByRole('form', { name: refusal === null ? 'Hauptkonto' : 'Girokonto' })
+      await waitFor(() => {
+        expect(rename().disabled).toBe(refusal !== null)
+      })
+      expect(field().value).toBe('Girokonto')
+
+      // Called so by then, it is no draft any more, and the next name comes in by itself.
+      named('Girokonto')
+      await act(() => queries.invalidateQueries())
+      await screen.findByRole('form', { name: 'Girokonto' })
+      named('Konto Nord')
+      await act(() => queries.invalidateQueries())
+      await screen.findByRole('form', { name: 'Konto Nord' })
+      expect(field().value).toBe('Konto Nord')
+    },
+  )
 
   it('is read afresh with each visit, whatever was reversed elsewhere meanwhile', async () => {
     const queries = new QueryClient({
@@ -869,6 +940,71 @@ describe('who may', () => {
     await waitFor(() => {
       expect(asked()).toBe(2)
     })
+  })
+
+  it('not pay or not read invoices is offered none by hand, and asks for none', async () => {
+    const queries = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const asked = () =>
+      calls
+        .map((call) => call.path)
+        .filter((path) => path === '/payments/open-items' || path === '/incoming-invoices/proposal')
+    const having = async (...rights: readonly string[]) => {
+      signedInAs(['journal.read', 'journal.write', ...rights])
+      await act(() => queries.invalidateQueries())
+    }
+    const askedAfresh = async () => {
+      calls = []
+      await act(() => queries.invalidateQueries())
+
+      return asked()
+    }
+
+    answers.set('/payments/open-items', {
+      invoices: [
+        {
+          documentId: 'd-1',
+          number: 'RE-1',
+          customerId: 'c-1',
+          customerName: 'Berg',
+          openCents: 5_000,
+        },
+      ],
+      credits: [],
+    })
+    answers.set('/incoming-invoices/proposal', [
+      { id: 'i-2', number: 'GS-1', supplierName: 'Müller', creditNote: true, openCents: 5_000 },
+    ])
+    signedInAs(['journal.read', 'journal.write', 'payment.write', 'payment.read'])
+    shown(queries)
+
+    const user = userEvent.setup()
+
+    await user.click(await screen.findByRole('button', { name: 'Von Hand buchen' }))
+
+    const dialog = within(screen.getByRole('dialog'))
+    const offered = () => dialog.queryAllByRole('option').map((each) => each.textContent)
+
+    await user.selectOptions(dialog.getByLabelText('Buchen auf'), 'eine offene Rechnung')
+    await dialog.findByRole('option', { name: /RE-1/ })
+    expect(asked()).toEqual(['/payments/open-items'])
+
+    // Those of customers are not shown any more, although they were read before.
+    await having('payment.write', 'incoming_invoice.read')
+    await dialog.findByRole('option', { name: /GS-1/ })
+    expect(offered().filter((each) => each.includes('RE-1'))).toEqual([])
+    expect(await askedAfresh()).toEqual(['/incoming-invoices/proposal'])
+    await having('payment.write', 'payment.read')
+    await dialog.findByRole('option', { name: /RE-1/ })
+    expect(offered().filter((each) => each.includes('GS-1'))).toEqual([])
+
+    // Without the right to pay there is only an account left, also in the form that is open.
+    await having('payment.read', 'incoming_invoice.read')
+    await waitFor(() => {
+      expect(dialog.queryByLabelText('Buchen auf')).toBeNull()
+    })
+    expect(dialog.getByLabelText(/^Konto/)).toBeTruthy()
+    expect(offered()).toEqual([])
+    expect(await askedAfresh()).toEqual([])
   })
 
   it('only read books nothing, and who may not read sees nothing and asks for nothing', async () => {

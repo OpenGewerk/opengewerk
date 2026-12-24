@@ -4,7 +4,12 @@ import { join } from 'node:path'
 
 import type { INestApplication } from '@nestjs/common'
 import { Test } from '@nestjs/testing'
-import { type BankProposal, mostPaidAtOnce, type TenantId } from '@opengewerk/domain'
+import {
+  type BankProposal,
+  missingPermission,
+  mostPaidAtOnce,
+  type TenantId,
+} from '@opengewerk/domain'
 import { invoiceParticulars } from '@opengewerk/domain/incoming-invoice'
 import { Database, FileStore, newId, type Renderer } from '@opengewerk/platform-server'
 import type { Pool, PoolClient } from 'pg'
@@ -576,6 +581,10 @@ describe('money that came in', () => {
     const row = await about('Schon erfasst')
 
     expect(row.proposals).toMatchObject([{ kind: 'recorded', recorded: { label: 'Familie Lang' } }])
+    // Whoever may not read payments is not told whose it is.
+    expect(
+      (await bank('all', reader)).transactions.find((each) => each.id === row.id)?.proposals,
+    ).toMatchObject([{ kind: 'recorded', recorded: { label: 'Zahlung von einem Kunden' } }])
 
     const proposal = row.proposals[0] as Extract<BankProposal, { kind: 'recorded' }>
 
@@ -2113,6 +2122,102 @@ describe('who may', () => {
       await call(method, `/bank/${path}`, 403, {}, office)
       await call(method, `/bank/${path}`, 403, {}, reader)
     }
+  })
+
+  it('pay an invoice here takes the right to record payments, and to see it the one to read it', async () => {
+    const having = (...rights: readonly string[]) =>
+      JSON.stringify({
+        userId: 'test',
+        tenantId: north.id,
+        roles: ['reader'],
+        rights: ['journal.read', 'journal.write', ...rights],
+      })
+    const [all, onlyBooks, noCustomers, noSuppliers, noPaying] = [
+      having('payment.write', 'payment.read', 'incoming_invoice.read'),
+      having(),
+      having('payment.write', 'incoming_invoice.read'),
+      having('payment.write', 'payment.read'),
+      having('payment.read', 'incoming_invoice.read'),
+    ]
+    const invoice = await issued(berg, 7_300)
+    const id = await approved('RG-7731', 5_100)
+
+    await send([
+      { on: '2026-11-20', cents: 8_687, name: 'Thomas Berg', purpose: `Recht ${invoice.number}` },
+      { on: '2026-11-20', cents: -6_069, name: 'Müller', purpose: 'Recht RG-7731' },
+    ])
+
+    const seen = async (text: string, who: string) => {
+      const row = (await bank('all', who)).transactions.find((each) => each.purpose.includes(text))
+
+      expect(row).toBeDefined()
+
+      return row as Row
+    }
+    const kinds = async (who: string) => [
+      (await seen(invoice.number, who)).proposals.map((each) => each.kind),
+      (await seen('RG-7731', who)).proposals.map((each) => each.kind),
+    ]
+
+    expect(await kinds(all)).toEqual([['receivables'], ['payables']])
+    expect(await kinds(noCustomers)).toEqual([[], ['payables']])
+    expect(await kinds(noSuppliers)).toEqual([['receivables'], []])
+    expect(await kinds(noPaying)).toEqual([[], []])
+    expect(await kinds(onlyBooks)).toEqual([[], []])
+
+    // A rule beside an invoice they do not see is no certain place for its money.
+    const other = await about('Recht RG-7731')
+
+    await admin.query(
+      `insert into bank_rules (tenant_id, contains, direction, account, text)
+         values ('${north.id}', 'Recht RG', 'out', '4970', 'Gebühr')`,
+    )
+    expect((await seen('RG-7731', all)).proposals).toMatchObject([
+      { kind: 'payables', exact: true },
+      { kind: 'account', reason: 'Regel „Recht RG“', exact: true },
+    ])
+    expect((await seen('RG-7731', onlyBooks)).proposals).toMatchObject([
+      { kind: 'account', reason: 'Regel „Recht RG“, bitte prüfen', exact: false },
+    ])
+
+    const [receivable] = (await about(invoice.number)).proposals
+    const { id: transaction } = await about(invoice.number)
+    const payable = { payments: [{ invoiceId: id, amountCents: 6_069 }] }
+
+    for (const who of [onlyBooks, noPaying]) {
+      expect(
+        await call(
+          'post',
+          `/bank/transactions/${transaction}/receivables`,
+          403,
+          receivable as never,
+          who,
+        ),
+      ).toMatchObject({ message: missingPermission('payment.write') })
+      await call('post', `/bank/transactions/${other.id}/payables`, 403, payable, who)
+    }
+
+    await call(
+      'post',
+      `/bank/transactions/${transaction}/receivables`,
+      204,
+      receivable as never,
+      all,
+    )
+    await call('post', `/bank/transactions/${other.id}/payables`, 204, payable, all)
+
+    // Nor does what is booked name whom an invoice is of that they may not read.
+    const labels = async (who: string) => [
+      (await seen(invoice.number, who)).links.map((each) => each.label),
+      (await seen('RG-7731', who)).links.map((each) => each.label),
+    ]
+
+    expect(await labels(all)).toEqual([['Familie Berg'], ['RG-7731, Großhandel Müller GmbH']])
+    expect(await labels(noCustomers)).toEqual([
+      ['einem Kunden'],
+      ['RG-7731, Großhandel Müller GmbH'],
+    ])
+    expect(await labels(noSuppliers)).toEqual([['Familie Berg'], ['eines Lieferanten']])
   })
 
   it('sees nothing of another business, and books nothing there', async () => {

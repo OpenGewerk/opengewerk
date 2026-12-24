@@ -3,6 +3,7 @@ import {
   Body,
   Controller,
   Delete,
+  ForbiddenException,
   Get,
   HttpCode,
   Param,
@@ -13,6 +14,7 @@ import {
   Req,
   UnprocessableEntityException,
 } from '@nestjs/common'
+import { isAllowed, missingPermission } from '@opengewerk/domain'
 import {
   AcceptsBody,
   Database,
@@ -45,11 +47,19 @@ import { IncomingFiles } from './incoming-file.js'
 
 type Values = Readonly<Record<string, unknown>>
 
+/** A role of the business may have the journal alone: then no invoice is paid here either. */
+function paysInvoices(identity: RequestIdentity): void {
+  if (!isAllowed(identity, 'payment.write')) {
+    throw new ForbiddenException(missingPermission('payment.write'))
+  }
+}
+
 /**
  * The bank account of the business (#333): statements read in, and each
  * transaction booked by a person, from a proposal or by hand. Behind the
  * rights of the journal, which the owner and the bookkeeping have: a
- * statement shows everything the business earns and pays.
+ * statement shows everything the business earns and pays. What pays an
+ * invoice needs the right to record payments too, as at the invoice itself.
  */
 @Controller('bank')
 export class BankController {
@@ -70,7 +80,11 @@ export class BankController {
     }
 
     return this.database.readingTenant(identity, (tx) =>
-      bankView(tx, { open: show !== 'all', page: Number(page) }, todayInGermany()),
+      bankView(tx, { open: show !== 'all', page: Number(page) }, todayInGermany(), {
+        payInvoices: isAllowed(identity, 'payment.write'),
+        readCustomers: isAllowed(identity, 'payment.read'),
+        readSuppliers: isAllowed(identity, 'incoming_invoice.read'),
+      }),
     )
   }
 
@@ -111,6 +125,8 @@ export class BankController {
     @Param('id') id: string,
     @Body() body: Values | undefined,
   ) {
+    paysInvoices(identity)
+
     return this.change(identity, (tx) =>
       bookReceivables(tx, identity.tenantId, id, body ?? {}, todayInGermany()),
     )
@@ -124,6 +140,8 @@ export class BankController {
     @Param('id') id: string,
     @Body() body: Values | undefined,
   ) {
+    paysInvoices(identity)
+
     return this.change(identity, (tx) =>
       bookPayables(tx, identity.tenantId, id, body ?? {}, todayInGermany()),
     )

@@ -564,11 +564,66 @@ async function rulesOf(tx: TenantTransaction): Promise<BankRule[]> {
     .orderBy(asc(bankRules.contains), asc(bankRules.id))
 }
 
+/** What somebody may beside the journal, whose rights the bank stands behind. */
+interface MayBeside {
+  readonly payInvoices: boolean
+  readonly readCustomers: boolean
+  readonly readSuppliers: boolean
+}
+
+/** What a payment is called for whoever may not read the invoices it is for. */
+const unnamed = {
+  payment: { link: 'einem Kunden', recorded: 'Zahlung von einem Kunden' },
+  refund: { link: 'einen Kunden', recorded: 'Rückzahlung an einen Kunden' },
+  incoming_payment: { link: 'eines Lieferanten', recorded: 'Eingangsrechnung eines Lieferanten' },
+} as const
+
+/** What stands for the name of whom something booked is for, or `null` where it may be read. */
+const namelessFor = (kind: BankLinkView['kind'], may: MayBeside) =>
+  kind === 'entry' || (kind === 'incoming_payment' ? may.readSuppliers : may.readCustomers)
+    ? null
+    : unnamed[kind]
+
+/**
+ * The proposals as somebody may see and book them. An invoice they may not pay
+ * or not read is not named to them. It fits all the same, so nothing behind it
+ * is certain any more: an account would be the wrong place for its money.
+ */
+function proposalsFor(proposals: readonly BankProposal[], may: MayBeside): BankProposal[] {
+  const kept: BankProposal[] = []
+  let passed = false
+
+  for (const each of proposals) {
+    if (
+      (each.kind === 'receivables' && !(may.payInvoices && may.readCustomers)) ||
+      (each.kind === 'payables' && !(may.payInvoices && may.readSuppliers))
+    ) {
+      passed = true
+      continue
+    }
+
+    const nameless = each.kind === 'recorded' ? namelessFor(each.recorded.kind, may) : null
+    const shown =
+      each.kind !== 'recorded' || nameless === null
+        ? each
+        : { ...each, recorded: { ...each.recorded, label: nameless.recorded } }
+
+    kept.push(
+      passed && shown.exact
+        ? { ...shown, reason: `${shown.reason}, bitte prüfen`, exact: false }
+        : shown,
+    )
+  }
+
+  return kept
+}
+
 /** The list of transactions, the newest first, with proposals for those still open. */
 export async function bankView(
   tx: TenantTransaction,
   asked: { readonly open: boolean; readonly page: number },
   today: IsoDate,
+  may: MayBeside,
 ): Promise<BankView> {
   const chart = await chosenChartOf(tx)
   const isOpen = sql`not ${bankTransactions.ignored} and ${bookedCents} <> ${bankTransactions.amountCents}`
@@ -648,7 +703,11 @@ export async function bankView(
     chargesAccount: chart === null ? null : accountFor(chart, 'bank_charges', today).number,
     transactions: rows.map((each) => {
       const { booked: _, ofSomebody, wasHidden, ...row } = each
-      const own = links.get(row.id) ?? []
+      const own = (links.get(row.id) ?? []).map((link) => {
+        const nameless = link.hidden ? null : namelessFor(link.kind, may)
+
+        return nameless === null ? link : { ...link, label: nameless.link }
+      })
       const openCents = openOf(each)
 
       // Whose name is not shown, the bank does not tell either (Art. 18 DSGVO).
@@ -667,14 +726,17 @@ export async function bankView(
         proposals:
           known === null || !isToPropose(each)
             ? []
-            : bankProposals(
-                {
-                  bookedOn: row.bookedOn as IsoDate,
-                  amountCents: row.amountCents,
-                  name: row.partnerName,
-                  purpose: row.purpose,
-                },
-                known,
+            : proposalsFor(
+                bankProposals(
+                  {
+                    bookedOn: row.bookedOn as IsoDate,
+                    amountCents: row.amountCents,
+                    name: row.partnerName,
+                    purpose: row.purpose,
+                  },
+                  known,
+                ),
+                may,
               ),
       }
     }),

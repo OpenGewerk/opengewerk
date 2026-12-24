@@ -82,6 +82,9 @@ const whatOf = (row: BankTransactionRow): string =>
 export function BankScreen() {
   const mayRead = useMay('journal.read')
   const mayWrite = useMay('journal.write')
+  const mayPay = useMay('payment.write')
+  const readsCustomers = useMay('payment.read')
+  const readsSuppliers = useMay('incoming_invoice.read')
   const queries = useQueryClient()
   const chooser = useRef<HTMLInputElement>(null)
   const [show, setShow] = useState<'open' | 'all'>('open')
@@ -256,6 +259,10 @@ export function BankScreen() {
                         : null
                     }
                     mayBook={mayWrite && view.chart !== null}
+                    mayPay={{
+                      customers: mayPay && readsCustomers,
+                      suppliers: mayPay && readsSuppliers,
+                    }}
                     chargesAccount={view.chargesAccount}
                     onRefused={(refusal) => {
                       setRefused(
@@ -345,16 +352,24 @@ function Problem({ text }: { readonly text: string | null }) {
   )
 }
 
+/** Whose invoices somebody may pay here, which takes to read them. */
+interface MayPay {
+  readonly customers: boolean
+  readonly suppliers: boolean
+}
+
 function Transaction({
   row,
   account,
   mayBook,
+  mayPay,
   chargesAccount,
   onRefused,
 }: {
   readonly row: BankTransactionRow
   readonly account: string | null
   readonly mayBook: boolean
+  readonly mayPay: MayPay
   readonly chargesAccount: string | null
   readonly onRefused: (refusal: string | null) => void
 }) {
@@ -481,6 +496,7 @@ function Transaction({
         <ByHand
           row={row}
           what={what}
+          mayPay={mayPay}
           chargesAccount={chargesAccount}
           onRefused={say}
           onClose={() => {
@@ -497,12 +513,14 @@ function Transaction({
 function ByHand({
   row,
   what,
+  mayPay,
   chargesAccount,
   onRefused,
   onClose,
 }: {
   readonly row: BankTransactionRow
   readonly what: string
+  readonly mayPay: MayPay
   readonly chargesAccount: string | null
   readonly onRefused: (refusal: string | null) => void
   readonly onClose: () => void
@@ -516,24 +534,25 @@ function ByHand({
   const [text, setText] = useState('')
   const [remember, setRemember] = useState(false)
   const [contains, setContains] = useState(row.partnerName ?? '')
+  const ofCustomers = incoming && mayPay.customers
   const customers = useQuery({
     queryKey: [...openItemsKey, 'bank'],
     queryFn: () => openItems(),
-    enabled: on === 'invoice' && incoming,
+    enabled: on === 'invoice' && ofCustomers,
   })
   const suppliers = useQuery({
     queryKey: [...incomingInvoicesKey, 'bank'],
     queryFn: paymentProposal,
-    enabled: on === 'invoice',
+    enabled: on === 'invoice' && mayPay.suppliers,
   })
   // A question for customers that failed before is still known to have failed,
   // and is none for money that went out.
-  const asked = incoming ? [customers, suppliers] : [suppliers]
+  const asked = [...(ofCustomers ? [customers] : []), ...(mayPay.suppliers ? [suppliers] : [])]
   // Without a connection the question waits, and nothing is known all the same.
   const loading = asked.some((each) => each.isPending)
   const unread = asked.some((each) => each.isError)
   const choices: readonly (readonly [string, string, BankProposal])[] = [
-    ...(incoming ? (customers.data?.invoices ?? []) : []).map((each) => {
+    ...(ofCustomers ? (customers.data?.invoices ?? []) : []).map((each) => {
       const paid = Math.min(each.openCents, amount)
 
       return [
@@ -558,7 +577,7 @@ function ByHand({
         },
       ] as const
     }),
-    ...(suppliers.data ?? [])
+    ...(mayPay.suppliers ? (suppliers.data ?? []) : [])
       .filter((each) => each.creditNote === incoming)
       .map(
         (each) =>
@@ -585,6 +604,11 @@ function ByHand({
   ]
 
   const chosen = choices.find(([key]) => key === invoice)?.[2]
+
+  // The right to it went while the form is open.
+  if (on === 'invoice' && asked.length === 0) {
+    setOn('account')
+  }
 
   async function submit(event: FormEvent) {
     event.preventDefault()
@@ -630,21 +654,23 @@ function ByHand({
           </p>
         )}
         <fieldset disabled={busy} className="m-0 flex min-w-0 flex-col gap-3 border-0 p-0">
-          <SelectField
-            label="Buchen auf"
-            value={on}
-            options={[
-              { value: 'account', label: 'ein Konto' },
-              {
-                value: 'invoice',
-                label: incoming ? 'eine offene Rechnung' : 'eine Eingangsrechnung',
-              },
-            ]}
-            onChange={(value) => {
-              setOn(value === 'invoice' ? 'invoice' : 'account')
-              setProblem(null)
-            }}
-          />
+          {asked.length === 0 ? null : (
+            <SelectField
+              label="Buchen auf"
+              value={on}
+              options={[
+                { value: 'account', label: 'ein Konto' },
+                {
+                  value: 'invoice',
+                  label: incoming ? 'eine offene Rechnung' : 'eine Eingangsrechnung',
+                },
+              ]}
+              onChange={(value) => {
+                setOn(value === 'invoice' ? 'invoice' : 'account')
+                setProblem(null)
+              }}
+            />
+          )}
           {on === 'invoice' ? (
             <>
               <SelectField
@@ -786,9 +812,16 @@ function AccountName({ account }: { readonly account: BankView['accounts'][numbe
   const { problem, setProblem, busy, change } = useBankChange()
   // Only what is typed here: a name somebody else gave the account comes in by itself.
   const [typed, setTyped] = useState<string | null>(null)
+  /** The name one on its way to the server takes the place of, until it has. */
+  const [before, setBefore] = useState<string | null>(null)
   const name = typed ?? account.name
 
-  if (typed === account.name) {
+  if (before !== null && before !== account.name) {
+    setBefore(null)
+  }
+
+  // Typed anew while another one is saved, the name from before is a draft like any other.
+  if (typed === account.name && typed !== before) {
     setTyped(null)
   }
 
@@ -805,7 +838,12 @@ function AccountName({ account }: { readonly account: BankView['accounts'][numbe
           const wanted = name.trim()
 
           setTyped(wanted)
-          void change(() => renameBankAccount(account.id, wanted))
+          setBefore(wanted === account.name ? null : account.name)
+          void change(() => renameBankAccount(account.id, wanted)).then((done) => {
+            if (!done) {
+              setBefore(null)
+            }
+          })
         }}
       >
         <div className="w-full max-w-[280px]">
