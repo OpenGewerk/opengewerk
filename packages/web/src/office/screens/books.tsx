@@ -305,7 +305,11 @@ export function AccessLogScreen() {
   }
   // A question or an answer is what the role writes; everything else it reads.
   const result = (entry: AccessEntry) =>
-    entry.statusCode >= 400 ? 'abgelehnt' : entry.method === 'GET' ? 'gezeigt' : 'geschrieben'
+    entry.statusCode >= 400
+      ? 'abgelehnt'
+      : entry.method === 'GET' || entry.method === 'HEAD'
+        ? 'gezeigt'
+        : 'geschrieben'
 
   return (
     <Screen>

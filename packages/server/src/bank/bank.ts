@@ -575,6 +575,8 @@ async function rulesOf(tx: TenantTransaction): Promise<BankRule[]> {
 
 /** What somebody may beside the journal, whose rights the bank stands behind. */
 interface MayBeside {
+  /** Whoever does not book needs nobody's name for it: a hidden one stays hidden (#326). */
+  readonly book: boolean
   readonly payInvoices: boolean
   readonly readCustomers: boolean
   readonly readSuppliers: boolean
@@ -723,13 +725,28 @@ export async function bankView(
         return nameless === null ? link : { ...link, label: nameless.link }
       })
       const openCents = openOf(each)
+      const proposals =
+        known === null || !isToPropose(each)
+          ? []
+          : bankProposals(
+              {
+                bookedOn: row.bookedOn as IsoDate,
+                amountCents: row.amountCents,
+                name: row.partnerName,
+                purpose: row.purpose,
+              },
+              known,
+            )
 
       // Whose name is not shown, the bank does not tell either (Art. 18 DSGVO).
       // Their payment reversed, somebody has to book the transaction anew and sees
       // whom it is of; not all of it booked for others then, it may be theirs all the same.
+      // Whoever only reads the bank is not told in between, nor beside a proposal of theirs.
       const hidden =
         own.some((each) => each.hidden) ||
-        (wasHidden && openCents === 0 && Number(ofSomebody) !== row.amountCents)
+        (wasHidden && (openCents === 0 || !may.book) && Number(ofSomebody) !== row.amountCents) ||
+        (!may.book &&
+          proposals.some((each) => each.kind === 'recorded' && each.recorded.label === hiddenName))
 
       return {
         ...row,
@@ -741,21 +758,7 @@ export async function bankView(
           openCents === 0
             ? []
             : cashFor({ bookedOn: row.bookedOn as IsoDate, amountCents: openCents }, cash),
-        proposals:
-          known === null || !isToPropose(each)
-            ? []
-            : proposalsFor(
-                bankProposals(
-                  {
-                    bookedOn: row.bookedOn as IsoDate,
-                    amountCents: row.amountCents,
-                    name: row.partnerName,
-                    purpose: row.purpose,
-                  },
-                  known,
-                ),
-                may,
-              ),
+        proposals: proposalsFor(proposals, may),
       }
     }),
   }

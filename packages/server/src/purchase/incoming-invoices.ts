@@ -65,6 +65,7 @@ import {
 } from '../database/schema/index.js'
 import { parameterAt } from '../database/parameters.js'
 import { incomingPaymentKind } from '../deadlines/may-answer.js'
+import { notRestricted } from '../privacy/customer-erasure.js'
 
 /**
  * Incoming invoices (#338): entered from an e-invoice or a paper, approved and
@@ -1204,7 +1205,10 @@ export async function incomingInvoice(tx: TenantTransaction, id: string, today: 
       taxCents: incomingInvoicePositions.taxCents,
       jobId: incomingInvoicePositions.jobId,
       jobNumber: jobs.number,
-      jobDesignation: jobs.designation,
+      // Often with the name of the customer in it, and then not for one who is restricted (#326).
+      jobDesignation: sql<
+        string | null
+      >`case when ${notRestricted(sql`${jobs.customerId}`)} then ${jobs.designation} end`,
     })
     .from(incomingInvoicePositions)
     .leftJoin(jobs, eq(jobs.id, incomingInvoicePositions.jobId))

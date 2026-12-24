@@ -472,7 +472,7 @@ function Positions({ invoice }: { readonly invoice: IncomingInvoiceView }) {
                 <JobLink id={position.jobId}>
                   {[position.jobNumber, position.jobDesignation]
                     .filter((each) => each !== null)
-                    .join(' ')}
+                    .join(' ') || 'Auftrag'}
                 </JobLink>
               )}
             </Cell>

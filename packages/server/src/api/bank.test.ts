@@ -43,6 +43,7 @@ const south = { id: newId<'tenant'>() as TenantId, name: 'Elektro Süd GmbH' }
 const owner = as(north.id, 'owner')
 const bookkeeping = as(north.id, 'bookkeeping')
 const office = as(north.id, 'office')
+const adviser = as(north.id, 'tax_adviser')
 const reader = JSON.stringify({
   userId: 'test',
   tenantId: north.id,
@@ -1035,8 +1036,8 @@ describe('what is not to be shown or not booked any more', () => {
     await send([{ on: '2026-11-20', cents: 6_600, name: 'Udo Wegzug', purpose: 'Vor dem Umzug' }])
 
     const row = (await about('Vor dem Umzug')).id
-    const shown = async () => {
-      const found = (await bank()).transactions.find((each) => each.id === row)
+    const shown = async (who = bookkeeping) => {
+      const found = (await bank('all', who)).transactions.find((each) => each.id === row)
 
       return [found?.partnerName, found?.purpose]
     }
@@ -1048,8 +1049,9 @@ describe('what is not to be shown or not booked any more', () => {
     await admin.query('update customers set deleted_at = now() where id = $1', [id])
     expect(await shown()).toEqual(hidden)
     await reversed(theirs)
-    // Somebody has to book it anew.
+    // Somebody has to book it anew, and the tax adviser does not (#326).
     expect(await shown()).toEqual(open)
+    expect(await shown(adviser)).toEqual(hidden)
     await call('put', `/bank/transactions/${row}/ignored`, 204)
     expect(await shown()).toEqual(hidden)
     await call('delete', `/bank/transactions/${row}/ignored`, 204)
@@ -1060,6 +1062,7 @@ describe('what is not to be shown or not booked any more', () => {
 
     await call('post', `/bank/transactions/${row}/links`, 204, { kind: 'payment', ids: [other] })
     expect(await shown()).toEqual(open)
+    expect(await shown(adviser)).toEqual(open)
     await reversed(other)
     // On an account it is nobody's, and may be theirs all the same.
     await call('post', `/bank/transactions/${row}/booking`, 204, {
@@ -1094,6 +1097,18 @@ describe('what is not to be shown or not booked any more', () => {
     expect((await about('Vor dem Auszug')).proposals).toMatchObject([
       { kind: 'recorded', recorded: { label: 'gesperrter oder gelöschter Kunde' }, exact: false },
     ])
+
+    // Beside it the bank says who it is, but only to whoever books it (#326).
+    const said = async (who: string) => {
+      const found = (await bank('all', who)).transactions.find((each) => each.amountCents === 7_700)
+
+      return [found?.partnerName, found?.purpose]
+    }
+
+    expect(await said(bookkeeping)).toEqual(['Ute Verborgen', 'Vor dem Auszug'])
+    expect(await said(adviser)).toEqual([null, ''])
+    await admin.query('update customers set deleted_at = null where id = $1', [id])
+    expect(await said(adviser)).toEqual(['Ute Verborgen', 'Vor dem Auszug'])
   })
 
   it.each([

@@ -217,6 +217,27 @@ describe('an incoming invoice entered', () => {
     expect(await balances()).toEqual({})
   })
 
+  it('says no more what its job is called once the customer of it is restricted (#326)', async () => {
+    const { id } = await entered({ positions: [part({ jobId: job })] })
+
+    await admin.query(
+      `begin; set local app.user_id = 'test';
+       insert into erasure_requests (tenant_id, customer_id, received_on, channel, status, restricted_at, answer_due_on)
+         select tenant_id, customer_id, current_date, 'email', 'restricted', now(), current_date + 30 from jobs where id = '${job}';
+       commit;`,
+    )
+
+    try {
+      expect(await one(id)).toMatchObject({ positions: [{ jobId: job, jobDesignation: null }] })
+    } finally {
+      await admin.query('delete from erasure_requests')
+    }
+
+    expect(await one(id)).toMatchObject({
+      positions: [{ jobId: job, jobDesignation: 'Zählerschrank erneuern' }],
+    })
+  })
+
   it('may be changed while it waits, by a form that shows it as it is', async () => {
     const { id } = await entered()
     const change = invoice({

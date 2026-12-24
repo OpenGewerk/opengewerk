@@ -689,7 +689,8 @@ describe('the Mahnwesen (#328)', () => {
 
     on('2026-09-05')
 
-    const overdue = await invoice(west, await customer(west))
+    const someone = await customer(west)
+    const overdue = await invoice(west, someone)
 
     on('2026-09-25')
 
@@ -712,6 +713,16 @@ describe('the Mahnwesen (#328)', () => {
       .send({})
       .expect(201)
     await read('tax_adviser').expect(200)
+
+    // Its text may name the customer, who is restricted since.
+    await admin.query(
+      `begin; set local app.user_id = 'test';
+       insert into erasure_requests (tenant_id, customer_id, received_on, channel, status, restricted_at, answer_due_on)
+         values ('${west.id}', '${someone}', '2026-09-25', 'email', 'restricted', now(), '2026-10-25');
+       commit;`,
+    )
+    await read('tax_adviser').expect(404)
+    await read('office').expect(200)
   })
 
   it('asks a consumer for the fee only once the default began', async () => {

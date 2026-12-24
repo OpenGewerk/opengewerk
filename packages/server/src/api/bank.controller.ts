@@ -81,6 +81,7 @@ export class BankController {
 
     const view = await this.database.readingTenant(identity, (tx) =>
       bankView(tx, { open: show !== 'all', page: Number(page) }, todayInGermany(), {
+        book: isAllowed(identity, 'journal.write'),
         payInvoices: isAllowed(identity, 'payment.write'),
         readCustomers: isAllowed(identity, 'payment.read'),
         readSuppliers: isAllowed(identity, 'incoming_invoice.read'),
