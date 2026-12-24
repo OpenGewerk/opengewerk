@@ -2652,7 +2652,7 @@ describe('the time account of somebody records go of (#1329)', () => {
 
   /**
    * A file agreed to work an hour a day since long before, with ten hours recorded and
-   * a sickness of one day in each of the months asked for, and what deletes one of
+   * a sickness of one day, no holiday, in each of the months asked for, and what deletes one of
    * them as the deletion of its month does.
    */
   async function sickIn(months: readonly string[]) {
@@ -2667,7 +2667,7 @@ describe('the time account of somebody records go of (#1329)', () => {
          select '${north}', id, '2025-06-01', 60, 60, 60, 60, 60, 60, 60
            from people where id in ('${file}', '${other}');
        insert into absences (tenant_id, person_id, kind, state, first_day, last_day)
-         select '${north}', '${file}', 'sickness', 'approved', (month || '-03')::date, (month || '-03')::date
+         select '${north}', '${file}', 'sickness', 'approved', (month || '-06')::date, (month || '-06')::date
            from unnest('{${months.join(',')}}'::text[]) as month;
        set local app.user_id = 'kurt';
        insert into time_entries (tenant_id, user_id, kind, started_at, ended_at)
@@ -2688,7 +2688,7 @@ describe('the time account of somebody records go of (#1329)', () => {
         )
         await admin.query(
           `begin; set local session_replication_role = replica;
-           delete from absences where person_id = '${file}' and first_day = '${month}-03'; commit;`,
+           delete from absences where person_id = '${file}' and first_day = '${month}-06'; commit;`,
         )
       },
     }
@@ -2708,6 +2708,9 @@ describe('the time account of somebody records go of (#1329)', () => {
       balanceMinutes: before.balanceMinutes,
       carriedThrough: '2025-11-30',
     })
+    // Counted day by day, both would now count as an hour not worked.
+    await admin.query('delete from time_account_carries')
+    expect((await standing('kurt')).balanceMinutes).toBe(before.balanceMinutes - 120)
   })
 
   it('stands as before where the file had no access while it was summed up again', async () => {
