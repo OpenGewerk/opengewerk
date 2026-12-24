@@ -619,6 +619,15 @@ describe('money that came in', () => {
       ['p-9', false],
       ['p-10', false],
     ])
+    // Nor between two that only what stands between their digits tells apart, where it names both.
+    expect(
+      told(
+        'RG-88123 / 2 und RG-88123 + 2',
+        'Kabel Nord GmbH',
+        to('p-11', 'Kabel Nord', 'RG-88123 / 2'),
+        to('p-12', 'Licht Süd', 'RG-88123 + 2'),
+      ).filter(([, exact]) => exact),
+    ).toEqual([])
     // Nor where it names an invoice of each.
     expect(
       told('RG-1234 RG-1001', 'Licht Süd GmbH', ...same.slice(1), both).filter(

@@ -237,6 +237,9 @@ function soughtOf(number: string): Sought {
   return { signs: run, before, wide: (since.at(-1) ?? 0) > 0 }
 }
 
+/** What two of the same number have in common: "RG-88123 / 2" is not RG-88123 + 2. */
+const keyOf = (number: string, { signs, wide }: Sought): string => (wide ? number : signs)
+
 /** What stands where a number was taken out: no sign, so that none begins or ends inside it. */
 const taken = ' '
 
@@ -431,7 +434,7 @@ function meantIn(
     const signs = new Set(asked.filter((each) => each.own === own).map((each) => each.signs))
     const beside = near
       .filter((each) => each.own === own)
-      .map((each) => [each.wide ? each.number : each.signs, each] as const)
+      .map((each) => [keyOf(each.number, each), each] as const)
 
     return signs.size === 0
       ? []
@@ -990,7 +993,7 @@ function recordedFor(
   const fitting = (each: Booked): BankProposal => {
     const named = near.filter(isMeant)
     const meantOf = ({ numbers }: Booked) =>
-      numbers.filter((number) => meant.has(number)).map(letters)
+      numbers.filter((number) => meant.has(number)).map((number) => keyOf(number, soughtOf(number)))
     const own = new Set(meantOf(each))
     const hasMore = (other: Booked) => meantOf(other).some((number) => !own.has(number))
     // One of somebody else with the same number is out where the name tells them

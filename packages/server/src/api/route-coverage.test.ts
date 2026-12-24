@@ -243,7 +243,8 @@ describe('every route', () => {
     const beyond = /-gt 2097152 && ! %\{REQUEST_URI\} =~ m#(.+)#"/.exec(
       template('apache.conf'),
     )?.[1]
-    const nginx = template('nginx.conf')
+    // Of its two servers the one people work at, not the one that sends them there.
+    const nginx = template('nginx.conf').split(/^server \{$/m)[2] ?? ''
     const sizeIn = (text: string) => /client_max_body_size (\d+)m;/.exec(text)?.[1]
     const blocks = [...nginx.matchAll(/location (?:(=|~) )?"?([^\s"]+)"? \{([^}]*)\}/g)].map(
       ([, how, path = '', inside = '']) => ({
@@ -266,6 +267,8 @@ describe('every route', () => {
       path.includes('/imports/') ? importFileBytes : largestFileBytes
 
     expect(paths.length).toBeGreaterThanOrEqual(5)
+    // Another kind of block, such as ^~, goes before some of these: then this has to learn it.
+    expect(nginx.match(/^\s*location\b/gm)).toHaveLength(blocks.length)
     expect(paths.filter((path) => !new RegExp(beyond ?? '^$').test(path))).toEqual([])
     expect(paths.filter((path) => lets(path) < largest(path))).toEqual([])
     // And nothing beside them, such as the list of what came in at another path.
