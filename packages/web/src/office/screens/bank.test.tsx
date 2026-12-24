@@ -340,19 +340,21 @@ describe('by hand', () => {
       })
     }
 
-    expect(sent().map(([, , body]) => (body as { cashEntryId: unknown }).cashEntryId)).toEqual([
-      'k-12',
-      'k-9',
-      null,
+    // Each for what is open, and not for all of the transaction.
+    expect(sent().map(([, , body]) => body)).toMatchObject([
+      { openCents: 50_000, cashEntryId: 'k-12' },
+      { openCents: 50_000, cashEntryId: 'k-9' },
+      { openCents: 50_000, cashEntryId: null },
     ])
   })
 
   it.each([
-    ['chosen', 'k-9', [12]],
-    ['there from the beginning', 'k-12', [9]],
+    ['chosen', 'k-9', [12], [12, 9]],
+    ['there from the beginning', 'k-12', [9], [12, 9]],
+    ['there once the list brought it', 'k-12', [9], []],
   ])(
     'a line of the cash book %s, settled since, gives way to no other unasked',
-    async (_, stood, others) => {
+    async (_, stood, others, first) => {
       const line = (number: number) => ({
         id: `k-${String(number)}`,
         number,
@@ -363,7 +365,7 @@ describe('by hand', () => {
         view([row({ proposals: [], cashLines: numbers.map(line) })])
       const queries = new QueryClient({ defaultOptions: { queries: { retry: false } } })
 
-      answers.set('/bank?show=open&page=0', withLines(12, 9))
+      answers.set('/bank?show=open&page=0', withLines(...first))
       shown(queries)
 
       const user = userEvent.setup()
@@ -376,6 +378,11 @@ describe('by hand', () => {
 
       await user.type(form.getByLabelText(/^Konto/), '1360')
       await user.type(form.getByLabelText(/^Text/), 'Bargeld')
+      answers.set('/bank?show=open&page=0', withLines(12, 9))
+      await act(() => queries.invalidateQueries())
+      await waitFor(() => {
+        expect(lines().value).toBe('k-12')
+      })
 
       if (lines().value !== stood) {
         await user.selectOptions(lines(), stood)

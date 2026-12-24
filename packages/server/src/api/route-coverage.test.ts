@@ -243,30 +243,31 @@ describe('every route', () => {
     const beyond = /-gt 2097152 && ! %\{REQUEST_URI\} =~ m#(.+)#"/.exec(
       template('apache.conf'),
     )?.[1]
-    const blocks = [
-      ...template('nginx.conf').matchAll(
-        /location (=|~)? ?"?([^\s"]+)"? \{\s+client_max_body_size (\d+)m;/g,
-      ),
-    ].map(([, how, path = '', megabytes]) => ({
-      bytes: Number(megabytes) * 1024 * 1024,
-      matches: (asked: string) =>
-        how === '~'
-          ? new RegExp(path).test(asked)
-          : how === '='
-            ? asked === path
-            : asked.startsWith(path),
-    }))
+    const nginx = template('nginx.conf')
+    const sizeIn = (text: string) => /client_max_body_size (\d+)m;/.exec(text)?.[1]
+    const blocks = [...nginx.matchAll(/location (?:(=|~) )?"?([^\s"]+)"? \{\n([^}]*)\}/g)].map(
+      ([, how, path = '', inside = '']) => ({
+        how,
+        path,
+        bytes: Number(sizeIn(inside) ?? sizeIn(nginx)) * 1024 * 1024,
+      }),
+    )
+    // The one nginx takes: the very path, else the first pattern, else the longest beginning.
+    const lets = (asked: string) =>
+      (
+        blocks.find(({ how, path }) => how === '=' && path === asked) ??
+        blocks.find(({ how, path }) => how === '~' && new RegExp(path).test(asked)) ??
+        blocks
+          .filter(({ how, path }) => how === undefined && asked.startsWith(path))
+          .toSorted((one, other) => other.path.length - one.path.length)[0]
+      )?.bytes ?? 0
     // As much as the application takes there itself.
     const largest = (path: string) =>
       path.includes('/imports/') ? importFileBytes : largestFileBytes
 
     expect(paths.length).toBeGreaterThanOrEqual(5)
     expect(paths.filter((path) => !new RegExp(beyond ?? '^$').test(path))).toEqual([])
-    expect(
-      paths.filter(
-        (path) => !blocks.some(({ bytes, matches }) => matches(path) && bytes >= largest(path)),
-      ),
-    ).toEqual([])
+    expect(paths.filter((path) => lets(path) < largest(path))).toEqual([])
     // And nothing beside them, such as the list of what came in at another path.
     for (const path of [
       '/bank',
@@ -275,10 +276,7 @@ describe('every route', () => {
       '/incoming-invoices/0199',
     ]) {
       expect(new RegExp(beyond ?? '').test(path), path).toBe(false)
-      expect(
-        blocks.some(({ matches }) => matches(path)),
-        path,
-      ).toBe(false)
+      expect(lets(path), path).toBe(2 * 1024 * 1024)
     }
   })
 

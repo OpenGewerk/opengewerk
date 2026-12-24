@@ -558,7 +558,14 @@ function ByHand({
   const cashLines = lineIsGone
     ? [{ value: cashLine, label: 'Nicht mehr offen' }, ...openLines]
     : openLines
-  const settled = cashLines.length === 0 ? '' : (cashLine ?? cashLines[0]?.value ?? '')
+  const settled = cashLines.length === 0 ? '' : (cashLine ?? '')
+
+  // The first that fits stands there from now on, as if somebody had chosen it,
+  // also where the list brings it only later.
+  if (cashLine === null && openLines[0] !== undefined) {
+    setCashLine(openLines[0].value)
+  }
+
   const ofCustomers = incoming && mayPay.customers
   const customers = useQuery({
     queryKey: [...openItemsKey, 'bank'],
@@ -767,11 +774,6 @@ function ByHand({
                 onChange={(event) => {
                   setAccount(event.target.value)
                   setProblem(null)
-
-                  // The first that fits stands there from now on, as if somebody had chosen it.
-                  if (event.target.value.trim() === transitAccount) {
-                    setCashLine((was) => was ?? row.cashLines[0]?.id ?? null)
-                  }
                 }}
               />
               {cashLines.length === 0 ? null : (
