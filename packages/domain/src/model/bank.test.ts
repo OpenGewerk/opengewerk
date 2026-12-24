@@ -2339,10 +2339,19 @@ describe('what is booked already', () => {
       [undefined, 'Regel „SB-Einzahlung“', true],
     ])
 
-    const [[id, reason] = []] = settles({ recorded: [entry(true)] as never })
+    // On its own day, so that nothing but the lines of the cash book asks for a look.
+    const known = { recorded: [{ ...entry(true), on: day('2026-11-20') }] as never }
 
-    expect(id).toBe('k-12')
-    expect(reason).toMatch(/^Schon gebucht, erledigt Kassenbuch Nr\. 12, /)
+    expect(settles(known)).toEqual([
+      ['k-12', 'Schon gebucht, erledigt Kassenbuch Nr. 12, Betrag und Tag passen', true],
+    ])
+    expect(settles({ ...known, cash: twice as never })).toEqual([
+      [
+        'k-12',
+        'Schon gebucht, erledigt Kassenbuch Nr. 12, Betrag und Tag passen, aber bei mehreren, bitte prüfen',
+        false,
+      ],
+    ])
     expect(settles({ recorded: [entry(false)] as never })[0]?.[0]).toBeUndefined()
     expect(settles({ recorded: [entry(true)] as never, cash: [] })[0]?.[1]).not.toMatch(
       /Kassenbuch/,

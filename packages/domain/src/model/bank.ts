@@ -1375,20 +1375,30 @@ export function bankProposals(
   // nothing twice, and what stands first is what is clicked. An invoice named
   // with another amount goes behind cash, and only before what is doubted.
   const partly = those(({ byNumber, right }) => byNumber && !right)
-  // The line of the cash book such a booking by hand settles, for whoever clicks to see.
-  const withLine = (each: BankProposal): BankProposal =>
-    nearest !== undefined &&
-    each.kind === 'recorded' &&
-    near.some(({ id, inTransit }) => inTransit === true && each.recorded.ids.includes(id))
-      ? {
-          ...each,
-          recorded: { ...each.recorded, cashEntryId: nearest.id },
-          reason: each.reason.replace(
-            /^Schon gebucht/,
-            `$&, erledigt Kassenbuch Nr. ${String(nearest.number)}`,
-          ),
-        }
-      : each
+  // The line of the cash book such a booking by hand settles, for whoever clicks to see,
+  // and where several fit, that it is one of them: nobody chooses it here.
+  const withLine = (each: BankProposal): BankProposal => {
+    if (
+      nearest === undefined ||
+      each.kind !== 'recorded' ||
+      !near.some(({ id, inTransit }) => inTransit === true && each.recorded.ids.includes(id))
+    ) {
+      return each
+    }
+
+    const unsure = each.exact && !standsOut(nearest, lines, bookedOn)
+    const reason = each.reason.replace(
+      /^Schon gebucht/,
+      `$&, erledigt Kassenbuch Nr. ${String(nearest.number)}`,
+    )
+
+    return {
+      ...each,
+      recorded: { ...each.recorded, cashEntryId: nearest.id },
+      reason: unsure ? `${reason}, ${amongSeveral}` : reason,
+      exact: each.exact && !unsure,
+    }
+  }
   const isDoubted = recorded.doubted.length > 0
 
   return [
@@ -1402,7 +1412,7 @@ export function bankProposals(
     ...recorded.byHand.map(withLine),
     ...others,
     ...(isDoubted ? [] : partly),
-    ...recorded.unsure.map(withLine),
+    ...recorded.unsure,
     ...those(({ spread, byNumber }) => !spread.exact && !byNumber),
   ]
 }
