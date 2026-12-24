@@ -369,21 +369,20 @@ export class StaffController {
     @CurrentIdentity() identity: RequestIdentity,
     @Param('userId') userId: string,
   ): Promise<{ userId: string; reset: boolean }> {
+    // Before the reset: read after it, a failure would keep the message back for
+    // good, since asking again finds nothing to reset (opengewerk#1377).
+    const account = (await accountsOf(this.database, [userId], identity.userId)).get(userId)
     const reset = await resetSecondFactorOf(this.access, this.database, identity, userId)
 
-    if (reset && this.mail && this.messages) {
-      const account = (await accountsOf(this.database, [userId], identity.userId)).get(userId)
-
-      if (account) {
-        void accountMails(this.database, this.mail, this.messages)
-          .secondFactorNotice({ id: userId, email: account.email, name: account.name }, 'reset')
-          .catch((error: unknown) => {
-            console.error(
-              'Die Nachricht über den zurückgesetzten zweiten Faktor ging nicht hinaus.',
-              error,
-            )
-          })
-      }
+    if (reset && account && this.mail && this.messages) {
+      void accountMails(this.database, this.mail, this.messages)
+        .secondFactorNotice({ id: userId, email: account.email, name: account.name }, 'reset')
+        .catch((error: unknown) => {
+          console.error(
+            'Die Nachricht über den zurückgesetzten zweiten Faktor ging nicht hinaus.',
+            error,
+          )
+        })
     }
 
     return { userId, reset }

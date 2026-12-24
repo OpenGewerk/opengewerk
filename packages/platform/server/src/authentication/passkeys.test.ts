@@ -9,7 +9,7 @@ import { appointOperator } from '../instance/operators.js'
 import { authenticationPath } from './authentication.js'
 import { recordGonePasskeys } from './gone-passkeys.js'
 import type { PasskeyOwner, SecondFactorChange } from './notices.js'
-import { recordWithdrawn, removePasskey, renamePasskey } from './passkeys.js'
+import { recordWithdrawn, removalNote, removePasskey, renamePasskey } from './passkeys.js'
 import {
   cookiesOf,
   joined,
@@ -907,13 +907,12 @@ describe('the passkeys of an account', () => {
   })
 
   /**
-   * Ended after the key, the sessions stayed when that failed. And a tenant
-   * that did not have the key on record when it went could not be told of it
-   * later (opengewerk#1377).
+   * Ended after the key, the sessions stayed when that failed, and without the
+   * note nobody would tell the tenants later (opengewerk#1377).
    */
   it.each([
     ['the other sessions cannot be ended with it', 'delete', 'auth_sessions'],
-    ['a tenant does not have it on record yet', 'insert', 'member_passkeys'],
+    ['it cannot be noted whom to tell', 'insert', 'auth_verifications'],
   ] as const)('keep the key when %s', async (_when, event, table) => {
     const name = `Bleibt noch, ${table}`
 
@@ -929,11 +928,6 @@ describe('the passkeys of an account', () => {
         .set('cookie', cookies)
         .set('origin', origin)
 
-    // As in a tenant the person joined after the passkey was added.
-    await admin.query('delete from member_passkeys where passkey_id = $1 and tenant_id = $2', [
-      passkey?.id ?? '',
-      south.id,
-    ])
     await whileRefusing(admin, event, table, async () => {
       expect((await remove()).status).toBeGreaterThanOrEqual(400)
     })
@@ -947,15 +941,72 @@ describe('the passkeys of an account', () => {
   })
 
   /**
-   * "Konto" lists a passkey no longer once it is gone, so nobody asks again
-   * there: the pass makes up for a tenant that was not told, also one the
-   * person joined after the passkey was added (opengewerk#1377).
+   * A tenant is told of a passkey deleted while its log could not be written:
+   * the key is gone at once all the same, and what is left to do is done in the
+   * name of whoever deleted it (opengewerk#1377). Also where the person came to
+   * the tenant after the passkey was added, so that it is not on record there.
    */
+  it.each([
+    ['by the next pass', async () => expect(await aPass()).toEqual([])],
+    [
+      'when asked again',
+      async (userId: string, passkeyId: string) =>
+        expect(await removePasskey(instance.database, userId, passkeyId, 'none')).toEqual({
+          id: passkeyId,
+        }),
+    ],
+  ] as const)('stop working at once and reach every tenant %s', async (when, finish) => {
+    const authenticator = await addPasskey(worker.email, when)
+    const userId = userIds.get(worker.email) ?? ''
+    const [passkey] = (await passkeyRows(userId)).filter((row) => row.name === when)
+    const passkeyId = passkey?.id ?? ''
+    const elsewhere = await signIn(worker.email)
+    const cookies = await sessionToChange(worker.email)
+
+    await admin.query('delete from member_passkeys where passkey_id = $1 and tenant_id = $2', [
+      passkeyId,
+      south.id,
+    ])
+    await whileRefusing(
+      admin,
+      'insert',
+      'member_passkeys',
+      async () => {
+        const answer = await http()
+          .delete(`/auth/passkeys/${passkeyId}`)
+          .set('cookie', cookies)
+          .set('origin', origin)
+
+        expect(answer.status).toBeGreaterThanOrEqual(400)
+        expect((await passkeySignIn(authenticator)).status).toBe(401)
+        await http().get('/auth/passkeys').set('cookie', elsewhere).expect(401)
+
+        // Still refused, and still to be done after it.
+        expect(await aPass()).toHaveLength(1)
+      },
+      south.id,
+    )
+
+    const stranded = userIds.get(stranger.email) ?? ''
+
+    expect(await removePasskey(instance.database, stranded, passkeyId, 'none')).toBeNull()
+    expect((await removalOf(passkeyId)).map((entry) => entry.tenantId)).toEqual([north.id])
+    expect(await notesLeft()).toBe(1)
+
+    await finish(userId, passkeyId)
+
+    expect(await removalOf(passkeyId)).toEqual([
+      { tenantId: north.id, reason: 'passkey.remove', actor: userId },
+      { tenantId: south.id, reason: 'passkey.remove', actor: userId },
+    ])
+    expect(await notesLeft()).toBe(0)
+  })
+
+  /** As a version before left them, which wrote no note (opengewerk#1377). */
   it('are marked as removed by the pass where a tenant was not told', async () => {
     await addPasskey(worker.email, 'Nicht vermerkt')
     const userId = userIds.get(worker.email) ?? ''
     const [passkey] = (await passkeyRows(userId)).filter((row) => row.name === 'Nicht vermerkt')
-    const cookies = await sessionToChange(worker.email)
     const recorded = async () => {
       const { rows } = await admin.query<{ removed: boolean; reason: string | null }>(
         `select m.removed_at is not null as removed, a.reason
@@ -969,28 +1020,7 @@ describe('the passkeys of an account', () => {
       return rows
     }
 
-    const untold = [
-      { removed: false, reason: null },
-      { removed: false, reason: null },
-    ]
-
-    await admin.query('delete from member_passkeys where passkey_id = $1', [passkey?.id ?? ''])
-    await whileRefusing(admin, 'update', 'member_passkeys', async () => {
-      const answer = await http()
-        .delete(`/auth/passkeys/${passkey?.id ?? ''}`)
-        .set('cookie', cookies)
-        .set('origin', origin)
-
-      expect(answer.status).toBeGreaterThanOrEqual(400)
-    })
-
-    expect((await passkeyRows(userId)).some((row) => row.id === passkey?.id)).toBe(false)
-    expect(await recorded()).toEqual(untold)
-
-    // Not yet: the person may still be at it.
-    expect(await aPass()).toEqual([])
-    expect(await recorded()).toEqual(untold)
-    await untouchedForLong(passkey?.id ?? '')
+    await admin.query('delete from auth_passkeys where id = $1', [passkey?.id ?? ''])
 
     // Also when the sessions, which come first in a pass, fail in it.
     await admin.query(
@@ -1030,7 +1060,6 @@ describe('the passkeys of an account', () => {
          values ($1, $3, $4, 'Telefon'), ($2, $3, $4, 'Telefon')`,
         [north.id, south.id, userId, passkeyId],
       )
-      await untouchedForLong(passkeyId)
 
       const refusing = vi
         .spyOn(instance.database, 'forTenant')
@@ -1096,9 +1125,6 @@ describe('the passkeys of an account', () => {
       return forTenant(identity, work)
     }) as unknown as Database['forTenant'])
 
-    // On record for as long as any other passkey is when it goes.
-    await untouchedForLong(passkeyId)
-
     try {
       expect(await removePasskey(instance.database, userId, passkeyId, 'none')).toEqual({
         id: passkeyId,
@@ -1108,35 +1134,45 @@ describe('the passkeys of an account', () => {
     }
 
     expect(passed).toBe(true)
-
-    const { rows } = await admin.query<{ actor: string | null }>(
-      `select a.user_id as actor
-         from member_passkeys m
-         join audit_entries a
-           on a.table_name = 'member_passkeys' and a.record_id = m.id and a.field = 'removed_at'
-        where m.passkey_id = $1`,
-      [passkeyId],
-    )
-
-    expect(rows).toEqual([{ actor: userId }, { actor: userId }])
+    expect(await removalOf(passkeyId)).toEqual([
+      { tenantId: north.id, reason: 'passkey.remove', actor: userId },
+      { tenantId: south.id, reason: 'passkey.remove', actor: userId },
+    ])
+    expect(await notesLeft()).toBe(0)
   })
 
-  it('are not marked again by the pass when their person was faster', async () => {
+  it.each([
+    [
+      'was faster',
+      (userId: string, passkeyId: string) => recordWithdrawn(instance.database, userId, passkeyId),
+      1,
+    ],
+    [
+      'has just begun',
+      (userId: string, passkeyId: string) =>
+        admin.query(
+          `insert into auth_verifications (id, identifier, value, expires_at)
+           values ($1, $1, $2, now() + interval '1 day')`,
+          [removalNote(passkeyId), JSON.stringify({ userId, name: 'Telefon' })],
+        ),
+      0,
+    ],
+  ] as const)('are left by the pass to a person who %s', async (when, first, entries) => {
     const userId = userIds.get(worker.email) ?? ''
+    const passkeyId = `weg, ${when}`
 
     await admin.query(
       `insert into member_passkeys (tenant_id, user_id, passkey_id, name)
-       values ($1, $2, 'weg-dazwischen', 'Telefon')`,
-      [north.id, userId],
+       values ($1, $2, $3, 'Telefon')`,
+      [north.id, userId, passkeyId],
     )
-    await untouchedForLong('weg-dazwischen')
 
     // After the look into the tenant and before the one at the accounts.
     const forInstance = instance.database.forInstance.bind(instance.database)
     const looking = vi.spyOn(instance.database, 'forInstance').mockImplementationOnce((async (
       ...given: Parameters<Database['forInstance']>
     ) => {
-      await recordWithdrawn(instance.database, userId, 'weg-dazwischen')
+      await first(userId, passkeyId)
 
       return forInstance(...given)
     }) as unknown as Database['forInstance'])
@@ -1147,15 +1183,15 @@ describe('the passkeys of an account', () => {
       looking.mockRestore()
     }
 
-    const { rows } = await admin.query<{ actor: string | null }>(
-      `select a.user_id as actor
-         from member_passkeys m
-         join audit_entries a
-           on a.table_name = 'member_passkeys' and a.record_id = m.id and a.field = 'removed_at'
-        where m.passkey_id = 'weg-dazwischen'`,
+    expect(await removalOf(passkeyId)).toEqual(
+      Array.from({ length: entries }, () => ({
+        tenantId: north.id,
+        reason: 'passkey.remove',
+        actor: userId,
+      })),
     )
-
-    expect(rows).toEqual([{ actor: userId }])
+    // The note of the second is not one of a removal here.
+    await admin.query('delete from auth_verifications where id = $1', [removalNote(passkeyId)])
   })
 
   it('are left alone by the pass when added while it looks', async () => {
@@ -1166,9 +1202,6 @@ describe('the passkeys of an account', () => {
     ) => {
       // The account has it and the tenant knows of it before the pass looks there.
       await addPasskey(worker.email, 'Eben erst')
-      await admin.query(
-        `update member_passkeys set updated_at = now() - interval '2 hours' where name = 'Eben erst'`,
-      )
 
       return forTenant(...given)
     }) as unknown as Database['forTenant'])
@@ -1640,6 +1673,25 @@ describe('taking a second factor away', () => {
     }
   })
 
+  it('is done once when asked for twice at the same time', async () => {
+    const { userId } = await withAPasskey('zweimal@example.de')
+
+    await whileHeld('delete', 'auth_passkeys', async (release) => {
+      const first = removeSecondFactor(instance.database, userId)
+
+      await waitingForALock(1)
+
+      const second = removeSecondFactor(instance.database, userId)
+
+      await waitingForALock(2)
+      await release()
+
+      expect(await Promise.all([first, second])).toEqual([true, false])
+    })
+
+    expect(await changesLogged(userId)).toHaveLength(1)
+  })
+
   it('counts a tenant the account came to while the reset waited', async () => {
     const { userId } = await withAPasskey('eben-dazu@example.de')
     const [passkey] = await passkeyRows(userId)
@@ -1721,7 +1773,7 @@ describe('taking a second factor away', () => {
         await release()
 
         expect(await Promise.all([one, other])).toEqual(
-          first === 'deleted' ? [{ id: passkey?.id }, true] : [true, null],
+          first === 'deleted' ? [{ id: passkey?.id }, false] : [true, null],
         )
       })
 
@@ -1841,12 +1893,30 @@ async function waitingForALock(count: number): Promise<void> {
   })
 }
 
-/** Has the record of a passkey be older than what the pass leaves alone. */
-async function untouchedForLong(passkeyId: string): Promise<void> {
-  await admin.query(
-    `update member_passkeys set updated_at = now() - interval '2 hours' where passkey_id = $1`,
-    [passkeyId],
+/** Whom the log of each tenant names for the end of a passkey, this tenant first. */
+async function removalOf(
+  passkeyId: string,
+): Promise<{ tenantId: string; reason: string; actor: string | null }[]> {
+  const { rows } = await admin.query<{ tenantId: string; reason: string; actor: string | null }>(
+    `select m.tenant_id as "tenantId", a.reason, a.user_id as actor
+       from member_passkeys m
+       join audit_entries a
+         on a.table_name = 'member_passkeys' and a.record_id = m.id and a.field = 'removed_at'
+      where m.passkey_id = $1
+      order by m.tenant_id = $2 desc, a.sequence`,
+    [passkeyId, north.id],
   )
+
+  return rows
+}
+
+/** How many passkeys are gone whose tenants are still to be told. */
+async function notesLeft(): Promise<number> {
+  const { rowCount } = await admin.query(
+    `select 1 from auth_verifications where id like 'passkey-removed:%'`,
+  )
+
+  return rowCount ?? 0
 }
 
 /** Puts an account into a further tenant, as a member. */

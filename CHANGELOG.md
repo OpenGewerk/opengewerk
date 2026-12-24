@@ -507,7 +507,7 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   ein Schritt, bleibt alles, wie es war, und der nächste Versuch macht alles. Bisher ging der Faktor schon beim ersten,
   und die Seite bot das Zurücksetzen danach nicht mehr an. Wer einen Passkey löscht, meldet im selben Zug alle anderen
   Geräte ab. Kommt das Löschen im Änderungsprotokoll eines Betriebs nicht an, holt es der stündliche Lauf über die
-  Sitzungen nach, sobald eine Stunde vergangen ist.
+  Sitzungen nach, mit dem Namen dessen, der gelöscht hat.
 - Wer unter „Eingangsrechnungen“ mehrere E-Rechnungen auf einmal aufnimmt und dabei den Betrieb wechselt, nimmt die
   übrigen nicht mehr in den neuen Betrieb auf (#1380). Sie lagen dort sonst für dessen Leute sichtbar, und im richtigen
   Betrieb fehlten sie. Eine veröffentlichte Fassung war nicht betroffen.

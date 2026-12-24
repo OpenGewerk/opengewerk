@@ -1,10 +1,17 @@
 import { getAuthenticatorName } from '@better-auth/passkey'
 import type { PasskeyEntry, TenantId } from '@opengewerk/platform-domain'
-import { and, asc, desc, eq, isNull, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, isNull, like, sql } from 'drizzle-orm'
 
 import type { Database, TenantTransaction } from '../database/database.js'
-import { authPasskeys, authUsers, memberPasskeys, memberships } from '../schema.js'
+import {
+  authPasskeys,
+  authUsers,
+  authVerifications,
+  memberPasskeys,
+  memberships,
+} from '../schema.js'
 import { endStretchesOfRevoked, revokeCredentials, theSession } from './credentials.js'
+import { eachInTurn } from './each-in-turn.js'
 import { endOtherSessions } from './other-sessions.js'
 
 /**
@@ -55,10 +62,6 @@ export async function tenantsIn(
  * one: a failure in the third leaves the first two with a passkey that then
  * does not exist, which says too much rather than too little, and the caller
  * takes the passkey back (`authentication.ts`).
- *
- * One a tenant has on record already is only touched, which is no entry in
- * the log: `removePasskey` calls this before the passkey goes, and the pass
- * leaves a row alone that was touched a moment ago (`recordGonePasskeys`).
  */
 export async function recordAdded(
   database: Database,
@@ -70,10 +73,7 @@ export async function recordAdded(
       tx
         .insert(memberPasskeys)
         .values({ tenantId, userId, passkeyId: passkey.id, name: passkey.name })
-        .onConflictDoUpdate({
-          target: [memberPasskeys.tenantId, memberPasskeys.passkeyId],
-          set: { updatedAt: sql`now()` },
-        }),
+        .onConflictDoNothing({ target: [memberPasskeys.tenantId, memberPasskeys.passkeyId] }),
     )
   }
 }
@@ -102,8 +102,8 @@ async function recordChange(
             ...(removedAt === null ? {} : { removedAt }),
             updatedAt: sql`now()`,
           },
-          // One marked in the meantime, by the same request sent twice, has
-          // its entry in the log already.
+          // One marked in the meantime, by the hourly pass or the same request
+          // sent twice, has its entry in the log already.
           ...(removedAt === null ? {} : { setWhere: isNull(memberPasskeys.removedAt) }),
         }),
     )
@@ -206,31 +206,88 @@ export async function recordWithdrawn(
   return closed
 }
 
+const removalNotes = 'passkey-removed:'
+
+/**
+ * The key of the note that a passkey is gone and its tenants are still to be
+ * told (opengewerk#1377). It lies with what else waits on the instance, is
+ * written in the transaction that deletes the passkey and goes once every
+ * tenant has it in its log.
+ */
+export function removalNote(passkeyId: string): string {
+  return `${removalNotes}${passkeyId}`
+}
+
+/** What the note says: whose passkey it was, which is who deleted it, and its name. */
+interface Removal {
+  readonly userId: string
+  readonly name: string
+}
+
+/** Tells every tenant of a passkey its person deleted, and takes the note away after. */
+async function tellOfRemoval(
+  database: Database,
+  passkeyId: string,
+  { userId, name }: Removal,
+  removedAt: Date,
+): Promise<void> {
+  await recordChange(database, userId, { id: passkeyId, name }, 'passkey.remove', removedAt)
+  await database.forInstance(
+    (tx) => tx.delete(authVerifications).where(eq(authVerifications.id, removalNote(passkeyId))),
+    userId,
+  )
+}
+
+/**
+ * Tells the tenants of the passkeys whose removal broke off after the key was
+ * gone, in the name of whoever deleted it, for the hourly pass. Also a tenant
+ * that did not have the passkey on record, which nothing else would find.
+ */
+export async function finishRemovals(database: Database): Promise<void> {
+  const notes = await database.forInstance((tx) =>
+    tx
+      .select({
+        id: authVerifications.id,
+        value: authVerifications.value,
+        createdAt: authVerifications.createdAt,
+      })
+      .from(authVerifications)
+      .where(like(authVerifications.id, `${removalNotes}%`)),
+  )
+
+  await eachInTurn(
+    notes.map(
+      (note) => () =>
+        tellOfRemoval(
+          database,
+          note.id.slice(removalNotes.length),
+          JSON.parse(note.value) as Removal,
+          note.createdAt,
+        ),
+    ),
+  )
+}
+
 /**
  * Deletes one of the account's own passkeys, after which it signs nobody in.
  * The password is untouched: whoever deletes the last passkey signs in with
  * it as before (#248). Null as for renaming.
  *
- * First every tenant has the key on record, also one the person joined after
- * it was added; should that fail, nothing is deleted. Then the key goes, and
- * the tenants are told after it: it must stop working whatever happens next.
- * Should the record in a tenant then fail, the route answers with an error and
- * the same request again finishes it: the key is gone, but tenants still
- * holding it as present are closed, and only when there is nothing left to
- * close is the answer "not there". Without the same request the hourly pass
- * closes them, which only finds what a tenant has on record
- * (`recordGonePasskeys`).
- *
- * Not one transaction through every tenant, as the reset of the second factor
- * is: each would keep its log locked while the next one is waited for, and
- * this is a thing anybody does for themself, on any day.
+ * The key goes first, because a key that is meant to be gone must stop
+ * working whatever happens next: a tenant whose log cannot be written right
+ * now does not keep a lost one alive. With it, in the same transaction, comes
+ * a note that the tenants are still to be told. Should the record in a tenant
+ * then fail, the route answers with an error, and the same request again or
+ * the hourly pass finishes it by that note (`finishRemovals`). A removal that
+ * broke off in a version before left none: the same request again closes the
+ * tenants still holding the passkey as present, and only when there is nothing
+ * left to close is the answer "not there".
  *
  * Every other session of the account ends with the key, in the same
  * transaction: one of them may have been opened with it, and nothing on a
  * session says which key that was (`endOtherSessions`). Ended after it, a
- * failure in between would leave them, and the same request again finds no
- * key and, in an account no tenant has on record, nothing to finish
- * (opengewerk#1377). The session that deletes it stays.
+ * failure in between would leave them (opengewerk#1377). The session that
+ * deletes it stays.
  */
 export async function removePasskey(
   database: Database,
@@ -238,19 +295,6 @@ export async function removePasskey(
   passkeyId: string,
   sessionId: string,
 ): Promise<{ readonly id: string } | null> {
-  const [present] = await database.forInstance(
-    (tx) =>
-      tx
-        .select({ id: authPasskeys.id, name: authPasskeys.name })
-        .from(authPasskeys)
-        .where(and(eq(authPasskeys.id, passkeyId), eq(authPasskeys.userId, userId))),
-    userId,
-  )
-
-  if (present) {
-    await recordAdded(database, userId, { id: present.id, name: present.name ?? 'Passkey' })
-  }
-
   const removed = await database.forInstance(async (tx) => {
     // The account before what belongs to it, as a reset of the second factor
     // and the removal of an account take them.
@@ -263,32 +307,54 @@ export async function removePasskey(
     const [passkey] = await tx
       .delete(authPasskeys)
       .where(and(eq(authPasskeys.id, passkeyId), eq(authPasskeys.userId, userId)))
-      .returning({ id: authPasskeys.id, name: authPasskeys.name })
+      .returning({ name: authPasskeys.name })
 
-    return passkey
-      ? { ...passkey, revoked: await revokeCredentials(tx, userId, theSession(sessionId)) }
-      : null
+    if (!passkey) {
+      return null
+    }
+
+    const removal: Removal = { userId, name: passkey.name ?? 'Passkey' }
+
+    await tx.insert(authVerifications).values({
+      id: removalNote(passkeyId),
+      identifier: removalNote(passkeyId),
+      value: JSON.stringify(removal),
+      // Nothing it waits for has an end, and the library clears away what ran out.
+      expiresAt: sql`now() + interval '10 years'`,
+    })
+
+    return { removal, revoked: await revokeCredentials(tx, userId, theSession(sessionId)) }
   }, userId)
 
   if (removed) {
     await endStretchesOfRevoked(database, userId, removed.revoked, 'passkey.remove')
-    await recordChange(
-      database,
-      userId,
-      { id: removed.id, name: removed.name ?? 'Passkey' },
-      'passkey.remove',
-      new Date(),
-    )
+    await tellOfRemoval(database, passkeyId, removed.removal, new Date())
 
-    return { id: removed.id }
+    return { id: passkeyId }
+  }
+
+  // The same request again, after it failed or while the first one runs.
+  const [note] = await database.forInstance(
+    (tx) =>
+      tx
+        .select({ value: authVerifications.value, createdAt: authVerifications.createdAt })
+        .from(authVerifications)
+        .where(eq(authVerifications.id, removalNote(passkeyId))),
+    userId,
+  )
+  const removal = note && (JSON.parse(note.value) as Removal)
+
+  if (note && removal?.userId === userId) {
+    await tellOfRemoval(database, passkeyId, removal, note.createdAt)
+
+    return { id: passkeyId }
   }
 
   if ((await recordWithdrawn(database, userId, passkeyId)) === 0) {
     return null
   }
 
-  // The same request again, after it failed. One that broke off before the
-  // sessions went with the key may have left them.
+  // One that broke off before the sessions went with the key may have left them.
   await endOtherSessions(database, userId, sessionId, 'passkey.remove')
 
   return { id: passkeyId }

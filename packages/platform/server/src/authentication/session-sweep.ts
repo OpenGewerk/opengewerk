@@ -4,7 +4,9 @@ import { and, asc, eq, inArray, isNull, lte, notInArray, or, sql } from 'drizzle
 import type { Database } from '../database/database.js'
 import { everyTenant } from '../database/every-tenant.js'
 import { authSessions, memberships, tenantSessions } from '../schema.js'
+import { eachInTurn } from './each-in-turn.js'
 import { recordGonePasskeys } from './gone-passkeys.js'
+import { finishRemovals } from './passkeys.js'
 import { beforeItsEnd, pastItsEnd } from './last-day.js'
 import { type RepeatingJob, startRepeating } from '../start/repeat.js'
 
@@ -1088,30 +1090,18 @@ async function closeOrphans(
 }
 
 /**
- * One pass of the job below: the sessions, and with them the passkeys a tenant
- * still has on record although they are gone, where the record failed after
- * they went (opengewerk#1377). Those under the reason of a passkey removed,
- * since who removed it, and how, is not known any more. A failure of the first
- * does not keep the second from running, and is not hidden by one of its own.
+ * One pass of the job below: the sessions, and with them the passkeys whose end
+ * did not reach the log of a tenant (opengewerk#1377). First those with a note
+ * of who deleted them, then those a tenant still has on record although they
+ * are gone, under the reason of a passkey removed, since who it was, and how,
+ * is not known any more.
  */
 export async function sweepSignIns(database: Database): Promise<void> {
-  const failures: unknown[] = []
-
-  try {
-    await sweepExpiredSessions(database)
-  } catch (error) {
-    failures.push(error)
-  }
-
-  try {
-    await recordGonePasskeys(database, await everyTenant(database), 'passkey.remove')
-  } catch (error) {
-    failures.push(error)
-  }
-
-  if (failures.length > 0) {
-    throw failures.length === 1 ? failures[0] : new AggregateError(failures)
-  }
+  await eachInTurn([
+    () => sweepExpiredSessions(database),
+    () => finishRemovals(database),
+    async () => recordGonePasskeys(database, await everyTenant(database), 'passkey.remove'),
+  ])
 }
 
 /**

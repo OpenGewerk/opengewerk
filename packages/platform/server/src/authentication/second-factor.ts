@@ -1,6 +1,6 @@
 import { and, eq, isNull, sql } from 'drizzle-orm'
 
-import type { Database } from '../database/database.js'
+import type { Database, TenantTransaction } from '../database/database.js'
 import {
   authPasskeys,
   authSessions,
@@ -77,10 +77,11 @@ export async function lacksSecondFactor(
 
 /** Whether the account has a second factor of either kind. */
 export async function hasSecondFactorSetUp(database: Database, userId: string): Promise<boolean> {
-  const [row] = await database.forInstance(
-    (tx) => tx.select({ setUp }).from(authUsers).where(eq(authUsers.id, userId)).limit(1),
-    userId,
-  )
+  return database.forInstance((tx) => isSetUp(tx, userId), userId)
+}
+
+async function isSetUp(tx: TenantTransaction, userId: string): Promise<boolean> {
+  const [row] = await tx.select({ setUp }).from(authUsers).where(eq(authUsers.id, userId)).limit(1)
 
   return row?.setUp === true
 }
@@ -124,16 +125,22 @@ export async function removeSecondFactor(
   userId: string,
   actor: string = userId,
 ): Promise<boolean> {
-  if (!(await hasSecondFactorSetUp(database, userId))) {
-    return false
-  }
-
   const revoked = await database.forInstanceAndTenant(
     reasons.reset,
     async ({ tx, enter }) => {
-      // No session is kept: every device that was signed in may be the lost
-      // one. First of all, since it takes the account, and whoever deletes a
-      // passkey takes the account before it too.
+      // The account first of all, as whoever deletes a passkey takes it, and
+      // the question under it: of two at once the second finds nothing left.
+      await tx
+        .select({ id: authUsers.id })
+        .from(authUsers)
+        .where(eq(authUsers.id, userId))
+        .for('no key update')
+
+      if (!(await isSetUp(tx, userId))) {
+        return null
+      }
+
+      // No session is kept: every device that was signed in may be the lost one.
       const ended = await revokeCredentials(tx, userId)
 
       await tx.delete(authTwoFactors).where(eq(authTwoFactors.userId, userId))
@@ -172,6 +179,10 @@ export async function removeSecondFactor(
     // account itself sees where it works.
     userId,
   )
+
+  if (!revoked) {
+    return false
+  }
 
   // The stretches close in the name of whoever reset it (opengewerk#1048).
   await endStretchesOfRevoked(database, userId, revoked, reasons.reset, actor)

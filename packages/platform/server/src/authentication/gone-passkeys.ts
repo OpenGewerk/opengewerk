@@ -1,48 +1,36 @@
 import type { TenantId } from '@opengewerk/platform-domain'
-import { and, eq, isNull, lt, sql } from 'drizzle-orm'
+import { and, eq, isNull, sql } from 'drizzle-orm'
 
 import type { Database } from '../database/database.js'
-import { authPasskeys, memberPasskeys } from '../schema.js'
+import { authPasskeys, authVerifications, memberPasskeys } from '../schema.js'
+import { eachInTurn } from './each-in-turn.js'
+import { removalNote } from './passkeys.js'
 
 /**
  * Marks the passkeys as removed that these tenants still have on record while
  * the account has them no longer (opengewerk#1377), and says how many there
- * were. A passkey its person deletes goes before the tenants are told, so that
- * it stops working whatever happens next, and "Konto" lists it no longer: a
- * record that failed after that is made up for here, as is one a version before
- * left behind.
+ * were. For what left no note behind (`finishRemovals`): a new passkey taken
+ * back, a name written down just after a reset, and what a version before left
+ * undone. One with a note is left to it, since the note says who it was.
  *
  * The rows of the tenant first, then the accounts: a passkey is there before a
  * tenant learns of it, so one a tenant had on record and the account has not
  * when asked after is gone. The other way round, one added between the two
- * would be taken for gone.
- *
- * Only a row nobody touched within the last hour: the person may be deleting
- * the passkey right now, and theirs is the entry that says who it was. The
- * pass does not know and leaves that empty.
- *
- * A tenant that fails does not keep the others from theirs: the same one would
- * stop every pass at the same place. It throws once all of them had their turn.
+ * would be taken for gone. And the notes after the passkeys, as a note comes
+ * with the end of its passkey.
  */
 export async function recordGonePasskeys(
   database: Database,
   tenantIds: readonly TenantId[],
   reason: string,
 ): Promise<number> {
-  const failures: unknown[] = []
   let recorded = 0
 
-  for (const tenantId of tenantIds) {
-    try {
+  await eachInTurn(
+    tenantIds.map((tenantId) => async () => {
       recorded += await recordGoneIn(database, tenantId, reason)
-    } catch (error) {
-      failures.push(error)
-    }
-  }
-
-  if (failures.length > 0) {
-    throw failures.length === 1 ? failures[0] : new AggregateError(failures)
-  }
+    }),
+  )
 
   return recorded
 }
@@ -56,29 +44,29 @@ async function recordGoneIn(
     tx
       .select({ id: memberPasskeys.id, passkeyId: memberPasskeys.passkeyId })
       .from(memberPasskeys)
-      .where(
-        and(
-          eq(memberPasskeys.tenantId, tenantId),
-          isNull(memberPasskeys.removedAt),
-          lt(memberPasskeys.updatedAt, sql`now() - interval '1 hour'`),
-        ),
-      ),
+      .where(and(eq(memberPasskeys.tenantId, tenantId), isNull(memberPasskeys.removedAt))),
   )
 
   if (present.length === 0) {
     return 0
   }
 
-  const kept = await database.forInstance((tx) =>
-    tx
+  const passkeyIds = present.map((row) => row.passkeyId)
+  const spokenFor = await database.forInstance(async (tx) => {
+    const kept = await tx
       .select({ id: authPasskeys.id })
       .from(authPasskeys)
-      .where(
-        sql`${authPasskeys.id} = any(${sql.param(present.map((row) => row.passkeyId))}::text[])`,
-      ),
-  )
-  const there = new Set(kept.map((row) => row.id))
-  const gone = present.filter((row) => !there.has(row.passkeyId)).map((row) => row.id)
+      .where(sql`${authPasskeys.id} = any(${sql.param(passkeyIds)}::text[])`)
+    const noted = await tx
+      .select({ id: authVerifications.id })
+      .from(authVerifications)
+      .where(sql`${authVerifications.id} = any(${sql.param(passkeyIds.map(removalNote))}::text[])`)
+
+    return new Set([...kept.map((row) => removalNote(row.id)), ...noted.map((row) => row.id)])
+  })
+  const gone = present
+    .filter((row) => !spokenFor.has(removalNote(row.passkeyId)))
+    .map((row) => row.id)
 
   if (gone.length === 0) {
     return 0
