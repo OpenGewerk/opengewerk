@@ -482,13 +482,12 @@ describe('applying what a device queued up', () => {
       openConflicts(tx, olgaOn('probe-phone'), tablesOfTheSync),
     )
 
-    expect(listed.find(({ recordId }) => recordId === noteId)).toMatchObject({
-      reason: 'changed_elsewhere',
-      fields: [],
-      wanted: { deletedAt: deletion.recordedAt.toISOString() },
-      seen: {},
-      found: {},
-    })
+    const kept = listed.find(({ recordId }) => recordId === noteId)
+
+    expect(kept).toMatchObject({ reason: 'changed_elsewhere', fields: [] })
+    expect(kept?.wanted).toEqual({ deletedAt: deletion.recordedAt.toISOString() })
+    expect(kept?.seen).toEqual({})
+    expect(kept?.found).toEqual({})
   })
 
   // A change or a deletion of a record the person may not see is answered as

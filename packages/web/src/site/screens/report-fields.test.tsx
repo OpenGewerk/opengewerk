@@ -360,6 +360,50 @@ describe('the fields of a report on site (#78)', () => {
     )
   })
 
+  it.each([
+    ['another', 'Regen'],
+    // Taken back, which is what the screen was drawn from.
+    ['none', ''],
+  ])(
+    'go out one after the other where %s is chosen before the last is seen (#1369)',
+    async (_, second) => {
+      const { client, kept, comesIn } = await open({ field_2: 12_000 })
+
+      for (const value of ['trocken', second]) {
+        fireEvent.change(screen.getByLabelText('Wetter'), { target: { value } })
+      }
+
+      await waitFor(() => {
+        expect(server.operations()).toHaveLength(2)
+      })
+
+      // In the order the form writes them, so that it reads as the text saved here.
+      const dry = { field_2: 12_000, field_1: 'trocken' }
+      const last = { ...(second && { field_1: second }), field_2: 12_000 }
+      const sent = server.sent.flat()
+
+      expect(
+        sent.map(({ patches: [patch] }) => [
+          readFormValues(patch?.from),
+          readFormValues(patch?.to),
+        ]),
+      ).toEqual([
+        [{ field_2: 12_000 }, dry],
+        [dry, last],
+      ])
+      // Each on a version: nothing of it is somebody else's.
+      expect(sent.map(({ baseVersion }) => baseVersion)).not.toContain(null)
+      expect(kept()).toEqual(last)
+      expect(field('Wetter')).toBe(second)
+      expect(screen.queryByText(/^Inzwischen war anders eingetragen/)).toBeNull()
+
+      // What was saved here once is somebody else's when it comes back.
+      await act(() => client.synchronise())
+      await comesIn(dry)
+      expect(field('Wetter')).toBe('trocken')
+    },
+  )
+
   it('go out as put together over what stood there, whatever comes in as the focus leaves', async () => {
     const { client } = await open({ field_2: 12_000 })
     const input = screen.getByLabelText('Anfahrt in km')

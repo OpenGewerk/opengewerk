@@ -606,7 +606,13 @@ describe('the facts a test of an appliance is signed with', () => {
       from: '2026-09-22',
       to: '2026-09-22',
     })
-    expect(signed?.patches.find((patch) => patch.field === 'values')?.from).toBe(values)
+
+    const answers = signed?.patches.find((patch) => patch.field === 'values')
+    const { tester_signature: given, ...rest } = readFormValues(answers?.to) ?? {}
+
+    expect(answers?.from).toBe(values)
+    expect(rest).toEqual(unsigned)
+    expect(given).toMatchObject({ name: unsigned.tester })
   })
 
   it('stop a signature where the appliance is not on this device, which judged with no limits', async () => {

@@ -15,7 +15,7 @@ import {
 } from '@opengewerk/domain'
 import { Panel } from '@opengewerk/platform-web'
 import { refusalFor, useRecords, useSync } from '@opengewerk/platform-web/sync'
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 
 import { mergedAnswers } from './merged-answers.js'
 import { clashText, FieldInput } from './protocols.js'
@@ -139,6 +139,10 @@ export function ReportFieldsForm({ report }: { readonly report: RecordState }) {
   const saved = formValuesText(theirs)
   const [draft, setDraft] = useState<FormValues>(theirs)
   const [base, setBase] = useState(saved)
+  // What is being saved here, with the answers that stood on the screen then.
+  const [own, setOwn] = useState<readonly { text: string; answers: FormValues }[]>([])
+  // The save on its way, with the answers the next one goes on from.
+  const lastSave = useRef<Promise<FormValues> | null>(null)
   const [told, setTold] = useState<ReadonlyMap<string, string>>(new Map())
   const [trouble, setTrouble] = useState<string | null>(null)
 
@@ -146,7 +150,9 @@ export function ReportFieldsForm({ report }: { readonly report: RecordState }) {
   // opened, they would take back what somebody else entered since (#1369):
   // that is taken up here, and what is being typed stays.
   if (definition && base !== saved) {
-    const { values, clashes } = mergedAnswers(definition, draft, readFormValues(base) ?? {}, theirs)
+    // Saved here, nobody else entered it: only what was typed since is new.
+    const before = own.find(({ text }) => text === saved)?.answers ?? readFormValues(base) ?? {}
+    const { values, clashes } = mergedAnswers(definition, draft, before, theirs)
 
     setBase(saved)
     setDraft(values)
@@ -167,9 +173,37 @@ export function ReportFieldsForm({ report }: { readonly report: RecordState }) {
 
   const shown = definition
 
-  async function save(values: FormValues) {
-    if (formValuesText(values) === saved) {
-      return
+  /**
+   * One save after the other. Two choices can be made before the screen shows
+   * the first: put together over what it still shows, the second would be a
+   * conflict with the person's own.
+   */
+  function save(answers: FormValues) {
+    const saving = write(answers, lastSave.current).catch(() => theirs)
+
+    lastSave.current = saving
+    void saving.then(() => {
+      if (lastSave.current === saving) {
+        lastSave.current = null
+        // Shown by now. The same answer coming in later is somebody else's.
+        setOwn([])
+      }
+    })
+  }
+
+  /** Saves the answers, and says which the next save goes on from. */
+  async function write(
+    answers: FormValues,
+    before: Promise<FormValues> | null,
+  ): Promise<FormValues> {
+    const from = before ? await before : theirs
+    const over = before ? (client.get('documents', String(report['id'])) ?? report) : report
+    const stands = valuesOfReport(over)
+    const values = before ? mergedAnswers(shown, answers, from, stands).values : answers
+    const text = formValuesText(values)
+
+    if (text === formValuesText(stands)) {
+      return answers
     }
 
     const problem = valuesProblem(shown, values)
@@ -177,24 +211,29 @@ export function ReportFieldsForm({ report }: { readonly report: RecordState }) {
     if (problem !== null) {
       setTrouble(problem)
 
-      return
+      return from
     }
 
     setTrouble(null)
+    setOwn((saves) => [...saves, { text, answers }])
 
     const result = await client.update(
       'documents',
       String(report['id']),
-      { fieldsVersion: shown.version, fieldValues: formValuesText(values) },
+      { fieldsVersion: shown.version, fieldValues: text },
       undefined,
       // Put together over this. What came in as the focus left is not in it,
       // and is not to be taken back without a word.
-      { fieldsVersion: report['fieldsVersion'], fieldValues: report['fieldValues'] },
+      { fieldsVersion: over['fieldsVersion'], fieldValues: over['fieldValues'] },
     )
 
     if (result.outcome === 'refused') {
       setTrouble(refusalFor(result))
+
+      return from
     }
+
+    return answers
   }
 
   return (
@@ -203,7 +242,7 @@ export function ReportFieldsForm({ report }: { readonly report: RecordState }) {
         className="flex flex-col gap-3"
         onBlur={(event) => {
           if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
-            void save(draft)
+            save(draft)
           }
         }}
       >
@@ -233,7 +272,7 @@ export function ReportFieldsForm({ report }: { readonly report: RecordState }) {
               setDraft(next)
 
               if (savedAtOnce(field)) {
-                void save(next)
+                save(next)
               }
             }}
           />

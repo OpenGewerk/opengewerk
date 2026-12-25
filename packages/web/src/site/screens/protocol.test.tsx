@@ -1059,6 +1059,46 @@ describe('a test protocol on site (#79)', () => {
     },
   )
 
+  it('leaves over what the save on its way puts down, and not over what the screen still shows (#1366)', async () => {
+    const { client, save, leave, kept } = await shared({ tester: 'Paul Prüfer' })
+    const enter = (label: string, value: string) => {
+      fireEvent.change(screen.getByLabelText(label), { target: { value } })
+    }
+    const update = client.update.bind(client)
+    let written: () => void = () => {}
+    const slow = new Promise<void>((resolve) => {
+      written = resolve
+    })
+
+    // The store of the device is busy as the first is written.
+    vi.spyOn(client, 'update').mockImplementationOnce(async (...change) => {
+      await slow
+
+      return update(...change)
+    })
+    enter(months, '48')
+    enter('Tag der Prüfung', '2026-09-26')
+    save()
+    enter(months, '36')
+    enter('Mängel', 'Keine')
+    await leave()
+    written()
+    await vi.waitFor(() => {
+      expect(server.operations()).toHaveLength(2)
+    })
+
+    const [first, second] = server.operations()
+    const text = first?.patches.find((patch) => patch.field === 'values')?.to
+
+    expect(second?.baseVersion).not.toBeNull()
+    expect(second?.patches.map(({ field, from }) => [field, from])).toEqual([['values', text]])
+    expect(kept()).toEqual({
+      tester: 'Paul Prüfer',
+      next_inspection_months: 36_000,
+      defects: 'Keine',
+    })
+  })
+
   it('signs for the day that stands in the protocol, so that the server never closes it with the one of the office (#1366)', async () => {
     const checks = [
       ...['basic_protection', 'protective_devices', 'conductors', 'identification'],
