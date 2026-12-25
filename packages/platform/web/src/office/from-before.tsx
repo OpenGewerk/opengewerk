@@ -32,17 +32,30 @@ function nameOf(control: HTMLElement): string | null {
 /**
  * The way back to a field, also where its form was drawn anew with what was
  * read: the same control goes by the same name there, at the same place among
- * those that share it.
+ * those that share it. Where none goes by that name any more, as a button that
+ * said what it was doing, it is told by its place alone, on a page with as many
+ * of its kind as before.
  */
 function wayTo(field: HTMLElement): () => HTMLElement | null {
   const name = nameOf(field)
-  const alike = () =>
+  const all = () =>
     [...document.querySelectorAll<HTMLElement>(field.tagName)].filter(
-      (each) => nameOf(each) === name,
+      // Not that of the notice, which is gone by then.
+      (each) => each.closest('[role="status"]') === null,
     )
+  const alike = () => all().filter((each) => nameOf(each) === name)
   const place = alike().indexOf(field)
+  const [many, at] = [all().length, all().indexOf(field)]
 
-  return () => (field.isConnected ? field : (alike()[place] ?? null))
+  return () => {
+    if (field.isConnected) {
+      return field
+    }
+
+    const now = all()
+
+    return alike()[place] ?? (now.length === many ? (now[at] ?? null) : null)
+  }
 }
 
 /**

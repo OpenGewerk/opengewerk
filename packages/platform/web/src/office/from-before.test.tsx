@@ -44,7 +44,7 @@ function Form({ kept }: { readonly kept: string }) {
         }}
       />
       <button type="submit" disabled={save.isPending}>
-        Speichern
+        {save.isPending ? 'Wird gespeichert' : 'Speichern'}
       </button>
     </form>
   )
@@ -290,6 +290,18 @@ describe('the focus of a form that is held after it saved', () => {
     expect(await screen.findByText('Es gilt drei.')).toBeTruthy()
     expect(field()).not.toBe(before)
     expect(document.activeElement).toBe(field())
+  })
+
+  it('goes to the button of a form that was drawn anew, which said what it was doing when it was left', async () => {
+    const person = await leftIn(async (somebody) => {
+      await somebody.click(screen.getByRole('button', { name: 'Speichern' }))
+    }, true)
+
+    expect(screen.getByRole('button', { name: 'Wird gespeichert' })).toBeTruthy()
+    answer = () => Promise.resolve('drei')
+    await person.click(screen.getByRole('button', { name: 'Noch einmal laden' }))
+    expect(await screen.findByText('Es gilt drei.')).toBeTruthy()
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Speichern' }))
   })
 
   it('goes back also where the field stays locked a moment longer than the notice stands', async () => {

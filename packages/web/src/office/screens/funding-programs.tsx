@@ -39,7 +39,7 @@ import { ArrowDown, ArrowUp, Check, Eye, HandCoins, Plus, Trash2 } from 'lucide-
 import { useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
 
-import { useFollowingDraft } from '../../app/following-draft.js'
+import { followed, useFollowingDraft } from '../../app/following-draft.js'
 import { useMay } from '../../app/queries.js'
 import {
   createFundingProgram,
@@ -299,8 +299,8 @@ function FundingProgramForm({
         ? await updateFundingProgram(entry.id, values)
         : await createFundingProgram(values)
 
-      // As it was kept, unless somebody typed on meanwhile.
-      setDraft((current) => (current === draft ? draftOf(saved) : current))
+      // As it was kept, but for what somebody typed on meanwhile.
+      setDraft((current) => followed(current, draft, draftOf(saved)))
       await queries.invalidateQueries({ queryKey: ['funding-programs'] })
       await queries.invalidateQueries({ queryKey: ['funding-program', saved.id] })
 

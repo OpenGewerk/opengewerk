@@ -117,6 +117,23 @@ function problemOf(error: unknown): string {
   return error instanceof Error ? error.message : 'Das hat nicht geklappt.'
 }
 
+/**
+ * What of a form is another than when it opened. Only that goes out: the rest
+ * may have been changed by somebody else since, and would be taken back.
+ */
+function changedSince(
+  before: object,
+  fields: Readonly<Record<string, unknown>>,
+): Record<string, unknown> | null {
+  const stood = before as Readonly<Record<string, unknown>>
+  const orNone = (value: unknown) => (value === undefined || value === '' ? null : value)
+  const changed = Object.entries(fields).filter(
+    ([field, value]) => orNone(value) !== orNone(stood[field]),
+  )
+
+  return changed.length === 0 ? null : Object.fromEntries(changed)
+}
+
 /** Minutes as hours the way a form shows them: "8", "7,5", "0". */
 export function hoursOf(minutes: number): string {
   return new Intl.NumberFormat('de-DE', { maximumFractionDigits: 2 }).format(minutes / 60)
@@ -910,7 +927,6 @@ function EditPersonDialog({
 }) {
   const queries = useQueryClient()
   const accounts = useQuery({ queryKey: [...peopleKey, 'accounts'], queryFn: freeAccounts })
-  // Only what was changed here goes out: the rest may be another one by now.
   const [before] = useState(file)
   const [name, setName] = useState(file.name)
   const [userId, setUserId] = useState(file.userId ?? '')
@@ -932,16 +948,14 @@ function EditPersonDialog({
     event.preventDefault()
 
     try {
-      const changed = {
-        ...(name === before.name ? {} : { name }),
-        ...(userId === (before.userId ?? '') ? {} : { userId: userId === '' ? null : userId }),
-        ...(joinedOn === (before.joinedOn ?? '')
-          ? {}
-          : { joinedOn: joinedOn === '' ? null : joinedOn }),
-        ...(leftOn === (before.leftOn ?? '') ? {} : { leftOn: leftOn === '' ? null : leftOn }),
-      }
+      const changed = changedSince(before, {
+        name,
+        userId: userId === '' ? null : userId,
+        joinedOn: joinedOn === '' ? null : joinedOn,
+        leftOn: leftOn === '' ? null : leftOn,
+      })
 
-      if (Object.keys(changed).length > 0) {
+      if (changed !== null) {
         await changePerson(file.id, changed)
         await queries.invalidateQueries({ queryKey: peopleKey })
       }
@@ -1076,9 +1090,14 @@ function WorkingTimeDialog({
     }
 
     try {
-      await (time === null
-        ? addWorkingTime(file.id, { validFrom, ...minutes })
-        : changeWorkingTime(file.id, time.id, { validFrom, ...minutes }))
+      const changed = changedSince(time ?? {}, { validFrom, ...minutes })
+
+      if (time === null) {
+        await addWorkingTime(file.id, { validFrom, ...minutes })
+      } else if (changed !== null) {
+        await changeWorkingTime(file.id, time.id, changed)
+      }
+
       await queries.invalidateQueries({ queryKey: peopleKey })
       onClose()
     } catch (error) {
@@ -1213,9 +1232,14 @@ function QualificationDialog({
             ? { certificateSha256: null, certificateName: null }
             : {}
 
-      await (qualification === null
-        ? addQualification(file.id, { ...fields, ...certificate })
-        : changeQualification(file.id, qualification.id, { ...fields, ...certificate }))
+      const changed = changedSince(qualification ?? {}, { ...fields, ...certificate })
+
+      if (qualification === null) {
+        await addQualification(file.id, { ...fields, ...certificate })
+      } else if (changed !== null) {
+        await changeQualification(file.id, qualification.id, changed)
+      }
+
       await queries.invalidateQueries({ queryKey: peopleKey })
       onClose()
     } catch (error) {

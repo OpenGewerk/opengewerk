@@ -446,7 +446,7 @@ describe('the certificate of a qualification', () => {
 
     await waitFor(() => {
       expect(sent('PATCH', '/people/anna/qualifications/q-licence')).toEqual([
-        expect.objectContaining({ certificateSha256: null, certificateName: null }),
+        { certificateSha256: null, certificateName: null },
       ])
     })
     expect(calls.some((call) => call.method === 'PUT')).toBe(false)
@@ -460,14 +460,16 @@ describe('the certificate of a qualification', () => {
     const dialog = screen.getByRole('dialog')
 
     expect(within(dialog).getByText('fuehrerschein.pdf')).toBeTruthy()
+    // Nor anything else that was not changed: it may be another one by now.
+    await userEvent.type(within(dialog).getByLabelText('Notiz'), ' geprüft')
     await userEvent.click(within(dialog).getByRole('button', { name: 'Speichern' }))
 
     await waitFor(() => {
       expect(sent('PATCH', '/people/anna/qualifications/q-licence')).toHaveLength(1)
     })
-    expect(sent('PATCH', '/people/anna/qualifications/q-licence')[0]).not.toHaveProperty(
-      'certificateSha256',
-    )
+    expect(
+      Object.keys(sent('PATCH', '/people/anna/qualifications/q-licence')[0] as object),
+    ).toEqual(['note'])
     expect(calls.some((call) => call.method === 'PUT')).toBe(false)
   })
 
@@ -541,20 +543,51 @@ describe('the details of a person', () => {
     expect(sent('PATCH', '/people/anna')).toEqual([{ joinedOn: '2023-04-01' }])
   })
 
-  it('send nothing where nothing was changed', async () => {
+  it('go out for a working time day by day', async () => {
+    serverSays('PATCH', '/people/anna/working-times/t-later', {})
     render(inQueries(<PersonScreen {...screenProps} personId="anna" mayWrite />))
 
     const person = userEvent.setup()
 
-    await person.click(await screen.findByRole('button', { name: 'Bearbeiten' }))
+    await person.click(
+      await screen.findByRole('button', { name: 'Arbeitszeit ab 01.01.2099 ändern' }),
+    )
+
+    const friday = within(screen.getByRole('dialog')).getByLabelText('Freitag')
+
+    await person.clear(friday)
+    await person.type(friday, '4')
     await person.click(
       within(screen.getByRole('dialog')).getByRole('button', { name: 'Speichern' }),
     )
     await waitFor(() => {
       expect(screen.queryByRole('dialog')).toBeNull()
     })
-    expect(sent('PATCH', '/people/anna')).toEqual([])
+    expect(sent('PATCH', '/people/anna/working-times/t-later')).toEqual([{ fridayMinutes: 240 }])
   })
+
+  it.each(['Bearbeiten', 'Arbeitszeit ab 01.01.2099 ändern', 'Führerschein ändern'])(
+    'send nothing where nothing was changed (%s)',
+    async (name) => {
+      serverSays('GET', '/people/anna', {
+        ...anna,
+        // Nothing noted, which the form shows as an empty field.
+        qualifications: anna.qualifications.map((each) => ({ ...each, note: null })),
+      })
+      render(inQueries(<PersonScreen {...screenProps} personId="anna" mayWrite />))
+
+      const person = userEvent.setup()
+
+      await person.click(await screen.findByRole('button', { name }))
+      await person.click(
+        within(screen.getByRole('dialog')).getByRole('button', { name: 'Speichern' }),
+      )
+      await waitFor(() => {
+        expect(screen.queryByRole('dialog')).toBeNull()
+      })
+      expect(calls.filter(({ method }) => method !== 'GET')).toEqual([])
+    },
+  )
 })
 
 describe('a file that could not be read (opengewerk#1365)', () => {

@@ -168,11 +168,14 @@ async function mount(path: string) {
 let refusedWith: number | null = null
 /** What somebody else changed of the entry since. */
 let since: Record<string, unknown> = {}
+/** Until when the answer to a save is on its way. */
+let saving: Promise<void> = Promise.resolve()
 
 beforeEach(() => {
   server = new TestServer()
   refusedWith = null
   since = {}
+  saving = Promise.resolve()
   posted.length = 0
 
   vi.stubGlobal('fetch', (path: string, init?: RequestInit) => {
@@ -214,6 +217,8 @@ beforeEach(() => {
 
       if (init?.method === 'PATCH') {
         since = JSON.parse(String(init.body)) as Record<string, unknown>
+
+        return saving.then(() => answer(200, { ...operators[0], ...since }))
       }
 
       return answer(200, { ...operators[0], ...since, named: [] })
@@ -444,10 +449,24 @@ describe('one entry that is read anew (#1365)', () => {
     })
     await userEvent.clear(portal)
     await userEvent.type(portal, 'netz.example')
+
+    let answered: () => void = () => undefined
+
+    saving = new Promise((resolve) => {
+      answered = resolve
+    })
     await userEvent.click(screen.getByRole('button', { name: 'Speichern' }))
+    // Typed while the answer is on its way, that is not taken away.
+    await userEvent.type(nameField(), ' neu')
+
+    const typed = nameField().value
+
+    expect(typed.endsWith(' neu')).toBe(true)
+    answered()
     await vi.waitFor(() => {
       expect(portal.value).toBe('https://netz.example')
     })
+    expect(nameField().value).toBe(typed)
   })
 
   it('keeps what is typed without a connection and where reading it anew failed', async () => {
