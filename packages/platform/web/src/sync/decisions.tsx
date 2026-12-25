@@ -354,7 +354,13 @@ function ConflictCard({
           // It can be refused a second time, and then the device's version
           // simply cannot stand. Saying so and leaving the conflict open beats
           // marking it decided when nothing was decided.
-          setTrouble(refusalFor(again))
+          // A deletion is held back by any change since the card came up, also
+          // by one of whoever decides here, and goes through the next time.
+          setTrouble(
+            deleting && again.reason === 'changed_elsewhere'
+              ? 'Der Eintrag wurde geändert, seit diese Karte dasteht. Zum Löschen bitte noch einmal übernehmen.'
+              : refusalFor(again),
+          )
           setJudged(client.get(conflict.entity, conflict.recordId))
 
           return

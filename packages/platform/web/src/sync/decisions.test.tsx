@@ -200,6 +200,8 @@ function conflict(part: ConflictPart = {}): SyncConflict {
 }
 
 const note = { id: 'n-1', text: 'Regal drei umräumen', version: 2, deletedAt: null }
+const changedSince =
+  'Der Eintrag wurde geändert, seit diese Karte dasteht. Zum Löschen bitte noch einmal übernehmen.'
 const sentLetter = { id: 'b-1', subject: 'Mahnung', status: 'sent', version: 3, deletedAt: null }
 
 /** A conflict about a letter that went out, the one the other way of the probe is for. */
@@ -876,7 +878,7 @@ describe('a deletion the server kept back (opengewerk#1397)', () => {
     })
     await act(() => started.synchronise())
     kept()
-    expect((await screen.findByRole('alert')).textContent).toMatch(/inzwischen/)
+    expect((await screen.findByRole('alert')).textContent).toBe(changedSince)
     await started.synchronise()
 
     expect(server.operations().map(({ kind }) => kind)).toEqual(['create'])
@@ -899,7 +901,7 @@ describe('a deletion the server kept back (opengewerk#1397)', () => {
     })
     await act(() => started.synchronise())
     takes()
-    expect((await screen.findByRole('alert')).textContent).toMatch(/inzwischen/)
+    expect((await screen.findByRole('alert')).textContent).toBe(changedSince)
     expect(server.operations()).toEqual([])
     expect(server.resolved).toEqual([])
 
