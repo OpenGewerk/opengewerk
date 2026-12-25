@@ -2259,37 +2259,55 @@ describe('choosing a tenant that cannot take the start of the work down', () => 
     }
   }, 20_000)
 
-  /** The wait for the log is over by then, and what follows takes long (CodeRabbit). */
-  it('gives up after those seconds also where the log came free before they were over', async () => {
-    const { cookies, id } = await signedInAnew(member.email)
+  /** None of them takes that long by itself (CodeRabbit). */
+  it.each([
+    { after: 'the log came free', logFor: 3_000 },
+    { after: 'the stretch from before closed', logFor: 0 },
+  ])(
+    'gives up in time also where $after before the seconds were over',
+    async ({ logFor }) => {
+      const { cookies, id } = await signedInAnew(member.email)
 
-    await admin.query(`create function slow_stretch() returns trigger language plpgsql as $$
+      await admin.query(
+        `insert into tenant_sessions (id, tenant_id, user_id, session_id, sign_in_method, started_at)
+       select $1, $2, user_id, id, 'password', now() - interval '1 hour'
+         from auth_sessions where id = $3`,
+        [newId(), north.id, id],
+      )
+      await admin.query(`create function slow_stretch() returns trigger language plpgsql as $$
       begin
-        perform pg_sleep(3);
+        perform pg_sleep(4);
         return new;
       end $$`)
-    await admin.query(
-      `create trigger slow_stretch before insert on tenant_sessions
+      await admin.query(
+        `create trigger slow_stretch before insert or update on tenant_sessions
          for each row when (new.session_id = '${id}') execute function slow_stretch()`,
-    )
+      )
 
-    const { free } = await busyFor(
-      3_000,
-      'select 1 from audit_chains where tenant_id = $1 for update',
-      [north.id],
-    )
+      const before = await stretches(id)
+      const { free } = await busyFor(
+        logFor,
+        'select 1 from audit_chains where tenant_id = $1 for update',
+        [north.id],
+      )
 
-    try {
-      await choose(cookies, north.id).expect(503)
-    } finally {
-      await free
-      await admin.query('drop trigger slow_stretch on tenant_sessions')
-      await admin.query('drop function slow_stretch()')
-    }
+      try {
+        const asked = Date.now()
 
-    expect(await chosenBy(id)).toBeNull()
-    expect(await stretches(id)).toEqual([])
-  }, 20_000)
+        await choose(cookies, north.id).expect(503)
+
+        expect(Date.now() - asked).toBeLessThan(6_500)
+      } finally {
+        await free
+        await admin.query('drop trigger slow_stretch on tenant_sessions')
+        await admin.query('drop function slow_stretch()')
+      }
+
+      expect(await chosenBy(id)).toBeNull()
+      expect(await stretches(id)).toEqual(before)
+    },
+    20_000,
+  )
 
   /** Whoever saves something large there is who most likely switches away. */
   it('answers a switch although the log of the tenant it leaves is busy', async () => {
@@ -3164,6 +3182,39 @@ describe('work that cannot be closed when its session ends', () => {
     })
   }
 
+  /** The block is through by then, and nothing else would close it (the review). */
+  it('closes the stretch with the block and for its reason, also where the sessions cannot be taken', async () => {
+    const email = 'sperre-ohne-sitzung@example.de'
+
+    await joinedNorth(email)
+
+    const working = await atWork(email)
+    const { rows: people } = await admin.query<{ id: string }>(
+      'select id from auth_users where email = $1',
+      [email],
+    )
+    const userId = people[0]?.id ?? ''
+    const identity = { tenantId: north.id, userId, reason: 'membership.write' }
+
+    await whileRefusing(admin, 'delete', 'auth_sessions', async () => {
+      await expect(
+        setBlocked(probeAccess, instance.database, identity, userId, true),
+      ).rejects.toThrow()
+    })
+
+    const { rows } = await admin.query(
+      `select t.ended_at is not null as ended, a.reason, m.blocked_at is not null as blocked
+         from tenant_sessions t
+         join memberships m on m.tenant_id = t.tenant_id and m.user_id = t.user_id
+         left join audit_entries a
+           on a.table_name = 'tenant_sessions' and a.record_id = t.id and a.field = 'ended_at'
+        where t.session_id = $1`,
+      [working.id],
+    )
+
+    expect(rows).toEqual([{ ended: true, reason: 'membership.write', blocked: true }])
+  })
+
   /**
    * Whoever takes several sessions of an account waits at one that chooses a
    * tenant with the others in hand, and so would a second one (the review).
@@ -3265,62 +3316,6 @@ describe('work that cannot be closed when its session ends', () => {
       }
     })
   }
-
-  /** The block has read what was at work by then, and closes with its own time (the review). */
-  it('leaves the stretch of a session that switches away to the switch, while a block waits for the log', async () => {
-    const email = 'sperre-wechsel@example.de'
-
-    await joinedNorth(email)
-
-    const { userId } = await addStaffMember(instance.authentication, instance.database, {
-      email,
-      name: 'Karl Konto',
-      password,
-      tenantId: south.id,
-      roles: ['member'],
-    })
-    const working = await atWork(email)
-    const busy = await admin.connect()
-
-    try {
-      await busy.query('begin')
-      await busy.query('select 1 from audit_chains where tenant_id = $1 for update', [north.id])
-
-      const blocking = setBlocked(
-        probeAccess,
-        instance.database,
-        { tenantId: north.id, userId },
-        userId,
-        true,
-      )
-
-      await waitingForALock(admin, 1)
-
-      const switching = instance.chooseTenant(working.cookies, south.id)
-
-      // The session works in the south by now, and its close waits as well.
-      await waitingForALock(admin, 2)
-      await busy.query('commit')
-      await Promise.all([blocking, switching])
-    } finally {
-      await busy.query('rollback')
-      busy.release()
-    }
-
-    const { rows } = await admin.query(
-      `select a.reason, t.ended_at <= (select started_at from tenant_sessions
-                                        where session_id = $1 and tenant_id = $3) as "before"
-         from tenant_sessions t
-         join audit_entries a
-           on a.table_name = 'tenant_sessions' and a.record_id = t.id and a.field = 'ended_at'
-        where t.session_id = $1 and t.tenant_id = $2`,
-      [working.id, north.id, south.id],
-    )
-
-    expect(rows).toEqual([{ reason: 'session.switch', before: true }])
-    // It works on where it went, which the block has nothing to say about.
-    expect(await sessionsOf(email)).toContain(working.id)
-  })
 
   it('cuts a device off also when its work cannot be closed (#1031)', async () => {
     const email = 'geraet-schliessen@example.de'

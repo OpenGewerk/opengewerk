@@ -289,7 +289,7 @@ export class AuthenticationController {
           await holdToTimeLeft(tx, until)
           // Before the stretches, as everybody who closes one takes it
           // (opengewerk#1400). What comes after has what this wait left of the
-          // time, not what there was before it.
+          // time, not what there was before it, and so on after each of them.
           await holdTenantWrites(tx)
           await holdToTimeLeft(tx, until)
 
@@ -319,6 +319,7 @@ export class AuthenticationController {
                 ),
               )
             await because('session.start')
+            await holdToTimeLeft(tx, until)
           }
 
           const signInMethod = before?.signInMethod ?? 'password'
@@ -341,6 +342,8 @@ export class AuthenticationController {
           // No lock on the membership, which others who choose would share
           // ahead of the block: somebody choosing without pause kept their
           // own away.
+          await holdToTimeLeft(tx, until)
+
           if ((await membership(tx)).length === 0) {
             throw refused()
           }
