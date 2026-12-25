@@ -3,12 +3,12 @@ import type { PasskeyEntry, TenantId } from '@opengewerk/platform-domain'
 import { and, asc, desc, eq, isNull, sql } from 'drizzle-orm'
 
 import type { Database, TenantTransaction } from '../database/database.js'
-import { auditEntries, authPasskeys, memberPasskeys, memberships } from '../schema.js'
+import { auditEntries, authPasskeys, authUsers, memberPasskeys, memberships } from '../schema.js'
 import { closeNoted, noteClosingOfRevoked } from './closings.js'
-import { revokeCredentials, theSession } from './credentials.js'
+import { generationOfAccount, revokeCredentials, theSession } from './credentials.js'
 import { eachInTurn } from './each-in-turn.js'
 import { holdAccounts } from './hold-accounts.js'
-import { leaveNote, notesIn, noteUnder, notesOf, takeNoteAway } from './notes.js'
+import { leaveNote, noteUnder, notesOf, takeNoteAway } from './notes.js'
 import { endSessionsFromBefore } from './other-sessions.js'
 import { waitAtMost } from './wait-at-most.js'
 
@@ -350,6 +350,7 @@ export async function removePasskey(
   }
 
   // The same request again, after it failed or while the first one runs.
+  const generation = await generationOfAccount(database, userId)
   const note = await noteUnder<Removal>(database, removalNote(passkeyId), userId)
 
   if (note?.value.userId === userId) {
@@ -365,17 +366,27 @@ export async function removePasskey(
     const left = await database.forInstance(async (tx) => {
       await holdAccounts(tx, [userId])
 
-      // Asked twice at once: the other one has left it by now.
-      const [other] = await notesIn(tx, removalNote(passkeyId))
+      const [account] = await tx
+        .select({ generation: authUsers.credentialGeneration })
+        .from(authUsers)
+        .where(eq(authUsers.id, userId))
 
-      return other ? null : leaveRemoval(tx, passkeyId, sessionId, { userId, ...present })
+      return account?.generation === generation
+        ? leaveRemoval(tx, passkeyId, sessionId, { userId, ...present })
+        : null
     }, userId)
 
     if (left) {
       await closeAndTell(database, passkeyId, left)
+
+      return { id: passkeyId }
     }
 
-    return { id: passkeyId }
+    // Counted up since this asked, so sessions ended meanwhile, perhaps by the
+    // same request sent twice. What that one left is looked at anew: a session
+    // that signed in after it is not ended with those from before. The passkey
+    // was there when this was asked, so it is confirmed as gone either way.
+    return (await removePasskey(database, userId, passkeyId, sessionId)) ?? { id: passkeyId }
   }
 
   const gone = await foundGoneAt(database, userId, passkeyId)
@@ -465,11 +476,13 @@ async function stillPresent(
 
 /**
  * When the hourly pass found a passkey of the account gone, or null where it
- * did not. Its entry names nobody (`recordGonePasskeys`), while one the person
- * removed is in the log under their name: the other sessions went with that
- * one, so nothing is left to end, and asking again must not sign out the device
- * it was done from. The latest moment: a tenant that removed the data of an
- * access has the key as removed while the account may still sign in with it.
+ * did not. Its entry says it was removed and names nobody
+ * (`recordGonePasskeys`). One the person removed is in the log under their name:
+ * the other sessions went with that one, so nothing is left to end, and asking
+ * again must not sign out the device it was done from. And a tenant that
+ * removed the data of an access may name nobody either, but gives a reason of
+ * its own: the account may still have signed in with the key after that. The
+ * latest moment, as the pass comes to one tenant after the other.
  */
 async function foundGoneAt(
   database: Database,
@@ -491,6 +504,7 @@ async function foundGoneAt(
             eq(auditEntries.recordId, memberPasskeys.id),
             eq(auditEntries.field, 'removed_at'),
             isNull(auditEntries.userId),
+            eq(auditEntries.reason, 'passkey.remove'),
           ),
         )
         .where(

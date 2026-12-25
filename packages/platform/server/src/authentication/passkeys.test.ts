@@ -1,4 +1,5 @@
 import type { PasskeyEntry, TenantId } from '@opengewerk/platform-domain'
+import { eq } from 'drizzle-orm'
 import type { Pool } from 'pg'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
@@ -6,6 +7,7 @@ import type { Database } from '../database/database.js'
 import { newId } from '../database/identifier.js'
 import { applicationRole } from '../database/test-database.js'
 import { appointOperator } from '../instance/operators.js'
+import { memberPasskeys } from '../schema.js'
 import { removeAccountData, setBlocked, type StaffEntry } from './administration.js'
 import { authenticationPath } from './authentication.js'
 import { generationOfAccount, writePassword } from './credentials.js'
@@ -1579,13 +1581,67 @@ describe('the passkeys of an account', () => {
     expect(await notesLeft()).toBe(0)
   })
 
-  /** The device it was done from signed in before the key went (CodeRabbit). */
-  it('end no session when one that is through is asked for again', async () => {
-    await addPasskey(worker.email, 'Fertig gelöscht')
+  /** It has read that the tenants still have it, and then takes its time (CodeRabbit). */
+  it('end no session signed in after such a removal was finished by another request', async () => {
+    await addPasskey(worker.email, 'Zweite kommt zu spät')
     const userId = userIds.get(worker.email) ?? ''
-    const [passkey] = (await passkeyRows(userId)).filter((row) => row.name === 'Fertig gelöscht')
+    const [passkey] = (await passkeyRows(userId)).filter(
+      (row) => row.name === 'Zweite kommt zu spät',
+    )
+    const id = passkey?.id ?? ''
+    const forTenant = instance.database.forTenant.bind(instance.database)
+    const asked = vi.spyOn(instance.database, 'forTenant')
+    let after = ''
+    let reads = 0
+
+    await admin.query('delete from auth_passkeys where id = $1', [id])
+
+    // Once both tenants have answered the slow one, the other does it all.
+    asked.mockImplementation(async (...of: Parameters<typeof forTenant>) => {
+      const answer = await forTenant(...of)
+
+      reads += 1
+
+      if (reads === 2) {
+        asked.mockRestore()
+        expect(await removePasskey(instance.database, userId, id, 'none')).toEqual({ id })
+        after = await signIn(worker.email)
+      }
+
+      return answer as never
+    })
+
+    try {
+      expect(await removePasskey(instance.database, userId, id, 'none')).toEqual({ id })
+    } finally {
+      asked.mockRestore()
+    }
+
+    expect(after).not.toBe('')
+    await http().get('/auth/passkeys').set('cookie', after).expect(200)
+  })
+
+  /** The device it was done from signed in before the key went (CodeRabbit). */
+  it.each([
+    { where: 'every tenant had it', name: 'Fertig gelöscht', erased: false },
+    // Which names nobody in the log, as the pass (the review).
+    { where: 'a tenant had removed the data before', name: 'Dort schon weg', erased: true },
+  ])('end no session when one that is through is asked for again, $where', async (way) => {
+    await addPasskey(worker.email, way.name)
+    const userId = userIds.get(worker.email) ?? ''
+    const [passkey] = (await passkeyRows(userId)).filter((row) => row.name === way.name)
     const id = passkey?.id ?? ''
     const done = await sessionToChange(worker.email)
+
+    if (way.erased) {
+      await instance.database.forTenant({ tenantId: north.id, reason: 'privacy.erase' }, (tx) =>
+        tx
+          .update(memberPasskeys)
+          .set({ removedAt: new Date() })
+          .where(eq(memberPasskeys.passkeyId, id)),
+      )
+    }
+
     const removeFrom = (cookies: string) =>
       http().delete(`/auth/passkeys/${id}`).set('cookie', cookies).set('origin', origin)
 
