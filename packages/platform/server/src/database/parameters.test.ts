@@ -1,4 +1,5 @@
 import type { IsoDate, TenantId } from '@opengewerk/platform-domain'
+import { sql } from 'drizzle-orm'
 import type { Pool } from 'pg'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -234,21 +235,31 @@ describe('a setting of a tenant', () => {
 
     await isWritten
 
-    let settled = false
-    const second = inTenant(north.id, (tx) => set(tx, '2037-06-01')).then(
+    let pid = 0
+    const second = inTenant(north.id, async (tx) => {
+      const { rows } = await tx.execute<{ pid: number }>(sql`select pg_backend_pid() as pid`)
+
+      pid = rows[0]?.pid ?? 0
+      await set(tx, '2037-06-01')
+    }).then(
       () => null,
       (error: unknown) => error,
     )
 
-    void second.then(() => (settled = true))
-    await vi.waitFor(async () => {
-      const { rowCount } = await admin.query(
-        "select 1 from pg_locks where locktype = 'advisory' and not granted",
-      )
+    try {
+      await vi.waitFor(async () => {
+        const { rowCount } = await admin.query(
+          "select 1 from pg_locks where pid = $1 and locktype = 'advisory' and not granted",
+          [pid],
+        )
 
-      expect(settled || rowCount !== 0).toBe(true)
-    })
-    release()
+        expect(rowCount).toBe(1)
+      })
+    } finally {
+      release()
+      await Promise.allSettled([first, second])
+    }
+
     await first
     expect(await second).toBeInstanceOf(ParameterChangedError)
     expect(await inTenant(north.id, (tx) => store.parameterHistory(tx))).toHaveLength(1)

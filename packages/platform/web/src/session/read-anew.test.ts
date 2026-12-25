@@ -96,29 +96,50 @@ describe('reading anew', () => {
 
   it('asks for what goes with it as well, and waits for none of that', async () => {
     const asked: string[] = []
-    const watched = (name: string, queryKey: string[], fails: boolean) =>
+    const answers = new Map<string, (value: string) => void>()
+    const watched = (name: string, queryKey: string[]) =>
       new QueryObserver(client, {
         queryKey,
         queryFn: () => {
           asked.push(name)
 
-          return fails && asked.length > 3 ? Promise.reject(new Error('not now')) : name
+          return new Promise<string>((resolve) => answers.set(name, resolve))
         },
         retry: false,
       }).subscribe(() => {})
 
     client = new QueryClient()
-    watched('own', ['days', 'holidays', '2026'], false)
-    watched('beside', ['days', 'overview'], true)
-    watched('other', ['wages'], true)
+    watched('own', ['days', 'holidays', '2026'])
+    watched('beside', ['days', 'overview'])
+    watched('other', ['wages'])
     await moment()
     expect(asked).toEqual(['own', 'beside', 'other'])
+    answers.get('own')?.('before')
+    answers.get('beside')?.('before')
 
-    // `days` names what is its own as well, which is asked for once.
-    await readAnew(client, ['days', 'holidays'], ['days'], ['wages'])
+    // `days` names what is its own as well, which is asked for once. The wages
+    // are still on their way from before the change.
+    const early = answers.get('other')
+    const read = readAnew(client, ['days', 'holidays'], ['days'], ['wages'])
+
     await moment()
     expect(asked.slice(3).toSorted()).toEqual(['beside', 'other', 'own'])
-    expect(client.getQueryState(['days', 'overview'])?.status).toBe('error')
+    early?.('before')
+    answers.get('own')?.('after')
+    await read
+    // Done, with both of the others still open, and none of them as it was before.
+    expect(client.getQueryState(['days', 'overview'])?.fetchStatus).toBe('fetching')
+    expect(client.getQueryState(['wages'])).toMatchObject({
+      data: undefined,
+      fetchStatus: 'fetching',
+    })
+    answers.get('beside')?.('after')
+    answers.get('other')?.('after')
+    await moment()
+    expect([client.getQueryData(['days', 'overview']), client.getQueryData(['wages'])]).toEqual([
+      'after',
+      'after',
+    ])
   })
 
   it('ends once nobody looks at it any more', async () => {

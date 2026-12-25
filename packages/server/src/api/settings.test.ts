@@ -397,21 +397,43 @@ describe('a setting a business makes', () => {
    * that has them and waits for the log.
    */
   it('is set next to the markup on material at the same moment', async () => {
-    const set = (key: string, year: number, value: number) =>
+    const set = (key: string, value: number) =>
       http()
         .post('/settings/parameters')
         .set('x-test-identity', owner())
-        .send({ key, from: `${String(year)}-01-01`, value })
+        .send({ key, from: '2041-01-01', value })
+        .then(({ status }) => status)
+    const settings = await admin.connect()
+    const waiting = (count: number) =>
+      vi.waitFor(async () => {
+        const { rowCount } = await admin.query(
+          "select 1 from pg_locks where locktype = 'advisory' and not granted",
+        )
 
-    for (let year = 2041; year <= 2048; year += 1) {
-      const answers = await Promise.all([
-        set('material.markup_basis_points', year, 1_000 + year),
-        set('invoice.payment_term_days', year, 14),
-      ])
+        expect(rowCount).toBe(count)
+      })
+    const answers: Promise<number>[] = []
 
-      expect(answers.map(({ status }) => status)).toEqual([201, 201])
+    // Held until both have come as far as they get, the other setting first in
+    // line for the settings.
+    try {
+      await settings.query('begin')
+      await settings.query(
+        "select pg_advisory_xact_lock(hashtextextended('tenant-parameters:' || $1, 0))",
+        [north.id],
+      )
+      answers.push(set('invoice.payment_term_days', 14))
+      await waiting(1)
+      answers.push(set('material.markup_basis_points', 2_500))
+      await waiting(2)
+    } finally {
+      await settings.query('rollback')
+      settings.release()
+      await Promise.allSettled(answers)
     }
-  }, 60_000)
+
+    expect(await Promise.all(answers)).toEqual([201, 201])
+  })
 
   it('refuses a value that is not a whole number', async () => {
     await http()

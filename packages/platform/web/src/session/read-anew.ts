@@ -1,4 +1,4 @@
-import { partialMatchKey, type QueryClient, type QueryKey } from '@tanstack/react-query'
+import { partialMatchKey, type Query, type QueryClient, type QueryKey } from '@tanstack/react-query'
 
 /**
  * Has what is asked under `own` read anew, and waits until it is. What the change
@@ -27,10 +27,12 @@ export async function readAnew(
     cache.findAll({ queryKey: own, type: 'active' }).some((query) => query.state.isInvalidated)
 
   for (const queryKey of beside) {
-    void queries.invalidateQueries({
+    const filters = {
       queryKey,
-      predicate: (query) => !partialMatchKey(query.queryKey, own),
-    })
+      predicate: (query: Query) => !partialMatchKey(query.queryKey, own),
+    }
+
+    void queries.cancelQueries(filters).then(() => queries.invalidateQueries(filters))
   }
 
   await queries.cancelQueries({ queryKey: own })

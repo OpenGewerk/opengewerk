@@ -1,8 +1,9 @@
 import type { UseQueryResult } from '@tanstack/react-query'
 import { TriangleAlert } from 'lucide-react'
-import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
 import { Button } from '../components/button.js'
+import { HeldFormContext } from '../components/held.js'
 import { isRefusedForGood, RequestRefused } from '../sync/transport.js'
 import { NoteBox } from './kit.js'
 import { SettingsText } from './settings.js'
@@ -189,7 +190,8 @@ export function FromBefore({
 /**
  * Holds the forms of settings over what was read before, where reading it anew
  * failed: somebody else may have changed them, and what goes out of the old
- * state would undo that. What is typed stays.
+ * state would undo that. What is typed stays, and a question that is open can
+ * still be left.
  */
 export function UntilRead({
   asked,
@@ -198,15 +200,22 @@ export function UntilRead({
   readonly asked: Pick<UseQueryResult, 'isError'>
   readonly children: ReactNode
 }) {
+  const [beside, setBeside] = useState<HTMLElement | null>(null)
+  const locked = asked.isError
+  const form = useMemo(() => ({ locked, beside }), [locked, beside])
+
   return (
-    <fieldset
-      disabled={asked.isError}
-      // It only locks: the forms in it say themselves what they are.
-      role="presentation"
-      className="m-0 flex min-w-0 flex-col gap-3 border-0 p-0"
-    >
-      {children}
-    </fieldset>
+    <HeldFormContext.Provider value={form}>
+      <fieldset
+        disabled={locked}
+        // It only locks: the forms in it say themselves what they are.
+        role="presentation"
+        className="m-0 flex min-w-0 flex-col gap-3 border-0 p-0"
+      >
+        {children}
+      </fieldset>
+      <div ref={setBeside} className="contents" />
+    </HeldFormContext.Provider>
   )
 }
 

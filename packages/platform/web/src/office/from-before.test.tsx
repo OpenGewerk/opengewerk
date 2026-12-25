@@ -4,6 +4,7 @@ import { userEvent } from '@testing-library/user-event'
 import { useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { Confirm } from '../components/confirm.js'
 import { readAnew } from '../session/read-anew.js'
 import { RequestRefused } from '../sync/transport.js'
 import { AsRead } from './from-before.js'
@@ -126,6 +127,74 @@ describe('what there is to see of what a page asked for', () => {
     expect(screen.queryByText(sentence)).toBeNull()
     expect(field().value).toBe('eins und zwei')
     expect(field().closest('fieldset[disabled]')).toBeNull()
+  })
+
+  it('leaves the way out of a question that is open, and only that', async () => {
+    const person = userEvent.setup()
+    const done = vi.fn()
+
+    function Asking() {
+      const [asking, setAsking] = useState(false)
+
+      return (
+        <>
+          <button
+            type="button"
+            onClick={() => {
+              setAsking(true)
+            }}
+          >
+            Löschen
+          </button>
+          <Confirm
+            open={asking}
+            title="Wert löschen?"
+            confirm="Endgültig löschen"
+            onConfirm={done}
+            onCancel={() => {
+              setAsking(false)
+            }}
+          >
+            Danach gibt es ihn nicht mehr.
+          </Confirm>
+        </>
+      )
+    }
+
+    function Asked() {
+      const asked = useQuery({ queryKey: ['kept'], queryFn: () => answer() })
+
+      return (
+        <AsRead asked={asked} otherwise="Der Wert kam nicht an.">
+          {() => <Asking />}
+        </AsRead>
+      )
+    }
+
+    const button = (name: string) => screen.getByRole<HTMLButtonElement>('button', { name })
+    const isHeld = (element: HTMLElement) =>
+      element.matches(':disabled') ||
+      element.closest('fieldset[disabled]') !== null ||
+      element.getAttribute('aria-disabled') === 'true'
+
+    render(
+      <QueryClientProvider client={queries}>
+        <Asked />
+      </QueryClientProvider>,
+    )
+    await person.click(await screen.findByRole('button', { name: 'Löschen' }))
+    expect(isHeld(button('Endgültig löschen'))).toBe(false)
+    answer = failing
+    await again()
+    await screen.findByText(sentence)
+    expect([isHeld(button('Endgültig löschen')), isHeld(button('Abbrechen'))]).toEqual([
+      true,
+      false,
+    ])
+    await person.click(button('Endgültig löschen'))
+    expect(done).not.toHaveBeenCalled()
+    await person.click(button('Abbrechen'))
+    expect(screen.queryByRole('alertdialog')).toBeNull()
   })
 
   it('says nothing of changing to whoever may not', async () => {
@@ -252,7 +321,7 @@ describe('the focus of a form that is held after it saved', () => {
   })
 
   it('does not go back once somebody is somewhere else', async () => {
-    const person = await savedAndUnread()
+    const person = await leftIn(again)
     const elsewhere = document.body.appendChild(document.createElement('input'))
 
     act(() => {
@@ -263,6 +332,8 @@ describe('the focus of a form that is held after it saved', () => {
     await waitFor(() => {
       expect(screen.queryByText(sentence)).toBeNull()
     })
+    // Still to come back, which is what must not happen now.
+    expect([field().disabled, document.activeElement]).toEqual([true, document.body])
     elsewhere.focus()
     act(() => {
       field().removeAttribute('disabled')
