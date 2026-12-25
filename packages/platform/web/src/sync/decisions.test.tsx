@@ -826,13 +826,16 @@ describe('a deletion the server kept back (opengewerk#1397)', () => {
     expect(screen.queryByRole('button', { name: 'Fassung vom Gerät übernehmen' })).toBeNull()
   })
 
-  it('is not read into a conflict that came without its values, though the record is here', async () => {
-    server.open = [conflict({ recordId: 'n-1', fields: [], wanted: {}, seen: {}, found: {} })]
+  it.each([
+    ['came without its values', {}],
+    // A change that would have brought the record back is none either.
+    ['wanted no deletion', { deletedAt: null }],
+  ])('is not read into a conflict that %s, though the record is here', async (_, wanted) => {
+    server.open = [conflict({ recordId: 'n-1', fields: [], wanted, seen: {}, found: {} })]
     inOffice(await client({ notes: [note] }))
 
     expect(screen.queryByText('Das Gerät wollte den Eintrag löschen.')).toBeNull()
-    expect(screen.queryByRole('button', { name: 'Fassung vom Gerät übernehmen' })).toBeNull()
-    expect(screen.getByRole('button', { name: 'Schließen' })).toBeTruthy()
+    expect(server.operations()).toEqual([])
   })
 })
 
@@ -1108,6 +1111,17 @@ describe('a field that holds many answers at once (opengewerk#1367)', () => {
     expect(row(/^Farbe/)).toEqual(['rot', 'grün', 'blau'])
     // The two others hold the same on both sides, and what only travels along says nothing.
     expect(screen.getAllByRole('row')).toHaveLength(2)
+  })
+
+  it('is compared with nothing where the system holds nothing by now', async () => {
+    server.open = [clashing]
+    inOffice(
+      await client({ notes: [{ ...note, text: null }] }),
+      listing(() => Promise.resolve(apart)),
+    )
+
+    await screen.findByRole('row', { name: /^Farbe/ })
+    expect(row(/^Farbe/)).toEqual(['rot', 'fehlt', 'blau'])
   })
 
   it('takes over the answers of the device and leaves those entered since', async () => {

@@ -215,7 +215,8 @@ export interface LocalStore {
    * Takes operations off that the server has answered, and keeps `moved`,
    * those that wait behind them, as they stand with that answer
    * (opengewerk#1397): in one transaction, or a page closed in between would
-   * send them as they were. One of `moved` that is gone by now stays gone.
+   * send them as they were. One of `moved` that is gone by now stays gone, and
+   * one another tab put on `noVersion` stays there: its answer was a conflict.
    */
   dequeue(ids: readonly OperationId[], moved?: readonly Operation[]): Promise<void>
 
@@ -295,6 +296,12 @@ const ownerKey = 'records-owner'
  * person go keeps it, and cleared only with the outbox.
  */
 export const placeKey = 'outbox-place'
+
+/**
+ * A version no row has, for the first is 1: the server holds back a deletion
+ * that stands on it (opengewerk#1397).
+ */
+export const noVersion = 0
 
 /** Where the sync client is in the changes of the server. */
 export const cursorKey = 'cursor'
@@ -1435,7 +1442,11 @@ export async function openLocalStore(
       }
 
       for (const operation of moved) {
-        if ((await promised<unknown>(store.get(operation.id))) !== undefined) {
+        const held = await promised<{ readonly baseVersion: number | null } | undefined>(
+          store.get(operation.id),
+        )
+
+        if (held !== undefined && held.baseVersion !== noVersion) {
           store.put(toStored(operation, owner))
         }
       }

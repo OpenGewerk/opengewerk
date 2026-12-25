@@ -266,7 +266,7 @@ function ConflictCard({
   const onlyOnDevice = group !== null && known === null
   // Said by the mark it would have set, and before #1397 by nothing at all,
   // which outside a group is also what a conflict without its values says.
-  const deletes = Object.hasOwn(conflict.wanted, 'deletedAt')
+  const deletes = typeof conflict.wanted['deletedAt'] === 'string'
   const deleting =
     (deletes && (known !== null || group !== null)) ||
     (group !== null && Object.keys(conflict.wanted).length === 0)
@@ -287,7 +287,9 @@ function ConflictCard({
     // As the server sent it last: what it put down with the conflict may be
     // older, and the answers entered since are not the device's to change.
     const answers =
-      field === many?.field ? apart(confirmed?.[field] ?? inSystem(field))?.answers : undefined
+      field === many?.field
+        ? apart(confirmed && field in confirmed ? confirmed[field] : inSystem(field))?.answers
+        : undefined
 
     return (
       answers ?? [

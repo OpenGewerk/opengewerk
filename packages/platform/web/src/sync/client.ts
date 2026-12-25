@@ -29,6 +29,7 @@ import {
   entitiesKey,
   type LocalStore,
   narrowedKey,
+  noVersion,
   placeKey,
   settledKey,
   type StoredFile,
@@ -89,9 +90,6 @@ function asSeen(operation: Operation, seen: Draft): Operation {
     ? { ...operation, baseVersion: null, patches }
     : operation
 }
-
-/** A version no row has, for the first is 1: the server holds back a deletion that stands on it. */
-const noVersion = 0
 
 /**
  * The version a deletion stands on once changes made here before it are

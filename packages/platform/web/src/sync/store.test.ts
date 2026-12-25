@@ -3,7 +3,7 @@ import 'fake-indexeddb/auto'
 import type { Operation, OperationId } from '@opengewerk/platform-domain'
 import { describe, expect, it } from 'vitest'
 
-import { openLocalStore, StoreTakenOver, waitingIn } from './store.js'
+import { noVersion, openLocalStore, StoreTakenOver, waitingIn } from './store.js'
 
 /**
  * Whose changes a device sends (opengewerk-haustechnik#31).
@@ -1109,6 +1109,23 @@ describe('the place of a change in the outbox', () => {
     )
     one.close()
     two.close()
+  })
+})
+
+describe('a deletion that waits behind changes two tabs have answers to (opengewerk#1397)', () => {
+  it('stays held back where one of them was a conflict, whichever answer comes last', async () => {
+    const tenant = aTenant()
+    const [one, other] = [await openLocalStore(tenant), await openLocalStore(tenant)]
+    const deletion = { ...aNote('d', ''), kind: 'delete' as const, patches: [], baseVersion: 3 }
+    const standsOn = async () => (await one.readOutbox()).map(({ baseVersion }) => baseVersion)
+
+    await one.queue(deletion)
+    await one.dequeue([], [{ ...deletion, baseVersion: 4 }])
+    expect(await standsOn()).toEqual([4])
+
+    await other.dequeue([], [{ ...deletion, baseVersion: noVersion }])
+    await one.dequeue([], [{ ...deletion, baseVersion: 5 }])
+    expect(await standsOn()).toEqual([noVersion])
   })
 })
 

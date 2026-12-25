@@ -37,7 +37,27 @@ type Answer = NonNullable<ReturnType<TakeApart>>['answers'][number]
 
 // Asked of whatever the text held: nobody checked what a conflict keeps.
 const isSignature = (value: unknown): value is SignatureValue =>
-  typeof value === 'object' && value !== null && !Array.isArray(value) && 'signedAt' in value
+  typeof value === 'object' &&
+  value !== null &&
+  'signedAt' in value &&
+  typeof value.signedAt === 'string' &&
+  !Number.isNaN(Date.parse(value.signedAt))
+const isBlock = (value: unknown): value is GroupBlock =>
+  typeof value === 'object' &&
+  value !== null &&
+  'values' in value &&
+  typeof value.values === 'object' &&
+  value.values !== null
+
+/** The answers in such a text, or null where its blocks are none: the card then shows it as it is. */
+function answersOf(text: unknown): FormValues | null {
+  const values = readFormValues(text)
+
+  return values !== null &&
+    Object.values(values).every((value: unknown) => !Array.isArray(value) || value.every(isBlock))
+    ? values
+    : null
+}
 
 const counted = (many: number) => (many === 1 ? '1 Angabe' : `${String(many)} Angaben`)
 
@@ -184,15 +204,15 @@ function answersIn(
   inWhole: InWhole,
 ): TakeApart {
   return (client, conflict, record, found) => {
-    const wanted = readFormValues(conflict.wanted[name])
+    const wanted = answersOf(conflict.wanted[name])
 
     if (wanted === null) {
       return null
     }
 
     const definition = definitionFor(client, record, conflict.wanted)
-    const seen = readFormValues(conflict.seen[name]) ?? {}
-    const theirs = readFormValues(found) ?? {}
+    const seen = answersOf(conflict.seen[name]) ?? {}
+    const theirs = answersOf(found) ?? {}
     const taken = inWhole(conflict.wanted, record)
       ? wanted
       : mergedAnswers(definition ?? unknownForm, wanted, seen, theirs).values

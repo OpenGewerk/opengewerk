@@ -2461,12 +2461,14 @@ describe('what a device gets back', () => {
         }[]
       ).map(({ outcome, reason, fields }) => ({ outcome, reason, fields }))
 
-    expect(await signedWith(outOfSight)).toEqual(await signedWith(newId()))
-    expect(await signedWith(outOfSight)).toEqual([
-      { outcome: 'conflict', reason: 'record_missing', fields: ['values'] },
-    ])
     // And to whoever sees it as one this protocol no longer has (#1398).
-    expect(await signedWith(outOfSight, office())).toEqual(await signedWith(newId(), office()))
+    for (const signing of [who, office()]) {
+      for (const photo of [outOfSight, newId()]) {
+        expect(await signedWith(photo, signing)).toEqual([
+          { outcome: 'conflict', reason: 'record_missing', fields: ['values'] },
+        ])
+      }
+    }
 
     // Beside a job out of sight, its customer is out of sight as well: a task
     // on the other job and its customer is answered as one on ids that are

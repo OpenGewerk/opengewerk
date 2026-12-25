@@ -103,6 +103,27 @@ describe('the answers of a protocol on the card of a conflict', () => {
     expect(onCard({ tester: 'Mara' }, nothing, { tester: 'Nora' }).answers?.[0]?.[1]).toBe('Mara')
   })
 
+  it.each([
+    ['nothing in place of a circuit', [null]],
+    ['a circuit without answers', [{ circuitId: 'c-1', circuit: null }]],
+    ['one whose answers are nothing', [{ circuitId: 'c-1', circuit: null, values: null }]],
+  ])('are left as they came with %s, which no form writes either', (_, circuits) => {
+    const broken = { circuits } as unknown as FormValues
+    const whole = { circuits: [kitchen({ loop_impedance: 780 })] }
+
+    expect(onCard(broken, whole, whole).answers).toBeUndefined()
+    // What the device wanted can still be read where only the other side cannot.
+    expect(onCard(whole, broken, broken).taken).toEqual(whole)
+  })
+
+  it.each([null, 'gestern'])('name no time a signature does not have (%s)', (signedAt) => {
+    const undated = { approval: { name: 'Mara', signedAt } } as unknown as FormValues
+
+    expect(onCard(undated, {}, {}).answers).toEqual([
+      ['approval', 'eingetragen', 'nicht angegeben', 'nicht angegeben'],
+    ])
+  })
+
   it('are those the version of the device changes, under the name they have in the form', () => {
     expect(
       onCard(
