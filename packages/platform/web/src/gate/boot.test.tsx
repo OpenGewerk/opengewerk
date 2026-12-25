@@ -1022,7 +1022,10 @@ describe('the device of a session on the site', () => {
     expect(chosen).toEqual(Array(asked).fill({ tenantId, deviceId: deviceIdentity(), stays: true }))
   })
 
-  it('leaves the tenant the session moved to alone when the one it left was busy', async () => {
+  it.each([
+    ['works elsewhere', false],
+    ['is back', true],
+  ])('takes no late answer for a new one when the session %s', async (_said, back) => {
     const { aMoment, tenSecondsLater } = heldTimers()
     const left = await tenantOnTheDevice()
     const next = await tenantOnTheDevice()
@@ -1036,7 +1039,7 @@ describe('the device of a session on the site', () => {
 
         chosen.push(tenantId)
 
-        return tenantId === left
+        return chosen.length === 1
           ? new Promise<Response>((resolve) => {
               answerTheFirst = resolve
             })
@@ -1063,20 +1066,24 @@ describe('the device of a session on the site', () => {
       expect(chosen).toEqual([left])
     })
 
-    // Moved in another tab, and turned down there for good.
-    working = next
-    await act(() => queries.invalidateQueries({ queryKey: ['account'] }))
-    await waitFor(() => {
-      expect(chosen).toEqual([left, next])
-    })
-    await aMoment()
+    // Moved in another tab, and turned down for good wherever it went.
+    const moves = back ? [next, left] : [next]
+
+    for (const [done, tenantId] of moves.entries()) {
+      working = tenantId
+      await act(() => queries.invalidateQueries({ queryKey: ['account'] }))
+      await waitFor(() => {
+        expect(chosen).toEqual([left, ...moves.slice(0, done + 1)])
+      })
+      await aMoment()
+    }
 
     answerTheFirst(Response.json({ message: 'Noch einmal, bitte.' }, { status: 503 }))
     await aMoment()
     tenSecondsLater()
     await aMoment()
 
-    expect(chosen).toEqual([left, next])
+    expect(chosen).toEqual([left, ...moves])
   })
 
   it.each([

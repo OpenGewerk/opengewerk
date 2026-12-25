@@ -1014,6 +1014,29 @@ describe('the passkeys of an account', () => {
     expect(moments).toHaveLength(1)
   })
 
+  it('are not removed before they were added when the clock of the server is behind', async () => {
+    await addPasskey(worker.email, 'Uhr geht nach')
+    const userId = userIds.get(worker.email) ?? ''
+    const [passkey] = (await passkeyRows(userId)).filter((row) => row.name === 'Uhr geht nach')
+    const passkeyId = passkey?.id ?? ''
+
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.now() - 3_600_000 })
+
+    try {
+      await removePasskey(instance.database, userId, passkeyId, 'none')
+    } finally {
+      vi.useRealTimers()
+    }
+
+    const { rows } = await admin.query(
+      `select removed_at >= date_trunc('milliseconds', created_at) as "inOrder"
+         from member_passkeys where passkey_id = $1`,
+      [passkeyId],
+    )
+
+    expect(rows).toEqual([{ inOrder: true }, { inOrder: true }])
+  })
+
   it('say nothing to a tenant the account came to after they went', async () => {
     const email = 'danach-dazu@example.de'
     const { userId } = await addStaffMember(instance.authentication, instance.database, {

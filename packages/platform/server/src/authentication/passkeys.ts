@@ -361,7 +361,7 @@ export async function removePasskey(
       tenants: await tenantsIn(tx, userId),
     }
 
-    const removedAt = new Date()
+    const revoked = await revokeCredentials(tx, userId, theSession(sessionId))
 
     await tx.insert(authVerifications).values({
       id: removalNote(passkeyId),
@@ -369,14 +369,14 @@ export async function removePasskey(
       value: JSON.stringify(removal),
       // Nothing it waits for has an end, and the library clears away what ran out.
       expiresAt: sql`now() + interval '10 years'`,
-      // The one moment every tenant has on record, whoever comes to tell it.
-      createdAt: removedAt,
+      // The one moment every tenant has on record, whoever comes to tell it, and
+      // by the clock that says when the passkey was added.
+      createdAt: revoked.at,
     })
 
     return {
       removal,
-      removedAt,
-      revoked: await revokeCredentials(tx, userId, theSession(sessionId)),
+      revoked,
     }
   }, userId)
 
@@ -384,7 +384,7 @@ export async function removePasskey(
     // Gone from here on: what is left is for the logs, which may be busy.
     await waitAtMost(
       endStretchesOfRevoked(database, userId, removed.revoked, 'passkey.remove').then(() =>
-        tellWhereItWorks(database, passkeyId, removed.removal, removed.removedAt),
+        tellWhereItWorks(database, passkeyId, removed.removal, removed.revoked.at),
       ),
     )
 

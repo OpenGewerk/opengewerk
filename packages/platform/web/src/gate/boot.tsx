@@ -288,7 +288,7 @@ function BootSteps({ entry, children }: { readonly entry: Entry; readonly childr
   // the site does it, once per page and answer.
   const sessionDevice = account.data?.deviceId
   const [asking, setAsking] = useState(0)
-  const registered = useRef<string | null>(null)
+  const registered = useRef<{ readonly asked: string } | null>(null)
 
   useEffect(() => {
     if (
@@ -302,22 +302,24 @@ function BootSteps({ entry, children }: { readonly entry: Entry; readonly childr
 
     const asked = `${tenantId}:${sessionDevice ?? ''}`
 
-    if (registered.current === asked) {
+    if (registered.current?.asked === asked) {
       return
     }
 
-    registered.current = asked
+    const attempt = { asked }
+
+    registered.current = attempt
     void registerDevice(tenantId, deviceId).then(
       () => queries.invalidateQueries({ queryKey: accountQuery.queryKey }),
       (error: unknown) => {
         // Without a network or turned down: asked again at the next start. A
         // server that is busy asks for another try, and gets it from here
-        // (opengewerk#1377), unless the session works elsewhere by now: what
-        // was said to the registration there stands.
+        // (opengewerk#1377), unless the session has moved since: what was said
+        // to the registration after this one stands.
         if (
           error instanceof RequestRefused &&
           error.status === 503 &&
-          registered.current === asked
+          registered.current === attempt
         ) {
           registered.current = null
           setTimeout(() => {
