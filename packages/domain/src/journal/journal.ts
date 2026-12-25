@@ -13,7 +13,7 @@ import {
   rangeOf,
   shippedAccountOn,
 } from '../chart/chart.js'
-import { isCalendarDay } from '../model/article.js'
+import { isCalendarDay } from '@opengewerk/platform-domain/calendar-day'
 
 /**
  * The journal of a business (#321): bookings by double entry, each with lines

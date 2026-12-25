@@ -15,6 +15,7 @@ import {
   type TenantOwned,
 } from '@opengewerk/platform-domain'
 import type { SupplierId } from './supplier.js'
+import { isCalendarDay } from '@opengewerk/platform-domain/calendar-day'
 
 export type ArticleId = Id<'article'>
 export type ArticlePriceId = Id<'article-price'>
@@ -386,20 +387,6 @@ export function articleUnitProblem(unit: unknown, widestPriceBase: PriceBase): s
     ? null
     : 'Eine Pauschale hat keine Preiseinheit, und der Artikel hat Preise für mehrere Einheiten. ' +
         'Erst ohne sie wird er eine Pauschale.'
-}
-
-/** Whether a value is a day as ISO 8601 writes it, and one the calendar has. */
-export function isCalendarDay(value: unknown): value is IsoDate {
-  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
-    return false
-  }
-
-  const [year, month, day] = value.split('-').map(Number) as [number, number, number]
-  const date = new Date(Date.UTC(year, month - 1, day))
-
-  return (
-    date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day
-  )
 }
 
 /** The price that applies on a day: the latest that began on or before it, or null. */

@@ -26,6 +26,7 @@ import {
   type InstallationKind,
   type InstallationStructure,
   isApplianceFacts,
+  isCalendarDay,
   isNextInspection,
   isProtocolPhoto,
   type IsoDate,
@@ -77,13 +78,16 @@ import type { EditResult } from '@opengewerk/platform-web/sync'
 import { Link } from '@tanstack/react-router'
 import clsx from 'clsx'
 import { Copy, Eye, Plus } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
 
 import type { SyncClient } from '../sync/client.js'
 import { usePreview, useVersions } from './attachments.js'
 import { useBlockCircuits } from './electrical.js'
+import { mergedAnswers } from './merged-answers.js'
+import type { Clash } from './merged-answers.js'
 import { useBlockStrings, useInstallationStructure } from './photovoltaic.js'
+import { voidSignature } from './void-signature.js'
 
 /**
  * The test protocol of #79 on both entries, over the form engine of #78.
@@ -109,6 +113,8 @@ export const protocolRegistry = formRegistry([...coreForms, ...elektroForms])
 /** The limits the verdicts are asked of, the day of the test deciding which apply. */
 export const protocolRules = elektroRules
 
+const noDayOfProtocol = 'Der Tag des Protokolls ist kein Tag des Kalenders.'
+
 export function definitionOf(record: RecordState): FormDefinition | null {
   const key = record['definitionKey']
   const version = record['definitionVersion']
@@ -122,8 +128,89 @@ export function valuesOf(record: RecordState): FormValues {
   return readFormValues(record['values']) ?? {}
 }
 
+/**
+ * The answers as they leave with a screen that closes. A day typed by half is
+ * none of the calendar, and the server refuses all of them for it: in its place
+ * goes the one saved before, or none (#1363).
+ */
+export function withWholeDays(
+  definition: FormDefinition,
+  answers: FormValues,
+  before: FormValues,
+): FormValues {
+  const whole = <Value,>(
+    fields: readonly { readonly key: string; readonly kind: string }[],
+    typed: Readonly<Record<string, Value>>,
+    kept: Readonly<Record<string, Value>>,
+  ): Readonly<Record<string, Value>> =>
+    Object.fromEntries(
+      Object.entries(typed).flatMap(([key, value]) => {
+        const day = fields.some((field) => field.key === key && field.kind === 'date')
+        const stands = !day || isCalendarDay(value) ? value : kept[key]
+
+        return stands === undefined || (day && !isCalendarDay(stands)) ? [] : [[key, stands]]
+      }),
+    )
+  const fields = fieldsOf(definition)
+
+  return Object.fromEntries(
+    Object.entries(whole(fields, answers, before)).map(([key, value]) => {
+      const group = fields.find((field) => field.key === key)
+      const earlier = blocksOf(before[key])
+
+      return [
+        key,
+        group?.kind !== 'group'
+          ? value
+          : blocksOf(value).map((block) => ({
+              ...block,
+              values: whole(
+                group.fields,
+                block.values,
+                // The same block is the one of its circuit; a free one has nothing to tell it by.
+                // Without the key as well, which the server takes for a free one.
+                (typeof block.circuitId === 'string'
+                  ? earlier.find((each) => each.circuitId === block.circuitId)
+                  : undefined
+                )?.values ?? {},
+              ),
+            })),
+      ]
+    }),
+  )
+}
+
 export function isSigned(record: RecordState): boolean {
   return record['status'] === 'signed'
+}
+
+/**
+ * What a protocol says at its top while the sync holds a conflict about it
+ * that nobody has decided (#1367), null while there is none. It can be signed
+ * all the same: the decision needs a connection, and the cellar has none.
+ * `signing` is what a signature decides about it, null where the protocol has
+ * one or there is no version to choose.
+ */
+export function useConflictNotice(
+  record: RecordState,
+): { readonly waiting: string; readonly signing: string | null } | null {
+  const { conflicts } = useSyncStatus()
+  const open = conflicts.filter(
+    (conflict) => conflict.entity === 'form_records' && conflict.recordId === record['id'],
+  )
+
+  return open.length === 0
+    ? null
+    : {
+        waiting:
+          open.length === 1
+            ? 'Für dieses Protokoll wartet ein Konflikt auf eine Entscheidung.'
+            : `Für dieses Protokoll warten ${String(open.length)} Konflikte auf eine Entscheidung.`,
+        signing:
+          isSigned(record) || open.every((conflict) => voidSignature(conflict) !== null)
+            ? null
+            : 'Nach der Unterschrift lässt sich die Fassung vom Gerät nicht mehr übernehmen.',
+      }
 }
 
 /** The protocols of an installation, or of an appliance of the register (#303), the newest test first. */
@@ -619,6 +706,46 @@ export function Verdict({
 }
 
 /**
+ * What stands in the input of a figure: as somebody typed it, also while it
+ * does not read as one. Where the value is changed elsewhere meanwhile, the
+ * input shows the new one, except over a text that does not read yet: that
+ * would be gone without a word, and says what is entered by now instead.
+ */
+export function useFigure(
+  value: FieldValue | undefined,
+  problemOf: (value: number) => string | undefined = () => undefined,
+) {
+  const shown = (behind: FieldValue | undefined) => ({
+    typed: typeof behind === 'number' ? amount(behind) : '',
+    problem: typeof behind === 'number' ? problemOf(behind) : undefined,
+    /** The value behind it, which moves on by itself where it is changed elsewhere. */
+    behind,
+    unread: false,
+    movedOn: false,
+  })
+  const [figure, setFigure] = useState(() => shown(value))
+
+  if (!Object.is(figure.behind, value)) {
+    setFigure(figure.unread ? { ...figure, behind: value, movedOn: true } : shown(value))
+  }
+
+  return {
+    typed: figure.typed,
+    problem: figure.movedOn
+      ? `${figure.problem ?? ''} Inzwischen ist eingetragen: ${typeof value === 'number' ? amount(value) : 'nichts'}.`
+      : figure.problem,
+    /** Typed, and what it reads as; undefined for an input that was emptied. */
+    reads: (typed: string, as: number | undefined) => {
+      setFigure({ typed, problem: undefined, behind: as, unread: false, movedOn: false })
+    },
+    /** Typed, and no figure yet: the value stays what it was, and what is said of it. */
+    doesNotRead: (typed: string, problem: string) => {
+      setFigure({ typed, problem, behind: value, unread: true, movedOn: figure.movedOn })
+    },
+  }
+}
+
+/**
  * A figure as typed, kept as text until it reads as one. A value that does
  * not read is not written into the draft, and the field says so; the draft
  * keeps the last one that did.
@@ -641,13 +768,10 @@ function FigureInput({
 }) {
   const places = placesOfField ? field.decimals : 3
 
-  const [typed, setTyped] = useState(typeof value === 'number' ? amount(value) : '')
   // A value with more places than the field, as a device of an earlier
   // version may have written it, says so from the start as typing it would.
-  const [problem, setProblem] = useState<string | undefined>(
-    typeof value === 'number' && value % 10 ** (3 - places) !== 0
-      ? tooManyPlaces(places)
-      : undefined,
+  const figure = useFigure(value, (shown) =>
+    shown % 10 ** (3 - places) !== 0 ? tooManyPlaces(places) : undefined,
   )
 
   return (
@@ -657,8 +781,8 @@ function FigureInput({
       inputMode="decimal"
       autoComplete="off"
       numeric
-      value={typed}
-      problem={problem}
+      value={figure.typed}
+      problem={figure.problem}
       onChange={(event) => {
         const input = event.target.value
         const read = scaledNumber(input, places)
@@ -667,19 +791,18 @@ function FigureInput({
         // any input takes (`largestStored`), as it was before #1090.
         const stored = read === null ? null : read * 10 ** (3 - places)
 
-        setTyped(input)
-
         if (input.trim() === '') {
-          setProblem(undefined)
+          figure.reads(input, undefined)
           onChange(undefined)
         } else if (stored === null || Math.abs(stored) > largestStored) {
-          setProblem(
+          figure.doesNotRead(
+            input,
             read === null && places < 3 && scaledNumber(input, 3) !== null
               ? tooManyPlaces(places)
               : 'Eine Zahl, etwa 0,85.',
           )
         } else {
-          setProblem(undefined)
+          figure.reads(input, stored)
           onChange(stored)
         }
       }}
@@ -864,6 +987,25 @@ export function shownValue(
   }
 }
 
+/** An answer changed elsewhere as well, with what was saved there. */
+export function clashText(
+  { block, field, key, theirs }: Clash,
+  photos: readonly PhotoOption[],
+): string {
+  if (block !== null && field?.kind === 'group') {
+    return `${blockNoun(field.repeat)} ${circuitText(block)}`
+  }
+
+  const label = [block === null ? null : blockHeading(block, 0), field?.label ?? key]
+    .filter(Boolean)
+    .join(', ')
+
+  // A signature and a group say more than fits into a sentence.
+  return field === null || field.kind === 'signature' || field.kind === 'group'
+    ? label
+    : `${label}: ${shownValue(field, theirs as FieldValue | undefined, photos)}`
+}
+
 /**
  * The photo a protocol names, as a picture (#817): the version its page
  * prints, from this device where it has the picture.
@@ -965,6 +1107,12 @@ export function blockHeading(block: GroupBlock, index: number): string {
     ? [block.circuit.designation, block.circuit.consumer].filter(Boolean).join(' ')
     : `Block ${String(index + 1)}`
 }
+
+/** What a block took over from the circuit chart, in one line. */
+export const circuitText = (block: GroupBlock | undefined): string =>
+  block?.circuit
+    ? [blockHeading(block, 0), circuitProtection(block.circuit)].filter(Boolean).join(', ')
+    : 'nicht angegeben'
 
 /** How many fields of a block are filled in. */
 export function filledIn(field: GroupField, block: GroupBlock): number {
@@ -1344,16 +1492,21 @@ export interface ProtocolDraft {
   readonly performedOn: string
   readonly setPerformedOn: (value: string) => void
   readonly unsaved: boolean
-  /** How often the draft was replaced from elsewhere: inputs keyed on it start afresh. */
-  readonly generation: number
   readonly trouble: string | null
   readonly working: boolean
   /**
    * Whether what is typed is saved now, or was already: false when the form
    * refused it and says why in `trouble`, so a step that saves on leaving
-   * knows to stay.
+   * knows to stay. With `leaving`, for a screen that closes whatever it says,
+   * a day that is none does not hold back the rest: the day stays as it was.
    */
-  readonly save: () => Promise<boolean>
+  readonly save: (how?: { readonly leaving: boolean }) => Promise<boolean>
+}
+
+/** The answers and the day of a protocol, as a screen and the record agree on them. */
+interface Standing {
+  readonly values: string
+  readonly performedOn: string
 }
 
 /**
@@ -1403,13 +1556,17 @@ export function useProtocolDraft(record: RecordState): ProtocolDraft {
   const [base, setBase] = useState({ values: saved, performedOn: text(record, 'performedOn') })
   const [trouble, setTrouble] = useState<string | null>(null)
   const [working, setWorking] = useState(false)
-  // Counts the times the draft was replaced from elsewhere. The inputs keep
-  // what was typed into them, so they are drawn afresh when that happens.
-  const [generation, setGeneration] = useState(0)
+  // The save on its way, with what the screen held then: null where the one
+  // before was refused, and `base` still stands.
+  const lastSave = useRef<Promise<Standing | null> | null>(null)
+
+  // Which answers changed elsewhere the last save named instead of saving: the
+  // next one means what stands here.
+  const [told, setTold] = useState<readonly string[]>([])
 
   // A change that arrives from elsewhere, the office saving what the site has
   // open, replaces the draft only while nothing here is unsaved. Otherwise
-  // the save that follows collides with it, and the conflict is shown.
+  // the answers changed here go into it when they are saved (#1366).
   const unsaved = formValuesText(draft) !== base.values || performedOn !== base.performedOn
 
   // A new version of the application waits while something here is unsaved.
@@ -1419,7 +1576,10 @@ export function useProtocolDraft(record: RecordState): ProtocolDraft {
     setBase({ values: saved, performedOn: text(record, 'performedOn') })
     setDraft(valuesOf(record))
     setPerformedOn(text(record, 'performedOn'))
-    setGeneration((count) => count + 1)
+    // What the last save named is taken over with it: nothing is left to
+    // decide here, and the same answer typed later is a new question.
+    setTold([])
+    setTrouble(null)
   }
 
   function set(key: string, value: FormValue | undefined) {
@@ -1436,20 +1596,97 @@ export function useProtocolDraft(record: RecordState): ProtocolDraft {
     })
   }
 
-  async function save(): Promise<boolean> {
+  /**
+   * One save after the other: whoever types on and leaves while one is on its
+   * way goes on from what that one put down. Put together over what the screen
+   * still shows, it would be a conflict with the person's own.
+   */
+  function save({ leaving } = { leaving: false }): Promise<boolean> {
+    const before = lastSave.current
+    const saving = write(leaving, before).catch(() => {
+      setTrouble('Auf diesem Gerät ließ sich das nicht speichern. Die Eingaben stehen noch da.')
+
+      return false
+    })
+    const next = saving.then((done) =>
+      done ? { values: formValuesText(draft), performedOn } : before,
+    )
+
+    lastSave.current = next
+    void next.then(() => {
+      if (lastSave.current === next) {
+        lastSave.current = null
+      }
+    })
+
+    return saving
+  }
+
+  async function write(leaving: boolean, before: Promise<Standing | null> | null) {
+    const own = before ? await before : null
+    const from = own ?? base
+    const over = before ? (client.get('form_records', String(record['id'])) ?? record) : record
+    const stands = formValuesText(valuesOf(over))
+    const typed = formValuesText(draft)
+
     // Nothing typed, nothing to send: the button stays where it is drawn,
     // and a click on it writes no second copy of the same values.
-    if (!unsaved) {
+    if (typed === from.values && performedOn === from.performedOn) {
+      // What it said was about something that is taken back by now.
+      setTrouble(null)
+
       return true
     }
 
-    const values = formValuesText(draft)
-    const problem = formRecordProblem(protocolRegistry, {
-      definitionKey: definition?.key,
-      definitionVersion: definition?.version,
-      status: 'draft',
-      values,
-    })
+    // What the record holds by now: somebody else may have changed it since
+    // this screen took it over.
+    const theirs = valuesOf(over)
+    const earlier = readFormValues(from.values) ?? {}
+    // Leaving, a day by half is none, wherever it stands.
+    const whole = (answers: FormValues, kept: FormValues) =>
+      leaving && definition ? withWholeDays(definition, answers, kept) : answers
+    const merging = (standing: 'mine' | 'theirs' | 'before') =>
+      definition
+        ? mergedAnswers(
+            definition,
+            whole(draft, earlier),
+            whole(earlier, {}),
+            whole(theirs, {}),
+            standing,
+          )
+        : { values: draft, clashes: [] }
+    const { values: merged, clashes } = merging('mine')
+    const values = formValuesText(merged)
+    const typedDay = leaving && !isCalendarDay(performedOn) ? from.performedOn : performedOn
+    const dayChanged = typedDay !== from.performedOn
+    const theirDay = text(over, 'performedOn')
+    const dayClashes = dayChanged && theirDay !== from.performedOn && theirDay !== typedDay
+    const day = dayChanged ? typedDay : theirDay
+
+    // Nothing to send where the other side saved the same, or a day alone was
+    // typed by half: by what stands on the screen nothing is unsaved then.
+    if (values === stands && !dayChanged) {
+      setBase({ values: typed, performedOn })
+      setTold([])
+      setTrouble(null)
+
+      return true
+    }
+
+    // A day emptied or typed by half the server refuses, and in the outbox
+    // that would hold up everything behind it (#1363).
+    // Leaving, it is one or stays what it was, and is not sent then. The answers
+    // are asked for also where only the day goes: the server looks at the whole
+    // protocol, and an earlier version let half a day stand in them.
+    const problem =
+      !leaving && !isCalendarDay(day)
+        ? noDayOfProtocol
+        : formRecordProblem(protocolRegistry, {
+            definitionKey: definition?.key,
+            definitionVersion: definition?.version,
+            status: 'draft',
+            values,
+          })
 
     if (problem !== null) {
       setTrouble(problem)
@@ -1457,14 +1694,70 @@ export function useProtocolDraft(record: RecordState): ProtocolDraft {
       return false
     }
 
+    // The same answer changed on both sides: said once, and then the person
+    // who saves again decides (#1366).
+    // Told apart by what stands there and not by what is said of it: two
+    // photos of one title read the same, and so does a group filled in anew.
+    const elsewhere = [
+      ...(dayClashes && definition
+        ? [{ said: `${dayLabel(definition)}: ${date(theirDay)}`, stands: theirDay }]
+        : []),
+      ...clashes.map((clash) => ({
+        said: clashText(clash, photos),
+        stands: JSON.stringify([
+          clash.group,
+          clash.block?.circuitId ?? null,
+          clash.key,
+          clash.theirs ?? null,
+        ]),
+      })),
+    ]
+
+    if (!leaving && elsewhere.some(({ stands }) => !told.includes(stands))) {
+      setTold(elsewhere.map(({ stands }) => stands))
+      setTrouble(
+        `Noch nicht gespeichert, denn jemand anders hat inzwischen etwas anderes eingetragen. Noch einmal speichern, und es gilt, was hier steht. Gespeichert ist bisher: ${elsewhere.map(({ said }) => said).join('; ')}`,
+      )
+
+      return false
+    }
+
+    // Leaving, nobody is there any more to be asked. What only this side
+    // changed goes ahead by itself: a conflict holds back the whole of a
+    // change, and names only what collided. The rest goes as seen when the
+    // draft began, comes back as a conflict, and both versions stay. As seen
+    // then stand only the answers that collided: whatever differs from it is
+    // the device's own on the card, and what the office entered is not.
+    const contested = { values: leaving && clashes.length > 0, day: leaving && dayClashes }
+    const agreed = contested.values ? formValuesText(merging('theirs').values) : values
+    const parts = [
+      {
+        changes: {
+          // Not what is unchanged here: somebody else may have changed it meanwhile.
+          ...(agreed !== stands && { values: agreed }),
+          ...(dayChanged && !contested.day && { performedOn: typedDay }),
+        },
+        // Put together over this. What came in as somebody saved is not in it,
+        // and is not to be taken back without a word.
+        seen: { values: over['values'], performedOn: over['performedOn'] },
+      },
+      {
+        changes: {
+          ...(contested.values && { values }),
+          ...(contested.day && { performedOn: typedDay }),
+        },
+        seen: {
+          ...(contested.values && { values: formValuesText(merging('before').values) }),
+          ...(contested.day && { performedOn: from.performedOn }),
+        },
+      },
+    ].filter(({ changes }) => Object.keys(changes).length > 0)
+
     setTrouble(null)
     setWorking(true)
 
     try {
-      const result = await client.update('form_records', String(record['id']), {
-        values,
-        performedOn,
-      })
+      const result = await client.updateInParts('form_records', String(record['id']), parts)
 
       if (result.outcome === 'refused') {
         setTrouble(refusalFor(result))
@@ -1472,7 +1765,9 @@ export function useProtocolDraft(record: RecordState): ProtocolDraft {
         return false
       }
 
-      setBase({ values, performedOn })
+      // By what stands on the screen: what the record holds beside it comes in then.
+      setBase({ values: typed, performedOn })
+      setTold([])
 
       return true
     } finally {
@@ -1493,7 +1788,6 @@ export function useProtocolDraft(record: RecordState): ProtocolDraft {
     performedOn,
     setPerformedOn,
     unsaved,
-    generation,
     trouble,
     working,
     save,
@@ -1525,7 +1819,6 @@ export function ProtocolSheet({
     performedOn,
     setPerformedOn,
     unsaved,
-    generation,
     trouble,
     working,
     save,
@@ -1557,7 +1850,7 @@ export function ProtocolSheet({
 
       {definition.sections.map((section) => (
         <section
-          key={`${section.key}-${String(generation)}`}
+          key={section.key}
           aria-label={section.title}
           className="flex flex-col gap-4 p-4 rounded-card border border-line bg-surface"
         >
@@ -1680,11 +1973,24 @@ export function missingBeforeSigning(
     })),
   }
 
-  // What a field asks of the appliance (#1023) is asked of the one it is signed with.
-  return sealProblems(beforeSigning, valuesOf(record), {
-    seal: false,
-    subject: appliance as Readonly<Record<string, unknown>> | null,
+  // An answer an earlier version let stand, and the server refuses with the signatures on it (#1363).
+  const refused = formRecordProblem(protocolRegistry, {
+    definitionKey: definition.key,
+    definitionVersion: definition.version,
+    status: 'draft',
+    values: record['values'],
   })
+
+  return [
+    // The day goes out with the signature as well, and may stand there by half from before.
+    ...(isCalendarDay(record['performedOn']) ? [] : [noDayOfProtocol]),
+    ...(refused === null ? [] : [refused]),
+    // What a field asks of the appliance (#1023) is asked of the one it is signed with.
+    ...sealProblems(beforeSigning, valuesOf(record), {
+      seal: false,
+      subject: appliance as Readonly<Record<string, unknown>> | null,
+    }),
+  ]
 }
 
 /** The address of a protocol on paper. */

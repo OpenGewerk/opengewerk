@@ -4,6 +4,7 @@ import { type SQL, sql } from 'drizzle-orm'
 
 import { memberships } from '../database/schema/memberships.js'
 import type { AccessRules } from './access.js'
+import { isCalendarDay } from '@opengewerk/platform-domain/calendar-day'
 
 /**
  * The last day of a membership (for opengewerk-haustechnik#339 and #356):
@@ -44,11 +45,6 @@ export function stillWorks(
   return member.blockedAt === null && !hasEnded(member.lastDay, now)
 }
 
-const calendarDay = (value: string): boolean =>
-  /^\d{4}-\d{2}-\d{2}$/.test(value) &&
-  !Number.isNaN(Date.parse(`${value}T00:00:00Z`)) &&
-  new Date(`${value}T00:00:00Z`).toISOString().startsWith(value)
-
 /**
  * What a body says of the last day: undefined where it says nothing, null for
  * a membership without an end, and otherwise a day that has not passed.
@@ -62,7 +58,7 @@ export function lastDayFrom(value: unknown, now: Date = new Date()): IsoDate | n
     return null
   }
 
-  if (typeof value !== 'string' || !calendarDay(value)) {
+  if (typeof value !== 'string' || !isCalendarDay(value)) {
     throw new BadRequestException('Der letzte Tag ist ein Tag wie 2026-11-30.')
   }
 

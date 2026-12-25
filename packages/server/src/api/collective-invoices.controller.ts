@@ -5,6 +5,7 @@ import { Database, pick } from '@opengewerk/platform-server'
 import { makeCollectiveInvoice } from '../documents/collective.js'
 import { todayInGermany } from '../today.js'
 import { RequiresPermission } from './authorization.js'
+import { requireDays } from './days.js'
 import { CurrentIdentity, type RequestIdentity } from './identity.js'
 
 /**
@@ -28,6 +29,8 @@ export class CollectiveInvoicesController {
     @Body() body: unknown,
   ) {
     const values = pick(body, ['documentDate'] as const)
+    requireDays('documents', values)
+
     const documentDate = (values.documentDate as IsoDate | undefined) ?? todayInGermany()
 
     try {

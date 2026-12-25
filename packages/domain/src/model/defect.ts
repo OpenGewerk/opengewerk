@@ -7,6 +7,7 @@ import {
 } from '@opengewerk/platform-domain'
 
 import type { DefectId, DefectStepId, InstallationId, JobId } from './identifier.js'
+import { isCalendarDay } from '@opengewerk/platform-domain/calendar-day'
 
 /**
  * A defect or a complaint (#311, Feature-Gliederung 4.11): what is wrong with
@@ -108,18 +109,9 @@ export function defectMomentProblem(moment: unknown): string | null {
     : 'Es fehlt die Uhrzeit, zu der es eingetragen wurde.'
 }
 
-const calendarDay = /^\d{4}-\d{2}-\d{2}$/
-
 /** What is wrong with the customer's deadline: none, or a day of the calendar. */
 export function remedyDueProblem(value: unknown): string | null {
-  if (value === null || value === undefined) {
-    return null
-  }
-
-  const read =
-    typeof value === 'string' && calendarDay.test(value) ? new Date(`${value}T00:00:00Z`) : null
-
-  return read && !Number.isNaN(read.getTime()) && read.toISOString().slice(0, 10) === value
+  return value === null || value === undefined || isCalendarDay(value)
     ? null
     : 'Die Frist des Kunden ist ein Tag, etwa 19.11.2026.'
 }

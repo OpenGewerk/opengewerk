@@ -9,6 +9,7 @@
 // (ADR 0010) and is handed on from here, so that server and interface keep
 // asking one package.
 export * from '@opengewerk/platform-domain'
+export { isCalendarDay } from '@opengewerk/platform-domain/calendar-day'
 export * from './model/absence.js'
 export * from './model/address.js'
 export * from './model/appointment.js'

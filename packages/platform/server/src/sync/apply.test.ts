@@ -460,6 +460,36 @@ describe('applying what a device queued up', () => {
     expect(shown).toMatchObject({ recordId: noteId, found: { text: 'Zähler ablesen' } })
   })
 
+  it('says of a deletion it kept back that it was one (opengewerk#1397)', async () => {
+    const noteId = newId<'note'>()
+
+    await send(north.id, [
+      operation({
+        entity: 'notes',
+        recordId: noteId,
+        patches: [{ field: 'text', to: 'Zähler ablesen' }],
+      }),
+    ])
+
+    const deletion = {
+      ...operation({ entity: 'notes', recordId: noteId, kind: 'delete' }),
+      baseVersion: 0,
+    }
+
+    await send(north.id, [deletion])
+
+    const listed = await inTenant(north.id, (tx) =>
+      openConflicts(tx, olgaOn('probe-phone'), tablesOfTheSync),
+    )
+
+    const kept = listed.find(({ recordId }) => recordId === noteId)
+
+    expect(kept).toMatchObject({ reason: 'changed_elsewhere', fields: [] })
+    expect(kept?.wanted).toEqual({ deletedAt: deletion.recordedAt.toISOString() })
+    expect(kept?.seen).toEqual({})
+    expect(kept?.found).toEqual({})
+  })
+
   // A change or a deletion of a record the person may not see is answered as
   // one of a record that is not there (GHSA-qg23-8ww6-j93h): not applied,
   // nothing of the server in its conflict, and the same answer whatever the

@@ -87,6 +87,13 @@ function contradictions(policies: Readonly<Record<string, SyncPolicy>>): string[
       found.push(`${entity}: it starts with "${gate.field}" outside its own gate`)
     }
 
+    // Said along, such a field would have every change that leaves the state refused.
+    for (const field of gate?.confirms ?? []) {
+      if (keptByTheServer.includes(field) || policy.reserved?.includes(field)) {
+        found.push(`${entity}: its gate confirms "${field}", which only the server writes`)
+      }
+    }
+
     // A start for a field the device sends would quietly overrule what it
     // sent whenever the two are laid over each other in the wrong order.
     for (const field of Object.keys(policy.createdAs ?? {})) {

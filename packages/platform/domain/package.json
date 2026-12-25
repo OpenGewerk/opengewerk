@@ -16,6 +16,10 @@
       "types": "./dist/testing.d.ts",
       "default": "./dist/testing.js"
     },
+    "./calendar-day": {
+      "types": "./dist/rules/calendar-day.d.ts",
+      "default": "./dist/rules/calendar-day.js"
+    },
     "./state-law": {
       "types": "./dist/rules/state-law.d.ts",
       "default": "./dist/rules/state-law.js"

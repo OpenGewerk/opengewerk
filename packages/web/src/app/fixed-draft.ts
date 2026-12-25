@@ -175,6 +175,7 @@ function isAddition(client: SyncClient, conflict: SyncConflict): boolean {
   return (
     conflict.entity === 'document_lines' &&
     Object.keys(conflict.wanted).length > 0 &&
+    !conflict.wanted['deletedAt'] &&
     client.get('document_lines', conflict.recordId) === null
   )
 }

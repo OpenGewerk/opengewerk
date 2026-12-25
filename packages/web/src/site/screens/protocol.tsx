@@ -23,6 +23,7 @@ import {
   measuringConditions,
   type MeasuringConditions,
   type MeasurementField,
+  jsonText,
   measurementUnitSign,
   type RecordState,
   type RuleLimitKind,
@@ -32,7 +33,7 @@ import {
   signerNameProblem,
 } from '@opengewerk/domain'
 import { Button, Field, Panel } from '@opengewerk/platform-web'
-import { amount, date, scaledNumber, today } from '@opengewerk/platform-web/format'
+import { date, scaledNumber, today } from '@opengewerk/platform-web/format'
 import {
   SignaturePad,
   SiteActionBar,
@@ -42,7 +43,7 @@ import {
   SiteTrouble,
 } from '@opengewerk/platform-web/site'
 import { maybeText, refusalFor, text, useRecord, useSync } from '@opengewerk/platform-web/sync'
-import { useNavigate, useParams } from '@tanstack/react-router'
+import { Link, useNavigate, useParams } from '@tanstack/react-router'
 import clsx from 'clsx'
 import {
   Camera,
@@ -78,6 +79,8 @@ import {
   UnknownVersion,
   useProtocolDraft,
   valuesOf,
+  useConflictNotice,
+  useFigure,
 } from '../../app/protocols.js'
 import {
   applianceHeading,
@@ -360,6 +363,7 @@ export function SiteProtocolScreen() {
         }
         sub={[kindOfProtocol(record), place].filter((part) => part !== '').join(', ')}
       />
+      <OpenConflict record={record} />
       {isSigned(record) ? (
         <>
           <SiteText muted>{`${date(record['performedOn'])}, unterschrieben`}</SiteText>
@@ -372,6 +376,26 @@ export function SiteProtocolScreen() {
         <DraftProtocol key={recordId} record={record} jobId={jobId} place={place} />
       )}
     </SiteScreen>
+  )
+}
+
+/** A conflict about this protocol nobody has decided, over every step and over the signing. */
+function OpenConflict({ record }: { readonly record: RecordState }) {
+  const notice = useConflictNotice(record)
+
+  return notice === null ? null : (
+    <div className="flex flex-col gap-2.5 rounded-[6px] border border-conflict-edge bg-conflict-fill px-3.5 py-3">
+      <p className="text-[16px] leading-[1.45] font-semibold text-conflict">{notice.waiting}</p>
+      {notice.signing === null ? null : (
+        <p className="text-[16px] leading-[1.45] text-conflict-ink">{notice.signing}</p>
+      )}
+      <Link
+        to="/konflikte"
+        className="flex min-h-[52px] items-center justify-center rounded-control border border-control bg-surface px-4 text-[17px] font-semibold text-ink no-underline"
+      >
+        Zum Konflikt
+      </Link>
+    </div>
   )
 }
 
@@ -400,7 +424,7 @@ function DraftProtocol({
   // only in a screen that closes. With nothing unsaved it sends nothing.
   useEffect(
     () => () => {
-      void latestSave.current()
+      void latestSave.current({ leaving: true })
     },
     [],
   )
@@ -634,7 +658,7 @@ function Overview({
               <div className="flex flex-col gap-3">
                 {plainFields(resultSection).map((field) => (
                   <FieldInput
-                    key={`${field.key}-${String(protocol.generation)}`}
+                    key={field.key}
                     field={field}
                     value={protocol.draft[field.key] as FieldValue | undefined}
                     circuit={null}
@@ -800,7 +824,7 @@ function SectionStep({
         {plainFields(section).map((field) =>
           field.kind === 'measurement' ? (
             <MeasureCard
-              key={`${field.key}-${String(protocol.generation)}`}
+              key={field.key}
               field={field}
               value={protocol.draft[field.key] as FieldValue | undefined}
               circuit={null}
@@ -813,7 +837,7 @@ function SectionStep({
             />
           ) : (
             <FieldInput
-              key={`${field.key}-${String(protocol.generation)}`}
+              key={field.key}
               field={field}
               value={protocol.draft[field.key] as FieldValue | undefined}
               circuit={null}
@@ -955,9 +979,9 @@ function BlockStep({
         </div>
       </div>
 
-      {/* Keyed on the block and the draft's generation, so that a figure typed
-          for one circuit is never shown on the next. */}
-      <div key={`${String(step.index)}-${String(protocol.generation)}`} className="contents">
+      {/* Keyed on the block, so that a figure typed for one circuit is never
+          shown on the next, also where the circuits before it changed. */}
+      <div key={block.circuitId ?? step.index} className="contents">
         {group.fields.map((nested) =>
           nested.kind === 'measurement' ? (
             <MeasureCard
@@ -1076,8 +1100,8 @@ function MeasureCard({
   readonly onChange: (value: number | undefined) => void
 }) {
   const id = useId()
-  const [typed, setTyped] = useState(typeof value === 'number' ? amount(value) : '')
-  const [problem, setProblem] = useState<string | undefined>(undefined)
+  const figure = useFigure(value)
+  const { typed, problem } = figure
   const verdict = limitVerdict(field, typeof value === 'number' ? value : null, {
     rules: protocolRules,
     on: performedOn,
@@ -1135,15 +1159,13 @@ function MeasureCard({
             const input = event.target.value
             const read = scaledNumber(input, 3)
 
-            setTyped(input)
-
             if (input.trim() === '') {
-              setProblem(undefined)
+              figure.reads(input, undefined)
               onChange(undefined)
             } else if (read === null) {
-              setProblem('Eine Zahl, etwa 0,85.')
+              figure.doesNotRead(input, 'Eine Zahl, etwa 0,85.')
             } else {
-              setProblem(undefined)
+              figure.reads(input, read)
               onChange(read)
             }
           }}
@@ -1244,6 +1266,11 @@ function DefectPhoto({ record, jobId }: { readonly record: RecordState; readonly
   )
 }
 
+/** What a signature stands under: the day and the answers, in whatever order they came. */
+function signedOver(record: RecordState): string {
+  return jsonText([text(record, 'performedOn'), valuesOf(record)])
+}
+
 /**
  * The signatures are given: each one the form has, in its order, the one that
  * fixes the protocol last. A test has the tester's alone; a commissioning
@@ -1280,6 +1307,9 @@ function SigningStep({
     judged === null
       ? appliance === null
       : appliance !== null && sameApplianceFacts(judged, appliance)
+
+  // Nor does it show an answer: one the office changes meanwhile is one nobody here has seen (#1374).
+  const [opened] = useState(() => signedOver(record))
 
   async function sign(event: FormEvent) {
     event.preventDefault()
@@ -1327,6 +1357,14 @@ function SigningStep({
       return
     }
 
+    if (signedOver(record) !== opened) {
+      setTrouble(
+        'Am Protokoll hat sich etwas geändert, seit das Unterschriftsfeld offen ist. Bitte zurück zum Protokoll, es ansehen und dann unterschreiben.',
+      )
+
+      return
+    }
+
     if (!unchanged) {
       setTrouble(
         'Die Angaben des Geräts haben sich geändert. Bitte die Messwerte mit den neuen Grenzwerten prüfen und dann unterschreiben.',
@@ -1340,8 +1378,10 @@ function SigningStep({
 
     try {
       const signedAt = new Date().toISOString()
-      const signed = await client.update('form_records', String(record['id']), {
+      const over = { performedOn: record['performedOn'], values: record['values'] }
+      const given = {
         status: 'signed',
+        performedOn: over.performedOn,
         // Asked against the appliance: the server refuses the signature where
         // they are no longer its facts, and keeps the appliance's own.
         ...(judged ? { applianceFacts: applianceFactsText(judged) } : {}),
@@ -1354,7 +1394,17 @@ function SigningStep({
             ]),
           ),
         }),
-      })
+      }
+      // Given under what the step was opened on. What came in as somebody
+      // signed is not in it, and makes a conflict instead of standing under
+      // the signature, or going, without a word.
+      const signed = await client.update(
+        'form_records',
+        String(record['id']),
+        given,
+        undefined,
+        over,
+      )
 
       if (signed.outcome === 'refused') {
         setTrouble(refusalFor(signed))

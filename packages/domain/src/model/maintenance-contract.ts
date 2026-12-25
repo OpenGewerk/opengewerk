@@ -2,6 +2,7 @@ import { addDays, addMonths, type IsoDate, type RuleSet } from '@opengewerk/plat
 
 import { daysBetween } from './appointment.js'
 import type { MaintenanceContractId } from './identifier.js'
+import { isCalendarDay } from '@opengewerk/platform-domain/calendar-day'
 
 /**
  * A maintenance contract (#294, section 3.5): a customer has the business look
@@ -618,17 +619,6 @@ export function consumerTermsNotice(
   )
 }
 
-const isoDay = /^\d{4}-\d{2}-\d{2}$/
-
-function isDay(value: unknown): value is IsoDate {
-  return (
-    typeof value === 'string' &&
-    isoDay.test(value) &&
-    !Number.isNaN(Date.parse(`${value}T00:00:00Z`)) &&
-    new Date(`${value}T00:00:00Z`).toISOString().startsWith(value)
-  )
-}
-
 function wholeBetween(value: unknown, low: number, high: number): boolean {
   return typeof value === 'number' && Number.isInteger(value) && value >= low && value <= high
 }
@@ -663,13 +653,13 @@ export function maintenanceContractProblems(
   const startsOn = contract['startsOn']
   const firstVisitOn = contract['firstVisitOn']
 
-  if (!isDay(startsOn)) {
+  if (!isCalendarDay(startsOn)) {
     problems['startsOn'] = 'Der Beginn ist ein Tag.'
   }
 
-  if (!isDay(firstVisitOn)) {
+  if (!isCalendarDay(firstVisitOn)) {
     problems['firstVisitOn'] = 'Die erste Wartung ist ein Tag.'
-  } else if (isDay(startsOn) && firstVisitOn < startsOn) {
+  } else if (isCalendarDay(startsOn) && firstVisitOn < startsOn) {
     problems['firstVisitOn'] = 'Die erste Wartung liegt nicht vor dem Beginn.'
   }
 

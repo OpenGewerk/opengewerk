@@ -40,9 +40,9 @@ import { date } from '@opengewerk/platform-web/format'
 import { Chip, Empty, NoteBox, PageHead, Screen } from '@opengewerk/platform-web/office'
 import type { Crumb } from '@opengewerk/platform-web/office'
 import { text, useRecord } from '@opengewerk/platform-web/sync'
-import { useNavigate, useParams } from '@tanstack/react-router'
+import { Link, useNavigate, useParams } from '@tanstack/react-router'
 import clsx from 'clsx'
-import { Check, Plus } from 'lucide-react'
+import { Check, Plus, TriangleAlert } from 'lucide-react'
 import { useId, useState } from 'react'
 import type { ReactNode } from 'react'
 
@@ -62,6 +62,7 @@ import {
   ProtocolsList,
   shownValue,
   UnknownVersion,
+  useConflictNotice,
   useProtocolDraft,
 } from '../../app/protocols.js'
 import type { ProtocolDraft } from '../../app/protocols.js'
@@ -180,6 +181,7 @@ function OfficeProtocol({
   const formId = useId()
   const recordId = String(record['id'])
   const signed = isSigned(record)
+  const notice = useConflictNotice(record)
 
   return (
     <Screen>
@@ -210,6 +212,20 @@ function OfficeProtocol({
           </>
         }
       />
+
+      {notice === null ? null : (
+        <NoteBox
+          tone="conflict"
+          icon={TriangleAlert}
+          action={
+            <Link to="/konflikte" className="text-copper-text underline underline-offset-2">
+              Zum Konflikt
+            </Link>
+          }
+        >
+          {[notice.waiting, notice.signing].filter(Boolean).join(' ')}
+        </NoteBox>
+      )}
 
       <NoteBox tone={signed ? 'done' : 'neutral'} icon={statusIcons.sign}>
         {signed
@@ -339,7 +355,7 @@ function Sections({
     const section = sections[index] as FormSection
     const title = titles.get(section.key) ?? section.title
     const layout = layoutOf(section)
-    const key = `${section.key}-${String(protocol.generation)}`
+    const { key } = section
 
     if (layout === 'checks') {
       // Two lists of test points side by side, as "Besichtigen" and
@@ -740,7 +756,10 @@ function MeasurementsCard({
   readonly protocol: ProtocolDraft
 }) {
   const { editable, performedOn, photos } = protocol
-  const [open, setOpen] = useState<number | null>(null)
+  // By the circuit and not by its place: what comes in from elsewhere may put
+  // another one there.
+  const [open, setOpen] = useState<string | number | null>(null)
+  const nameOf = (block: GroupBlock, index: number) => block.circuitId ?? index
   const blocks = blocksOf(protocol.draft[field.key])
   const followed = field.repeat === 'circuits' ? circuitBlocks(blocks, protocol.circuits) : blocks
   const behind =
@@ -766,8 +785,8 @@ function MeasurementsCard({
           )
         }
       : null
-  const toggle = (index: number) => {
-    setOpen((current) => (current === index ? null : index))
+  const toggle = (block: string | number) => {
+    setOpen((current) => (current === block ? null : block))
   }
   const editor = (block: GroupBlock, index: number) => (
     <BlockEditor
@@ -796,9 +815,9 @@ function MeasurementsCard({
     return (
       <button
         type="button"
-        aria-expanded={open === index}
+        aria-expanded={open === nameOf(block, index)}
         onClick={() => {
-          toggle(index)
+          toggle(nameOf(block, index))
         }}
         className="cursor-pointer text-left text-inherit"
       >
@@ -852,7 +871,7 @@ function MeasurementsCard({
     key: block.circuitId ?? `free-${String(index)}`,
     title: opener(block, index),
     right: <Progress field={field} block={block} form={protocol.draft} performedOn={performedOn} />,
-    ...(open === index ? { form: editor(block, index) } : {}),
+    ...(open === nameOf(block, index) ? { form: editor(block, index) } : {}),
   }))
 
   return (
@@ -924,7 +943,7 @@ function MeasurementsCard({
             </tr>
           )
 
-          return open === index
+          return open === nameOf(block, index)
             ? [
                 row,
                 <tr key={`${key}-open`}>
@@ -963,10 +982,7 @@ function BlockEditor({
       <p className="text-[14px] font-semibold">{blockHeading(block, index)}</p>
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         {field.fields.map((nested) => (
-          <div
-            key={`${nested.key}-${String(protocol.generation)}`}
-            className={clsx(nested.kind === 'text' && 'sm:col-span-full')}
-          >
+          <div key={nested.key} className={clsx(nested.kind === 'text' && 'sm:col-span-full')}>
             {editable ? (
               <FieldInput
                 field={nested}

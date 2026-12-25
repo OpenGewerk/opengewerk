@@ -7,6 +7,7 @@ import {
 } from './customer-erasure.js'
 import type { AccessRequestId } from './identifier.js'
 import { type PersonalSubject, personalSubjects } from './personal-data.js'
+import { isCalendarDay } from '@opengewerk/platform-domain/calendar-day'
 
 /**
  * A request for access (#318, Art. 15 and 20 DSGVO): a customer, a contact,
@@ -92,7 +93,6 @@ export interface AccessRequestInput {
   readonly channel: ErasureRequestChannel
 }
 
-const isoDay = /^\d{4}-\d{2}-\d{2}$/
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 /** Why a request cannot be recorded as sent, or null. */
@@ -116,12 +116,7 @@ export function accessRequestProblem(body: unknown, today: IsoDate): string | nu
     return 'Wer die Auskunft möchte, ist niemand aus der Liste.'
   }
 
-  if (
-    typeof receivedOn !== 'string' ||
-    !isoDay.test(receivedOn) ||
-    Number.isNaN(Date.parse(`${receivedOn}T00:00:00Z`)) ||
-    new Date(`${receivedOn}T00:00:00Z`).toISOString().slice(0, 10) !== receivedOn
-  ) {
+  if (!isCalendarDay(receivedOn)) {
     return 'Wann die Anfrage einging, ist kein Tag.'
   }
 
