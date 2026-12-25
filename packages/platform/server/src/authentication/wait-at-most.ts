@@ -45,7 +45,8 @@ export function sayBusy(error: unknown): never {
 export async function waitAtMost(work: Promise<void>, until: Date = longEnough()): Promise<void> {
   let timer: NodeJS.Timeout | undefined
   const enough = new Promise<void>((resolve) => {
-    timer = setTimeout(resolve, until.getTime() - Date.now())
+    // Not below nought, where the moment has gone by: Node warns of that.
+    timer = setTimeout(resolve, Math.max(0, until.getTime() - Date.now()))
   })
 
   await Promise.race([work, enough]).finally(() => {

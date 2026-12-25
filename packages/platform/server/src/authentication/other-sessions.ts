@@ -4,6 +4,7 @@ import type { Database } from '../database/database.js'
 import { authSessions } from '../schema.js'
 import { closeNoted, noteClosingOfRevoked } from './closings.js'
 import { revokeCredentials, theSession } from './credentials.js'
+import { waitAtMost } from './wait-at-most.js'
 
 /**
  * Ends every session of an account apart from the one named, as a new
@@ -20,9 +21,10 @@ import { revokeCredentials, theSession } from './credentials.js'
  * The rows go first, so that the sessions stop whatever happens next; the
  * stretches of work are closed after (`closeNoted`): a session that had run
  * out ends as run out, an access past its end with itself, and a close that
- * fails is left to the pass with its note. The count of the credentials goes up with them (`credentials.ts`),
- * so that a sign in with the factor that is gone, written a moment later, is
- * refused as well.
+ * fails is left to the pass with its note. A log that is busy holds the answer
+ * up for seconds and no longer. The count of the credentials goes up with them
+ * (`credentials.ts`), so that a sign in with the factor that is gone, written a
+ * moment later, is refused as well.
  */
 export async function endOtherSessions(
   database: Database,
@@ -41,7 +43,7 @@ export async function endOtherSessions(
     userId,
   )
 
-  await closeNoted(database, closing)
+  await waitAtMost(closeNoted(database, closing))
 }
 
 /**
@@ -79,7 +81,7 @@ export async function endSessionsFromBefore(
     return false
   }
 
-  await closeNoted(database, ended.closing)
+  await waitAtMost(closeNoted(database, ended.closing))
 
   return true
 }

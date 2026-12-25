@@ -11,6 +11,7 @@ import { authenticationPath } from './authentication.js'
 import { generationOfAccount, writePassword } from './credentials.js'
 import { recordGonePasskeys } from './gone-passkeys.js'
 import type { PasskeyOwner, SecondFactorChange } from './notices.js'
+import { endOtherSessions, endSessionsFromBefore } from './other-sessions.js'
 import { recordWithdrawn, removalNote, removePasskey, renamePasskey } from './passkeys.js'
 import {
   cookiesOf,
@@ -1150,32 +1151,105 @@ describe('the passkeys of an account', () => {
     await http().get('/auth/devices').set('cookie', lost).expect(401)
   }, 20_000)
 
-  it('are confirmed as gone although the log of a tenant is busy', async () => {
-    await addPasskey(worker.email, 'Protokoll belegt')
-    const userId = userIds.get(worker.email) ?? ''
-    const [passkey] = (await passkeyRows(userId)).filter((row) => row.name === 'Protokoll belegt')
-    const passkeyId = passkey?.id ?? ''
+  it.each([
+    { how: 'by this request', name: 'Protokoll belegt', before: false },
+    // Which broke off after the key and left no note.
+    { how: 'by a version before', name: 'Protokoll später belegt', before: true },
+  ])(
+    'are confirmed as gone $how although the log of a tenant is busy',
+    async (way) => {
+      await addPasskey(worker.email, way.name)
+      const userId = userIds.get(worker.email) ?? ''
+      const [passkey] = (await passkeyRows(userId)).filter((row) => row.name === way.name)
+      const passkeyId = passkey?.id ?? ''
+      const elsewhere = await signIn(worker.email)
 
-    await whileHeld(admin, 'update', 'member_passkeys', async (release) => {
-      const asked = Date.now()
+      if (way.before) {
+        await admin.query('delete from auth_passkeys where id = $1', [passkeyId])
+      }
 
-      expect(await removePasskey(instance.database, userId, passkeyId, 'none')).toEqual({
-        id: passkeyId,
+      await whileHeld(admin, 'update', 'member_passkeys', async (release) => {
+        const asked = Date.now()
+
+        expect(await removePasskey(instance.database, userId, passkeyId, 'none')).toEqual({
+          id: passkeyId,
+        })
+        expect(Date.now() - asked).toBeLessThan(10_000)
+        expect(await removalOf(passkeyId)).toEqual([])
+        await http().get('/auth/passkeys').set('cookie', elsewhere).expect(401)
+        await release()
+        // Told all the same, and without the pass.
+        await vi.waitFor(async () => {
+          expect(await notesLeft()).toBe(0)
+        })
       })
-      expect(Date.now() - asked).toBeLessThan(10_000)
-      expect(await removalOf(passkeyId)).toEqual([])
-      await release()
-      // Told all the same, and without the pass.
-      await vi.waitFor(async () => {
-        expect(await notesLeft()).toBe(0)
-      })
-    })
 
-    expect((await removalOf(passkeyId)).map((entry) => entry.tenantId)).toEqual([
-      north.id,
-      south.id,
-    ])
-  }, 20_000)
+      expect((await removalOf(passkeyId)).map((entry) => entry.tenantId)).toEqual([
+        north.id,
+        south.id,
+      ])
+    },
+    20_000,
+  )
+
+  /** The other sessions of the account, by a factor taken away or new recovery codes. */
+  it.each([
+    {
+      how: 'at once',
+      end: (userId: string) =>
+        endOtherSessions(instance.database, userId, 'none', 'passkey.remove'),
+    },
+    {
+      how: 'after the pass was there',
+      end: (userId: string) =>
+        endSessionsFromBefore(
+          instance.database,
+          userId,
+          new Date(Date.now() + 60_000),
+          'none',
+          'passkey.remove',
+        ),
+    },
+  ])(
+    'end the sessions $how also while a log is busy',
+    async ({ end }) => {
+      const userId = userIds.get(worker.email) ?? ''
+      const cookies = await signIn(worker.email)
+      const open = async () => {
+        const { rowCount } = await admin.query(
+          'select 1 from tenant_sessions where user_id = $1 and ended_at is null',
+          [userId],
+        )
+
+        return rowCount
+      }
+
+      await admin.query('update auth_sessions set active_tenant_id = $1 where user_id = $2', [
+        north.id,
+        userId,
+      ])
+      await admin.query(
+        `insert into tenant_sessions (id, tenant_id, user_id, session_id, sign_in_method)
+       select $1, $2, user_id, id, 'password' from auth_sessions where user_id = $3 limit 1`,
+        [newId<'tenant-session'>(), north.id, userId],
+      )
+
+      await whileHeld(admin, 'update', 'tenant_sessions', async (release) => {
+        const asked = Date.now()
+
+        await end(userId)
+        expect(Date.now() - asked).toBeLessThan(10_000)
+        await http().get('/auth/passkeys').set('cookie', cookies).expect(401)
+        expect(await open()).toBe(1)
+        await release()
+        // Closed all the same, and without the pass.
+        await vi.waitFor(async () => {
+          expect(await open()).toBe(0)
+        })
+      })
+    },
+    20_000,
+  )
 
   it('leave the entry of a reset that came before the tenant was told', async () => {
     const email = 'erst-geloescht@example.de'
@@ -1476,6 +1550,52 @@ describe('the passkeys of an account', () => {
       .set('cookie', cookies)
       .set('origin', origin)
       .expect(404)
+  })
+
+  /** Both have read by then that the tenants still have it. */
+  it('finish such a removal once when asked again twice at the same time', async () => {
+    await addPasskey(worker.email, 'Zweimal nachgeholt')
+    const userId = userIds.get(worker.email) ?? ''
+    const [passkey] = (await passkeyRows(userId)).filter((row) => row.name === 'Zweimal nachgeholt')
+    const id = passkey?.id ?? ''
+    const again = () => removePasskey(instance.database, userId, id, 'none')
+    const reading = await admin.connect()
+
+    await admin.query('delete from auth_passkeys where id = $1', [id])
+
+    try {
+      await reading.query('begin; lock table member_passkeys in access exclusive mode')
+
+      const both = Promise.all([again(), again()])
+
+      await waitingForALock(admin, 2)
+      await reading.query('commit')
+      expect(await both).toEqual([{ id }, { id }])
+    } finally {
+      reading.release(true)
+    }
+
+    expect((await removalOf(id)).map((entry) => entry.tenantId)).toEqual([north.id, south.id])
+    expect(await notesLeft()).toBe(0)
+  })
+
+  /** The device it was done from signed in before the key went (CodeRabbit). */
+  it('end no session when one that is through is asked for again', async () => {
+    await addPasskey(worker.email, 'Fertig gelöscht')
+    const userId = userIds.get(worker.email) ?? ''
+    const [passkey] = (await passkeyRows(userId)).filter((row) => row.name === 'Fertig gelöscht')
+    const id = passkey?.id ?? ''
+    const done = await sessionToChange(worker.email)
+    const removeFrom = (cookies: string) =>
+      http().delete(`/auth/passkeys/${id}`).set('cookie', cookies).set('origin', origin)
+
+    await removeFrom(done).expect(200)
+    expect(await notesLeft()).toBe(0)
+    await removeFrom(await sessionToChange(worker.email)).expect(404)
+    expect(await aPass()).toEqual([])
+    await removeFrom(await sessionToChange(worker.email)).expect(404)
+
+    await http().get('/auth/passkeys').set('cookie', done).expect(200)
   })
 
   /** The pass closes the tenants, and has nobody to ask which session stays. */
