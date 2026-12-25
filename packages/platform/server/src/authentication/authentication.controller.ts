@@ -333,6 +333,15 @@ export class AuthenticationController {
     chosen: TenantId,
     user: SignedInUser,
   ): Promise<void> {
+    // It ended when the session moved, however long the log of the tenant it
+    // moved to made the choice wait after that.
+    const how = {
+      reason: 'session.switch',
+      actor: user.userId,
+      now: new Date(previous.switchedAt),
+      startedBefore: previous.switchedAt,
+    }
+
     // A switch from one tenant to another (#242) ends the work in the first,
     // which would otherwise stay open in its log until the end of time: the
     // sign out closes only what is open in the tenant chosen last.
@@ -348,7 +357,7 @@ export class AuthenticationController {
       await endStretchesOrLeaveThem(
         this.database,
         [{ id: user.sessionId, userId: user.userId, tenantId: previous.tenantId }],
-        { reason: 'session.switch', actor: user.userId, startedBefore: previous.switchedAt },
+        how,
       )
     }
 
@@ -363,7 +372,7 @@ export class AuthenticationController {
       await endStretchesOrLeaveThem(
         this.database,
         [{ id: user.sessionId, userId: user.userId, tenantId: chosen }],
-        { reason: 'session.switch', actor: user.userId, startedBefore: previous.switchedAt },
+        how,
       )
     }
   }

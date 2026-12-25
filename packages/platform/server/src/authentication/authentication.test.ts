@@ -2229,6 +2229,29 @@ describe('choosing a tenant that cannot take the start of the work down', () => 
     })
   }, 20_000)
 
+  it('ends the work in the tenant it leaves no later than it begins in the next', async () => {
+    const { cookies, id } = await signedInAnew(both.email)
+
+    await choose(cookies, north.id).expect(201)
+    await whileHeld(admin, 'insert', 'tenant_sessions', async (release) => {
+      const switching = choose(cookies, south.id).then((response) => response.status)
+
+      await waitingForALock(admin, 1)
+      await new Promise((resolve) => setTimeout(resolve, 300))
+      await release()
+      expect(await switching).toBe(201)
+    })
+
+    const { rows } = await admin.query(
+      `select before.ended_at <= after.started_at as "inOrder"
+         from tenant_sessions before join tenant_sessions after using (session_id)
+        where session_id = $1 and before.tenant_id = $2 and after.tenant_id = $3`,
+      [id, north.id, south.id],
+    )
+
+    expect(rows).toEqual([{ inOrder: true }])
+  })
+
   /** Asked by a page that still works where the session was. */
   it('registers a device where the session works, and moves it nowhere', async () => {
     const { cookies, id } = await signedInAnew(both.email)
