@@ -831,45 +831,53 @@ async function endPastLastDaysOfRound(
     return 0
   }
 
+  // The sessions working there, each with whether it ran out before its access
+  // ended: midnight after the last day, in Germany, as the day itself is
+  // counted (`last-day.ts`).
+  const sessions: { id: string; userId: string; expiresAt: Date | string; ranOut: boolean }[] = []
+  const read: typeof ended = []
+
+  for (const person of ended) {
+    const { userId, lastDay } = person
+
+    try {
+      const working = await database.forInstance(async (instance) => {
+        await holdAccount(instance, userId)
+
+        const { rows } = await instance.execute<{
+          id: string
+          expires_at: Date | string
+          ran_out: boolean
+        }>(sql`
+          select s.id, s.expires_at,
+                 s.expires_at <= ((${lastDay}::date + 1)::timestamp at time zone 'Europe/Berlin')
+                   as ran_out
+            from ${authSessions} s
+           where s.user_id = ${userId} and s.active_tenant_id = ${tenantId}
+             for share of s`)
+
+        return rows
+      })
+
+      for (const row of working) {
+        sessions.push({ id: row.id, userId, expiresAt: row.expires_at, ranOut: row.ran_out })
+      }
+
+      read.push(person)
+    } catch (error) {
+      // Theirs stay as they are, and the others go on (CodeRabbit on #1396).
+      tally.failures.push(error)
+    }
+  }
+
+  if (read.length === 0) {
+    return 0
+  }
+
   const lastDays = sql.join(
-    ended.map((row) => sql`(${row.userId}, ${row.lastDay}::date)`),
+    read.map((row) => sql`(${row.userId}, ${row.lastDay}::date)`),
     sql`, `,
   )
-  // The end of the last day is midnight after it, in Germany, as the day
-  // itself is counted (`last-day.ts`).
-  const accessEnded = sql`((m.last_day + 1)::timestamp at time zone 'Europe/Berlin')`
-
-  // The sessions working there, each with whether it ran out before its
-  // access ended.
-  const sessions: { id: string; userId: string; expiresAt: Date | string; ranOut: boolean }[] = []
-
-  for (const { userId } of ended) {
-    const working = await database.forInstance(async (instance) => {
-      await holdAccount(instance, userId)
-
-      const { rows } = await instance.execute<{
-        id: string
-        expires_at: Date | string
-        ran_out: boolean
-      }>(sql`
-        select s.id, s.expires_at, s.expires_at <= ${accessEnded} as ran_out
-          from ${authSessions} s
-          join (values ${lastDays}) as m(user_id, last_day) on s.user_id = m.user_id
-         where s.user_id = ${userId} and s.active_tenant_id = ${tenantId}
-           for share of s`)
-
-      return rows
-    })
-
-    sessions.push(
-      ...working.map((row) => ({
-        id: row.id,
-        userId,
-        expiresAt: row.expires_at,
-        ranOut: row.ran_out,
-      })),
-    )
-  }
 
   // Those that ended before the access did and are still to be closed: when,
   // and why, their note says (`closings.ts`).

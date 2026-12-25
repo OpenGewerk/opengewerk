@@ -1739,6 +1739,53 @@ describe('a session that ran out', () => {
     expect(await sessionsOf(refused?.email ?? '')).not.toContain(refused?.id)
   })
 
+  it.each([
+    ['first', 0],
+    ['second', 1],
+  ])('ends the work of one past the last day although the %s cannot be held', async (_, at) => {
+    const people = await ranOutIn(north, 9)
+    const held = people[at]
+    const other = people[1 - at]
+
+    await admin.query(
+      `update memberships set last_day = (now() at time zone 'Europe/Berlin')::date - 1
+        where tenant_id = $1 and user_id in (select user_id from auth_sessions where id = any($2))`,
+      [north.id, people.map((person) => person.id)],
+    )
+
+    const holding = await admin.connect()
+
+    try {
+      await holding.query('begin')
+      await holding.query('select 1 from auth_users where email = $1 for update', [held?.email])
+
+      const pass = endPastLastDays(instance.database)
+
+      await waitingForALock(admin, 1)
+      // As a statement that waited as long as it may.
+      await admin.query(
+        `select pg_cancel_backend(pid) from pg_stat_activity
+          where datname = current_database() and wait_event_type = 'Lock'`,
+      )
+
+      const { failures, held: tenants } = await pass
+
+      expect(failures).toHaveLength(1)
+      expect(tenants).toEqual([])
+    } finally {
+      await holding.query('rollback')
+      holding.release()
+    }
+
+    expect(await sessionsOf(other?.email ?? '')).not.toContain(other?.id)
+    expect(await endOfWork(other?.id ?? '')).not.toBeNull()
+    expect(await sessionsOf(held?.email ?? '')).toContain(held?.id)
+    expect(await endOfWork(held?.id ?? '')).toBeNull()
+
+    await endPastLastDays(instance.database)
+    expect(await sessionsOf(held?.email ?? '')).not.toContain(held?.id)
+  })
+
   it('closes the stretch it carries over again when a revocation took the session meanwhile', async () => {
     const template = await atWork(member.email)
     const copy = newId<'session'>()

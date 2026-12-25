@@ -517,8 +517,9 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   weil ihn noch eine ältere Fassung gelöscht hat. Ebenso schließt der Lauf die Arbeitsabschnitte, die beim Zurücksetzen,
   beim Löschen oder beim Wechsel des Betriebs offen blieben, mit dem Zeitpunkt und dem Grund von damals. Kann ein
   Betrieb gerade nicht schreiben, schließt der Lauf die Abschnitte der anderen trotzdem. Eine Einschränkung bleibt:
-  Wechselt jemand den Betrieb, während die eigene Sperrung noch auf das belegte Protokoll wartet, endet der Abschnitt
-  wie bisher erst mit der Sperrung. Die Seite meldet nicht mehr, der Passkey ließe sich nicht löschen.
+  Wechselt jemand den Betrieb genau während der eigenen Sperrung, endet der Abschnitt wie bisher erst mit der Sperrung.
+  Ist ein Passkey gelöscht und nur der Eintrag darüber scheitert, meldet die Seite nicht mehr, er ließe sich nicht
+  löschen.
   Auf der Baustelle versucht es ein Gerät nach zehn Sekunden selbst noch einmal, wenn der Server bei seiner Anmeldung
   belegt war, und ein zweiter Tab holt die Sitzung nicht mehr in den Betrieb zurück, den sie verlassen hat.
 - Wer unter „Eingangsrechnungen“ mehrere E-Rechnungen auf einmal aufnimmt und dabei den Betrieb wechselt, nimmt die
