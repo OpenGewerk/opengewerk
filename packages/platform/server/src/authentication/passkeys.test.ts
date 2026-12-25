@@ -1581,6 +1581,45 @@ describe('the passkeys of an account', () => {
     expect(await notesLeft()).toBe(0)
   })
 
+  it('end what is left from before once when asked twice at the same time', async () => {
+    const userId = userIds.get(worker.email) ?? ''
+    const before = await signIn(worker.email)
+    const counted = async () => {
+      const { rows } = await admin.query<{ generation: number }>(
+        'select credential_generation::int as generation from auth_users where id = $1',
+        [userId],
+      )
+
+      return rows[0]?.generation ?? 0
+    }
+    const generation = await counted()
+    const end = () =>
+      endSessionsFromBefore(
+        instance.database,
+        userId,
+        new Date(Date.now() + 60_000),
+        'none',
+        'passkey.remove',
+      )
+    const holding = await admin.connect()
+
+    try {
+      await holding.query('begin')
+      await holding.query('select 1 from auth_users where id = $1 for update', [userId])
+
+      const both = Promise.all([end(), end()])
+
+      await waitingForALock(admin, 2)
+      await holding.query('commit')
+      expect((await both).sort()).toEqual([false, true])
+    } finally {
+      holding.release(true)
+    }
+
+    expect(await counted()).toBe(generation + 1)
+    await http().get('/auth/passkeys').set('cookie', before).expect(401)
+  })
+
   /** It has read that the tenants still have it, and then takes its time (CodeRabbit). */
   it.each([
     {

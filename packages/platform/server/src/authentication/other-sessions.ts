@@ -4,6 +4,7 @@ import type { Database } from '../database/database.js'
 import { authSessions } from '../schema.js'
 import { closeNoted, noteClosingOfRevoked } from './closings.js'
 import { revokeCredentials, theSession } from './credentials.js'
+import { holdAccount } from './hold-account.js'
 import { waitAtMost } from './wait-at-most.js'
 
 /**
@@ -62,6 +63,11 @@ export async function endSessionsFromBefore(
 ): Promise<boolean> {
   const staying = or(theSession(keep), gt(authSessions.createdAt, gone))
   const ended = await database.forInstance(async (tx) => {
+    // Before it looks: of two at once the second finds nothing left, and does
+    // not break off a sign in under way by taking the credentials back again
+    // (CodeRabbit on #1396).
+    await holdAccount(tx, userId)
+
     const [left] = await tx
       .select({ id: authSessions.id })
       .from(authSessions)
