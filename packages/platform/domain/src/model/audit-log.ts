@@ -1,4 +1,5 @@
 import type { AuditChange, AuditPlace, AuditTitle, ChainVerification } from './audit.js'
+import { isCalendarDay } from '../rules/calendar-day.js'
 
 /**
  * The change log as a person reads it (ADR 0010).
@@ -965,7 +966,5 @@ export function auditWay(
 
 /** Why a day in a filter is not one, or null when it is. */
 export function auditDayProblem(value: string): string | null {
-  return /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(Date.parse(`${value}T00:00:00Z`))
-    ? null
-    : 'Ein Tag in der Form JJJJ-MM-TT.'
+  return isCalendarDay(value) ? null : 'Ein Tag des Kalenders in der Form JJJJ-MM-TT.'
 }

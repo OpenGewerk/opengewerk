@@ -170,6 +170,30 @@ describe('a field', () => {
     expect(input.className).toContain('numeric')
   })
 
+  it('takes no day of half a year or of one with five digits, and closer bounds where they are given', () => {
+    render(
+      <>
+        <Field label="Fällig am" type="date" />
+        <Field label="Gültig ab" type="date" min="2026-01-01" />
+        <Field label="Bis" type="date" min={undefined} max="2026-12-31" />
+        <Field label="Betrag" />
+      </>,
+    )
+
+    // The bound holds in a field for a day alone. What a browser refuses by it
+    // the DOM of these tests does not reckon, so both are looked at as written.
+    const bound = (name: string) => {
+      const field = screen.getByLabelText(name)
+
+      return ['type', 'min', 'max'].map((name) => field.getAttribute(name))
+    }
+
+    expect(bound('Fällig am')).toEqual(['date', '1000-01-01', '9999-12-31'])
+    expect(bound('Gültig ab')).toEqual(['date', '2026-01-01', '9999-12-31'])
+    expect(bound('Bis')).toEqual(['date', '1000-01-01', '2026-12-31'])
+    expect(bound('Betrag')).toEqual([null, null, null])
+  })
+
   it('says what is wrong, where a reader will hear it', () => {
     render(<Field label="Messwert" problem="Über dem Grenzwert von 2,87 Ohm" />)
 

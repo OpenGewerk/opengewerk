@@ -1016,6 +1016,43 @@ describe('a record that was deleted while the device was away', () => {
     expect((listed.body as { id: string }[]).some((entry) => entry.id === board.id)).toBe(true)
   })
 
+  it('is deleted behind a change of the same device on the version its answer names, and on none of no record (opengewerk#1397)', async () => {
+    const board = await installation('Umbenannt und gelöscht')
+    const renamed = await push(technician(), 'telefon-anna', [
+      change({
+        recordId: board.id,
+        baseVersion: board.version,
+        patches: [{ field: 'designation', from: 'Umbenannt und gelöscht', to: 'Umbenannt' }],
+      }),
+    ])
+    const { version } = renamed.receipts[0] as unknown as { version: number }
+
+    expect(version).toBe(board.version + 1)
+
+    // What a device sends where its change was kept back as a conflict: the
+    // record stays, whatever version it has.
+    const kept = await push(technician(), 'telefon-anna', [
+      change({ recordId: board.id, kind: 'delete', baseVersion: 0 }),
+    ])
+
+    const listed = async () =>
+      (
+        (await http().get('/installations').set('x-test-identity', office()).expect(200)).body as {
+          id: string
+        }[]
+      ).some((entry) => entry.id === board.id)
+
+    expect(kept.receipts[0]).toMatchObject({ outcome: 'conflict', reason: 'changed_elsewhere' })
+    expect(await listed()).toBe(true)
+
+    const deleted = await push(technician(), 'telefon-anna', [
+      change({ recordId: board.id, kind: 'delete', baseVersion: version }),
+    ])
+
+    expect(deleted.receipts[0]?.outcome).toBe('applied')
+    expect(await listed()).toBe(false)
+  })
+
   it('takes nothing new to hang on it either', async () => {
     const building = await http()
       .post('/sites')
@@ -2415,19 +2452,23 @@ describe('what a device gets back', () => {
           },
         ],
       })
-    const signedWith = async (photo: string) =>
+    const signedWith = async (photo: string, signing = who) =>
       (
-        (await push(who, 'telefon-monteur', [acceptance(photo)])).receipts as unknown as {
+        (await push(signing, 'telefon-monteur', [acceptance(photo)])).receipts as unknown as {
           outcome: string
           reason: string
           fields: string[]
         }[]
       ).map(({ outcome, reason, fields }) => ({ outcome, reason, fields }))
 
-    expect(await signedWith(outOfSight)).toEqual(await signedWith(newId()))
-    expect(await signedWith(outOfSight)).toEqual([
-      { outcome: 'conflict', reason: 'record_missing', fields: ['values'] },
-    ])
+    // And to whoever sees it as one this protocol no longer has (#1398).
+    for (const signing of [who, office()]) {
+      for (const photo of [outOfSight, newId()]) {
+        expect(await signedWith(photo, signing)).toEqual([
+          { outcome: 'conflict', reason: 'record_missing', fields: ['values'] },
+        ])
+      }
+    }
 
     // Beside a job out of sight, its customer is out of sight as well: a task
     // on the other job and its customer is answered as one on ids that are

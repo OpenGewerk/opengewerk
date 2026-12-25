@@ -448,10 +448,10 @@ function VatReturnSection({
   // by the list alone: without it, not read yet, refused or not for this
   // person, it would be a guess.
   const takesOne = setsOffOn(listings.thisYear, rhythm, extension, prepayment, thisYear) !== null
-  const missing = takesOne && listings.thisYear.data !== undefined
+  const stillToEnter = takesOne && listings.thisYear.data !== undefined
   // Named whether or not the extension still runs: given up in the middle of the
   // year, its last return sets the amount off all the same.
-  const amount = paid !== null ? euros(paid) : missing ? 'noch nicht eingetragen' : null
+  const amount = paid !== null ? euros(paid) : stillToEnter ? 'noch nicht eingetragen' : null
   const prepaid = amount === null ? null : `Sondervorauszahlung ${String(thisYear)}: ${amount}.`
   // The form something was changed in stays until that is saved, also where the
   // list comes late and offers none, or somebody else enters an amount meanwhile.

@@ -6,7 +6,6 @@ import {
   durabilityYears,
   eanFromScan,
   halfYearsOf,
-  isCalendarDay,
   priceOn,
   priceProblems,
   priceStanding,
@@ -188,14 +187,6 @@ describe('a price from a day on', () => {
     expect(articleUnitProblem('flat_rate', 100)).toMatch(/^Eine Pauschale hat keine Preiseinheit/)
     expect(articleUnitProblem('flat_rate', 1)).toBeNull()
     expect(articleUnitProblem('piece', 100)).toBeNull()
-  })
-
-  it('knows the days of the calendar', () => {
-    expect(isCalendarDay('2028-02-29')).toBe(true)
-    expect(isCalendarDay('2027-02-29')).toBe(false)
-    expect(isCalendarDay('2026-13-01')).toBe(false)
-    expect(isCalendarDay('1.3.2026')).toBe(false)
-    expect(isCalendarDay(20260301)).toBe(false)
   })
 })
 

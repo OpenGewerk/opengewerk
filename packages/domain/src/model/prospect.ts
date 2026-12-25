@@ -5,6 +5,7 @@ import { type CustomerKind, customerKinds } from './customer.js'
 import { continuesChain, type DocumentKind, type DocumentStatus } from './document.js'
 import type { JobStatus } from './job.js'
 import type { CustomerId, DocumentId, JobId, ProspectId, SiteId } from './identifier.js'
+import { isCalendarDay } from '@opengewerk/platform-domain/calendar-day'
 
 /**
  * A lead in the words of the concept (3.1, #312): somebody who asked, before
@@ -73,17 +74,6 @@ export const prospectLimits = {
   concern: 5000,
 } as const
 
-const isoDay = /^\d{4}-\d{2}-\d{2}$/
-
-function isDay(value: unknown): value is IsoDate {
-  return (
-    typeof value === 'string' &&
-    isoDay.test(value) &&
-    !Number.isNaN(Date.parse(`${value}T00:00:00Z`)) &&
-    new Date(`${value}T00:00:00Z`).toISOString().startsWith(value)
-  )
-}
-
 function optionalText(value: unknown): boolean {
   return value === null || value === undefined || typeof value === 'string'
 }
@@ -140,7 +130,7 @@ export function prospectProblems(
 
   const lastContactOn = values['lastContactOn']
 
-  if (!isDay(lastContactOn)) {
+  if (!isCalendarDay(lastContactOn)) {
     problems['lastContactOn'] = 'Der letzte Kontakt ist ein Tag.'
   } else if (lastContactOn > today) {
     problems['lastContactOn'] = 'Der letzte Kontakt liegt nicht in der Zukunft.'

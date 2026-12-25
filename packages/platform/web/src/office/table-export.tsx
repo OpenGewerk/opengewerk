@@ -75,8 +75,13 @@ function save(content: Blob, name: string): void {
  *
  * @param address where the list is read as a table, with what it is narrowed
  * by: `/assets/table?kind=fire_extinguisher`. The format is added.
+ * @param ready false while a filter is still being typed: the table would not
+ * be narrowed by what the page shows there.
  */
-export function useTableExport(address: string): {
+export function useTableExport(
+  address: string,
+  ready = true,
+): {
   readonly button: ReactNode
   readonly trouble: ReactNode
 } {
@@ -87,6 +92,11 @@ export function useTableExport(address: string): {
   const frame = useRef<HTMLDivElement>(null)
   const opener = useRef<HTMLButtonElement>(null)
   const menuId = useId()
+
+  // Opened before the filter was typed on, it would still give the table.
+  if (open && !ready) {
+    setOpen(false)
+  }
 
   useEffect(() => {
     if (!open) {
@@ -164,7 +174,7 @@ export function useTableExport(address: string): {
           aria-haspopup="menu"
           aria-expanded={open}
           aria-controls={open ? menuId : undefined}
-          disabled={working}
+          disabled={working || !ready}
           onClick={() => {
             setOpen((was) => !was)
           }}

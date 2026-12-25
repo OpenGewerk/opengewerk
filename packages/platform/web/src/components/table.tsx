@@ -143,7 +143,7 @@ export function Table({
       <table
         className={clsx(
           'scrolling-table w-full border-separate border-spacing-0 text-table',
-          lastRowOpen && '[&>tbody>tr:last-child>td]:border-b-0',
+          lastRowOpen && '[&>tbody>tr:last-child>*]:border-b-0',
           fixed && 'table-fixed',
         )}
       >

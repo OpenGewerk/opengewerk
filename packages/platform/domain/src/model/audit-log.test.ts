@@ -382,8 +382,10 @@ describe('the way a change took', () => {
 describe('a day in a filter', () => {
   it('is an ISO day that exists', () => {
     expect(auditDayProblem('2026-10-03')).toBeNull()
-    expect(auditDayProblem('03.10.2026')).toBe('Ein Tag in der Form JJJJ-MM-TT.')
-    expect(auditDayProblem('2026-13-40')).toBe('Ein Tag in der Form JJJJ-MM-TT.')
+    expect(auditDayProblem('03.10.2026')).toBe('Ein Tag des Kalenders in der Form JJJJ-MM-TT.')
+    expect(auditDayProblem('2026-13-40')).toBe('Ein Tag des Kalenders in der Form JJJJ-MM-TT.')
+    expect(auditDayProblem('2026-02-30')).toBe('Ein Tag des Kalenders in der Form JJJJ-MM-TT.')
+    expect(auditDayProblem('0000-01-01')).toBe('Ein Tag des Kalenders in der Form JJJJ-MM-TT.')
   })
 })
 

@@ -293,7 +293,8 @@ export const syncPolicies: Readonly<Record<string, SyncPolicy>> = {
   form_records: {
     create: true,
     change: 'merge',
-    onlyWhile: { field: 'status', values: ['draft'] },
+    // Whoever signs signs for the day as well, which stands beside the answers.
+    onlyWhile: { field: 'status', values: ['draft'], confirms: ['performedOn'] },
     reserved: ['writtenWithoutCustomers'],
   },
   /**
