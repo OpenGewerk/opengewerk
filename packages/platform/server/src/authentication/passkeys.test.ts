@@ -2369,6 +2369,74 @@ describe('taking a second factor away', () => {
     expect(rowCount).toBe(0)
   })
 
+  /**
+   * A pass that cannot follow the note goes on with what else is open, and
+   * would end those at a time and for a reason of its own (CodeRabbit).
+   */
+  it.each([
+    { left: 'a session that is gone', days: 0 },
+    { left: 'an access that ended since', days: 2 },
+  ])('leaves a stretch with a note alone, as the one of $left', async ({ days }) => {
+    const email = `vermerk-${String(days)}@example.de`
+    const { userId } = await withAPasskey(email)
+
+    await instance.chooseTenant(await signIn(email), north.id)
+    await whileRefusing(admin, 'update', 'tenant_sessions', async () => {
+      expect(await removeSecondFactor(instance.database, userId)).not.toBeNull()
+    })
+
+    // The reset two days ago, and the last day after that.
+    const { rows } = await admin.query<{ at: string }>(
+      `update auth_verifications
+          set value = jsonb_set(value::jsonb, '{at}', to_jsonb(
+                to_char(((value::jsonb ->> 'at')::timestamptz - make_interval(days => $2))
+                          at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')))::text
+        where id like 'stretches-to-close:%' and value like $1
+        returning value::jsonb ->> 'at' as at`,
+      [`%${userId}%`, days],
+    )
+
+    expect(rows).toHaveLength(1)
+    await admin.query(
+      `update tenant_sessions set started_at = now() - interval '3 days' where user_id = $1`,
+      [userId],
+    )
+
+    if (days > 0) {
+      await admin.query('update memberships set last_day = current_date - 1 where user_id = $1', [
+        userId,
+      ])
+    }
+
+    const ends = async () => {
+      const { rows: found } = await admin.query(
+        `select t.ended_at = $2::timestamptz as "asNoted", a.reason
+           from tenant_sessions t
+           left join audit_entries a
+             on a.table_name = 'tenant_sessions' and a.record_id = t.id and a.field = 'ended_at'
+          where t.user_id = $1`,
+        [userId, rows[0]?.at],
+      )
+
+      return found
+    }
+
+    await whileRefusing(
+      admin,
+      'update',
+      'tenant_sessions',
+      async () => {
+        expect(await aPass()).toHaveLength(1)
+      },
+      north.id,
+      'second-factor.reset',
+    )
+
+    expect(await ends()).toEqual([{ asNoted: null, reason: null }])
+    expect(await aPass()).toEqual([])
+    expect(await ends()).toEqual([{ asNoted: true, reason: 'second-factor.reset' }])
+  })
+
   /** Whoever leads one tenant takes nothing from an account that is another's as well. */
   it('is refused where the account came to another tenant while the reset waited', async () => {
     const { userId, reset } = await withAPasskey('nebenan-dazu@example.de')

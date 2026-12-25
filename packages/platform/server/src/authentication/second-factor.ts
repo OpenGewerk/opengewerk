@@ -171,6 +171,9 @@ export async function removeSecondFactor(
         }
 
         // No session is kept: every device that was signed in may be the lost one.
+        // One that is choosing a tenant is waited for, which gives up after
+        // seconds, and without an end here: a lost device that chose without
+        // pause would keep the reset away.
         const ended = await revokeCredentials(tx, userId)
         // In the name of whoever reset it (opengewerk#1048).
         const closing = await noteClosingOfRevoked(tx, userId, ended, reasons.reset, actor)

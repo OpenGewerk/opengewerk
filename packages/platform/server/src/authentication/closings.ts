@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto'
 
+import type { TenantId } from '@opengewerk/platform-domain'
+
 import type { Database, TenantTransaction } from '../database/database.js'
 import type { revokeCredentials } from './credentials.js'
 import { eachInTurn } from './each-in-turn.js'
@@ -121,6 +123,23 @@ export async function closeNoted(database: Database, noted: NotedClosing | null)
       error,
     )
   })
+}
+
+/**
+ * The sessions whose stretches in a tenant a note still has to close, for the
+ * ways that close what they find open at a time of their own: they leave those
+ * to the note, also where the pass could not follow it this time. Read once a
+ * session is known to be gone or elsewhere, since its note came with that.
+ */
+export async function sessionsNotedIn(
+  database: Database,
+  tenantId: TenantId,
+): Promise<readonly string[]> {
+  const notes = await notesOf<Closing>(database, closingNotes)
+
+  return notes.flatMap(({ value }) =>
+    value.sessions.filter((session) => session.tenantId === tenantId).map(({ id }) => id),
+  )
 }
 
 /** Closes what a change left to be closed and nobody closed since, for the hourly pass. */

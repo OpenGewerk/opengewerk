@@ -719,7 +719,8 @@ export function probeAuthenticator(): TestAuthenticator {
 /**
  * Makes the database refuse every such change of a table while `run` runs, as
  * it does when a statement has waited too long: for what is left when the last
- * of several steps fails. With `only`, for the rows of that tenant alone.
+ * of several steps fails. With `only`, for the rows of that tenant alone, and
+ * with `reason`, for the changes made for it.
  */
 export async function whileRefusing(
   admin: Pool,
@@ -727,9 +728,14 @@ export async function whileRefusing(
   table: string,
   run: () => Promise<unknown>,
   only?: TenantId,
+  reason?: string,
 ): Promise<void> {
   const row = event === 'delete' ? 'old' : 'new'
-  const when = only === undefined ? '' : `when (${row}.tenant_id = '${only}')`
+  const conditions = [
+    ...(only === undefined ? [] : [`${row}.tenant_id = '${only}'`]),
+    ...(reason === undefined ? [] : [`current_setting('app.reason', true) = '${reason}'`]),
+  ]
+  const when = conditions.length === 0 ? '' : `when (${conditions.join(' and ')})`
 
   await admin.query(`
     create function refused_by_a_test() returns trigger language plpgsql

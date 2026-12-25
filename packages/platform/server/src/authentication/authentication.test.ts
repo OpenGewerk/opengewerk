@@ -2582,7 +2582,7 @@ describe('work that cannot be closed when its session ends', () => {
     expect(logged).not.toHaveLength(0)
     expect(await inNorth()).toEqual({ ended_at: null, reason: null })
 
-    await sweepExpiredSessions(instance.database)
+    await sweepSignIns(instance.database)
 
     expect((await inNorth())?.reason).toBe('session.switch')
     expect((await inNorth())?.ended_at).toBeInstanceOf(Date)
@@ -3007,7 +3007,7 @@ describe('work that cannot be closed when its session ends', () => {
     {
       what: 'the pass finds one without its session',
       email: 'frei-verwaist@example.de',
-      before: 'left open',
+      before: 'left open without a note',
       run: () => endOrphanedStretches(instance.database),
     },
     {
@@ -3059,15 +3059,20 @@ describe('work that cannot be closed when its session ends', () => {
       })
 
       // Whatever the tests before this one left behind would be closed first.
-      await sweepExpiredSessions(instance.database)
+      await sweepSignIns(instance.database)
 
       const working = await atWork(way.email)
 
-      if (way.before === 'left open') {
+      if (way.before.startsWith('left open')) {
         await whileClosingFails(
           (identity) => identity.reason === 'session.switch',
           () => instance.chooseTenant(working.cookies, south.id),
         )
+
+        // As a version before left it.
+        if (way.before.endsWith('without a note')) {
+          await admin.query("delete from auth_verifications where id like 'stretches-to-close:%'")
+        }
       } else if (way.before === 'past its end') {
         await admin.query(
           `update memberships set last_day = (now() at time zone 'Europe/Berlin')::date - 1

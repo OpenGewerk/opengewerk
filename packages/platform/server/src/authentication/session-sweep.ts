@@ -5,7 +5,7 @@ import type { Database } from '../database/database.js'
 import { everyTenant } from '../database/every-tenant.js'
 import { holdTenantWrites } from '../database/write-order.js'
 import { authSessions, memberships, tenantSessions } from '../schema.js'
-import { finishClosings } from './closings.js'
+import { finishClosings, sessionsNotedIn } from './closings.js'
 import { eachInTurn } from './each-in-turn.js'
 import { recordGonePasskeys } from './gone-passkeys.js'
 import { finishRemovals } from './passkeys.js'
@@ -820,6 +820,10 @@ async function endPastLastDaysOfRound(
     return rows
   })
 
+  // Those that ended before the access did and are still to be closed: when,
+  // and why, their note says (`closings.ts`).
+  const noted = await sessionsNotedIn(database, tenantId)
+
   // Those end when they ran out, under the reason of the expiry, in a
   // transaction of their own, since the reason is the transaction's.
   const ranOutClosed = await endStretchesOf(
@@ -875,6 +879,7 @@ async function endPastLastDaysOfRound(
                 eq(tenantSessions.tenantId, tenantId),
                 inArray(tenantSessions.userId, users),
                 isNull(tenantSessions.endedAt),
+                sql`${tenantSessions.sessionId} <> all(${sql.param(noted)}::text[])`,
                 sql`exists (
                   select 1 from ${memberships}
                    where ${memberships.tenantId} = ${tenantSessions.tenantId}
@@ -1030,17 +1035,20 @@ export async function endOrphanedStretches(
           .where(inArray(authSessions.id, ids)),
       )
       const living = new Map(alive.map((row) => [row.id, row.tenantId]))
+      // When these ended, and why, a note says (`closings.ts`).
+      const noted = new Set(await sessionsNotedIn(database, tenantId))
+      const orphans = stretches.filter((stretch) => !noted.has(stretch.sessionId))
       // Gone, or working in another tenant since a switch whose close of the
       // stretch here failed (opengewerk#1030): the work of this stretch ended
       // either way. One that chose this tenant again works on in it.
       const groups = [
         {
           reason: 'session.expire',
-          stretches: stretches.filter((stretch) => !living.has(stretch.sessionId)),
+          stretches: orphans.filter((stretch) => !living.has(stretch.sessionId)),
         },
         {
           reason: 'session.switch',
-          stretches: stretches.filter(
+          stretches: orphans.filter(
             (stretch) =>
               living.has(stretch.sessionId) && living.get(stretch.sessionId) !== tenantId,
           ),
