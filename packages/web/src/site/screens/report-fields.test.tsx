@@ -482,6 +482,21 @@ describe('the fields of a report on site (#78)', () => {
     expect(screen.queryByText(sentence)).toBeNull()
   })
 
+  it('say nothing of it either where the choice was taken back before the one had failed (#1369)', async () => {
+    const { store } = await open({})
+    const fail = failing(store)
+    const aMoment = () => act(() => new Promise((resolve) => setTimeout(resolve, 20)))
+
+    choose('trocken')
+    choose('')
+    // On its way into the store by then.
+    await aMoment()
+    fail()
+    await aMoment()
+    expect(field('Wetter')).toBe('')
+    expect(screen.queryByText(/ließ sich das nicht speichern/)).toBeNull()
+  })
+
   it('go on saying it of one field where another follows (#1369)', async () => {
     withRemark()
 

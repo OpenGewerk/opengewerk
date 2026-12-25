@@ -237,6 +237,9 @@ export function ReportFieldsForm({ report }: { readonly report: RecordState }) {
     tell(clashes)
 
     if (text === formValuesText(stands)) {
+      // Taken back before the one that failed had said so.
+      setTrouble(null)
+
       return answers
     }
 

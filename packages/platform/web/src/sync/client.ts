@@ -1061,10 +1061,40 @@ export class SyncClient {
       : this.edit(entity, id, 'update', changed, seen)
   }
 
-  remove(entity: string, id: string): Promise<EditResult> {
+  /**
+   * Several changes of one record in a row, each over what it was put together
+   * over: kept to be sent all at once or not at all, so that a page closed in
+   * between leaves none of them without the next. Refused is the first that
+   * is, and what came before it stays.
+   */
+  async updateInParts(
+    entity: string,
+    id: string,
+    parts: readonly { readonly changes: Draft; readonly seen: Draft }[],
+  ): Promise<EditResult> {
+    if (parts.length > 1 && !this.needsConnection(entity)) {
+      return this.inTurn(() => this.editInParts(entity, id, parts))
+    }
+
+    for (const { changes, seen } of parts) {
+      const result = await this.update(entity, id, changes, undefined, seen)
+
+      if (result.outcome === 'refused') {
+        return result
+      }
+    }
+
+    return { outcome: 'queued', id }
+  }
+
+  /**
+   * Deletes a record. With `seen`, the record as somebody saw it who decided
+   * that it goes, it is refused where the device has come to hold a later one.
+   */
+  remove(entity: string, id: string, seen?: RecordState): Promise<EditResult> {
     return this.needsConnection(entity)
       ? this.writeDirectly(entity, id, null)
-      : this.edit(entity, id, 'delete', {})
+      : this.edit(entity, id, 'delete', {}, seen)
   }
 
   /** True when a change to this kind of record cannot wait in an outbox. */
@@ -1196,9 +1226,71 @@ export class SyncClient {
     id: string,
     kind: OperationKind,
     values: Draft,
-    seen: Draft = {},
+    seen?: Draft,
   ): Promise<EditResult> {
-    const current = kind === 'create' ? null : this.get(entity, id)
+    const made = this.operationFor(entity, id, kind, values, seen)
+
+    if ('outcome' in made) {
+      return made
+    }
+
+    this.waits([await this.store.queue(made)])
+
+    return { outcome: 'queued', id }
+  }
+
+  private async editInParts(
+    entity: string,
+    id: string,
+    parts: readonly { readonly changes: Draft; readonly seen: Draft }[],
+  ): Promise<EditResult> {
+    const made: Operation[] = []
+    let refused: EditResult | null = null
+
+    for (const { changes, seen } of parts) {
+      const next = this.operationFor(entity, id, 'update', changes, seen, made)
+
+      if (!('outcome' in next)) {
+        made.push(next)
+      } else if (next.outcome === 'refused') {
+        refused = next
+        break
+      }
+    }
+
+    if (made.length > 0) {
+      this.waits(await this.store.queueAll(made))
+    }
+
+    return refused ?? { outcome: 'queued', id }
+  }
+
+  /** What the store keeps by now is on its way. */
+  private waits(queued: readonly Operation[]): void {
+    this.outbox = [...this.outbox, ...queued]
+    this.regroup()
+    this.publish({ pending: this.outbox.length })
+
+    // Deliberately not awaited. A form must close when the entry is safe on
+    // the device, not when a server somewhere has heard about it.
+    void this.synchronise()
+  }
+
+  /**
+   * What goes into the outbox for one write, or the answer where nothing does.
+   * `ahead` is what was made of the same record just before and is not in the
+   * outbox yet: it stands on that.
+   */
+  private operationFor(
+    entity: string,
+    id: string,
+    kind: OperationKind,
+    values: Draft,
+    seen: Draft = {},
+    ahead: readonly Operation[] = [],
+  ): Operation | EditResult {
+    const held = kind === 'create' ? null : this.get(entity, id)
+    const current = ahead.length > 0 ? project(held, ahead, id, this.rules.policyFor) : held
     const changed = this.patchesFor(entity, current, values)
     const along = kind === 'delete' ? changed : alongWith(entity, changed, current)
     const patches =
@@ -1216,9 +1308,14 @@ export class SyncClient {
     // compare nothing, and take this one whole over what the conflict is about.
     const waiting =
       kind === 'update'
-        ? this.outbox.filter((each) => each.entity === entity && each.recordId === id)
+        ? [...this.outbox, ...ahead].filter(
+            (each) => each.entity === entity && each.recordId === id,
+          )
         : []
-    const version = typeof current?.['version'] === 'number' ? current['version'] : null
+    // A deletion has nothing but the version to be compared by: it is that of
+    // the record somebody decided about, and not of one that came in since.
+    const judged = kind === 'delete' && 'version' in seen ? seen : current
+    const version = typeof judged?.['version'] === 'number' ? judged['version'] : null
 
     const operation: Operation = {
       id: uuidv7() as OperationId,
@@ -1262,34 +1359,22 @@ export class SyncClient {
     // What this device changed and the server took counts the version up
     // before the row is here with it. Judged above by the row, a deletion is
     // sent on the version it will meet (opengewerk#1397).
-    const made =
-      kind === 'delete'
-        ? {
-            ...operation,
-            baseVersion: past(
-              version,
-              this.settling
-                .filter(
-                  (each) =>
-                    sameRecord(each, operation) &&
-                    !maybeIn(each, this.settledAgain.has(each.id), version),
-                )
-                .map((each) => this.settledAt.get(each.id) ?? null)
-                .filter((at) => at === null || version === null || at > version),
-            ),
-          }
-        : asSeen(operation, seen)
-    const queued = await this.store.queue(made)
-
-    this.outbox = [...this.outbox, queued]
-    this.regroup()
-    this.publish({ pending: this.outbox.length })
-
-    // Deliberately not awaited. A form must close when the entry is safe on
-    // the device, not when a server somewhere has heard about it.
-    void this.synchronise()
-
-    return { outcome: 'queued', id }
+    return kind === 'delete'
+      ? {
+          ...operation,
+          baseVersion: past(
+            version,
+            this.settling
+              .filter(
+                (each) =>
+                  sameRecord(each, operation) &&
+                  !maybeIn(each, this.settledAgain.has(each.id), version),
+              )
+              .map((each) => this.settledAt.get(each.id) ?? null)
+              .filter((at) => at === null || version === null || at > version),
+          ),
+        }
+      : asSeen(operation, seen)
   }
 
   /**

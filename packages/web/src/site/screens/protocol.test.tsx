@@ -1055,9 +1055,10 @@ describe('a test protocol on site (#79)', () => {
   ])(
     'sends the same %s, changed on both sides, by itself and as changed from what stood here where it is left (#1366)',
     async (_, change, agreed, contested) => {
-      const { user, office, leave } = await shared({})
+      const { client, user, office, leave } = await shared({})
       const read = (field: string, value: unknown) =>
         field === 'values' ? readFormValues(value) : value
+      const waits: number[] = []
 
       await user.type(screen.getByLabelText(months), '48')
       await user.type(screen.getByLabelText('Mängel'), 'Keine')
@@ -1065,10 +1066,14 @@ describe('a test protocol on site (#79)', () => {
         target: { value: '2026-09-26' },
       })
       await office(change)
+      client.subscribe(() => waits.push(client.status().pending))
       await leave()
       await vi.waitFor(() => {
         expect(server.operations()).toHaveLength(2)
       })
+      // Kept in one: a page closed in between would lose what is to be decided.
+      expect(waits).toContain(2)
+      expect(waits).not.toContain(1)
 
       const [first, second] = server.operations()
 

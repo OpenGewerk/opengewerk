@@ -1112,6 +1112,34 @@ describe('the place of a change in the outbox', () => {
   })
 })
 
+describe('changes of one record that belong together (opengewerk#1366)', () => {
+  it('are kept one after the other, or none of them', async () => {
+    const store = await openLocalStore(aTenant())
+    const kept = async () => (await store.readOutbox()).map(({ id, place }) => [id, place]).sort()
+
+    await store.queue(aNote('op-0', 'vorher'))
+    expect(
+      (await store.queueAll([aNote('op-1', 'eins'), aNote('op-2', 'zwei')])).map(
+        ({ place }) => place,
+      ),
+    ).toEqual([1, 2])
+    await store.queue(aNote('op-3', 'danach'))
+    expect(await kept()).toEqual([
+      ['op-0', 0],
+      ['op-1', 1],
+      ['op-2', 2],
+      ['op-3', 3],
+    ])
+
+    // The second cannot be kept: neither is the first.
+    const broken = { ...aNote('op-5', 'fünf'), patches: (() => {}) as unknown as [] }
+
+    await expect(store.queueAll([aNote('op-4', 'vier'), broken])).rejects.toThrow()
+    expect(await kept()).toHaveLength(4)
+    store.close()
+  })
+})
+
 describe('a deletion that waits behind changes two tabs have answers to (opengewerk#1397)', () => {
   it('stays held back where one of them was a conflict, whichever answer comes last', async () => {
     const tenant = aTenant()

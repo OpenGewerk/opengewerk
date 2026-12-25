@@ -212,6 +212,11 @@ export interface LocalStore {
    */
   queue(operation: Operation): Promise<Operation>
   /**
+   * Keeps several one after the other as `queue` does, all of them or none:
+   * a page closed in between would leave the first without the next.
+   */
+  queueAll(operations: readonly Operation[]): Promise<readonly Operation[]>
+  /**
    * Takes operations off that the server has answered, and keeps `moved`,
    * those that wait behind them, as they stand with that answer
    * (opengewerk#1397): in one transaction, or a page closed in between would
@@ -1063,6 +1068,32 @@ export async function openLocalStore(
     await finished(transaction)
   }
 
+  /** The places are counted in the transaction that keeps the operations. */
+  async function queueAll(operations: readonly Operation[]): Promise<readonly Operation[]> {
+    const transaction = transact([outboxStore, metaStore], 'readwrite')
+    const meta = transaction.objectStore(metaStore)
+    const row = await promised<MetaRow | undefined>(meta.get(placeKey))
+    const next = typeof row?.value === 'number' ? row.value : 0
+    const queued = operations.map((operation, at) => ({ ...operation, place: next + at }))
+
+    meta.put({ key: placeKey, value: next + queued.length } satisfies MetaRow)
+
+    try {
+      for (const operation of queued) {
+        transaction.objectStore(outboxStore).put(toStored(operation, owner))
+      }
+    } catch (error) {
+      // What was put before it would be kept all the same.
+      transaction.abort()
+
+      throw error
+    }
+
+    await finished(transaction)
+
+    return queued
+  }
+
   return {
     ...(owner === undefined ? {} : { owner }),
 
@@ -1423,19 +1454,12 @@ export async function openLocalStore(
     },
 
     async queue(operation) {
-      const transaction = transact([outboxStore, metaStore], 'readwrite')
-      const meta = transaction.objectStore(metaStore)
-      const row = await promised<MetaRow | undefined>(meta.get(placeKey))
-      const next = typeof row?.value === 'number' ? row.value : 0
-      const queued = { ...operation, place: next }
-
-      meta.put({ key: placeKey, value: next + 1 } satisfies MetaRow)
-      transaction.objectStore(outboxStore).put(toStored(queued, owner))
-
-      await finished(transaction)
+      const [queued = operation] = await queueAll([operation])
 
       return queued
     },
+
+    queueAll,
 
     async dequeue(ids, moved = []) {
       const transaction = transact([outboxStore], 'readwrite')

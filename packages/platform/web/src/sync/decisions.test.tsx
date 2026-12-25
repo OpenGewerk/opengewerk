@@ -9,7 +9,7 @@ import type {
   SyncValue,
 } from '@opengewerk/platform-domain'
 import { probePolicies } from '@opengewerk/platform-domain/testing'
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -25,7 +25,7 @@ import { SyncStatusBar } from './bar.js'
 import { DecisionFrame } from './decisions.js'
 import type { DirectWriter } from './client.js'
 import { SyncProvider } from './provider.js'
-import { openLocalStore, waitingIn } from './store.js'
+import { type LocalStore, openLocalStore, waitingIn } from './store.js'
 import type { PullResult, SyncTransport } from './transport.js'
 import { RequestRefused } from './transport.js'
 import { isLocked } from '../testing.js'
@@ -124,7 +124,7 @@ let server: Quiet
 const recordedAt = new Date('2026-09-20T07:30:00Z')
 const now = new Date('2026-10-03T08:00:00.000Z')
 
-async function client(rows: Record<string, RecordState[]> = {}) {
+async function client(rows: Record<string, RecordState[]> = {}, kept?: LocalStore) {
   server.pulls.push({
     changes: Object.entries(rows).map(([entity, entries]) => ({ entity, rows: entries })),
     cursor: 1,
@@ -132,7 +132,7 @@ async function client(rows: Record<string, RecordState[]> = {}) {
   })
 
   const started = await SyncClient.start({
-    store: await openLocalStore(`decisions${String((counter += 1))}`),
+    store: kept ?? (await openLocalStore(`decisions${String((counter += 1))}`)),
     transport: server,
     writer: server,
     rules: probeRules,
@@ -415,6 +415,51 @@ describe('a conflict in the office', () => {
       { entity: 'notes', kind: 'update', values: { text: 'Regal drei leeren' } },
     ])
     expect(server.resolved).toEqual(['k-1'])
+  })
+
+  it('is compared by the server with what stood on the card, whatever came in after it', async () => {
+    server.open = [conflict()]
+
+    // The office wrote once more since the conflict arose, and the card does not say it.
+    const started = await client({ notes: [{ ...note, version: 3, text: 'Regal neun leeren' }] })
+
+    inOffice(started)
+    expect(screen.queryByRole('cell', { name: 'Regal neun leeren' })).toBeNull()
+    expect(screen.getByRole('cell', { name: 'Regal drei umräumen' })).toBeTruthy()
+    await userEvent
+      .setup()
+      .click(screen.getByRole('button', { name: 'Fassung vom Gerät übernehmen' }))
+    await screen.findByText('Keine Konflikte')
+    await started.synchronise()
+
+    expect(server.sent.flat()).toMatchObject([
+      {
+        baseVersion: null,
+        patches: [{ field: 'text', from: conflict().found['text'], to: conflict().wanted['text'] }],
+      },
+    ])
+  })
+
+  it('goes on from a change made here that still waits', async () => {
+    server.open = [conflict()]
+
+    const started = await client({ notes: [note] })
+
+    server.offline = true
+    await started.update('notes', 'n-1', { text: 'Regal sieben leeren' })
+    inOffice(started)
+    server.offline = false
+    // Its own is no change of somebody else.
+    vi.spyOn(server, 'push').mockRejectedValueOnce(new TypeError('Failed to fetch'))
+    await userEvent
+      .setup()
+      .click(screen.getByRole('button', { name: 'Fassung vom Gerät übernehmen' }))
+    await screen.findByText('Keine Konflikte')
+    await started.synchronise()
+
+    expect(server.sent.flat().at(-1)?.patches).toMatchObject([
+      { field: 'text', from: 'Regal sieben leeren', to: conflict().wanted['text'] },
+    ])
   })
 
   it('keeps the version in the system, and sends nothing for it', async () => {
@@ -802,6 +847,40 @@ describe('a deletion the server kept back (opengewerk#1397)', () => {
 
     expect(server.operations()).toEqual([{ entity: 'notes', kind: 'delete', values: {} }])
     expect(server.sent.flat().map(({ baseVersion }) => baseVersion)).toEqual([2])
+  })
+
+  it('deletes nothing that came in after it was decided, and says so', async () => {
+    server.open = [about('n-1')]
+
+    const store = await openLocalStore(`decisions${String((counter += 1))}`)
+    const started = await client({ notes: [note] }, store)
+    const queue = store.queue.bind(store)
+    let kept: () => void = () => {}
+    const busy = new Promise<void>((resolve) => {
+      kept = resolve
+    })
+
+    inOffice(started)
+    // Another change is being kept, and the decision waits for its turn.
+    vi.spyOn(store, 'queue').mockImplementationOnce(async (operation) => {
+      await busy
+
+      return queue(operation)
+    })
+    void started.create('notes', { title: 'Leiter', text: 'im Flur' })
+    fireEvent.click(screen.getByRole('button', { name: 'Fassung vom Gerät übernehmen' }))
+    server.pulls.push({
+      changes: [{ entity: 'notes', rows: [{ ...note, version: 3, text: 'Erst Regal vier' }] }],
+      cursor: 2,
+      hasMore: false,
+    })
+    await act(() => started.synchronise())
+    kept()
+    expect((await screen.findByRole('alert')).textContent).toMatch(/inzwischen/)
+    await started.synchronise()
+
+    expect(server.operations().map(({ kind }) => kind)).toEqual(['create'])
+    expect(server.resolved).toEqual([])
   })
 
   it('leaves the record where the state in the system is kept', async () => {

@@ -1757,20 +1757,12 @@ export function useProtocolDraft(record: RecordState): ProtocolDraft {
     setWorking(true)
 
     try {
-      for (const { changes, seen } of parts) {
-        const result = await client.update(
-          'form_records',
-          String(record['id']),
-          changes,
-          undefined,
-          seen,
-        )
+      const result = await client.updateInParts('form_records', String(record['id']), parts)
 
-        if (result.outcome === 'refused') {
-          setTrouble(refusalFor(result))
+      if (result.outcome === 'refused') {
+        setTrouble(refusalFor(result))
 
-          return false
-        }
+        return false
       }
 
       // By what stands on the screen: what the record holds beside it comes in then.

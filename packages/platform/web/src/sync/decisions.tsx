@@ -327,17 +327,24 @@ function ConflictCard({
         // `edit`): a curve that does not go with the protective device
         // somebody changed meanwhile is refused here with its sentence.
         const answers = many && apart(known?.[many.field])
+        // Decided over what the card says the system holds. What came in since,
+        // or comes in while this waits for its turn, nobody has seen: it is
+        // not to be taken back without a word, and comes as a conflict of its
+        // own. A field that a change made here still waits on goes on from that.
+        const seen = Object.fromEntries(
+          Object.keys(conflict.wanted)
+            .filter((field) => sameValue(known?.[field] ?? null, confirmed?.[field] ?? null))
+            .map((field) => [field, inSystem(field)]),
+        )
         const again = deleting
-          ? await client.remove(conflict.entity, conflict.recordId)
+          ? await client.remove(conflict.entity, conflict.recordId, known ?? undefined)
           : await client.update(
               conflict.entity,
               conflict.recordId,
               { ...conflict.wanted, ...(answers && { [many.field]: answers.taken }) },
               undefined,
-              // Put together over what the device held here. A change on its
-              // way into the outbox may move that on before this one follows
-              // it, and is not to be taken back without a word.
-              answers ? { [many.field]: known?.[many.field] } : undefined,
+              // The answers are put together over what the device held here.
+              { ...seen, ...(answers && { [many.field]: known?.[many.field] }) },
             )
 
         if (again.outcome === 'refused') {
