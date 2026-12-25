@@ -2265,18 +2265,33 @@ describe('choosing a tenant that cannot take the start of the work down', () => 
     expect(rows).toEqual([{ inOrder: true }])
   })
 
+  it('takes the key of a tenant in capitals for the same tenant', async () => {
+    const { cookies, id } = await signedInAnew(both.email)
+
+    await choose(cookies, north.id.toUpperCase()).expect(201)
+    await choose(cookies, north.id).expect(201)
+
+    expect(await chosenBy(id)).toBe(north.id)
+    // Chosen again and not left: neither stretch has ended.
+    expect((await stretches(id)).map((stretch) => stretch.open)).toEqual([true, true])
+  })
+
   /** Asked by a page that still works where the session was. */
   it('registers a device where the session works, and moves it nowhere', async () => {
     const { cookies, id } = await signedInAnew(both.email)
-    const register = (tenantId: string) =>
+    const register = (tenantId: string, stays: unknown = true) =>
       http()
         .post('/auth/tenant')
         .set('cookie', cookies)
         .set('origin', origin)
-        .send({ tenantId, deviceId: 'geraet-stays', stays: true })
+        .send({ tenantId, deviceId: 'geraet-stays', stays })
 
     await choose(cookies, south.id).expect(201)
     await register(north.id).expect(409)
+    // What is neither true nor false does not pass for a choice.
+    for (const neither of ['true', 1, null]) {
+      await register(north.id, neither).expect(400)
+    }
 
     expect(await chosenBy(id)).toBe(south.id)
     expect(await stretches(id)).toEqual([

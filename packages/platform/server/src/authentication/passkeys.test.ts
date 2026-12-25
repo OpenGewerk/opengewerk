@@ -2023,6 +2023,7 @@ describe('taking a second factor away', () => {
     milliseconds: number,
     query: string,
     values: unknown[],
+    ending: 'rollback' | 'commit' = 'rollback',
   ): Promise<{ readonly free: Promise<void> }> {
     const holding = await admin.connect()
 
@@ -2031,7 +2032,7 @@ describe('taking a second factor away', () => {
 
     return {
       free: new Promise((resolve) => setTimeout(resolve, milliseconds)).then(async () => {
-        await holding.query('rollback')
+        await holding.query(ending)
         holding.release()
       }),
     }
@@ -2093,6 +2094,39 @@ describe('taking a second factor away', () => {
       'select 1 from member_passkeys where id = $1 for update',
       rows.map((row) => [row.id]),
     )
+  }, 20_000)
+
+  it('gives up after those seconds also where the passkeys it waited for went meanwhile', async () => {
+    const userId = await atWorkInBoth('zeile-und-protokoll@example.de', north.id)
+    const [tenantId] = [north.id, south.id].sort()
+    const removing = await busyFor(
+      3_000,
+      'update member_passkeys set removed_at = now() where user_id = $1 and tenant_id = $2',
+      [userId, tenantId],
+      'commit',
+    )
+    // Has the log next, before the reset gets to it.
+    const saving = busyFor(4_000, 'select 1 from audit_chains where tenant_id = $1 for update', [
+      tenantId,
+    ])
+
+    await waitingForALock(admin, 1)
+
+    const asked = Date.now()
+
+    try {
+      await expect(removeSecondFactor(instance.database, userId)).rejects.toThrow(
+        'Geändert ist nichts',
+      )
+      expect(Date.now() - asked).toBeLessThan(6_000)
+    } finally {
+      await removing.free
+      await (
+        await saving
+      ).free
+    }
+
+    expect(await passkeyRows(userId)).toHaveLength(1)
   }, 20_000)
 
   it('is answered within seconds although the stretches of work cannot be closed', async () => {

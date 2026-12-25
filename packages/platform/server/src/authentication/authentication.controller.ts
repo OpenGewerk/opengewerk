@@ -182,7 +182,13 @@ export class AuthenticationController {
       throw new BadRequestException('tenantId fehlt oder ist keine gültige Kennung.')
     }
 
-    const chosen = tenantId as TenantId
+    // Anything else would pass for a choice, and move the session.
+    if (values.stays !== undefined && typeof values.stays !== 'boolean') {
+      throw new BadRequestException('stays ist true oder false.')
+    }
+
+    // As PostgreSQL writes it: it is compared with what the session has.
+    const chosen = tenantId.toLowerCase() as TenantId
 
     // A registered device gets the long session, everything else the short
     // one (ADR 0006). The expiry moves with the flag, because the row is what
