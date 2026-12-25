@@ -913,6 +913,43 @@ describe('a deletion the server kept back (opengewerk#1397)', () => {
     expect(server.sent.flat()).toMatchObject([{ kind: 'delete', baseVersion: 3 }])
   })
 
+  it.each([
+    ['as well where it was changed here since and that still waits', 2],
+    ['nothing of what was changed here before and still waits', 1],
+  ])('says %s', async (_what, times) => {
+    server.open = [about('n-1')]
+
+    const started = await client({ notes: [note] })
+    const here = async () => {
+      server.offline = true
+      await act(() => started.update('notes', 'n-1', { text: 'Regal sieben leeren' }))
+    }
+
+    if (times === 1) {
+      await here()
+    }
+
+    inOffice(started)
+
+    if (times === 2) {
+      await here()
+      server.offline = false
+      fireEvent.click(screen.getByRole('button', { name: 'Fassung vom Gerät übernehmen' }))
+      expect((await screen.findByRole('alert')).textContent).toBe(changedSince)
+      expect(server.resolved).toEqual([])
+      await started.synchronise()
+      expect(server.operations().map(({ kind }) => kind)).toEqual(['update'])
+    }
+
+    server.offline = false
+    fireEvent.click(screen.getByRole('button', { name: 'Fassung vom Gerät übernehmen' }))
+    await vi.waitFor(() => {
+      expect(server.resolved).toEqual(['k-1'])
+    })
+    await started.synchronise()
+    expect(server.operations().map(({ kind }) => kind)).toEqual(['update', 'delete'])
+  })
+
   it('leaves the record where the state in the system is kept', async () => {
     server.open = [about('n-1')]
 

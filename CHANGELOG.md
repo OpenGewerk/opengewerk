@@ -613,7 +613,7 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   Stromkreis und Einheit statt zweier Rohtexte. „Fassung vom Gerät übernehmen“ setzt nur noch die Antworten, die auf
   der Karte stehen; ein unterschriebenes Protokoll geht hinein, wie es unterschrieben wurde (#1367). Wurde ein Wert noch
   einmal geändert, ohne dass die Karte ihn schon zeigt, entsteht beim Übernehmen ein neuer Konflikt. Geht es um ein
-  Löschen und kam eine Änderung am Datensatz auf dem Gerät an, seit die Karte dasteht, sagt sie es und löscht erst beim
+  Löschen und hat sich der Datensatz auf dem Gerät geändert, seit die Karte dasteht, sagt sie es und löscht erst beim
   zweiten Mal; kennt das Gerät die Änderung noch nicht, meldet der Server nach dem Übernehmen einen neuen Konflikt.
   Warum: Der Knopf schrieb alle Antworten, und was andere seit dem Konflikt eingetragen hatten, war danach weg.
 - Eine Karte unter „Konflikte“ nennt jetzt auch, was mit dem Strittigen zurückgehalten wird. Ein Prüfprotokoll, zu dem
