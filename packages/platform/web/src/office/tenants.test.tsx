@@ -64,6 +64,10 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
+/** What the server says when the log of the tenant is not free in time. */
+const busy =
+  'Hier wird gerade etwas Größeres gespeichert. Geändert ist nichts, bitte gleich noch einmal versuchen.'
+
 describe('the tenant in the header', () => {
   it('is a name and nothing to press for somebody in one tenant', async () => {
     signedIn(server, one)
@@ -185,6 +189,33 @@ describe('the tenant in the header', () => {
     await userEvent.keyboard('{Escape}')
     await userEvent.click(await inHeader('Probewerk Nord'))
     expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('passes on what a busy server says', async () => {
+    server.answer('POST', '/auth/tenant', { message: busy }, 503)
+    await frame()
+    await header()
+    await userEvent.click(await inHeader('Probewerk Nord'))
+    await userEvent.click(screen.getByRole('menuitemradio', { name: /Probewerk Süd/ }))
+
+    expect((await screen.findByRole('alert')).textContent).toBe(busy)
+  })
+
+  // As the web server in front of one that is down answers.
+  it.each([
+    ['a page', '<h1>Service Unavailable</h1>'],
+    ['JSON without a sentence', '{"error":"Service Unavailable"}'],
+    ['an empty sentence', '{"message":" "}'],
+  ])('asks for the server where a 503 comes with %s', async (_, body) => {
+    await frame()
+    await header()
+    await userEvent.click(await inHeader('Probewerk Nord'))
+    vi.stubGlobal('fetch', () => Promise.resolve(new Response(body, { status: 503 })))
+    await userEvent.click(screen.getByRole('menuitemradio', { name: /Probewerk Süd/ }))
+
+    expect((await screen.findByRole('alert')).textContent).toBe(
+      'Der Wechsel ging nicht. Ist der Server erreichbar?',
+    )
   })
 
   it('closes on Escape and on a click outside', async () => {
@@ -335,6 +366,25 @@ describe('the tenant in the menu of a phone', () => {
     expect((await within(menu).findByRole('alert')).textContent).toBe(
       'Der Wechsel ging nicht. Ist der Server erreichbar?',
     )
+  })
+
+  it('passes on what a busy server says', async () => {
+    server.answer(
+      'POST',
+      '/auth/tenant',
+      {
+        message: busy,
+      },
+      503,
+    )
+    await frame()
+
+    const menu = await drawer()
+
+    await userEvent.click(within(menu).getByRole('button', { name: 'Probewerk Nord' }))
+    await userEvent.click(within(menu).getByRole('menuitemradio', { name: /Probewerk Süd/ }))
+
+    expect((await within(menu).findByRole('alert')).textContent).toBe(busy)
   })
 
   it('closes the whole menu when the way to a further tenant is followed', async () => {

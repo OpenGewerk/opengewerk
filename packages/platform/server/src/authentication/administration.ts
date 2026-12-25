@@ -11,6 +11,7 @@ import { and, count, eq, inArray, isNull, like, max, ne, type SQL, sql } from 'd
 import type { Actor, Database, TenantTransaction } from '../database/database.js'
 import { holdToTimeLeft } from '../database/time-left.js'
 import { newId } from '../database/identifier.js'
+import { holdTenantWrites } from '../database/write-order.js'
 import {
   accountCorrections,
   authAddressConfirmations,
@@ -30,10 +31,12 @@ import type { AccessRules } from './access.js'
 import { discardAddress, type PendingAddress, requestAddress } from './address-confirmation.js'
 import { mintToken } from './invitation.js'
 import type { InvitationMail, InvitationMailing } from './invitation-mailing.js'
+import { holdAccount } from './hold-account.js'
 import { beforeItsEnd, hasEnded, refuseWithoutLastDay, stillWorks } from './last-day.js'
 import type { AddressMail } from './notices.js'
 import { holdRoles, leadsItsTenant, rolesOfTenant } from './roles.js'
-import { removeSecondFactor } from './second-factor.js'
+import { removeSecondFactor, type ResetAccount } from './second-factor.js'
+import { notLeftToANote, sessionsNotedIn } from './closings.js'
 import { endStretchesOfRevoked, revokeCredentials } from './credentials.js'
 import { endPastLastDayOrLeaveIt, endStretchesOfTakenOut, firstOf } from './session-sweep.js'
 
@@ -492,6 +495,9 @@ export async function setBlocked(
     await endPastLastDayOrLeaveIt(database, identity.tenantId, userId)
   }
 
+  // What the person had left before, and is still to be closed, ended then.
+  const noted = blocked ? await sessionsNotedIn(database, identity.tenantId) : []
+
   await database.forTenant(identity, async (tx) => {
     const leading = leadingKeys(await rolesOfTenant(tx, identity.tenantId))
     const current = await membershipOf(access, tx, identity.tenantId, userId)
@@ -514,6 +520,7 @@ export async function setBlocked(
             eq(tenantSessions.tenantId, identity.tenantId),
             eq(tenantSessions.userId, userId),
             isNull(tenantSessions.endedAt),
+            notLeftToANote(noted),
           ),
         )
     }
@@ -521,18 +528,22 @@ export async function setBlocked(
 
   if (blocked) {
     await database.forInstance(
-      (tx) =>
-        tx
-          .delete(authSessions)
-          .where(
-            and(
-              eq(authSessions.userId, userId),
-              eq(authSessions.activeTenantId, identity.tenantId),
-            ),
-          ),
+      (tx) => takeSessionsIn(tx, identity.tenantId, userId),
       identity.userId,
     )
   }
+}
+
+/** Takes the sessions of a person working in a tenant. */
+async function takeSessionsIn(
+  tx: TenantTransaction,
+  tenantId: TenantId,
+  userId: string,
+): Promise<void> {
+  await holdAccount(tx, userId)
+  await tx
+    .delete(authSessions)
+    .where(and(eq(authSessions.userId, userId), eq(authSessions.activeTenantId, tenantId)))
 }
 
 /** What a correction leaves an account with. */
@@ -699,21 +710,28 @@ async function worksOnlyHere(
   tenantId: TenantId,
   userId: string,
 ): Promise<boolean> {
-  return database.forInstance(async (tx) => {
-    const elsewhere = await tx
-      .select({ tenantId: memberships.tenantId })
-      .from(memberships)
-      .where(and(eq(memberships.userId, userId), ne(memberships.tenantId, tenantId)))
-      .limit(1)
+  return database.forInstance((tx) => isOnlyHere(tx, tenantId, userId), userId)
+}
 
-    const runsTheInstance = await tx
-      .select({ id: instanceOperators.id })
-      .from(instanceOperators)
-      .where(eq(instanceOperators.userId, userId))
-      .limit(1)
+/** `worksOnlyHere` within a transaction of the account, outside of any tenant. */
+async function isOnlyHere(
+  tx: TenantTransaction,
+  tenantId: TenantId,
+  userId: string,
+): Promise<boolean> {
+  const elsewhere = await tx
+    .select({ tenantId: memberships.tenantId })
+    .from(memberships)
+    .where(and(eq(memberships.userId, userId), ne(memberships.tenantId, tenantId)))
+    .limit(1)
 
-    return elsewhere.length === 0 && runsTheInstance.length === 0
-  }, userId)
+  const runsTheInstance = await tx
+    .select({ id: instanceOperators.id })
+    .from(instanceOperators)
+    .where(eq(instanceOperators.userId, userId))
+    .limit(1)
+
+  return elsewhere.length === 0 && runsTheInstance.length === 0
 }
 
 /**
@@ -729,14 +747,18 @@ async function worksOnlyHere(
  * the server. Not one's own: that takes a session with the second factor,
  * and whoever has one deletes a passkey under "Konto".
  *
- * Says whether there was anything to take away.
+ * Asked again while the reset holds the account (opengewerk#1377): it waits for
+ * others first, and an account that took up an invitation next door meanwhile
+ * is not theirs alone any more.
+ *
+ * Answers as `removeSecondFactor` does.
  */
 export async function resetSecondFactorOf(
   access: Pick<AccessRules, 'sentences'>,
   database: Database,
   identity: TenantIdentity,
   userId: string,
-): Promise<boolean> {
+): Promise<ResetAccount | null> {
   await database.forTenant(identity, (tx) => membershipOf(access, tx, identity.tenantId, userId))
 
   if (userId === identity.userId) {
@@ -746,11 +768,20 @@ export async function resetSecondFactorOf(
     )
   }
 
+  const refused = () => new ConflictException(access.sentences.secondFactorNotOnlyHere)
+
   if (!(await worksOnlyHere(database, identity.tenantId, userId))) {
-    throw new ConflictException(access.sentences.secondFactorNotOnlyHere)
+    throw refused()
   }
 
-  return removeSecondFactor(database, userId, identity.userId)
+  return removeSecondFactor(database, userId, {
+    actor: identity.userId,
+    stillAllowed: async (tx) => {
+      if (!(await isOnlyHere(tx, identity.tenantId, userId))) {
+        throw refused()
+      }
+    },
+  })
 }
 
 /** Writes the name and the address of an account, outside any tenant, where accounts are. */
@@ -920,6 +951,9 @@ export async function removeAccountData(
   // check below refuses.
   await endPastLastDayOrLeaveIt(database, actor.tenantId, userId)
 
+  // As at a block: what ended before and is still to be closed ended then.
+  const noted = await sessionsNotedIn(database, actor.tenantId)
+
   await database.forTenant(actor, async (tx) => {
     const membership = await membershipOf(access, tx, actor.tenantId, userId)
 
@@ -939,6 +973,9 @@ export async function removeAccountData(
           isNull(memberPasskeys.removedAt),
         ),
       )
+    // After the passkeys, whose rows somebody renaming one holds before the
+    // log, and before the stretches (opengewerk#1400).
+    await holdTenantWrites(tx)
     await tx
       .update(tenantSessions)
       .set({ endedAt: new Date() })
@@ -947,19 +984,12 @@ export async function removeAccountData(
           eq(tenantSessions.tenantId, actor.tenantId),
           eq(tenantSessions.userId, userId),
           isNull(tenantSessions.endedAt),
+          notLeftToANote(noted),
         ),
       )
   })
 
-  await database.forInstance(
-    (tx) =>
-      tx
-        .delete(authSessions)
-        .where(
-          and(eq(authSessions.userId, userId), eq(authSessions.activeTenantId, actor.tenantId)),
-        ),
-    actor.userId,
-  )
+  await database.forInstance((tx) => takeSessionsIn(tx, actor.tenantId, userId), actor.userId)
 
   if (await worksElsewhere(database, actor.tenantId, userId)) {
     return { account: false }

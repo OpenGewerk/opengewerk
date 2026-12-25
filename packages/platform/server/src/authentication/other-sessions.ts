@@ -1,5 +1,11 @@
+import { and, eq, gt, not, or } from 'drizzle-orm'
+
 import type { Database } from '../database/database.js'
-import { endStretchesOfRevoked, revokeCredentials, theSession } from './credentials.js'
+import { authSessions } from '../schema.js'
+import { closeNoted, noteClosingOfRevoked } from './closings.js'
+import { revokeCredentials, theSession } from './credentials.js'
+import { holdAccount } from './hold-account.js'
+import { waitAtMost } from './wait-at-most.js'
 
 /**
  * Ends every session of an account apart from the one named, as a new
@@ -14,26 +20,74 @@ import { endStretchesOfRevoked, revokeCredentials, theSession } from './credenti
  * it.
  *
  * The rows go first, so that the sessions stop whatever happens next; the
- * stretches of work are closed after, as a new password closes them
- * (`endStretchesOfRevoked`): a session that had run out ends as run out, an
- * access past its end with itself, and a close that fails is left to the
- * pass. The count of the credentials goes up with them (`credentials.ts`),
- * so that a sign in with the factor that is gone, written a moment later, is
- * refused as well.
+ * stretches of work are closed after (`closeNoted`): a session that had run
+ * out ends as run out, an access past its end with itself, and a close that
+ * fails is left to the pass with its note. A log that is busy holds the answer
+ * up for seconds and no longer. The count of the credentials goes up with them
+ * (`credentials.ts`), so that a sign in with the factor that is gone, written a
+ * moment later, is refused as well.
  */
 export async function endOtherSessions(
   database: Database,
   userId: string,
   keep: string,
   reason: string,
-  // Whoever takes the sessions out, the person themselves unless the office
-  // does it for them (opengewerk#1048).
-  actor: string = userId,
 ): Promise<void> {
-  const revoked = await database.forInstance(
-    (tx) => revokeCredentials(tx, userId, theSession(keep)),
-    actor,
+  const closing = await database.forInstance(
+    async (tx) =>
+      noteClosingOfRevoked(
+        tx,
+        userId,
+        await revokeCredentials(tx, userId, theSession(keep)),
+        reason,
+      ),
+    userId,
   )
 
-  await endStretchesOfRevoked(database, userId, revoked, reason, actor)
+  await waitAtMost(closeNoted(database, closing))
+}
+
+/**
+ * Ends the sessions a factor may have opened that went at `gone` or before,
+ * where whoever took it away stopped before they did, and says whether there
+ * were any. What was signed in after `gone` stays. The session that took the
+ * factor away stayed as well, and goes where a later one asks again: nothing on
+ * it says that it was the one.
+ */
+export async function endSessionsFromBefore(
+  database: Database,
+  userId: string,
+  gone: Date,
+  keep: string,
+  reason: string,
+): Promise<boolean> {
+  const staying = or(theSession(keep), gt(authSessions.createdAt, gone))
+  const ended = await database.forInstance(async (tx) => {
+    // Before it looks: of two at once the second finds nothing left, and does
+    // not break off a sign in under way by taking the credentials back again
+    // (CodeRabbit on #1396).
+    await holdAccount(tx, userId)
+
+    const [left] = await tx
+      .select({ id: authSessions.id })
+      .from(authSessions)
+      .where(and(eq(authSessions.userId, userId), staying && not(staying)))
+      .limit(1)
+
+    if (left === undefined) {
+      return null
+    }
+
+    const revoked = await revokeCredentials(tx, userId, staying)
+
+    return { closing: await noteClosingOfRevoked(tx, userId, revoked, reason) }
+  }, userId)
+
+  if (ended === null) {
+    return false
+  }
+
+  await waitAtMost(closeNoted(database, ended.closing))
+
+  return true
 }

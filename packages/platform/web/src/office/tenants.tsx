@@ -14,6 +14,7 @@ import { rolesInWords } from '../session/who.js'
 import { entryPath } from '../shell/entry.js'
 import type { SyncClient } from '../sync/client.js'
 import { useSync } from '../sync/provider.js'
+import { RequestRefused } from '../sync/transport.js'
 
 /**
  * The tenants of the person signed in, and the switch between them without
@@ -162,8 +163,22 @@ function OwnTenant({
   )
 }
 
-/** Said under the list when the session did not move. */
-const switchTrouble = 'Der Wechsel ging nicht. Ist der Server erreichbar?'
+/**
+ * Said under the list when the session did not move: the sentence of a server
+ * that is busy and asks to try again, and otherwise whether it can be reached.
+ * A 503 without a sentence, or with an empty one, comes from the web server in
+ * front of one that cannot.
+ */
+export function whyNotSwitched(error: unknown): string {
+  const sentence =
+    error instanceof RequestRefused && error.status === 503
+      ? (error.body as { message?: unknown } | null)?.message
+      : null
+
+  return typeof sentence === 'string' && sentence.trim() !== ''
+    ? sentence
+    : 'Der Wechsel ging nicht. Ist der Server erreichbar?'
+}
 
 /**
  * The tenant in the header, from 1024 pixels on, `business_popover()` of the
@@ -243,9 +258,9 @@ export function TenantMenu({ name }: { readonly name: string }) {
               busy={busy}
               onChoose={() => {
                 setBusy(true)
-                switchTenant(client, tenant.id).catch(() => {
+                switchTenant(client, tenant.id).catch((error: unknown) => {
                   setBusy(false)
-                  setTrouble(switchTrouble)
+                  setTrouble(whyNotSwitched(error))
                 })
               }}
             />
@@ -336,9 +351,9 @@ export function DrawerTenant({
               busy={busy}
               onChoose={() => {
                 setBusy(true)
-                switchTenant(client, tenant.id).catch(() => {
+                switchTenant(client, tenant.id).catch((error: unknown) => {
                   setBusy(false)
-                  setTrouble(switchTrouble)
+                  setTrouble(whyNotSwitched(error))
                 })
               }}
             />

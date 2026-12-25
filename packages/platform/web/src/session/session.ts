@@ -585,7 +585,8 @@ export async function chooseTenant(tenantId: TenantId, deviceId?: string): Promi
 export async function registerDevice(tenantId: TenantId, deviceId: string): Promise<void> {
   await request('/auth/tenant', {
     method: 'POST',
-    body: JSON.stringify({ tenantId, deviceId }),
+    // Not a choice: where the session has moved on in another tab, it stays there.
+    body: JSON.stringify({ tenantId, deviceId, stays: true }),
   })
 }
 

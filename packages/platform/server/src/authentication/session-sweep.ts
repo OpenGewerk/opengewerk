@@ -3,7 +3,13 @@ import { and, asc, eq, inArray, isNull, lte, notInArray, or, sql } from 'drizzle
 
 import type { Database } from '../database/database.js'
 import { everyTenant } from '../database/every-tenant.js'
+import { holdTenantWrites } from '../database/write-order.js'
 import { authSessions, memberships, tenantSessions } from '../schema.js'
+import { finishClosings, type NotedSession, notLeftToANote, sessionsNotedIn } from './closings.js'
+import { eachInTurn } from './each-in-turn.js'
+import { recordGonePasskeys } from './gone-passkeys.js'
+import { holdAccount } from './hold-account.js'
+import { finishRemovals } from './passkeys.js'
 import { beforeItsEnd, pastItsEnd } from './last-day.js'
 import { type RepeatingJob, startRepeating } from '../start/repeat.js'
 
@@ -78,7 +84,7 @@ export async function endStretchesOf(
   const endOf = (session: EndedSession) =>
     session.expiresAt !== undefined && session.expiresAt < now ? session.expiresAt : now
 
-  for (const [tenantId, all] of byTenant) {
+  const endIn = async (tenantId: TenantId, all: readonly EndedSession[]): Promise<void> => {
     // Whose access here ended, and when: midnight after the last day, in
     // Germany, as the day itself is counted (`last-day.ts`).
     const users = [...new Set(all.map((session) => session.userId))]
@@ -113,6 +119,8 @@ export async function endStretchesOf(
       closed += await database.forTenant({ tenantId, reason: 'membership.end' }, async (tx) => {
         let done = 0
 
+        await holdTenantWrites(tx)
+
         for (const session of withTheAccess) {
           const over = accessEnd.get(session.userId) ?? now
           const rows = await tx
@@ -139,7 +147,7 @@ export async function endStretchesOf(
     }
 
     if (ended.length === 0) {
-      continue
+      return
     }
 
     const expired = ended.every(
@@ -153,6 +161,8 @@ export async function endStretchesOf(
         ...(actor === undefined ? {} : { userId: actor }),
       },
       async (tx) => {
+        await holdTenantWrites(tx)
+
         for (const session of ended) {
           const end = endOf(session)
 
@@ -179,6 +189,15 @@ export async function endStretchesOf(
       },
     )
   }
+
+  // One whose log refuses keeps the work in no other open.
+  await eachInTurn(
+    [...byTenant].map(
+      ([tenantId, all]) =>
+        () =>
+          endIn(tenantId, all),
+    ),
+  )
 
   return closed
 }
@@ -357,8 +376,10 @@ const sweepBatch = 1000
  * stretches of work of exactly the rows that went are closed after, as
  * everywhere a session ends: a renewal that is being committed while the pass
  * runs keeps its row, and with it its stretch. A close that fails after the
- * delete leaves an orphan, which the same pass closes at its end. The run acts
- * for no person, like the other jobs in the background.
+ * delete leaves an orphan, which the same pass closes at its end. Neither that
+ * nor an account that cannot be taken ends the rounds: it throws the first
+ * failure once everybody else had their turn. The run acts for no person, like
+ * the other jobs in the background.
  */
 export async function sweepExpiredSessions(
   database: Database,
@@ -366,10 +387,11 @@ export async function sweepExpiredSessions(
   batch: number = sweepBatch,
 ): Promise<number> {
   let gone = 0
-  let failed = false
-  let failure: unknown
-  // The rows of a round that went and whose stretches are not closed yet.
-  let pending: readonly EndedSession[] = []
+  const failures: unknown[] = []
+  // The rows that went and whose stretches could not be closed.
+  const pending: EndedSession[] = []
+  // Whose sessions could not be taken, for the rounds after to leave out.
+  const stuck: string[] = []
 
   // The accesses past their last day first: a session still alive when its
   // access ended ends with the access, at the end of that day, and not when
@@ -386,15 +408,10 @@ export async function sweepExpiredSessions(
 
     held = lastDays.held
     gone += lastDays.removed
-
-    if (lastDays.held.length > 0) {
-      failed = true
-      failure = lastDays.failure
-    }
+    failures.push(...lastDays.failures)
   } catch (error) {
     unsettled = true
-    failed = true
-    failure = error
+    failures.push(error)
   }
 
   const settled =
@@ -415,7 +432,13 @@ export async function sweepExpiredSessions(
             expiresAt: authSessions.expiresAt,
           })
           .from(authSessions)
-          .where(and(lte(authSessions.expiresAt, now), settled))
+          .where(
+            and(
+              lte(authSessions.expiresAt, now),
+              settled,
+              stuck.length === 0 ? undefined : notInArray(authSessions.userId, stuck),
+            ),
+          )
           .orderBy(asc(authSessions.expiresAt), asc(authSessions.id))
           .limit(batch),
       )
@@ -424,49 +447,70 @@ export async function sweepExpiredSessions(
         break
       }
 
-      const deleted = await database.forInstance((tx) =>
-        tx
-          .delete(authSessions)
-          .where(
-            and(
-              inArray(
-                authSessions.id,
-                expired.map((session) => session.id),
-              ),
-              lte(authSessions.expiresAt, now),
-              settled,
-            ),
-          )
-          .returning({
-            id: authSessions.id,
-            userId: authSessions.userId,
-            tenantId: authSessions.activeTenantId,
-            expiresAt: authSessions.expiresAt,
-          }),
-      )
+      // One account after the other: a session that is held at this moment
+      // keeps nobody else's new password waiting (CodeRabbit on #1396). Their
+      // stretches close once all of them had their turn: neither an account
+      // that cannot be taken nor a tenant whose log refuses keeps the session
+      // of somebody else (the review).
+      const deleted: EndedSession[] = []
+      const take = async (userId: string, sessions: typeof expired) => {
+        const rows = await database.forInstance(async (tx) => {
+          await holdAccount(tx, userId)
 
-      pending = deleted
-      await endStretchesOf(database, deleted, { now })
-      pending = []
+          return tx
+            .delete(authSessions)
+            .where(
+              and(
+                inArray(
+                  authSessions.id,
+                  sessions.map((session) => session.id),
+                ),
+                lte(authSessions.expiresAt, now),
+                settled,
+              ),
+            )
+            .returning({
+              id: authSessions.id,
+              userId: authSessions.userId,
+              tenantId: authSessions.activeTenantId,
+              expiresAt: authSessions.expiresAt,
+            })
+        })
+
+        deleted.push(...rows)
+      }
+
+      for (const [userId, sessions] of byAccount(expired)) {
+        try {
+          await take(userId, sessions)
+        } catch (error) {
+          stuck.push(userId)
+          failures.push(error)
+        }
+      }
 
       gone += deleted.length
 
+      try {
+        await endStretchesOf(database, deleted, { now })
+      } catch (error) {
+        pending.push(...deleted)
+        failures.push(error)
+      }
+
       // A short round was the last. A full one goes on even when it took
-      // nothing: a row it left was renewed meanwhile and has left the
-      // selection, which counts against the same moment, so the next round
-      // reads others and the rounds end.
+      // nothing: a row it left was renewed meanwhile, or is of an account left
+      // out from here on, and has left the selection, which counts against the
+      // same moment, so the next round reads others and the rounds end.
       if (expired.length < batch) {
         break
       }
     }
   } catch (error) {
-    if (!failed) {
-      failed = true
-      failure = error
-    }
+    failures.push(error)
   }
 
-  // A round that failed after its rows went tries their stretches once more,
+  // The stretches that could not be closed after their rows went, once more,
   // with the time each ran out, which only this pass still knows. What is
   // left after that goes with the orphans, at the time they are closed.
   if (pending.length > 0) {
@@ -480,14 +524,11 @@ export async function sweepExpiredSessions(
   try {
     await endOrphanedStretches(database, batch)
   } catch (error) {
-    if (!failed) {
-      failed = true
-      failure = error
-    }
+    failures.push(error)
   }
 
-  if (failed) {
-    throw failure
+  if (failures.length > 0) {
+    throw failures[0]
   }
 
   return gone
@@ -536,34 +577,34 @@ export async function endPastLastDays(
 
   let closed = 0
   const held: TenantId[] = []
-  let failure: unknown
-  const tally = { removed: 0 }
+  const tally: Tally = { removed: 0, failures: [] }
 
   for (const tenantId of await everyTenant(database)) {
     try {
       closed += await endPastLastDaysIn(database, tenantId, batch, tally)
     } catch (error) {
-      if (held.length === 0) {
-        failure = error
-      }
-
+      tally.failures.push(error)
       held.push(tenantId)
     }
   }
 
-  const { removed } = tally
-
-  return held.length === 0 ? { closed, held, removed } : { closed, held, removed, failure }
+  return { closed, held, ...tally }
 }
 
-/** What a pass over the last days did, and the tenants it could not finish. */
+/** What the rounds over the last days count as they go, also in one that fails. */
+interface Tally {
+  removed: number
+  readonly failures: unknown[]
+}
+
+/** What a pass over the last days did, and the tenants whose work it could not close. */
 export interface LastDaysPass {
   readonly closed: number
   readonly held: readonly TenantId[]
   /** The sessions it took out, of every tenant, also of one it could not finish. */
   readonly removed: number
-  /** The first failure, where a tenant failed. */
-  readonly failure?: unknown
+  /** Of these tenants, and of sessions that could not be taken after the close. */
+  readonly failures: readonly unknown[]
 }
 
 /**
@@ -646,13 +687,15 @@ async function endPastLastDayOnce(
   const over = new Date(membership.endedAt)
   // Held while read, so that a renewal being written is waited for and its
   // expiry is the one read, not the one it replaces (#1047).
-  const sessions = await database.forInstance((tx) =>
-    tx
+  const sessions = await database.forInstance(async (tx) => {
+    await holdAccount(tx, userId)
+
+    return tx
       .select({ id: authSessions.id, expiresAt: authSessions.expiresAt })
       .from(authSessions)
       .where(and(eq(authSessions.userId, userId), eq(authSessions.activeTenantId, tenantId)))
-      .for('share'),
-  )
+      .for('share')
+  })
   // Those that ran out before the access ended, first, when they ran out.
   const ranOut = await endStretchesOf(
     database,
@@ -660,6 +703,8 @@ async function endPastLastDayOnce(
       .filter((session) => session.expiresAt <= over)
       .map((session) => ({ id: session.id, userId, tenantId, expiresAt: session.expiresAt })),
   )
+  // Those that ended before the access did and are still to be closed.
+  const noted = await sessionsNotedIn(database, tenantId)
   const withTheAccess = await database.forTenant(
     { tenantId, reason: 'membership.end' },
     async (tx) => {
@@ -675,6 +720,8 @@ async function endPastLastDayOnce(
         return null
       }
 
+      await holdTenantWrites(tx)
+
       // Never before the stretch began, and in pieces (`inPieces`).
       return inPieces(
         batch,
@@ -687,6 +734,7 @@ async function endPastLastDayOnce(
                 eq(tenantSessions.tenantId, tenantId),
                 eq(tenantSessions.userId, userId),
                 isNull(tenantSessions.endedAt),
+                notLeftToANote(noted),
               ),
             )
             .orderBy(tenantSessions.startedAt, tenantSessions.id)
@@ -711,7 +759,7 @@ async function endPastLastDaysIn(
   database: Database,
   tenantId: TenantId,
   batch: number,
-  tally: { removed: number },
+  tally: Tally,
 ): Promise<number> {
   let closed = 0
 
@@ -764,7 +812,7 @@ async function endPastLastDaysOfRound(
   tenantId: TenantId,
   round: readonly string[],
   batch: number,
-  tally: { removed: number },
+  tally: Tally,
 ): Promise<number> {
   const ended = await database.forTenant({ tenantId }, (tx) =>
     tx
@@ -783,43 +831,69 @@ async function endPastLastDaysOfRound(
     return 0
   }
 
+  // The sessions working there, each with whether it ran out before its access
+  // ended: midnight after the last day, in Germany, as the day itself is
+  // counted (`last-day.ts`).
+  const sessions: { id: string; userId: string; expiresAt: Date | string; ranOut: boolean }[] = []
+  const read: typeof ended = []
+
+  for (const person of ended) {
+    const { userId, lastDay } = person
+
+    try {
+      const working = await database.forInstance(async (instance) => {
+        await holdAccount(instance, userId)
+
+        const { rows } = await instance.execute<{
+          id: string
+          expires_at: Date | string
+          ran_out: boolean
+        }>(sql`
+          select s.id, s.expires_at,
+                 s.expires_at <= ((${lastDay}::date + 1)::timestamp at time zone 'Europe/Berlin')
+                   as ran_out
+            from ${authSessions} s
+           where s.user_id = ${userId} and s.active_tenant_id = ${tenantId}
+             for share of s`)
+
+        return rows
+      })
+
+      for (const row of working) {
+        sessions.push({ id: row.id, userId, expiresAt: row.expires_at, ranOut: row.ran_out })
+      }
+
+      read.push(person)
+    } catch (error) {
+      // Theirs stay as they are, and the others go on (CodeRabbit on #1396).
+      tally.failures.push(error)
+    }
+  }
+
+  if (read.length === 0) {
+    return 0
+  }
+
   const lastDays = sql.join(
-    ended.map((row) => sql`(${row.userId}, ${row.lastDay}::date)`),
+    read.map((row) => sql`(${row.userId}, ${row.lastDay}::date)`),
     sql`, `,
   )
-  // The end of the last day is midnight after it, in Germany, as the day
-  // itself is counted (`last-day.ts`).
-  const accessEnded = sql`((m.last_day + 1)::timestamp at time zone 'Europe/Berlin')`
 
-  // The sessions working there, each with whether it ran out before its
-  // access ended.
-  const sessions = await database.forInstance(async (instance) => {
-    const { rows } = await instance.execute<{
-      id: string
-      user_id: string
-      expires_at: Date | string
-      ran_out: boolean
-    }>(sql`
-      select s.id, s.user_id, s.expires_at, s.expires_at <= ${accessEnded} as ran_out
-        from ${authSessions} s
-        join (values ${lastDays}) as m(user_id, last_day) on s.user_id = m.user_id
-       where s.active_tenant_id = ${tenantId}
-         for share of s`)
-
-    return rows
-  })
+  // Those that ended before the access did and are still to be closed: when,
+  // and why, their note says (`closings.ts`).
+  const noted = await sessionsNotedIn(database, tenantId)
 
   // Those end when they ran out, under the reason of the expiry, in a
   // transaction of their own, since the reason is the transaction's.
   const ranOutClosed = await endStretchesOf(
     database,
     sessions
-      .filter((session) => session.ran_out)
+      .filter((session) => session.ranOut)
       .map((session) => ({
         id: session.id,
-        userId: session.user_id,
+        userId: session.userId,
         tenantId,
-        expiresAt: new Date(session.expires_at),
+        expiresAt: new Date(session.expiresAt),
       })),
   )
 
@@ -847,6 +921,8 @@ async function endPastLastDaysOfRound(
 
       const users = still.map((row) => row.userId)
 
+      await holdTenantWrites(tx)
+
       // The others with the access, never before the stretch began, the
       // membership asked again in each piece. The stretches of the sessions
       // that ran out are closed and committed by now, so `endedAt` keeps them
@@ -862,6 +938,7 @@ async function endPastLastDaysOfRound(
                 eq(tenantSessions.tenantId, tenantId),
                 inArray(tenantSessions.userId, users),
                 isNull(tenantSessions.endedAt),
+                notLeftToANote(noted),
                 sql`exists (
                   select 1 from ${memberships}
                    where ${memberships.tenantId} = ${tenantSessions.tenantId}
@@ -895,22 +972,24 @@ async function endPastLastDaysOfRound(
   // bounded, their sessions are not, and a statement takes at most 65,535
   // values.
   const closedFor = new Set(users)
-  const going = sessions.filter((session) => closedFor.has(session.user_id))
+  const going = sessions.filter((session) => closedFor.has(session.userId))
 
-  if (going.length > 0) {
+  const take = async (userId: string, theirs: readonly { readonly id: string }[]) => {
     // Counted once the deletes are committed: a later one that fails takes
-    // the earlier ones back with it.
+    // the earlier ones of the account back with it.
     tally.removed += await database.forInstance(async (instance) => {
       let taken = 0
 
-      for (let at = 0; at < going.length; at += batch) {
+      await holdAccount(instance, userId)
+
+      for (let at = 0; at < theirs.length; at += batch) {
         const rows = await instance
           .delete(authSessions)
           .where(
             and(
               inArray(
                 authSessions.id,
-                going.slice(at, at + batch).map((session) => session.id),
+                theirs.slice(at, at + batch).map((session) => session.id),
               ),
               eq(authSessions.activeTenantId, tenantId),
             ),
@@ -922,6 +1001,17 @@ async function endPastLastDaysOfRound(
 
       return taken
     })
+  }
+
+  // One that cannot be taken stays for the next pass, its work closed. It
+  // keeps neither the next account nor the sessions of the tenant that ran
+  // out, for which this only has to have closed (the review).
+  for (const [userId, theirs] of byAccount(going)) {
+    try {
+      await take(userId, theirs)
+    } catch (error) {
+      tally.failures.push(error)
+    }
   }
 
   return stretches + ranOutClosed
@@ -955,6 +1045,25 @@ async function inPieces(
   }
 }
 
+/** Sessions by the account they are of, in the order they came. */
+function byAccount<Session extends { readonly userId: string }>(
+  sessions: readonly Session[],
+): ReadonlyMap<string, Session[]> {
+  const accounts = new Map<string, Session[]>()
+
+  for (const session of sessions) {
+    const theirs = accounts.get(session.userId)
+
+    if (theirs) {
+      theirs.push(session)
+    } else {
+      accounts.set(session.userId, [session])
+    }
+  }
+
+  return accounts
+}
+
 type TenantSessionId = (typeof tenantSessions.$inferSelect)['id']
 
 /** A size for the pieces, before anything is opened: one below 1 would never end. */
@@ -983,7 +1092,7 @@ export async function endOrphanedStretches(
 
   let closed = 0
 
-  for (const tenantId of await everyTenant(database)) {
+  const closeIn = async (tenantId: TenantId): Promise<void> => {
     const open = await database.forTenant({ tenantId }, (tx) =>
       tx
         .selectDistinct({ sessionId: tenantSessions.sessionId })
@@ -1017,6 +1126,8 @@ export async function endOrphanedStretches(
           .where(inArray(authSessions.id, ids)),
       )
       const living = new Map(alive.map((row) => [row.id, row.tenantId]))
+      // When some of these ended, and why, a note says (`closings.ts`).
+      const noted = await sessionsNotedIn(database, tenantId)
       // Gone, or working in another tenant since a switch whose close of the
       // stretch here failed (opengewerk#1030): the work of this stretch ended
       // either way. One that chose this tenant again works on in it.
@@ -1044,11 +1155,15 @@ export async function endOrphanedStretches(
             tenantId,
             reason,
             closing.slice(piece, piece + batch).map((stretch) => stretch.id),
+            noted,
           )
         }
       }
     }
   }
+
+  // One whose log refuses keeps the work in no other open.
+  await eachInTurn((await everyTenant(database)).map((tenantId) => () => closeIn(tenantId)))
 
   return closed
 }
@@ -1059,9 +1174,12 @@ async function closeOrphans(
   tenantId: TenantId,
   reason: string,
   ids: readonly (typeof tenantSessions.$inferSelect)['id'][],
+  noted: readonly NotedSession[],
 ): Promise<number> {
-  const ended = await database.forTenant({ tenantId, reason }, (tx) =>
-    tx
+  const ended = await database.forTenant({ tenantId, reason }, async (tx) => {
+    await holdTenantWrites(tx)
+
+    return tx
       .update(tenantSessions)
       .set({ endedAt: sql`clock_timestamp()` })
       .where(
@@ -1069,6 +1187,7 @@ async function closeOrphans(
           eq(tenantSessions.tenantId, tenantId),
           inArray(tenantSessions.id, [...ids]),
           isNull(tenantSessions.endedAt),
+          notLeftToANote(noted),
           // Not the stretches of an access past its last day: those end
           // at the end of that day and for that reason (`endPastLastDays`),
           // also after a pass that failed to close them, and one whose
@@ -1080,10 +1199,28 @@ async function closeOrphans(
                      and ${pastItsEnd()})`,
         ),
       )
-      .returning({ id: tenantSessions.id }),
-  )
+      .returning({ id: tenantSessions.id })
+  })
 
   return ended.length
+}
+
+/**
+ * One pass of the job below: the sessions, and with them the passkeys whose end
+ * did not reach the log of a tenant (opengewerk#1377). First the stretches with
+ * a note of when they ended and why; the sweep of the sessions leaves those it
+ * could not close to that note (`notLeftToANote`). Of the passkeys first those
+ * with a note of who deleted them, then those a tenant still has on record
+ * although they are gone, under the reason of a passkey removed, since who it
+ * was, and how, is not known any more.
+ */
+export async function sweepSignIns(database: Database): Promise<void> {
+  await eachInTurn([
+    () => finishClosings(database),
+    () => sweepExpiredSessions(database),
+    () => finishRemovals(database),
+    async () => recordGonePasskeys(database, await everyTenant(database), 'passkey.remove'),
+  ])
 }
 
 /**
@@ -1099,11 +1236,11 @@ export function startSessionSweep(
   complain?: (line: string, error: unknown) => void,
 ): RepeatingJob {
   return startRepeating({
-    run: () => sweepExpiredSessions(database),
+    run: () => sweepSignIns(database),
     intervalMs: 60 * 60 * 1000,
     firstAfterMs: 10 * 60 * 1000,
     failure:
-      'Das Aufräumen abgelaufener Sitzungen ist gescheitert, der nächste Lauf kommt in einer Stunde.',
+      'Das Aufräumen der Anmeldungen (abgelaufene Sitzungen, gelöschte Passkeys) ist gescheitert, der nächste Lauf kommt in einer Stunde.',
     ...(complain === undefined ? {} : { complain }),
   })
 }

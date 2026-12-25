@@ -1,6 +1,11 @@
 import { businessNameMaxLength, businessNameProblem, type TenantId } from '@opengewerk/domain'
 import { Button, Field, Panel } from '@opengewerk/platform-web'
-import { SettingsText, switchTenant, useTenants } from '@opengewerk/platform-web/office'
+import {
+  SettingsText,
+  switchTenant,
+  useTenants,
+  whyNotSwitched,
+} from '@opengewerk/platform-web/office'
 import { rolesInWords } from '@opengewerk/platform-web/session'
 import { RequestRefused, useSync } from '@opengewerk/platform-web/sync'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
@@ -48,9 +53,9 @@ export function BusinessesPanel() {
   function switchTo(tenantId: TenantId) {
     setTrouble(null)
     setSwitching(tenantId)
-    switchTenant(client, tenantId).catch(() => {
+    switchTenant(client, tenantId).catch((error: unknown) => {
       setSwitching(null)
-      setTrouble('Der Wechsel ging nicht. Ist der Server erreichbar?')
+      setTrouble(whyNotSwitched(error))
     })
   }
 

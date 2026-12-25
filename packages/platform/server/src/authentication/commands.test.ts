@@ -23,6 +23,7 @@ import {
   probeInstance,
   probeOrigin,
   probewerk,
+  whileHeld,
 } from './probe-application.js'
 
 /**
@@ -34,6 +35,7 @@ import {
  */
 
 const north = { id: newId<'tenant'>(), name: 'Mandant Nord' }
+const south = { id: newId<'tenant'>(), name: 'Mandant Süd' }
 const first = 'das-erste-lange-passwort'
 const second = 'das-zweite-lange-passwort'
 
@@ -92,7 +94,7 @@ beforeAll(async () => {
   foundation = await probeFoundation()
   admin = await foundation.kit.connect()
   await foundation.empty()
-  await foundation.tenants(admin, [north])
+  await foundation.tenants(admin, [north, south])
 
   environment = {
     DATABASE_URL: foundation.kit.applicationDatabaseUrl(),
@@ -302,6 +304,53 @@ describe('taking a second factor away from the command line', () => {
       'app-weg@example.de hat keinen zweiten Faktor, es gab nichts zurückzusetzen.',
     ])
   })
+
+  /** Its connection goes with it, and with that whatever is still to be written. */
+  it('ends only once the work of those sessions is closed in every log', async () => {
+    await said(adding, [north.id, 'arbeitet-noch@example.de', 'Arno Arbeitet', 'member'], first)
+
+    const { rows } = await admin.query<{ id: string }>(
+      `update auth_users set two_factor_enabled = true where email = 'arbeitet-noch@example.de'
+       returning id`,
+    )
+    const userId = rows[0]?.id ?? ''
+
+    await admin.query(
+      `insert into memberships (tenant_id, user_id, roles) values ($1, $2, '{member}')`,
+      [south.id, userId],
+    )
+    for (const tenant of [north, south]) {
+      await admin.query(
+        `insert into auth_sessions (credential_generation, id, token, user_id, active_tenant_id,
+                                    expires_at, created_at, updated_at)
+         values (0, $1, $1, $2, $3, now() + interval '1 hour', now(), now())`,
+        [`arno-${tenant.id}`, userId, tenant.id],
+      )
+      await admin.query(
+        `insert into tenant_sessions (id, tenant_id, user_id, session_id, sign_in_method)
+         values ($1, $2, $3, $4, 'password')`,
+        [newId<'tenant-session'>(), tenant.id, userId, `arno-${tenant.id}`],
+      )
+    }
+
+    await whileHeld(admin, 'update', 'tenant_sessions', async (release) => {
+      const running = said(takingAway, ['arbeitet-noch@example.de'])
+
+      // Longer than a person would wait for the answer.
+      await new Promise((resolve) => setTimeout(resolve, 6_000))
+      await release()
+      await running
+    })
+
+    const { rows: closed } = await admin.query<{ reason: string }>(
+      `select a.reason from tenant_sessions t join audit_entries a
+           on a.table_name = 'tenant_sessions' and a.record_id = t.id and a.field = 'ended_at'
+        where t.user_id = $1`,
+      [userId],
+    )
+
+    expect(closed).toEqual([{ reason: 'second-factor.reset' }, { reason: 'second-factor.reset' }])
+  }, 20_000)
 })
 
 describe('a command that stops', () => {

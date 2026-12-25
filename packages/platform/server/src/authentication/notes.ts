@@ -1,0 +1,85 @@
+import { eq, like, sql } from 'drizzle-orm'
+
+import type { Database, TenantTransaction } from '../database/database.js'
+import { authVerifications } from '../schema.js'
+
+/**
+ * What a change leaves to be done once it is through and answered
+ * (opengewerk#1377): written in the transaction of the change, so that it is
+ * known also where the server stops right after, and taken away once it is
+ * done. The hourly pass over the sessions does what is left (`sweepSignIns`).
+ */
+export interface Note<Value> {
+  readonly key: string
+  readonly value: Value
+  /** When the change was, by the clock of the database. */
+  readonly at: Date
+}
+
+/** Leaves a note with what else waits on the instance, in the transaction of the change. */
+export async function leaveNote(
+  tx: TenantTransaction,
+  { key, value, at }: Note<unknown>,
+): Promise<void> {
+  await tx.insert(authVerifications).values({
+    id: key,
+    identifier: key,
+    value: JSON.stringify(value),
+    // Nothing it waits for has an end, and the library clears away what ran out.
+    expiresAt: sql`now() + interval '10 years'`,
+    createdAt: at,
+  })
+}
+
+const noted = {
+  key: authVerifications.id,
+  value: authVerifications.value,
+  at: authVerifications.createdAt,
+}
+
+/** The note under this key, or null where nothing is left to be done. */
+export async function noteUnder<Value>(
+  database: Database,
+  key: string,
+  userId: string,
+): Promise<Note<Value> | null> {
+  const [note] = await database.forInstance(
+    (tx) => tx.select(noted).from(authVerifications).where(eq(authVerifications.id, key)),
+    userId,
+  )
+
+  return note ? { ...note, value: JSON.parse(note.value) as Value } : null
+}
+
+/** Every note whose key begins like this, for the hourly pass. */
+export async function notesOf<Value>(
+  database: Database,
+  prefix: string,
+): Promise<readonly Note<Value>[]> {
+  return database.forInstance((tx) => notesIn<Value>(tx, prefix))
+}
+
+/** `notesOf` in a transaction under way, while it is outside of any tenant. */
+export async function notesIn<Value>(
+  tx: TenantTransaction,
+  prefix: string,
+): Promise<readonly Note<Value>[]> {
+  const notes = await tx
+    .select(noted)
+    .from(authVerifications)
+    .where(like(authVerifications.id, `${prefix}%`))
+
+  return notes.map((note) => ({ ...note, value: JSON.parse(note.value) as Value }))
+}
+
+/** Takes a note away, once what it says is done. */
+export async function takeNoteAway(
+  database: Database,
+  key: string,
+  userId?: string,
+): Promise<void> {
+  await database.forInstance(
+    (tx) => tx.delete(authVerifications).where(eq(authVerifications.id, key)),
+    userId,
+  )
+}

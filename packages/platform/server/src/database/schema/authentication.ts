@@ -188,7 +188,12 @@ export const authAccounts = pgTable(
   () => [outsideAnyTenant()],
 )
 
-/** Short lived one time values: address confirmation, a pending second factor. */
+/**
+ * Short lived one time values: address confirmation, a pending second factor,
+ * and what a change leaves to be done after its answer (`notes.ts`): that a
+ * passkey is gone and its tenants are still to be told (`removalNote`), and
+ * the stretches of work that ended and are still to be closed (`closings.ts`).
+ */
 export const authVerifications = pgTable(
   'auth_verifications',
   {
