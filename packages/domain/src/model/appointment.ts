@@ -213,12 +213,13 @@ function untilDay(value: string): IsoDate | null {
   const last = `${year}-${month}-${date}`
   const at = new Date(`${last}T${hour}:${minute}:${second}Z`)
 
-  // The day is asked first: a 30 February would roll on into March.
-  if (!isCalendarDay(last) || Number.isNaN(at.getTime())) {
+  // A 30 February would roll on into March.
+  if (Number.isNaN(at.getTime()) || at.toISOString().slice(0, 10) !== last) {
     return null
   }
 
-  // In Germany the last evening of the year 9999 is a day of the year after.
+  // Which years there are is asked of the day in Germany: the last evening of
+  // the year 9999 is a day of the year after, that of 999 one of the year 1000.
   const own = berlinWall(at).day
 
   return isCalendarDay(own) ? own : null

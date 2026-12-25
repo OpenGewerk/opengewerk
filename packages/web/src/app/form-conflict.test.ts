@@ -8,6 +8,7 @@ import {
   type SyncConflict,
 } from '@opengewerk/domain'
 import type { SyncClient } from '@opengewerk/platform-web/sync'
+import { moment } from '@opengewerk/platform-web/format'
 import { describe, expect, it } from 'vitest'
 
 import { protocolAnswers, reportAnswers } from './form-conflict.js'
@@ -161,7 +162,7 @@ describe('the answers of a protocol on the card of a conflict', () => {
         ['Mängel', 'nicht angegeben', 'nicht angegeben', 'Klemme lose'],
         [
           'Unterschrift des Prüfers',
-          expect.stringMatching(/^Mara Lindner, 03\.10\.2026.*14:30/),
+          `Mara Lindner, ${moment(signature.signedAt)}`,
           'nicht angegeben',
           'nicht angegeben',
         ],

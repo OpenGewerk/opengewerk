@@ -241,6 +241,41 @@ describe('the change log', () => {
     }
   })
 
+  it('goes on with the day before while another is typed, and gives no table by it', async () => {
+    signedInWith('audit.read', 'membership.read')
+    windowOf(1280)
+    serverSays('/audit/changes?until=2026-10-01', aPage([aChange()]))
+    render(inQueries(<AuditLogScreen />))
+    await screen.findByRole('table', { name: 'Änderungen' })
+
+    const asked = () => calls.filter((path) => path.startsWith('/audit/changes'))
+    const takesAway = () =>
+      !screen.getByRole<HTMLButtonElement>('button', { name: /Als Tabelle/ }).disabled
+    const type = (value: string) => {
+      fireEvent.change(screen.getByLabelText('Bis'), { target: { value } })
+    }
+
+    type('2026-10-01')
+    await waitFor(() => {
+      expect(asked().at(-1)).toBe('/audit/changes?until=2026-10-01')
+    })
+    expect(takesAway()).toBe(true)
+
+    const before = asked().length
+
+    type('0202-10-01')
+    expect(takesAway()).toBe(false)
+    expect(await screen.findByRole('table', { name: 'Änderungen' })).toBeTruthy()
+    expect(asked()).toHaveLength(before)
+
+    // Emptied, it narrows nothing any more.
+    type('')
+    expect(takesAway()).toBe(true)
+    await waitFor(() => {
+      expect(asked().slice(before)).toEqual(['/audit/changes'])
+    })
+  })
+
   it('is offered as a table, at the address of what it is narrowed to', async () => {
     expect(
       auditTablePath({

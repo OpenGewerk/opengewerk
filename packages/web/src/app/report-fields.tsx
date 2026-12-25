@@ -139,7 +139,7 @@ export function ReportFieldsForm({ report }: { readonly report: RecordState }) {
   const saved = formValuesText(theirs)
   const [draft, setDraft] = useState<FormValues>(theirs)
   const [base, setBase] = useState(saved)
-  const [told, setTold] = useState<readonly string[]>([])
+  const [told, setTold] = useState<ReadonlyMap<string, string>>(new Map())
   const [trouble, setTrouble] = useState<string | null>(null)
 
   // The fields travel as one text. Saved the way they stood when the screen
@@ -152,7 +152,10 @@ export function ReportFieldsForm({ report }: { readonly report: RecordState }) {
     setDraft(values)
 
     if (clashes.length > 0) {
-      setTold(clashes.map((clash) => clashText(clash, [])))
+      // Beside what was told of other fields: that is not saved either.
+      setTold(
+        new Map([...told, ...clashes.map((clash) => [clash.key, clashText(clash, [])] as const)]),
+      )
     }
   }
 
@@ -213,7 +216,7 @@ export function ReportFieldsForm({ report }: { readonly report: RecordState }) {
 
               // What was told was about what is saved by now.
               if (formValuesText(draft) === saved) {
-                setTold([])
+                setTold(new Map())
               }
 
               if (value === undefined) {
@@ -230,9 +233,9 @@ export function ReportFieldsForm({ report }: { readonly report: RecordState }) {
             }}
           />
         ))}
-        {told.length > 0 ? (
+        {told.size > 0 ? (
           <p role="status" className="text-[16px]">
-            {`Inzwischen war anders eingetragen: ${told.join('; ')}. Es gilt, was hier steht.`}
+            {`Inzwischen war anders eingetragen: ${[...told.values()].join('; ')}. Es gilt, was hier steht.`}
           </p>
         ) : null}
         {trouble ? (

@@ -251,7 +251,7 @@ describe('the fields of a report on site (#78)', () => {
   })
 
   /** A report open on site, and what comes in while somebody types. */
-  async function open(values: Record<string, unknown>) {
+  async function open(values: Record<string, unknown>, fieldsVersion = 1) {
     const report = {
       id: 'd-1',
       kind: 'field_report',
@@ -259,7 +259,7 @@ describe('the fields of a report on site (#78)', () => {
       customerId: 'c-1',
       jobId: 'j-1',
       documentDate: '2026-12-22',
-      fieldsVersion: 1,
+      fieldsVersion,
       fieldValues: JSON.stringify(values),
       createdBy: 'device',
     }
@@ -329,6 +329,34 @@ describe('the fields of a report on site (#78)', () => {
     await waitFor(() => {
       expect(kept()).toEqual({ field_2: 26_000 })
     })
+  })
+
+  it('go on saying it of one field where another follows (#1369)', async () => {
+    const remark: ReportField = { kind: 'text', key: 'field_3', label: 'Bemerkung' }
+
+    server.put('form_definitions', {
+      id: 'fd-2',
+      key: 'report',
+      definitionVersion: 2,
+      definition: JSON.stringify(reportDefinition(2, [distance, remark])),
+    })
+
+    const { user, comesIn } = await open({}, 2)
+    const said = () => screen.getByText(/^Inzwischen war anders eingetragen/).textContent
+
+    await user.type(screen.getByLabelText('Anfahrt in km'), '25')
+    await user.type(screen.getByLabelText('Bemerkung'), 'Tor klemmt')
+    await comesIn({ field_2: 31_000 })
+    await comesIn({ field_2: 31_000, field_3: 'Hund' })
+    expect(said()).toBe(
+      'Inzwischen war anders eingetragen: Anfahrt: 31 km; Bemerkung: Hund. Es gilt, was hier steht.',
+    )
+
+    // Entered anew there, a field is told once, with what stands there by now.
+    await comesIn({ field_2: 40_000, field_3: 'Hund' })
+    expect(said()).toBe(
+      'Inzwischen war anders eingetragen: Anfahrt: 40 km; Bemerkung: Hund. Es gilt, was hier steht.',
+    )
   })
 
   it('say what stood there where both entered the same one (#1369)', async () => {

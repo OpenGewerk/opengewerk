@@ -93,7 +93,8 @@ describe('the rule of a series', () => {
     expect(parseRule('FREQ=WEEKLY;UNTIL=20320229T225959Z')?.until).toBe('2032-02-29')
   })
 
-  it.each(['10000101', '10000101T120000Z'])(
+  // The last of them is the evening before in UTC, and the year 1000 in Germany.
+  it.each(['10000101', '10000101T120000Z', '09991231T231000Z'])(
     'understands the same day of an early year both ways, UNTIL=%s (#1363)',
     (until) => {
       expect(parseRule(`FREQ=WEEKLY;UNTIL=${until}`)?.until).toBe('1000-01-01')
