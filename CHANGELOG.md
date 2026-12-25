@@ -399,6 +399,10 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Geändert
 
+- Dependabot hebt die Schritte von `github/codeql-action` jetzt zusammen in einem Pull Request an. Warum: `init` und
+  `analyze` müssen dieselbe Fassung haben, sonst bricht die Analyse ab. In OpenGewerk/.github hatte Dependabot für jeden
+  der beiden Schritte einen eigenen Pull Request geöffnet, und beide blieben rot (OpenGewerk/.github#79,
+  OpenGewerk/.github#80).
 - Die Vorlagen für den Proxy (`docker/proxy/apache.conf`, `docker/proxy/nginx.conf`) lassen Kontoauszüge, E-Rechnungen und
   den Beleg zu einer Eingangsrechnung über 2 MB durch (#1385). Wer seinen Proxy nach einer der Vorlagen eingerichtet hat,
   übernimmt die Änderung von Hand: bei nginx den neuen Block, bei Apache die erste Bedingung. Sonst antwortet er auf

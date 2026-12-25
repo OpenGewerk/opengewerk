@@ -38,3 +38,15 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    # The steps of CodeQL refuse to work together in different versions, so one
+    # pull request moves all of them. One for each step stays red forever. A
+    # group covers one kind of update, so there is one for each kind.
+    groups:
+      codeql-action:
+        applies-to: version-updates
+        patterns:
+          - 'github/codeql-action*'
+      codeql-action-security:
+        applies-to: security-updates
+        patterns:
+          - 'github/codeql-action*'
