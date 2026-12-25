@@ -60,6 +60,7 @@ export function Confirm({
   const text = useId()
   const way = useRef<HTMLButtonElement>(null)
   const form = useContext(HeldFormContext)
+  const beside = form?.beside ?? null
 
   useEffect(() => {
     if (!open) {
@@ -79,7 +80,8 @@ export function Confirm({
     return () => {
       document.removeEventListener('keydown', onKey)
     }
-  }, [open, onCancel])
+    // Drawn anew where its place beside the form is there only now.
+  }, [open, onCancel, beside])
 
   if (!open) {
     return null
@@ -117,5 +119,5 @@ export function Confirm({
     </div>
   )
 
-  return form?.beside ? createPortal(card, form.beside) : card
+  return beside === null ? card : createPortal(card, beside)
 }

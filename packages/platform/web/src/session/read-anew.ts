@@ -1,4 +1,10 @@
-import { partialMatchKey, type Query, type QueryClient, type QueryKey } from '@tanstack/react-query'
+import {
+  notifyManager,
+  partialMatchKey,
+  type Query,
+  type QueryClient,
+  type QueryKey,
+} from '@tanstack/react-query'
 
 /**
  * Has what is asked under `own` read anew, and waits until it is. What the change
@@ -36,7 +42,8 @@ export async function readAnew(
   }
 
   await queries.cancelQueries({ queryKey: own })
-  await queries.invalidateQueries({ queryKey: own })
+  // Not waited for by itself: it would hold on to what nobody looks at any more.
+  void queries.invalidateQueries({ queryKey: own })
 
   if (waiting()) {
     await new Promise<void>((resolve) => {
@@ -48,4 +55,10 @@ export async function readAnew(
       })
     })
   }
+
+  // In line behind whoever looks, who is told what was read the same way: a form
+  // that opened before would show the old state once more.
+  await new Promise<void>((resolve) => {
+    notifyManager.schedule(resolve)
+  })
 }

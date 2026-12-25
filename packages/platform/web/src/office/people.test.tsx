@@ -513,6 +513,50 @@ describe('the own file under "Konto"', () => {
   })
 })
 
+describe('the details of a person', () => {
+  beforeEach(() => {
+    serverSays('GET', '/people/accounts', [])
+  })
+
+  it('send only what was changed, for the rest may be another one by now', async () => {
+    serverSays('PATCH', '/people/anna', {})
+    render(inQueries(<PersonScreen {...screenProps} personId="anna" mayWrite />))
+
+    const person = userEvent.setup()
+
+    await person.click(await screen.findByRole('button', { name: 'Bearbeiten' }))
+    // Renamed by somebody else while the dialog is open.
+    serverSays('GET', '/people/anna', { ...anna, name: 'Anna Weber-Ruiz' })
+    await act(() => queries.invalidateQueries())
+    expect(await screen.findByRole('heading', { name: 'Anna Weber-Ruiz' })).toBeTruthy()
+
+    const dialog = within(screen.getByRole('dialog'))
+
+    await person.clear(dialog.getByLabelText('Eintritt'))
+    await person.type(dialog.getByLabelText('Eintritt'), '2023-04-01')
+    await person.click(dialog.getByRole('button', { name: 'Speichern' }))
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).toBeNull()
+    })
+    expect(sent('PATCH', '/people/anna')).toEqual([{ joinedOn: '2023-04-01' }])
+  })
+
+  it('send nothing where nothing was changed', async () => {
+    render(inQueries(<PersonScreen {...screenProps} personId="anna" mayWrite />))
+
+    const person = userEvent.setup()
+
+    await person.click(await screen.findByRole('button', { name: 'Bearbeiten' }))
+    await person.click(
+      within(screen.getByRole('dialog')).getByRole('button', { name: 'Speichern' }),
+    )
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).toBeNull()
+    })
+    expect(sent('PATCH', '/people/anna')).toEqual([])
+  })
+})
+
 describe('a file that could not be read (opengewerk#1365)', () => {
   it.each([
     [404, 'Diese Akte gibt es nicht oder nicht mehr.'],

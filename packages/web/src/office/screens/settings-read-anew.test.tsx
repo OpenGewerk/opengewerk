@@ -243,8 +243,10 @@ const held = (element: Element | undefined) =>
   element === undefined ||
   element.closest('fieldset[disabled]') !== null ||
   element.hasAttribute('disabled') ||
-  element.getAttribute('aria-disabled') === 'true' ||
-  element.hasAttribute('readonly')
+  // Our button does nothing then; a field that only says so is still open.
+  (element.tagName === 'BUTTON'
+    ? element.getAttribute('aria-disabled') === 'true'
+    : element.hasAttribute('readonly'))
 const written = () => calls.filter((call) => call.method !== 'GET').length
 
 async function type(person: Person, form: Form, value: string) {
@@ -491,6 +493,36 @@ describe('a setting somebody else has changed since it was read', () => {
     for (const other of others) {
       expect(other).toMatchObject({ over: null })
     }
+  })
+
+  it.each([
+    ['is shown where its own answer got lost', 503, 2],
+    ['is not asked for where it was refused for itself', 400, 1],
+  ] as const)('%s', async (_, status, reads) => {
+    const [form] = forms
+
+    if (form === undefined) {
+      throw new Error('There is no form.')
+    }
+
+    const person = open(form.Screen)
+
+    await waitFor(() => {
+      expect(fieldOf(form)).toBeDefined()
+    })
+    await type(person, form, '30')
+    says('POST', form.path, { message: 'So nicht.' }, status)
+    says('GET', form.path, [theirs('invoice.payment_term_days', 30)])
+    await person.click(buttonOf(form))
+    expect(await screen.findByText('So nicht.')).toBeTruthy()
+    await waitFor(() => {
+      expect(queries.isFetching()).toBe(0)
+      expect(held(fieldOf(form))).toBe(false)
+    })
+    expect(calls.filter(({ method, path }) => method === 'GET' && path === form.path)).toHaveLength(
+      reads,
+    )
+    expect(screen.queryByText(/^30 Tage seit dem 22\.09\.2026/) !== null).toBe(reads === 2)
   })
 
   it.each([

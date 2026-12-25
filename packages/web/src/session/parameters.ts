@@ -1,6 +1,6 @@
 import type { IsoDate, TenantParameterKey } from '@opengewerk/domain'
 import { readAnew } from '@opengewerk/platform-web/session'
-import { request, RequestRefused } from '@opengewerk/platform-web/sync'
+import { isRefusedForGood, request, RequestRefused } from '@opengewerk/platform-web/sync'
 import type { QueryClient } from '@tanstack/react-query'
 
 /**
@@ -61,10 +61,11 @@ export function overSeen(seen: readonly ParameterPeriod[], setting: ParameterSet
 /**
  * Reads the settings anew where one was refused because somebody else had
  * changed it, so that the form shows what applies now before it goes out
- * again. Any other refusal leaves the form as it is.
+ * again. As well where no answer came: it does not say whether the setting was
+ * kept. Any other refusal leaves the form as it is.
  */
 export async function readWhereChanged(queries: QueryClient, error: unknown): Promise<void> {
-  if (error instanceof RequestRefused && error.status === 409) {
+  if (!isRefusedForGood(error) || (error instanceof RequestRefused && error.status === 409)) {
     await readAnew(queries, ['parameters'])
   }
 }

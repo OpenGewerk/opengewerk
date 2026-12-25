@@ -528,7 +528,8 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   und die Steuern.
   Eine Akte oder ein Lagerort heißt bei einem Aussetzer des Servers auch nicht mehr „Nicht gefunden“. Betrag, Prozentsatz
   und Nachtzeiten eines Notdienstzuschlags werden jetzt zusammen gespeichert: Brach das Speichern dazwischen ab, galten
-  Pauschale und Prozentsatz am selben Tag beide.
+  Pauschale und Prozentsatz am selben Tag beide. Wer eine Akte bearbeitet, schickt nur noch, was geändert wurde: Vorher
+  ging der Name mit hinaus, der beim Öffnen dastand, auch wenn ihn inzwischen jemand berichtigt hatte.
 - Eine Einstellung mit einem Tag, ab dem sie gilt, löst keinen Wert mehr ab, den die Seite nicht gezeigt hat (#1370).
   Hatten zwei Leute dasselbe Formular offen, ersetzte der zweite ohne Hinweis, was der erste gespeichert hatte. Jetzt
   weist der Server das ab, die Seite zeigt, was inzwischen gilt, und wer dabei bleibt, speichert noch einmal. Betroffen

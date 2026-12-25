@@ -910,6 +910,8 @@ function EditPersonDialog({
 }) {
   const queries = useQueryClient()
   const accounts = useQuery({ queryKey: [...peopleKey, 'accounts'], queryFn: freeAccounts })
+  // Only what was changed here goes out: the rest may be another one by now.
+  const [before] = useState(file)
   const [name, setName] = useState(file.name)
   const [userId, setUserId] = useState(file.userId ?? '')
   const [joinedOn, setJoinedOn] = useState(file.joinedOn ?? '')
@@ -930,13 +932,20 @@ function EditPersonDialog({
     event.preventDefault()
 
     try {
-      await changePerson(file.id, {
-        name,
-        userId: userId === '' ? null : userId,
-        joinedOn: joinedOn === '' ? null : joinedOn,
-        leftOn: leftOn === '' ? null : leftOn,
-      })
-      await queries.invalidateQueries({ queryKey: peopleKey })
+      const changed = {
+        ...(name === before.name ? {} : { name }),
+        ...(userId === (before.userId ?? '') ? {} : { userId: userId === '' ? null : userId }),
+        ...(joinedOn === (before.joinedOn ?? '')
+          ? {}
+          : { joinedOn: joinedOn === '' ? null : joinedOn }),
+        ...(leftOn === (before.leftOn ?? '') ? {} : { leftOn: leftOn === '' ? null : leftOn }),
+      }
+
+      if (Object.keys(changed).length > 0) {
+        await changePerson(file.id, changed)
+        await queries.invalidateQueries({ queryKey: peopleKey })
+      }
+
       onClose()
     } catch (error) {
       setProblem(problemOf(error))

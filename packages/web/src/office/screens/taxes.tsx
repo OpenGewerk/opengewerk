@@ -21,7 +21,7 @@ import {
 } from '@opengewerk/platform-web/office'
 import { readAnew } from '@opengewerk/platform-web/session'
 import { RequestRefused } from '@opengewerk/platform-web/sync'
-import { notifyManager, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { type ReactNode, useState } from 'react'
 
 import { useMay } from '../../app/queries.js'
@@ -547,10 +547,7 @@ function useSaving<Sent = void>(
     // Also where it was refused: somebody else changed what it goes by.
     onSettled: (_answer, error) => {
       void readAnew(queries, ['parameters']).then(() => {
-        // In line behind the queries, which tell the form what they read the same way.
-        notifyManager.schedule(() => {
-          onRead?.(error === null)
-        })
+        onRead?.(error === null)
       })
       void queries.invalidateQueries({ queryKey: vatReturnsKey })
     },

@@ -1,4 +1,4 @@
-import { QueryClient, QueryObserver } from '@tanstack/react-query'
+import { notifyManager, QueryClient, QueryObserver } from '@tanstack/react-query'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import { readAnew } from './read-anew.js'
@@ -151,6 +151,53 @@ describe('reading anew', () => {
     leave()
     await moment()
     expect(done.yes).toBe(true)
+  })
+
+  it('does not wait for the answer to what nobody looks at any more', async () => {
+    const done = { yes: false }
+    const watched = (year: string, late: boolean) => {
+      let asked = 0
+
+      return new QueryObserver(client, {
+        queryKey: [...key, year],
+        queryFn: () =>
+          (asked += 1) > 1 && late ? new Promise<string>(() => {}) : Promise.resolve(year),
+        retry: false,
+      }).subscribe(() => {})
+    }
+
+    client = new QueryClient()
+    watched('2026', false)
+
+    const leave = watched('2025', true)
+
+    await moment()
+    void readAnew(client, key).then(() => {
+      done.yes = true
+    })
+    await moment()
+    expect(client.getQueryState([...key, '2025'])?.fetchStatus).toBe('fetching')
+    expect(done.yes).toBe(false)
+    leave()
+    await moment()
+    expect(client.getQueryState([...key, '2025'])?.fetchStatus).toBe('fetching')
+    expect(done.yes).toBe(true)
+  })
+
+  it('is done once whoever looks has been told', async () => {
+    client = new QueryClient()
+
+    let count = 0
+    const told: unknown[] = []
+
+    new QueryObserver(client, {
+      queryKey: key,
+      queryFn: () => Promise.resolve((count += 1)),
+      // The way a screen hears of it: in line, not at once.
+    }).subscribe(notifyManager.batchCalls(({ data }) => told.push(data)))
+    await moment()
+    await readAnew(client, key)
+    expect(told.at(-1)).toBe(2)
   })
 
   it('does not wait for what is only kept, or not asked for', async () => {

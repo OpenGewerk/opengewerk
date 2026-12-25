@@ -22,36 +22,68 @@ function isLocked(element: HTMLElement): boolean {
   return element.closest(':disabled, fieldset[disabled]') !== null
 }
 
+/** What a control is called for a person: by its label, and a button by its text. */
+function nameOf(control: HTMLElement): string | null {
+  const labels = 'labels' in control ? (control as HTMLInputElement).labels : null
+
+  return control.getAttribute('aria-label') ?? labels?.[0]?.textContent ?? control.textContent
+}
+
+/**
+ * The way back to a field, also where its form was drawn anew with what was
+ * read: the same control goes by the same name there, at the same place among
+ * those that share it.
+ */
+function wayTo(field: HTMLElement): () => HTMLElement | null {
+  const name = nameOf(field)
+  const alike = () =>
+    [...document.querySelectorAll<HTMLElement>(field.tagName)].filter(
+      (each) => nameOf(each) === name,
+    )
+  const place = alike().indexOf(field)
+
+  return () => (field.isConnected ? field : (alike()[place] ?? null))
+}
+
 /**
  * Puts the focus back where it was, as soon as that takes one again: a form
- * that saves stays locked a moment longer than the notice stands. Not where
- * somebody is somewhere else by then. The answer stops the waiting.
+ * that saves stays locked a moment longer than the notice stands. Not once
+ * somebody has gone anywhere else, or clicked past it. The answer stops the
+ * waiting.
  */
-function giveBack(to: HTMLElement): (() => void) | undefined {
-  if (!isLocked(to)) {
-    to.focus()
+function giveBack(find: () => HTMLElement | null): (() => void) | undefined {
+  const to = find()
+
+  if (to === null || !isLocked(to)) {
+    to?.focus()
 
     return
   }
 
   const watching = new MutationObserver(() => {
-    if (document.activeElement !== document.body) {
-      watching.disconnect()
-    } else if (!isLocked(to)) {
-      watching.disconnect()
-      to.focus()
+    const now = find()
+
+    if (now !== null && !isLocked(now)) {
+      stop()
+      now.focus()
     }
   })
+  const stop = () => {
+    watching.disconnect()
+    document.removeEventListener('click', stop)
+    document.removeEventListener('focusin', stop)
+  }
 
   watching.observe(document.body, {
     attributes: true,
     attributeFilter: ['disabled'],
+    childList: true,
     subtree: true,
   })
+  document.addEventListener('click', stop)
+  document.addEventListener('focusin', stop)
 
-  return () => {
-    watching.disconnect()
-  }
+  return stop
 }
 
 /**
@@ -75,7 +107,7 @@ export function FromBefore({
   const [left, setLeft] = useState<Element | null>(null)
   // Who had the focus last, also where the browser has taken it since.
   const last = useRef<Element | null>(null)
-  const back = useRef<HTMLElement | null>(null)
+  const back = useRef<(() => HTMLElement | null) | null>(null)
   // Whether the focus was here last, in the notice or on its button.
   const waits = useRef(false)
 
@@ -140,9 +172,11 @@ export function FromBefore({
     if (failed) {
       const from = left === document.body ? last.current : left
 
-      back.current = from instanceof HTMLElement && from.isConnected ? from : null
+      const field = from instanceof HTMLElement && from.isConnected ? from : null
 
-      if (back.current !== null && isLocked(back.current)) {
+      back.current = field === null ? null : wayTo(field)
+
+      if (field !== null && isLocked(field)) {
         notice.current?.focus()
         waits.current = true
       }

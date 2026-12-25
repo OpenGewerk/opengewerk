@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Confirm } from '../components/confirm.js'
 import { readAnew } from '../session/read-anew.js'
 import { RequestRefused } from '../sync/transport.js'
-import { AsRead } from './from-before.js'
+import { AsRead, UntilRead } from './from-before.js'
 
 /**
  * A page of settings over what it asked for: a form that saves, and is held
@@ -50,7 +50,8 @@ function Form({ kept }: { readonly kept: string }) {
   )
 }
 
-function Page({ locked }: { readonly locked?: boolean }) {
+/** With `rebuilt`, the form is another one for every state, as that of the mail server is. */
+function Page({ locked, rebuilt }: { readonly locked?: boolean; readonly rebuilt?: boolean }) {
   const asked = useQuery({ queryKey: ['kept'], queryFn: () => answer() })
 
   return (
@@ -59,12 +60,12 @@ function Page({ locked }: { readonly locked?: boolean }) {
       otherwise="Der Wert kam nicht an."
       {...(locked === undefined ? {} : { locked })}
     >
-      {(kept) => <Form kept={kept} />}
+      {(kept) => <Form key={rebuilt ? kept : 'one'} kept={kept} />}
     </AsRead>
   )
 }
 
-function open(props: { readonly locked?: boolean } = {}) {
+function open(props: { readonly locked?: boolean; readonly rebuilt?: boolean } = {}) {
   render(
     <QueryClientProvider client={queries}>
       <Page {...props} />
@@ -127,6 +128,19 @@ describe('what there is to see of what a page asked for', () => {
     expect(screen.queryByText(sentence)).toBeNull()
     expect(field().value).toBe('eins und zwei')
     expect(field().closest('fieldset[disabled]')).toBeNull()
+  })
+
+  it('gives the way out the focus also where the question is open from the start', () => {
+    const leave = vi.fn()
+
+    render(
+      <UntilRead asked={{ isError: false }}>
+        <Confirm open title="Wert löschen?" confirm="Löschen" onConfirm={leave} onCancel={leave}>
+          Danach gibt es ihn nicht mehr.
+        </Confirm>
+      </UntilRead>,
+    )
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Abbrechen' }))
   })
 
   it('leaves the way out of a question that is open, and only that', async () => {
@@ -230,17 +244,20 @@ describe('the focus of a form that is held after it saved', () => {
   }
 
   /** Saved, and the state after it could not be read. The form stays busy until it is. */
-  const savedAndUnread = () =>
+  const savedAndUnread = (rebuilt = false) =>
     leftIn(async (person) => {
       // Out of the field, which is locked from here on.
       await person.keyboard('{Enter}')
-    })
+    }, rebuilt)
 
-  async function leftIn(unread: (person: ReturnType<typeof userEvent.setup>) => Promise<unknown>) {
+  async function leftIn(
+    unread: (person: ReturnType<typeof userEvent.setup>) => Promise<unknown>,
+    rebuilt = false,
+  ) {
     const person = userEvent.setup()
 
     asInABrowser()
-    open()
+    open({ rebuilt })
     await screen.findByLabelText('Wert')
     answer = failing
     await person.click(field())
@@ -261,6 +278,17 @@ describe('the focus of a form that is held after it saved', () => {
     await waitFor(() => {
       expect(screen.queryByText(sentence)).toBeNull()
     })
+    expect(document.activeElement).toBe(field())
+  })
+
+  it('goes to the same field of a form that was drawn anew with what was read', async () => {
+    const person = await savedAndUnread(true)
+    const before = field()
+
+    answer = () => Promise.resolve('drei')
+    await person.click(screen.getByRole('button', { name: 'Noch einmal laden' }))
+    expect(await screen.findByText('Es gilt drei.')).toBeTruthy()
+    expect(field()).not.toBe(before)
     expect(document.activeElement).toBe(field())
   })
 
@@ -320,7 +348,10 @@ describe('the focus of a form that is held after it saved', () => {
     expect(document.activeElement).toBe(document.body)
   })
 
-  it('does not go back once somebody is somewhere else', async () => {
+  it.each([
+    ['is somewhere else', false],
+    ['was, and clicked past everything since', true],
+  ])('does not go back once somebody %s', async (_, past) => {
     const person = await leftIn(again)
     const elsewhere = document.body.appendChild(document.createElement('input'))
 
@@ -335,11 +366,17 @@ describe('the focus of a form that is held after it saved', () => {
     // Still to come back, which is what must not happen now.
     expect([field().disabled, document.activeElement]).toEqual([true, document.body])
     elsewhere.focus()
+
+    if (past) {
+      await person.click(screen.getByText('Es gilt drei.'))
+      elsewhere.blur()
+    }
+
     act(() => {
       field().removeAttribute('disabled')
     })
     await act(() => new Promise((done) => setTimeout(done, 20)))
-    expect(document.activeElement).toBe(elsewhere)
+    expect(document.activeElement).toBe(past ? document.body : elsewhere)
     elsewhere.remove()
   })
 })
