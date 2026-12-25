@@ -39,7 +39,7 @@ import { ArrowDown, ArrowUp, Check, Eye, HandCoins, Plus, Trash2 } from 'lucide-
 import { useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
 
-import { followed, useFollowingDraft } from '../../app/following-draft.js'
+import { useFollowingDraft } from '../../app/following-draft.js'
 import { useMay } from '../../app/queries.js'
 import {
   createFundingProgram,
@@ -266,7 +266,7 @@ function FundingProgramForm({
   const { online } = useSyncStatus()
   const navigate = useNavigate()
   const queries = useQueryClient()
-  const [draft, setDraft] = useFollowingDraft(draftOf(entry))
+  const [draft, setDraft, kept] = useFollowingDraft(draftOf(entry))
   const [problems, setProblems] = useState<Readonly<Record<string, string>>>({})
   const [working, setWorking] = useState(false)
   const [trouble, setTrouble] = useState<string | null>(null)
@@ -300,7 +300,7 @@ function FundingProgramForm({
         : await createFundingProgram(values)
 
       // As it was kept, but for what somebody typed on meanwhile.
-      setDraft((current) => followed(current, draft, draftOf(saved)))
+      kept(draft, draftOf(saved))
       await queries.invalidateQueries({ queryKey: ['funding-programs'] })
       await queries.invalidateQueries({ queryKey: ['funding-program', saved.id] })
 

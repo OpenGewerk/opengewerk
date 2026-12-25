@@ -469,6 +469,35 @@ describe('one entry that is read anew (#1365)', () => {
     expect(nameField().value).toBe(typed)
   })
 
+  it('keeps what was put back while it was saving, also once it is read again', async () => {
+    const { queries } = await mount('/netzbetreiber/g-1')
+
+    await screen.findByDisplayValue(operators[0]?.name ?? '')
+    await vi.waitFor(() => {
+      expect(nameField().readOnly).toBe(false)
+    })
+
+    const before = nameField().value
+    let answered: () => void = () => undefined
+
+    saving = new Promise((resolve) => {
+      answered = resolve
+    })
+    await userEvent.type(nameField(), ' neu')
+    await userEvent.clear(screen.getByLabelText(/portal/i))
+    await userEvent.type(screen.getByLabelText(/portal/i), 'netz.example')
+    await userEvent.click(screen.getByRole('button', { name: 'Speichern' }))
+    await userEvent.type(nameField(), '{Backspace>4/}')
+    expect(nameField().value).toBe(before)
+    answered()
+    await vi.waitFor(() => {
+      expect(screen.getByLabelText<HTMLInputElement>(/portal/i).value).toBe('https://netz.example')
+    })
+    await act(() => queries.invalidateQueries())
+    expect(since['name']).toBe(`${before} neu`)
+    expect(nameField().value).toBe(before)
+  })
+
   it('keeps what is typed without a connection and where reading it anew failed', async () => {
     const { queries } = await mount('/netzbetreiber/g-1')
 
