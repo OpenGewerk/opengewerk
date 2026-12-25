@@ -1825,6 +1825,21 @@ describe('taking a second factor away', () => {
 
     expect(await changesLogged(userId)).toHaveLength(2)
     expect(await onRecord(userId)).toEqual({ tenants: 2, removed: 2 })
+
+    // Not before the tenant had it on record at all.
+    const { rows } = await admin.query(
+      `select m.removed_at >= date_trunc('milliseconds', m.created_at) as removed,
+              c.changed_at = m.removed_at as "sameMoment"
+         from member_passkeys m
+         join second_factor_changes c on c.tenant_id = m.tenant_id and c.user_id = m.user_id
+        where m.user_id = $1`,
+      [userId],
+    )
+
+    expect(rows).toEqual([
+      { removed: true, sameMoment: true },
+      { removed: true, sameMoment: true },
+    ])
   })
 
   it('takes the tenants of two accounts in one order when both are reset at once', async () => {

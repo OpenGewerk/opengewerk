@@ -187,6 +187,36 @@ describe('the tenant in the header', () => {
     expect(screen.queryByRole('alert')).toBeNull()
   })
 
+  it('passes on what a busy server says, and asks for the server where it says nothing', async () => {
+    server.answer(
+      'POST',
+      '/auth/tenant',
+      {
+        message:
+          'Hier wird gerade etwas Größeres gespeichert. Geändert ist nichts, bitte gleich noch einmal versuchen.',
+      },
+      503,
+    )
+    await frame()
+    await header()
+    await userEvent.click(await inHeader('Probewerk Nord'))
+    await userEvent.click(screen.getByRole('menuitemradio', { name: /Probewerk Süd/ }))
+
+    expect((await screen.findByRole('alert')).textContent).toBe(
+      'Hier wird gerade etwas Größeres gespeichert. Geändert ist nichts, bitte gleich noch einmal versuchen.',
+    )
+
+    // The web server in front of one that is down, with a page of its own.
+    vi.stubGlobal('fetch', () => Promise.resolve(new Response('<h1>503</h1>', { status: 503 })))
+    await userEvent.click(screen.getByRole('menuitemradio', { name: /Probewerk Süd/ }))
+
+    await waitFor(() => {
+      expect(screen.getByRole('alert').textContent).toBe(
+        'Der Wechsel ging nicht. Ist der Server erreichbar?',
+      )
+    })
+  })
+
   it('closes on Escape and on a click outside', async () => {
     await frame()
     await header()
@@ -334,6 +364,28 @@ describe('the tenant in the menu of a phone', () => {
 
     expect((await within(menu).findByRole('alert')).textContent).toBe(
       'Der Wechsel ging nicht. Ist der Server erreichbar?',
+    )
+  })
+
+  it('passes on what a busy server says', async () => {
+    server.answer(
+      'POST',
+      '/auth/tenant',
+      {
+        message:
+          'Hier wird gerade etwas Größeres gespeichert. Geändert ist nichts, bitte gleich noch einmal versuchen.',
+      },
+      503,
+    )
+    await frame()
+
+    const menu = await drawer()
+
+    await userEvent.click(within(menu).getByRole('button', { name: 'Probewerk Nord' }))
+    await userEvent.click(within(menu).getByRole('menuitemradio', { name: /Probewerk Süd/ }))
+
+    expect((await within(menu).findByRole('alert')).textContent).toBe(
+      'Hier wird gerade etwas Größeres gespeichert. Geändert ist nichts, bitte gleich noch einmal versuchen.',
     )
   })
 

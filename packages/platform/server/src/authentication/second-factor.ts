@@ -159,10 +159,12 @@ export async function removeSecondFactor(
       for (const tenantId of tenants) {
         await enter(tenantId, actor)
         // The passkeys before the entry for the reset: whoever renames one holds
-        // its row and then waits for the log, which the entry takes.
+        // its row and then waits for the log, which the entry takes. Both at the
+        // moment the credentials went and not when the transaction began: a
+        // tenant it came to while this waited did not lose one before that.
         await tx
           .update(memberPasskeys)
-          .set({ removedAt: sql`now()`, updatedAt: sql`now()` })
+          .set({ removedAt: ended.at, updatedAt: ended.at })
           .where(
             and(
               eq(memberPasskeys.tenantId, tenantId),
@@ -170,7 +172,7 @@ export async function removeSecondFactor(
               isNull(memberPasskeys.removedAt),
             ),
           )
-        await tx.insert(secondFactorChanges).values({ tenantId, userId })
+        await tx.insert(secondFactorChanges).values({ tenantId, userId, changedAt: ended.at })
       }
 
       return ended
