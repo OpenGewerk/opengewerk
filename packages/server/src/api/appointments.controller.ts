@@ -14,7 +14,7 @@ import {
   Query,
   UnprocessableEntityException,
 } from '@nestjs/common'
-import { addDays, isAllowed, type IsoDate } from '@opengewerk/domain'
+import { addDays, isAllowed, isCalendarDay } from '@opengewerk/domain'
 import { Database, pick } from '@opengewerk/platform-server'
 
 import {
@@ -33,12 +33,6 @@ import {
 import { notifyPush } from '../notifications/occasions.js'
 import { RequiresMembership, RequiresPermission } from './authorization.js'
 import { CurrentIdentity, type RequestIdentity } from './identity.js'
-
-const calendarDay = (value: unknown): value is IsoDate =>
-  typeof value === 'string' &&
-  /^\d{4}-\d{2}-\d{2}$/.test(value) &&
-  !Number.isNaN(Date.parse(`${value}T00:00:00Z`)) &&
-  new Date(`${value}T00:00:00Z`).toISOString().startsWith(value)
 
 /** The refusals as answers: what to change, what is not there, what changed in the meantime. */
 function answered(error: unknown): unknown {
@@ -113,7 +107,7 @@ export class AppointmentsController {
     @Query('from') from: unknown,
     @Query('to') to: unknown,
   ) {
-    if (!calendarDay(from) || !calendarDay(to) || to < from) {
+    if (!isCalendarDay(from) || !isCalendarDay(to) || to < from) {
       throw new BadRequestException(
         'Von und bis sind Tage, geschrieben 2026-10-03, bis nicht vor von.',
       )

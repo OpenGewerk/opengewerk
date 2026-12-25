@@ -3,6 +3,7 @@ import { addDays, addMonths, type IsoDate, type RuleSet } from '@opengewerk/plat
 import type { DocumentKind, DocumentStatus } from './document.js'
 import type { CustomerId, ErasureRequestId } from './identifier.js'
 import { type RetentionKind, retentionOf } from './retention.js'
+import { isCalendarDay } from '@opengewerk/platform-domain/calendar-day'
 
 /**
  * When a customer may go under the deletion concept (#845, Feature-Gliederung
@@ -326,8 +327,6 @@ export function erasureRequestAnswer(holds: readonly CustomerHold[]): 'erase' | 
   return holds.length === 0 ? 'erase' : 'restrict'
 }
 
-const isoDay = /^\d{4}-\d{2}-\d{2}$/
-
 /** Why a recorded request is not one, or null when it is. */
 export function erasureRequestProblem(body: unknown, today: IsoDate): string | null {
   const { receivedOn, channel } =
@@ -335,12 +334,7 @@ export function erasureRequestProblem(body: unknown, today: IsoDate): string | n
       ? (body as { receivedOn?: unknown; channel?: unknown })
       : {}
 
-  if (
-    typeof receivedOn !== 'string' ||
-    !isoDay.test(receivedOn) ||
-    Number.isNaN(Date.parse(`${receivedOn}T00:00:00Z`)) ||
-    new Date(`${receivedOn}T00:00:00Z`).toISOString().slice(0, 10) !== receivedOn
-  ) {
+  if (!isCalendarDay(receivedOn)) {
     return 'Wann die Anfrage einging, ist kein Tag.'
   }
 

@@ -1,8 +1,8 @@
-import { isCalendarDay } from './article.js'
 import type { LineUnit, PriceBase } from './document-line.js'
 import type { Metal } from './metal.js'
 import type { Id, IsoDate } from '@opengewerk/platform-domain'
 import type { SupplierId } from './supplier.js'
+import { isCalendarDay } from '@opengewerk/platform-domain/calendar-day'
 
 export type ArticleImportId = Id<'article-import'>
 

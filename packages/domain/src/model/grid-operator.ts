@@ -2,6 +2,7 @@ import type { IsoDate } from '@opengewerk/platform-domain'
 
 import type { GridOperatorId } from './identifier.js'
 import type { InstallationKind } from './installation.js'
+import { isCalendarDay } from '@opengewerk/platform-domain/calendar-day'
 
 /**
  * A grid operator the business works with (#306, Feature-Gliederung 5.1): a
@@ -52,18 +53,6 @@ const textLimits: Readonly<Record<string, number>> = {
   contactPhone: gridOperatorLimits.contact,
   registrationNumber: gridOperatorLimits.registrationNumber,
   responsibleElectrician: gridOperatorLimits.contact,
-}
-
-const calendarDay = /^\d{4}-\d{2}-\d{2}$/
-
-function isDay(value: unknown): boolean {
-  if (typeof value !== 'string' || !calendarDay.test(value)) {
-    return false
-  }
-
-  const at = new Date(`${value}T00:00:00Z`)
-
-  return !Number.isNaN(at.getTime()) && at.toISOString().slice(0, 10) === value
 }
 
 /**
@@ -122,7 +111,7 @@ export function gridOperatorProblems(
 
   const until = operator['registeredUntil']
 
-  if (until !== undefined && until !== null && !isDay(until)) {
+  if (until !== undefined && until !== null && !isCalendarDay(until)) {
     problems['registeredUntil'] = 'Gültig bis ist ein Tag des Kalenders.'
   } else if (
     typeof until === 'string' &&

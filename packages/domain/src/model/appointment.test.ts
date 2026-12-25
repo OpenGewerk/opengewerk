@@ -76,6 +76,31 @@ describe('the rule of a series', () => {
     expect(parseRule('')).toBeNull()
   })
 
+  it.each([
+    '20320230',
+    '20321301',
+    '00260101',
+    '02020101',
+    '20320230T225959Z',
+    '20321301T000000Z',
+    '99991231T235959Z',
+  ])('does not understand an end the calendar does not have, UNTIL=%s (#1363)', (until) => {
+    expect(parseRule(`FREQ=WEEKLY;UNTIL=${until}`)).toBeNull()
+  })
+
+  it('understands an end on a leap day, as a day and as a moment', () => {
+    expect(parseRule('FREQ=WEEKLY;UNTIL=20320229')?.until).toBe('2032-02-29')
+    expect(parseRule('FREQ=WEEKLY;UNTIL=20320229T225959Z')?.until).toBe('2032-02-29')
+  })
+
+  // The last of them is the evening before in UTC, and the year 1000 in Germany.
+  it.each(['10000101', '10000101T120000Z', '09991231T231000Z'])(
+    'understands the same day of an early year both ways, UNTIL=%s (#1363)',
+    (until) => {
+      expect(parseRule(`FREQ=WEEKLY;UNTIL=${until}`)?.until).toBe('1000-01-01')
+    },
+  )
+
   it('wants the first appointment on a weekday of the week and the end not before it', () => {
     const weekly = parseRule('FREQ=WEEKLY;BYDAY=TU,TH')!
 

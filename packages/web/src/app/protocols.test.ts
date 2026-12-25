@@ -1,7 +1,7 @@
 import type { FormDefinition, FormField } from '@opengewerk/domain'
 import { describe, expect, it } from 'vitest'
 
-import { takenOver } from './protocols.js'
+import { takenOver, withWholeDays } from './protocols.js'
 
 /**
  * What a new protocol takes over from the last one of its installation
@@ -102,5 +102,68 @@ describe('a protocol started from one of another form', () => {
     expect(takenOver(after, before, { earthing_system: 'tn_s' })).toEqual({
       earthing_system: 'tn_s',
     })
+  })
+})
+
+describe('the answers of a screen that closes', () => {
+  const dated = form('dated', [
+    { kind: 'date', key: 'on', label: 'Am' },
+    {
+      kind: 'group',
+      key: 'circuits',
+      label: 'Stromkreise',
+      repeat: 'circuits',
+      fields: [
+        { kind: 'date', key: 'on', label: 'Am' },
+        { kind: 'text', key: 'note', label: 'Notiz' },
+      ],
+    },
+  ])
+  const block = (circuitId: string, on: string, note = 'Dose') => ({
+    circuitId,
+    circuit: null,
+    values: { on, note },
+  })
+
+  it('hold no day by half, but the one saved before (#1363)', () => {
+    const left = (on: string, kept: object) => withWholeDays(dated, { on } as never, kept as never)
+
+    expect(left('0026-09-25', { on: '2026-09-01' })).toEqual({ on: '2026-09-01' })
+    expect(left('0026-09-25', {})).toEqual({})
+    expect(left('2026-09-26', { on: '2026-09-01' })).toEqual({ on: '2026-09-26' })
+  })
+
+  it('hold in a block no day by half, but the one saved before (#1363)', () => {
+    const left = (typed: readonly object[], kept: readonly object[]) =>
+      withWholeDays(dated, { circuits: typed } as never, { circuits: kept } as never)['circuits']
+
+    expect(
+      left(
+        [block('f1', '0026-09-25', 'neu'), block('f2', '2026-09-26')],
+        [block('f1', '2026-09-01'), block('f2', '2026-09-02')],
+      ),
+    ).toEqual([block('f1', '2026-09-01', 'neu'), block('f2', '2026-09-26')])
+
+    const none = { ...block('f1', ''), values: { note: 'Dose' } }
+
+    // Saved by half as well, or of another circuit; of a free block nobody knows which it was.
+    expect(left([block('f1', '0026-09-25')], [block('f1', '0026-09-24')])).toEqual([none])
+    expect(left([block('f1', '0026-09-25')], [block('f2', '2026-09-02')])).toEqual([none])
+    expect(
+      left(
+        [block('f3', '2026-09-26'), block('f1', '0026-09-25')],
+        [block('f1', '2026-09-01'), block('f2', '2026-09-02')],
+      ),
+    ).toEqual([block('f3', '2026-09-26'), block('f1', '2026-09-01')])
+
+    const free = (on: string) => ({ circuitId: null, circuit: null, values: { on } })
+
+    expect(left([free('0026-09-25')], [free('2026-09-02')])).toEqual([
+      { circuitId: null, circuit: null, values: {} },
+    ])
+    // Without the key as well, which the server takes for a free one.
+    expect(left([{ values: { on: '0026-09-25' } }], [{ values: { on: '2026-09-02' } }])).toEqual([
+      { values: {} },
+    ])
   })
 })

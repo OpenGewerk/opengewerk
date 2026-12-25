@@ -184,6 +184,13 @@ export function Field({
   hideLabel = false,
   className,
   ref,
+  type,
+  // Half a year typed into a day is one like 26, and a digit too many one like
+  // 20266, which the server takes for no day (#1363): said by the form, it
+  // never reaches the outbox. Both bounds, for with the last alone a browser
+  // drops the first digit of the five and has the year 266.
+  min = type === 'date' ? '1000-01-01' : undefined,
+  max = type === 'date' ? '9999-12-31' : undefined,
   ...rest
 }: FieldProps) {
   const id = useId()
@@ -196,6 +203,9 @@ export function Field({
     <input
       id={id}
       ref={ref}
+      type={type}
+      min={min}
+      max={max}
       aria-invalid={problem ? true : undefined}
       aria-describedby={described.length > 0 ? described : undefined}
       className={clsx(

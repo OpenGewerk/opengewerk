@@ -31,6 +31,7 @@ import { installations } from '../database/schema/index.js'
 import { pvLinkMisfit } from '../electrical/structure.js'
 import { RequiresPermission } from './authorization.js'
 import { requireReferences } from './references.js'
+import { requireDays } from './days.js'
 import { CurrentIdentity, type RequestIdentity } from './identity.js'
 
 const writableFields = [
@@ -110,6 +111,7 @@ export class InstallationsController {
   @RequiresPermission('installation.write')
   async create(@CurrentIdentity() identity: RequestIdentity, @Body() body: unknown) {
     const values = pick(body, writableFields)
+    requireDays('installations', values)
     requireFields(values, ['siteId', 'kind', 'designation'])
 
     const [created] = await this.database.forTenant(identity, async (tx) => {
@@ -133,6 +135,7 @@ export class InstallationsController {
     @Body() body: unknown,
   ) {
     const values = pick(body, writableFields)
+    requireDays('installations', values)
     requireSomething(values)
 
     const [updated] = await this.database.forTenant(identity, async (tx) => {

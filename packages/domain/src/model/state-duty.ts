@@ -11,6 +11,7 @@ import {
 } from '@opengewerk/platform-domain/state-law'
 
 import type { InstallationId, SiteId, SiteStateDutyId } from './identifier.js'
+import { isCalendarDay } from '@opengewerk/platform-domain/calendar-day'
 
 /**
  * The kinds of building a site may name (#1293): those of the inspection rules
@@ -317,13 +318,7 @@ export function lastInspectionProblem(value: unknown, today: IsoDate): string | 
     return null
   }
 
-  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
-    return 'Die letzte Prüfung ist kein Datum.'
-  }
-
-  const at = new Date(`${value}T00:00:00Z`)
-
-  if (Number.isNaN(at.getTime()) || at.toISOString().slice(0, 10) !== value) {
+  if (!isCalendarDay(value)) {
     return 'Die letzte Prüfung ist kein Datum.'
   }
 

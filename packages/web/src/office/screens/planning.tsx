@@ -1429,6 +1429,7 @@ function AppointmentDialog({
                 <Field
                   label="Tag"
                   type="date"
+                  required
                   value={until}
                   onChange={(event) => {
                     setUntil(event.target.value)

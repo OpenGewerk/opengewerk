@@ -1,4 +1,5 @@
 import type { Id, IsoDate, Synced } from './identifier.js'
+import { isCalendarDay } from '../rules/calendar-day.js'
 
 /**
  * The people who work for a tenant (ADR 0016): a file of its own, with an
@@ -148,12 +149,6 @@ export function workingTimeHasBegun(time: Pick<WorkingTime, 'validFrom'>, today:
 
 type Problems = Record<string, string>
 
-const calendarDay = (value: unknown): value is IsoDate =>
-  typeof value === 'string' &&
-  /^\d{4}-\d{2}-\d{2}$/.test(value) &&
-  !Number.isNaN(Date.parse(`${value}T00:00:00Z`)) &&
-  new Date(`${value}T00:00:00Z`).toISOString().startsWith(value)
-
 /**
  * What is wrong with a person, by field: a name within its bound, days that
  * are days, and no leaving before joining. Whether the account belongs to
@@ -178,13 +173,13 @@ export function personProblems(person: Readonly<Record<string, unknown>>): Reado
   const joinedOn = person['joinedOn'] ?? null
   const leftOn = person['leftOn'] ?? null
 
-  if (joinedOn !== null && !calendarDay(joinedOn)) {
+  if (joinedOn !== null && !isCalendarDay(joinedOn)) {
     problems['joinedOn'] = 'Der Eintritt ist ein Tag, geschrieben 2026-10-03, oder leer.'
   }
 
-  if (leftOn !== null && !calendarDay(leftOn)) {
+  if (leftOn !== null && !isCalendarDay(leftOn)) {
     problems['leftOn'] = 'Der Austritt ist ein Tag, geschrieben 2026-10-03, oder leer.'
-  } else if (calendarDay(joinedOn) && calendarDay(leftOn) && leftOn < joinedOn) {
+  } else if (isCalendarDay(joinedOn) && isCalendarDay(leftOn) && leftOn < joinedOn) {
     problems['leftOn'] = 'Der Austritt liegt nicht vor dem Eintritt.'
   }
 
@@ -198,7 +193,7 @@ export function personProblems(person: Readonly<Record<string, unknown>>): Reado
 export function workingTimeProblems(time: Readonly<Record<string, unknown>>): Readonly<Problems> {
   const problems: Problems = {}
 
-  if (!calendarDay(time['validFrom'])) {
+  if (!isCalendarDay(time['validFrom'])) {
     problems['validFrom'] = 'Gültig ab ist ein Tag, geschrieben 2026-10-03.'
   }
 
