@@ -131,9 +131,9 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   schlägt OpenGewerk vor, denn auf der Rechnung steht er nicht. Die Migration 0201 bringt die drei neuen Arten, ihre
   Rücknahme hält an, solange eine Rechnung eine davon hat. Stehen Ware, Bauleistung und EU-Leistung auf einer Rechnung,
   zählt jede Steuer in dem Monat, in dem sie entsteht (#1349): bei der EU-Leistung mit der Leistung, bei Ware und
-  Bauleistung mit der Rechnung, spätestens am Ende des Monats nach der Lieferung. Dafür bekommt jede ihre eigene
-  Buchung; die Migration 0208 bringt die Spalte, und ihre Rücknahme hält an, solange eine Rechnung eine solche Buchung
-  hat. Ware zum Nullsteuersatz, etwa für die eigene Photovoltaikanlage, hat eine eigene Auswahl ohne Steuer; ihr Wert
+  Bauleistung mit der Rechnung, spätestens am Ende des Monats nach der Lieferung. Fällt das
+  auf einen anderen Tag als die Buchung der Rechnung, bekommt die Steuer eine eigene; die Migration 0208 bringt die
+  Spalte für die der EU-Leistung, und ihre Rücknahme hält an, solange eine Rechnung eine solche Buchung hat. Ware zum Nullsteuersatz, etwa für die eigene Photovoltaikanlage, hat eine eigene Auswahl ohne Steuer; ihr Wert
   steht in Kennzahl 90 der Voranmeldung (#1347), auch er in dem Monat, in dem die Steuer entstünde.
 - Eingangsrechnungen bar aus der Kasse bezahlen (#1324). Wer im Baumarkt Schrauben bar bezahlt, konnte die Rechnung
   bisher erfassen, aber nicht aus der Kasse bezahlen, und das Kassenbuch stimmte nicht mit der Kasse überein. Jetzt

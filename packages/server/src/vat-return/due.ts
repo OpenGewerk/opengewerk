@@ -28,13 +28,13 @@ import { auditEntries } from '@opengewerk/platform-server/schema'
 import { and, asc, eq, gte, isNotNull, isNull, lte, or, type SQL, sql } from 'drizzle-orm'
 import { alias, type PgColumn } from 'drizzle-orm/pg-core'
 
+import { journalDays } from '../database/document-bookings.js'
 import { parameterAt } from '../database/parameters.js'
 import {
   documents,
   documentSnapshots,
   journalEntries,
   journalLines,
-  journalPeriods,
   paymentAllocations,
   payments,
 } from '../database/schema/index.js'
@@ -458,7 +458,8 @@ async function ownPartsOf(
 
     // The base goes with the tax, where that has a booking of its own.
     for (const [entryId, taxes] of [
-      [invoice.serviceTaxEntryId, ownTaxesByRule.service],
+      // Approved before 0208, the tax of a service stands in the one booking there was.
+      [invoice.serviceTaxEntryId ?? invoice.ownTaxEntryId, ownTaxesByRule.service],
       [invoice.ownTaxEntryId, ownTaxesByRule.others],
     ] as const) {
       const parts = owed.filter((part) => taxes.some((tax) => tax === part.tax))
@@ -466,7 +467,7 @@ async function ownPartsOf(
       if (entryId === null) {
         withInvoice.push(...parts)
       } else {
-        found.set(entryId, parts)
+        found.set(entryId, [...(found.get(entryId) ?? []), ...parts])
       }
     }
 
@@ -694,7 +695,13 @@ async function zeroGoodsOf(
     .innerJoin(incomingInvoices, eq(incomingInvoices.id, incomingInvoicePositions.invoiceId))
     .innerJoin(booking, eq(booking.id, incomingInvoices.journalEntryId))
     .leftJoin(reversal, eq(reversal.reversesId, booking.id))
-    .where(and(eq(incomingInvoicePositions.tax, 'eu_zero'), lte(incomingInvoices.issuedOn, until)))
+    .where(
+      and(
+        eq(incomingInvoicePositions.tax, 'eu_zero'),
+        // Not the day of the invoice: billed late, the tax arises before it.
+        lte(sql`coalesce(${incomingInvoices.suppliedOn}, ${incomingInvoices.issuedOn})`, until),
+      ),
+    )
 
   if (rows.length === 0) {
     return []
@@ -733,6 +740,13 @@ async function zeroGoodsOf(
   })
 }
 
+/** The first day goods at the zero rate stand on, or null without any: no booking says it. */
+export async function zeroGoodsSince(tx: TenantTransaction, chart: Chart): Promise<IsoDate | null> {
+  const goods = await zeroGoodsOf(tx, chart, chartStart(chart), '9999-12-31' as IsoDate)
+
+  return goods.map(({ bookedOn }) => bookedOn).sort()[0] ?? null
+}
+
 /**
  * What came in on the progress invoices of a final invoice after its work, by
  * final invoice: it reversed what those payments had booked and names itself
@@ -767,43 +781,6 @@ async function lateOf(
   }
 
   return found
-}
-
-/** The day the journal takes something from that day on, written at that moment. */
-type JournalDay = (day: IsoDate, at: Date) => IsoDate
-
-/**
- * As `firstOpenDayFrom` answered then: a month closed by now may have been open
- * when a payment was recorded, and what booked nothing left no day behind.
- */
-async function journalDays(tx: TenantTransaction, chart: Chart): Promise<JournalDay> {
-  const closed = new Map(
-    (
-      await tx
-        .select({
-          year: journalPeriods.year,
-          month: journalPeriods.month,
-          lockedAt: journalPeriods.lockedAt,
-        })
-        .from(journalPeriods)
-    ).map((row) => [`${String(row.year)}-${String(row.month).padStart(2, '0')}`, row.lockedAt]),
-  )
-
-  return (day, at) => {
-    let open = day < chartStart(chart) ? chartStart(chart) : day
-
-    for (;;) {
-      const lockedAt = closed.get(open.slice(0, 7))
-
-      if (lockedAt === undefined || lockedAt > at) {
-        return open
-      }
-
-      const [year = 0, month = 1] = open.split('-').map(Number)
-
-      open = new Date(Date.UTC(year, month, 1)).toISOString().slice(0, 10) as IsoDate
-    }
-  }
 }
 
 /**

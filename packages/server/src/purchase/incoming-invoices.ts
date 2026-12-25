@@ -48,7 +48,7 @@ import { isUuid, type TenantTransaction } from '@opengewerk/platform-server'
 import { and, asc, desc, eq, inArray, isNull, sql } from 'drizzle-orm'
 
 import { holidaySettingOf, holidaysOf } from '../absences/absences.js'
-import { chosenChartOf, firstOpenDayFrom } from '../database/document-bookings.js'
+import { chosenChartOf, closedMeanwhile, firstOpenDayFrom } from '../database/document-bookings.js'
 import { book, bookingOf, ownAccountsForBooking, reverse } from '../database/journal.js'
 import {
   incomingInvoicePositions,
@@ -636,6 +636,34 @@ const taxWithheld = (
   missingParticulars(new Set(row.particulars), row.grossCents, positions).length > 0
 
 /**
+ * Refuses to approve or cancel an invoice with goods at the zero rate where the
+ * month they stand in was closed meanwhile (`closedMeanwhile`): they have no
+ * booking the database could refuse. A credit note counts with its booking.
+ */
+async function zeroGoodsPlaced(
+  tx: TenantTransaction,
+  tenantId: TenantId,
+  chart: Chart,
+  row: InvoiceRow,
+  positions: readonly Pick<IncomingPosition, 'tax'>[],
+): Promise<void> {
+  if (row.creditNote || !positions.some(({ tax }) => tax === 'eu_zero')) {
+    return
+  }
+
+  const arises = ownTaxDay(
+    { issuedOn: row.issuedOn as IsoDate, suppliedOn: row.suppliedOn as IsoDate | null },
+    'eu_zero',
+  )
+
+  if (await closedMeanwhile(tx, tenantId, chart, arises)) {
+    throw new IncomingInvoiceChanged(
+      'Gerade wurde ein Monat festgeschrieben, in den diese Rechnung gehört. Bitte noch einmal versuchen.',
+    )
+  }
+}
+
+/**
  * Approves an invoice and books it, in one transaction: no approved invoice
  * without its booking. The day it counts from is the first on which the supply
  * is made and the invoice is there, or the first after it in an open month.
@@ -735,6 +763,8 @@ export async function approveIncomingInvoice(
     serviceOn === null
       ? null
       : await booking(serviceOn, { asked: false, owed: ownTaxesByRule.service })
+
+  await zeroGoodsPlaced(tx, identity.tenantId, chart, row, positions)
 
   await tx
     .update(incomingInvoices)
@@ -846,6 +876,12 @@ export async function cancelIncomingInvoice(
 
   for (const entryId of bookingsOf(row)) {
     await reversed(tx, tenantId, entryId)
+  }
+
+  const chart = await chosenChartOf(tx)
+
+  if (chart !== null) {
+    await zeroGoodsPlaced(tx, tenantId, chart, row, await positionsOfInvoice(tx, row.id))
   }
 
   await tx
