@@ -1016,7 +1016,9 @@ docker compose -f docker/compose.yaml --profile backup run --rm --no-deps backup
 
 Was hinter `public key:` steht und mit `age1…` beginnt, ist der öffentliche
 Schlüssel und gehört als `BACKUP_AGE_RECIPIENT` in die `.env`. Er ist rund 2.000
-Zeichen lang und muss vollständig in eine Zeile. Die Zeile mit
+Zeichen lang und muss vollständig in eine Zeile. Danach `sh docker/start.sh`
+ausführen: Bis dahin läuft die nächtliche Sicherung mit dem alten Wert weiter, bei
+einer neuen Installation also unverschlüsselt. Die Zeile mit
 `AGE-SECRET-KEY-…` gehört woanders hin, nicht auf diese Maschine: ein Schlüssel,
 der neben dem Archiv liegt, schützt vor nichts. Zum Zurückspielen wird er für
 genau diesen einen Lauf hineingereicht, wie unter „Zurückspielen“ gezeigt.
