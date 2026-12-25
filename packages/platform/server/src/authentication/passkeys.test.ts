@@ -1037,6 +1037,76 @@ describe('the passkeys of an account', () => {
     expect(await notesLeft()).toBe(0)
   })
 
+  it('go within seconds while another session waits for the log of a tenant', async () => {
+    await addPasskey(worker.email, 'Gerät im Zug')
+    const userId = userIds.get(worker.email) ?? ''
+    const lost = await sessionToChange(worker.email)
+    const [passkey] = (await passkeyRows(userId)).filter((row) => row.name === 'Gerät im Zug')
+    const passkeyId = passkey?.id ?? ''
+
+    // Never released while the two run, as by a log that is busy for minutes.
+    await whileHeld('insert', 'tenant_sessions', async () => {
+      const choosing = http()
+        .post('/auth/tenant')
+        .set('cookie', lost)
+        .set('origin', origin)
+        .send({ tenantId: north.id })
+        .then((response) => response)
+
+      await waitingForALock(1)
+
+      expect(await removePasskey(instance.database, userId, passkeyId, 'none')).toEqual({
+        id: passkeyId,
+      })
+
+      const answer = await choosing
+
+      expect(answer.status).toBe(503)
+      expect((answer.body as { message: string }).message).toContain('noch einmal versuchen')
+    })
+
+    expect((await passkeyRows(userId)).filter((row) => row.id === passkeyId)).toEqual([])
+    await http().get('/auth/devices').set('cookie', lost).expect(401)
+  }, 20_000)
+
+  it('leave the entry of a reset that came before the tenant was told', async () => {
+    const email = 'erst-geloescht@example.de'
+    const { userId } = await addStaffMember(instance.authentication, instance.database, {
+      email,
+      name: 'Rita Reihenfolge',
+      password,
+      tenantId: north.id,
+      roles: ['member'],
+    })
+
+    await joinTenant(userId, south.id)
+    await addPasskey(email, 'Erst gelöscht')
+    await addPasskey(email, 'Dann zurückgesetzt')
+
+    const [passkey] = (await passkeyRows(userId)).filter((row) => row.name === 'Erst gelöscht')
+    const passkeyId = passkey?.id ?? ''
+
+    await whileRefusing(
+      admin,
+      'update',
+      'member_passkeys',
+      async () => {
+        await expect(removePasskey(instance.database, userId, passkeyId, 'none')).rejects.toThrow()
+      },
+      north.id,
+    )
+    expect(await removeSecondFactor(instance.database, userId)).toBe(true)
+    expect(await aPass()).toEqual([])
+
+    expect(
+      (await removalOf(passkeyId)).map(({ tenantId, reason }) => ({ tenantId, reason })),
+    ).toEqual([
+      { tenantId: north.id, reason: 'second-factor.reset' },
+      { tenantId: south.id, reason: 'passkey.remove' },
+    ])
+    expect(await notesLeft()).toBe(0)
+  })
+
   /** As a version before left them, which wrote no note (opengewerk#1377). */
   it('are marked as removed by the pass where a tenant was not told', async () => {
     await addPasskey(worker.email, 'Nicht vermerkt')

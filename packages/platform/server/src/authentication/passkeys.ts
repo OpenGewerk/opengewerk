@@ -281,7 +281,9 @@ export async function finishRemovals(database: Database): Promise<void> {
  *
  * The key goes first, because a key that is meant to be gone must stop
  * working whatever happens next: a tenant whose log cannot be written right
- * now does not keep a lost one alive. With it, in the same transaction, comes
+ * now does not keep a lost one alive. A session of the account that is choosing
+ * a tenant at this moment holds it up for as long as that may wait for a log,
+ * which is seconds (`chooseTenant`). With it, in the same transaction, comes
  * a note that the tenants are still to be told. Should the record in a tenant
  * then fail, the route answers with an error, and the same request again or
  * the hourly pass finishes it by that note (`finishRemovals`). A removal that

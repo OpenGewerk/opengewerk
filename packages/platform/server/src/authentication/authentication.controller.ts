@@ -11,6 +11,7 @@ import {
   Param,
   Patch,
   Post,
+  ServiceUnavailableException,
   UnauthorizedException,
 } from '@nestjs/common'
 import type { TenantChoice, TenantId } from '@opengewerk/platform-domain'
@@ -18,6 +19,7 @@ import { and, eq, gt, isNull, sql } from 'drizzle-orm'
 
 import { RequiresSession } from '../api/authorization.js'
 import { pick } from '../api/body.js'
+import { databaseCode } from '../api/database-errors.js'
 import { CurrentUser, type SignedInUser } from '../api/identity.js'
 import { Database, type TenantTransaction } from '../database/database.js'
 import { isUuid } from '../database/identifier.js'
@@ -38,6 +40,18 @@ import type { AddressMail } from './notices.js'
 import { changeOwnAccount } from './own-account.js'
 import { rolesHeld } from './roles.js'
 import { sessionLifetimes } from './session-lifetime.js'
+
+/**
+ * How long the choice of a tenant waits for a lock, in milliseconds. It holds
+ * the row of its session while it waits for the log of the tenant, and whoever
+ * takes the credentials of the account back deletes that row: without an end
+ * of its own, a log that is busy for minutes kept a lost device signed in for
+ * as long (opengewerk#1377).
+ */
+const choiceWaits = 5_000
+
+/** lock_not_available: a lock was waited for as long as the transaction may. */
+const waitedTooLong = '55P03'
 
 /** One signed in device, as the person whose device it is sees it. */
 interface DeviceEntry {
@@ -158,7 +172,8 @@ export class AuthenticationController {
    * One transaction for both (opengewerk#1377). Written one after the other,
    * a row that failed left the session at work in a tenant whose log never
    * said so, and nobody chose again, since the session had its tenant. Failing
-   * now leaves the session where it was, and choosing again does both.
+   * now leaves the session where it was, and choosing again does both. So does
+   * a log that is not free within `choiceWaits`.
    *
    * The membership is checked before either. Writing the tenant first and
    * asking afterwards would tell a tenant that does not exist, which the
@@ -211,74 +226,86 @@ export class AuthenticationController {
     // would use to walk into one.
     const refused = () => new ForbiddenException(this.access.sentences.noAccessToTenant)
 
-    const previous = await this.database.forInstanceAndTenant(
-      // The reason the log of the tenant records, and with it how the session
-      // was signed in, so that a sign in with a passkey shows there (#167).
-      'session.start',
-      async ({ tx, enter }) => {
-        if ((await membership(tx)).length === 0) {
-          throw refused()
-        }
+    const previous = await this.database
+      .forInstanceAndTenant(
+        // The reason the log of the tenant records, and with it how the session
+        // was signed in, so that a sign in with a passkey shows there (#167).
+        'session.start',
+        async ({ tx, enter }) => {
+          await tx.execute(sql`select set_config('lock_timeout', ${String(choiceWaits)}, true)`)
 
-        // Locked until the choice is written: another request of the same
-        // session waits and reads the tenant this one leaves it in, not the one
-        // both found (#1047, CodeRabbit).
-        const [before] = await tx
-          .select({
-            activeTenantId: authSessions.activeTenantId,
-            signInMethod: authSessions.signInMethod,
+          if ((await membership(tx)).length === 0) {
+            throw refused()
+          }
+
+          // Locked until the choice is written: another request of the same
+          // session waits and reads the tenant this one leaves it in, not the one
+          // both found (#1047, CodeRabbit).
+          const [before] = await tx
+            .select({
+              activeTenantId: authSessions.activeTenantId,
+              signInMethod: authSessions.signInMethod,
+            })
+            .from(authSessions)
+            .where(eq(authSessions.id, user.sessionId))
+            .for('update')
+
+          // The row decides at the moment it is written, as when a session is
+          // renewed (opengewerk#1029): a session that ran out while the request
+          // was on its way is not brought back.
+          const [written] = await tx
+            .update(authSessions)
+            .set({ activeTenantId: chosen, deviceId, longLived: deviceId !== null, expiresAt })
+            .where(
+              and(
+                eq(authSessions.id, user.sessionId),
+                gt(authSessions.expiresAt, sql`clock_timestamp()`),
+              ),
+            )
+            // As text, to the microsecond: when the stretch below begins, and
+            // the bound of the closes after it.
+            .returning({ id: authSessions.id, at: sql<string>`clock_timestamp()::text` })
+
+          if (written === undefined) {
+            return null
+          }
+
+          await enter(chosen, user.userId)
+
+          // Shared, so that a block that comes in at the same moment waits and
+          // closes this stretch along with the others, as in `carryStretch`,
+          // and asked again, since one may have come in after the first look.
+          if ((await membership(tx).for('share')).length === 0) {
+            throw refused()
+          }
+
+          const signInMethod = before?.signInMethod ?? 'password'
+
+          // Begun when the session was written and not when the transaction
+          // began, which is earlier: the closes below take what began before the
+          // switch, and would take this one with it.
+          await tx.insert(tenantSessions).values({
+            tenantId: chosen,
+            userId: user.userId,
+            sessionId: user.sessionId,
+            deviceId,
+            signInMethod,
+            startedAt: sql`${written.at}::timestamptz`,
           })
-          .from(authSessions)
-          .where(eq(authSessions.id, user.sessionId))
-          .for('update')
 
-        // The row decides at the moment it is written, as when a session is
-        // renewed (opengewerk#1029): a session that ran out while the request
-        // was on its way is not brought back.
-        const [written] = await tx
-          .update(authSessions)
-          .set({ activeTenantId: chosen, deviceId, longLived: deviceId !== null, expiresAt })
-          .where(
-            and(
-              eq(authSessions.id, user.sessionId),
-              gt(authSessions.expiresAt, sql`clock_timestamp()`),
-            ),
+          return { tenantId: before?.activeTenantId ?? null, switchedAt: written.at }
+        },
+        user.userId,
+      )
+      .catch((error: unknown) => {
+        if (databaseCode(error) === waitedTooLong) {
+          throw new ServiceUnavailableException(
+            'Hier wird gerade etwas Größeres gespeichert. Geändert ist nichts, bitte gleich noch einmal versuchen.',
           )
-          // As text, to the microsecond: when the stretch below begins, and
-          // the bound of the closes after it.
-          .returning({ id: authSessions.id, at: sql<string>`clock_timestamp()::text` })
-
-        if (written === undefined) {
-          return null
         }
 
-        await enter(chosen, user.userId)
-
-        // Shared, so that a block that comes in at the same moment waits and
-        // closes this stretch along with the others, as in `carryStretch`,
-        // and asked again, since one may have come in after the first look.
-        if ((await membership(tx).for('share')).length === 0) {
-          throw refused()
-        }
-
-        const signInMethod = before?.signInMethod ?? 'password'
-
-        // Begun when the session was written and not when the transaction
-        // began, which is earlier: the closes below take what began before the
-        // switch, and would take this one with it.
-        await tx.insert(tenantSessions).values({
-          tenantId: chosen,
-          userId: user.userId,
-          sessionId: user.sessionId,
-          deviceId,
-          signInMethod,
-          startedAt: sql`${written.at}::timestamptz`,
-        })
-
-        return { tenantId: before?.activeTenantId ?? null, switchedAt: written.at }
-      },
-      user.userId,
-    )
+        throw error
+      })
 
     if (previous === null) {
       throw new UnauthorizedException('Keine gültige Anmeldung.')
