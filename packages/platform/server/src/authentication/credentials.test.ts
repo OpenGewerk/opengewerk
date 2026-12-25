@@ -15,6 +15,7 @@ import {
   type ProbeInstance,
   probeInstance,
   probeOrigin as origin,
+  waitingForALock,
 } from './probe-application.js'
 import { addStaffMember, replacePassword } from './staff.js'
 import { currentCode } from './test-authenticator.js'
@@ -569,6 +570,42 @@ describe('the count of the credentials of an account', () => {
 
     expect(after).toEqual([{ id: expect.any(String) as string, at: before?.at }])
     expect(after[0]?.id).not.toBe(before?.id)
+  })
+
+  it('holds the account before a sign in with the app ends the sessions without one', async () => {
+    const email = 'ohne-app@nord.example.de'
+    const userId = await person(email)
+    const totpUri = await withSecondFactor(email)
+    const started = await post('/sign-in/email').send({ email, password: first }).expect(200)
+    const { rows } = await admin.query<{ id: string }>(
+      'update auth_sessions set second_factor = false where user_id = $1 returning id',
+      [userId],
+    )
+
+    expect(rows).toHaveLength(1)
+
+    const choosing = await admin.connect()
+    let answer: Promise<Response> | undefined
+
+    try {
+      await choosing.query('begin')
+      await choosing.query('select 1 from auth_sessions where id = $1 for update', [rows[0]?.id])
+      answer = post('/two-factor/verify-totp', cookiesOf(started))
+        .send({ code: await currentCode(totpUri) })
+        .then((received) => received)
+      await waitingForALock(admin, 1)
+
+      await expect(
+        admin.query('select 1 from auth_users where id = $1 for no key update nowait', [userId]),
+      ).rejects.toMatchObject({ code: '55P03' })
+    } finally {
+      await choosing.query('rollback')
+      choosing.release()
+      await answer
+    }
+
+    expect((await answer).status).toBe(200)
+    expect(await sessionsOf(userId)).toBe(1)
   })
 
   it('takes the app back when a revocation overtakes its setup', async () => {

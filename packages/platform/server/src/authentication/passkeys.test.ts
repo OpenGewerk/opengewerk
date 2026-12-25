@@ -1490,6 +1490,13 @@ describe('the passkeys of an account', () => {
     const again = () =>
       http().delete(`/auth/passkeys/${id}`).set('cookie', cookies).set('origin', origin)
 
+    // One tenant had removed the data of the access before, while the account
+    // still had the key: what was signed in since may have come in with it.
+    await admin.query(
+      `update member_passkeys set removed_at = now() - interval '1 hour'
+        where passkey_id = $1 and tenant_id = $2`,
+      [id, north.id],
+    )
     await admin.query('delete from auth_passkeys where id = $1', [id])
 
     // Whether the clock of the server is ahead or behind, for it is that of the

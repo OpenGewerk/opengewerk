@@ -3164,6 +3164,164 @@ describe('work that cannot be closed when its session ends', () => {
     })
   }
 
+  /**
+   * Whoever takes several sessions of an account waits at one that chooses a
+   * tenant with the others in hand, and so would a second one (the review).
+   * The pass reads them first and takes them after, and a share of the
+   * session keeps only the second from it.
+   */
+  for (const way of [
+    {
+      what: 'a block takes them',
+      before: 'at work',
+      held: 'update',
+      run: (userId: string) =>
+        setBlocked(probeAccess, instance.database, { tenantId: north.id, userId }, userId, true),
+    },
+    {
+      what: 'the last day of one person has passed',
+      before: 'past its end',
+      held: 'update',
+      run: (userId: string) => endPastLastDayOf(instance.database, north.id, userId),
+    },
+    {
+      what: 'the pass reads those past a last day',
+      before: 'past its end',
+      held: 'update',
+      run: () => endPastLastDays(instance.database),
+    },
+    {
+      what: 'the pass takes those past a last day',
+      before: 'past its end',
+      held: 'share',
+      run: () => endPastLastDays(instance.database),
+    },
+    {
+      what: 'the pass takes those that ran out',
+      before: 'run out',
+      held: 'share',
+      run: () => sweepExpiredSessions(instance.database),
+    },
+    {
+      what: 'the data of an account are removed',
+      before: 'past its end',
+      held: 'share',
+      run: (userId: string) =>
+        removeAccountData(probeAccess, instance.database, { tenantId: north.id }, userId),
+    },
+  ]) {
+    it(`holds the account before its sessions, when ${way.what}`, async () => {
+      const email = `konto-zuerst-${way.what.replaceAll(' ', '-')}@example.de`
+
+      await joinedNorth(email)
+
+      const { userId } = await addStaffMember(instance.authentication, instance.database, {
+        email,
+        name: 'Karl Konto',
+        password,
+        tenantId: south.id,
+        roles: ['member'],
+      })
+
+      await sweepSignIns(instance.database)
+
+      const working = await atWork(email)
+
+      if (way.before === 'past its end') {
+        await admin.query(
+          `update memberships set last_day = (now() at time zone 'Europe/Berlin')::date - 1
+            where tenant_id = $1 and user_id = $2`,
+          [north.id, userId],
+        )
+      } else if (way.before === 'run out') {
+        await admin.query(
+          `update auth_sessions set expires_at = now() - interval '1 hour' where id = $1`,
+          [working.id],
+        )
+      }
+
+      const choosing = await admin.connect()
+      let taking: Promise<unknown> = Promise.resolve()
+
+      try {
+        await choosing.query('begin')
+        await choosing.query(`select 1 from auth_sessions where id = $1 for ${way.held}`, [
+          working.id,
+        ])
+        taking = way.run(userId)
+        await waitingForALock(admin, 1)
+
+        await expect(
+          admin.query('select 1 from auth_users where id = $1 for no key update nowait', [userId]),
+        ).rejects.toMatchObject({ code: '55P03' })
+      } finally {
+        await choosing.query('rollback')
+        choosing.release()
+        await taking
+      }
+
+      if (way.held === 'share' || way.before === 'at work') {
+        expect(await sessionsOf(email)).not.toContain(working.id)
+      }
+    })
+  }
+
+  /** The block has read what was at work by then, and closes with its own time (the review). */
+  it('leaves the stretch of a session that switches away to the switch, while a block waits for the log', async () => {
+    const email = 'sperre-wechsel@example.de'
+
+    await joinedNorth(email)
+
+    const { userId } = await addStaffMember(instance.authentication, instance.database, {
+      email,
+      name: 'Karl Konto',
+      password,
+      tenantId: south.id,
+      roles: ['member'],
+    })
+    const working = await atWork(email)
+    const busy = await admin.connect()
+
+    try {
+      await busy.query('begin')
+      await busy.query('select 1 from audit_chains where tenant_id = $1 for update', [north.id])
+
+      const blocking = setBlocked(
+        probeAccess,
+        instance.database,
+        { tenantId: north.id, userId },
+        userId,
+        true,
+      )
+
+      await waitingForALock(admin, 1)
+
+      const switching = instance.chooseTenant(working.cookies, south.id)
+
+      // The session works in the south by now, and its close waits as well.
+      await waitingForALock(admin, 2)
+      await busy.query('commit')
+      await Promise.all([blocking, switching])
+    } finally {
+      await busy.query('rollback')
+      busy.release()
+    }
+
+    const { rows } = await admin.query(
+      `select a.reason, t.ended_at <= (select started_at from tenant_sessions
+                                        where session_id = $1 and tenant_id = $3) as "before"
+         from tenant_sessions t
+         join audit_entries a
+           on a.table_name = 'tenant_sessions' and a.record_id = t.id and a.field = 'ended_at'
+        where t.session_id = $1 and t.tenant_id = $2`,
+      [working.id, north.id, south.id],
+    )
+
+    expect(rows).toEqual([{ reason: 'session.switch', before: true }])
+    // It works on where it went, which the block has nothing to say about.
+    expect(await sessionsOf(email)).toContain(working.id)
+  })
+
   it('cuts a device off also when its work cannot be closed (#1031)', async () => {
     const email = 'geraet-schliessen@example.de'
 

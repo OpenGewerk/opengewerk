@@ -8,6 +8,7 @@ import { authSessions, memberships, tenantSessions } from '../schema.js'
 import { finishClosings, type NotedSession, notLeftToANote, sessionsNotedIn } from './closings.js'
 import { eachInTurn } from './each-in-turn.js'
 import { recordGonePasskeys } from './gone-passkeys.js'
+import { holdAccounts } from './hold-accounts.js'
 import { finishRemovals } from './passkeys.js'
 import { beforeItsEnd, pastItsEnd } from './last-day.js'
 import { type RepeatingJob, startRepeating } from '../start/repeat.js'
@@ -433,8 +434,13 @@ export async function sweepExpiredSessions(
         break
       }
 
-      const deleted = await database.forInstance((tx) =>
-        tx
+      const deleted = await database.forInstance(async (tx) => {
+        await holdAccounts(
+          tx,
+          expired.map((session) => session.userId),
+        )
+
+        return tx
           .delete(authSessions)
           .where(
             and(
@@ -451,8 +457,8 @@ export async function sweepExpiredSessions(
             userId: authSessions.userId,
             tenantId: authSessions.activeTenantId,
             expiresAt: authSessions.expiresAt,
-          }),
-      )
+          })
+      })
 
       pending = deleted
       await endStretchesOf(database, deleted, { now })
@@ -655,13 +661,15 @@ async function endPastLastDayOnce(
   const over = new Date(membership.endedAt)
   // Held while read, so that a renewal being written is waited for and its
   // expiry is the one read, not the one it replaces (#1047).
-  const sessions = await database.forInstance((tx) =>
-    tx
+  const sessions = await database.forInstance(async (tx) => {
+    await holdAccounts(tx, [userId])
+
+    return tx
       .select({ id: authSessions.id, expiresAt: authSessions.expiresAt })
       .from(authSessions)
       .where(and(eq(authSessions.userId, userId), eq(authSessions.activeTenantId, tenantId)))
-      .for('share'),
-  )
+      .for('share')
+  })
   // Those that ran out before the access ended, first, when they ran out.
   const ranOut = await endStretchesOf(
     database,
@@ -808,6 +816,11 @@ async function endPastLastDaysOfRound(
   // The sessions working there, each with whether it ran out before its
   // access ended.
   const sessions = await database.forInstance(async (instance) => {
+    await holdAccounts(
+      instance,
+      ended.map((row) => row.userId),
+    )
+
     const { rows } = await instance.execute<{
       id: string
       user_id: string
@@ -923,6 +936,11 @@ async function endPastLastDaysOfRound(
     // the earlier ones back with it.
     tally.removed += await database.forInstance(async (instance) => {
       let taken = 0
+
+      await holdAccounts(
+        instance,
+        going.map((session) => session.user_id),
+      )
 
       for (let at = 0; at < going.length; at += batch) {
         const rows = await instance

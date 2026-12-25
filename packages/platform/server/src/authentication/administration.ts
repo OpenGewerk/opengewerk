@@ -31,11 +31,18 @@ import type { AccessRules } from './access.js'
 import { discardAddress, type PendingAddress, requestAddress } from './address-confirmation.js'
 import { mintToken } from './invitation.js'
 import type { InvitationMail, InvitationMailing } from './invitation-mailing.js'
+import { holdAccounts } from './hold-accounts.js'
 import { beforeItsEnd, hasEnded, refuseWithoutLastDay, stillWorks } from './last-day.js'
 import type { AddressMail } from './notices.js'
 import { holdRoles, leadsItsTenant, rolesOfTenant } from './roles.js'
 import { removeSecondFactor, type ResetAccount } from './second-factor.js'
-import { notLeftToANote, sessionsNotedIn } from './closings.js'
+import {
+  closeNoted,
+  noteClosing,
+  type NotedSession,
+  notLeftToANote,
+  sessionsNotedIn,
+} from './closings.js'
 import { endStretchesOfRevoked, revokeCredentials } from './credentials.js'
 import { endPastLastDayOrLeaveIt, endStretchesOfTakenOut, firstOf } from './session-sweep.js'
 
@@ -475,7 +482,8 @@ export async function changeRoles(
  * every stretch of work the tenant had open for them is closed. The first is
  * what they notice; without the second the log would go on saying they are
  * still at work, and would say it forever, because the row it points at is
- * gone.
+ * gone. The stretch of a session closes once that is gone, as everywhere a
+ * session ends (`closings.ts`), and only one without a session with the block.
  *
  * Sessions of the same person in another tenant are not touched. That is the
  * same rule as everywhere else here, and it is why the delete names the
@@ -495,7 +503,16 @@ export async function setBlocked(
   }
 
   // What the person had left before, and is still to be closed, ended then.
-  const noted = blocked ? await sessionsNotedIn(database, identity.tenantId) : []
+  // And a session at work here may leave while the block waits for the log,
+  // with a note of its own: its stretch is left to that, or closes below with
+  // the session. The sessions first: one that leaves between the two has its
+  // note by then.
+  const withASession = blocked
+    ? [
+        ...(await sessionsAtWorkIn(database, identity.tenantId, userId)),
+        ...(await sessionsNotedIn(database, identity.tenantId)),
+      ]
+    : []
 
   await database.forTenant(identity, async (tx) => {
     const leading = leadingKeys(await rolesOfTenant(tx, identity.tenantId))
@@ -519,26 +536,62 @@ export async function setBlocked(
             eq(tenantSessions.tenantId, identity.tenantId),
             eq(tenantSessions.userId, userId),
             isNull(tenantSessions.endedAt),
-            notLeftToANote(noted),
+            notLeftToANote(withASession),
           ),
         )
     }
   })
 
   if (blocked) {
-    await database.forInstance(
-      (tx) =>
-        tx
-          .delete(authSessions)
-          .where(
-            and(
-              eq(authSessions.userId, userId),
-              eq(authSessions.activeTenantId, identity.tenantId),
-            ),
-          ),
-      identity.userId,
-    )
+    const closing = await database.forInstance(async (tx) => {
+      const gone = await takeSessionsIn(tx, identity.tenantId, userId)
+
+      return noteClosing(tx, {
+        sessions: gone.map(({ id, expiresAt }) => ({
+          id,
+          userId,
+          tenantId: identity.tenantId,
+          expiresAt: expiresAt.toISOString(),
+        })),
+        at: firstOf(gone).toISOString(),
+        // As the block itself, which gives none.
+        reason: '',
+        actor: identity.userId,
+      })
+    }, identity.userId)
+
+    await closeNoted(database, closing)
   }
+}
+
+/** The sessions of a person working in a tenant, for `notLeftToANote`. */
+async function sessionsAtWorkIn(
+  database: Database,
+  tenantId: TenantId,
+  userId: string,
+): Promise<readonly NotedSession[]> {
+  const sessions = await database.forInstance((tx) =>
+    tx
+      .select({ id: authSessions.id })
+      .from(authSessions)
+      .where(and(eq(authSessions.userId, userId), eq(authSessions.activeTenantId, tenantId))),
+  )
+
+  return sessions.map(({ id }) => ({ id, before: null }))
+}
+
+/** Takes the sessions of a person working in a tenant. Says which, and when. */
+async function takeSessionsIn(tx: TenantTransaction, tenantId: TenantId, userId: string) {
+  await holdAccounts(tx, [userId])
+
+  return tx
+    .delete(authSessions)
+    .where(and(eq(authSessions.userId, userId), eq(authSessions.activeTenantId, tenantId)))
+    .returning({
+      id: authSessions.id,
+      expiresAt: authSessions.expiresAt,
+      at: sql<Date | string>`clock_timestamp()`,
+    })
 }
 
 /** What a correction leaves an account with. */
@@ -984,15 +1037,7 @@ export async function removeAccountData(
       )
   })
 
-  await database.forInstance(
-    (tx) =>
-      tx
-        .delete(authSessions)
-        .where(
-          and(eq(authSessions.userId, userId), eq(authSessions.activeTenantId, actor.tenantId)),
-        ),
-    actor.userId,
-  )
+  await database.forInstance((tx) => takeSessionsIn(tx, actor.tenantId, userId), actor.userId)
 
   if (await worksElsewhere(database, actor.tenantId, userId)) {
     return { account: false }

@@ -394,7 +394,9 @@ export async function removePasskey(
 
 /**
  * Since when the tenants have a passkey of the account as removed, or null for
- * none that does. For one the pass found, that is when it came by.
+ * none that does. For one the pass found, that is when it came by. The latest
+ * of them: a tenant that removed the data of an access has the key as removed
+ * while the account may still sign in with it.
  */
 async function goneSince(
   database: Database,
