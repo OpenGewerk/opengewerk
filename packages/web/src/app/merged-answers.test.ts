@@ -255,6 +255,21 @@ describe('the answers of a protocol changed on two sides (#1366)', () => {
     })
   })
 
+  it('keep a circuit one side took over anew while it went on the other', () => {
+    const [first, old, renamed] = [block('k-1'), block('k-2', {}, 'F2'), block('k-2', {}, 'F2 neu')]
+    const all = { circuits: [first, old] }
+    const taken = { circuits: [first, renamed] }
+    const gone = { circuits: [first] }
+
+    expect(merged(all, taken, gone).values).toEqual(taken)
+    expect(merged(all, gone, taken).values).toEqual(taken)
+    // And where nobody touched it, it goes.
+    expect(merged(all, { ...all, tester: 'Jonas' }, gone).values).toEqual({
+      ...gone,
+      tester: 'Jonas',
+    })
+  })
+
   it('take what hangs on a circuit from the side that took it over anew', () => {
     const [old, renamed] = [block('k-1', {}, 'F1'), block('k-1', {}, 'F1 neu')]
     const changed = { remark: 'x' }

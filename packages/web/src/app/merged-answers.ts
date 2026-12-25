@@ -116,10 +116,12 @@ export function mergedAnswers(
 
       if (here === undefined || there === undefined) {
         // Gone on one side with its circuit: it goes, unless the other side
-        // entered something in it since.
+        // entered something in it since, or took its circuit over anew.
         const left = here ?? there
+        const untouched =
+          earlier && same(left?.values, earlier.values) && same(left?.circuit, earlier.circuit)
 
-        return left === undefined || (earlier && same(left.values, earlier.values)) ? [] : [left]
+        return left === undefined || untouched ? [] : [left]
       }
 
       // It comes from the chart, and both sides may have taken it over anew,
