@@ -1135,14 +1135,17 @@ describe('deleting a customer (#845)', () => {
 
     expect(
       (
-        await admin.query<{ old_value: string | null }>(
-          `select old_value from audit_entries
-            where table_name = 'maintenance_contracts' and record_id = $1
-              and operation = 'delete' and field = 'designation'`,
+        await admin.query<{ operation: string; said: string | null }>(
+          `select operation, coalesce(new_value, old_value) as said from audit_entries
+            where table_name = 'maintenance_contracts' and record_id = $1 and field = 'designation'
+            order by sequence`,
           [theirs],
         )
       ).rows,
-    ).toEqual([{ old_value: 'Wartung nebenan' }])
+    ).toEqual([
+      { operation: 'insert', said: 'Wartung nebenan' },
+      { operation: 'delete', said: 'Wartung nebenan' },
+    ])
 
     // What travels is an empty row marked as deleted.
     const marked = await admin.query<{ name: string; deleted: boolean }>(
@@ -2561,10 +2564,9 @@ describe('deleting a customer (#845)', () => {
       ).unfinished.filter((row) => row.label === 'Privatkunde von damals')
     const logged = async (words: string) =>
       (
-        await admin.query(
-          'select 1 from audit_entries where old_value ~ $1 or new_value ~ $1 limit 1',
-          [words],
-        )
+        await admin.query('select 1 from audit_entries where old_value ~ $1 or new_value ~ $1', [
+          words,
+        ])
       ).rowCount
 
     await admin.query(`
@@ -2583,7 +2585,7 @@ describe('deleting a customer (#845)', () => {
       delete from dunning_holds where document_id = '${invoice}';
       ${contract(gone, offer, 'WV-2017-0003', `Wartung bei ${family}`)}
       ${contract(gone, offer, 'WV-2017-0006', `Wartung im Haus ${family}`)}
-      ${contract(neighbour, nextDoor, 'WV-2017-0004', 'Wartung nebenan')}
+      ${contract(neighbour, nextDoor, 'WV-2017-0004', 'Wartung gegenüber')}
     `)
     // Deleted by a version that left those, and an emptied contract removed since.
     await deletion.query(
@@ -2599,7 +2601,7 @@ describe('deleting a customer (#845)', () => {
     await blackOutCustomerOf('WV-2017-0006')
 
     expect(await unfinished()).toEqual([expect.objectContaining({ mails: 0, records: 4 })])
-    expect(await logged(family)).toBe(1)
+    expect(await logged(family)).toBeGreaterThan(0)
 
     const done = await http()
       .post('/privacy/unfinished-erasures')
@@ -2609,9 +2611,9 @@ describe('deleting a customer (#845)', () => {
     expect(done.body).toEqual({ emptied: 0, records: 4 })
     expect(await unfinished()).toEqual([])
     expect(await logged(family)).toBe(0)
-    // Of somebody else nothing.
-    expect(await logged('Wartung nebenan')).toBe(1)
-    expect(await logged('Nebenan zu teuer')).toBe(1)
+    // Of somebody else nothing, neither what they had nor that it was removed.
+    expect(await logged('Wartung gegenüber')).toBe(2)
+    expect(await logged('Nebenan zu teuer')).toBe(2)
   })
 
   // Deletions only grow, and every visit to the privacy settings asks what is

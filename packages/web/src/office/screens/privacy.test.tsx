@@ -381,6 +381,12 @@ describe('a file that is due and stays', () => {
 
     expect(entry?.textContent).toContain('Akte, Austritt 30.06.2022')
     expect(entry?.textContent).toContain(why)
+    expect(
+      screen
+        .getAllByRole('heading')
+        .map(({ textContent }) => textContent)
+        .filter((title) => /fällig/i.test(title)),
+    ).toEqual(['Zum Löschen fällig', 'Fällige Akten, die noch bleiben'])
   })
 })
 
