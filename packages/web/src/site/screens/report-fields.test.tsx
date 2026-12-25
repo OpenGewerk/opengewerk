@@ -465,7 +465,10 @@ describe('the fields of a report on site (#78)', () => {
         'Inzwischen war anders eingetragen: Anfahrt: 31 km. Es gilt, was hier steht.',
       ),
     ).toBeTruthy()
-    expect(kept()).toEqual({ field_2: 26_000 })
+    // Said while it is being saved: it may be there only a moment later.
+    await waitFor(() => {
+      expect(kept()).toEqual({ field_2: 26_000 })
+    })
   })
 
   it('say nothing of the device any more once the choice is taken back (#1369)', async () => {
