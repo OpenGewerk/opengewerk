@@ -11,6 +11,7 @@ import { and, count, eq, inArray, isNull, like, max, ne, type SQL, sql } from 'd
 import type { Actor, Database, TenantTransaction } from '../database/database.js'
 import { holdToTimeLeft } from '../database/time-left.js'
 import { newId } from '../database/identifier.js'
+import { holdTenantWrites } from '../database/write-order.js'
 import {
   accountCorrections,
   authAddressConfirmations,
@@ -939,6 +940,9 @@ export async function removeAccountData(
           isNull(memberPasskeys.removedAt),
         ),
       )
+    // After the passkeys, whose rows somebody renaming one holds before the
+    // log, and before the stretches (opengewerk#1400).
+    await holdTenantWrites(tx)
     await tx
       .update(tenantSessions)
       .set({ endedAt: new Date() })

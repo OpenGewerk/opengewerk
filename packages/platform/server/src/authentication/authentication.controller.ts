@@ -22,6 +22,7 @@ import { pick } from '../api/body.js'
 import { CurrentUser, type SignedInUser } from '../api/identity.js'
 import { Database, type TenantTransaction } from '../database/database.js'
 import { isUuid } from '../database/identifier.js'
+import { holdTenantWrites } from '../database/write-order.js'
 import { ACCOUNT_MESSAGES, type AccountMessages, accountMails } from '../instance/account-mail.js'
 import { MAIL, type MailContext } from '../mail/context.js'
 import { authSessions, authUsers, memberships, tenants, tenantSessions } from '../schema.js'
@@ -272,6 +273,9 @@ export class AuthenticationController {
           }
 
           await enter(chosen, user.userId)
+          // Before the stretches, as everybody who closes one takes it
+          // (opengewerk#1400).
+          await holdTenantWrites(tx)
 
           // Back in a tenant it left while the close of its stretch there
           // failed: that stretch ended when the session left, and closes with
@@ -311,9 +315,9 @@ export class AuthenticationController {
             startedAt: sql`${written.at}::timestamptz`,
           })
 
-          // Asked again under the log of the tenant, which the stretch has
-          // just taken and a block takes as well: one that came first is seen
-          // here, and one that comes after finds this stretch and closes it.
+          // Asked again under the log of the tenant, which a block takes as
+          // well: one that came first is seen here, and one that comes after
+          // finds this stretch and closes it.
           // No lock on the membership, which others who choose would share
           // ahead of the block: somebody choosing without pause kept their
           // own away.

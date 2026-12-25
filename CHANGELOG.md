@@ -702,6 +702,10 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Sicherheit
 
+- Einen Zugang zu sperren scheitert nicht mehr daran, dass die Person im selben Moment den Betrieb wechselt
+  (GHSA-52qc-7rf5-73q4, #1400). Beide schließen denselben Arbeitsabschnitt und warteten dabei aufeinander, bis die
+  Datenbank einen von beiden abbrach. Traf es die Sperrung, musste das Büro sie wiederholen. Jetzt nehmen alle Wege, die
+  Arbeitsabschnitte schließen, zuerst das Änderungsprotokoll des Betriebs, auch der stündliche Lauf.
 - Das PDF der technischen und organisatorischen Maßnahmen liest die Angaben der Instanz jetzt, bevor es die des Betriebs
   liest (GHSA-3f5j-j523-m729). Bisher brauchte ein Abruf zwei Verbindungen zur Datenbank zugleich, und viele Abrufe im
   selben Moment konnten die Instanz für alle Betriebe aufhalten. Abrufen kann es nur, wer die Einstellungen lesen darf.

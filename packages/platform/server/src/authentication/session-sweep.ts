@@ -3,6 +3,7 @@ import { and, asc, eq, inArray, isNull, lte, notInArray, or, sql } from 'drizzle
 
 import type { Database } from '../database/database.js'
 import { everyTenant } from '../database/every-tenant.js'
+import { holdTenantWrites } from '../database/write-order.js'
 import { authSessions, memberships, tenantSessions } from '../schema.js'
 import { eachInTurn } from './each-in-turn.js'
 import { recordGonePasskeys } from './gone-passkeys.js'
@@ -116,6 +117,8 @@ export async function endStretchesOf(
       closed += await database.forTenant({ tenantId, reason: 'membership.end' }, async (tx) => {
         let done = 0
 
+        await holdTenantWrites(tx)
+
         for (const session of withTheAccess) {
           const over = accessEnd.get(session.userId) ?? now
           const rows = await tx
@@ -156,6 +159,8 @@ export async function endStretchesOf(
         ...(actor === undefined ? {} : { userId: actor }),
       },
       async (tx) => {
+        await holdTenantWrites(tx)
+
         for (const session of ended) {
           const end = endOf(session)
 
@@ -678,6 +683,8 @@ async function endPastLastDayOnce(
         return null
       }
 
+      await holdTenantWrites(tx)
+
       // Never before the stretch began, and in pieces (`inPieces`).
       return inPieces(
         batch,
@@ -849,6 +856,8 @@ async function endPastLastDaysOfRound(
       }
 
       const users = still.map((row) => row.userId)
+
+      await holdTenantWrites(tx)
 
       // The others with the access, never before the stretch began, the
       // membership asked again in each piece. The stretches of the sessions
@@ -1063,8 +1072,10 @@ async function closeOrphans(
   reason: string,
   ids: readonly (typeof tenantSessions.$inferSelect)['id'][],
 ): Promise<number> {
-  const ended = await database.forTenant({ tenantId, reason }, (tx) =>
-    tx
+  const ended = await database.forTenant({ tenantId, reason }, async (tx) => {
+    await holdTenantWrites(tx)
+
+    return tx
       .update(tenantSessions)
       .set({ endedAt: sql`clock_timestamp()` })
       .where(
@@ -1083,8 +1094,8 @@ async function closeOrphans(
                      and ${pastItsEnd()})`,
         ),
       )
-      .returning({ id: tenantSessions.id }),
-  )
+      .returning({ id: tenantSessions.id })
+  })
 
   return ended.length
 }

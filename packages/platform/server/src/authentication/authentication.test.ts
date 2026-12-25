@@ -2329,7 +2329,7 @@ describe('choosing a tenant that cannot take the start of the work down', () => 
         const { rows } = await admin.query(
           `select 1 from pg_stat_activity
             where datname = current_database() and wait_event_type = 'Lock'
-              and query ilike 'insert into "tenant_sessions"%'`,
+              and query ilike 'select public.file_naming_lock%'`,
         )
 
         expect(rows).toHaveLength(1)
@@ -2725,9 +2725,10 @@ describe('work that cannot be closed when its session ends', () => {
         unknown[] | undefined
       const forward = () => (query as (...given: unknown[]) => Promise<unknown>).apply(this, args)
 
+      // Asking first whose access there has ended, it holds nothing yet.
       if (
         state === 'before' &&
-        /^update "tenant_sessions"/i.test(text) &&
+        /at time zone 'Europe\/Berlin'/i.test(text) &&
         (values ?? []).includes(north.id)
       ) {
         state = 'back'
@@ -2882,6 +2883,133 @@ describe('work that cannot be closed when its session ends', () => {
         { open: false, reason: 'session.switch' },
         { open: true, reason: null },
       ])
+    })
+  }
+
+  /**
+   * A block holds the log of the tenant and wants every open stretch of the
+   * person. Whoever closes a stretch waits for that log before it touches one:
+   * holding it, PostgreSQL would have to end one of the two (opengewerk#1400).
+   */
+  for (const way of [
+    {
+      what: 'a switch leaves the tenant',
+      email: 'frei-wechsel@example.de',
+      before: 'at work',
+      run: (cookies: string) => instance.chooseTenant(cookies, south.id),
+    },
+    {
+      what: 'a session comes back to a stretch it left open',
+      email: 'frei-zurueck@example.de',
+      before: 'left open',
+      run: (cookies: string) => instance.chooseTenant(cookies, north.id),
+    },
+    {
+      what: 'the pass finds one without its session',
+      email: 'frei-verwaist@example.de',
+      before: 'left open',
+      run: () => endOrphanedStretches(instance.database),
+    },
+    {
+      what: 'a switch leaves a tenant after the last day',
+      email: 'frei-letzter-tag-wechsel@example.de',
+      before: 'past its end',
+      run: (cookies: string) => instance.chooseTenant(cookies, south.id),
+    },
+    {
+      what: 'the last day of one person has passed',
+      email: 'frei-letzter-tag@example.de',
+      before: 'past its end',
+      run: (_cookies: string, userId: string) =>
+        endPastLastDayOf(instance.database, north.id, userId),
+    },
+    {
+      what: 'the pass finds a last day that has passed',
+      email: 'frei-letzter-tag-lauf@example.de',
+      before: 'past its end',
+      run: () => endPastLastDays(instance.database),
+    },
+    {
+      what: 'the data of an account are removed',
+      email: 'frei-daten@example.de',
+      before: 'past its end',
+      // The close ahead of it failed, or there would be none left.
+      run: (_cookies: string, userId: string) =>
+        whileClosingFails(
+          (identity) => identity.reason === 'membership.end',
+          () =>
+            removeAccountData(
+              probeAccess,
+              instance.database,
+              { tenantId: north.id, userId },
+              userId,
+            ),
+        ),
+    },
+  ]) {
+    it(`holds no stretch while it waits for the log, when ${way.what}`, async () => {
+      await joinedNorth(way.email)
+
+      const { userId } = await addStaffMember(instance.authentication, instance.database, {
+        email: way.email,
+        name: 'Frieda Frei',
+        password,
+        tenantId: south.id,
+        roles: ['member'],
+      })
+
+      // Whatever the tests before this one left behind would be closed first.
+      await sweepExpiredSessions(instance.database)
+
+      const working = await atWork(way.email)
+
+      if (way.before === 'left open') {
+        await whileClosingFails(
+          (identity) => identity.reason === 'session.switch',
+          () => instance.chooseTenant(working.cookies, south.id),
+        )
+      } else if (way.before === 'past its end') {
+        await admin.query(
+          `update memberships set last_day = (now() at time zone 'Europe/Berlin')::date - 1
+            where tenant_id = $1 and user_id = $2`,
+          [north.id, userId],
+        )
+      }
+
+      const blocking = await admin.connect()
+
+      try {
+        await blocking.query('begin')
+        await blocking.query('select 1 from audit_chains where tenant_id = $1 for update', [
+          north.id,
+        ])
+
+        const closing = way.run(working.cookies, userId)
+
+        await waitingForALock(admin, 1)
+
+        const { rowCount } = await blocking.query(
+          `select 1 from tenant_sessions
+            where session_id = $1 and tenant_id = $2 and ended_at is null for update nowait`,
+          [working.id, north.id],
+        )
+
+        expect(rowCount).toBe(1)
+        await blocking.query('commit')
+        await closing
+      } finally {
+        await blocking.query('rollback')
+        blocking.release()
+      }
+
+      const { rows } = await admin.query<{ open: number }>(
+        `select count(*)::int as open from tenant_sessions
+          where session_id = $1 and tenant_id = $2 and ended_at is null
+            and started_at < now() - interval '1 hour'`,
+        [working.id, north.id],
+      )
+
+      expect(rows).toEqual([{ open: 0 }])
     })
   }
 
