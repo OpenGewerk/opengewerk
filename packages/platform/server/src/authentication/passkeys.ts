@@ -1,11 +1,18 @@
 import { getAuthenticatorName } from '@better-auth/passkey'
 import type { PasskeyEntry, TenantId } from '@opengewerk/platform-domain'
-import { and, asc, desc, eq, isNull, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, gte, isNull, or, type SQL, sql } from 'drizzle-orm'
 
 import type { Database, TenantTransaction } from '../database/database.js'
-import { auditEntries, authPasskeys, authUsers, memberPasskeys, memberships } from '../schema.js'
+import {
+  auditEntries,
+  authPasskeys,
+  authSessions,
+  authUsers,
+  memberPasskeys,
+  memberships,
+} from '../schema.js'
 import { closeNoted, noteClosingOfRevoked } from './closings.js'
-import { generationOfAccount, revokeCredentials, theSession } from './credentials.js'
+import { revokeCredentials, theSession } from './credentials.js'
 import { eachInTurn } from './each-in-turn.js'
 import { holdAccount } from './hold-account.js'
 import { leaveNote, noteUnder, notesOf, takeNoteAway } from './notes.js'
@@ -336,7 +343,7 @@ export async function removePasskey(
       return null
     }
 
-    return leaveRemoval(tx, passkeyId, sessionId, {
+    return leaveRemoval(tx, passkeyId, theSession(sessionId), {
       userId,
       name: passkey.name ?? 'Passkey',
       tenants: await tenantsIn(tx, userId),
@@ -350,7 +357,7 @@ export async function removePasskey(
   }
 
   // The same request again, after it failed or while the first one runs.
-  const generation = await generationOfAccount(database, userId)
+  const asked = await countedAt(database, userId)
   const note = await noteUnder<Removal>(database, removalNote(passkeyId), userId)
 
   if (note?.value.userId === userId) {
@@ -371,9 +378,15 @@ export async function removePasskey(
         .from(authUsers)
         .where(eq(authUsers.id, userId))
 
-      return account?.generation === generation
-        ? leaveRemoval(tx, passkeyId, sessionId, { userId, ...present })
-        : null
+      if (account?.generation !== asked.generation) {
+        return null
+      }
+
+      // What signed in since this asked did so without the passkey, which was
+      // gone by then, and the pass may have come first.
+      const staying = or(theSession(sessionId), gte(authSessions.createdAt, asked.at))
+
+      return leaveRemoval(tx, passkeyId, staying, { userId, ...present })
     }, userId)
 
     if (left) {
@@ -397,6 +410,26 @@ export async function removePasskey(
   return left ? { id: passkeyId } : null
 }
 
+/** The count of the credentials of an account, and when that was, by the clock sessions begin by. */
+async function countedAt(
+  database: Database,
+  userId: string,
+): Promise<{ readonly generation: number | null; readonly at: Date }> {
+  const [account] = await database.forInstance(
+    (tx) =>
+      tx
+        .select({
+          generation: authUsers.credentialGeneration,
+          at: sql<Date | string>`clock_timestamp()`,
+        })
+        .from(authUsers)
+        .where(eq(authUsers.id, userId)),
+    userId,
+  )
+
+  return { generation: account?.generation ?? null, at: new Date(account?.at ?? Date.now()) }
+}
+
 /** What is left to do once a passkey is gone, as its transaction noted it. */
 interface LeftOfRemoval {
   readonly removal: Removal
@@ -405,16 +438,17 @@ interface LeftOfRemoval {
 }
 
 /**
- * What goes with a passkey, in the transaction it goes in: every other session
- * of the account, and the notes of what is left to be told and closed.
+ * What goes with a passkey, in the transaction it goes in: every session of the
+ * account that does not stay, and the notes of what is left to be told and
+ * closed.
  */
 async function leaveRemoval(
   tx: TenantTransaction,
   passkeyId: string,
-  sessionId: string,
+  staying: SQL | undefined,
   removal: Removal,
 ): Promise<LeftOfRemoval> {
-  const revoked = await revokeCredentials(tx, removal.userId, theSession(sessionId))
+  const revoked = await revokeCredentials(tx, removal.userId, staying)
 
   // The one moment every tenant has on record, whoever comes to tell it, and
   // by the clock that says when the passkey was added.

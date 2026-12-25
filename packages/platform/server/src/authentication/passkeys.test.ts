@@ -1582,12 +1582,25 @@ describe('the passkeys of an account', () => {
   })
 
   /** It has read that the tenants still have it, and then takes its time (CodeRabbit). */
-  it('end no session signed in after such a removal was finished by another request', async () => {
-    await addPasskey(worker.email, 'Zweite kommt zu spät')
+  it.each([
+    {
+      by: 'another request',
+      name: 'Zweite kommt zu spät',
+      finish: async (userId: string, id: string) => {
+        expect(await removePasskey(instance.database, userId, id, 'none')).toEqual({ id })
+      },
+    },
+    {
+      by: 'the pass',
+      name: 'Lauf kommt dazwischen',
+      finish: async () => {
+        expect(await aPass()).toEqual([])
+      },
+    },
+  ])('end no session signed in after such a removal was finished by $by', async (way) => {
+    await addPasskey(worker.email, way.name)
     const userId = userIds.get(worker.email) ?? ''
-    const [passkey] = (await passkeyRows(userId)).filter(
-      (row) => row.name === 'Zweite kommt zu spät',
-    )
+    const [passkey] = (await passkeyRows(userId)).filter((row) => row.name === way.name)
     const id = passkey?.id ?? ''
     const forTenant = instance.database.forTenant.bind(instance.database)
     const asked = vi.spyOn(instance.database, 'forTenant')
@@ -1604,7 +1617,7 @@ describe('the passkeys of an account', () => {
 
       if (reads === 2) {
         asked.mockRestore()
-        expect(await removePasskey(instance.database, userId, id, 'none')).toEqual({ id })
+        await way.finish(userId, id)
         after = await signIn(worker.email)
       }
 
