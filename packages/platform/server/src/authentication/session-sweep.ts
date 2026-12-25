@@ -202,63 +202,6 @@ export async function endStretchesOf(
   return closed
 }
 
-/**
- * `endStretchesOf` for sessions that are already gone, where what ended them
- * must not fail with the close: a new password, a revocation or the setup of
- * the app has done its work once the rows went, and a close that fails leaves
- * orphans the next pass of the sweep closes within the hour. The failure goes
- * to the log of the server, not to the person.
- */
-export async function endStretchesOrLeaveThem(
-  database: Database,
-  sessions: readonly EndedSession[],
-  how: {
-    readonly now?: Date
-    readonly reason?: string
-    readonly actor?: string
-    /** Only stretches begun before this moment, to the microsecond (`endStretchesOf`). */
-    readonly startedBefore?: string
-  } = {},
-): Promise<void> {
-  try {
-    await endStretchesOf(database, sessions, how)
-  } catch (error) {
-    console.error(
-      'Die Arbeitsabschnitte beendeter Sitzungen ließen sich nicht schließen; ' +
-        'der nächste Lauf über die Sitzungen schließt sie.',
-      error,
-    )
-  }
-}
-
-/**
- * `endStretchesOrLeaveThem` for sessions taken out at one moment, each with
- * when it would have run out (opengewerk#1030): one still to run at `at` ends
- * then, for the reason given and in the name of who took it out; one that had
- * run out by then ends when it did, as run out, as the sweep would have closed
- * it. Either ends with the access where that ended first. `at` is the moment
- * the database took the sessions out (`clock_timestamp()` of the delete), the
- * first of them where there are several, so that no stretch ends after its
- * session went.
- */
-export async function endStretchesOfTakenOut(
-  database: Database,
-  sessions: readonly (EndedSession & { readonly expiresAt: Date })[],
-  at: Date,
-  how: { readonly reason: string; readonly actor?: string },
-): Promise<void> {
-  await endStretchesOrLeaveThem(
-    database,
-    sessions.filter((session) => session.expiresAt > at),
-    { now: at, ...how },
-  )
-  await endStretchesOrLeaveThem(
-    database,
-    sessions.filter((session) => session.expiresAt <= at),
-    { now: at },
-  )
-}
-
 /** The first moment the database took one of the sessions out, or now for none. */
 export function firstOf(removed: readonly { readonly at: Date | string }[]): Date {
   return (

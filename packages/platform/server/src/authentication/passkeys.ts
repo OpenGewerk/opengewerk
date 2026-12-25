@@ -103,7 +103,16 @@ async function recordChange(
         database.forTenant({ tenantId, userId, reason }, (tx) =>
           tx
             .insert(memberPasskeys)
-            .values({ tenantId, userId, passkeyId: passkey.id, name: passkey.name, removedAt })
+            .values({
+              tenantId,
+              userId,
+              passkeyId: passkey.id,
+              name: passkey.name,
+              removedAt,
+              // One the tenant only hears of by its end did not come to it after
+              // that (opengewerk#1403).
+              ...(removedAt === null ? {} : { createdAt: removedAt }),
+            })
             .onConflictDoUpdate({
               target: [memberPasskeys.tenantId, memberPasskeys.passkeyId],
               set: {

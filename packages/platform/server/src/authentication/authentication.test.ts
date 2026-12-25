@@ -2756,71 +2756,25 @@ describe('work that cannot be closed when its session ends', () => {
     return logged
   }
 
-  async function joinedNorth(email: string): Promise<void> {
-    await addStaffMember(instance.authentication, instance.database, {
+  async function joinedNorth(email: string): Promise<string> {
+    const { userId } = await addStaffMember(instance.authentication, instance.database, {
       email,
       name: 'Sven Schließen',
       password,
       tenantId: north.id,
       roles: ['member'],
     })
+
+    return userId
   }
 
-  it('does not keep a new password from being set, and the sweep closes it after', async () => {
-    const email = 'schliessen-scheitert@example.de'
-
-    await joinedNorth(email)
-
-    const working = await atWork(email)
-    const other = await signIn(email)
-    const logged = await whileClosingFails(
-      (identity) => identity.reason === 'password.change',
-      () =>
-        http()
-          .post(`${authenticationPath}/change-password`)
-          .set('cookie', other)
-          .set('origin', origin)
-          .send({
-            currentPassword: password,
-            newPassword: 'ein-ganz-anderes-langes-passwort',
-            revokeOtherSessions: true,
-          })
-          .expect(200),
-    )
-
-    expect(logged).not.toHaveLength(0)
-    expect(await sessionsOf(email)).not.toContain(working.id)
-    expect(await endOfWork(working.id)).toBeNull()
-
-    await sweepExpiredSessions(instance.database)
-
-    expect(await endOfWork(working.id)).toBeInstanceOf(Date)
-  })
-
-  it('signs out also when its work cannot be closed, and the sweep closes it after (#1031)', async () => {
-    const email = 'abmelden-schliessen@example.de'
-
-    await joinedNorth(email)
-
-    const working = await atWork(email)
-    const logged = await whileClosingFails(
-      (identity) => identity.reason === 'session.end',
-      () =>
-        http()
-          .post('/auth/sign-out')
-          .set('cookie', working.cookies)
-          .set('origin', origin)
-          .expect(201),
-    )
-
-    expect(logged).not.toHaveLength(0)
-    expect(await sessionsOf(email)).not.toContain(working.id)
-    expect(await endOfWork(working.id)).toBeNull()
-
-    await sweepExpiredSessions(instance.database)
-
-    expect(await endOfWork(working.id)).toBeInstanceOf(Date)
-  })
+  /** Whose work ends, from which session, and who works in the office. */
+  interface Ending {
+    readonly email: string
+    readonly userId: string
+    readonly officeId: string
+    readonly working: { readonly cookies: string; readonly id: string }
+  }
 
   it('switches to another tenant also when the work in the first cannot be closed, and the sweep closes it after', async () => {
     const email = 'wechsel-schliessen@example.de'
@@ -3582,25 +3536,138 @@ describe('work that cannot be closed when its session ends', () => {
     }
   }
 
-  it('cuts a device off also when its work cannot be closed (#1031)', async () => {
-    const email = 'geraet-schliessen@example.de'
+  /**
+   * The session ends first and its stretch of work after. What the close needs
+   * goes with the session (opengewerk#1403): the pass that closes it later must
+   * not write its own time, and leave out why the work ended and who ended it.
+   */
+  for (const way of [
+    {
+      what: 'the person signs out',
+      email: 'merken-abmelden@example.de',
+      reason: 'session.end',
+      by: 'the person',
+      run: async ({ working }: Ending) => {
+        await http()
+          .post('/auth/sign-out')
+          .set('cookie', working.cookies)
+          .set('origin', origin)
+          .expect(201)
+      },
+    },
+    {
+      what: 'the person cuts one device off',
+      email: 'merken-geraet@example.de',
+      reason: 'session.revoke',
+      by: 'the person',
+      run: async ({ email, working }: Ending) => {
+        await http()
+          .delete(`/auth/devices/${working.id}`)
+          .set('cookie', await signIn(email))
+          .set('origin', origin)
+          .expect(200)
+      },
+    },
+    {
+      what: 'the office cuts the device off',
+      email: 'merken-buero-geraet@example.de',
+      reason: 'session.revoke',
+      by: 'the office',
+      run: ({ userId, officeId, working }: Ending) =>
+        revokeDeviceOf(
+          probeAccess,
+          instance.database,
+          { tenantId: north.id, userId: officeId },
+          userId,
+          working.id,
+        ),
+    },
+    {
+      what: 'the person chooses a new password',
+      email: 'merken-passwort@example.de',
+      reason: 'password.change',
+      by: 'the person',
+      run: async ({ email }: Ending) => {
+        await http()
+          .post(`${authenticationPath}/change-password`)
+          .set('cookie', await signIn(email))
+          .set('origin', origin)
+          .send({
+            currentPassword: password,
+            newPassword: 'ein-ganz-anderes-langes-passwort',
+            revokeOtherSessions: true,
+          })
+          .expect(200)
+      },
+    },
+    {
+      what: 'the command line sets a password',
+      email: 'merken-kommandozeile@example.de',
+      reason: 'password.reset',
+      by: 'nobody',
+      run: async ({ email }: Ending) => {
+        await replacePassword(instance.authentication, instance.database, {
+          email,
+          password: 'ein-ganz-anderes-langes-passwort',
+        })
+      },
+    },
+  ]) {
+    it(`leaves to the pass when the work ended, why and by whom, when ${way.what}`, async () => {
+      const userId = await joinedNorth(way.email)
+      const officeId = userIds.get(member.email) ?? ''
+      const working = await atWork(way.email)
+      const logged = await whileClosingFails(
+        // The record of a new password is written in the person's name.
+        ({ reason, userId: name }) =>
+          reason === way.reason && (way.by !== 'nobody' || name === undefined),
+        () => way.run({ email: way.email, userId, officeId, working }),
+      )
+      const { rows: done } = await admin.query<{ now: Date }>('select clock_timestamp() as now')
+
+      expect(logged).not.toHaveLength(0)
+      expect(await sessionsOf(way.email)).not.toContain(working.id)
+      expect(await endOfWork(working.id)).toBeNull()
+
+      await sweepSignIns(instance.database)
+
+      const { rows } = await admin.query(
+        `select a.reason, a.user_id as by, t.ended_at <= $2 as "whenItEnded"
+           from tenant_sessions t
+           join audit_entries a
+             on a.table_name = 'tenant_sessions' and a.record_id = t.id and a.field = 'ended_at'
+          where t.session_id = $1`,
+        [working.id, done[0]?.now],
+      )
+
+      expect(rows).toEqual([
+        {
+          reason: way.reason,
+          by: { 'the person': userId, 'the office': officeId, nobody: null }[way.by],
+          whenItEnded: true,
+        },
+      ])
+    })
+  }
+
+  it('stays signed in where it cannot be noted that the work ended (#1403)', async () => {
+    const email = 'merken-scheitert@example.de'
 
     await joinedNorth(email)
 
-    const device = await atWork(email)
-    const keeping = await signIn(email)
-    const logged = await whileClosingFails(
-      (identity) => identity.reason === 'session.revoke',
-      () =>
-        http()
-          .delete(`/auth/devices/${device.id}`)
-          .set('cookie', keeping)
-          .set('origin', origin)
-          .expect(200),
-    )
+    const working = await atWork(email)
+    const signOut = () =>
+      http().post('/auth/sign-out').set('cookie', working.cookies).set('origin', origin)
 
-    expect(logged).not.toHaveLength(0)
-    expect(await sessionsOf(email)).not.toContain(device.id)
+    await whileRefusing(admin, 'insert', 'auth_verifications', () => signOut().expect(500))
+
+    expect(await sessionsOf(email)).toContain(working.id)
+    expect(await endOfWork(working.id)).toBeNull()
+
+    await signOut().expect(201)
+
+    expect(await sessionsOf(email)).not.toContain(working.id)
+    expect(await endOfWork(working.id)).toBeInstanceOf(Date)
   })
 
   it('does not make the command line report a password it set as not set', async () => {

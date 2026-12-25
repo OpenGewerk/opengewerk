@@ -4,7 +4,7 @@ import type { TenantId } from '@opengewerk/platform-domain'
 import { sql, type SQL } from 'drizzle-orm'
 
 import type { Database, TenantTransaction } from '../database/database.js'
-import { tenantSessions } from '../schema.js'
+import { authSessions, tenantSessions } from '../schema.js'
 import type { revokeCredentials } from './credentials.js'
 import { eachInTurn } from './each-in-turn.js'
 import { leaveNote, notesIn, notesOf, takeNoteAway } from './notes.js'
@@ -27,7 +27,8 @@ interface Closing {
   }[]
   readonly at: string
   readonly reason: string
-  readonly actor: string
+  /** Nobody where no person ended it: a session that ran out, a command. */
+  readonly actor?: string
   /** Only stretches begun before this moment, to the microsecond (`endStretchesOf`). */
   readonly startedBefore?: string
 }
@@ -59,7 +60,45 @@ export async function noteClosing(
   return { key, closing }
 }
 
-/** `noteClosing` for the sessions a count of the credentials took out. */
+/** A session that went, with the tenant it was at work in, if in one. */
+export interface GoneSession {
+  readonly id: string
+  readonly userId: string
+  readonly tenantId: string | null
+  readonly expiresAt: Date
+}
+
+/** What a delete of sessions returns for `noteClosingOf`. */
+export const goneSession = {
+  id: authSessions.id,
+  userId: authSessions.userId,
+  tenantId: authSessions.activeTenantId,
+  expiresAt: authSessions.expiresAt,
+}
+
+/**
+ * `noteClosing` for sessions the same transaction took out at `at`, the moment
+ * the database did (`clock_timestamp()` of the delete), the first of them where
+ * there are several, so that no stretch ends after its session went
+ * (opengewerk#1030). Reason and name are of those still to run by then; one that
+ * had run out ends when it did, as run out (`close`).
+ */
+export async function noteClosingOf(
+  tx: TenantTransaction,
+  gone: readonly GoneSession[],
+  at: Date,
+  how: { readonly reason: string; readonly actor?: string },
+): Promise<NotedClosing | null> {
+  return noteClosing(tx, {
+    sessions: gone.flatMap(({ id, userId, tenantId, expiresAt }) =>
+      tenantId === null ? [] : [{ id, userId, tenantId, expiresAt: expiresAt.toISOString() }],
+    ),
+    at: at.toISOString(),
+    ...how,
+  })
+}
+
+/** `noteClosingOf` for the sessions a count of the credentials took out. */
 export async function noteClosingOfRevoked(
   tx: TenantTransaction,
   userId: string,
@@ -68,14 +107,12 @@ export async function noteClosingOfRevoked(
   // Who closes them, the person unless somebody else acts (opengewerk#1048).
   actor: string = userId,
 ): Promise<NotedClosing | null> {
-  return noteClosing(tx, {
-    sessions: ended.flatMap(({ id, tenantId, expiresAt }) =>
-      tenantId === null ? [] : [{ id, userId, tenantId, expiresAt: expiresAt.toISOString() }],
-    ),
-    at: at.toISOString(),
-    reason,
-    actor,
-  })
+  return noteClosingOf(
+    tx,
+    ended.map((session) => ({ ...session, userId })),
+    at,
+    { reason, actor },
+  )
 }
 
 /**
@@ -100,7 +137,12 @@ async function close(database: Database, { key, closing }: NotedClosing): Promis
       await endStretchesOf(
         database,
         here.filter((session) => !ranOut(session)),
-        { now, reason, actor, ...(startedBefore === undefined ? {} : { startedBefore }) },
+        {
+          now,
+          reason,
+          ...(actor === undefined ? {} : { actor }),
+          ...(startedBefore === undefined ? {} : { startedBefore }),
+        },
       )
       await endStretchesOf(database, here.filter(ranOut), { now })
     }),

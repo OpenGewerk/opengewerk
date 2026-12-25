@@ -553,6 +553,14 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   löschen.
   Auf der Baustelle versucht es ein Gerät nach zehn Sekunden selbst noch einmal, wenn der Server bei seiner Anmeldung
   belegt war, und ein zweiter Tab holt die Sitzung nicht mehr in den Betrieb zurück, den sie verlassen hat.
+- Das Änderungsprotokoll hält auch dann fest, wann, warum und durch wen ein Arbeitsabschnitt endete, wenn er erst später
+  schließt (#1403): beim Abmelden, beim Abmelden eines Geräts durch die Person oder das Büro, bei einem neuen Passwort,
+  beim Einrichten der App als zweiter Faktor und bei Sitzungen, die abgelaufen oder durch neue Zugangsdaten ungültig
+  sind. Später schließt er, wenn der Server genau dazwischen anhält oder das Protokoll des Betriebs belegt ist. Bisher
+  trug der stündliche Lauf dann seine eigene Zeit ein und niemanden, der es war. Wer sich abmeldet, wartet außerdem
+  höchstens fünf Sekunden auf ein belegtes Protokoll.
+  Erfährt ein Betrieb von einem Passkey erst, wenn er gelöscht ist, haben Beginn und Ende bei ihm jetzt dieselbe Zeit.
+  Bisher lag das Ende vor dem Beginn.
 - Wer unter „Eingangsrechnungen“ mehrere E-Rechnungen auf einmal aufnimmt und dabei den Betrieb wechselt, nimmt die
   übrigen nicht mehr in den neuen Betrieb auf (#1380). Sie lagen dort sonst für dessen Leute sichtbar, und im richtigen
   Betrieb fehlten sie. Eine veröffentlichte Fassung war nicht betroffen.

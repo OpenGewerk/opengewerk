@@ -1050,6 +1050,25 @@ describe('the passkeys of an account', () => {
     expect(moments).toHaveLength(1)
   })
 
+  it('are on record from the moment they went in a tenant that only hears of them by that (#1403)', async () => {
+    await addPasskey(worker.email, 'Nie gehört')
+    const userId = userIds.get(worker.email) ?? ''
+    const [passkey] = (await passkeyRows(userId)).filter((row) => row.name === 'Nie gehört')
+    const passkeyId = passkey?.id ?? ''
+
+    // As one from before the tenants had their passkeys on record.
+    await admin.query('delete from member_passkeys where passkey_id = $1', [passkeyId])
+    await removePasskey(instance.database, userId, passkeyId, 'none')
+
+    const { rows } = await admin.query(
+      `select removed_at = created_at as "sameMoment"
+         from member_passkeys where passkey_id = $1`,
+      [passkeyId],
+    )
+
+    expect(rows).toEqual([{ sameMoment: true }, { sameMoment: true }])
+  })
+
   it('are not removed before they were added when the clock of the server is behind', async () => {
     await addPasskey(worker.email, 'Uhr geht nach')
     const userId = userIds.get(worker.email) ?? ''

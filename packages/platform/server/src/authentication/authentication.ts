@@ -45,6 +45,7 @@ import {
   sessionRevoked,
   theSession,
 } from './credentials.js'
+import { closeNoted, goneSession, noteClosingOf, noteClosingOfRevoked } from './closings.js'
 import { holdAccount } from './hold-account.js'
 import { endOtherSessions } from './other-sessions.js'
 import { markUsed, recordAdded, recordWithdrawn, takeBackPasskey } from './passkeys.js'
@@ -62,13 +63,9 @@ import {
   secondFactorSessionRequired,
 } from './second-factor.js'
 import { renewSession, sessionLifetimes } from './session-lifetime.js'
-import {
-  carryStretch,
-  endStretchesOfTakenOut,
-  endStretchesOrLeaveThem,
-  firstOf,
-} from './session-sweep.js'
+import { carryStretch, firstOf } from './session-sweep.js'
 import { clearCodesAtSignIn, reserveCodeAtSignIn } from './sign-in-codes.js'
+import { waitAtMost } from './wait-at-most.js'
 
 export { sessionLifetimes } from './session-lifetime.js'
 
@@ -650,34 +647,38 @@ export function createAuthentication({
         delete: {
           // A session better-auth takes out itself, the one whose cookie came
           // back after it ran out above all, closes its stretch of work in the
-          // tenant like the sweep does (opengewerk#1029). After the row went,
-          // as everywhere a session that may still be valid ends: closed first,
-          // a delete that failed would leave it working without a stretch,
-          // while a close that fails after the delete leaves an orphan the next
-          // pass of the sweep closes. Our own routes that end a session close
-          // it themselves and delete without better-auth.
-          after: async (session, context) => {
-            const { activeTenantId } = session as { activeTenantId?: string | null }
+          // tenant like the sweep does (opengewerk#1029). The row goes here and
+          // not with better-auth, which then finds none any more: what is to be
+          // closed has to be noted in the transaction the row goes with
+          // (opengewerk#1403), and better-auth hands none in. A delete that
+          // fails leaves the session as it was. Our own routes that end a
+          // session delete without better-auth.
+          before: async (session, context) => {
             // What took it out names the reason, and the person did it: the
             // app set up, a new password, a password reset through its link.
             // A session that had run out already names none, also when its
             // cookie came back on one of those routes, which then refuses: it
-            // ran out, and nothing the route would do happened.
-            const ranOut = new Date(session.expiresAt).getTime() <= Date.now()
-            const reason = ranOut ? undefined : endingReasons[context?.path ?? '']
+            // ran out, and nothing the route would do happened (`closeNoted`).
+            const reason = endingReasons[context?.path ?? '']
+            const closing = await database.forInstance(async (tx) => {
+              const [gone] = await tx
+                .delete(authSessions)
+                .where(eq(authSessions.id, session.id))
+                .returning({ ...goneSession, at: sql<Date | string>`clock_timestamp()` })
 
-            await endStretchesOrLeaveThem(
-              database,
-              [
-                {
-                  id: session.id,
-                  userId: session.userId,
-                  tenantId: activeTenantId ?? null,
-                  expiresAt: new Date(session.expiresAt),
-                },
-              ],
-              reason === undefined ? {} : { reason, actor: session.userId },
-            )
+              return gone
+                ? noteClosingOf(
+                    tx,
+                    [gone],
+                    new Date(gone.at),
+                    reason === undefined
+                      ? { reason: 'session.end' }
+                      : { reason, actor: session.userId },
+                  )
+                : null
+            }, session.userId)
+
+            await waitAtMost(closeNoted(database, closing))
           },
         },
       },
@@ -1434,9 +1435,10 @@ async function timeOfTheDatabase(database: Database): Promise<Date> {
  * left open, it would say the person still works there until the sweep of
  * sessions found it and named the wrong reason and time. The rows go first so
  * that the sessions end whatever happens next; a stretch closed first would
- * leave a session working without one should the delete fail, while a close
- * that fails after the delete leaves an orphan the next pass of the sweep
- * closes. A session that had run out already ends its stretch when it ran out.
+ * leave a session working without one should the delete fail, while one that
+ * cannot be closed after the delete stays noted for the next pass
+ * (opengewerk#1403). A session that had run out already ends its stretch when it
+ * ran out.
  */
 async function endSessionsWithoutSecondFactor(
   database: Database,
@@ -1444,7 +1446,7 @@ async function endSessionsWithoutSecondFactor(
   keep: string,
   appSetUp: boolean,
 ): Promise<void> {
-  const { ended, at } = await database.forInstance(async (tx) => {
+  const closing = await database.forInstance(async (tx) => {
     if (!appSetUp) {
       await holdAccount(tx, userId)
 
@@ -1463,14 +1465,12 @@ async function endSessionsWithoutSecondFactor(
             ),
           ),
         )
-        .returning({
-          id: authSessions.id,
-          tenantId: authSessions.activeTenantId,
-          expiresAt: authSessions.expiresAt,
-          at: sql<Date | string>`clock_timestamp()`,
-        })
+        .returning({ ...goneSession, at: sql<Date | string>`clock_timestamp()` })
 
-      return { ended: rows, at: firstOf(rows) }
+      return noteClosingOf(tx, rows, firstOf(rows), {
+        reason: 'session.second-factor',
+        actor: userId,
+      })
     }
 
     const [account] = await tx
@@ -1479,7 +1479,7 @@ async function endSessionsWithoutSecondFactor(
       .where(eq(authUsers.id, userId))
 
     if (account?.app !== true) {
-      return { ended: [], at: new Date() }
+      return null
     }
 
     const revoked = await revokeCredentials(
@@ -1488,13 +1488,8 @@ async function endSessionsWithoutSecondFactor(
       or(theSession(keep), eq(authSessions.secondFactor, true)) ?? theSession(keep),
     )
 
-    return { ended: revoked.ended, at: revoked.at }
+    return noteClosingOfRevoked(tx, userId, revoked, 'second-factor.app')
   }, userId)
 
-  await endStretchesOfTakenOut(
-    database,
-    ended.map((session) => ({ ...session, userId })),
-    at,
-    { reason: appSetUp ? 'second-factor.app' : 'session.second-factor', actor: userId },
-  )
+  await waitAtMost(closeNoted(database, closing))
 }
