@@ -278,9 +278,10 @@ export const protocolAnswers = answersIn(
 )
 
 /**
- * The fields a business gave its reports. Filled in on both sides in two
- * versions of them, the answers do not go together, and those of the device
- * stand with its version.
+ * The fields a business gave its reports. Where the device filled in another
+ * version of them, the answers do not go together, and its own stand with that
+ * version. Where only the record has moved on to one, what was entered on the
+ * device goes in there answer by answer, and nothing of the newer one is lost.
  */
 export const reportAnswers = answersIn(
   'fieldValues',
