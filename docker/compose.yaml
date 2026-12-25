@@ -368,7 +368,7 @@ services:
   # clamd runs, also when clamd ends; scanner/start.sh ends the container
   # then, so that "restart" starts it again.
   scanner:
-    image: clamav/clamav:1.5.5-debian13-slim@sha256:e079692100c1c8b4d615dcecf9f198f192193cd384c66575680859823868676a
+    image: clamav/clamav:1.5.5-debian13-slim@sha256:9234a767ae79dcafedd3027e434316a1aba9c57465127b2c65692402efde740a
     restart: unless-stopped
     entrypoint: ['/bin/sh', '/usr/local/bin/opengewerk-scanner-start.sh']
     # How long /init waits for clamd to open its socket once it started it,
