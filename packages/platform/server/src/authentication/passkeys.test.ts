@@ -17,6 +17,8 @@ import {
   probeAuthenticator,
   type ProbeFoundation,
   probeFoundation,
+  waitingForALock,
+  whileHeld,
   whileRefusing,
   type ProbeInstance,
   probeInstance,
@@ -977,7 +979,8 @@ describe('the passkeys of an account', () => {
           .set('cookie', cookies)
           .set('origin', origin)
 
-        expect(answer.status).toBeGreaterThanOrEqual(400)
+        // Gone, which is what was asked for: the note sees to the rest.
+        expect(answer.status).toBe(200)
         expect((await passkeySignIn(authenticator)).status).toBe(401)
         await http().get('/auth/passkeys').set('cookie', elsewhere).expect(401)
 
@@ -1025,7 +1028,9 @@ describe('the passkeys of an account', () => {
       'update',
       'member_passkeys',
       async () => {
-        await expect(removePasskey(instance.database, userId, passkeyId, 'none')).rejects.toThrow()
+        expect(await removePasskey(instance.database, userId, passkeyId, 'none')).toEqual({
+          id: passkeyId,
+        })
         expect(await told()).toEqual([other.id])
         expect(await aPass()).toHaveLength(1)
       },
@@ -1045,7 +1050,7 @@ describe('the passkeys of an account', () => {
     const passkeyId = passkey?.id ?? ''
 
     // Never released while the two run, as by a log that is busy for minutes.
-    await whileHeld('insert', 'tenant_sessions', async () => {
+    await whileHeld(admin, 'insert', 'tenant_sessions', async () => {
       const choosing = http()
         .post('/auth/tenant')
         .set('cookie', lost)
@@ -1053,7 +1058,7 @@ describe('the passkeys of an account', () => {
         .send({ tenantId: north.id })
         .then((response) => response)
 
-      await waitingForALock(1)
+      await waitingForALock(admin, 1)
 
       expect(await removePasskey(instance.database, userId, passkeyId, 'none')).toEqual({
         id: passkeyId,
@@ -1091,7 +1096,9 @@ describe('the passkeys of an account', () => {
       'update',
       'member_passkeys',
       async () => {
-        await expect(removePasskey(instance.database, userId, passkeyId, 'none')).rejects.toThrow()
+        expect(await removePasskey(instance.database, userId, passkeyId, 'none')).toEqual({
+          id: passkeyId,
+        })
       },
       north.id,
     )
@@ -1781,14 +1788,14 @@ describe('taking a second factor away', () => {
   it('is done once when asked for twice at the same time', async () => {
     const { userId } = await withAPasskey('zweimal@example.de')
 
-    await whileHeld('delete', 'auth_passkeys', async (release) => {
+    await whileHeld(admin, 'delete', 'auth_passkeys', async (release) => {
       const first = removeSecondFactor(instance.database, userId)
 
-      await waitingForALock(1)
+      await waitingForALock(admin, 1)
 
       const second = removeSecondFactor(instance.database, userId)
 
-      await waitingForALock(2)
+      await waitingForALock(admin, 2)
       await release()
 
       expect(await Promise.all([first, second])).toEqual([true, false])
@@ -1808,7 +1815,7 @@ describe('taking a second factor away', () => {
 
       const resetting = removeSecondFactor(instance.database, userId)
 
-      await waitingForALock(1)
+      await waitingForALock(admin, 1)
       await joinTenant(userId, south.id)
       await admin.query(
         `insert into member_passkeys (tenant_id, user_id, passkey_id, name)
@@ -1851,12 +1858,12 @@ describe('taking a second factor away', () => {
     // The first to come here has the log of its tenant, its passkey being
     // marked there. In one order the other waits for that log; each in its own
     // order, it comes here as well, with the log the first one needs next.
-    await whileHeld('insert', 'second_factor_changes', async (release) => {
+    await whileHeld(admin, 'insert', 'second_factor_changes', async (release) => {
       const resets = Promise.all(
         accounts.map((userId) => removeSecondFactor(instance.database, userId)),
       )
 
-      await waitingForALock(2)
+      await waitingForALock(admin, 2)
       await release()
 
       expect(await resets).toEqual([true, true])
@@ -1882,14 +1889,14 @@ describe('taking a second factor away', () => {
       const removing = () => removePasskey(instance.database, userId, passkey?.id ?? '', 'none')
       const resetting = () => removeSecondFactor(instance.database, userId)
 
-      await whileHeld('delete', 'auth_passkeys', async (release) => {
+      await whileHeld(admin, 'delete', 'auth_passkeys', async (release) => {
         const one = first === 'deleted' ? removing() : resetting()
 
-        await waitingForALock(1)
+        await waitingForALock(admin, 1)
 
         const other = first === 'deleted' ? resetting() : removing()
 
-        await waitingForALock(2)
+        await waitingForALock(admin, 2)
         await release()
 
         expect(await Promise.all([one, other])).toEqual(
@@ -1908,14 +1915,14 @@ describe('taking a second factor away', () => {
 
     // The renaming holds the row and has yet to come to the log. The reset
     // comes to that row next, and must not have the log by then.
-    await whileHeld('update', 'member_passkeys', async (release) => {
+    await whileHeld(admin, 'update', 'member_passkeys', async (release) => {
       const renamed = renamePasskey(instance.database, userId, passkey?.id ?? '', 'Neues Telefon')
 
-      await waitingForALock(1)
+      await waitingForALock(admin, 1)
 
       const answer = reset().then((response) => response.status)
 
-      await waitingForALock(2)
+      await waitingForALock(admin, 2)
       await release()
 
       expect(await answer).toBe(200)
@@ -1971,46 +1978,6 @@ async function aPass(): Promise<unknown[]> {
   }
 
   return complaints
-}
-
-/**
- * Holds every such change of a table up, its row taken and nothing written
- * yet, until `release`: for what two transactions do to each other at one
- * certain moment.
- */
-async function whileHeld(
-  event: 'insert' | 'update' | 'delete',
-  table: string,
-  run: (release: () => Promise<unknown>) => Promise<void>,
-): Promise<void> {
-  const holding = await admin.connect()
-
-  await admin.query(`
-    create function held_by_a_test() returns trigger language plpgsql
-      as $$ begin perform pg_advisory_xact_lock_shared(1377); return coalesce(new, old); end $$;
-    create trigger held_by_a_test before ${event} on ${table}
-      for each row execute function held_by_a_test()`)
-
-  try {
-    await holding.query('select pg_advisory_lock(1377)')
-    await run(() => holding.query('select pg_advisory_unlock_all()'))
-  } finally {
-    await holding.query('select pg_advisory_unlock_all()')
-    holding.release()
-    await admin.query(`drop trigger held_by_a_test on ${table}; drop function held_by_a_test()`)
-  }
-}
-
-/** Waits until so many in this database wait for a lock. */
-async function waitingForALock(count: number): Promise<void> {
-  await vi.waitFor(async () => {
-    const { rows } = await admin.query(
-      `select 1 from pg_stat_activity
-        where datname = current_database() and wait_event_type = 'Lock'`,
-    )
-
-    expect(rows).toHaveLength(count)
-  })
 }
 
 /** Whom the log of each tenant names for the end of a passkey, this tenant first. */

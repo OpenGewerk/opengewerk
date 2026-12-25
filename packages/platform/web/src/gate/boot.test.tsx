@@ -224,6 +224,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  vi.restoreAllMocks()
   vi.unstubAllGlobals()
   globalThis.history.replaceState(null, '', '/')
 })
@@ -922,12 +923,18 @@ function Witness({ named }: { readonly named: (string | undefined)[] }) {
  */
 describe('the device of a session on the site', () => {
   /** An instance whose session names `deviceId`; the tenants chosen are kept in order. */
-  function instance(tenantId: TenantId, deviceId: string | null): unknown[] {
+  function instance(tenantId: TenantId, deviceId: string | null, refusing: number[] = []) {
     const chosen: unknown[] = []
 
     vi.stubGlobal('fetch', (path: string, init?: RequestInit) => {
       if (path === '/auth/tenant') {
         chosen.push(JSON.parse(String(init?.body)))
+
+        const status = refusing.shift()
+
+        if (status !== undefined) {
+          return Promise.resolve(Response.json({ message: 'Noch einmal, bitte.' }, { status }))
+        }
       }
 
       const body = path.endsWith('/get-session')
@@ -966,6 +973,37 @@ describe('the device of a session on the site', () => {
       })
     },
   )
+
+  it.each([
+    ['asks again after a while when the server is busy', 503, 2],
+    ['leaves it for the next start when it is turned down', 403, 1],
+  ] as const)('%s', async (_said, status, asked) => {
+    const later: (() => void)[] = []
+    const waiting = globalThis.setTimeout
+
+    vi.spyOn(globalThis, 'setTimeout').mockImplementation(((run: () => void, wait?: number) =>
+      wait === 10_000
+        ? later.push(run)
+        : waiting(run, wait)) as unknown as typeof globalThis.setTimeout)
+
+    const tenantId = await tenantOnTheDevice()
+    const chosen = instance(tenantId, null, [status])
+
+    start()
+
+    await waitFor(() => {
+      expect(chosen).toHaveLength(1)
+    })
+    await new Promise((resolve) => waiting(resolve, 100))
+    act(() => {
+      for (const run of later) {
+        run()
+      }
+    })
+    await new Promise((resolve) => waiting(resolve, 100))
+
+    expect(chosen).toEqual(Array(asked).fill({ tenantId, deviceId: deviceIdentity() }))
+  })
 
   it.each([
     ['this device, on the site', 'site', 'this'],

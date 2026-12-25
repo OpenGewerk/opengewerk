@@ -14,6 +14,8 @@ import {
   probeAccess,
   type ProbeFoundation,
   probeFoundation,
+  waitingForALock,
+  whileHeld,
   whileRefusing,
   probeIdentities,
   type ProbeInstance,
@@ -2185,46 +2187,47 @@ describe('choosing a tenant that cannot take the start of the work down', () => 
     ],
   ])('lets a new password by %s through, which then ends it', async (_by, renew) => {
     const { cookies, id } = await signedInAnew(member.email)
-    const holding = await admin.connect()
-    const waitingFor = async (what: string) =>
-      vi.waitFor(async () => {
-        const { rows } = await admin.query(
-          `select 1 from pg_stat_activity
-            where datname = current_database() and wait_event_type = 'Lock' and query ilike $1`,
-          [what],
-        )
 
-        expect(rows).toHaveLength(1)
-      })
-
-    try {
-      // Holds the choice between the session and the stretch.
-      await holding.query('begin')
-      await holding.query(
-        'select 1 from memberships where tenant_id = $1 and user_id = $2 for update',
-        [north.id, userIds.get(member.email)],
-      )
-
+    // Holds the choice between the session and the stretch.
+    await whileHeld(admin, 'insert', 'tenant_sessions', async (release) => {
       const choice = choose(cookies, north.id).then((response) => response.status)
 
-      await waitingFor('%memberships%for share%')
+      await waitingForALock(admin, 1)
 
       // The account is taken, the session is waited for.
       const renewal = renew(member.email)
 
-      await waitingFor('delete from "auth_sessions"%')
-      await holding.query('commit')
+      await waitingForALock(admin, 2)
+      await release()
 
       expect(await choice).toBe(201)
       expect(await renewal).toBeTruthy()
-    } finally {
-      await holding.query('rollback')
-      holding.release()
-    }
+    })
 
     expect(await chosenBy(id)).toBeUndefined()
     expect((await stretches(id)).map((stretch) => stretch.open)).toEqual([false])
     await http().get('/probe/members').set('cookie', cookies).expect(401)
+  })
+
+  /** Otherwise somebody who chooses without pause keeps their own block away. */
+  it('leaves the membership free for a block while it waits for the log', async () => {
+    const { cookies } = await signedInAnew(member.email)
+
+    await whileHeld(admin, 'insert', 'tenant_sessions', async (release) => {
+      const choice = choose(cookies, north.id).then((response) => response.status)
+
+      await waitingForALock(admin, 1)
+
+      const { rowCount } = await admin.query(
+        `select 1 from memberships where tenant_id = $1 and user_id = $2
+            for no key update nowait`,
+        [north.id, userIds.get(member.email)],
+      )
+
+      expect(rowCount).toBe(1)
+      await release()
+      expect(await choice).toBe(201)
+    })
   })
 
   it('goes nowhere when a block comes in while the choice is written', async () => {
@@ -2239,14 +2242,14 @@ describe('choosing a tenant that cannot take the start of the work down', () => 
         [north.id, userIds.get(member.email)],
       )
 
-      // Not blocked yet to whoever looks, and waited for once the choice is made.
+      // Not blocked yet to whoever looks, and with the log the stretch goes into.
       const answer = choose(cookies, north.id).then((response) => response.status)
 
       await vi.waitFor(async () => {
         const { rows } = await admin.query(
           `select 1 from pg_stat_activity
             where datname = current_database() and wait_event_type = 'Lock'
-              and query ilike '%memberships%for share%'`,
+              and query ilike 'insert into "tenant_sessions"%'`,
         )
 
         expect(rows).toHaveLength(1)

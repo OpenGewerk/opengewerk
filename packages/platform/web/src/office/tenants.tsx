@@ -170,9 +170,12 @@ function OwnTenant({
  * front of one that cannot.
  */
 export function whyNotSwitched(error: unknown): string {
-  return error instanceof RequestRefused && error.status === 503 && error.body !== null
-    ? error.message
-    : 'Der Wechsel ging nicht. Ist der Server erreichbar?'
+  const busy =
+    error instanceof RequestRefused &&
+    error.status === 503 &&
+    typeof (error.body as { message?: unknown } | null)?.message === 'string'
+
+  return busy ? error.message : 'Der Wechsel ging nicht. Ist der Server erreichbar?'
 }
 
 /**

@@ -503,12 +503,12 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 - Die Wahl des Betriebs und das Zurücksetzen des zweiten Faktors bleiben nicht mehr halb, wenn die Datenbank mittendrin
   abbricht (#1377). Scheiterte bei der Wahl der letzte Schritt, arbeitete die Person schon im Betrieb, ohne dass der
   Beginn im Änderungsprotokoll stand. Jetzt steht beides oder keins, und wer noch einmal wählt, holt beides nach. Ist
-  das Protokoll länger als fünf Sekunden belegt, bittet die Seite darum, statt weiter zu warten. Beim Zurücksetzen gehen
-  der zweite Faktor und alle Anmeldungen zusammen mit den Einträgen im Änderungsprotokoll. Scheitert ein Schritt, bleibt
-  alles, wie es war, und der nächste Versuch macht alles. Bisher ging der Faktor schon beim ersten, und die Seite bot
-  das Zurücksetzen danach nicht mehr an. Wer einen Passkey löscht, meldet im selben Zug alle anderen Geräte ab. Kommt
-  das Löschen im Änderungsprotokoll eines Betriebs nicht an, holt es der stündliche Lauf über die Sitzungen nach, mit
-  dem Namen dessen, der gelöscht hat.
+  das Protokoll gerade belegt, bittet die Seite nach einigen Sekunden darum, statt weiter zu warten. Beim Zurücksetzen
+  gehen der zweite Faktor und alle Anmeldungen zusammen mit den Einträgen im Änderungsprotokoll. Scheitert ein Schritt,
+  bleibt alles, wie es war, und der nächste Versuch macht alles. Bisher ging der Faktor schon beim ersten, und die Seite
+  bot das Zurücksetzen danach nicht mehr an. Wer einen Passkey löscht, meldet im selben Zug alle anderen Geräte ab.
+  Kommt das Löschen im Änderungsprotokoll eines Betriebs nicht an, holt es der stündliche Lauf über die Sitzungen nach,
+  mit dem Namen dessen, der gelöscht hat. Die Seite meldet dann nicht mehr, der Passkey ließe sich nicht löschen.
 - Wer unter „Eingangsrechnungen“ mehrere E-Rechnungen auf einmal aufnimmt und dabei den Betrieb wechselt, nimmt die
   übrigen nicht mehr in den neuen Betrieb auf (#1380). Sie lagen dort sonst für dessen Leute sichtbar, und im richtigen
   Betrieb fehlten sie. Eine veröffentlichte Fassung war nicht betroffen.

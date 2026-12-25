@@ -272,13 +272,6 @@ export class AuthenticationController {
 
           await enter(chosen, user.userId)
 
-          // Shared, so that a block that comes in at the same moment waits and
-          // closes this stretch along with the others, as in `carryStretch`,
-          // and asked again, since one may have come in after the first look.
-          if ((await membership(tx).for('share')).length === 0) {
-            throw refused()
-          }
-
           const signInMethod = before?.signInMethod ?? 'password'
 
           // Begun when the session was written and not when the transaction
@@ -292,6 +285,16 @@ export class AuthenticationController {
             signInMethod,
             startedAt: sql`${written.at}::timestamptz`,
           })
+
+          // Asked again under the log of the tenant, which the stretch has
+          // just taken and a block takes as well: one that came first is seen
+          // here, and one that comes after finds this stretch and closes it.
+          // No lock on the membership, which others who choose would share
+          // ahead of the block: somebody choosing without pause kept their
+          // own away.
+          if ((await membership(tx)).length === 0) {
+            throw refused()
+          }
 
           return { tenantId: before?.activeTenantId ?? null, switchedAt: written.at }
         },

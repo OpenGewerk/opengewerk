@@ -21,6 +21,7 @@ import {
   type TenantId,
 } from '@opengewerk/platform-domain'
 import type { Pool } from 'pg'
+import { expect, vi } from 'vitest'
 import request from 'supertest'
 
 import {
@@ -743,4 +744,45 @@ export async function whileRefusing(
       `drop trigger refused_by_a_test on ${table}; drop function refused_by_a_test()`,
     )
   }
+}
+
+/**
+ * Holds every such change of a table up, its row taken and nothing written
+ * yet, until `release`: for what two transactions do to each other at one
+ * certain moment.
+ */
+export async function whileHeld(
+  admin: Pool,
+  event: 'insert' | 'update' | 'delete',
+  table: string,
+  run: (release: () => Promise<unknown>) => Promise<void>,
+): Promise<void> {
+  const holding = await admin.connect()
+
+  await admin.query(`
+    create function held_by_a_test() returns trigger language plpgsql
+      as $$ begin perform pg_advisory_xact_lock_shared(1377); return coalesce(new, old); end $$;
+    create trigger held_by_a_test before ${event} on ${table}
+      for each row execute function held_by_a_test()`)
+
+  try {
+    await holding.query('select pg_advisory_lock(1377)')
+    await run(() => holding.query('select pg_advisory_unlock_all()'))
+  } finally {
+    await holding.query('select pg_advisory_unlock_all()')
+    holding.release()
+    await admin.query(`drop trigger held_by_a_test on ${table}; drop function held_by_a_test()`)
+  }
+}
+
+/** Waits until so many in this database wait for a lock. */
+export async function waitingForALock(admin: Pool, count: number): Promise<void> {
+  await vi.waitFor(async () => {
+    const { rows } = await admin.query(
+      `select 1 from pg_stat_activity
+        where datname = current_database() and wait_event_type = 'Lock'`,
+    )
+
+    expect(rows).toHaveLength(count)
+  })
 }

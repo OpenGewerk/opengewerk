@@ -245,6 +245,20 @@ async function tellOfRemoval(
 }
 
 /**
+ * Tells them as far as that works now. The passkey is gone either way, and
+ * whoever deleted it is not told otherwise because of a log that is busy: the
+ * note stays, and the hourly pass tells the rest.
+ */
+async function tellWhereItWorks(...what: Parameters<typeof tellOfRemoval>): Promise<void> {
+  await tellOfRemoval(...what).catch((error: unknown) => {
+    console.error(
+      'Ein gelöschter Passkey steht noch nicht in jedem Änderungsprotokoll, der stündliche Lauf trägt ihn nach.',
+      error,
+    )
+  })
+}
+
+/**
  * Tells the tenants of the passkeys whose removal broke off after the key was
  * gone, in the name of whoever deleted it, for the hourly pass. Also a tenant
  * that did not have the passkey on record, which nothing else would find.
@@ -285,12 +299,12 @@ export async function finishRemovals(database: Database): Promise<void> {
  * a tenant at this moment holds it up for as long as that may wait for a log,
  * which is seconds (`chooseTenant`), and so does a reset of the second factor,
  * which takes the same key away itself. With it, in the same transaction, comes
- * a note that the tenants are still to be told. Should the record in a tenant
- * then fail, the route answers with an error, and the same request again or
- * the hourly pass finishes it by that note (`finishRemovals`). A removal that
- * broke off in a version before left none: the same request again closes the
- * tenants still holding the passkey as present, and only when there is nothing
- * left to close is the answer "not there".
+ * a note that the tenants are still to be told. A record in a tenant that then
+ * fails is made up for by that note, by the same request again or the hourly
+ * pass (`finishRemovals`). A removal that broke off in a version before left
+ * none: the same request again closes the tenants still holding the passkey as
+ * present and ends the other sessions, and once there is nothing left to close,
+ * also because the pass was there first, the answer is "not there".
  *
  * Every other session of the account ends with the key, in the same
  * transaction: one of them may have been opened with it, and nothing on a
@@ -345,7 +359,7 @@ export async function removePasskey(
 
   if (removed) {
     await endStretchesOfRevoked(database, userId, removed.revoked, 'passkey.remove')
-    await tellOfRemoval(database, passkeyId, removed.removal, removed.removedAt)
+    await tellWhereItWorks(database, passkeyId, removed.removal, removed.removedAt)
 
     return { id: passkeyId }
   }
@@ -362,7 +376,7 @@ export async function removePasskey(
   const removal = note && (JSON.parse(note.value) as Removal)
 
   if (note && removal?.userId === userId) {
-    await tellOfRemoval(database, passkeyId, removal, note.createdAt)
+    await tellWhereItWorks(database, passkeyId, removal, note.createdAt)
 
     return { id: passkeyId }
   }
