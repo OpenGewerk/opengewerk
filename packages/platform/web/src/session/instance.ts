@@ -1,5 +1,6 @@
 import type {
   InstanceAccess,
+  InstanceBackupState,
   InstanceLegalTextsView,
   InstanceLogPage,
   InstanceMailServerState,
@@ -64,6 +65,11 @@ export function saveInstanceSettings(change: {
     method: 'PUT',
     body: JSON.stringify(change),
   })
+}
+
+/** What the last backup is encrypted to (#1404). */
+export function instanceBackup(): Promise<InstanceBackupState> {
+  return request<InstanceBackupState>('/instance/backup')
 }
 
 /**

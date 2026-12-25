@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import {
+  type BackupKey,
   type BackupStatus,
   backupOverdueAfterHours,
   defaultBackupTime,
@@ -49,6 +50,30 @@ function recordOf(text: string): Record | null {
     : null
 }
 
+/** The record of the last backup, or null where there is none that can be read. */
+async function lastRecord(directory: string): Promise<Record | null> {
+  try {
+    return recordOf(await readFile(join(directory, 'last.json'), 'utf8'))
+  } catch {
+    return null
+  }
+}
+
+/** What the last backup is encrypted to, for whoever runs the instance (#1404). */
+export async function lastBackupKey(directory: string | null): Promise<BackupKey | null> {
+  const record = directory === null ? null : await lastRecord(directory)
+
+  if (record === null) {
+    return null
+  }
+
+  if (!record.encrypted) {
+    return 'none'
+  }
+
+  return record.postQuantum === null ? null : record.postQuantum ? 'postQuantum' : 'older'
+}
+
 /**
  * The last backup of the instance and whether it is too old (#130).
  *
@@ -76,15 +101,7 @@ export async function backupStatus(
   }
 
   const limit = backupOverdueAfterHours * 60 * 60 * 1000
-  let text: string
-
-  try {
-    text = await readFile(join(directory, 'last.json'), 'utf8')
-  } catch {
-    return { state: 'none', overdue: now.getTime() - since.getTime() > limit, time }
-  }
-
-  const record = recordOf(text)
+  const record = await lastRecord(directory)
 
   if (record === null) {
     return { state: 'none', overdue: now.getTime() - since.getTime() > limit, time }

@@ -625,6 +625,36 @@ describe('the settings of the instance', () => {
     })
   })
 
+  /** Whoever runs the instance is the one who can change the key (#1404). */
+  it.each([
+    { key: 'older', said: /ging an einen Schlüssel aus einer früheren Fassung/ },
+    { key: 'none', said: /liegt unverschlüsselt/ },
+  ])('say how the backups get another key, where the last went to $key', async ({ key, said }) => {
+    server.answer('GET', '/instance/settings', settings)
+    server.answer('GET', '/instance/backup', { key })
+    await area('/instanz/einstellungen')
+
+    const note = await screen.findByText(said)
+
+    expect(note.closest('section')?.textContent).toContain('Nächtliche Sicherung')
+    expect(note.textContent).toContain('BACKUP_AGE_RECIPIENT')
+  })
+
+  it.each([{ key: 'postQuantum' }, { key: null }])(
+    'say nothing of the key of the backups where it is $key',
+    async ({ key }) => {
+      server.answer('GET', '/instance/settings', settings)
+      server.answer('GET', '/instance/backup', { key })
+      await area('/instanz/einstellungen')
+      await screen.findByText('Nächtliche Sicherung')
+      await waitFor(() => {
+        expect(sent('GET', '/instance/backup')).toHaveLength(1)
+      })
+
+      expect(screen.queryByText(/BACKUP_AGE_RECIPIENT/)).toBeNull()
+    },
+  )
+
   /**
    * The budget of a tenant in the store and the box for tenants of one's own
    * (B9 and N11 of the security audit): typed in gigabytes, sent in bytes,

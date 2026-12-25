@@ -4,7 +4,7 @@ import { join } from 'node:path'
 
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { backupStatus } from './status.js'
+import { backupStatus, lastBackupKey } from './status.js'
 
 /**
  * The record of the last backup, as the office reads it (#130). The schedule
@@ -103,5 +103,23 @@ describe('the last backup', () => {
         time: '02:30',
       })
     }
+  })
+})
+
+describe('what the last backup is encrypted to', () => {
+  it.each([
+    ['a key that holds against a quantum computer', { postQuantum: true }, 'postQuantum'],
+    ['one from before those', { postQuantum: false }, 'older'],
+    ['one its record says nothing of', {}, null],
+    ['none', { encrypted: false, postQuantum: null }, 'none'],
+    ['none, by a version that said no more', { encrypted: false }, 'none'],
+  ])('is known for %s', async (_, key, told) => {
+    expect(await lastBackupKey(directory(record(hours(26), key)))).toBe(told)
+  })
+
+  it('is not known without a backup, or on an instance that knows of none', async () => {
+    expect(await lastBackupKey(directory())).toBeNull()
+    expect(await lastBackupKey(directory('{'))).toBeNull()
+    expect(await lastBackupKey(null)).toBeNull()
   })
 })
