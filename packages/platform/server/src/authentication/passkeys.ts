@@ -1,10 +1,23 @@
 import { getAuthenticatorName } from '@better-auth/passkey'
 import type { PasskeyEntry, TenantId } from '@opengewerk/platform-domain'
-import { and, asc, desc, eq, isNull, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, gt, isNull, or, type SQL, sql } from 'drizzle-orm'
 
-import type { Database } from '../database/database.js'
-import { authPasskeys, memberPasskeys, memberships } from '../schema.js'
-import { endOtherSessions } from './other-sessions.js'
+import type { Database, TenantTransaction } from '../database/database.js'
+import {
+  auditEntries,
+  authPasskeys,
+  authSessions,
+  authUsers,
+  memberPasskeys,
+  memberships,
+} from '../schema.js'
+import { closeNoted, noteClosingOfRevoked } from './closings.js'
+import { revokeCredentials, theSession } from './credentials.js'
+import { eachInTurn } from './each-in-turn.js'
+import { holdAccount } from './hold-account.js'
+import { leaveNote, noteUnder, notesOf, takeNoteAway } from './notes.js'
+import { endSessionsFromBefore } from './other-sessions.js'
+import { waitAtMost } from './wait-at-most.js'
 
 /**
  * The passkeys of an account (#167, #248): the list under "Konto", renaming
@@ -28,15 +41,22 @@ interface Recorded {
  * that blocked somebody may want to know what keys they hold.
  */
 export async function tenantsOf(database: Database, userId: string): Promise<readonly TenantId[]> {
-  const rows = await database.forInstance(
-    (tx) =>
-      tx
-        .select({ tenantId: memberships.tenantId })
-        .from(memberships)
-        .where(eq(memberships.userId, userId))
-        .orderBy(asc(memberships.createdAt)),
-    userId,
-  )
+  return database.forInstance((tx) => tenantsIn(tx, userId), userId)
+}
+
+/**
+ * The same inside a transaction that is outside any tenant. It has to be one
+ * of the account itself: nobody else sees its memberships from there.
+ */
+export async function tenantsIn(
+  tx: TenantTransaction,
+  userId: string,
+): Promise<readonly TenantId[]> {
+  const rows = await tx
+    .select({ tenantId: memberships.tenantId })
+    .from(memberships)
+    .where(eq(memberships.userId, userId))
+    .orderBy(asc(memberships.createdAt))
 
   return rows.map((row) => row.tenantId as TenantId)
 }
@@ -66,30 +86,39 @@ export async function recordAdded(
 /**
  * Writes a change into every tenant, as an update of the row where there
  * is one and a new row where there is not: a tenant the person joined after
- * the passkey was added learns of it from here on.
+ * the passkey was added learns of it from here on. One that fails does not keep
+ * the others from learning of it.
  */
 async function recordChange(
   database: Database,
   userId: string,
+  tenants: readonly TenantId[],
   passkey: Recorded,
   reason: string,
   removedAt: Date | null,
 ): Promise<void> {
-  for (const tenantId of await tenantsOf(database, userId)) {
-    await database.forTenant({ tenantId, userId, reason }, (tx) =>
-      tx
-        .insert(memberPasskeys)
-        .values({ tenantId, userId, passkeyId: passkey.id, name: passkey.name, removedAt })
-        .onConflictDoUpdate({
-          target: [memberPasskeys.tenantId, memberPasskeys.passkeyId],
-          set: {
-            name: passkey.name,
-            ...(removedAt === null ? {} : { removedAt }),
-            updatedAt: sql`now()`,
-          },
-        }),
-    )
-  }
+  await eachInTurn(
+    tenants.map(
+      (tenantId) => () =>
+        database.forTenant({ tenantId, userId, reason }, (tx) =>
+          tx
+            .insert(memberPasskeys)
+            .values({ tenantId, userId, passkeyId: passkey.id, name: passkey.name, removedAt })
+            .onConflictDoUpdate({
+              target: [memberPasskeys.tenantId, memberPasskeys.passkeyId],
+              set: {
+                name: passkey.name,
+                ...(removedAt === null ? {} : { removedAt }),
+                updatedAt: sql`now()`,
+              },
+              // One marked in the meantime, by the hourly pass or the same request
+              // sent twice, has its entry in the log already, and a new name that
+              // comes after it is of no passkey any more.
+              setWhere: isNull(memberPasskeys.removedAt),
+            }),
+        ),
+    ),
+  )
 }
 
 /** The passkeys of an account, the newest first, as "Konto" lists them. */
@@ -149,7 +178,14 @@ export async function renamePasskey(
 
   const passkey = { id: renamed.id, name }
 
-  await recordChange(database, userId, passkey, 'passkey.rename', null)
+  await recordChange(
+    database,
+    userId,
+    await tenantsOf(database, userId),
+    passkey,
+    'passkey.rename',
+    null,
+  )
 
   return passkey
 }
@@ -188,21 +224,104 @@ export async function recordWithdrawn(
   return closed
 }
 
+const removalNotes = 'passkey-removed:'
+
+/**
+ * The key of the note that a passkey is gone and its tenants are still to be
+ * told (opengewerk#1377). It lies with what else waits on the instance, is
+ * written in the transaction that deletes the passkey and goes once every
+ * tenant has it in its log.
+ */
+export function removalNote(passkeyId: string): string {
+  return `${removalNotes}${passkeyId}`
+}
+
+/**
+ * What the note says: whose passkey it was, which is who deleted it, its name,
+ * and the tenants the account worked in when it went. One it joins before all
+ * of them are told never had anything to do with the passkey.
+ */
+interface Removal {
+  readonly userId: string
+  readonly name: string
+  readonly tenants: readonly TenantId[]
+}
+
+/** Tells every tenant of a passkey its person deleted, and takes the note away after. */
+async function tellOfRemoval(
+  database: Database,
+  passkeyId: string,
+  { userId, name, tenants }: Removal,
+  removedAt: Date,
+): Promise<void> {
+  await recordChange(
+    database,
+    userId,
+    tenants,
+    { id: passkeyId, name },
+    'passkey.remove',
+    removedAt,
+  )
+  await takeNoteAway(database, removalNote(passkeyId), userId)
+}
+
+/**
+ * Tells them as far as that works now. The passkey is gone either way, and
+ * whoever deleted it is not told otherwise because of a log that is busy: the
+ * note stays, and the hourly pass tells the rest.
+ */
+async function tellWhereItWorks(...what: Parameters<typeof tellOfRemoval>): Promise<void> {
+  await tellOfRemoval(...what).catch((error: unknown) => {
+    console.error(
+      'Ein gelöschter Passkey steht noch nicht in jedem Änderungsprotokoll, der stündliche Lauf trägt ihn nach.',
+      error,
+    )
+  })
+}
+
+/**
+ * Tells the tenants of the passkeys whose removal broke off after the key was
+ * gone, in the name of whoever deleted it, for the hourly pass. Also a tenant
+ * that did not have the passkey on record, which nothing else would find.
+ */
+export async function finishRemovals(database: Database): Promise<void> {
+  const notes = await notesOf<Removal>(database, removalNotes)
+
+  await eachInTurn(
+    notes.map(
+      ({ key, value, at }) =>
+        () =>
+          tellOfRemoval(database, key.slice(removalNotes.length), value, at),
+    ),
+  )
+}
+
 /**
  * Deletes one of the account's own passkeys, after which it signs nobody in.
  * The password is untouched: whoever deletes the last passkey signs in with
  * it as before (#248). Null as for renaming.
  *
  * The key goes first, because a key that is meant to be gone must stop
- * working whatever happens next. Should the record in a tenant then fail,
- * the route answers with an error and the same request again finishes it:
- * the key is gone, but tenants still holding it as present are closed, and
- * only when there is nothing left to close is the answer "not there".
+ * working whatever happens next: a tenant whose log cannot be written right
+ * now does not keep a lost one alive. A session of the account that is choosing
+ * a tenant at this moment holds it up for as long as that may wait for a log,
+ * which is seconds (`chooseTenant`), and so does a reset of the second factor,
+ * which takes the same key away itself. With it, in the same transaction, comes
+ * a note that the tenants are still to be told. A record in a tenant that then
+ * fails is made up for by that note, by the same request again or the hourly
+ * pass (`finishRemovals`). A removal that broke off in a version before left
+ * none: the same request again leaves it, for the tenants still holding the
+ * passkey as present, and ends the other sessions. Where the pass closed the
+ * tenants first, it ends those from before that pass: when the key itself went
+ * nobody knows any more, and a session from in between may be from before it.
+ * Once there is nothing left of either, and for a removal that is through, the
+ * answer is "not there", and no session ends.
  *
- * Every other session of the account ends with the key, before the
- * tenants are told: one of them may have been opened with it, and nothing
- * on a session says which key that was (`endOtherSessions`). The session
- * that deletes it stays.
+ * Every other session of the account ends with the key, in the same
+ * transaction: one of them may have been opened with it, and nothing on a
+ * session says which key that was (`endOtherSessions`). Ended after it, a
+ * failure in between would leave them (opengewerk#1377). The session that
+ * deletes it stays.
  */
 export async function removePasskey(
   database: Database,
@@ -210,37 +329,238 @@ export async function removePasskey(
   passkeyId: string,
   sessionId: string,
 ): Promise<{ readonly id: string } | null> {
-  const [removed] = await database.forInstance(
+  const removed = await database.forInstance(async (tx) => {
+    // The account before what belongs to it, as a reset of the second factor
+    // and the removal of an account take them.
+    await holdAccount(tx, userId)
+
+    const [passkey] = await tx
+      .delete(authPasskeys)
+      .where(and(eq(authPasskeys.id, passkeyId), eq(authPasskeys.userId, userId)))
+      .returning({ name: authPasskeys.name })
+
+    if (!passkey) {
+      return null
+    }
+
+    return leaveRemoval(tx, passkeyId, theSession(sessionId), {
+      userId,
+      name: passkey.name ?? 'Passkey',
+      tenants: await tenantsIn(tx, userId),
+    })
+  }, userId)
+
+  if (removed) {
+    await closeAndTell(database, passkeyId, removed)
+
+    return { id: passkeyId }
+  }
+
+  // The same request again, after it failed or while the first one runs.
+  const asked = await countedAt(database, userId)
+  const note = await noteUnder<Removal>(database, removalNote(passkeyId), userId)
+
+  if (note?.value.userId === userId) {
+    await waitAtMost(tellWhereItWorks(database, passkeyId, note.value, note.at))
+
+    return { id: passkeyId }
+  }
+
+  // One that broke off before there were notes, and may have left the sessions.
+  const present = await stillPresent(database, userId, passkeyId)
+  const found = await foundGoneAt(database, userId, passkeyId)
+  // Gone by the time this asked in any case, and by the time the pass told a
+  // tenant where that came first. Who signed in since did so without it, also
+  // where another tenant refused the pass and still has it (the review).
+  const gone = found !== null && found < asked.at ? found : asked.at
+
+  if (present) {
+    const left = await database.forInstance(async (tx) => {
+      await holdAccount(tx, userId)
+
+      const [account] = await tx
+        .select({ generation: authUsers.credentialGeneration })
+        .from(authUsers)
+        .where(eq(authUsers.id, userId))
+
+      if (account?.generation !== asked.generation) {
+        return null
+      }
+
+      // Both to the millisecond: one from within the same goes, since it may
+      // have begun before (CodeRabbit on #1396).
+      const staying = or(theSession(sessionId), gt(authSessions.createdAt, gone))
+
+      return leaveRemoval(tx, passkeyId, staying, { userId, ...present })
+    }, userId)
+
+    if (left) {
+      await closeAndTell(database, passkeyId, left)
+
+      return { id: passkeyId }
+    }
+
+    // Counted up since this asked, so sessions ended meanwhile, perhaps by the
+    // same request sent twice. What that one left is looked at anew: a session
+    // that signed in after it is not ended with those from before. The passkey
+    // was there when this was asked, so it is confirmed as gone either way.
+    return (await removePasskey(database, userId, passkeyId, sessionId)) ?? { id: passkeyId }
+  }
+
+  const left =
+    found !== null &&
+    (await endSessionsFromBefore(database, userId, gone, sessionId, 'passkey.remove'))
+
+  return left ? { id: passkeyId } : null
+}
+
+/** The count of the credentials of an account, and when that was, by the clock sessions begin by. */
+async function countedAt(
+  database: Database,
+  userId: string,
+): Promise<{ readonly generation: number | null; readonly at: Date }> {
+  const [account] = await database.forInstance(
     (tx) =>
       tx
-        .delete(authPasskeys)
-        .where(and(eq(authPasskeys.id, passkeyId), eq(authPasskeys.userId, userId)))
-        .returning({ id: authPasskeys.id, name: authPasskeys.name }),
+        .select({
+          generation: authUsers.credentialGeneration,
+          at: sql<Date | string>`clock_timestamp()`,
+        })
+        .from(authUsers)
+        .where(eq(authUsers.id, userId)),
     userId,
   )
 
-  if (removed) {
-    await endOtherSessions(database, userId, sessionId, 'passkey.remove')
-    await recordChange(
-      database,
-      userId,
-      { id: removed.id, name: removed.name ?? 'Passkey' },
-      'passkey.remove',
-      new Date(),
+  return { generation: account?.generation ?? null, at: new Date(account?.at ?? Date.now()) }
+}
+
+/** What is left to do once a passkey is gone, as its transaction noted it. */
+interface LeftOfRemoval {
+  readonly removal: Removal
+  readonly at: Date
+  readonly closing: Awaited<ReturnType<typeof noteClosingOfRevoked>>
+}
+
+/**
+ * What goes with a passkey, in the transaction it goes in: every session of the
+ * account that does not stay, and the notes of what is left to be told and
+ * closed.
+ */
+async function leaveRemoval(
+  tx: TenantTransaction,
+  passkeyId: string,
+  staying: SQL | undefined,
+  removal: Removal,
+): Promise<LeftOfRemoval> {
+  const revoked = await revokeCredentials(tx, removal.userId, staying)
+
+  // The one moment every tenant has on record, whoever comes to tell it, and
+  // by the clock that says when the passkey was added.
+  await leaveNote(tx, { key: removalNote(passkeyId), value: removal, at: revoked.at })
+
+  return {
+    removal,
+    at: revoked.at,
+    closing: await noteClosingOfRevoked(tx, removal.userId, revoked, 'passkey.remove'),
+  }
+}
+
+/** Gone from here on: what is left is for the logs, which may be busy. */
+async function closeAndTell(
+  database: Database,
+  passkeyId: string,
+  { removal, at, closing }: LeftOfRemoval,
+): Promise<void> {
+  await waitAtMost(
+    closeNoted(database, closing).then(() => tellWhereItWorks(database, passkeyId, removal, at)),
+  )
+}
+
+/**
+ * The tenants that have a passkey of the account on record and not as removed,
+ * and its name there, or null for none. Asked once the key itself is gone.
+ */
+async function stillPresent(
+  database: Database,
+  userId: string,
+  passkeyId: string,
+): Promise<Pick<Removal, 'name' | 'tenants'> | null> {
+  const tenants: TenantId[] = []
+  let name = 'Passkey'
+
+  for (const tenantId of await tenantsOf(database, userId)) {
+    const [row] = await database.forTenant({ tenantId, userId }, (tx) =>
+      tx
+        .select({ name: memberPasskeys.name })
+        .from(memberPasskeys)
+        .where(
+          and(
+            eq(memberPasskeys.tenantId, tenantId),
+            eq(memberPasskeys.userId, userId),
+            eq(memberPasskeys.passkeyId, passkeyId),
+            isNull(memberPasskeys.removedAt),
+          ),
+        ),
     )
 
-    return { id: removed.id }
+    if (row) {
+      tenants.push(tenantId)
+      name = row.name
+    }
   }
 
-  if ((await recordWithdrawn(database, userId, passkeyId)) === 0) {
-    return null
+  return tenants.length > 0 ? { name, tenants } : null
+}
+
+/**
+ * When the hourly pass found a passkey of the account gone, or null where it
+ * did not. Its entry says it was removed and names nobody
+ * (`recordGonePasskeys`). One the person removed is in the log under their name:
+ * the other sessions went with that one, so nothing is left to end, and asking
+ * again must not sign out the device it was done from. And a tenant that
+ * removed the data of an access may name nobody either, but gives a reason of
+ * its own: the account may still have signed in with the key after that. The
+ * first moment, since the pass comes to one tenant after the other, and to one
+ * that refuses an hour later: by the first the key was gone.
+ */
+async function foundGoneAt(
+  database: Database,
+  userId: string,
+  passkeyId: string,
+): Promise<Date | null> {
+  let since: Date | null = null
+
+  for (const tenantId of await tenantsOf(database, userId)) {
+    const [row] = await database.forTenant({ tenantId, userId }, (tx) =>
+      tx
+        .select({ removedAt: memberPasskeys.removedAt })
+        .from(memberPasskeys)
+        .innerJoin(
+          auditEntries,
+          and(
+            eq(auditEntries.tenantId, memberPasskeys.tenantId),
+            eq(auditEntries.tableName, 'member_passkeys'),
+            eq(auditEntries.recordId, memberPasskeys.id),
+            eq(auditEntries.field, 'removed_at'),
+            isNull(auditEntries.userId),
+            eq(auditEntries.reason, 'passkey.remove'),
+          ),
+        )
+        .where(
+          and(
+            eq(memberPasskeys.tenantId, tenantId),
+            eq(memberPasskeys.userId, userId),
+            eq(memberPasskeys.passkeyId, passkeyId),
+          ),
+        ),
+    )
+
+    if (row?.removedAt && (since === null || row.removedAt < since)) {
+      since = row.removedAt
+    }
   }
 
-  // The same request again, after it failed: the sessions may not have
-  // ended the first time.
-  await endOtherSessions(database, userId, sessionId, 'passkey.remove')
-
-  return { id: passkeyId }
+  return since
 }
 
 /** Notes that a passkey has just signed somebody in, for the list. */

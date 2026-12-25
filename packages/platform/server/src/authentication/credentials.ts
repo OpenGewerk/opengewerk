@@ -120,11 +120,15 @@ export async function writePassword(
   asking: unknown,
 ): Promise<number | null> {
   const revoked = await database.forInstance(async (tx) => {
+    // Not `for update`, since no key of the account changes: that one would
+    // also wait for whoever only points at the account. Somebody choosing a
+    // tenant does so while holding their session, which is taken out below,
+    // and each would wait for the other (opengewerk#1377).
     const [account] = await tx
       .select({ generation: authUsers.credentialGeneration })
       .from(authUsers)
       .where(eq(authUsers.id, userId))
-      .for('update')
+      .for('no key update')
 
     if (!account || (asking !== undefined && asking !== account.generation)) {
       return null

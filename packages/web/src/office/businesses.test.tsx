@@ -119,8 +119,14 @@ beforeEach(() => {
       body: typeof init?.body === 'string' ? (JSON.parse(init.body) as unknown) : undefined,
     })
 
+    const known = answers.get(key)
+
+    if (known instanceof Response) {
+      return Promise.resolve(known.clone())
+    }
+
     return Promise.resolve(
-      new Response(JSON.stringify(answers.get(key) ?? {}), {
+      new Response(JSON.stringify(known ?? {}), {
         status: answers.has(key) ? 200 : 404,
         headers: { 'Content-Type': 'application/json' },
       }),
@@ -223,6 +229,23 @@ describe('the businesses under "Konto"', () => {
     await waitFor(() => {
       expect(assign).toHaveBeenCalledWith('/')
     })
+  })
+
+  it('say what a busy server says when the switch did not go through', async () => {
+    const message =
+      'Hier wird gerade etwas Größeres gespeichert. Geändert ist nichts, bitte gleich noch einmal versuchen.'
+
+    answer('POST', '/auth/tenant', Response.json({ message }, { status: 503 }))
+    await mount('/konto')
+
+    const list = await screen.findByRole('list', { name: 'Deine Betriebe' })
+
+    await userEvent.click(
+      await within(list).findByRole('button', { name: 'Zu Elektro Nord KG wechseln' }),
+    )
+
+    expect(await screen.findByText(message)).toBeTruthy()
+    expect(assign).not.toHaveBeenCalled()
   })
 
   it('create a further one for an owner, who can switch to it at once', async () => {

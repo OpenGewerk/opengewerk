@@ -153,10 +153,14 @@ function Notes() {
 }
 
 function start(
-  options: { readonly entry?: Entry; readonly application?: InterfaceApplication } = {},
+  options: {
+    readonly entry?: Entry
+    readonly application?: InterfaceApplication
+    readonly queries?: QueryClient
+  } = {},
 ) {
   return render(
-    <QueryClientProvider client={new QueryClient()}>
+    <QueryClientProvider client={options.queries ?? new QueryClient()}>
       <InProbe application={options.application}>
         <Boot entry={options.entry ?? 'site'}>
           <Notes />
@@ -224,6 +228,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  vi.restoreAllMocks()
   vi.unstubAllGlobals()
   globalThis.history.replaceState(null, '', '/')
 })
@@ -922,12 +927,18 @@ function Witness({ named }: { readonly named: (string | undefined)[] }) {
  */
 describe('the device of a session on the site', () => {
   /** An instance whose session names `deviceId`; the tenants chosen are kept in order. */
-  function instance(tenantId: TenantId, deviceId: string | null): unknown[] {
+  function instance(tenantId: TenantId, deviceId: string | null, refusing: number[] = []) {
     const chosen: unknown[] = []
 
     vi.stubGlobal('fetch', (path: string, init?: RequestInit) => {
       if (path === '/auth/tenant') {
         chosen.push(JSON.parse(String(init?.body)))
+
+        const status = refusing.shift()
+
+        if (status !== undefined) {
+          return Promise.resolve(Response.json({ message: 'Noch einmal, bitte.' }, { status }))
+        }
       }
 
       const body = path.endsWith('/get-session')
@@ -949,6 +960,29 @@ describe('the device of a session on the site', () => {
     return chosen
   }
 
+  /** Holds back what the page puts off for ten seconds until the test lets it run. */
+  function heldTimers() {
+    const later: (() => void)[] = []
+    const waiting = globalThis.setTimeout
+
+    vi.spyOn(globalThis, 'setTimeout').mockImplementation(((run: () => void, wait?: number) =>
+      wait === 10_000
+        ? later.push(run)
+        : waiting(run, wait)) as unknown as typeof globalThis.setTimeout)
+
+    return {
+      aMoment: () => new Promise((resolve) => waiting(resolve, 100)),
+      /** Lets all of it run, or as many as came first. */
+      tenSecondsLater: (first = later.length) => {
+        act(() => {
+          for (const run of later.splice(0, first)) {
+            run()
+          }
+        })
+      },
+    }
+  }
+
   it.each([
     ['none', null],
     ['another', 'some-other-device'],
@@ -962,10 +996,139 @@ describe('the device of a session on the site', () => {
 
       expect(await screen.findByText('Leiter im Flur vergessen')).toBeTruthy()
       await waitFor(() => {
-        expect(chosen).toEqual([{ tenantId, deviceId: deviceIdentity() }])
+        expect(chosen).toEqual([{ tenantId, deviceId: deviceIdentity(), stays: true }])
       })
     },
   )
+
+  it.each([
+    ['asks again after a while when the server is busy', 503, 2],
+    ['leaves it for the next start when it is turned down', 403, 1],
+  ] as const)('%s', async (_said, status, asked) => {
+    const { aMoment, tenSecondsLater } = heldTimers()
+    const tenantId = await tenantOnTheDevice()
+    const chosen = instance(tenantId, null, [status])
+
+    start()
+
+    await waitFor(() => {
+      expect(chosen).toHaveLength(1)
+    })
+    await aMoment()
+    // Not at once, which would only add to what the server is busy with.
+    expect(chosen).toHaveLength(1)
+    tenSecondsLater()
+    await aMoment()
+
+    expect(chosen).toEqual(Array(asked).fill({ tenantId, deviceId: deviceIdentity(), stays: true }))
+  })
+
+  /** An instance busy at the first registration, whose session the test moves between two tenants. */
+  async function movingInstance(after: number) {
+    const { aMoment, tenSecondsLater } = heldTimers()
+    const left = await tenantOnTheDevice()
+    const next = await tenantOnTheDevice()
+    const chosen: string[] = []
+    const queries = new QueryClient()
+    let working = left
+    let answerTheFirst: (answer: Response) => void = () => {}
+
+    vi.stubGlobal('fetch', (path: string, init?: RequestInit) => {
+      if (path === '/auth/tenant') {
+        const { tenantId } = JSON.parse(String(init?.body)) as { tenantId: string }
+
+        chosen.push(tenantId)
+
+        return chosen.length === 1
+          ? new Promise<Response>((resolve) => {
+              answerTheFirst = resolve
+            })
+          : Promise.resolve(Response.json({ message: 'Hier nicht.' }, { status: after }))
+      }
+
+      return Promise.resolve(
+        Response.json(
+          path.endsWith('/get-session')
+            ? { ...session(working), session: { ...session(working).session, deviceId: null } }
+            : path === '/auth/tenants'
+              ? [aTenant({ id: left }), aTenant({ id: next })]
+              : path.startsWith('/sync/conflicts')
+                ? []
+                : { changes: [], cursor: 1, hasMore: false },
+        ),
+      )
+    })
+
+    start({ queries })
+    await waitFor(() => {
+      expect(chosen).toEqual([left])
+    })
+
+    return {
+      left,
+      next,
+      chosen,
+      aMoment,
+      tenSecondsLater,
+      busy: async () => {
+        answerTheFirst(Response.json({ message: 'Noch einmal, bitte.' }, { status: 503 }))
+        await aMoment()
+      },
+      /** As another tab does it. */
+      moveTo: async (tenantId: TenantId) => {
+        const before = chosen.length
+
+        working = tenantId
+        await act(() => queries.invalidateQueries({ queryKey: ['account'] }))
+        await waitFor(() => {
+          expect(chosen).toHaveLength(before + 1)
+        })
+        await aMoment()
+      },
+    }
+  }
+
+  it('gives a registration its own ten seconds after one the session left behind', async () => {
+    const { left, next, chosen, aMoment, tenSecondsLater, busy, moveTo } = await movingInstance(503)
+
+    await busy()
+    await moveTo(next)
+    // Those of the first are over, and those of the second have only begun.
+    tenSecondsLater(1)
+    await aMoment()
+    expect(chosen).toEqual([left, next])
+
+    tenSecondsLater()
+    await aMoment()
+    expect(chosen).toEqual([left, next, next])
+  })
+
+  it.each([
+    ['answered once the session works elsewhere', 'late', false],
+    ['answered once the session is back', 'late', true],
+    ['put off when the session moves', 'at once', false],
+  ] as const)('asks nowhere again for a registration %s', async (_said, answered, back) => {
+    const { left, next, chosen, aMoment, tenSecondsLater, busy, moveTo } = await movingInstance(403)
+    const moves = back ? [next, left] : [next]
+
+    if (answered === 'at once') {
+      await busy()
+    }
+
+    // Turned down for good wherever it went.
+    for (const tenantId of moves) {
+      await moveTo(tenantId)
+    }
+
+    if (answered === 'late') {
+      await busy()
+    }
+
+    tenSecondsLater()
+    await aMoment()
+
+    expect(chosen).toEqual([left, ...moves])
+  })
 
   it.each([
     ['this device, on the site', 'site', 'this'],
