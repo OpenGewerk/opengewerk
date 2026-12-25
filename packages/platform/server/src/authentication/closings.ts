@@ -1,11 +1,13 @@
 import { randomUUID } from 'node:crypto'
 
 import type { TenantId } from '@opengewerk/platform-domain'
+import { sql, type SQL } from 'drizzle-orm'
 
 import type { Database, TenantTransaction } from '../database/database.js'
+import { tenantSessions } from '../schema.js'
 import type { revokeCredentials } from './credentials.js'
 import { eachInTurn } from './each-in-turn.js'
-import { leaveNote, notesOf, takeNoteAway } from './notes.js'
+import { leaveNote, notesIn, notesOf, takeNoteAway } from './notes.js'
 import { endStretchesOf } from './session-sweep.js'
 
 /**
@@ -125,21 +127,60 @@ export async function closeNoted(database: Database, noted: NotedClosing | null)
   })
 }
 
+/** A session with a note in a tenant, and before when its stretch began, null for any of them. */
+export interface NotedSession {
+  readonly id: string
+  readonly before: string | null
+}
+
 /**
- * The sessions whose stretches in a tenant a note still has to close, for the
- * ways that close what they find open at a time of their own: they leave those
- * to the note, also where the pass could not follow it this time. Read once a
- * session is known to be gone or elsewhere, since its note came with that.
+ * The sessions with a stretch in a tenant that a note still has to close, for
+ * the ways that close what they find open at a time and for a reason of their
+ * own (`notLeftToANote`). Read once a session is known to be gone or
+ * elsewhere, since its note came with that.
  */
 export async function sessionsNotedIn(
   database: Database,
   tenantId: TenantId,
-): Promise<readonly string[]> {
+): Promise<readonly NotedSession[]> {
   const notes = await notesOf<Closing>(database, closingNotes)
 
   return notes.flatMap(({ value }) =>
-    value.sessions.filter((session) => session.tenantId === tenantId).map(({ id }) => id),
+    value.sessions
+      .filter((session) => session.tenantId === tenantId)
+      .map(({ id }) => ({ id, before: value.startedBefore ?? null })),
   )
+}
+
+/**
+ * Leaves out the stretches a note will close, also where the pass could not
+ * follow it yet: when they ended, and why, the note says. Not the ones the
+ * same session began after it, back in the tenant: those are at work.
+ */
+export function notLeftToANote(noted: readonly NotedSession[]): SQL {
+  return sql`not exists (
+    select 1
+      from unnest(
+             ${sql.param(noted.map(({ id }) => id))}::text[],
+             ${sql.param(noted.map(({ before }) => before))}::timestamptz[]
+           ) as note(session_id, before)
+     where note.session_id = ${tenantSessions.sessionId}
+       and (note.before is null or ${tenantSessions.startedAt} < note.before))`
+}
+
+/** When a session left a tenant, for each time a note still has its stretch there to close. */
+export async function leftAt(
+  tx: TenantTransaction,
+  sessionId: string,
+  tenantId: TenantId,
+): Promise<readonly string[]> {
+  const notes = await notesIn<Closing>(tx, closingNotes)
+
+  return notes
+    .filter(({ value }) =>
+      value.sessions.some((session) => session.id === sessionId && session.tenantId === tenantId),
+    )
+    .map(({ value }) => value.at)
 }
 
 /** Closes what a change left to be closed and nobody closed since, for the hourly pass. */

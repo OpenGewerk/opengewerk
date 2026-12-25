@@ -534,6 +534,43 @@ describe('the count of the credentials of an account', () => {
     expect(await secondStepsOf(userId)).toBe(0)
   })
 
+  it('keeps when a session was signed in, where setting the app up writes it anew', async () => {
+    const email = 'seit-wann@nord.example.de'
+    const userId = await person(email)
+    const cookies = cookiesOf(
+      await post('/sign-in/email').send({ email, password: first }).expect(200),
+    )
+    const sessions = async () => {
+      const { rows } = await admin.query<{ id: string; at: string }>(
+        'select id, created_at::text as at from auth_sessions where user_id = $1',
+        [userId],
+      )
+
+      return rows
+    }
+
+    await admin.query(
+      `update auth_sessions
+          set created_at = date_trunc('milliseconds', now()) - interval '3 hours'
+        where user_id = $1`,
+      [userId],
+    )
+
+    const [before] = await sessions()
+    const enabled = await post('/two-factor/enable', cookies)
+      .send({ password: first, method: 'totp' })
+      .expect(200)
+
+    await post('/two-factor/verify-totp', cookies)
+      .send({ code: await currentCode((enabled.body as { totpURI: string }).totpURI) })
+      .expect(200)
+
+    const after = await sessions()
+
+    expect(after).toEqual([{ id: expect.any(String) as string, at: before?.at }])
+    expect(after[0]?.id).not.toBe(before?.id)
+  })
+
   it('takes the app back when a revocation overtakes its setup', async () => {
     const email = 'einrichten@nord.example.de'
     const userId = await person(email)

@@ -605,7 +605,12 @@ export function createAuthentication({
                 // By the clock that says when a passkey went, which this is held
                 // against (`endSessionsFromBefore`): with that of the server a
                 // moment behind, a session begun after it would look older.
-                createdAt: await timeOfTheDatabase(database),
+                // One written in the place of another when the app is set up
+                // keeps when that one was signed in.
+                createdAt:
+                  path === confirmingTheApp && context?.context.session
+                    ? session.createdAt
+                    : await timeOfTheDatabase(database),
                 expiresAt: new Date(Date.now() + sessionLifetimes.ordinary * 1000),
                 signInMethod: path === passkeySignIn ? 'passkey' : 'password',
                 secondFactor:

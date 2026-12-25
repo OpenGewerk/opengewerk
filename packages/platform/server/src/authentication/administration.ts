@@ -35,6 +35,7 @@ import { beforeItsEnd, hasEnded, refuseWithoutLastDay, stillWorks } from './last
 import type { AddressMail } from './notices.js'
 import { holdRoles, leadsItsTenant, rolesOfTenant } from './roles.js'
 import { removeSecondFactor, type ResetAccount } from './second-factor.js'
+import { notLeftToANote, sessionsNotedIn } from './closings.js'
 import { endStretchesOfRevoked, revokeCredentials } from './credentials.js'
 import { endPastLastDayOrLeaveIt, endStretchesOfTakenOut, firstOf } from './session-sweep.js'
 
@@ -493,6 +494,9 @@ export async function setBlocked(
     await endPastLastDayOrLeaveIt(database, identity.tenantId, userId)
   }
 
+  // What the person had left before, and is still to be closed, ended then.
+  const noted = blocked ? await sessionsNotedIn(database, identity.tenantId) : []
+
   await database.forTenant(identity, async (tx) => {
     const leading = leadingKeys(await rolesOfTenant(tx, identity.tenantId))
     const current = await membershipOf(access, tx, identity.tenantId, userId)
@@ -515,6 +519,7 @@ export async function setBlocked(
             eq(tenantSessions.tenantId, identity.tenantId),
             eq(tenantSessions.userId, userId),
             isNull(tenantSessions.endedAt),
+            notLeftToANote(noted),
           ),
         )
     }
@@ -941,6 +946,9 @@ export async function removeAccountData(
   // check below refuses.
   await endPastLastDayOrLeaveIt(database, actor.tenantId, userId)
 
+  // As at a block: what ended before and is still to be closed ended then.
+  const noted = await sessionsNotedIn(database, actor.tenantId)
+
   await database.forTenant(actor, async (tx) => {
     const membership = await membershipOf(access, tx, actor.tenantId, userId)
 
@@ -971,6 +979,7 @@ export async function removeAccountData(
           eq(tenantSessions.tenantId, actor.tenantId),
           eq(tenantSessions.userId, userId),
           isNull(tenantSessions.endedAt),
+          notLeftToANote(noted),
         ),
       )
   })

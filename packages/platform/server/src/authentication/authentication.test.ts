@@ -2259,6 +2259,38 @@ describe('choosing a tenant that cannot take the start of the work down', () => 
     }
   }, 20_000)
 
+  /** The wait for the log is over by then, and what follows takes long (CodeRabbit). */
+  it('gives up after those seconds also where the log came free before they were over', async () => {
+    const { cookies, id } = await signedInAnew(member.email)
+
+    await admin.query(`create function slow_stretch() returns trigger language plpgsql as $$
+      begin
+        perform pg_sleep(3);
+        return new;
+      end $$`)
+    await admin.query(
+      `create trigger slow_stretch before insert on tenant_sessions
+         for each row when (new.session_id = '${id}') execute function slow_stretch()`,
+    )
+
+    const { free } = await busyFor(
+      3_000,
+      'select 1 from audit_chains where tenant_id = $1 for update',
+      [north.id],
+    )
+
+    try {
+      await choose(cookies, north.id).expect(503)
+    } finally {
+      await free
+      await admin.query('drop trigger slow_stretch on tenant_sessions')
+      await admin.query('drop function slow_stretch()')
+    }
+
+    expect(await chosenBy(id)).toBeNull()
+    expect(await stretches(id)).toEqual([])
+  }, 20_000)
+
   /** Whoever saves something large there is who most likely switches away. */
   it('answers a switch although the log of the tenant it leaves is busy', async () => {
     const { cookies, id } = await signedInAnew(both.email)
@@ -2594,7 +2626,8 @@ describe('work that cannot be closed when its session ends', () => {
     const email = 'wechsel-zurueck@example.de'
 
     await joinedNorth(email)
-    await addStaffMember(instance.authentication, instance.database, {
+
+    const { userId } = await addStaffMember(instance.authentication, instance.database, {
       email,
       name: 'Sven Schließen',
       password,
@@ -2608,37 +2641,50 @@ describe('work that cannot be closed when its session ends', () => {
       (identity) => identity.reason === 'session.switch',
       () => instance.chooseTenant(working.cookies, south.id),
     )
+    const { rows: noted } = await admin.query<{ at: string }>(
+      `select value::jsonb ->> 'at' as at from auth_verifications
+        where id like 'stretches-to-close:%' and value like $1`,
+      [`%${working.id}%`],
+    )
+
+    expect(noted).toHaveLength(1)
+
     // Back in the north before the sweep: a new stretch there, the old one open
-    // still. It closes with the choice and not after it, where it could be lost.
+    // still. It closes with the choice and not after it, where it could be lost,
+    // and as of when the session left (the review).
     await whileClosingFails(
       (identity) => identity.reason === 'session.switch',
       () => instance.chooseTenant(working.cookies, north.id),
     )
 
     const inNorth = async () => {
-      const { rows } = await admin.query<{ open: boolean; reason: string | null }>(
-        `select t.ended_at is null as open, a.reason from tenant_sessions t
+      const { rows } = await admin.query(
+        `select t.ended_at is null as open, t.ended_at = $3::timestamptz as "asItLeft", a.reason
+           from tenant_sessions t
            left join audit_entries a
              on a.table_name = 'tenant_sessions' and a.record_id = t.id and a.field = 'ended_at'
           where t.session_id = $1 and t.tenant_id = $2
           order by t.started_at, t.id`,
-        [working.id, north.id],
+        [working.id, north.id, noted[0]?.at],
       )
 
       return rows
     }
+    const backAtWork = [
+      { open: false, asItLeft: true, reason: 'session.switch' },
+      { open: true, asItLeft: null, reason: null },
+    ]
 
-    expect(await inNorth()).toEqual([
-      { open: false, reason: 'session.switch' },
-      { open: true, reason: null },
-    ])
+    expect(await inNorth()).toEqual(backAtWork)
 
     await sweepExpiredSessions(instance.database)
 
-    expect(await inNorth()).toEqual([
-      { open: false, reason: 'session.switch' },
-      { open: true, reason: null },
-    ])
+    expect(await inNorth()).toEqual(backAtWork)
+
+    // The note is still there, and says nothing about the stretch begun since.
+    await setBlocked(probeAccess, instance.database, { tenantId: north.id, userId }, userId, true)
+
+    expect(await inNorth()).toEqual([backAtWork[0], { open: false, asItLeft: false, reason: null }])
   })
 
   /**

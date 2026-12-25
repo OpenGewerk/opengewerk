@@ -36,7 +36,7 @@ import {
 } from './address-confirmation.js'
 import type { CorrectedAccount } from './administration.js'
 import { beforeItsEnd } from './last-day.js'
-import { closeNoted, type NotedClosing, noteClosing } from './closings.js'
+import { closeNoted, leftAt, type NotedClosing, noteClosing } from './closings.js'
 import { endStretchesOfTakenOut } from './session-sweep.js'
 import type { AddressMail } from './notices.js'
 import { changeOwnAccount } from './own-account.js'
@@ -283,25 +283,32 @@ export class AuthenticationController {
           }
 
           const closing = await this.noteWorkBefore(tx, before, chosen, user, written.at)
+          const left = await leftAt(tx, user.sessionId, chosen)
 
           await enter(chosen, user.userId)
           await holdToTimeLeft(tx, until)
           // Before the stretches, as everybody who closes one takes it
-          // (opengewerk#1400).
+          // (opengewerk#1400). What comes after has what this wait left of the
+          // time, not what there was before it.
           await holdTenantWrites(tx)
+          await holdToTimeLeft(tx, until)
 
           // Back in a tenant it left while the close of its stretch there
-          // failed: that stretch ended when the session left, and closes with
-          // the choice, before the next one opens (opengewerk#1030). Nothing
-          // else would find it, once the session works there again. The same
-          // tenant chosen again, to register the device, leaves the open
-          // stretch as it is.
+          // failed: that stretch ended when the session left, as its note says,
+          // and closes with the choice, before the next one opens
+          // (opengewerk#1030). One without a note, from a version before, ends
+          // now: nothing else would find it, once the session works there
+          // again. The same tenant chosen again, to register the device,
+          // leaves the open stretch as it is.
           if (before !== undefined && before.activeTenantId !== chosen) {
             await because('session.switch')
             await tx
               .update(tenantSessions)
               .set({
-                endedAt: sql`greatest(${tenantSessions.startedAt}, ${written.at}::timestamptz)`,
+                endedAt: sql`greatest(${tenantSessions.startedAt}, coalesce(
+                  (select min(note.at) from unnest(${sql.param(left)}::timestamptz[]) as note(at)
+                    where note.at > ${tenantSessions.startedAt}),
+                  ${written.at}::timestamptz))`,
               })
               .where(
                 and(

@@ -5,7 +5,7 @@ import type { Database } from '../database/database.js'
 import { everyTenant } from '../database/every-tenant.js'
 import { holdTenantWrites } from '../database/write-order.js'
 import { authSessions, memberships, tenantSessions } from '../schema.js'
-import { finishClosings, sessionsNotedIn } from './closings.js'
+import { finishClosings, type NotedSession, notLeftToANote, sessionsNotedIn } from './closings.js'
 import { eachInTurn } from './each-in-turn.js'
 import { recordGonePasskeys } from './gone-passkeys.js'
 import { finishRemovals } from './passkeys.js'
@@ -669,6 +669,8 @@ async function endPastLastDayOnce(
       .filter((session) => session.expiresAt <= over)
       .map((session) => ({ id: session.id, userId, tenantId, expiresAt: session.expiresAt })),
   )
+  // Those that ended before the access did and are still to be closed.
+  const noted = await sessionsNotedIn(database, tenantId)
   const withTheAccess = await database.forTenant(
     { tenantId, reason: 'membership.end' },
     async (tx) => {
@@ -698,6 +700,7 @@ async function endPastLastDayOnce(
                 eq(tenantSessions.tenantId, tenantId),
                 eq(tenantSessions.userId, userId),
                 isNull(tenantSessions.endedAt),
+                notLeftToANote(noted),
               ),
             )
             .orderBy(tenantSessions.startedAt, tenantSessions.id)
@@ -879,7 +882,7 @@ async function endPastLastDaysOfRound(
                 eq(tenantSessions.tenantId, tenantId),
                 inArray(tenantSessions.userId, users),
                 isNull(tenantSessions.endedAt),
-                sql`${tenantSessions.sessionId} <> all(${sql.param(noted)}::text[])`,
+                notLeftToANote(noted),
                 sql`exists (
                   select 1 from ${memberships}
                    where ${memberships.tenantId} = ${tenantSessions.tenantId}
@@ -1035,20 +1038,19 @@ export async function endOrphanedStretches(
           .where(inArray(authSessions.id, ids)),
       )
       const living = new Map(alive.map((row) => [row.id, row.tenantId]))
-      // When these ended, and why, a note says (`closings.ts`).
-      const noted = new Set(await sessionsNotedIn(database, tenantId))
-      const orphans = stretches.filter((stretch) => !noted.has(stretch.sessionId))
+      // When some of these ended, and why, a note says (`closings.ts`).
+      const noted = await sessionsNotedIn(database, tenantId)
       // Gone, or working in another tenant since a switch whose close of the
       // stretch here failed (opengewerk#1030): the work of this stretch ended
       // either way. One that chose this tenant again works on in it.
       const groups = [
         {
           reason: 'session.expire',
-          stretches: orphans.filter((stretch) => !living.has(stretch.sessionId)),
+          stretches: stretches.filter((stretch) => !living.has(stretch.sessionId)),
         },
         {
           reason: 'session.switch',
-          stretches: orphans.filter(
+          stretches: stretches.filter(
             (stretch) =>
               living.has(stretch.sessionId) && living.get(stretch.sessionId) !== tenantId,
           ),
@@ -1065,6 +1067,7 @@ export async function endOrphanedStretches(
             tenantId,
             reason,
             closing.slice(piece, piece + batch).map((stretch) => stretch.id),
+            noted,
           )
         }
       }
@@ -1080,6 +1083,7 @@ async function closeOrphans(
   tenantId: TenantId,
   reason: string,
   ids: readonly (typeof tenantSessions.$inferSelect)['id'][],
+  noted: readonly NotedSession[],
 ): Promise<number> {
   const ended = await database.forTenant({ tenantId, reason }, async (tx) => {
     await holdTenantWrites(tx)
@@ -1092,6 +1096,7 @@ async function closeOrphans(
           eq(tenantSessions.tenantId, tenantId),
           inArray(tenantSessions.id, [...ids]),
           isNull(tenantSessions.endedAt),
+          notLeftToANote(noted),
           // Not the stretches of an access past its last day: those end
           // at the end of that day and for that reason (`endPastLastDays`),
           // also after a pass that failed to close them, and one whose

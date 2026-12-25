@@ -56,12 +56,18 @@ export async function notesOf<Value>(
   database: Database,
   prefix: string,
 ): Promise<readonly Note<Value>[]> {
-  const notes = await database.forInstance((tx) =>
-    tx
-      .select(noted)
-      .from(authVerifications)
-      .where(like(authVerifications.id, `${prefix}%`)),
-  )
+  return database.forInstance((tx) => notesIn<Value>(tx, prefix))
+}
+
+/** `notesOf` in a transaction under way, while it is outside of any tenant. */
+export async function notesIn<Value>(
+  tx: TenantTransaction,
+  prefix: string,
+): Promise<readonly Note<Value>[]> {
+  const notes = await tx
+    .select(noted)
+    .from(authVerifications)
+    .where(like(authVerifications.id, `${prefix}%`))
 
   return notes.map((note) => ({ ...note, value: JSON.parse(note.value) as Value }))
 }

@@ -6,6 +6,7 @@ import type { Database } from '../database/database.js'
 import { newId } from '../database/identifier.js'
 import { applicationRole } from '../database/test-database.js'
 import { appointOperator } from '../instance/operators.js'
+import { removeAccountData, setBlocked, type StaffEntry } from './administration.js'
 import { authenticationPath } from './authentication.js'
 import { generationOfAccount, writePassword } from './credentials.js'
 import { recordGonePasskeys } from './gone-passkeys.js'
@@ -26,8 +27,7 @@ import {
   probeOrigin as origin,
 } from './probe-application.js'
 import { removeSecondFactor, secondFactorSessionRequired } from './second-factor.js'
-import { startSessionSweep } from './session-sweep.js'
-import type { StaffEntry } from './administration.js'
+import { endPastLastDayOf, startSessionSweep } from './session-sweep.js'
 import { addStaffMember } from './staff.js'
 import { currentCode, type TestAuthenticator } from './test-authenticator.js'
 
@@ -2369,15 +2369,90 @@ describe('taking a second factor away', () => {
     expect(rowCount).toBe(0)
   })
 
-  /**
-   * A pass that cannot follow the note goes on with what else is open, and
-   * would end those at a time and for a reason of its own (CodeRabbit).
-   */
+  /** A removal that broke off, and that somebody asks for again (CodeRabbit). */
   it.each([
-    { left: 'a session that is gone', days: 0 },
-    { left: 'an access that ended since', days: 2 },
-  ])('leaves a stretch with a note alone, as the one of $left', async ({ days }) => {
-    const email = `vermerk-${String(days)}@example.de`
+    { when: 'before a pass', passes: 0 },
+    { when: 'after a pass', passes: 1 },
+  ])('leaves the end of the work to the pass where a removal is finished $when', async (left) => {
+    const email = `nachgeholt-${String(left.passes)}@example.de`
+    const { userId } = await withAPasskey(email)
+    const [passkey] = await passkeyRows(userId)
+
+    await instance.chooseTenant(await signIn(email), north.id)
+    await admin.query('delete from auth_passkeys where user_id = $1', [userId])
+
+    for (let pass = 0; pass < left.passes; pass += 1) {
+      expect(await aPass()).toEqual([])
+    }
+
+    await whileRefusing(admin, 'update', 'tenant_sessions', async () => {
+      expect(
+        await removePasskey(instance.database, userId, passkey?.id ?? '', 'none'),
+      ).not.toBeNull()
+    })
+
+    const { rows: noted } = await admin.query<{ at: string }>(
+      `select value::jsonb ->> 'at' as at from auth_verifications
+        where id like 'stretches-to-close:%' and value like $1`,
+      [`%${userId}%`],
+    )
+
+    expect(noted).toHaveLength(1)
+    expect(await aPass()).toEqual([])
+
+    const { rows } = await admin.query(
+      `select t.ended_at = $2::timestamptz as "asNoted", a.reason, a.user_id as actor
+         from tenant_sessions t
+         left join audit_entries a
+           on a.table_name = 'tenant_sessions' and a.record_id = t.id and a.field = 'ended_at'
+        where t.user_id = $1`,
+      [userId, noted[0]?.at],
+    )
+
+    expect(rows).toEqual([{ asNoted: true, reason: 'passkey.remove', actor: userId }])
+  })
+
+  /**
+   * Whoever closes what is open in a tenant would end those at a time and for
+   * a reason of its own: a pass that cannot follow the note this time and goes
+   * on (CodeRabbit), and a block, the last day or the removal of the data
+   * before the next pass (the review).
+   */
+  const northLead = () => ({ tenantId: north.id, userId: userIds.get(leader.email) ?? '' })
+  const passThatCannotFollow = () =>
+    whileRefusing(
+      admin,
+      'update',
+      'tenant_sessions',
+      async () => {
+        expect(await aPass()).toHaveLength(1)
+      },
+      north.id,
+      'second-factor.reset',
+    )
+
+  it.each([
+    { by: 'a pass over the sessions', days: 0, close: passThatCannotFollow },
+    { by: 'a pass over the last days', days: 2, close: passThatCannotFollow },
+    {
+      by: 'the last day of one person',
+      days: 2,
+      close: (userId: string) => endPastLastDayOf(instance.database, north.id, userId),
+    },
+    {
+      by: 'a block',
+      days: 0,
+      close: (userId: string) =>
+        setBlocked(probeAccess, instance.database, northLead(), userId, true),
+    },
+    {
+      by: 'the removal of the data',
+      days: 2,
+      close: (userId: string) =>
+        removeAccountData(probeAccess, instance.database, northLead(), userId),
+    },
+  ])('leaves a stretch with a note alone, also by $by', async ({ by, days, close }) => {
+    const email = `vermerk-${by.replaceAll(' ', '-')}@example.de`
     const { userId } = await withAPasskey(email)
 
     await instance.chooseTenant(await signIn(email), north.id)
@@ -2421,16 +2496,7 @@ describe('taking a second factor away', () => {
       return found
     }
 
-    await whileRefusing(
-      admin,
-      'update',
-      'tenant_sessions',
-      async () => {
-        expect(await aPass()).toHaveLength(1)
-      },
-      north.id,
-      'second-factor.reset',
-    )
+    await close(userId)
 
     expect(await ends()).toEqual([{ asNoted: null, reason: null }])
     expect(await aPass()).toEqual([])
