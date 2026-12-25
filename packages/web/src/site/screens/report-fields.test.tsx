@@ -411,6 +411,74 @@ describe('the fields of a report on site (#78)', () => {
     expect(field('Wetter')).toBe('')
   })
 
+  /** The next change is on its way until it is said that the device could not keep it. */
+  function failing(store: Awaited<ReturnType<typeof openLocalStore>>) {
+    let fail: () => void = () => {}
+
+    vi.spyOn(store, 'queue').mockImplementationOnce(
+      () =>
+        new Promise((_, reject) => {
+          fail = () => {
+            reject(new Error('The disk of the device is full'))
+          }
+        }),
+    )
+
+    return () => {
+      fail()
+    }
+  }
+
+  it('put together with what came in also what is chosen the moment one has failed (#1369)', async () => {
+    const { store, kept, comesIn } = await open({})
+    const fail = failing(store)
+
+    choose('trocken')
+    await comesIn({ field_2: 31_000 })
+    fail()
+    // What follows from it at once, and no drawing of the screen yet.
+    await Array.from({ length: 50 }).reduce<Promise<void>>(
+      (turns) => turns.then(() => {}),
+      Promise.resolve(),
+    )
+    choose('Regen')
+    await waitFor(() => {
+      expect(kept()).toEqual({ field_1: 'Regen', field_2: 31_000 })
+    })
+  })
+
+  it('say what stood there also where the one before could not be kept (#1369)', async () => {
+    const { store, kept, comesIn } = await open({})
+    const fail = failing(store)
+    const input = screen.getByLabelText('Anfahrt in km')
+    const enter = (value: string) => {
+      fireEvent.change(input, { target: { value } })
+      fireEvent.blur(input)
+    }
+
+    enter('25')
+    await comesIn({ field_2: 31_000 })
+    enter('26')
+    fail()
+    expect(
+      await screen.findByText(
+        'Inzwischen war anders eingetragen: Anfahrt: 31 km. Es gilt, was hier steht.',
+      ),
+    ).toBeTruthy()
+    expect(kept()).toEqual({ field_2: 26_000 })
+  })
+
+  it('say nothing of the device any more once the choice is taken back (#1369)', async () => {
+    const { store } = await open({})
+    const sentence = 'Auf diesem Gerät ließ sich das nicht speichern. Die Eingaben stehen noch da.'
+
+    vi.spyOn(store, 'queue').mockRejectedValueOnce(new Error('The disk of the device is full'))
+    choose('trocken')
+    expect(await screen.findByText(sentence)).toBeTruthy()
+    choose('')
+    expect(screen.queryByText(sentence)).toBeNull()
+  })
+
   it('go on saying it of one field where another follows (#1369)', async () => {
     withRemark()
 

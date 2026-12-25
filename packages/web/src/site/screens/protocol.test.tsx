@@ -668,6 +668,24 @@ describe('a test protocol on site (#79)', () => {
     expect(await screen.findByText('Messen, Stromkreis 2 von 2')).toBeTruthy()
   })
 
+  it('stays at a circuit the device could not keep, and goes on once it is saved (#1366)', async () => {
+    const user = userEvent.setup()
+    const { client } = await mount('/auftraege/j-1')
+
+    await start(user)
+    await user.click(row('Messen'))
+    await user.type(await screen.findByLabelText('Isolationswiderstand Riso in MΩ'), '550')
+    vi.spyOn(client, 'update').mockRejectedValueOnce(new Error('The disk of the device is full'))
+    await user.click(screen.getByRole('button', { name: 'Weiter zu F2' }))
+    await screen.findByText(
+      'Auf diesem Gerät ließ sich das nicht speichern. Die Eingaben stehen noch da.',
+    )
+    expect(screen.getByText('Messen, Stromkreis 1 von 2')).toBeTruthy()
+
+    await user.click(screen.getByRole('button', { name: 'Weiter zu F2' }))
+    expect(await screen.findByText('Messen, Stromkreis 2 von 2')).toBeTruthy()
+  })
+
   it('keeps a value that is no figure yet, and says what the office entered there', async () => {
     const user = userEvent.setup()
     const { client } = await mount('/auftraege/j-1')

@@ -15,9 +15,9 @@ import {
 } from '@opengewerk/domain'
 import { Panel } from '@opengewerk/platform-web'
 import { refusalFor, useRecords, useSync } from '@opengewerk/platform-web/sync'
-import { useMemo, useRef, useState } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 
-import { mergedAnswers } from './merged-answers.js'
+import { type Clash, mergedAnswers } from './merged-answers.js'
 import { clashText, FieldInput } from './protocols.js'
 
 /**
@@ -147,6 +147,27 @@ export function ReportFieldsForm({ report }: { readonly report: RecordState }) {
   const [told, setTold] = useState<ReadonlyMap<string, string>>(new Map())
   const [trouble, setTrouble] = useState<string | null>(null)
 
+  // Only once the screen is drawn over the last save: a choice made just before
+  // still goes on from that save, and is put together with what came in since.
+  useLayoutEffect(() => {
+    if (!saving) {
+      lastSave.current = null
+    }
+  }, [saving])
+
+  const tell = (clashes: readonly Clash[]) => {
+    if (clashes.length > 0) {
+      // Beside what was told of other fields: that is not saved either.
+      setTold(
+        (before) =>
+          new Map([
+            ...before,
+            ...clashes.map((clash) => [clash.key, clashText(clash, [])] as const),
+          ]),
+      )
+    }
+  }
+
   // The fields travel as one text. Saved the way they stood when the screen
   // opened, they would take back what somebody else entered since (#1369):
   // that is taken up here, and what is being typed stays. Not while a save is
@@ -158,13 +179,7 @@ export function ReportFieldsForm({ report }: { readonly report: RecordState }) {
     setBase(saved)
     setLanded(null)
     setDraft(values)
-
-    if (clashes.length > 0) {
-      // Beside what was told of other fields: that is not saved either.
-      setTold(
-        new Map([...told, ...clashes.map((clash) => [clash.key, clashText(clash, [])] as const)]),
-      )
-    }
+    tell(clashes)
   }
 
   const fields = reportFieldsOf(definition)
@@ -184,6 +199,9 @@ export function ReportFieldsForm({ report }: { readonly report: RecordState }) {
     const before = lastSave.current
 
     if (before === null && formValuesText(answers) === saved) {
+      // What it said was about something that is taken back by now.
+      setTrouble(null)
+
       return
     }
 
@@ -197,7 +215,6 @@ export function ReportFieldsForm({ report }: { readonly report: RecordState }) {
     setSaving(true)
     void next.then((stood) => {
       if (lastSave.current === next) {
-        lastSave.current = null
         setSaving(false)
         setLanded(stood)
       }
@@ -212,8 +229,12 @@ export function ReportFieldsForm({ report }: { readonly report: RecordState }) {
     const from = before ? await before : theirs
     const over = before ? (client.get('documents', String(report['id'])) ?? report) : report
     const stands = valuesOfReport(over)
-    const values = before ? mergedAnswers(shown, answers, from, stands).values : answers
+    const { values, clashes } = before
+      ? mergedAnswers(shown, answers, from, stands)
+      : { values: answers, clashes: [] }
     const text = formValuesText(values)
+
+    tell(clashes)
 
     if (text === formValuesText(stands)) {
       return answers
