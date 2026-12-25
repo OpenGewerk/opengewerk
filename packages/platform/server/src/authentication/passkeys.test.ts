@@ -1761,6 +1761,18 @@ describe('the passkeys of an account', () => {
       south.id,
     )
 
+    const same = await signIn(worker.email)
+
+    // Within the millisecond of that, so perhaps before it.
+    await admin.query(
+      `update auth_sessions
+          set created_at = (select date_trunc('milliseconds', removed_at) from member_passkeys
+                             where passkey_id = $2 and tenant_id = $3)
+        where id = (select id from auth_sessions where user_id = $1
+                     order by created_at desc limit 1)`,
+      [userId, id, north.id],
+    )
+
     const between = await signIn(worker.email)
 
     if (way.told) {
@@ -1769,6 +1781,7 @@ describe('the passkeys of an account', () => {
 
     expect(await removePasskey(instance.database, userId, id, 'none')).toEqual({ id })
     await http().get('/auth/passkeys').set('cookie', before).expect(401)
+    await http().get('/auth/passkeys').set('cookie', same).expect(401)
     await http().get('/auth/passkeys').set('cookie', between).expect(200)
   })
 

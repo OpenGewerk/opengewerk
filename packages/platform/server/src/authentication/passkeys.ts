@@ -1,6 +1,6 @@
 import { getAuthenticatorName } from '@better-auth/passkey'
 import type { PasskeyEntry, TenantId } from '@opengewerk/platform-domain'
-import { and, asc, desc, eq, gte, isNull, or, type SQL, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, gt, isNull, or, type SQL, sql } from 'drizzle-orm'
 
 import type { Database, TenantTransaction } from '../database/database.js'
 import {
@@ -387,7 +387,9 @@ export async function removePasskey(
         return null
       }
 
-      const staying = or(theSession(sessionId), gte(authSessions.createdAt, gone))
+      // Both to the millisecond: one from within the same goes, since it may
+      // have begun before (CodeRabbit on #1396).
+      const staying = or(theSession(sessionId), gt(authSessions.createdAt, gone))
 
       return leaveRemoval(tx, passkeyId, staying, { userId, ...present })
     }, userId)
