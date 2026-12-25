@@ -2180,48 +2180,70 @@ describe('a large delivery', () => {
   it('is compared in time with one just taken over, of which the database has no figures yet (#1372)', async () => {
     // Written and read at once, as with a second delivery right after the
     // first: nothing has counted the rows yet, and the plan the database takes
-    // for a handful of them went through every metal anew for every link.
+    // for a handful of them went through every metal anew for every link, and
+    // through every link for every article a file with prices names.
     const wholesaler = newId()
-    const count = 4_000
+    const count = 20_000
+    const writing = await admin.connect()
 
-    await admin.query('insert into suppliers (id, tenant_id, name) values ($1, $2, $3)', [
+    // Without the change log and the other triggers, which take most of the time.
+    await writing.query('begin')
+    await writing.query('set local session_replication_role = replica')
+    await writing.query('insert into suppliers (id, tenant_id, name) values ($1, $2, $3)', [
       wholesaler,
       north.id,
       'Elektro-Großhandel Weser',
     ])
-    await admin.query(
+    await writing.query(
       `insert into articles (tenant_id, number, designation, unit)
          select $1, 'weser-' || n, 'Artikel ' || n, 'piece' from generate_series(1, $2::int) n`,
       [north.id, count],
     )
-    await admin.query(
+    await writing.query(
       `insert into supplier_articles (tenant_id, article_id, supplier_id, supplier_number)
          select tenant_id, id, $2, number from articles
           where tenant_id = $1 and number like 'weser-%'`,
       [north.id, wholesaler],
     )
-    await admin.query(
+    await writing.query(
       `insert into supplier_article_metals
          (tenant_id, supplier_article_id, metal, base_euros, grams_per_thousand)
          select tenant_id, id, 'copper', 150, 9600 from supplier_articles where supplier_id = $1`,
       [wholesaler],
     )
-    await admin.query(
+    await writing.query(
       `insert into supplier_article_metal_scales
          (tenant_id, supplier_article_id, metal, kilograms, per, from_euros, to_euros, cents)
          select tenant_id, id, 'silver', 1, 1, 100 * n, 100 * n + 100, n
            from supplier_articles, generate_series(2, 1, -1) n where supplier_id = $1`,
       [wholesaler],
     )
+    await writing.query(
+      `insert into article_prices (tenant_id, article_id, valid_from, unit_price_cents)
+         select tenant_id, id, $2, 1500 from articles where tenant_id = $1 and number like 'weser-%'`,
+      [north.id, today],
+    )
 
-    const { links } = await database.forTenant({ tenantId: north.id }, async (tx) => {
-      // Each takes a few hundredths of a second, and the one before took a quarter of a minute.
-      await tx.execute(sql`set local statement_timeout = '5s'`)
+    await writing.query('commit')
+    writing.release()
 
-      return holdingsOf(tx, wholesaler as SupplierId, today)
-    })
+    // A whole catalogue, and a file with prices alone, which names its numbers.
+    const read = (numbers: readonly string[] | null) =>
+      database.forTenant({ tenantId: north.id }, async (tx) => {
+        await tx.execute(sql`set local statement_timeout = '5s'`)
+
+        return holdingsOf(tx, wholesaler as SupplierId, today, numbers)
+      })
+    const named = Array.from({ length: count }, (_, at) => `weser-${String(at + 1)}`)
+
+    // Each statement takes a few tenths of a second, and those before took minutes.
+    const { links } = await read(null)
+    const priced = await read(named)
 
     expect(links.size).toBe(count)
+    expect(priced.links).toEqual(links)
+    expect(priced.articles.size).toBe(count)
+    expect(priced.sellingPrices.size).toBe(count)
     expect([...(links.get('weser-1')?.metals ?? [])]).toEqual([
       ['copper', { baseEuros: 150, gramsPerThousand: 9600 }],
       [

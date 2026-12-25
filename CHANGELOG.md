@@ -520,7 +520,7 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   geschriebenen Zeilen noch nicht gezählt und ging für jeden Artikel alle Metalle von vorn durch. Schon bei
   20.000 Artikeln endete die Vorschau nach zwei Minuten mit „Die Dateien ließen sich nicht lesen.“, bis die
   Datenbank von selbst nachgezählt hatte. Jetzt steht sie bei 20.000 Artikeln nach gut zwei Sekunden da, bei 100.000
-  nach gut fünf.
+  nach gut fünf. Dasselbe gilt für eine Datei nur mit Preisen gleich nach dem ersten großen Katalog.
 - Ein DATANORM-Import übernimmt keine Metallangaben mehr, wenn der Betrieb den Artikel in einer anderen Einheit zählt
   als der Großhändler (#1371). Das Kupfer eines Rings stand sonst am Artikel in Metern, und eine Position rechnete
   den Zuschlag eines Rings auf jeden Meter. Die Vorschau sagt, dass Preise und Metallangaben bleiben, wie sie sind.

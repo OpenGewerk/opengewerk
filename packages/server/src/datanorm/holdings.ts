@@ -66,11 +66,22 @@ export async function holdingsOf(
   // names 700,000 numbers, ten times what a statement takes as parameters.
   const named = numbers === null ? null : sql`${sql.param([...numbers])}::text[]`
   const ofLinks = named === null ? sql`` : sql`and s.supplier_number = any(${named})`
+
+  // A link without the supplier's number cannot be found by one; the oldest
+  // where a number stands twice.
+  const linkRows = await tx.execute(sql`
+    select s.id, s.article_id, s.supplier_number, s.discount_group, s.main
+      from supplier_articles s
+     where s.supplier_id = ${supplierId}
+       and s.supplier_number is not null ${ofLinks}
+     order by s.created_at desc, s.id desc`)
+
+  // By their ids and not by a join: right after an import the database knows
+  // nothing of the rows it wrote, and went through every link anew for every
+  // article, until the time limit ended the next file with prices (#1372).
+  const articleIds = named === null ? null : linkRows.rows.map((row) => row['article_id'] as string)
   const ofArticles = (column: SQL) =>
-    named === null
-      ? sql``
-      : sql`and ${column} in (select article_id from supplier_articles
-              where supplier_id = ${supplierId} and supplier_number = any(${named}))`
+    articleIds === null ? sql`` : sql`and ${column} = any(${sql.param(articleIds)}::uuid[])`
 
   // Whether an article has a main supplier already (#463): a link added to
   // one that has none becomes the main one, by the trigger of 0099.
@@ -97,9 +108,8 @@ export async function holdingsOf(
 
   // The metals of the links stand beside them since #462, each in a row of its
   // own, and so do the lines of a table (#798). Read by themselves and put
-  // together here: right after an import the database knows nothing of the rows
-  // it wrote, and gathered in the statement of the links they were gone through
-  // anew for every link, until the time limit ended the next import (#1372).
+  // together here for the same reason: gathered in the statement of the links
+  // they were gone through anew for every link.
   const metals = await tx.execute(sql`
     select m.supplier_article_id as link, m.metal, m.base_euros, m.grams_per_thousand
       from supplier_article_metals m
@@ -124,15 +134,6 @@ export async function holdingsOf(
     row['to_euros'] as number,
     row['cents'] as number,
   ])
-
-  // A link without the supplier's number cannot be found by one; the oldest
-  // where a number stands twice.
-  const linkRows = await tx.execute(sql`
-    select s.id, s.article_id, s.supplier_number, s.discount_group, s.main
-      from supplier_articles s
-     where s.supplier_id = ${supplierId}
-       and s.supplier_number is not null ${ofLinks}
-     order by s.created_at desc, s.id desc`)
 
   const links = new Map<string, HeldLink>(
     linkRows.rows.map((row) => [
