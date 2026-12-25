@@ -368,6 +368,11 @@ export async function removePasskey(
 
   // One that broke off before there were notes, and may have left the sessions.
   const present = await stillPresent(database, userId, passkeyId)
+  const found = await foundGoneAt(database, userId, passkeyId)
+  // Gone by the time this asked in any case, and by the time the pass told a
+  // tenant where that came first. Who signed in since did so without it, also
+  // where another tenant refused the pass and still has it (the review).
+  const gone = found !== null && found < asked.at ? found : asked.at
 
   if (present) {
     const left = await database.forInstance(async (tx) => {
@@ -382,9 +387,7 @@ export async function removePasskey(
         return null
       }
 
-      // What signed in since this asked did so without the passkey, which was
-      // gone by then, and the pass may have come first.
-      const staying = or(theSession(sessionId), gte(authSessions.createdAt, asked.at))
+      const staying = or(theSession(sessionId), gte(authSessions.createdAt, gone))
 
       return leaveRemoval(tx, passkeyId, staying, { userId, ...present })
     }, userId)
@@ -402,9 +405,8 @@ export async function removePasskey(
     return (await removePasskey(database, userId, passkeyId, sessionId)) ?? { id: passkeyId }
   }
 
-  const gone = await foundGoneAt(database, userId, passkeyId)
   const left =
-    gone !== null &&
+    found !== null &&
     (await endSessionsFromBefore(database, userId, gone, sessionId, 'passkey.remove'))
 
   return left ? { id: passkeyId } : null
@@ -516,7 +518,8 @@ async function stillPresent(
  * again must not sign out the device it was done from. And a tenant that
  * removed the data of an access may name nobody either, but gives a reason of
  * its own: the account may still have signed in with the key after that. The
- * latest moment, as the pass comes to one tenant after the other.
+ * first moment, since the pass comes to one tenant after the other, and to one
+ * that refuses an hour later: by the first the key was gone.
  */
 async function foundGoneAt(
   database: Database,
@@ -550,7 +553,7 @@ async function foundGoneAt(
         ),
     )
 
-    if (row?.removedAt && (since === null || row.removedAt > since)) {
+    if (row?.removedAt && (since === null || row.removedAt < since)) {
       since = row.removedAt
     }
   }

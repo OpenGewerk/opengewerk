@@ -1612,6 +1612,133 @@ describe('a session that ran out', () => {
     expect((await endOfWork(ran.id))?.getTime()).toBe(rows[0]?.expires_at.getTime())
   })
 
+  /**
+   * Two people at work in this tenant, their sessions run out so long ago. In
+   * the order the pass takes them, the oldest first.
+   */
+  const ranOutIn = async (tenant: typeof north, hours: number) => {
+    const ran: { email: string; id: string; at: number }[] = []
+
+    for (const who of ['eins', 'zwei']) {
+      const email = `${who}-${String(hours)}-${tenant.name.replaceAll(/\W/g, '').toLowerCase()}@example.de`
+
+      await addStaffMember(instance.authentication, instance.database, {
+        email,
+        name: 'Anna Abgelaufen',
+        password,
+        tenantId: tenant.id,
+        roles: ['member'],
+      })
+
+      const { id } = await atWork(email, tenant.id)
+      const { rows } = await admin.query<{ expires_at: Date }>(
+        `update auth_sessions set expires_at = now() - $2 * interval '1 hour' where id = $1
+         returning expires_at`,
+        [id, hours],
+      )
+
+      ran.push({ email, id, at: rows[0]?.expires_at.getTime() ?? 0 })
+    }
+
+    return ran
+  }
+
+  /** The next pass would only come as far as the next of its people (the review). */
+  it.each([
+    ['in one round', 1000],
+    ['in the rounds after', 1],
+  ])('goes on with everybody else %s where the log of a tenant refuses', async (_, batch) => {
+    const stuck = await ranOutIn(north, 3)
+    const others = await ranOutIn(south, 2)
+
+    await whileRefusing(
+      admin,
+      'update',
+      'tenant_sessions',
+      () => expect(sweepExpiredSessions(instance.database, new Date(), batch)).rejects.toThrow(),
+      north.id,
+    )
+
+    for (const { email, id } of [...stuck, ...others]) {
+      expect(await sessionsOf(email)).not.toContain(id)
+    }
+
+    for (const { id, at } of others) {
+      expect((await endOfWork(id))?.getTime()).toBe(at)
+    }
+
+    expect(await endOfWork(stuck[0]?.id ?? '')).toBeNull()
+    await sweepExpiredSessions(instance.database)
+    expect(await endOfWork(stuck[0]?.id ?? '')).not.toBeNull()
+  })
+
+  // Whichever of the two the pass comes to first.
+  it.each([
+    ['north', north, south],
+    ['south', south, north],
+  ] as const)(
+    'closes the orphans elsewhere where the log of the %s refuses',
+    async (_, no, yes) => {
+      const [stuck] = await ranOutIn(no, 5)
+      const [other] = await ranOutIn(yes, 5)
+
+      await admin.query('delete from auth_sessions where id = any($1)', [[stuck?.id, other?.id]])
+      await whileRefusing(
+        admin,
+        'update',
+        'tenant_sessions',
+        () => expect(endOrphanedStretches(instance.database)).rejects.toThrow(),
+        no.id,
+      )
+
+      expect(await endOfWork(stuck?.id ?? '')).toBeNull()
+      expect(await endOfWork(other?.id ?? '')).not.toBeNull()
+      await sweepExpiredSessions(instance.database)
+    },
+  )
+
+  // Of the two, whose access is over, and which of them cannot go; and whether
+  // each has a round of its own.
+  it.each([
+    ['both ran out', [], 0, 1000],
+    ['both ran out', [], 1, 1000],
+    ['both ran out, one a round', [], 0, 1],
+    ['both are past the last day', [0, 1], 0, 1000],
+    ['both are past the last day', [0, 1], 1, 1000],
+    ['both are past the last day, one a round', [0, 1], 0, 1],
+    ['both are past the last day, one a round', [0, 1], 1, 1],
+    ['only the one that cannot go is past the last day', [0], 0, 1000],
+  ])('takes one session although the other cannot go, where %s', async (_, over, at, batch) => {
+    const people = await ranOutIn(north, 7)
+    const refused = people[at]
+    const other = people[1 - at]
+
+    await admin.query(
+      `update memberships set last_day = (now() at time zone 'Europe/Berlin')::date - 1
+        where tenant_id = $1 and user_id in (select user_id from auth_sessions where id = any($2))`,
+      [north.id, over.map((who) => people[who]?.id)],
+    )
+
+    await admin.query(`
+      create function refused_by_a_test() returns trigger language plpgsql
+        as $$ begin raise exception 'refused by a test'; end $$;
+      create trigger refused_by_a_test before delete on auth_sessions
+        for each row when (old.id = '${refused?.id ?? ''}') execute function refused_by_a_test()`)
+
+    try {
+      await expect(sweepExpiredSessions(instance.database, new Date(), batch)).rejects.toThrow()
+    } finally {
+      await admin.query(
+        'drop trigger refused_by_a_test on auth_sessions; drop function refused_by_a_test()',
+      )
+    }
+
+    expect(await sessionsOf(refused?.email ?? '')).toContain(refused?.id)
+    expect(await sessionsOf(other?.email ?? '')).not.toContain(other?.id)
+    await sweepExpiredSessions(instance.database)
+    expect(await sessionsOf(refused?.email ?? '')).not.toContain(refused?.id)
+  })
+
   it('closes the stretch it carries over again when a revocation took the session meanwhile', async () => {
     const template = await atWork(member.email)
     const copy = newId<'session'>()
@@ -2145,6 +2272,32 @@ describe('choosing a tenant that cannot take the start of the work down', () => 
     expect(await stretches(id)).toEqual([
       { tenant: north.id, open: true, started: 'session.start', device: 'geraet-1377' },
     ])
+  })
+
+  /** It holds nothing yet, and every other request waits as long (`poolLimits`). */
+  it('does not count the wait for a connection as one for the log', async () => {
+    const { cookies, id } = await signedInAnew(member.email)
+    const enter = instance.database.forInstanceAndTenant.bind(instance.database)
+    const now = Date.now
+    let waited = 0
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => now() + waited)
+    const busy = vi.spyOn(instance.database, 'forInstanceAndTenant')
+
+    busy.mockImplementation(((...of: Parameters<typeof enter>) => {
+      waited = 6_000
+
+      return enter(...of)
+    }) as typeof enter)
+
+    try {
+      await choose(cookies, north.id).expect(201)
+      expect(busy).toHaveBeenCalledTimes(1)
+    } finally {
+      busy.mockRestore()
+      clock.mockRestore()
+    }
+
+    expect(await chosenBy(id)).toBe(north.id)
   })
 
   it('leaves a session that switches at work where it was', async () => {
@@ -4048,8 +4201,8 @@ describe('an access past its last day', () => {
 
     const [ran] = settled ?? []
 
-    if (ran?.status === 'fulfilled' && (ran.value as LastDaysPass).failure !== undefined) {
-      throw (ran.value as LastDaysPass).failure
+    if (ran?.status === 'fulfilled' && (ran.value as LastDaysPass).failures.length > 0) {
+      throw (ran.value as LastDaysPass).failures[0]
     }
 
     expect(waited).toBe(true)

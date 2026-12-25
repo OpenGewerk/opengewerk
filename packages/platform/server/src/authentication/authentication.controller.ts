@@ -224,13 +224,16 @@ export class AuthenticationController {
     // would use to walk into one.
     const refused = () => new ForbiddenException(this.access.sentences.noAccessToTenant)
 
-    const until = longEnough()
     const previous = await this.database
       .forInstanceAndTenant(
         // The reason the log of the tenant records, and with it how the session
         // was signed in, so that a sign in with a passkey shows there (#167).
         'session.start',
         async ({ tx, enter, because }) => {
+          // From here on: for a connection this waits like every other request,
+          // and holds nothing meanwhile.
+          const until = longEnough()
+
           // The row of the session is held while this waits for the log of the
           // tenant, and whoever takes the credentials of the account back
           // deletes that row: without an end of its own, a log that is busy
@@ -351,7 +354,7 @@ export class AuthenticationController {
             throw refused()
           }
 
-          return { closing }
+          return { closing, until }
         },
         user.userId,
       )
@@ -363,7 +366,7 @@ export class AuthenticationController {
 
     // The session works in the new tenant from here on, and the person is not
     // kept from it by the log of the one it left, which may be busy.
-    await waitAtMost(closeNoted(this.database, previous.closing), until)
+    await waitAtMost(closeNoted(this.database, previous.closing), previous.until)
 
     return { tenantId: chosen }
   }

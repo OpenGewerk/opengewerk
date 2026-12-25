@@ -1597,6 +1597,15 @@ describe('the passkeys of an account', () => {
         expect(await aPass()).toEqual([])
       },
     },
+    // Then its entry is all there is to find, from after the sign in (the review).
+    {
+      by: 'the pass before it read them',
+      name: 'Lauf kommt vorher',
+      first: true,
+      finish: async () => {
+        expect(await aPass()).toEqual([])
+      },
+    },
   ])('end no session signed in after such a removal was finished by $by', async (way) => {
     await addPasskey(worker.email, way.name)
     const userId = userIds.get(worker.email) ?? ''
@@ -1609,16 +1618,32 @@ describe('the passkeys of an account', () => {
 
     await admin.query('delete from auth_passkeys where id = $1', [id])
 
+    const overtake = async () => {
+      asked.mockRestore()
+
+      if (way.first) {
+        after = await signIn(worker.email)
+      }
+
+      await way.finish(userId, id)
+
+      if (!way.first) {
+        after = await signIn(worker.email)
+      }
+    }
+
     // Once both tenants have answered the slow one, the other does it all.
     asked.mockImplementation(async (...of: Parameters<typeof forTenant>) => {
+      if (way.first) {
+        await overtake()
+      }
+
       const answer = await forTenant(...of)
 
       reads += 1
 
-      if (reads === 2) {
-        asked.mockRestore()
-        await way.finish(userId, id)
-        after = await signIn(worker.email)
+      if (reads === 2 && !way.first) {
+        await overtake()
       }
 
       return answer as never
@@ -1713,6 +1738,38 @@ describe('the passkeys of an account', () => {
     await http().get('/auth/passkeys').set('cookie', after).expect(200)
     await again().expect(404)
     await http().get('/auth/passkeys').set('cookie', after).expect(200)
+  })
+
+  it.each([
+    { and: 'the last was told', name: 'Süd kommt später', told: true },
+    { and: 'the last still has it', name: 'Süd kommt nicht', told: false },
+  ])('count as gone from the first tenant the pass told, when $and', async (way) => {
+    await addPasskey(worker.email, way.name)
+    const userId = userIds.get(worker.email) ?? ''
+    const [passkey] = (await passkeyRows(userId)).filter((row) => row.name === way.name)
+    const id = passkey?.id ?? ''
+    const before = await signIn(worker.email)
+
+    await admin.query('delete from auth_passkeys where id = $1', [id])
+    await whileRefusing(
+      admin,
+      'update',
+      'member_passkeys',
+      async () => {
+        expect(await aPass()).toHaveLength(1)
+      },
+      south.id,
+    )
+
+    const between = await signIn(worker.email)
+
+    if (way.told) {
+      expect(await aPass()).toEqual([])
+    }
+
+    expect(await removePasskey(instance.database, userId, id, 'none')).toEqual({ id })
+    await http().get('/auth/passkeys').set('cookie', before).expect(401)
+    await http().get('/auth/passkeys').set('cookie', between).expect(200)
   })
 
   it('leave the password to sign in with when the last one is gone', async () => {

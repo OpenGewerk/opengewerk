@@ -515,10 +515,10 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   Kommt das Löschen im Änderungsprotokoll eines Betriebs nicht an, holt es der stündliche Lauf über die Sitzungen nach,
   mit dem Namen dessen, der gelöscht hat. Ohne Namen steht dort nur ein Passkey, zu dem keiner festgehalten wurde, etwa
   weil ihn noch eine ältere Fassung gelöscht hat. Ebenso schließt der Lauf die Arbeitsabschnitte, die beim Zurücksetzen,
-  beim Löschen oder beim Wechsel des Betriebs offen blieben, mit dem Zeitpunkt und dem Grund von damals. Eine
-  Einschränkung bleibt: Wechselt jemand den Betrieb, während die eigene Sperrung noch auf das belegte Protokoll wartet,
-  endet der Abschnitt wie bisher erst mit der Sperrung. Die Seite meldet nicht mehr, der Passkey ließe sich nicht
-  löschen.
+  beim Löschen oder beim Wechsel des Betriebs offen blieben, mit dem Zeitpunkt und dem Grund von damals. Kann ein
+  Betrieb gerade nicht schreiben, schließt der Lauf die Abschnitte der anderen trotzdem. Eine Einschränkung bleibt:
+  Wechselt jemand den Betrieb, während die eigene Sperrung noch auf das belegte Protokoll wartet, endet der Abschnitt
+  wie bisher erst mit der Sperrung. Die Seite meldet nicht mehr, der Passkey ließe sich nicht löschen.
   Auf der Baustelle versucht es ein Gerät nach zehn Sekunden selbst noch einmal, wenn der Server bei seiner Anmeldung
   belegt war, und ein zweiter Tab holt die Sitzung nicht mehr in den Betrieb zurück, den sie verlassen hat.
 - Wer unter „Eingangsrechnungen“ mehrere E-Rechnungen auf einmal aufnimmt und dabei den Betrieb wechselt, nimmt die

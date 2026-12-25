@@ -84,7 +84,7 @@ export async function endStretchesOf(
   const endOf = (session: EndedSession) =>
     session.expiresAt !== undefined && session.expiresAt < now ? session.expiresAt : now
 
-  for (const [tenantId, all] of byTenant) {
+  const endIn = async (tenantId: TenantId, all: readonly EndedSession[]): Promise<void> => {
     // Whose access here ended, and when: midnight after the last day, in
     // Germany, as the day itself is counted (`last-day.ts`).
     const users = [...new Set(all.map((session) => session.userId))]
@@ -147,7 +147,7 @@ export async function endStretchesOf(
     }
 
     if (ended.length === 0) {
-      continue
+      return
     }
 
     const expired = ended.every(
@@ -189,6 +189,15 @@ export async function endStretchesOf(
       },
     )
   }
+
+  // One whose log refuses keeps the work in no other open.
+  await eachInTurn(
+    [...byTenant].map(
+      ([tenantId, all]) =>
+        () =>
+          endIn(tenantId, all),
+    ),
+  )
 
   return closed
 }
@@ -367,8 +376,10 @@ const sweepBatch = 1000
  * stretches of work of exactly the rows that went are closed after, as
  * everywhere a session ends: a renewal that is being committed while the pass
  * runs keeps its row, and with it its stretch. A close that fails after the
- * delete leaves an orphan, which the same pass closes at its end. The run acts
- * for no person, like the other jobs in the background.
+ * delete leaves an orphan, which the same pass closes at its end. Neither that
+ * nor an account that cannot be taken ends the rounds: it throws the first
+ * failure once everybody else had their turn. The run acts for no person, like
+ * the other jobs in the background.
  */
 export async function sweepExpiredSessions(
   database: Database,
@@ -376,10 +387,11 @@ export async function sweepExpiredSessions(
   batch: number = sweepBatch,
 ): Promise<number> {
   let gone = 0
-  let failed = false
-  let failure: unknown
-  // The rows of a round that went and whose stretches are not closed yet.
-  let pending: readonly EndedSession[] = []
+  const failures: unknown[] = []
+  // The rows that went and whose stretches could not be closed.
+  const pending: EndedSession[] = []
+  // Whose sessions could not be taken, for the rounds after to leave out.
+  const stuck: string[] = []
 
   // The accesses past their last day first: a session still alive when its
   // access ended ends with the access, at the end of that day, and not when
@@ -396,15 +408,10 @@ export async function sweepExpiredSessions(
 
     held = lastDays.held
     gone += lastDays.removed
-
-    if (lastDays.held.length > 0) {
-      failed = true
-      failure = lastDays.failure
-    }
+    failures.push(...lastDays.failures)
   } catch (error) {
     unsettled = true
-    failed = true
-    failure = error
+    failures.push(error)
   }
 
   const settled =
@@ -425,7 +432,13 @@ export async function sweepExpiredSessions(
             expiresAt: authSessions.expiresAt,
           })
           .from(authSessions)
-          .where(and(lte(authSessions.expiresAt, now), settled))
+          .where(
+            and(
+              lte(authSessions.expiresAt, now),
+              settled,
+              stuck.length === 0 ? undefined : notInArray(authSessions.userId, stuck),
+            ),
+          )
           .orderBy(asc(authSessions.expiresAt), asc(authSessions.id))
           .limit(batch),
       )
@@ -435,9 +448,13 @@ export async function sweepExpiredSessions(
       }
 
       // One account after the other: a session that is held at this moment
-      // keeps nobody else's new password waiting (CodeRabbit on #1396).
-      for (const [userId, sessions] of byAccount(expired)) {
-        const deleted = await database.forInstance(async (tx) => {
+      // keeps nobody else's new password waiting (CodeRabbit on #1396). Their
+      // stretches close once all of them had their turn: neither an account
+      // that cannot be taken nor a tenant whose log refuses keeps the session
+      // of somebody else (the review).
+      const deleted: EndedSession[] = []
+      const take = async (userId: string, sessions: typeof expired) => {
+        const rows = await database.forInstance(async (tx) => {
           await holdAccount(tx, userId)
 
           return tx
@@ -460,29 +477,40 @@ export async function sweepExpiredSessions(
             })
         })
 
-        pending = deleted
-        await endStretchesOf(database, deleted, { now })
-        pending = []
+        deleted.push(...rows)
+      }
 
-        gone += deleted.length
+      for (const [userId, sessions] of byAccount(expired)) {
+        try {
+          await take(userId, sessions)
+        } catch (error) {
+          stuck.push(userId)
+          failures.push(error)
+        }
+      }
+
+      gone += deleted.length
+
+      try {
+        await endStretchesOf(database, deleted, { now })
+      } catch (error) {
+        pending.push(...deleted)
+        failures.push(error)
       }
 
       // A short round was the last. A full one goes on even when it took
-      // nothing: a row it left was renewed meanwhile and has left the
-      // selection, which counts against the same moment, so the next round
-      // reads others and the rounds end.
+      // nothing: a row it left was renewed meanwhile, or is of an account left
+      // out from here on, and has left the selection, which counts against the
+      // same moment, so the next round reads others and the rounds end.
       if (expired.length < batch) {
         break
       }
     }
   } catch (error) {
-    if (!failed) {
-      failed = true
-      failure = error
-    }
+    failures.push(error)
   }
 
-  // A round that failed after its rows went tries their stretches once more,
+  // The stretches that could not be closed after their rows went, once more,
   // with the time each ran out, which only this pass still knows. What is
   // left after that goes with the orphans, at the time they are closed.
   if (pending.length > 0) {
@@ -496,14 +524,11 @@ export async function sweepExpiredSessions(
   try {
     await endOrphanedStretches(database, batch)
   } catch (error) {
-    if (!failed) {
-      failed = true
-      failure = error
-    }
+    failures.push(error)
   }
 
-  if (failed) {
-    throw failure
+  if (failures.length > 0) {
+    throw failures[0]
   }
 
   return gone
@@ -552,34 +577,34 @@ export async function endPastLastDays(
 
   let closed = 0
   const held: TenantId[] = []
-  let failure: unknown
-  const tally = { removed: 0 }
+  const tally: Tally = { removed: 0, failures: [] }
 
   for (const tenantId of await everyTenant(database)) {
     try {
       closed += await endPastLastDaysIn(database, tenantId, batch, tally)
     } catch (error) {
-      if (held.length === 0) {
-        failure = error
-      }
-
+      tally.failures.push(error)
       held.push(tenantId)
     }
   }
 
-  const { removed } = tally
-
-  return held.length === 0 ? { closed, held, removed } : { closed, held, removed, failure }
+  return { closed, held, ...tally }
 }
 
-/** What a pass over the last days did, and the tenants it could not finish. */
+/** What the rounds over the last days count as they go, also in one that fails. */
+interface Tally {
+  removed: number
+  readonly failures: unknown[]
+}
+
+/** What a pass over the last days did, and the tenants whose work it could not close. */
 export interface LastDaysPass {
   readonly closed: number
   readonly held: readonly TenantId[]
   /** The sessions it took out, of every tenant, also of one it could not finish. */
   readonly removed: number
-  /** The first failure, where a tenant failed. */
-  readonly failure?: unknown
+  /** Of these tenants, and of sessions that could not be taken after the close. */
+  readonly failures: readonly unknown[]
 }
 
 /**
@@ -734,7 +759,7 @@ async function endPastLastDaysIn(
   database: Database,
   tenantId: TenantId,
   batch: number,
-  tally: { removed: number },
+  tally: Tally,
 ): Promise<number> {
   let closed = 0
 
@@ -787,7 +812,7 @@ async function endPastLastDaysOfRound(
   tenantId: TenantId,
   round: readonly string[],
   batch: number,
-  tally: { removed: number },
+  tally: Tally,
 ): Promise<number> {
   const ended = await database.forTenant({ tenantId }, (tx) =>
     tx
@@ -941,7 +966,7 @@ async function endPastLastDaysOfRound(
   const closedFor = new Set(users)
   const going = sessions.filter((session) => closedFor.has(session.userId))
 
-  for (const [userId, theirs] of byAccount(going)) {
+  const take = async (userId: string, theirs: readonly { readonly id: string }[]) => {
     // Counted once the deletes are committed: a later one that fails takes
     // the earlier ones of the account back with it.
     tally.removed += await database.forInstance(async (instance) => {
@@ -968,6 +993,17 @@ async function endPastLastDaysOfRound(
 
       return taken
     })
+  }
+
+  // One that cannot be taken stays for the next pass, its work closed. It
+  // keeps neither the next account nor the sessions of the tenant that ran
+  // out, for which this only has to have closed (the review).
+  for (const [userId, theirs] of byAccount(going)) {
+    try {
+      await take(userId, theirs)
+    } catch (error) {
+      tally.failures.push(error)
+    }
   }
 
   return stretches + ranOutClosed
@@ -1004,7 +1040,7 @@ async function inPieces(
 /** Sessions by the account they are of, in the order they came. */
 function byAccount<Session extends { readonly userId: string }>(
   sessions: readonly Session[],
-): ReadonlyMap<string, readonly Session[]> {
+): ReadonlyMap<string, Session[]> {
   const accounts = new Map<string, Session[]>()
 
   for (const session of sessions) {
@@ -1048,7 +1084,7 @@ export async function endOrphanedStretches(
 
   let closed = 0
 
-  for (const tenantId of await everyTenant(database)) {
+  const closeIn = async (tenantId: TenantId): Promise<void> => {
     const open = await database.forTenant({ tenantId }, (tx) =>
       tx
         .selectDistinct({ sessionId: tenantSessions.sessionId })
@@ -1117,6 +1153,9 @@ export async function endOrphanedStretches(
       }
     }
   }
+
+  // One whose log refuses keeps the work in no other open.
+  await eachInTurn((await everyTenant(database)).map((tenantId) => () => closeIn(tenantId)))
 
   return closed
 }
