@@ -686,13 +686,16 @@ starts_with_key() {
 names_older_key() {
   printf '%s' "$out" | grep -qF "$older"
 }
+must_name_older_key() {
+  names_older_key || {
+    printf 'FEHLER: start.sh sagte nichts zu einem Schlüssel aus einer früheren Fassung, %s\n' "$1"
+    printf '%s\n' "$out"
+    exit 1
+  }
+}
 backup_key age1ql3z7hjy54pw3hyww5ayyfg7zqgvc7w3j2elw8zmrj2kg5sfn9aqmcac8p
 starts_with_key A=1
-names_older_key || {
-  echo 'FEHLER: start.sh sagte nichts zu einem Schlüssel aus einer früheren Fassung'
-  printf '%s\n' "$out"
-  exit 1
-}
+must_name_older_key 'er steht in der .env'
 starts_with_key BACKUP_AGE_RECIPIENT=age1pq1neu
 if names_older_key; then
   echo 'FEHLER: start.sh las den Schlüssel aus der .env statt aus der Umgebung'
@@ -707,9 +710,9 @@ for key in '"age1pq1neu"' age1tagpq1neu '' '"" # keiner' '${AGE_KEY}'; do
   fi
 done
 starts_with_key BACKUP_AGE_RECIPIENT=age1ql3z7hjy54pw3hyww5ayyfg7zqgvc7w3j2elw8zmrj2kg5sfn9aqmcac8p
-names_older_key
+must_name_older_key 'er steht in der Umgebung'
 starts_with_key 'BACKUP_AGE_RECIPIENT=ssh-ed25519 AAAA'
-names_older_key
+must_name_older_key 'er ist einer von ssh'
 check 'Schlüssel der Sicherung: ein alter wird genannt, ein neuer und keiner nicht'
 
 # 17. A version older than a service of compose.yaml has no image of it
