@@ -2186,46 +2186,49 @@ describe('a large delivery', () => {
     const count = 20_000
     const writing = await admin.connect()
 
-    // Without the change log and the other triggers, which take most of the time.
-    await writing.query('begin')
-    await writing.query('set local session_replication_role = replica')
-    await writing.query('insert into suppliers (id, tenant_id, name) values ($1, $2, $3)', [
-      wholesaler,
-      north.id,
-      'Elektro-Großhandel Weser',
-    ])
-    await writing.query(
-      `insert into articles (tenant_id, number, designation, unit)
-         select $1, 'weser-' || n, 'Artikel ' || n, 'piece' from generate_series(1, $2::int) n`,
-      [north.id, count],
-    )
-    await writing.query(
-      `insert into supplier_articles (tenant_id, article_id, supplier_id, supplier_number)
-         select tenant_id, id, $2, number from articles
-          where tenant_id = $1 and number like 'weser-%'`,
-      [north.id, wholesaler],
-    )
-    await writing.query(
-      `insert into supplier_article_metals
-         (tenant_id, supplier_article_id, metal, base_euros, grams_per_thousand)
-         select tenant_id, id, 'copper', 150, 9600 from supplier_articles where supplier_id = $1`,
-      [wholesaler],
-    )
-    await writing.query(
-      `insert into supplier_article_metal_scales
-         (tenant_id, supplier_article_id, metal, kilograms, per, from_euros, to_euros, cents)
-         select tenant_id, id, 'silver', 1, 1, 100 * n, 100 * n + 100, n
-           from supplier_articles, generate_series(2, 1, -1) n where supplier_id = $1`,
-      [wholesaler],
-    )
-    await writing.query(
-      `insert into article_prices (tenant_id, article_id, valid_from, unit_price_cents)
-         select tenant_id, id, $2, 1500 from articles where tenant_id = $1 and number like 'weser-%'`,
-      [north.id, today],
-    )
-
-    await writing.query('commit')
-    writing.release()
+    try {
+      // Without the change log and the other triggers, which take most of the time.
+      await writing.query('begin')
+      await writing.query('set local session_replication_role = replica')
+      await writing.query('insert into suppliers (id, tenant_id, name) values ($1, $2, $3)', [
+        wholesaler,
+        north.id,
+        'Elektro-Großhandel Weser',
+      ])
+      await writing.query(
+        `insert into articles (tenant_id, number, designation, unit)
+           select $1, 'weser-' || n, 'Artikel ' || n, 'piece' from generate_series(1, $2::int) n`,
+        [north.id, count],
+      )
+      await writing.query(
+        `insert into supplier_articles (tenant_id, article_id, supplier_id, supplier_number)
+           select tenant_id, id, $2, number from articles
+            where tenant_id = $1 and number like 'weser-%'`,
+        [north.id, wholesaler],
+      )
+      await writing.query(
+        `insert into supplier_article_metals
+           (tenant_id, supplier_article_id, metal, base_euros, grams_per_thousand)
+           select tenant_id, id, 'copper', 150, 9600 from supplier_articles where supplier_id = $1`,
+        [wholesaler],
+      )
+      await writing.query(
+        `insert into supplier_article_metal_scales
+           (tenant_id, supplier_article_id, metal, kilograms, per, from_euros, to_euros, cents)
+           select tenant_id, id, 'silver', 1, 1, 100 * n, 100 * n + 100, n
+             from supplier_articles, generate_series(2, 1, -1) n where supplier_id = $1`,
+        [wholesaler],
+      )
+      await writing.query(
+        `insert into article_prices (tenant_id, article_id, valid_from, unit_price_cents)
+           select tenant_id, id, $2, 1500 from articles where tenant_id = $1 and number like 'weser-%'`,
+        [north.id, today],
+      )
+      await writing.query('commit')
+    } finally {
+      // Closed and not kept: one that failed has its transaction open still.
+      writing.release(true)
+    }
 
     // A whole catalogue, and a file with prices alone, which names its numbers.
     const read = (numbers: readonly string[] | null) =>
