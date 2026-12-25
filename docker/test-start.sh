@@ -698,7 +698,7 @@ if names_older_key; then
   echo 'FEHLER: start.sh las den Schlüssel aus der .env statt aus der Umgebung'
   exit 1
 fi
-for key in '"age1pq1neu"' age1tagpq1neu '' '${AGE_KEY}'; do
+for key in '"age1pq1neu"' age1tagpq1neu '' '"" # keiner' '${AGE_KEY}'; do
   backup_key "$key"
   starts_with_key A=1
   if names_older_key; then
@@ -707,6 +707,8 @@ for key in '"age1pq1neu"' age1tagpq1neu '' '${AGE_KEY}'; do
   fi
 done
 starts_with_key BACKUP_AGE_RECIPIENT=age1ql3z7hjy54pw3hyww5ayyfg7zqgvc7w3j2elw8zmrj2kg5sfn9aqmcac8p
+names_older_key
+starts_with_key 'BACKUP_AGE_RECIPIENT=ssh-ed25519 AAAA'
 names_older_key
 check 'Schlüssel der Sicherung: ein alter wird genannt, ein neuer und keiner nicht'
 
