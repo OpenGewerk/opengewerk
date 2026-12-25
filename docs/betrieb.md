@@ -1464,10 +1464,11 @@ Was darüber hinaus zu wissen ist, auch für einen anderen Proxy wie Caddy:
   `X25519MLKEM768`; in den Vorlagen ist dafür nichts einzustellen (#1405).
   Debian 13 und Ubuntu 26.04 bringen ein solches OpenSSL mit. Debian 12 und
   Ubuntu 24.04 haben 3.0; dort bleibt es beim Austausch mit X25519, bis das
-  System aktualisiert ist. `openssl version` zeigt die Fassung. Ob es an der
-  eigenen Adresse klappt, zeigt ein Rechner mit OpenSSL ab 3.5 mit
-  `openssl s_client -connect <adresse>:443 -brief </dev/null`: Dort muss
-  `Negotiated TLS1.3 group: X25519MLKEM768` stehen. Wer die Gruppen selbst
+  System aktualisiert ist. `openssl version` zeigt die Fassung. Ob es klappt,
+  zeigt ein Rechner mit OpenSSL ab 3.5 mit
+  `openssl s_client -connect opengewerk.example.org:443 -brief </dev/null`, dort
+  mit der eigenen Adresse: Es muss `Negotiated TLS1.3 group: X25519MLKEM768`
+  dastehen. Wer die Gruppen selbst
   festlegt, mit `ssl_ecdh_curve` bei nginx oder `SSLOpenSSLConfCmd` bei Apache,
   nimmt `X25519MLKEM768` in die Liste auf, sonst fällt es weg. Welches Verfahren
   OpenGewerk an welcher Stelle benutzt, steht in

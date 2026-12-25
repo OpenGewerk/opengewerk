@@ -640,18 +640,22 @@ describe('the settings of the instance', () => {
     expect(note.textContent).toContain('BACKUP_AGE_RECIPIENT')
   })
 
+  // The note stands first and has to go, so that an answer still on its way is not taken for none.
   it.each([{ key: 'postQuantum' }, { key: null }])(
     'say nothing of the key of the backups where it is $key',
     async ({ key }) => {
       server.answer('GET', '/instance/settings', settings)
-      server.answer('GET', '/instance/backup', { key })
-      await area('/instanz/einstellungen')
-      await screen.findByText('Nächtliche Sicherung')
-      await waitFor(() => {
-        expect(sent('GET', '/instance/backup')).toHaveLength(1)
-      })
+      server.answer('GET', '/instance/backup', { key: 'older' })
+      const { queries } = await area('/instanz/einstellungen')
+      await screen.findByText(/BACKUP_AGE_RECIPIENT/)
 
-      expect(screen.queryByText(/BACKUP_AGE_RECIPIENT/)).toBeNull()
+      server.answer('GET', '/instance/backup', { key })
+      await queries.invalidateQueries({ queryKey: ['instance-backup'] })
+
+      await waitFor(() => {
+        expect(screen.queryByText(/BACKUP_AGE_RECIPIENT/)).toBeNull()
+      })
+      expect(screen.getByText('Nächtliche Sicherung')).toBeDefined()
     },
   )
 

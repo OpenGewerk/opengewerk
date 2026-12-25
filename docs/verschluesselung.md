@@ -13,13 +13,14 @@ Verfahren mit öffentlichem Schlüssel, läuft das alte (X25519) immer mit: Beid
 | Stelle | Verfahren | Hält es stand? |
 | --- | --- | --- |
 | Verbindung vom Browser zur Instanz | TLS am Reverse Proxy. Mit TLS 1.3 und OpenSSL ab 3.5 ist der Schlüsselaustausch `X25519MLKEM768`, sonst X25519 oder P-256 | Ja, wenn Proxy und Browser `X25519MLKEM768` können. Wie man nachsieht, steht unter [Reverse Proxy](betrieb.md#reverse-proxy) |
-| Verbindungen, die die Instanz selbst aufbaut, etwa zum Mailserver | TLS von Node.js, das `X25519MLKEM768` anbietet | Ja, wenn die andere Seite es auch kann |
+| Verbindungen, die die Instanz selbst aufbaut, etwa zum Mailserver oder für ein Update zu GitHub | TLS von Node.js, beim Update auch von curl und cosign; alle drei bieten `X25519MLKEM768` an | Ja, wenn die andere Seite es auch kann |
 | Sicherung | [age](https://github.com/FiloSottile/age): ML-KEM-768 mit X25519, der Inhalt mit ChaCha20-Poly1305 | Ja mit einem neuen Schlüssel (rund 2.000 Zeichen). Nein mit einem alten (rund 60 Zeichen), siehe [Verschlüsselung und Aufbewahrung](betrieb.md#verschlüsselung-und-aufbewahrung) |
 | Passwörter der Konten | Argon2id | Ja. Gespeichert ist nur der Hash, ein kurzes Passwort bleibt trotzdem erratbar |
 | Hinterlegte Zugangsdaten, etwa das Passwort des Mailservers | AES-256-GCM, der Schlüssel kommt mit HKDF aus `SESSION_SECRET` | Ja |
 | Zweiter Faktor (App) und Wiederherstellungscodes | XChaCha20-Poly1305, der Schlüssel kommt ebenfalls aus `SESSION_SECRET` | Ja |
 | Push-Nachrichten | ECDH auf P-256 mit AES-128-GCM, so schreibt es [RFC 8291](https://www.rfc-editor.org/rfc/rfc8291) vor | Nein. In einer Nachricht steht weder ein Name noch ein Ort |
 | Datenbank und Dateispeicher auf der Platte | keines von OpenGewerk | Das ist Sache des Servers, siehe unten |
+| Was Browser und Telefon für die Arbeit ohne Netz speichern | keines von OpenGewerk | Das ist Sache des Geräts, siehe unten |
 
 Zwischen den Containern einer Instanz läuft der Verkehr unverschlüsselt. Er verlässt die Maschine nicht.
 
@@ -37,10 +38,14 @@ Moment, in dem die Signatur geprüft wird.
 | Cookies der Anmeldung | HMAC mit SHA-256 | Ja |
 | Kette im Änderungsprotokoll, Prüfsummen von Dateien und Sicherungen | SHA-256 | Ja |
 
-## Die Platte des Servers
+## Server und Geräte
 
 OpenGewerk verschlüsselt Datenbank und Dateispeicher nicht selbst. Wer die Platte in die Hand bekommt, liest beides, und
 die `docker/.env` mit `SESSION_SECRET` dazu. Dagegen hilft eine verschlüsselte Platte, unter Linux mit LUKS. Das
 übliche Verfahren dort, AES-256 im Modus XTS, hält auch einem Quantencomputer stand. Dafür braucht der Server
 nach jedem Neustart das Passwort der Platte, bevor er hochfährt; bei einem gemieteten Server heißt das meist, es über die
 Konsole des Anbieters einzugeben.
+
+Auch was ein Telefon oder ein Rechner für die Arbeit ohne Netz bereithält, liegt dort unverschlüsselt im Speicher des
+Browsers, bis sich jemand abmeldet. Vor einem Verlust schützen die Bildschirmsperre und die Verschlüsselung des Geräts.
+Telefone verschlüsseln ihren Speicher heute von sich aus, sobald ein Code gesetzt ist, unter Windows tut es BitLocker.

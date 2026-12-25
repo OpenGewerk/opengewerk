@@ -148,10 +148,9 @@ export async function inFrame(frame: () => ReactNode, options: InFrame = {}) {
     history: createMemoryHistory({ initialEntries: [options.at ?? '/'] }),
   })
 
+  const queries = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   const shown = render(
-    <QueryClientProvider
-      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
-    >
+    <QueryClientProvider client={queries}>
       <InProbe application={options.application}>
         <SyncProvider client={client}>
           <RouterProvider router={router} />
@@ -160,5 +159,5 @@ export async function inFrame(frame: () => ReactNode, options: InFrame = {}) {
     </QueryClientProvider>,
   )
 
-  return { router, client, server, ...shown }
+  return { router, client, server, queries, ...shown }
 }
