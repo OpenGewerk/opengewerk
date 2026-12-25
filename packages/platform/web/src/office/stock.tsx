@@ -24,7 +24,7 @@ import {
   storesOf,
   type StoreSummary,
 } from '../session/stock.js'
-import { isRefusedForGood } from '../sync/transport.js'
+import { isNotThere } from '../sync/transport.js'
 import { FromBefore, missing } from './from-before.js'
 import { Empty, NoteBox, PageHead, Screen } from './kit.js'
 
@@ -333,7 +333,7 @@ export function StoreScreen(props: StoreScreenProps) {
   })
 
   if (missing(store)) {
-    const gone = isRefusedForGood(store.error)
+    const gone = isNotThere(store.error)
 
     return (
       <Screen>

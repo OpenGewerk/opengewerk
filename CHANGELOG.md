@@ -524,14 +524,19 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   Verbindung in dem Moment ab, stand dort der alte Stand, und ein zweiter Klick konnte ihn zurückschreiben oder dasselbe
   noch einmal eintragen. Lässt sich der neue Stand nicht laden, sagt es die Seite und bietet „Noch einmal laden“ an. Was
   gerade getippt ist, bleibt stehen; bisher verschwand bei einem Fehler das ganze Formular. Das gilt auch für den
-  Mailserver, die Rechtstexte, Fristen und Nummernkreise, für Mahnungen, Förderprogramme, Netzbetreiber und die Steuern.
-  Eine Akte oder ein Lagerort heißt bei einem Aussetzer des Servers auch nicht mehr „Nicht gefunden“.
+  Mailserver, die Rechtstexte, Fristen und Nummernkreise, für Mahnungen, Förderprogramme, Netzbetreiber, den Datenschutz
+  und die Steuern.
+  Eine Akte oder ein Lagerort heißt bei einem Aussetzer des Servers auch nicht mehr „Nicht gefunden“. Betrag, Prozentsatz
+  und Nachtzeiten eines Notdienstzuschlags werden jetzt zusammen gespeichert: Brach das Speichern dazwischen ab, galten
+  Pauschale und Prozentsatz am selben Tag beide.
 - Eine Einstellung mit einem Tag, ab dem sie gilt, löst keinen Wert mehr ab, den die Seite nicht gezeigt hat (#1370).
   Hatten zwei Leute dasselbe Formular offen, ersetzte der zweite ohne Hinweis, was der erste gespeichert hatte. Jetzt
   weist der Server das ab, die Seite zeigt, was inzwischen gilt, und wer dabei bleibt, speichert noch einmal. Betroffen
-  waren Zahlungsziel, Aufschläge, Versand per E-Mail, Notdienst, Lohnzuschläge und die Angaben zu den Steuern.
+  waren Zahlungsziel, Aufschläge, Versand per E-Mail, Notdienst, Lohnzuschläge und die Angaben zu den Steuern. Beim
+  Notdienst steht jetzt auch dabei, von wann bis wann die Nacht gilt.
 - Ein Notdienstzuschlag gilt ab dem Tag, an dem er gespeichert wird (#1378). Blieb die Seite über Mitternacht offen, galt
-  er rückwirkend ab dem Tag davor, und zu sehen war das erst in der Meldung nach dem Speichern.
+  er rückwirkend ab dem Tag davor, und zu sehen war das erst in der Meldung nach dem Speichern. Dasselbe gilt jetzt für
+  Zahlungsziel, Aufschlag, Metallzuschlag, den Versand per E-Mail und die Erklärung zur Übergangsfrist.
 - Ein DATANORM-Import übernimmt keine Metallangaben mehr, wenn der Betrieb den Artikel in einer anderen Einheit zählt
   als der Großhändler (#1371). Das Kupfer eines Rings stand sonst am Artikel in Metern, und eine Position rechnete
   den Zuschlag eines Rings auf jeden Meter. Die Vorschau sagt, dass Preise und Metallangaben bleiben, wie sie sind.

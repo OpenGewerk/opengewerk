@@ -396,6 +396,32 @@ describe('the Mahnwesen in the file of a customer', () => {
     expect(screen.getByText('Mahnwesen')).toBeTruthy()
   })
 
+  it('stays where it could not be read anew, held until it is (#1365)', async () => {
+    signedInAs(['office'])
+    serverSays('PUT', '/dunning/customers/c-1', {})
+    render(inQueries(<CustomerDunningCard customerId="c-1" />))
+
+    const user = userEvent.setup()
+    const choice = () => screen.getByLabelText<HTMLSelectElement>('Mahnen')
+
+    await screen.findByLabelText('Mahnen')
+    serverSays('GET', '/dunning/customers/c-1', { message: 'Gerade nicht.' }, 503)
+    await user.selectOptions(choice(), 'none')
+    expect(await screen.findByText(/ließ sich nicht laden/)).toBeTruthy()
+    expect(choice().disabled).toBe(true)
+    serverSays('GET', '/dunning/customers/c-1', { mode: 'none' })
+    await user.click(screen.getByRole('button', { name: 'Noch einmal laden' }))
+    await waitFor(() => {
+      expect([choice().value, choice().disabled]).toEqual(['none', false])
+    })
+
+    // Also where nobody here has changed anything: it may be another one by now.
+    serverSays('GET', '/dunning/customers/c-1', { message: 'Gerade nicht.' }, 503)
+    await act(() => queries.invalidateQueries())
+    expect(await screen.findByText(/ließ sich nicht laden/)).toBeTruthy()
+    expect([choice().value, choice().disabled]).toEqual(['none', true])
+  })
+
   it('is not there without the right to read payments', async () => {
     signedInAs(['technician'])
     render(inQueries(<CustomerDunningCard customerId="c-1" />))
@@ -551,6 +577,18 @@ describe('a reminder in its document', () => {
     expect(screen.getAllByText('Zurückgenommen').length).toBeGreaterThan(0)
     expect(screen.queryByText('Zu zahlen')).toBeNull()
     expect(screen.queryByText('Offen aus der Rechnung')).toBeNull()
+  })
+
+  it('says of the cancellation of a reminder too that it could not be read anew (#1365)', async () => {
+    signedInAs(['office'])
+    serverSays('GET', '/dunning/notices/d-9', cancellation)
+    render(inQueries(<ReminderCard documentId="d-9" editable={false} issued cancelsId="d-7" />))
+    await screen.findByRole('link', { name: 'Mahnung MA-2026-0007' })
+    serverSays('GET', '/dunning/notices/d-9', { message: 'Gerade nicht.' }, 503)
+    await act(() => queries.invalidateQueries())
+
+    expect((await screen.findByText(/ließ sich nicht laden/)).textContent).not.toContain('Ändern')
+    expect(screen.getByRole('link', { name: 'Mahnung MA-2026-0007' })).toBeTruthy()
   })
 
   it('says of a cancelled reminder that its claim is taken back (#1261)', async () => {

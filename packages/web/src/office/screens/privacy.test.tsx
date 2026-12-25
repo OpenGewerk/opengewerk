@@ -352,6 +352,58 @@ describe('deleting by itself', () => {
     expect(calls.find((call) => call.method === 'PUT')?.path).toBe('/privacy/automations/prospect')
   })
 
+  it('is open again once the overview is read, whatever else the page asked for', async () => {
+    signedInAs('owner')
+    overview(true)
+    serverSays('PUT', '/privacy/automations/prospect', [])
+    render(inQueries(<PrivacyScreen />))
+
+    const user = userEvent.setup()
+    const [button] = await screen.findAllByRole<HTMLButtonElement>('button', {
+      name: 'Einschalten',
+    })
+    const reads = (path: string) => calls.filter((call) => call.path === path).length
+
+    await waitFor(() => {
+      expect(reads('/privacy/documents')).toBe(1)
+    })
+    serverSays('GET', '/privacy/documents', { message: 'Gerade nicht.' }, 503)
+    await user.click(button as HTMLElement)
+    await waitFor(() => {
+      expect([reads('/privacy'), reads('/privacy/documents')]).toEqual([2, 2])
+      expect(
+        screen
+          .getAllByRole('button', { name: 'Einschalten' })
+          .some(
+            (each) => each.getAttribute('aria-disabled') === 'true' || each.matches(':disabled'),
+          ),
+      ).toBe(false)
+    })
+  })
+
+  it('stays where the overview could not be read anew, held until it is', async () => {
+    signedInAs('owner')
+    overview(true)
+    serverSays('PUT', '/privacy/automations/prospect', [])
+    render(inQueries(<PrivacyScreen />))
+
+    const user = userEvent.setup()
+    const switches = () => screen.getAllByRole('button', { name: 'Einschalten' })
+    const [button] = await screen.findAllByRole('button', { name: 'Einschalten' })
+
+    serverSays('GET', '/privacy', { message: 'Gerade nicht.' }, 503)
+    await user.click(button as HTMLElement)
+    expect((await screen.findByText(/ließ sich nicht laden/)).textContent).toContain(
+      'Ändern lässt es sich erst wieder',
+    )
+    expect(switches().every((each) => each.matches(':disabled'))).toBe(true)
+    overview(true)
+    await user.click(screen.getByRole('button', { name: 'Noch einmal laden' }))
+    await waitFor(() => {
+      expect(switches().some((each) => each.matches(':disabled'))).toBe(false)
+    })
+  })
+
   it('offers to switch on only the kinds the person may see', async () => {
     // Leads the business, sees leads and reads customers, but may not change them.
     serverSays('GET', '/api/auth/get-session', {

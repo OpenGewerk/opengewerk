@@ -32,7 +32,7 @@ import {
   Screen,
 } from '@opengewerk/platform-web/office'
 import type { ListColumn } from '@opengewerk/platform-web/office'
-import { isRefusedForGood, RequestRefused, useSyncStatus } from '@opengewerk/platform-web/sync'
+import { isNotThere, RequestRefused, useSyncStatus } from '@opengewerk/platform-web/sync'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate, useParams } from '@tanstack/react-router'
 import { ArrowDown, ArrowUp, Check, Eye, HandCoins, Plus, Trash2 } from 'lucide-react'
@@ -236,7 +236,7 @@ export function FundingProgramScreen() {
       <Frame title="Förderprogramme">
         Die Förderprogramme liegen auf dem Server, dafür braucht es Verbindung.
       </Frame>
-    ) : !one.isError ? null : isRefusedForGood(one.error) ? (
+    ) : !one.isError ? null : isNotThere(one.error) ? (
       <Frame title="Nicht gefunden">Dieses Förderprogramm gibt es nicht mehr.</Frame>
     ) : (
       <Frame title="Nicht geladen">Das Förderprogramm ließ sich nicht laden.</Frame>

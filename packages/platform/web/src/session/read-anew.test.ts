@@ -94,6 +94,33 @@ describe('reading anew', () => {
     expect(client.getQueryData(key)).toBe('after')
   })
 
+  it('asks for what goes with it as well, and waits for none of that', async () => {
+    const asked: string[] = []
+    const watched = (name: string, queryKey: string[], fails: boolean) =>
+      new QueryObserver(client, {
+        queryKey,
+        queryFn: () => {
+          asked.push(name)
+
+          return fails && asked.length > 3 ? Promise.reject(new Error('not now')) : name
+        },
+        retry: false,
+      }).subscribe(() => {})
+
+    client = new QueryClient()
+    watched('own', ['days', 'holidays', '2026'], false)
+    watched('beside', ['days', 'overview'], true)
+    watched('other', ['wages'], true)
+    await moment()
+    expect(asked).toEqual(['own', 'beside', 'other'])
+
+    // `days` names what is its own as well, which is asked for once.
+    await readAnew(client, ['days', 'holidays'], ['days'], ['wages'])
+    await moment()
+    expect(asked.slice(3).toSorted()).toEqual(['beside', 'other', 'own'])
+    expect(client.getQueryState(['days', 'overview'])?.status).toBe('error')
+  })
+
   it('ends once nobody looks at it any more', async () => {
     const { start, done, leave } = await begun()
 

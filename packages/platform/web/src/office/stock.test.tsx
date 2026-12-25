@@ -308,6 +308,8 @@ describe('a store', () => {
 describe('a store that could not be read (opengewerk#1365)', () => {
   it.each([
     [404, 'Diesen Lagerort gibt es nicht oder nicht mehr.'],
+    // Not theirs to see says nothing about whether it is there.
+    [403, 'Dieser Lagerort ließ sich nicht laden.'],
     [503, 'Dieser Lagerort ließ sich nicht laden.'],
   ])('says so in its own words (%i)', async (status, words) => {
     serverSays('GET', '/stores/van', { message: 'Nein.' }, status)

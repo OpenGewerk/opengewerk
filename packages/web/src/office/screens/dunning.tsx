@@ -11,7 +11,7 @@ import {
   useButtonLook,
 } from '@opengewerk/platform-web'
 import { date, euros } from '@opengewerk/platform-web/format'
-import { Empty, PageHead, Screen } from '@opengewerk/platform-web/office'
+import { Empty, FromBefore, missing, PageHead, Screen } from '@opengewerk/platform-web/office'
 import { readAnew } from '@opengewerk/platform-web/session'
 import { RequestRefused, useSync } from '@opengewerk/platform-web/sync'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
@@ -456,7 +456,7 @@ export function CustomerDunningCard({ customerId }: { readonly customerId: strin
   const [saving, setSaving] = useState(false)
 
   // A failed reading says so instead of leaving the card out (#1262).
-  if (mayRead && mode.isError) {
+  if (mayRead && missing(mode)) {
     return (
       <Panel title="Mahnwesen">
         <p role="alert" className="text-[13px] text-ink-muted">
@@ -474,10 +474,11 @@ export function CustomerDunningCard({ customerId }: { readonly customerId: strin
 
   return (
     <Panel title="Mahnwesen">
+      <FromBefore asked={mode} locked={mayWrite} />
       <SelectField
         label="Mahnen"
         value={mode.data.mode}
-        disabled={!mayWrite || saving}
+        disabled={!mayWrite || saving || mode.isError}
         options={[
           { value: 'proposed', label: 'Vorschlagen' },
           ...(mayIssue || mode.data.mode === 'automatic'

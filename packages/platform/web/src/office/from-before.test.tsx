@@ -161,7 +161,13 @@ describe('the focus of a form that is held after it saved', () => {
   }
 
   /** Saved, and the state after it could not be read. The form stays busy until it is. */
-  async function savedAndUnread() {
+  const savedAndUnread = () =>
+    leftIn(async (person) => {
+      // Out of the field, which is locked from here on.
+      await person.keyboard('{Enter}')
+    })
+
+  async function leftIn(unread: (person: ReturnType<typeof userEvent.setup>) => Promise<unknown>) {
     const person = userEvent.setup()
 
     asInABrowser()
@@ -169,7 +175,7 @@ describe('the focus of a form that is held after it saved', () => {
     await screen.findByLabelText('Wert')
     answer = failing
     await person.click(field())
-    await again()
+    await unread(person)
     await screen.findByText(sentence)
     expect(document.activeElement?.getAttribute('role')).toBe('status')
 
@@ -179,6 +185,8 @@ describe('the focus of a form that is held after it saved', () => {
   it('waits in the notice, and goes back as soon as the field takes it', async () => {
     const person = await savedAndUnread()
 
+    // By itself, and not only with the form around it.
+    expect(field().disabled).toBe(true)
     answer = () => Promise.resolve('drei')
     await person.click(screen.getByRole('button', { name: 'Noch einmal laden' }))
     await waitFor(() => {
@@ -188,7 +196,7 @@ describe('the focus of a form that is held after it saved', () => {
   })
 
   it('goes back also where the field stays locked a moment longer than the notice stands', async () => {
-    const person = await savedAndUnread()
+    const person = await leftIn(again)
 
     // Its own lock, as that of a form that is not done saving.
     act(() => {
@@ -206,6 +214,41 @@ describe('the focus of a form that is held after it saved', () => {
     await waitFor(() => {
       expect(document.activeElement).toBe(field())
     })
+  })
+
+  it('waits there as well for whoever was in the field when it was locked without saving', async () => {
+    const person = await leftIn(again)
+
+    answer = () => Promise.resolve('drei')
+    await person.click(screen.getByRole('button', { name: 'Noch einmal laden' }))
+    await waitFor(() => {
+      expect(document.activeElement).toBe(field())
+    })
+  })
+
+  it('stays where it is where somebody has left the field while it was saving', async () => {
+    const person = userEvent.setup()
+    let fail: (error: Error) => void = () => undefined
+
+    asInABrowser()
+    open()
+    await screen.findByLabelText('Wert')
+    answer = () =>
+      new Promise((_, reject) => {
+        fail = reject
+      })
+    await person.click(field())
+    await person.keyboard('{Enter}')
+    await waitFor(() => {
+      expect(field().disabled).toBe(true)
+    })
+    // Nothing there takes the focus, and it is not the field either.
+    await person.click(screen.getByText('Es gilt eins.'))
+    act(() => {
+      fail(new TypeError('fetch failed'))
+    })
+    await screen.findByText(sentence)
+    expect(document.activeElement).toBe(document.body)
   })
 
   it('does not go back once somebody is somewhere else', async () => {

@@ -25,7 +25,13 @@ import {
   TablePanel,
 } from '@opengewerk/platform-web'
 import { date, moment, today } from '@opengewerk/platform-web/format'
-import { NoteBox, SettingsPage, SettingsText } from '@opengewerk/platform-web/office'
+import {
+  AsRead,
+  missing,
+  NoteBox,
+  SettingsPage,
+  SettingsText,
+} from '@opengewerk/platform-web/office'
 import { readAnew, useRights } from '@opengewerk/platform-web/session'
 import { RequestRefused } from '@opengewerk/platform-web/sync'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
@@ -39,6 +45,7 @@ import {
   finishErasures,
   type PrivacyOverview,
   privacyKey,
+  privacyOverviewKey,
   privacyOverview,
   restrictOnRequest,
   switchAutomation,
@@ -145,7 +152,8 @@ const protocolSentence =
  * business, which the server says and checks again.
  */
 export function PrivacyScreen() {
-  const overview = useQuery({ queryKey: privacyKey, queryFn: privacyOverview })
+  const overview = useQuery({ queryKey: privacyOverviewKey, queryFn: privacyOverview })
+  const shown = missing(overview) ? undefined : overview.data
 
   return (
     <SettingsPage
@@ -154,22 +162,22 @@ export function PrivacyScreen() {
       sub="Was nach dem Löschkonzept fällig ist, was gelöscht wurde und wie lange Unterlagen bleiben."
     >
       {/* Above everything, as the board draws it (#1171). */}
-      {overview.data ? <UnfinishedNote overview={overview.data} /> : null}
+      {shown ? <UnfinishedNote overview={shown} /> : null}
       <AccessSection />
-      {overview.isPending ? (
-        <SettingsText muted>Wird geladen.</SettingsText>
-      ) : overview.isError ? (
-        <SettingsText muted>
-          {saidWhy(overview.error, 'Der Datenschutz kam nicht an.')}
-        </SettingsText>
-      ) : (
-        <>
-          <RequestsSection overview={overview.data} />
-          <DueSection overview={overview.data} />
-          <AutomaticSection overview={overview.data} />
-          <ErasedSection erasures={overview.data.erasures} />
-        </>
-      )}
+      <AsRead
+        asked={overview}
+        otherwise="Der Datenschutz kam nicht an."
+        locked={shown?.leads === true}
+      >
+        {(read) => (
+          <>
+            <RequestsSection overview={read} />
+            <DueSection overview={read} />
+            <AutomaticSection overview={read} />
+            <ErasedSection erasures={read.erasures} />
+          </>
+        )}
+      </AsRead>
       <RetentionSection />
       <DocumentCards />
     </SettingsPage>
@@ -730,7 +738,7 @@ function AutomaticSection({ overview }: { readonly overview: PrivacyOverview }) 
 
     try {
       await switchAutomation(kind, on)
-      await readAnew(queries, privacyKey)
+      await readAnew(queries, privacyOverviewKey, privacyKey)
     } catch (error) {
       setProblem(saidWhy(error, 'Das Umstellen ging nicht durch.'))
     } finally {

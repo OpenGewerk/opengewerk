@@ -63,6 +63,14 @@ export interface TenantParameterStore<Key extends string, Unit extends string> {
     on: IsoDate,
   ): Promise<TenantParameterRow<Key, Unit> | null>
   /**
+   * Has the changes of the settings of a tenant come one after the other, until
+   * the transaction ends. `setParameter` takes it by itself. Whoever writes
+   * anything logged before the setting takes it first: the change log is one
+   * chain, and whoever holds that and then waits here waits in a circle with a
+   * setting that is about to be logged (opengewerk#1370).
+   */
+  lockParameters(tx: TenantTransaction, tenantId: TenantId): Promise<void>
+  /**
    * Sets a parameter from a day onwards.
    *
    * Nothing is edited. The period that was open is closed the day before, and
@@ -125,7 +133,17 @@ export function tenantParameterStore<const Key extends string, const Unit extend
   const tenantParameters = table as unknown as TenantParametersTable
   type Row = TenantParameterRow<Key, Unit>
 
+  // One lock for all settings of a tenant, so that several set in one
+  // transaction take it once, in whatever order they come.
+  const lockParameters = async (tx: TenantTransaction, tenantId: TenantId) => {
+    await tx.execute(
+      sql`select pg_advisory_xact_lock(hashtextextended(${`tenant-parameters:${tenantId}`}, 0))`,
+    )
+  }
+
   return {
+    lockParameters,
+
     async parameterAt(tx, key, on) {
       const [found] = await tx
         .select()
@@ -156,12 +174,9 @@ export function tenantParameterStore<const Key extends string, const Unit extend
         throw new ParameterError(problem)
       }
 
-      // One after the other: the newest period read next is still the newest
-      // when the one after it is written. One lock for all settings of a
-      // tenant, so that several set in one transaction never wait in a circle.
-      await tx.execute(
-        sql`select pg_advisory_xact_lock(hashtextextended(${`tenant-parameters:${tenantId}`}, 0))`,
-      )
+      // The newest period read next is still the newest when the one after it
+      // is written.
+      await lockParameters(tx, tenantId)
 
       const [latest] = await tx
         .select({ id: tenantParameters.id, validFrom: tenantParameters.validFrom })

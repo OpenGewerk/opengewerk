@@ -157,7 +157,8 @@ function MarkupSection({
                 save.mutate(
                   overSeen(periods, {
                     key: markupSetting,
-                    from,
+                    // The day of saving, not the one the page was opened on.
+                    from: proposedFrom(periods, today() as IsoDate),
                     value: read.basisPoints,
                     note: null,
                   }),
@@ -274,7 +275,13 @@ function MetalSection({
               onClick={() => {
                 setSaved(false)
                 change.mutate(
-                  overSeen(periods, { key: metalSetting, from, value: on ? 0 : 1, note: null }),
+                  overSeen(periods, {
+                    key: metalSetting,
+                    // The day of saving, not the one the page was opened on.
+                    from: proposedFrom(periods, today() as IsoDate),
+                    value: on ? 0 : 1,
+                    note: null,
+                  }),
                 )
               }}
             >

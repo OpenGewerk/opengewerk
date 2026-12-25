@@ -651,6 +651,67 @@ describe('cash accounting', () => {
   })
 })
 
+/** Typed while a statement is on its way, it would be gone with what was sent (#1365). */
+describe('a statement on its way to the server', () => {
+  it.each([
+    [
+      'Kleinunternehmerregelung erklären',
+      ['Kleinunternehmerregelung ab', 'Grundlage zur Kleinunternehmerregelung'],
+    ],
+    ['Ist-Versteuerung erklären', ['Ist-Versteuerung ab']],
+    ['Übergang erklären', ['Grundlage der Erklärung']],
+  ] as const)('takes nothing more: %s', async (button, labels) => {
+    let answer = () => {}
+
+    signedInAs('owner')
+    serverSays('POST', '/settings/parameters', {})
+    late.set(
+      'POST /settings/parameters',
+      new Promise((resolve) => {
+        answer = resolve
+      }),
+    )
+    render(inQueries(<TaxScreen />))
+
+    const person = userEvent.setup()
+    const held = () =>
+      labels.map((label) => {
+        const field = screen.getByLabelText<HTMLInputElement>(label)
+
+        return field.disabled || field.readOnly
+      })
+
+    await person.click(await screen.findByRole('button', { name: button }))
+    await waitFor(() => {
+      expect(calls.some(({ method }) => method === 'POST')).toBe(true)
+    })
+    expect(held()).toEqual(labels.map(() => true))
+    answer()
+    await waitFor(() => {
+      expect(held()).toEqual(labels.map(() => false))
+    })
+  })
+
+  it('counts from the day it is stated on, not from the one the page was opened on', async () => {
+    itIs('2027-03-10')
+    signedInAs('owner')
+    serverSays('GET', '/settings/parameters', [claimed])
+    serverSays('POST', '/settings/parameters', {})
+    render(inQueries(<TaxScreen />))
+
+    const button = await screen.findByRole('button', { name: 'Erklärung zurücknehmen' })
+
+    itIs('2027-03-11')
+    await userEvent.setup().click(button)
+    await waitFor(() => {
+      expect(calls.find(({ method }) => method === 'POST')?.body).toMatchObject({
+        from: '2027-03-11',
+        value: 0,
+      })
+    })
+  })
+})
+
 /** Stated by somebody else after the page was read (#1370). */
 describe('a statement over one the page has not shown', () => {
   const refusal = 'Es ist inzwischen ein Wert gespeichert.'
@@ -1169,6 +1230,9 @@ describe('the VAT return in advance', () => {
     expect(set()).toMatchObject([{ key: 'vat_return.extension', over: null }])
     expect(await section.findByText(/Mit Dauerfristverlängerung/)).toBeTruthy()
 
+    const refusedToo = 'Es ist inzwischen ein Wert ab 01.02.2026 gespeichert.'
+
+    serverSays('POST', '/settings/parameters', { message: refusedToo }, 409)
     await person.selectOptions(section.getByLabelText('Voranmeldung'), '3')
     serverSays('GET', '/settings/parameters', [
       period('vat_return.months', 0, '2026-02-01'),
@@ -1185,13 +1249,27 @@ describe('the VAT return in advance', () => {
       value: 3,
       over: 'vat_return.months-2026-01-01',
     })
+    // What was refused stays chosen, with what the server said, beside what applies now.
+    const rhythm = () => section.getByLabelText<HTMLSelectElement>('Voranmeldung')
+
+    expect(section.getByText(refusedToo)).toBeTruthy()
+    expect(rhythm().value).toBe('3')
+    expect(section.getByText(/^Keine, das Finanzamt.*ab dem 01\.02\.2026/)).toBeTruthy()
+
+    const kept = period('vat_return.months', 0, '2026-03-01')
+
     serverSays('POST', '/settings/parameters', {})
-    await person.selectOptions(section.getByLabelText('Voranmeldung'), '3')
+    serverSays('GET', '/settings/parameters', [kept, period('vat_return.extension', 1)])
     await person.click(section.getByRole('button', { name: 'Zeitraum speichern' }))
     await waitFor(() => {
       expect(set()).toHaveLength(3)
     })
     expect(set().at(-1)).toMatchObject({ value: 3, over: 'vat_return.months-2026-02-01' })
+    // Kept, the form follows what is stored again, whoever sets it from here on.
+    await waitFor(() => {
+      expect([rhythm().value, rhythm().disabled]).toEqual(['0', false])
+    })
+    expect(section.queryByText(refusedToo)).toBeNull()
   })
 
   describe('while a change is on its way to the server', () => {

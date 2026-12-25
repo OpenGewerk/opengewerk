@@ -193,7 +193,10 @@ describe('a setting of a tenant', () => {
     ])
 
     // Seen, it is superseded, and that one by whoever says nothing about it.
-    expect(await set('2038-01-01', 90, first.id)).toMatchObject({ value: 90 })
+    expect(await set('2038-01-01', 30, first.id)).toMatchObject({ value: 30 })
+    // That was the newest once, and set to the same again it is not any more.
+    await expect(set('2039-01-01', 60, first.id)).rejects.toBeInstanceOf(ParameterChangedError)
+    expect(await inTenant(north.id, (tx) => store.parameterHistory(tx))).toHaveLength(2)
     expect(await set('2039-01-01', 60)).toMatchObject({ value: 60 })
   })
 

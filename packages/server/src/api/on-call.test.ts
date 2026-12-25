@@ -3219,6 +3219,22 @@ describe('the line of the surcharge on a draft, after the settings (#1087)', () 
       { designation: 'Notdienstzuschlag Wochenende', net_cents: 5000 },
     ])
 
+    // Several set in one go (#1365), as the form does.
+    await post(
+      '/settings/parameters/together',
+      {
+        settings: [
+          { key: 'emergency.weekend_basis_points', from: '2026-10-30', value: 4000, note: null },
+          { key: 'emergency.weekend_flat_cents', from: '2026-10-30', value: 0, note: null },
+        ],
+      },
+      owner(),
+    )
+
+    expect(await surcharge()).toEqual([
+      { designation: 'Notdienstzuschlag Wochenende', net_cents: 4000 },
+    ])
+
     await post(
       '/settings/parameters',
       { key: 'emergency.weekend_basis_points', from: '2026-10-31', value: 2500, note: null },

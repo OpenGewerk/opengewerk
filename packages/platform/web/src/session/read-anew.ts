@@ -1,7 +1,11 @@
-import type { QueryClient, QueryKey } from '@tanstack/react-query'
+import { partialMatchKey, type QueryClient, type QueryKey } from '@tanstack/react-query'
 
 /**
- * Has what is asked under these keys read anew, and waits until it is.
+ * Has what is asked under `own` read anew, and waits until it is. What the change
+ * touches `beside` it is read anew as well, and nobody waits for that: where only
+ * a number in the navigation does not come, a form that shows its own state would
+ * stay locked, with no word on why (opengewerk#1365). `beside` may name a key that
+ * `own` is part of.
  *
  * Without a connection the library calls that done at once, with nothing read,
  * and as well where the reading failed. A form that is locked until it shows
@@ -13,15 +17,24 @@ import type { QueryClient, QueryKey } from '@tanstack/react-query'
  * values. The library stops it only where it has read something before, so it is
  * stopped here in any case.
  */
-export async function readAnew(queries: QueryClient, ...keys: readonly QueryKey[]): Promise<void> {
+export async function readAnew(
+  queries: QueryClient,
+  own: QueryKey,
+  ...beside: readonly QueryKey[]
+): Promise<void> {
   const cache = queries.getQueryCache()
   const waiting = () =>
-    keys.some((queryKey) =>
-      cache.findAll({ queryKey, type: 'active' }).some((query) => query.state.isInvalidated),
-    )
+    cache.findAll({ queryKey: own, type: 'active' }).some((query) => query.state.isInvalidated)
 
-  await Promise.all(keys.map((queryKey) => queries.cancelQueries({ queryKey })))
-  await Promise.all(keys.map((queryKey) => queries.invalidateQueries({ queryKey })))
+  for (const queryKey of beside) {
+    void queries.invalidateQueries({
+      queryKey,
+      predicate: (query) => !partialMatchKey(query.queryKey, own),
+    })
+  }
+
+  await queries.cancelQueries({ queryKey: own })
+  await queries.invalidateQueries({ queryKey: own })
 
   if (waiting()) {
     await new Promise<void>((resolve) => {

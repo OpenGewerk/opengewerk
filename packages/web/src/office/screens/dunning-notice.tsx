@@ -99,7 +99,14 @@ export function ReminderCard({
 
   if (notice.data.cancels) {
     return (
-      <CancellationCards notice={notice.data} cancels={notice.data.cancels} cancelsId={cancelsId} />
+      <>
+        <FromBefore asked={notice} locked={false} />
+        <CancellationCards
+          notice={notice.data}
+          cancels={notice.data.cancels}
+          cancelsId={cancelsId}
+        />
+      </>
     )
   }
 

@@ -168,7 +168,8 @@ function PaymentTermSection({
                 save.mutate(
                   overSeen(periods, {
                     key: paymentTermSetting,
-                    from,
+                    // The day of saving, not the one the page was opened on.
+                    from: proposedFrom(periods, today() as IsoDate),
                     value: read.days,
                     note: null,
                   }),

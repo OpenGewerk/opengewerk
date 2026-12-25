@@ -72,8 +72,37 @@ export function FromBefore({
   const notice = useRef<HTMLDivElement>(null)
   const [failed, setFailed] = useState(false)
   const [left, setLeft] = useState<Element | null>(null)
+  // Who had the focus last, also where the browser has taken it since.
+  const last = useRef<Element | null>(null)
+  const back = useRef<HTMLElement | null>(null)
   // Whether the focus was here last, in the notice or on its button.
   const waits = useRef(false)
+
+  // A form that saves locks its field before anything has failed, and nobody
+  // has the focus by the time it does. Whoever clicks past it has left.
+  useEffect(() => {
+    const came = (event: Event) => {
+      last.current = event.target instanceof Element ? event.target : null
+    }
+    const clicked = (event: MouseEvent) => {
+      // Enter in a field clicks the button that saves, with no pointer anywhere.
+      if (event.detail === 0) {
+        return
+      }
+
+      if (!(event.target instanceof Node) || last.current?.contains(event.target) !== true) {
+        last.current = null
+      }
+    }
+
+    document.addEventListener('focusin', came)
+    document.addEventListener('click', clicked)
+
+    return () => {
+      document.removeEventListener('focusin', came)
+      document.removeEventListener('click', clicked)
+    }
+  }, [])
 
   // Looked up before the field is locked: a browser takes the focus with it.
   if (asked.isError !== failed) {
@@ -107,12 +136,12 @@ export function FromBefore({
   }, [failed])
 
   useLayoutEffect(() => {
-    if (!(left instanceof HTMLElement)) {
-      return
-    }
-
     if (failed) {
-      if (isLocked(left)) {
+      const from = left === document.body ? last.current : left
+
+      back.current = from instanceof HTMLElement && from.isConnected ? from : null
+
+      if (back.current !== null && isLocked(back.current)) {
         notice.current?.focus()
         waits.current = true
       }
@@ -120,10 +149,10 @@ export function FromBefore({
       return
     }
 
-    if (waits.current) {
+    if (waits.current && back.current !== null) {
       waits.current = false
 
-      return giveBack(left)
+      return giveBack(back.current)
     }
   }, [failed, left])
 

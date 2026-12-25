@@ -228,6 +228,39 @@ describe('a setting a business makes', () => {
     }
   })
 
+  it('sets a surcharge of an emergency call in one go, never the one way without the other gone (#1365)', async () => {
+    const together = (settings: unknown) =>
+      http()
+        .post('/settings/parameters/together')
+        .set('x-test-identity', owner())
+        .send({ settings })
+    const kept = async () => {
+      const { body } = await http().get('/settings/parameters').set('x-test-identity', owner())
+
+      return (body as { key: string; validFrom: string; value: number }[])
+        .filter(({ key }) => key.startsWith('emergency.weekend_'))
+        .map(({ key, validFrom, value }) => [key, validFrom, value])
+        .toSorted()
+    }
+    const flat = { key: 'emergency.weekend_flat_cents', from: '2036-01-01', value: 4_500 }
+    const percent = { key: 'emergency.weekend_basis_points', from: '2036-02-01', value: 0 }
+
+    await together([flat, percent]).expect(201)
+
+    const both = await kept()
+
+    expect(both).toEqual([
+      [percent.key, percent.from, 0],
+      [flat.key, flat.from, 4_500],
+    ])
+    // The percentage would do, the flat amount is refused: neither is kept.
+    await together([
+      { ...percent, from: '2036-03-01', value: 5_000 },
+      { ...flat, value: 0 },
+    ]).expect(400)
+    expect(await kept()).toEqual(both)
+  })
+
   it('sets together only what belongs together, and by the owner alone', async () => {
     const extension = { key: 'vat_return.extension', from: '2031-01-01', value: 1 }
     const together = (who: string, settings: unknown) =>
@@ -243,6 +276,7 @@ describe('a setting a business makes', () => {
       [extension, { ...extension, key: 'vat.standard' }],
       [{ key: 'invoice.payment_term_days', from: '2031-01-01', value: 14 }],
       [{ key: 'wage.eves', from: '2031-01-01', value: 1 }, extension],
+      [{ key: 'emergency.night_flat_cents', from: '2031-01-01', value: 1 }, extension],
       [extension, { key: 'wage.eves', from: '2031-01-01', value: 1 }],
       [null],
     ]) {
@@ -321,6 +355,12 @@ describe('a setting a business makes', () => {
     expect(await history(term.key)).toHaveLength(1)
     // As it was seen, and from a page that says nothing about it.
     await set({ ...term, from: '2034-01-01', over: first.body.id }).expect(201)
+
+    const kept = await history(term.key)
+
+    // Shown once, and no longer the newest, though its value is the same.
+    await set({ ...term, from: '2035-01-01', over: first.body.id }).expect(409)
+    expect(await history(term.key)).toEqual(kept)
     await set({ ...term, from: '2035-01-01' }).expect(201)
 
     const [extension, prepayment] = [
@@ -350,6 +390,28 @@ describe('a setting a business makes', () => {
       together,
     ).expect(201)
   })
+
+  /**
+   * The markup asks for the selling prices first, which is logged: with the log
+   * in hand and the settings still to wait for, it would meet any other setting
+   * that has them and waits for the log.
+   */
+  it('is set next to the markup on material at the same moment', async () => {
+    const set = (key: string, year: number, value: number) =>
+      http()
+        .post('/settings/parameters')
+        .set('x-test-identity', owner())
+        .send({ key, from: `${String(year)}-01-01`, value })
+
+    for (let year = 2041; year <= 2048; year += 1) {
+      const answers = await Promise.all([
+        set('material.markup_basis_points', year, 1_000 + year),
+        set('invoice.payment_term_days', year, 14),
+      ])
+
+      expect(answers.map(({ status }) => status)).toEqual([201, 201])
+    }
+  }, 60_000)
 
   it('refuses a value that is not a whole number', async () => {
     await http()

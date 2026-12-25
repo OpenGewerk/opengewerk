@@ -23,7 +23,7 @@ import {
   overSeen,
   parameterHistory,
   type ParameterPeriod,
-  setParameter,
+  setParametersTogether,
 } from '../../session/parameters.js'
 import { proposedFrom } from './taxes.js'
 
@@ -78,14 +78,17 @@ function KindSection({
   const flat = latestPeriod(periods.filter((period) => period.key === key(kind, 'flat')))
   const percent = latestPeriod(periods.filter((period) => period.key === key(kind, 'percent')))
   const standingMode: Mode = (percent?.value ?? 0) > 0 ? 'percent' : 'flat'
-  const [mode, setMode] = useState<Mode>(standingMode)
-  const [typed, setTyped] = useState(
+  const standingAmount =
     standingMode === 'percent'
       ? String((percent?.value ?? 0) / 100).replace('.', ',')
       : flat && flat.value > 0
         ? (flat.value / 100).toFixed(2).replace('.', ',')
-        : '',
-  )
+        : ''
+  // Only what is typed here: the rest shows what applies, also once somebody else
+  // has changed it, and is not written over with what was there before (#1370).
+  // The way goes with the amount, which would mean something else the other way.
+  const [own, setOwn] = useState<{ readonly mode: Mode; readonly typed: string } | null>(null)
+  const { mode, typed } = own ?? { mode: standingMode, typed: standingAmount }
   const night = kind === 'night'
   const fromPeriod = latestPeriod(
     periods.filter((period) => period.key === 'emergency.night_from_minute'),
@@ -93,10 +96,12 @@ function KindSection({
   const untilPeriod = latestPeriod(
     periods.filter((period) => period.key === 'emergency.night_until_minute'),
   )
-  const [nightFrom, setNightFrom] = useState(clock(fromPeriod?.value ?? defaultNight.fromMinute))
-  const [nightUntil, setNightUntil] = useState(
-    clock(untilPeriod?.value ?? defaultNight.untilMinute),
-  )
+  const standingFrom = clock(fromPeriod?.value ?? defaultNight.fromMinute)
+  const standingUntil = clock(untilPeriod?.value ?? defaultNight.untilMinute)
+  const [ownFrom, setOwnFrom] = useState<string | null>(null)
+  const [ownUntil, setOwnUntil] = useState<string | null>(null)
+  const nightFrom = ownFrom ?? standingFrom
+  const nightUntil = ownUntil ?? standingUntil
   const [trouble, setTrouble] = useState<string | null>(null)
   // The day it applies from, as it was sent: the next change begins later.
   const [saved, setSaved] = useState<IsoDate | null>(null)
@@ -152,27 +157,42 @@ function KindSection({
     // The day of saving, not the one the page was opened on.
     const from = proposedFrom(relevant, today() as IsoDate)
 
+    let kept = false
+
     setWorking(true)
 
     try {
-      const send = (sent: TenantParameterKey, value: number) =>
-        setParameter(overSeen(relevant, { key: sent, from, value, note: null }))
+      const setting = (sent: TenantParameterKey, value: number) =>
+        overSeen(relevant, { key: sent, from, value, note: null })
 
-      await send(key(kind, mode), amount)
-      await send(key(kind, mode === 'flat' ? 'percent' : 'flat'), 0)
+      // All of it or nothing: one way kept without the other gone would charge both.
+      await setParametersTogether([
+        setting(key(kind, mode), amount),
+        setting(key(kind, mode === 'flat' ? 'percent' : 'flat'), 0),
+        ...(startsAt !== null && endsAt !== null
+          ? [
+              setting('emergency.night_from_minute', startsAt),
+              setting('emergency.night_until_minute', endsAt),
+            ]
+          : []),
+      ])
 
-      if (night && startsAt !== null && endsAt !== null) {
-        await send('emergency.night_from_minute', startsAt)
-        await send('emergency.night_until_minute', endsAt)
-      }
-
+      kept = true
       setSaved(from)
     } catch (error) {
       setTrouble(saidWhy(error, 'Der Zuschlag ließ sich nicht speichern.'))
     } finally {
-      // Also where it stopped in between: what was kept by then is not sent a
-      // second time from the same day.
+      // Also where it failed: somebody else may have set it, and an answer that
+      // was lost on its way does not say whether it was kept.
       await readAnew(queries, ['parameters'])
+
+      // What applies now is what was typed. Refused, it stays, beside what applies.
+      if (kept) {
+        setOwn(null)
+        setOwnFrom(null)
+        setOwnUntil(null)
+      }
+
       setWorking(false)
     }
   }
@@ -180,7 +200,11 @@ function KindSection({
   return (
     <Panel title={emergencyKindLabel[kind]} roomy>
       <div className="flex flex-col gap-3">
-        <SettingsState>{standing}</SettingsState>
+        <SettingsState>
+          {night
+            ? `${standing} Als Nacht gilt ${standingFrom} bis ${standingUntil} Uhr.`
+            : standing}
+        </SettingsState>
         {mayWrite ? (
           <>
             <Choice
@@ -202,8 +226,7 @@ function KindSection({
               ]}
               onChange={(value) => {
                 setSaved(null)
-                setMode(value)
-                setTyped('')
+                setOwn({ mode: value, typed: '' })
               }}
             />
             <div className="flex flex-wrap gap-3">
@@ -216,7 +239,7 @@ function KindSection({
                   readOnly={working}
                   onChange={(event) => {
                     setSaved(null)
-                    setTyped(event.target.value)
+                    setOwn({ mode, typed: event.target.value })
                   }}
                 />
               </div>
@@ -229,7 +252,7 @@ function KindSection({
                       readOnly={working}
                       onChange={(event) => {
                         setSaved(null)
-                        setNightFrom(event.target.value)
+                        setOwnFrom(event.target.value)
                       }}
                     />
                   </div>
@@ -240,7 +263,7 @@ function KindSection({
                       readOnly={working}
                       onChange={(event) => {
                         setSaved(null)
-                        setNightUntil(event.target.value)
+                        setOwnUntil(event.target.value)
                       }}
                     />
                   </div>

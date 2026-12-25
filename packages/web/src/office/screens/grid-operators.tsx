@@ -18,7 +18,7 @@ import {
   Screen,
 } from '@opengewerk/platform-web/office'
 import type { ListColumn } from '@opengewerk/platform-web/office'
-import { isRefusedForGood, RequestRefused, useSyncStatus } from '@opengewerk/platform-web/sync'
+import { isNotThere, RequestRefused, useSyncStatus } from '@opengewerk/platform-web/sync'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate, useParams } from '@tanstack/react-router'
 import { CalendarClock, Check, Trash2, UtilityPole } from 'lucide-react'
@@ -282,7 +282,7 @@ export function GridOperatorScreen() {
       <Frame title="Netzbetreiber">
         Die Netzbetreiber liegen auf dem Server, dafür braucht es Verbindung.
       </Frame>
-    ) : !one.isError ? null : isRefusedForGood(one.error) ? (
+    ) : !one.isError ? null : isNotThere(one.error) ? (
       <Frame title="Nicht gefunden">Diesen Netzbetreiber gibt es nicht mehr.</Frame>
     ) : (
       <Frame title="Nicht geladen">Der Netzbetreiber ließ sich nicht laden.</Frame>

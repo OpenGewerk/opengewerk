@@ -51,6 +51,9 @@ export function finishErasures(): Promise<{ readonly emptied: number }> {
 
 export const privacyKey = ['privacy'] as const
 
+/** The overview by itself, which the page waits for; the rest is under `privacyKey` beside it. */
+export const privacyOverviewKey = [...privacyKey, 'overview'] as const
+
 export function privacyOverview(): Promise<PrivacyOverview> {
   return request<PrivacyOverview>('/privacy')
 }

@@ -516,6 +516,8 @@ describe('the own file under "Konto"', () => {
 describe('a file that could not be read (opengewerk#1365)', () => {
   it.each([
     [404, 'Diese Akte gibt es nicht oder nicht mehr.'],
+    // Not theirs to see says nothing about whether it is there.
+    [403, 'Diese Akte ließ sich nicht laden.'],
     [503, 'Diese Akte ließ sich nicht laden.'],
   ])('says so in its own words (%i)', async (status, words) => {
     serverSays('GET', '/people/anna', { message: 'Nein.' }, status)

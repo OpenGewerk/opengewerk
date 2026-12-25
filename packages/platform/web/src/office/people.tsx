@@ -47,7 +47,7 @@ import {
   storeCertificate,
   type WorkingTimeRow,
 } from '../session/people.js'
-import { isRefusedForGood } from '../sync/transport.js'
+import { isNotThere } from '../sync/transport.js'
 import { FromBefore, missing } from './from-before.js'
 import { Empty, PageHead, RecordColumns, Screen } from './kit.js'
 
@@ -303,7 +303,7 @@ export function PersonScreen({
   }
 
   if (missing(file)) {
-    const gone = isRefusedForGood(file.error)
+    const gone = isNotThere(file.error)
 
     return (
       <Screen>

@@ -1,5 +1,5 @@
 import { reportDefinition } from '@opengewerk/domain'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { QueryClient, QueryClientProvider, QueryObserver } from '@tanstack/react-query'
 import { act, render, screen, waitFor, within } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
 import type { ComponentType } from 'react'
@@ -135,13 +135,15 @@ interface Form {
   readonly Screen: ComponentType
   readonly path: string
   readonly before: unknown
+  /** What is read once it is saved and how that stands there, where the field follows it. */
+  readonly after?: { readonly read: unknown; readonly shown: string }
   /** The title of the section with the form, where a page has several. */
   readonly section?: string
   readonly label: string
   readonly typed: string
   readonly button?: string
-  /** How many requests one save is. */
-  readonly writes?: number
+  /** Where it is written, if not where it is read. */
+  readonly writtenAt?: string
   readonly saved: RegExp
 }
 
@@ -172,7 +174,20 @@ const forms: Form[] = [
     section: 'Wochenende',
     label: 'Betrag in €',
     typed: '45',
-    writes: 2,
+    after: {
+      read: [
+        {
+          id: 'p-1',
+          key: 'emergency.weekend_flat_cents',
+          validFrom: '2026-09-22',
+          validUntil: null,
+          value: 4_500,
+          note: null,
+        },
+      ],
+      shown: '45,00',
+    },
+    writtenAt: '/settings/parameters/together',
     saved: /^Gespeichert, gilt ab dem 22\.09\.2026\.$/,
   },
   {
@@ -247,7 +262,7 @@ describe.each(forms)('$name', (form) => {
   async function opened() {
     says('GET', form.path, form.before)
     says('PUT', form.path, form.name.includes('fields') ? reportFields(3, form.typed) : {})
-    says('POST', form.path, {}, 201)
+    says('POST', form.writtenAt ?? form.path, {}, 201)
 
     const person = open(form.Screen)
 
@@ -271,7 +286,7 @@ describe.each(forms)('$name', (form) => {
     expect(held(buttonOf(form))).toBe(true)
     expect(held(fieldOf(form))).toBe(true)
     await person.click(buttonOf(form))
-    expect(written()).toBe(form.writes ?? 1)
+    expect(written()).toBe(1)
 
     holding = null
     act(() => {
@@ -288,25 +303,91 @@ describe.each(forms)('$name', (form) => {
     expect(partOf(form).queryByText(form.saved)).toBeNull()
   })
 
-  it('keeps what is typed where the new state could not be read, held until it is', async () => {
-    const person = await opened()
+  it.each([
+    ['somebody asked for it again', false],
+    ['it was saved', true],
+  ])(
+    'keeps what is typed where the state could not be read after %s, held until it is',
+    async (_, saved) => {
+      const person = await opened()
 
-    await type(person, form, form.typed)
-    says('GET', form.path, { message: 'Gerade nicht.' }, 503)
-    await act(() => queries.invalidateQueries())
-    expect((await screen.findByText(/ließ sich nicht laden/)).textContent).toContain(
-      'Ändern lässt es sich erst wieder',
-    )
-    expect(fieldOf(form)?.value).toBe(form.typed)
-    expect([held(fieldOf(form)), held(buttonOf(form))]).toEqual([true, true])
+      await type(person, form, form.typed)
+      says('GET', form.path, { message: 'Gerade nicht.' }, 503)
 
-    says('GET', form.path, form.before)
-    await person.click(screen.getByRole('button', { name: 'Noch einmal laden' }))
+      if (saved) {
+        await person.click(buttonOf(form))
+      } else {
+        await act(() => queries.invalidateQueries())
+      }
+
+      expect((await screen.findByText(/ließ sich nicht laden/)).textContent).toContain(
+        'Ändern lässt es sich erst wieder',
+      )
+      expect(fieldOf(form)?.value).toBe(form.typed)
+      expect([held(fieldOf(form)), held(buttonOf(form))]).toEqual([true, true])
+      expect(written()).toBe(saved ? 1 : 0)
+
+      const after = saved ? form.after : undefined
+
+      says('GET', form.path, after?.read ?? form.before)
+      await person.click(screen.getByRole('button', { name: 'Noch einmal laden' }))
+      await waitFor(() => {
+        expect(screen.queryByText(/ließ sich nicht laden/)).toBeNull()
+      })
+      expect(fieldOf(form)?.value).toBe(after?.shown ?? form.typed)
+      expect([held(fieldOf(form)), held(buttonOf(form))]).toEqual([false, false])
+    },
+  )
+})
+
+/** The day of saving counts, not the one the page was opened on (#1378). */
+describe('a page of the settings left open over midnight', () => {
+  const opened = async (Screen: ComponentType) => {
+    says('GET', '/settings/parameters', [])
+    says('GET', '/settings/mail', { configured: true, from: 'info@nord.example.de' })
+    says('GET', '/settings/mail/server', { server: null })
+    says('GET', '/settings/letterhead', letterhead)
+    says('POST', '/settings/parameters', {}, 201)
+
+    return open(Screen)
+  }
+  const midnight = () => {
+    vi.setSystemTime(new Date('2026-09-23T06:00:00Z'))
+  }
+  const sentFrom = async () => {
     await waitFor(() => {
-      expect(screen.queryByText(/ließ sich nicht laden/)).toBeNull()
+      expect(written()).toBe(1)
     })
-    expect(fieldOf(form)?.value).toBe(form.typed)
-    expect([held(fieldOf(form)), held(buttonOf(form))]).toEqual([false, false])
+
+    return (calls.find(({ method }) => method === 'POST')?.body as { from: string }).from
+  }
+
+  it.each(
+    forms.filter(({ name }) => ['the payment term', 'the markup on material'].includes(name)),
+  )('saves $name from the new day on', async (form) => {
+    const person = await opened(form.Screen)
+
+    await waitFor(() => {
+      expect(fieldOf(form)).toBeDefined()
+    })
+    await type(person, form, form.typed)
+    midnight()
+    await person.click(buttonOf(form))
+    expect(await sentFrom()).toBe('2026-09-23')
+  })
+
+  it.each([
+    [MailSettingsScreen, 'Regiebericht nach der Unterschrift'],
+    [MarkupSettingScreen, 'Metallzuschlag'],
+  ] as const)('switches from the new day on (%#)', async (Screen, title) => {
+    const person = await opened(Screen)
+    const heading = await screen.findByRole('heading', { name: new RegExp(title) })
+    const section = within(heading.closest('section') as HTMLElement)
+    const button = await section.findByRole('button', { name: 'Einschalten' })
+
+    midnight()
+    await person.click(button)
+    expect(await sentFrom()).toBe('2026-09-23')
   })
 })
 
@@ -353,11 +434,16 @@ describe('a setting somebody else has changed since it was read', () => {
     note: null,
   })
   const refusal = 'Es ist inzwischen ein Wert ab 22.09.2026 gespeichert.'
-  const refuses = (now: object) => {
-    says('POST', '/settings/parameters', { message: refusal }, 409)
+  const refuses = (now: object, at = '/settings/parameters') => {
+    says('POST', at, { message: refusal }, 409)
     says('GET', '/settings/parameters', [now])
   }
-  const lastSent = () => calls.filter((call) => call.method === 'POST').at(-1)?.body
+  /** The settings of the last request, alone or several together. */
+  const lastSent = () => {
+    const body = calls.filter((call) => call.method === 'POST').at(-1)?.body
+
+    return (body as { readonly settings?: readonly unknown[] } | undefined)?.settings ?? [body]
+  }
 
   beforeEach(() => {
     says('GET', '/settings/parameters', [])
@@ -384,26 +470,20 @@ describe('a setting somebody else has changed since it was read', () => {
     })
     await type(person, form, form.typed)
     expect(partOf(form).queryByText(shows)).toBeNull()
-    refuses(now)
+    refuses(now, form.writtenAt)
     await person.click(buttonOf(form))
     expect(await partOf(form).findByText(refusal)).toBeTruthy()
-    expect(lastSent()).toMatchObject({ key: now.key, over: null })
+    expect(lastSent()[0]).toMatchObject({ key: now.key, over: null })
     expect((await partOf(form).findAllByText(shows)).length).toBeGreaterThan(0)
     expect(fieldOf(form)?.value).toBe(form.typed)
 
-    says('POST', '/settings/parameters', {}, 201)
-
-    const before = written()
-
+    says('POST', form.writtenAt ?? '/settings/parameters', {}, 201)
     await person.click(buttonOf(form))
     await waitFor(() => {
-      expect(written()).toBe(before + (form.writes ?? 1))
+      expect(written()).toBe(2)
     })
 
-    const [first, ...others] = calls
-      .filter((call) => call.method !== 'GET')
-      .slice(before)
-      .map((call) => call.body)
+    const [first, ...others] = lastSent()
 
     expect(first).toMatchObject({ key: now.key, from: '2026-09-23', over: 'theirs' })
 
@@ -425,7 +505,7 @@ describe('a setting somebody else has changed since it was read', () => {
     await person.click(await section.findByRole('button', { name: 'Einschalten' }))
     expect(await section.findByRole('button', { name: 'Ausschalten' })).toBeTruthy()
     expect(section.getByText(refusal)).toBeTruthy()
-    expect(lastSent()).toMatchObject({ key, value: 1, over: null })
+    expect(lastSent()).toMatchObject([{ key, value: 1, over: null }])
     expect(written()).toBe(1)
   })
 })
@@ -439,7 +519,7 @@ describe('the surcharges of an emergency call', () => {
     }
 
     says('GET', form.path, [])
-    says('POST', form.path, {}, 201)
+    says('POST', form.writtenAt ?? form.path, {}, 201)
 
     const person = open(form.Screen)
 
@@ -462,13 +542,80 @@ describe('the surcharges of an emergency call', () => {
     expect(partOf(form).getByText('Gespeichert, gilt ab dem 22.09.2026.')).toBeTruthy()
   })
 
-  it('are read anew also where a save stopped halfway', async () => {
+  const theirs = (key: string, value: number) => ({
+    id: `theirs-${key}`,
+    key,
+    validFrom: '2026-09-22',
+    validUntil: null,
+    value,
+    note: null,
+  })
+  const night = async () => {
+    const heading = await screen.findByRole('heading', { name: 'Nacht' })
+
+    return within(heading.closest('section') as HTMLElement)
+  }
+  const sentLast = () => {
+    const body = calls.filter((call) => call.method === 'POST').at(-1)?.body
+
+    return (
+      body as { settings: { key: string; value: number; over: string | null }[] }
+    ).settings.map(({ key, value, over }) => [key, value, over])
+  }
+
+  it('follow what somebody else has set meanwhile, where nothing was typed (#1370)', async () => {
+    const refusal = 'Es ist inzwischen ein Wert ab 22.09.2026 gespeichert.'
+
     says('GET', '/settings/parameters', [])
-    says('POST', '/settings/parameters', { message: 'Gerade nicht.' }, 503)
+    says('POST', '/settings/parameters/together', { message: refusal }, 409)
+
+    const person = open(EmergencySurchargesScreen)
+    const section = await night()
+    const valueOf = (label: string) => section.getByLabelText<HTMLInputElement>(label).value
+
+    expect(section.getByText(/Als Nacht gilt 20:00 bis 06:00 Uhr\.$/)).toBeTruthy()
+    await person.type(section.getByLabelText('Betrag in €'), '60')
+    await person.clear(section.getByLabelText('bis'))
+    await person.type(section.getByLabelText('bis'), '07:00')
+    says('GET', '/settings/parameters', [
+      theirs('emergency.night_from_minute', 1_320),
+      theirs('emergency.night_until_minute', 300),
+      theirs('emergency.night_basis_points', 2_500),
+    ])
+    await person.click(section.getByRole('button', { name: 'Speichern' }))
+    expect(await section.findByText(refusal)).toBeTruthy()
+    // Named where it applies, also where something else was typed over it.
+    expect(
+      section.getByText(/^25 % auf die Arbeitszeit .* Als Nacht gilt 22:00 bis 05:00 Uhr\.$/),
+    ).toBeTruthy()
+    expect([valueOf('Betrag in €'), valueOf('Nacht von'), valueOf('bis')]).toEqual([
+      '60',
+      '22:00',
+      '07:00',
+    ])
+
+    says('POST', '/settings/parameters/together', {}, 201)
+    await person.click(section.getByRole('button', { name: 'Speichern' }))
+    await waitFor(() => {
+      expect(written()).toBe(2)
+    })
+    // An amount stays one, though theirs was a percentage.
+    expect(sentLast()).toEqual([
+      ['emergency.night_flat_cents', 6_000, null],
+      ['emergency.night_basis_points', 0, 'theirs-emergency.night_basis_points'],
+      ['emergency.night_from_minute', 1_320, 'theirs-emergency.night_from_minute'],
+      ['emergency.night_until_minute', 420, 'theirs-emergency.night_until_minute'],
+    ])
+  })
+
+  it('are read anew also where a save failed', async () => {
+    says('GET', '/settings/parameters', [])
+    says('POST', '/settings/parameters/together', { message: 'Gerade nicht.' }, 503)
 
     const person = open(EmergencySurchargesScreen)
     const [button] = await screen.findAllByRole('button', { name: 'Speichern' })
-    const before = calls.filter((call) => call.path === '/settings/parameters').length
+    const reads = () => calls.filter((call) => call.path === '/settings/parameters').length
+    const before = reads()
 
     if (button === undefined) {
       throw new Error('There is no button to save with.')
@@ -477,7 +624,7 @@ describe('the surcharges of an emergency call', () => {
     await person.click(button)
     expect(await screen.findByRole('alert')).toBeTruthy()
     expect(calls.slice(-1)).toMatchObject([{ path: '/settings/parameters', method: 'GET' }])
-    expect(calls.filter((call) => call.path === '/settings/parameters')).toHaveLength(before + 2)
+    expect(reads()).toBe(before + 1)
   })
 })
 
@@ -531,6 +678,40 @@ describe('the holidays', () => {
     })
     expect((local() as HTMLInputElement).checked).toBe(true)
     expect(written()).toBe(1)
+  })
+
+  it('are open again once they are read, whatever else goes by them', async () => {
+    const beside = '/absences?year=2026'
+
+    says('GET', path, holidays('DE-BY', []))
+    says('GET', beside, {})
+    says('PUT', '/holidays', {})
+
+    const person = open(HolidaysScreen)
+
+    // As the navigation asks for the leave still to decide.
+    act(() => {
+      new QueryObserver(queries, {
+        queryKey: ['absences', 'overview', 2026],
+        queryFn: async () => {
+          const answer = await fetch(beside)
+
+          if (!answer.ok) {
+            throw new Error('not now')
+          }
+
+          return {}
+        },
+        retry: false,
+      }).subscribe(() => {})
+    })
+    await person.click(await screen.findByRole('checkbox', { name: /Mariä Himmelfahrt/ }))
+    says('GET', beside, { message: 'Gerade nicht.' }, 503)
+    await person.click(screen.getByRole('button', { name: 'Speichern' }))
+    await waitFor(() => {
+      expect(calls.filter((call) => call.path === beside)).toHaveLength(2)
+      expect(held(screen.getByRole('checkbox', { name: /Mariä Himmelfahrt/ }))).toBe(false)
+    })
   })
 
   it('say that they did not come, and not that there is no state', async () => {

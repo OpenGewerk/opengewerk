@@ -35,6 +35,21 @@ function mount(...roles: RoleKey[]) {
   )
 }
 
+/** What went out in the one request a save is (#1365): all of it is kept or nothing. */
+async function sent() {
+  await waitFor(() => {
+    expect(calls.filter((call) => call.method === 'POST').map(({ path }) => path)).toEqual([
+      '/settings/parameters/together',
+    ])
+  })
+
+  return (
+    calls.find((call) => call.method === 'POST')?.body as {
+      settings: { key: string; from: string; value: number }[]
+    }
+  ).settings
+}
+
 beforeEach(() => {
   calls = []
   answers = new Map()
@@ -87,17 +102,7 @@ describe('the settings of the surcharges (#293)', () => {
     await userEvent.type(within(weekend).getByLabelText('Aufschlag in %'), '50')
     await userEvent.click(within(weekend).getByRole('button', { name: 'Speichern' }))
 
-    await waitFor(() => {
-      expect(
-        calls.filter((call) => call.path === '/settings/parameters' && call.method === 'POST'),
-      ).toHaveLength(2)
-    })
-
-    const saved = calls
-      .filter((call) => call.path === '/settings/parameters' && call.method === 'POST')
-      .map((call) => call.body as { key: string; value: number })
-
-    expect(saved.map((one) => [one.key, one.value])).toEqual([
+    expect((await sent()).map((one) => [one.key, one.value])).toEqual([
       ['emergency.weekend_basis_points', 5000],
       ['emergency.weekend_flat_cents', 0],
     ])
@@ -117,11 +122,7 @@ describe('the settings of the surcharges (#293)', () => {
     await userEvent.click(within(weekend).getByRole('button', { name: 'Speichern' }))
 
     expect(await within(weekend).findByText('Gespeichert, gilt ab dem 23.12.2026.')).toBeTruthy()
-    expect(
-      calls
-        .filter((call) => call.method === 'POST')
-        .map((call) => (call.body as { from: string }).from),
-    ).toEqual(['2026-12-23', '2026-12-23'])
+    expect((await sent()).map(({ from }) => from)).toEqual(['2026-12-23', '2026-12-23'])
   })
 
   it('save the night with its hours', async () => {
@@ -135,15 +136,7 @@ describe('the settings of the surcharges (#293)', () => {
     await userEvent.type(within(night).getByLabelText('Nacht von'), '19:00')
     await userEvent.click(within(night).getByRole('button', { name: 'Speichern' }))
 
-    await waitFor(() => {
-      expect(calls.filter((call) => call.method === 'POST')).toHaveLength(4)
-    })
-
-    const saved = calls
-      .filter((call) => call.method === 'POST')
-      .map((call) => call.body as { key: string; value: number })
-
-    expect(saved.map((one) => [one.key, one.value])).toEqual([
+    expect((await sent()).map((one) => [one.key, one.value])).toEqual([
       ['emergency.night_flat_cents', 4500],
       ['emergency.night_basis_points', 0],
       ['emergency.night_from_minute', 1140],

@@ -229,7 +229,13 @@ function SignedSection({
               onClick={() => {
                 setSaved(false)
                 change.mutate(
-                  overSeen(periods, { key: words.setting, from, value: on ? 0 : 1, note: null }),
+                  overSeen(periods, {
+                    key: words.setting,
+                    // The day of saving, not the one the page was opened on.
+                    from: proposedFrom(periods, today() as IsoDate),
+                    value: on ? 0 : 1,
+                    note: null,
+                  }),
                 )
               }}
             >

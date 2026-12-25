@@ -485,12 +485,7 @@ function VatReturnSection({
         )}
         {mayWrite ? (
           <>
-            <RhythmForm
-              key={`rhythm-${latest?.id ?? ''}`}
-              periods={rhythm}
-              now={now}
-              stands={latest?.value ?? null}
-            />
+            <RhythmForm periods={rhythm} now={now} stands={latest?.value ?? null} />
             {formChanged ||
             months === 1 ||
             months === 3 ||
@@ -580,8 +575,11 @@ function RhythmForm({
   readonly stands: number | null
 }) {
   const earliest = earliestFrom(periods)
-  const [chosen, setChosen] = useState(String(stands ?? 1))
-  const [from, setFrom] = useState<string>(() => proposedYear(periods, now))
+  // Empty until somebody chooses, and again once that is kept: until then both
+  // follow what is stored. What was refused stays, with what the server said.
+  const [picked, setPicked] = useState<{ readonly months?: string; readonly from?: string }>({})
+  const chosen = picked.months ?? String(stands ?? 1)
+  const from = picked.from ?? proposedYear(periods, now)
   const problem = !isoDay.test(from)
     ? 'Bitte einen Tag wählen.'
     : earliest !== null && from < earliest
@@ -591,8 +589,12 @@ function RhythmForm({
   const [busy, setBusy] = useState(false)
   const saving = useSaving(
     (sent: SeenSetting) => setParameter(sent),
-    () => {
+    (kept) => {
       setBusy(false)
+
+      if (kept) {
+        setPicked({})
+      }
     },
   )
 
@@ -624,7 +626,9 @@ function RhythmForm({
             label: vatReturnRhythmLabels[each],
           }))}
           disabled={busy}
-          onChange={setChosen}
+          onChange={(months) => {
+            setPicked((before) => ({ ...before, months }))
+          }}
         />
         <Field
           label="Gilt ab"
@@ -635,7 +639,9 @@ function RhythmForm({
           problem={problem ?? undefined}
           disabled={busy}
           onChange={(event) => {
-            setFrom(event.target.value)
+            const day = event.target.value
+
+            setPicked((before) => ({ ...before, from: day }))
           }}
         />
       </div>
@@ -1103,6 +1109,8 @@ function PeriodForm({
           min={earliest ?? undefined}
           hint={dateHint}
           problem={problem ?? undefined}
+          // Changed while it is being saved, it would be gone with what was sent.
+          disabled={change.isPending}
           onChange={(event) => {
             setSaved(false)
             setPicked(event.target.value)
@@ -1113,6 +1121,7 @@ function PeriodForm({
             label={noteLabel}
             hint={noteHint}
             value={note}
+            readOnly={change.isPending}
             onChange={(event) => {
               setSaved(false)
               setNote(event.target.value)
@@ -1391,7 +1400,8 @@ function TransitionSection({
               change.mutate(
                 overSeen(periods, {
                   key: transitionKey,
-                  from: start,
+                  // The day of saving, not the one the page was opened on.
+                  from: nextStart(periods, transition, today() as IsoDate),
                   value: claimed ? 0 : 1,
                   note: claimed || note.trim() === '' ? null : note.trim(),
                 }),
@@ -1404,6 +1414,8 @@ function TransitionSection({
                   label="Grundlage der Erklärung"
                   hint={`Freiwillig, etwa der Gesamtumsatz ${yearBefore} laut Buchhaltung. Steht mit im Verlauf.`}
                   value={note}
+                  // Typed while it is being saved, it would be gone with what was sent.
+                  readOnly={change.isPending}
                   onChange={(event) => {
                     setSaved(false)
                     setNote(event.target.value)

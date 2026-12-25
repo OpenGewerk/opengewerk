@@ -76,7 +76,8 @@ export function parameterHistory(): Promise<readonly ParameterPeriod[]> {
 
 /**
  * Sets several that belong together, all of them or none: those of the VAT return, with no
- * return handed in between them, or what is paid on top of the wage, which is never kept by half.
+ * return handed in between them, or what is paid on top of the wage and the surcharges of an
+ * emergency call, which are never kept by half.
  */
 export function setParametersTogether(
   settings: readonly SeenSetting[],

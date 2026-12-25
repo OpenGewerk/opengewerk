@@ -396,6 +396,8 @@ describe('one entry that is read anew (#1365)', () => {
 
   it.each([
     [404, 'Diesen Netzbetreiber gibt es nicht mehr.'],
+    // Not theirs to see says nothing about whether it is there.
+    [403, 'Der Netzbetreiber ließ sich nicht laden.'],
     [503, 'Der Netzbetreiber ließ sich nicht laden.'],
   ])('says in its own words that it did not come (%i)', async (status, words) => {
     refusedWith = status

@@ -16,7 +16,12 @@ import { useState } from 'react'
 
 import { useMay } from '../../app/queries.js'
 import { sentenceOf } from '../../app/sentence-of.js'
-import { absencesKey, holidaySettings, setHolidaySettings } from '../../session/absences.js'
+import {
+  absencesKey,
+  holidaySettings,
+  holidaysKey,
+  setHolidaySettings,
+} from '../../session/absences.js'
 
 /**
  * The public holidays of the business (#288, Feature-Gliederung 4.4): the
@@ -47,7 +52,7 @@ export function HolidaysScreen() {
   const [busy, setBusy] = useState(false)
   const [problem, setProblem] = useState<string | null>(null)
   const view = useQuery({
-    queryKey: [...absencesKey, 'holidays', year, look],
+    queryKey: [...holidaysKey, year, look],
     queryFn: () => holidaySettings(year, look ?? undefined),
   })
   const data = missing(view) ? undefined : view.data
@@ -69,7 +74,7 @@ export function HolidaysScreen() {
       setSaved(true)
       // The state looked at stays the one asked for: what was read without one
       // is from before, and would stand there again until it is read anew.
-      await readAnew(queries, absencesKey)
+      await readAnew(queries, holidaysKey, absencesKey)
       setLocal(null)
     } catch (error) {
       setSaved(false)
