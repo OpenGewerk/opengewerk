@@ -31,6 +31,7 @@ import {
   readFormValues,
   type SignatureValue,
 } from './values.js'
+import { isCalendarDay } from '../rules/calendar-day.js'
 
 /** A unit a figure of an application is counted in. */
 export interface FormUnit {
@@ -405,17 +406,6 @@ const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{1
  */
 function isPhoto(value: unknown): boolean {
   return typeof value === 'string' && uuidPattern.test(value)
-}
-
-/** A day that is on the calendar, `2026-02-28` and not `2026-02-30`, as a date field holds it. */
-function isCalendarDay(value: unknown): boolean {
-  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
-    return false
-  }
-
-  const at = new Date(`${value}T00:00:00Z`)
-
-  return !Number.isNaN(at.getTime()) && at.toISOString().slice(0, 10) === value
 }
 
 function isCheckPointAnswer(value: unknown): value is CheckPointValue {

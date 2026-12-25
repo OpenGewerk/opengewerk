@@ -248,6 +248,22 @@ describe('a record somebody fills in at work', () => {
     expect(result).toEqual({ outcome: 'conflict', reason: 'changed_elsewhere', fields: ['title'] })
   })
 
+  it('becomes one as well when a field it says without changing it moved on', () => {
+    const signed = operation({
+      baseVersion: 3,
+      patches: [patch('title', 'Shelf', 'Shelf by the door'), patch('text', 'Dented', 'Dented')],
+    })
+
+    expect(decideMerge(signed, { version: 4, title: 'Shelf', text: 'Scratched' })).toEqual({
+      outcome: 'conflict',
+      reason: 'changed_elsewhere',
+      fields: ['text'],
+    })
+    expect(decideMerge(signed, { version: 4, title: 'Shelf', text: 'Dented' }).outcome).toBe(
+      'apply',
+    )
+  })
+
   it('applies nothing at all once one of its fields collides', () => {
     // An operation is one intention. Letting half of it land would leave a
     // record that neither device ever meant, and the conflict list would be
@@ -852,6 +868,20 @@ describe('a list of policies that contradicts itself', () => {
       /letter_lines: its gate asks "letters.status", which only the server writes, and createdAs there names no start/,
     )
   })
+
+  it.each(['status', 'version'])(
+    'is refused where a gate confirms what only the server writes (%s)',
+    (field) => {
+      expect(() =>
+        syncRules({
+          letters: {
+            ...gated,
+            onlyWhile: { field: 'status', values: ['draft'], confirms: ['subject', field] },
+          },
+        }),
+      ).toThrow(`letters: its gate confirms "${field}", which only the server writes`)
+    },
+  )
 
   it('names every contradiction at once, not the first one', () => {
     const { createdAs: _start, ...withoutStart } = gated

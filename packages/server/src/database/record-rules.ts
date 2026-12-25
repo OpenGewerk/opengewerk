@@ -45,6 +45,8 @@ import {
   recordRuleRefusal,
 } from '@opengewerk/platform-server'
 
+import { recordDayRules } from './record-days.js'
+
 // Whose mistake a broken rule is, a conflict or a refusal of the transmission,
 // is the foundation's and the same for every application (ADR 0010,
 // `recordRuleRefusal`). The rules are this application's.
@@ -94,7 +96,7 @@ const country: RecordRule = {
  */
 const rules: RecordRules = {
   ...attachmentRecordRules(tradeAttachments),
-  customers: [country],
+  customers: [country, ...recordDayRules('customers')],
   sites: [country],
   // A contact (#121) under the rules of the foundation
   // (opengewerk-haustechnik#85): the family name no contact does without,
@@ -175,7 +177,10 @@ const rules: RecordRules = {
         ),
     },
   ],
+  form_records: recordDayRules('form_records'),
+  tasks: recordDayRules('tasks'),
   installations: [
+    ...recordDayRules('installations'),
     {
       fields: ['kind', 'pvSystemId'],
       problem: (at) => pvSystemLinkProblem(at('kind'), at('pvSystemId')),
@@ -206,6 +211,7 @@ const rules: RecordRules = {
     },
   ],
   documents: [
+    ...recordDayRules('documents'),
     {
       fields: ['serviceFrom', 'serviceUntil'],
       problem: (at) => servicePeriodProblem(at('serviceFrom'), at('serviceUntil')),

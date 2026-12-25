@@ -2,6 +2,7 @@ import type { DocumentKind } from './document.js'
 import { addDays, type IsoDate } from '@opengewerk/platform-domain'
 import type { CashDiscountContent, PaymentTermContent } from './document-content.js'
 import type { CustomerId, DocumentId } from './identifier.js'
+import { isCalendarDay } from '@opengewerk/platform-domain/calendar-day'
 
 /**
  * Money a customer paid (#189, #327): a gross amount, the day it came in and
@@ -85,17 +86,6 @@ export function receivesPayments(kind: DocumentKind): boolean {
   return payableKinds.includes(kind)
 }
 
-const isoDate = /^\d{4}-\d{2}-\d{2}$/
-
-function isDay(value: unknown): value is IsoDate {
-  return (
-    typeof value === 'string' &&
-    isoDate.test(value) &&
-    !Number.isNaN(Date.parse(`${value}T00:00:00Z`)) &&
-    new Date(`${value}T00:00:00Z`).toISOString().slice(0, 10) === value
-  )
-}
-
 /** The most one amount may be: what the database keeps in a column of whole cents. */
 export const largestPaymentCents = 2_147_483_647
 
@@ -129,7 +119,7 @@ export function paymentProblem(
     return amountTooLarge
   }
 
-  if (!isDay(receivedOn)) {
+  if (!isCalendarDay(receivedOn)) {
     return 'Der Tag des Eingangs ist kein Datum.'
   }
 
@@ -223,7 +213,7 @@ export function sharesProblem(amountCents: number, shares: unknown): string | nu
  * future.
  */
 export function creditDayProblem(day: unknown, receivedOn: IsoDate, today: IsoDate): string | null {
-  if (!isDay(day)) {
+  if (!isCalendarDay(day)) {
     return 'Der Tag ist kein Datum.'
   }
 

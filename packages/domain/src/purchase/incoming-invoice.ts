@@ -10,10 +10,10 @@ import {
   rangeOf,
   shippedNumbers,
 } from '../chart/chart.js'
-import { isCalendarDay } from '../model/article.js'
 import { cashDiscountLastDay } from '../model/payment.js'
 import { shippedRules } from '../rules/shipped.js'
 import { isCreditNote, type ReceivedInvoice } from './received-invoice.js'
+import { isCalendarDay } from '@opengewerk/platform-domain/calendar-day'
 
 /**
  * An invoice a business got and has to pay (#338, Feature-Gliederung 4.7):

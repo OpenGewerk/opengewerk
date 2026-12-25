@@ -10,7 +10,7 @@ import {
   createRouter,
   RouterProvider,
 } from '@tanstack/react-router'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -362,6 +362,32 @@ describe('the planning board', () => {
             version: 1,
           },
         },
+      ])
+    })
+  })
+
+  it('asks for the day a series ends on, where its field was emptied', async () => {
+    signedInAs('office')
+    await mount()
+
+    const user = userEvent.setup()
+
+    await user.click(await screen.findByRole('button', { name: /^Baustrom prüfen, AU-2026-0207/ }))
+
+    const dialog = await screen.findByRole('dialog', { name: 'Serientermin bearbeiten' })
+
+    await user.selectOptions(within(dialog).getByLabelText('Endet'), 'Am')
+
+    const day = within(dialog).getByLabelText<HTMLInputElement>('Tag')
+
+    fireEvent.change(day, { target: { value: '' } })
+    expect(day.validity.valueMissing).toBe(true)
+    await user.click(within(dialog).getByRole('button', { name: 'Speichern' }))
+    fireEvent.change(day, { target: { value: '2026-12-21' } })
+    await user.click(within(dialog).getByRole('button', { name: 'Speichern' }))
+    await waitFor(() => {
+      expect(sent.map((each) => (each.body as { rrule: string }).rrule)).toEqual([
+        'FREQ=WEEKLY;BYDAY=MO;UNTIL=20261221T225959Z',
       ])
     })
   })

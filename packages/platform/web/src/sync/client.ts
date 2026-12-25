@@ -10,6 +10,7 @@ import {
   type RecordState,
   structureProblem,
   type SyncConflict,
+  type SyncPolicy,
   type SyncRules,
   type SyncValue,
   jsonText,
@@ -28,6 +29,7 @@ import {
   entitiesKey,
   type LocalStore,
   narrowedKey,
+  noVersion,
   placeKey,
   settledKey,
   type StoredFile,
@@ -75,6 +77,98 @@ function changedSince(opened: Draft, values: Draft): Draft {
 }
 
 /**
+ * A change as made over what somebody saw, where the device has come to hold
+ * something else since. Without a version, for the one it holds is not the one
+ * the change was made over, and with it the server would compare nothing.
+ */
+function asSeen(operation: Operation, seen: Draft): Operation {
+  const patches = operation.patches.map((patch) =>
+    patch.field in seen ? { ...patch, from: toSyncValue(seen[patch.field]) } : patch,
+  )
+
+  return patches.some((patch, at) => !sameValue(patch.from, operation.patches[at]?.from))
+    ? { ...operation, baseVersion: null, patches }
+    : operation
+}
+
+/**
+ * The version a deletion stands on once changes made here before it are
+ * applied, with the version the record has with each of them: the last one,
+ * where they alone account for it. Where somebody else's came between, they do
+ * not, and the deletion stays where it was. Counted and not followed one by
+ * one, for the answer to a transmission that comes a second time names the
+ * version of now with every change in it.
+ */
+function past(base: number | null, applied: readonly (number | null)[]): number | null {
+  const last = applied.at(-1) ?? null
+
+  return base !== null && last === base + applied.length ? last : base
+}
+
+const sameRecord = (one: Operation, other: Operation): boolean =>
+  one.entity === other.entity && one.recordId === other.recordId
+
+/**
+ * Whether a change the server took may be in the version a deletion was made
+ * on already. Answered a second time it was applied some time before, and
+ * where the row had moved on since the change was made, nobody can tell
+ * whether that was the change itself. Counted, it would stand for a version
+ * somebody else made since, and the deletion would go over it unseen.
+ */
+const maybeIn = (change: Operation, answeredAgain: boolean, deletedOn: number | null): boolean =>
+  answeredAgain && change.baseVersion !== deletedOn
+
+/**
+ * The deletions that wait behind changes of the same record the server has
+ * answered, each on the version it stands on by now (opengewerk#1397).
+ *
+ * A deletion is compared by the version alone, and a change made here counts
+ * that up as one of anybody else does: sent as it was made, it was a conflict
+ * with the person's own change every time. Where the server kept the change
+ * back, the deletion is not to go through either: there is something to
+ * decide about the record, and it would be gone. Not where it is gone already:
+ * what is deleted twice is no conflict, and the server goes by the version of
+ * the deletion for what it took away itself.
+ */
+function deletionsBehind(
+  waiting: readonly Operation[],
+  sent: readonly Operation[],
+  receipts: ReadonlyMap<OperationId, OperationReceipt>,
+): readonly Operation[] {
+  return waiting.flatMap((deletion) => {
+    if (deletion.kind !== 'delete' || receipts.has(deletion.id)) {
+      return []
+    }
+
+    const answers = sent
+      .filter((each) => sameRecord(each, deletion))
+      .flatMap((change) => {
+        const receipt = receipts.get(change.id)
+
+        return receipt ? [{ change, receipt }] : []
+      })
+    const baseVersion = answers.some(
+      ({ receipt }) =>
+        receipt.outcome === 'conflict' &&
+        !(receipt.reason === 'record_missing' && receipt.fields.length === 0),
+    )
+      ? noVersion
+      : past(
+          deletion.baseVersion,
+          answers
+            .filter(
+              ({ change, receipt }) =>
+                receipt.outcome === 'applied' &&
+                !maybeIn(change, receipt.reason === 'already_seen', deletion.baseVersion),
+            )
+            .map(({ receipt }) => receipt.version ?? null),
+        )
+
+    return baseVersion === deletion.baseVersion ? [] : [{ ...deletion, baseVersion }]
+  })
+}
+
+/**
  * The patches with what the server puts along with them, so that the device
  * holds what the server will (CodeRabbit on #1074): a type of RCD taken away
  * takes selective along (#1021). Left to the server alone, the device went on
@@ -100,6 +194,31 @@ function alongWith(
           to: toSyncValue(to),
         })),
       ]
+}
+
+/**
+ * The patches with what somebody confirms by them: a change that leaves the
+ * state its record may be changed in says the fields the policy names as they
+ * stand on the device, also where it changes none of them.
+ */
+function confirming(
+  policy: SyncPolicy | null,
+  patches: readonly FieldPatch[],
+  current: RecordState | null,
+): readonly FieldPatch[] {
+  const gate = policy?.onlyWhile
+  const next = patches.find((patch) => patch.field === gate?.field)
+
+  if (!gate?.confirms || !next || gate.values.some((value) => sameValue(value, next.to))) {
+    return patches
+  }
+
+  return [
+    ...patches,
+    ...gate.confirms
+      .filter((field) => !patches.some((patch) => patch.field === field))
+      .map((field) => ({ field, from: current?.[field] ?? null, to: current?.[field] ?? null })),
+  ]
 }
 
 /**
@@ -310,7 +429,9 @@ export const mostTransmittedOperations = 1000
  * The outbox, in the order it is sent, cut into transmissions of at most
  * `largest` characters and `most` operations. Never reordered: a part ends
  * where the next operation would not fit, and an operation that is larger on
- * its own goes alone.
+ * its own goes alone. One ends as well where a deletion follows a change of
+ * the same record: on which version it stands the answer to that change says
+ * (`deletionsBehind`).
  */
 export function inTransmissions(
   operations: readonly Operation[],
@@ -323,8 +444,12 @@ export function inTransmissions(
 
   for (const operation of operations) {
     const length = JSON.stringify(operation).length
+    const waits =
+      operation.kind === 'delete' &&
+      operation.baseVersion !== null &&
+      part.some((each) => sameRecord(each, operation))
 
-    if (part.length > 0 && (size + length > largest || part.length >= most)) {
+    if (part.length > 0 && (size + length > largest || part.length >= most || waits)) {
       parts.push(part)
       part = []
       size = 0
@@ -439,6 +564,8 @@ export class SyncClient {
    * goes through.
    */
   private settledAt = new Map<OperationId, number | null>()
+  /** Those of them the server had taken before, and answered a second time. */
+  private readonly settledAgain = new Set<OperationId>()
   /** What is laid over the server's rows: what settles, then what waits. */
   private laid: ReadonlyMap<string, Operation[]> = new Map()
   private readonly listeners = new Set<() => void>()
@@ -904,7 +1031,13 @@ export class SyncClient {
    * nobody able to correct an address at all, which was the first thing that
    * broke when the first screens were built.
    */
-  update(entity: string, id: string, values: Draft, opened?: Draft): Promise<EditResult> {
+  update(
+    entity: string,
+    id: string,
+    values: Draft,
+    opened?: Draft,
+    seen?: Draft,
+  ): Promise<EditResult> {
     // A form fixes what it shows when it is opened, and hands back every
     // field when it is saved. Compared with what the device holds by then, a
     // field another device changed while the form was open differed, and
@@ -916,17 +1049,52 @@ export class SyncClient {
     // does: the form shows a value shaped for the person, a choice where
     // nothing was chosen yet, a number as text, and that is no value another
     // device wrote.
+    //
+    // `seen` is for a value that was changed over an older one than the device
+    // holds, where nobody can be asked about the one between: it goes out as
+    // changed from there, and the server answers with a conflict that keeps
+    // both.
     const changed = opened === undefined ? values : changedSince(opened, values)
 
     return this.needsConnection(entity)
       ? this.writeDirectly(entity, id, changed)
-      : this.edit(entity, id, 'update', changed)
+      : this.edit(entity, id, 'update', changed, seen)
   }
 
-  remove(entity: string, id: string): Promise<EditResult> {
+  /**
+   * Several changes of one record in a row, each over what it was put together
+   * over: kept to be sent all at once or not at all, so that a page closed in
+   * between leaves none of them without the next. Refused is the first that
+   * is, and what came before it stays.
+   */
+  async updateInParts(
+    entity: string,
+    id: string,
+    parts: readonly { readonly changes: Draft; readonly seen: Draft }[],
+  ): Promise<EditResult> {
+    if (parts.length > 1 && !this.needsConnection(entity)) {
+      return this.inTurn(() => this.editInParts(entity, id, parts))
+    }
+
+    for (const { changes, seen } of parts) {
+      const result = await this.update(entity, id, changes, undefined, seen)
+
+      if (result.outcome === 'refused') {
+        return result
+      }
+    }
+
+    return { outcome: 'queued', id }
+  }
+
+  /**
+   * Deletes a record. With `seen`, the record as somebody saw it who decided
+   * that it goes, it is refused where the device has come to hold a later one.
+   */
+  remove(entity: string, id: string, seen?: RecordState): Promise<EditResult> {
     return this.needsConnection(entity)
       ? this.writeDirectly(entity, id, null)
-      : this.edit(entity, id, 'delete', {})
+      : this.edit(entity, id, 'delete', {}, seen)
   }
 
   /** True when a change to this kind of record cannot wait in an outbox. */
@@ -1039,8 +1207,14 @@ export class SyncClient {
     id: string,
     kind: OperationKind,
     values: Draft,
+    seen?: Draft,
   ): Promise<EditResult> {
-    const turn = this.editing.then(() => this.editNow(entity, id, kind, values))
+    return this.inTurn(() => this.editNow(entity, id, kind, values, seen))
+  }
+
+  /** Runs `work` after every change made before it, and before every one after. */
+  private inTurn<T>(work: () => Promise<T>): Promise<T> {
+    const turn = this.editing.then(work)
 
     this.editing = turn.catch(() => undefined)
 
@@ -1052,10 +1226,75 @@ export class SyncClient {
     id: string,
     kind: OperationKind,
     values: Draft,
+    seen?: Draft,
   ): Promise<EditResult> {
-    const current = kind === 'create' ? null : this.get(entity, id)
+    const made = this.operationFor(entity, id, kind, values, seen)
+
+    if ('outcome' in made) {
+      return made
+    }
+
+    this.waits([await this.store.queue(made)])
+
+    return { outcome: 'queued', id }
+  }
+
+  private async editInParts(
+    entity: string,
+    id: string,
+    parts: readonly { readonly changes: Draft; readonly seen: Draft }[],
+  ): Promise<EditResult> {
+    const made: Operation[] = []
+    let refused: EditResult | null = null
+
+    for (const { changes, seen } of parts) {
+      const next = this.operationFor(entity, id, 'update', changes, seen, made)
+
+      if (!('outcome' in next)) {
+        made.push(next)
+      } else if (next.outcome === 'refused') {
+        refused = next
+        break
+      }
+    }
+
+    if (made.length > 0) {
+      this.waits(await this.store.queueAll(made))
+    }
+
+    return refused ?? { outcome: 'queued', id }
+  }
+
+  /** What the store keeps by now is on its way. */
+  private waits(queued: readonly Operation[]): void {
+    this.outbox = [...this.outbox, ...queued]
+    this.regroup()
+    this.publish({ pending: this.outbox.length })
+
+    // Deliberately not awaited. A form must close when the entry is safe on
+    // the device, not when a server somewhere has heard about it.
+    void this.synchronise()
+  }
+
+  /**
+   * What goes into the outbox for one write, or the answer where nothing does.
+   * `ahead` is what was made of the same record just before and is not in the
+   * outbox yet: it stands on that.
+   */
+  private operationFor(
+    entity: string,
+    id: string,
+    kind: OperationKind,
+    values: Draft,
+    seen: Draft = {},
+    ahead: readonly Operation[] = [],
+  ): Operation | EditResult {
+    const held = kind === 'create' ? null : this.get(entity, id)
+    const current = ahead.length > 0 ? project(held, ahead, id, this.rules.policyFor) : held
     const changed = this.patchesFor(entity, current, values)
-    const patches = kind === 'delete' ? changed : alongWith(entity, changed, current)
+    const along = kind === 'delete' ? changed : alongWith(entity, changed, current)
+    const patches =
+      kind === 'update' ? confirming(this.rules.policyFor(entity), along, current) : along
 
     if (kind === 'update' && patches.length === 0) {
       // Nothing changed. Queueing it would put an operation in front of the
@@ -1063,12 +1302,40 @@ export class SyncClient {
       return { outcome: 'queued', id }
     }
 
+    // A change stands on those of the same record that still wait, and not on
+    // the row, which may have come in anew since. Where the server keeps one of
+    // them as a conflict, it would find the version of the row in place,
+    // compare nothing, and take this one whole over what the conflict is about.
+    const waiting =
+      kind === 'update'
+        ? [...this.outbox, ...ahead].filter(
+            (each) => each.entity === entity && each.recordId === id,
+          )
+        : []
+    // A deletion has nothing but the version to be compared by: it is that of
+    // the record somebody decided about, and not of one that came in since.
+    const judged = kind === 'delete' && 'version' in seen ? seen : current
+    const version = typeof judged?.['version'] === 'number' ? judged['version'] : null
+
+    // A change made here since has not raised the version while it waits, or
+    // until a pull brings it back: what it put into the record tells of it.
+    if (
+      judged === seen &&
+      (this.laid.get(recordKey(entity, id)) ?? []).some((each) =>
+        each.patches.some(({ field }) => !sameValue(current?.[field] ?? null, seen[field] ?? null)),
+      )
+    ) {
+      return { outcome: 'refused', reason: 'changed_elsewhere', fields: [] }
+    }
+
     const operation: Operation = {
       id: uuidv7() as OperationId,
       entity,
       recordId: id,
       kind,
-      baseVersion: typeof current?.['version'] === 'number' ? current['version'] : null,
+      baseVersion: waiting.some((each) => each.baseVersion === null)
+        ? null
+        : (waiting[0]?.baseVersion ?? version),
       patches,
       recordedAt: new Date(),
       deviceId: this.deviceId,
@@ -1100,17 +1367,25 @@ export class SyncClient {
       }
     }
 
-    const queued = await this.store.queue(operation)
-
-    this.outbox = [...this.outbox, queued]
-    this.regroup()
-    this.publish({ pending: this.outbox.length })
-
-    // Deliberately not awaited. A form must close when the entry is safe on
-    // the device, not when a server somewhere has heard about it.
-    void this.synchronise()
-
-    return { outcome: 'queued', id }
+    // What this device changed and the server took counts the version up
+    // before the row is here with it. Judged above by the row, a deletion is
+    // sent on the version it will meet (opengewerk#1397).
+    return kind === 'delete'
+      ? {
+          ...operation,
+          baseVersion: past(
+            version,
+            this.settling
+              .filter(
+                (each) =>
+                  sameRecord(each, operation) &&
+                  !maybeIn(each, this.settledAgain.has(each.id), version),
+              )
+              .map((each) => this.settledAt.get(each.id) ?? null)
+              .filter((at) => at === null || version === null || at > version),
+          ),
+        }
+      : asSeen(operation, seen)
   }
 
   /**
@@ -1255,6 +1530,7 @@ export class SyncClient {
       if (pulled.complete && this.settling.length > 0) {
         this.settling = []
         this.settledAt.clear()
+        this.settledAgain.clear()
         this.regroup()
       }
       await this.refreshConflicts()
@@ -1346,8 +1622,11 @@ export class SyncClient {
     // round trip in front of every push.
     const ready = this.filesWaiting > 0 ? await this.ready() : this.outbox
 
-    for (const sent of inTransmissions(inOutboxOrder(ready))) {
-      const refused = await this.pushPart(sent)
+    for (const part of inTransmissions(inOutboxOrder(ready))) {
+      // As it stands by now: the answer to a part before may have moved a
+      // deletion on (opengewerk#1397).
+      const now = new Map(this.outbox.map((operation) => [operation.id, operation]))
+      const refused = await this.pushPart(part.map((each) => now.get(each.id) ?? each))
 
       if (refused) {
         return refused
@@ -1373,6 +1652,20 @@ export class SyncClient {
       throw error
     }
 
+    // Never between the two halves of a change made meanwhile: a deletion
+    // made over the row as it was, and in the outbox only once the change
+    // before it has left that, would find nobody to say on which version it
+    // stands (opengewerk#1397).
+    await this.inTurn(() => this.settle(sent, receipts))
+
+    return null
+  }
+
+  /** Takes what the server answered off the outbox, and lays over the rows what it applied. */
+  private async settle(
+    sent: readonly Operation[],
+    receipts: readonly OperationReceipt[],
+  ): Promise<void> {
     const done = new Set<OperationId>()
     // What was applied, with the version its record has with it (opengewerk#959).
     const applied = new Map<OperationId, number | null>()
@@ -1389,10 +1682,27 @@ export class SyncClient {
           receipt.operationId,
           typeof receipt.version === 'number' ? receipt.version : null,
         )
+
+        if (receipt.reason === 'already_seen') {
+          this.settledAgain.add(receipt.operationId)
+        }
       }
     }
 
-    await this.store.dequeue([...done])
+    const moved = deletionsBehind(
+      this.outbox,
+      sent,
+      new Map(receipts.map((receipt) => [receipt.operationId, receipt])),
+    )
+    const heldBack = new Set(await this.store.dequeue([...done], moved))
+    // One another tab holds back goes out from here as held back as well.
+    const standing = new Map(
+      moved.map((each) => [
+        each.id,
+        heldBack.has(each.id) ? { ...each, baseVersion: noVersion } : each,
+      ]),
+    )
+
     // What landed stays laid over the rows until the pull brings them. What
     // did not land is not shown at all: a conflict is on its own list, and a
     // skipped operation changed nothing.
@@ -1409,11 +1719,11 @@ export class SyncClient {
     }
 
     this.settling = [...this.settling, ...landed]
-    this.outbox = this.outbox.filter((operation) => !done.has(operation.id))
+    this.outbox = this.outbox
+      .filter((operation) => !done.has(operation.id))
+      .map((operation) => standing.get(operation.id) ?? operation)
     this.regroup()
     this.publish({ pending: this.outbox.length })
-
-    return null
   }
 
   /**

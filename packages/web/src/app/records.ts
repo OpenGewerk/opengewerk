@@ -1,11 +1,12 @@
-import { quantityFactor } from '@opengewerk/domain'
+import { isCalendarDay, quantityFactor } from '@opengewerk/domain'
 import type { SyncValue } from '@opengewerk/domain'
 import type { ConflictWay, RecordWords } from '@opengewerk/platform-web'
-import { amount, euros } from '@opengewerk/platform-web/format'
+import { amount, date, euros } from '@opengewerk/platform-web/format'
 
 import { draftFromFixed, fixedDocumentOf } from './fixed-draft.js'
 import { lineUnitLabel, vatRateLabel } from './labels.js'
 import { entityLabel, fieldLabel, titleOf } from './naming.js'
+import { voidSignature } from './void-signature.js'
 
 /**
  * What this application says about its records where a screen of the
@@ -13,10 +14,13 @@ import { entityLabel, fieldLabel, titleOf } from './naming.js'
  * conflicts in both entries.
  */
 
+/** A field of a day by its name: a text that reads like one stays as somebody wrote it. */
+const isDayField = (field: string) => /(?:Date|From|On|Until)$/.test(field)
+
 /**
- * A value the way the document screen shows it: a line reads "2" and
- * "48,50 €", not 2000 and 4850. Null for everything else, which the foundation
- * writes as it is.
+ * A value the way the screens show it: a line of a document reads "2" and
+ * "48,50 €", not 2000 and 4850, and a day reads "03.10.2026". Null for
+ * everything else, which the foundation writes as it is.
  */
 function valueText(field: string, value: SyncValue): string | null {
   if (typeof value === 'number' && field === 'quantityMilli') {
@@ -37,6 +41,14 @@ function valueText(field: string, value: SyncValue): string | null {
 
   if (typeof value === 'string' && field === 'vatRate' && Object.hasOwn(vatRateLabel, value)) {
     return vatRateLabel[value as keyof typeof vatRateLabel]
+  }
+
+  if (field === 'status' && (value === 'draft' || value === 'signed')) {
+    return value === 'draft' ? 'Entwurf' : 'Unterschrieben'
+  }
+
+  if (typeof value === 'string' && isDayField(field) && isCalendarDay(value)) {
+    return date(value)
   }
 
   return null
@@ -130,6 +142,21 @@ export const records: RecordWords = {
     document_signatures:
       'Die Unterschrift gilt nicht, weil sich der Bericht geändert hat, während unterschrieben ' +
       'wurde. Der Bericht ist wieder offen; bitte ansehen und noch einmal unterschreiben lassen.',
+    form_records: voidSignature,
   },
   otherWay: newDraft,
+  manyInOne: {
+    form_records: {
+      field: 'values',
+      // Worked out for the signature, and to be seen at each limit.
+      along: ['applianceFacts'],
+      load: () => import('./form-conflict.js').then((module) => module.protocolAnswers),
+    },
+    documents: {
+      field: 'fieldValues',
+      // The version of the fields, which their labels already come from.
+      along: ['fieldsVersion'],
+      load: () => import('./form-conflict.js').then((module) => module.reportAnswers),
+    },
+  },
 }

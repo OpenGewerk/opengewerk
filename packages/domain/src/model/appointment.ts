@@ -5,6 +5,7 @@ import {
   type IsoDate,
   type Synced,
 } from '@opengewerk/platform-domain'
+import { isCalendarDay } from '@opengewerk/platform-domain/calendar-day'
 
 import type { AppointmentId, AppointmentPersonId, JobId } from './identifier.js'
 
@@ -197,7 +198,9 @@ function untilDay(value: string): IsoDate | null {
   const day = /^(\d{4})(\d{2})(\d{2})$/.exec(value)
 
   if (day) {
-    return `${day[1]}-${day[2]}-${day[3]}` as IsoDate
+    const last = `${day[1]}-${day[2]}-${day[3]}`
+
+    return isCalendarDay(last) ? last : null
   }
 
   const moment = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z$/.exec(value)
@@ -206,10 +209,20 @@ function untilDay(value: string): IsoDate | null {
     return null
   }
 
-  const [, year = 0, month = 1, date = 1, hour = 0, minute = 0, second = 0] = moment.map(Number)
-  const at = new Date(Date.UTC(year, month - 1, date, hour, minute, second))
+  const [, year, month, date, hour, minute, second] = moment
+  const last = `${year}-${month}-${date}`
+  const at = new Date(`${last}T${hour}:${minute}:${second}Z`)
 
-  return Number.isNaN(at.getTime()) ? null : berlinWall(at).day
+  // A 30 February would roll on into March.
+  if (Number.isNaN(at.getTime()) || at.toISOString().slice(0, 10) !== last) {
+    return null
+  }
+
+  // Which years there are is asked of the day in Germany: the last evening of
+  // the year 9999 is a day of the year after, that of 999 one of the year 1000.
+  const own = berlinWall(at).day
+
+  return isCalendarDay(own) ? own : null
 }
 
 /**
