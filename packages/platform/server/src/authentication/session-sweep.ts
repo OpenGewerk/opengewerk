@@ -8,7 +8,7 @@ import { authSessions, memberships, tenantSessions } from '../schema.js'
 import { finishClosings, type NotedSession, notLeftToANote, sessionsNotedIn } from './closings.js'
 import { eachInTurn } from './each-in-turn.js'
 import { recordGonePasskeys } from './gone-passkeys.js'
-import { holdAccounts } from './hold-accounts.js'
+import { holdAccount } from './hold-account.js'
 import { finishRemovals } from './passkeys.js'
 import { beforeItsEnd, pastItsEnd } from './last-day.js'
 import { type RepeatingJob, startRepeating } from '../start/repeat.js'
@@ -434,37 +434,38 @@ export async function sweepExpiredSessions(
         break
       }
 
-      const deleted = await database.forInstance(async (tx) => {
-        await holdAccounts(
-          tx,
-          expired.map((session) => session.userId),
-        )
+      // One account after the other: a session that is held at this moment
+      // keeps nobody else's new password waiting (CodeRabbit on #1396).
+      for (const [userId, sessions] of byAccount(expired)) {
+        const deleted = await database.forInstance(async (tx) => {
+          await holdAccount(tx, userId)
 
-        return tx
-          .delete(authSessions)
-          .where(
-            and(
-              inArray(
-                authSessions.id,
-                expired.map((session) => session.id),
+          return tx
+            .delete(authSessions)
+            .where(
+              and(
+                inArray(
+                  authSessions.id,
+                  sessions.map((session) => session.id),
+                ),
+                lte(authSessions.expiresAt, now),
+                settled,
               ),
-              lte(authSessions.expiresAt, now),
-              settled,
-            ),
-          )
-          .returning({
-            id: authSessions.id,
-            userId: authSessions.userId,
-            tenantId: authSessions.activeTenantId,
-            expiresAt: authSessions.expiresAt,
-          })
-      })
+            )
+            .returning({
+              id: authSessions.id,
+              userId: authSessions.userId,
+              tenantId: authSessions.activeTenantId,
+              expiresAt: authSessions.expiresAt,
+            })
+        })
 
-      pending = deleted
-      await endStretchesOf(database, deleted, { now })
-      pending = []
+        pending = deleted
+        await endStretchesOf(database, deleted, { now })
+        pending = []
 
-      gone += deleted.length
+        gone += deleted.length
+      }
 
       // A short round was the last. A full one goes on even when it took
       // nothing: a row it left was renewed meanwhile and has left the
@@ -662,7 +663,7 @@ async function endPastLastDayOnce(
   // Held while read, so that a renewal being written is waited for and its
   // expiry is the one read, not the one it replaces (#1047).
   const sessions = await database.forInstance(async (tx) => {
-    await holdAccounts(tx, [userId])
+    await holdAccount(tx, userId)
 
     return tx
       .select({ id: authSessions.id, expiresAt: authSessions.expiresAt })
@@ -815,26 +816,35 @@ async function endPastLastDaysOfRound(
 
   // The sessions working there, each with whether it ran out before its
   // access ended.
-  const sessions = await database.forInstance(async (instance) => {
-    await holdAccounts(
-      instance,
-      ended.map((row) => row.userId),
+  const sessions: { id: string; userId: string; expiresAt: Date | string; ranOut: boolean }[] = []
+
+  for (const { userId } of ended) {
+    const working = await database.forInstance(async (instance) => {
+      await holdAccount(instance, userId)
+
+      const { rows } = await instance.execute<{
+        id: string
+        expires_at: Date | string
+        ran_out: boolean
+      }>(sql`
+        select s.id, s.expires_at, s.expires_at <= ${accessEnded} as ran_out
+          from ${authSessions} s
+          join (values ${lastDays}) as m(user_id, last_day) on s.user_id = m.user_id
+         where s.user_id = ${userId} and s.active_tenant_id = ${tenantId}
+           for share of s`)
+
+      return rows
+    })
+
+    sessions.push(
+      ...working.map((row) => ({
+        id: row.id,
+        userId,
+        expiresAt: row.expires_at,
+        ranOut: row.ran_out,
+      })),
     )
-
-    const { rows } = await instance.execute<{
-      id: string
-      user_id: string
-      expires_at: Date | string
-      ran_out: boolean
-    }>(sql`
-      select s.id, s.user_id, s.expires_at, s.expires_at <= ${accessEnded} as ran_out
-        from ${authSessions} s
-        join (values ${lastDays}) as m(user_id, last_day) on s.user_id = m.user_id
-       where s.active_tenant_id = ${tenantId}
-         for share of s`)
-
-    return rows
-  })
+  }
 
   // Those that ended before the access did and are still to be closed: when,
   // and why, their note says (`closings.ts`).
@@ -845,12 +855,12 @@ async function endPastLastDaysOfRound(
   const ranOutClosed = await endStretchesOf(
     database,
     sessions
-      .filter((session) => session.ran_out)
+      .filter((session) => session.ranOut)
       .map((session) => ({
         id: session.id,
-        userId: session.user_id,
+        userId: session.userId,
         tenantId,
-        expiresAt: new Date(session.expires_at),
+        expiresAt: new Date(session.expiresAt),
       })),
   )
 
@@ -929,27 +939,24 @@ async function endPastLastDaysOfRound(
   // bounded, their sessions are not, and a statement takes at most 65,535
   // values.
   const closedFor = new Set(users)
-  const going = sessions.filter((session) => closedFor.has(session.user_id))
+  const going = sessions.filter((session) => closedFor.has(session.userId))
 
-  if (going.length > 0) {
+  for (const [userId, theirs] of byAccount(going)) {
     // Counted once the deletes are committed: a later one that fails takes
-    // the earlier ones back with it.
+    // the earlier ones of the account back with it.
     tally.removed += await database.forInstance(async (instance) => {
       let taken = 0
 
-      await holdAccounts(
-        instance,
-        going.map((session) => session.user_id),
-      )
+      await holdAccount(instance, userId)
 
-      for (let at = 0; at < going.length; at += batch) {
+      for (let at = 0; at < theirs.length; at += batch) {
         const rows = await instance
           .delete(authSessions)
           .where(
             and(
               inArray(
                 authSessions.id,
-                going.slice(at, at + batch).map((session) => session.id),
+                theirs.slice(at, at + batch).map((session) => session.id),
               ),
               eq(authSessions.activeTenantId, tenantId),
             ),
@@ -992,6 +999,25 @@ async function inPieces(
 
     closed += (await close(chosen.map((stretch) => stretch.id))).length
   }
+}
+
+/** Sessions by the account they are of, in the order they came. */
+function byAccount<Session extends { readonly userId: string }>(
+  sessions: readonly Session[],
+): ReadonlyMap<string, readonly Session[]> {
+  const accounts = new Map<string, Session[]>()
+
+  for (const session of sessions) {
+    const theirs = accounts.get(session.userId)
+
+    if (theirs) {
+      theirs.push(session)
+    } else {
+      accounts.set(session.userId, [session])
+    }
+  }
+
+  return accounts
 }
 
 type TenantSessionId = (typeof tenantSessions.$inferSelect)['id']

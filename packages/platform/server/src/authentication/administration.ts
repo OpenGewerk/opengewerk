@@ -31,7 +31,7 @@ import type { AccessRules } from './access.js'
 import { discardAddress, type PendingAddress, requestAddress } from './address-confirmation.js'
 import { mintToken } from './invitation.js'
 import type { InvitationMail, InvitationMailing } from './invitation-mailing.js'
-import { holdAccounts } from './hold-accounts.js'
+import { holdAccount } from './hold-account.js'
 import { beforeItsEnd, hasEnded, refuseWithoutLastDay, stillWorks } from './last-day.js'
 import type { AddressMail } from './notices.js'
 import { holdRoles, leadsItsTenant, rolesOfTenant } from './roles.js'
@@ -540,7 +540,7 @@ async function takeSessionsIn(
   tenantId: TenantId,
   userId: string,
 ): Promise<void> {
-  await holdAccounts(tx, [userId])
+  await holdAccount(tx, userId)
   await tx
     .delete(authSessions)
     .where(and(eq(authSessions.userId, userId), eq(authSessions.activeTenantId, tenantId)))

@@ -3273,9 +3273,8 @@ describe('work that cannot be closed when its session ends', () => {
         removeAccountData(probeAccess, instance.database, { tenantId: north.id }, userId),
     },
   ]) {
-    it(`holds the account before its sessions, when ${way.what}`, async () => {
-      const email = `konto-zuerst-${way.what.replaceAll(' ', '-')}@example.de`
-
+    /** Somebody with a session as this way finds it. */
+    const foundBy = async (email: string) => {
       await joinedNorth(email)
 
       const { userId } = await addStaffMember(instance.authentication, instance.database, {
@@ -3285,9 +3284,6 @@ describe('work that cannot be closed when its session ends', () => {
         tenantId: south.id,
         roles: ['member'],
       })
-
-      await sweepSignIns(instance.database)
-
       const working = await atWork(email)
 
       if (way.before === 'past its end') {
@@ -3303,30 +3299,77 @@ describe('work that cannot be closed when its session ends', () => {
         )
       }
 
+      return { email, userId, sessionId: working.id }
+    }
+
+    /** Runs it while somebody has these sessions, and looks once it waits for one of them. */
+    const whileItWaits = async (
+      people: readonly { userId: string; sessionId: string }[],
+      look: () => Promise<void>,
+    ) => {
       const choosing = await admin.connect()
       let taking: Promise<unknown> = Promise.resolve()
 
       try {
         await choosing.query('begin')
-        await choosing.query(`select 1 from auth_sessions where id = $1 for ${way.held}`, [
-          working.id,
+        await choosing.query(`select 1 from auth_sessions where id = any($1) for ${way.held}`, [
+          people.map((person) => person.sessionId),
         ])
-        taking = way.run(userId)
+        taking = way.run(people[0]?.userId ?? '')
         await waitingForALock(admin, 1)
-
-        await expect(
-          admin.query('select 1 from auth_users where id = $1 for no key update nowait', [userId]),
-        ).rejects.toMatchObject({ code: '55P03' })
+        await look()
       } finally {
         await choosing.query('rollback')
         choosing.release()
         await taking
       }
+    }
+
+    const isHeld = async (userId: string) =>
+      admin.query('select 1 from auth_users where id = $1 for no key update nowait', [userId]).then(
+        () => false,
+        (error: unknown) => (error as { code?: string }).code === '55P03',
+      )
+
+    it(`holds the account before its sessions, when ${way.what}`, async () => {
+      await sweepSignIns(instance.database)
+
+      const person = await foundBy(`konto-zuerst-${way.what.replaceAll(' ', '-')}@example.de`)
+
+      await whileItWaits([person], async () => {
+        expect(await isHeld(person.userId)).toBe(true)
+      })
 
       if (way.held === 'share' || way.before === 'at work') {
-        expect(await sessionsOf(email)).not.toContain(working.id)
+        expect(await sessionsOf(person.email)).not.toContain(person.sessionId)
       }
     })
+
+    if (way.what.startsWith('the pass')) {
+      /** A new password would wait for the session of somebody else (CodeRabbit). */
+      it(`holds one account at a time, when ${way.what}`, async () => {
+        const address = `${way.what.replaceAll(' ', '-')}@example.de`
+
+        await sweepSignIns(instance.database)
+
+        const people = [
+          await foundBy(`konto-eins-${address}`),
+          await foundBy(`konto-zwei-${address}`),
+        ]
+
+        await whileItWaits(people, async () => {
+          const held = await Promise.all(people.map((person) => isHeld(person.userId)))
+
+          expect(held.filter(Boolean)).toHaveLength(1)
+        })
+
+        if (way.held === 'share') {
+          for (const person of people) {
+            expect(await sessionsOf(person.email)).not.toContain(person.sessionId)
+          }
+        }
+      })
+    }
   }
 
   it('cuts a device off also when its work cannot be closed (#1031)', async () => {

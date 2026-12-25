@@ -7,7 +7,7 @@ import { auditEntries, authPasskeys, authUsers, memberPasskeys, memberships } fr
 import { closeNoted, noteClosingOfRevoked } from './closings.js'
 import { generationOfAccount, revokeCredentials, theSession } from './credentials.js'
 import { eachInTurn } from './each-in-turn.js'
-import { holdAccounts } from './hold-accounts.js'
+import { holdAccount } from './hold-account.js'
 import { leaveNote, noteUnder, notesOf, takeNoteAway } from './notes.js'
 import { endSessionsFromBefore } from './other-sessions.js'
 import { waitAtMost } from './wait-at-most.js'
@@ -325,7 +325,7 @@ export async function removePasskey(
   const removed = await database.forInstance(async (tx) => {
     // The account before what belongs to it, as a reset of the second factor
     // and the removal of an account take them.
-    await holdAccounts(tx, [userId])
+    await holdAccount(tx, userId)
 
     const [passkey] = await tx
       .delete(authPasskeys)
@@ -364,7 +364,7 @@ export async function removePasskey(
 
   if (present) {
     const left = await database.forInstance(async (tx) => {
-      await holdAccounts(tx, [userId])
+      await holdAccount(tx, userId)
 
       const [account] = await tx
         .select({ generation: authUsers.credentialGeneration })

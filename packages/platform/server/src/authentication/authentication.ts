@@ -43,7 +43,7 @@ import {
   sessionRevoked,
   theSession,
 } from './credentials.js'
-import { holdAccounts } from './hold-accounts.js'
+import { holdAccount } from './hold-account.js'
 import { endOtherSessions } from './other-sessions.js'
 import { markUsed, recordAdded, recordWithdrawn } from './passkeys.js'
 import { shortestPassword } from './password.js'
@@ -1416,7 +1416,7 @@ async function endSessionsWithoutSecondFactor(
 ): Promise<void> {
   const { ended, at } = await database.forInstance(async (tx) => {
     if (!appSetUp) {
-      await holdAccounts(tx, [userId])
+      await holdAccount(tx, userId)
 
       const rows = await tx
         .delete(authSessions)
