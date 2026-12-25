@@ -211,7 +211,23 @@ export interface LocalStore {
    * transaction that keeps the operation, so two tabs never give the same one.
    */
   queue(operation: Operation): Promise<Operation>
-  dequeue(ids: readonly OperationId[]): Promise<void>
+  /**
+   * Keeps several one after the other as `queue` does, all of them or none:
+   * a page closed in between would leave the first without the next.
+   */
+  queueAll(operations: readonly Operation[]): Promise<readonly Operation[]>
+  /**
+   * Takes operations off that the server has answered, and keeps `moved`,
+   * those that wait behind them, as they stand with that answer
+   * (opengewerk#1397): in one transaction, or a page closed in between would
+   * send them as they were. One of `moved` that is gone by now stays gone, and
+   * one another tab put on `noVersion` stays there: its answer was a conflict.
+   * Those are handed back, for the caller holds them as it read them.
+   */
+  dequeue(
+    ids: readonly OperationId[],
+    moved?: readonly Operation[],
+  ): Promise<readonly OperationId[]>
 
   readConflicts(): Promise<readonly SyncConflict[]>
   writeConflicts(conflicts: readonly SyncConflict[]): Promise<void>
@@ -289,6 +305,12 @@ const ownerKey = 'records-owner'
  * person go keeps it, and cleared only with the outbox.
  */
 export const placeKey = 'outbox-place'
+
+/**
+ * A version no row has, for the first is 1: the server holds back a deletion
+ * that stands on it (opengewerk#1397).
+ */
+export const noVersion = 0
 
 /** Where the sync client is in the changes of the server. */
 export const cursorKey = 'cursor'
@@ -1046,6 +1068,32 @@ export async function openLocalStore(
     await finished(transaction)
   }
 
+  /** The places are counted in the transaction that keeps the operations. */
+  async function queueAll(operations: readonly Operation[]): Promise<readonly Operation[]> {
+    const transaction = transact([outboxStore, metaStore], 'readwrite')
+    const meta = transaction.objectStore(metaStore)
+    const row = await promised<MetaRow | undefined>(meta.get(placeKey))
+    const next = typeof row?.value === 'number' ? row.value : 0
+    const queued = operations.map((operation, at) => ({ ...operation, place: next + at }))
+
+    meta.put({ key: placeKey, value: next + queued.length } satisfies MetaRow)
+
+    try {
+      for (const operation of queued) {
+        transaction.objectStore(outboxStore).put(toStored(operation, owner))
+      }
+    } catch (error) {
+      // What was put before it would be kept all the same.
+      transaction.abort()
+
+      throw error
+    }
+
+    await finished(transaction)
+
+    return queued
+  }
+
   return {
     ...(owner === undefined ? {} : { owner }),
 
@@ -1406,29 +1454,37 @@ export async function openLocalStore(
     },
 
     async queue(operation) {
-      const transaction = transact([outboxStore, metaStore], 'readwrite')
-      const meta = transaction.objectStore(metaStore)
-      const row = await promised<MetaRow | undefined>(meta.get(placeKey))
-      const next = typeof row?.value === 'number' ? row.value : 0
-      const queued = { ...operation, place: next }
-
-      meta.put({ key: placeKey, value: next + 1 } satisfies MetaRow)
-      transaction.objectStore(outboxStore).put(toStored(queued, owner))
-
-      await finished(transaction)
+      const [queued = operation] = await queueAll([operation])
 
       return queued
     },
 
-    async dequeue(ids) {
+    queueAll,
+
+    async dequeue(ids, moved = []) {
       const transaction = transact([outboxStore], 'readwrite')
       const store = transaction.objectStore(outboxStore)
+      const heldBack: OperationId[] = []
 
       for (const id of ids) {
         store.delete(id)
       }
 
+      for (const operation of moved) {
+        const held = await promised<{ readonly baseVersion: number | null } | undefined>(
+          store.get(operation.id),
+        )
+
+        if (held?.baseVersion === noVersion) {
+          heldBack.push(operation.id)
+        } else if (held !== undefined) {
+          store.put(toStored(operation, owner))
+        }
+      }
+
       await finished(transaction)
+
+      return heldBack
     },
 
     async readConflicts() {

@@ -1,6 +1,6 @@
 {
   "package": "base-rate",
-  "note": "Basiszinssatz nach § 247 BGB. Die Deutsche Bundesbank setzt ihn zum 1. Januar und zum 1. Juli neu fest und veröffentlicht ihn im Bundesanzeiger. Genau dafür ist diese Engine da: ein neuer Satz ist ein Eintrag in dieser Datei, kein Release. Das Paket endet bewusst dort, wo die hier eingetragenen Werte belegt sind, zuletzt am 31.12.2026. Für einen späteren Tag gibt die Engine keine Antwort, statt eine zu erfinden. Die Werte sind am 19.09.2026 gegen die Tabelle der Bundesbank geprüft, einzusehen unter bundesbank.de/de/bundesbank/organisation/agb-und-regelungen/basiszinssatz-607820.",
+  "note": "Basiszinssatz nach § 247 BGB. Die Deutsche Bundesbank setzt ihn zum 1. Januar und zum 1. Juli neu fest und veröffentlicht ihn im Bundesanzeiger. Genau dafür ist diese Engine da: ein neuer Satz ist ein Eintrag in dieser Datei, kein Release. Das Paket endet bewusst dort, wo die hier eingetragenen Werte belegt sind, zuletzt am 30.06.2027. Für einen späteren Tag gibt die Engine keine Antwort, statt eine zu erfinden. Die Werte sind am 24.12.2026 gegen die Tabelle der Bundesbank geprüft, einzusehen unter bundesbank.de/de/bundesbank/organisation/agb-und-regelungen/basiszinssatz-607820.",
   "renewal": "Die Deutsche Bundesbank setzt den Basiszinssatz zum 1. Januar und zum 1. Juli neu fest und gibt ihn im Bundesanzeiger bekannt (§ 247 BGB). Der neue Wert kommt als Eintrag mit Fundstelle in dieses Paket, danach steht das Ende des Pakets ein halbes Jahr später.",
   "records": [
     {
@@ -75,6 +75,14 @@
       "unit": "basis_points",
       "value": 152,
       "source": "§ 247 BGB, Bekanntmachung der Deutschen Bundesbank"
+    },
+    {
+      "key": "base_rate.value",
+      "validFrom": "2027-01-01",
+      "validUntil": "2027-06-30",
+      "unit": "basis_points",
+      "value": 202,
+      "source": "§ 247 BGB, Bekanntmachung der Deutschen Bundesbank, Bundesanzeiger vom 23.12.2026"
     }
   ]
 }

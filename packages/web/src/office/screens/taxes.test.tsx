@@ -2379,6 +2379,59 @@ describe('the VAT return in advance', () => {
     expect(calls.filter(({ method }) => method !== 'GET')).toEqual([])
   })
 
+  it('keeps the form with what was chosen where the server refuses it', async () => {
+    itIs('2026-11-10')
+    signedInAs('owner')
+    serverSays('GET', '/settings/parameters', handsInNoneNow)
+    serverSays('POST', '/settings/parameters/together', { message: 'Das geht so nicht.' }, 409)
+    quarterHandedIn()
+
+    let arrive = () => {}
+
+    late.set(
+      'GET /vat-returns?year=2026',
+      new Promise((resolve) => {
+        arrive = resolve
+      }),
+    )
+    render(inQueries(<TaxScreen />))
+    await screen.findByRole('region', { name })
+
+    const section = within(region(name))
+    const person = userEvent.setup()
+
+    await person.type(await section.findByLabelText(/^Sondervorauszahlung 2026/), '950')
+    arrive()
+    await section.findByText(/Zum Speichern das Feld bitte leeren\./)
+    await person.clear(section.getByLabelText(/^Sondervorauszahlung 2026/))
+    await person.selectOptions(section.getByLabelText('Dauerfristverlängerung'), 'yes')
+
+    const choice = section.getByLabelText<HTMLSelectElement>('Dauerfristverlängerung')
+    const readAnew = () => calls.filter(({ path }) => path === '/settings/parameters').length
+    const before = readAnew()
+    let through = () => {}
+
+    late.set(
+      'GET /settings/parameters',
+      new Promise((resolve) => {
+        through = resolve
+      }),
+    )
+    await person.click(section.getByRole('button', { name: 'Dauerfristverlängerung speichern' }))
+    await waitFor(() => {
+      expect(readAnew()).toBeGreaterThan(before)
+    })
+    // Free again only once everything a refusal sets off is through.
+    expect(choice.disabled).toBe(true)
+    through()
+
+    expect(await section.findByText('Das geht so nicht.')).toBeTruthy()
+    await waitFor(() => {
+      expect(choice.disabled).toBe(false)
+    })
+    expect(choice.value).toBe('yes')
+  })
+
   it('does not call one missing where no return of the year would set it off', async () => {
     itIs('2026-08-01')
     signedInAs('owner')

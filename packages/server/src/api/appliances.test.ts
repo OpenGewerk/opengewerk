@@ -1505,7 +1505,7 @@ describe('the photo a protocol is signed with (#934)', () => {
     const foreign = await draftAndSign(elsewhere, ofInstallation)
 
     expect(foreign.receipts.map(({ outcome, reason }) => [outcome, reason])).toEqual([
-      ['conflict', 'changed_elsewhere'],
+      ['conflict', 'record_missing'],
     ])
     expect(await statusOf(elsewhere)).toBe('draft')
 
@@ -1623,7 +1623,7 @@ describe('the photo a protocol is signed with (#934)', () => {
       const { receipts } = await signing
 
       expect(receipts.map(({ outcome, reason }) => [outcome, reason])).toEqual([
-        ['conflict', 'changed_elsewhere'],
+        ['conflict', 'record_missing'],
       ])
     } finally {
       await moving.query('rollback').catch(() => undefined)
@@ -1708,7 +1708,7 @@ describe('the photo a protocol is signed with (#934)', () => {
       const { receipts } = await signing
 
       expect(receipts.map(({ outcome, reason }) => [outcome, reason])).toEqual([
-        ['conflict', 'changed_elsewhere'],
+        ['conflict', 'record_missing'],
       ])
     } finally {
       await editing.query('rollback').catch(() => undefined)
@@ -1762,7 +1762,7 @@ describe('the photo a protocol is signed with (#934)', () => {
       const { receipts } = await signing
 
       expect(receipts.map(({ outcome, reason }) => [outcome, reason])).toEqual([
-        ['conflict', 'changed_elsewhere'],
+        ['conflict', 'record_missing'],
       ])
     } finally {
       await editing.query('rollback').catch(() => undefined)

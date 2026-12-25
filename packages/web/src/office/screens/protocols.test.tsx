@@ -11,7 +11,7 @@ import {
   createRouter,
   RouterProvider,
 } from '@tanstack/react-router'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
 import { beforeEach, describe, expect, it } from 'vitest'
 
@@ -633,6 +633,224 @@ describe('a test protocol in the office (#79)', () => {
     ])
   })
 
+  it.each(['draft', 'signed'])(
+    'says of a conflict about it, and what a signature would decide while it is a %s one (#1367)',
+    async (status) => {
+      server.put('form_records', {
+        id: 'p-3',
+        definitionKey: 'vde-0100-600',
+        definitionVersion: 1,
+        installationId: 'i-1',
+        jobId: null,
+        performedOn: '2026-09-25',
+        status,
+        values: JSON.stringify({ tester: 'Paul Prüfer' }),
+      })
+      server.conflicts = () =>
+        Promise.resolve([
+          {
+            id: 'k-1',
+            entity: 'form_records',
+            recordId: 'p-3',
+            reason: 'changed_elsewhere',
+            fields: ['values'],
+          },
+        ] as never)
+
+      await mount('/pruefprotokolle/p-3')
+
+      const link = await screen.findByRole('link', { name: 'Zum Konflikt' })
+
+      expect(link.getAttribute('href')).toBe('/konflikte')
+      expect(screen.getByText(/^Für dieses Protokoll/).textContent).toBe(
+        'Für dieses Protokoll wartet ein Konflikt auf eine Entscheidung.' +
+          (status === 'draft'
+            ? ' Nach der Unterschrift lässt sich die Fassung vom Gerät nicht mehr übernehmen.'
+            : ''),
+      )
+    },
+  )
+
+  it('keeps a day out of the outbox that is none, and says so (#1363)', async () => {
+    const user = userEvent.setup()
+
+    server.put('form_records', {
+      id: 'p-3',
+      definitionKey: 'vde-0100-600',
+      definitionVersion: 1,
+      installationId: 'i-1',
+      jobId: null,
+      performedOn: '2026-09-25',
+      status: 'draft',
+      values: JSON.stringify({ tester: 'Paul Prüfer' }),
+    })
+
+    await mount('/pruefprotokolle/p-3')
+
+    const day = await screen.findByLabelText('Tag der Prüfung')
+
+    const none = 'Der Tag des Protokolls ist kein Tag des Kalenders.'
+
+    for (const typed of ['', '0026-09-25']) {
+      fireEvent.change(day, { target: { value: typed } })
+      await user.click(screen.getByRole('button', { name: 'Speichern' }))
+      expect(await screen.findByText(none)).toBeTruthy()
+
+      // Nothing to save takes the sentence away, so that the next day says its own.
+      fireEvent.change(day, { target: { value: '2026-09-25' } })
+      await user.click(screen.getByRole('button', { name: 'Speichern' }))
+      await waitFor(() => {
+        expect(screen.queryByText(none)).toBeNull()
+      })
+    }
+
+    expect(server.operations()).toEqual([])
+
+    fireEvent.change(day, { target: { value: '2026-09-26' } })
+    await user.click(screen.getByRole('button', { name: 'Speichern' }))
+
+    await waitFor(() => {
+      expect(server.operations().flatMap((operation) => operation.patches)).toMatchObject([
+        { field: 'performedOn', to: '2026-09-26' },
+      ])
+    })
+  })
+
+  it('keeps what the site entered meanwhile, and says it where that is the same answer (#1366)', async () => {
+    const user = userEvent.setup()
+    const block = (values: object) => ({ circuitId: 'k-1', circuit: kitchen, values })
+    const draft = {
+      id: 'p-4',
+      definitionKey: 'vde-0100-600',
+      definitionVersion: 1,
+      installationId: 'i-1',
+      jobId: null,
+      performedOn: '2026-09-25',
+      status: 'draft',
+      values: JSON.stringify({ tester: 'Paul Prüfer', circuits: [block({})] }),
+    }
+
+    server.put('form_records', draft)
+
+    const { client } = await mount('/pruefprotokolle/p-4')
+
+    await user.click(await screen.findByRole('button', { name: /F1 Steckdosen Küche/ }))
+    await user.type(screen.getByLabelText('Bemerkung'), 'Feuchte Dose')
+
+    // The site measures the same circuit, and enters a remark of its own.
+    server.put('form_records', {
+      ...draft,
+      version: 2,
+      values: JSON.stringify({
+        tester: 'Paul Prüfer',
+        circuits: [block({ loop_impedance: 780, remark: 'Dose getauscht' })],
+      }),
+    })
+    await act(() => client.synchronise())
+    await user.click(screen.getByRole('button', { name: 'Speichern' }))
+    expect(
+      await screen.findByText(
+        /Gespeichert ist bisher: F1 Steckdosen Küche, Bemerkung: Dose getauscht$/,
+      ),
+    ).toBeTruthy()
+    expect(server.operations()).toEqual([])
+
+    await user.click(screen.getByRole('button', { name: 'Speichern' }))
+    await waitFor(() => {
+      expect(readFormValues(server.row('form_records', 'p-4')?.['values'])?.['circuits']).toEqual([
+        block({ loop_impedance: 780, remark: 'Feuchte Dose' }),
+      ])
+    })
+  })
+
+  it('says what the circuit is protected by over there, where both took it over anew (#1366)', async () => {
+    const user = userEvent.setup()
+    const block = (amperes: number) => ({
+      circuitId: 'k-1',
+      circuit: { ...kitchen, ratedCurrentMilli: amperes * 1000 },
+      values: {},
+    })
+    const values = (amperes: number) =>
+      JSON.stringify({ tester: 'Paul Prüfer', circuits: [block(amperes)] })
+    const draft = {
+      id: 'p-6',
+      definitionKey: 'vde-0100-600',
+      definitionVersion: 1,
+      installationId: 'i-1',
+      jobId: null,
+      performedOn: '2026-09-25',
+      status: 'draft',
+      values: values(10),
+    }
+    const kept = () => {
+      const stands = readFormValues(server.row('form_records', 'p-6')?.['values'])
+
+      return (stands?.['circuits'] as readonly { circuit: object }[])[0]?.circuit
+    }
+
+    server.put('form_records', draft)
+
+    const { client } = await mount('/pruefprotokolle/p-6')
+
+    // By the chart of this device it is 16 A.
+    await user.click(await screen.findByRole('button', { name: 'Stromkreise übernehmen' }))
+    server.put('form_records', { ...draft, version: 2, values: values(6) })
+    await act(() => client.synchronise())
+    await user.click(screen.getByRole('button', { name: 'Speichern' }))
+    expect(
+      await screen.findByText(
+        /Gespeichert ist bisher: Stromkreis F1 Steckdosen Küche, B 6 A, 30 mA$/,
+      ),
+    ).toBeTruthy()
+    expect(server.operations()).toEqual([])
+
+    await user.click(screen.getByRole('button', { name: 'Speichern' }))
+    await waitFor(() => {
+      expect(kept()).toEqual(kitchen)
+    })
+  })
+
+  it('is saved as put together over what stood there, whatever comes in as somebody saves', async () => {
+    const values = (more: object = {}) => JSON.stringify({ tester: 'Paul Prüfer', ...more })
+
+    server.put('form_records', {
+      id: 'p-5',
+      definitionKey: 'vde-0100-600',
+      definitionVersion: 1,
+      installationId: 'i-1',
+      jobId: null,
+      performedOn: '2026-09-25',
+      status: 'draft',
+      values: values(),
+    })
+
+    const { client } = await mount('/pruefprotokolle/p-5')
+
+    fireEvent.change(await screen.findByLabelText('Tag der Prüfung'), {
+      target: { value: '2026-09-26' },
+    })
+    fireEvent.change(screen.getByLabelText('Prüfer'), { target: { value: 'Paula Prüfer' } })
+    server.offline = true
+    void client.update('form_records', 'p-5', {
+      performedOn: '2026-09-27',
+      values: values({ instrument: 'Fluke' }),
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Speichern' }))
+    await waitFor(() => {
+      expect(client.status().pending).toBe(2)
+    })
+    server.offline = false
+    await act(() => client.synchronise())
+
+    const saved = server.sent.flat().at(-1)
+
+    expect(saved?.baseVersion).toBeNull()
+    expect(saved?.patches).toEqual([
+      { field: 'values', from: values(), to: values({ tester: 'Paula Prüfer' }) },
+      { field: 'performedOn', from: '2026-09-25', to: '2026-09-26' },
+    ])
+  })
+
   it('offers a draft the circuits the chart has gained since it was started', async () => {
     const user = userEvent.setup()
 
@@ -914,5 +1132,108 @@ describe('an acceptance at a job alone in the office (#310)', () => {
     expect(
       screen.getByText('Mit diesem Tag beginnt die Gewährleistung (§ 634a Abs. 2 BGB).'),
     ).toBeTruthy()
+  })
+
+  it('asks once more where another photo stands there by now, though it has the same title (#1366)', async () => {
+    const user = userEvent.setup()
+    const file = (at: number) => `0190a000-0000-7000-8000-00000000000${String(at)}`
+    const draft = (photo?: string) => ({
+      id: 'a-1',
+      definitionKey: 'acceptance',
+      definitionVersion: 1,
+      installationId: null,
+      applianceId: null,
+      jobId: 'j-1',
+      performedOn: '2026-10-14',
+      status: 'draft',
+      values: JSON.stringify({ client: 'Familie Berg', ...(photo && { photo }) }),
+    })
+
+    server.put('jobs', { id: 'j-1', customerId: 'c-1', siteId: 's-1', designation: 'Zähler' })
+
+    for (const [at, title] of ['Abdeckung', 'Messung', 'Messung'].entries()) {
+      server.put('attachments', { id: file(at), jobId: 'j-1', title })
+      server.put('attachment_versions', {
+        id: `v-${String(at)}`,
+        attachmentId: file(at),
+        fileName: 'foto.jpg',
+        mediaType: 'image/jpeg',
+      })
+    }
+
+    server.put('form_records', { ...draft(), version: 1 })
+
+    const { client } = await mount('/pruefprotokolle/a-1')
+    const elsewhere = async (photo: string, version: number) => {
+      server.put('form_records', { ...draft(photo), version })
+      await act(() => client.synchronise())
+    }
+    const save = () => user.click(screen.getByRole('button', { name: 'Speichern' }))
+    const told = /^Noch nicht gespeichert.*Foto: Messung$/
+
+    await user.selectOptions(await screen.findByLabelText('Foto'), file(0))
+    await elsewhere(file(1), 2)
+    await save()
+    await screen.findByText(told)
+    await elsewhere(file(2), 3)
+    await save()
+    expect(screen.getByText(told)).toBeTruthy()
+    expect(server.operations()).toEqual([])
+
+    await save()
+    await waitFor(() => {
+      expect(server.operations()).toHaveLength(1)
+      expect(readFormValues(server.row('form_records', 'a-1')?.['values'])?.['photo']).toBe(file(0))
+    })
+  })
+
+  it('keeps the circuit open that is, and what is typed there and is no figure yet', async () => {
+    const user = userEvent.setup()
+    const block = (circuitId: string, designation: string, values: object) => ({
+      circuitId,
+      circuit: { ...kitchen, designation },
+      values,
+    })
+    const draft = (version: number, circuits: object[]) => ({
+      id: 'p-5',
+      definitionKey: 'vde-0100-600',
+      definitionVersion: 1,
+      installationId: 'i-1',
+      jobId: null,
+      performedOn: '2026-09-25',
+      status: 'draft',
+      version,
+      values: JSON.stringify({ tester: 'Paul Prüfer', circuits }),
+    })
+
+    server.put('form_records', draft(1, [block('k-1', 'F1', { loop_impedance: 780 })]))
+
+    const { client } = await mount('/pruefprotokolle/p-5')
+    const comesIn = async (version: number, circuits: object[]) => {
+      server.put('form_records', draft(version, circuits))
+      await act(() => client.synchronise())
+    }
+    const impedance = () => screen.getByLabelText<HTMLInputElement>(/^Schleifenimpedanz/)
+
+    await user.click(await screen.findByRole('button', { name: /^F1/ }))
+    await user.type(impedance(), ',')
+    expect(screen.getByText('Eine Zahl, etwa 0,85.')).toBeTruthy()
+
+    // The site puts another circuit in front and measures this one anew.
+    await comesIn(2, [
+      block('k-9', 'F0', { loop_impedance: 500 }),
+      block('k-1', 'F1', { loop_impedance: 910 }),
+    ])
+
+    expect(screen.getByRole('button', { name: /^F1/ }).getAttribute('aria-expanded')).toBe('true')
+    expect(impedance().value).toBe('0,78,')
+    expect(screen.getByText('Eine Zahl, etwa 0,85. Inzwischen ist eingetragen: 0,91.')).toBeTruthy()
+
+    // What reads by now is the answer again, and moves on with what comes in.
+    await user.clear(impedance())
+    await user.type(impedance(), '0,91')
+    expect(screen.queryByText(/Inzwischen ist eingetragen/)).toBeNull()
+    await comesIn(3, [block('k-1', 'F1', { loop_impedance: 650 })])
+    expect(impedance().value).toBe('0,65')
   })
 })

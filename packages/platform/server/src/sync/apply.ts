@@ -1345,7 +1345,13 @@ async function record(
   if (result.outcome === 'conflict') {
     const interesting =
       result.fields.length > 0 ? result.fields : operation.patches.map((p) => p.field)
-    const wanted = Object.fromEntries(operation.patches.map((patch) => [patch.field, patch.to]))
+    // A deletion has no patches and says what it wanted by the mark it would
+    // have set: without it, its conflict looked like one whose values the
+    // person may not see any more (opengewerk#1397).
+    const wanted: Record<string, SyncValue> =
+      operation.kind === 'delete'
+        ? { deletedAt: operation.recordedAt.toISOString() }
+        : Object.fromEntries(operation.patches.map((patch) => [patch.field, patch.to]))
     const seen = Object.fromEntries(operation.patches.map((patch) => [patch.field, patch.from]))
 
     await tx.insert(syncConflicts).values({

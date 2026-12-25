@@ -1,5 +1,6 @@
 import { type RecordState, syncEntityNames, syncFieldNames } from '@opengewerk/domain'
 import { personName } from '@opengewerk/platform-web/contacts'
+import { date } from '@opengewerk/platform-web/format'
 import { maybeText } from '@opengewerk/platform-web/sync'
 
 /**
@@ -25,7 +26,8 @@ export function fieldLabel(field: string): string {
  *
  * A customer has a `name`, most things a `designation`, a task a `title`, a
  * document a number, a signature the person who gave it and a contact a given
- * and a family name. Nothing falls through to an empty string: a row with no
+ * and a family name. A protocol goes by its day, since its form is known only
+ * where the forms are loaded. Nothing falls through to an empty string: a row with no
  * name at all still has to be clickable, so it says what it is.
  */
 export function titleOf(entity: string, record: RecordState | null): string {
@@ -36,7 +38,10 @@ export function titleOf(entity: string, record: RecordState | null): string {
     maybeText(record, 'number') ??
     maybeText(record, 'signerName') ??
     maybeText(record, 'fileName') ??
-    personName(record)
+    personName(record) ??
+    (entity === 'form_records' && maybeText(record, 'performedOn')
+      ? `Protokoll vom ${date(record?.['performedOn'])}`
+      : null)
 
   return named ?? `${entityLabel(entity)} ohne Bezeichnung`
 }

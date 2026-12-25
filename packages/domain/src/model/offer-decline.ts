@@ -2,6 +2,7 @@ import type { IsoDate } from '@opengewerk/platform-domain'
 
 import type { DocumentKind, DocumentStatus } from './document.js'
 import type { DocumentId, OfferDeclineId } from './identifier.js'
+import { isCalendarDay } from '@opengewerk/platform-domain/calendar-day'
 
 /**
  * That the customer turned an offer down (#841, decided on 04.11.2026): the
@@ -28,17 +29,6 @@ export const declinableKinds: readonly DocumentKind[] = ['quote', 'cost_estimate
 export const offerDeclineLimits = {
   reason: 500,
 } as const
-
-const isoDay = /^\d{4}-\d{2}-\d{2}$/
-
-function isDay(value: unknown): value is IsoDate {
-  return (
-    typeof value === 'string' &&
-    isoDay.test(value) &&
-    !Number.isNaN(Date.parse(`${value}T00:00:00Z`)) &&
-    new Date(`${value}T00:00:00Z`).toISOString().startsWith(value)
-  )
-}
 
 /**
  * Why an offer cannot be marked as declined, or null when it can: an issued
@@ -87,7 +77,7 @@ export function offerDeclineProblems(
   const problems: Record<string, string> = {}
   const declinedOn = values['declinedOn']
 
-  if (!isDay(declinedOn)) {
+  if (!isCalendarDay(declinedOn)) {
     problems['declinedOn'] = 'Der Tag der Ablehnung ist ein Tag.'
   } else if (declinedOn > bounds.today) {
     problems['declinedOn'] = 'Der Tag der Ablehnung liegt nicht in der Zukunft.'

@@ -329,7 +329,7 @@ describe('an incoming invoice entered with what cannot be', () => {
           'post',
           '/incoming-invoices',
           422,
-          invoice({ issuedOn: '0206-10-02', suppliedOn: null, receivedOn: '2026-10-05' }),
+          invoice({ issuedOn: '1206-10-02', suppliedOn: null, receivedOn: '2026-10-05' }),
           office,
         ),
       ),

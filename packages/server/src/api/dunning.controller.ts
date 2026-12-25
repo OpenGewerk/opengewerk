@@ -18,6 +18,7 @@ import {
   type DocumentId,
   documentKindLabel,
   isAllowed,
+  isCalendarDay,
   type IsoDate,
   RuleError,
   shippedRules,
@@ -60,15 +61,6 @@ async function refusedAsAnswer<T>(work: () => Promise<T>): Promise<T> {
 
     throw error
   }
-}
-
-const isoDay = /^\d{4}-\d{2}-\d{2}$/
-
-/** A day of the calendar: 2026-11-31 and 2026-13-01 match the pattern and are none. */
-function isCalendarDay(day: string): boolean {
-  const at = Date.parse(`${day}T00:00:00Z`)
-
-  return !Number.isNaN(at) && new Date(at).toISOString().slice(0, 10) === day
 }
 
 /**
@@ -295,7 +287,6 @@ export class DunningController {
         if (values.payUntil !== undefined) {
           if (
             typeof values.payUntil !== 'string' ||
-            !isoDay.test(values.payUntil) ||
             !isCalendarDay(values.payUntil) ||
             values.payUntil <= (document.documentDate as IsoDate)
           ) {

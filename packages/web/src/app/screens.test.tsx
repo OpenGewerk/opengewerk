@@ -77,7 +77,7 @@ async function withClient(server: Quiet, rows: Record<string, RecordState[]> = {
     transport: server,
     writer: server,
     deviceId: 'device',
-    entities: ['customers', 'jobs', 'documents', 'document_lines'],
+    entities: ['customers', 'jobs', 'documents', 'document_lines', 'form_records'],
     onSignedOut: () => {},
   })
 
@@ -198,6 +198,65 @@ describe('the conflict screen', () => {
     })
   })
 
+  it('shows the answers of a protocol one by one, and takes them without those entered since (#1367)', async () => {
+    const values = (answers: object) => JSON.stringify(answers)
+
+    server.open = [
+      conflict({
+        entity: 'form_records',
+        recordId: 'p-1',
+        fields: ['values'],
+        wanted: { values: values({ tester: 'Paul Prüfer', nominal_voltage: 400_000 }) },
+        seen: { values: values({ tester: 'Paul Prüfer' }) },
+        found: { values: values({ tester: 'Paul Prüfer', nominal_voltage: 230_000 }) },
+      }),
+    ]
+
+    const now = values({ tester: 'Paul Prüfer', nominal_voltage: 230_000, defects: 'Klemme lose' })
+    const client = await withClient(server, {
+      form_records: [
+        {
+          id: 'p-1',
+          definitionKey: 'vde-0100-600',
+          definitionVersion: 4,
+          performedOn: '2026-09-25',
+          status: 'draft',
+          values: now,
+          version: 3,
+          deletedAt: null,
+        },
+      ],
+    })
+
+    render(
+      <InApplication>
+        <SyncProvider client={client}>
+          <ConflictScreen />
+        </SyncProvider>
+      </InApplication>,
+    )
+
+    const row = within(await screen.findByRole('row', { name: /Nennspannung/ }))
+
+    expect(row.getByText('400 V')).toBeDefined()
+    expect(row.getByText('230 V')).toBeDefined()
+    expect(row.getByText('nicht angegeben')).toBeDefined()
+    // The head of the table and the one answer: neither the text nor what stayed the same.
+    expect(screen.getAllByRole('row')).toHaveLength(2)
+
+    await userEvent.click(screen.getByRole('button', { name: 'Fassung vom Gerät übernehmen' }))
+    await waitFor(() => {
+      expect(server.resolved).toEqual(['k-1'])
+      expect(server.sent.at(-1)?.[0]?.patches).toEqual([
+        {
+          field: 'values',
+          from: now,
+          to: values({ tester: 'Paul Prüfer', nominal_voltage: 400_000, defects: 'Klemme lose' }),
+        },
+      ])
+    })
+  })
+
   it('keeps the server version when that is what somebody decides', async () => {
     server.open = [conflict()]
 
@@ -221,6 +280,47 @@ describe('the conflict screen', () => {
       expect(server.resolved).toEqual(['k-1'])
     })
     expect(server.sent).toEqual([])
+  })
+
+  /**
+   * A protocol signed without a network over facts of the appliance somebody
+   * put right meanwhile (#1367). Sent again it would be refused again, so the
+   * card says what it is about and what to do.
+   */
+  it('explains a protocol signed over what the appliance is no more', async () => {
+    server.open = [
+      conflict({
+        entity: 'form_records',
+        recordId: 'p-1',
+        fields: ['applianceFacts'],
+        wanted: { status: 'signed', values: '{}', applianceFacts: '{"protectionClass":"I"}' },
+        seen: { status: 'draft', values: '{}', applianceFacts: null },
+        found: { applianceFacts: null },
+      }),
+    ]
+
+    const client = await withClient(server)
+
+    render(
+      <InApplication>
+        <SyncProvider client={client}>
+          <ConflictScreen />
+        </SyncProvider>
+      </InApplication>,
+    )
+
+    expect(
+      screen.getByText(/weil sich die Angaben des Geräts geändert haben.*Es braucht eine neue/),
+    ).toBeDefined()
+    expect(screen.queryByRole('table')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Fassung vom Gerät übernehmen' })).toBeNull()
+
+    await userEvent.click(screen.getByRole('button', { name: 'Verstanden' }))
+    await waitFor(() => {
+      expect(server.resolved).toEqual(['k-1'])
+    })
+    expect(server.sent).toEqual([])
+    expect(server.patched).toEqual([])
   })
 
   /**
@@ -482,7 +582,11 @@ describe('the conflict screen', () => {
    * as the device wanted it, the line the device deleted left out, and every
    * conflict about the document goes into that one draft.
    */
-  it('makes one draft of the whole document when the device changed it', async () => {
+  it.each([
+    ['', { deletedAt: '2026-09-20T07:30:00.000Z' }],
+    // Written before the server said that it was a deletion (#1397).
+    [', also by a conflict from before', {}],
+  ])('makes one draft of the whole document when the device changed it%s', async (_, wanted) => {
     server.open = [
       fixed({
         id: 'k-1',
@@ -500,7 +604,7 @@ describe('the conflict screen', () => {
         seen: { quantityMilli: 2000 },
         found: { quantityMilli: 2000 },
       }),
-      fixed({ id: 'k-3', entity: 'document_lines', recordId: 'l-2', wanted: {} }),
+      fixed({ id: 'k-3', entity: 'document_lines', recordId: 'l-2', wanted }),
     ]
 
     const client = await withClient(server, issuedReport)

@@ -1,18 +1,12 @@
-import { isPicture } from '@opengewerk/platform-domain'
-import type {
-  ConflictReason,
-  Operation,
-  RecordState,
-  SyncConflict,
-  SyncValue,
-} from '@opengewerk/platform-domain'
+import { isPicture, sameValue } from '@opengewerk/platform-domain'
+import type { Operation, RecordState, SyncConflict, SyncValue } from '@opengewerk/platform-domain'
 import { FileText, ImageIcon, Server, Smartphone } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import { Fragment, useEffect, useId, useState } from 'react'
 import type { ReactNode } from 'react'
 
 import { useApplication } from '../application.js'
-import type { RecordWords } from '../application.js'
+import type { ManyInOne, RecordWords, TakeApart } from '../application.js'
 import { Button } from '../components/button.js'
 import { Panel, TablePanel } from '../components/panel.js'
 import { Card, useEntry } from '../components/surface.js'
@@ -42,8 +36,11 @@ import type { UnownedChanges, WaitingFile } from './store.js'
  * question answered at two moments: before sending, when the device could work
  * it out itself, and after, when only the server could.
  */
-function reasonText(reason: ConflictReason): string {
-  return refusalText[reason]
+function reasonText({ reason, fields }: SyncConflict): string {
+  // With a field it is not the record that is gone, but what the field names.
+  return reason === 'record_missing' && fields.length > 0
+    ? 'Etwas, worauf sich die Änderung bezieht, gibt es nicht mehr.'
+    : refusalText[reason]
 }
 
 /**
@@ -61,6 +58,50 @@ function shown(words: RecordWords, field: string, value: SyncValue | undefined):
   }
 
   return words.valueText(field, value) ?? String(value)
+}
+
+/**
+ * What takes the field of a conflict apart, once it is there: 'loading' until
+ * then, 'failed' where it could not be loaded, and null where there is nothing
+ * to take apart.
+ */
+function useTakeApart(many: ManyInOne | null): TakeApart | 'loading' | 'failed' | null {
+  const [loaded, setLoaded] = useState<{
+    readonly of: ManyInOne
+    readonly take: TakeApart | 'failed'
+  } | null>(null)
+
+  useEffect(() => {
+    if (many === null) {
+      return
+    }
+
+    let gone = false
+    const say = (take: TakeApart | 'failed') => {
+      if (!gone) {
+        setLoaded({ of: many, take })
+      }
+    }
+
+    many.load().then(say, () => {
+      say('failed')
+    })
+
+    return () => {
+      gone = true
+    }
+  }, [many])
+
+  return many === null ? null : loaded?.of === many ? loaded.take : 'loading'
+}
+
+/** One row of the card: a field, or one of the answers it holds. */
+interface Row {
+  readonly key: string
+  readonly label: string
+  readonly wanted: string
+  readonly seen: string
+  readonly found: string
 }
 
 /**
@@ -180,6 +221,15 @@ function ConflictCard({
   // the device wanted is the only thing that can name it.
   const known = client.get(conflict.entity, conflict.recordId)
   const record = known ?? conflict.wanted
+  // A deletion shows nothing of the record that a change to it would show in:
+  // it is decided about as it was when the card came up, until that is said.
+  const [judged, setJudged] = useState(known)
+
+  // Where the record came to this device only with the card on the screen.
+  if (judged === null && known !== null) {
+    setJudged(known)
+  }
+
   // What the system holds for a field: what the server put down with the
   // conflict, and where it put down only the field that stops the change, as
   // for a record fixed in the meantime, the record as the server last sent
@@ -188,7 +238,14 @@ function ConflictCard({
   const confirmed = client.confirmed(conflict.entity, conflict.recordId)
   const inSystem = (field: string): SyncValue | undefined =>
     Object.hasOwn(conflict.found, field) ? conflict.found[field] : confirmed?.[field]
-  const settled = words.settledElsewhere[conflict.entity]
+  const sentence = words.settledElsewhere[conflict.entity] ?? null
+  const settled = typeof sentence === 'function' ? sentence(conflict) : sentence
+  const named = words.manyInOne?.[conflict.entity]
+  const many = named && Object.hasOwn(conflict.wanted, named.field) ? named : null
+  const takeApart = useTakeApart(many)
+  /** The field in its answers, over what it holds by now. */
+  const apart = (found: SyncValue | undefined) =>
+    typeof takeApart === 'function' ? takeApart(client, conflict, record, found) : null
 
   // Where the other way is open, the server names the field that stops the
   // change, and that is no row anybody can decide on. What the device wrote
@@ -201,11 +258,72 @@ function ConflictCard({
       : conflict.reason === 'record_is_fixed' && Object.keys(conflict.wanted).length > 0
         ? Object.keys(conflict.wanted)
         : conflict.fields.length > 0
-          ? conflict.fields
+          ? // What nobody else changed is held back with what collided, and lost
+            // with it where the state in the system stays (opengewerk#1367).
+            [
+              ...conflict.fields,
+              // Not of a record the server refused to make: there is nothing
+              // beside it, and the keys and marks of it would bury the reason.
+              ...Object.keys(conflict.wanted).filter(
+                (field) =>
+                  known !== null &&
+                  !conflict.fields.includes(field) &&
+                  !sameValue(conflict.wanted[field], inSystem(field)),
+              ),
+            ]
           : Object.keys(conflict.wanted)
   const onlyOnDevice = group !== null && known === null
-  const deleting = group !== null && Object.keys(conflict.wanted).length === 0
+  // Said by the mark it would have set, and before #1397 by nothing at all,
+  // which outside a group is also what a conflict without its values says.
+  const deletes = typeof conflict.wanted['deletedAt'] === 'string'
+  const deleting =
+    (deletes && (known !== null || group !== null)) ||
+    (group !== null && Object.keys(conflict.wanted).length === 0)
   const entry = useEntry()
+  // Nobody can decide about answers that are not to be seen, and taken without
+  // being put together they would take back what others entered since.
+  const unread = takeApart === 'loading' || takeApart === 'failed'
+  const rows = involved.flatMap((field): readonly Row[] => {
+    // It is about the whole record, and said in a sentence.
+    if (deleting) {
+      return []
+    }
+
+    if (many?.along?.includes(field) && !conflict.fields.includes(field)) {
+      return []
+    }
+
+    // As the server sent it last: what it put down with the conflict may be
+    // older, and the answers entered since are not the device's to change.
+    const answers =
+      field === many?.field
+        ? apart(confirmed && field in confirmed ? confirmed[field] : inSystem(field))?.answers
+        : undefined
+
+    return (
+      answers ?? [
+        {
+          key: field,
+          label: words.fieldLabel(field),
+          wanted: shown(words, field, conflict.wanted[field]),
+          seen: shown(words, field, conflict.seen[field]),
+          found: shown(words, field, inSystem(field)),
+        },
+      ]
+    )
+  })
+  // Said where the rows would be: they are still on their way, or both sides
+  // came to the same.
+  const without =
+    settled || deleting
+      ? null
+      : takeApart === 'loading'
+        ? 'Wird geladen.'
+        : takeApart === 'failed'
+          ? 'Die Angaben ließen sich nicht laden. Bitte die Seite neu laden.'
+          : rows.length === 0
+            ? 'Auf dem Gerät und im System steht inzwischen dasselbe.'
+            : null
 
   async function decide(takeMine: boolean) {
     setWorking(true)
@@ -217,13 +335,39 @@ function ConflictCard({
         // the server asks for a part of the structure (opengewerk#1072, in
         // `edit`): a curve that does not go with the protective device
         // somebody changed meanwhile is refused here with its sentence.
-        const again = await client.update(conflict.entity, conflict.recordId, conflict.wanted)
+        const answers = many && apart(known?.[many.field])
+        // Decided over what the card says the system holds. What came in since,
+        // or comes in while this waits for its turn, nobody has seen: it is
+        // not to be taken back without a word, and comes as a conflict of its
+        // own. A field that a change made here still waits on goes on from that.
+        const seen = Object.fromEntries(
+          Object.keys(conflict.wanted)
+            .filter((field) => sameValue(known?.[field] ?? null, confirmed?.[field] ?? null))
+            .map((field) => [field, inSystem(field)]),
+        )
+        const again = deleting
+          ? await client.remove(conflict.entity, conflict.recordId, judged ?? undefined)
+          : await client.update(
+              conflict.entity,
+              conflict.recordId,
+              { ...conflict.wanted, ...(answers && { [many.field]: answers.taken }) },
+              undefined,
+              // The answers are put together over what the device held here.
+              { ...seen, ...(answers && { [many.field]: known?.[many.field] }) },
+            )
 
         if (again.outcome === 'refused') {
           // It can be refused a second time, and then the device's version
           // simply cannot stand. Saying so and leaving the conflict open beats
           // marking it decided when nothing was decided.
-          setTrouble(refusalFor(again))
+          // A deletion is held back by any change since the card came up, also
+          // by one of whoever decides here, and goes through the next time.
+          setTrouble(
+            deleting && again.reason === 'changed_elsewhere'
+              ? 'Der Eintrag wurde geändert, seit diese Karte dasteht. Zum Löschen bitte noch einmal übernehmen.'
+              : refusalFor(again),
+          )
+          setJudged(client.get(conflict.entity, conflict.recordId))
 
           return
         }
@@ -273,7 +417,8 @@ function ConflictCard({
     }
   }
 
-  if (withheld(conflict)) {
+  // A deletion of what is not to be seen has nothing left to decide either.
+  if (withheld(conflict) || (deletes && !deleting)) {
     const recorded = `Erfasst ${moment(conflict.recordedAt)} ${madeOn(conflict, client.deviceId)}.`
 
     if (entry === 'office') {
@@ -354,7 +499,7 @@ function ConflictCard({
           ) : (
             <Button
               tone="primary"
-              disabled={working}
+              disabled={working || unread}
               onClick={() => {
                 void decide(true)
               }}
@@ -383,7 +528,7 @@ function ConflictCard({
       <ConflictFrame
         kind={words.entityLabel(conflict.entity)}
         title={name}
-        reason={reasonText(conflict.reason)}
+        reason={reasonText(conflict)}
       >
         {settled ? (
           <p className="text-[14px] leading-[1.5] text-ink">{settled}</p>
@@ -391,13 +536,15 @@ function ConflictCard({
           <p className="text-[14px] leading-[1.5] text-ink">
             Das Gerät wollte den Eintrag löschen.
           </p>
+        ) : without !== null ? (
+          <p className="text-[14px] leading-[1.5] text-ink">{without}</p>
         ) : onlyOnDevice ? (
           <TablePanel
             caption={`Was das Gerät an ${name} schreiben wollte`}
-            cards={involved.map((field) => ({
-              key: field,
-              title: words.fieldLabel(field),
-              sub: `Auf dem Gerät: ${shown(words, field, conflict.wanted[field])}`,
+            cards={rows.map((row) => ({
+              key: row.key,
+              title: row.label,
+              sub: `Auf dem Gerät: ${row.wanted}`,
             }))}
           >
             <thead>
@@ -407,12 +554,10 @@ function ConflictCard({
               </tr>
             </thead>
             <tbody>
-              {involved.map((field) => (
-                <tr key={field}>
-                  <FieldName>{words.fieldLabel(field)}</FieldName>
-                  <Cell className="font-semibold">
-                    {shown(words, field, conflict.wanted[field])}
-                  </Cell>
+              {rows.map((row) => (
+                <tr key={row.key}>
+                  <FieldName>{row.label}</FieldName>
+                  <Cell className="font-semibold">{row.wanted}</Cell>
                 </tr>
               ))}
             </tbody>
@@ -420,14 +565,14 @@ function ConflictCard({
         ) : (
           <TablePanel
             caption={`Die beiden Stände von ${name}`}
-            cards={involved.map((field) => ({
-              key: field,
-              title: words.fieldLabel(field),
+            cards={rows.map((row) => ({
+              key: row.key,
+              title: row.label,
               sub: (
                 <>
-                  <span className="block">{`Auf dem Gerät: ${shown(words, field, conflict.wanted[field])}`}</span>
-                  <span className="block">{`Im System: ${shown(words, field, inSystem(field))}`}</span>
-                  <span className="block">{`Das Gerät sah: ${shown(words, field, conflict.seen[field])}`}</span>
+                  <span className="block">{`Auf dem Gerät: ${row.wanted}`}</span>
+                  <span className="block">{`Im System: ${row.found}`}</span>
+                  <span className="block">{`Das Gerät sah: ${row.seen}`}</span>
                 </>
               ),
             }))}
@@ -441,14 +586,12 @@ function ConflictCard({
               </tr>
             </thead>
             <tbody>
-              {involved.map((field) => (
-                <tr key={field}>
-                  <FieldName>{words.fieldLabel(field)}</FieldName>
-                  <Cell className="font-semibold">
-                    {shown(words, field, conflict.wanted[field])}
-                  </Cell>
-                  <Cell className="font-semibold">{shown(words, field, inSystem(field))}</Cell>
-                  <Cell>{shown(words, field, conflict.seen[field])}</Cell>
+              {rows.map((row) => (
+                <tr key={row.key}>
+                  <FieldName>{row.label}</FieldName>
+                  <Cell className="font-semibold">{row.wanted}</Cell>
+                  <Cell className="font-semibold">{row.found}</Cell>
+                  <Cell>{row.seen}</Cell>
                 </tr>
               ))}
             </tbody>
@@ -497,7 +640,7 @@ function ConflictCard({
               tone="dark"
               wide
               height={56}
-              disabled={working}
+              disabled={working || unread}
               onClick={() => void decide(true)}
             >
               Fassung vom Gerät übernehmen
@@ -518,27 +661,27 @@ function ConflictCard({
     <SiteConflictFrame
       kind={words.entityLabel(conflict.entity)}
       title={words.titleOf(conflict.entity, record)}
-      reason={reasonText(conflict.reason)}
+      reason={reasonText(conflict)}
     >
       {settled ? (
         <p className="text-[17px] leading-[1.45]">{settled}</p>
       ) : deleting ? (
         <p className="text-[17px] leading-[1.45]">Das Gerät wollte den Eintrag löschen.</p>
+      ) : without !== null ? (
+        <p className="text-[17px] leading-[1.45]">{without}</p>
       ) : (
-        involved.map((field) => (
-          <div key={field} className="flex flex-col gap-2">
-            <SiteFieldHead>{`Feld: ${words.fieldLabel(field)}`}</SiteFieldHead>
+        rows.map((row) => (
+          <div key={row.key} className="flex flex-col gap-2">
+            <SiteFieldHead>{`Feld: ${row.label}`}</SiteFieldHead>
             <SiteVersion icon={Smartphone} head="Auf dem Gerät">
-              {shown(words, field, conflict.wanted[field])}
+              {row.wanted}
             </SiteVersion>
             {onlyOnDevice ? null : (
               <>
                 <SiteVersion icon={Server} head="Im System">
-                  {shown(words, field, inSystem(field))}
+                  {row.found}
                 </SiteVersion>
-                <p className="text-[15px] text-ink-muted">
-                  {`Das Gerät sah: ${shown(words, field, conflict.seen[field])}`}
-                </p>
+                <p className="text-[15px] text-ink-muted">{`Das Gerät sah: ${row.seen}`}</p>
               </>
             )}
           </div>
