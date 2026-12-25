@@ -757,8 +757,6 @@ export async function whileHeld(
   table: string,
   run: (release: () => Promise<unknown>) => Promise<void>,
 ): Promise<void> {
-  const holding = await admin.connect()
-
   await admin.query(`
     create function held_by_a_test() returns trigger language plpgsql
       as $$ begin perform pg_advisory_xact_lock_shared(1377); return coalesce(new, old); end $$;
@@ -766,11 +764,16 @@ export async function whileHeld(
       for each row execute function held_by_a_test()`)
 
   try {
-    await holding.query('select pg_advisory_lock(1377)')
-    await run(() => holding.query('select pg_advisory_unlock_all()'))
+    const holding = await admin.connect()
+
+    try {
+      await holding.query('select pg_advisory_lock(1377)')
+      await run(() => holding.query('select pg_advisory_unlock_all()'))
+    } finally {
+      // Ends the connection with its lock, whatever state the run left it in.
+      holding.release(true)
+    }
   } finally {
-    await holding.query('select pg_advisory_unlock_all()')
-    holding.release()
     await admin.query(`drop trigger held_by_a_test on ${table}; drop function held_by_a_test()`)
   }
 }

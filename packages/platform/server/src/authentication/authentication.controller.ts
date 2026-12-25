@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   Body,
+  ConflictException,
   Controller,
   Delete,
   ForbiddenException,
@@ -40,15 +41,7 @@ import type { AddressMail } from './notices.js'
 import { changeOwnAccount } from './own-account.js'
 import { rolesHeld } from './roles.js'
 import { sessionLifetimes } from './session-lifetime.js'
-
-/**
- * How long the choice of a tenant waits for a lock, in milliseconds. It holds
- * the row of its session while it waits for the log of the tenant, and whoever
- * takes the credentials of the account back deletes that row: without an end
- * of its own, a log that is busy for minutes kept a lost device signed in for
- * as long (opengewerk#1377).
- */
-const choiceWaits = 5_000
+import { longestWait, waitAtMost } from './wait-at-most.js'
 
 /** lock_not_available: a lock was waited for as long as the transaction may. */
 const waitedTooLong = '55P03'
@@ -173,7 +166,7 @@ export class AuthenticationController {
    * a row that failed left the session at work in a tenant whose log never
    * said so, and nobody chose again, since the session had its tenant. Failing
    * now leaves the session where it was, and choosing again does both. So does
-   * a log that is not free within `choiceWaits`.
+   * a log that is not free within `longestWait`.
    *
    * The membership is checked before either. Writing the tenant first and
    * asking afterwards would tell a tenant that does not exist, which the
@@ -185,7 +178,7 @@ export class AuthenticationController {
     @CurrentUser() user: SignedInUser,
     @Body() body: unknown,
   ): Promise<{ tenantId: TenantId }> {
-    const values = pick(body, ['tenantId', 'deviceId'] as const)
+    const values = pick(body, ['tenantId', 'deviceId', 'stays'] as const)
     const tenantId = typeof values.tenantId === 'string' ? values.tenantId : ''
     const deviceId = typeof values.deviceId === 'string' && values.deviceId ? values.deviceId : null
 
@@ -232,7 +225,11 @@ export class AuthenticationController {
         // was signed in, so that a sign in with a passkey shows there (#167).
         'session.start',
         async ({ tx, enter }) => {
-          await tx.execute(sql`select set_config('lock_timeout', ${String(choiceWaits)}, true)`)
+          // The row of the session is held while this waits for the log of the
+          // tenant, and whoever takes the credentials of the account back
+          // deletes that row: without an end of its own, a log that is busy
+          // for minutes kept a lost device signed in for as long.
+          await tx.execute(sql`select set_config('lock_timeout', ${String(longestWait)}, true)`)
 
           if ((await membership(tx)).length === 0) {
             throw refused()
@@ -249,6 +246,15 @@ export class AuthenticationController {
             .from(authSessions)
             .where(eq(authSessions.id, user.sessionId))
             .for('update')
+
+          // A page that registers its device stays in the tenant it works in.
+          // The session may have moved on in another tab meanwhile, and is not
+          // taken back by it.
+          if (values.stays === true && before && before.activeTenantId !== chosen) {
+            throw new ConflictException(
+              'Die Sitzung arbeitet inzwischen in einem anderen Mandanten.',
+            )
+          }
 
           // The row decides at the moment it is written, as when a session is
           // renewed (opengewerk#1029): a session that ran out while the request
@@ -314,6 +320,19 @@ export class AuthenticationController {
       throw new UnauthorizedException('Keine gültige Anmeldung.')
     }
 
+    // The session works in the new tenant from here on, and the person is not
+    // kept from it by the log of the one it left, which may be busy.
+    await waitAtMost(this.endWorkBefore(previous, chosen, user))
+
+    return { tenantId: chosen }
+  }
+
+  /** Closes what the session had open before it chose `chosen` at `switchedAt`. */
+  private async endWorkBefore(
+    previous: { readonly tenantId: string | null; readonly switchedAt: string },
+    chosen: TenantId,
+    user: SignedInUser,
+  ): Promise<void> {
     // A switch from one tenant to another (#242) ends the work in the first,
     // which would otherwise stay open in its log until the end of time: the
     // sign out closes only what is open in the tenant chosen last.
@@ -347,8 +366,6 @@ export class AuthenticationController {
         { reason: 'session.switch', actor: user.userId, startedBefore: previous.switchedAt },
       )
     }
-
-    return { tenantId: chosen }
   }
 
   /**

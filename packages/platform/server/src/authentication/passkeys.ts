@@ -13,6 +13,7 @@ import {
 import { endStretchesOfRevoked, revokeCredentials, theSession } from './credentials.js'
 import { eachInTurn } from './each-in-turn.js'
 import { endOtherSessions } from './other-sessions.js'
+import { waitAtMost } from './wait-at-most.js'
 
 /**
  * The passkeys of an account (#167, #248): the list under "Konto", renaming
@@ -358,8 +359,12 @@ export async function removePasskey(
   }, userId)
 
   if (removed) {
-    await endStretchesOfRevoked(database, userId, removed.revoked, 'passkey.remove')
-    await tellWhereItWorks(database, passkeyId, removed.removal, removed.removedAt)
+    // Gone from here on: what is left is for the logs, which may be busy.
+    await waitAtMost(
+      endStretchesOfRevoked(database, userId, removed.revoked, 'passkey.remove').then(() =>
+        tellWhereItWorks(database, passkeyId, removed.removal, removed.removedAt),
+      ),
+    )
 
     return { id: passkeyId }
   }
@@ -376,7 +381,7 @@ export async function removePasskey(
   const removal = note && (JSON.parse(note.value) as Removal)
 
   if (note && removal?.userId === userId) {
-    await tellWhereItWorks(database, passkeyId, removal, note.createdAt)
+    await waitAtMost(tellWhereItWorks(database, passkeyId, removal, note.createdAt))
 
     return { id: passkeyId }
   }

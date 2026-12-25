@@ -1074,6 +1074,33 @@ describe('the passkeys of an account', () => {
     await http().get('/auth/devices').set('cookie', lost).expect(401)
   }, 20_000)
 
+  it('are confirmed as gone although the log of a tenant is busy', async () => {
+    await addPasskey(worker.email, 'Protokoll belegt')
+    const userId = userIds.get(worker.email) ?? ''
+    const [passkey] = (await passkeyRows(userId)).filter((row) => row.name === 'Protokoll belegt')
+    const passkeyId = passkey?.id ?? ''
+
+    await whileHeld(admin, 'update', 'member_passkeys', async (release) => {
+      const asked = Date.now()
+
+      expect(await removePasskey(instance.database, userId, passkeyId, 'none')).toEqual({
+        id: passkeyId,
+      })
+      expect(Date.now() - asked).toBeLessThan(10_000)
+      expect(await removalOf(passkeyId)).toEqual([])
+      await release()
+      // Told all the same, and without the pass.
+      await vi.waitFor(async () => {
+        expect(await notesLeft()).toBe(0)
+      })
+    })
+
+    expect((await removalOf(passkeyId)).map((entry) => entry.tenantId)).toEqual([
+      north.id,
+      south.id,
+    ])
+  }, 20_000)
+
   it('leave the entry of a reset that came before the tenant was told', async () => {
     const email = 'erst-geloescht@example.de'
     const { userId } = await addStaffMember(instance.authentication, instance.database, {

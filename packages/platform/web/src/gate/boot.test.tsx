@@ -969,7 +969,7 @@ describe('the device of a session on the site', () => {
 
       expect(await screen.findByText('Leiter im Flur vergessen')).toBeTruthy()
       await waitFor(() => {
-        expect(chosen).toEqual([{ tenantId, deviceId: deviceIdentity() }])
+        expect(chosen).toEqual([{ tenantId, deviceId: deviceIdentity(), stays: true }])
       })
     },
   )
@@ -1002,7 +1002,7 @@ describe('the device of a session on the site', () => {
     })
     await new Promise((resolve) => waiting(resolve, 100))
 
-    expect(chosen).toEqual(Array(asked).fill({ tenantId, deviceId: deviceIdentity() }))
+    expect(chosen).toEqual(Array(asked).fill({ tenantId, deviceId: deviceIdentity(), stays: true }))
   })
 
   it.each([

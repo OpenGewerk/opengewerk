@@ -2209,6 +2209,50 @@ describe('choosing a tenant that cannot take the start of the work down', () => 
     await http().get('/probe/members').set('cookie', cookies).expect(401)
   })
 
+  /** Whoever saves something large there is who most likely switches away. */
+  it('answers a switch although the log of the tenant it leaves is busy', async () => {
+    const { cookies, id } = await signedInAnew(both.email)
+
+    await choose(cookies, north.id).expect(201)
+    await whileHeld(admin, 'update', 'tenant_sessions', async (release) => {
+      const asked = Date.now()
+
+      await choose(cookies, south.id).expect(201)
+
+      expect(Date.now() - asked).toBeLessThan(10_000)
+      expect((await stretches(id)).map((stretch) => stretch.open)).toEqual([true, true])
+      await release()
+      // Closed all the same, and without the sweep.
+      await vi.waitFor(async () => {
+        expect((await stretches(id)).map((stretch) => stretch.open)).toEqual([false, true])
+      })
+    })
+  }, 20_000)
+
+  /** Asked by a page that still works where the session was. */
+  it('registers a device where the session works, and moves it nowhere', async () => {
+    const { cookies, id } = await signedInAnew(both.email)
+    const register = (tenantId: string) =>
+      http()
+        .post('/auth/tenant')
+        .set('cookie', cookies)
+        .set('origin', origin)
+        .send({ tenantId, deviceId: 'geraet-stays', stays: true })
+
+    await choose(cookies, south.id).expect(201)
+    await register(north.id).expect(409)
+
+    expect(await chosenBy(id)).toBe(south.id)
+    expect(await stretches(id)).toEqual([
+      { tenant: south.id, open: true, started: 'session.start', device: null },
+    ])
+
+    await register(south.id).expect(201)
+
+    expect(await chosenBy(id)).toBe(south.id)
+    expect((await stretches(id)).map((stretch) => stretch.device)).toContain('geraet-stays')
+  })
+
   /** Otherwise somebody who chooses without pause keeps their own block away. */
   it('leaves the membership free for a block while it waits for the log', async () => {
     const { cookies } = await signedInAnew(member.email)
