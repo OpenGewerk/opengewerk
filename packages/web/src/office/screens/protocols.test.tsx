@@ -689,13 +689,19 @@ describe('a test protocol in the office (#79)', () => {
 
     const day = await screen.findByLabelText('Tag der Prüfung')
 
-    for (const none of ['', '0026-09-25']) {
-      fireEvent.change(day, { target: { value: none } })
-      await user.click(screen.getByRole('button', { name: 'Speichern' }))
+    const none = 'Der Tag des Protokolls ist kein Tag des Kalenders.'
 
-      expect(
-        await screen.findByText('Der Tag des Protokolls ist kein Tag des Kalenders.'),
-      ).toBeTruthy()
+    for (const typed of ['', '0026-09-25']) {
+      fireEvent.change(day, { target: { value: typed } })
+      await user.click(screen.getByRole('button', { name: 'Speichern' }))
+      expect(await screen.findByText(none)).toBeTruthy()
+
+      // Nothing to save takes the sentence away, so that the next day says its own.
+      fireEvent.change(day, { target: { value: '2026-09-25' } })
+      await user.click(screen.getByRole('button', { name: 'Speichern' }))
+      await waitFor(() => {
+        expect(screen.queryByText(none)).toBeNull()
+      })
     }
 
     expect(server.operations()).toEqual([])
@@ -1089,6 +1095,57 @@ describe('an acceptance at a job alone in the office (#310)', () => {
     await save()
     await waitFor(() => {
       expect(server.operations()).toHaveLength(1)
+      expect(readFormValues(server.row('form_records', 'a-1')?.['values'])?.['photo']).toBe(file(0))
     })
+  })
+
+  it('keeps the circuit open that is, and what is typed there and is no figure yet', async () => {
+    const user = userEvent.setup()
+    const block = (circuitId: string, designation: string, values: object) => ({
+      circuitId,
+      circuit: { ...kitchen, designation },
+      values,
+    })
+    const draft = (version: number, circuits: object[]) => ({
+      id: 'p-5',
+      definitionKey: 'vde-0100-600',
+      definitionVersion: 1,
+      installationId: 'i-1',
+      jobId: null,
+      performedOn: '2026-09-25',
+      status: 'draft',
+      version,
+      values: JSON.stringify({ tester: 'Paul Prüfer', circuits }),
+    })
+
+    server.put('form_records', draft(1, [block('k-1', 'F1', { loop_impedance: 780 })]))
+
+    const { client } = await mount('/pruefprotokolle/p-5')
+    const comesIn = async (version: number, circuits: object[]) => {
+      server.put('form_records', draft(version, circuits))
+      await act(() => client.synchronise())
+    }
+    const impedance = () => screen.getByLabelText<HTMLInputElement>(/^Schleifenimpedanz/)
+
+    await user.click(await screen.findByRole('button', { name: /^F1/ }))
+    await user.type(impedance(), ',')
+    expect(screen.getByText('Eine Zahl, etwa 0,85.')).toBeTruthy()
+
+    // The site puts another circuit in front and measures this one anew.
+    await comesIn(2, [
+      block('k-9', 'F0', { loop_impedance: 500 }),
+      block('k-1', 'F1', { loop_impedance: 910 }),
+    ])
+
+    expect(screen.getByRole('button', { name: /^F1/ }).getAttribute('aria-expanded')).toBe('true')
+    expect(impedance().value).toBe('0,78,')
+    expect(screen.getByText('Eine Zahl, etwa 0,85. Inzwischen ist eingetragen: 0,91.')).toBeTruthy()
+
+    // What reads by now is the answer again, and moves on with what comes in.
+    await user.clear(impedance())
+    await user.type(impedance(), '0,91')
+    expect(screen.queryByText(/Inzwischen ist eingetragen/)).toBeNull()
+    await comesIn(3, [block('k-1', 'F1', { loop_impedance: 650 })])
+    expect(impedance().value).toBe('0,65')
   })
 })

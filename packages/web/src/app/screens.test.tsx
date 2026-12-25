@@ -320,6 +320,7 @@ describe('the conflict screen', () => {
       expect(server.resolved).toEqual(['k-1'])
     })
     expect(server.sent).toEqual([])
+    expect(server.patched).toEqual([])
   })
 
   /**

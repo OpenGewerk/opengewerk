@@ -17,7 +17,7 @@ import { Panel } from '@opengewerk/platform-web'
 import { refusalFor, useRecords, useSync } from '@opengewerk/platform-web/sync'
 import { useMemo, useState } from 'react'
 
-import { mergedAnswers, same } from './merged-answers.js'
+import { mergedAnswers } from './merged-answers.js'
 import { clashText, FieldInput } from './protocols.js'
 
 /**
@@ -139,7 +139,6 @@ export function ReportFieldsForm({ report }: { readonly report: RecordState }) {
   const saved = formValuesText(theirs)
   const [draft, setDraft] = useState<FormValues>(theirs)
   const [base, setBase] = useState(saved)
-  const [drawn, setDrawn] = useState<Readonly<Record<string, number>>>({})
   const [told, setTold] = useState<readonly string[]>([])
   const [trouble, setTrouble] = useState<string | null>(null)
 
@@ -149,17 +148,8 @@ export function ReportFieldsForm({ report }: { readonly report: RecordState }) {
   if (definition && base !== saved) {
     const { values, clashes } = mergedAnswers(definition, draft, readFormValues(base) ?? {}, theirs)
 
-    const fresh = reportFieldsOf(definition).filter(
-      (field) => !same(values[field.key], draft[field.key]),
-    )
-
     setBase(saved)
     setDraft(values)
-    // An input keeps what was typed into it: one with a new value is drawn afresh.
-    setDrawn((times) => ({
-      ...times,
-      ...Object.fromEntries(fresh.map((field) => [field.key, (times[field.key] ?? 0) + 1])),
-    }))
 
     if (clashes.length > 0) {
       setTold(clashes.map((clash) => clashText(clash, [])))
@@ -211,7 +201,7 @@ export function ReportFieldsForm({ report }: { readonly report: RecordState }) {
       >
         {fields.map((field) => (
           <FieldInput
-            key={`${field.key} ${String(drawn[field.key] ?? 0)}`}
+            key={field.key}
             field={field}
             value={draft[field.key] as FieldValue | undefined}
             circuit={null}

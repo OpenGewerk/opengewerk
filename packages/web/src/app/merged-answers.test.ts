@@ -140,6 +140,20 @@ describe('the answers of a protocol changed on two sides (#1366)', () => {
     })
   })
 
+  it('name the group of a block, which another group may have for the same circuit', () => {
+    const answers = (remark: string) => ({ circuits: [block('k-1', { remark })], tester: remark })
+
+    expect(
+      mergedAnswers(form, answers('hier'), answers('alt'), answers('dort')).clashes.map((each) => [
+        each.key,
+        each.group,
+      ]),
+    ).toEqual([
+      ['remark', 'circuits'],
+      ['tester', null],
+    ])
+  })
+
   it('leave what both changed as it is over there, where only the rest is wanted', () => {
     const { values, clashes } = mergedAnswers(
       form,

@@ -10,6 +10,8 @@ import type {
 
 /** An answer that was changed here and elsewhere, each time to something else. */
 export interface Clash {
+  /** The key of the group its block belongs to, null for an answer of the form itself. */
+  readonly group: string | null
   /** The block of a group it stands in, null for an answer of the form itself. */
   readonly block: GroupBlock | null
   /** Null where the form does not know the answer, whose key is then all there is to say. */
@@ -94,7 +96,7 @@ export function mergedAnswers(
       // Without the key as well, which the server takes for a free block.
       lists.some((blocks) => blocks.some((block) => typeof block.circuitId !== 'string'))
     ) {
-      clashes.push({ block: null, field, key, theirs: theirs[key] })
+      clashes.push({ group: null, block: null, field, key, theirs: theirs[key] })
 
       return { mine, theirs, before }[standing][key]
     }
@@ -126,6 +128,7 @@ export function mergedAnswers(
             there.values,
             (nested) => {
               clashes.push({
+                group: key,
                 block: there,
                 field: field.fields.find((each) => each.key === nested) ?? null,
                 key: nested,

@@ -355,7 +355,7 @@ function Sections({
     const section = sections[index] as FormSection
     const title = titles.get(section.key) ?? section.title
     const layout = layoutOf(section)
-    const key = `${section.key}-${String(protocol.generation)}`
+    const { key } = section
 
     if (layout === 'checks') {
       // Two lists of test points side by side, as "Besichtigen" and
@@ -756,7 +756,10 @@ function MeasurementsCard({
   readonly protocol: ProtocolDraft
 }) {
   const { editable, performedOn, photos } = protocol
-  const [open, setOpen] = useState<number | null>(null)
+  // By the circuit and not by its place: what comes in from elsewhere may put
+  // another one there.
+  const [open, setOpen] = useState<string | number | null>(null)
+  const nameOf = (block: GroupBlock, index: number) => block.circuitId ?? index
   const blocks = blocksOf(protocol.draft[field.key])
   const followed = field.repeat === 'circuits' ? circuitBlocks(blocks, protocol.circuits) : blocks
   const behind =
@@ -782,8 +785,8 @@ function MeasurementsCard({
           )
         }
       : null
-  const toggle = (index: number) => {
-    setOpen((current) => (current === index ? null : index))
+  const toggle = (block: string | number) => {
+    setOpen((current) => (current === block ? null : block))
   }
   const editor = (block: GroupBlock, index: number) => (
     <BlockEditor
@@ -812,9 +815,9 @@ function MeasurementsCard({
     return (
       <button
         type="button"
-        aria-expanded={open === index}
+        aria-expanded={open === nameOf(block, index)}
         onClick={() => {
-          toggle(index)
+          toggle(nameOf(block, index))
         }}
         className="cursor-pointer text-left text-inherit"
       >
@@ -868,7 +871,7 @@ function MeasurementsCard({
     key: block.circuitId ?? `free-${String(index)}`,
     title: opener(block, index),
     right: <Progress field={field} block={block} form={protocol.draft} performedOn={performedOn} />,
-    ...(open === index ? { form: editor(block, index) } : {}),
+    ...(open === nameOf(block, index) ? { form: editor(block, index) } : {}),
   }))
 
   return (
@@ -940,7 +943,7 @@ function MeasurementsCard({
             </tr>
           )
 
-          return open === index
+          return open === nameOf(block, index)
             ? [
                 row,
                 <tr key={`${key}-open`}>
@@ -979,10 +982,7 @@ function BlockEditor({
       <p className="text-[14px] font-semibold">{blockHeading(block, index)}</p>
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         {field.fields.map((nested) => (
-          <div
-            key={`${nested.key}-${String(protocol.generation)}`}
-            className={clsx(nested.kind === 'text' && 'sm:col-span-full')}
-          >
+          <div key={nested.key} className={clsx(nested.kind === 'text' && 'sm:col-span-full')}>
             {editable ? (
               <FieldInput
                 field={nested}
