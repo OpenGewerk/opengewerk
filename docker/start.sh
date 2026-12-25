@@ -516,6 +516,7 @@ say "$APPLICATION_NAME läuft. Im Browser: $address"
 # A key for the backups from before those made to hold against a quantum
 # computer keeps working, so the one who runs the instance hears of it here
 # (#1404). Read as the address above; without a key there is nothing to renew.
+# The two kinds of new ones are those backup.sh knows.
 if printenv BACKUP_AGE_RECIPIENT >/dev/null 2>&1; then
   recipient=$(printenv BACKUP_AGE_RECIPIENT)
 else
@@ -523,7 +524,7 @@ else
 fi
 
 case $recipient in
-'' | age1pq1*) ;;
+'' | age1pq1* | age1tagpq1*) ;;
 *)
   say 'Die Sicherungen gehen noch an einen Schlüssel aus einer früheren Fassung. Ein künftiger Quantencomputer könnte sie lesen. Ein neues Paar macht "age-keygen -pq", wie, steht in docker/.env.example bei BACKUP_AGE_RECIPIENT. Den alten privaten Schlüssel aufheben, solange es Sicherungen gibt, die ihn brauchen.'
   ;;

@@ -276,7 +276,8 @@ FAKE
 # same before it unpacks. AGE_SWAPS does it on the way in: age encrypts,
 # keeps what it wrote in AGE_KEPT, and then puts AGE_SWAPS in place of the
 # hidden file on the target, the way somebody who writes there could between
-# the writing of an archive and its record.
+# the writing of an archive and its record. AGE_FOR is a key age encrypts to
+# in place of the one it is given.
 cat > "$work/bin/age" <<FAKE
 #!/bin/sh
 if [ -n "\${SWAP_FROM:-}" ] && [ "\$1" = --decrypt ]; then
@@ -297,6 +298,9 @@ if [ -n "\${AGE_SWAPS:-}" ]; then
     mv "\$hidden.swap" "\$hidden"
   done
   exit 0
+fi
+if [ -n "\${AGE_FOR:-}" ]; then
+  exec $real_age --recipient "\$AGE_FOR"
 fi
 exec $real_age "\$@"
 FAKE
@@ -2046,6 +2050,15 @@ grep -q '^age: warning' "$work/out"
 grep -q '^Sicherung: classic-.*\.tar\.gz\.age$' "$work/out"
 grep -q '^pg_restore ' "$CALLS"
 check 'Schlüssel: ein Paar von vor age 1.4 verschlüsselt und öffnet Sicherungen weiter'
+
+# The other kind that holds against a quantum computer, whose private part lies
+# in a hardware token. Nothing here makes one, so age encrypts to the key of
+# this test and the record is what is looked at.
+taken env POSTGRES_DB=opengewerk BACKUP_KEEP=0 BACKUP_PREFIX=token BACKUP_AGE_RECIPIENT=age1tagpq1token \
+  AGE_FOR="$recipient" sh "$work/bin/backup.sh"
+grep -q '"encrypted": true' "$work/status/last.json"
+grep -q '"postQuantum": true' "$work/status/last.json"
+check 'Schlüssel: einer auf einem Hardware-Token gilt nicht als alter'
 
 # The checksum in the record is the one of the bytes this backup wrote, taken
 # on their way to the target, and never read back from there. Here the hidden

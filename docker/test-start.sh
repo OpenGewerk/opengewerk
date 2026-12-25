@@ -698,7 +698,7 @@ if names_older_key; then
   echo 'FEHLER: start.sh las den Schlüssel aus der .env statt aus der Umgebung'
   exit 1
 fi
-for key in '"age1pq1neu"' ''; do
+for key in '"age1pq1neu"' age1tagpq1neu ''; do
   backup_key "$key"
   starts_with_key A=1
   if names_older_key; then
