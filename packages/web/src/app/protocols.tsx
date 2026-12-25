@@ -1593,10 +1593,13 @@ export function useProtocolDraft(record: RecordState): ProtocolDraft {
    */
   function save({ leaving } = { leaving: false }): Promise<boolean> {
     const before = lastSave.current
-    const saving = write(leaving, before)
-    const next = saving.then(
-      (done) => (done ? { values: formValuesText(draft), performedOn } : before),
-      () => before,
+    const saving = write(leaving, before).catch(() => {
+      setTrouble('Auf diesem Gerät ließ sich das nicht speichern. Die Eingaben stehen noch da.')
+
+      return false
+    })
+    const next = saving.then((done) =>
+      done ? { values: formValuesText(draft), performedOn } : before,
     )
 
     lastSave.current = next

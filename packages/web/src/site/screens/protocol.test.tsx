@@ -1099,6 +1099,24 @@ describe('a test protocol on site (#79)', () => {
     })
   })
 
+  it('says so where the device could not keep it, and saves it the next time (#1366)', async () => {
+    const { client, save, kept } = await shared({ tester: 'Paul Prüfer' })
+
+    vi.spyOn(client, 'update').mockRejectedValueOnce(new Error('The disk of the device is full'))
+    fireEvent.change(screen.getByLabelText('Mängel'), { target: { value: 'Keine' } })
+    save()
+    expect(
+      await screen.findByText(
+        'Auf diesem Gerät ließ sich das nicht speichern. Die Eingaben stehen noch da.',
+      ),
+    ).toBeTruthy()
+
+    save()
+    await vi.waitFor(() => {
+      expect(kept()).toEqual({ tester: 'Paul Prüfer', defects: 'Keine' })
+    })
+  })
+
   it('signs for the day that stands in the protocol, so that the server never closes it with the one of the office (#1366)', async () => {
     const checks = [
       ...['basic_protection', 'protective_devices', 'conductors', 'identification'],

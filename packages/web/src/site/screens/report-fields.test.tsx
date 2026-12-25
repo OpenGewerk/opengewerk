@@ -19,7 +19,7 @@ import {
 } from '@tanstack/react-router'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { SyncClient } from '../../sync/client.js'
 import { SiteJobScreen } from './job.js'
@@ -83,8 +83,9 @@ async function mount(path: string) {
     }
   }
 
+  const store = await openLocalStore(`site-report-fields${String((counter += 1))}`)
   const client = await SyncClient.start({
-    store: await openLocalStore(`site-report-fields${String((counter += 1))}`),
+    store,
     transport: server,
     writer: server,
     deviceId: 'geraet-im-keller',
@@ -128,7 +129,7 @@ async function mount(path: string) {
     </QueryClientProvider>,
   )
 
-  return { client, router }
+  return { client, router, store }
 }
 
 /** Two strokes on the pad, as in the report tests. */
@@ -266,12 +267,13 @@ describe('the fields of a report on site (#78)', () => {
 
     server.put('documents', report)
 
-    const { client } = await mount('/auftraege/j-1/berichte/d-1')
+    const { client, store } = await mount('/auftraege/j-1/berichte/d-1')
 
     await screen.findByLabelText('Anfahrt in km')
 
     return {
       client,
+      store,
       user: userEvent.setup(),
       kept: () => readFormValues(client.get('documents', 'd-1')?.['fieldValues']),
       comesIn: async (theirs: Record<string, unknown>) => {
@@ -332,15 +334,85 @@ describe('the fields of a report on site (#78)', () => {
     })
   })
 
-  it('go on saying it of one field where another follows (#1369)', async () => {
+  /** A version of the fields with one for a remark. */
+  function withRemark() {
     const remark: ReportField = { kind: 'text', key: 'field_3', label: 'Bemerkung' }
 
     server.put('form_definitions', {
       id: 'fd-2',
       key: 'report',
       definitionVersion: 2,
-      definition: JSON.stringify(reportDefinition(2, [distance, remark])),
+      definition: JSON.stringify(reportDefinition(2, [weather, distance, remark])),
     })
+  }
+
+  const choose = (value: string) => {
+    fireEvent.change(screen.getByLabelText('Wetter'), { target: { value } })
+  }
+
+  it('leave to somebody else what came in while a choice was being saved (#1369)', async () => {
+    withRemark()
+
+    const { store, client, kept, comesIn } = await open({}, 2)
+    const queue = store.queue.bind(store)
+    let written: () => void = () => {}
+    const slow = new Promise<void>((resolve) => {
+      written = resolve
+    })
+
+    // The store of the device is busy, and meanwhile the office enters a remark.
+    vi.spyOn(store, 'queue').mockImplementationOnce(async (operation) => {
+      await slow
+
+      return queue(operation)
+    })
+    choose('Regen')
+    await comesIn({ field_3: 'Hund' })
+    server.offline = true
+    written()
+    await waitFor(() => {
+      expect(client.status().pending).toBe(1)
+    })
+
+    // And takes it back before this device is heard again.
+    server.offline = false
+    await comesIn({})
+    fireEvent.change(screen.getByLabelText('Anfahrt in km'), { target: { value: '25' } })
+    fireEvent.blur(screen.getByLabelText('Anfahrt in km'))
+    await waitFor(() => {
+      expect(kept()).toEqual({ field_1: 'Regen', field_2: 25_000 })
+    })
+    expect(field('Bemerkung')).toBe('')
+  })
+
+  it('go on from the last one that was saved where the device could not keep one (#1369)', async () => {
+    const { store, kept } = await open({})
+    const queue = store.queue.bind(store)
+
+    vi.spyOn(store, 'queue')
+      .mockImplementationOnce(queue)
+      .mockImplementationOnce(queue)
+      .mockImplementationOnce(() => Promise.reject(new Error('The disk of the device is full')))
+    choose('trocken')
+    choose('Regen')
+    choose('')
+    expect(
+      await screen.findByText(
+        'Auf diesem Gerät ließ sich das nicht speichern. Die Eingaben stehen noch da.',
+      ),
+    ).toBeTruthy()
+    expect(field('Wetter')).toBe('')
+
+    fireEvent.change(screen.getByLabelText('Anfahrt in km'), { target: { value: '25' } })
+    fireEvent.blur(screen.getByLabelText('Anfahrt in km'))
+    await waitFor(() => {
+      expect(kept()).toEqual({ field_2: 25_000 })
+    })
+    expect(field('Wetter')).toBe('')
+  })
+
+  it('go on saying it of one field where another follows (#1369)', async () => {
+    withRemark()
 
     const { user, comesIn } = await open({}, 2)
     const said = () => screen.getByText(/^Inzwischen war anders eingetragen/).textContent
@@ -369,10 +441,8 @@ describe('the fields of a report on site (#78)', () => {
     async (_, second) => {
       const { client, kept, comesIn } = await open({ field_2: 12_000 })
 
-      for (const value of ['trocken', second]) {
-        fireEvent.change(screen.getByLabelText('Wetter'), { target: { value } })
-      }
-
+      choose('trocken')
+      choose(second)
       await waitFor(() => {
         expect(server.operations()).toHaveLength(2)
       })

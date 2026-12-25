@@ -139,22 +139,24 @@ export function ReportFieldsForm({ report }: { readonly report: RecordState }) {
   const saved = formValuesText(theirs)
   const [draft, setDraft] = useState<FormValues>(theirs)
   const [base, setBase] = useState(saved)
-  // What is being saved here, with the answers that stood on the screen then.
-  const [own, setOwn] = useState<readonly { text: string; answers: FormValues }[]>([])
   // The save on its way, with the answers the next one goes on from.
   const lastSave = useRef<Promise<FormValues> | null>(null)
+  const [saving, setSaving] = useState(false)
+  // The answers the last save was made with, until the draft stands on them.
+  const [landed, setLanded] = useState<FormValues | null>(null)
   const [told, setTold] = useState<ReadonlyMap<string, string>>(new Map())
   const [trouble, setTrouble] = useState<string | null>(null)
 
   // The fields travel as one text. Saved the way they stood when the screen
   // opened, they would take back what somebody else entered since (#1369):
-  // that is taken up here, and what is being typed stays.
-  if (definition && base !== saved) {
-    // Saved here, nobody else entered it: only what was typed since is new.
-    const before = own.find(({ text }) => text === saved)?.answers ?? readFormValues(base) ?? {}
+  // that is taken up here, and what is being typed stays. Not while a save is
+  // on its way: nobody could tell any more what of it was typed here.
+  if (definition && !saving && (landed !== null || base !== saved)) {
+    const before = landed ?? readFormValues(base) ?? {}
     const { values, clashes } = mergedAnswers(definition, draft, before, theirs)
 
     setBase(saved)
+    setLanded(null)
     setDraft(values)
 
     if (clashes.length > 0) {
@@ -179,14 +181,25 @@ export function ReportFieldsForm({ report }: { readonly report: RecordState }) {
    * conflict with the person's own.
    */
   function save(answers: FormValues) {
-    const saving = write(answers, lastSave.current).catch(() => theirs)
+    const before = lastSave.current
 
-    lastSave.current = saving
-    void saving.then(() => {
-      if (lastSave.current === saving) {
+    if (before === null && formValuesText(answers) === saved) {
+      return
+    }
+
+    const next = write(answers, before).catch(() => {
+      setTrouble('Auf diesem Gerät ließ sich das nicht speichern. Die Eingaben stehen noch da.')
+
+      return before ?? theirs
+    })
+
+    lastSave.current = next
+    setSaving(true)
+    void next.then((stood) => {
+      if (lastSave.current === next) {
         lastSave.current = null
-        // Shown by now. The same answer coming in later is somebody else's.
-        setOwn([])
+        setSaving(false)
+        setLanded(stood)
       }
     })
   }
@@ -215,7 +228,6 @@ export function ReportFieldsForm({ report }: { readonly report: RecordState }) {
     }
 
     setTrouble(null)
-    setOwn((saves) => [...saves, { text, answers }])
 
     const result = await client.update(
       'documents',
