@@ -151,10 +151,13 @@ async function mount(path: string) {
 
 /** The answer to one entry, where it is not the entry. */
 let refusedWith: number | null = null
+/** What somebody else changed of the entry since. */
+let since: Record<string, unknown> = {}
 
 beforeEach(() => {
   server = new TestServer()
   refusedWith = null
+  since = {}
   posted.length = 0
   roles = ['office']
 
@@ -195,7 +198,11 @@ beforeEach(() => {
         return answer(refusedWith, { message: 'Nein.' })
       }
 
-      return answer(200, programmes[0])
+      if (init?.method === 'PATCH') {
+        since = JSON.parse(String(init.body)) as Record<string, unknown>
+      }
+
+      return answer(200, { ...programmes[0], ...since })
     }
 
     if (path.endsWith('/grid-operator')) {
@@ -425,6 +432,44 @@ describe('one entry that is read anew (#1365)', () => {
     refusedWith = status
     await mount('/foerderprogramme/f-1')
     expect(await screen.findByText(words)).toBeTruthy()
+  })
+
+  it('shows what somebody else changed once it is read again, and keeps what is typed', async () => {
+    const { queries } = await mount('/foerderprogramme/f-1')
+    const sponsor = () => screen.getByLabelText<HTMLInputElement>('Fördergeber')
+
+    await screen.findByLabelText(/^Name/)
+    refusedWith = 503
+    await act(() => queries.invalidateQueries())
+    await userEvent.type(sponsor(), ' Nord')
+
+    const typed = sponsor().value
+
+    refusedWith = null
+    since = { name: 'Speicherbonus 2027', sponsor: 'Land' }
+    await userEvent.click(await screen.findByRole('button', { name: 'Noch einmal laden' }))
+    await vi.waitFor(() => {
+      expect(nameField().value).toBe('Speicherbonus 2027')
+    })
+    expect(sponsor().value).toBe(typed)
+  })
+
+  it('shows after a save what was kept', async () => {
+    await mount('/foerderprogramme/f-1')
+    await screen.findByLabelText(/^Name/)
+
+    const page = screen.getByLabelText<HTMLInputElement>(/^Seite im Internet/)
+
+    // Who may write is known a moment after the entry.
+    await vi.waitFor(() => {
+      expect(page.readOnly).toBe(false)
+    })
+    await userEvent.clear(page)
+    await userEvent.type(page, 'foerderung.example')
+    await userEvent.click(screen.getByRole('button', { name: 'Speichern' }))
+    await vi.waitFor(() => {
+      expect(page.value).toBe('https://foerderung.example')
+    })
   })
 
   it('keeps what is typed without a connection and where reading it anew failed', async () => {

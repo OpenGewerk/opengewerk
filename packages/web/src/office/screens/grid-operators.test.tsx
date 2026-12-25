@@ -166,10 +166,13 @@ async function mount(path: string) {
 
 /** The answer to one entry, where it is not the entry. */
 let refusedWith: number | null = null
+/** What somebody else changed of the entry since. */
+let since: Record<string, unknown> = {}
 
 beforeEach(() => {
   server = new TestServer()
   refusedWith = null
+  since = {}
   posted.length = 0
 
   vi.stubGlobal('fetch', (path: string, init?: RequestInit) => {
@@ -209,7 +212,11 @@ beforeEach(() => {
         return answer(refusedWith, { message: 'Nein.' })
       }
 
-      return answer(200, { ...operators[0], named: [] })
+      if (init?.method === 'PATCH') {
+        since = JSON.parse(String(init.body)) as Record<string, unknown>
+      }
+
+      return answer(200, { ...operators[0], ...since, named: [] })
     }
 
     if (path === '/installations/i-1/grid-operator') {
@@ -403,6 +410,44 @@ describe('one entry that is read anew (#1365)', () => {
     refusedWith = status
     await mount('/netzbetreiber/g-1')
     expect(await screen.findByText(words)).toBeTruthy()
+  })
+
+  it('shows what somebody else changed once it is read again, and keeps what is typed', async () => {
+    const { queries } = await mount('/netzbetreiber/g-1')
+    const portal = () => screen.getByLabelText<HTMLInputElement>(/portal/i)
+
+    await screen.findByDisplayValue(operators[0]?.name ?? '')
+    refusedWith = 503
+    await act(() => queries.invalidateQueries())
+    await userEvent.type(portal(), '/neu')
+
+    const typed = portal().value
+
+    refusedWith = null
+    since = { name: 'Netze Nord', portalUrl: 'https://nord.example' }
+    await userEvent.click(await screen.findByRole('button', { name: 'Noch einmal laden' }))
+    await vi.waitFor(() => {
+      expect(nameField().value).toBe('Netze Nord')
+    })
+    expect(portal().value).toBe(typed)
+  })
+
+  it('shows after a save what was kept', async () => {
+    await mount('/netzbetreiber/g-1')
+    await screen.findByDisplayValue(operators[0]?.name ?? '')
+
+    const portal = screen.getByLabelText<HTMLInputElement>(/portal/i)
+
+    // Who may write is known a moment after the entry.
+    await vi.waitFor(() => {
+      expect(portal.readOnly).toBe(false)
+    })
+    await userEvent.clear(portal)
+    await userEvent.type(portal, 'netz.example')
+    await userEvent.click(screen.getByRole('button', { name: 'Speichern' }))
+    await vi.waitFor(() => {
+      expect(portal.value).toBe('https://netz.example')
+    })
   })
 
   it('keeps what is typed without a connection and where reading it anew failed', async () => {

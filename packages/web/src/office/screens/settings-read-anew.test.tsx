@@ -354,7 +354,7 @@ describe('a page of the settings left open over midnight', () => {
     return open(Screen)
   }
   const midnight = () => {
-    vi.setSystemTime(new Date('2026-09-23T06:00:00Z'))
+    vi.setSystemTime(new Date('2026-09-23T10:00:00Z'))
   }
   const sentFrom = async () => {
     await waitFor(() => {

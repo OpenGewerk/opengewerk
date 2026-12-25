@@ -109,7 +109,7 @@ describe('the settings of the surcharges (#293)', () => {
   })
 
   it('apply from the day they are saved on, not from the one the page was opened on (#1378)', async () => {
-    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-22T21:00:00Z') })
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-22T10:00:00Z') })
     mount('owner')
 
     const weekend = (await screen.findByRole('heading', { name: 'Wochenende' })).closest(
@@ -118,7 +118,7 @@ describe('the settings of the surcharges (#293)', () => {
 
     await userEvent.type(within(weekend).getByLabelText('Betrag in €'), '60')
     // The next morning, with nothing touched in between.
-    vi.setSystemTime(new Date('2026-12-23T06:00:00Z'))
+    vi.setSystemTime(new Date('2026-12-23T10:00:00Z'))
     await userEvent.click(within(weekend).getByRole('button', { name: 'Speichern' }))
 
     expect(await within(weekend).findByText('Gespeichert, gilt ab dem 23.12.2026.')).toBeTruthy()

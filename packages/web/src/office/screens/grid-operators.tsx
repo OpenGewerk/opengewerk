@@ -25,6 +25,7 @@ import { CalendarClock, Check, Trash2, UtilityPole } from 'lucide-react'
 import { useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
 
+import { useFollowingDraft } from '../../app/following-draft.js'
 import { useMay } from '../../app/queries.js'
 import {
   createGridOperator,
@@ -319,7 +320,7 @@ function GridOperatorForm({
   const { online } = useSyncStatus()
   const navigate = useNavigate()
   const queries = useQueryClient()
-  const [draft, setDraft] = useState<Draft>(() => draftOf(entry))
+  const [draft, setDraft] = useFollowingDraft(draftOf(entry))
   const [problems, setProblems] = useState<Readonly<Record<string, string>>>({})
   const [working, setWorking] = useState(false)
   const [trouble, setTrouble] = useState<string | null>(null)
@@ -351,6 +352,8 @@ function GridOperatorForm({
         ? await updateGridOperator(entry.id, values)
         : await createGridOperator(values)
 
+      // As it was kept, unless somebody typed on meanwhile.
+      setDraft((current) => (current === draft ? draftOf(saved) : current))
       await queries.invalidateQueries({ queryKey: ['grid-operators'] })
       await queries.invalidateQueries({ queryKey: ['grid-operator', saved.id] })
 
