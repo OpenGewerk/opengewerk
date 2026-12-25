@@ -1207,12 +1207,12 @@ async function closeOrphans(
 
 /**
  * One pass of the job below: the sessions, and with them the passkeys whose end
- * did not reach the log of a tenant (opengewerk#1377). Before the sessions the
- * stretches with a note of when they ended and why, which would go with the
- * orphans otherwise. Of the passkeys first those with a note of who deleted
- * them, then those a tenant still has on record although they are gone, under
- * the reason of a passkey removed, since who it was, and how, is not known any
- * more.
+ * did not reach the log of a tenant (opengewerk#1377). First the stretches with
+ * a note of when they ended and why; the sweep of the sessions leaves those it
+ * could not close to that note (`notLeftToANote`). Of the passkeys first those
+ * with a note of who deleted them, then those a tenant still has on record
+ * although they are gone, under the reason of a passkey removed, since who it
+ * was, and how, is not known any more.
  */
 export async function sweepSignIns(database: Database): Promise<void> {
   await eachInTurn([
