@@ -3,6 +3,7 @@ import { sql } from 'drizzle-orm'
 
 import { databaseCode } from '../api/database-errors.js'
 import type { TenantTransaction } from '../database/database.js'
+import { TimeUp } from '../database/time-left.js'
 
 /**
  * How long a person waits for the log of a tenant, in milliseconds. Whoever
@@ -11,25 +12,25 @@ import type { TenantTransaction } from '../database/database.js'
  */
 export const longestWait = 5_000
 
-/** lock_not_available: a lock was waited for as long as the transaction may. */
-const waitedTooLong = '55P03'
+/**
+ * lock_not_available and query_canceled: a lock was waited for as long as the
+ * transaction may, or a statement took as long as it may.
+ */
+const ranOut = new Set(['55P03', '57014'])
 
 /**
  * From here on the transaction waits no longer than `longestWait` for a lock:
  * for one that holds what others need while it waits for the log of a tenant.
- * What it did until then goes back with it. The limit holds for each lock; with
- * `until`, asked before every statement that may wait, for all of them.
+ * What it did until then goes back with it. The limit holds for each lock; one
+ * for all of them together is `holdToTimeLeft`.
  */
-export async function boundWaits(tx: TenantTransaction, until?: number): Promise<void> {
-  // Never zero, which would be no limit at all.
-  const left = until === undefined ? longestWait : Math.max(1, Math.ceil(until - Date.now()))
-
-  await tx.execute(sql`select set_config('lock_timeout', ${String(left)}, true)`)
+export async function boundWaits(tx: TenantTransaction): Promise<void> {
+  await tx.execute(sql`select set_config('lock_timeout', ${String(longestWait)}, true)`)
 }
 
 /** Says so to whoever asked where such a transaction gave up, and passes on the rest. */
 export function sayBusy(error: unknown): never {
-  if (databaseCode(error) === waitedTooLong) {
+  if (error instanceof TimeUp || ranOut.has(databaseCode(error) ?? '')) {
     throw new ServiceUnavailableException(
       'Hier wird gerade etwas Größeres gespeichert. Geändert ist nichts, bitte gleich noch einmal versuchen.',
     )

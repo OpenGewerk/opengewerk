@@ -322,9 +322,10 @@ export async function finishRemovals(database: Database): Promise<void> {
  * fails is made up for by that note, by the same request again or the hourly
  * pass (`finishRemovals`). A removal that broke off in a version before left
  * none: the same request again closes the tenants still holding the passkey as
- * present and ends the other sessions, those from before the passkey went where
- * the pass closed the tenants first. Once there is nothing left of either, the
- * answer is "not there".
+ * present and ends the other sessions. Where the pass closed the tenants first,
+ * it ends those from before that pass: when the key itself went nobody knows any
+ * more, and a session from in between may be from before it. Once there is
+ * nothing left of either, the answer is "not there".
  *
  * Every other session of the account ends with the key, in the same
  * transaction: one of them may have been opened with it, and nothing on a
@@ -424,7 +425,10 @@ export async function removePasskey(
   return left ? { id: passkeyId } : null
 }
 
-/** Since when the tenants have a passkey of the account as removed, or null for none that does. */
+/**
+ * Since when the tenants have a passkey of the account as removed, or null for
+ * none that does. For one the pass found, that is when it came by.
+ */
 async function goneSince(
   database: Database,
   userId: string,

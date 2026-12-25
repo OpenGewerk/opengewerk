@@ -510,6 +510,8 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   selben Zug alle anderen Geräte ab.
   Kommt das Löschen im Änderungsprotokoll eines Betriebs nicht an, holt es der stündliche Lauf über die Sitzungen nach,
   mit dem Namen dessen, der gelöscht hat. Die Seite meldet dann nicht mehr, der Passkey ließe sich nicht löschen.
+  Auf der Baustelle versucht es ein Gerät nach zehn Sekunden selbst noch einmal, wenn der Server bei seiner Anmeldung
+  belegt war, und ein zweiter Tab holt die Sitzung nicht mehr in den Betrieb zurück, den sie verlassen hat.
 - Wer unter „Eingangsrechnungen“ mehrere E-Rechnungen auf einmal aufnimmt und dabei den Betrieb wechselt, nimmt die
   übrigen nicht mehr in den neuen Betrieb auf (#1380). Sie lagen dort sonst für dessen Leute sichtbar, und im richtigen
   Betrieb fehlten sie. Eine veröffentlichte Fassung war nicht betroffen.

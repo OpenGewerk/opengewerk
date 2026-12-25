@@ -1464,6 +1464,9 @@ describe('the passkeys of an account', () => {
       http().delete(`/auth/passkeys/${id}`).set('cookie', cookies).set('origin', origin)
 
     await admin.query('delete from auth_passkeys where id = $1', [id])
+
+    const between = await signIn(worker.email)
+
     expect(await aPass()).toEqual([])
     expect(await removalOf(id)).toHaveLength(2)
 
@@ -1479,6 +1482,8 @@ describe('the passkeys of an account', () => {
 
     await again().expect(200)
     await http().get('/auth/passkeys').set('cookie', before).expect(401)
+    // When the key went is not known, only when the pass came by.
+    await http().get('/auth/passkeys').set('cookie', between).expect(401)
     // Signed in without the passkey, which was gone by then.
     await http().get('/auth/passkeys').set('cookie', after).expect(200)
     await again().expect(404)
@@ -2013,31 +2018,81 @@ describe('taking a second factor away', () => {
     expect(await onRecord(userId)).toEqual({ tenants: 1, removed: 0 })
   }, 20_000)
 
-  it('gives up after those seconds however many logs it waits for', async () => {
-    const userId = await atWorkInBoth('zwei-protokolle@example.de', north.id)
-    const [first, second] = [north.id, south.id].sort()
-    const busyFor = async (tenantId: string | undefined, milliseconds: number) => {
-      const holding = await admin.connect()
+  /** Takes the lock of this query, and gives it back after so many milliseconds. */
+  async function busyFor(
+    milliseconds: number,
+    query: string,
+    values: unknown[],
+  ): Promise<{ readonly free: Promise<void> }> {
+    const holding = await admin.connect()
 
-      await holding.query('begin')
-      await holding.query('select 1 from audit_chains where tenant_id = $1 for update', [tenantId])
+    await holding.query('begin')
+    await holding.query(query, values)
 
-      return new Promise((resolve) => setTimeout(resolve, milliseconds)).then(async () => {
+    return {
+      free: new Promise((resolve) => setTimeout(resolve, milliseconds)).then(async () => {
         await holding.query('rollback')
         holding.release()
-      })
+      }),
     }
-    const asked = Date.now()
-    // Each of them free in time, the two together not.
-    const logs = Promise.all([busyFor(first, 3_000), busyFor(second, 7_000)])
+  }
 
-    await expect(removeSecondFactor(instance.database, userId)).rejects.toThrow(
-      'Geändert ist nichts',
+  /** Each of them is free in time, the two together are not. */
+  async function givesUpOn(
+    userId: string,
+    passkeys: number,
+    query: string,
+    [first, second]: readonly unknown[][],
+  ): Promise<void> {
+    const held = [
+      await busyFor(3_000, query, first ?? []),
+      await busyFor(7_000, query, second ?? []),
+    ]
+    const asked = Date.now()
+
+    try {
+      await expect(removeSecondFactor(instance.database, userId)).rejects.toThrow(
+        'Geändert ist nichts',
+      )
+      expect(Date.now() - asked).toBeLessThan(6_000)
+    } finally {
+      await Promise.all(held.map(({ free }) => free))
+    }
+
+    expect(await passkeyRows(userId)).toHaveLength(passkeys)
+    expect(await onRecord(userId)).toEqual({ tenants: 2 * passkeys, removed: 0 })
+  }
+
+  it('gives up after those seconds however many logs it waits for', async () => {
+    const userId = await atWorkInBoth('zwei-protokolle@example.de', north.id)
+
+    await givesUpOn(
+      userId,
+      1,
+      'select 1 from audit_chains where tenant_id = $1 for update',
+      [north.id, south.id].sort().map((tenantId) => [tenantId]),
     )
-    expect(Date.now() - asked).toBeLessThan(6_500)
-    await logs
-    expect(await passkeyRows(userId)).toHaveLength(1)
-    expect(await onRecord(userId)).toEqual({ tenants: 2, removed: 0 })
+  }, 20_000)
+
+  it('gives up after those seconds also where one statement waits more than once', async () => {
+    const email = 'zwei-zeilen@example.de'
+    const userId = await atWorkInBoth(email, north.id)
+
+    await addPasskey(email, 'Schlüsselbund')
+
+    // In the tenant whose turn is first, in the order they were written.
+    const { rows } = await admin.query<{ id: string }>(
+      `select id from member_passkeys where user_id = $1 and tenant_id = $2
+        order by created_at`,
+      [userId, [north.id, south.id].sort()[0]],
+    )
+
+    await givesUpOn(
+      userId,
+      2,
+      'select 1 from member_passkeys where id = $1 for update',
+      rows.map((row) => [row.id]),
+    )
   }, 20_000)
 
   it('is answered within seconds although the stretches of work cannot be closed', async () => {

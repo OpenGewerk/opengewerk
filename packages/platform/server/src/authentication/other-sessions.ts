@@ -39,10 +39,10 @@ export async function endOtherSessions(
 }
 
 /**
- * Ends the sessions a factor that went at `gone` may have opened, where whoever
- * took it away stopped before they did, and says whether there were any. What
- * was signed in after that stays, and so does everything where nothing is
- * left: asked again for a factor long gone, it changes nothing.
+ * Ends the sessions a factor may have opened that went at `gone` or before,
+ * where whoever took it away stopped before they did, and says whether there
+ * were any. What was signed in after `gone` stays, and so does everything where
+ * nothing is left: asked again for a factor long gone, it changes nothing.
  */
 export async function endSessionsFromBefore(
   database: Database,

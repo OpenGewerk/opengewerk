@@ -1,6 +1,7 @@
 import { and, eq, isNull, sql } from 'drizzle-orm'
 
 import type { Database, TenantTransaction } from '../database/database.js'
+import { holdToTimeLeft } from '../database/time-left.js'
 import {
   authPasskeys,
   authSessions,
@@ -12,7 +13,7 @@ import {
 import { endStretchesOfRevoked, revokeCredentials } from './credentials.js'
 import type { SecondFactorChange } from './notices.js'
 import { tenantsIn, tenantsOf } from './passkeys.js'
-import { boundWaits, longestWait, sayBusy, waitAtMost } from './wait-at-most.js'
+import { longestWait, sayBusy, waitAtMost } from './wait-at-most.js'
 
 /**
  * A second factor guards the second factor (N6 of the security audit).
@@ -174,11 +175,11 @@ export async function removeSecondFactor(
         // and a new password needs both: logs that are busy for minutes do not
         // keep somebody from shutting out who has the old one. For all of them
         // together, however many there are.
-        const until = Date.now() + longestWait
+        const until = new Date(Date.now() + longestWait)
 
         for (const tenantId of tenants) {
           await enter(tenantId, actor)
-          await boundWaits(tx, until)
+          await holdToTimeLeft(tx, until)
           // The passkeys before the entry for the reset: whoever renames one holds
           // its row and then waits for the log, which the entry takes. Both at the
           // moment the credentials went and not when the transaction began: a
@@ -193,7 +194,7 @@ export async function removeSecondFactor(
                 isNull(memberPasskeys.removedAt),
               ),
             )
-          await boundWaits(tx, until)
+          await holdToTimeLeft(tx, until)
           await tx.insert(secondFactorChanges).values({ tenantId, userId, changedAt: ended.at })
         }
 
