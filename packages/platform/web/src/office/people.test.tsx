@@ -430,6 +430,26 @@ describe('the certificate of a qualification', () => {
     expect(calls.filter((call) => call.method === 'PUT')).toHaveLength(1)
   })
 
+  it('is replaced together with its name, also by a file of the same name', async () => {
+    render(inQueries(<PersonScreen {...screenProps} personId="anna" mayWrite />))
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Führerschein ändern' }))
+
+    const dialog = screen.getByRole('dialog')
+
+    await userEvent.upload(
+      within(dialog).getByLabelText('Datei des Nachweises'),
+      new File([bytes], 'fuehrerschein.pdf', { type: 'application/pdf' }),
+    )
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Speichern' }))
+
+    await waitFor(() => {
+      expect(sent('PATCH', '/people/anna/qualifications/q-licence')).toEqual([
+        { certificateSha256: hash, certificateName: 'fuehrerschein.pdf' },
+      ])
+    })
+  })
+
   it('is taken off without the qualification, and sends that it names none', async () => {
     render(inQueries(<PersonScreen {...screenProps} personId="anna" mayWrite />))
 

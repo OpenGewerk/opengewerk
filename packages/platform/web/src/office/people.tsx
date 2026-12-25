@@ -1232,11 +1232,13 @@ function QualificationDialog({
             ? { certificateSha256: null, certificateName: null }
             : {}
 
-      const changed = changedSince(qualification ?? {}, { ...fields, ...certificate })
+      // The file goes out with its name, also where that is the one before:
+      // somebody else may have put another file with its own name there since.
+      const changed = { ...changedSince(qualification ?? {}, fields), ...certificate }
 
       if (qualification === null) {
         await addQualification(file.id, { ...fields, ...certificate })
-      } else if (changed !== null) {
+      } else if (Object.keys(changed).length > 0) {
         await changeQualification(file.id, qualification.id, changed)
       }
 

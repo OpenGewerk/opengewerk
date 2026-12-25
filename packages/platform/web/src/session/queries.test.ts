@@ -213,11 +213,6 @@ describe('the answers of a page when another account signs in on it', () => {
   })
 })
 
-/**
- * The account a page works for (opengewerk#882) is asked again when the
- * server says another one is signed in on the browser; which one the page
- * names is the gate's (`boot.test.tsx`).
- */
 describe('an answer the server refuses later', () => {
   /** What the cache holds for a screen after the answers that came one after the other. */
   async function heldAfter(key: string, ...errors: unknown[]) {
@@ -263,6 +258,11 @@ describe('an answer the server refuses later', () => {
   })
 })
 
+/**
+ * The account a page works for (opengewerk#882) is asked again when the
+ * server says another one is signed in on the browser; which one the page
+ * names is the gate's (`boot.test.tsx`).
+ */
 describe('the account a page works for', () => {
   const someone = (userId: string) => ({
     userId,
