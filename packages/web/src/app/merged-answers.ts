@@ -14,7 +14,10 @@ export interface Clash {
   readonly group: string | null
   /** The block of a group it stands in, null for an answer of the form itself. */
   readonly block: GroupBlock | null
-  /** Null where the form does not know the answer, whose key is then all there is to say. */
+  /**
+   * Null where the form does not know the answer, whose key is then all there
+   * is to say. The group itself with a block: what hangs on its circuit.
+   */
   readonly field: FormField | null
   readonly key: string
   /** What stands there by now, saved elsewhere. */
@@ -74,8 +77,9 @@ const blocksIn = (value: FormValue | undefined): readonly GroupBlock[] =>
  * Where both sides changed the same answer, the one from here stands, or with
  * `standing` theirs or the one from before, and is named in `clashes`; whoever
  * saves decides about it.
- * A block is the same one where it is about the same circuit. Free blocks have
- * nothing to tell them by, and a group of them counts as one answer.
+ * A block is the same one where it is about the same circuit, and what hangs on
+ * that circuit counts as one answer: the limits are worked out from it. Free
+ * blocks have nothing to tell them by, and a group of them counts as one answer.
  */
 export function mergedAnswers(
   definition: FormDefinition,
@@ -118,10 +122,33 @@ export function mergedAnswers(
         return left === undefined || (earlier && same(left.values, earlier.values)) ? [] : [left]
       }
 
+      // It comes from the chart, and both sides may have taken it over anew,
+      // each while the chart said something else.
+      const circuitOnBoth = () => {
+        clashes.push({
+          group: key,
+          block: there,
+          field,
+          key: 'circuit',
+          theirs: [{ ...there, values: {} }],
+        })
+
+        return {
+          mine: here.circuit,
+          theirs: there.circuit,
+          before: earlier?.circuit ?? null,
+        }[standing]
+      }
+
       return [
         {
-          // What hangs on the circuit comes from its chart, not from somebody's hand.
-          ...(same(here.circuit, earlier?.circuit) ? there : here),
+          ...there,
+          circuit:
+            same(here.circuit, earlier?.circuit) || same(here.circuit, there.circuit)
+              ? there.circuit
+              : same(there.circuit, earlier?.circuit)
+                ? here.circuit
+                : circuitOnBoth(),
           values: together<FieldValue>(
             here.values,
             earlier?.values ?? {},

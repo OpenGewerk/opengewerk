@@ -589,8 +589,9 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   Warum: Hatte das Büro sie inzwischen geändert, stand nach dem Speichern auf der Baustelle wieder das Alte da.
 - Arbeiten Büro und Baustelle zugleich an einem Prüfprotokoll, bleiben jetzt die Antworten beider Seiten stehen, auch
   innerhalb eines Stromkreises (#1366). Haben beide dieselbe Antwort geändert, nennt „Speichern“ die andere und speichert
-  erst beim zweiten Mal. Wird das Protokoll auf der Baustelle stattdessen verlassen, entsteht darüber ein Konflikt, in dem
-  beide Fassungen stehen, und alles andere geht wie sonst hinaus.
+  erst beim zweiten Mal; das gilt auch für die Daten eines Stromkreises, die beide aus dem Verzeichnis neu übernommen
+  haben. Wird das Protokoll auf der Baustelle stattdessen verlassen, entsteht darüber ein Konflikt, in dem beide
+  Fassungen stehen, und alles andere geht wie sonst hinaus.
   Warum: Alle Antworten reisen als ein Feld, und wer zuletzt speicherte, nahm die des anderen ohne ein Wort weg.
 - Wartet eine Änderung auf dem Gerät noch auf die Übertragung, gilt für die nächste am selben Datensatz derselbe
   Ausgangsstand (#1366). Warum: Kam dazwischen der Stand eines anderen auf das Gerät, nahm der Server die zweite

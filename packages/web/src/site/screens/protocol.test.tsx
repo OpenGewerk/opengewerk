@@ -681,9 +681,19 @@ describe('a test protocol on site (#79)', () => {
       'Auf diesem Gerät ließ sich das nicht speichern. Die Eingaben stehen noch da.',
     )
     expect(screen.getByText('Messen, Stromkreis 1 von 2')).toBeTruthy()
+    expect(screen.getByLabelText<HTMLInputElement>('Isolationswiderstand Riso in MΩ').value).toBe(
+      '550',
+    )
 
     await user.click(screen.getByRole('button', { name: 'Weiter zu F2' }))
     expect(await screen.findByText('Messen, Stromkreis 2 von 2')).toBeTruthy()
+
+    const [record] = client.list('form_records')
+    const answers = readFormValues(record?.['values']) ?? {}
+
+    expect((answers['circuits'] as readonly GroupBlock[])[0]?.values).toEqual({
+      insulation_resistance: 550_000,
+    })
   })
 
   it('keeps a value that is no figure yet, and says what the office entered there', async () => {

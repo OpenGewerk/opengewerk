@@ -992,6 +992,10 @@ export function clashText(
   { block, field, key, theirs }: Clash,
   photos: readonly PhotoOption[],
 ): string {
+  if (block !== null && field?.kind === 'group') {
+    return `${blockNoun(field.repeat)} ${circuitText(block)}`
+  }
+
   const label = [block === null ? null : blockHeading(block, 0), field?.label ?? key]
     .filter(Boolean)
     .join(', ')
@@ -1103,6 +1107,12 @@ export function blockHeading(block: GroupBlock, index: number): string {
     ? [block.circuit.designation, block.circuit.consumer].filter(Boolean).join(' ')
     : `Block ${String(index + 1)}`
 }
+
+/** What a block took over from the circuit chart, in one line. */
+export const circuitText = (block: GroupBlock | undefined): string =>
+  block?.circuit
+    ? [blockHeading(block, 0), circuitProtection(block.circuit)].filter(Boolean).join(', ')
+    : 'nicht angegeben'
 
 /** How many fields of a block are filled in. */
 export function filledIn(field: GroupField, block: GroupBlock): number {

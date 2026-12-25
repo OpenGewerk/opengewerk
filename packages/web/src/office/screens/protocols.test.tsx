@@ -763,6 +763,53 @@ describe('a test protocol in the office (#79)', () => {
     })
   })
 
+  it('says what the circuit is protected by over there, where both took it over anew (#1366)', async () => {
+    const user = userEvent.setup()
+    const block = (amperes: number) => ({
+      circuitId: 'k-1',
+      circuit: { ...kitchen, ratedCurrentMilli: amperes * 1000 },
+      values: {},
+    })
+    const values = (amperes: number) =>
+      JSON.stringify({ tester: 'Paul Prüfer', circuits: [block(amperes)] })
+    const draft = {
+      id: 'p-6',
+      definitionKey: 'vde-0100-600',
+      definitionVersion: 1,
+      installationId: 'i-1',
+      jobId: null,
+      performedOn: '2026-09-25',
+      status: 'draft',
+      values: values(10),
+    }
+    const kept = () => {
+      const stands = readFormValues(server.row('form_records', 'p-6')?.['values'])
+
+      return (stands?.['circuits'] as readonly { circuit: object }[])[0]?.circuit
+    }
+
+    server.put('form_records', draft)
+
+    const { client } = await mount('/pruefprotokolle/p-6')
+
+    // By the chart of this device it is 16 A.
+    await user.click(await screen.findByRole('button', { name: 'Stromkreise übernehmen' }))
+    server.put('form_records', { ...draft, version: 2, values: values(6) })
+    await act(() => client.synchronise())
+    await user.click(screen.getByRole('button', { name: 'Speichern' }))
+    expect(
+      await screen.findByText(
+        /Gespeichert ist bisher: Stromkreis F1 Steckdosen Küche, B 6 A, 30 mA$/,
+      ),
+    ).toBeTruthy()
+    expect(server.operations()).toEqual([])
+
+    await user.click(screen.getByRole('button', { name: 'Speichern' }))
+    await waitFor(() => {
+      expect(kept()).toEqual(kitchen)
+    })
+  })
+
   it('is saved as put together over what stood there, whatever comes in as somebody saves', async () => {
     const values = (more: object = {}) => JSON.stringify({ tester: 'Paul Prüfer', ...more })
 
