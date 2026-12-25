@@ -2225,39 +2225,51 @@ describe('choosing a tenant that cannot take the start of the work down', () => 
     }
   }
 
-  const holdingSession = 'select 1 from auth_sessions where id = $1 for update'
+  const holding = {
+    'the session': 'select 1 from auth_sessions where id = $1 for update',
+    'the tenant': 'select 1 from tenants where id = $1 for update',
+    'the log': 'select 1 from audit_chains where tenant_id = $1 for update',
+  }
 
   /** Five seconds for all it waits for, not for each (CodeRabbit on #1396). */
-  it('gives up after those seconds, whether the session is busy or the log after it', async () => {
-    const waitsForTheSession = await signedInAnew(member.email)
-    const waitsForBoth = await signedInAnew(member.email)
-    const held = [
-      await busyFor(7_000, holdingSession, [waitsForTheSession.id]),
-      await busyFor(3_000, holdingSession, [waitsForBoth.id]),
-      await busyFor(7_000, 'select 1 from audit_chains where tenant_id = $1 for update', [
-        north.id,
-      ]),
-    ]
+  it.each([
+    { first: 'the session', next: 'the log' },
+    { first: 'the session', next: 'the tenant' },
+    { first: 'the tenant', next: 'the log' },
+  ] as const)(
+    'gives up after those seconds with $first busy, and $next after it',
+    async (way) => {
+      const waitsForTheSession = await signedInAnew(member.email)
+      const waitsForBoth = await signedInAnew(member.email)
+      const held = [
+        await busyFor(7_000, holding['the session'], [waitsForTheSession.id]),
+        await busyFor(3_000, holding[way.first], [
+          way.first === 'the session' ? waitsForBoth.id : north.id,
+        ]),
+        await busyFor(7_000, holding[way.next], [north.id]),
+      ]
 
-    try {
-      const asked = Date.now()
+      try {
+        const asked = Date.now()
 
-      await Promise.all(
-        [waitsForTheSession, waitsForBoth].map(async ({ cookies }) => {
-          await choose(cookies, north.id).expect(503)
+        await Promise.all(
+          [waitsForTheSession, waitsForBoth].map(async ({ cookies }) => {
+            await choose(cookies, north.id).expect(503)
 
-          expect(Date.now() - asked).toBeLessThan(6_000)
-        }),
-      )
-    } finally {
-      await Promise.all(held.map(({ free }) => free))
-    }
+            expect(Date.now() - asked).toBeLessThan(6_000)
+          }),
+        )
+      } finally {
+        await Promise.all(held.map(({ free }) => free))
+      }
 
-    for (const { id } of [waitsForTheSession, waitsForBoth]) {
-      expect(await chosenBy(id)).toBeNull()
-      expect(await stretches(id)).toEqual([])
-    }
-  }, 20_000)
+      for (const { id } of [waitsForTheSession, waitsForBoth]) {
+        expect(await chosenBy(id)).toBeNull()
+        expect(await stretches(id)).toEqual([])
+      }
+    },
+    20_000,
+  )
 
   /** None of them takes that long by itself (CodeRabbit). */
   it.each([
@@ -2316,7 +2328,7 @@ describe('choosing a tenant that cannot take the start of the work down', () => 
     await choose(cookies, north.id).expect(201)
     await whileHeld(admin, 'update', 'tenant_sessions', async (release) => {
       // Of the same five seconds, those it waits for the session first.
-      const { free } = await busyFor(3_000, holdingSession, [id])
+      const { free } = await busyFor(3_000, holding['the session'], [id])
       const asked = Date.now()
 
       await choose(cookies, south.id).expect(201)

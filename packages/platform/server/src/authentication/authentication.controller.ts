@@ -264,7 +264,10 @@ export class AuthenticationController {
 
           // The row decides at the moment it is written, as when a session is
           // renewed (opengewerk#1029): a session that ran out while the request
-          // was on its way is not brought back.
+          // was on its way is not brought back. It points to the tenant, whose
+          // row may be held, and has what the wait for the session left.
+          await holdToTimeLeft(tx, until)
+
           const [written] = await tx
             .update(authSessions)
             .set({ activeTenantId: chosen, deviceId, longLived: deviceId !== null, expiresAt })
