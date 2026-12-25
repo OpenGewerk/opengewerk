@@ -12,7 +12,7 @@ import {
 } from '../schema.js'
 import { endStretchesOfRevoked, revokeCredentials, theSession } from './credentials.js'
 import { eachInTurn } from './each-in-turn.js'
-import { endOtherSessions } from './other-sessions.js'
+import { endOtherSessions, endSessionsFromBefore } from './other-sessions.js'
 import { waitAtMost } from './wait-at-most.js'
 
 /**
@@ -322,8 +322,9 @@ export async function finishRemovals(database: Database): Promise<void> {
  * fails is made up for by that note, by the same request again or the hourly
  * pass (`finishRemovals`). A removal that broke off in a version before left
  * none: the same request again closes the tenants still holding the passkey as
- * present and ends the other sessions, and once there is nothing left to close,
- * also because the pass was there first, the answer is "not there".
+ * present and ends the other sessions, those from before the passkey went where
+ * the pass closed the tenants first. Once there is nothing left of either, the
+ * answer is "not there".
  *
  * Every other session of the account ends with the key, in the same
  * transaction: one of them may have been opened with it, and nothing on a
@@ -408,14 +409,49 @@ export async function removePasskey(
     return { id: passkeyId }
   }
 
-  if ((await recordWithdrawn(database, userId, passkeyId)) === 0) {
-    return null
+  // One that broke off before the sessions went with the key may have left them.
+  if ((await recordWithdrawn(database, userId, passkeyId)) > 0) {
+    await endOtherSessions(database, userId, sessionId, 'passkey.remove')
+
+    return { id: passkeyId }
   }
 
-  // One that broke off before the sessions went with the key may have left them.
-  await endOtherSessions(database, userId, sessionId, 'passkey.remove')
+  const gone = await goneSince(database, userId, passkeyId)
+  const left =
+    gone !== null &&
+    (await endSessionsFromBefore(database, userId, gone, sessionId, 'passkey.remove'))
 
-  return { id: passkeyId }
+  return left ? { id: passkeyId } : null
+}
+
+/** Since when the tenants have a passkey of the account as removed, or null for none that does. */
+async function goneSince(
+  database: Database,
+  userId: string,
+  passkeyId: string,
+): Promise<Date | null> {
+  let since: Date | null = null
+
+  for (const tenantId of await tenantsOf(database, userId)) {
+    const [row] = await database.forTenant({ tenantId, userId }, (tx) =>
+      tx
+        .select({ removedAt: memberPasskeys.removedAt })
+        .from(memberPasskeys)
+        .where(
+          and(
+            eq(memberPasskeys.tenantId, tenantId),
+            eq(memberPasskeys.userId, userId),
+            eq(memberPasskeys.passkeyId, passkeyId),
+          ),
+        ),
+    )
+
+    if (row?.removedAt && (since === null || row.removedAt > since)) {
+      since = row.removedAt
+    }
+  }
+
+  return since
 }
 
 /** Notes that a passkey has just signed somebody in, for the list. */

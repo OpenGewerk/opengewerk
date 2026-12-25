@@ -260,7 +260,10 @@ export async function resetSecondFactor(
       throw new ConfigurationError(`Auf dieser Instanz gibt es keinen Zugang für ${email}.`)
     }
 
-    if (!(await removeSecondFactor(database, account.id))) {
+    // Until all of it is in the logs: the connection goes with the command.
+    const reset = await removeSecondFactor(database, account.id, account.id, (closing) => closing)
+
+    if (reset === null) {
       say(`${email} hat keinen zweiten Faktor, es gab nichts zurückzusetzen.`)
 
       return

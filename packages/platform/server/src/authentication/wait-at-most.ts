@@ -17,10 +17,14 @@ const waitedTooLong = '55P03'
 /**
  * From here on the transaction waits no longer than `longestWait` for a lock:
  * for one that holds what others need while it waits for the log of a tenant.
- * What it did until then goes back with it.
+ * What it did until then goes back with it. The limit holds for each lock; with
+ * `until`, asked before every statement that may wait, for all of them.
  */
-export async function boundWaits(tx: TenantTransaction): Promise<void> {
-  await tx.execute(sql`select set_config('lock_timeout', ${String(longestWait)}, true)`)
+export async function boundWaits(tx: TenantTransaction, until?: number): Promise<void> {
+  // Never zero, which would be no limit at all.
+  const left = until === undefined ? longestWait : Math.max(1, Math.ceil(until - Date.now()))
+
+  await tx.execute(sql`select set_config('lock_timeout', ${String(left)}, true)`)
 }
 
 /** Says so to whoever asked where such a transaction gave up, and passes on the rest. */

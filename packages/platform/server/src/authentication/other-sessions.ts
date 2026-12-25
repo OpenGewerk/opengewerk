@@ -1,4 +1,7 @@
+import { and, eq, gt, not, or } from 'drizzle-orm'
+
 import type { Database } from '../database/database.js'
+import { authSessions } from '../schema.js'
 import { endStretchesOfRevoked, revokeCredentials, theSession } from './credentials.js'
 
 /**
@@ -33,4 +36,37 @@ export async function endOtherSessions(
   )
 
   await endStretchesOfRevoked(database, userId, revoked, reason)
+}
+
+/**
+ * Ends the sessions a factor that went at `gone` may have opened, where whoever
+ * took it away stopped before they did, and says whether there were any. What
+ * was signed in after that stays, and so does everything where nothing is
+ * left: asked again for a factor long gone, it changes nothing.
+ */
+export async function endSessionsFromBefore(
+  database: Database,
+  userId: string,
+  gone: Date,
+  keep: string,
+  reason: string,
+): Promise<boolean> {
+  const staying = or(theSession(keep), gt(authSessions.createdAt, gone))
+  const revoked = await database.forInstance(async (tx) => {
+    const [left] = await tx
+      .select({ id: authSessions.id })
+      .from(authSessions)
+      .where(and(eq(authSessions.userId, userId), staying && not(staying)))
+      .limit(1)
+
+    return left === undefined ? null : revokeCredentials(tx, userId, staying)
+  }, userId)
+
+  if (revoked === null) {
+    return false
+  }
+
+  await endStretchesOfRevoked(database, userId, revoked, reason)
+
+  return true
 }

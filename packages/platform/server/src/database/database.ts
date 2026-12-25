@@ -38,6 +38,11 @@ export interface StraddlingTransaction {
    * every row the transaction writes carries them in the audit log.
    */
   enter(tenantId: TenantId, userId: string): Promise<void>
+  /**
+   * What the transaction writes from here on carries this reason in the audit
+   * log: for one that does two things a reader of the log tells apart.
+   */
+  because(reason: string): Promise<void>
 }
 
 /**
@@ -391,6 +396,9 @@ export class Database {
                     set_config('app.user_id', $2, true)`,
             [tenantId, userId],
           )
+        },
+        because: async (given: string) => {
+          await client.query(`select set_config('app.reason', $1, true)`, [given])
         },
       })
 

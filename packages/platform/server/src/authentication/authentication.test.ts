@@ -2234,9 +2234,22 @@ describe('choosing a tenant that cannot take the start of the work down', () => 
 
     await choose(cookies, north.id).expect(201)
     await whileHeld(admin, 'insert', 'tenant_sessions', async (release) => {
-      const switching = choose(cookies, south.id).then((response) => response.status)
+      const holding = await admin.connect()
+      let switching: Promise<number>
 
-      await waitingForALock(admin, 1)
+      // The choice begins well before it writes the session, and is through
+      // well after.
+      try {
+        await holding.query('begin')
+        await holding.query('select 1 from auth_sessions where id = $1 for update', [id])
+        switching = choose(cookies, south.id).then((response) => response.status)
+        await waitingForALock(admin, 1)
+        await new Promise((resolve) => setTimeout(resolve, 200))
+      } finally {
+        await holding.query('rollback')
+        holding.release()
+      }
+
       await new Promise((resolve) => setTimeout(resolve, 300))
       await release()
       expect(await switching).toBe(201)
@@ -2495,8 +2508,12 @@ describe('work that cannot be closed when its session ends', () => {
       (identity) => identity.reason === 'session.switch',
       () => instance.chooseTenant(working.cookies, south.id),
     )
-    // Back in the north before the sweep: a new stretch there, the old one open still.
-    await instance.chooseTenant(working.cookies, north.id)
+    // Back in the north before the sweep: a new stretch there, the old one open
+    // still. It closes with the choice and not after it, where it could be lost.
+    await whileClosingFails(
+      (identity) => identity.reason === 'session.switch',
+      () => instance.chooseTenant(working.cookies, north.id),
+    )
 
     const inNorth = async () => {
       const { rows } = await admin.query<{ open: boolean; reason: string | null }>(
@@ -2525,9 +2542,10 @@ describe('work that cannot be closed when its session ends', () => {
   })
 
   /**
-   * A switch closes in the tenant it chose only what began before it. A
-   * second request of the same session that chose that tenant meanwhile, to
-   * register the device, keeps its stretch open (#1047).
+   * A switch closes in the tenant it chose only what was open before it. A
+   * second request of the same session that chooses that tenant meanwhile, to
+   * register the device, waits for the switch and keeps its stretch open
+   * (#1047).
    */
   it('leaves open the stretch another request of the session opened in the chosen tenant meanwhile', async () => {
     const email = 'wechsel-gleichzeitig@example.de'
@@ -2543,7 +2561,8 @@ describe('work that cannot be closed when its session ends', () => {
 
     const working = await atWork(email)
     const query = Client.prototype.query
-    let state: 'before' | 'second' | 'done' = 'before'
+    let state: 'before' | 'held' | 'done' = 'before'
+    let second: Promise<void> | undefined
 
     // The switch to the south has written the session; before it cleans up in
     // the south, the same session chooses the south again for its device.
@@ -2559,14 +2578,16 @@ describe('work that cannot be closed when its session ends', () => {
         /^update "tenant_sessions"/i.test(text) &&
         (values ?? []).includes(south.id)
       ) {
-        state = 'second'
+        state = 'held'
+        second = instance.chooseTenant(working.cookies, south.id, newId<'device'>()).then(() => {
+          state = 'done'
+        })
 
-        return instance
-          .chooseTenant(working.cookies, south.id, newId<'device'>())
-          .then(() => {
-            state = 'done'
-          })
-          .then(forward)
+        return waitingForALock(admin, 1).then(() => {
+          expect(state).toBe('held')
+
+          return forward()
+        })
       }
 
       return forward()
@@ -2574,6 +2595,7 @@ describe('work that cannot be closed when its session ends', () => {
 
     try {
       await instance.chooseTenant(working.cookies, south.id)
+      await second
     } finally {
       Client.prototype.query = query
     }
@@ -2804,9 +2826,14 @@ describe('work that cannot be closed when its session ends', () => {
           unknown[] | undefined
         const forward = () => (query as (...given: unknown[]) => Promise<unknown>).apply(this, args)
 
-        // Neither switch closes a stretch, as when its close fails: what ends
-        // the stretch left behind in the north is the sweep's own work.
-        if (switching && /^update "tenant_sessions"/i.test(text)) {
+        // The switch away does not close the stretch it leaves in the north, as
+        // when its close fails: it is open still when the sweep looks at it.
+        if (
+          switching &&
+          state === 'away' &&
+          /^update "tenant_sessions"/i.test(text) &&
+          (values ?? []).includes(north.id)
+        ) {
           return Promise.reject(new Error('The close of a switch, refused in this test'))
         }
 

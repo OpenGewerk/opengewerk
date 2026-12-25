@@ -219,7 +219,7 @@ export class AuthenticationController {
         // The reason the log of the tenant records, and with it how the session
         // was signed in, so that a sign in with a passkey shows there (#167).
         'session.start',
-        async ({ tx, enter }) => {
+        async ({ tx, enter, because }) => {
           // The row of the session is held while this waits for the log of the
           // tenant, and whoever takes the credentials of the account back
           // deletes that row: without an end of its own, a log that is busy
@@ -264,7 +264,7 @@ export class AuthenticationController {
               ),
             )
             // As text, to the microsecond: when the stretch below begins, and
-            // the bound of the closes after it.
+            // the one before it ends.
             .returning({ id: authSessions.id, at: sql<string>`clock_timestamp()::text` })
 
           if (written === undefined) {
@@ -273,11 +273,35 @@ export class AuthenticationController {
 
           await enter(chosen, user.userId)
 
+          // Back in a tenant it left while the close of its stretch there
+          // failed: that stretch ended when the session left, and closes with
+          // the choice, before the next one opens (opengewerk#1030). Nothing
+          // else would find it, once the session works there again. The same
+          // tenant chosen again, to register the device, leaves the open
+          // stretch as it is.
+          if (before !== undefined && before.activeTenantId !== chosen) {
+            await because('session.switch')
+            await tx
+              .update(tenantSessions)
+              .set({
+                endedAt: sql`greatest(${tenantSessions.startedAt}, ${written.at}::timestamptz)`,
+              })
+              .where(
+                and(
+                  eq(tenantSessions.tenantId, chosen),
+                  eq(tenantSessions.sessionId, user.sessionId),
+                  eq(tenantSessions.userId, user.userId),
+                  isNull(tenantSessions.endedAt),
+                ),
+              )
+            await because('session.start')
+          }
+
           const signInMethod = before?.signInMethod ?? 'password'
 
           // Begun when the session was written and not when the transaction
-          // began, which is earlier: the closes below take what began before the
-          // switch, and would take this one with it.
+          // began, which is earlier: the work it leaves ends at that moment, and
+          // the log would have both going on at once.
           await tx.insert(tenantSessions).values({
             tenantId: chosen,
             userId: user.userId,
@@ -314,7 +338,7 @@ export class AuthenticationController {
     return { tenantId: chosen }
   }
 
-  /** Closes what the session had open before it chose `chosen` at `switchedAt`. */
+  /** Closes what the session had open where it worked before it chose `chosen`. */
   private async endWorkBefore(
     previous: { readonly tenantId: string | null; readonly switchedAt: string },
     chosen: TenantId,
@@ -344,21 +368,6 @@ export class AuthenticationController {
       await endStretchesOrLeaveThem(
         this.database,
         [{ id: user.sessionId, userId: user.userId, tenantId: previous.tenantId }],
-        how,
-      )
-    }
-
-    // Back in a tenant it left while the close of its stretch there failed:
-    // that stretch ended when the session left, and closes now, apart from
-    // the one just opened (opengewerk#1030). The same tenant chosen again, to
-    // register the device, leaves the open stretch as it is.
-    // Only what began before this switch: another request of the same
-    // session may have chosen this tenant meanwhile and opened its stretch,
-    // which stays open (#1047).
-    if (previous.tenantId !== chosen) {
-      await endStretchesOrLeaveThem(
-        this.database,
-        [{ id: user.sessionId, userId: user.userId, tenantId: chosen }],
         how,
       )
     }

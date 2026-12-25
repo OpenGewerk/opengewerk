@@ -1451,6 +1451,40 @@ describe('the passkeys of an account', () => {
       .expect(404)
   })
 
+  /** The pass closes the tenants, and has nobody to ask which session stays. */
+  it('finish such a removal when asked again after the pass was there', async () => {
+    await addPasskey(worker.email, 'Lauf war schneller')
+    const userId = userIds.get(worker.email) ?? ''
+    const [passkey] = (await passkeyRows(userId)).filter((row) => row.name === 'Lauf war schneller')
+    const id = passkey?.id ?? ''
+    const before = await signIn(worker.email)
+    const colleague = await signIn(leader.email)
+    const cookies = await sessionToChange(worker.email)
+    const again = () =>
+      http().delete(`/auth/passkeys/${id}`).set('cookie', cookies).set('origin', origin)
+
+    await admin.query('delete from auth_passkeys where id = $1', [id])
+    expect(await aPass()).toEqual([])
+    expect(await removalOf(id)).toHaveLength(2)
+
+    const after = await signIn(worker.email)
+
+    // Somebody else learns nothing by asking, also in the same tenant, and
+    // ends nothing.
+    const other = userIds.get(leader.email) ?? ''
+
+    expect(await removePasskey(instance.database, other, id, 'none')).toBeNull()
+    await http().get('/auth/passkeys').set('cookie', colleague).expect(200)
+    await http().get('/auth/passkeys').set('cookie', before).expect(200)
+
+    await again().expect(200)
+    await http().get('/auth/passkeys').set('cookie', before).expect(401)
+    // Signed in without the passkey, which was gone by then.
+    await http().get('/auth/passkeys').set('cookie', after).expect(200)
+    await again().expect(404)
+    await http().get('/auth/passkeys').set('cookie', after).expect(200)
+  })
+
   it('leave the password to sign in with when the last one is gone', async () => {
     const cookies = await sessionToChange(worker.email)
     const listed = await http().get('/auth/passkeys').set('cookie', cookies).expect(200)
@@ -1977,6 +2011,33 @@ describe('taking a second factor away', () => {
     expect(await passkeyRows(userId)).toHaveLength(1)
     expect(await changesLogged(userId)).toEqual([])
     expect(await onRecord(userId)).toEqual({ tenants: 1, removed: 0 })
+  }, 20_000)
+
+  it('gives up after those seconds however many logs it waits for', async () => {
+    const userId = await atWorkInBoth('zwei-protokolle@example.de', north.id)
+    const [first, second] = [north.id, south.id].sort()
+    const busyFor = async (tenantId: string | undefined, milliseconds: number) => {
+      const holding = await admin.connect()
+
+      await holding.query('begin')
+      await holding.query('select 1 from audit_chains where tenant_id = $1 for update', [tenantId])
+
+      return new Promise((resolve) => setTimeout(resolve, milliseconds)).then(async () => {
+        await holding.query('rollback')
+        holding.release()
+      })
+    }
+    const asked = Date.now()
+    // Each of them free in time, the two together not.
+    const logs = Promise.all([busyFor(first, 3_000), busyFor(second, 7_000)])
+
+    await expect(removeSecondFactor(instance.database, userId)).rejects.toThrow(
+      'Geändert ist nichts',
+    )
+    expect(Date.now() - asked).toBeLessThan(6_500)
+    await logs
+    expect(await passkeyRows(userId)).toHaveLength(1)
+    expect(await onRecord(userId)).toEqual({ tenants: 2, removed: 0 })
   }, 20_000)
 
   it('is answered within seconds although the stretches of work cannot be closed', async () => {

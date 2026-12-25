@@ -12,7 +12,7 @@ import {
 import { endStretchesOfRevoked, revokeCredentials } from './credentials.js'
 import type { SecondFactorChange } from './notices.js'
 import { tenantsIn, tenantsOf } from './passkeys.js'
-import { boundWaits, sayBusy, waitAtMost } from './wait-at-most.js'
+import { boundWaits, longestWait, sayBusy, waitAtMost } from './wait-at-most.js'
 
 /**
  * A second factor guards the second factor (N6 of the security audit).
@@ -126,12 +126,16 @@ export interface ResetAccount {
  *
  * Answers with who is to be told, by the name and the address the account had
  * when its factor went, and with null where there was nothing to take away.
- * `actor` is whoever does it, the account itself where left out.
+ * `actor` is whoever does it, the account itself where left out. The stretches
+ * of work of those sessions close after that, and `wait` says how long the
+ * answer waits for them: a person does so for seconds, a command that ends with
+ * its answer until they are done.
  */
 export async function removeSecondFactor(
   database: Database,
   userId: string,
   actor: string = userId,
+  wait: (closing: Promise<void>) => Promise<void> = waitAtMost,
 ): Promise<ResetAccount | null> {
   const revoked = await database
     .forInstanceAndTenant(
@@ -167,12 +171,14 @@ export async function removeSecondFactor(
         const tenants = [...(await tenantsIn(tx, userId))].sort()
 
         // The account and its sessions are held while this waits for the logs,
-        // and a new password needs both: a log that is busy for minutes does not
-        // keep somebody from shutting out who has the old one.
-        await boundWaits(tx)
+        // and a new password needs both: logs that are busy for minutes do not
+        // keep somebody from shutting out who has the old one. For all of them
+        // together, however many there are.
+        const until = Date.now() + longestWait
 
         for (const tenantId of tenants) {
           await enter(tenantId, actor)
+          await boundWaits(tx, until)
           // The passkeys before the entry for the reset: whoever renames one holds
           // its row and then waits for the log, which the entry takes. Both at the
           // moment the credentials went and not when the transaction began: a
@@ -187,6 +193,7 @@ export async function removeSecondFactor(
                 isNull(memberPasskeys.removedAt),
               ),
             )
+          await boundWaits(tx, until)
           await tx.insert(secondFactorChanges).values({ tenantId, userId, changedAt: ended.at })
         }
 
@@ -204,7 +211,7 @@ export async function removeSecondFactor(
 
   // The stretches close in the name of whoever reset it (opengewerk#1048). Done
   // is done from here on, however busy the logs are.
-  await waitAtMost(endStretchesOfRevoked(database, userId, revoked.ended, reasons.reset, actor))
+  await wait(endStretchesOfRevoked(database, userId, revoked.ended, reasons.reset, actor))
 
   return revoked.account
 }
