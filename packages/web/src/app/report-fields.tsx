@@ -294,15 +294,15 @@ export function ReportFieldsForm({ report }: { readonly report: RecordState }) {
             onChange={(value) => {
               const next: Record<string, FieldValue> = { ...(draft as Record<string, FieldValue>) }
 
-              // What was told was about what is saved by now.
-              if (formValuesText(draft) === saved) {
-                setTold(new Map())
-              }
-
               if (value === undefined) {
                 delete next[field.key]
               } else {
                 next[field.key] = value
+              }
+
+              // What was told was about what is saved by now, or is taken back.
+              if ([draft, next].some((answers) => formValuesText(answers) === saved)) {
+                setTold(new Map())
               }
 
               setDraft(next)

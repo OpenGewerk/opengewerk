@@ -1317,6 +1317,22 @@ export class SyncClient {
     const judged = kind === 'delete' && 'version' in seen ? seen : current
     const version = typeof judged?.['version'] === 'number' ? judged['version'] : null
 
+    // A change made here since that still waits has not raised the version: what
+    // it put into the record tells of it.
+    if (
+      judged === seen &&
+      this.outbox.some(
+        (each) =>
+          each.entity === entity &&
+          each.recordId === id &&
+          each.patches.some(
+            ({ field }) => !sameValue(current?.[field] ?? null, seen[field] ?? null),
+          ),
+      )
+    ) {
+      return { outcome: 'refused', reason: 'changed_elsewhere', fields: [] }
+    }
+
     const operation: Operation = {
       id: uuidv7() as OperationId,
       entity,

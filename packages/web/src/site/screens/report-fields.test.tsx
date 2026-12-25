@@ -451,6 +451,20 @@ describe('the fields of a report on site (#78)', () => {
     })
   })
 
+  it('say nothing of it any more once what stands there is chosen as well (#1369)', async () => {
+    const { user, comesIn } = await open({})
+    const said = () => screen.queryByText(/^Inzwischen war anders eingetragen/)
+
+    await user.type(screen.getByLabelText('Anfahrt in km'), '25')
+    await comesIn({ field_2: 31_000 })
+    expect(said()).toBeTruthy()
+    await user.type(screen.getByLabelText('Anfahrt in km'), '{Backspace}')
+    expect(said()).toBeTruthy()
+    await user.clear(screen.getByLabelText('Anfahrt in km'))
+    await user.type(screen.getByLabelText('Anfahrt in km'), '31')
+    expect(said()).toBeNull()
+  })
+
   it('say what stood there also where the one before could not be kept (#1369)', async () => {
     const { store, kept, comesIn } = await open({})
     const fail = failing(store)
