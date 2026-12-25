@@ -827,15 +827,19 @@ describe('a deletion the server kept back (opengewerk#1397)', () => {
   })
 
   it.each([
-    ['came without its values', {}],
+    ['came without its values', {}, 'Schließen'],
     // A change that would have brought the record back is none either.
-    ['wanted no deletion', { deletedAt: null }],
-  ])('is not read into a conflict that %s, though the record is here', async (_, wanted) => {
+    ['wanted no deletion', { deletedAt: null }, 'Fassung vom Gerät übernehmen'],
+  ])('is not read into a conflict that %s, though the record is here', async (_, wanted, way) => {
     server.open = [conflict({ recordId: 'n-1', fields: [], wanted, seen: {}, found: {} })]
     inOffice(await client({ notes: [note] }))
 
     expect(screen.queryByText('Das Gerät wollte den Eintrag löschen.')).toBeNull()
-    expect(server.operations()).toEqual([])
+    expect(
+      ['Fassung vom Gerät übernehmen', 'Schließen'].filter((name) =>
+        screen.queryByRole('button', { name }),
+      ),
+    ).toEqual([way])
   })
 })
 

@@ -1598,9 +1598,15 @@ export class SyncClient {
       sent,
       new Map(receipts.map((receipt) => [receipt.operationId, receipt])),
     )
-    const standing = new Map(moved.map((each) => [each.id, each]))
+    const heldBack = new Set(await this.store.dequeue([...done], moved))
+    // One another tab holds back goes out from here as held back as well.
+    const standing = new Map(
+      moved.map((each) => [
+        each.id,
+        heldBack.has(each.id) ? { ...each, baseVersion: noVersion } : each,
+      ]),
+    )
 
-    await this.store.dequeue([...done], moved)
     // What landed stays laid over the rows until the pull brings them. What
     // did not land is not shown at all: a conflict is on its own list, and a
     // skipped operation changed nothing.

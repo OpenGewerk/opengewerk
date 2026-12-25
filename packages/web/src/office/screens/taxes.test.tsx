@@ -2405,13 +2405,27 @@ describe('the VAT return in advance', () => {
     await section.findByText(/Zum Speichern das Feld bitte leeren\./)
     await person.clear(section.getByLabelText(/^Sondervorauszahlung 2026/))
     await person.selectOptions(section.getByLabelText('Dauerfristverlängerung'), 'yes')
+
+    const choice = section.getByLabelText<HTMLSelectElement>('Dauerfristverlängerung')
+    const readAnew = () => calls.filter(({ path }) => path === '/settings/parameters').length
+    const before = readAnew()
+    let through = () => {}
+
+    late.set(
+      'GET /settings/parameters',
+      new Promise((resolve) => {
+        through = resolve
+      }),
+    )
     await person.click(section.getByRole('button', { name: 'Dauerfristverlängerung speichern' }))
+    await waitFor(() => {
+      expect(readAnew()).toBeGreaterThan(before)
+    })
+    // Free again only once everything a refusal sets off is through.
+    expect(choice.disabled).toBe(true)
+    through()
 
     expect(await section.findByText('Das geht so nicht.')).toBeTruthy()
-
-    // Free again only once everything a refusal sets off is through.
-    const choice = section.getByLabelText<HTMLSelectElement>('Dauerfristverlängerung')
-
     await waitFor(() => {
       expect(choice.disabled).toBe(false)
     })

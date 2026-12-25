@@ -217,8 +217,12 @@ export interface LocalStore {
    * (opengewerk#1397): in one transaction, or a page closed in between would
    * send them as they were. One of `moved` that is gone by now stays gone, and
    * one another tab put on `noVersion` stays there: its answer was a conflict.
+   * Those are handed back, for the caller holds them as it read them.
    */
-  dequeue(ids: readonly OperationId[], moved?: readonly Operation[]): Promise<void>
+  dequeue(
+    ids: readonly OperationId[],
+    moved?: readonly Operation[],
+  ): Promise<readonly OperationId[]>
 
   readConflicts(): Promise<readonly SyncConflict[]>
   writeConflicts(conflicts: readonly SyncConflict[]): Promise<void>
@@ -1436,6 +1440,7 @@ export async function openLocalStore(
     async dequeue(ids, moved = []) {
       const transaction = transact([outboxStore], 'readwrite')
       const store = transaction.objectStore(outboxStore)
+      const heldBack: OperationId[] = []
 
       for (const id of ids) {
         store.delete(id)
@@ -1446,12 +1451,16 @@ export async function openLocalStore(
           store.get(operation.id),
         )
 
-        if (held !== undefined && held.baseVersion !== noVersion) {
+        if (held?.baseVersion === noVersion) {
+          heldBack.push(operation.id)
+        } else if (held !== undefined) {
           store.put(toStored(operation, owner))
         }
       }
 
       await finished(transaction)
+
+      return heldBack
     },
 
     async readConflicts() {

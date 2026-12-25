@@ -198,15 +198,16 @@ describe('the answers of a protocol on the card of a conflict', () => {
         ],
       },
     })
-    // Signed, the circuit stands as it was under the signature.
-    expect(
-      onCard(
-        { circuits: [kitchen({})] },
-        { circuits: [kitchen({})] },
-        { circuits: [kitchen({}, { ratedCurrentMilli: 10_000 })] },
-        { status: 'signed' },
-      ).answers,
-    ).toEqual([
+    // Signed, the circuit stands as it was under the signature, and goes in so.
+    const signed = onCard(
+      { circuits: [kitchen({})] },
+      { circuits: [kitchen({})] },
+      { circuits: [kitchen({}, { ratedCurrentMilli: 10_000 })] },
+      { status: 'signed' },
+    )
+
+    expect(signed.taken).toEqual({ circuits: [kitchen({})] })
+    expect(signed.answers).toEqual([
       [
         'F1 Küche, Stromkreis',
         'F1 Küche, B 16 A, 30 mA',

@@ -23,7 +23,7 @@ import {
   refusalText,
 } from './client.js'
 import { byRecord, project } from './projection.js'
-import { type LocalStore, openLocalStore, StoreTakenOver, waitingIn } from './store.js'
+import { type LocalStore, noVersion, openLocalStore, StoreTakenOver, waitingIn } from './store.js'
 import { updatesHeld } from '../shell/updates.js'
 import type { ChangedRows, PullResult, SyncTransport } from './transport.js'
 import { AnsweredForAnotherAccount, RequestRefused } from './transport.js'
@@ -2470,6 +2470,21 @@ describe('an exchange with the server', () => {
       ])
       expect(at.version).toBe(5)
       expect(client.status().pending).toBe(0)
+    })
+
+    it('goes held back where another tab got a conflict to a change before it', async () => {
+      serving(2)
+      const { client, name } = await withoutNetwork(rename('By the window'), remove)
+      const otherTab = await openLocalStore(name)
+      const [deletion] = (await otherTab.readOutbox()).filter(({ kind }) => kind === 'delete')
+
+      if (!deletion) {
+        throw new Error('The deletion does not wait')
+      }
+
+      await otherTab.dequeue([], [{ ...deletion, baseVersion: noVersion }])
+      await client.synchronise()
+      expect(sent()).toEqual([[['update', 2]], [['delete', noVersion]]])
     })
 
     it('stays on the version it was made on where somebody else changed the record before', async () => {

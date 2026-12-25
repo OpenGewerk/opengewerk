@@ -1120,11 +1120,11 @@ describe('a deletion that waits behind changes two tabs have answers to (opengew
     const standsOn = async () => (await one.readOutbox()).map(({ baseVersion }) => baseVersion)
 
     await one.queue(deletion)
-    await one.dequeue([], [{ ...deletion, baseVersion: 4 }])
+    expect(await one.dequeue([], [{ ...deletion, baseVersion: 4 }])).toEqual([])
     expect(await standsOn()).toEqual([4])
 
-    await other.dequeue([], [{ ...deletion, baseVersion: noVersion }])
-    await one.dequeue([], [{ ...deletion, baseVersion: 5 }])
+    expect(await other.dequeue([], [{ ...deletion, baseVersion: noVersion }])).toEqual([])
+    expect(await one.dequeue([], [{ ...deletion, baseVersion: 5 }])).toEqual([deletion.id])
     expect(await standsOn()).toEqual([noVersion])
   })
 })
