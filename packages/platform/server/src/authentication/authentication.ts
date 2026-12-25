@@ -43,6 +43,7 @@ import {
   sessionRevoked,
   theSession,
 } from './credentials.js'
+import { holdAccount } from './hold-account.js'
 import { endOtherSessions } from './other-sessions.js'
 import { markUsed, recordAdded, recordWithdrawn } from './passkeys.js'
 import { shortestPassword } from './password.js'
@@ -602,6 +603,15 @@ export function createAuthentication({
               data: {
                 ...session,
                 credentialGeneration,
+                // By the clock that says when a passkey went, which this is held
+                // against (`endSessionsFromBefore`): with that of the server a
+                // moment behind, a session begun after it would look older.
+                // One written in the place of another when the app is set up
+                // keeps when that one was signed in.
+                createdAt:
+                  path === confirmingTheApp && context?.context.session
+                    ? session.createdAt
+                    : await timeOfTheDatabase(database),
                 expiresAt: new Date(Date.now() + sessionLifetimes.ordinary * 1000),
                 signInMethod: path === passkeySignIn ? 'passkey' : 'password',
                 secondFactor:
@@ -1368,6 +1378,16 @@ async function generationAtSignIn(
   return verification ? generationOfAccount(database, verification.value) : null
 }
 
+/** What time it is by the clock of the database, to the millisecond. */
+async function timeOfTheDatabase(database: Database): Promise<Date> {
+  const { rows } = await database.forInstance((tx) =>
+    tx.execute<{ now: Date | string }>(sql`select clock_timestamp() as now`),
+  )
+  const now = rows[0]?.now
+
+  return now === undefined ? new Date() : new Date(now)
+}
+
 /**
  * Ends every session of an account that carries no second factor, apart from
  * the one named, once the account has the app (opengewerk-haustechnik#360).
@@ -1396,6 +1416,8 @@ async function endSessionsWithoutSecondFactor(
 ): Promise<void> {
   const { ended, at } = await database.forInstance(async (tx) => {
     if (!appSetUp) {
+      await holdAccount(tx, userId)
+
       const rows = await tx
         .delete(authSessions)
         .where(

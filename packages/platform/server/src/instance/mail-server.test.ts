@@ -927,12 +927,44 @@ describe('somebody whose second factor is taken away', () => {
       .send(typed())
       .expect(200)
     await told.chooseTenant(as(lea), north)
-    await told
-      .http()
-      .delete(`/staff/${userId}/second-factor`)
-      .set('cookie', as(lea))
-      .set('origin', origin)
-      .expect(200)
+
+    // Nothing is read about the account once the factor is gone: a failure
+    // there would keep the message back for good (opengewerk#1377).
+    const { forInstance, forInstanceAndTenant } = told.database
+    const { rows: leading } = await admin.query<{ id: string }>(
+      'select id from auth_users where email = $1',
+      [lea.email],
+    )
+    let reset = false
+    const resetting = vi.spyOn(told.database, 'forInstanceAndTenant').mockImplementation((async (
+      ...given: Parameters<Database['forInstanceAndTenant']>
+    ) => {
+      const result = await forInstanceAndTenant.apply(told.database, given)
+
+      reset = true
+
+      return result
+    }) as unknown as Database['forInstanceAndTenant'])
+    const reading = vi
+      .spyOn(told.database, 'forInstance')
+      .mockImplementation(((...given: Parameters<Database['forInstance']>) =>
+        reset && [leading[0]?.id, userId].includes(given[1])
+          ? Promise.reject(new Error('reading failed'))
+          : forInstance.apply(told.database, given)) as unknown as Database['forInstance'])
+
+    try {
+      await told
+        .http()
+        .delete(`/staff/${userId}/second-factor`)
+        .set('cookie', as(lea))
+        .set('origin', origin)
+        .expect(200)
+    } finally {
+      resetting.mockRestore()
+      reading.mockRestore()
+    }
+
+    expect(reset).toBe(true)
 
     await vi.waitFor(
       () => {
