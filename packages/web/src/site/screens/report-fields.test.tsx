@@ -324,6 +324,10 @@ describe('the fields of a report on site (#78)', () => {
 
     await comesIn({})
     expect(screen.getByText(/Inzwischen ist eingetragen: nichts\.$/)).toBeTruthy()
+    // Typed on, and no figure yet.
+    await user.type(input, '5')
+    expect(field('Anfahrt in km')).toBe('25,555')
+    expect(screen.getByText(/Inzwischen ist eingetragen: nichts\.$/)).toBeTruthy()
 
     await user.clear(input)
     await user.type(input, '26')

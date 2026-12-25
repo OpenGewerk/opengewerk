@@ -611,10 +611,10 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   Fassung steht jetzt unter dem, was vor der Unterschrift fehlt.
 - Haben zwei dieselbe Antwort eines Prüfprotokolls geändert, zeigt die Karte unter „Konflikte“ diese Antwort mit Name,
   Stromkreis und Einheit statt zweier Rohtexte. „Fassung vom Gerät übernehmen“ setzt nur noch die Antworten, die auf
-  der Karte stehen; ein unterschriebenes Protokoll geht hinein, wie es unterschrieben wurde (#1367). Wurde ein Wert nach
-  dem Konflikt noch einmal geändert, entsteht beim Übernehmen ein neuer Konflikt, und ein Löschen aus der Karte wird
-  abgelehnt, wenn inzwischen eine neuere Fassung ankam. Warum: Der Knopf schrieb alle Antworten, und was andere seit dem
-  Konflikt eingetragen hatten, war danach weg.
+  der Karte stehen; ein unterschriebenes Protokoll geht hinein, wie es unterschrieben wurde (#1367). Wurde ein Wert noch
+  einmal geändert, ohne dass die Karte ihn schon zeigt, entsteht beim Übernehmen ein neuer Konflikt. Geht es um ein
+  Löschen und wurde der Datensatz geändert, seit die Karte dasteht, sagt sie es und löscht erst beim zweiten Mal. Warum:
+  Der Knopf schrieb alle Antworten, und was andere seit dem Konflikt eingetragen hatten, war danach weg.
 - Eine Karte unter „Konflikte“ nennt jetzt auch, was mit dem Strittigen zurückgehalten wird. Ein Prüfprotokoll, zu dem
   ein Konflikt offen ist, sagt es im Büro und auf der Baustelle und führt zur Entscheidung (#1367). Warum: Mit „Stand
   im System behalten“ ging der Rest der Änderung verloren, ohne dass es jemand las, und nach der Unterschrift lässt

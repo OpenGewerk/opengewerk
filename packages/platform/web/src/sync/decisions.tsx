@@ -221,6 +221,9 @@ function ConflictCard({
   // the device wanted is the only thing that can name it.
   const known = client.get(conflict.entity, conflict.recordId)
   const record = known ?? conflict.wanted
+  // A deletion shows nothing of the record that a change to it would show in:
+  // it is decided about as it was when the card came up, until that is said.
+  const [judged, setJudged] = useState(known)
   // What the system holds for a field: what the server put down with the
   // conflict, and where it put down only the field that stops the change, as
   // for a record fixed in the meantime, the record as the server last sent
@@ -337,7 +340,7 @@ function ConflictCard({
             .map((field) => [field, inSystem(field)]),
         )
         const again = deleting
-          ? await client.remove(conflict.entity, conflict.recordId, known ?? undefined)
+          ? await client.remove(conflict.entity, conflict.recordId, judged ?? known ?? undefined)
           : await client.update(
               conflict.entity,
               conflict.recordId,
@@ -352,6 +355,7 @@ function ConflictCard({
           // simply cannot stand. Saying so and leaving the conflict open beats
           // marking it decided when nothing was decided.
           setTrouble(refusalFor(again))
+          setJudged(client.get(conflict.entity, conflict.recordId))
 
           return
         }

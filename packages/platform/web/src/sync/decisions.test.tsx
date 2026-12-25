@@ -883,6 +883,34 @@ describe('a deletion the server kept back (opengewerk#1397)', () => {
     expect(server.resolved).toEqual([])
   })
 
+  it('says first that the record was changed while the card stood there, and deletes it the next time', async () => {
+    server.open = [about('n-1')]
+
+    const started = await client({ notes: [note] })
+    const takes = () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Fassung vom Gerät übernehmen' }))
+    }
+
+    inOffice(started)
+    server.pulls.push({
+      changes: [{ entity: 'notes', rows: [{ ...note, version: 3, kind: 'warning' }] }],
+      cursor: 2,
+      hasMore: false,
+    })
+    await act(() => started.synchronise())
+    takes()
+    expect((await screen.findByRole('alert')).textContent).toMatch(/inzwischen/)
+    expect(server.operations()).toEqual([])
+    expect(server.resolved).toEqual([])
+
+    takes()
+    await vi.waitFor(() => {
+      expect(server.resolved).toEqual(['k-1'])
+    })
+    await started.synchronise()
+    expect(server.sent.flat()).toMatchObject([{ kind: 'delete', baseVersion: 3 }])
+  })
+
   it('leaves the record where the state in the system is kept', async () => {
     server.open = [about('n-1')]
 

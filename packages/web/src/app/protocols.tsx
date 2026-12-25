@@ -738,9 +738,9 @@ export function useFigure(
     reads: (typed: string, as: number | undefined) => {
       setFigure({ typed, problem: undefined, behind: as, unread: false, movedOn: false })
     },
-    /** Typed, and no figure yet: the value stays what it was. */
+    /** Typed, and no figure yet: the value stays what it was, and what is said of it. */
     doesNotRead: (typed: string, problem: string) => {
-      setFigure({ typed, problem, behind: value, unread: true, movedOn: false })
+      setFigure({ typed, problem, behind: value, unread: true, movedOn: figure.movedOn })
     },
   }
 }
