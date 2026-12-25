@@ -165,9 +165,9 @@ function OwnTenant({
 
 /**
  * Said under the list when the session did not move: the sentence of a server
- * that is busy and asks to try again (opengewerk#1377), and otherwise whether
- * it can be reached. A 503 without a sentence, or with an empty one, comes
- * from the web server in front of one that cannot.
+ * that is busy and asks to try again, and otherwise whether it can be reached.
+ * A 503 without a sentence, or with an empty one, comes from the web server in
+ * front of one that cannot.
  */
 export function whyNotSwitched(error: unknown): string {
   const sentence =
