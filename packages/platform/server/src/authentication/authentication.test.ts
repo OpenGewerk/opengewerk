@@ -2429,6 +2429,8 @@ describe('choosing a tenant that cannot take the start of the work down', () => 
     'the session': 'select 1 from auth_sessions where id = $1 for update',
     'the tenant': 'select 1 from tenants where id = $1 for update',
     'the log': 'select 1 from audit_chains where tenant_id = $1 for update',
+    'the memberships': 'lock table memberships in access exclusive mode',
+    'the notes': 'lock table auth_verifications in access exclusive mode',
   }
 
   /** Five seconds for all it waits for, not for each (CodeRabbit on #1396). */
@@ -2436,17 +2438,25 @@ describe('choosing a tenant that cannot take the start of the work down', () => 
     { first: 'the session', next: 'the log' },
     { first: 'the session', next: 'the tenant' },
     { first: 'the tenant', next: 'the log' },
+    { first: 'the memberships', next: 'the session' },
+    { first: 'the tenant', next: 'the notes' },
+    { first: 'the notes', next: 'the log' },
   ] as const)(
     'gives up after those seconds with $first busy, and $next after it',
     async (way) => {
       const waitsForTheSession = await signedInAnew(member.email)
       const waitsForBoth = await signedInAnew(member.email)
+      const about = {
+        'the session': [waitsForBoth.id],
+        'the tenant': [north.id],
+        'the log': [north.id],
+        'the memberships': [],
+        'the notes': [],
+      }
       const held = [
         await busyFor(7_000, holding['the session'], [waitsForTheSession.id]),
-        await busyFor(3_000, holding[way.first], [
-          way.first === 'the session' ? waitsForBoth.id : north.id,
-        ]),
-        await busyFor(7_000, holding[way.next], [north.id]),
+        await busyFor(3_000, holding[way.first], about[way.first]),
+        await busyFor(7_000, holding[way.next], about[way.next]),
       ]
 
       try {

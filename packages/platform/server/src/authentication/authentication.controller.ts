@@ -244,6 +244,10 @@ export class AuthenticationController {
             throw refused()
           }
 
+          // The limit counts for each statement: every one that may wait begins
+          // with what those before it left (CodeRabbit on #1396).
+          await holdToTimeLeft(tx, until)
+
           // Locked until the choice is written: another request of the same
           // session waits and reads the tenant this one leaves it in, not the one
           // both found (#1047, CodeRabbit).
@@ -287,6 +291,8 @@ export class AuthenticationController {
           if (written === undefined) {
             return null
           }
+
+          await holdToTimeLeft(tx, until)
 
           const closing = await this.noteWorkBefore(tx, before, chosen, user, written.at)
           const left = await leftAt(tx, user.sessionId, chosen)
