@@ -18,6 +18,12 @@ export type BackupStatus =
       readonly archive: string
       readonly bytes: number
       readonly encrypted: boolean
+      /**
+       * Whether the key it is encrypted to is made to hold against a quantum
+       * computer as well (#1404). `null` for an archive in the clear and for
+       * a record from before backups said so.
+       */
+      readonly postQuantum: boolean | null
       readonly overdue: boolean
       /** When the nightly backup runs, "HH:MM", as the operators of the instance set it (#188). */
       readonly time: string

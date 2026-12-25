@@ -79,6 +79,7 @@ describe('the last backup', () => {
         archive: 'opengewerk-2026-09-23T003112Z.tar.gz',
         bytes: 2048,
         encrypted: false,
+        postQuantum: null,
         storageFiles: 3,
         auditChains: 1,
       }),
@@ -95,6 +96,7 @@ describe('the last backup', () => {
       archive: 'opengewerk-2026-09-23T003112Z.tar.gz',
       bytes: 2048,
       encrypted: false,
+      postQuantum: null,
       overdue: false,
       time: '02:30',
     })

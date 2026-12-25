@@ -27,13 +27,14 @@ function directory(record?: string): string {
   return made
 }
 
-function record(finished: Date): string {
+function record(finished: Date, key: object = { postQuantum: true }): string {
   return JSON.stringify({
     finished: finished.toISOString().replace(/\.\d{3}Z$/, 'Z'),
     finishedEpoch: Math.floor(finished.getTime() / 1000),
     archive: 'opengewerk-2026-09-22T003112Z.tar.gz.age',
     bytes: 1_234_567,
     encrypted: true,
+    ...key,
     storageFiles: 12,
     auditChains: 1,
   })
@@ -59,12 +60,26 @@ describe('the last backup', () => {
       archive: 'opengewerk-2026-09-22T003112Z.tar.gz.age',
       bytes: 1_234_567,
       encrypted: true,
+      postQuantum: true,
       overdue: false,
       time: '02:30',
     })
     expect(await backupStatus(directory(record(hours(49))), hours(24 * 30), now)).toMatchObject({
       overdue: true,
     })
+  })
+
+  /** A version before says nothing of it, and its record counts all the same (#1404). */
+  it.each([
+    ['one that holds against a quantum computer', { postQuantum: true }, true],
+    ['one from before those', { postQuantum: false }, false],
+    ['one it says nothing of', {}, null],
+    ['none', { encrypted: false, postQuantum: null }, null],
+    ['one it says something else of', { postQuantum: 'ja' }, null],
+  ])('says which key it is encrypted to, with %s', async (_, key, postQuantum) => {
+    expect(
+      await backupStatus(directory(record(hours(26), key)), hours(24 * 30), now),
+    ).toMatchObject({ state: 'recorded', postQuantum })
   })
 
   it('is missing without warning for a new tenant, and with one for a tenant of days', async () => {

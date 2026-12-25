@@ -13,6 +13,7 @@ interface Record {
   readonly archive: string
   readonly bytes: number
   readonly encrypted: boolean
+  readonly postQuantum: boolean | null
 }
 
 function recordOf(text: string): Record | null {
@@ -28,14 +29,23 @@ function recordOf(text: string): Record | null {
     return null
   }
 
-  const { finished, archive, bytes, encrypted } = value as { readonly [key: string]: unknown }
+  const { finished, archive, bytes, encrypted, postQuantum } = value as {
+    readonly [key: string]: unknown
+  }
 
   return typeof finished === 'string' &&
     !Number.isNaN(Date.parse(finished)) &&
     typeof archive === 'string' &&
     typeof bytes === 'number' &&
     typeof encrypted === 'boolean'
-    ? { finished, archive, bytes, encrypted }
+    ? {
+        finished,
+        archive,
+        bytes,
+        encrypted,
+        // Not in a record a version before wrote, which counts all the same.
+        postQuantum: typeof postQuantum === 'boolean' ? postQuantum : null,
+      }
     : null
 }
 
@@ -86,6 +96,7 @@ export async function backupStatus(
     archive: record.archive,
     bytes: record.bytes,
     encrypted: record.encrypted,
+    postQuantum: record.postQuantum,
     overdue: now.getTime() - Date.parse(record.finished) > limit,
     time,
   }

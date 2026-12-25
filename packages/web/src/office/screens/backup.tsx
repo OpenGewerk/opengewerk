@@ -26,6 +26,14 @@ const words: BackupWords = {
       Anleitung zum Betrieb beschreibt, wie.
     </>
   ),
+  olderKey: (
+    <>
+      Das Archiv ist mit einem Schlüssel aus einer früheren Fassung verschlüsselt. Ein künftiger
+      Quantencomputer könnte es lesen, auch eine Kopie, die schon heute jemand mitnimmt. Ein neuer
+      Schlüssel in <code>BACKUP_AGE_RECIPIENT</code> schützt die Sicherungen danach; die Anleitung
+      zum Betrieb beschreibt, wie.
+    </>
+  ),
 }
 
 /**

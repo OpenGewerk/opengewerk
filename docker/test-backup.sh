@@ -2018,6 +2018,7 @@ test "$(cat "$work/new")" = "$hash  $streamed"
 grep -q "\"sha256\": \"$hash\"" "$work/status/last.json"
 grep -q "\"archive\": \"$streamed\"" "$work/status/last.json"
 grep -q '"encrypted": true' "$work/status/last.json"
+grep -q '"postQuantum": true' "$work/status/last.json"
 test "$(stat -c %a "$work/status/last.json")" = 644
 "$real_age" --decrypt --identity "$work/key.txt" "$work/backups/$streamed" | "$real_tar" -tzf - | grep -qx './manifest.json'
 taken env POSTGRES_DB=opengewerk BACKUP_AGE_RECIPIENT="$recipient" BACKUP_AGE_IDENTITY="$work/key.txt" \
@@ -2034,8 +2035,11 @@ grep -q '^AGE-SECRET-KEY-PQ-1' "$work/key.txt"
 classic=$("$real_age-keygen" -y "$work/classic.txt")
 taken env POSTGRES_DB=opengewerk BACKUP_KEEP=0 BACKUP_PREFIX=classic BACKUP_AGE_RECIPIENT="$classic" \
   sh "$work/bin/backup.sh"
-# What docs/betrieb.md announces: age warns of such a key, in either way.
+# What docs/betrieb.md announces: age warns of such a key, in either way, and
+# the record says it for the office (#1404).
 grep -q '^age: warning' "$work/out"
+grep -q '"encrypted": true' "$work/status/last.json"
+grep -q '"postQuantum": false' "$work/status/last.json"
 taken env POSTGRES_DB=opengewerk BACKUP_PREFIX=classic BACKUP_AGE_RECIPIENT="$classic" \
   BACKUP_AGE_IDENTITY="$work/classic.txt" sh "$work/bin/restore.sh" latest
 grep -q '^age: warning' "$work/out"

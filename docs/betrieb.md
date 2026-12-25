@@ -1024,7 +1024,8 @@ genau diesen einen Lauf hineingereicht, wie unter „Zurückspielen“ gezeigt.
 Schlüssel aus einer früheren Fassung sind kürzer (rund 60 Zeichen) und gelten
 weiter. Bei jeder Sicherung mit einem solchen und bei jedem Zurückspielen steht
 jetzt eine englische Warnung von age im Protokoll: Was damit verschlüsselt ist, könnte ein künftiger
-Quantencomputer lesen. Die neuen Schlüssel sind dagegen gebaut. Zum Umsteigen
+Quantencomputer lesen. Dasselbe sagen `sh docker/start.sh` und das Büro unter „Einstellungen“, „Sicherung“,
+dort ab der ersten Sicherung nach dem Update (#1404). Die neuen Schlüssel sind dagegen gebaut. Zum Umsteigen
 legt man mit dem Befehl oben ein neues Paar an, trägt den öffentlichen Schlüssel
 in die `.env` ein und führt `sh docker/start.sh` aus. Bis dahin verschlüsselt die
 nächtliche Sicherung weiter mit dem alten. Steht `BACKUP_AGE_RECIPIENT` auch in der
