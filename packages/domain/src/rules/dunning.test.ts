@@ -87,6 +87,31 @@ describe('the default interest a reminder asks for (#328)', () => {
     expect(interest.basisPoints).toBe(0)
   })
 
+  it('bears the base rate of 2,02 % from 01.01.2027 (#1219)', () => {
+    // 10 days at 1,52 % plus 9 points up to 31.12.2026, 10 days at 2,02 % plus 9 points from 01.01.2027.
+    const across = interestUntil(
+      shippedRules,
+      { principalCents: 100_000, debtor: 'business' },
+      day('2026-12-21'),
+      day('2027-01-10'),
+    )
+
+    expect(across.days).toBe(20)
+    expect(across.interestCents).toBe(288 + 302)
+    // Two rates again, so none is the rate of the whole time.
+    expect(across.basisPoints).toBe(0)
+
+    // The last day the package knows.
+    expect(
+      interestUntil(
+        shippedRules,
+        { principalCents: 100_000, debtor: 'business' },
+        day('2027-06-20'),
+        day('2027-06-30'),
+      ).basisPoints,
+    ).toBe(1_102)
+  })
+
   it('is 5 points over the base rate towards a consumer, and nothing before default', () => {
     expect(
       interestUntil(
