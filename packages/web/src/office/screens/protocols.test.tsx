@@ -763,6 +763,47 @@ describe('a test protocol in the office (#79)', () => {
     })
   })
 
+  it('is saved as put together over what stood there, whatever comes in as somebody saves', async () => {
+    const values = (more: object = {}) => JSON.stringify({ tester: 'Paul Prüfer', ...more })
+
+    server.put('form_records', {
+      id: 'p-5',
+      definitionKey: 'vde-0100-600',
+      definitionVersion: 1,
+      installationId: 'i-1',
+      jobId: null,
+      performedOn: '2026-09-25',
+      status: 'draft',
+      values: values(),
+    })
+
+    const { client } = await mount('/pruefprotokolle/p-5')
+
+    fireEvent.change(await screen.findByLabelText('Tag der Prüfung'), {
+      target: { value: '2026-09-26' },
+    })
+    fireEvent.change(screen.getByLabelText('Prüfer'), { target: { value: 'Paula Prüfer' } })
+    server.offline = true
+    void client.update('form_records', 'p-5', {
+      performedOn: '2026-09-27',
+      values: values({ instrument: 'Fluke' }),
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Speichern' }))
+    await waitFor(() => {
+      expect(client.status().pending).toBe(2)
+    })
+    server.offline = false
+    await act(() => client.synchronise())
+
+    const saved = server.sent.flat().at(-1)
+
+    expect(saved?.baseVersion).toBeNull()
+    expect(saved?.patches.map(({ field, from }) => [field, from])).toEqual([
+      ['values', values()],
+      ['performedOn', '2026-09-25'],
+    ])
+  })
+
   it('offers a draft the circuits the chart has gained since it was started', async () => {
     const user = userEvent.setup()
 

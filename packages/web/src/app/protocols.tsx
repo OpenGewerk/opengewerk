@@ -1688,7 +1688,9 @@ export function useProtocolDraft(record: RecordState): ProtocolDraft {
           ...(agreed !== saved && { values: agreed }),
           ...(dayChanged && !contested.day && { performedOn: typedDay }),
         },
-        seen: undefined,
+        // Put together over this. What came in as somebody saved is not in it,
+        // and is not to be taken back without a word.
+        seen: { values: record['values'], performedOn: record['performedOn'] },
       },
       {
         changes: {

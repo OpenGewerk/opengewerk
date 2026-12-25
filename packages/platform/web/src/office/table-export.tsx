@@ -93,6 +93,11 @@ export function useTableExport(
   const opener = useRef<HTMLButtonElement>(null)
   const menuId = useId()
 
+  // Opened before the filter was typed on, it would still give the table.
+  if (open && !ready) {
+    setOpen(false)
+  }
+
   useEffect(() => {
     if (!open) {
       return

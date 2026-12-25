@@ -271,6 +271,7 @@ describe('the fields of a report on site (#78)', () => {
     await screen.findByLabelText('Anfahrt in km')
 
     return {
+      client,
       user: userEvent.setup(),
       kept: () => readFormValues(client.get('documents', 'd-1')?.['fieldValues']),
       comesIn: async (theirs: Record<string, unknown>) => {
@@ -357,6 +358,34 @@ describe('the fields of a report on site (#78)', () => {
     expect(said()).toBe(
       'Inzwischen war anders eingetragen: Anfahrt: 40 km; Bemerkung: Hund. Es gilt, was hier steht.',
     )
+  })
+
+  it('go out as put together over what stood there, whatever comes in as the focus leaves', async () => {
+    const { client } = await open({ field_2: 12_000 })
+    const input = screen.getByLabelText('Anfahrt in km')
+
+    fireEvent.change(input, { target: { value: '25' } })
+    server.offline = true
+    void client.update('documents', 'd-1', {
+      fieldValues: JSON.stringify({ field_1: 'Regen', field_2: 12_000 }),
+    })
+    fireEvent.blur(input)
+    await waitFor(() => {
+      expect(client.status().pending).toBe(2)
+    })
+    server.offline = false
+    await act(() => client.synchronise())
+
+    const saved = server.sent.flat().at(-1)
+
+    expect(saved?.baseVersion).toBeNull()
+    expect(saved?.patches).toEqual([
+      {
+        field: 'fieldValues',
+        from: JSON.stringify({ field_2: 12_000 }),
+        to: JSON.stringify({ field_2: 25_000 }),
+      },
+    ])
   })
 
   it('say what stood there where both entered the same one (#1369)', async () => {

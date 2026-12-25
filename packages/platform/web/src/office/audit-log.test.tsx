@@ -249,23 +249,31 @@ describe('the change log', () => {
     await screen.findByRole('table', { name: 'Änderungen' })
 
     const asked = () => calls.filter((path) => path.startsWith('/audit/changes'))
+    // One change of the two came by that day.
+    const rows = () =>
+      within(screen.getByRole('table', { name: 'Änderungen' })).getAllByRole('row').length - 1
     const takesAway = () =>
       !screen.getByRole<HTMLButtonElement>('button', { name: /Als Tabelle/ }).disabled
     const type = (value: string) => {
       fireEvent.change(screen.getByLabelText('Bis'), { target: { value } })
     }
 
+    expect(rows()).toBe(2)
     type('2026-10-01')
     await waitFor(() => {
-      expect(asked().at(-1)).toBe('/audit/changes?until=2026-10-01')
+      expect(rows()).toBe(1)
     })
     expect(takesAway()).toBe(true)
 
     const before = asked().length
 
+    // By the keyboard its menu stays open while the filter is typed on.
+    fireEvent.click(screen.getByRole('button', { name: /Als Tabelle/ }))
+    expect(screen.getAllByRole('menuitem').length).toBeGreaterThan(0)
     type('0202-10-01')
     expect(takesAway()).toBe(false)
-    expect(await screen.findByRole('table', { name: 'Änderungen' })).toBeTruthy()
+    expect(screen.queryByRole('menuitem')).toBeNull()
+    expect(rows()).toBe(1)
     expect(asked()).toHaveLength(before)
 
     // Emptied, it narrows nothing any more.

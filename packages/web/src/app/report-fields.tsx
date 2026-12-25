@@ -182,10 +182,15 @@ export function ReportFieldsForm({ report }: { readonly report: RecordState }) {
 
     setTrouble(null)
 
-    const result = await client.update('documents', String(report['id']), {
-      fieldsVersion: shown.version,
-      fieldValues: formValuesText(values),
-    })
+    const result = await client.update(
+      'documents',
+      String(report['id']),
+      { fieldsVersion: shown.version, fieldValues: formValuesText(values) },
+      undefined,
+      // Put together over this. What came in as the focus left is not in it,
+      // and is not to be taken back without a word.
+      { fieldsVersion: report['fieldsVersion'], fieldValues: report['fieldValues'] },
+    )
 
     if (result.outcome === 'refused') {
       setTrouble(refusalFor(result))
