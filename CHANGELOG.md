@@ -9,6 +9,16 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Hinzugefügt
 
+- Wer seine Sicherungen noch an einen Schlüssel aus einer früheren Fassung schickt, erfährt es jetzt (#1404): im Bereich
+  der Instanz unter „Einstellungen“ mit dem Weg zum neuen Schlüssel, im Büro unter „Einstellungen“, „Sicherung“, und
+  beim Start mit `sh docker/start.sh`. So ein Schlüssel gilt weiter, aber ein künftiger Quantencomputer könnte lesen,
+  was damit verschlüsselt ist. In der Oberfläche steht der Hinweis ab der ersten Sicherung nach dem Update. Der Bereich
+  der Instanz sagt dort auch, wenn die letzte Sicherung unverschlüsselt liegt. Warum: Bisher warnte nur age im Protokoll
+  der Sicherung, auf Englisch, und das liest kaum jemand.
+- Die Anleitung sagt, wann die Verbindung zur Instanz auch gegen einen Quantencomputer geschützt ist und wie man es an
+  der eigenen Adresse nachsieht, und eine neue Seite `docs/verschluesselung.md` nennt für jede Stelle das Verfahren
+  (#1405). Mit OpenSSL ab 3.5 einigen sich Browser und Proxy von selbst auf `X25519MLKEM768`; die CI prüft das für
+  beide Vorlagen. Warum: Es hängt an der Fassung des Servers, und darüber stand bisher nirgends etwas.
 - Das Büro sagt unter „Einstellungen“, „Sicherung“, wenn die Sicherungen noch an einen Schlüssel aus einer früheren
   Fassung gehen, und `sh docker/start.sh` sagt es beim Start (#1404). So ein Schlüssel gilt weiter, aber ein künftiger
   Quantencomputer könnte lesen, was damit verschlüsselt ist. Wie man auf einen neuen umsteigt, steht in `docs/betrieb.md`

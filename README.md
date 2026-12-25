@@ -62,6 +62,7 @@ Alles Weitere, vom ersten Zugang über E-Mail, Sicherung und Rückspielen bis zu
 | --- | --- |
 | Funktionsumfang, Vergleich, Stand und Fahrplan | [`docs/funktionsumfang.md`](docs/funktionsumfang.md) |
 | Betrieb: Installation, Zugänge, E-Mail, Sicherung, Aktualisieren, Reverse Proxy | [`docs/betrieb.md`](docs/betrieb.md) |
+| Welche Verschlüsselung wo, und was davon einem Quantencomputer standhält | [`docs/verschluesselung.md`](docs/verschluesselung.md) |
 | Entwicklung: Werkzeuge, Pakete, Vorschau und wie jeder Baustein gebaut ist | [`docs/entwicklung.md`](docs/entwicklung.md) |
 | Sicherheitsmodell: was geschützt ist, wovor und wo die Grenzen liegen | [`docs/sicherheit.md`](docs/sicherheit.md) |
 | Konzept, die verbindliche Quelle für den Funktionsumfang | [`docs/konzept/`](docs/konzept/) |

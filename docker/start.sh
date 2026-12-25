@@ -519,7 +519,7 @@ say "$APPLICATION_NAME läuft. Im Browser: $address"
 if printenv BACKUP_AGE_RECIPIENT >/dev/null 2>&1; then
   recipient=$(printenv BACKUP_AGE_RECIPIENT)
 else
-  recipient=$(sed -n 's/^BACKUP_AGE_RECIPIENT=//p' "$here/.env" | tr -d "\r\"'")
+  recipient=$(sed -n 's/^BACKUP_AGE_RECIPIENT=//p' "$here/.env" | tail -n 1 | tr -d "\r\"' ")
 fi
 
 case $recipient in

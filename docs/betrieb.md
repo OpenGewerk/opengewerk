@@ -1024,8 +1024,8 @@ genau diesen einen Lauf hineingereicht, wie unter „Zurückspielen“ gezeigt.
 Schlüssel aus einer früheren Fassung sind kürzer (rund 60 Zeichen) und gelten
 weiter. Bei jeder Sicherung mit einem solchen und bei jedem Zurückspielen steht
 jetzt eine englische Warnung von age im Protokoll: Was damit verschlüsselt ist, könnte ein künftiger
-Quantencomputer lesen. Dasselbe sagen `sh docker/start.sh` und das Büro unter „Einstellungen“, „Sicherung“,
-dort ab der ersten Sicherung nach dem Update (#1404). Die neuen Schlüssel sind dagegen gebaut. Zum Umsteigen
+Quantencomputer lesen. Dasselbe sagen `sh docker/start.sh`, der Bereich der Instanz unter „Einstellungen“ und das
+Büro unter „Einstellungen“, „Sicherung“, die beiden letzten ab der ersten Sicherung nach dem Update (#1404). Die neuen Schlüssel sind dagegen gebaut. Zum Umsteigen
 legt man mit dem Befehl oben ein neues Paar an, trägt den öffentlichen Schlüssel
 in die `.env` ein und führt `sh docker/start.sh` aus. Bis dahin verschlüsselt die
 nächtliche Sicherung weiter mit dem alten. Steht `BACKUP_AGE_RECIPIENT` auch in der
@@ -1451,10 +1451,23 @@ eigenen Instanz passen muss, trägt einen Kommentar; der Name darin ist
 `opengewerk.example.org`. Die CI prüft beide bei jedem Pull Request mit
 `nginx -t` und `httpd -t`, jeweils in der ältesten Fassung, die eine noch
 unterstützte Distribution mitbringt, und in der neuesten
-(`docker/test-proxy.sh`).
+(`docker/test-proxy.sh`). Mit der neuesten prüft sie auch den Schlüsselaustausch.
 
 Was darüber hinaus zu wissen ist, auch für einen anderen Proxy wie Caddy:
 
+- **Ab OpenSSL 3.5 ist die Verbindung auch gegen einen Quantencomputer geschützt.**
+  Kann es der Browser auch, einigen sich beide unter TLS 1.3 von selbst auf
+  `X25519MLKEM768`; in den Vorlagen ist dafür nichts einzustellen (#1405).
+  Debian 13 und Ubuntu 26.04 bringen ein solches OpenSSL mit. Debian 12 und
+  Ubuntu 24.04 haben 3.0; dort bleibt es beim Austausch mit X25519, bis das
+  System aktualisiert ist. `openssl version` zeigt die Fassung. Ob es an der
+  eigenen Adresse klappt, zeigt ein Rechner mit OpenSSL ab 3.5 mit
+  `openssl s_client -connect <adresse>:443 -brief </dev/null`: Dort muss
+  `Negotiated TLS1.3 group: X25519MLKEM768` stehen. Wer die Gruppen selbst
+  festlegt, mit `ssl_ecdh_curve` bei nginx oder `SSLOpenSSLConfCmd` bei Apache,
+  nimmt `X25519MLKEM768` in die Liste auf, sonst fällt es weg. Welches Verfahren
+  OpenGewerk an welcher Stelle benutzt, steht in
+  [Welche Verschlüsselung wo](verschluesselung.md).
 - **Der Proxy ergänzt `X-Forwarded-For`, statt es durchzureichen.** Die
   Grenzen je Adresse, etwa fünf falsche Passwörter in der Minute, zählen nach
   dem letzten Eintrag dieses Headers, denn die Verbindung selbst kommt für jede
