@@ -7,6 +7,7 @@ import { newId } from '../database/identifier.js'
 import { applicationRole } from '../database/test-database.js'
 import { appointOperator } from '../instance/operators.js'
 import { authenticationPath } from './authentication.js'
+import { generationOfAccount, writePassword } from './credentials.js'
 import { recordGonePasskeys } from './gone-passkeys.js'
 import type { PasskeyOwner, SecondFactorChange } from './notices.js'
 import { recordWithdrawn, removalNote, removePasskey, renamePasskey } from './passkeys.js'
@@ -1013,6 +1014,31 @@ describe('the passkeys of an account', () => {
     expect(moments).toHaveLength(1)
   })
 
+  it('say nothing to a tenant the account came to after they went', async () => {
+    const email = 'danach-dazu@example.de'
+    const { userId } = await addStaffMember(instance.authentication, instance.database, {
+      email,
+      name: 'Dora Danach',
+      password,
+      tenantId: north.id,
+      roles: ['member'],
+    })
+
+    await addPasskey(email, 'Vorher weg')
+
+    const passkeyId = (await passkeyRows(userId))[0]?.id ?? ''
+
+    await whileRefusing(admin, 'update', 'member_passkeys', () =>
+      removePasskey(instance.database, userId, passkeyId, 'none'),
+    )
+    expect(await notesLeft()).toBe(1)
+    await joinTenant(userId, south.id)
+
+    expect(await aPass()).toEqual([])
+    expect((await removalOf(passkeyId)).map((entry) => entry.tenantId)).toEqual([north.id])
+    expect(await notesLeft()).toBe(0)
+  })
+
   it.each([
     ['the one joined first', north, south],
     ['the one joined last', south, north],
@@ -1129,7 +1155,7 @@ describe('the passkeys of an account', () => {
       },
       north.id,
     )
-    expect(await removeSecondFactor(instance.database, userId)).toBe(true)
+    expect(await removeSecondFactor(instance.database, userId)).not.toBeNull()
     expect(await aPass()).toEqual([])
 
     expect(
@@ -1292,7 +1318,10 @@ describe('the passkeys of an account', () => {
         admin.query(
           `insert into auth_verifications (id, identifier, value, expires_at)
            values ($1, $1, $2, now() + interval '1 day')`,
-          [removalNote(passkeyId), JSON.stringify({ userId, name: 'Telefon' })],
+          [
+            removalNote(passkeyId),
+            JSON.stringify({ userId, name: 'Telefon', tenants: [north.id] }),
+          ],
         ),
       0,
     ],
@@ -1794,7 +1823,7 @@ describe('taking a second factor away', () => {
       expect(await onRecord(userId)).toEqual({ tenants: 2, removed: 0 })
     }
 
-    expect(await removeSecondFactor(instance.database, userId)).toBe(true)
+    expect(await removeSecondFactor(instance.database, userId)).not.toBeNull()
     expect(await passkeyRows(userId)).toEqual([])
     expect(await changesLogged(userId)).toEqual([
       { tenantId: north.id, reason: 'second-factor.reset' },
@@ -1825,7 +1854,10 @@ describe('taking a second factor away', () => {
       await waitingForALock(admin, 2)
       await release()
 
-      expect(await Promise.all([first, second])).toEqual([true, false])
+      expect(await Promise.all([first, second])).toEqual([
+        expect.objectContaining({ email: 'zweimal@example.de' }),
+        null,
+      ])
     })
 
     expect(await changesLogged(userId)).toHaveLength(1)
@@ -1851,7 +1883,7 @@ describe('taking a second factor away', () => {
       )
       await holding.query('commit')
 
-      expect(await resetting).toBe(true)
+      expect(await resetting).not.toBeNull()
     } finally {
       await holding.query('rollback')
       holding.release()
@@ -1876,6 +1908,86 @@ describe('taking a second factor away', () => {
     ])
   })
 
+  /** By the mail about it, which goes where the person reads it now. */
+  it('answers with the address that was confirmed while the reset waited', async () => {
+    const { userId } = await withAPasskey('alte-adresse@example.de')
+    const holding = await admin.connect()
+
+    try {
+      await holding.query('begin')
+      await holding.query(
+        `update auth_users set email = 'neue-adresse@example.de', name = 'Rolf Neu' where id = $1`,
+        [userId],
+      )
+
+      const resetting = removeSecondFactor(instance.database, userId)
+
+      await waitingForALock(admin, 1)
+      await holding.query('commit')
+
+      expect(await resetting).toEqual({ email: 'neue-adresse@example.de', name: 'Rolf Neu' })
+    } finally {
+      await holding.query('rollback')
+      holding.release()
+    }
+  })
+
+  it('gives up on a busy log within seconds, and keeps no new password waiting', async () => {
+    const { userId } = await withAPasskey('protokoll-belegt@example.de')
+    const generation = await generationOfAccount(instance.database, userId)
+
+    // Never released while the two run, as by a log that is busy for minutes.
+    await whileHeld(admin, 'insert', 'second_factor_changes', async () => {
+      const asked = Date.now()
+      const resetting = removeSecondFactor(instance.database, userId).then(
+        () => 'reset',
+        (error: unknown) => (error as Error).message,
+      )
+
+      await waitingForALock(admin, 1)
+
+      expect(await writePassword(instance.database, userId, 'neu', generation)).not.toBeNull()
+      expect(await resetting).toContain('Geändert ist nichts')
+      expect(Date.now() - asked).toBeLessThan(10_000)
+    })
+
+    expect(await passkeyRows(userId)).toHaveLength(1)
+    expect(await changesLogged(userId)).toEqual([])
+    expect(await onRecord(userId)).toEqual({ tenants: 1, removed: 0 })
+  }, 20_000)
+
+  it('is answered within seconds although the stretches of work cannot be closed', async () => {
+    const { userId } = await withAPasskey('abschnitt-belegt@example.de')
+
+    await whileHeld(admin, 'update', 'tenant_sessions', async (release) => {
+      await admin.query(
+        `insert into tenant_sessions (id, tenant_id, user_id, session_id, sign_in_method)
+         select $1, $2, user_id, id, 'password' from auth_sessions where user_id = $3 limit 1`,
+        [newId<'tenant-session'>(), north.id, userId],
+      )
+      await admin.query('update auth_sessions set active_tenant_id = $1 where user_id = $2', [
+        north.id,
+        userId,
+      ])
+
+      const asked = Date.now()
+
+      expect(await removeSecondFactor(instance.database, userId)).not.toBeNull()
+      expect(Date.now() - asked).toBeLessThan(10_000)
+      await release()
+    })
+
+    // Closed all the same, and without the pass.
+    await vi.waitFor(async () => {
+      const { rowCount } = await admin.query(
+        'select 1 from tenant_sessions where user_id = $1 and ended_at is null',
+        [userId],
+      )
+
+      expect(rowCount).toBe(0)
+    })
+  }, 20_000)
+
   it('takes the tenants of two accounts in one order when both are reset at once', async () => {
     const accounts = [
       await atWorkInBoth('beide-nord@example.de', north.id),
@@ -1893,7 +2005,10 @@ describe('taking a second factor away', () => {
       await waitingForALock(admin, 2)
       await release()
 
-      expect(await resets).toEqual([true, true])
+      expect((await resets).map((account) => account?.email)).toEqual([
+        'beide-nord@example.de',
+        'beide-sued@example.de',
+      ])
     })
 
     for (const userId of accounts) {
@@ -1927,7 +2042,9 @@ describe('taking a second factor away', () => {
         await release()
 
         expect(await Promise.all([one, other])).toEqual(
-          first === 'deleted' ? [{ id: passkey?.id }, false] : [true, null],
+          first === 'deleted'
+            ? [{ id: passkey?.id }, null]
+            : [expect.objectContaining({ name: 'Rolf Rest' }), null],
         )
       })
 

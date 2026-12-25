@@ -88,12 +88,11 @@ export async function recordAdded(
 async function recordChange(
   database: Database,
   userId: string,
+  tenants: readonly TenantId[],
   passkey: Recorded,
   reason: string,
   removedAt: Date | null,
 ): Promise<void> {
-  const tenants = await tenantsOf(database, userId)
-
   await eachInTurn(
     tenants.map(
       (tenantId) => () =>
@@ -174,7 +173,14 @@ export async function renamePasskey(
 
   const passkey = { id: renamed.id, name }
 
-  await recordChange(database, userId, passkey, 'passkey.rename', null)
+  await recordChange(
+    database,
+    userId,
+    await tenantsOf(database, userId),
+    passkey,
+    'passkey.rename',
+    null,
+  )
 
   return passkey
 }
@@ -225,20 +231,32 @@ export function removalNote(passkeyId: string): string {
   return `${removalNotes}${passkeyId}`
 }
 
-/** What the note says: whose passkey it was, which is who deleted it, and its name. */
+/**
+ * What the note says: whose passkey it was, which is who deleted it, its name,
+ * and the tenants the account worked in when it went. One it joins before all
+ * of them are told never had anything to do with the passkey.
+ */
 interface Removal {
   readonly userId: string
   readonly name: string
+  readonly tenants: readonly TenantId[]
 }
 
 /** Tells every tenant of a passkey its person deleted, and takes the note away after. */
 async function tellOfRemoval(
   database: Database,
   passkeyId: string,
-  { userId, name }: Removal,
+  { userId, name, tenants }: Removal,
   removedAt: Date,
 ): Promise<void> {
-  await recordChange(database, userId, { id: passkeyId, name }, 'passkey.remove', removedAt)
+  await recordChange(
+    database,
+    userId,
+    tenants,
+    { id: passkeyId, name },
+    'passkey.remove',
+    removedAt,
+  )
   await database.forInstance(
     (tx) => tx.delete(authVerifications).where(eq(authVerifications.id, removalNote(passkeyId))),
     userId,
@@ -337,7 +355,11 @@ export async function removePasskey(
       return null
     }
 
-    const removal: Removal = { userId, name: passkey.name ?? 'Passkey' }
+    const removal: Removal = {
+      userId,
+      name: passkey.name ?? 'Passkey',
+      tenants: await tenantsIn(tx, userId),
+    }
 
     const removedAt = new Date()
 

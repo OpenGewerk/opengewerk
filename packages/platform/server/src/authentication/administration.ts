@@ -33,7 +33,7 @@ import type { InvitationMail, InvitationMailing } from './invitation-mailing.js'
 import { beforeItsEnd, hasEnded, refuseWithoutLastDay, stillWorks } from './last-day.js'
 import type { AddressMail } from './notices.js'
 import { holdRoles, leadsItsTenant, rolesOfTenant } from './roles.js'
-import { removeSecondFactor } from './second-factor.js'
+import { removeSecondFactor, type ResetAccount } from './second-factor.js'
 import { endStretchesOfRevoked, revokeCredentials } from './credentials.js'
 import { endPastLastDayOrLeaveIt, endStretchesOfTakenOut, firstOf } from './session-sweep.js'
 
@@ -729,14 +729,14 @@ async function worksOnlyHere(
  * the server. Not one's own: that takes a session with the second factor,
  * and whoever has one deletes a passkey under "Konto".
  *
- * Says whether there was anything to take away.
+ * Answers as `removeSecondFactor` does.
  */
 export async function resetSecondFactorOf(
   access: Pick<AccessRules, 'sentences'>,
   database: Database,
   identity: TenantIdentity,
   userId: string,
-): Promise<boolean> {
+): Promise<ResetAccount | null> {
   await database.forTenant(identity, (tx) => membershipOf(access, tx, identity.tenantId, userId))
 
   if (userId === identity.userId) {

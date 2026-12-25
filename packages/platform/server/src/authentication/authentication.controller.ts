@@ -12,7 +12,6 @@ import {
   Param,
   Patch,
   Post,
-  ServiceUnavailableException,
   UnauthorizedException,
 } from '@nestjs/common'
 import type { TenantChoice, TenantId } from '@opengewerk/platform-domain'
@@ -20,7 +19,6 @@ import { and, eq, gt, isNull, sql } from 'drizzle-orm'
 
 import { RequiresSession } from '../api/authorization.js'
 import { pick } from '../api/body.js'
-import { databaseCode } from '../api/database-errors.js'
 import { CurrentUser, type SignedInUser } from '../api/identity.js'
 import { Database, type TenantTransaction } from '../database/database.js'
 import { isUuid } from '../database/identifier.js'
@@ -41,10 +39,7 @@ import type { AddressMail } from './notices.js'
 import { changeOwnAccount } from './own-account.js'
 import { rolesHeld } from './roles.js'
 import { sessionLifetimes } from './session-lifetime.js'
-import { longestWait, waitAtMost } from './wait-at-most.js'
-
-/** lock_not_available: a lock was waited for as long as the transaction may. */
-const waitedTooLong = '55P03'
+import { boundWaits, sayBusy, waitAtMost } from './wait-at-most.js'
 
 /** One signed in device, as the person whose device it is sees it. */
 interface DeviceEntry {
@@ -229,7 +224,7 @@ export class AuthenticationController {
           // tenant, and whoever takes the credentials of the account back
           // deletes that row: without an end of its own, a log that is busy
           // for minutes kept a lost device signed in for as long.
-          await tx.execute(sql`select set_config('lock_timeout', ${String(longestWait)}, true)`)
+          await boundWaits(tx)
 
           if ((await membership(tx)).length === 0) {
             throw refused()
@@ -306,15 +301,7 @@ export class AuthenticationController {
         },
         user.userId,
       )
-      .catch((error: unknown) => {
-        if (databaseCode(error) === waitedTooLong) {
-          throw new ServiceUnavailableException(
-            'Hier wird gerade etwas Größeres gespeichert. Geändert ist nichts, bitte gleich noch einmal versuchen.',
-          )
-        }
-
-        throw error
-      })
+      .catch(sayBusy)
 
     if (previous === null) {
       throw new UnauthorizedException('Keine gültige Anmeldung.')

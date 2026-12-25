@@ -12,6 +12,7 @@ import {
 import { endStretchesOfRevoked, revokeCredentials } from './credentials.js'
 import type { SecondFactorChange } from './notices.js'
 import { tenantsIn, tenantsOf } from './passkeys.js'
+import { boundWaits, sayBusy, waitAtMost } from './wait-at-most.js'
 
 /**
  * A second factor guards the second factor (N6 of the security audit).
@@ -103,6 +104,12 @@ export async function recordSecondFactorChange(
   }
 }
 
+/** Whose second factor is gone, for the message about it. */
+export interface ResetAccount {
+  readonly name: string
+  readonly email: string
+}
+
 /**
  * Takes every second factor of an account away: the app with its recovery
  * codes, and every passkey, which every tenant then holds as removed. The
@@ -117,77 +124,87 @@ export async function recordSecondFactorChange(
  * take away. A failure now leaves everything as it was, the log included, and
  * the same request again does all of it.
  *
- * Says whether there was anything to take away. `actor` is whoever does it,
- * the account itself where left out.
+ * Answers with who is to be told, by the name and the address the account had
+ * when its factor went, and with null where there was nothing to take away.
+ * `actor` is whoever does it, the account itself where left out.
  */
 export async function removeSecondFactor(
   database: Database,
   userId: string,
   actor: string = userId,
-): Promise<boolean> {
-  const revoked = await database.forInstanceAndTenant(
-    reasons.reset,
-    async ({ tx, enter }) => {
-      // The account first of all, as whoever deletes a passkey takes it, and
-      // the question under it: of two at once the second finds nothing left.
-      await tx
-        .select({ id: authUsers.id })
-        .from(authUsers)
-        .where(eq(authUsers.id, userId))
-        .for('no key update')
+): Promise<ResetAccount | null> {
+  const revoked = await database
+    .forInstanceAndTenant(
+      reasons.reset,
+      async ({ tx, enter }) => {
+        // The account first of all, as whoever deletes a passkey takes it, and
+        // the question under it: of two at once the second finds nothing left.
+        // An address confirmed until then is the one to write to.
+        const [account] = await tx
+          .select({ name: authUsers.name, email: authUsers.email })
+          .from(authUsers)
+          .where(eq(authUsers.id, userId))
+          .for('no key update')
 
-      if (!(await isSetUp(tx, userId))) {
-        return null
-      }
+        if (!account || !(await isSetUp(tx, userId))) {
+          return null
+        }
 
-      // No session is kept: every device that was signed in may be the lost one.
-      const ended = await revokeCredentials(tx, userId)
+        // No session is kept: every device that was signed in may be the lost one.
+        const ended = await revokeCredentials(tx, userId)
 
-      await tx.delete(authTwoFactors).where(eq(authTwoFactors.userId, userId))
-      await tx.delete(authPasskeys).where(eq(authPasskeys.userId, userId))
-      await tx
-        .update(authUsers)
-        .set({ twoFactorEnabled: false, updatedAt: new Date() })
-        .where(eq(authUsers.id, userId))
-
-      // Asked once the account is held: a tenant it came to while this waited
-      // has its passkeys on record as well. By their key and not by when the
-      // person joined: each holds the lock of its log until the end, and two of
-      // these at once take them in one order.
-      const tenants = [...(await tenantsIn(tx, userId))].sort()
-
-      for (const tenantId of tenants) {
-        await enter(tenantId, actor)
-        // The passkeys before the entry for the reset: whoever renames one holds
-        // its row and then waits for the log, which the entry takes. Both at the
-        // moment the credentials went and not when the transaction began: a
-        // tenant it came to while this waited did not lose one before that.
+        await tx.delete(authTwoFactors).where(eq(authTwoFactors.userId, userId))
+        await tx.delete(authPasskeys).where(eq(authPasskeys.userId, userId))
         await tx
-          .update(memberPasskeys)
-          .set({ removedAt: ended.at, updatedAt: ended.at })
-          .where(
-            and(
-              eq(memberPasskeys.tenantId, tenantId),
-              eq(memberPasskeys.userId, userId),
-              isNull(memberPasskeys.removedAt),
-            ),
-          )
-        await tx.insert(secondFactorChanges).values({ tenantId, userId, changedAt: ended.at })
-      }
+          .update(authUsers)
+          .set({ twoFactorEnabled: false, updatedAt: new Date() })
+          .where(eq(authUsers.id, userId))
 
-      return ended
-    },
-    // Whoever resets it comes with each tenant; outside of them only the
-    // account itself sees where it works.
-    userId,
-  )
+        // Asked once the account is held: a tenant it came to while this waited
+        // has its passkeys on record as well. By their key and not by when the
+        // person joined: each holds the lock of its log until the end, and two of
+        // these at once take them in one order.
+        const tenants = [...(await tenantsIn(tx, userId))].sort()
+
+        // The account and its sessions are held while this waits for the logs,
+        // and a new password needs both: a log that is busy for minutes does not
+        // keep somebody from shutting out who has the old one.
+        await boundWaits(tx)
+
+        for (const tenantId of tenants) {
+          await enter(tenantId, actor)
+          // The passkeys before the entry for the reset: whoever renames one holds
+          // its row and then waits for the log, which the entry takes. Both at the
+          // moment the credentials went and not when the transaction began: a
+          // tenant it came to while this waited did not lose one before that.
+          await tx
+            .update(memberPasskeys)
+            .set({ removedAt: ended.at, updatedAt: ended.at })
+            .where(
+              and(
+                eq(memberPasskeys.tenantId, tenantId),
+                eq(memberPasskeys.userId, userId),
+                isNull(memberPasskeys.removedAt),
+              ),
+            )
+          await tx.insert(secondFactorChanges).values({ tenantId, userId, changedAt: ended.at })
+        }
+
+        return { account, ended }
+      },
+      // Whoever resets it comes with each tenant; outside of them only the
+      // account itself sees where it works.
+      userId,
+    )
+    .catch(sayBusy)
 
   if (!revoked) {
-    return false
+    return null
   }
 
-  // The stretches close in the name of whoever reset it (opengewerk#1048).
-  await endStretchesOfRevoked(database, userId, revoked, reasons.reset, actor)
+  // The stretches close in the name of whoever reset it (opengewerk#1048). Done
+  // is done from here on, however busy the logs are.
+  await waitAtMost(endStretchesOfRevoked(database, userId, revoked.ended, reasons.reset, actor))
 
-  return true
+  return revoked.account
 }
