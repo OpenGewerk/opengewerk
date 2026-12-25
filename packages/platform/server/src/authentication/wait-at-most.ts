@@ -1,8 +1,6 @@
 import { ServiceUnavailableException } from '@nestjs/common'
-import { sql } from 'drizzle-orm'
 
 import { databaseCode } from '../api/database-errors.js'
-import type { TenantTransaction } from '../database/database.js'
 import { TimeUp } from '../database/time-left.js'
 
 /**
@@ -10,7 +8,7 @@ import { TimeUp } from '../database/time-left.js'
  * saves something large there holds it for as long as that takes, and a
  * statement gives up only after minutes (`poolLimits`).
  */
-export const longestWait = 5_000
+const longestWait = 5_000
 
 /**
  * lock_not_available and query_canceled: a lock was waited for as long as the
@@ -19,13 +17,12 @@ export const longestWait = 5_000
 const ranOut = new Set(['55P03', '57014'])
 
 /**
- * From here on the transaction waits no longer than `longestWait` for a lock:
- * for one that holds what others need while it waits for the log of a tenant.
- * What it did until then goes back with it. The limit holds for each lock; one
- * for all of them together is `holdToTimeLeft`.
+ * The moment a person has waited long enough, asked once for everything their
+ * answer waits for. A transaction that holds what others need is held to it
+ * (`holdToTimeLeft`): what it did until then goes back with it.
  */
-export async function boundWaits(tx: TenantTransaction): Promise<void> {
-  await tx.execute(sql`select set_config('lock_timeout', ${String(longestWait)}, true)`)
+export function longEnough(): Date {
+  return new Date(Date.now() + longestWait)
 }
 
 /** Says so to whoever asked where such a transaction gave up, and passes on the rest. */
@@ -40,15 +37,15 @@ export function sayBusy(error: unknown): never {
 }
 
 /**
- * Waits for work that goes on by itself, but no longer than `longestWait`: for
- * what follows once the answer is certain, as the end of a stretch of work once
- * the session is elsewhere. The work catches what goes wrong in it, since
- * nobody listens any more by then.
+ * Waits for work that goes on by itself, but not beyond `until`: for what
+ * follows once the answer is certain, as the end of a stretch of work once the
+ * session is elsewhere. The work catches what goes wrong in it, since nobody
+ * listens any more by then.
  */
-export async function waitAtMost(work: Promise<void>): Promise<void> {
+export async function waitAtMost(work: Promise<void>, until: Date = longEnough()): Promise<void> {
   let timer: NodeJS.Timeout | undefined
   const enough = new Promise<void>((resolve) => {
-    timer = setTimeout(resolve, longestWait)
+    timer = setTimeout(resolve, until.getTime() - Date.now())
   })
 
   await Promise.race([work, enough]).finally(() => {

@@ -835,6 +835,33 @@ describe('the passkeys of an account', () => {
     }
   })
 
+  /** One whose transaction for a tenant comes after that of the removal. */
+  it('keep the name they had when they went, also where a new one comes late', async () => {
+    await addPasskey(worker.email, 'Name bei Abgang')
+    const userId = userIds.get(worker.email) ?? ''
+    const [passkey] = (await passkeyRows(userId)).filter((row) => row.name === 'Name bei Abgang')
+    const id = passkey?.id ?? ''
+
+    await admin.query(
+      'update member_passkeys set removed_at = now() where passkey_id = $1 and tenant_id = $2',
+      [id, north.id],
+    )
+    await renamePasskey(instance.database, userId, id, 'Kommt zu spät')
+
+    const { rows } = await admin.query(
+      `select name, removed_at is not null as removed from member_passkeys
+        where passkey_id = $1 order by tenant_id = $2 desc`,
+      [id, north.id],
+    )
+
+    expect(rows).toEqual([
+      { name: 'Name bei Abgang', removed: true },
+      { name: 'Kommt zu spät', removed: false },
+    ])
+
+    expect(await removePasskey(instance.database, userId, id, 'none')).not.toBeNull()
+  })
+
   it('are deleted by their own account, and a deleted one signs nobody in', async () => {
     const authenticator = await addPasskey(worker.email, 'Zum Löschen')
     const [passkey] = (await passkeyRows(userIds.get(worker.email) ?? '')).filter(
@@ -1465,12 +1492,14 @@ describe('the passkeys of an account', () => {
 
     await admin.query('delete from auth_passkeys where id = $1', [id])
 
-    const between = await signIn(worker.email)
+    // Whether the clock of the server is ahead or behind, for it is that of the
+    // database that says when the pass came by.
+    const between = await withTheClockOff(60_000, () => signIn(worker.email))
 
     expect(await aPass()).toEqual([])
     expect(await removalOf(id)).toHaveLength(2)
 
-    const after = await signIn(worker.email)
+    const after = await withTheClockOff(-60_000, () => signIn(worker.email))
 
     // Somebody else learns nothing by asking, also in the same tenant, and
     // ends nothing.
@@ -2251,6 +2280,125 @@ describe('taking a second factor away', () => {
     ])
   })
 
+  /**
+   * As where the server stops right after its answer: the pass closes what is
+   * left as it would have been closed then, and not when it comes by.
+   */
+  it.each([
+    { way: 'a reset', busy: north },
+    { way: 'a reset', busy: south },
+    { way: 'a passkey deleted', busy: north },
+    { way: 'a passkey deleted', busy: south },
+  ])('leaves the end of the work after $way to the pass in $busy.name', async ({ way, busy }) => {
+    const email = `rest-${way.replaceAll(' ', '-')}-${busy.id}@example.de`
+    const userId = await atWorkInBoth(email, north.id)
+    const actor = way === 'a reset' ? (userIds.get(leader.email) ?? '') : userId
+    const [passkey] = await passkeyRows(userId)
+    const other = busy === north ? south : north
+
+    await instance.chooseTenant(await signIn(email), other.id)
+    await instance.chooseTenant(await signIn(email), busy.id)
+    await instance.chooseTenant(await signIn(email), busy.id)
+
+    // One of the two had run out by then, and ends when it did.
+    const { rows: ranOut } = await admin.query<{ id: string }>(
+      `update auth_sessions set expires_at = date_trunc('milliseconds', now()) - interval '1 hour'
+        where id = (select id from auth_sessions where user_id = $1 and active_tenant_id = $2 limit 1)
+        returning id`,
+      [userId, busy.id],
+    )
+
+    await admin.query(
+      `update tenant_sessions set started_at = now() - interval '2 hours' where session_id = $1`,
+      [ranOut[0]?.id],
+    )
+
+    const stretches = async () => {
+      const { rows } = await admin.query(
+        `select t.session_id = $2 as "ranOut", a.reason, a.user_id as actor,
+                case when t.session_id = $2
+                     then t.ended_at < now() - interval '59 minutes'
+                     else t.ended_at = (select max(removed_at) from member_passkeys where user_id = $1)
+                end as "onTime"
+           from tenant_sessions t
+           left join audit_entries a
+             on a.table_name = 'tenant_sessions' and a.record_id = t.id and a.field = 'ended_at'
+          where t.user_id = $1
+          order by t.tenant_id = $3 desc, t.session_id = $2`,
+        [userId, ranOut[0]?.id, other.id],
+      )
+
+      return rows
+    }
+    const reason = way === 'a reset' ? 'second-factor.reset' : 'passkey.remove'
+    const atWork = { ranOut: false, reason, actor, onTime: true }
+
+    await whileRefusing(
+      admin,
+      'update',
+      'tenant_sessions',
+      async () => {
+        expect(
+          way === 'a reset'
+            ? await removeSecondFactor(instance.database, userId, { actor })
+            : await removePasskey(instance.database, userId, passkey?.id ?? '', 'none'),
+        ).not.toBeNull()
+      },
+      busy.id,
+    )
+
+    // One tenant that cannot take it keeps the other from nothing.
+    expect(await stretches()).toEqual([
+      atWork,
+      { ranOut: false, reason: null, actor: null, onTime: null },
+      { ranOut: true, reason: null, actor: null, onTime: null },
+    ])
+
+    expect(await aPass()).toEqual([])
+
+    expect(await stretches()).toEqual([
+      atWork,
+      atWork,
+      { ranOut: true, reason: 'session.expire', actor: null, onTime: true },
+    ])
+
+    const { rowCount } = await admin.query(`select 1 from auth_verifications where value like $1`, [
+      `%${userId}%`,
+    ])
+
+    expect(rowCount).toBe(0)
+  })
+
+  /** Whoever leads one tenant takes nothing from an account that is another's as well. */
+  it('is refused where the account came to another tenant while the reset waited', async () => {
+    const { userId, reset } = await withAPasskey('nebenan-dazu@example.de')
+    const holding = await admin.connect()
+
+    try {
+      await holding.query('begin')
+      await holding.query('select 1 from auth_users where id = $1 for no key update', [userId])
+
+      const resetting = reset().then((response) => response)
+
+      await waitingForALock(admin, 1)
+      await joinTenant(userId, south.id)
+      await holding.query('commit')
+
+      const { status, body } = await resetting
+
+      expect(status).toBe(409)
+      expect((body as { message: string }).message).toBe(
+        probeAccess.sentences.secondFactorNotOnlyHere,
+      )
+    } finally {
+      await holding.query('rollback')
+      holding.release()
+    }
+
+    expect(await passkeyRows(userId)).toHaveLength(1)
+    expect(await changesLogged(userId)).toEqual([])
+  })
+
   it('is refused for an account that works for another tenant as well, and for one’s own', async () => {
     const lead = await sessionToChange(leader.email)
 
@@ -2295,6 +2443,20 @@ async function aPass(): Promise<unknown[]> {
   }
 
   return complaints
+}
+
+/** Runs with the clock of the server off by so many milliseconds, and that of the database right. */
+async function withTheClockOff<Result>(
+  milliseconds: number,
+  run: () => Promise<Result>,
+): Promise<Result> {
+  vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + milliseconds })
+
+  try {
+    return await run()
+  } finally {
+    vi.useRealTimers()
+  }
 }
 
 /** Whom the log of each tenant names for the end of a passkey, this tenant first. */

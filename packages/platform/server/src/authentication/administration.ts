@@ -700,21 +700,28 @@ async function worksOnlyHere(
   tenantId: TenantId,
   userId: string,
 ): Promise<boolean> {
-  return database.forInstance(async (tx) => {
-    const elsewhere = await tx
-      .select({ tenantId: memberships.tenantId })
-      .from(memberships)
-      .where(and(eq(memberships.userId, userId), ne(memberships.tenantId, tenantId)))
-      .limit(1)
+  return database.forInstance((tx) => isOnlyHere(tx, tenantId, userId), userId)
+}
 
-    const runsTheInstance = await tx
-      .select({ id: instanceOperators.id })
-      .from(instanceOperators)
-      .where(eq(instanceOperators.userId, userId))
-      .limit(1)
+/** `worksOnlyHere` within a transaction of the account, outside of any tenant. */
+async function isOnlyHere(
+  tx: TenantTransaction,
+  tenantId: TenantId,
+  userId: string,
+): Promise<boolean> {
+  const elsewhere = await tx
+    .select({ tenantId: memberships.tenantId })
+    .from(memberships)
+    .where(and(eq(memberships.userId, userId), ne(memberships.tenantId, tenantId)))
+    .limit(1)
 
-    return elsewhere.length === 0 && runsTheInstance.length === 0
-  }, userId)
+  const runsTheInstance = await tx
+    .select({ id: instanceOperators.id })
+    .from(instanceOperators)
+    .where(eq(instanceOperators.userId, userId))
+    .limit(1)
+
+  return elsewhere.length === 0 && runsTheInstance.length === 0
 }
 
 /**
@@ -729,6 +736,10 @@ async function worksOnlyHere(
  * lower the guard of what is not theirs; that is done on the command line of
  * the server. Not one's own: that takes a session with the second factor,
  * and whoever has one deletes a passkey under "Konto".
+ *
+ * Asked again while the reset holds the account (opengewerk#1377): it waits for
+ * others first, and an account that took up an invitation next door meanwhile
+ * is not theirs alone any more.
  *
  * Answers as `removeSecondFactor` does.
  */
@@ -747,11 +758,20 @@ export async function resetSecondFactorOf(
     )
   }
 
+  const refused = () => new ConflictException(access.sentences.secondFactorNotOnlyHere)
+
   if (!(await worksOnlyHere(database, identity.tenantId, userId))) {
-    throw new ConflictException(access.sentences.secondFactorNotOnlyHere)
+    throw refused()
   }
 
-  return removeSecondFactor(database, userId, identity.userId)
+  return removeSecondFactor(database, userId, {
+    actor: identity.userId,
+    stillAllowed: async (tx) => {
+      if (!(await isOnlyHere(tx, identity.tenantId, userId))) {
+        throw refused()
+      }
+    },
+  })
 }
 
 /** Writes the name and the address of an account, outside any tenant, where accounts are. */

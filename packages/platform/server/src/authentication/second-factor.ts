@@ -10,10 +10,11 @@ import {
   memberPasskeys,
   secondFactorChanges,
 } from '../schema.js'
-import { endStretchesOfRevoked, revokeCredentials } from './credentials.js'
+import { closeNoted, noteClosingOfRevoked } from './closings.js'
+import { revokeCredentials } from './credentials.js'
 import type { SecondFactorChange } from './notices.js'
 import { tenantsIn, tenantsOf } from './passkeys.js'
-import { longestWait, sayBusy, waitAtMost } from './wait-at-most.js'
+import { longEnough, sayBusy, waitAtMost } from './wait-at-most.js'
 
 /**
  * A second factor guards the second factor (N6 of the security audit).
@@ -127,16 +128,30 @@ export interface ResetAccount {
  *
  * Answers with who is to be told, by the name and the address the account had
  * when its factor went, and with null where there was nothing to take away.
- * `actor` is whoever does it, the account itself where left out. The stretches
- * of work of those sessions close after that, and `wait` says how long the
- * answer waits for them: a person does so for seconds, a command that ends with
- * its answer until they are done.
+ * The stretches of work of those sessions close after that (`closings.ts`).
  */
 export async function removeSecondFactor(
   database: Database,
   userId: string,
-  actor: string = userId,
-  wait: (closing: Promise<void>) => Promise<void> = waitAtMost,
+  {
+    actor = userId,
+    stillAllowed,
+    wait = waitAtMost,
+  }: {
+    /** Whoever does it, the account itself where left out. */
+    readonly actor?: string
+    /**
+     * Throws where whoever does it may not any more. Asked once the tenants are
+     * read that learn of it: one the account came to since they asked is either
+     * not among them or seen here.
+     */
+    readonly stillAllowed?: (tx: TenantTransaction) => Promise<void>
+    /**
+     * How long the answer waits for the stretches: a person does so for seconds,
+     * a command that ends with its answer until they are closed.
+     */
+    readonly wait?: (closing: Promise<void>) => Promise<void>
+  } = {},
 ): Promise<ResetAccount | null> {
   const revoked = await database
     .forInstanceAndTenant(
@@ -157,6 +172,8 @@ export async function removeSecondFactor(
 
         // No session is kept: every device that was signed in may be the lost one.
         const ended = await revokeCredentials(tx, userId)
+        // In the name of whoever reset it (opengewerk#1048).
+        const closing = await noteClosingOfRevoked(tx, userId, ended, reasons.reset, actor)
 
         await tx.delete(authTwoFactors).where(eq(authTwoFactors.userId, userId))
         await tx.delete(authPasskeys).where(eq(authPasskeys.userId, userId))
@@ -171,11 +188,13 @@ export async function removeSecondFactor(
         // these at once take them in one order.
         const tenants = [...(await tenantsIn(tx, userId))].sort()
 
+        await stillAllowed?.(tx)
+
         // The account and its sessions are held while this waits for the logs,
         // and a new password needs both: logs that are busy for minutes do not
         // keep somebody from shutting out who has the old one. For all of them
         // together, however many there are.
-        const until = new Date(Date.now() + longestWait)
+        const until = longEnough()
 
         for (const tenantId of tenants) {
           await enter(tenantId, actor)
@@ -198,7 +217,7 @@ export async function removeSecondFactor(
           await tx.insert(secondFactorChanges).values({ tenantId, userId, changedAt: ended.at })
         }
 
-        return { account, ended }
+        return { account, closing }
       },
       // Whoever resets it comes with each tenant; outside of them only the
       // account itself sees where it works.
@@ -210,9 +229,8 @@ export async function removeSecondFactor(
     return null
   }
 
-  // The stretches close in the name of whoever reset it (opengewerk#1048). Done
-  // is done from here on, however busy the logs are.
-  await wait(endStretchesOfRevoked(database, userId, revoked.ended, reasons.reset, actor))
+  // Done is done from here on, however busy the logs are.
+  await wait(closeNoted(database, revoked.closing))
 
   return revoked.account
 }

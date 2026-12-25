@@ -5,6 +5,7 @@ import type { Database } from '../database/database.js'
 import { everyTenant } from '../database/every-tenant.js'
 import { holdTenantWrites } from '../database/write-order.js'
 import { authSessions, memberships, tenantSessions } from '../schema.js'
+import { finishClosings } from './closings.js'
 import { eachInTurn } from './each-in-turn.js'
 import { recordGonePasskeys } from './gone-passkeys.js'
 import { finishRemovals } from './passkeys.js'
@@ -1102,13 +1103,16 @@ async function closeOrphans(
 
 /**
  * One pass of the job below: the sessions, and with them the passkeys whose end
- * did not reach the log of a tenant (opengewerk#1377). First those with a note
- * of who deleted them, then those a tenant still has on record although they
- * are gone, under the reason of a passkey removed, since who it was, and how,
- * is not known any more.
+ * did not reach the log of a tenant (opengewerk#1377). Before the sessions the
+ * stretches with a note of when they ended and why, which would go with the
+ * orphans otherwise. Of the passkeys first those with a note of who deleted
+ * them, then those a tenant still has on record although they are gone, under
+ * the reason of a passkey removed, since who it was, and how, is not known any
+ * more.
  */
 export async function sweepSignIns(database: Database): Promise<void> {
   await eachInTurn([
+    () => finishClosings(database),
     () => sweepExpiredSessions(database),
     () => finishRemovals(database),
     async () => recordGonePasskeys(database, await everyTenant(database), 'passkey.remove'),

@@ -22,6 +22,7 @@ import { pick } from '../api/body.js'
 import { CurrentUser, type SignedInUser } from '../api/identity.js'
 import { Database, type TenantTransaction } from '../database/database.js'
 import { isUuid } from '../database/identifier.js'
+import { holdToTimeLeft } from '../database/time-left.js'
 import { holdTenantWrites } from '../database/write-order.js'
 import { ACCOUNT_MESSAGES, type AccountMessages, accountMails } from '../instance/account-mail.js'
 import { MAIL, type MailContext } from '../mail/context.js'
@@ -35,12 +36,13 @@ import {
 } from './address-confirmation.js'
 import type { CorrectedAccount } from './administration.js'
 import { beforeItsEnd } from './last-day.js'
-import { endStretchesOfTakenOut, endStretchesOrLeaveThem } from './session-sweep.js'
+import { closeNoted, type NotedClosing, noteClosing } from './closings.js'
+import { endStretchesOfTakenOut } from './session-sweep.js'
 import type { AddressMail } from './notices.js'
 import { changeOwnAccount } from './own-account.js'
 import { rolesHeld } from './roles.js'
 import { sessionLifetimes } from './session-lifetime.js'
-import { boundWaits, sayBusy, waitAtMost } from './wait-at-most.js'
+import { longEnough, sayBusy, waitAtMost } from './wait-at-most.js'
 
 /** One signed in device, as the person whose device it is sees it. */
 interface DeviceEntry {
@@ -162,7 +164,8 @@ export class AuthenticationController {
    * a row that failed left the session at work in a tenant whose log never
    * said so, and nobody chose again, since the session had its tenant. Failing
    * now leaves the session where it was, and choosing again does both. So does
-   * a log that is not free within `longestWait`.
+   * a log that is not free within `longestWait`, which holds for all the answer
+   * waits for together.
    *
    * The membership is checked before either. Writing the tenant first and
    * asking afterwards would tell a tenant that does not exist, which the
@@ -221,6 +224,7 @@ export class AuthenticationController {
     // would use to walk into one.
     const refused = () => new ForbiddenException(this.access.sentences.noAccessToTenant)
 
+    const until = longEnough()
     const previous = await this.database
       .forInstanceAndTenant(
         // The reason the log of the tenant records, and with it how the session
@@ -231,7 +235,7 @@ export class AuthenticationController {
           // tenant, and whoever takes the credentials of the account back
           // deletes that row: without an end of its own, a log that is busy
           // for minutes kept a lost device signed in for as long.
-          await boundWaits(tx)
+          await holdToTimeLeft(tx, until)
 
           if ((await membership(tx)).length === 0) {
             throw refused()
@@ -278,7 +282,10 @@ export class AuthenticationController {
             return null
           }
 
+          const closing = await this.noteWorkBefore(tx, before, chosen, user, written.at)
+
           await enter(chosen, user.userId)
+          await holdToTimeLeft(tx, until)
           // Before the stretches, as everybody who closes one takes it
           // (opengewerk#1400).
           await holdTenantWrites(tx)
@@ -331,7 +338,7 @@ export class AuthenticationController {
             throw refused()
           }
 
-          return { tenantId: before?.activeTenantId ?? null, switchedAt: written.at }
+          return { closing }
         },
         user.userId,
       )
@@ -343,44 +350,42 @@ export class AuthenticationController {
 
     // The session works in the new tenant from here on, and the person is not
     // kept from it by the log of the one it left, which may be busy.
-    await waitAtMost(this.endWorkBefore(previous, chosen, user))
+    await waitAtMost(closeNoted(this.database, previous.closing), until)
 
     return { tenantId: chosen }
   }
 
-  /** Closes what the session had open where it worked before it chose `chosen`. */
-  private async endWorkBefore(
-    previous: { readonly tenantId: string | null; readonly switchedAt: string },
+  /**
+   * Notes what the session has open where it worked before it chose `chosen`.
+   *
+   * A switch from one tenant to another (#242) ends the work in the first,
+   * which would otherwise stay open in its log until the end of time: the sign
+   * out closes only what is open in the tenant chosen last. Where the access
+   * there ended meanwhile, the work ended with it (opengewerk#1030). It closes
+   * once the choice is written, as a session goes first everywhere else
+   * (opengewerk#1031), and one that fails is left to the pass by its note.
+   *
+   * It ended when the session moved, however long the log of the tenant it
+   * moved to made the choice wait after that. And only what began before that:
+   * another request of the same session may have gone back meanwhile and opened
+   * its stretch there (#1047, the review).
+   */
+  private noteWorkBefore(
+    tx: TenantTransaction,
+    before: { readonly activeTenantId: string | null } | undefined,
     chosen: TenantId,
-    user: SignedInUser,
-  ): Promise<void> {
-    // It ended when the session moved, however long the log of the tenant it
-    // moved to made the choice wait after that.
-    const how = {
-      reason: 'session.switch',
-      actor: user.userId,
-      now: new Date(previous.switchedAt),
-      startedBefore: previous.switchedAt,
-    }
+    { sessionId, userId }: SignedInUser,
+    switchedAt: string,
+  ): Promise<NotedClosing | null> {
+    const left = before?.activeTenantId ?? null
 
-    // A switch from one tenant to another (#242) ends the work in the first,
-    // which would otherwise stay open in its log until the end of time: the
-    // sign out closes only what is open in the tenant chosen last.
-    // Where the access there ended meanwhile, the work ended with it
-    // (opengewerk#1030). The choice is written already, as a session goes
-    // first everywhere else (opengewerk#1031): a close that fails leaves the
-    // stretch to the sweep, which closes one whose session works elsewhere
-    // (`endOrphanedStretches`), and the session works on where it chose.
-    // Here too only what began before this switch: another request of the
-    // same session may have gone back meanwhile and opened its stretch there
-    // (#1047, the review).
-    if (previous.tenantId !== null && previous.tenantId !== chosen) {
-      await endStretchesOrLeaveThem(
-        this.database,
-        [{ id: user.sessionId, userId: user.userId, tenantId: previous.tenantId }],
-        how,
-      )
-    }
+    return noteClosing(tx, {
+      sessions: left === null || left === chosen ? [] : [{ id: sessionId, userId, tenantId: left }],
+      at: switchedAt,
+      reason: 'session.switch',
+      actor: userId,
+      startedBefore: switchedAt,
+    })
   }
 
   /**

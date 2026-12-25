@@ -602,6 +602,10 @@ export function createAuthentication({
               data: {
                 ...session,
                 credentialGeneration,
+                // By the clock that says when a passkey went, which this is held
+                // against (`endSessionsFromBefore`): with that of the server a
+                // moment behind, a session begun after it would look older.
+                createdAt: await timeOfTheDatabase(database),
                 expiresAt: new Date(Date.now() + sessionLifetimes.ordinary * 1000),
                 signInMethod: path === passkeySignIn ? 'passkey' : 'password',
                 secondFactor:
@@ -1366,6 +1370,16 @@ async function generationAtSignIn(
     : null
 
   return verification ? generationOfAccount(database, verification.value) : null
+}
+
+/** What time it is by the clock of the database, to the millisecond. */
+async function timeOfTheDatabase(database: Database): Promise<Date> {
+  const { rows } = await database.forInstance((tx) =>
+    tx.execute<{ now: Date | string }>(sql`select clock_timestamp() as now`),
+  )
+  const now = rows[0]?.now
+
+  return now === undefined ? new Date() : new Date(now)
 }
 
 /**

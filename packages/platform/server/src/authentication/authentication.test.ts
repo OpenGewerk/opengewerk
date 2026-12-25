@@ -34,6 +34,7 @@ import {
   endStretchesOf,
   type LastDaysPass,
   sweepExpiredSessions,
+  sweepSignIns,
 } from './session-sweep.js'
 import { addStaffMember, replacePassword } from './staff.js'
 
@@ -2209,17 +2210,69 @@ describe('choosing a tenant that cannot take the start of the work down', () => 
     await http().get('/probe/members').set('cookie', cookies).expect(401)
   })
 
+  /** Holds what this query locks for so many milliseconds. */
+  const busyFor = async (milliseconds: number, query: string, values: unknown[]) => {
+    const holding = await admin.connect()
+
+    await holding.query('begin')
+    await holding.query(query, values)
+
+    return {
+      free: new Promise((resolve) => setTimeout(resolve, milliseconds)).then(async () => {
+        await holding.query('rollback')
+        holding.release()
+      }),
+    }
+  }
+
+  const holdingSession = 'select 1 from auth_sessions where id = $1 for update'
+
+  /** Five seconds for all it waits for, not for each (CodeRabbit on #1396). */
+  it('gives up after those seconds, whether the session is busy or the log after it', async () => {
+    const waitsForTheSession = await signedInAnew(member.email)
+    const waitsForBoth = await signedInAnew(member.email)
+    const held = [
+      await busyFor(7_000, holdingSession, [waitsForTheSession.id]),
+      await busyFor(3_000, holdingSession, [waitsForBoth.id]),
+      await busyFor(7_000, 'select 1 from audit_chains where tenant_id = $1 for update', [
+        north.id,
+      ]),
+    ]
+
+    try {
+      const asked = Date.now()
+
+      await Promise.all(
+        [waitsForTheSession, waitsForBoth].map(async ({ cookies }) => {
+          await choose(cookies, north.id).expect(503)
+
+          expect(Date.now() - asked).toBeLessThan(6_000)
+        }),
+      )
+    } finally {
+      await Promise.all(held.map(({ free }) => free))
+    }
+
+    for (const { id } of [waitsForTheSession, waitsForBoth]) {
+      expect(await chosenBy(id)).toBeNull()
+      expect(await stretches(id)).toEqual([])
+    }
+  }, 20_000)
+
   /** Whoever saves something large there is who most likely switches away. */
   it('answers a switch although the log of the tenant it leaves is busy', async () => {
     const { cookies, id } = await signedInAnew(both.email)
 
     await choose(cookies, north.id).expect(201)
     await whileHeld(admin, 'update', 'tenant_sessions', async (release) => {
+      // Of the same five seconds, those it waits for the session first.
+      const { free } = await busyFor(3_000, holdingSession, [id])
       const asked = Date.now()
 
       await choose(cookies, south.id).expect(201)
 
-      expect(Date.now() - asked).toBeLessThan(10_000)
+      expect(Date.now() - asked).toBeLessThan(6_000)
+      await free
       expect((await stretches(id)).map((stretch) => stretch.open)).toEqual([true, true])
       await release()
       // Closed all the same, and without the sweep.
@@ -2228,6 +2281,38 @@ describe('choosing a tenant that cannot take the start of the work down', () => 
       })
     })
   }, 20_000)
+
+  /** As where the server stops right after its answer. */
+  it('leaves the end of the work before a switch to the pass, with when it was and whose', async () => {
+    const { cookies, id } = await signedInAnew(both.email)
+
+    await choose(cookies, north.id).expect(201)
+    await whileRefusing(
+      admin,
+      'update',
+      'tenant_sessions',
+      () => choose(cookies, south.id).expect(201),
+      north.id,
+    )
+
+    expect((await stretches(id)).map((stretch) => stretch.open)).toEqual([true, true])
+
+    await sweepSignIns(instance.database)
+
+    const { rows } = await admin.query(
+      `select before.ended_at = date_trunc('milliseconds', after.started_at) as "atTheSwitch",
+              a.reason, a.user_id = before.user_id as "byThePerson"
+         from tenant_sessions before
+         join tenant_sessions after using (session_id)
+         join audit_entries a
+           on a.table_name = 'tenant_sessions' and a.record_id = before.id and a.field = 'ended_at'
+        where session_id = $1 and before.tenant_id = $2 and after.tenant_id = $3`,
+      [id, north.id, south.id],
+    )
+
+    expect(rows).toEqual([{ atTheSwitch: true, reason: 'session.switch', byThePerson: true }])
+    expect((await stretches(id)).map((stretch) => stretch.open)).toEqual([false, true])
+  })
 
   it('ends the work in the tenant it leaves no later than it begins in the next', async () => {
     const { cookies, id } = await signedInAnew(both.email)

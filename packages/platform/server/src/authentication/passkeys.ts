@@ -1,17 +1,13 @@
 import { getAuthenticatorName } from '@better-auth/passkey'
 import type { PasskeyEntry, TenantId } from '@opengewerk/platform-domain'
-import { and, asc, desc, eq, isNull, like, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, isNull, sql } from 'drizzle-orm'
 
 import type { Database, TenantTransaction } from '../database/database.js'
-import {
-  authPasskeys,
-  authUsers,
-  authVerifications,
-  memberPasskeys,
-  memberships,
-} from '../schema.js'
-import { endStretchesOfRevoked, revokeCredentials, theSession } from './credentials.js'
+import { authPasskeys, authUsers, memberPasskeys, memberships } from '../schema.js'
+import { closeNoted, noteClosingOfRevoked } from './closings.js'
+import { revokeCredentials, theSession } from './credentials.js'
 import { eachInTurn } from './each-in-turn.js'
+import { leaveNote, noteUnder, notesOf, takeNoteAway } from './notes.js'
 import { endOtherSessions, endSessionsFromBefore } from './other-sessions.js'
 import { waitAtMost } from './wait-at-most.js'
 
@@ -108,8 +104,9 @@ async function recordChange(
                 updatedAt: sql`now()`,
               },
               // One marked in the meantime, by the hourly pass or the same request
-              // sent twice, has its entry in the log already.
-              ...(removedAt === null ? {} : { setWhere: isNull(memberPasskeys.removedAt) }),
+              // sent twice, has its entry in the log already, and a new name that
+              // comes after it is of no passkey any more.
+              setWhere: isNull(memberPasskeys.removedAt),
             }),
         ),
     ),
@@ -257,10 +254,7 @@ async function tellOfRemoval(
     'passkey.remove',
     removedAt,
   )
-  await database.forInstance(
-    (tx) => tx.delete(authVerifications).where(eq(authVerifications.id, removalNote(passkeyId))),
-    userId,
-  )
+  await takeNoteAway(database, removalNote(passkeyId), userId)
 }
 
 /**
@@ -283,26 +277,13 @@ async function tellWhereItWorks(...what: Parameters<typeof tellOfRemoval>): Prom
  * that did not have the passkey on record, which nothing else would find.
  */
 export async function finishRemovals(database: Database): Promise<void> {
-  const notes = await database.forInstance((tx) =>
-    tx
-      .select({
-        id: authVerifications.id,
-        value: authVerifications.value,
-        createdAt: authVerifications.createdAt,
-      })
-      .from(authVerifications)
-      .where(like(authVerifications.id, `${removalNotes}%`)),
-  )
+  const notes = await notesOf<Removal>(database, removalNotes)
 
   await eachInTurn(
     notes.map(
-      (note) => () =>
-        tellOfRemoval(
-          database,
-          note.id.slice(removalNotes.length),
-          JSON.parse(note.value) as Removal,
-          note.createdAt,
-        ),
+      ({ key, value, at }) =>
+        () =>
+          tellOfRemoval(database, key.slice(removalNotes.length), value, at),
     ),
   )
 }
@@ -365,28 +346,22 @@ export async function removePasskey(
 
     const revoked = await revokeCredentials(tx, userId, theSession(sessionId))
 
-    await tx.insert(authVerifications).values({
-      id: removalNote(passkeyId),
-      identifier: removalNote(passkeyId),
-      value: JSON.stringify(removal),
-      // Nothing it waits for has an end, and the library clears away what ran out.
-      expiresAt: sql`now() + interval '10 years'`,
-      // The one moment every tenant has on record, whoever comes to tell it, and
-      // by the clock that says when the passkey was added.
-      createdAt: revoked.at,
-    })
+    // The one moment every tenant has on record, whoever comes to tell it, and
+    // by the clock that says when the passkey was added.
+    await leaveNote(tx, { key: removalNote(passkeyId), value: removal, at: revoked.at })
 
     return {
       removal,
-      revoked,
+      at: revoked.at,
+      closing: await noteClosingOfRevoked(tx, userId, revoked, 'passkey.remove'),
     }
   }, userId)
 
   if (removed) {
     // Gone from here on: what is left is for the logs, which may be busy.
     await waitAtMost(
-      endStretchesOfRevoked(database, userId, removed.revoked, 'passkey.remove').then(() =>
-        tellWhereItWorks(database, passkeyId, removed.removal, removed.revoked.at),
+      closeNoted(database, removed.closing).then(() =>
+        tellWhereItWorks(database, passkeyId, removed.removal, removed.at),
       ),
     )
 
@@ -394,18 +369,10 @@ export async function removePasskey(
   }
 
   // The same request again, after it failed or while the first one runs.
-  const [note] = await database.forInstance(
-    (tx) =>
-      tx
-        .select({ value: authVerifications.value, createdAt: authVerifications.createdAt })
-        .from(authVerifications)
-        .where(eq(authVerifications.id, removalNote(passkeyId))),
-    userId,
-  )
-  const removal = note && (JSON.parse(note.value) as Removal)
+  const note = await noteUnder<Removal>(database, removalNote(passkeyId), userId)
 
-  if (note && removal?.userId === userId) {
-    await waitAtMost(tellWhereItWorks(database, passkeyId, removal, note.createdAt))
+  if (note?.value.userId === userId) {
+    await waitAtMost(tellWhereItWorks(database, passkeyId, note.value, note.at))
 
     return { id: passkeyId }
   }
