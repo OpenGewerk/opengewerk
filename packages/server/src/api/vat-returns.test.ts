@@ -487,10 +487,10 @@ describe('the fields of a VAT return', () => {
 
   it('take goods without a tax where they would stand with one, however late they are billed (#1349)', async () => {
     // Supplied, billed and there: the month after the supply is the last one the tax can wait for.
-    for (const [suppliedOn, issuedOn, receivedOn] of [
-      ['2026-01-10', '2026-03-05', '2026-03-06'],
-      ['2026-04-20', '2026-04-22', '2026-06-01'],
-      [null, '2026-07-05', '2026-08-01'],
+    for (const [suppliedOn, issuedOn, receivedOn, month] of [
+      ['2026-01-10', '2026-03-05', '2026-03-06', 2],
+      ['2026-04-20', '2026-04-22', '2026-06-01', 4],
+      [null, '2026-07-05', '2026-08-01', 7],
     ] as const) {
       const placed = async (account: string, tax: string, baseField: number) => {
         const of = await business(`Solar ${tax} ${issuedOn}`)
@@ -518,7 +518,7 @@ describe('the fields of a VAT return', () => {
       const standard = await placed('3425', 'eu_standard', 89)
 
       expect(zero).toEqual(standard)
-      expect(zero.bases.filter((base) => base === 500)).toHaveLength(1)
+      expect(zero.bases.flatMap((base, at) => (base === 500 ? [at + 1] : []))).toEqual([month])
     }
   })
 
