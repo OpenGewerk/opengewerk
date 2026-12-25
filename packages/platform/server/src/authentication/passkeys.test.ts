@@ -1748,7 +1748,7 @@ describe('the passkeys of an account', () => {
     await admin.query(
       `update member_passkeys set removed_at = now() - interval '1 hour'
         where passkey_id = $1 and tenant_id = $2`,
-      [id, north.id],
+      [id, south.id],
     )
     await admin.query('delete from auth_passkeys where id = $1', [id])
 
@@ -1761,8 +1761,8 @@ describe('the passkeys of an account', () => {
 
     const after = await withTheClockOff(-60_000, () => signIn(worker.email))
 
-    // Somebody else learns nothing by asking, also in the same tenant, and
-    // ends nothing.
+    // Somebody else learns nothing by asking, also in the tenant the pass told,
+    // and ends nothing.
     const other = userIds.get(leader.email) ?? ''
 
     expect(await removePasskey(instance.database, other, id, 'none')).toBeNull()
