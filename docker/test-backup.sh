@@ -1118,6 +1118,22 @@ taken env POSTGRES_DB=opengewerk BACKUP_AGE_RECIPIENT="$recipient" \
 grep -q '^pg_restore ' "$CALLS"
 check 'Herkunft: Klartext wird abgelehnt, wenn die Installation verschlüsselt'
 
+# The refusal names the way for one from before: the recipient empty for one
+# run, which leaves the checksum in force, as the flag above does not.
+for script in restore.sh verify.sh; do
+  refused '"-e BACKUP_AGE_RECIPIENT="' env POSTGRES_DB=opengewerk \
+    BACKUP_AGE_RECIPIENT="$recipient" sh "$work/bin/$script" "$ours"
+done
+taken env POSTGRES_DB=opengewerk BACKUP_AGE_RECIPIENT= sh "$work/bin/restore.sh" "$ours"
+grep -q 'Herkunft geprüft' "$work/out"
+grep -q '^pg_restore ' "$CALLS"
+cp "$work/backups/$ours" "$work/ours-kept"
+printf 'x' >> "$work/backups/$ours"
+refused 'ihre Prüfsumme weicht vom Verzeichnis ab' env POSTGRES_DB=opengewerk \
+  BACKUP_AGE_RECIPIENT= sh "$work/bin/restore.sh" "$ours"
+mv "$work/ours-kept" "$work/backups/$ours"
+check 'Herkunft: Klartext von vor der Verschlüsselung geht mit leerem Empfänger, wenn er unverändert ist'
+
 # A new machine after a lost one has no record. Without the flag nothing is
 # restored, with it the archive is, and the checks behind it still run.
 mkdir -p "$work/new-machine"

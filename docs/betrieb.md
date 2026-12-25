@@ -818,7 +818,9 @@ nichts darüber, wer es gemacht hat: der Empfänger ist ein öffentlicher
 Schlüssel. Deshalb nimmt `restore.sh` nur ein Archiv, das mit derselben
 Prüfsumme im Verzeichnis `archives.sha256` dieser Instanz steht, und eine
 Installation, die verschlüsselt (`BACKUP_AGE_RECIPIENT` ist gesetzt), nimmt kein
-unverschlüsseltes. Beides wird gefragt, bevor etwas entschlüsselt, entpackt oder
+unverschlüsseltes. Eines aus der Zeit, bevor sie verschlüsselte, nimmt ein Lauf
+mit `-e BACKUP_AGE_RECIPIENT=` hinter `run --rm`, der die Prüfsumme weiter
+vergleicht. Beides wird gefragt, bevor etwas entschlüsselt, entpackt oder
 gesperrt wird; ein abgelehntes Archiv stammt nicht von dieser Instanz oder ist
 nicht mehr, wie sie es geschrieben hat. Das Archiv wird dafür einmal vom Ziel in
 den Container kopiert, und geprüft und gelesen wird nur diese Kopie: eine Datei,
