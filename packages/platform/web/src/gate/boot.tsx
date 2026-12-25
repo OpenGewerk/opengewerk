@@ -312,8 +312,13 @@ function BootSteps({ entry, children }: { readonly entry: Entry; readonly childr
       (error: unknown) => {
         // Without a network or turned down: asked again at the next start. A
         // server that is busy asks for another try, and gets it from here
-        // (opengewerk#1377).
-        if (error instanceof RequestRefused && error.status === 503) {
+        // (opengewerk#1377), unless the session works elsewhere by now: what
+        // was said to the registration there stands.
+        if (
+          error instanceof RequestRefused &&
+          error.status === 503 &&
+          registered.current === asked
+        ) {
           registered.current = null
           setTimeout(() => {
             setAsking((count) => count + 1)

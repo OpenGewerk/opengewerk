@@ -166,16 +166,18 @@ function OwnTenant({
 /**
  * Said under the list when the session did not move: the sentence of a server
  * that is busy and asks to try again (opengewerk#1377), and otherwise whether
- * it can be reached. A 503 without a sentence comes from the web server in
- * front of one that cannot.
+ * it can be reached. A 503 without a sentence, or with an empty one, comes
+ * from the web server in front of one that cannot.
  */
 export function whyNotSwitched(error: unknown): string {
-  const busy =
-    error instanceof RequestRefused &&
-    error.status === 503 &&
-    typeof (error.body as { message?: unknown } | null)?.message === 'string'
+  const sentence =
+    error instanceof RequestRefused && error.status === 503
+      ? (error.body as { message?: unknown } | null)?.message
+      : null
 
-  return busy ? error.message : 'Der Wechsel ging nicht. Ist der Server erreichbar?'
+  return typeof sentence === 'string' && sentence.trim() !== ''
+    ? sentence
+    : 'Der Wechsel ging nicht. Ist der Server erreichbar?'
 }
 
 /**

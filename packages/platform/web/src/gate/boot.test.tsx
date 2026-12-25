@@ -153,10 +153,14 @@ function Notes() {
 }
 
 function start(
-  options: { readonly entry?: Entry; readonly application?: InterfaceApplication } = {},
+  options: {
+    readonly entry?: Entry
+    readonly application?: InterfaceApplication
+    readonly queries?: QueryClient
+  } = {},
 ) {
   return render(
-    <QueryClientProvider client={new QueryClient()}>
+    <QueryClientProvider client={options.queries ?? new QueryClient()}>
       <InProbe application={options.application}>
         <Boot entry={options.entry ?? 'site'}>
           <Notes />
@@ -956,6 +960,28 @@ describe('the device of a session on the site', () => {
     return chosen
   }
 
+  /** Holds back what the page puts off for ten seconds until the test lets it run. */
+  function heldTimers() {
+    const later: (() => void)[] = []
+    const waiting = globalThis.setTimeout
+
+    vi.spyOn(globalThis, 'setTimeout').mockImplementation(((run: () => void, wait?: number) =>
+      wait === 10_000
+        ? later.push(run)
+        : waiting(run, wait)) as unknown as typeof globalThis.setTimeout)
+
+    return {
+      aMoment: () => new Promise((resolve) => waiting(resolve, 100)),
+      tenSecondsLater: () => {
+        act(() => {
+          for (const run of later.splice(0)) {
+            run()
+          }
+        })
+      },
+    }
+  }
+
   it.each([
     ['none', null],
     ['another', 'some-other-device'],
@@ -978,14 +1004,7 @@ describe('the device of a session on the site', () => {
     ['asks again after a while when the server is busy', 503, 2],
     ['leaves it for the next start when it is turned down', 403, 1],
   ] as const)('%s', async (_said, status, asked) => {
-    const later: (() => void)[] = []
-    const waiting = globalThis.setTimeout
-
-    vi.spyOn(globalThis, 'setTimeout').mockImplementation(((run: () => void, wait?: number) =>
-      wait === 10_000
-        ? later.push(run)
-        : waiting(run, wait)) as unknown as typeof globalThis.setTimeout)
-
+    const { aMoment, tenSecondsLater } = heldTimers()
     const tenantId = await tenantOnTheDevice()
     const chosen = instance(tenantId, null, [status])
 
@@ -994,15 +1013,70 @@ describe('the device of a session on the site', () => {
     await waitFor(() => {
       expect(chosen).toHaveLength(1)
     })
-    await new Promise((resolve) => waiting(resolve, 100))
-    act(() => {
-      for (const run of later) {
-        run()
-      }
-    })
-    await new Promise((resolve) => waiting(resolve, 100))
+    await aMoment()
+    // Not at once, which would only add to what the server is busy with.
+    expect(chosen).toHaveLength(1)
+    tenSecondsLater()
+    await aMoment()
 
     expect(chosen).toEqual(Array(asked).fill({ tenantId, deviceId: deviceIdentity(), stays: true }))
+  })
+
+  it('leaves the tenant the session moved to alone when the one it left was busy', async () => {
+    const { aMoment, tenSecondsLater } = heldTimers()
+    const left = await tenantOnTheDevice()
+    const next = await tenantOnTheDevice()
+    const chosen: string[] = []
+    let working = left
+    let answerTheFirst: (answer: Response) => void = () => {}
+
+    vi.stubGlobal('fetch', (path: string, init?: RequestInit) => {
+      if (path === '/auth/tenant') {
+        const { tenantId } = JSON.parse(String(init?.body)) as { tenantId: string }
+
+        chosen.push(tenantId)
+
+        return tenantId === left
+          ? new Promise<Response>((resolve) => {
+              answerTheFirst = resolve
+            })
+          : Promise.resolve(Response.json({ message: 'Hier nicht.' }, { status: 403 }))
+      }
+
+      return Promise.resolve(
+        Response.json(
+          path.endsWith('/get-session')
+            ? { ...session(working), session: { ...session(working).session, deviceId: null } }
+            : path === '/auth/tenants'
+              ? [aTenant({ id: left }), aTenant({ id: next })]
+              : path.startsWith('/sync/conflicts')
+                ? []
+                : { changes: [], cursor: 1, hasMore: false },
+        ),
+      )
+    })
+
+    const queries = new QueryClient()
+
+    start({ queries })
+    await waitFor(() => {
+      expect(chosen).toEqual([left])
+    })
+
+    // Moved in another tab, and turned down there for good.
+    working = next
+    await act(() => queries.invalidateQueries({ queryKey: ['account'] }))
+    await waitFor(() => {
+      expect(chosen).toEqual([left, next])
+    })
+    await aMoment()
+
+    answerTheFirst(Response.json({ message: 'Noch einmal, bitte.' }, { status: 503 }))
+    await aMoment()
+    tenSecondsLater()
+    await aMoment()
+
+    expect(chosen).toEqual([left, next])
   })
 
   it.each([

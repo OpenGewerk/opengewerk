@@ -205,6 +205,7 @@ describe('the tenant in the header', () => {
   it.each([
     ['a page', '<h1>Service Unavailable</h1>'],
     ['JSON without a sentence', '{"error":"Service Unavailable"}'],
+    ['an empty sentence', '{"message":" "}'],
   ])('asks for the server where a 503 comes with %s', async (_, body) => {
     await frame()
     await header()
