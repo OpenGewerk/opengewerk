@@ -845,9 +845,9 @@ describe('a test protocol in the office (#79)', () => {
     const saved = server.sent.flat().at(-1)
 
     expect(saved?.baseVersion).toBeNull()
-    expect(saved?.patches.map(({ field, from }) => [field, from])).toEqual([
-      ['values', values()],
-      ['performedOn', '2026-09-25'],
+    expect(saved?.patches).toEqual([
+      { field: 'values', from: values(), to: values({ tester: 'Paula Prüfer' }) },
+      { field: 'performedOn', from: '2026-09-25', to: '2026-09-26' },
     ])
   })
 

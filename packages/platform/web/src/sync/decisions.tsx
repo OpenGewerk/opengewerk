@@ -224,6 +224,12 @@ function ConflictCard({
   // A deletion shows nothing of the record that a change to it would show in:
   // it is decided about as it was when the card came up, until that is said.
   const [judged, setJudged] = useState(known)
+
+  // Where the record came to this device only with the card on the screen.
+  if (judged === null && known !== null) {
+    setJudged(known)
+  }
+
   // What the system holds for a field: what the server put down with the
   // conflict, and where it put down only the field that stops the change, as
   // for a record fixed in the meantime, the record as the server last sent
@@ -340,7 +346,7 @@ function ConflictCard({
             .map((field) => [field, inSystem(field)]),
         )
         const again = deleting
-          ? await client.remove(conflict.entity, conflict.recordId, judged ?? known ?? undefined)
+          ? await client.remove(conflict.entity, conflict.recordId, judged ?? undefined)
           : await client.update(
               conflict.entity,
               conflict.recordId,

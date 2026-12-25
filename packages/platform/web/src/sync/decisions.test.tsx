@@ -950,6 +950,44 @@ describe('a deletion the server kept back (opengewerk#1397)', () => {
     expect(server.operations().map(({ kind }) => kind)).toEqual(['update', 'delete'])
   })
 
+  it('says so as well where the server has that change by now and no pull has brought it back', async () => {
+    server.open = [about('n-1')]
+
+    const started = await client({ notes: [note] })
+
+    inOffice(started)
+    vi.spyOn(server, 'pull').mockRejectedValue(new TypeError('Failed to fetch'))
+    await act(() => started.update('notes', 'n-1', { text: 'Regal sieben leeren' }))
+    await act(() => started.synchronise())
+    expect(server.operations().map(({ kind }) => kind)).toEqual(['update'])
+    fireEvent.click(screen.getByRole('button', { name: 'Fassung vom Gerät übernehmen' }))
+    expect((await screen.findByRole('alert')).textContent).toBe(changedSince)
+    expect(server.resolved).toEqual([])
+  })
+
+  it('says so as well of a record that came to this device only with the card on the screen', async () => {
+    server.open = [about('n-9')]
+
+    const started = await client({ notes: [note] })
+    const comes = async (version: number, text: string) => {
+      server.pulls.push({
+        changes: [{ entity: 'notes', rows: [{ ...note, id: 'n-9', version, text }] }],
+        cursor: version,
+        hasMore: false,
+      })
+      await act(() => started.synchronise())
+    }
+
+    inOffice(started)
+    expect(screen.getByRole('heading', { name: 'Nicht mehr sichtbar' })).toBeTruthy()
+    await comes(2, 'Regal neun')
+    await comes(3, 'Regal zehn')
+    fireEvent.click(screen.getByRole('button', { name: 'Fassung vom Gerät übernehmen' }))
+    expect((await screen.findByRole('alert')).textContent).toBe(changedSince)
+    expect(server.operations()).toEqual([])
+    expect(server.resolved).toEqual([])
+  })
+
   it('leaves the record where the state in the system is kept', async () => {
     server.open = [about('n-1')]
 
