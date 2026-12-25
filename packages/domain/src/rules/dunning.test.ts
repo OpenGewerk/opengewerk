@@ -98,6 +98,8 @@ describe('the default interest a reminder asks for (#328)', () => {
 
     expect(across.days).toBe(20)
     expect(across.interestCents).toBe(288 + 302)
+    // Two rates again, so none is the rate of the whole time.
+    expect(across.basisPoints).toBe(0)
 
     // The last day the package knows.
     expect(
