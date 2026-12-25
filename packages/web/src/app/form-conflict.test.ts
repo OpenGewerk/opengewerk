@@ -8,6 +8,7 @@ import {
   type SyncConflict,
 } from '@opengewerk/domain'
 import type { SyncClient } from '@opengewerk/platform-web/sync'
+import { moment } from '@opengewerk/platform-web/format'
 import { describe, expect, it } from 'vitest'
 
 import { protocolAnswers, reportAnswers } from './form-conflict.js'
@@ -161,7 +162,7 @@ describe('the answers of a protocol on the card of a conflict', () => {
         ['Mängel', 'nicht angegeben', 'nicht angegeben', 'Klemme lose'],
         [
           'Unterschrift des Prüfers',
-          expect.stringMatching(/^Mara Lindner, 03\.10\.2026.*14:30/),
+          `Mara Lindner, ${moment(signature.signedAt)}`,
           'nicht angegeben',
           'nicht angegeben',
         ],
@@ -198,15 +199,16 @@ describe('the answers of a protocol on the card of a conflict', () => {
         ],
       },
     })
-    // Signed, the circuit stands as it was under the signature.
-    expect(
-      onCard(
-        { circuits: [kitchen({})] },
-        { circuits: [kitchen({})] },
-        { circuits: [kitchen({}, { ratedCurrentMilli: 10_000 })] },
-        { status: 'signed' },
-      ).answers,
-    ).toEqual([
+    // Signed, the circuit stands as it was under the signature, and goes in so.
+    const signed = onCard(
+      { circuits: [kitchen({})] },
+      { circuits: [kitchen({})] },
+      { circuits: [kitchen({}, { ratedCurrentMilli: 10_000 })] },
+      { status: 'signed' },
+    )
+
+    expect(signed.taken).toEqual({ circuits: [kitchen({})] })
+    expect(signed.answers).toEqual([
       [
         'F1 Küche, Stromkreis',
         'F1 Küche, B 16 A, 30 mA',

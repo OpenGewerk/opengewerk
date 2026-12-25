@@ -221,6 +221,9 @@ function ConflictCard({
   // the device wanted is the only thing that can name it.
   const known = client.get(conflict.entity, conflict.recordId)
   const record = known ?? conflict.wanted
+  // A deletion shows nothing of the record that a change to it would show in:
+  // it is decided about as it was when the card came up, until that is said.
+  const [judged, setJudged] = useState(known)
   // What the system holds for a field: what the server put down with the
   // conflict, and where it put down only the field that stops the change, as
   // for a record fixed in the meantime, the record as the server last sent
@@ -327,24 +330,38 @@ function ConflictCard({
         // `edit`): a curve that does not go with the protective device
         // somebody changed meanwhile is refused here with its sentence.
         const answers = many && apart(known?.[many.field])
+        // Decided over what the card says the system holds. What came in since,
+        // or comes in while this waits for its turn, nobody has seen: it is
+        // not to be taken back without a word, and comes as a conflict of its
+        // own. A field that a change made here still waits on goes on from that.
+        const seen = Object.fromEntries(
+          Object.keys(conflict.wanted)
+            .filter((field) => sameValue(known?.[field] ?? null, confirmed?.[field] ?? null))
+            .map((field) => [field, inSystem(field)]),
+        )
         const again = deleting
-          ? await client.remove(conflict.entity, conflict.recordId)
+          ? await client.remove(conflict.entity, conflict.recordId, judged ?? known ?? undefined)
           : await client.update(
               conflict.entity,
               conflict.recordId,
               { ...conflict.wanted, ...(answers && { [many.field]: answers.taken }) },
               undefined,
-              // Put together over what the device held here. A change on its
-              // way into the outbox may move that on before this one follows
-              // it, and is not to be taken back without a word.
-              answers ? { [many.field]: known?.[many.field] } : undefined,
+              // The answers are put together over what the device held here.
+              { ...seen, ...(answers && { [many.field]: known?.[many.field] }) },
             )
 
         if (again.outcome === 'refused') {
           // It can be refused a second time, and then the device's version
           // simply cannot stand. Saying so and leaving the conflict open beats
           // marking it decided when nothing was decided.
-          setTrouble(refusalFor(again))
+          // A deletion is held back by any change since the card came up, also
+          // by one of whoever decides here, and goes through the next time.
+          setTrouble(
+            deleting && again.reason === 'changed_elsewhere'
+              ? 'Der Eintrag wurde geändert, seit diese Karte dasteht. Zum Löschen bitte noch einmal übernehmen.'
+              : refusalFor(again),
+          )
+          setJudged(client.get(conflict.entity, conflict.recordId))
 
           return
         }

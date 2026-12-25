@@ -1378,8 +1378,10 @@ function SigningStep({
 
     try {
       const signedAt = new Date().toISOString()
-      const signed = await client.update('form_records', String(record['id']), {
+      const over = { performedOn: record['performedOn'], values: record['values'] }
+      const given = {
         status: 'signed',
+        performedOn: over.performedOn,
         // Asked against the appliance: the server refuses the signature where
         // they are no longer its facts, and keeps the appliance's own.
         ...(judged ? { applianceFacts: applianceFactsText(judged) } : {}),
@@ -1392,7 +1394,17 @@ function SigningStep({
             ]),
           ),
         }),
-      })
+      }
+      // Given under what the step was opened on. What came in as somebody
+      // signed is not in it, and makes a conflict instead of standing under
+      // the signature, or going, without a word.
+      const signed = await client.update(
+        'form_records',
+        String(record['id']),
+        given,
+        undefined,
+        over,
+      )
 
       if (signed.outcome === 'refused') {
         setTrouble(refusalFor(signed))

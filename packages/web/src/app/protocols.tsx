@@ -78,7 +78,7 @@ import type { EditResult } from '@opengewerk/platform-web/sync'
 import { Link } from '@tanstack/react-router'
 import clsx from 'clsx'
 import { Copy, Eye, Plus } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
 
 import type { SyncClient } from '../sync/client.js'
@@ -738,9 +738,9 @@ export function useFigure(
     reads: (typed: string, as: number | undefined) => {
       setFigure({ typed, problem: undefined, behind: as, unread: false, movedOn: false })
     },
-    /** Typed, and no figure yet: the value stays what it was. */
+    /** Typed, and no figure yet: the value stays what it was, and what is said of it. */
     doesNotRead: (typed: string, problem: string) => {
-      setFigure({ typed, problem, behind: value, unread: true, movedOn: false })
+      setFigure({ typed, problem, behind: value, unread: true, movedOn: figure.movedOn })
     },
   }
 }
@@ -992,6 +992,10 @@ export function clashText(
   { block, field, key, theirs }: Clash,
   photos: readonly PhotoOption[],
 ): string {
+  if (block !== null && field?.kind === 'group') {
+    return `${blockNoun(field.repeat)} ${circuitText(block)}`
+  }
+
   const label = [block === null ? null : blockHeading(block, 0), field?.label ?? key]
     .filter(Boolean)
     .join(', ')
@@ -1103,6 +1107,12 @@ export function blockHeading(block: GroupBlock, index: number): string {
     ? [block.circuit.designation, block.circuit.consumer].filter(Boolean).join(' ')
     : `Block ${String(index + 1)}`
 }
+
+/** What a block took over from the circuit chart, in one line. */
+export const circuitText = (block: GroupBlock | undefined): string =>
+  block?.circuit
+    ? [blockHeading(block, 0), circuitProtection(block.circuit)].filter(Boolean).join(', ')
+    : 'nicht angegeben'
 
 /** How many fields of a block are filled in. */
 export function filledIn(field: GroupField, block: GroupBlock): number {
@@ -1493,6 +1503,12 @@ export interface ProtocolDraft {
   readonly save: (how?: { readonly leaving: boolean }) => Promise<boolean>
 }
 
+/** The answers and the day of a protocol, as a screen and the record agree on them. */
+interface Standing {
+  readonly values: string
+  readonly performedOn: string
+}
+
 /**
  * A protocol as a screen holds it, on site and in the office alike. What is
  * typed stays in a draft of the screen until somebody saves, and a save asks
@@ -1540,6 +1556,9 @@ export function useProtocolDraft(record: RecordState): ProtocolDraft {
   const [base, setBase] = useState({ values: saved, performedOn: text(record, 'performedOn') })
   const [trouble, setTrouble] = useState<string | null>(null)
   const [working, setWorking] = useState(false)
+  // The save on its way, with what the screen held then: null where the one
+  // before was refused, and `base` still stands.
+  const lastSave = useRef<Promise<Standing | null> | null>(null)
 
   // Which answers changed elsewhere the last save named instead of saving: the
   // next one means what stands here.
@@ -1577,12 +1596,42 @@ export function useProtocolDraft(record: RecordState): ProtocolDraft {
     })
   }
 
-  async function save({ leaving } = { leaving: false }): Promise<boolean> {
+  /**
+   * One save after the other: whoever types on and leaves while one is on its
+   * way goes on from what that one put down. Put together over what the screen
+   * still shows, it would be a conflict with the person's own.
+   */
+  function save({ leaving } = { leaving: false }): Promise<boolean> {
+    const before = lastSave.current
+    const saving = write(leaving, before).catch(() => {
+      setTrouble('Auf diesem Gerät ließ sich das nicht speichern. Die Eingaben stehen noch da.')
+
+      return false
+    })
+    const next = saving.then((done) =>
+      done ? { values: formValuesText(draft), performedOn } : before,
+    )
+
+    lastSave.current = next
+    void next.then(() => {
+      if (lastSave.current === next) {
+        lastSave.current = null
+      }
+    })
+
+    return saving
+  }
+
+  async function write(leaving: boolean, before: Promise<Standing | null> | null) {
+    const own = before ? await before : null
+    const from = own ?? base
+    const over = before ? (client.get('form_records', String(record['id'])) ?? record) : record
+    const stands = formValuesText(valuesOf(over))
     const typed = formValuesText(draft)
 
     // Nothing typed, nothing to send: the button stays where it is drawn,
     // and a click on it writes no second copy of the same values.
-    if (typed === base.values && performedOn === base.performedOn) {
+    if (typed === from.values && performedOn === from.performedOn) {
       // What it said was about something that is taken back by now.
       setTrouble(null)
 
@@ -1591,8 +1640,8 @@ export function useProtocolDraft(record: RecordState): ProtocolDraft {
 
     // What the record holds by now: somebody else may have changed it since
     // this screen took it over.
-    const theirs = valuesOf(record)
-    const before = readFormValues(base.values) ?? {}
+    const theirs = valuesOf(over)
+    const earlier = readFormValues(from.values) ?? {}
     // Leaving, a day by half is none, wherever it stands.
     const whole = (answers: FormValues, kept: FormValues) =>
       leaving && definition ? withWholeDays(definition, answers, kept) : answers
@@ -1600,23 +1649,23 @@ export function useProtocolDraft(record: RecordState): ProtocolDraft {
       definition
         ? mergedAnswers(
             definition,
-            whole(draft, before),
-            whole(before, {}),
+            whole(draft, earlier),
+            whole(earlier, {}),
             whole(theirs, {}),
             standing,
           )
         : { values: draft, clashes: [] }
     const { values: merged, clashes } = merging('mine')
     const values = formValuesText(merged)
-    const typedDay = leaving && !isCalendarDay(performedOn) ? base.performedOn : performedOn
-    const dayChanged = typedDay !== base.performedOn
-    const theirDay = text(record, 'performedOn')
-    const dayClashes = dayChanged && theirDay !== base.performedOn && theirDay !== typedDay
+    const typedDay = leaving && !isCalendarDay(performedOn) ? from.performedOn : performedOn
+    const dayChanged = typedDay !== from.performedOn
+    const theirDay = text(over, 'performedOn')
+    const dayClashes = dayChanged && theirDay !== from.performedOn && theirDay !== typedDay
     const day = dayChanged ? typedDay : theirDay
 
     // Nothing to send where the other side saved the same, or a day alone was
     // typed by half: by what stands on the screen nothing is unsaved then.
-    if (values === saved && !dayChanged) {
+    if (values === stands && !dayChanged) {
       setBase({ values: typed, performedOn })
       setTold([])
       setTrouble(null)
@@ -1685,10 +1734,12 @@ export function useProtocolDraft(record: RecordState): ProtocolDraft {
       {
         changes: {
           // Not what is unchanged here: somebody else may have changed it meanwhile.
-          ...(agreed !== saved && { values: agreed }),
+          ...(agreed !== stands && { values: agreed }),
           ...(dayChanged && !contested.day && { performedOn: typedDay }),
         },
-        seen: undefined,
+        // Put together over this. What came in as somebody saved is not in it,
+        // and is not to be taken back without a word.
+        seen: { values: over['values'], performedOn: over['performedOn'] },
       },
       {
         changes: {
@@ -1697,7 +1748,7 @@ export function useProtocolDraft(record: RecordState): ProtocolDraft {
         },
         seen: {
           ...(contested.values && { values: formValuesText(merging('before').values) }),
-          ...(contested.day && { performedOn: base.performedOn }),
+          ...(contested.day && { performedOn: from.performedOn }),
         },
       },
     ].filter(({ changes }) => Object.keys(changes).length > 0)
@@ -1706,20 +1757,12 @@ export function useProtocolDraft(record: RecordState): ProtocolDraft {
     setWorking(true)
 
     try {
-      for (const { changes, seen } of parts) {
-        const result = await client.update(
-          'form_records',
-          String(record['id']),
-          changes,
-          undefined,
-          seen,
-        )
+      const result = await client.updateInParts('form_records', String(record['id']), parts)
 
-        if (result.outcome === 'refused') {
-          setTrouble(refusalFor(result))
+      if (result.outcome === 'refused') {
+        setTrouble(refusalFor(result))
 
-          return false
-        }
+        return false
       }
 
       // By what stands on the screen: what the record holds beside it comes in then.

@@ -9,6 +9,10 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Hinzugefügt
 
+- Der Basiszinssatz für das erste Halbjahr 2027 ist eingetragen: 2,02 Prozent ab 01.01.2027 (#1219). Warum: Das
+  Regelpaket endete am 31.12.2026, und ohne den neuen Satz ließe sich ab Januar keine Mahnung mit Verzugszinsen
+  festschreiben. Gegenüber Unternehmen sind es damit 11,02 Prozent Verzugszinsen, gegenüber Verbrauchern 7,02 Prozent.
+  Das Paket reicht jetzt bis zum 30.06.2027.
 - Zugang für die Steuerkanzlei (#326). Die neue Rolle „Steuerberater“ liest ausgestellte Rechnungen mit PDF und
   E-Rechnung, Eingangsrechnungen, Journal, Bank, offene Posten, Kassenbuch, Mahnwesen und Auswertungen und ändert
   nichts davon. Bisher musste der Betrieb der Kanzlei alles schicken oder ihr einen Zugang mit viel zu vielen Rechten
@@ -597,8 +601,9 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   Warum: Hatte das Büro sie inzwischen geändert, stand nach dem Speichern auf der Baustelle wieder das Alte da.
 - Arbeiten Büro und Baustelle zugleich an einem Prüfprotokoll, bleiben jetzt die Antworten beider Seiten stehen, auch
   innerhalb eines Stromkreises (#1366). Haben beide dieselbe Antwort geändert, nennt „Speichern“ die andere und speichert
-  erst beim zweiten Mal. Wird das Protokoll auf der Baustelle stattdessen verlassen, entsteht darüber ein Konflikt, in dem
-  beide Fassungen stehen, und alles andere geht wie sonst hinaus.
+  erst beim zweiten Mal; das gilt auch für die Daten eines Stromkreises, die beide aus dem Verzeichnis neu übernommen
+  haben. Wird das Protokoll auf der Baustelle stattdessen verlassen, entsteht darüber ein Konflikt, in dem beide
+  Fassungen stehen, und alles andere geht wie sonst hinaus.
   Warum: Alle Antworten reisen als ein Feld, und wer zuletzt speicherte, nahm die des anderen ohne ein Wort weg.
 - Wartet eine Änderung auf dem Gerät noch auf die Übertragung, gilt für die nächste am selben Datensatz derselbe
   Ausgangsstand (#1366). Warum: Kam dazwischen der Stand eines anderen auf das Gerät, nahm der Server die zweite
@@ -618,8 +623,11 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   Fassung steht jetzt unter dem, was vor der Unterschrift fehlt.
 - Haben zwei dieselbe Antwort eines Prüfprotokolls geändert, zeigt die Karte unter „Konflikte“ diese Antwort mit Name,
   Stromkreis und Einheit statt zweier Rohtexte. „Fassung vom Gerät übernehmen“ setzt nur noch die Antworten, die auf
-  der Karte stehen; ein unterschriebenes Protokoll geht hinein, wie es unterschrieben wurde (#1367). Warum: Der Knopf
-  schrieb alle Antworten, und was andere seit dem Konflikt eingetragen hatten, war danach weg.
+  der Karte stehen; ein unterschriebenes Protokoll geht hinein, wie es unterschrieben wurde (#1367). Wurde ein Wert noch
+  einmal geändert, ohne dass die Karte ihn schon zeigt, entsteht beim Übernehmen ein neuer Konflikt. Geht es um ein
+  Löschen und kam eine Änderung am Datensatz auf dem Gerät an, seit die Karte dasteht, sagt sie es und löscht erst beim
+  zweiten Mal; kennt das Gerät die Änderung noch nicht, meldet der Server nach dem Entscheiden einen neuen Konflikt.
+  Warum: Der Knopf schrieb alle Antworten, und was andere seit dem Konflikt eingetragen hatten, war danach weg.
 - Eine Karte unter „Konflikte“ nennt jetzt auch, was mit dem Strittigen zurückgehalten wird. Ein Prüfprotokoll, zu dem
   ein Konflikt offen ist, sagt es im Büro und auf der Baustelle und führt zur Entscheidung (#1367). Warum: Mit „Stand
   im System behalten“ ging der Rest der Änderung verloren, ohne dass es jemand las, und nach der Unterschrift lässt

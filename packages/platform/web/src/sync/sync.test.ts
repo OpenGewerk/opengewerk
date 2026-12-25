@@ -23,7 +23,7 @@ import {
   refusalText,
 } from './client.js'
 import { byRecord, project } from './projection.js'
-import { type LocalStore, openLocalStore, StoreTakenOver, waitingIn } from './store.js'
+import { type LocalStore, noVersion, openLocalStore, StoreTakenOver, waitingIn } from './store.js'
 import { updatesHeld } from '../shell/updates.js'
 import type { ChangedRows, PullResult, SyncTransport } from './transport.js'
 import { AnsweredForAnotherAccount, RequestRefused } from './transport.js'
@@ -145,8 +145,8 @@ class Writing implements DirectWriter {
 let counter = 0
 let writer = new Writing()
 
-async function start(transport: SyncTransport, name?: string) {
-  const store = await openLocalStore(name ?? `t${String((counter += 1))}`)
+async function start(transport: SyncTransport, name?: string, kept?: LocalStore) {
+  const store = kept ?? (await openLocalStore(name ?? `t${String((counter += 1))}`))
 
   writer = new Writing()
 
@@ -2310,6 +2310,64 @@ describe('an exchange with the server', () => {
     })
   })
 
+  it('queues changes that belong together at once, each on the one before, or none of them (opengewerk#1366)', async () => {
+    const store = await openLocalStore(`in-parts${String((counter += 1))}`)
+    const client = await start(transport, undefined, store)
+    const parts = [
+      { changes: { title: 'By the window' }, seen: { title: 'Shelf by the door' } },
+      // Asked of the server alone: as changed from what stood there before.
+      { changes: { title: 'By the wall', kind: 'warning' }, seen: { title: 'Shelf' } },
+      // What the one before has put down already is nothing to send.
+      { changes: { kind: 'warning' }, seen: {} },
+    ]
+    const waits: (number | undefined)[] = []
+
+    await holding(client, transport, {
+      entity: 'notes',
+      rows: [
+        row({ id: 'n-1', title: 'Shelf by the door', kind: 'task', version: 2, changeSequence: 2 }),
+        row({ id: 'n-2', title: 'Shelf at the back', kind: 'task', version: 3 }),
+      ],
+    })
+    transport.refuse = new TypeError('Failed to fetch')
+    vi.spyOn(store, 'queueAll').mockRejectedValueOnce(new Error('The disk of the device is full'))
+    await expect(client.updateInParts('notes', 'n-1', parts)).rejects.toThrow('full')
+    expect(client.status().pending).toBe(0)
+    expect(client.get('notes', 'n-1')?.['title']).toBe('Shelf by the door')
+
+    const stop = client.subscribe(() => waits.push(client.status().pending))
+
+    expect((await client.updateInParts('notes', 'n-1', parts)).outcome).toBe('queued')
+    stop()
+    // At no moment the first without the second.
+    expect(waits).toContain(2)
+    expect(waits).not.toContain(1)
+    expect(client.get('notes', 'n-1')).toMatchObject({ title: 'By the wall', kind: 'warning' })
+    transport.refuse = null
+    await client.synchronise()
+    expect(
+      transport.sent.at(-1)?.map(({ baseVersion, patches }) => [baseVersion, patches]),
+    ).toEqual([
+      [2, [{ field: 'title', from: 'Shelf by the door', to: 'By the window' }]],
+      [
+        null,
+        [
+          { field: 'title', from: 'Shelf', to: 'By the wall' },
+          { field: 'kind', from: 'task', to: 'warning' },
+        ],
+      ],
+    ])
+
+    // Without a version the one before, and so what stands on it.
+    await client.updateInParts('notes', 'n-2', [
+      { changes: { title: 'By the wall' }, seen: { title: 'Shelf' } },
+      { changes: { kind: 'warning' }, seen: {} },
+    ])
+    await vi.waitFor(() => {
+      expect(transport.sent.at(-1)?.map(({ baseVersion }) => baseVersion)).toEqual([null, null])
+    })
+  })
+
   it('sends no version either with what changes such a record once more before the first change is answered (opengewerk#1366)', async () => {
     const client = await start(transport)
 
@@ -2470,6 +2528,21 @@ describe('an exchange with the server', () => {
       ])
       expect(at.version).toBe(5)
       expect(client.status().pending).toBe(0)
+    })
+
+    it('goes held back where another tab got a conflict to a change before it', async () => {
+      serving(2)
+      const { client, name } = await withoutNetwork(rename('By the window'), remove)
+      const otherTab = await openLocalStore(name)
+      const [deletion] = (await otherTab.readOutbox()).filter(({ kind }) => kind === 'delete')
+
+      if (!deletion) {
+        throw new Error('The deletion does not wait')
+      }
+
+      await otherTab.dequeue([], [{ ...deletion, baseVersion: noVersion }])
+      await client.synchronise()
+      expect(sent()).toEqual([[['update', 2]], [['delete', noVersion]]])
     })
 
     it('stays on the version it was made on where somebody else changed the record before', async () => {

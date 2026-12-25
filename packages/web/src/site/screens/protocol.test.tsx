@@ -668,6 +668,34 @@ describe('a test protocol on site (#79)', () => {
     expect(await screen.findByText('Messen, Stromkreis 2 von 2')).toBeTruthy()
   })
 
+  it('stays at a circuit the device could not keep, and goes on once it is saved (#1366)', async () => {
+    const user = userEvent.setup()
+    const { client } = await mount('/auftraege/j-1')
+
+    await start(user)
+    await user.click(row('Messen'))
+    await user.type(await screen.findByLabelText('Isolationswiderstand Riso in MΩ'), '550')
+    vi.spyOn(client, 'update').mockRejectedValueOnce(new Error('The disk of the device is full'))
+    await user.click(screen.getByRole('button', { name: 'Weiter zu F2' }))
+    await screen.findByText(
+      'Auf diesem Gerät ließ sich das nicht speichern. Die Eingaben stehen noch da.',
+    )
+    expect(screen.getByText('Messen, Stromkreis 1 von 2')).toBeTruthy()
+    expect(screen.getByLabelText<HTMLInputElement>('Isolationswiderstand Riso in MΩ').value).toBe(
+      '550',
+    )
+
+    await user.click(screen.getByRole('button', { name: 'Weiter zu F2' }))
+    expect(await screen.findByText('Messen, Stromkreis 2 von 2')).toBeTruthy()
+
+    const [record] = client.list('form_records')
+    const answers = readFormValues(record?.['values']) ?? {}
+
+    expect((answers['circuits'] as readonly GroupBlock[])[0]?.values).toEqual({
+      insulation_resistance: 550_000,
+    })
+  })
+
   it('keeps a value that is no figure yet, and says what the office entered there', async () => {
     const user = userEvent.setup()
     const { client } = await mount('/auftraege/j-1')
@@ -1027,9 +1055,10 @@ describe('a test protocol on site (#79)', () => {
   ])(
     'sends the same %s, changed on both sides, by itself and as changed from what stood here where it is left (#1366)',
     async (_, change, agreed, contested) => {
-      const { user, office, leave } = await shared({})
+      const { client, user, office, leave } = await shared({})
       const read = (field: string, value: unknown) =>
         field === 'values' ? readFormValues(value) : value
+      const waits: number[] = []
 
       await user.type(screen.getByLabelText(months), '48')
       await user.type(screen.getByLabelText('Mängel'), 'Keine')
@@ -1037,10 +1066,14 @@ describe('a test protocol on site (#79)', () => {
         target: { value: '2026-09-26' },
       })
       await office(change)
+      client.subscribe(() => waits.push(client.status().pending))
       await leave()
       await vi.waitFor(() => {
         expect(server.operations()).toHaveLength(2)
       })
+      // Kept in one: a page closed in between would lose what is to be decided.
+      expect(waits).toContain(2)
+      expect(waits).not.toContain(1)
 
       const [first, second] = server.operations()
 
@@ -1058,6 +1091,64 @@ describe('a test protocol on site (#79)', () => {
       ).toEqual([contested])
     },
   )
+
+  it('leaves over what the save on its way puts down, and not over what the screen still shows (#1366)', async () => {
+    const { client, save, leave, kept } = await shared({ tester: 'Paul Prüfer' })
+    const enter = (label: string, value: string) => {
+      fireEvent.change(screen.getByLabelText(label), { target: { value } })
+    }
+    const update = client.update.bind(client)
+    let written: () => void = () => {}
+    const slow = new Promise<void>((resolve) => {
+      written = resolve
+    })
+
+    // The store of the device is busy as the first is written.
+    vi.spyOn(client, 'update').mockImplementationOnce(async (...change) => {
+      await slow
+
+      return update(...change)
+    })
+    enter(months, '48')
+    enter('Tag der Prüfung', '2026-09-26')
+    save()
+    enter(months, '36')
+    enter('Mängel', 'Keine')
+    await leave()
+    written()
+    await vi.waitFor(() => {
+      expect(server.operations()).toHaveLength(2)
+    })
+
+    const [first, second] = server.operations()
+    const text = first?.patches.find((patch) => patch.field === 'values')?.to
+
+    expect(second?.baseVersion).not.toBeNull()
+    expect(second?.patches.map(({ field, from }) => [field, from])).toEqual([['values', text]])
+    expect(kept()).toEqual({
+      tester: 'Paul Prüfer',
+      next_inspection_months: 36_000,
+      defects: 'Keine',
+    })
+  })
+
+  it('says so where the device could not keep it, and saves it the next time (#1366)', async () => {
+    const { client, save, kept } = await shared({ tester: 'Paul Prüfer' })
+
+    vi.spyOn(client, 'update').mockRejectedValueOnce(new Error('The disk of the device is full'))
+    fireEvent.change(screen.getByLabelText('Mängel'), { target: { value: 'Keine' } })
+    save()
+    expect(
+      await screen.findByText(
+        'Auf diesem Gerät ließ sich das nicht speichern. Die Eingaben stehen noch da.',
+      ),
+    ).toBeTruthy()
+
+    save()
+    await vi.waitFor(() => {
+      expect(kept()).toEqual({ tester: 'Paul Prüfer', defects: 'Keine' })
+    })
+  })
 
   it('signs for the day that stands in the protocol, so that the server never closes it with the one of the office (#1366)', async () => {
     const checks = [

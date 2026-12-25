@@ -141,15 +141,33 @@ describe('the answers of a protocol changed on two sides (#1366)', () => {
   })
 
   it('name the group of a block, which another group may have for the same circuit', () => {
-    const answers = (remark: string) => ({ circuits: [block('k-1', { remark })], tester: remark })
+    const [section] = form.sections
+    const second = {
+      ...form,
+      sections: [
+        section,
+        {
+          key: 'again',
+          title: 'Noch einmal',
+          fields: section?.fields
+            .filter(({ kind }) => kind === 'group')
+            .map((field) => ({ ...field, key: 'repeated' })),
+        },
+      ],
+    } as FormDefinition
+    const answers = (remark: string) => ({
+      circuits: [block('k-1', { remark })],
+      repeated: [block('k-1', { remark })],
+      tester: remark,
+    })
 
     expect(
-      mergedAnswers(form, answers('hier'), answers('alt'), answers('dort')).clashes.map((each) => [
-        each.key,
-        each.group,
-      ]),
+      mergedAnswers(second, answers('hier'), answers('alt'), answers('dort')).clashes.map(
+        (each) => [each.key, each.group],
+      ),
     ).toEqual([
       ['remark', 'circuits'],
+      ['remark', 'repeated'],
       ['tester', null],
     ])
   })
@@ -237,6 +255,21 @@ describe('the answers of a protocol changed on two sides (#1366)', () => {
     })
   })
 
+  it('keep a circuit one side took over anew while it went on the other', () => {
+    const [first, old, renamed] = [block('k-1'), block('k-2', {}, 'F2'), block('k-2', {}, 'F2 neu')]
+    const all = { circuits: [first, old] }
+    const taken = { circuits: [first, renamed] }
+    const gone = { circuits: [first] }
+
+    expect(merged(all, taken, gone).values).toEqual(taken)
+    expect(merged(all, gone, taken).values).toEqual(taken)
+    // And where nobody touched it, it goes.
+    expect(merged(all, { ...all, tester: 'Jonas' }, gone).values).toEqual({
+      ...gone,
+      tester: 'Jonas',
+    })
+  })
+
   it('take what hangs on a circuit from the side that took it over anew', () => {
     const [old, renamed] = [block('k-1', {}, 'F1'), block('k-1', {}, 'F1 neu')]
     const changed = { remark: 'x' }
@@ -249,6 +282,59 @@ describe('the answers of a protocol changed on two sides (#1366)', () => {
         merged({ circuits: [old] }, { circuits: [mine] }, { circuits: [theirs] }).values,
       ).toEqual({ circuits: [{ ...renamed, values: changed }] })
     }
+  })
+
+  it.each([
+    ['mine', 'F1 hier'],
+    ['theirs', 'F1 dort'],
+    ['before', 'F1'],
+  ] as const)(
+    'name the circuit both sides took over anew, and leave %s where that is wanted',
+    (standing, stands) => {
+      const { values, clashes } = mergedAnswers(
+        form,
+        { circuits: [block('k-1', { remark: 'hier' }, 'F1 hier')] },
+        { circuits: [block('k-1', {}, 'F1')] },
+        { circuits: [block('k-1', { button: true }, 'F1 dort')] },
+        standing,
+      )
+
+      expect(values).toEqual({
+        circuits: [block('k-1', { button: true, remark: 'hier' }, stands)],
+      })
+      expect(
+        clashes.map((each) => [each.group, each.key, each.field?.kind, each.block, each.theirs]),
+      ).toEqual([
+        [
+          'circuits',
+          'circuit',
+          'group',
+          block('k-1', { button: true }, 'F1 dort'),
+          [block('k-1', {}, 'F1 dort')],
+        ],
+      ])
+    },
+  )
+
+  it('name a circuit added on both sides, each from another chart, and none from the same', () => {
+    const added = (mine: string, theirs: string) =>
+      mergedAnswers(
+        form,
+        { circuits: [block('k-1', {}, mine)] },
+        { circuits: [] },
+        { circuits: [block('k-1', {}, theirs)] },
+        'before',
+      )
+
+    expect(added('F1 hier', 'F1 dort').clashes).toHaveLength(1)
+    // As seen before there was none, so that saving over it becomes a conflict.
+    expect(added('F1 hier', 'F1 dort').values).toEqual({
+      circuits: [{ ...block('k-1'), circuit: null }],
+    })
+    expect(added('F1', 'F1')).toEqual({
+      clashes: [],
+      values: { circuits: [block('k-1', {}, 'F1')] },
+    })
   })
 
   it('count free blocks as one answer, for nothing tells one from the other', () => {

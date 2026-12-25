@@ -18,7 +18,7 @@ import type { SyncClient } from '@opengewerk/platform-web/sync'
 
 import { mergedAnswers, same } from './merged-answers.js'
 import { fieldLabel } from './naming.js'
-import { blockHeading, blocksOf, circuitProtection, definitionOf, shownValue } from './protocols.js'
+import { blockHeading, blocksOf, circuitText, definitionOf, shownValue } from './protocols.js'
 import { reportDefinitionFor, reportDefinitionsIn } from './report-fields.js'
 
 /**
@@ -90,12 +90,6 @@ const inPlaceOf = (
   isFree(block)
     ? [blocks[index]].find((each) => each !== undefined && isFree(each))
     : blocks.find((each) => each.circuitId === block.circuitId)
-
-/** What a block took over from the circuit chart, in one line. */
-const circuitText = (block: GroupBlock | undefined): string =>
-  block?.circuit
-    ? [blockHeading(block, 0), circuitProtection(block.circuit)].filter(Boolean).join(', ')
-    : 'nicht angegeben'
 
 /** What the blocks of a group hold differently, answer by answer. */
 function blockAnswers(

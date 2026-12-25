@@ -561,6 +561,60 @@ describe('the facts a test of an appliance is signed with', () => {
     },
   )
 
+  it('are signed as put together over what stood there, whatever comes in as somebody signs (#1374)', async () => {
+    const user = userEvent.setup()
+    const { tester_signature: _signature, ...unsigned } = lastYear
+    const values = JSON.stringify(unsigned)
+    const { client } = await mount('/auftraege/j-1/pruefprotokolle/p-6', {
+      form_records: [
+        ...(rows()['form_records'] ?? []),
+        {
+          id: 'p-6',
+          definitionKey: 'dguv-v3',
+          definitionVersion: 1,
+          installationId: null,
+          applianceId: 'a-2',
+          jobId: 'j-1',
+          performedOn: '2026-09-22',
+          status: 'draft',
+          values,
+        },
+      ],
+    })
+
+    await user.click(await screen.findByRole('button', { name: 'Unterschreiben' }))
+    signOn(screen.getByRole('img', { name: 'Unterschriftsfeld' }))
+    server.offline = true
+    void client.update('form_records', 'p-6', {
+      performedOn: '2026-09-23',
+      values: JSON.stringify({ ...unsigned, tester: 'Mara Lindner' }),
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Unterschreiben' }))
+    await waitFor(() => {
+      expect(client.status().pending).toBe(2)
+    })
+    server.offline = false
+    await act(() => client.synchronise())
+
+    const signed = server.sent.flat().at(-1)
+
+    expect(signed?.baseVersion).toBeNull()
+    expect(signed?.patches).toContainEqual({ field: 'status', from: 'draft', to: 'signed' })
+    // Both as the tester saw them: the server finds others there and keeps it a draft.
+    expect(signed?.patches).toContainEqual({
+      field: 'performedOn',
+      from: '2026-09-22',
+      to: '2026-09-22',
+    })
+
+    const answers = signed?.patches.find((patch) => patch.field === 'values')
+    const { tester_signature: given, ...rest } = readFormValues(answers?.to) ?? {}
+
+    expect(answers?.from).toBe(values)
+    expect(rest).toEqual(unsigned)
+    expect(given).toMatchObject({ name: unsigned.tester })
+  })
+
   it('stop a signature where the appliance is not on this device, which judged with no limits', async () => {
     const user = userEvent.setup()
     const { tester_signature: _signature, ...unsigned } = lastYear

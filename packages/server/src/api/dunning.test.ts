@@ -1,6 +1,12 @@
 import type { INestApplication } from '@nestjs/common'
 import { Test } from '@nestjs/testing'
-import type { DocumentContent, TenantId } from '@opengewerk/domain'
+import {
+  addDays,
+  type DocumentContent,
+  type IsoDate,
+  shippedRules,
+  type TenantId,
+} from '@opengewerk/domain'
 import { Database, newId } from '@opengewerk/platform-server'
 import { sql } from 'drizzle-orm'
 import type { Pool } from 'pg'
@@ -838,9 +844,26 @@ describe('the Mahnwesen (#328)', () => {
 
   it('proposes all the same while the base rate of a half year is not known yet', async () => {
     const west = await business('Elektro Westerwald GmbH')
+
+    // From 2027 on an invoice to a business is an e-invoice, and that one asks for the VAT number.
+    await admin.query('update letterheads set vat_id = $2 where tenant_id = $1', [
+      west.id,
+      'DE123456788',
+    ])
+
     const someone = await customer(west)
 
-    on('2026-11-05')
+    // The day comes out of the package: every new rate the Bundesbank sets moves its end.
+    const lastKnown = shippedRules
+      .all()
+      .filter((entry) => entry.key === 'base_rate.value')
+      .map((entry) => entry.validUntil)
+      .filter((until): until is IsoDate => until !== null)
+      .sort()
+      .at(-1) as IsoDate
+    const invoiced = addDays(lastKnown, -56)
+
+    on(invoiced)
 
     const created = await http()
       .post('/documents')
@@ -848,9 +871,9 @@ describe('the Mahnwesen (#328)', () => {
       .send({
         customerId: someone,
         kind: 'final_invoice',
-        documentDate: '2026-11-05',
-        serviceFrom: '2026-11-01',
-        serviceUntil: '2026-11-04',
+        documentDate: invoiced,
+        serviceFrom: addDays(invoiced, -4),
+        serviceUntil: addDays(invoiced, -1),
         paymentTermDays: 14,
       })
       .expect(201)
@@ -872,11 +895,11 @@ describe('the Mahnwesen (#328)', () => {
       .send({})
       .expect(201)
 
-    on('2026-11-25')
+    on(addDays(lastKnown, -36))
     await remind(west, [id])
 
-    // The interest of January needs the base rate of 2027.
-    on('2027-01-08')
+    // The interest from here on needs the base rate of the next half year.
+    on(addDays(lastKnown, 8))
     expect((await proposals(west)).proposed).toMatchObject([
       { invoice: { documentId: id }, level: { position: 2 }, claimCents: null },
     ])

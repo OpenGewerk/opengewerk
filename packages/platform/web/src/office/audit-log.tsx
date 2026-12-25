@@ -125,8 +125,10 @@ export function AuditLogScreen() {
     words.language.records.includes(search.art)
       ? { table: search.art, record: search.datensatz }
       : null
-  const [since, setSince] = useState('')
-  const [until, setUntil] = useState('')
+  // What the fields hold, and the days asked for: while a year is typed a field
+  // holds one like 0002, which is no day yet, and the one before goes on.
+  const [typed, setTyped] = useState({ since: '', until: '' })
+  const [days, setDays] = useState(typed)
   const [person, setPerson] = useState('')
   const [table, setTable] = useState('')
   const [opened, setOpened] = useState<string | null>(null)
@@ -135,17 +137,22 @@ export function AuditLogScreen() {
     readonly field: AuditFieldChange
   } | null>(null)
 
-  // While a year is typed the field holds one like 0002, which is no day to ask for yet.
-  const days = {
-    since: isCalendarDay(since) ? since : '',
-    until: isCalendarDay(until) ? until : '',
+  const typeDay = (end: 'since' | 'until') => (value: string) => {
+    setTyped((before) => ({ ...before, [end]: value }))
+
+    if (value === '' || isCalendarDay(value)) {
+      setDays((before) => ({ ...before, [end]: value }))
+    }
   }
   const filter: AuditFilterView = narrowed
     ? { ...days, person, table: narrowed.table, record: narrowed.record }
     : { ...days, person, table, record: '' }
 
   // What the log shows under its filter, whole, as a table (opengewerk-haustechnik#236).
-  const asTable = useTableExport(auditTablePath(filter))
+  const asTable = useTableExport(
+    auditTablePath(filter),
+    typed.since === days.since && typed.until === days.until,
+  )
   const changes = useInfiniteQuery({
     queryKey: ['audit', 'changes', filter],
     queryFn: ({ pageParam }) => auditChanges(filter, pageParam),
@@ -235,8 +242,8 @@ export function AuditLogScreen() {
             <div className="flex flex-wrap items-center gap-[9px] max-sm:flex-col max-sm:items-stretch max-sm:gap-2.5">
               {/* Two columns on a phone, and part of the row from 600 pixels on. */}
               <div className="grid grid-cols-2 gap-2.5 sm:contents">
-                <DayFilter label="Von" value={since} onChange={setSince} />
-                <DayFilter label="Bis" value={until} onChange={setUntil} />
+                <DayFilter label="Von" value={typed.since} onChange={typeDay('since')} />
+                <DayFilter label="Bis" value={typed.until} onChange={typeDay('until')} />
               </div>
               <div className="grow max-lg:hidden" />
               <FilterSelect
@@ -277,7 +284,7 @@ export function AuditLogScreen() {
           ) : page.changes.length === 0 ? (
             <Panel>
               <Empty>
-                {since || until || person || table || narrowed
+                {days.since || days.until || person || table || narrowed
                   ? 'Keine Änderung passt zu diesen Filtern.'
                   : 'Hier steht noch keine Änderung.'}
               </Empty>
