@@ -141,15 +141,33 @@ describe('the answers of a protocol changed on two sides (#1366)', () => {
   })
 
   it('name the group of a block, which another group may have for the same circuit', () => {
-    const answers = (remark: string) => ({ circuits: [block('k-1', { remark })], tester: remark })
+    const [section] = form.sections
+    const second = {
+      ...form,
+      sections: [
+        section,
+        {
+          key: 'again',
+          title: 'Noch einmal',
+          fields: section?.fields
+            .filter(({ kind }) => kind === 'group')
+            .map((field) => ({ ...field, key: 'repeated' })),
+        },
+      ],
+    } as FormDefinition
+    const answers = (remark: string) => ({
+      circuits: [block('k-1', { remark })],
+      repeated: [block('k-1', { remark })],
+      tester: remark,
+    })
 
     expect(
-      mergedAnswers(form, answers('hier'), answers('alt'), answers('dort')).clashes.map((each) => [
-        each.key,
-        each.group,
-      ]),
+      mergedAnswers(second, answers('hier'), answers('alt'), answers('dort')).clashes.map(
+        (each) => [each.key, each.group],
+      ),
     ).toEqual([
       ['remark', 'circuits'],
+      ['remark', 'repeated'],
       ['tester', null],
     ])
   })
