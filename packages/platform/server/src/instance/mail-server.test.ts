@@ -948,7 +948,7 @@ describe('somebody whose second factor is taken away', () => {
     const reading = vi
       .spyOn(told.database, 'forInstance')
       .mockImplementation(((...given: Parameters<Database['forInstance']>) =>
-        reset && given[1] === leading[0]?.id
+        reset && [leading[0]?.id, userId].includes(given[1])
           ? Promise.reject(new Error('reading failed'))
           : forInstance.apply(told.database, given)) as unknown as Database['forInstance'])
 

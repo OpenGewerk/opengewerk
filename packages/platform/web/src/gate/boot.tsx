@@ -314,16 +314,14 @@ function BootSteps({ entry, children }: { readonly entry: Entry; readonly childr
       (error: unknown) => {
         // Without a network or turned down: asked again at the next start. A
         // server that is busy asks for another try, and gets it from here
-        // (opengewerk#1377), unless the session has moved since: what was said
-        // to the registration after this one stands.
-        if (
-          error instanceof RequestRefused &&
-          error.status === 503 &&
-          registered.current === attempt
-        ) {
-          registered.current = null
+        // (opengewerk#1377), unless the session has moved since: a registration
+        // after this one has its own answer, and its own ten seconds.
+        if (error instanceof RequestRefused && error.status === 503) {
           setTimeout(() => {
-            setAsking((count) => count + 1)
+            if (registered.current === attempt) {
+              registered.current = null
+              setAsking((count) => count + 1)
+            }
           }, registersAgainAfter)
         }
       },

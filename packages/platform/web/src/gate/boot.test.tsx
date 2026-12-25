@@ -972,9 +972,10 @@ describe('the device of a session on the site', () => {
 
     return {
       aMoment: () => new Promise((resolve) => waiting(resolve, 100)),
-      tenSecondsLater: () => {
+      /** Lets all of it run, or as many as came first. */
+      tenSecondsLater: (first = later.length) => {
         act(() => {
-          for (const run of later.splice(0)) {
+          for (const run of later.splice(0, first)) {
             run()
           }
         })
@@ -1022,14 +1023,13 @@ describe('the device of a session on the site', () => {
     expect(chosen).toEqual(Array(asked).fill({ tenantId, deviceId: deviceIdentity(), stays: true }))
   })
 
-  it.each([
-    ['works elsewhere', false],
-    ['is back', true],
-  ])('takes no late answer for a new one when the session %s', async (_said, back) => {
+  /** An instance busy at the first registration, whose session the test moves between two tenants. */
+  async function movingInstance(after: number) {
     const { aMoment, tenSecondsLater } = heldTimers()
     const left = await tenantOnTheDevice()
     const next = await tenantOnTheDevice()
     const chosen: string[] = []
+    const queries = new QueryClient()
     let working = left
     let answerTheFirst: (answer: Response) => void = () => {}
 
@@ -1043,7 +1043,7 @@ describe('the device of a session on the site', () => {
           ? new Promise<Response>((resolve) => {
               answerTheFirst = resolve
             })
-          : Promise.resolve(Response.json({ message: 'Hier nicht.' }, { status: 403 }))
+          : Promise.resolve(Response.json({ message: 'Hier nicht.' }, { status: after }))
       }
 
       return Promise.resolve(
@@ -1059,27 +1059,71 @@ describe('the device of a session on the site', () => {
       )
     })
 
-    const queries = new QueryClient()
-
     start({ queries })
     await waitFor(() => {
       expect(chosen).toEqual([left])
     })
 
-    // Moved in another tab, and turned down for good wherever it went.
+    return {
+      left,
+      next,
+      chosen,
+      aMoment,
+      tenSecondsLater,
+      busy: async () => {
+        answerTheFirst(Response.json({ message: 'Noch einmal, bitte.' }, { status: 503 }))
+        await aMoment()
+      },
+      /** As another tab does it. */
+      moveTo: async (tenantId: TenantId) => {
+        const before = chosen.length
+
+        working = tenantId
+        await act(() => queries.invalidateQueries({ queryKey: ['account'] }))
+        await waitFor(() => {
+          expect(chosen).toHaveLength(before + 1)
+        })
+        await aMoment()
+      },
+    }
+  }
+
+  it('gives a registration its own ten seconds after one the session left behind', async () => {
+    const { left, next, chosen, aMoment, tenSecondsLater, busy, moveTo } = await movingInstance(503)
+
+    await busy()
+    await moveTo(next)
+    // Those of the first are over, and those of the second have only begun.
+    tenSecondsLater(1)
+    await aMoment()
+    expect(chosen).toEqual([left, next])
+
+    tenSecondsLater()
+    await aMoment()
+    expect(chosen).toEqual([left, next, next])
+  })
+
+  it.each([
+    ['answered once the session works elsewhere', 'late', false],
+    ['answered once the session is back', 'late', true],
+    ['put off when the session moves', 'at once', false],
+  ] as const)('asks nowhere again for a registration %s', async (_said, answered, back) => {
+    const { left, next, chosen, aMoment, tenSecondsLater, busy, moveTo } = await movingInstance(403)
     const moves = back ? [next, left] : [next]
 
-    for (const [done, tenantId] of moves.entries()) {
-      working = tenantId
-      await act(() => queries.invalidateQueries({ queryKey: ['account'] }))
-      await waitFor(() => {
-        expect(chosen).toEqual([left, ...moves.slice(0, done + 1)])
-      })
-      await aMoment()
+    if (answered === 'at once') {
+      await busy()
     }
 
-    answerTheFirst(Response.json({ message: 'Noch einmal, bitte.' }, { status: 503 }))
-    await aMoment()
+    // Turned down for good wherever it went.
+    for (const tenantId of moves) {
+      await moveTo(tenantId)
+    }
+
+    if (answered === 'late') {
+      await busy()
+    }
+
     tenSecondsLater()
     await aMoment()
 
