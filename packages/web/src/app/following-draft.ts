@@ -21,7 +21,9 @@ function followed<Draft extends object>(draft: Draft, before: Draft, now: Draft)
  *
  * `kept` is for the answer to a save: from the draft that was sent to what the
  * server made of it. What was typed on meanwhile stays, also where it is what
- * stood there before the save.
+ * stood there before the save. To be called from the render the save was sent
+ * in: a record read since then, before or after the save, is gone through once
+ * more, or the form would go on from the answer and miss what it says.
  */
 export function useFollowingDraft<Draft extends object>(
   stands: Draft,
@@ -41,6 +43,7 @@ export function useFollowingDraft<Draft extends object>(
     draft,
     setDraft,
     (sent, saved) => {
+      setRead((current) => (text(current) === text(stands) ? current : saved))
       setBase(saved)
       setDraft((current) => followed(current, sent, saved))
     },

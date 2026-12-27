@@ -558,7 +558,8 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   Hatten zwei Leute dasselbe Formular offen, ersetzte der zweite ohne Hinweis, was der erste gespeichert hatte. Jetzt
   weist der Server das ab, die Seite zeigt, was inzwischen gilt, und wer dabei bleibt, speichert noch einmal. Betroffen
   waren Zahlungsziel, Aufschläge, Versand per E-Mail, Notdienst, Lohnzuschläge und die Angaben zu den Steuern. Beim
-  Notdienst steht jetzt auch dabei, von wann bis wann die Nacht gilt.
+  Notdienst steht jetzt auch dabei, von wann bis wann die Nacht gilt. Zahlungsziel und Aufschlag zeigen im Feld den Wert,
+  der inzwischen gilt, solange dort niemand tippt; bisher blieb der vom Öffnen der Seite stehen.
 - Ein Notdienstzuschlag gilt ab dem Tag, an dem er gespeichert wird (#1378). Blieb die Seite über Mitternacht offen, galt
   er rückwirkend ab dem Tag davor, und zu sehen war das erst in der Meldung nach dem Speichern. Dasselbe gilt jetzt für
   Zahlungsziel, Aufschlag, Metallzuschlag, den Versand per E-Mail und die Erklärung zur Übergangsfrist.

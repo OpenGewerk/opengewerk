@@ -1,0 +1,88 @@
+import { act, renderHook } from '@testing-library/react'
+import { describe, expect, it } from 'vitest'
+
+import { useFollowingDraft } from './following-draft.js'
+
+/** The draft of a form over a record that others may change at the same time (#1365). */
+
+interface Program {
+  readonly name: string
+  readonly sponsor: string
+}
+
+const before: Program = { name: 'Nord', sponsor: 'Bund' }
+
+function opened(stands: Program) {
+  const { result, rerender } = renderHook(({ now }) => useFollowingDraft(now), {
+    initialProps: { now: stands },
+  })
+
+  return {
+    draft: () => result.current[0],
+    type: (fields: Partial<Program>) => {
+      act(() => {
+        result.current[1]((current) => ({ ...current, ...fields }))
+      })
+    },
+    /** What the answer to a save sent right now does, once it is there. */
+    sent: () => {
+      const [draft, , kept] = result.current
+
+      return (saved: Program) => {
+        act(() => {
+          kept(draft, saved)
+        })
+      }
+    },
+    readAgain: (now: Program) => {
+      rerender({ now })
+    },
+  }
+}
+
+describe('a draft over a record that is read again', () => {
+  it('follows what nobody typed, and keeps what was typed', () => {
+    const form = opened(before)
+
+    form.type({ name: 'Süd' })
+    form.readAgain({ name: 'West', sponsor: 'Land' })
+    expect(form.draft()).toEqual({ name: 'Süd', sponsor: 'Land' })
+  })
+
+  it('shows what was saved until the record is read again, and what was typed on', () => {
+    const form = opened(before)
+
+    form.type({ name: ' Süd ' })
+    const answered = form.sent()
+
+    form.type({ sponsor: 'Stadt' })
+    answered({ name: 'Süd', sponsor: 'Bund' })
+    expect(form.draft()).toEqual({ name: 'Süd', sponsor: 'Stadt' })
+    form.readAgain({ name: 'Süd', sponsor: 'Bund' })
+    expect(form.draft()).toEqual({ name: 'Süd', sponsor: 'Stadt' })
+  })
+
+  it('shows what a colleague changed after the save, read before its answer was there', () => {
+    const form = opened(before)
+
+    form.type({ name: 'Süd' })
+    const answered = form.sent()
+
+    form.readAgain({ name: 'West', sponsor: 'Bund' })
+    answered({ name: 'Süd', sponsor: 'Bund' })
+    expect(form.draft()).toEqual({ name: 'West', sponsor: 'Bund' })
+  })
+
+  it('does not take a state read during the save for something typed here', () => {
+    const form = opened(before)
+
+    form.type({ name: 'Süd' })
+    const answered = form.sent()
+
+    // Read before the save, which then took the sponsor back.
+    form.readAgain({ name: 'Nord', sponsor: 'Land' })
+    answered({ name: 'Süd', sponsor: 'Bund' })
+    form.readAgain({ name: 'Süd', sponsor: 'Bund' })
+    expect(form.draft()).toEqual({ name: 'Süd', sponsor: 'Bund' })
+  })
+})

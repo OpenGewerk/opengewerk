@@ -15,6 +15,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Check } from 'lucide-react'
 import { useState } from 'react'
 
+import { useFollowingDraft } from '../../app/following-draft.js'
 import { useMay } from '../../app/queries.js'
 import {
   latestPeriod,
@@ -31,6 +32,9 @@ export const markupSetting = 'material.markup_basis_points'
 
 /** Whether that markup also comes on the metal surcharge of a cable (#462). */
 export const metalSetting = 'material.markup_on_metal'
+
+/** A markup as its field holds it. */
+const asTyped = (basisPoints: number) => String(basisPoints / 100).replace('.', ',')
 
 function saidWhy(error: unknown, fallback: string): string {
   return error instanceof RequestRefused ? error.message : fallback
@@ -96,9 +100,10 @@ function MarkupSection({
 }) {
   const queries = useQueryClient()
   const standing = latestPeriod(periods)
-  const [typed, setTyped] = useState(
-    standing === null ? '' : String(standing.value / 100).replace('.', ','),
-  )
+  // Untouched it shows what applies by now, also where somebody else set it meanwhile.
+  const [{ typed }, setDraft, kept] = useFollowingDraft({
+    typed: standing === null ? '' : asTyped(standing.value),
+  })
   const [trouble, setTrouble] = useState<string | null>(null)
   const [saved, setSaved] = useState(false)
 
@@ -154,14 +159,17 @@ function MarkupSection({
               setSaved(false)
 
               if ('basisPoints' in read) {
+                const { basisPoints } = read
+
                 save.mutate(
                   overSeen(periods, {
                     key: markupSetting,
                     // The day of saving, not the one the page was opened on.
                     from: proposedFrom(periods, today() as IsoDate),
-                    value: read.basisPoints,
+                    value: basisPoints,
                     note: null,
                   }),
+                  { onSuccess: () => kept({ typed }, { typed: asTyped(basisPoints) }) },
                 )
               }
             }}
@@ -180,7 +188,7 @@ function MarkupSection({
                 readOnly={save.isPending}
                 onChange={(event) => {
                   setSaved(false)
-                  setTyped(event.target.value)
+                  setDraft({ typed: event.target.value })
                 }}
                 {...(problem === null ? {} : { problem })}
                 hint={

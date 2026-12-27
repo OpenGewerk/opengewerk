@@ -20,6 +20,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Check } from 'lucide-react'
 import { useState } from 'react'
 
+import { useFollowingDraft } from '../../app/following-draft.js'
 import { useMay } from '../../app/queries.js'
 import {
   latestPeriod,
@@ -110,7 +111,8 @@ function PaymentTermSection({
   const queries = useQueryClient()
   const standing = latestPeriod(periods)
   const current = standing?.value ?? defaultPaymentTermDays
-  const [typed, setTyped] = useState(String(current))
+  // Untouched it shows what applies by now, also where somebody else set it meanwhile.
+  const [{ typed }, setDraft, kept] = useFollowingDraft({ typed: String(current) })
   const [trouble, setTrouble] = useState<string | null>(null)
   const [saved, setSaved] = useState(false)
 
@@ -165,14 +167,17 @@ function PaymentTermSection({
               setSaved(false)
 
               if ('days' in read) {
+                const { days } = read
+
                 save.mutate(
                   overSeen(periods, {
                     key: paymentTermSetting,
                     // The day of saving, not the one the page was opened on.
                     from: proposedFrom(periods, today() as IsoDate),
-                    value: read.days,
+                    value: days,
                     note: null,
                   }),
+                  { onSuccess: () => kept({ typed }, { typed: String(days) }) },
                 )
               }
             }}
@@ -190,7 +195,7 @@ function PaymentTermSection({
                 readOnly={save.isPending}
                 onChange={(event) => {
                   setSaved(false)
-                  setTyped(event.target.value)
+                  setDraft({ typed: event.target.value })
                 }}
                 {...(problem === null ? {} : { problem })}
                 hint={
