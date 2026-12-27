@@ -14,7 +14,13 @@ import { generationOfAccount, writePassword } from './credentials.js'
 import { recordGonePasskeys } from './gone-passkeys.js'
 import type { PasskeyOwner, SecondFactorChange } from './notices.js'
 import { endOtherSessions, endSessionsFromBefore } from './other-sessions.js'
-import { recordWithdrawn, removalNote, removePasskey, renamePasskey } from './passkeys.js'
+import {
+  recordWithdrawn,
+  removalNote,
+  removePasskey,
+  renamePasskey,
+  takeBackPasskey,
+} from './passkeys.js'
 import {
   cookiesOf,
   joined,
@@ -2235,6 +2241,202 @@ describe('taking a second factor away', () => {
 
       expect(rows).toEqual([{ broken: null }])
     }
+  })
+
+  /**
+   * The session was looked at before, and the row of the passkey is written
+   * after everything the account had is gone (opengewerk#1399).
+   */
+  it.each([
+    [
+      'the second factor is reset',
+      (userId: string) => removeSecondFactor(instance.database, userId),
+    ],
+    [
+      'the password is replaced',
+      (userId: string) => writePassword(instance.database, userId, 'neuer-hash', undefined),
+    ],
+  ] as const)('leaves no passkey behind that is stored while %s', async (when, revoke) => {
+    const email = `spaet-${String(when.length)}@example.de`
+    const { userId } = await withAPasskey(email)
+    const cookies = await sessionToChange(email)
+    const late = probeAuthenticator()
+
+    await reconfirm(cookies, { password }).expect(200)
+    await whileHeld(admin, 'insert', 'auth_passkeys', async (release) => {
+      const registering = register(cookies, late, { name: 'Zu spät' })
+
+      await waitingForALock(admin, 1)
+      await revoke(userId)
+      await release()
+
+      expect((await registering).status).toBe(401)
+    })
+
+    expect((await passkeyRows(userId)).filter((row) => row.name === 'Zu spät')).toEqual([])
+    expect((await passkeySignIn(late)).status).toBe(401)
+  })
+
+  it('leaves no passkey behind that is stored just before a reset is through', async () => {
+    const { userId } = await withAPasskey('knapp@example.de')
+    const cookies = await sessionToChange('knapp@example.de')
+    const late = probeAuthenticator()
+
+    await reconfirm(cookies, { password }).expect(200)
+    await whileHeld(admin, 'insert', 'auth_passkeys', async (release) => {
+      const registering = register(cookies, late, { name: 'Knapp' })
+
+      await waitingForALock(admin, 1)
+
+      // The reset takes every passkey it sees and is not through yet, so that
+      // the session looks as if it still stood when this one is stored.
+      const holding = await admin.connect()
+
+      try {
+        await holding.query('begin')
+        await holding.query('select 1 from member_passkeys where user_id = $1 for update', [userId])
+
+        const resetting = removeSecondFactor(instance.database, userId)
+
+        await waitingForALock(admin, 2)
+        await release()
+        await waitingForALock(admin, 2, 'transactionid')
+        await holding.query('commit')
+
+        expect(await resetting).not.toBeNull()
+        expect((await registering).status).toBe(401)
+      } finally {
+        await holding.query('rollback')
+        holding.release()
+      }
+    })
+
+    expect(await passkeyRows(userId)).toEqual([])
+    expect((await passkeySignIn(late)).status).toBe(401)
+  })
+
+  /** How many sessions of the account began with a passkey. */
+  async function openedWithAPasskey(userId: string): Promise<number> {
+    const { rows } = await admin.query(
+      `select 1 from auth_sessions where user_id = $1 and sign_in_method = 'passkey'`,
+      [userId],
+    )
+
+    return rows.length
+  }
+
+  it('leaves no session behind that signed in with such a passkey before it went', async () => {
+    const { userId } = await withAPasskey('schnell@example.de')
+    const cookies = await sessionToChange('schnell@example.de')
+    const late = probeAuthenticator()
+
+    await reconfirm(cookies, { password }).expect(200)
+    await whileHeld(admin, 'insert', 'auth_passkeys', async (store) => {
+      await whileHeld(admin, 'delete', 'auth_passkeys', async (takeBack) => {
+        const registering = register(cookies, late, { name: 'Zu spät' })
+
+        await waitingForALock(admin, 1)
+        await writePassword(instance.database, userId, 'neuer-hash', undefined)
+        await store()
+        // Stored, and on its way out again: in this moment it still signs in.
+        await waitingForALock(admin, 1, 'advisory')
+
+        const signingIn = passkeySignIn(late)
+
+        await waitingForALock(admin, 2)
+        await takeBack()
+
+        expect((await registering).status).toBe(401)
+        await signingIn
+      })
+    })
+
+    expect((await passkeyRows(userId)).filter((row) => row.name === 'Zu spät')).toEqual([])
+    expect(await openedWithAPasskey(userId)).toBe(0)
+  })
+
+  it('ends such a session as well where the passkey goes since nobody could be told of it', async () => {
+    const { userId } = await withAPasskey('stumm@example.de')
+    const cookies = await sessionToChange('stumm@example.de')
+    const late = probeAuthenticator()
+
+    await reconfirm(cookies, { password }).expect(200)
+    noticeFails = true
+
+    try {
+      await whileHeld(admin, 'delete', 'auth_passkeys', async (takeBack) => {
+        const registering = register(cookies, late, { name: 'Ohne Mail' })
+
+        await waitingForALock(admin, 1, 'advisory')
+
+        const signingIn = passkeySignIn(late)
+
+        await waitingForALock(admin, 2)
+        await takeBack()
+
+        expect((await registering).status).toBe(500)
+        await signingIn
+      })
+    } finally {
+      noticeFails = false
+    }
+
+    // Whoever asked for it stays signed in, as when one is removed, and nobody else.
+    expect(await openedWithAPasskey(userId)).toBe(1)
+    await http().get('/auth/passkeys').set('cookie', cookies).expect(200)
+  })
+
+  it('leaves no passkey behind where nobody could say whether its session still stands', async () => {
+    const { userId } = await withAPasskey('abgebrochen@example.de')
+    const cookies = await sessionToChange('abgebrochen@example.de')
+    const late = probeAuthenticator()
+
+    await reconfirm(cookies, { password }).expect(200)
+
+    const holding = await admin.connect()
+
+    try {
+      await holding.query('begin')
+      await holding.query('select 1 from auth_users where id = $1 for no key update', [userId])
+
+      const registering = register(cookies, late, { name: 'Ungefragt' })
+
+      await waitingForALock(admin, 1)
+      await admin.query(
+        `select pg_cancel_backend(pid) from pg_stat_activity
+          where datname = current_database() and wait_event_type = 'Lock'`,
+      )
+      // Gone while the account is still held: that waits for nobody.
+      await vi.waitFor(async () => {
+        expect((await passkeyRows(userId)).map((row) => row.name)).toEqual(['Telefon'])
+      })
+      await holding.query('commit')
+
+      expect((await registering).status).toBe(500)
+    } finally {
+      await holding.query('rollback')
+      holding.release()
+    }
+
+    expect((await passkeySignIn(late)).status).toBe(401)
+  })
+
+  it('keeps no session for such a passkey whose own credentials were taken back', async () => {
+    const { userId } = await withAPasskey('veraltet@example.de')
+    const { rows } = await admin.query<{ id: string }>(
+      `select id from auth_sessions where user_id = $1 and sign_in_method = 'passkey'`,
+      [userId],
+    )
+
+    // Counted up and the session not gone yet: it must not get the new count.
+    await admin.query(
+      'update auth_users set credential_generation = credential_generation + 1 where id = $1',
+      [userId],
+    )
+    await takeBackPasskey(instance.database, userId, 'unbekannt', rows[0]?.id ?? null)
+
+    expect(rows).toHaveLength(1)
+    expect(await openedWithAPasskey(userId)).toBe(0)
   })
 
   it('is done once when asked for twice at the same time', async () => {

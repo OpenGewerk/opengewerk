@@ -12,7 +12,7 @@ import {
   memberships,
 } from '../schema.js'
 import { closeNoted, noteClosingOfRevoked } from './closings.js'
-import { revokeCredentials, theSession } from './credentials.js'
+import { revokeCredentials, sessionStandsIn, theSession } from './credentials.js'
 import { eachInTurn } from './each-in-turn.js'
 import { holdAccount } from './hold-account.js'
 import { leaveNote, noteUnder, notesOf, takeNoteAway } from './notes.js'
@@ -439,6 +439,46 @@ interface LeftOfRemoval {
   readonly removal: Removal
   readonly at: Date
   readonly closing: Awaited<ReturnType<typeof noteClosingOfRevoked>>
+}
+
+/**
+ * Takes a passkey back that was stored a moment ago and may not stay. Whoever
+ * holds it may have signed in with it already, so the sessions of the account
+ * go as they do when one is removed (`removePasskey`), all but the one that
+ * asked for it, and that one only while it still stands (opengewerk#1399).
+ *
+ * The passkey goes first and by itself: that waits for nobody who holds the
+ * account, and what kept the registration from going on may be just that. A
+ * sign in that read the passkey before is refused by the count that follows.
+ */
+export async function takeBackPasskey(
+  database: Database,
+  userId: string,
+  passkeyId: string,
+  sessionId: string | null,
+): Promise<void> {
+  await database.forInstance((tx) => tx.delete(authPasskeys).where(eq(authPasskeys.id, passkeyId)))
+
+  try {
+    const closing = await database.forInstance(async (tx) => {
+      await holdAccount(tx, userId)
+
+      const asking =
+        sessionId !== null && (await sessionStandsIn(tx, userId, sessionId))
+          ? theSession(sessionId)
+          : null
+      const revoked = await revokeCredentials(tx, userId, asking)
+
+      return noteClosingOfRevoked(tx, userId, revoked, 'passkey.remove')
+    }, userId)
+
+    await waitAtMost(closeNoted(database, closing))
+  } catch (error) {
+    console.error(
+      'Die Anmeldungen neben einem zurückgenommenen Passkey ließen sich nicht beenden.',
+      error,
+    )
+  }
 }
 
 /**

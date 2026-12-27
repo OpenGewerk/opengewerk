@@ -281,6 +281,40 @@ export async function secondStepStands(
 }
 
 /**
+ * Whether a session is still there and has the count of its account, for what
+ * it just wrote and a revocation takes away: a passkey stored while the second
+ * factor was reset came too late to go with the others (opengewerk#1399). Read
+ * under the lock a revocation takes, so that one under way is waited for; one
+ * that comes later finds what was written.
+ */
+export async function sessionStands(
+  database: Database,
+  userId: string,
+  sessionId: string,
+): Promise<boolean> {
+  return database.forInstance((tx) => sessionStandsIn(tx, userId, sessionId), userId)
+}
+
+/** The same inside a transaction. */
+export async function sessionStandsIn(
+  tx: InstanceTransaction,
+  userId: string,
+  sessionId: string,
+): Promise<boolean> {
+  const [account] = await tx
+    .select({ generation: authUsers.credentialGeneration })
+    .from(authUsers)
+    .where(eq(authUsers.id, userId))
+    .for('share')
+  const [session] = await tx
+    .select({ generation: authSessions.credentialGeneration })
+    .from(authSessions)
+    .where(and(theSession(sessionId), eq(authSessions.userId, userId)))
+
+  return account !== undefined && session?.generation === account.generation
+}
+
+/**
  * Takes an app back that was being set up when a revocation overtook it.
  * better-auth marks the account as having the app before it writes the
  * session that confirms it, and the app is confirmed only after that session:

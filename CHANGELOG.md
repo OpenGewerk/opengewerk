@@ -808,6 +808,15 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   Anliegen und Kontaktdaten ohne Frist im Änderungsprotokoll, denn geschwärzt wurde nur ein Lead, den das Löschkonzept
   gelöscht hat. Das Büro darf Leads löschen, schwärzen darf nur, wer den Betrieb führt; deshalb geschieht es nicht von
   selbst. Auch früher von Hand gelöschte Leads stehen dort.
+- Ein Passkey, der genau in dem Moment angelegt wird, in dem jemand den zweiten Faktor des Kontos zurücksetzt oder das
+  Passwort ersetzt, bleibt nicht mehr stehen (#1399, GHSA-3q6p-mr5w-c76h). Die Anfrage kam noch mit der alten
+  Anmeldung durch, gespeichert wurde der Passkey erst danach, und er meldete weiter an. Jetzt wird nach dem Speichern
+  gefragt, ob die Anmeldung noch gilt. Wenn nicht oder wenn die Frage scheitert, geht der Passkey gleich wieder, und
+  mit ihm enden die Anmeldungen des Kontos wie beim Löschen eines Passkeys, denn eine davon kann schon mit ihm
+  begonnen haben. Dasselbe gilt für einen Passkey, der sich nicht im Protokoll festhalten oder nicht melden ließ;
+  angemeldet bleibt dann nur das Gerät, das ihn anlegen wollte. Nur wenn der Server genau dazwischen abstürzt oder die
+  Datenbank ausfällt oder überlastet ist, kann etwas davon stehen bleiben: der Passkey unter „Konto“, die Anmeldung
+  unter den angemeldeten Geräten, und beides lässt sich dort beenden.
 - Einen Zugang zu sperren scheitert nicht mehr daran, dass die Person im selben Moment den Betrieb wechselt
   (GHSA-52qc-7rf5-73q4, #1400). Beide schließen denselben Arbeitsabschnitt und warteten dabei aufeinander, bis die
   Datenbank einen von beiden abbrach. Traf es die Sperrung, musste das Büro sie wiederholen. Jetzt nehmen alle Wege, die
