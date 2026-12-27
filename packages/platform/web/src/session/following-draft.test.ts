@@ -70,6 +70,18 @@ describe('a draft over a record that is read again', () => {
     expect('note' in untouched.draft()).toBe(false)
   })
 
+  it('is what was saved, wherever the record names the field it did not have before', () => {
+    const form = opened(before)
+
+    form.type({ note: 'Bis März' })
+
+    const nowRead = form.sent()({ name: 'Nord', note: 'Bis März', sponsor: 'Bund' })
+
+    form.readAgain({ name: 'Nord', note: 'Bis März', sponsor: 'Bund' })
+    nowRead()
+    expect(form.saved()).toBe(true)
+  })
+
   it('shows what was saved until the record is read again, and what was typed on', () => {
     const form = opened(before)
 

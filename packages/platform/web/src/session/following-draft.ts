@@ -6,7 +6,7 @@ const text = (value: unknown): string => JSON.stringify(value)
 /** The draft with every field that is still as it was `before` as it stands now. */
 function followed<Draft extends object>(draft: Draft, before: Draft, now: Draft): Draft {
   return Object.fromEntries(
-    (Object.keys({ ...draft, ...now }) as (keyof Draft)[]).flatMap((field) => {
+    (Object.keys({ ...now, ...draft }) as (keyof Draft)[]).flatMap((field) => {
       const from = text(draft[field]) === text(before[field]) ? now : draft
 
       return field in from ? [[field, from[field]]] : []
