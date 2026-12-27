@@ -9,6 +9,7 @@ import type { revokeCredentials } from './credentials.js'
 import { eachInTurn } from './each-in-turn.js'
 import { leaveNote, notesIn, notesOf, takeNoteAway } from './notes.js'
 import { endStretchesOf } from './session-sweep.js'
+import { waitedInVain } from './wait-at-most.js'
 
 /**
  * Stretches of work that ended with a change whose answer does not wait for
@@ -118,9 +119,16 @@ export async function noteClosingOfRevoked(
 /**
  * Closes what a note says, tenant by tenant, and takes the note away. Those
  * that had run out by then end when they did, as run out and in no name. One
- * tenant that fails does not keep the others from it, and the note stays.
+ * tenant that fails does not keep the others from it, and the note stays. One
+ * in `busy` is not asked again: a statement waits for its log for minutes, and
+ * a note for each account would hold the pass for hours. One that refuses at
+ * once is asked for every note, since it may be about that stretch alone.
  */
-async function close(database: Database, { key, closing }: NotedClosing): Promise<void> {
+async function close(
+  database: Database,
+  { key, closing }: NotedClosing,
+  busy = new Map<TenantId, unknown>(),
+): Promise<void> {
   const { reason, actor, startedBefore } = closing
   const now = new Date(closing.at)
   const sessions = closing.sessions.map(({ expiresAt, ...session }) => ({
@@ -131,21 +139,35 @@ async function close(database: Database, { key, closing }: NotedClosing): Promis
     session.expiresAt !== undefined && session.expiresAt <= now
 
   await eachInTurn(
-    [...new Set(sessions.map((session) => session.tenantId))].map((tenantId) => async () => {
-      const here = sessions.filter((session) => session.tenantId === tenantId)
+    [...new Set(sessions.map((session) => session.tenantId as TenantId))].map(
+      (tenantId) => async () => {
+        if (busy.has(tenantId)) {
+          throw busy.get(tenantId)
+        }
 
-      await endStretchesOf(
-        database,
-        here.filter((session) => !ranOut(session)),
-        {
-          now,
-          reason,
-          ...(actor === undefined ? {} : { actor }),
-          ...(startedBefore === undefined ? {} : { startedBefore }),
-        },
-      )
-      await endStretchesOf(database, here.filter(ranOut), { now })
-    }),
+        const here = sessions.filter((session) => session.tenantId === tenantId)
+
+        try {
+          await endStretchesOf(
+            database,
+            here.filter((session) => !ranOut(session)),
+            {
+              now,
+              reason,
+              ...(actor === undefined ? {} : { actor }),
+              ...(startedBefore === undefined ? {} : { startedBefore }),
+            },
+          )
+          await endStretchesOf(database, here.filter(ranOut), { now })
+        } catch (error) {
+          if (waitedInVain(error)) {
+            busy.set(tenantId, error)
+          }
+
+          throw error
+        }
+      },
+    ),
   )
   await takeNoteAway(database, key)
 }
@@ -228,12 +250,13 @@ export async function leftAt(
 /** Closes what a change left to be closed and nobody closed since, for the hourly pass. */
 export async function finishClosings(database: Database): Promise<void> {
   const notes = await notesOf<Closing>(database, closingNotes)
+  const busy = new Map<TenantId, unknown>()
 
   await eachInTurn(
     notes.map(
       ({ key, value }) =>
         () =>
-          close(database, { key, closing: value }),
+          close(database, { key, closing: value }, busy),
     ),
   )
 }

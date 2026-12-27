@@ -23,6 +23,7 @@ import {
   probeOrigin as origin,
   reached,
 } from './probe-application.js'
+import { finishClosings } from './closings.js'
 import { writePassword } from './credentials.js'
 import { endOtherSessions } from './other-sessions.js'
 import { renewSession } from './session-lifetime.js'
@@ -2742,6 +2743,7 @@ describe('work that cannot be closed when its session ends', () => {
   async function whileClosingFails(
     fails: (identity: Parameters<Database['forTenant']>[0]) => boolean,
     run: () => Promise<unknown>,
+    failure: Error = new Error('closing failed'),
   ): Promise<unknown[][]> {
     const forTenant = instance.database.forTenant.bind(instance.database)
     const logged: unknown[][] = []
@@ -2752,7 +2754,7 @@ describe('work that cannot be closed when its session ends', () => {
         work: Parameters<Database['forTenant']>[1],
       ) =>
         fails(identity)
-          ? Promise.reject(new Error('closing failed'))
+          ? Promise.reject(failure)
           : forTenant(identity, work)) as unknown as Database['forTenant'])
     const said = vi.spyOn(console, 'error').mockImplementation((...line: unknown[]) => {
       logged.push(line)
@@ -3662,6 +3664,73 @@ describe('work that cannot be closed when its session ends', () => {
       ])
     })
   }
+
+  // A statement waits for a log that is held for minutes, and there is a note
+  // for each account.
+  it.each([
+    ['once, where its log is held', '57014', 1],
+    ['for each of them, where it refuses at once', '23514', 2],
+  ])(
+    'asks a tenant with two notes %s, and goes on with the others (#1403)',
+    async (_, code, times) => {
+      const name = `merken-belegt-${code}`
+      const here = [`${name}-eins@example.de`, `${name}-zwei@example.de`]
+      const elsewhere = `${name}-dort@example.de`
+      const signedOut: string[] = []
+
+      for (const email of here) {
+        await joinedNorth(email)
+      }
+
+      await addStaffMember(instance.authentication, instance.database, {
+        email: elsewhere,
+        name: 'Dora Dort',
+        password,
+        tenantId: south.id,
+        roles: ['member'],
+      })
+
+      await whileClosingFails(
+        ({ reason }) => reason === 'session.end',
+        async () => {
+          for (const email of [...here, elsewhere]) {
+            const working = await atWork(email, email === elsewhere ? south.id : north.id)
+
+            await http()
+              .post('/auth/sign-out')
+              .set('cookie', working.cookies)
+              .set('origin', origin)
+              .expect(201)
+            signedOut.push(working.id)
+          }
+        },
+      )
+
+      let asked = 0
+
+      await whileClosingFails(
+        ({ reason, tenantId }) => {
+          const northCloses = reason === 'session.end' && tenantId === north.id
+
+          asked += northCloses ? 1 : 0
+
+          return northCloses
+        },
+        () => expect(finishClosings(instance.database)).rejects.toThrow(),
+        Object.assign(new Error('not closed'), { code }),
+      )
+
+      expect(asked).toBe(times)
+      expect(await endOfWork(signedOut[0] ?? '')).toBeNull()
+      expect(await endOfWork(signedOut[1] ?? '')).toBeNull()
+      expect(await endOfWork(signedOut[2] ?? '')).toBeInstanceOf(Date)
+
+      await finishClosings(instance.database)
+
+      expect(await endOfWork(signedOut[0] ?? '')).toBeInstanceOf(Date)
+      expect(await endOfWork(signedOut[1] ?? '')).toBeInstanceOf(Date)
+    },
+  )
 
   it('stays signed in where it cannot be noted that the work ended (#1403)', async () => {
     const email = 'merken-scheitert@example.de'

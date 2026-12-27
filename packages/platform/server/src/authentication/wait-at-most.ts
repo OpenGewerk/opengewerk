@@ -25,9 +25,14 @@ export function longEnough(): Date {
   return new Date(Date.now() + longestWait)
 }
 
+/** Whether this went wrong because something was waited for as long as it may be. */
+export function waitedInVain(error: unknown): boolean {
+  return error instanceof TimeUp || ranOut.has(databaseCode(error) ?? '')
+}
+
 /** Says so to whoever asked where such a transaction gave up, and passes on the rest. */
 export function sayBusy(error: unknown): never {
-  if (error instanceof TimeUp || ranOut.has(databaseCode(error) ?? '')) {
+  if (waitedInVain(error)) {
     throw new ServiceUnavailableException(
       'Hier wird gerade etwas Größeres gespeichert. Geändert ist nichts, bitte gleich noch einmal versuchen.',
     )
