@@ -1013,7 +1013,7 @@ eigenen älteren Sicherungen nicht lesen. Wer den Server übernimmt, bekommt das
 Archiv nicht mit dazu.
 
 ```bash
-docker compose -f docker/compose.yaml --profile backup run --rm --no-deps backup age-keygen
+docker compose -f docker/compose.yaml --profile backup run --rm --no-deps backup age-keygen -pq
 ```
 
 Was hinter `public key:` steht und mit `age1…` beginnt, ist der öffentliche
