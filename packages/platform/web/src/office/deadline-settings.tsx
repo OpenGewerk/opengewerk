@@ -14,6 +14,7 @@ import { type ReactNode, useState } from 'react'
 import { Button } from '../components/button.js'
 import { Field, SelectField } from '../components/field.js'
 import { Panel } from '../components/panel.js'
+import { useFollowingDraft } from '../session/following-draft.js'
 import { useRight } from '../session/queries.js'
 import { readAnew } from '../session/read-anew.js'
 import { RequestRefused } from '../sync/transport.js'
@@ -132,15 +133,21 @@ function KindCard<Kind extends DeadlineKindView>({
   const counted = kind.intervalDays ?? months
   const own = months === null ? kind.setting.intervalDays : (kind.setting.intervalMonths ?? null)
   const shown = (value: number | null, fallback: number) => String(value ?? fallback)
-  const [intervalText, setIntervalText] = useState(shown(own, counted ?? 0))
-  const [lead, setLead] = useState(shown(kind.setting.leadDays, kind.leadDays))
-  const [responsible, setResponsible] = useState(kind.setting.responsibleUserId ?? '')
+  const draftOf = (setting: DeadlineKindView['setting']) => ({
+    interval: shown(
+      (months === null ? setting.intervalDays : setting.intervalMonths) ?? null,
+      counted ?? 0,
+    ),
+    lead: shown(setting.leadDays ?? null, kind.leadDays),
+    responsible: setting.responsibleUserId ?? '',
+    reminder: setting.reminder ?? ('email_and_push' as DeadlineReminder),
+  })
+  const [draft, setDraft, kept, saved] = useFollowingDraft(draftOf(kind.setting))
+  const { interval: intervalText, lead, responsible, reminder } = draft
   // How the kind reminds, where it reminds at all (opengewerk-haustechnik#269).
   const reminds = kind.actions.includes(reminderAction)
   const ownReminder = kind.setting.reminder ?? null
-  const [reminder, setReminder] = useState<DeadlineReminder>(ownReminder ?? 'email_and_push')
   const [trouble, setTrouble] = useState<string | null>(null)
-  const [saved, setSaved] = useState(false)
 
   const readInterval = numberOf(
     intervalText,
@@ -177,16 +184,18 @@ function KindCard<Kind extends DeadlineKindView>({
     mutationFn: () => setDeadlineSetting(kind.key, change),
     onSuccess: () => {
       setTrouble(null)
-      setSaved(true)
       void queries.invalidateQueries({ queryKey: ['deadlines'] })
 
       return readAnew(queries, ['settings', 'deadlines'])
     },
     onError: (error) => {
-      setSaved(false)
       setTrouble(saidWhy(error, 'Die Einstellung ließ sich nicht speichern.'))
     },
   })
+
+  function type(fields: Partial<typeof draft>) {
+    setDraft((current) => ({ ...current, ...fields }))
+  }
 
   const options = [
     { value: '', label: props.responsibleLabel(kind) },
@@ -216,8 +225,7 @@ function KindCard<Kind extends DeadlineKindView>({
               value={intervalText}
               disabled={!mayWrite || save.isPending}
               onChange={(event) => {
-                setIntervalText(event.target.value)
-                setSaved(false)
+                type({ interval: event.target.value })
               }}
               hint={words.hint}
               {...('problem' in readInterval ? { problem: readInterval.problem } : {})}
@@ -233,8 +241,7 @@ function KindCard<Kind extends DeadlineKindView>({
               value={lead}
               disabled={!mayWrite || save.isPending}
               onChange={(event) => {
-                setLead(event.target.value)
-                setSaved(false)
+                type({ lead: event.target.value })
               }}
               hint="So viele Tage vor der Fälligkeit wird erinnert."
               {...('problem' in readLead ? { problem: readLead.problem } : {})}
@@ -245,8 +252,7 @@ function KindCard<Kind extends DeadlineKindView>({
             value={responsible}
             disabled={!mayWrite || save.isPending}
             onChange={(value) => {
-              setResponsible(value)
-              setSaved(false)
+              type({ responsible: value })
             }}
             options={options}
           />
@@ -256,8 +262,7 @@ function KindCard<Kind extends DeadlineKindView>({
               value={reminder}
               disabled={!mayWrite || save.isPending}
               onChange={(value) => {
-                setReminder(value as DeadlineReminder)
-                setSaved(false)
+                type({ reminder: value as DeadlineReminder })
               }}
               options={deadlineReminders.map((way) => ({
                 value: way,
@@ -275,14 +280,18 @@ function KindCard<Kind extends DeadlineKindView>({
         <div className="flex flex-wrap items-center gap-2.5">
           <span className="text-[13px] text-ink-muted">{props.actionsSentence(kind)}</span>
           <div className="grow" />
-          {saved ? <Saved /> : null}
+          {saved && trouble === null ? <Saved /> : null}
           {mayWrite ? (
             <Button
               tone="primary"
               icon={Check}
               disabled={unchanged || problem !== null || save.isPending}
               onClick={() => {
-                save.mutate()
+                save.mutate(undefined, {
+                  onSuccess: (answer) => {
+                    kept(draft, draftOf(answer.setting))
+                  },
+                })
               }}
             >
               Speichern

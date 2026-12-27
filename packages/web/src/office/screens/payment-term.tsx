@@ -14,13 +14,12 @@ import {
   SettingsState,
   SettingsText,
 } from '@opengewerk/platform-web/office'
-import { readAnew } from '@opengewerk/platform-web/session'
+import { readAnew, useFollowingDraft } from '@opengewerk/platform-web/session'
 import { RequestRefused } from '@opengewerk/platform-web/sync'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Check } from 'lucide-react'
 import { useState } from 'react'
 
-import { useFollowingDraft } from '../../app/following-draft.js'
 import { useMay } from '../../app/queries.js'
 import {
   latestPeriod,
@@ -112,9 +111,8 @@ function PaymentTermSection({
   const standing = latestPeriod(periods)
   const current = standing?.value ?? defaultPaymentTermDays
   // Untouched it shows what applies by now, also where somebody else set it meanwhile.
-  const [{ typed }, setDraft, kept] = useFollowingDraft({ typed: String(current) })
+  const [{ typed }, setDraft, kept, saved] = useFollowingDraft({ typed: String(current) })
   const [trouble, setTrouble] = useState<string | null>(null)
-  const [saved, setSaved] = useState(false)
 
   const from = proposedFrom(periods, today() as IsoDate)
   const read = daysFrom(typed)
@@ -125,12 +123,10 @@ function PaymentTermSection({
     mutationFn: setParameter,
     onSuccess: () => {
       setTrouble(null)
-      setSaved(true)
 
       return readAnew(queries, ['parameters'])
     },
     onError: (error) => {
-      setSaved(false)
       setTrouble(saidWhy(error, 'Das Zahlungsziel ließ sich nicht speichern.'))
 
       return readWhereChanged(queries, error)
@@ -164,7 +160,6 @@ function PaymentTermSection({
             className="flex flex-col gap-3"
             onSubmit={(event) => {
               event.preventDefault()
-              setSaved(false)
 
               if ('days' in read) {
                 const { days } = read
@@ -194,7 +189,6 @@ function PaymentTermSection({
                 // Typed while it is being saved, it would stand there as saved.
                 readOnly={save.isPending}
                 onChange={(event) => {
-                  setSaved(false)
                   setDraft({ typed: event.target.value })
                 }}
                 {...(problem === null ? {} : { problem })}
@@ -213,7 +207,7 @@ function PaymentTermSection({
               >
                 {save.isPending ? 'Einen Moment' : 'Speichern'}
               </Button>
-              {saved ? (
+              {saved && trouble === null ? (
                 <Saved>
                   Gespeichert. Belege, die vorher datiert sind, behalten ihr Zahlungsziel.
                 </Saved>

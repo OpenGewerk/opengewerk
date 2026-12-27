@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 
 import { useFollowingDraft } from './following-draft.js'
 
-/** The draft of a form over a record that others may change at the same time (#1365). */
+/** The draft of a form over a record that others may change at the same time (opengewerk#1365). */
 
 interface Program {
   readonly name: string
@@ -19,6 +19,7 @@ function opened(stands: Program) {
 
   return {
     draft: () => result.current[0],
+    saved: () => result.current[3],
     type: (fields: Partial<Program>) => {
       act(() => {
         result.current[1]((current) => ({ ...current, ...fields }))
@@ -71,6 +72,38 @@ describe('a draft over a record that is read again', () => {
     form.readAgain({ name: 'West', sponsor: 'Bund' })
     answered({ name: 'Süd', sponsor: 'Bund' })
     expect(form.draft()).toEqual({ name: 'West', sponsor: 'Bund' })
+  })
+
+  it('is saved from the answer on, until something else is typed or stands there', () => {
+    const form = opened(before)
+
+    expect(form.saved()).toBe(false)
+    form.type({ name: 'Süd' })
+    const answered = form.sent()
+
+    expect(form.saved()).toBe(false)
+    answered({ name: 'Süd', sponsor: 'Bund' })
+    expect(form.saved()).toBe(true)
+    form.readAgain({ name: 'Süd', sponsor: 'Bund' })
+    expect(form.saved()).toBe(true)
+    form.type({ name: 'Süd 2' })
+    expect(form.saved()).toBe(false)
+
+    form.type({ name: 'Süd' })
+    form.readAgain({ name: 'West', sponsor: 'Bund' })
+    expect(form.draft()).toEqual({ name: 'West', sponsor: 'Bund' })
+    expect(form.saved()).toBe(false)
+  })
+
+  it('is not saved where a colleague had already set something else when the answer came', () => {
+    const form = opened(before)
+
+    form.type({ name: 'Süd' })
+    const answered = form.sent()
+
+    form.readAgain({ name: 'West', sponsor: 'Bund' })
+    answered({ name: 'Süd', sponsor: 'Bund' })
+    expect(form.saved()).toBe(false)
   })
 
   it('does not take a state read during the save for something typed here', () => {

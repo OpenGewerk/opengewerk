@@ -186,6 +186,21 @@ describe('the markup on material, as the owner sets it', () => {
     await waitFor(() => {
       expect(field.value).toBe('22,5')
     })
+
+    serverSays('GET', '/settings/parameters', [
+      ...periods.slice(0, -1),
+      { ...periods.at(-1), id: 'p-10', value: 3000 },
+    ])
+    await act(() => queries.invalidateQueries())
+    await waitFor(() => {
+      expect(field.value).toBe('30')
+    })
+    // That one was not saved here.
+    expect(screen.queryByText(/^Gespeichert/)).toBeNull()
+    // With the focus on it, it says so and stays in reach.
+    expect(screen.getByRole('button', { name: 'Speichern' }).getAttribute('aria-disabled')).toBe(
+      'true',
+    )
   })
 
   it('refuses a markup out of range, before anything is sent', async () => {

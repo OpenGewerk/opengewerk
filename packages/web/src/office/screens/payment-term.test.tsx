@@ -185,6 +185,21 @@ describe('the payment term, as the owner sets it', () => {
     await waitFor(() => {
       expect(field.value).toBe('14')
     })
+
+    serverSays('GET', '/settings/parameters', [
+      ...periods.slice(0, -1),
+      { ...periods.at(-1), id: 'p-10', value: 21 },
+    ])
+    await act(() => queries.invalidateQueries())
+    await waitFor(() => {
+      expect(field.value).toBe('21')
+    })
+    // That one was not saved here.
+    expect(screen.queryByText(/^Gespeichert/)).toBeNull()
+    // With the focus on it, it says so and stays in reach.
+    expect(screen.getByRole('button', { name: 'Speichern' }).getAttribute('aria-disabled')).toBe(
+      'true',
+    )
   })
 
   it('refuses what no document may state, before anything is sent', async () => {

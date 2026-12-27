@@ -15,6 +15,7 @@ import { Panel } from '../components/panel.js'
 import { date } from '../format.js'
 import { AsRead } from '../office/from-before.js'
 import { Saved, SettingsText } from '../office/settings.js'
+import { useFollowingDraft } from '../session/following-draft.js'
 import { instanceLegalTexts, saveInstanceLegalTexts } from '../session/instance.js'
 import { legalTextsQuery } from '../session/queries.js'
 import { legalAddress } from '../session/session.js'
@@ -82,9 +83,8 @@ function LegalText({
   const sentences = useInstanceSentences().legal
   const queries = useQueryClient()
   const view = texts[kind]
-  const [text, setText] = useState(view.text ?? '')
+  const [{ text }, setDraft, kept, saved] = useFollowingDraft({ text: view.text ?? '' })
   const [preview, setPreview] = useState(false)
-  const [saved, setSaved] = useState(false)
   const [trouble, setTrouble] = useState<string | null>(null)
   const problem = legalTextProblem(text.trim()) ?? undefined
   const changed = text.trim() !== (view.text ?? '')
@@ -100,7 +100,6 @@ function LegalText({
 
   function submit(event: FormEvent) {
     event.preventDefault()
-    setSaved(false)
     setTrouble(null)
 
     if (problem) {
@@ -109,8 +108,7 @@ function LegalText({
 
     save.mutate(kind === 'imprint' ? { imprint: text } : { privacy: text }, {
       onSuccess: (answer) => {
-        setText(answer[kind].text ?? '')
-        setSaved(true)
+        kept({ text }, { text: answer[kind].text ?? '' })
       },
       onError: (error) => {
         setTrouble(saidWhy(error, `${titles[kind]} ließ sich nicht speichern.`))
@@ -139,8 +137,7 @@ function LegalText({
           value={text}
           {...(problem ? { problem } : {})}
           onChange={(event) => {
-            setSaved(false)
-            setText(event.target.value)
+            setDraft({ text: event.target.value })
           }}
         />
         {preview ? (
@@ -161,7 +158,7 @@ function LegalText({
           </p>
         ) : null}
         <div className="flex flex-wrap items-center gap-2">
-          {saved ? (
+          {saved && trouble === null ? (
             <Saved />
           ) : (
             <SettingsText small muted={kind === 'privacy' || changedAt !== null}>

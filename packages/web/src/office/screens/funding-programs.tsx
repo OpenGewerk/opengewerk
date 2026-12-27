@@ -31,6 +31,7 @@ import {
   RecordColumns,
   Screen,
 } from '@opengewerk/platform-web/office'
+import { useFollowingDraft } from '@opengewerk/platform-web/session'
 import type { ListColumn } from '@opengewerk/platform-web/office'
 import { isNotThere, RequestRefused, useSyncStatus } from '@opengewerk/platform-web/sync'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
@@ -39,7 +40,6 @@ import { ArrowDown, ArrowUp, Check, Eye, HandCoins, Plus, Trash2 } from 'lucide-
 import { useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
 
-import { useFollowingDraft } from '../../app/following-draft.js'
 import { useMay } from '../../app/queries.js'
 import {
   createFundingProgram,
@@ -299,10 +299,18 @@ function FundingProgramForm({
         ? await updateFundingProgram(entry.id, values)
         : await createFundingProgram(values)
 
-      // As it was kept, but for what somebody typed on meanwhile.
+      // As it was kept, but for what somebody typed on meanwhile. Into the record
+      // as well: read during the save, it may still say what stood there before.
+      queries.setQueryData<FundingProgramEntry>(
+        ['funding-program', saved.id],
+        (stood) => stood && { ...stood, ...saved },
+      )
       kept(draft, draftOf(saved))
-      await queries.invalidateQueries({ queryKey: ['funding-programs'] })
-      await queries.invalidateQueries({ queryKey: ['funding-program', saved.id] })
+      // Both at once: a reading still on its way from before the save ends here.
+      await Promise.all([
+        queries.invalidateQueries({ queryKey: ['funding-program', saved.id] }),
+        queries.invalidateQueries({ queryKey: ['funding-programs'] }),
+      ])
 
       if (!editing) {
         await navigate({ to: `/foerderprogramme/${saved.id}` })

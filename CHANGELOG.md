@@ -553,7 +553,9 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   und Nachtzeiten eines Notdienstzuschlags werden jetzt zusammen gespeichert: Brach das Speichern dazwischen ab, galten
   Pauschale und Prozentsatz am selben Tag beide. Wer in einer Akte etwas ändert, auch eine Arbeitszeit oder einen
   Nachweis, schickt nur noch das Geänderte: Vorher ging alles mit hinaus, was beim Öffnen dastand, auch wenn es
-  inzwischen jemand berichtigt hatte.
+  inzwischen jemand berichtigt hatte. Bei den Fristen, den Rechtstexten und den Feldern des Regieberichts übernimmt die
+  offene Seite, was jemand anderes gespeichert hat, solange dort niemand tippt. Der Mailserver der Instanz beginnt dann
+  mit den neuen Angaben von vorn, wie der des Betriebs.
 - Eine Einstellung mit einem Tag, ab dem sie gilt, löst keinen Wert mehr ab, den die Seite nicht gezeigt hat (#1370).
   Hatten zwei Leute dasselbe Formular offen, ersetzte der zweite ohne Hinweis, was der erste gespeichert hatte. Jetzt
   weist der Server das ab, die Seite zeigt, was inzwischen gilt, und wer dabei bleibt, speichert noch einmal. Betroffen

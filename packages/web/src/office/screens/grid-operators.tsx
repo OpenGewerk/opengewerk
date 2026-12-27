@@ -17,6 +17,7 @@ import {
   RecordColumns,
   Screen,
 } from '@opengewerk/platform-web/office'
+import { useFollowingDraft } from '@opengewerk/platform-web/session'
 import type { ListColumn } from '@opengewerk/platform-web/office'
 import { isNotThere, RequestRefused, useSyncStatus } from '@opengewerk/platform-web/sync'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
@@ -25,7 +26,6 @@ import { CalendarClock, Check, Trash2, UtilityPole } from 'lucide-react'
 import { useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
 
-import { useFollowingDraft } from '../../app/following-draft.js'
 import { useMay } from '../../app/queries.js'
 import {
   createGridOperator,
@@ -352,10 +352,18 @@ function GridOperatorForm({
         ? await updateGridOperator(entry.id, values)
         : await createGridOperator(values)
 
-      // As it was kept, but for what somebody typed on meanwhile.
+      // As it was kept, but for what somebody typed on meanwhile. Into the record
+      // as well: read during the save, it may still say what stood there before.
+      queries.setQueryData<GridOperatorEntry>(
+        ['grid-operator', saved.id],
+        (stood) => stood && { ...stood, ...saved },
+      )
       kept(draft, draftOf(saved))
-      await queries.invalidateQueries({ queryKey: ['grid-operators'] })
-      await queries.invalidateQueries({ queryKey: ['grid-operator', saved.id] })
+      // Both at once: a reading still on its way from before the save ends here.
+      await Promise.all([
+        queries.invalidateQueries({ queryKey: ['grid-operator', saved.id] }),
+        queries.invalidateQueries({ queryKey: ['grid-operators'] }),
+      ])
 
       if (!editing) {
         await navigate({ to: `/netzbetreiber/${saved.id}` })

@@ -134,12 +134,8 @@ export function InstanceMailServer() {
             ) : null}
             <UntilRead asked={state}>
               <MailServerForm
-                // A form reads once what it begins with: a server saved or removed is another form.
-                key={
-                  state.data.server
-                    ? `${state.data.server.host}:${String(state.data.server.passwordSetAt)}`
-                    : 'none'
-                }
+                // A form reads once what it begins with: a server saved, changed or removed is another form.
+                key={keyOf(state.data.server)}
                 stored={state.data.server}
                 onSaid={setSaid}
               />
@@ -164,6 +160,21 @@ export function InstanceMailServer() {
       </div>
     </Panel>
   )
+}
+
+/** What tells one stored mail server from another: everything the form shows, and when the password was set. */
+function keyOf(stored: InstanceMailServerView | null): string {
+  return stored === null
+    ? 'none'
+    : JSON.stringify([
+        stored.host,
+        stored.port,
+        stored.security,
+        stored.username,
+        stored.fromAddress,
+        stored.password,
+        stored.passwordSetAt,
+      ])
 }
 
 function MailServerForm({

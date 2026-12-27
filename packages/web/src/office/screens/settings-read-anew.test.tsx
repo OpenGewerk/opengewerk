@@ -342,6 +342,54 @@ describe.each(forms)('$name', (form) => {
   )
 })
 
+/** The fields of the reports are a version as a whole, so they are followed as a whole. */
+describe('the fields of the reports, saved by somebody else meanwhile', () => {
+  const path = '/settings/report-fields'
+  const label = () => screen.getByLabelText<HTMLInputElement>('Beschriftung')
+  const next = async (version: number, name: string) => {
+    says('GET', path, { message: 'Gerade nicht.' }, 503)
+    await act(() => queries.invalidateQueries())
+    await screen.findByText(/ließ sich nicht laden/)
+    says('GET', path, reportFields(version, name))
+    await act(() => queries.invalidateQueries())
+    await screen.findByRole('heading', { name: `Fassung ${String(version)}` })
+  }
+
+  it('show there where nobody types, also after a save of ones own', async () => {
+    says('GET', path, reportFields(2, 'Wetter'))
+
+    const person = open(ReportFieldsScreen)
+
+    await screen.findByLabelText('Beschriftung')
+    await next(3, 'Anfahrt')
+    expect(label().value).toBe('Anfahrt')
+
+    await person.clear(label())
+    await person.type(label(), 'Boden ')
+    says('PUT', path, reportFields(4, 'Boden'))
+    says('GET', path, reportFields(4, 'Boden'))
+    await person.click(screen.getByRole('button', { name: 'Speichern' }))
+    await screen.findByText(/^Gespeichert als Fassung/)
+    await waitFor(() => {
+      expect(label().value).toBe('Boden')
+    })
+
+    await next(5, 'Gerüst')
+    expect(label().value).toBe('Gerüst')
+    expect(screen.queryByText(/^Gespeichert/)).toBeNull()
+  })
+
+  it('leave what is typed', async () => {
+    says('GET', path, reportFields(2, 'Wetter'))
+
+    const person = open(ReportFieldsScreen)
+
+    await person.type(await screen.findByLabelText('Beschriftung'), ' am Morgen')
+    await next(3, 'Anfahrt')
+    expect(label().value).toBe('Wetter am Morgen')
+  })
+})
+
 /** The day of saving counts, not the one the page was opened on (#1378). */
 describe('a page of the settings left open over midnight', () => {
   const opened = async (Screen: ComponentType) => {

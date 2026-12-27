@@ -24,18 +24,24 @@ function followed<Draft extends object>(draft: Draft, before: Draft, now: Draft)
  * stood there before the save. To be called from the render the save was sent
  * in: a record read since then, before or after the save, is gone through once
  * more, or the form would go on from the answer and miss what it says.
+ *
+ * The last says whether the form shows what was saved here: from that answer
+ * on, until something else is typed or read. Beside a value that somebody
+ * else has set since, "saved" would be said of theirs.
  */
 export function useFollowingDraft<Draft extends object>(
   stands: Draft,
-): readonly [Draft, Dispatch<SetStateAction<Draft>>, (sent: Draft, saved: Draft) => void] {
+): readonly [Draft, Dispatch<SetStateAction<Draft>>, (sent: Draft, saved: Draft) => void, boolean] {
   const [draft, setDraft] = useState(stands)
   const [read, setRead] = useState(stands)
   // What the draft goes on from: what was read last, or kept since.
   const [base, setBase] = useState(stands)
+  const [own, setOwn] = useState(false)
 
   if (text(read) !== text(stands)) {
     setRead(stands)
     setBase(stands)
+    setOwn(own && text(base) === text(stands))
     setDraft(followed(draft, base, stands))
   }
 
@@ -45,7 +51,9 @@ export function useFollowingDraft<Draft extends object>(
     (sent, saved) => {
       setRead((current) => (text(current) === text(stands) ? current : saved))
       setBase(saved)
+      setOwn(true)
       setDraft((current) => followed(current, sent, saved))
     },
+    own && text(draft) === text(base),
   ]
 }

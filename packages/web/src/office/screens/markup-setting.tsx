@@ -9,13 +9,12 @@ import {
   SettingsState,
   SettingsText,
 } from '@opengewerk/platform-web/office'
-import { readAnew } from '@opengewerk/platform-web/session'
+import { readAnew, useFollowingDraft } from '@opengewerk/platform-web/session'
 import { RequestRefused } from '@opengewerk/platform-web/sync'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Check } from 'lucide-react'
 import { useState } from 'react'
 
-import { useFollowingDraft } from '../../app/following-draft.js'
 import { useMay } from '../../app/queries.js'
 import {
   latestPeriod,
@@ -101,11 +100,10 @@ function MarkupSection({
   const queries = useQueryClient()
   const standing = latestPeriod(periods)
   // Untouched it shows what applies by now, also where somebody else set it meanwhile.
-  const [{ typed }, setDraft, kept] = useFollowingDraft({
+  const [{ typed }, setDraft, kept, saved] = useFollowingDraft({
     typed: standing === null ? '' : asTyped(standing.value),
   })
   const [trouble, setTrouble] = useState<string | null>(null)
-  const [saved, setSaved] = useState(false)
 
   const from = proposedFrom(periods, today() as IsoDate)
   const read = basisPointsFrom(typed)
@@ -116,12 +114,10 @@ function MarkupSection({
     mutationFn: setParameter,
     onSuccess: () => {
       setTrouble(null)
-      setSaved(true)
 
       return readAnew(queries, ['parameters'])
     },
     onError: (error) => {
-      setSaved(false)
       setTrouble(saidWhy(error, 'Der Aufschlag ließ sich nicht speichern.'))
 
       return readWhereChanged(queries, error)
@@ -156,7 +152,6 @@ function MarkupSection({
             className="flex flex-col gap-3"
             onSubmit={(event) => {
               event.preventDefault()
-              setSaved(false)
 
               if ('basisPoints' in read) {
                 const { basisPoints } = read
@@ -187,7 +182,6 @@ function MarkupSection({
                 // Typed while it is being saved, it would stand there as saved.
                 readOnly={save.isPending}
                 onChange={(event) => {
-                  setSaved(false)
                   setDraft({ typed: event.target.value })
                 }}
                 {...(problem === null ? {} : { problem })}
@@ -206,7 +200,7 @@ function MarkupSection({
               >
                 {save.isPending ? 'Einen Moment' : 'Speichern'}
               </Button>
-              {saved ? (
+              {saved && trouble === null ? (
                 <Saved>Gespeichert. Die Verkaufspreise rechnen sich im Hintergrund neu.</Saved>
               ) : null}
             </div>

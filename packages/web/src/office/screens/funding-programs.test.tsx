@@ -522,6 +522,35 @@ describe('one entry that is read anew (#1365)', () => {
     expect(nameField().value).toBe(before)
   })
 
+  it('shows what was saved, also where an older state came in between and the next one did not', async () => {
+    const { queries } = await mount('/foerderprogramme/f-1')
+
+    await screen.findByLabelText(/^Name/)
+    await vi.waitFor(() => {
+      expect(nameField().readOnly).toBe(false)
+    })
+
+    let answered: () => void = () => undefined
+
+    saving = new Promise((resolve) => {
+      answered = resolve
+    })
+    await userEvent.clear(nameField())
+    await userEvent.type(nameField(), 'Süd')
+    await userEvent.click(screen.getByRole('button', { name: 'Speichern' }))
+
+    const saved = since
+
+    // Somebody else saved a moment before, and that is what is read here.
+    since = { ...saved, name: 'West' }
+    await act(() => queries.invalidateQueries())
+    since = saved
+    refusedWith = 503
+    answered()
+    expect(await screen.findByRole('button', { name: 'Noch einmal laden' })).toBeTruthy()
+    expect(nameField().value).toBe('Süd')
+  })
+
   it('keeps what is typed without a connection and where reading it anew failed', async () => {
     const { queries } = await mount('/foerderprogramme/f-1')
 

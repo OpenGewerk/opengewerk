@@ -12,7 +12,7 @@ import {
 } from '@opengewerk/domain'
 import { Button, Confirm, Field, Panel, SelectField, TextArea } from '@opengewerk/platform-web'
 import { AsRead, Saved, SettingsPage, SettingsText } from '@opengewerk/platform-web/office'
-import { readAnew } from '@opengewerk/platform-web/session'
+import { readAnew, useFollowingDraft } from '@opengewerk/platform-web/session'
 import { RequestRefused } from '@opengewerk/platform-web/sync'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import clsx from 'clsx'
@@ -119,6 +119,27 @@ export function ReportFieldsScreen() {
   )
 }
 
+/** The fields as the form holds them, the choices as text. They go together: a version is all of them. */
+interface Typed {
+  readonly fields: readonly ReportField[]
+  readonly options: Readonly<Record<string, string>>
+}
+
+function typedOf(definition: FormDefinition | null): Typed {
+  const fields = reportFieldsOf(definition)
+
+  return {
+    fields,
+    options: Object.fromEntries(
+      fields.flatMap((field) =>
+        field.kind === 'choice'
+          ? [[field.key, field.options.map((option) => option.label).join('\n')]]
+          : [],
+      ),
+    ),
+  }
+}
+
 function FieldsSection({
   definition,
   mayWrite,
@@ -127,18 +148,11 @@ function FieldsSection({
   readonly mayWrite: boolean
 }) {
   const queries = useQueryClient()
-  const [fields, setFields] = useState<readonly ReportField[]>(reportFieldsOf(definition))
-  const [options, setOptions] = useState<Readonly<Record<string, string>>>(() =>
-    Object.fromEntries(
-      reportFieldsOf(definition).flatMap((field) =>
-        field.kind === 'choice'
-          ? [[field.key, field.options.map((option) => option.label).join('\n')]]
-          : [],
-      ),
-    ),
-  )
+  const [draft, setDraft, kept, saved] = useFollowingDraft({ typed: typedOf(definition) })
+  const { fields, options } = draft.typed
   const [trouble, setTrouble] = useState<string | null>(null)
-  const [saved, setSaved] = useState<number | null>(null)
+  // The version the last save here wrote.
+  const [written, setWritten] = useState<number | null>(null)
   // A field is taken off after a question (#222): once saved, new reports no
   // longer have it.
   const [removing, setRemoving] = useState<ReportField | null>(null)
@@ -157,25 +171,30 @@ function FieldsSection({
 
   const save = useMutation({
     mutationFn: () => saveReportFields(wanted),
-    onSuccess: (written) => {
+    onSuccess: ({ version }) => {
       setTrouble(null)
-      setSaved(written.version)
+      setWritten(version)
 
       return readAnew(queries, ['report-fields'])
     },
     onError: (error) => {
-      setSaved(null)
       setTrouble(saidWhy(error, 'Die Felder ließen sich nicht speichern.'))
     },
   })
 
+  function setFields(next: (all: Typed['fields']) => Typed['fields']) {
+    setDraft(({ typed }) => ({ typed: { ...typed, fields: next(typed.fields) } }))
+  }
+
+  function setOptions(next: (all: Typed['options']) => Typed['options']) {
+    setDraft(({ typed }) => ({ typed: { ...typed, options: next(typed.options) } }))
+  }
+
   function change(key: string, next: ReportField) {
-    setSaved(null)
     setFields((all) => all.map((field) => (field.key === key ? next : field)))
   }
 
   function move(index: number, step: -1 | 1) {
-    setSaved(null)
     setFields((all) => {
       const order = [...all]
       const [moved] = order.splice(index, 1)
@@ -220,7 +239,11 @@ function FieldsSection({
               event.preventDefault()
 
               if (problem === undefined) {
-                save.mutate()
+                save.mutate(undefined, {
+                  onSuccess: (definition) => {
+                    kept(draft, { typed: typedOf(definition) })
+                  },
+                })
               }
             }}
           >
@@ -290,7 +313,6 @@ function FieldsSection({
                         rows={3}
                         value={options[field.key] ?? ''}
                         onChange={(event) => {
-                          setSaved(null)
                           setOptions((all) => ({ ...all, [field.key]: event.target.value }))
                         }}
                       />
@@ -337,7 +359,6 @@ function FieldsSection({
               confirm="Entfernen"
               onConfirm={() => {
                 if (removing) {
-                  setSaved(null)
                   setFields((all) => all.filter((entry) => entry.key !== removing.key))
                 }
 
@@ -360,7 +381,6 @@ function FieldsSection({
                 icon={Plus}
                 disabled={save.isPending || fields.length >= mostReportFields}
                 onClick={() => {
-                  setSaved(null)
                   setFields((all) => [
                     ...all,
                     { kind: 'text', key: nextReportFieldKey(used), label: '' },
@@ -377,9 +397,9 @@ function FieldsSection({
               >
                 {save.isPending ? 'Einen Moment' : 'Speichern'}
               </Button>
-              {saved !== null ? (
+              {saved && trouble === null ? (
                 <Saved>
-                  {`Gespeichert als Fassung ${String(saved)}. Berichte, die schon angelegt sind, behalten ihre Felder.`}
+                  {`Gespeichert als Fassung ${String(written)}. Berichte, die schon angelegt sind, behalten ihre Felder.`}
                 </Saved>
               ) : null}
             </div>

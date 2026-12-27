@@ -20,6 +20,8 @@ import { MailServerSection } from './mail-server.js'
  */
 
 let calls: { readonly path: string; readonly method: string }[]
+/** What was sent, in the order it came. */
+let bodies: unknown[]
 let answers: Map<string, { status: number; body: unknown }>
 let holding: string | null
 let letGo: (() => void)[]
@@ -30,6 +32,7 @@ const says = (method: string, path: string, body: unknown, status = 200) =>
 
 beforeEach(() => {
   calls = []
+  bodies = []
   answers = new Map()
   holding = null
   letGo = []
@@ -43,6 +46,10 @@ beforeEach(() => {
     const method = init?.method ?? 'GET'
 
     calls.push({ path, method })
+
+    if (typeof init?.body === 'string') {
+      bodies.push(JSON.parse(init.body))
+    }
 
     if (method === 'GET' && holding === path) {
       await new Promise<void>((done) => letGo.push(done))
@@ -73,6 +80,10 @@ const kind: DeadlineKindView = {
   leadDays: 1,
   setting: { intervalDays: null, intervalMonths: null, leadDays: null, responsibleUserId: null },
 }
+const withSetting = (setting: Partial<DeadlineKindView['setting']>): DeadlineKindView => ({
+  ...kind,
+  setting: { ...kind.setting, ...setting },
+})
 const server = {
   host: 'smtp.example.de',
   port: 587,
@@ -89,9 +100,13 @@ interface Form {
   readonly shown: ReactNode
   readonly path: string
   readonly state: unknown
+  /** What somebody else made of it, and what the field shows of that. */
+  readonly other: { readonly state: unknown; readonly shown: string }
   /** What it saves with, as method and path; none where a confirmation comes first. */
   readonly saves?: readonly [string, string, unknown]
   readonly label: string
+  /** The field that shows what somebody else made of it, where it is another one. */
+  readonly shownIn?: string
   readonly typed: string
 }
 
@@ -111,7 +126,8 @@ const forms: Form[] = [
     ),
     path: '/settings/deadlines',
     state: [kind],
-    saves: ['PUT', '/settings/deadlines/parcel.pickup', {}],
+    other: { state: [withSetting({ leadDays: 5 })], shown: '5' },
+    saves: ['PUT', '/settings/deadlines/parcel.pickup', withSetting({ leadDays: 3 })],
     label: 'Vorlauf',
     typed: '3',
   },
@@ -134,6 +150,7 @@ const forms: Form[] = [
     ),
     path: '/settings/mail/server',
     state: { server },
+    other: { state: { server: { ...server, host: 'post.example.de' } }, shown: 'post.example.de' },
     saves: ['PUT', '/settings/mail/server', { server, check: { outcome: 'ready' } }],
     label: 'Server',
     typed: 'mail.example.de',
@@ -143,6 +160,12 @@ const forms: Form[] = [
     shown: <InstanceMailServer />,
     path: '/instance/mail-server',
     state: { sends: true, server },
+    // The host and the day of the password stay, and it is another server nevertheless.
+    other: {
+      state: { sends: true, server: { ...server, fromAddress: 'neu@example.de' } },
+      shown: 'neu@example.de',
+    },
+    shownIn: 'Absenderadresse',
     label: 'Server',
     typed: 'mail.example.de',
   },
@@ -153,6 +176,13 @@ const forms: Form[] = [
     state: {
       imprint: { text: null, changedAt: null, changedBy: null },
       privacy: { text: null, changedAt: null, changedBy: null },
+    },
+    other: {
+      state: {
+        imprint: { text: 'Am Probehang 9', changedAt: null, changedBy: null },
+        privacy: { text: null, changedAt: null, changedBy: null },
+      },
+      shown: 'Am Probehang 9',
     },
     label: 'Impressum',
     typed: 'Am Probehang 4',
@@ -175,7 +205,7 @@ const held = (element: Element) =>
   element.getAttribute('aria-disabled') === 'true' ||
   element.hasAttribute('readonly')
 
-async function opened(form: Form) {
+async function read(form: Form) {
   says('GET', form.path, form.state)
   render(
     <QueryClientProvider client={queries}>
@@ -191,6 +221,13 @@ async function opened(form: Form) {
   await waitFor(() => {
     expect(button()).toBeTruthy()
   })
+
+  return { person, typed }
+}
+
+async function opened(form: Form) {
+  const { person, typed } = await read(form)
+
   await person.clear(typed)
   await person.type(typed, form.typed)
 
@@ -216,6 +253,22 @@ describe.each(forms)('$name', (form) => {
     })
     expect(field(form).value).toBe(form.typed)
     expect([held(field(form)), held(button())]).toEqual([false, false])
+  })
+})
+
+describe.each(forms)('$name', (form) => {
+  it('shows what somebody else saved where nobody typed, also after it could not be read', async () => {
+    const { person } = await read(form)
+
+    says('GET', form.path, { message: 'Gerade nicht.' }, 503)
+    await act(() => queries.invalidateQueries())
+    says('GET', form.path, form.other.state)
+    await person.click(await screen.findByRole('button', { name: 'Noch einmal laden' }))
+    await waitFor(() => {
+      expect(
+        screen.getByRole<HTMLInputElement>('textbox', { name: form.shownIn ?? form.label }).value,
+      ).toBe(form.other.shown)
+    })
   })
 })
 
@@ -246,5 +299,72 @@ describe.each(forms.filter((form) => form.saves !== undefined))('$name', (form) 
       expect(held(field(form))).toBe(false)
     })
     expect(screen.getByText(/^Gespeichert(\.|$)/)).toBeTruthy()
+  })
+})
+
+/**
+ * A form stays open over a reading, so what somebody else saved in between
+ * goes into the fields nobody touched. Otherwise the save that follows would
+ * send the old value along and take theirs back.
+ */
+describe('what somebody else saved meanwhile', () => {
+  const formOf = (name: string) => {
+    const found = forms.find((form) => form.name === name)
+
+    if (found === undefined) {
+      throw new Error(`There is no form ${name}.`)
+    }
+
+    return found
+  }
+  const box = (name: string) => screen.getByRole<HTMLInputElement>('textbox', { name })
+
+  it('goes into the settings of a deadline, and is not taken back by saving another of them', async () => {
+    const form = formOf('the settings of a deadline')
+    const person = await opened(form)
+
+    says('GET', form.path, [withSetting({ intervalDays: 14 })])
+    await act(() => queries.invalidateQueries())
+    await waitFor(() => {
+      expect(box('Abholung binnen').value).toBe('14')
+    })
+    expect(box('Vorlauf').value).toBe('3')
+
+    const both = withSetting({ intervalDays: 14, leadDays: 3 })
+
+    says('PUT', '/settings/deadlines/parcel.pickup', both)
+    says('GET', form.path, [both])
+    await person.click(button())
+    await waitFor(() => {
+      expect(bodies).toEqual([
+        { leadDays: 3, intervalDays: 14, responsibleUserId: null, reminder: null },
+      ])
+    })
+    expect(await screen.findByText(/^Gespeichert/)).toBeTruthy()
+
+    // And so on after the save, also in the field that was typed in.
+    says('GET', form.path, [withSetting({ intervalDays: 14, leadDays: 5 })])
+    await act(() => queries.invalidateQueries())
+    await waitFor(() => {
+      expect(box('Vorlauf').value).toBe('5')
+    })
+    // That one was not saved here.
+    expect(screen.queryByText(/^Gespeichert/)).toBeNull()
+  })
+
+  it('goes into the legal text nobody types in, and leaves the other', async () => {
+    const form = formOf('the legal texts of the instance')
+    const nobody = { changedAt: null, changedBy: null }
+
+    await opened(form)
+    says('GET', form.path, {
+      imprint: { ...nobody, text: 'Am Probehang 3' },
+      privacy: { ...nobody, text: 'Wir speichern, was im Regal steht.' },
+    })
+    await act(() => queries.invalidateQueries())
+    await waitFor(() => {
+      expect(box('Datenschutzhinweise').value).toBe('Wir speichern, was im Regal steht.')
+    })
+    expect(box('Impressum').value).toBe('Am Probehang 4')
   })
 })
