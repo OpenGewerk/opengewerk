@@ -269,7 +269,10 @@ async function keepsAYear(tx: TenantTransaction, personId: string): Promise<bool
  * an entry of its own and with supplements in the month after, and overtime is
  * paid out after somebody left: none of it speaks against the day. Nothing
  * tells the rest of a shift from other work on that next day, so that a last
- * day entered a single day too early is not found.
+ * day entered a single day too early is not found. A line of the payroll that
+ * names its day counts by it. One that sums up a month says nothing of its
+ * days, and of the month that begins right after the last day it speaks against
+ * that one with more hours than the next day has.
  */
 async function workedAfterLeaving(
   tx: TenantTransaction,
@@ -289,10 +292,13 @@ async function workedAfterLeaving(
                                         where c.tenant_id = t.tenant_id and c.corrects_entry_id = t.id))
          or exists (select 1 from payroll_lines l
                      where l.tenant_id = p.tenant_id and l.person_id = p.id
-                       and l.kind not in ('person', 'overtime') and l.for_month > p.left_on + 1
-                     group by l.for_month, l.kind
+                       and l.kind not in ('person', 'overtime')
+                       and coalesce(l.on_day - 1, l.for_month) > p.left_on
+                     group by l.for_month, l.kind, l.on_day is null
                     -- By its lines and not by what is in them: a day of a long sickness has no hours.
-                    having sum(l.count) > 0))`)
+                    having sum(l.count) > 0
+                       and (not (l.on_day is null) or l.for_month > p.left_on + 1
+                            or sum(l.minutes) > 24 * 60)))`)
 
   return new Set(rows.map((row) => row.id))
 }

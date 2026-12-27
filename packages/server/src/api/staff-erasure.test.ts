@@ -2313,7 +2313,12 @@ describe('what of the staff is due (#846)', () => {
 
       return id
     }
-    const paid = async (month: string, kind: string, minutes: number) => {
+    const paid = async (
+      month: string,
+      kind: string,
+      minutes: number,
+      line: { readonly onDay?: string; readonly forMonth?: string } = {},
+    ) => {
       const id = newId<'person'>()
 
       await admin.query(
@@ -2321,9 +2326,9 @@ describe('what of the staff is due (#846)', () => {
         [id, north, month],
       )
       await admin.query(
-        `insert into payroll_lines (tenant_id, export_id, person_id, for_month, kind, minutes, count, salaried, personnel_number)
-           values ($1, $2, $3, $4, $5, $6, 1, false, 4711)`,
-        [north, id, dennis.person, month, kind, minutes],
+        `insert into payroll_lines (tenant_id, export_id, person_id, for_month, kind, on_day, minutes, count, salaried, personnel_number)
+           values ($1, $2, $3, $4, $5, $6, $7, 1, false, 4711)`,
+        [north, id, dennis.person, line.forMonth ?? month, kind, line.onDay ?? null, minutes],
       )
     }
 
@@ -2334,8 +2339,8 @@ describe('what of the staff is due (#846)', () => {
              select e.tenant_id, (e.month + interval '1 month')::date, e.settings from payroll_exports e
                join payroll_lines l on l.export_id = e.id where l.person_id = $1 and l.kind = $2
            returning id)
-         insert into payroll_lines (tenant_id, export_id, person_id, for_month, kind, minutes, count, salaried, personnel_number)
-           select l.tenant_id, later.id, l.person_id, l.for_month, l.kind, -l.minutes, -1, l.salaried, l.personnel_number
+         insert into payroll_lines (tenant_id, export_id, person_id, for_month, kind, on_day, minutes, count, salaried, personnel_number)
+           select l.tenant_id, later.id, l.person_id, l.for_month, l.kind, l.on_day, -l.minutes, -1, l.salaried, l.personnel_number
              from payroll_lines l, later where l.person_id = $1 and l.kind = $2`,
         [dennis.person, kind],
       )
@@ -2378,6 +2383,26 @@ describe('what of the staff is due (#846)', () => {
     await paid(`${String(left)}-11-01`, 'sickness', 0)
     expect(await offered()).toBe(false)
     await takenBack('sickness')
+    expect(await offered()).toBe(true)
+
+    // The month that begins right after the last day: a line of a day counts by its day, and
+    // the next one does not yet.
+    const july = `${String(left)}-07-01`
+    const next = (month: string) => `${String(left + 1)}-${month}-01`
+
+    await paid(next('01'), 'public_holiday', 480, { forMonth: july, onDay: july })
+    expect(await offered()).toBe(true)
+    await paid(next('02'), 'vacation', 480, { forMonth: july, onDay: `${String(left)}-07-10` })
+    expect(await offered()).toBe(false)
+    await takenBack('vacation')
+    expect(await offered()).toBe(true)
+
+    // Its sum names no day: as much as one day can have speaks for nothing, more than that does.
+    await paid(next('04'), 'work', 1_440, { forMonth: july })
+    expect(await offered()).toBe(true)
+    await paid(next('05'), 'work', 1, { forMonth: july })
+    expect(await offered()).toBe(false)
+    await admin.query('update payroll_lines set minutes = 0 where minutes = 1')
     expect(await offered()).toBe(true)
     await erase('person', [dennis.person]).expect(201)
   })
