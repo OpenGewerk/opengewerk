@@ -62,6 +62,7 @@ import {
   recordSecondFactorChange,
   secondFactorSessionRequired,
 } from './second-factor.js'
+import { keptResetLinks } from './reset-links.js'
 import { renewSession, sessionLifetimes } from './session-lifetime.js'
 import { carryStretch, firstOf } from './session-sweep.js'
 import { clearCodesAtSignIn, reserveCodeAtSignIn } from './sign-in-codes.js'
@@ -467,6 +468,8 @@ export function createAuthentication({
         },
       }),
     ),
+    // Everything else in that table goes with a signed cookie.
+    verification: { storeIdentifier: { default: 'plain', overrides: keptResetLinks } },
     emailAndPassword: {
       enabled: true,
       // Nobody signs themselves up. A tenant adds its staff, and an instance

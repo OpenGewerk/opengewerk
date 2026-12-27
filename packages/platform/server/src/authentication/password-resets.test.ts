@@ -301,3 +301,66 @@ describe('a second factor after a new password', () => {
     await post('/two-factor/enable', cookies).send({ password: second, method: 'totp' }).expect(200)
   })
 })
+
+describe('an open link to a new password (#1415)', () => {
+  /** Asks for a link, and answers its value and the names better-auth keeps it by. */
+  async function askedFor(email: string) {
+    const userId = await person(email)
+
+    await http()
+      .post(`${authenticationPath}/request-password-reset`)
+      .set('origin', origin)
+      .send({ email })
+      .expect(200)
+    await vi.waitFor(() => {
+      expect(links.at(-1)?.requester.email).toBe(email)
+    })
+
+    const { rows } = await admin.query<{ row: string; identifier: string }>(
+      'select v::text as row, identifier from auth_verifications v where value = $1',
+      [userId],
+    )
+
+    return { userId, token: links.at(-1)?.token ?? '', rows }
+  }
+
+  function reset(token: string) {
+    return http()
+      .post(`${authenticationPath}/reset-password`)
+      .set('origin', origin)
+      .send({ token, newPassword: second })
+  }
+
+  it('is kept by its hash, as an invitation is, and works once', async () => {
+    const { token, rows } = await askedFor('lena@nord.example.de')
+
+    expect(token).not.toBe('')
+    expect(rows).toHaveLength(1)
+
+    for (const { row, identifier } of rows) {
+      expect(row).not.toContain(token)
+
+      // What follows a colon, and the whole of it.
+      for (const found of [identifier, ...identifier.split(':')]) {
+        expect((await reset(found).expect(400)).body).toMatchObject({ code: 'INVALID_TOKEN' })
+      }
+    }
+
+    // The link itself works, and once.
+    await reset(token).expect(200)
+    await reset(token).expect(400)
+  })
+
+  it('from before the hash goes on working for the hour it has', async () => {
+    const userId = await person('olaf@nord.example.de')
+
+    await admin.query(
+      `insert into auth_verifications (id, identifier, value, expires_at)
+       values ('from-before', 'reset-password:from-before', $1, now() + interval '1 hour')`,
+      [userId],
+    )
+
+    await reset('from-before').expect(200)
+    await reset('from-before').expect(400)
+  })
+})

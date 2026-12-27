@@ -417,6 +417,9 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Geändert
 
+- better-auth und sein Passkey-Baustein stehen auf 1.7.32 statt 1.7.29 (#1415). Warum: Es ist die neueste Fassung, und sie
+  verlangt von sich aus ein zod mit der Korrektur zu GHSA-mrhx-c7xc-m3w5. Der eigene Eintrag dafür in
+  `pnpm-workspace.yaml` entfällt damit.
 - Dependabot hebt die Schritte von `github/codeql-action` jetzt zusammen in einem Pull Request an. Warum: `init` und
   `analyze` müssen dieselbe Fassung haben, sonst bricht die Analyse ab. In OpenGewerk/.github hatte Dependabot für jeden
   der beiden Schritte einen eigenen Pull Request geöffnet, und beide blieben rot (OpenGewerk/.github#79,
@@ -818,6 +821,9 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   Anliegen und Kontaktdaten ohne Frist im Änderungsprotokoll, denn geschwärzt wurde nur ein Lead, den das Löschkonzept
   gelöscht hat. Das Büro darf Leads löschen, schwärzen darf nur, wer den Betrieb führt; deshalb geschieht es nicht von
   selbst. Auch früher von Hand gelöschte Leads stehen dort.
+- Offene Links zu einem neuen Passwort speichert OpenGewerk jetzt so wie Einladungen und die Links zum Kalender
+  (#1415). Links, die beim Update offen sind, gelten bis zum Ende ihrer Stunde weiter. Warum: Alle Links, die per Mail
+  kommen, sollen gleich behandelt werden.
 - Ein Passkey, der genau in dem Moment angelegt wird, in dem jemand den zweiten Faktor des Kontos zurücksetzt oder das
   Passwort ersetzt, bleibt nicht mehr stehen (#1399, GHSA-3q6p-mr5w-c76h). Die Anfrage kam noch mit der alten
   Anmeldung durch, gespeichert wurde der Passkey erst danach, und er meldete weiter an. Jetzt wird nach dem Speichern

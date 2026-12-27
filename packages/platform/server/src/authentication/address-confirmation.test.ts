@@ -268,10 +268,12 @@ describe('a new address of one’s own', () => {
 
     expect(offer.body).toEqual({ state: 'open', name: bea.name, email: 'bea.neu@nord.example.de' })
 
-    // A link to a new password that went to the old address.
+    // Two links to a new password that went to the old address, one of them
+    // kept as before #1415.
     await admin.query(
       `insert into auth_verifications (id, identifier, value, expires_at)
-       values ('reset-bea', 'reset-password:bea', $1, now() + interval '1 hour')`,
+       values ('reset-bea', 'reset-password-hash:bea', $1, now() + interval '1 hour'),
+              ('reset-bea-plain', 'reset-password:bea', $1, now() + interval '1 hour')`,
       [idOf(bea)],
     )
 
@@ -283,7 +285,7 @@ describe('a new address of one’s own', () => {
 
     expect(confirmed.body).toEqual({ email: 'bea.neu@nord.example.de', changed: true })
     expect(
-      (await admin.query(`select 1 from auth_verifications where id = 'reset-bea'`)).rowCount,
+      (await admin.query(`select 1 from auth_verifications where id like 'reset-bea%'`)).rowCount,
     ).toBe(0)
     expect(await accountOf(idOf(bea))).toEqual({ email: 'bea.neu@nord.example.de', verified: true })
 

@@ -6,7 +6,7 @@ import {
   type TenantId,
   type TenantIdentity,
 } from '@opengewerk/platform-domain'
-import { and, count, eq, inArray, isNull, like, max, ne, type SQL, sql } from 'drizzle-orm'
+import { and, count, eq, inArray, isNull, max, ne, type SQL, sql } from 'drizzle-orm'
 
 import type { Actor, Database, TenantTransaction } from '../database/database.js'
 import { holdToTimeLeft } from '../database/time-left.js'
@@ -20,7 +20,6 @@ import {
   authSessions,
   authTwoFactors,
   authUsers,
-  authVerifications,
   instanceOperators,
   invitations,
   memberPasskeys,
@@ -563,9 +562,6 @@ export interface CorrectedAccount {
 /** The key that keeps an address to one account, as the schema names it. */
 export const oneAccountPerAddress = 'auth_users_email_unique'
 
-/** How better-auth names a link to a new password that is still open. */
-export const openPasswordResets = 'reset-password:%'
-
 /**
  * Corrects the name or the address of somebody's account: the name that was
  * misspelt when they were invited, the address that has changed.
@@ -652,7 +648,7 @@ export async function correctAccount(
     return { ...after, pending }
   }
 
-  await writeAccount(database, identity.userId, userId, after, false)
+  await writeAccount(database, identity.userId, userId, after)
 
   try {
     await database.forTenant(identity, (tx) =>
@@ -666,13 +662,10 @@ export async function correctAccount(
       }),
     )
   } catch (error) {
-    await writeAccount(
-      database,
-      identity.userId,
-      userId,
-      { name: before.name, email: before.email },
-      false,
-    )
+    await writeAccount(database, identity.userId, userId, {
+      name: before.name,
+      email: before.email,
+    })
 
     throw error
   }
@@ -798,24 +791,12 @@ export async function writeAccount(
   asUser: string,
   userId: string,
   account: CorrectedAccount,
-  endsOpenResets: boolean,
 ): Promise<void> {
   await database.forInstance(async (tx) => {
     await tx
       .update(authUsers)
       .set({ name: account.name, email: account.email, updatedAt: new Date() })
       .where(eq(authUsers.id, userId))
-
-    if (endsOpenResets) {
-      await tx
-        .delete(authVerifications)
-        .where(
-          and(
-            eq(authVerifications.value, userId),
-            like(authVerifications.identifier, openPasswordResets),
-          ),
-        )
-    }
   }, asUser)
 }
 

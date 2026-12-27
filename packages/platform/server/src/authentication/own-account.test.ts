@@ -96,7 +96,7 @@ async function logged(
 async function openResetsOf(userId: string): Promise<number> {
   const { rows } = await admin.query<{ count: number }>(
     `select count(*)::int as count from auth_verifications
-      where value = $1 and identifier like 'reset-password:%'`,
+      where value = $1 and identifier like 'reset-password%'`,
     [userId],
   )
 

@@ -110,7 +110,7 @@ export async function changeOwnAccount(
     return { ...after, pending }
   }
 
-  await writeAccount(database, user.userId, user.userId, after, false)
+  await writeAccount(database, user.userId, user.userId, after)
 
   try {
     for (const tenantId of await tenantsOf(database, user.userId)) {
@@ -126,7 +126,7 @@ export async function changeOwnAccount(
       )
     }
   } catch (error) {
-    await writeAccount(database, user.userId, user.userId, before, false)
+    await writeAccount(database, user.userId, user.userId, before)
 
     throw error
   }
