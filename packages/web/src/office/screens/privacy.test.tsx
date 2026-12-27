@@ -194,6 +194,12 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+/** Whether a button takes no click: held itself, or within a fieldset held. */
+const locked = (button: HTMLElement) =>
+  button.matches(':disabled') ||
+  button.getAttribute('aria-disabled') === 'true' ||
+  button.closest('fieldset[disabled]') !== null
+
 describe('what is due', () => {
   it('shows each lead with who it is and since when, all chosen to go', async () => {
     signedInAs('owner')
@@ -453,13 +459,7 @@ describe('deleting by itself', () => {
     await user.click(button as HTMLElement)
     await waitFor(() => {
       expect([reads('/privacy'), reads('/privacy/documents')]).toEqual([2, 2])
-      expect(
-        screen
-          .getAllByRole('button', { name: 'Einschalten' })
-          .some(
-            (each) => each.getAttribute('aria-disabled') === 'true' || each.matches(':disabled'),
-          ),
-      ).toBe(false)
+      expect(screen.getAllByRole('button', { name: 'Einschalten' }).some(locked)).toBe(false)
     })
   })
 
@@ -478,15 +478,11 @@ describe('deleting by itself', () => {
     expect((await screen.findByText(/ließ sich nicht laden/)).textContent).toContain(
       'Ändern lässt es sich erst wieder',
     )
-    expect(switches().every((each) => each.matches(':disabled'))).toBe(true)
+    expect(switches().every(locked)).toBe(true)
     overview(true)
     await user.click(screen.getByRole('button', { name: 'Noch einmal laden' }))
     await waitFor(() => {
-      expect(
-        switches().every(
-          (each) => !each.matches(':disabled') && each.getAttribute('aria-disabled') !== 'true',
-        ),
-      ).toBe(true)
+      expect(switches().some(locked)).toBe(false)
     })
   })
 
