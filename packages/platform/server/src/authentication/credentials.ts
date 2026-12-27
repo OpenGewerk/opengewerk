@@ -146,9 +146,30 @@ export async function writePassword(
 
     // An app whose setup began under the old password and was never confirmed:
     // confirming it asks for no password, and whoever began it has its secret.
-    await tx
+    const begun = await tx
       .delete(authTwoFactors)
       .where(and(eq(authTwoFactors.userId, userId), eq(authTwoFactors.verified, false)))
+      .returning({ id: authTwoFactors.id })
+
+    // Where it is being confirmed right now, the account has the app already
+    // (`withdrawUnconfirmedApp`) and would ask for a code nobody can give. Not
+    // where another one is left: two setups at once leave two rows.
+    if (begun.length > 0) {
+      await tx
+        .update(authUsers)
+        .set({ twoFactorEnabled: false })
+        .where(
+          and(
+            eq(authUsers.id, userId),
+            notExists(
+              tx
+                .select({ id: authTwoFactors.id })
+                .from(authTwoFactors)
+                .where(eq(authTwoFactors.userId, userId)),
+            ),
+          ),
+        )
+    }
 
     return revokeCredentials(tx, userId)
   }, userId)
@@ -375,6 +396,24 @@ export async function reinstateConfirmedApp(database: Database, userId: string):
   )
 
   return switched.length > 0
+}
+
+/**
+ * Whether the account has an app that is confirmed. better-auth confirms one
+ * after it wrote the session for it, and does not notice when the app is gone
+ * by then: a new password or a reset took it in between.
+ */
+export async function hasConfirmedApp(database: Database, userId: string): Promise<boolean> {
+  const found = await database.forInstance(
+    (tx) =>
+      tx
+        .select({ id: authTwoFactors.id })
+        .from(authTwoFactors)
+        .where(and(eq(authTwoFactors.userId, userId), eq(authTwoFactors.verified, true))),
+    userId,
+  )
+
+  return found.length > 0
 }
 
 /**

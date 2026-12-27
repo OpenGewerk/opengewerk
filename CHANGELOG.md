@@ -819,7 +819,8 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   unter den angemeldeten Geräten, und beides lässt sich dort beenden.
 - Ein neues Passwort verwirft eine App für den zweiten Faktor, deren Einrichtung begonnen, aber nie bestätigt wurde
   (#1399). Bisher blieb sie stehen und ließ sich später ohne Passwort bestätigen. Wer gerade dabei war, fängt nach dem
-  neuen Passwort noch einmal an; eine bestätigte App bleibt.
+  neuen Passwort noch einmal an; eine bestätigte App bleibt. Wird sie genau dann bestätigt, wenn ein neues Passwort
+  oder ein Zurücksetzen sie entfernt, meldet OpenGewerk das jetzt, statt sie als eingerichtet zu melden.
 - Einen Zugang zu sperren scheitert nicht mehr daran, dass die Person im selben Moment den Betrieb wechselt
   (GHSA-52qc-7rf5-73q4, #1400). Beide schließen denselben Arbeitsabschnitt und warteten dabei aufeinander, bis die
   Datenbank einen von beiden abbrach. Traf es die Sperrung, musste das Büro sie wiederholen. Jetzt nehmen alle Wege, die

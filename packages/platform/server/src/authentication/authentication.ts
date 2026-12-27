@@ -35,6 +35,7 @@ import {
   generationOfAddress,
   generationOfPasskey,
   revokeCredentials,
+  hasConfirmedApp,
   reinstateConfirmedApp,
   revokedSince,
   secondStepStands,
@@ -981,6 +982,15 @@ export function createAuthentication({
             // none yet.
             if (ctx.path === confirmingTheApp && ctx.context.session) {
               const { session, user } = ctx.context.newSession
+
+              // Taken while it was being confirmed: nothing is set up, so
+              // nothing is recorded or told.
+              if (!(await hasConfirmedApp(database, user.id))) {
+                throw new APIError('UNAUTHORIZED', {
+                  code: 'SESSION_REVOKED',
+                  message: sessionRevoked,
+                })
+              }
 
               // A second confirmation sent together with this one may have
               // taken the app back (`reinstateConfirmedApp`). Switched on
