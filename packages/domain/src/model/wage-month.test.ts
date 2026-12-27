@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest'
 import { shippedRules } from '../rules/shipped.js'
 import {
   awayDaysOf,
+  businessPlace,
   mealLimitOver,
   supplementsOf,
   wageParameterProblem,
@@ -1777,6 +1778,184 @@ describe('the days away', () => {
       ['2026-10-13', 'whole', true],
       ['2026-10-14', 'edge', true],
     ])
+  })
+})
+
+describe('the days without a job', () => {
+  const october = { from: day('2026-10-01'), to: day('2026-10-31') }
+  const away = (
+    entries: readonly WageEntry[],
+    businessIsFirstWorkplace = false,
+    visits: readonly SiteVisit[] = [],
+    nights: readonly string[] = [],
+  ) =>
+    awayDaysOf(
+      entries,
+      new Set(nights.map(day)),
+      visits,
+      october,
+      () => ({ ...none, awayDayCents: 2_500, awayNightCents: 4_000 }),
+      shippedRules,
+      businessIsFirstWorkplace,
+    )
+  const inside = (
+    from: readonly [string, string],
+    to: readonly [string, string],
+    kind: WageEntry['kind'] = 'work',
+  ) => work(from, to, { jobId: null, siteId: null, kind })
+  // At the business from Monday to Wednesday, every week from a Monday on.
+  const atBusiness = (from: string, weeks: number): SiteVisit[] =>
+    Array.from({ length: weeks * 3 }, (_, index) => ({
+      siteId: businessPlace,
+      on: addDays(day(from), Math.floor(index / 3) * 7 + (index % 3)),
+    }))
+
+  it('are away for whoever has no first place of work, with the allowance alone', () => {
+    const workshop = [
+      inside(['2026-10-06', '07:00'], ['2026-10-06', '12:00']),
+      inside(['2026-10-06', '12:00'], ['2026-10-06', '12:30'], 'break'),
+      inside(['2026-10-06', '12:30'], ['2026-10-06', '15:30']),
+    ]
+
+    // Number 2 of the letter of 25 November 2020: away wherever they work. The business
+    // pays for work on a job.
+    expect(away(workshop)).toEqual([
+      {
+        on: '2026-10-06',
+        minutes: 510,
+        stay: 'none',
+        allowanceCents: 1_400,
+        limited: false,
+        abroad: false,
+        withoutJob: true,
+        paidCents: 0,
+        taxFreeCents: 0,
+      },
+    ])
+    expect(away(workshop, true)).toEqual([])
+    // Eight hours are not more than eight.
+    expect(away([inside(['2026-10-06', '07:00'], ['2026-10-06', '15:00'])])).toEqual([])
+  })
+
+  it('are away for everybody on a journey, and for nobody with a break alone', () => {
+    const journey = [inside(['2026-10-06', '06:00'], ['2026-10-06', '14:30'], 'travel')]
+    const pause = [inside(['2026-10-06', '06:00'], ['2026-10-06', '14:30'], 'break')]
+
+    for (const first of [true, false]) {
+      expect(away(journey, first)).toMatchObject([
+        { minutes: 510, allowanceCents: 1_400, withoutJob: true, paidCents: 0 },
+      ])
+      expect(away(pause, first)).toEqual([])
+    }
+  })
+
+  it('bring nothing the business owes where the job alone is not more than eight hours', () => {
+    const split = (until: string) => [
+      work(['2026-10-06', '06:00'], ['2026-10-06', until]),
+      // More than two hours later: a stretch of its own.
+      inside(['2026-10-06', '17:00'], ['2026-10-06', '22:00']),
+    ]
+
+    expect(away(split('10:00'))).toMatchObject([
+      { minutes: 540, allowanceCents: 1_400, withoutJob: true, paidCents: 0, taxFreeCents: 0 },
+    ])
+    // The job alone has more, and what the business pays stays free up to the allowance.
+    expect(away(split('14:30'))).toMatchObject([
+      { minutes: 810, withoutJob: false, paidCents: 2_500, taxFreeCents: 1_400 },
+    ])
+  })
+
+  it('have the three months of the business for whoever is away there', () => {
+    const since = atBusiness('2026-07-06', 14)
+    const workshop = ['2026-10-05', '2026-10-06'].map((on) => inside([on, '07:00'], [on, '16:00']))
+
+    // There since the 6th of July: over from the 6th of October on, and then nothing is left
+    // to say of a day without a job.
+    expect(away(workshop, false, since)).toMatchObject([{ on: '2026-10-05', limited: false }])
+
+    // On a day with a job the time at the business is taken off: seven hours are left of nine.
+    const mixed = ['2026-10-05', '2026-10-06'].flatMap((on) => [
+      inside([on, '07:00'], [on, '09:00']),
+      work([on, '09:00'], [on, '16:00']),
+    ])
+
+    expect(away(mixed, false, since)).toMatchObject([
+      { on: '2026-10-05', limited: false, paidCents: 2_500, taxFreeCents: 1_400 },
+      { on: '2026-10-06', limited: true, paidCents: 2_500, allowanceCents: 0, taxFreeCents: 0 },
+    ])
+    // A journey is not at the business: nothing is taken off for it.
+    expect(
+      away(
+        [
+          inside(['2026-10-06', '07:00'], ['2026-10-06', '09:00'], 'travel'),
+          work(['2026-10-06', '09:00'], ['2026-10-06', '16:00']),
+        ],
+        false,
+        since,
+      ),
+    ).toMatchObject([{ limited: false, taxFreeCents: 1_400 }])
+    // Two days a week there begin none.
+    expect(
+      away(
+        mixed,
+        false,
+        since.filter((_, index) => index % 3 !== 2),
+      ),
+    ).toMatchObject([{ limited: false }, { limited: false }])
+  })
+
+  it('leave a day to its own hours where only those have a job in them', () => {
+    // The 6th has nine hours at the business, and nine of a job that goes on over midnight and
+    // has its greater part on the 7th. Left to the 7th, they bring nothing more there, and what
+    // the business pays for the 6th would be lost.
+    expect(
+      away([
+        inside(['2026-10-05', '22:00'], ['2026-10-06', '09:00']),
+        work(['2026-10-06', '15:00'], ['2026-10-07', '10:00']),
+      ]),
+    ).toMatchObject([
+      { on: '2026-10-06', withoutJob: false, paidCents: 2_500 },
+      { on: '2026-10-07', withoutJob: false, paidCents: 2_500 },
+    ])
+  })
+
+  it('place somebody at the business, and not where they were abroad before', () => {
+    const basel = { siteId: 's-9', abroad: true }
+    const visits: SiteVisit[] = [
+      { ...basel, on: day('2026-10-05'), until: 1 },
+      { siteId: businessPlace, on: day('2026-10-06'), until: 2 },
+    ]
+    const days = away(
+      [
+        work(['2026-10-05', '07:00'], ['2026-10-05', '17:00'], { siteId: 's-9' }),
+        inside(['2026-10-06', '07:00'], ['2026-10-06', '17:00']),
+      ],
+      false,
+      visits,
+      ['2026-10-06', '2026-10-07'],
+    )
+
+    // Two nights after a day at the business: the day between them is at home, not in Basel.
+    expect(days.map((each) => [each.on, each.abroad, each.allowanceCents])).toEqual([
+      ['2026-10-05', true, 0],
+      ['2026-10-06', false, 1_400],
+      ['2026-10-07', false, 2_800],
+      ['2026-10-08', false, 1_400],
+    ])
+  })
+
+  it('leave somebody where the sites say, where the business is their first place of work', () => {
+    // Basel until noon and the business after it, both before the entries that are given.
+    const visits: SiteVisit[] = [
+      { siteId: 's-9', abroad: true, on: day('2026-10-05'), until: 1 },
+      { siteId: businessPlace, on: day('2026-10-05'), until: 2 },
+    ]
+    const nights = ['2026-10-05', '2026-10-06']
+    const second = (first: boolean) =>
+      away([], first, visits, nights).find((each) => each.on === '2026-10-06')
+
+    expect(second(true)).toMatchObject({ abroad: true, allowanceCents: 0 })
+    expect(second(false)).toMatchObject({ abroad: false, allowanceCents: 2_800 })
   })
 })
 

@@ -3,6 +3,7 @@ import {
   type AwayDay,
   awayDaysOf,
   berlinDay,
+  businessPlace,
   countedOnce,
   effectiveEntries,
   type HolidaySetting,
@@ -134,7 +135,11 @@ async function policiesOf(tx: TenantTransaction): Promise<(on: IsoDate) => WageP
   }
 }
 
-/** The days each account was at each site, out of the entries that count. */
+/**
+ * The days each account was at each site, out of the entries that count, and
+ * those at the business: work without a job, for whoever has no first place of
+ * work and is away there, too.
+ */
 async function visitsOf(
   tx: TenantTransaction,
   userIds: readonly string[],
@@ -154,11 +159,12 @@ async function visitsOf(
     abroad: boolean
     until: number
   }>(sql`
-    select t.user_id, j.site_id, d."on" as "on", s.country <> 'DE' as abroad,
+    select t.user_id, coalesce(j.site_id::text, ${businessPlace}) as site_id, d."on" as "on",
+           coalesce(s.country <> 'DE', false) as abroad,
            extract(epoch from max(coalesce(t.ended_at, t.started_at)))::float8 as until
       from time_entries t
-      join jobs j on j.tenant_id = t.tenant_id and j.id = t.job_id
-      join sites s on s.tenant_id = j.tenant_id and s.id = j.site_id
+      left join jobs j on j.tenant_id = t.tenant_id and j.id = t.job_id
+      left join sites s on s.tenant_id = j.tenant_id and s.id = j.site_id
       -- Every day somebody worked there, a shift past midnight on both of its
       -- days: the three days in a week count the days of work at the place.
       cross join lateral (
@@ -173,7 +179,7 @@ async function visitsOf(
        userIds.map((id) => sql`${id}`),
        sql`, `,
      )})
-       and j.site_id is not null and not t.withdrawn and t.deleted_at is null and t.kind <> 'break'
+       and (j.site_id is not null or (t.job_id is null and t.kind = 'work')) and not t.withdrawn and t.deleted_at is null and t.kind <> 'break'
        -- To the end of the week the month ends in: its days there count together.
        and t.started_at < ${until}::date + 8
        and not exists (select 1 from time_entries c

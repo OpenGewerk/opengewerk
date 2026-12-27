@@ -509,6 +509,12 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Behoben
 
+- Wer den Betrieb nicht als erste Tätigkeitsstätte hat, bekommt auch für einen Tag nur im Betrieb die Pauschale für
+  Verpflegung genannt (#1360). Solche Tage fehlten in der Lohnvorbereitung, obwohl 14 € steuerfrei möglich sind (§ 9
+  Abs. 4a EStG). Dasselbe gilt für einen Tag nur mit Fahrten, bei allen. Eine Auslöse gibt es dafür nicht, und an die
+  Lohnabrechnung geht nichts. Für den Betrieb gilt bei diesen Personen jetzt auch die Grenze von drei Monaten: Wer dort
+  drei Tage in der Woche oder öfter arbeitet, dessen Zeit im Betrieb zählt danach nicht mehr mit. Bisher blieb an Tagen
+  mit Laden und einem kurzen Auftrag zu viel steuerfrei.
 - Die Wahl des Betriebs und das Zurücksetzen des zweiten Faktors bleiben nicht mehr halb, wenn die Datenbank mittendrin
   abbricht (#1377). Scheiterte bei der Wahl der letzte Schritt, arbeitete die Person schon im Betrieb, ohne dass der
   Beginn im Änderungsprotokoll stand. Jetzt steht beides oder keins, und wer noch einmal wählt, holt beides nach. Ist

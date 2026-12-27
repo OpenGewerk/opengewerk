@@ -117,6 +117,7 @@ async function month(of: string, who = owner) {
         minutes: number
         allowanceCents: number
         paidCents: number
+        withoutJob: boolean
       }[]
       nights: string[]
     }[]
@@ -630,6 +631,35 @@ describe('a holiday', () => {
     expect(await april()).toEqual(['2026-04-14'])
     await call('put', `/payroll/people/${jonas}`, 204, { businessIsFirstWorkplace: true })
     expect(await april()).toEqual([])
+  })
+
+  it('name the allowance for a day at the business alone, until its three months are over', async () => {
+    await call('put', `/payroll/people/${jonas}`, 204, { businessIsFirstWorkplace: false })
+    await set('wage.away_day_cents', 2_500)
+
+    // Three days of each week in the workshop from the 5th of January on: over from the 5th of April.
+    const dayOf = (days: number) => new Date(Date.UTC(2026, 0, 5 + days)).toISOString().slice(0, 10)
+
+    for (let week = 0; week < 15; week += 1) {
+      for (const offset of [0, 1, 2]) {
+        const on = dayOf(week * 7 + offset)
+
+        await recorded('jonas', `${on} 07:00`, `${on} 16:00`, { jobId: null })
+      }
+    }
+
+    const daysOf = async (of: string) => (await month(of)).person?.daysAway ?? []
+
+    expect((await daysOf('2026-03')).at(-1)).toMatchObject({
+      on: '2026-03-31',
+      allowanceCents: 1_400,
+      withoutJob: true,
+      paidCents: 0,
+    })
+    expect((await daysOf('2026-04')).map((each) => each.on)).toEqual(['2026-04-01'])
+    // The first place of work, and nobody is away there.
+    await call('put', `/payroll/people/${jonas}`, 204, { businessIsFirstWorkplace: true })
+    expect(await daysOf('2026-03')).toEqual([])
   })
 
   it('keep the three months at a place running from a start long ago', async () => {

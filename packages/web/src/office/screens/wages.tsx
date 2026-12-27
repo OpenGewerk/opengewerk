@@ -206,6 +206,7 @@ function Person({ person }: { readonly person: PersonWages }) {
             title: date(each.on),
             sub:
               `${stayOf(each)}${each.abroad ? ', im Ausland' : each.limited ? ', Dreimonatsfrist vorbei' : ''}` +
+              (each.withoutJob ? ', ohne Auftrag' : '') +
               (each.paidCents === 0
                 ? ''
                 : `; Auslöse ${euros(each.paidCents)}, davon steuerfrei ${euros(each.taxFreeCents)}`),
@@ -227,11 +228,13 @@ function Person({ person }: { readonly person: PersonWages }) {
                 <Cell>{date(each.on)}</Cell>
                 <Cell>
                   {stayOf(each)}
-                  {each.abroad || each.limited ? (
+                  {each.abroad || each.limited || each.withoutJob ? (
                     <span className="block text-[12px] text-ink-faint">
                       {each.abroad
                         ? 'Im Ausland, eigene Pauschale in der Lohnabrechnung'
-                        : 'Länger als drei Monate am selben Ort'}
+                        : each.limited
+                          ? 'Länger als drei Monate am selben Ort'
+                          : 'Ohne Auftrag, deshalb keine Auslöse'}
                     </span>
                   ) : null}
                 </Cell>

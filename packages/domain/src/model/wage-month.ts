@@ -533,11 +533,22 @@ export interface AwayDay {
   readonly limited: boolean
   /** Abroad, where an allowance of its own holds that is not kept here: none is named. */
   readonly abroad: boolean
+  /**
+   * Away for more than eight hours only with time that has no job in it: the
+   * allowance holds for it, but the business pays for its days with a job.
+   */
+  readonly withoutJob: boolean
   readonly paidCents: number
   readonly taxFreeCents: number
 }
 
-/** Somebody was at a site on a day, for the three months at one place. */
+/**
+ * The business itself as a place somebody was at, beside the ones of the
+ * sites: for whoever has no first place of work it is one like any other.
+ */
+export const businessPlace = 'business'
+
+/** Somebody was at a site, or at the business, on a day: for the three months at one place. */
 export interface SiteVisit {
   readonly siteId: string
   readonly on: IsoDate
@@ -641,6 +652,8 @@ interface AwayPart {
   readonly meals: ReadonlyMap<IsoDate, number>
   /** Whether the day it counts for has the 24 hours of a whole one from its stretch, not from midnight on. */
   readonly makesWhole: boolean
+  /** Whether its stretch has a job in it, which is what the business pays for. */
+  readonly forJob: boolean
   readonly stops: readonly Stop[]
 }
 
@@ -805,7 +818,9 @@ function countedDays(
 
     // With the greater part first, where both bring as much.
     return second.away !== null &&
-      (first.away === null || second.away.allowanceCents > first.away.allowanceCents)
+      (first.away === null ||
+        (second.away.paidCents - first.away.paidCents ||
+          second.away.allowanceCents - first.away.allowanceCents) > 0)
       ? second
       : first
   }
@@ -871,7 +886,7 @@ function countedDays(
 /**
  * The days away of the days asked for. How long somebody was away runs from
  * the first entry to the last, breaks and gaps included, over every stretch
- * of the day with a job in it; a stretch over midnight without a night away
+ * of the day; a stretch over midnight without a night away
  * counts for the day with the greater part (sentence 3 no. 3), one with a
  * night away in it, or over more than one midnight, for each of its days. Which
  * nights somebody spent away the office says.
@@ -894,6 +909,13 @@ function countedDays(
  * (`countedOnce`): the job that goes on, and not the hour at the business in it
  * that is long over. The same says at which of two jobs somebody was, and from
  * when to when anybody was away at all.
+ *
+ * Whoever has no first place of work is away wherever they work (number 2 of
+ * the same letter, and section 9 (4a) sentence 4), the business included, also
+ * where every day begins there (number 40). It is a place like a site then,
+ * with its own three months. What the business pays is another matter: that is
+ * for work on a job, and asks for more than eight hours with a job in the
+ * stretch, or for a night away.
  */
 export function awayDaysOf(
   entries: readonly WageEntry[],
@@ -906,6 +928,13 @@ export function awayDaysOf(
 ): AwayDay[] {
   const atBusiness = (entry: WageEntry) =>
     businessIsFirstWorkplace && entry.jobId === null && entry.kind !== 'travel'
+  // Without a job and no journey is at the business, a place of its own where it is
+  // nobody's first place of work. Of a break it is not known.
+  const placeOf = (entry: WageEntry) =>
+    entry.siteId ??
+    (!businessIsFirstWorkplace && entry.jobId === null && entry.kind === 'work'
+      ? businessPlace
+      : null)
   // On a day somebody was at the business nobody is away for 24 hours, also
   // between two nights (section 9 (4a) sentence 3 no. 1 EStG).
   const backOn = new Set(
@@ -930,7 +959,10 @@ export function awayDaysOf(
       .map((entry) => ({ entry, start: at(entry.startedAt), end: at(entry.endedAt) }))
     const pieces = [...worked, ...pauses]
 
-    if (!pieces.some(({ entry }) => entry.jobId !== null)) {
+    const forJob = pieces.some(({ entry }) => entry.jobId !== null)
+
+    // Nothing but time at the first place of work, or breaks: nobody was away.
+    if (!forJob && !worked.some(({ entry }) => !atBusiness(entry))) {
       continue
     }
 
@@ -975,9 +1007,11 @@ export function awayDaysOf(
     const slept = shares.slice(0, -1).some((share) => nightsAway.has(share.on))
     // Where somebody was: of jobs that overlap at the one that counts. Of a break it is known
     // where it names a job.
-    const placed = pieces.flatMap(({ entry: { siteId }, start, end }) =>
-      siteId === null ? [] : [{ siteId, start, end }],
-    )
+    const placed = pieces.flatMap(({ entry, start, end }) => {
+      const siteId = placeOf(entry)
+
+      return siteId === null ? [] : [{ siteId, start, end }]
+    })
     const sites = new Set(placed.map(({ siteId }) => siteId))
     const own: AwayPart[] = []
 
@@ -1000,6 +1034,7 @@ export function awayDaysOf(
         countsOn,
         meals: new Map([share.on, countsOn].map((on) => [on, mealsOn(on)])),
         makesWhole: false,
+        forJob,
         stops: placed.flatMap(({ siteId, start, end }) => {
           const spent = share.within({ start, end })
 
@@ -1045,6 +1080,11 @@ export function awayDaysOf(
   const visitedLast = new Map<IsoDate, SiteVisit>()
 
   for (const visit of visits) {
+    // At the first place of work nobody is away: what says where they were are the sites.
+    if (businessIsFirstWorkplace && visit.siteId === businessPlace) {
+      continue
+    }
+
     const known = visitedLast.get(visit.on)
     const later =
       known === undefined
@@ -1121,7 +1161,15 @@ export function awayDaysOf(
       (site) => site !== null && abroad.has(site),
     )
     const allowanceCents = limited || elsewhere ? 0 : mealOn(on, stay === 'whole' || whole)
-    const paidCents = stay === 'none' ? policy.awayDayCents : policy.awayNightCents
+    const withoutJob =
+      stay === 'none' && lengthOf(counted, (part) => (part.forJob ? part.gone : 0)) <= enough
+
+    // Neither an allowance nor anything the business pays for: nothing to say of the day.
+    if (withoutJob && allowanceCents === 0) {
+      return { away: null, endedAt }
+    }
+
+    const paidCents = withoutJob ? 0 : stay === 'none' ? policy.awayDayCents : policy.awayNightCents
 
     return {
       away: {
@@ -1131,6 +1179,7 @@ export function awayDaysOf(
         allowanceCents,
         limited,
         abroad: elsewhere,
+        withoutJob,
         paidCents,
         taxFreeCents: Math.min(paidCents, allowanceCents),
       },
