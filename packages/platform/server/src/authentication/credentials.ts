@@ -144,6 +144,33 @@ export async function writePassword(
       return null
     }
 
+    // An app whose setup began under the old password and was never confirmed:
+    // confirming it asks for no password, and whoever began it has its secret.
+    const begun = await tx
+      .delete(authTwoFactors)
+      .where(and(eq(authTwoFactors.userId, userId), eq(authTwoFactors.verified, false)))
+      .returning({ id: authTwoFactors.id })
+
+    // Where it is being confirmed right now, the account has the app already
+    // (`withdrawUnconfirmedApp`) and would ask for a code nobody can give. Not
+    // where another one is left: two setups at once leave two rows.
+    if (begun.length > 0) {
+      await tx
+        .update(authUsers)
+        .set({ twoFactorEnabled: false })
+        .where(
+          and(
+            eq(authUsers.id, userId),
+            notExists(
+              tx
+                .select({ id: authTwoFactors.id })
+                .from(authTwoFactors)
+                .where(eq(authTwoFactors.userId, userId)),
+            ),
+          ),
+        )
+    }
+
     return revokeCredentials(tx, userId)
   }, userId)
 
@@ -281,6 +308,33 @@ export async function secondStepStands(
 }
 
 /**
+ * Whether a session is still there and has the count of its account, for what
+ * it just wrote and a revocation takes away: a passkey stored while the second
+ * factor was reset came too late to go with the others (opengewerk#1399). Read
+ * under the lock a revocation takes, so that one under way is waited for; one
+ * that comes later finds what was written.
+ */
+export async function sessionStands(
+  database: Database,
+  userId: string,
+  sessionId: string,
+): Promise<boolean> {
+  return database.forInstance(async (tx) => {
+    const [account] = await tx
+      .select({ generation: authUsers.credentialGeneration })
+      .from(authUsers)
+      .where(eq(authUsers.id, userId))
+      .for('share')
+    const [session] = await tx
+      .select({ generation: authSessions.credentialGeneration })
+      .from(authSessions)
+      .where(and(theSession(sessionId), eq(authSessions.userId, userId)))
+
+    return account !== undefined && session?.generation === account.generation
+  }, userId)
+}
+
+/**
  * Takes an app back that was being set up when a revocation overtook it.
  * better-auth marks the account as having the app before it writes the
  * session that confirms it, and the app is confirmed only after that session:
@@ -342,6 +396,24 @@ export async function reinstateConfirmedApp(database: Database, userId: string):
   )
 
   return switched.length > 0
+}
+
+/**
+ * Whether the account has an app that is confirmed. better-auth confirms one
+ * after it wrote the session for it, and does not notice when the app is gone
+ * by then: a new password or a reset took it in between.
+ */
+export async function hasConfirmedApp(database: Database, userId: string): Promise<boolean> {
+  const found = await database.forInstance(
+    (tx) =>
+      tx
+        .select({ id: authTwoFactors.id })
+        .from(authTwoFactors)
+        .where(and(eq(authTwoFactors.userId, userId), eq(authTwoFactors.verified, true))),
+    userId,
+  )
+
+  return found.length > 0
 }
 
 /**
