@@ -111,6 +111,9 @@ describe('the markup on material, as the owner sets it', () => {
     const markup = await screen.findByLabelText('Aufschlag')
     const user = userEvent.setup()
     await user.type(markup, '22,5')
+    serverSays('GET', '/settings/parameters', [
+      { ...periods.at(-1), validFrom: '2026-09-22', value: 2250 },
+    ])
     await user.click(screen.getByRole('button', { name: 'Speichern' }))
 
     await waitFor(() => {

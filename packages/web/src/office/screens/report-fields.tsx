@@ -175,12 +175,14 @@ function FieldsSection({
       const definition = await saveReportFields(wanted)
 
       setWritten(definition.version)
-      kept(draft, { typed: typedOf(definition) })
+
+      return kept(draft, { typed: typedOf(definition) })
     },
-    onSuccess: () => {
+    onSuccess: async (nowRead) => {
       setTrouble(null)
 
-      return readAnew(queries, ['report-fields'])
+      await readAnew(queries, ['report-fields'])
+      nowRead()
     },
     onError: (error) => {
       setTrouble(saidWhy(error, 'Die Felder ließen sich nicht speichern.'))

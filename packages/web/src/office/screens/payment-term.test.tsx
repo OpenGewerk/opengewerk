@@ -112,6 +112,9 @@ describe('the payment term, as the owner sets it', () => {
     const user = userEvent.setup()
     await user.clear(days)
     await user.type(days, '30')
+    serverSays('GET', '/settings/parameters', [
+      { ...periods.at(-1), validFrom: '2026-09-22', value: 30 },
+    ])
     await user.click(screen.getByRole('button', { name: 'Speichern' }))
 
     await waitFor(() => {

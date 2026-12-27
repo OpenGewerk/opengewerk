@@ -25,13 +25,23 @@ function followed<Draft extends object>(draft: Draft, before: Draft, now: Draft)
  * in: a record read since then, before or after the save, is gone through once
  * more, or the form would go on from the answer and miss what it says.
  *
+ * It gives back what to call once the record is read anew after the save. A
+ * record that says the same as before the save looks as if nobody had read it
+ * since; from that call on it stands, also where a colleague set the old value
+ * again. An answer that goes into the cache itself needs no such call.
+ *
  * The last says whether the form shows what was saved here: from that answer
  * on, until something else is typed or read. Beside a value that somebody
  * else has set since, "saved" would be said of theirs.
  */
 export function useFollowingDraft<Draft extends object>(
   stands: Draft,
-): readonly [Draft, Dispatch<SetStateAction<Draft>>, (sent: Draft, saved: Draft) => void, boolean] {
+): readonly [
+  Draft,
+  Dispatch<SetStateAction<Draft>>,
+  (sent: Draft, saved: Draft) => () => void,
+  boolean,
+] {
   const [draft, setDraft] = useState(stands)
   const [read, setRead] = useState(stands)
   // What the draft goes on from: what was read last, or kept since.
@@ -53,6 +63,10 @@ export function useFollowingDraft<Draft extends object>(
       setBase(saved)
       setOwn(true)
       setDraft((current) => followed(current, sent, saved))
+
+      return () => {
+        setRead(saved)
+      }
     },
     own && text(draft) === text(base),
   ]

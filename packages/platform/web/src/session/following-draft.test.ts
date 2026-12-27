@@ -30,9 +30,15 @@ function opened(stands: Program) {
       const [draft, , kept] = result.current
 
       return (saved: Program) => {
+        let nowRead = () => {}
+
         act(() => {
-          kept(draft, saved)
+          nowRead = kept(draft, saved)
         })
+
+        return () => {
+          act(nowRead)
+        }
       }
     },
     readAgain: (now: Program) => {
@@ -103,6 +109,35 @@ describe('a draft over a record that is read again', () => {
 
     form.readAgain({ name: 'West', sponsor: 'Bund' })
     answered({ name: 'Süd', sponsor: 'Bund' })
+    expect(form.saved()).toBe(false)
+  })
+
+  it('shows the old value again where a colleague set it back before it was read anew', () => {
+    const form = opened(before)
+
+    form.type({ name: 'Süd' })
+    const nowRead = form.sent()({ name: 'Süd', sponsor: 'Bund' })
+
+    form.readAgain({ ...before })
+    expect(form.draft().name).toBe('Süd')
+    form.type({ sponsor: 'Stadt' })
+    nowRead()
+    expect(form.draft()).toEqual({ name: 'Nord', sponsor: 'Stadt' })
+    expect(form.saved()).toBe(false)
+  })
+
+  it('stays as saved once that was read anew, and follows from there', () => {
+    const form = opened(before)
+
+    form.type({ name: 'Süd' })
+    const nowRead = form.sent()({ name: 'Süd', sponsor: 'Bund' })
+
+    form.readAgain({ name: 'Süd', sponsor: 'Bund' })
+    nowRead()
+    expect(form.draft()).toEqual({ name: 'Süd', sponsor: 'Bund' })
+    expect(form.saved()).toBe(true)
+    form.readAgain(before)
+    expect(form.draft()).toEqual(before)
     expect(form.saved()).toBe(false)
   })
 

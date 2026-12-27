@@ -185,13 +185,14 @@ function KindCard<Kind extends DeadlineKindView>({
     mutationFn: async () => {
       const answer = await setDeadlineSetting(kind.key, change)
 
-      kept(draft, draftOf(answer.setting))
+      return kept(draft, draftOf(answer.setting))
     },
-    onSuccess: () => {
+    onSuccess: async (nowRead) => {
       setTrouble(null)
       void queries.invalidateQueries({ queryKey: ['deadlines'] })
 
-      return readAnew(queries, ['settings', 'deadlines'])
+      await readAnew(queries, ['settings', 'deadlines'])
+      nowRead()
     },
     onError: (error) => {
       setTrouble(saidWhy(error, 'Die Einstellung ließ sich nicht speichern.'))

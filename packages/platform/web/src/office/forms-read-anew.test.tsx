@@ -104,6 +104,8 @@ interface Form {
   readonly other: { readonly state: unknown; readonly shown: string }
   /** What it saves with, as method and path; none where a confirmation comes first. */
   readonly saves?: readonly [string, string, unknown]
+  /** What is read after that. */
+  readonly after?: unknown
   readonly label: string
   /** The field that shows what somebody else made of it, where it is another one. */
   readonly shownIn?: string
@@ -128,6 +130,7 @@ const forms: Form[] = [
     state: [kind],
     other: { state: [withSetting({ leadDays: 5 })], shown: '5' },
     saves: ['PUT', '/settings/deadlines/parcel.pickup', withSetting({ leadDays: 3 })],
+    after: [withSetting({ leadDays: 3 })],
     label: 'Vorlauf',
     typed: '3',
   },
@@ -151,7 +154,12 @@ const forms: Form[] = [
     path: '/settings/mail/server',
     state: { server },
     other: { state: { server: { ...server, host: 'post.example.de' } }, shown: 'post.example.de' },
-    saves: ['PUT', '/settings/mail/server', { server, check: { outcome: 'ready' } }],
+    saves: [
+      'PUT',
+      '/settings/mail/server',
+      { server: { ...server, host: 'mail.example.de' }, check: { outcome: 'ready' } },
+    ],
+    after: { server: { ...server, host: 'mail.example.de' } },
     label: 'Server',
     typed: 'mail.example.de',
   },
@@ -290,6 +298,7 @@ describe.each(forms.filter((form) => form.saves !== undefined))('$name', (form) 
     expect(calls.filter((call) => call.method !== 'GET')).toEqual([{ path, method }])
 
     holding = null
+    says('GET', form.path, form.after)
     act(() => {
       letGo.forEach((go) => {
         go()
@@ -298,6 +307,7 @@ describe.each(forms.filter((form) => form.saves !== undefined))('$name', (form) 
     await waitFor(() => {
       expect(held(field(form))).toBe(false)
     })
+    expect(field(form).value).toBe(form.typed)
     expect(screen.getByText(/^Gespeichert(\.|$)/)).toBeTruthy()
   })
 })
@@ -318,6 +328,21 @@ describe('what somebody else saved meanwhile', () => {
     return found
   }
   const box = (name: string) => screen.getByRole<HTMLInputElement>('textbox', { name })
+
+  it('shows the old value again where a deadline was set back while it was saved', async () => {
+    const form = formOf('the settings of a deadline')
+
+    says('PUT', '/settings/deadlines/parcel.pickup', withSetting({ leadDays: 3 }))
+
+    const person = await opened(form)
+
+    await person.click(button())
+    await waitFor(() => {
+      expect(calls.some(({ method }) => method === 'PUT') && !held(box('Vorlauf'))).toBe(true)
+    })
+    expect(box('Vorlauf').value).toBe('1')
+    expect(screen.queryByText(/^Gespeichert(\.|$)/)).toBeNull()
+  })
 
   it('goes into the settings of a deadline, and is not taken back by saving another of them', async () => {
     const form = formOf('the settings of a deadline')

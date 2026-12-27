@@ -114,12 +114,14 @@ function MarkupSection({
     // Kept at once, so that it is said to be saved also where reading it anew fails.
     mutationFn: async (change: Parameters<typeof setParameter>[0]) => {
       await setParameter(change)
-      kept({ typed }, { typed: asTyped(change.value) })
+
+      return kept({ typed }, { typed: asTyped(change.value) })
     },
-    onSuccess: () => {
+    onSuccess: async (nowRead) => {
       setTrouble(null)
 
-      return readAnew(queries, ['parameters'])
+      await readAnew(queries, ['parameters'])
+      nowRead()
     },
     onError: (error) => {
       setTrouble(saidWhy(error, 'Der Aufschlag ließ sich nicht speichern.'))

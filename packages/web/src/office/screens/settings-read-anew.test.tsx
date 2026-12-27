@@ -111,6 +111,14 @@ const letterhead = {
   businessName: 'Elektro Nord GmbH',
   logo: null,
 }
+const parameter = (key: string, value: number) => ({
+  id: 'p-1',
+  key,
+  validFrom: '2026-09-22',
+  validUntil: null,
+  value,
+  note: null,
+})
 const reportFields = (version: number, label: string) => ({
   definition: reportDefinition(version, [{ kind: 'text', key: 'field_1', label }]),
 })
@@ -155,6 +163,7 @@ const forms: Form[] = [
     before: [],
     label: 'Tage',
     typed: '30',
+    after: { read: [parameter('invoice.payment_term_days', 30)], shown: '30' },
     saved: /^Gespeichert\. Belege/,
   },
   {
@@ -164,6 +173,7 @@ const forms: Form[] = [
     before: [],
     label: 'Aufschlag',
     typed: '25',
+    after: { read: [parameter('material.markup_basis_points', 2_500)], shown: '25' },
     saved: /^Gespeichert\. Die Verkaufspreise/,
   },
   {
@@ -175,16 +185,7 @@ const forms: Form[] = [
     label: 'Betrag in €',
     typed: '45',
     after: {
-      read: [
-        {
-          id: 'p-1',
-          key: 'emergency.weekend_flat_cents',
-          validFrom: '2026-09-22',
-          validUntil: null,
-          value: 4_500,
-          note: null,
-        },
-      ],
+      read: [parameter('emergency.weekend_flat_cents', 4_500)],
       shown: '45,00',
     },
     writtenAt: '/settings/parameters/together',
@@ -206,6 +207,7 @@ const forms: Form[] = [
     before: reportFields(2, 'Wetter'),
     label: 'Beschriftung',
     typed: 'Anfahrt',
+    after: { read: reportFields(3, 'Anfahrt'), shown: 'Anfahrt' },
     saved: /^Gespeichert als Fassung/,
   },
 ]
@@ -291,6 +293,7 @@ describe.each(forms)('$name', (form) => {
     expect(written()).toBe(1)
 
     holding = null
+    says('GET', form.path, form.after?.read ?? form.before)
     act(() => {
       letGo.forEach((go) => {
         go()
@@ -299,6 +302,7 @@ describe.each(forms)('$name', (form) => {
     await waitFor(() => {
       expect(held(fieldOf(form))).toBe(false)
     })
+    expect(fieldOf(form)?.value).toBe(form.after?.shown ?? form.typed)
     expect(partOf(form).getByText(form.saved)).toBeTruthy()
     // Typed on, what stands there is not what was saved.
     await type(person, form, form.typed === '30' ? '31' : '7')
@@ -339,9 +343,46 @@ describe.each(forms)('$name', (form) => {
         expect(screen.queryByText(/ließ sich nicht laden/)).toBeNull()
       })
       expect(fieldOf(form)?.value).toBe(after?.shown ?? form.typed)
-      expect([held(fieldOf(form)), held(buttonOf(form))]).toEqual([false, false])
+      // With what stands there in the field, some of them have nothing to save.
+      expect([held(fieldOf(form)), !saved && held(buttonOf(form))]).toEqual([false, false])
     },
   )
+})
+
+/** The reading after the save says what stands, also where it is what stood there before. */
+describe.each([
+  { name: 'the payment term', before: [parameter('invoice.payment_term_days', 21)], shown: '21' },
+  {
+    name: 'the markup on material',
+    before: [parameter('material.markup_basis_points', 2_000)],
+    shown: '20',
+  },
+  { name: 'the fields of the reports', before: reportFields(2, 'Wetter'), shown: 'Wetter' },
+])('$name, set back by somebody else while it was saved', ({ name, before, shown }) => {
+  it('shows the old value again, and does not call it saved', async () => {
+    const form = forms.find((each) => each.name === name)
+
+    if (form === undefined) {
+      throw new Error(`There is no form ${name}.`)
+    }
+
+    says('GET', form.path, before)
+    says('PUT', form.path, reportFields(3, form.typed))
+    says('POST', form.path, {}, 201)
+
+    const person = open(form.Screen)
+
+    await waitFor(() => {
+      expect(fieldOf(form)?.value).toBe(shown)
+    })
+    await type(person, form, form.typed)
+    await person.click(buttonOf(form))
+    await waitFor(() => {
+      expect([written(), held(fieldOf(form))]).toEqual([1, false])
+    })
+    expect(fieldOf(form)?.value).toBe(shown)
+    expect(screen.queryByText(form.saved)).toBeNull()
+  })
 })
 
 /** The fields of the reports are a version as a whole, so they are followed as a whole. */
