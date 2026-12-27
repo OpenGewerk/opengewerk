@@ -400,7 +400,11 @@ describe('deleting by itself', () => {
     overview(true)
     await user.click(screen.getByRole('button', { name: 'Noch einmal laden' }))
     await waitFor(() => {
-      expect(switches().some((each) => each.matches(':disabled'))).toBe(false)
+      expect(
+        switches().every(
+          (each) => !each.matches(':disabled') && each.getAttribute('aria-disabled') !== 'true',
+        ),
+      ).toBe(true)
     })
   })
 
