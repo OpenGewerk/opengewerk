@@ -2497,9 +2497,19 @@ describe('deleting a customer (#845)', () => {
 
     expect(refusal(refused)).toBe(finishingLeadersOnly)
 
+    // Nor are they emptied by whoever confirmed only what the change log tells.
+    const others = await http()
+      .post('/privacy/unfinished-erasures')
+      .set('x-test-identity', owner)
+      .send({ mails: false, records: true })
+      .expect(201)
+
+    expect(others.body).toEqual({ emptied: 0, records: 0 })
+
     const done = await http()
       .post('/privacy/unfinished-erasures')
       .set('x-test-identity', owner)
+      .send({ mails: true, records: true })
       .expect(201)
 
     expect(done.body).toEqual({ emptied: 9, records: 0 })
@@ -2531,8 +2541,13 @@ describe('deleting a customer (#845)', () => {
     ).toEqual([])
     // Nothing left: a second time empties nothing.
     expect(
-      (await http().post('/privacy/unfinished-erasures').set('x-test-identity', owner).expect(201))
-        .body,
+      (
+        await http()
+          .post('/privacy/unfinished-erasures')
+          .set('x-test-identity', owner)
+          .send({ mails: true, records: true })
+          .expect(201)
+      ).body,
     ).toEqual({ emptied: 0, records: 0 })
   })
 
@@ -2606,6 +2621,7 @@ describe('deleting a customer (#845)', () => {
     const done = await http()
       .post('/privacy/unfinished-erasures')
       .set('x-test-identity', owner)
+      .send({ mails: true, records: true })
       .expect(201)
 
     expect(done.body).toEqual({ emptied: 0, records: 4 })

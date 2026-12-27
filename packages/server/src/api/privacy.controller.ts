@@ -31,6 +31,7 @@ import {
   type IsoDate,
   isAllowed,
   missingPermission,
+  restsConfirmed,
 } from '@opengewerk/domain'
 import { Database } from '@opengewerk/platform-server'
 import { and, eq, isNull, sql } from 'drizzle-orm'
@@ -154,13 +155,21 @@ export class PrivacyController {
    * Finishes the deletions whose mails still name what they deleted (#1171),
    * in the name of whoever asks: done by somebody who no longer leads, they
    * wait for somebody who does, as blacking out is for whoever leads and the
-   * log names who did.
+   * log names who did. Only what the confirmation named, as it cannot be taken
+   * back: the other kind may have come up since, or the page not know it.
    */
   @Post('unfinished-erasures')
   @RequiresPermission('settings.read')
   finishUnfinished(
     @CurrentIdentity() identity: RequestIdentity,
+    @Body() body: unknown,
   ): Promise<{ readonly emptied: number; readonly records: number }> {
+    const confirmed = restsConfirmed(body)
+
+    if (confirmed === null) {
+      throw new BadRequestException('Was geschwärzt werden soll, ist nicht angegeben.')
+    }
+
     const erasing = { tenantId: identity.tenantId, userId: identity.userId, reason: erasureReason }
 
     return this.database.forTenant(erasing, async (tx) => {
@@ -168,7 +177,7 @@ export class PrivacyController {
         throw new ForbiddenException(finishingLeadersOnly)
       }
 
-      return finishErasures(tx, { tenantId: identity.tenantId, userId: identity.userId })
+      return finishErasures(tx, { tenantId: identity.tenantId, userId: identity.userId }, confirmed)
     })
   }
 

@@ -204,7 +204,11 @@ function UnfinishedNote({ overview }: { readonly overview: PrivacyOverview }) {
   const [busy, setBusy] = useState(false)
   // What the last try said, and whether it failed: only a failure is a warning.
   const [said, setSaid] = useState<{ readonly text: string; readonly failed: boolean } | null>(null)
-  const erasures = overview.unfinished.length
+  // The leads deleted by hand stand together in one, each of them a deletion.
+  const erasures = overview.unfinished.reduce(
+    (sum, entry) => sum + (entry.kind === 'prospect' ? entry.records : 1),
+    0,
+  )
   const mails = overview.unfinished.reduce((sum, entry) => sum + entry.mails, 0)
   const records = overview.unfinished.reduce((sum, entry) => sum + entry.records, 0)
 
@@ -214,7 +218,7 @@ function UnfinishedNote({ overview }: { readonly overview: PrivacyOverview }) {
     setSaid(null)
 
     try {
-      const done = await finishErasures()
+      const done = await finishErasures({ mails: mails > 0, records: records > 0 })
 
       setSaid({ text: `${remainsOf(done.emptied, done.records)} geschwärzt.`, failed: false })
     } catch (error) {

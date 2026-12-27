@@ -528,9 +528,9 @@ describe('a lead deleted by hand', () => {
   const unfinished = async () =>
     (
       (await http().get('/privacy').set('x-test-identity', owner).expect(200)).body as {
-        unfinished: { id: string; kind: string; label: string; mails: number; records: number }[]
+        unfinished: unknown[]
       }
-    ).unfinished.map(({ id, kind, label, mails, records }) => ({ id, kind, label, mails, records }))
+    ).unfinished
   const logged = async (words: string) =>
     (
       await admin.query(
@@ -564,22 +564,60 @@ describe('a lead deleted by hand', () => {
     }
 
     expect([await logged('Frieda Amsel'), await logged('frieda@amsel')]).toEqual([0, 2])
-    expect((await unfinished()).map(({ id }) => id)).toEqual([mine])
-    await http().post('/privacy/unfinished-erasures').set('x-test-identity', owner).expect(201)
+    expect(await unfinished()).toEqual([expect.objectContaining({ kind: 'prospect', records: 1 })])
+    await http()
+      .post('/privacy/unfinished-erasures')
+      .set('x-test-identity', owner)
+      .send({ mails: true, records: true })
+      .expect(201)
     expect(await unfinished()).toEqual([])
     expect(await logged('msel')).toBe(0)
   })
 
+  it('is not blacked out by a confirmation that did not name the change log', async () => {
+    const confirm = (body?: object) => {
+      const asked = http().post('/privacy/unfinished-erasures').set('x-test-identity', owner)
+
+      return body === undefined ? asked : asked.send(body)
+    }
+
+    await confirm({ mails: true, records: true }).expect(201)
+    await http()
+      .delete(`/prospects/${await lead({ name: 'Greta Star' })}`)
+      .set('x-test-identity', office)
+      .expect(200)
+
+    // A page opened before the update sends nothing, and named only the mails.
+    expect((await confirm().expect(201)).body).toEqual({ emptied: 0, records: 0 })
+    expect((await confirm({ mails: true, records: false }).expect(201)).body).toEqual({
+      emptied: 0,
+      records: 0,
+    })
+    expect(await logged('Greta Star')).toBeGreaterThan(0)
+    await confirm({ mails: false, records: false }).expect(400)
+    await confirm({ records: 'ja' }).expect(400)
+    expect((await confirm({ mails: false, records: true }).expect(201)).body).toEqual({
+      emptied: 0,
+      records: 1,
+    })
+    expect(await logged('Greta Star')).toBe(0)
+  })
+
   it('is left in the change log until whoever leads blacks it out', async () => {
-    await http().post('/privacy/unfinished-erasures').set('x-test-identity', owner).expect(201)
+    await http()
+      .post('/privacy/unfinished-erasures')
+      .set('x-test-identity', owner)
+      .send({ mails: true, records: true })
+      .expect(201)
 
     const mine = await lead({ name: 'Hanna Sperling', email: 'hanna@sperling.example' })
     const kept = await lead({ name: 'Ottokar Bleibt' })
 
     // Deleted by the office, which may not black out and is told that it is left.
     await http().delete(`/prospects/${mine}`).set('x-test-identity', office).expect(200)
+    // How many, and not which or when: reading the settings is not reading leads.
     expect(await unfinished()).toEqual([
-      { id: mine, kind: 'prospect', label: 'Lead', mails: 0, records: 1 },
+      { id: null, kind: 'prospect', label: 'Lead', erasedAt: null, mails: 0, records: 1 },
     ])
     expect(await logged('perling')).toBeGreaterThan(0)
     await http().post('/privacy/unfinished-erasures').set('x-test-identity', office).expect(403)
@@ -587,6 +625,7 @@ describe('a lead deleted by hand', () => {
     const done = await http()
       .post('/privacy/unfinished-erasures')
       .set('x-test-identity', owner)
+      .send({ mails: true, records: true })
       .expect(201)
 
     expect(done.body).toEqual({ emptied: 0, records: 1 })
