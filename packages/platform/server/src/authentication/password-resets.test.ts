@@ -324,12 +324,45 @@ describe('an open link to a new password (#1415)', () => {
     return { userId, token: links.at(-1)?.token ?? '', rows }
   }
 
-  function reset(token: string) {
+  function reset(token: string, newPassword = second) {
     return http()
       .post(`${authenticationPath}/reset-password`)
       .set('origin', origin)
-      .send({ token, newPassword: second })
+      .send({ token, newPassword })
   }
+
+  it.each([
+    ['of today', 'paula@nord.example.de', false],
+    ['from before the hash', 'paul@nord.example.de', true],
+  ])(
+    '%s works for one of several at the same moment, whose password counts',
+    async (_, email, before) => {
+      const { userId, token } = await askedFor(email)
+
+      if (before) {
+        await admin.query('update auth_verifications set identifier = $1 where value = $2', [
+          `reset-password:${token}`,
+          userId,
+        ])
+      }
+
+      const chosen = ['eins', 'zwei', 'drei'].map((each) => `ein-langes-passwort-${each}`)
+      const answers = await Promise.all(chosen.map((each) => reset(token, each)))
+      const signedIn = await Promise.all(
+        chosen.map((each) =>
+          http()
+            .post(`${authenticationPath}/sign-in/email`)
+            .set('origin', origin)
+            .send({ email, password: each }),
+        ),
+      )
+
+      expect(answers.map(({ status }) => status).toSorted()).toEqual([200, 400, 400])
+      expect(signedIn.map(({ status }) => status === 200)).toEqual(
+        answers.map(({ status }) => status === 200),
+      )
+    },
+  )
 
   it('is kept by its hash, as an invitation is, and works once', async () => {
     const { token, rows } = await askedFor('lena@nord.example.de')
