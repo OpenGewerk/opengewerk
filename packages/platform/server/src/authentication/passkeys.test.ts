@@ -2553,6 +2553,42 @@ describe('taking a second factor away', () => {
     expect(rows).toEqual([{ app: false, apps: 0 }])
   })
 
+  it('asks for no code of an app that was begun anew while it was being confirmed', async () => {
+    const { userId } = await withAPasskey('von-vorn@example.de')
+    const cookies = await sessionToChange('von-vorn@example.de')
+    const send = (path: string, body: object) =>
+      http()
+        .post(`${authenticationPath}${path}`)
+        .set('cookie', cookies)
+        .set('origin', origin)
+        .send(body)
+    const begun = await send('/two-factor/enable', { password }).expect(200)
+    const code = await currentCode((begun.body as { totpURI: string }).totpURI)
+
+    // As a second setup leaves the row: unconfirmed again.
+    await admin.query(
+      `create function begun_anew() returns trigger language plpgsql as $$ begin
+         new.verified := false; return new; end $$`,
+    )
+    await admin.query(
+      `create trigger begun_anew before update on auth_two_factors
+         for each row execute function begun_anew()`,
+    )
+
+    try {
+      await send('/two-factor/verify-totp', { code }).expect(401)
+    } finally {
+      await admin.query('drop function begun_anew() cascade')
+    }
+
+    const { rows } = await admin.query(
+      'select two_factor_enabled as app from auth_users where id = $1',
+      [userId],
+    )
+
+    expect(rows).toEqual([{ app: false }])
+  })
+
   it('leaves an app that is confirmed when the password changes', async () => {
     const { userId } = await withAPasskey('ganze-app@example.de')
 

@@ -983,9 +983,12 @@ export function createAuthentication({
             if (ctx.path === confirmingTheApp && ctx.context.session) {
               const { session, user } = ctx.context.newSession
 
-              // Taken while it was being confirmed: nothing is set up, so
-              // nothing is recorded or told.
+              // Taken or begun anew while it was being confirmed: nothing is
+              // set up, so nothing is recorded or told, and the account asks
+              // for no code of it.
               if (!(await hasConfirmedApp(database, user.id))) {
+                await withdrawUnconfirmedApp(database, user.id)
+
                 throw new APIError('UNAUTHORIZED', {
                   code: 'SESSION_REVOKED',
                   message: sessionRevoked,
