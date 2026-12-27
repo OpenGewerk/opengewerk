@@ -190,8 +190,8 @@ function BackupKeyNote() {
       ) : (
         <>
           Die letzte Sicherung liegt unverschlüsselt. Mit einem öffentlichen Schlüssel in{' '}
-          <code>BACKUP_AGE_RECIPIENT</code> wird sie verschlüsselt; wie, steht in{' '}
-          <code>docker/.env.example</code>.
+          <code>BACKUP_AGE_RECIPIENT</code> werden die nächsten verschlüsselt; wie, steht in{' '}
+          <code>docker/.env.example</code>. Vorhandene Archive bleiben, wie sie sind.
         </>
       )}
     </NoteBox>
