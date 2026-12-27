@@ -394,6 +394,13 @@ describe.each([
 describe('the levels of the reminders, once they are saved', () => {
   const path = '/dunning/levels'
   const fee = () => screen.getByLabelText<HTMLInputElement>('Gebühr Verbraucher')
+  const reads = (feeConsumerCents: number) => {
+    says(
+      'GET',
+      path,
+      levels.map((level) => ({ ...level, feeConsumerCents })),
+    )
+  }
   const saves = async (typed: string, read: number) => {
     says('GET', path, levels)
     says('PUT', path, {})
@@ -403,11 +410,7 @@ describe('the levels of the reminders, once they are saved', () => {
     await screen.findByLabelText('Gebühr Verbraucher')
     await person.clear(fee())
     await person.type(fee(), typed)
-    says(
-      'GET',
-      path,
-      levels.map((level) => ({ ...level, feeConsumerCents: read })),
-    )
+    reads(read)
     await person.click(screen.getByRole('button', { name: 'Speichern' }))
     await waitFor(() => {
       expect([written(), held(fee())]).toEqual([1, false])
@@ -417,6 +420,48 @@ describe('the levels of the reminders, once they are saved', () => {
   it('are saved also where only the way they are written was changed', async () => {
     await saves('0', 0)
     expect(fee().value).toBe('0,00')
+    expect(screen.getByText('Gespeichert.')).toBeTruthy()
+    // Nothing was changed by it, so the next change is somebody else's.
+    reads(500)
+    await act(() => queries.invalidateQueries())
+    await waitFor(() => {
+      expect(fee().value).toBe('5,00')
+    })
+    expect(screen.queryByText('Gespeichert.')).toBeNull()
+  })
+
+  it('are called saved also where other ones were read while they were on their way', async () => {
+    const answers = globalThis.fetch
+    let release: () => void = () => undefined
+    const released = new Promise<void>((resolve) => {
+      release = resolve
+    })
+
+    vi.stubGlobal('fetch', async (asked: string, init?: RequestInit) => {
+      const answer = await answers(asked, init)
+
+      if (init?.method === 'PUT') {
+        await released
+      }
+
+      return answer
+    })
+    reads(0)
+    says('PUT', path, {})
+
+    const person = open(DunningLevelsScreen)
+
+    await screen.findByLabelText('Gebühr Verbraucher')
+    await person.clear(fee())
+    await person.type(fee(), '3')
+    await person.click(screen.getByRole('button', { name: 'Speichern' }))
+    reads(500)
+    await act(() => queries.invalidateQueries())
+    reads(300)
+    release()
+    await waitFor(() => {
+      expect([fee().value, held(fee())]).toEqual(['3,00', false])
+    })
     expect(screen.getByText('Gespeichert.')).toBeTruthy()
   })
 
@@ -429,11 +474,7 @@ describe('the levels of the reminders, once they are saved', () => {
   it('are called saved until somebody else changes them, also much later', async () => {
     await saves('3', 300)
     expect(screen.getByText('Gespeichert.')).toBeTruthy()
-    says(
-      'GET',
-      path,
-      levels.map((level) => ({ ...level, feeConsumerCents: 500 })),
-    )
+    reads(500)
     await act(() => queries.invalidateQueries())
     await waitFor(() => {
       expect(fee().value).toBe('5,00')

@@ -26,7 +26,7 @@ import {
   saveInstanceMailServer,
 } from '../session/instance.js'
 import { readAnew } from '../session/read-anew.js'
-import { useSaidOf } from '../session/said-of.js'
+import { type SaidOf, useSaidOf } from '../session/said-of.js'
 import { RequestRefused } from '../sync/transport.js'
 
 function saidWhy(error: unknown, fallback: string): string {
@@ -185,8 +185,7 @@ function MailServerForm({
   onSettled,
 }: {
   readonly stored: InstanceMailServerView | null
-  /** What to say, and whether what stands there changes with it. */
-  readonly onSaid: (said: Said | null, changes?: boolean) => void
+  readonly onSaid: (said: Said | null, of?: SaidOf) => void
   /** The change is read. */
   readonly onSettled: () => void
 }) {
@@ -224,7 +223,7 @@ function MailServerForm({
   const save = useMutation({
     mutationFn: () => saveInstanceMailServer(input()),
     onSuccess: (saved) => {
-      onSaid(saidOfSaving(saved), true)
+      onSaid(saidOfSaving(saved), 'change')
       setPassword('')
 
       return refresh()
@@ -236,7 +235,7 @@ function MailServerForm({
   const check = useMutation({
     mutationFn: () => checkInstanceMailServer(input()),
     onSuccess: (result) => {
-      onSaid(saidOfCheck(result, username.trim() !== ''))
+      onSaid(saidOfCheck(result, username.trim() !== ''), 'sent')
     },
     onError: (error) => {
       onSaid({ tone: 'alert', text: saidWhy(error, 'Die Prüfung kam nicht zustande.') })
@@ -246,7 +245,7 @@ function MailServerForm({
     mutationFn: removeInstanceMailServer,
     onSuccess: () => {
       setAsking(false)
-      onSaid({ tone: 'status', text: 'Der Mailserver ist entfernt, samt Anmeldung.' }, true)
+      onSaid({ tone: 'status', text: 'Der Mailserver ist entfernt, samt Anmeldung.' }, 'change')
 
       return refresh()
     },

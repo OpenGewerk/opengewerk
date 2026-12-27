@@ -20,7 +20,7 @@ import {
   saveMailServer,
 } from '../session/mail.js'
 import { readAnew } from '../session/read-anew.js'
-import { useSaidOf } from '../session/said-of.js'
+import { type SaidOf, useSaidOf } from '../session/said-of.js'
 import { RequestRefused } from '../sync/transport.js'
 import { AsRead } from './from-before.js'
 import { Saved, SettingsText } from './settings.js'
@@ -214,8 +214,7 @@ function MailServerForm({
   readonly stored: MailServer | null
   readonly mayWrite: boolean
   readonly words: MailServerWords
-  /** What to say, and whether what stands there changes with it. */
-  readonly onSaid: (said: Said | null, changes?: boolean) => void
+  readonly onSaid: (said: Said | null, of?: SaidOf) => void
   /** The change is read. */
   readonly onSettled: () => void
 }) {
@@ -257,7 +256,7 @@ function MailServerForm({
   const save = useMutation({
     mutationFn: () => saveMailServer(input()),
     onSuccess: (saved) => {
-      onSaid(saidOfSaving(saved), true)
+      onSaid(saidOfSaving(saved), 'change')
 
       return refresh()
     },
@@ -269,7 +268,7 @@ function MailServerForm({
   const check = useMutation({
     mutationFn: () => checkMailServer(input()),
     onSuccess: (result) => {
-      onSaid(saidOfCheck(result, username.trim() !== ''))
+      onSaid(saidOfCheck(result, username.trim() !== ''), 'sent')
     },
     onError: (error) => {
       onSaid({ tone: 'alert', text: saidWhy(error, 'Die Prüfung kam nicht zustande.') })
@@ -288,7 +287,7 @@ function MailServerForm({
             'Der Mailserver ist entfernt, samt Anmeldung. E-Mails, die noch warteten, gehen nicht ' +
             'mehr hinaus.',
         },
-        true,
+        'change',
       )
 
       return refresh()

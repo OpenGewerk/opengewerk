@@ -7,7 +7,7 @@ import { Settings } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { aTenant, inFrame, signedIn, standInServer } from '../in-frame.js'
+import { holdAnswer, aTenant, inFrame, signedIn, standInServer } from '../in-frame.js'
 import type { StandIn } from '../in-frame.js'
 import { InstanceFrame } from './frame.js'
 import { InstanceSettingsScreen } from './settings.js'
@@ -74,6 +74,18 @@ async function confirm(user: ReturnType<typeof userEvent.setup>) {
 
   await user.type(confirming.getByLabelText('Passwort'), 'ein-ordentlich-langes-passwort')
   await user.click(confirming.getByRole('button', { name: 'Weiter' }))
+}
+
+/** What the field of the port shows: nothing for the usual one. */
+const portShown = () => screen.getByLabelText<HTMLInputElement>('Port').value
+
+/** Somebody else has set this server, and the page reads it as it comes back to the front. */
+async function readsAgain(set: InstanceMailServerView) {
+  server.answer('GET', '/instance/mail-server', { sends: true, server: set })
+  await act(async () => {
+    window.dispatchEvent(new Event('visibilitychange'))
+    await Promise.resolve()
+  })
 }
 
 beforeEach(() => {
@@ -249,6 +261,119 @@ describe('the mail server of the instance among its settings', () => {
     })
     expect(await screen.findByDisplayValue('2525')).toBeTruthy()
     expect(screen.queryByText('Der Mailserver lehnt die Anmeldung ab.')).toBeNull()
+  })
+
+  /** Somebody else sets another server while ours is on its way: what became of ours is said all the same. */
+  it.each([
+    {
+      name: 'that saving was refused',
+      press: 'Speichern',
+      method: 'PUT',
+      answer: { message: 'So nimmt ihn niemand.' },
+      status: 400,
+      after: { ...kept, port: 2525 },
+      says: 'So nimmt ihn niemand.',
+    },
+    {
+      name: 'that the saved one does not answer',
+      press: 'Speichern',
+      method: 'PUT',
+      answer: { server: kept, check: { outcome: 'refused', reason: 'Er schweigt.' } },
+      status: 200,
+      after: { ...kept, port: 2626 },
+      says: /^Gespeichert, aber .* Er schweigt\.$/,
+    },
+    {
+      name: 'that removing was refused',
+      press: 'Entfernen',
+      method: 'DELETE',
+      answer: { message: 'Er bleibt.' },
+      status: 400,
+      after: { ...kept, port: 2525 },
+      says: 'Er bleibt.',
+    },
+    {
+      name: 'that it is removed',
+      press: 'Entfernen',
+      method: 'DELETE',
+      answer: {},
+      status: 200,
+      after: null,
+      says: /^Der Mailserver ist entfernt, samt Anmeldung\./,
+    },
+  ])('says $name, also where another server was read meanwhile', async (one) => {
+    server.answer('GET', '/instance/mail-server', { sends: true, server: kept })
+    server.answer(one.method, '/instance/mail-server', one.answer, one.status)
+    const user = await settings()
+    const release = holdAnswer(one.method, '/instance/mail-server')
+
+    if (one.press === 'Entfernen') {
+      await user.click(within(await form()).getByRole('button', { name: 'Mailserver entfernen' }))
+      await user.click(await screen.findByRole('button', { name: 'Entfernen' }))
+    } else {
+      await user.click(within(await form()).getByRole('button', { name: 'Speichern' }))
+    }
+    await confirm(user)
+
+    await readsAgain({ ...kept, port: 2525 })
+    expect(await screen.findByDisplayValue('2525')).toBeTruthy()
+    server.answer('GET', '/instance/mail-server', { sends: true, server: one.after })
+    // What stands after it is read only once the word on it is drawn.
+    const read = holdAnswer('GET', '/instance/mail-server')
+
+    release()
+    expect(await screen.findByText(one.says)).toBeTruthy()
+    read()
+    await waitFor(() => {
+      expect(portShown()).toBe(one.after === null ? '' : String(one.after.port))
+    })
+    expect(screen.getByText(one.says)).toBeTruthy()
+    // The next change is not ours any more.
+    await readsAgain({ ...kept, port: 4000 })
+    expect(await screen.findByDisplayValue('4000')).toBeTruthy()
+    expect(screen.queryByText(one.says)).toBeNull()
+  })
+
+  it('does not say how a check went of a server that no longer stands there', async () => {
+    server.answer('GET', '/instance/mail-server', { sends: true, server: kept })
+    server.answer('POST', '/instance/mail-server/check', {
+      outcome: 'refused',
+      reason: 'Er lehnt ab.',
+    })
+    const user = await settings()
+    const release = holdAnswer('POST', '/instance/mail-server/check')
+
+    await user.click(within(await form()).getByRole('button', { name: 'Verbindung prüfen' }))
+    await readsAgain({ ...kept, port: 2525 })
+    expect(await screen.findByDisplayValue('2525')).toBeTruthy()
+    await act(async () => {
+      release()
+      await new Promise((resolve) => {
+        setTimeout(resolve, 20)
+      })
+    })
+    expect(screen.queryByText('Er lehnt ab.')).toBeNull()
+  })
+
+  it('takes a save that changed nothing back as well, once somebody else changes the server', async () => {
+    server.answer('GET', '/instance/mail-server', { sends: true, server: kept })
+    server.answer('PUT', '/instance/mail-server', { server: kept, check: { outcome: 'ready' } })
+    const user = await settings()
+    await user.click(within(await form()).getByRole('button', { name: 'Speichern' }))
+    await confirm(user)
+
+    expect(await screen.findByText(/^Gespeichert\. Die Verbindung/)).toBeTruthy()
+    const again = await form()
+
+    await waitFor(() => {
+      expect(within(again).getByRole('button', { name: 'Speichern' })).toHaveProperty(
+        'disabled',
+        false,
+      )
+    })
+    await readsAgain({ ...kept, port: 2525 })
+    expect(await screen.findByDisplayValue('2525')).toBeTruthy()
+    expect(screen.queryByText(/^Gespeichert\. Die Verbindung/)).toBeNull()
   })
 
   it('asks before it removes the mail server, and says what does not go out after', async () => {

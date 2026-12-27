@@ -1,7 +1,7 @@
 import { Button, Field, Panel } from '@opengewerk/platform-web'
 import { centsAsInput, parseEuros } from '@opengewerk/platform-web/format'
 import { AsRead, SettingsPage, SettingsText } from '@opengewerk/platform-web/office'
-import { readAnew, useSaidOf } from '@opengewerk/platform-web/session'
+import { readAnew, type SaidOf, useSaidOf } from '@opengewerk/platform-web/session'
 import { RequestRefused } from '@opengewerk/platform-web/sync'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Check, Plus } from 'lucide-react'
@@ -165,7 +165,7 @@ function LevelsForm({
   readonly mayWrite: boolean
   readonly saved: boolean
   /** That it was saved, and whether that is still to be read; null takes it back. */
-  readonly say: (saved: true | null, changes?: boolean) => void
+  readonly say: (saved: true | null, of?: SaidOf) => void
   readonly settled: () => void
 }) {
   const queries = useQueryClient()
@@ -176,7 +176,7 @@ function LevelsForm({
     // The form stays held until the levels are read anew, which draws it again.
     onSuccess: async (_, sent) => {
       setTrouble(null)
-      say(true, true)
+      say(true, 'change')
       await readAnew(queries, levelsKey)
 
       const stands = queries.getQueryData<readonly DunningLevel[]>(levelsKey) ?? levels

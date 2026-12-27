@@ -1,7 +1,7 @@
 import { act, renderHook } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 
-import { useSaidOf } from './said-of.js'
+import { type SaidOf, useSaidOf } from './said-of.js'
 
 function opened(stands: string) {
   const { result, rerender } = renderHook((now: string) => useSaidOf<string>(now), {
@@ -10,10 +10,15 @@ function opened(stands: string) {
 
   return {
     said: () => result.current[0],
-    say: (said: string | null, changes?: boolean) => {
-      act(() => {
-        result.current[1](said, changes)
-      })
+    /** The answer to something sent now, which may come after other things were read. */
+    sent: () => {
+      const say = result.current[1]
+
+      return (said: string | null, of?: SaidOf) => {
+        act(() => {
+          say(said, of)
+        })
+      }
     },
     settled: () => {
       act(() => {
@@ -21,6 +26,13 @@ function opened(stands: string) {
       })
     },
     reads: rerender,
+    /** That the change is read comes to be drawn together with what was read. */
+    settledWith: (now: string) => {
+      act(() => {
+        result.current[2]()
+        rerender(now)
+      })
+    },
   }
 }
 
@@ -28,7 +40,7 @@ describe('what a form said last', () => {
   it('stands until something else is read', () => {
     const form = opened('a')
 
-    form.say('Verbindung geht.')
+    form.sent()('Verbindung geht.', 'sent')
     form.reads('a')
     expect(form.said()).toBe('Verbindung geht.')
     form.reads('b')
@@ -38,9 +50,19 @@ describe('what a form said last', () => {
   it('stays with the change of its own save, and goes with the next one', () => {
     const form = opened('a')
 
-    form.say('Gespeichert.', true)
+    form.sent()('Gespeichert.', 'change')
     expect(form.said()).toBe('Gespeichert.')
     form.reads('b')
+    expect(form.said()).toBe('Gespeichert.')
+    form.reads('c')
+    expect(form.said()).toBeNull()
+  })
+
+  it('stays with the change of its own save, also where both are drawn at once', () => {
+    const form = opened('a')
+
+    form.sent()('Gespeichert.', 'change')
+    form.settledWith('b')
     expect(form.said()).toBe('Gespeichert.')
     form.reads('c')
     expect(form.said()).toBeNull()
@@ -49,18 +71,47 @@ describe('what a form said last', () => {
   it('goes with the first change of somebody else after a save that changed nothing', () => {
     const form = opened('a')
 
-    form.say('Gespeichert.', true)
+    form.sent()('Gespeichert.', 'change')
     form.settled()
     expect(form.said()).toBe('Gespeichert.')
     form.reads('b')
     expect(form.said()).toBeNull()
   })
 
+  it('is said also where something else was read before the answer', () => {
+    const form = opened('a')
+    const refused = form.sent()
+
+    form.reads('b')
+    refused('Abgelehnt.')
+    expect(form.said()).toBe('Abgelehnt.')
+    form.reads('c')
+    expect(form.said()).toBeNull()
+
+    const saved = form.sent()
+
+    form.reads('d')
+    saved('Gespeichert.', 'change')
+    form.reads('e')
+    expect(form.said()).toBe('Gespeichert.')
+    form.reads('f')
+    expect(form.said()).toBeNull()
+  })
+
+  it('is not said of a check of what no longer stands there', () => {
+    const form = opened('a')
+    const checked = form.sent()
+
+    form.reads('b')
+    checked('Verbindung geht.', 'sent')
+    expect(form.said()).toBeNull()
+  })
+
   it('can be taken back', () => {
     const form = opened('a')
 
-    form.say('Gespeichert.')
-    form.say(null)
+    form.sent()('Gespeichert.')
+    form.sent()(null)
     expect(form.said()).toBeNull()
   })
 })
