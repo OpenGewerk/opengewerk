@@ -264,8 +264,8 @@ async function keepsAYear(tx: TenantTransaction, personId: string): Promise<bool
 
 /**
  * Of these files, those of somebody who worked after the last day entered for
- * them (#1381): time as it stands, corrections followed, or a month that went
- * to the payroll. A shift that begins on the last day may go on in the next, in
+ * them (#1381): time as it stands, corrections followed and breaks aside, or a
+ * month that went to the payroll. A shift that begins on the last day may go on in the next, in
  * an entry of its own and with supplements in the month after, and overtime is
  * paid out after somebody left: none of it speaks against the day. Nothing
  * tells the rest of a shift from other work on that next day, so that a last
@@ -288,7 +288,7 @@ async function workedAfterLeaving(
      where p.id = any(${uuids(personIds)})
        and (exists (select 1 from time_entries t
                      where t.tenant_id = p.tenant_id and t.user_id = p.user_id and not t.withdrawn
-                       and (t.started_at >= ${beyond} or t.ended_at > ${beyond})
+                       and t.kind <> 'break' and t.ended_at > ${beyond}
                        and not exists (select 1 from time_entries c
                                         where c.tenant_id = t.tenant_id and c.corrects_entry_id = t.id))
          or exists (select 1 from payroll_lines l

@@ -540,22 +540,30 @@ describe('a lead deleted by hand', () => {
       )
     ).rowCount
 
-  it('is still left where one of its values was blacked out by itself before (GHSA-r5rr-r595-rxq3)', async () => {
+  it('is still left where every name of it was blacked out by itself before (GHSA-r5rr-r595-rxq3)', async () => {
     const mine = await lead({ name: 'Frieda Amsel', email: 'frieda@amsel.example' })
 
     await http().delete(`/prospects/${mine}`).set('x-test-identity', office).expect(200)
 
-    const { rows } = await admin.query<{ id: string }>(
-      `select id from audit_entries
-        where table_name = 'prospects' and record_id = $1 and operation = 'delete' and field = 'name'`,
+    const { rows } = await admin.query<{ id: string; side: string }>(
+      `select id, case when old_value is null then 'new' else 'old' end as side from audit_entries
+        where table_name = 'prospects' and record_id = $1 and field = 'name'
+          and num_nonnulls(old_value, new_value) = 1`,
       [mine],
     )
 
-    await http()
-      .post(`/audit/entries/${rows[0]?.id ?? ''}/redactions`)
-      .set('x-test-identity', owner)
-      .send({ side: 'old', reason: 'Auf Wunsch' })
-      .expect(201)
+    // As it was made and as it was deleted.
+    expect(rows.map(({ side }) => side).sort()).toEqual(['new', 'old'])
+
+    for (const { id, side } of rows) {
+      await http()
+        .post(`/audit/entries/${id}/redactions`)
+        .set('x-test-identity', owner)
+        .send({ side, reason: 'Auf Wunsch' })
+        .expect(201)
+    }
+
+    expect([await logged('Frieda Amsel'), await logged('frieda@amsel')]).toEqual([0, 2])
     expect((await unfinished()).map(({ id }) => id)).toEqual([mine])
     await http().post('/privacy/unfinished-erasures').set('x-test-identity', owner).expect(201)
     expect(await unfinished()).toEqual([])

@@ -2301,13 +2301,18 @@ describe('what of the staff is due (#846)', () => {
 
       return ((await dueFor(owner)) ?? []).some((entry) => entry.kind === 'person')
     }
-    const worked = async (from: string, to: string, corrects: string | null = null) => {
+    const worked = async (
+      from: string,
+      to: string,
+      corrects: string | null = null,
+      kind = 'work',
+    ) => {
       const id = newId<'time-entry'>()
 
       await admin.query(
         `begin; set local app.user_id = 'kurt';
          insert into time_entries (id, tenant_id, user_id, kind, started_at, ended_at, note, corrects_entry_id, withdrawn)
-           values ('${id}', '${north}', 'kurt', 'work', '${from}', '${to}', 'Baustelle', ${corrects === null ? 'null, false' : `'${corrects}', true`});
+           values ('${id}', '${north}', 'kurt', '${kind}', '${from}', '${to}', 'Baustelle', ${corrects === null ? 'null, false' : `'${corrects}', true`});
          commit;`,
       )
 
@@ -2371,6 +2376,10 @@ describe('what of the staff is due (#846)', () => {
     ])
     expect(await heldFor(office)).toEqual([])
     await worked(`${String(left)}-07-02 07:00+02`, `${String(left)}-07-02 15:00+02`, later)
+    expect(await offered()).toBe(true)
+
+    // A break left behind by itself is no work.
+    await worked(`${String(left)}-07-02 12:00+02`, `${String(left)}-07-02 12:30+02`, null, 'break')
     expect(await offered()).toBe(true)
 
     // A shift that begins on the next day speaks against the last one where it goes beyond it.
