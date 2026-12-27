@@ -35,9 +35,11 @@ import {
   generationOfAddress,
   generationOfPasskey,
   revokeCredentials,
+  hasConfirmedApp,
   reinstateConfirmedApp,
   revokedSince,
   secondStepStands,
+  sessionStands,
   writePassword,
   withdrawUnconfirmedApp,
   sessionRevoked,
@@ -45,7 +47,7 @@ import {
 } from './credentials.js'
 import { holdAccount } from './hold-account.js'
 import { endOtherSessions } from './other-sessions.js'
-import { markUsed, recordAdded, recordWithdrawn } from './passkeys.js'
+import { markUsed, recordAdded, recordWithdrawn, takeBackPasskey } from './passkeys.js'
 import { shortestPassword } from './password.js'
 import { recordPasswordReset, waitingAfterReset, waitsAfterReset } from './password-resets.js'
 import {
@@ -981,6 +983,18 @@ export function createAuthentication({
             if (ctx.path === confirmingTheApp && ctx.context.session) {
               const { session, user } = ctx.context.newSession
 
+              // Taken or begun anew while it was being confirmed: nothing is
+              // set up, so nothing is recorded or told, and the account asks
+              // for no code of it.
+              if (!(await hasConfirmedApp(database, user.id))) {
+                await withdrawUnconfirmedApp(database, user.id)
+
+                throw new APIError('UNAUTHORIZED', {
+                  code: 'SESSION_REVOKED',
+                  message: sessionRevoked,
+                })
+              }
+
               // A second confirmation sent together with this one may have
               // taken the app back (`reinstateConfirmedApp`). Switched on
               // again, it ends what setting it up ends.
@@ -1009,7 +1023,7 @@ export function createAuthentication({
         }
 
         if (ctx.path === '/passkey/verify-registration') {
-          await afterRegistration(ctx.context.returned, await getSessionFromCtx(ctx))
+          await afterRegistration(ctx.context.returned, () => getSessionFromCtx(ctx))
 
           return
         }
@@ -1267,29 +1281,39 @@ export function createAuthentication({
    * A passkey that cannot be put into the log, or told of, does not stay. A key
    * nobody can see come is the very thing the log is there to prevent, so it
    * is taken back, what some tenants already wrote down is closed as
-   * removed, and the registration answers with an error.
+   * removed, and the registration answers with an error. So is one of which
+   * nobody can say whether its session still stands.
    */
   async function afterRegistration(
     returned: unknown,
-    found: Awaited<ReturnType<typeof getSessionFromCtx>>,
+    ofTheSession: () => ReturnType<typeof getSessionFromCtx>,
   ): Promise<void> {
-    if (!found || isAPIError(returned) || !isStoredPasskey(returned)) {
+    if (isAPIError(returned) || !isStoredPasskey(returned)) {
       return
     }
 
     const stored = { id: returned.id, name: returned.name ?? 'Passkey' }
+    let found: Awaited<ReturnType<typeof getSessionFromCtx>> = null
+    const takeBack = () =>
+      takeBackPasskey(database, returned.userId, stored.id, found?.session.id ?? null)
+    let stands: boolean
 
     try {
-      await recordAdded(database, returned.userId, stored)
-      await passkeyNotice?.(
-        { id: found.user.id, email: found.user.email, name: found.user.name },
-        stored,
-      )
+      found = await ofTheSession()
+      // The session was looked at before the passkey was stored. Had its
+      // credentials been taken back in between, the key would outlive them.
+      stands = found !== null && (await sessionStands(database, returned.userId, found.session.id))
+
+      if (found !== null && stands) {
+        await recordAdded(database, returned.userId, stored)
+        await passkeyNotice?.(
+          { id: found.user.id, email: found.user.email, name: found.user.name },
+          stored,
+        )
+      }
     } catch (error) {
       console.error('Ein neuer Passkey ließ sich nicht festhalten oder melden.', error)
-      await database.forInstance((tx) =>
-        tx.delete(authPasskeys).where(eq(authPasskeys.id, stored.id)),
-      )
+      await takeBack()
       await recordWithdrawn(database, returned.userId, stored.id).catch((closing: unknown) => {
         console.error(
           'Ein zurückgenommener Passkey ließ sich nicht als gelöscht festhalten.',
@@ -1301,6 +1325,12 @@ export function createAuthentication({
         code: 'PASSKEY_NOT_RECORDED',
         message: access.sentences.passkeyNotRecorded,
       })
+    }
+
+    if (!stands) {
+      await takeBack()
+
+      throw new APIError('UNAUTHORIZED', { code: 'SESSION_REVOKED', message: sessionRevoked })
     }
   }
 

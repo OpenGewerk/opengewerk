@@ -442,6 +442,63 @@ interface LeftOfRemoval {
 }
 
 /**
+ * Takes a passkey back that was stored a moment ago and may not stay
+ * (opengewerk#1399). Whoever holds it may have signed in with it already, so
+ * the sessions of the account go as they do when one is removed
+ * (`removePasskey`), all but the one that asked for it, and that one only
+ * while its own credentials stand.
+ *
+ * All of them, and also where the passkey is gone by now: which passkey a
+ * session goes back to is not on record. One that began with this one may have
+ * been replaced since, by confirming an app for instance, or have removed the
+ * passkey itself, which keeps the session that does so.
+ *
+ * The passkey goes first and by itself: that waits for nobody who holds the
+ * account, and what kept the registration from going on may be just that. A
+ * sign in that read the passkey before is refused by the count that follows.
+ * Each step is tried once more where it fails: nobody else would take it.
+ */
+export async function takeBackPasskey(
+  database: Database,
+  userId: string,
+  passkeyId: string,
+  sessionId: string | null,
+): Promise<void> {
+  const remove = () =>
+    database.forInstance((tx) => tx.delete(authPasskeys).where(eq(authPasskeys.id, passkeyId)))
+  // The account is counted up by the time this is asked.
+  const staying =
+    sessionId === null
+      ? null
+      : (and(
+          theSession(sessionId),
+          sql`${authSessions.credentialGeneration} = (select ${authUsers.credentialGeneration} - 1 from ${authUsers} where ${authUsers.id} = ${userId})`,
+        ) ?? null)
+  const endSessions = () =>
+    database.forInstance(
+      async (tx) =>
+        noteClosingOfRevoked(
+          tx,
+          userId,
+          await revokeCredentials(tx, userId, staying),
+          'passkey.remove',
+        ),
+      userId,
+    )
+
+  await remove().catch(remove)
+
+  try {
+    await waitAtMost(closeNoted(database, await endSessions().catch(endSessions)))
+  } catch (error) {
+    console.error(
+      'Die Anmeldungen neben einem zurückgenommenen Passkey ließen sich nicht beenden.',
+      error,
+    )
+  }
+}
+
+/**
  * What goes with a passkey, in the transaction it goes in: every session of the
  * account that does not stay, and the notes of what is left to be told and
  * closed.
