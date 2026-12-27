@@ -61,6 +61,21 @@ export function InstanceLegalTextsScreen() {
 }
 
 /** When and by whom a text was last changed, as far as the log of the instance knows. */
+/**
+ * Each text as it was changed last. An answer carries both: the other one may
+ * be newer in it, set by somebody else, or older, where the answer to a save
+ * of that one came first.
+ */
+function newerOf(
+  stood: InstanceLegalTextsView,
+  answer: InstanceLegalTextsView,
+): InstanceLegalTextsView {
+  const newer = (kind: LegalTextKind) =>
+    (answer[kind].changedAt ?? '') > (stood[kind].changedAt ?? '') ? answer[kind] : stood[kind]
+
+  return { imprint: newer('imprint'), privacy: newer('privacy') }
+}
+
 function changedLine(view: InstanceLegalTextsView[LegalTextKind]): string | null {
   if (view.changedAt === null) {
     return null
@@ -93,9 +108,8 @@ function LegalText({
     onSuccess: async (answer) => {
       // Asked before the save, a reading still on its way would bring the old text back.
       await queries.cancelQueries({ queryKey: ['instance-legal-texts'] })
-      // Only this text: the answer to the other one may have come first and says more of it.
       queries.setQueryData<InstanceLegalTextsView>(['instance-legal-texts'], (stood) =>
-        stood === undefined ? answer : { ...stood, [kind]: answer[kind] },
+        stood === undefined ? answer : { ...newerOf(stood, answer), [kind]: answer[kind] },
       )
       // The foot of the sign in in this browser reads the texts anew.
       void queries.invalidateQueries({ queryKey: legalTextsQuery.queryKey })

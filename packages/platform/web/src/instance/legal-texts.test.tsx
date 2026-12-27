@@ -186,6 +186,31 @@ describe('the legal texts of the instance', () => {
     expect(fieldOf('Datenschutzhinweise').value).toBe('neu')
   })
 
+  it('show the other text as somebody else has set it, which the answer says', async () => {
+    server.answer('GET', '/instance/legal-texts', kept)
+    server.answer('PUT', '/instance/legal-texts', {
+      imprint: {
+        text: `${kept.imprint.text ?? ''} neu`,
+        changedAt: '2026-10-14T08:00:00.000Z',
+        changedBy: 'Anna Abel',
+      },
+      privacy: {
+        text: 'Vom Kollegen',
+        changedAt: '2026-10-14T07:00:00.000Z',
+        changedBy: 'Bernd Blum',
+      },
+    })
+    await area('/instanz/rechtstexte')
+
+    const user = userEvent.setup()
+    const imprint = await panelOf('Impressum')
+
+    await user.type(fieldOf('Impressum'), ' neu')
+    await user.click(within(imprint).getByRole('button', { name: 'Speichern' }))
+    expect(await within(imprint).findByText('Gespeichert.')).toBeTruthy()
+    expect(fieldOf('Datenschutzhinweise').value).toBe('Vom Kollegen')
+  })
+
   it('take a text off when it is emptied, by sending it empty', async () => {
     server.answer('GET', '/instance/legal-texts', kept)
     server.answer('PUT', '/instance/legal-texts', {

@@ -535,10 +535,16 @@ describe('deleting by itself', () => {
       'Ändern lässt es sich erst wieder',
     )
     expect(switches().every(locked)).toBe(true)
+    await user.click(switches()[0] as HTMLElement)
+    expect(calls.filter((call) => call.method === 'PUT')).toHaveLength(1)
     overview(true)
     await user.click(screen.getByRole('button', { name: 'Noch einmal laden' }))
     await waitFor(() => {
       expect(switches().some(locked)).toBe(false)
+    })
+    await user.click(switches()[0] as HTMLElement)
+    await waitFor(() => {
+      expect(calls.filter((call) => call.method === 'PUT')).toHaveLength(2)
     })
   })
 
