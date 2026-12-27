@@ -253,6 +253,13 @@ async function dueFor(who: string): Promise<Due[] | null> {
   return (answer.body as { due: Due[] | null }).due
 }
 
+/** The files that are due and stay, as the page lists them. */
+async function heldFor(who: string): Promise<unknown> {
+  const answer = await http().get('/privacy').set('x-test-identity', who).expect(200)
+
+  return (answer.body as { held: unknown }).held
+}
+
 async function pass() {
   await noonPass()
 }
@@ -2282,6 +2289,138 @@ describe('what of the staff is due (#846)', () => {
     await handover(monthsAgo(13))
     await paidOut(monthsAgo(13), 60)
     await paidOut(`${String(thisYear - 2)}-12-01`, 60)
+    expect(await offered()).toBe(true)
+    await erase('person', [dennis.person]).expect(201)
+  })
+
+  it('keeps a file while somebody worked after the last day entered for them, and says why (#1381)', async () => {
+    const dennis = await kraft()
+    const left = Number(leftOn.slice(0, 4))
+    const offered = async () => {
+      await pass()
+
+      return ((await dueFor(owner)) ?? []).some((entry) => entry.kind === 'person')
+    }
+    const worked = async (
+      from: string,
+      to: string,
+      corrects: string | null = null,
+      kind = 'work',
+    ) => {
+      const id = newId<'time-entry'>()
+
+      await admin.query(
+        `begin; set local app.user_id = 'kurt';
+         insert into time_entries (id, tenant_id, user_id, kind, started_at, ended_at, note, corrects_entry_id, withdrawn)
+           values ('${id}', '${north}', 'kurt', '${kind}', '${from}', '${to}', 'Baustelle', ${corrects === null ? 'null, false' : `'${corrects}', true`});
+         commit;`,
+      )
+
+      return id
+    }
+    const paid = async (
+      month: string,
+      kind: string,
+      minutes: number,
+      line: { readonly onDay?: string; readonly forMonth?: string } = {},
+    ) => {
+      const id = newId<'person'>()
+
+      await admin.query(
+        `insert into payroll_exports (id, tenant_id, month, settings) values ($1, $2, $3, '{}')`,
+        [id, north, month],
+      )
+      await admin.query(
+        `insert into payroll_lines (tenant_id, export_id, person_id, for_month, kind, on_day, minutes, count, salaried, personnel_number)
+           values ($1, $2, $3, $4, $5, $6, $7, 1, false, 4711)`,
+        [north, id, dennis.person, line.forMonth ?? month, kind, line.onDay ?? null, minutes],
+      )
+    }
+
+    const takenBack = (kind: string) =>
+      admin.query(
+        `with later as (
+           insert into payroll_exports (tenant_id, month, settings)
+             select e.tenant_id, (e.month + interval '1 month')::date, e.settings from payroll_exports e
+               join payroll_lines l on l.export_id = e.id where l.person_id = $1 and l.kind = $2
+           returning id)
+         insert into payroll_lines (tenant_id, export_id, person_id, for_month, kind, on_day, minutes, count, salaried, personnel_number)
+           select l.tenant_id, later.id, l.person_id, l.for_month, l.kind, l.on_day, -l.minutes, -1, l.salaried, l.personnel_number
+             from payroll_lines l, later where l.person_id = $1 and l.kind = $2`,
+        [dennis.person, kind],
+      )
+
+    // The last shift goes on after midnight, and its supplements stand in the month after.
+    await worked(`${String(left)}-07-01 00:30+02`, `${String(left)}-07-01 05:00+02`)
+    await paid(`${String(left)}-07-01`, 'night', 270)
+    await paid(`${String(left)}-08-01`, 'overtime', 600)
+    expect(await offered()).toBe(true)
+
+    // Time of a later day, until it is withdrawn.
+    const later = await worked(`${String(left)}-07-02 07:00+02`, `${String(left)}-07-02 15:00+02`)
+
+    expect(await offered()).toBe(false)
+    expect(refusal(await erase('person', [dennis.person]).expect(409))).toBe(
+      'Eine ausgewählte Akte bleibt noch: Nach dem eingetragenen letzten Tag stehen noch Arbeitszeiten oder Lohnzeilen. Bitte den letzten Tag in der Akte prüfen.',
+    )
+    // The page says so by itself, to whoever may read the files.
+    expect(await heldFor(owner)).toEqual([
+      {
+        personId: dennis.person,
+        name: `Dennis ${dennis.family}`,
+        detail: `Akte, Austritt 30.06.${String(left)}`,
+        reasons: [
+          'Nach dem eingetragenen letzten Tag stehen noch Arbeitszeiten oder Lohnzeilen. Bitte den letzten Tag in der Akte prüfen.',
+        ],
+      },
+    ])
+    expect(await heldFor(office)).toEqual([])
+    await worked(`${String(left)}-07-02 07:00+02`, `${String(left)}-07-02 15:00+02`, later)
+    expect(await offered()).toBe(true)
+
+    // A break left behind by itself is no work.
+    await worked(`${String(left)}-07-02 12:00+02`, `${String(left)}-07-02 12:30+02`, null, 'break')
+    expect(await offered()).toBe(true)
+
+    // A shift that begins on the next day speaks against the last one where it goes beyond it.
+    await worked(`${String(left)}-07-01 16:00+02`, `${String(left)}-07-02 00:00+02`)
+    expect(await offered()).toBe(true)
+    const night = await worked(`${String(left)}-07-01 23:00+02`, `${String(left)}-07-02 07:00+02`)
+
+    expect(await offered()).toBe(false)
+    await worked(`${String(left)}-07-01 23:00+02`, `${String(left)}-07-02 07:00+02`, night)
+    expect(await offered()).toBe(true)
+
+    // A month that went to the payroll, until its hours are taken back in a later one.
+    await paid(`${String(left)}-09-01`, 'work', 480)
+    expect(await offered()).toBe(false)
+    await takenBack('work')
+    expect(await offered()).toBe(true)
+
+    // A day of a long sickness is a line without any hours.
+    await paid(`${String(left)}-11-01`, 'sickness', 0)
+    expect(await offered()).toBe(false)
+    await takenBack('sickness')
+    expect(await offered()).toBe(true)
+
+    // The month that begins right after the last day: a line of a day counts by its day, and
+    // the next one does not yet.
+    const july = `${String(left)}-07-01`
+    const next = (month: string) => `${String(left + 1)}-${month}-01`
+
+    await paid(next('01'), 'public_holiday', 480, { forMonth: july, onDay: july })
+    expect(await offered()).toBe(true)
+    await paid(next('02'), 'vacation', 480, { forMonth: july, onDay: `${String(left)}-07-10` })
+    expect(await offered()).toBe(false)
+    await takenBack('vacation')
+    expect(await offered()).toBe(true)
+
+    // Its sum names no day: as much as one day can have speaks for nothing, more than that does.
+    await paid(next('04'), 'work', 1_440, { forMonth: july })
+    expect(await offered()).toBe(true)
+    await paid(next('05'), 'work', 1, { forMonth: july })
+    expect(await offered()).toBe(false)
+    await admin.query('update payroll_lines set minutes = 0 where minutes = 1')
     expect(await offered()).toBe(true)
     await erase('person', [dennis.person]).expect(201)
   })

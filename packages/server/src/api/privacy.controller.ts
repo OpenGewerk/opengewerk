@@ -31,6 +31,8 @@ import {
   type IsoDate,
   isAllowed,
   missingPermission,
+  restsConfirmed,
+  type RestsConfirmed,
 } from '@opengewerk/domain'
 import { Database } from '@opengewerk/platform-server'
 import { and, eq, isNull, sql } from 'drizzle-orm'
@@ -57,6 +59,8 @@ import {
   finishErasures,
   finishingLeadersOnly,
   leadersOnly,
+  type HeldFile,
+  heldFilesOf,
   personLeads,
   type UnfinishedErasure,
   unfinishedErasuresOf,
@@ -72,6 +76,8 @@ export interface PrivacyOverview {
    * somebody who may not read the records of the kinds that are due.
    */
   readonly due: readonly DueErasure[] | null
+  /** The files that are due and stay, with why (#1381); none for somebody who may not read them. */
+  readonly held: readonly HeldFile[]
   /** The protocol, newest first. */
   readonly erasures: readonly Erasure[]
   /** The kinds that go by themselves. */
@@ -135,6 +141,7 @@ export class PrivacyController {
 
     return this.database.forTenant(identity, async (tx) => ({
       due: readable.length > 0 ? await dueErasuresOf(tx, day, readable) : null,
+      held: readable.includes('person') ? await heldFilesOf(tx, day) : [],
       erasures: await erasuresOf(tx),
       automations: await automationsOf(tx),
       // Who asked to be erased is for whoever records requests, as in the
@@ -149,13 +156,38 @@ export class PrivacyController {
    * Finishes the deletions whose mails still name what they deleted (#1171),
    * in the name of whoever asks: done by somebody who no longer leads, they
    * wait for somebody who does, as blacking out is for whoever leads and the
-   * log names who did.
+   * log names who did. Only what the confirmation named, as it cannot be taken
+   * back: the other kind may have come up since. At an address of its own, as
+   * a server set back to the version before would not read what it names.
    */
+  @Post('unfinished-erasures/confirmed')
+  @RequiresPermission('settings.read')
+  finishConfirmed(
+    @CurrentIdentity() identity: RequestIdentity,
+    @Body() body: unknown,
+  ): Promise<{ readonly emptied: number; readonly records: number }> {
+    const confirmed = restsConfirmed(body)
+
+    if (confirmed === null) {
+      throw new BadRequestException('Was geschwärzt werden soll, ist nicht angegeben.')
+    }
+
+    return this.finish(identity, confirmed)
+  }
+
+  /** The same from a page opened before the update: its question named the mails alone. */
   @Post('unfinished-erasures')
   @RequiresPermission('settings.read')
-  finishUnfinished(
+  finishMails(
     @CurrentIdentity() identity: RequestIdentity,
-  ): Promise<{ readonly emptied: number }> {
+  ): Promise<{ readonly emptied: number; readonly records: number }> {
+    return this.finish(identity, { mails: true, records: false })
+  }
+
+  private finish(
+    identity: RequestIdentity,
+    confirmed: RestsConfirmed,
+  ): Promise<{ readonly emptied: number; readonly records: number }> {
     const erasing = { tenantId: identity.tenantId, userId: identity.userId, reason: erasureReason }
 
     return this.database.forTenant(erasing, async (tx) => {
@@ -163,9 +195,7 @@ export class PrivacyController {
         throw new ForbiddenException(finishingLeadersOnly)
       }
 
-      return {
-        emptied: await finishErasures(tx, { tenantId: identity.tenantId, userId: identity.userId }),
-      }
+      return finishErasures(tx, { tenantId: identity.tenantId, userId: identity.userId }, confirmed)
     })
   }
 

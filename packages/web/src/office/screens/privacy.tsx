@@ -37,6 +37,7 @@ import { useAuthorName } from '../../app/defects.js'
 import {
   erase,
   finishErasures,
+  type HeldFile,
   type PrivacyOverview,
   privacyKey,
   privacyOverview,
@@ -181,8 +182,19 @@ function counted(count: number, one: string, many: string): string {
   return count === 1 ? `1 ${one}` : `${String(count)} ${many}`
 }
 
+/** What deletions left, each with its number and only what there is, or that there was nothing. */
+function remainsOf(mails: number, records: number, ofMails = ''): string {
+  const parts = [
+    ...(mails > 0 || records === 0 ? [`${counted(mails, 'Mail', 'Mails')}${ofMails}`] : []),
+    ...(records > 0 ? [`${counted(records, 'Rest', 'Reste')} im Änderungsprotokoll`] : []),
+  ]
+
+  return parts.join(' und ')
+}
+
 /**
- * Deletions whose mails still name what they deleted (#1171, opengewerk#1214):
+ * Deletions that left something naming what they deleted, a mail (#1171,
+ * opengewerk#1214) or a record removed by hand that the log still tells of:
  * whoever leads now blacks out what is left in their own name, and the log
  * names them. Shown only while there is any.
  */
@@ -192,8 +204,13 @@ function UnfinishedNote({ overview }: { readonly overview: PrivacyOverview }) {
   const [busy, setBusy] = useState(false)
   // What the last try said, and whether it failed: only a failure is a warning.
   const [said, setSaid] = useState<{ readonly text: string; readonly failed: boolean } | null>(null)
-  const erasures = overview.unfinished.length
+  // The leads deleted by hand stand together in one, each of them a deletion.
+  const erasures = overview.unfinished.reduce(
+    (sum, entry) => sum + (entry.kind === 'prospect' ? entry.records : 1),
+    0,
+  )
   const mails = overview.unfinished.reduce((sum, entry) => sum + entry.mails, 0)
+  const records = overview.unfinished.reduce((sum, entry) => sum + entry.records, 0)
 
   const finish = async () => {
     setBusy(true)
@@ -201,9 +218,9 @@ function UnfinishedNote({ overview }: { readonly overview: PrivacyOverview }) {
     setSaid(null)
 
     try {
-      const { emptied } = await finishErasures()
+      const done = await finishErasures({ mails: mails > 0, records: records > 0 })
 
-      setSaid({ text: `${counted(emptied, 'Mail', 'Mails')} geschwärzt.`, failed: false })
+      setSaid({ text: `${remainsOf(done.emptied, done.records)} geschwärzt.`, failed: false })
     } catch (error) {
       setSaid({
         text: saidWhy(
@@ -243,8 +260,8 @@ function UnfinishedNote({ overview }: { readonly overview: PrivacyOverview }) {
         }
       >
         {`${counted(erasures, 'Löschung', 'Löschungen')} von früher ${erasures === 1 ? 'ist' : 'sind'} nicht vollständig: ` +
-          `${counted(mails, 'Mail', 'Mails')} im Postausgang ${mails === 1 ? 'nennt' : 'nennen'} noch, wen sie gelöscht ` +
-          `${erasures === 1 ? 'hat' : 'haben'}. ` +
+          `${remainsOf(mails, records, ' im Postausgang')} ` +
+          `${mails + records === 1 ? 'nennt' : 'nennen'} noch, wen sie gelöscht ${erasures === 1 ? 'hat' : 'haben'}. ` +
           (overview.leads
             ? 'Schwärze die Reste in deinem Namen; das Protokoll nennt dich.'
             : 'Schwärzen kann, wer den Betrieb führt.')}
@@ -268,9 +285,18 @@ function UnfinishedNote({ overview }: { readonly overview: PrivacyOverview }) {
           setAsking(false)
         }}
       >
-        {`${mails === 1 ? 'Die Mail wird' : `Die ${String(mails)} Mails werden`} geleert, und eine, die noch ` +
-          'wartet, geht nicht mehr hinaus. Ihre Werte im Änderungsprotokoll werden in deinem Namen ' +
-          'geschwärzt. Das lässt sich nicht zurücknehmen.'}
+        {(mails === 0
+          ? ''
+          : `${mails === 1 ? 'Die Mail wird' : `Die ${String(mails)} Mails werden`} geleert, und eine, die noch ` +
+            'wartet, geht nicht mehr hinaus. ') +
+          // Of the log only what is left of them, not all of it.
+          `${
+            mails === 0
+              ? 'Die Reste'
+              : records === 0
+                ? 'Ihre Werte'
+                : 'Ihre Werte und die übrigen Reste'
+          } im Änderungsprotokoll werden in deinem Namen geschwärzt. Das lässt sich nicht zurücknehmen.`}
       </Confirm>
     </>
   )
@@ -288,7 +314,33 @@ function DueSection({ overview }: { readonly overview: PrivacyOverview }) {
     )
   }
 
-  return <DueTable due={overview.due} leads={overview.leads} />
+  return (
+    <>
+      <DueTable due={overview.due} leads={overview.leads} />
+      <HeldFiles held={overview.held} />
+    </>
+  )
+}
+
+/** The files that are due and stay, with what to do about it (#1381); nothing while there is none. */
+function HeldFiles({ held }: { readonly held: readonly HeldFile[] }) {
+  return held.length === 0 ? null : (
+    <Panel title="Fällige Akten, die noch bleiben" roomy>
+      <ul className="flex flex-col gap-3">
+        {held.map((file) => (
+          <li key={file.personId} className="flex flex-col gap-px">
+            <span>{file.name}</span>
+            <span className="text-[12px] text-ink-faint">{file.detail}</span>
+            {file.reasons.map((reason) => (
+              <span key={reason} className="text-[13px]">
+                {reason}
+              </span>
+            ))}
+          </li>
+        ))}
+      </ul>
+    </Panel>
+  )
 }
 
 function DueTable({
@@ -305,7 +357,7 @@ function DueTable({
   const [problem, setProblem] = useState<string | null>(null)
   const chosen = due.filter((entry) => !unselected.has(entry.recordId))
   const note =
-    'Ein Lead, der nie Kunde wurde, kommt nach dem letzten Kontakt hierher, vorgegeben nach zwölf Monaten; ein Kunde, wenn mit ihm nichts mehr läuft, vorgegeben drei Jahre nach dem letzten Kontakt, oder auf seine Löschanfrage. Die Dauer steht unter Fristen bei „Lead löschen“ und „Kunde löschen“. Eine Krankheit kommt zwölf Monate nach ihrem letzten Tag, Arbeitszeiten, Rufbereitschaft und Urlaub eines Jahres acht Jahre nach dessen Ende, bei einem später erfassten oder berichtigten Eintrag oder einem, der ins nächste Jahr reicht, acht Jahre nach dem Ende dieses späteren Jahres, und die Akte einer Person drei Jahre nach dem Ende ihres Austrittsjahres, sobald ihr Zugang geendet hat. Das Objekt eines gelöschten Kunden kommt dreißig Jahre nach dem letzten unterschriebenen Protokoll oder Auftrag dort, je nachdem, was später kam.'
+    'Ein Lead, der nie Kunde wurde, kommt nach dem letzten Kontakt hierher, vorgegeben nach zwölf Monaten; ein Kunde, wenn mit ihm nichts mehr läuft, vorgegeben drei Jahre nach dem letzten Kontakt, oder auf seine Löschanfrage. Die Dauer steht unter Fristen bei „Lead löschen“ und „Kunde löschen“. Eine Krankheit kommt zwölf Monate nach ihrem letzten Tag, Arbeitszeiten, Rufbereitschaft und Urlaub eines Jahres acht Jahre nach dessen Ende, bei einem später erfassten oder berichtigten Eintrag oder einem, der ins nächste Jahr reicht, acht Jahre nach dem Ende dieses späteren Jahres, und die Akte einer Person drei Jahre nach dem Ende ihres Austrittsjahres, sobald ihr Zugang geendet hat und nach ihrem letzten Tag keine Arbeit mehr eingetragen ist. Das Objekt eines gelöschten Kunden kommt dreißig Jahre nach dem letzten unterschriebenen Protokoll oder Auftrag dort, je nachdem, was später kam.'
   const counts = Object.fromEntries(
     erasureKinds.map((kind) => [kind, chosen.filter((entry) => entry.kind === kind).length]),
   ) as Readonly<Record<ErasureKind, number>>

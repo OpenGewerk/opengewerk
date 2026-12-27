@@ -7,6 +7,7 @@ import {
   erasureKinds,
   erasureKindWords,
   erasureConfirmationProblem,
+  restsConfirmed,
   mostErasuresAtOnce,
   customerErasureLabel,
   prospectErasureLabel,
@@ -105,5 +106,29 @@ describe('a confirmation', () => {
     expect(
       erasureConfirmationProblem({ kind: 'prospect', ids: [key, key.toUpperCase()] }),
     ).toContain('zweimal')
+  })
+})
+
+describe('a confirmation to black out what deletions left', () => {
+  it('covers what it names, and at least one of it', () => {
+    expect(restsConfirmed({ mails: true, records: true })).toEqual({ mails: true, records: true })
+    expect(restsConfirmed({ mails: false, records: true })).toEqual({ mails: false, records: true })
+    expect(restsConfirmed({ mails: true, records: false })).toEqual({ mails: true, records: false })
+    expect(restsConfirmed({ mails: false, records: false })).toBeNull()
+  })
+
+  it('is none where it does not say', () => {
+    for (const body of [
+      undefined,
+      null,
+      {},
+      'ja',
+      [],
+      { mails: true },
+      { records: true },
+      { mails: 1, records: 1 },
+    ]) {
+      expect(restsConfirmed(body)).toBeNull()
+    }
   })
 })
