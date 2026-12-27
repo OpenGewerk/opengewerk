@@ -2034,6 +2034,28 @@ describe('the days without a job', () => {
     ).toEqual([true, true])
   })
 
+  it('place a day at the site a shift from the day before ended at, and not at the business', () => {
+    const visits: SiteVisit[] = atBusiness('2026-07-06', 15).map(({ on }) => ({
+      siteId: 's-1',
+      on,
+    }))
+    const days = away(
+      [
+        // Counts for the 13th, and is at s-1 on the 14th all the same: over its three months.
+        work(['2026-10-13', '18:00'], ['2026-10-14', '02:00'], { siteId: 's-1' }),
+        inside(['2026-10-14', '08:00'], ['2026-10-14', '12:00']),
+      ],
+      false,
+      visits,
+      ['2026-10-14'],
+    )
+
+    expect(days.find(({ on }) => on === '2026-10-14')).toMatchObject({
+      limited: true,
+      taxFreeCents: 0,
+    })
+  })
+
   it('leave what the business pays free of tax before a day that brings nothing of it', () => {
     // At s-1 since July, three days a week. In the night somebody is at s-2, and the day after
     // in the workshop or on a journey: one of the two days gets the allowance, not both.
