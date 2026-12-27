@@ -276,7 +276,8 @@ FAKE
 # same before it unpacks. AGE_SWAPS does it on the way in: age encrypts,
 # keeps what it wrote in AGE_KEPT, and then puts AGE_SWAPS in place of the
 # hidden file on the target, the way somebody who writes there could between
-# the writing of an archive and its record.
+# the writing of an archive and its record. AGE_FOR is a key age encrypts to
+# in place of the one it is given.
 cat > "$work/bin/age" <<FAKE
 #!/bin/sh
 if [ -n "\${SWAP_FROM:-}" ] && [ "\$1" = --decrypt ]; then
@@ -297,6 +298,9 @@ if [ -n "\${AGE_SWAPS:-}" ]; then
     mv "\$hidden.swap" "\$hidden"
   done
   exit 0
+fi
+if [ -n "\${AGE_FOR:-}" ]; then
+  exec $real_age --recipient "\$AGE_FOR"
 fi
 exec $real_age "\$@"
 FAKE
@@ -1113,6 +1117,22 @@ taken env POSTGRES_DB=opengewerk BACKUP_AGE_RECIPIENT="$recipient" \
   sh "$work/bin/restore.sh" --skip-origin-check "$ours"
 grep -q '^pg_restore ' "$CALLS"
 check 'Herkunft: Klartext wird abgelehnt, wenn die Installation verschlüsselt'
+
+# The refusal names the way for one from before: the recipient empty for one
+# run, which leaves the checksum in force, as the flag above does not.
+for script in restore.sh verify.sh; do
+  refused '"-e BACKUP_AGE_RECIPIENT="' env POSTGRES_DB=opengewerk \
+    BACKUP_AGE_RECIPIENT="$recipient" sh "$work/bin/$script" "$ours"
+done
+taken env POSTGRES_DB=opengewerk BACKUP_AGE_RECIPIENT= sh "$work/bin/restore.sh" "$ours"
+grep -q 'Herkunft geprüft' "$work/out"
+grep -q '^pg_restore ' "$CALLS"
+cp "$work/backups/$ours" "$work/ours-kept"
+printf 'x' >> "$work/backups/$ours"
+refused 'ihre Prüfsumme weicht vom Verzeichnis ab' env POSTGRES_DB=opengewerk \
+  BACKUP_AGE_RECIPIENT= sh "$work/bin/restore.sh" "$ours"
+mv "$work/ours-kept" "$work/backups/$ours"
+check 'Herkunft: Klartext von vor der Verschlüsselung geht mit leerem Empfänger, wenn er unverändert ist'
 
 # A new machine after a lost one has no record. Without the flag nothing is
 # restored, with it the archive is, and the checks behind it still run.
@@ -2018,6 +2038,7 @@ test "$(cat "$work/new")" = "$hash  $streamed"
 grep -q "\"sha256\": \"$hash\"" "$work/status/last.json"
 grep -q "\"archive\": \"$streamed\"" "$work/status/last.json"
 grep -q '"encrypted": true' "$work/status/last.json"
+grep -q '"postQuantum": true' "$work/status/last.json"
 test "$(stat -c %a "$work/status/last.json")" = 644
 "$real_age" --decrypt --identity "$work/key.txt" "$work/backups/$streamed" | "$real_tar" -tzf - | grep -qx './manifest.json'
 taken env POSTGRES_DB=opengewerk BACKUP_AGE_RECIPIENT="$recipient" BACKUP_AGE_IDENTITY="$work/key.txt" \
@@ -2034,14 +2055,26 @@ grep -q '^AGE-SECRET-KEY-PQ-1' "$work/key.txt"
 classic=$("$real_age-keygen" -y "$work/classic.txt")
 taken env POSTGRES_DB=opengewerk BACKUP_KEEP=0 BACKUP_PREFIX=classic BACKUP_AGE_RECIPIENT="$classic" \
   sh "$work/bin/backup.sh"
-# What docs/betrieb.md announces: age warns of such a key, in either way.
+# What docs/betrieb.md announces: age warns of such a key, in either way, and
+# the record says it for the office (#1404).
 grep -q '^age: warning' "$work/out"
+grep -q '"encrypted": true' "$work/status/last.json"
+grep -q '"postQuantum": false' "$work/status/last.json"
 taken env POSTGRES_DB=opengewerk BACKUP_PREFIX=classic BACKUP_AGE_RECIPIENT="$classic" \
   BACKUP_AGE_IDENTITY="$work/classic.txt" sh "$work/bin/restore.sh" latest
 grep -q '^age: warning' "$work/out"
 grep -q '^Sicherung: classic-.*\.tar\.gz\.age$' "$work/out"
 grep -q '^pg_restore ' "$CALLS"
 check 'Schlüssel: ein Paar von vor age 1.4 verschlüsselt und öffnet Sicherungen weiter'
+
+# The other kind that holds against a quantum computer, whose private part lies
+# in a hardware token. Nothing here makes one, so age encrypts to the key of
+# this test and the record is what is looked at.
+taken env POSTGRES_DB=opengewerk BACKUP_KEEP=0 BACKUP_PREFIX=token BACKUP_AGE_RECIPIENT=age1tagpq1token \
+  AGE_FOR="$recipient" sh "$work/bin/backup.sh"
+grep -q '"encrypted": true' "$work/status/last.json"
+grep -q '"postQuantum": true' "$work/status/last.json"
+check 'Schlüssel: einer auf einem Hardware-Token gilt nicht als alter'
 
 # The checksum in the record is the one of the bytes this backup wrote, taken
 # on their way to the target, and never read back from there. Here the hidden

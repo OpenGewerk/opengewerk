@@ -20,6 +20,7 @@ import {
 } from '@nestjs/common'
 import type {
   InstanceAccess,
+  InstanceBackupState,
   InstanceLegalTextsView,
   InstanceMeasuresView,
   InstanceLogPage,
@@ -35,6 +36,8 @@ import { RequiresOperator, RequiresSession } from '../api/authorization.js'
 import { CurrentUser, type SignedInUser } from '../api/identity.js'
 import { ACCESS_RULES, type AccessRules } from '../authentication/access.js'
 import { claimReconfirmation } from '../authentication/reconfirmation.js'
+import { BACKUP_STATUS } from '../backup/controller.js'
+import { lastBackupKey } from '../backup/status.js'
 import { Database } from '../database/database.js'
 import { isUuid } from '../database/identifier.js'
 import { checkMailServer, type MailServerCheck } from '../mail/check.js'
@@ -155,6 +158,9 @@ export class InstanceController {
     @Optional()
     @Inject(SIGNING)
     private readonly signing?: SigningContext | null,
+    @Optional()
+    @Inject(BACKUP_STATUS)
+    private readonly backups?: string | null,
   ) {}
 
   /** When the mail server of the instance was last tried, the last ten minutes of it. In memory, like the tries of a tenant. */
@@ -284,6 +290,17 @@ export class InstanceController {
     await this.settingsInMemory?.refresh()
 
     return saved
+  }
+
+  /**
+   * What the last backup is encrypted to (#1404): whoever runs the instance is
+   * the one who can give the backups another key. Not known where the
+   * application does not show its backups.
+   */
+  @Get('backup')
+  @RequiresOperator()
+  async backup(): Promise<InstanceBackupState> {
+    return { key: await lastBackupKey(this.backups ?? null) }
   }
 
   /**

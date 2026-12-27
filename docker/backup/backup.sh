@@ -639,10 +639,23 @@ if [ -n "${BACKUP_STATUS_PATH:-}" ]; then
 	mkdir -p -m 0755 "$BACKUP_STATUS_PATH"
 	record="${BACKUP_STATUS_PATH}/archives.sha256"
 	encrypted=false
+	# Whether the key is of the kind made to hold against a quantum computer as
+	# well (#1404). The office says so where it is not, since such a key goes
+	# on working and nothing else would ever ask for a new one. age has two of
+	# that kind: its own, and one for a key that lies in a hardware token.
+	post_quantum=null
 
-	if [ -n "${BACKUP_AGE_RECIPIENT:-}" ]; then
+	case "${BACKUP_AGE_RECIPIENT:-}" in
+	'') ;;
+	age1pq1* | age1tagpq1*)
 		encrypted=true
-	fi
+		post_quantum=true
+		;;
+	*)
+		encrypted=true
+		post_quantum=false
+		;;
+	esac
 
 	(
 	flock 9
@@ -662,6 +675,7 @@ if [ -n "${BACKUP_STATUS_PATH:-}" ]; then
   "sha256": "${archive_hash}",
   "bytes": ${archive_bytes},
   "encrypted": ${encrypted},
+  "postQuantum": ${post_quantum},
   "storageFiles": ${storage_files},
   "auditChains": ${chains}
 }

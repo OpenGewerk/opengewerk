@@ -55,7 +55,7 @@ Nicht abgewehrt wird, wer schon Zugang zum Server, zur `.env` oder zu Docker hat
 | Eingeschleuster Code im Browser (XSS) | React maskiert Ausgaben, und die Content-Security-Policy erlaubt nur Skripte und Stile der eigenen Adresse |
 | Anfragen von fremden Seiten (CSRF, Clickjacking) | Prüfung der Herkunft, kein Einbetten in Rahmen |
 | Erratene oder gestohlene Passwörter | Argon2id, mindestens zwölf Zeichen, begrenzte Versuche, zweiter Faktor oder Passkey, eine Geräteliste mit Widerruf |
-| Schwache oder selbst gebaute Verschlüsselung | Veröffentlichte Verfahren aus Node.js, `@node-rs/argon2`, age und Sigstore: AES-256-GCM für gespeicherte Zugangsdaten, SHA-256 für Prüfsummen, Zufall aus dem Betriebssystem |
+| Schwache oder selbst gebaute Verschlüsselung | Veröffentlichte Verfahren aus Node.js, `@node-rs/argon2`, age und Sigstore: AES-256-GCM für gespeicherte Zugangsdaten, SHA-256 für Prüfsummen, Zufall aus dem Betriebssystem. Die Stellen im Einzelnen nennt [Welche Verschlüsselung wo](verschluesselung.md) |
 | Server fragt fremde Adressen ab (SSRF) | Ein Mailserver im eigenen Netz braucht die Freigabe des Betreibers, und der Renderer erreicht kein Netz außer dem zur Anwendung |
 | Überlastung durch große oder viele Anfragen | Grenzen je Pfad am Proxy und in der Anwendung, Grenzen für gleichzeitige Uploads |
 | Bekannte Lücken in fremdem Code | Dependabot meldet sie für Pakete, Abbilder und Actions. Pakete sind über `pnpm-lock.yaml` festgelegt, Abbilder über ihren Digest |

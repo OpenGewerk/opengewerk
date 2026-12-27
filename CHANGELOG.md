@@ -9,6 +9,20 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Hinzugefügt
 
+- Wer seine Sicherungen noch an einen Schlüssel aus einer früheren Fassung schickt, erfährt es jetzt (#1404): im Bereich
+  der Instanz unter „Einstellungen“ mit dem Weg zum neuen Schlüssel, im Büro unter „Einstellungen“, „Sicherung“, und
+  beim Start mit `sh docker/start.sh`. So ein Schlüssel gilt weiter, aber ein künftiger Quantencomputer könnte lesen,
+  was damit verschlüsselt ist. In der Oberfläche steht der Hinweis ab der ersten Sicherung nach dem Update. Der Bereich
+  der Instanz sagt dort auch, wenn die letzte Sicherung unverschlüsselt liegt. Warum: Bisher warnte nur age im Protokoll
+  der Sicherung, auf Englisch, und das liest kaum jemand.
+- Wer die Verschlüsselung der Sicherung einschaltet und danach ein älteres, unverschlüsseltes Archiv prüfen oder
+  zurückspielen will, erfährt jetzt den Weg dahin (#1404): Mit `-e BACKUP_AGE_RECIPIENT=` für den einen Lauf nimmt es die
+  Instanz und vergleicht seine Prüfsumme weiter. Warum: Die Meldung nannte nur `--skip-origin-check`, und das schaltet
+  den Vergleich ab.
+- Die Anleitung sagt, wann die Verbindung zur Instanz auch gegen einen Quantencomputer geschützt ist und wie man es an
+  der eigenen Adresse nachsieht, und eine neue Seite `docs/verschluesselung.md` nennt für jede Stelle das Verfahren
+  (#1405). Mit OpenSSL ab 3.5 einigen sich Browser und Proxy von selbst auf `X25519MLKEM768`; die CI prüft das für
+  beide Vorlagen. Warum: Es hängt an der Fassung des Servers, und darüber stand bisher nirgends etwas.
 - Eine Seite zum [Sicherheitsmodell](docs/sicherheit.md) sagt, was OpenGewerk schützt, vor wem und wo der Schutz aufhört.
   Die README zeigt mehr Abzeichen, darunter die beiden der OpenSSF, und ein Workflow ermittelt deren Scorecard einmal in
   der Woche und bei jedem Merge. Warum: Wer eine Instanz betreiben will, soll vorher nachlesen können, worauf er sich
