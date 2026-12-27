@@ -813,10 +813,12 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   Anmeldung durch, gespeichert wurde der Passkey erst danach, und er meldete weiter an. Jetzt wird nach dem Speichern
   gefragt, ob die Anmeldung noch gilt. Wenn nicht oder wenn die Frage scheitert, geht der Passkey gleich wieder, und
   mit ihm enden die Anmeldungen des Kontos wie beim Löschen eines Passkeys, denn eine davon kann schon mit ihm
-  begonnen haben. Dasselbe gilt für einen Passkey, der sich nicht im Protokoll festhalten oder nicht melden ließ;
-  angemeldet bleibt dann nur das Gerät, das ihn anlegen wollte. Nur wenn der Server genau dazwischen abstürzt oder die
-  Datenbank ausfällt oder überlastet ist, kann etwas davon stehen bleiben: der Passkey unter „Konto“, die Anmeldung
-  unter den angemeldeten Geräten, und beides lässt sich dort beenden.
+  begonnen haben. Wie dort verfällt auch ein offener Link für ein neues Passwort. Dasselbe gilt für einen Passkey, der
+  sich nicht im Protokoll festhalten oder nicht melden ließ; angemeldet bleibt dann nur das Gerät, das ihn anlegen
+  wollte. Nur wenn der Server genau dazwischen abstürzt oder die Datenbank ausfällt oder überlastet ist, kann etwas
+  davon stehen bleiben: der Passkey unter „Konto“, die Anmeldung unter den angemeldeten Geräten, und beides lässt sich
+  dort beenden. Ist er der einzige zweite Faktor des Kontos, geht das nicht aus einer Anmeldung nur mit dem Passwort;
+  dann entfernt ihn ein Zurücksetzen des zweiten Faktors.
 - Ein neues Passwort verwirft eine App für den zweiten Faktor, deren Einrichtung begonnen, aber nie bestätigt wurde
   (#1399). Bisher blieb sie stehen und ließ sich später ohne Passwort bestätigen. Wer gerade dabei war, fängt nach dem
   neuen Passwort noch einmal an; eine bestätigte App bleibt. Wird sie genau dann bestätigt, wenn ein neues Passwort
