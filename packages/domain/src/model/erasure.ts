@@ -234,6 +234,26 @@ export interface ErasureAutomation {
   readonly enabledAt: string
 }
 
+/** What of the rests of deletions a confirmation names, and so may be blacked out. */
+export interface RestsConfirmed {
+  /** The mails in the outbox, with their values in the change log. */
+  readonly mails: boolean
+  /** What the change log tells of records removed by hand. */
+  readonly records: boolean
+}
+
+/** What a confirmation to black out rests covers, or null when it is none. */
+export function restsConfirmed(body: unknown): RestsConfirmed | null {
+  const { mails, records } =
+    typeof body === 'object' && body !== null
+      ? (body as { readonly mails?: unknown; readonly records?: unknown })
+      : {}
+
+  return typeof mails === 'boolean' && typeof records === 'boolean' && (mails || records)
+    ? { mails, records }
+    : null
+}
+
 /** The most records one confirmation deletes. */
 export const mostErasuresAtOnce = 200
 

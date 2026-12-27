@@ -88,7 +88,15 @@ function overview(
   dueNow: unknown[] = due,
   unfinished: unknown[] = [],
 ) {
-  serverSays('GET', '/privacy', { due: dueNow, erasures, automations, requests, leads, unfinished })
+  serverSays('GET', '/privacy', {
+    due: dueNow,
+    held: [],
+    erasures,
+    automations,
+    requests,
+    leads,
+    unfinished,
+  })
 }
 
 function aRequest(
@@ -262,14 +270,21 @@ describe('what is due', () => {
 
 describe('deletions from before that are not finished (#1171)', () => {
   const unfinished = [
-    { id: 'e-1', kind: 'customer', label: 'Privatkunde', erasedAt: '2026-10-01', mails: 2 },
-    { id: 'e-2', kind: 'site', label: 'Objekt', erasedAt: '2026-10-02', mails: 1 },
+    {
+      id: 'e-1',
+      kind: 'customer',
+      label: 'Privatkunde',
+      erasedAt: '2026-10-01',
+      mails: 2,
+      records: 0,
+    },
+    { id: 'e-2', kind: 'site', label: 'Objekt', erasedAt: '2026-10-02', mails: 1, records: 0 },
   ]
 
   it('says so and lets whoever leads black out what is left, after asking', async () => {
     signedInAs('owner')
     overview(true, [], [], [], due, unfinished)
-    serverSays('POST', '/privacy/unfinished-erasures', { emptied: 3 })
+    serverSays('POST', '/privacy/unfinished-erasures/confirmed', { emptied: 3, records: 0 })
     render(inQueries(<PrivacyScreen />))
 
     const user = userEvent.setup()
@@ -292,11 +307,98 @@ describe('deletions from before that are not finished (#1171)', () => {
 
     await waitFor(() => {
       expect(calls.filter((call) => call.method === 'POST').map((call) => call.path)).toEqual([
-        '/privacy/unfinished-erasures',
+        '/privacy/unfinished-erasures/confirmed',
       ])
+    })
+    // Only what the question named goes.
+    expect(calls.find((call) => call.method === 'POST')?.body).toEqual({
+      mails: true,
+      records: false,
     })
     // Done is no warning.
     expect((await screen.findByText('3 Mails geschwärzt.')).getAttribute('role')).toBeNull()
+  })
+
+  it('says what a deletion left in the change log, alone or beside its mails', async () => {
+    signedInAs('owner')
+    overview(true, [], [], [], due, [{ ...unfinished[0], mails: 0, records: 1 }])
+    serverSays('POST', '/privacy/unfinished-erasures/confirmed', { emptied: 1, records: 2 })
+    render(inQueries(<PrivacyScreen />))
+
+    const user = userEvent.setup()
+
+    expect(
+      await screen.findByText(
+        /^1 Löschung von früher ist nicht vollständig: 1 Rest im Änderungsprotokoll nennt noch, wen sie gelöscht hat\./,
+      ),
+    ).toBeTruthy()
+
+    await user.click(screen.getByRole('button', { name: 'Reste schwärzen' }))
+
+    const question = await screen.findByRole('alertdialog')
+
+    // No mail is emptied where there is none.
+    expect(question.textContent).toContain(
+      'Die Reste im Änderungsprotokoll werden in deinem Namen geschwärzt.',
+    )
+    expect(question.textContent).not.toContain('Mail')
+    await user.click(within(question).getByRole('button', { name: 'Jetzt schwärzen' }))
+    expect(
+      await screen.findByText('1 Mail und 2 Reste im Änderungsprotokoll geschwärzt.'),
+    ).toBeTruthy()
+    expect(calls.find((call) => call.method === 'POST')?.body).toEqual({
+      mails: false,
+      records: true,
+    })
+  })
+
+  it('counts each lead deleted by hand, which stand together in one', async () => {
+    signedInAs('owner')
+    overview(true, [], [], [], due, [
+      unfinished[1],
+      { id: null, kind: 'prospect', label: 'Lead', erasedAt: null, mails: 0, records: 3 },
+    ])
+    render(inQueries(<PrivacyScreen />))
+
+    expect(
+      await screen.findByText(
+        /^4 Löschungen von früher sind nicht vollständig: 1 Mail im Postausgang und 3 Reste im Änderungsprotokoll nennen/,
+      ),
+    ).toBeTruthy()
+  })
+
+  it('calls nothing done that a server set back to an earlier version does not do', async () => {
+    signedInAs('owner')
+    overview(true, [], [], [], due, [{ ...unfinished[0], records: 1 }])
+    render(inQueries(<PrivacyScreen />))
+
+    const user = userEvent.setup()
+
+    await user.click(await screen.findByRole('button', { name: 'Reste schwärzen' }))
+    // It knows neither the address, nor the log or files that are held.
+    serverSays('POST', '/privacy/unfinished-erasures/confirmed', { message: 'Cannot POST' }, 404)
+    serverSays('GET', '/privacy', {
+      due: [],
+      erasures: [],
+      automations: [],
+      requests: [],
+      leads: true,
+      unfinished: [{ id: 'e-2', kind: 'site', label: 'Objekt', erasedAt: '2026-10-02', mails: 1 }],
+    })
+    await user.click(
+      within(await screen.findByRole('alertdialog')).getByRole('button', {
+        name: 'Jetzt schwärzen',
+      }),
+    )
+    expect((await screen.findByRole('alert')).textContent).toContain('ließ sich nicht bestätigen')
+    // Nor is it asked at the address where it would empty the mails unasked.
+    expect(calls.filter((call) => call.method === 'POST')).toHaveLength(1)
+    expect(
+      await screen.findByText(
+        /^1 Löschung von früher ist nicht vollständig: 1 Mail im Postausgang nennt/,
+      ),
+    ).toBeTruthy()
+    expect(screen.getByText('Zum Löschen fällig')).toBeTruthy()
   })
 
   it('offers nothing to press to whoever does not lead', async () => {
@@ -309,11 +411,49 @@ describe('deletions from before that are not finished (#1171)', () => {
   })
 })
 
+describe('a file that is due and stays', () => {
+  it('stands under what is due, with why it stays (#1381)', async () => {
+    const why =
+      'Nach dem eingetragenen letzten Tag stehen noch Arbeitszeiten oder Lohnzeilen. Bitte den letzten Tag in der Akte prüfen.'
+
+    signedInAs('owner')
+    serverSays('GET', '/privacy', {
+      due: [],
+      held: [
+        {
+          personId: 'p-1',
+          name: 'Dennis Kraft',
+          detail: 'Akte, Austritt 30.06.2022',
+          reasons: [why],
+        },
+      ],
+      erasures: [],
+      automations: [],
+      requests: [],
+      leads: true,
+      unfinished: [],
+    })
+    render(inQueries(<PrivacyScreen />))
+
+    const entry = (await screen.findByText('Dennis Kraft')).closest('li')
+
+    expect(entry?.textContent).toContain('Akte, Austritt 30.06.2022')
+    expect(entry?.textContent).toContain(why)
+    expect(
+      screen
+        .getAllByRole('heading')
+        .map(({ textContent }) => textContent)
+        .filter((title) => /fällig/i.test(title)),
+    ).toEqual(['Zum Löschen fällig', 'Fällige Akten, die noch bleiben'])
+  })
+})
+
 describe('what is due, for whoever may not see leads', () => {
   it('says who sees it instead of naming anybody', async () => {
     signedInAs('owner')
     serverSays('GET', '/privacy', {
       due: null,
+      held: [],
       erasures: [],
       automations: [],
       requests: null,
