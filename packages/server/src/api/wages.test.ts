@@ -650,6 +650,35 @@ describe('a holiday', () => {
     ])
   })
 
+  it.each([
+    // The job has all of the time that is written down for the business.
+    { until: '18:00', limited: false },
+    // An hour is left there, and the three months begin.
+    { until: '16:00', limited: true },
+  ])(
+    'begin three months at the business only where time is left beside a job, until $until',
+    async ({ until, limited }) => {
+      await call('put', `/payroll/people/${jonas}`, 204, { businessIsFirstWorkplace: false })
+
+      for (let week = 0; week < 14; week += 1) {
+        for (const offset of [0, 1, 2]) {
+          const on = new Date(Date.UTC(2026, 0, 5 + week * 7 + offset)).toISOString().slice(0, 10)
+
+          await recorded('jonas', `${on} 07:00`, `${on} 17:00`, { jobId: null })
+          await recorded('jonas', `${on} 07:00`, `${on} 12:00`)
+          await recorded('jonas', `${on} 12:00`, `${on} ${until}`)
+        }
+      }
+
+      // Nine hours at the business: away, unless its three months are over.
+      await recorded('jonas', '2026-04-10 07:00', '2026-04-10 16:30', { jobId: null })
+
+      const april = (await month('2026-04')).person?.daysAway ?? []
+
+      expect(april.some((each) => each.on === '2026-04-10')).toBe(!limited)
+    },
+  )
+
   it('name the allowance for a day at the business alone, until its three months are over', async () => {
     await call('put', `/payroll/people/${jonas}`, 204, { businessIsFirstWorkplace: false })
     await set('wage.away_day_cents', 2_500)

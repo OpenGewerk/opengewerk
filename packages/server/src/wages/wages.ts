@@ -184,6 +184,25 @@ async function visitsOf(
        and t.started_at < ${until}::date + 8
        and not exists (select 1 from time_entries c
                         where c.tenant_id = t.tenant_id and c.corrects_entry_id = t.id)
+       -- At the business only where time is left there on that day: what overlaps
+       -- it and has begun later takes that time away, as in countedOnce.
+       and (t.job_id is not null or t.ended_at is null or not (
+         tstzmultirange(tstzrange(t.started_at, t.ended_at) * tstzrange(
+           d."on"::date::timestamp at time zone 'Europe/Berlin',
+           (d."on"::date + 1)::timestamp at time zone 'Europe/Berlin'
+         )) <@ coalesce((
+           select range_agg(tstzrange(o.started_at, o.ended_at))
+             from time_entries o
+            where o.tenant_id = t.tenant_id and o.user_id = t.user_id
+              and o.started_at >= t.started_at and o.started_at < t.ended_at
+              and (o.started_at, -extract(epoch from o.ended_at), o.id::text)
+                > (t.started_at, -extract(epoch from t.ended_at), t.id::text)
+              and (o.job_id is not null or o.kind <> 'work') and o.kind <> 'break'
+              and not o.withdrawn and o.deleted_at is null
+              and not exists (select 1 from time_entries c
+                               where c.tenant_id = o.tenant_id and c.corrects_entry_id = o.id)
+         ), '{}'::tstzmultirange)
+       ))
      group by t.user_id, j.site_id, d."on", s.country`)
 
   for (const row of rows) {
