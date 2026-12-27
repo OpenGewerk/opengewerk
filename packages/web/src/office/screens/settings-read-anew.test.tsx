@@ -199,6 +199,10 @@ const forms: Form[] = [
     before: levels,
     label: 'Gebühr Verbraucher',
     typed: '3,00',
+    after: {
+      read: levels.map((level) => ({ ...level, feeConsumerCents: 300 })),
+      shown: '3,00',
+    },
     saved: /^Gespeichert\.$/,
   },
   {
@@ -358,6 +362,7 @@ describe.each([
     before: [parameter('material.markup_basis_points', 2_000)],
     shown: '20',
   },
+  { name: 'the levels of the reminders', before: levels, shown: '0,00' },
   { name: 'the fields of the reports', before: reportFields(2, 'Wetter'), shown: 'Wetter' },
 ])('$name, set back by somebody else while it was saved', ({ name, before, shown }) => {
   it('shows the old value again, and does not call it saved', async () => {
@@ -368,7 +373,7 @@ describe.each([
     }
 
     says('GET', form.path, before)
-    says('PUT', form.path, reportFields(3, form.typed))
+    says('PUT', form.path, form.after?.read ?? {})
     says('POST', form.path, {}, 201)
 
     const person = open(form.Screen)

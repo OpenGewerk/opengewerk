@@ -31,12 +31,17 @@ function followed<Draft extends object>(draft: Draft, before: Draft, now: Draft)
  * since; from that call on it stands, also where a colleague set the old value
  * again. An answer that goes into the cache itself needs no such call.
  *
+ * `sending` is for a form that can be typed in while its save is on the way:
+ * what is read meanwhile waits for the answer. Before that nobody can tell a
+ * field set back to what stood there from one that was never touched.
+ *
  * The last says whether the form shows what was saved here: from that answer
  * on, until something else is typed or read. Beside a value that somebody
  * else has set since, "saved" would be said of theirs.
  */
 export function useFollowingDraft<Draft extends object>(
   stands: Draft,
+  sending = false,
 ): readonly [
   Draft,
   Dispatch<SetStateAction<Draft>>,
@@ -49,7 +54,7 @@ export function useFollowingDraft<Draft extends object>(
   const [base, setBase] = useState(stands)
   const [own, setOwn] = useState(false)
 
-  if (text(read) !== text(stands)) {
+  if (!sending && text(read) !== text(stands)) {
     setRead(stands)
     setBase(stands)
     setOwn(own && text(base) === text(stands))

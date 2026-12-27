@@ -498,6 +498,40 @@ describe('one entry that is read anew (#1365)', () => {
     expect(nameField().value).toBe(before)
   })
 
+  it('keeps what was put back while it was saving, where what was saved is read before the answer', async () => {
+    const { queries } = await mount('/netzbetreiber/g-1')
+
+    await vi.waitFor(() => {
+      expect(nameField().readOnly).toBe(false)
+    })
+
+    const before = nameField().value
+    let answered: () => void = () => undefined
+
+    saving = new Promise((resolve) => {
+      answered = resolve
+    })
+    await userEvent.type(nameField(), ' neu')
+    await userEvent.click(screen.getByRole('button', { name: 'Speichern' }))
+    await userEvent.type(nameField(), '{Backspace>4/}')
+    // Read and drawn, and not only read: the answer comes after that.
+    await act(async () => {
+      await queries.invalidateQueries()
+      await new Promise((resolve) => {
+        setTimeout(resolve, 20)
+      })
+    })
+    expect(since['name']).toBe(`${before} neu`)
+    expect(nameField().value).toBe(before)
+    answered()
+    await vi.waitFor(() => {
+      expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Speichern' }).disabled).toBe(
+        false,
+      )
+    })
+    expect(nameField().value).toBe(before)
+  })
+
   it('shows what was saved, also where an older state came in between and the next one did not', async () => {
     const { queries } = await mount('/netzbetreiber/g-1')
 

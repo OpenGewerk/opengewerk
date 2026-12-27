@@ -14,8 +14,8 @@ interface Program {
 const before: Program = { name: 'Nord', sponsor: 'Bund' }
 
 function opened(stands: Program) {
-  const { result, rerender } = renderHook(({ now }) => useFollowingDraft(now), {
-    initialProps: { now: stands },
+  const { result, rerender } = renderHook(({ now, sending }) => useFollowingDraft(now, sending), {
+    initialProps: { now: stands, sending: false },
   })
 
   return {
@@ -42,8 +42,8 @@ function opened(stands: Program) {
         }
       }
     },
-    readAgain: (now: Program) => {
-      rerender({ now })
+    readAgain: (now: Program, sending = false) => {
+      rerender({ now, sending })
     },
   }
 }
@@ -93,6 +93,23 @@ describe('a draft over a record that is read again', () => {
     expect(form.draft()).toEqual({ name: 'Süd', sponsor: 'Stadt' })
     form.readAgain({ name: 'Süd', sponsor: 'Bund' })
     expect(form.draft()).toEqual({ name: 'Süd', sponsor: 'Stadt' })
+  })
+
+  it('keeps what was set back while the save was on its way, also where its result is read first', () => {
+    const form = opened(before)
+
+    form.type({ name: 'Süd' })
+    form.readAgain(before, true)
+    const answered = form.sent()
+
+    form.type({ name: 'Nord' })
+    form.readAgain({ name: 'Süd', sponsor: 'Land' }, true)
+    expect(form.draft()).toEqual(before)
+    answered({ name: 'Süd', sponsor: 'Bund' })
+    form.readAgain({ name: 'Süd', sponsor: 'Land' })
+    // What a colleague changed beside it is not lost, only later.
+    expect(form.draft()).toEqual({ name: 'Nord', sponsor: 'Land' })
+    expect(form.saved()).toBe(false)
   })
 
   it('shows what a colleague changed after the save, read before its answer was there', () => {

@@ -320,9 +320,9 @@ function GridOperatorForm({
   const { online } = useSyncStatus()
   const navigate = useNavigate()
   const queries = useQueryClient()
-  const [draft, setDraft, kept] = useFollowingDraft(draftOf(entry))
-  const [problems, setProblems] = useState<Readonly<Record<string, string>>>({})
   const [working, setWorking] = useState(false)
+  const [draft, setDraft, kept] = useFollowingDraft(draftOf(entry), working)
+  const [problems, setProblems] = useState<Readonly<Record<string, string>>>({})
   const [trouble, setTrouble] = useState<string | null>(null)
   const [asking, setAsking] = useState(false)
   const editing = entry !== undefined

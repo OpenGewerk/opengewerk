@@ -150,11 +150,22 @@ function LevelsForm({
   const save = useMutation({
     mutationFn: (toSave: readonly Omit<DunningLevel, 'position'>[]) => saveDunningLevels(toSave),
     // The form stays held until the levels are read anew, which draws it again.
-    onSuccess: () => {
+    onSuccess: async () => {
       setTrouble(null)
       setSaved(true)
+      await readAnew(queries, levelsKey)
 
-      return readAnew(queries, levelsKey)
+      const before = levels.map(typedOf)
+
+      // Unless somebody else has set the old ones again meanwhile: they look
+      // as if nothing had been read, and stand here instead of what was saved.
+      if (
+        JSON.stringify(queries.getQueryData(levelsKey)) === JSON.stringify(levels) &&
+        JSON.stringify(typed) !== JSON.stringify(before)
+      ) {
+        setTyped(before)
+        setSaved(false)
+      }
     },
     onError: (error) => {
       setSaved(false)
