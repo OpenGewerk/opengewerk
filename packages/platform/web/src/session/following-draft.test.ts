@@ -155,8 +155,54 @@ describe('a draft over a record that is read again', () => {
     const answered = form.sent()
 
     form.readAgain({ name: 'West', sponsor: 'Bund' })
-    answered({ name: 'Süd', sponsor: 'Bund' })
+    // At once, as the answer went into what is read, where a newer state stayed.
+    answered({ name: 'Süd', sponsor: 'Bund' })()
     expect(form.draft()).toEqual({ name: 'West', sponsor: 'Bund' })
+  })
+
+  it('shows what was saved over a state read before the answer, until the record is read anew', () => {
+    const form = opened(before)
+
+    form.type({ name: 'Süd' })
+    const answered = form.sent()
+
+    // Set by a colleague before the save, and read during it.
+    form.readAgain({ name: 'West', sponsor: 'Land' })
+    const nowRead = answered({ name: 'Süd', sponsor: 'Bund' })
+
+    expect(form.draft()).toEqual({ name: 'Süd', sponsor: 'Bund' })
+    expect(form.saved()).toBe(true)
+    form.readAgain({ name: 'Süd', sponsor: 'Bund' })
+    nowRead()
+    expect(form.draft()).toEqual({ name: 'Süd', sponsor: 'Bund' })
+    expect(form.saved()).toBe(true)
+  })
+
+  it.each([
+    ['read before that', { name: 'West', sponsor: 'Land' }, 'Nord'],
+    // What the save did to the record, whose answer alone was lost.
+    ['the save itself, whose answer was lost', { name: 'Süd', sponsor: 'Bund' }, 'Nord'],
+  ])('keeps what was set back while a save was on its way that failed, over %s', (_, now, name) => {
+    const form = opened(before)
+
+    form.type({ name: 'Süd' })
+    form.readAgain(before, true)
+    form.type({ name: 'Nord' })
+    form.readAgain(now, true)
+    form.readAgain(now)
+    expect(form.draft()).toEqual({ ...now, name })
+    expect(form.saved()).toBe(false)
+  })
+
+  it('follows again what was set back only after a save had failed', () => {
+    const form = opened(before)
+
+    form.type({ name: 'Süd' })
+    form.readAgain(before, true)
+    form.readAgain(before)
+    form.type({ name: 'Nord' })
+    form.readAgain({ name: 'West', sponsor: 'Land' })
+    expect(form.draft()).toEqual({ name: 'West', sponsor: 'Land' })
   })
 
   it('is saved from the answer on, until something else is typed or stands there', () => {
@@ -187,7 +233,7 @@ describe('a draft over a record that is read again', () => {
     const answered = form.sent()
 
     form.readAgain({ name: 'West', sponsor: 'Bund' })
-    answered({ name: 'Süd', sponsor: 'Bund' })
+    answered({ name: 'Süd', sponsor: 'Bund' })()
     expect(form.saved()).toBe(false)
   })
 

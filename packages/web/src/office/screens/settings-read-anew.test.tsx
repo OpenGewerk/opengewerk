@@ -618,6 +618,39 @@ describe.each([
     expect(screen.getByText(form.saved)).toBeTruthy()
   })
 
+  it.each([
+    ['what stood there before', form.before],
+    ['something else', form.theirs],
+  ])('shows %s, and does not call it saved, where that was set after it', async (_, state) => {
+    const answer = Array.isArray(form.ours) ? form.ours[0] : form.ours
+
+    says('GET', '/dunning/levels', levels)
+    says('GET', form.path, form.before)
+    open(form.Screen)
+
+    const before = (await screen.findByRole<HTMLInputElement>('textbox', { name: form.label }))
+      .value
+
+    cleanup()
+    queries.clear()
+
+    const release = await sentWhileOthersSave(answer, 200)
+
+    says('GET', form.path, state)
+    release()
+    await waitFor(() => {
+      expect([box().value, held(box())]).toEqual([
+        state === form.before ? before : form.shown,
+        false,
+      ])
+    })
+
+    // It names the number that was saved, and no field beside it.
+    if (form.name !== 'a number range') {
+      expect(screen.queryByText(form.saved)).toBeNull()
+    }
+  })
+
   // The card of a reminder goes with the page of its document, and what it saves with it.
   it.runIf(form.name !== 'the draft of a reminder')(
     'is held as well for whoever leaves the page and comes back before the answer',
@@ -639,6 +672,36 @@ describe.each([
       })
     },
   )
+})
+
+describe('the draft of a reminder, set to another level', () => {
+  it('is said to be saved, also where the standard words of the level came with it', async () => {
+    const second = {
+      ...reminder,
+      levelPosition: 2,
+      levelName: 'Mahnung',
+      text: 'Bitte jetzt zahlen.',
+    }
+
+    says('GET', '/dunning/levels', [
+      { ...levels[0], position: 1, name: 'Zahlungserinnerung' },
+      { ...levels[0], position: 2, name: 'Mahnung' },
+    ])
+    says('GET', '/dunning/notices/d-7', reminder)
+    says('PATCH', '/dunning/notices/d-7', { id: 'd-7' })
+
+    const person = open(() => <ReminderCard documentId="d-7" editable issued={false} />)
+
+    await screen.findByRole('option', { name: 'Mahnung' })
+    await person.selectOptions(screen.getByLabelText('Stufe'), 'Mahnung')
+    says('GET', '/dunning/notices/d-7', second)
+    await person.click(screen.getByRole('button', { name: 'Speichern' }))
+    await waitFor(() => {
+      expect(screen.getByLabelText<HTMLTextAreaElement>('Text').value).toBe(second.text)
+      expect(held(screen.getByLabelText('Text'))).toBe(false)
+    })
+    expect(screen.getByText('Gespeichert.')).toBeTruthy()
+  })
 })
 
 /** The fields of the reports are a version as a whole, so they are followed as a whole. */

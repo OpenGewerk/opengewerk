@@ -1,5 +1,6 @@
 import {
   defaultSmtpPorts,
+  type InstanceMailServerState,
   type InstanceMailServerView,
   smtpSecurities,
   type SmtpSecurity,
@@ -102,9 +103,9 @@ function saidOfSaving(saved: {
 export function InstanceMailServer() {
   const sentences = useInstanceSentences().settings
   const state = useQuery({ queryKey: mailServerKey, queryFn: instanceMailServer })
-  const [said, say, settled] = useSaidOf<Said>(keyOf(state.data?.server ?? null))
+  const [said, say, settled, rounds] = useSaidOf<Said>(keyOf(state.data?.server ?? null))
   const saving = useIsMutating({ mutationKey: mailServerKey }) > 0
-  const server = useStill(state.data?.server ?? null, saving)
+  const [server, round] = useStill(state.data?.server ?? null, saving, rounds)
 
   return (
     <Panel title="Mailserver der Instanz" roomy>
@@ -141,7 +142,7 @@ export function InstanceMailServer() {
             <UntilRead asked={state}>
               <MailServerForm
                 // A form reads once what it begins with: a server saved, changed or removed is another form.
-                key={keyOf(server)}
+                key={`${keyOf(server)}|${String(round)}`}
                 stored={server}
                 saving={saving}
                 onSaid={say}
@@ -196,7 +197,7 @@ function MailServerForm({
   readonly saving: boolean
   readonly onSaid: (said: Said | null, of?: SaidOf) => void
   /** The change is read. */
-  readonly onSettled: () => void
+  readonly onSettled: (own: boolean) => void
 }) {
   const queries = useQueryClient()
   const [host, setHost] = useState(stored?.host ?? '')
@@ -223,10 +224,14 @@ function MailServerForm({
     }
   }
 
-  // The form stays held until it is there.
-  const refresh = async () => {
+  // The form stays held until it is there. What was saved is not said beside
+  // what somebody else has set since.
+  const refresh = async (saved: InstanceMailServerView | null) => {
     await readAnew(queries, mailServerKey)
-    onSettled()
+
+    const stands = queries.getQueryData<InstanceMailServerState>(mailServerKey)
+
+    onSettled(keyOf(stands?.server ?? null) === keyOf(saved))
   }
 
   const save = useMutation({
@@ -236,7 +241,7 @@ function MailServerForm({
       onSaid(saidOfSaving(saved), 'change')
       setPassword('')
 
-      return refresh()
+      return refresh(saved.server)
     },
     onError: (error) => {
       onSaid({ tone: 'alert', text: saidWhy(error, 'Die Angaben ließen sich nicht speichern.') })
@@ -260,7 +265,7 @@ function MailServerForm({
       setAsking(false)
       onSaid({ tone: 'status', text: 'Der Mailserver ist entfernt, samt Anmeldung.' }, 'change')
 
-      return refresh()
+      return refresh(null)
     },
     onError: (error) => {
       setAsking(false)

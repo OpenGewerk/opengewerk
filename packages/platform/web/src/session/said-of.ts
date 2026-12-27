@@ -16,14 +16,20 @@ export type SaidOf = 'now' | 'change' | 'sent'
  * their values it would be said of those.
  *
  * `settled` says that one's own change is read, also where it changed nothing.
+ * Where what is read is not `own`, as somebody else has saved since, the word
+ * goes. How often that was is part of the key of a form that begins with what
+ * stands: it is drawn anew then, also where somebody else has set back what
+ * stood there before, which looks as if nothing had been read.
  */
 export function useSaidOf<Said>(
   stands: string,
 ): readonly [
   said: Said | null,
   say: (said: Said | null, of?: SaidOf) => void,
-  settled: () => void,
+  settled: (own?: boolean) => void,
+  rounds: number,
 ] {
+  const [rounds, setRounds] = useState(0)
   const [last, setLast] = useState<{
     readonly said: Said
     /** What stood there; null until it is drawn, for whatever stands then. */
@@ -54,10 +60,12 @@ export function useSaidOf<Said>(
             },
       )
     },
-    () => {
+    (own = true) => {
+      setRounds((before) => before + 1)
       setLast((current) =>
-        current?.change === 'awaited' ? { ...current, change: 'read' } : current,
+        !own ? null : current?.change === 'awaited' ? { ...current, change: 'read' } : current,
       )
     },
+    rounds,
   ]
 }

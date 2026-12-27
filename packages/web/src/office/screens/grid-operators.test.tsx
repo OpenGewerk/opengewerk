@@ -429,9 +429,12 @@ describe('one entry that is read anew (#1365)', () => {
     const portal = () => screen.getByLabelText<HTMLInputElement>(/portal/i)
 
     await screen.findByDisplayValue(operators[0]?.name ?? '')
+    await vi.waitFor(() => {
+      expect(portal().readOnly).toBe(false)
+    })
+    await userEvent.type(portal(), '/neu')
     refusedWith = 503
     await act(() => queries.invalidateQueries())
-    await userEvent.type(portal(), '/neu')
 
     const typed = portal().value
 
@@ -615,7 +618,25 @@ describe('one entry that is read anew (#1365)', () => {
     expect(typed.endsWith(' neu')).toBe(true)
     refusedWith = 503
     await act(() => queries.invalidateQueries())
-    expect(await screen.findByText(/ließ sich nicht laden/)).toBeTruthy()
+    expect((await screen.findByText(/ließ sich nicht laden/)).textContent).toContain(
+      'Ändern lässt es sich erst wieder',
+    )
+    expect(nameField().value).toBe(typed)
+    // A save sends every field, and would take back what somebody else changed since.
+    expect(nameField().closest('fieldset[disabled]')).not.toBeNull()
+
+    for (const name of ['Speichern', 'Entfernen']) {
+      expect(screen.getByRole<HTMLButtonElement>('button', { name }).disabled).toBe(true)
+    }
+
+    refusedWith = null
+    await userEvent.click(screen.getByRole('button', { name: 'Noch einmal laden' }))
+    await vi.waitFor(() => {
+      expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Speichern' }).disabled).toBe(
+        false,
+      )
+    })
+    expect(nameField().closest('fieldset[disabled]')).toBeNull()
     expect(nameField().value).toBe(typed)
     act(() => {
       window.dispatchEvent(new Event('offline'))

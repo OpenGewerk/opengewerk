@@ -155,9 +155,11 @@ const groups: readonly Group[] = [
 export function LetterheadScreen() {
   const loaded = useQuery({ queryKey: letterheadKey, queryFn: letterhead })
   const mayWrite = useMay('settings.write')
-  const [said, say, settled] = useSaidOf<Said>(loaded.data === undefined ? '' : keyOf(loaded.data))
+  const [said, say, settled, rounds] = useSaidOf<Said>(
+    loaded.data === undefined ? '' : keyOf(loaded.data),
+  )
   const saving = useIsMutating({ mutationKey: letterheadKey }) > 0
-  const shown = useStill(loaded.data, saving)
+  const [shown, round] = useStill(loaded.data, saving, rounds)
 
   return (
     <SettingsPage
@@ -181,7 +183,7 @@ export function LetterheadScreen() {
             )}
             <LogoSection view={view} mayWrite={mayWrite} />
             <LetterheadForm
-              key={keyOf(shown ?? view)}
+              key={`${keyOf(shown ?? view)}|${String(round)}`}
               view={shown ?? view}
               mayWrite={mayWrite}
               saving={saving}
@@ -210,7 +212,7 @@ function LetterheadForm({
   readonly saving: boolean
   readonly said: Said | null
   readonly say: (said: Said | null, of?: SaidOf) => void
-  readonly settled: () => void
+  readonly settled: (own: boolean) => void
 }) {
   const queries = useQueryClient()
   const [values, setValues] = useState<Record<LetterheadField, string>>(() => {
@@ -233,7 +235,7 @@ function LetterheadForm({
   const save = useMutation({
     mutationKey: letterheadKey,
     mutationFn: () => saveLetterhead(values, businessName),
-    onSuccess: async () => {
+    onSuccess: async (saved) => {
       say({ trouble: null }, 'change')
       // The top bar and the choice of business read the name from the list
       // of memberships, which would otherwise keep the old one for minutes.
@@ -241,7 +243,11 @@ function LetterheadForm({
       // Read, and not taken from the answer: that of a logo saved before it may
       // come later, and says what stood there then.
       await readAnew(queries, letterheadKey)
-      settled()
+
+      // Beside what somebody else has set since, it would be said of theirs.
+      const stands = queries.getQueryData<LetterheadView>(letterheadKey) ?? view
+
+      settled(keyOf(stands) === keyOf(saved))
     },
     onError: (error) => {
       say({ trouble: saidWhy(error, 'Der Briefkopf ließ sich nicht speichern.') })

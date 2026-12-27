@@ -246,13 +246,18 @@ interface RowProps<Key extends string> {
 /** One sequence, drawn anew with what the server keeps, but not in the middle of its own save. */
 function NumberRangeForm<Key extends string>({ range, ...rest }: RowProps<Key>) {
   const saving = useIsMutating({ mutationKey: [...rangesKey, range.key] }) > 0
-  const shown = useStill(range, saving)
+  // Counted, so that it is drawn anew also where somebody else has set it back meanwhile.
+  const [rounds, setRounds] = useState(0)
+  const [shown, round] = useStill(range, saving, rounds)
 
   return (
     <NumberRangeRow
-      key={`${shown.pattern}:${String(shown.nextValue)}`}
+      key={`${shown.pattern}:${String(shown.nextValue)}:${String(round)}`}
       range={shown}
       saving={saving}
+      onRead={() => {
+        setRounds((before) => before + 1)
+      }}
       {...rest}
     />
   )
@@ -263,11 +268,14 @@ function NumberRangeRow<Key extends string>({
   words,
   mayWrite,
   saving,
+  onRead,
   onSaid,
   stacked = false,
 }: RowProps<Key> & {
   /** Whether it is saved, also from a row that is gone. */
   readonly saving: boolean
+  /** What was saved is read. */
+  readonly onRead: () => void
 }) {
   const queries = useQueryClient()
   const [pattern, setPattern] = useState(range.pattern)
@@ -296,10 +304,10 @@ function NumberRangeRow<Key extends string>({
         pattern: pattern.trim(),
         ...(counterMoved ? { nextValue: counter } : {}),
       }),
-    onSuccess: (saved) => {
+    onSuccess: async (saved) => {
       onSaid({ tone: 'status', text: words.saved(range.key, saved.next) })
-
-      return readAnew(queries, rangesKey)
+      await readAnew(queries, rangesKey)
+      onRead()
     },
     onError: (error) => {
       onSaid({ tone: 'alert', text: saidWhy(error, 'Der Nummernkreis ließ sich nicht speichern.') })

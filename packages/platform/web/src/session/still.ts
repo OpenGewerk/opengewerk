@@ -11,13 +11,17 @@ import { useState } from 'react'
  * form, which knows of none, over a state that is not the last one read.
  *
  * `now` has to be the same object as long as it says the same, as what comes
- * from the cache is.
+ * from the cache is. `rounds`, as `useSaidOf` counts them, stands still with it.
  */
-export function useStill<Read>(now: Read, saving: boolean): Read {
-  const [shown, setShown] = useState(now)
+export function useStill<Read>(
+  now: Read,
+  saving: boolean,
+  rounds: number,
+): readonly [Read, number] {
+  const [shown, setShown] = useState<readonly [Read, number]>([now, rounds])
 
-  if (!saving && shown !== now) {
-    setShown(now)
+  if (!saving && (shown[0] !== now || shown[1] !== rounds)) {
+    setShown([now, rounds])
   }
 
   return shown

@@ -170,9 +170,9 @@ export function MailServerSection({
   readonly words: MailServerWords
 }) {
   const stored = useQuery({ queryKey: mailServerKey, queryFn: mailServer })
-  const [said, say, settled] = useSaidOf<Said>(keyOf(stored.data ?? null))
+  const [said, say, settled, rounds] = useSaidOf<Said>(keyOf(stored.data ?? null))
   const saving = useIsMutating({ mutationKey: mailServerKey }) > 0
-  const server = useStill(stored.data ?? null, saving)
+  const [server, round] = useStill(stored.data ?? null, saving, rounds)
 
   return (
     <Panel title="Mailserver" roomy>
@@ -188,7 +188,7 @@ export function MailServerSection({
         >
           {() => (
             <MailServerForm
-              key={keyOf(server)}
+              key={`${keyOf(server)}|${String(round)}`}
               stored={server}
               mayWrite={mayWrite}
               words={words}
@@ -225,7 +225,7 @@ function MailServerForm({
   readonly saving: boolean
   readonly onSaid: (said: Said | null, of?: SaidOf) => void
   /** The change is read. */
-  readonly onSettled: () => void
+  readonly onSettled: (own: boolean) => void
 }) {
   const queries = useQueryClient()
 
@@ -256,10 +256,13 @@ function MailServerForm({
     }
   }
 
-  // The form stays held until it is there, and is drawn anew with it.
-  const refresh = async () => {
+  // The form stays held until it is there, and is drawn anew with it. What was
+  // saved is not said beside what somebody else has set since.
+  const refresh = async (saved: MailServer | null) => {
     await readAnew(queries, mailServerKey, ['mail-status'])
-    onSettled()
+    onSettled(
+      keyOf(queries.getQueryData<MailServer | null>(mailServerKey) ?? null) === keyOf(saved),
+    )
   }
 
   const save = useMutation({
@@ -268,7 +271,7 @@ function MailServerForm({
     onSuccess: (saved) => {
       onSaid(saidOfSaving(saved), 'change')
 
-      return refresh()
+      return refresh(saved.server)
     },
     onError: (error) => {
       onSaid({ tone: 'alert', text: saidWhy(error, 'Die Angaben ließen sich nicht speichern.') })
@@ -303,7 +306,7 @@ function MailServerForm({
         'change',
       )
 
-      return refresh()
+      return refresh(null)
     },
     onError: (error) => {
       setAsking(false)

@@ -24,6 +24,7 @@ import {
 import {
   Empty,
   FromBefore,
+  UntilRead,
   ListCard,
   ListScreen,
   missing,
@@ -34,7 +35,7 @@ import {
 import { useFollowingDraft } from '@opengewerk/platform-web/session'
 import type { ListColumn } from '@opengewerk/platform-web/office'
 import { isNotThere, RequestRefused, useSyncStatus } from '@opengewerk/platform-web/sync'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query'
 import { useNavigate, useParams } from '@tanstack/react-router'
 import { ArrowDown, ArrowUp, Check, Eye, HandCoins, Plus, Trash2 } from 'lucide-react'
 import { useState } from 'react'
@@ -244,9 +245,7 @@ export function FundingProgramScreen() {
     )
   }
 
-  return (
-    <FundingProgramForm key={one.data.id} entry={one.data} notice={<FromBefore asked={one} />} />
-  )
+  return <FundingProgramForm key={one.data.id} entry={one.data} asked={one} />
 }
 
 const sourceOptions = fundingEvidenceSources.map((source) => ({
@@ -256,11 +255,14 @@ const sourceOptions = fundingEvidenceSources.map((source) => ({
 
 function FundingProgramForm({
   entry,
-  notice,
+  asked,
 }: {
   readonly entry: FundingProgramEntry | undefined
-  /** What there is to say about reading it anew. */
-  readonly notice?: ReactNode
+  /**
+   * What it was read with. Held where that failed anew: a save sends every
+   * field, and would take back what somebody else has changed since.
+   */
+  readonly asked?: UseQueryResult
 }) {
   const writes = useMay('funding_program.write')
   const { online } = useSyncStatus()
@@ -272,6 +274,7 @@ function FundingProgramForm({
   const [trouble, setTrouble] = useState<string | null>(null)
   const [asking, setAsking] = useState(false)
   const editing = entry !== undefined
+  const held = asked?.isError === true
 
   const setEvidence = (
     change: (current: readonly FundingEvidence[]) => readonly FundingEvidence[],
@@ -537,14 +540,19 @@ function FundingProgramForm({
                 <>
                   <Button
                     icon={Trash2}
-                    disabled={working || !online}
+                    disabled={working || !online || held}
                     onClick={() => {
                       setAsking(true)
                     }}
                   >
                     Entfernen
                   </Button>
-                  <Button type="submit" tone="primary" icon={Check} disabled={working || !online}>
+                  <Button
+                    type="submit"
+                    tone="primary"
+                    icon={Check}
+                    disabled={working || !online || held}
+                  >
                     {working ? 'Wird gespeichert' : 'Speichern'}
                   </Button>
                 </>
@@ -566,7 +574,7 @@ function FundingProgramForm({
             ) : null
           }
         />
-        {notice}
+        {asked ? <FromBefore asked={asked} locked={writes} /> : null}
 
         {trouble ? (
           <p role="alert" className="text-[13px] font-semibold text-conflict">
@@ -575,7 +583,7 @@ function FundingProgramForm({
         ) : null}
 
         <RecordColumns
-          main={form}
+          main={<UntilRead asked={{ isError: held }}>{form}</UntilRead>}
           side={
             <Panel title="So wird es benutzt">
               <div className="flex flex-col gap-2.5 text-[13px] leading-[1.4] text-ink-muted">
@@ -593,21 +601,25 @@ function FundingProgramForm({
         />
       </form>
 
-      <Confirm
-        open={asking}
-        title={`„${entry?.name ?? ''}“ entfernen?`}
-        confirm="Entfernen"
-        tone="danger"
-        onConfirm={() => {
-          void remove()
-        }}
-        onCancel={() => {
-          setAsking(false)
-        }}
-      >
-        Die Vorlage geht, mit ihren Nachweisen und dem Text der Erklärung. Förderunterlagen, die
-        schon gedruckt sind, bleiben, wie sie sind.
-      </Confirm>
+      {asking ? (
+        <UntilRead asked={{ isError: held }}>
+          <Confirm
+            open
+            title={`„${entry?.name ?? ''}“ entfernen?`}
+            confirm="Entfernen"
+            tone="danger"
+            onConfirm={() => {
+              void remove()
+            }}
+            onCancel={() => {
+              setAsking(false)
+            }}
+          >
+            Die Vorlage geht, mit ihren Nachweisen und dem Text der Erklärung. Förderunterlagen, die
+            schon gedruckt sind, bleiben, wie sie sind.
+          </Confirm>
+        </UntilRead>
+      ) : null}
     </Screen>
   )
 }

@@ -192,6 +192,10 @@ describe('the mail server of the instance among its settings', () => {
 
     await user.clear(from)
     await user.type(from, 'konten@example.de')
+    server.answer('GET', '/instance/mail-server', {
+      sends: true,
+      server: { ...kept, fromAddress: 'konten@example.de' },
+    })
     await user.click(within(card).getByRole('button', { name: 'Speichern' }))
     await confirm(user)
 
@@ -290,7 +294,10 @@ describe('the mail server of the instance among its settings', () => {
       name: 'that the saved one does not answer',
       press: 'Speichern',
       method: 'PUT',
-      answer: { server: kept, check: { outcome: 'refused', reason: 'Er schweigt.' } },
+      answer: {
+        server: { ...kept, port: 2626 },
+        check: { outcome: 'refused', reason: 'Er schweigt.' },
+      },
       status: 200,
       after: { ...kept, port: 2626 },
       says: /^Gespeichert, aber .* Er schweigt\.$/,
@@ -345,6 +352,32 @@ describe('the mail server of the instance among its settings', () => {
     await readsAgain({ ...kept, port: 4000 })
     expect(await screen.findByDisplayValue('4000')).toBeTruthy()
     expect(screen.queryByText(one.says)).toBeNull()
+  })
+
+  it('begins anew, and says nothing of its save, where somebody else has set the old server again', async () => {
+    server.answer('GET', '/instance/mail-server', { sends: true, server: kept })
+    server.answer('PUT', '/instance/mail-server', {
+      server: { ...kept, port: 2626 },
+      check: { outcome: 'ready' },
+    })
+    const user = await settings()
+    const port = within(await form()).getByLabelText<HTMLInputElement>('Port')
+    const before = port.value
+
+    await user.clear(port)
+    await user.type(port, '2626')
+
+    const release = holdAnswer('PUT', '/instance/mail-server')
+
+    await user.click(within(await form()).getByRole('button', { name: 'Speichern' }))
+    await confirm(user)
+    release()
+    await waitFor(() => {
+      expect(sent('PUT', '/instance/mail-server')).toHaveLength(1)
+      expect(portShown()).toBe(before)
+      expect(screen.getByLabelText<HTMLInputElement>('Port').readOnly).toBe(false)
+    })
+    expect(screen.queryByText(/^Gespeichert\. Die Verbindung/)).toBeNull()
   })
 
   it('does not say how a check went of a server that no longer stands there', async () => {

@@ -126,6 +126,7 @@ describe('the letterhead screen for the owner', () => {
 
     const person = userEvent.setup()
     await person.type(await screen.findByLabelText('IBAN'), 'DE89 3704 0044 0532 0130 00')
+    serverSays('GET', '/settings/letterhead', { ...stored, iban: 'DE89 3704 0044 0532 0130 00' })
     await person.click(await screen.findByRole('button', { name: 'Briefkopf speichern' }))
 
     expect(await screen.findByText('Gespeichert.')).toBeTruthy()
@@ -160,6 +161,7 @@ describe('the letterhead screen for the owner', () => {
       calls.filter((call) => call.method === 'GET' && call.path === '/auth/tenants').length
     const before = asked()
 
+    serverSays('GET', '/settings/letterhead', { ...stored, businessName: 'Elektro Nord' })
     await person.click(screen.getByRole('button', { name: 'Briefkopf speichern' }))
     expect(await screen.findByText('Gespeichert.')).toBeTruthy()
 

@@ -20,11 +20,12 @@ function opened(stands: string) {
         })
       }
     },
-    settled: () => {
+    settled: (own?: boolean) => {
       act(() => {
-        result.current[2]()
+        result.current[2](own)
       })
     },
+    rounds: () => result.current[3],
     reads: rerender,
     /** That the change is read comes to be drawn together with what was read. */
     settledWith: (now: string) => {
@@ -66,6 +67,17 @@ describe('what a form said last', () => {
     expect(form.said()).toBe('Gespeichert.')
     form.reads('c')
     expect(form.said()).toBeNull()
+  })
+
+  it('goes where somebody else has saved since, also where that looks as if nothing was read', () => {
+    const form = opened('a')
+
+    form.sent()('Gespeichert.', 'change')
+    expect(form.rounds()).toBe(0)
+    form.settled(false)
+    expect(form.said()).toBeNull()
+    // What begins with what stands is drawn anew by it.
+    expect(form.rounds()).toBe(1)
   })
 
   it('goes with the first change of somebody else after a save that changed nothing', () => {

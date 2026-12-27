@@ -9,6 +9,7 @@ import { date, today } from '@opengewerk/platform-web/format'
 import {
   Empty,
   FromBefore,
+  UntilRead,
   ListCard,
   ListScreen,
   missing,
@@ -20,7 +21,7 @@ import {
 import { useFollowingDraft } from '@opengewerk/platform-web/session'
 import type { ListColumn } from '@opengewerk/platform-web/office'
 import { isNotThere, RequestRefused, useSyncStatus } from '@opengewerk/platform-web/sync'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query'
 import { Link, useNavigate, useParams } from '@tanstack/react-router'
 import { CalendarClock, Check, Trash2, UtilityPole } from 'lucide-react'
 import { useState } from 'react'
@@ -290,24 +291,20 @@ export function GridOperatorScreen() {
     )
   }
 
-  return (
-    <GridOperatorForm
-      key={one.data.id}
-      entry={one.data}
-      named={one.data.named}
-      notice={<FromBefore asked={one} />}
-    />
-  )
+  return <GridOperatorForm key={one.data.id} entry={one.data} named={one.data.named} asked={one} />
 }
 
 function GridOperatorForm({
   entry,
   named = [],
-  notice,
+  asked,
 }: {
   readonly entry: GridOperatorEntry | undefined
-  /** What there is to say about reading it anew. */
-  readonly notice?: ReactNode
+  /**
+   * What it was read with. Held where that failed anew: a save sends every
+   * field, and would take back what somebody else has changed since.
+   */
+  readonly asked?: UseQueryResult
   readonly named?: readonly {
     readonly id: string
     readonly designation: string
@@ -326,6 +323,7 @@ function GridOperatorForm({
   const [trouble, setTrouble] = useState<string | null>(null)
   const [asking, setAsking] = useState(false)
   const editing = entry !== undefined
+  const held = asked?.isError === true
   const state = entry ? registrationState(entry, today()) : 'none'
 
   const set = (field: keyof Draft) => (value: string) => {
@@ -483,14 +481,19 @@ function GridOperatorForm({
                 <>
                   <Button
                     icon={Trash2}
-                    disabled={working || !online}
+                    disabled={working || !online || held}
                     onClick={() => {
                       setAsking(true)
                     }}
                   >
                     Entfernen
                   </Button>
-                  <Button type="submit" tone="primary" icon={Check} disabled={working || !online}>
+                  <Button
+                    type="submit"
+                    tone="primary"
+                    icon={Check}
+                    disabled={working || !online || held}
+                  >
                     {working ? 'Wird gespeichert' : 'Speichern'}
                   </Button>
                 </>
@@ -512,7 +515,7 @@ function GridOperatorForm({
             ) : null
           }
         />
-        {notice}
+        {asked ? <FromBefore asked={asked} locked={writes} /> : null}
 
         {trouble ? (
           <p role="alert" className="text-[13px] font-semibold text-conflict">
@@ -522,7 +525,7 @@ function GridOperatorForm({
 
         {editing ? (
           <RecordColumns
-            main={form}
+            main={<UntilRead asked={{ isError: held }}>{form}</UntilRead>}
             side={
               <Panel title="Anlagen mit diesem Netzbetreiber">
                 <div className="flex flex-col gap-2.5">
@@ -568,21 +571,25 @@ function GridOperatorForm({
         )}
       </form>
 
-      <Confirm
-        open={asking}
-        title={`„${entry?.name ?? ''}“ entfernen?`}
-        confirm="Entfernen"
-        tone="danger"
-        onConfirm={() => {
-          void remove()
-        }}
-        onCancel={() => {
-          setAsking(false)
-        }}
-      >
-        Mit ihm geht die Frist seiner Eintragung im Installateurverzeichnis. Eine Anlage, die ihn
-        nennt, hält ihn fest.
-      </Confirm>
+      {asking ? (
+        <UntilRead asked={{ isError: held }}>
+          <Confirm
+            open
+            title={`„${entry?.name ?? ''}“ entfernen?`}
+            confirm="Entfernen"
+            tone="danger"
+            onConfirm={() => {
+              void remove()
+            }}
+            onCancel={() => {
+              setAsking(false)
+            }}
+          >
+            Mit ihm geht die Frist seiner Eintragung im Installateurverzeichnis. Eine Anlage, die
+            ihn nennt, hält ihn fest.
+          </Confirm>
+        </UntilRead>
+      ) : null}
     </Screen>
   )
 }

@@ -78,8 +78,8 @@ export function ReminderCard({
     queryFn: () => reminderNotice(documentId),
     enabled: mayRead,
   })
-  const shown = useStill(notice.data, busy)
-  const [said, say, settled] = useSaidOf<Said>(`${documentId}|${keyOf(notice.data)}`)
+  const [said, say, settled, rounds] = useSaidOf<Said>(`${documentId}|${keyOf(notice.data)}`)
+  const [shown, round] = useStill(notice.data, busy, rounds)
 
   if (!mayRead) {
     return (
@@ -131,7 +131,7 @@ export function ReminderCard({
         <UntilRead asked={notice}>
           <ReminderForm
             // Drawn anew from what the server answers after a save.
-            key={`${documentId}|${keyOf(shown ?? notice.data)}`}
+            key={`${documentId}|${keyOf(shown ?? notice.data)}|${String(round)}`}
             documentId={documentId}
             notice={shown ?? notice.data}
             busy={busy}
@@ -177,7 +177,7 @@ function ReminderForm({
   readonly setBusy: (busy: boolean) => void
   readonly said: Said | null
   readonly say: (said: Said | null, of?: SaidOf) => void
-  readonly settled: () => void
+  readonly settled: (own: boolean) => void
 }) {
   const queries = useQueryClient()
   const mayReadSettings = useMay('settings.read')
@@ -214,7 +214,16 @@ function ReminderForm({
       })
       say({ problem: null }, 'change')
       await readAnew(queries, noticeKey(documentId))
-      settled()
+
+      const stands = queries.getQueryData<Notice>([...noticeKey(documentId), 'draft']) ?? notice
+
+      // Beside what somebody else has set since, it would be said of theirs. The
+      // standard words of a level go with it, whatever was sent.
+      settled(
+        stands.levelPosition === Number(level) &&
+          stands.payUntil === payUntil &&
+          (changed || stands.text === text),
+      )
     } catch (error) {
       say({
         problem:

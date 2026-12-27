@@ -114,9 +114,9 @@ export function DunningLevelsScreen() {
   const mayWrite = useMay('settings.write')
   // Kept here: the answer to a save draws the form anew, and with it the word
   // that it was saved would go, or why it was not.
-  const [said, say, settled] = useSaidOf<Said>(JSON.stringify(levels.data))
+  const [said, say, settled, rounds] = useSaidOf<Said>(JSON.stringify(levels.data))
   const saving = useIsMutating({ mutationKey: levelsKey }) > 0
-  const shown = useStill(levels.data, saving)
+  const [shown, round] = useStill(levels.data, saving, rounds)
 
   return (
     <SettingsPage active="mahnwesen" title="Mahnwesen" sub="Mahnstufen, Fristen und Gebühren.">
@@ -124,7 +124,7 @@ export function DunningLevelsScreen() {
         {(read) => (
           <LevelsForm
             // Drawn anew from what the server answers after a save.
-            key={JSON.stringify(shown ?? read)}
+            key={`${JSON.stringify(shown ?? read)}|${String(round)}`}
             levels={shown ?? read}
             mayWrite={mayWrite}
             saving={saving}
@@ -176,7 +176,7 @@ function LevelsForm({
   readonly saving: boolean
   readonly said: Said | null
   readonly say: (said: Said | null, of?: SaidOf) => void
-  readonly settled: () => void
+  readonly settled: (own: boolean) => void
 }) {
   const queries = useQueryClient()
   const [typed, setTyped] = useState<readonly Typed[]>(() => levels.map(typedOf))
@@ -189,17 +189,8 @@ function LevelsForm({
       say({ trouble: null }, 'change')
       await readAnew(queries, levelsKey)
 
-      const stands = queries.getQueryData<readonly DunningLevel[]>(levelsKey) ?? levels
-
-      // Nothing draws it again where somebody else has set the old ones again
-      // meanwhile: they look as if nothing had been read.
-      setTyped(stands.map(typedOf))
       // Beside what somebody else has set since, it would be said of theirs.
-      if (isSame(sent, stands)) {
-        settled()
-      } else {
-        say(null)
-      }
+      settled(isSame(sent, queries.getQueryData<readonly DunningLevel[]>(levelsKey) ?? levels))
     },
     onError: (error) => {
       say({ trouble: saidWhy(error, 'Die Mahnstufen ließen sich nicht speichern.') })
