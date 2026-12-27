@@ -399,6 +399,10 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Geändert
 
+- Dependabot hebt die Schritte von `github/codeql-action` jetzt zusammen in einem Pull Request an. Warum: `init` und
+  `analyze` müssen dieselbe Fassung haben, sonst bricht die Analyse ab. In OpenGewerk/.github hatte Dependabot für jeden
+  der beiden Schritte einen eigenen Pull Request geöffnet, und beide blieben rot (OpenGewerk/.github#79,
+  OpenGewerk/.github#80).
 - Die Vorlagen für den Proxy (`docker/proxy/apache.conf`, `docker/proxy/nginx.conf`) lassen Kontoauszüge, E-Rechnungen und
   den Beleg zu einer Eingangsrechnung über 2 MB durch (#1385). Wer seinen Proxy nach einer der Vorlagen eingerichtet hat,
   übernimmt die Änderung von Hand: bei nginx den neuen Block, bei Apache die erste Bedingung. Sonst antwortet er auf
@@ -500,10 +504,29 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   Aktualisierungen kam (opengewerk/opengewerk-haustechnik#680). Warum: So prüft auch OpenGewerk Haustechnik nach jedem
   Release, ob ein Update von der vorigen Fassung über den Updater durchgeht, mit demselben Skript.
 - Das Review der Organisation steht auf `c7d92ce` von OpenGewerk/.github (OpenGewerk/.github#75, OpenGewerk/.github#73). Die Sandbox des Agenten sperrt jetzt auch `~/.config` gegen Schreiben, wo git seine globale Konfiguration sucht, und das Review richtet Node mit `actions/setup-node` 7.2.0 ein. Warum: Bisher schützte nur die angeheftete Fassung von Claude Code `~/.config/git`; jetzt sperrt das Review den ganzen Ordner, unabhängig von der Fassung.
+- Das Review der Organisation steht auf `ad78574` von OpenGewerk/.github (OpenGewerk/.github#83). Die Prüfung der privaten Befunde startet nur noch, wenn sich ihr eigenes leeres Repository anlegen ließ, und ein Befund gilt nur dann als behoben, wenn seine Datei wirklich aus der Basis stammt. Warum: Bisher lief die Prüfung auch ohne dieses Repository weiter, und Hilfsdateien des Reviews zählten als Dateien der Basis.
 - Die Einstellungen von CodeRabbit für dieses Repository stehen jetzt in `.coderabbit.yaml` statt nur im Dashboard: die verknüpften Repositories als Wissensquelle, der Hinweis zur Haustechnik dabei genauer gefasst, alles andere aus den Standards der Organisation. Warum: Das lokale Review mit der CLI vor dem Push las die Einstellungen des Repositorys im Dashboard nicht sicher mit; die Datei lesen am Pull Request und lokal beide.
 
 ### Behoben
 
+- Die Wahl des Betriebs und das Zurücksetzen des zweiten Faktors bleiben nicht mehr halb, wenn die Datenbank mittendrin
+  abbricht (#1377). Scheiterte bei der Wahl der letzte Schritt, arbeitete die Person schon im Betrieb, ohne dass der
+  Beginn im Änderungsprotokoll stand. Jetzt steht beides oder keins, und wer noch einmal wählt, holt beides nach. Ist
+  das Protokoll gerade belegt, bittet die Seite nach einigen Sekunden darum, statt weiter zu warten. Beim Zurücksetzen
+  gehen der zweite Faktor und alle Anmeldungen zusammen mit den Einträgen im Änderungsprotokoll. Scheitert ein Schritt
+  oder ist das Protokoll zu lange belegt, bleibt alles, wie es war, und der nächste Versuch macht alles. Bisher ging der
+  Faktor schon beim ersten, und die Seite bot das Zurücksetzen danach nicht mehr an. Wer einen Passkey löscht, meldet im
+  selben Zug alle anderen Geräte ab.
+  Kommt das Löschen im Änderungsprotokoll eines Betriebs nicht an, holt es der stündliche Lauf über die Sitzungen nach,
+  mit dem Namen dessen, der gelöscht hat. Ohne Namen steht dort nur ein Passkey, zu dem keiner festgehalten wurde, etwa
+  weil ihn noch eine ältere Fassung gelöscht hat. Ebenso schließt der Lauf die Arbeitsabschnitte, die beim Zurücksetzen,
+  beim Löschen oder beim Wechsel des Betriebs offen blieben, mit dem Zeitpunkt und dem Grund von damals. Kann ein
+  Betrieb gerade nicht schreiben, schließt der Lauf die Abschnitte der anderen trotzdem. Eine Einschränkung bleibt:
+  Wechselt jemand den Betrieb genau während der eigenen Sperrung, endet der Abschnitt wie bisher erst mit der Sperrung.
+  Ist ein Passkey gelöscht und nur der Eintrag darüber scheitert, meldet die Seite nicht mehr, er ließe sich nicht
+  löschen.
+  Auf der Baustelle versucht es ein Gerät nach zehn Sekunden selbst noch einmal, wenn der Server bei seiner Anmeldung
+  belegt war, und ein zweiter Tab holt die Sitzung nicht mehr in den Betrieb zurück, den sie verlassen hat.
 - Wer unter „Eingangsrechnungen“ mehrere E-Rechnungen auf einmal aufnimmt und dabei den Betrieb wechselt, nimmt die
   übrigen nicht mehr in den neuen Betrieb auf (#1380). Sie lagen dort sonst für dessen Leute sichtbar, und im richtigen
   Betrieb fehlten sie. Eine veröffentlichte Fassung war nicht betroffen.
@@ -753,6 +776,10 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Sicherheit
 
+- Einen Zugang zu sperren scheitert nicht mehr daran, dass die Person im selben Moment den Betrieb wechselt
+  (GHSA-52qc-7rf5-73q4, #1400). Beide schließen denselben Arbeitsabschnitt und warteten dabei aufeinander, bis die
+  Datenbank einen von beiden abbrach. Traf es die Sperrung, musste das Büro sie wiederholen. Jetzt nehmen alle Wege, die
+  Arbeitsabschnitte schließen, zuerst das Änderungsprotokoll des Betriebs, auch der stündliche Lauf.
 - Das PDF der technischen und organisatorischen Maßnahmen liest die Angaben der Instanz jetzt, bevor es die des Betriebs
   liest (GHSA-3f5j-j523-m729). Bisher brauchte ein Abruf zwei Verbindungen zur Datenbank zugleich, und viele Abrufe im
   selben Moment konnten die Instanz für alle Betriebe aufhalten. Abrufen kann es nur, wer die Einstellungen lesen darf.
