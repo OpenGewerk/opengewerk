@@ -468,7 +468,8 @@ export function createAuthentication({
         },
       }),
     ),
-    // Everything else in that table goes with a signed cookie.
+    // Nothing else in that table is a link: the rest goes with a signed cookie
+    // or is a note of ours (`notes.ts`).
     verification: { storeIdentifier: { default: 'plain', overrides: keptResetLinks } },
     emailAndPassword: {
       enabled: true,

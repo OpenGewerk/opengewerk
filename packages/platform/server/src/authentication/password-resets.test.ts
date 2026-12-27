@@ -384,6 +384,18 @@ describe('an open link to a new password (#1415)', () => {
     await reset(token).expect(400)
   })
 
+  it('works for its hour and not after', async () => {
+    const { userId, token } = await askedFor('petra@nord.example.de')
+    const { rowCount } = await admin.query(
+      `update auth_verifications set expires_at = expires_at - interval '1 hour'
+        where value = $1 and expires_at between now() + interval '59 minutes' and now() + interval '1 hour'`,
+      [userId],
+    )
+
+    expect(rowCount).toBe(1)
+    await reset(token).expect(400)
+  })
+
   it('from before the hash goes on working for the hour it has', async () => {
     const userId = await person('olaf@nord.example.de')
 
