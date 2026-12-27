@@ -2499,17 +2499,17 @@ describe('deleting a customer (#845)', () => {
 
     // Nor are they emptied by whoever confirmed only what the change log tells.
     const others = await http()
-      .post('/privacy/unfinished-erasures')
+      .post('/privacy/unfinished-erasures/confirmed')
       .set('x-test-identity', owner)
       .send({ mails: false, records: true })
       .expect(201)
 
     expect(others.body).toEqual({ emptied: 0, records: 0 })
 
+    // A page opened before the update empties them at the address it knows.
     const done = await http()
       .post('/privacy/unfinished-erasures')
       .set('x-test-identity', owner)
-      .send({ mails: true, records: true })
       .expect(201)
 
     expect(done.body).toEqual({ emptied: 9, records: 0 })
@@ -2543,7 +2543,7 @@ describe('deleting a customer (#845)', () => {
     expect(
       (
         await http()
-          .post('/privacy/unfinished-erasures')
+          .post('/privacy/unfinished-erasures/confirmed')
           .set('x-test-identity', owner)
           .send({ mails: true, records: true })
           .expect(201)
@@ -2619,7 +2619,7 @@ describe('deleting a customer (#845)', () => {
     expect(await logged(family)).toBeGreaterThan(0)
 
     const done = await http()
-      .post('/privacy/unfinished-erasures')
+      .post('/privacy/unfinished-erasures/confirmed')
       .set('x-test-identity', owner)
       .send({ mails: true, records: true })
       .expect(201)

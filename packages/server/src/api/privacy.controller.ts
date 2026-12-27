@@ -32,6 +32,7 @@ import {
   isAllowed,
   missingPermission,
   restsConfirmed,
+  type RestsConfirmed,
 } from '@opengewerk/domain'
 import { Database } from '@opengewerk/platform-server'
 import { and, eq, isNull, sql } from 'drizzle-orm'
@@ -156,11 +157,12 @@ export class PrivacyController {
    * in the name of whoever asks: done by somebody who no longer leads, they
    * wait for somebody who does, as blacking out is for whoever leads and the
    * log names who did. Only what the confirmation named, as it cannot be taken
-   * back: the other kind may have come up since, or the page not know it.
+   * back: the other kind may have come up since. At an address of its own, as
+   * a server set back to the version before would not read what it names.
    */
-  @Post('unfinished-erasures')
+  @Post('unfinished-erasures/confirmed')
   @RequiresPermission('settings.read')
-  finishUnfinished(
+  finishConfirmed(
     @CurrentIdentity() identity: RequestIdentity,
     @Body() body: unknown,
   ): Promise<{ readonly emptied: number; readonly records: number }> {
@@ -170,6 +172,22 @@ export class PrivacyController {
       throw new BadRequestException('Was geschwärzt werden soll, ist nicht angegeben.')
     }
 
+    return this.finish(identity, confirmed)
+  }
+
+  /** The same from a page opened before the update: its question named the mails alone. */
+  @Post('unfinished-erasures')
+  @RequiresPermission('settings.read')
+  finishMails(
+    @CurrentIdentity() identity: RequestIdentity,
+  ): Promise<{ readonly emptied: number; readonly records: number }> {
+    return this.finish(identity, { mails: true, records: false })
+  }
+
+  private finish(
+    identity: RequestIdentity,
+    confirmed: RestsConfirmed,
+  ): Promise<{ readonly emptied: number; readonly records: number }> {
     const erasing = { tenantId: identity.tenantId, userId: identity.userId, reason: erasureReason }
 
     return this.database.forTenant(erasing, async (tx) => {

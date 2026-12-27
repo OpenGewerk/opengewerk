@@ -566,7 +566,7 @@ describe('a lead deleted by hand', () => {
     expect([await logged('Frieda Amsel'), await logged('frieda@amsel')]).toEqual([0, 2])
     expect(await unfinished()).toEqual([expect.objectContaining({ kind: 'prospect', records: 1 })])
     await http()
-      .post('/privacy/unfinished-erasures')
+      .post('/privacy/unfinished-erasures/confirmed')
       .set('x-test-identity', owner)
       .send({ mails: true, records: true })
       .expect(201)
@@ -575,11 +575,8 @@ describe('a lead deleted by hand', () => {
   })
 
   it('is not blacked out by a confirmation that did not name the change log', async () => {
-    const confirm = (body?: object) => {
-      const asked = http().post('/privacy/unfinished-erasures').set('x-test-identity', owner)
-
-      return body === undefined ? asked : asked.send(body)
-    }
+    const confirm = (body: object) =>
+      http().post('/privacy/unfinished-erasures/confirmed').set('x-test-identity', owner).send(body)
 
     await confirm({ mails: true, records: true }).expect(201)
     await http()
@@ -587,8 +584,13 @@ describe('a lead deleted by hand', () => {
       .set('x-test-identity', office)
       .expect(200)
 
-    // A page opened before the update sends nothing, and named only the mails.
-    expect((await confirm().expect(201)).body).toEqual({ emptied: 0, records: 0 })
+    // A page opened before the update asks at the address it knows, and named only the mails.
+    const before = await http()
+      .post('/privacy/unfinished-erasures')
+      .set('x-test-identity', owner)
+      .expect(201)
+
+    expect(before.body).toEqual({ emptied: 0, records: 0 })
     expect((await confirm({ mails: true, records: false }).expect(201)).body).toEqual({
       emptied: 0,
       records: 0,
@@ -605,7 +607,7 @@ describe('a lead deleted by hand', () => {
 
   it('is left in the change log until whoever leads blacks it out', async () => {
     await http()
-      .post('/privacy/unfinished-erasures')
+      .post('/privacy/unfinished-erasures/confirmed')
       .set('x-test-identity', owner)
       .send({ mails: true, records: true })
       .expect(201)
@@ -621,9 +623,14 @@ describe('a lead deleted by hand', () => {
     ])
     expect(await logged('perling')).toBeGreaterThan(0)
     await http().post('/privacy/unfinished-erasures').set('x-test-identity', office).expect(403)
+    await http()
+      .post('/privacy/unfinished-erasures/confirmed')
+      .set('x-test-identity', office)
+      .send({ mails: true, records: true })
+      .expect(403)
 
     const done = await http()
-      .post('/privacy/unfinished-erasures')
+      .post('/privacy/unfinished-erasures/confirmed')
       .set('x-test-identity', owner)
       .send({ mails: true, records: true })
       .expect(201)
