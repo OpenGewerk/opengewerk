@@ -1,6 +1,6 @@
 import { vi } from 'vitest'
 
-/** Holds back the answer to one call from now on, until what this returns is called. */
+/** Holds back every answer to this call from now on, until what this returns is called. */
 export function holdAnswer(method: string, path: string): () => void {
   const answers = globalThis.fetch
   let release: () => void = () => undefined

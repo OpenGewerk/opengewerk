@@ -123,6 +123,16 @@ describe('a draft over a record that is read again', () => {
     expect(form.saved()).toBe(false)
   })
 
+  it('goes on following a field once a colleague has set just what was typed in it', () => {
+    const form = opened(before)
+
+    form.type({ name: 'Süd' })
+    form.readAgain({ name: 'Süd', sponsor: 'Bund' })
+    expect(form.draft().name).toBe('Süd')
+    form.readAgain({ name: 'West', sponsor: 'Bund' })
+    expect(form.draft().name).toBe('West')
+  })
+
   it('shows the old value where a colleague has set it again after the save that was waited for', () => {
     const form = opened(before)
 

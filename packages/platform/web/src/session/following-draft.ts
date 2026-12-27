@@ -23,7 +23,8 @@ function followed<Draft extends object>(draft: Draft, before: Draft, now: Draft)
 /**
  * The draft of a form over a record that is read again while the form is open:
  * a field nobody touched here shows what stands there by now, and what was
- * typed stays. `stands` is the draft as the record gives it, and may be a new
+ * typed stays. Has somebody else set just that, the field says nothing of its
+ * own any more, and goes on following. `stands` is the draft as the record gives it, and may be a new
  * object each time.
  *
  * `kept` is for the answer to a save: from the draft that was sent to what the
