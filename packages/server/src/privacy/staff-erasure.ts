@@ -269,10 +269,10 @@ async function keepsAYear(tx: TenantTransaction, personId: string): Promise<bool
  * an entry of its own and with supplements in the month after, and overtime is
  * paid out after somebody left: none of it speaks against the day. Nothing
  * tells the rest of a shift from other work on that next day, so that a last
- * day entered a single day too early is not found. A line of the payroll that
- * names its day counts by it. One that sums up a month says nothing of its
- * days, and of the month that begins right after the last day it speaks against
- * that one with more hours than the next day has.
+ * day entered a single day too early is not found; what goes on beyond the next
+ * day is. A line of the payroll that names its day counts by it. One that sums
+ * up a month says nothing of its days, and of the month that begins right after
+ * the last day it speaks against that one with more hours than the next day has.
  */
 async function workedAfterLeaving(
   tx: TenantTransaction,
@@ -282,12 +282,13 @@ async function workedAfterLeaving(
     return new Set()
   }
 
+  const beyond = sql`(p.left_on + 2)::timestamp at time zone 'Europe/Berlin'`
   const { rows } = await tx.execute<{ id: string }>(sql`
     select p.id from people p
      where p.id = any(${uuids(personIds)})
        and (exists (select 1 from time_entries t
                      where t.tenant_id = p.tenant_id and t.user_id = p.user_id and not t.withdrawn
-                       and t.started_at >= (p.left_on + 2)::timestamp at time zone 'Europe/Berlin'
+                       and (t.started_at >= ${beyond} or t.ended_at > ${beyond})
                        and not exists (select 1 from time_entries c
                                         where c.tenant_id = t.tenant_id and c.corrects_entry_id = t.id))
          or exists (select 1 from payroll_lines l

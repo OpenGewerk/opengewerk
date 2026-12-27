@@ -2373,6 +2373,15 @@ describe('what of the staff is due (#846)', () => {
     await worked(`${String(left)}-07-02 07:00+02`, `${String(left)}-07-02 15:00+02`, later)
     expect(await offered()).toBe(true)
 
+    // A shift that begins on the next day speaks against the last one where it goes beyond it.
+    await worked(`${String(left)}-07-01 16:00+02`, `${String(left)}-07-02 00:00+02`)
+    expect(await offered()).toBe(true)
+    const night = await worked(`${String(left)}-07-01 23:00+02`, `${String(left)}-07-02 07:00+02`)
+
+    expect(await offered()).toBe(false)
+    await worked(`${String(left)}-07-01 23:00+02`, `${String(left)}-07-02 07:00+02`, night)
+    expect(await offered()).toBe(true)
+
     // A month that went to the payroll, until its hours are taken back in a later one.
     await paid(`${String(left)}-09-01`, 'work', 480)
     expect(await offered()).toBe(false)
