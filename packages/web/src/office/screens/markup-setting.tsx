@@ -16,6 +16,7 @@ import { Check } from 'lucide-react'
 import { useState } from 'react'
 
 import { useMay } from '../../app/queries.js'
+import { useToday } from '../../app/today.js'
 import {
   latestPeriod,
   overSeen,
@@ -105,7 +106,7 @@ function MarkupSection({
   })
   const [trouble, setTrouble] = useState<string | null>(null)
 
-  const from = proposedFrom(periods, today() as IsoDate)
+  const from = proposedFrom(periods, useToday())
   const read = basisPointsFrom(typed)
   const problem = typed.trim() === '' || 'basisPoints' in read ? null : read.problem
   const unchanged = 'basisPoints' in read && read.basisPoints === standing?.value
@@ -240,7 +241,7 @@ function MetalSection({
 
   const standing = latestPeriod(periods)
   const on = standing?.value === 1
-  const from = proposedFrom(periods, today() as IsoDate)
+  const from = proposedFrom(periods, useToday())
 
   const change = useMutation({
     mutationFn: setParameter,

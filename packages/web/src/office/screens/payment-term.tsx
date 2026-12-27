@@ -21,6 +21,7 @@ import { Check } from 'lucide-react'
 import { useState } from 'react'
 
 import { useMay } from '../../app/queries.js'
+import { useToday } from '../../app/today.js'
 import {
   latestPeriod,
   overSeen,
@@ -114,7 +115,7 @@ function PaymentTermSection({
   const [{ typed }, setDraft, kept, saved] = useFollowingDraft({ typed: String(current) })
   const [trouble, setTrouble] = useState<string | null>(null)
 
-  const from = proposedFrom(periods, today() as IsoDate)
+  const from = proposedFrom(periods, useToday())
   const read = daysFrom(typed)
   const problem = 'problem' in read ? read.problem : null
   const unchanged = 'days' in read && read.days === current

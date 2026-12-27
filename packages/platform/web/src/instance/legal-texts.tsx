@@ -93,7 +93,10 @@ function LegalText({
     onSuccess: async (answer) => {
       // Asked before the save, a reading still on its way would bring the old text back.
       await queries.cancelQueries({ queryKey: ['instance-legal-texts'] })
-      queries.setQueryData(['instance-legal-texts'], answer)
+      // Only this text: the answer to the other one may have come first and says more of it.
+      queries.setQueryData<InstanceLegalTextsView>(['instance-legal-texts'], (stood) =>
+        stood === undefined ? answer : { ...stood, [kind]: answer[kind] },
+      )
       // The foot of the sign in in this browser reads the texts anew.
       void queries.invalidateQueries({ queryKey: legalTextsQuery.queryKey })
     },

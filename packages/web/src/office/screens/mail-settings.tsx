@@ -17,6 +17,7 @@ import { Link } from '@tanstack/react-router'
 import { useState } from 'react'
 
 import { useMay } from '../../app/queries.js'
+import { useToday } from '../../app/today.js'
 import {
   latestPeriod,
   overSeen,
@@ -189,7 +190,7 @@ function SignedSection({
 
   const standing = latestPeriod(periods)
   const on = standing?.value === 1
-  const from = proposedFrom(periods, today() as IsoDate)
+  const from = proposedFrom(periods, useToday())
 
   const change = useMutation({
     mutationFn: setParameter,

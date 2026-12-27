@@ -145,6 +145,47 @@ describe('the legal texts of the instance', () => {
     ])
   })
 
+  it('keep the other text as its own save left it, where the answers come the wrong way round', async () => {
+    const answered: ((body: unknown) => void)[] = []
+    const heardBy = globalThis.fetch
+
+    server.answer('GET', '/instance/legal-texts', kept)
+    vi.stubGlobal('fetch', (path: string, init?: RequestInit) =>
+      init?.method === 'PUT'
+        ? new Promise<Response>((resolve) => {
+            answered.push((body) => {
+              resolve(
+                new Response(JSON.stringify(body), {
+                  headers: { 'Content-Type': 'application/json' },
+                }),
+              )
+            })
+          })
+        : heardBy(path, init),
+    )
+    await area('/instanz/rechtstexte')
+
+    const user = userEvent.setup()
+
+    for (const label of ['Impressum', 'Datenschutzhinweise']) {
+      const panel = await panelOf(label)
+
+      await user.type(fieldOf(label), ' neu')
+      await user.click(within(panel).getByRole('button', { name: 'Speichern' }))
+    }
+
+    const imprint = { ...kept.imprint, text: `${kept.imprint.text ?? ''} neu` }
+
+    // The second one knows both, the first only its own.
+    answered[1]?.({ imprint, privacy: { ...kept.privacy, text: 'neu' } })
+    expect(
+      await within(await panelOf('Datenschutzhinweise')).findByText('Gespeichert.'),
+    ).toBeTruthy()
+    answered[0]?.({ imprint, privacy: kept.privacy })
+    expect(await within(await panelOf('Impressum')).findByText('Gespeichert.')).toBeTruthy()
+    expect(fieldOf('Datenschutzhinweise').value).toBe('neu')
+  })
+
   it('take a text off when it is emptied, by sending it empty', async () => {
     server.answer('GET', '/instance/legal-texts', kept)
     server.answer('PUT', '/instance/legal-texts', {

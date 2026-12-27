@@ -78,6 +78,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers()
   vi.unstubAllGlobals()
+  vi.restoreAllMocks()
 })
 
 const levels = [
@@ -431,6 +432,30 @@ describe('the fields of the reports, saved by somebody else meanwhile', () => {
     await next(3, 'Anfahrt')
     expect(label().value).toBe('Wetter am Morgen')
   })
+
+  it('leave the options of a choice as well, where only its name is typed', async () => {
+    const withOptions = (version: number, options: readonly string[]) => ({
+      definition: reportDefinition(version, [
+        {
+          kind: 'choice',
+          key: 'field_1',
+          label: 'Wetter',
+          options: options.map((label) => ({ value: label.toLowerCase(), label })),
+        },
+      ]),
+    })
+
+    says('GET', path, withOptions(2, ['trocken', 'Regen']))
+
+    const person = open(ReportFieldsScreen)
+
+    await person.type(await screen.findByLabelText('Beschriftung'), ' am Morgen')
+    says('GET', path, withOptions(3, ['Sonne', 'Schnee']))
+    await act(() => queries.invalidateQueries())
+    await screen.findByRole('heading', { name: 'Fassung 3' })
+    expect(label().value).toBe('Wetter am Morgen')
+    expect(screen.getByLabelText<HTMLTextAreaElement>('Möglichkeiten').value).toBe('trocken\nRegen')
+  })
 })
 
 /** The day of saving counts, not the one the page was opened on (#1378). */
@@ -467,6 +492,47 @@ describe('a page of the settings left open over midnight', () => {
     midnight()
     await person.click(buttonOf(form))
     expect(await sentFrom()).toBe('2026-09-23')
+  })
+
+  it.each([
+    [PaymentTermScreen, 'Vorgabe für jeden Beleg'],
+    [MarkupSettingScreen, 'Aufschlag auf Material'],
+    [MarkupSettingScreen, 'Metallzuschlag'],
+    [MailSettingsScreen, 'Regiebericht nach der Unterschrift'],
+  ] as const)('says the new day by itself (%#)', async (Screen, title) => {
+    const clocks: (() => void)[] = []
+    const { setInterval: started } = globalThis
+
+    vi.spyOn(globalThis, 'setInterval').mockImplementation(((tick: () => void, every?: number) => {
+      if (every === 30_000) {
+        clocks.push(tick)
+      }
+
+      return started(tick, every)
+    }) as typeof setInterval)
+    await opened(Screen)
+
+    // The page may be called as its section, and stands there before it.
+    const section = await waitFor(() => {
+      const [found] = screen
+        .getAllByRole('heading', { name: new RegExp(title) })
+        .flatMap((heading) => heading.closest('section') ?? [])
+
+      if (found === undefined) {
+        throw new Error(`There is no section ${title}.`)
+      }
+
+      return within(found)
+    })
+
+    expect(await section.findByText(/^Gilt ab dem 22\.09\.2026/)).toBeTruthy()
+    midnight()
+    act(() => {
+      clocks.forEach((tick) => {
+        tick()
+      })
+    })
+    expect(section.getByText(/^Gilt ab dem 23\.09\.2026/)).toBeTruthy()
   })
 
   it.each([
