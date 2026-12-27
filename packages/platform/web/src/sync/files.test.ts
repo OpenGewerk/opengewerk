@@ -1933,4 +1933,44 @@ describe('a photo and its record that waited for nobody', () => {
     expect(server.all('parcels').map((parcel) => parcel['sha256'])).toEqual([sha256])
     expect(client.status().pending).toBe(0)
   })
+
+  it('stays when let go of while a change of somebody still names it (opengewerk#1388)', async () => {
+    const sha256 = hashOf(photo)
+    const naming = (id: string): Operation => ({
+      deviceId: 'phone',
+      id: id as OperationId,
+      entity: 'parcels',
+      recordId: `parcel-${id}`,
+      kind: 'create',
+      baseVersion: null,
+      recordedAt: new Date('2026-10-12T08:14:00Z'),
+      patches: [{ field: 'sha256', from: null, to: sha256 }],
+    })
+    const dropped = async (annas: boolean) => {
+      const name = `files${String((counter += 1))}`
+      const before = await openLocalStore(name)
+
+      await before.keepFile({ sha256, bytes: photo, mediaType: 'image/jpeg' }, true)
+      await before.queue(naming('nobodys'))
+      before.close()
+
+      const store = await openLocalStore(name, 'anna')
+
+      if (annas) {
+        await store.queue(naming('annas'))
+      }
+
+      await store.dropUnowned(['nobodys' as OperationId], [sha256])
+      expect(await store.readUnowned()).toEqual({ operations: [], files: [] })
+
+      const kept = await store.readFile(sha256)
+
+      store.close()
+
+      return kept !== null
+    }
+
+    expect(await dropped(true)).toBe(true)
+    expect(await dropped(false)).toBe(false)
+  })
 })

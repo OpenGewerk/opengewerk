@@ -636,8 +636,9 @@ interface UploadRow {
   /**
    * Who else on this device has the same file waiting. The list has one row
    * for each file, and each of them sends it in a session of their own: the
-   * server lets only who stored a file name it. A build of before reads the
-   * first person alone, and the next one comes up once that one is done.
+   * server lets only who stored a file name it. A tab with a build of before
+   * knows the first person alone and takes the whole row off once that one is
+   * done; `sendAgain` puts it back for the change that names the file.
    */
   readonly others?: readonly string[]
 }
@@ -1917,7 +1918,8 @@ export async function openLocalStore(
       const transaction = await held([outboxStore, uploadStore, fileStore], 'readwrite')
       const outbox = transaction.objectStore(outboxStore)
       const uploads = transaction.objectStore(uploadStore)
-      const [queued, waiting] = await Promise.all([
+      const [all, queued, waiting] = await Promise.all([
+        promised<unknown[]>(outbox.getAll()),
         Promise.all(operations.map((id) => promised<unknown>(outbox.get(id)))),
         Promise.all(files.map((sha256) => promised<UploadRow | undefined>(uploads.get(sha256)))),
       ])
@@ -1930,10 +1932,24 @@ export async function openLocalStore(
         }
       })
 
+      // The bytes stay where a change that stays names them: it sends the file
+      // itself, sent once already or not (opengewerk#1388).
+      const dropped = new Set<string>(operations)
+      const named = new Set(
+        filesNamedIn(
+          all
+            .filter((row) => !nobodys(row) || !dropped.has((row as { id: string }).id))
+            .map(fromStored),
+        ),
+      )
+
       for (const row of waiting) {
         if (row !== undefined && nobodys(row)) {
           uploads.delete(row.sha256)
-          transaction.objectStore(fileStore).delete(row.sha256)
+
+          if (!named.has(row.sha256)) {
+            transaction.objectStore(fileStore).delete(row.sha256)
+          }
         }
       }
 
