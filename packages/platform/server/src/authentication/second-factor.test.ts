@@ -667,7 +667,7 @@ describe('work that cannot be closed when the app is set up', () => {
   /** Each stretch of work of the account that ended: why, by whom, and whether between the two times. */
   async function endedBy(userId: string, before: string, done: string): Promise<unknown[]> {
     const { rows } = await admin.query(
-      `select a.reason, a.user_id as by, t.ended_at between $2 and $3 as "whenItEnded"
+      `select a.reason, a.user_id as by, t.ended_at between date_trunc('milliseconds', $2::timestamptz) and $3 as "whenItEnded"
          from tenant_sessions t
          join audit_entries a
            on a.table_name = 'tenant_sessions' and a.record_id = t.id and a.field = 'ended_at'
