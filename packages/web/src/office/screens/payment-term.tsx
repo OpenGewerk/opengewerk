@@ -120,7 +120,11 @@ function PaymentTermSection({
   const unchanged = 'days' in read && read.days === current
 
   const save = useMutation({
-    mutationFn: setParameter,
+    // Kept at once, so that it is said to be saved also where reading it anew fails.
+    mutationFn: async (change: Parameters<typeof setParameter>[0]) => {
+      await setParameter(change)
+      kept({ typed }, { typed: String(change.value) })
+    },
     onSuccess: () => {
       setTrouble(null)
 
@@ -172,7 +176,6 @@ function PaymentTermSection({
                     value: days,
                     note: null,
                   }),
-                  { onSuccess: () => kept({ typed }, { typed: String(days) }) },
                 )
               }
             }}

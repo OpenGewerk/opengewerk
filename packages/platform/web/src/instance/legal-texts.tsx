@@ -90,7 +90,9 @@ function LegalText({
   const changed = text.trim() !== (view.text ?? '')
   const save = useMutation({
     mutationFn: saveInstanceLegalTexts,
-    onSuccess: (answer) => {
+    onSuccess: async (answer) => {
+      // Asked before the save, a reading still on its way would bring the old text back.
+      await queries.cancelQueries({ queryKey: ['instance-legal-texts'] })
       queries.setQueryData(['instance-legal-texts'], answer)
       // The foot of the sign in in this browser reads the texts anew.
       void queries.invalidateQueries({ queryKey: legalTextsQuery.queryKey })

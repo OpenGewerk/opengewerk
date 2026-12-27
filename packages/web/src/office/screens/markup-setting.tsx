@@ -111,7 +111,11 @@ function MarkupSection({
   const unchanged = 'basisPoints' in read && read.basisPoints === standing?.value
 
   const save = useMutation({
-    mutationFn: setParameter,
+    // Kept at once, so that it is said to be saved also where reading it anew fails.
+    mutationFn: async (change: Parameters<typeof setParameter>[0]) => {
+      await setParameter(change)
+      kept({ typed }, { typed: asTyped(change.value) })
+    },
     onSuccess: () => {
       setTrouble(null)
 
@@ -164,7 +168,6 @@ function MarkupSection({
                     value: basisPoints,
                     note: null,
                   }),
-                  { onSuccess: () => kept({ typed }, { typed: asTyped(basisPoints) }) },
                 )
               }
             }}

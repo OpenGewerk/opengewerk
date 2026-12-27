@@ -328,6 +328,8 @@ describe.each(forms)('$name', (form) => {
       expect(fieldOf(form)?.value).toBe(form.typed)
       expect([held(fieldOf(form)), held(buttonOf(form))]).toEqual([true, true])
       expect(written()).toBe(saved ? 1 : 0)
+      // What was saved is said to be, also while the new state is missing.
+      expect(partOf(form).queryByText(form.saved) !== null).toBe(saved)
 
       const after = saved ? form.after : undefined
 

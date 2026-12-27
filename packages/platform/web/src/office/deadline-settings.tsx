@@ -181,7 +181,12 @@ function KindCard<Kind extends DeadlineKindView>({
       : { leadDays, intervalMonths: interval, responsibleUserId, reminder: reminderSet }
 
   const save = useMutation({
-    mutationFn: () => setDeadlineSetting(kind.key, change),
+    // Kept at once, so that it is said to be saved also where reading it anew fails.
+    mutationFn: async () => {
+      const answer = await setDeadlineSetting(kind.key, change)
+
+      kept(draft, draftOf(answer.setting))
+    },
     onSuccess: () => {
       setTrouble(null)
       void queries.invalidateQueries({ queryKey: ['deadlines'] })
@@ -287,11 +292,7 @@ function KindCard<Kind extends DeadlineKindView>({
               icon={Check}
               disabled={unchanged || problem !== null || save.isPending}
               onClick={() => {
-                save.mutate(undefined, {
-                  onSuccess: (answer) => {
-                    kept(draft, draftOf(answer.setting))
-                  },
-                })
+                save.mutate()
               }}
             >
               Speichern

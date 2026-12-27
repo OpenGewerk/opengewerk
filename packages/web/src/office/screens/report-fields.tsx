@@ -170,10 +170,15 @@ function FieldsSection({
   const [problem] = reportFieldsProblems(wanted)
 
   const save = useMutation({
-    mutationFn: () => saveReportFields(wanted),
-    onSuccess: ({ version }) => {
+    // Kept at once, so that it is said to be saved also where reading it anew fails.
+    mutationFn: async () => {
+      const definition = await saveReportFields(wanted)
+
+      setWritten(definition.version)
+      kept(draft, { typed: typedOf(definition) })
+    },
+    onSuccess: () => {
       setTrouble(null)
-      setWritten(version)
 
       return readAnew(queries, ['report-fields'])
     },
@@ -239,11 +244,7 @@ function FieldsSection({
               event.preventDefault()
 
               if (problem === undefined) {
-                save.mutate(undefined, {
-                  onSuccess: (definition) => {
-                    kept(draft, { typed: typedOf(definition) })
-                  },
-                })
+                save.mutate()
               }
             }}
           >

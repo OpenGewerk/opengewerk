@@ -342,6 +342,24 @@ describe('what somebody else saved meanwhile', () => {
     })
     expect(await screen.findByText(/^Gespeichert/)).toBeTruthy()
 
+    // Said also where the new state could not be read after it.
+    says('GET', form.path, { message: 'Gerade nicht.' }, 503)
+    await person.clear(box('Vorlauf'))
+    await person.type(box('Vorlauf'), '4')
+
+    const four = withSetting({ intervalDays: 14, leadDays: 4 })
+
+    says('PUT', '/settings/deadlines/parcel.pickup', four)
+    await person.click(button())
+    expect(await screen.findByText(/ließ sich nicht laden/)).toBeTruthy()
+    expect(screen.getByText(/^Gespeichert/)).toBeTruthy()
+    says('GET', form.path, [four])
+    await person.click(screen.getByRole('button', { name: 'Noch einmal laden' }))
+    await waitFor(() => {
+      expect(screen.queryByText(/ließ sich nicht laden/)).toBeNull()
+    })
+    expect(screen.getByText(/^Gespeichert/)).toBeTruthy()
+
     // And so on after the save, also in the field that was typed in.
     says('GET', form.path, [withSetting({ intervalDays: 14, leadDays: 5 })])
     await act(() => queries.invalidateQueries())
@@ -350,6 +368,33 @@ describe('what somebody else saved meanwhile', () => {
     })
     // That one was not saved here.
     expect(screen.queryByText(/^Gespeichert/)).toBeNull()
+  })
+
+  it('is not the old legal text, read before the save and answered after it', async () => {
+    const form = formOf('the legal texts of the instance')
+    const person = await opened(form)
+    const nobody = { changedAt: null, changedBy: null }
+
+    holding = form.path
+    void queries.invalidateQueries()
+    await waitFor(() => {
+      expect(letGo).toHaveLength(1)
+    })
+    says('PUT', form.path, {
+      imprint: { ...nobody, text: 'Am Probehang 4' },
+      privacy: { ...nobody, text: null },
+    })
+    await person.click(button())
+    expect(await screen.findByText(/^Gespeichert/)).toBeTruthy()
+    holding = null
+    await act(async () => {
+      letGo.forEach((go) => {
+        go()
+      })
+      await new Promise((done) => setTimeout(done, 20))
+    })
+    expect(box('Impressum').value).toBe('Am Probehang 4')
+    expect(screen.getByText(/^Gespeichert/)).toBeTruthy()
   })
 
   it('goes into the legal text nobody types in, and leaves the other', async () => {
