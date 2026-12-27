@@ -149,7 +149,13 @@ describe('the legal texts of the instance', () => {
     const answered: ((body: unknown) => void)[] = []
     const heardBy = globalThis.fetch
 
-    server.answer('GET', '/instance/legal-texts', kept)
+    const privacy = {
+      text: 'Alt',
+      changedAt: '2026-10-02T07:10:00.000Z',
+      changedBy: 'Anna Abel',
+    }
+
+    server.answer('GET', '/instance/legal-texts', { ...kept, privacy })
     vi.stubGlobal('fetch', (path: string, init?: RequestInit) =>
       init?.method === 'PUT'
         ? new Promise<Response>((resolve) => {
@@ -177,13 +183,16 @@ describe('the legal texts of the instance', () => {
     const imprint = { ...kept.imprint, text: `${kept.imprint.text ?? ''} neu` }
 
     // The second one knows both, the first only its own.
-    answered[1]?.({ imprint, privacy: { ...kept.privacy, text: 'neu' } })
+    answered[1]?.({
+      imprint,
+      privacy: { ...privacy, text: 'Alt neu', changedAt: '2026-10-14T08:00:00.000Z' },
+    })
     expect(
       await within(await panelOf('Datenschutzhinweise')).findByText('Gespeichert.'),
     ).toBeTruthy()
-    answered[0]?.({ imprint, privacy: kept.privacy })
+    answered[0]?.({ imprint, privacy })
     expect(await within(await panelOf('Impressum')).findByText('Gespeichert.')).toBeTruthy()
-    expect(fieldOf('Datenschutzhinweise').value).toBe('neu')
+    expect(fieldOf('Datenschutzhinweise').value).toBe('Alt neu')
   })
 
   it('show the other text as somebody else has set it, which the answer says', async () => {

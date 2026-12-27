@@ -1,7 +1,7 @@
 import 'fake-indexeddb/auto'
 
 import type { InstanceMailServerView } from '@opengewerk/platform-domain'
-import { screen, waitFor, within } from '@testing-library/react'
+import { act, screen, waitFor, within } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
 import { Settings } from 'lucide-react'
 import type { ReactNode } from 'react'
@@ -230,6 +230,25 @@ describe('the mail server of the instance among its settings', () => {
       },
     ])
     expect(sent('PUT', '/instance/mail-server')).toEqual([])
+  })
+
+  it('does not leave the word of a check beside a server somebody else has set since', async () => {
+    server.answer('GET', '/instance/mail-server', { sends: true, server: kept })
+    server.answer('POST', '/instance/mail-server/check', {
+      outcome: 'refused',
+      reason: 'Der Mailserver lehnt die Anmeldung ab.',
+    })
+
+    const user = await settings()
+
+    await user.click(within(await form()).getByRole('button', { name: 'Verbindung prüfen' }))
+    expect(await screen.findByText('Der Mailserver lehnt die Anmeldung ab.')).toBeTruthy()
+    server.answer('GET', '/instance/mail-server', { sends: true, server: { ...kept, port: 2525 } })
+    act(() => {
+      window.dispatchEvent(new Event('visibilitychange'))
+    })
+    expect(await screen.findByDisplayValue('2525')).toBeTruthy()
+    expect(screen.queryByText('Der Mailserver lehnt die Anmeldung ab.')).toBeNull()
   })
 
   it('asks before it removes the mail server, and says what does not go out after', async () => {

@@ -1,7 +1,7 @@
 import { Button, Field, Panel } from '@opengewerk/platform-web'
 import { centsAsInput, parseEuros } from '@opengewerk/platform-web/format'
 import { AsRead, SettingsPage, SettingsText } from '@opengewerk/platform-web/office'
-import { readAnew } from '@opengewerk/platform-web/session'
+import { readAnew, useSaidOf } from '@opengewerk/platform-web/session'
 import { RequestRefused } from '@opengewerk/platform-web/sync'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Check, Plus } from 'lucide-react'
@@ -109,7 +109,7 @@ export function DunningLevelsScreen() {
   const mayWrite = useMay('settings.write')
   // Kept here: the answer to a save draws the form anew, and with it the word
   // that it was saved would go.
-  const [saved, setSaved] = useState(false)
+  const [saved, say, settled] = useSaidOf<true>(JSON.stringify(levels.data))
 
   return (
     <SettingsPage active="mahnwesen" title="Mahnwesen" sub="Mahnstufen, Fristen und Gebühren.">
@@ -120,8 +120,9 @@ export function DunningLevelsScreen() {
             key={JSON.stringify(read)}
             levels={read}
             mayWrite={mayWrite}
-            saved={saved}
-            setSaved={setSaved}
+            saved={saved !== null}
+            say={say}
+            settled={settled}
           />
         )}
       </AsRead>
@@ -157,12 +158,15 @@ function LevelsForm({
   levels,
   mayWrite,
   saved,
-  setSaved,
+  say,
+  settled,
 }: {
   readonly levels: readonly DunningLevel[]
   readonly mayWrite: boolean
   readonly saved: boolean
-  readonly setSaved: (saved: boolean) => void
+  /** That it was saved, and whether that is still to be read; null takes it back. */
+  readonly say: (saved: true | null, changes?: boolean) => void
+  readonly settled: () => void
 }) {
   const queries = useQueryClient()
   const [typed, setTyped] = useState<readonly Typed[]>(() => levels.map(typedOf))
@@ -172,7 +176,7 @@ function LevelsForm({
     // The form stays held until the levels are read anew, which draws it again.
     onSuccess: async (_, sent) => {
       setTrouble(null)
-      setSaved(true)
+      say(true, true)
       await readAnew(queries, levelsKey)
 
       const stands = queries.getQueryData<readonly DunningLevel[]>(levelsKey) ?? levels
@@ -181,16 +185,21 @@ function LevelsForm({
       // meanwhile: they look as if nothing had been read.
       setTyped(stands.map(typedOf))
       // Beside what somebody else has set since, it would be said of theirs.
-      setSaved(isSame(sent, stands))
+
+      if (isSame(sent, stands)) {
+        settled()
+      } else {
+        say(null)
+      }
     },
     onError: (error) => {
-      setSaved(false)
+      say(null)
       setTrouble(saidWhy(error, 'Die Mahnstufen ließen sich nicht speichern.'))
     },
   })
 
   function change(index: number, field: keyof Omit<Typed, 'key'>, value: string) {
-    setSaved(false)
+    say(null)
     setTyped((before) =>
       before.map((each, at) => (at === index ? { ...each, [field]: value } : each)),
     )
@@ -207,7 +216,7 @@ function LevelsForm({
             icon={Plus}
             disabled={save.isPending}
             onClick={() => {
-              setSaved(false)
+              say(null)
               setTyped((before) => [
                 ...before,
                 {
@@ -299,7 +308,7 @@ function LevelsForm({
                     size="small"
                     aria-label={`Stufe ${String(index + 1)} entfernen`}
                     onClick={() => {
-                      setSaved(false)
+                      say(null)
                       setTyped((before) => before.filter((_, at) => at !== index))
                     }}
                   >

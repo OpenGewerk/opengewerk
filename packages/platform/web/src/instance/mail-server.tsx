@@ -26,6 +26,7 @@ import {
   saveInstanceMailServer,
 } from '../session/instance.js'
 import { readAnew } from '../session/read-anew.js'
+import { useSaidOf } from '../session/said-of.js'
 import { RequestRefused } from '../sync/transport.js'
 
 function saidWhy(error: unknown, fallback: string): string {
@@ -98,7 +99,7 @@ function saidOfSaving(saved: {
 export function InstanceMailServer() {
   const sentences = useInstanceSentences().settings
   const state = useQuery({ queryKey: ['instance-mail-server'], queryFn: instanceMailServer })
-  const [said, setSaid] = useState<Said | null>(null)
+  const [said, say, settled] = useSaidOf<Said>(keyOf(state.data?.server ?? null))
 
   return (
     <Panel title="Mailserver der Instanz" roomy>
@@ -137,7 +138,8 @@ export function InstanceMailServer() {
                 // A form reads once what it begins with: a server saved, changed or removed is another form.
                 key={keyOf(state.data.server)}
                 stored={state.data.server}
-                onSaid={setSaid}
+                onSaid={say}
+                onSettled={settled}
               />
             </UntilRead>
             {said ? (
@@ -180,9 +182,13 @@ function keyOf(stored: InstanceMailServerView | null): string {
 function MailServerForm({
   stored,
   onSaid,
+  onSettled,
 }: {
   readonly stored: InstanceMailServerView | null
-  readonly onSaid: (said: Said | null) => void
+  /** What to say, and whether what stands there changes with it. */
+  readonly onSaid: (said: Said | null, changes?: boolean) => void
+  /** The change is read. */
+  readonly onSettled: () => void
 }) {
   const queries = useQueryClient()
   const [host, setHost] = useState(stored?.host ?? '')
@@ -210,12 +216,15 @@ function MailServerForm({
   }
 
   // The form stays held until it is there.
-  const refresh = () => readAnew(queries, ['instance-mail-server'])
+  const refresh = async () => {
+    await readAnew(queries, ['instance-mail-server'])
+    onSettled()
+  }
 
   const save = useMutation({
     mutationFn: () => saveInstanceMailServer(input()),
     onSuccess: (saved) => {
-      onSaid(saidOfSaving(saved))
+      onSaid(saidOfSaving(saved), true)
       setPassword('')
 
       return refresh()
@@ -237,7 +246,7 @@ function MailServerForm({
     mutationFn: removeInstanceMailServer,
     onSuccess: () => {
       setAsking(false)
-      onSaid({ tone: 'status', text: 'Der Mailserver ist entfernt, samt Anmeldung.' })
+      onSaid({ tone: 'status', text: 'Der Mailserver ist entfernt, samt Anmeldung.' }, true)
 
       return refresh()
     },

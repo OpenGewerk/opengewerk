@@ -70,6 +70,17 @@ describe('a draft over a record that is read again', () => {
     expect('note' in untouched.draft()).toBe(false)
   })
 
+  it('is what was saved, also where the answer names the fields in another order', () => {
+    const form = opened(before)
+
+    form.type({ name: 'Süd' })
+    const nowRead = form.sent()({ sponsor: 'Bund', name: 'Süd' })
+
+    form.readAgain({ name: 'Süd', sponsor: 'Bund' })
+    nowRead()
+    expect(form.saved()).toBe(true)
+  })
+
   it('is what was saved, wherever the record names the field it did not have before', () => {
     const form = opened(before)
 

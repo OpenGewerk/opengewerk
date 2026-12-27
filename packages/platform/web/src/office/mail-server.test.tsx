@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
 import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -228,6 +228,26 @@ describe('the mail server of a tenant, for whoever may see it', () => {
     expect(
       (within(form).getByRole('button', { name: 'Speichern' }) as HTMLButtonElement).disabled,
     ).toBe(true)
+  })
+
+  it('does not leave the word of a check beside a server somebody else has set since', async () => {
+    serverSays('GET', '/settings/mail/server', { server: kept })
+    serverSays('POST', '/settings/mail/server/check', {
+      outcome: 'refused',
+      reason: 'Der Mailserver lehnt die Anmeldung ab.',
+    })
+    render(inQueries(<MailServerSection mayWrite words={words} />))
+
+    await userEvent.click(
+      within(await theForm()).getByRole('button', { name: 'Verbindung prüfen' }),
+    )
+    expect(await screen.findByText('Der Mailserver lehnt die Anmeldung ab.')).toBeTruthy()
+    serverSays('GET', '/settings/mail/server', { server: { ...kept, port: 2525 } })
+    act(() => {
+      window.dispatchEvent(new Event('visibilitychange'))
+    })
+    expect(await screen.findByDisplayValue('2525')).toBeTruthy()
+    expect(screen.queryByText('Der Mailserver lehnt die Anmeldung ab.')).toBeNull()
   })
 
   it('asks before it removes the mail server', async () => {

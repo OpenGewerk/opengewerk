@@ -425,6 +425,21 @@ describe('the levels of the reminders, once they are saved', () => {
     expect(fee().value).toBe('5,00')
     expect(screen.queryByText('Gespeichert.')).toBeNull()
   })
+
+  it('are called saved until somebody else changes them, also much later', async () => {
+    await saves('3', 300)
+    expect(screen.getByText('Gespeichert.')).toBeTruthy()
+    says(
+      'GET',
+      path,
+      levels.map((level) => ({ ...level, feeConsumerCents: 500 })),
+    )
+    await act(() => queries.invalidateQueries())
+    await waitFor(() => {
+      expect(fee().value).toBe('5,00')
+    })
+    expect(screen.queryByText('Gespeichert.')).toBeNull()
+  })
 })
 
 /** The fields of the reports are a version as a whole, so they are followed as a whole. */

@@ -20,6 +20,7 @@ import {
   saveMailServer,
 } from '../session/mail.js'
 import { readAnew } from '../session/read-anew.js'
+import { useSaidOf } from '../session/said-of.js'
 import { RequestRefused } from '../sync/transport.js'
 import { AsRead } from './from-before.js'
 import { Saved, SettingsText } from './settings.js'
@@ -166,7 +167,7 @@ export function MailServerSection({
   readonly words: MailServerWords
 }) {
   const stored = useQuery({ queryKey: ['mail-server'], queryFn: mailServer })
-  const [said, setSaid] = useState<Said | null>(null)
+  const [said, say, settled] = useSaidOf<Said>(keyOf(stored.data ?? null))
 
   return (
     <Panel title="Mailserver" roomy>
@@ -186,7 +187,8 @@ export function MailServerSection({
               stored={server}
               mayWrite={mayWrite}
               words={words}
-              onSaid={setSaid}
+              onSaid={say}
+              onSettled={settled}
             />
           )}
         </AsRead>
@@ -207,11 +209,15 @@ function MailServerForm({
   mayWrite,
   words,
   onSaid,
+  onSettled,
 }: {
   readonly stored: MailServer | null
   readonly mayWrite: boolean
   readonly words: MailServerWords
-  readonly onSaid: (said: Said | null) => void
+  /** What to say, and whether what stands there changes with it. */
+  readonly onSaid: (said: Said | null, changes?: boolean) => void
+  /** The change is read. */
+  readonly onSettled: () => void
 }) {
   const queries = useQueryClient()
 
@@ -243,12 +249,15 @@ function MailServerForm({
   }
 
   // The form stays held until it is there, and is drawn anew with it.
-  const refresh = () => readAnew(queries, ['mail-server'], ['mail-status'])
+  const refresh = async () => {
+    await readAnew(queries, ['mail-server'], ['mail-status'])
+    onSettled()
+  }
 
   const save = useMutation({
     mutationFn: () => saveMailServer(input()),
     onSuccess: (saved) => {
-      onSaid(saidOfSaving(saved))
+      onSaid(saidOfSaving(saved), true)
 
       return refresh()
     },
@@ -272,12 +281,15 @@ function MailServerForm({
     mutationFn: removeMailServer,
     onSuccess: () => {
       setAsking(false)
-      onSaid({
-        tone: 'status',
-        text:
-          'Der Mailserver ist entfernt, samt Anmeldung. E-Mails, die noch warteten, gehen nicht ' +
-          'mehr hinaus.',
-      })
+      onSaid(
+        {
+          tone: 'status',
+          text:
+            'Der Mailserver ist entfernt, samt Anmeldung. E-Mails, die noch warteten, gehen nicht ' +
+            'mehr hinaus.',
+        },
+        true,
+      )
 
       return refresh()
     },

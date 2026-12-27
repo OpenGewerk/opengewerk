@@ -1,7 +1,13 @@
 import { useState } from 'react'
 import type { Dispatch, SetStateAction } from 'react'
 
-const text = (value: unknown): string => JSON.stringify(value)
+/** A value as text to compare, with the fields of an object in one order whoever wrote them. */
+const text = (value: unknown): string =>
+  JSON.stringify(value, (_, each: unknown) =>
+    typeof each === 'object' && each !== null && !Array.isArray(each)
+      ? Object.fromEntries(Object.entries(each).toSorted(([a], [b]) => (a < b ? -1 : 1)))
+      : each,
+  )
 
 /** The draft with every field that is still as it was `before` as it stands now. */
 function followed<Draft extends object>(draft: Draft, before: Draft, now: Draft): Draft {
