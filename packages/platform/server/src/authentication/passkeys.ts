@@ -1,6 +1,6 @@
 import { getAuthenticatorName } from '@better-auth/passkey'
 import type { PasskeyEntry, TenantId } from '@opengewerk/platform-domain'
-import { and, asc, desc, eq, gt, isNull, not, or, type SQL, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, gt, isNull, or, type SQL, sql } from 'drizzle-orm'
 
 import type { Database, TenantTransaction } from '../database/database.js'
 import {
@@ -444,15 +444,19 @@ interface LeftOfRemoval {
 /**
  * Takes a passkey back that was stored a moment ago and may not stay
  * (opengewerk#1399). Whoever holds it may have signed in with it already, so
- * the sessions that began with a passkey go, all but the one that asked for
- * it. Which passkey a session began with is not on record. One that began with
- * a password stays: somebody may have signed in again since the credentials
- * changed. None stays whose own credentials were taken back.
+ * the sessions of the account go as they do when one is removed
+ * (`removePasskey`), all but the one that asked for it, and that one only
+ * while its own credentials stand.
+ *
+ * All of them, and also where the passkey is gone by now: which passkey a
+ * session goes back to is not on record. One that began with this one may have
+ * been replaced since, by confirming an app for instance, or have removed the
+ * passkey itself, which keeps the session that does so.
  *
  * The passkey goes first and by itself: that waits for nobody who holds the
  * account, and what kept the registration from going on may be just that. A
  * sign in that read the passkey before is refused by the count that follows.
- * Where it was gone already, what took it ended its sessions as well.
+ * Each step is tried once more where it fails: nobody else would take it.
  */
 export async function takeBackPasskey(
   database: Database,
@@ -460,16 +464,16 @@ export async function takeBackPasskey(
   passkeyId: string,
   sessionId: string | null,
 ): Promise<void> {
-  if (!(await deleteForGood(database, passkeyId))) {
-    return
-  }
-
-  const opened = sql`${authSessions.signInMethod} = 'passkey'`
-  const staying = and(
-    // The account is counted up by the time this is asked.
-    sql`${authSessions.credentialGeneration} = (select ${authUsers.credentialGeneration} - 1 from ${authUsers} where ${authUsers.id} = ${userId})`,
-    sessionId === null ? not(opened) : or(not(opened), theSession(sessionId)),
-  )
+  const remove = () =>
+    database.forInstance((tx) => tx.delete(authPasskeys).where(eq(authPasskeys.id, passkeyId)))
+  // The account is counted up by the time this is asked.
+  const staying =
+    sessionId === null
+      ? null
+      : (and(
+          theSession(sessionId),
+          sql`${authSessions.credentialGeneration} = (select ${authUsers.credentialGeneration} - 1 from ${authUsers} where ${authUsers.id} = ${userId})`,
+        ) ?? null)
   const endSessions = () =>
     database.forInstance(
       async (tx) =>
@@ -482,39 +486,15 @@ export async function takeBackPasskey(
       userId,
     )
 
-  try {
-    // Once more where it fails: nobody else would end them.
-    const closing = await endSessions().catch(endSessions)
+  await remove().catch(remove)
 
-    await waitAtMost(closeNoted(database, closing))
+  try {
+    await waitAtMost(closeNoted(database, await endSessions().catch(endSessions)))
   } catch (error) {
     console.error(
-      'Die Anmeldungen mit einem zurückgenommenen Passkey ließen sich nicht beenden.',
+      'Die Anmeldungen neben einem zurückgenommenen Passkey ließen sich nicht beenden.',
       error,
     )
-  }
-}
-
-/**
- * Deletes a passkey, once more where that fails, and says whether it was
- * there. After a failure nobody can say whether the first time went through,
- * so it counts as having been there.
- */
-async function deleteForGood(database: Database, passkeyId: string): Promise<boolean> {
-  const remove = () =>
-    database.forInstance((tx) =>
-      tx
-        .delete(authPasskeys)
-        .where(eq(authPasskeys.id, passkeyId))
-        .returning({ id: authPasskeys.id }),
-    )
-
-  try {
-    return (await remove()).length > 0
-  } catch {
-    await remove()
-
-    return true
   }
 }
 

@@ -144,6 +144,12 @@ export async function writePassword(
       return null
     }
 
+    // An app whose setup began under the old password and was never confirmed:
+    // confirming it asks for no password, and whoever began it has its secret.
+    await tx
+      .delete(authTwoFactors)
+      .where(and(eq(authTwoFactors.userId, userId), eq(authTwoFactors.verified, false)))
+
     return revokeCredentials(tx, userId)
   }, userId)
 

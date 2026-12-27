@@ -2449,35 +2449,74 @@ describe('taking a second factor away', () => {
     expect(await sessions()).toEqual([])
   })
 
-  it('leaves whoever signed in again with the password meanwhile signed in', async () => {
-    const { userId } = await withAPasskey('wieder-da@example.de')
-    const cookies = await sessionToChange('wieder-da@example.de')
-    const late = probeAuthenticator()
+  it('ends the session that signed in with such a passkey and removed it itself', async () => {
+    const { userId } = await withAPasskey('selbst-weg@example.de')
+    const passkeyId = (await passkeyRows(userId))[0]?.id ?? ''
+    const { rows } = await admin.query<{ id: string }>(
+      `select id from auth_sessions where user_id = $1 and sign_in_method = 'passkey'`,
+      [userId],
+    )
 
-    await reconfirm(cookies, { password }).expect(200)
-    await whileHeld(admin, 'insert', 'auth_passkeys', async (store) => {
-      const registering = register(cookies, late, { name: 'Zu spät' })
+    // Removing it keeps the session that does so, under the new count.
+    await removePasskey(instance.database, userId, passkeyId, rows[0]?.id ?? '')
+    expect(await openedWithAPasskey(userId)).toBe(1)
 
-      await waitingForALock(admin, 1)
-      await removeSecondFactor(instance.database, userId)
-
-      const again = await signIn('wieder-da@example.de')
-
-      await store()
-
-      expect((await registering).status).toBe(401)
-      await http().get('/auth/passkeys').set('cookie', again).expect(200)
-    })
-
-    expect(await passkeyRows(userId)).toEqual([])
+    await takeBackPasskey(instance.database, userId, passkeyId, null)
+    expect(await openedWithAPasskey(userId)).toBe(0)
   })
 
-  it('ends no session for a passkey that is gone already', async () => {
-    const { userId } = await withAPasskey('schon-weg@example.de')
+  it('ends a session whatever it says it began with', async () => {
+    const { userId } = await withAPasskey('ersetzt@example.de')
 
-    await takeBackPasskey(instance.database, userId, 'unbekannt', null)
+    // As confirming an app leaves it: the session of the passkey is replaced.
+    await admin.query(`update auth_sessions set sign_in_method = 'password' where user_id = $1`, [
+      userId,
+    ])
+    await takeBackPasskey(instance.database, userId, (await passkeyRows(userId))[0]?.id ?? '', null)
 
-    expect(await openedWithAPasskey(userId)).toBe(1)
+    const { rows } = await admin.query('select 1 from auth_sessions where user_id = $1', [userId])
+
+    expect(rows).toEqual([])
+  })
+
+  it('leaves no app to confirm whose setup began under the old password', async () => {
+    const { userId } = await withAPasskey('halbe-app@example.de')
+    const cookies = await sessionToChange('halbe-app@example.de')
+    const apps = async () =>
+      (
+        await admin.query<{ verified: boolean }>(
+          'select verified from auth_two_factors where user_id = $1',
+          [userId],
+        )
+      ).rows
+
+    await http()
+      .post(`${authenticationPath}/two-factor/enable`)
+      .set('cookie', cookies)
+      .set('origin', origin)
+      .send({ password })
+      .expect(200)
+    expect(await apps()).toEqual([{ verified: false }])
+
+    await writePassword(instance.database, userId, 'neuer-hash', undefined)
+    expect(await apps()).toEqual([])
+  })
+
+  it('leaves an app that is confirmed when the password changes', async () => {
+    const { userId } = await withAPasskey('ganze-app@example.de')
+
+    await admin.query(
+      `insert into auth_two_factors (id, secret, backup_codes, user_id, verified)
+       values ('ganze-app', 'geheim', '[]', $1, true)`,
+      [userId],
+    )
+    await writePassword(instance.database, userId, 'neuer-hash', undefined)
+
+    const { rows } = await admin.query('select verified from auth_two_factors where user_id = $1', [
+      userId,
+    ])
+
+    expect(rows).toEqual([{ verified: true }])
   })
 
   /** Breaks off whatever waits for a lock, as a lost connection would. */
