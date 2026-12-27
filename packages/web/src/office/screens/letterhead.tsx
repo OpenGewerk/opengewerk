@@ -8,8 +8,9 @@ import {
 } from '@opengewerk/domain'
 import { Button, Confirm, Field, Panel, SelectField } from '@opengewerk/platform-web'
 import { AsRead, SettingsPage, SettingsText } from '@opengewerk/platform-web/office'
+import { type SaidOf, useSaidOf, useStill } from '@opengewerk/platform-web/session'
 import { RequestRefused } from '@opengewerk/platform-web/sync'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Check, Upload } from 'lucide-react'
 import { useRef, useState } from 'react'
 
@@ -24,6 +25,18 @@ import {
   saveLetterhead,
   uploadLogo,
 } from '../../session/letterhead.js'
+
+const letterheadKey = ['letterhead'] as const
+
+/** That it was saved, or why it was not. */
+interface Said {
+  readonly trouble: string | null
+}
+
+/** One letterhead from another, without the logo: a new one does not take what is typed below it. */
+function keyOf(view: LetterheadView): string {
+  return JSON.stringify({ ...view, logo: null })
+}
 
 function saidWhy(error: unknown, fallback: string): string {
   return error instanceof RequestRefused ? error.message : fallback
@@ -136,13 +149,14 @@ const groups: readonly Group[] = [
  * copying them over: the fields are initialised once, when the form mounts,
  * and a saved letterhead mounts a fresh form through its key. That fresh form
  * shows what the server made of the input, trimmed and with the country in
- * capitals. The note that it was saved lives up here for the same reason: in
+ * capitals. What became of a save lives up here for the same reason: in
  * the form it would be gone with the form it was set in.
  */
 export function LetterheadScreen() {
-  const loaded = useQuery({ queryKey: ['letterhead'], queryFn: letterhead })
+  const loaded = useQuery({ queryKey: letterheadKey, queryFn: letterhead })
   const mayWrite = useMay('settings.write')
-  const [saved, setSaved] = useState(false)
+  const [said, say, settled] = useSaidOf<Said>(loaded.data === undefined ? '' : keyOf(loaded.data))
+  const shown = useStill(loaded.data, useIsMutating({ mutationKey: letterheadKey }) > 0)
 
   return (
     <SettingsPage
@@ -166,12 +180,12 @@ export function LetterheadScreen() {
             )}
             <LogoSection view={view} mayWrite={mayWrite} />
             <LetterheadForm
-              // Without the logo: a new one does not take what is typed below it.
-              key={JSON.stringify({ ...view, logo: null })}
-              view={view}
+              key={keyOf(shown ?? view)}
+              view={shown ?? view}
               mayWrite={mayWrite}
-              saved={saved}
-              onSaved={setSaved}
+              said={said}
+              say={say}
+              settled={settled}
             />
           </>
         )}
@@ -183,13 +197,15 @@ export function LetterheadScreen() {
 function LetterheadForm({
   view,
   mayWrite,
-  saved,
-  onSaved,
+  said,
+  say,
+  settled,
 }: {
   readonly view: LetterheadView
   readonly mayWrite: boolean
-  readonly saved: boolean
-  readonly onSaved: (saved: boolean) => void
+  readonly said: Said | null
+  readonly say: (said: Said | null, of?: SaidOf) => void
+  readonly settled: () => void
 }) {
   const queries = useQueryClient()
   const [values, setValues] = useState<Record<LetterheadField, string>>(() => {
@@ -204,24 +220,24 @@ function LetterheadForm({
     return initial
   })
   const [businessName, setBusinessName] = useState(view.businessName)
-  const [trouble, setTrouble] = useState<string | null>(null)
+  const trouble = said?.trouble
   // Said at the field as soon as it is empty; too long it cannot get, the
   // field stops there.
   const nameProblem = businessNameProblem(businessName)
 
   const save = useMutation({
+    mutationKey: letterheadKey,
     mutationFn: () => saveLetterhead(values, businessName),
     onSuccess: (stored) => {
-      setTrouble(null)
-      onSaved(true)
-      queries.setQueryData(['letterhead'], stored)
+      say({ trouble: null }, 'change')
+      queries.setQueryData(letterheadKey, stored)
+      settled()
       // The top bar and the choice of business read the name from the list
       // of memberships, which would otherwise keep the old one for minutes.
       void queries.invalidateQueries({ queryKey: ['tenants'] })
     },
     onError: (error) => {
-      onSaved(false)
-      setTrouble(saidWhy(error, 'Der Briefkopf ließ sich nicht speichern.'))
+      say({ trouble: saidWhy(error, 'Der Briefkopf ließ sich nicht speichern.') })
     },
   })
 
@@ -241,7 +257,7 @@ function LetterheadForm({
         }
         disabled={!mayWrite || save.isPending}
         onChange={(value) => {
-          onSaved(false)
+          say(null)
           setValues({ ...values, [field]: value })
         }}
       />
@@ -257,7 +273,7 @@ function LetterheadForm({
         placeholder={field === 'companyName' ? businessName.trim() || view.businessName : undefined}
         hint={hint}
         onChange={(event) => {
-          onSaved(false)
+          say(null)
           setValues({ ...values, [field]: event.target.value })
         }}
       />
@@ -280,7 +296,7 @@ function LetterheadForm({
         hint="Steht oben in der Kopfleiste und bei „Betrieb wählen“."
         problem={nameProblem ?? undefined}
         onChange={(event) => {
-          onSaved(false)
+          say(null)
           setBusinessName(event.target.value)
         }}
       />
@@ -351,7 +367,7 @@ function LetterheadForm({
           <Button type="submit" tone="primary" icon={Check} disabled={save.isPending}>
             {save.isPending ? 'Einen Moment' : 'Briefkopf speichern'}
           </Button>
-          {saved ? (
+          {said !== null && !trouble ? (
             <p role="status" className="inline-flex items-center gap-[5px] text-[13px] text-done">
               <Check size={14} strokeWidth={2.4} aria-hidden="true" />
               Gespeichert.
@@ -381,7 +397,7 @@ function LogoSection({
   const done = {
     onSuccess: (saved: LetterheadView) => {
       setTrouble(null)
-      queries.setQueryData(['letterhead'], saved)
+      queries.setQueryData(letterheadKey, saved)
     },
     onError: (error: unknown) => {
       setTrouble(saidWhy(error, 'Das Logo ließ sich nicht ändern.'))

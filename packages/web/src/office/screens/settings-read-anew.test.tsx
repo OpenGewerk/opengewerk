@@ -1,4 +1,5 @@
 import { reportDefinition } from '@opengewerk/domain'
+import { holdAnswer } from '@opengewerk/platform-web/testing'
 import { QueryClient, QueryClientProvider, QueryObserver } from '@tanstack/react-query'
 import { act, render, screen, waitFor, within } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
@@ -8,11 +9,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { InRouter } from '../../app/in-router.js'
 import { aTenantChoice } from '../../session/test-tenants.js'
 import { DunningLevelsScreen } from './dunning-levels.js'
+import { ReminderCard } from './dunning-notice.js'
 import { EmergencySurchargesScreen } from './emergency-surcharges.js'
 import { HolidaysScreen } from './holidays.js'
 import { LetterheadScreen } from './letterhead.js'
 import { MailSettingsScreen } from './mail-settings.js'
 import { MarkupSettingScreen } from './markup-setting.js'
+import { NumberRangesScreen } from './number-ranges.js'
 import { PaymentTermScreen } from './payment-term.js'
 import { ReportFieldsScreen } from './report-fields.js'
 
@@ -480,6 +483,139 @@ describe('the levels of the reminders, once they are saved', () => {
       expect(fee().value).toBe('5,00')
     })
     expect(screen.queryByText('Gespeichert.')).toBeNull()
+  })
+})
+
+const reminder = {
+  levelPosition: 1,
+  levelName: 'Zahlungserinnerung',
+  payUntil: '2026-10-06',
+  text: 'Bitte zahlen.',
+  invoiceIds: [],
+  figures: null,
+  cancels: null,
+}
+const invoices = {
+  key: 'invoice',
+  pattern: 'RE-{year}-{number:4}',
+  nextValue: 14,
+  next: 'RE-2026-0014',
+}
+
+/** These are drawn anew for whatever is read, but not in the middle of their own save. */
+describe.each([
+  {
+    name: 'the levels of the reminders',
+    Screen: DunningLevelsScreen,
+    path: '/dunning/levels',
+    writes: ['PUT', '/dunning/levels'],
+    before: levels,
+    ours: levels.map((level) => ({ ...level, feeConsumerCents: 300 })),
+    theirs: levels.map((level) => ({ ...level, feeConsumerCents: 500 })),
+    label: 'Gebühr Verbraucher',
+    typed: '3,00',
+    shown: '5,00',
+    button: 'Speichern',
+    saved: 'Gespeichert.',
+  },
+  {
+    name: 'the letterhead',
+    Screen: LetterheadScreen,
+    path: '/settings/letterhead',
+    writes: ['PUT', '/settings/letterhead'],
+    before: letterhead,
+    ours: { ...letterhead, street: 'Werftweg' },
+    theirs: { ...letterhead, street: 'Kaiallee' },
+    label: 'Straße',
+    typed: 'Werftweg',
+    shown: 'Kaiallee',
+    button: 'Briefkopf speichern',
+    saved: 'Gespeichert.',
+  },
+  {
+    name: 'a number range',
+    Screen: NumberRangesScreen,
+    path: '/settings/number-ranges',
+    writes: ['PUT', '/settings/number-ranges/invoice'],
+    before: [invoices],
+    ours: [{ ...invoices, nextValue: 20, next: 'RE-2026-0020' }],
+    theirs: [{ ...invoices, nextValue: 30, next: 'RE-2026-0030' }],
+    label: 'Nächste Nummer der Rechnungen',
+    typed: '20',
+    shown: '30',
+    button: 'Rechnungen speichern',
+    saved: /^Gespeichert\. /,
+  },
+  {
+    name: 'the draft of a reminder',
+    Screen: () => <ReminderCard documentId="d-7" editable issued={false} />,
+    path: '/dunning/notices/d-7',
+    writes: ['PATCH', '/dunning/notices/d-7'],
+    before: reminder,
+    ours: { ...reminder, text: 'Bitte bald zahlen.' },
+    theirs: { ...reminder, text: 'Bitte gleich zahlen.' },
+    label: 'Text',
+    typed: 'Bitte bald zahlen.',
+    shown: 'Bitte gleich zahlen.',
+    button: 'Speichern',
+    saved: 'Gespeichert.',
+  },
+])('$name, where somebody else saves while it is on its way', (form) => {
+  const [method = '', written = ''] = form.writes
+  const box = () => screen.getByRole<HTMLInputElement>('textbox', { name: form.label })
+  const readsAgain = async (state: unknown) => {
+    says('GET', form.path, state)
+    await act(async () => {
+      await queries.invalidateQueries({ refetchType: 'active' })
+      // What is read is drawn a moment later.
+      await new Promise((resolve) => {
+        setTimeout(resolve, 20)
+      })
+    })
+  }
+  const sentWhileOthersSave = async (answer: unknown, status: number) => {
+    says('GET', '/dunning/levels', levels)
+    says('GET', form.path, form.before)
+    says(method, written, answer, status)
+
+    const person = open(form.Screen)
+
+    await screen.findByRole('textbox', { name: form.label })
+    await person.clear(box())
+    await person.type(box(), form.typed)
+
+    const release = holdAnswer(method, written)
+
+    await person.click(screen.getByRole('button', { name: form.button }))
+    await readsAgain(form.theirs)
+    expect([box().value, held(box())]).toEqual([form.typed, true])
+
+    return release
+  }
+
+  it('stays held with what was sent, and says why it was refused', async () => {
+    const release = await sentWhileOthersSave({ message: 'So nicht.' }, 400)
+
+    release()
+    expect(await screen.findByText('So nicht.')).toBeTruthy()
+    await waitFor(() => {
+      expect([box().value, held(box())]).toEqual([form.shown, false])
+    })
+    expect(screen.getByText('So nicht.')).toBeTruthy()
+  })
+
+  it('stays held until its own state is there, and says that it is saved', async () => {
+    const answer = Array.isArray(form.ours) ? form.ours[0] : form.ours
+    const release = await sentWhileOthersSave(answer, 200)
+
+    says('GET', form.path, form.ours)
+    release()
+    expect(await screen.findByText(form.saved)).toBeTruthy()
+    await waitFor(() => {
+      expect(held(box())).toBe(false)
+    })
+    expect(box().value).toBe(form.typed)
+    expect(screen.getByText(form.saved)).toBeTruthy()
   })
 })
 

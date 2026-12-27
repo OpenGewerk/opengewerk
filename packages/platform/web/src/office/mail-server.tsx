@@ -1,5 +1,5 @@
 import { defaultSmtpPorts, smtpSecurities, type SmtpSecurity } from '@opengewerk/platform-domain'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Check, RefreshCw } from 'lucide-react'
 import { type ComponentType, useState } from 'react'
 
@@ -21,9 +21,12 @@ import {
 } from '../session/mail.js'
 import { readAnew } from '../session/read-anew.js'
 import { type SaidOf, useSaidOf } from '../session/said-of.js'
+import { useStill } from '../session/still.js'
 import { RequestRefused } from '../sync/transport.js'
 import { AsRead } from './from-before.js'
 import { Saved, SettingsText } from './settings.js'
+
+const mailServerKey = ['mail-server'] as const
 
 function saidWhy(error: unknown, fallback: string): string {
   return error instanceof RequestRefused ? error.message : fallback
@@ -166,8 +169,9 @@ export function MailServerSection({
   readonly mayWrite: boolean
   readonly words: MailServerWords
 }) {
-  const stored = useQuery({ queryKey: ['mail-server'], queryFn: mailServer })
+  const stored = useQuery({ queryKey: mailServerKey, queryFn: mailServer })
   const [said, say, settled] = useSaidOf<Said>(keyOf(stored.data ?? null))
+  const server = useStill(stored.data ?? null, useIsMutating({ mutationKey: mailServerKey }) > 0)
 
   return (
     <Panel title="Mailserver" roomy>
@@ -181,7 +185,7 @@ export function MailServerSection({
           otherwise="Die Angaben zum Mailserver kamen nicht an."
           locked={mayWrite}
         >
-          {(server) => (
+          {() => (
             <MailServerForm
               key={keyOf(server)}
               stored={server}
@@ -249,11 +253,12 @@ function MailServerForm({
 
   // The form stays held until it is there, and is drawn anew with it.
   const refresh = async () => {
-    await readAnew(queries, ['mail-server'], ['mail-status'])
+    await readAnew(queries, mailServerKey, ['mail-status'])
     onSettled()
   }
 
   const save = useMutation({
+    mutationKey: mailServerKey,
     mutationFn: () => saveMailServer(input()),
     onSuccess: (saved) => {
       onSaid(saidOfSaving(saved), 'change')
@@ -266,9 +271,11 @@ function MailServerForm({
   })
 
   const check = useMutation({
-    mutationFn: () => checkMailServer(input()),
-    onSuccess: (result) => {
-      onSaid(saidOfCheck(result, username.trim() !== ''), 'sent')
+    mutationKey: mailServerKey,
+    // Says it as of when it was asked, not of what somebody else has set since.
+    mutationFn: (_say: typeof onSaid) => checkMailServer(input()),
+    onSuccess: (result, say) => {
+      say(saidOfCheck(result, username.trim() !== ''), 'sent')
     },
     onError: (error) => {
       onSaid({ tone: 'alert', text: saidWhy(error, 'Die Prüfung kam nicht zustande.') })
@@ -277,6 +284,7 @@ function MailServerForm({
 
   const [asking, setAsking] = useState(false)
   const remove = useMutation({
+    mutationKey: mailServerKey,
     mutationFn: removeMailServer,
     onSuccess: () => {
       setAsking(false)
@@ -439,7 +447,7 @@ function MailServerForm({
             disabled={working}
             onClick={() => {
               onSaid(null)
-              check.mutate()
+              check.mutate(onSaid)
             }}
           >
             {check.isPending ? 'Wird geprüft' : 'Verbindung prüfen'}

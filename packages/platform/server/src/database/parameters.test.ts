@@ -202,16 +202,23 @@ describe('a setting of a tenant', () => {
   })
 
   it('says so as well where nothing is there any more of what was seen', async () => {
-    await expect(
-      inTenant(north.id, (tx) =>
-        store.setParameter(tx, north.id, {
-          key: 'notes.kept_days',
-          from: day('2037-03-01'),
-          value: 30,
-          over: newId<'tenant'>(),
-        }),
+    const refused: unknown = await inTenant(north.id, (tx) =>
+      store.setParameter(tx, north.id, {
+        key: 'notes.kept_days',
+        from: day('2037-03-01'),
+        value: 30,
+        over: newId<'tenant'>(),
+      }),
+    ).catch((error: unknown) => error)
+
+    // By its kind a route tells it from an entry that is wrong.
+    expect(refused).toBeInstanceOf(ParameterChangedError)
+    expect(refused).toHaveProperty(
+      'message',
+      expect.stringContaining(
+        'Für die Aufbewahrung der Notizen ist inzwischen etwas anderes gespeichert.',
       ),
-    ).rejects.toThrow('Für die Aufbewahrung der Notizen ist inzwischen etwas anderes gespeichert.')
+    )
   })
 
   /** Both have seen that there is none. The second waits, and then sees the one of the first. */

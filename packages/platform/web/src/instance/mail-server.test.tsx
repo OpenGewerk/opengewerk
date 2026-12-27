@@ -7,7 +7,8 @@ import { Settings } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { holdAnswer, aTenant, inFrame, signedIn, standInServer } from '../in-frame.js'
+import { holdAnswer } from '../hold-answer.js'
+import { aTenant, inFrame, signedIn, standInServer } from '../in-frame.js'
 import type { StandIn } from '../in-frame.js'
 import { InstanceFrame } from './frame.js'
 import { InstanceSettingsScreen } from './settings.js'
@@ -86,6 +87,17 @@ async function readsAgain(set: InstanceMailServerView) {
     window.dispatchEvent(new Event('visibilitychange'))
     await Promise.resolve()
   })
+}
+
+/** What was read is there, and the form shows what was sent, held until the answer. */
+async function isStill() {
+  await act(async () => {
+    await new Promise((resolve) => {
+      setTimeout(resolve, 20)
+    })
+  })
+  expect(portShown()).toBe('')
+  expect(screen.getByLabelText<HTMLInputElement>('Port').readOnly).toBe(true)
 }
 
 beforeEach(() => {
@@ -316,7 +328,7 @@ describe('the mail server of the instance among its settings', () => {
     await confirm(user)
 
     await readsAgain({ ...kept, port: 2525 })
-    expect(await screen.findByDisplayValue('2525')).toBeTruthy()
+    await isStill()
     server.answer('GET', '/instance/mail-server', { sends: true, server: one.after })
     // What stands after it is read only once the word on it is drawn.
     const read = holdAnswer('GET', '/instance/mail-server')
@@ -326,6 +338,7 @@ describe('the mail server of the instance among its settings', () => {
     read()
     await waitFor(() => {
       expect(portShown()).toBe(one.after === null ? '' : String(one.after.port))
+      expect(screen.getByLabelText<HTMLInputElement>('Port').readOnly).toBe(false)
     })
     expect(screen.getByText(one.says)).toBeTruthy()
     // The next change is not ours any more.
@@ -345,13 +358,14 @@ describe('the mail server of the instance among its settings', () => {
 
     await user.click(within(await form()).getByRole('button', { name: 'Verbindung prüfen' }))
     await readsAgain({ ...kept, port: 2525 })
-    expect(await screen.findByDisplayValue('2525')).toBeTruthy()
+    await isStill()
     await act(async () => {
       release()
       await new Promise((resolve) => {
         setTimeout(resolve, 20)
       })
     })
+    expect(portShown()).toBe('2525')
     expect(screen.queryByText('Er lehnt ab.')).toBeNull()
   })
 

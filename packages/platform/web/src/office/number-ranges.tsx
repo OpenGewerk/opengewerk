@@ -1,5 +1,5 @@
 import { numberFromPattern, patternProblem } from '@opengewerk/platform-domain'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import clsx from 'clsx'
 import { type InputHTMLAttributes, type ReactNode, useId, useState } from 'react'
 
@@ -9,6 +9,7 @@ import { Panel, TablePanel } from '../components/panel.js'
 import { Cell, Column } from '../components/table.js'
 import { useRight } from '../session/queries.js'
 import { readAnew } from '../session/read-anew.js'
+import { useStill } from '../session/still.js'
 import { request, RequestRefused } from '../sync/transport.js'
 import { AsRead } from './from-before.js'
 import { SettingsPage, SettingsText } from './settings.js'
@@ -24,6 +25,7 @@ export interface NumberRangeView<Key extends string = string> {
 }
 
 const path = '/settings/number-ranges'
+const rangesKey = ['number-ranges'] as const
 
 /** The sequences of the tenant, read straight at the route like every setting. */
 export function numberRanges<Key extends string>(): Promise<readonly NumberRangeView<Key>[]> {
@@ -90,9 +92,10 @@ interface Said {
  * is changed: a copper button in every row was one of the findings of #223.
  */
 export function NumberRangesScreen<Key extends string>({ rights, words }: NumberRangesProps<Key>) {
-  const loaded = useQuery({ queryKey: ['number-ranges'], queryFn: () => numberRanges<Key>() })
+  const loaded = useQuery({ queryKey: rangesKey, queryFn: () => numberRanges<Key>() })
   const mayWrite = useRight(rights.write)
   const [said, setSaid] = useState<Said | null>(null)
+  const shown = useStill(loaded.data, useIsMutating({ mutationKey: rangesKey }) > 0)
 
   return (
     <SettingsPage active="nummernkreise" title="Nummernkreise" sub={words.sub}>
@@ -101,7 +104,7 @@ export function NumberRangesScreen<Key extends string>({ rights, words }: Number
       <AsRead asked={loaded} otherwise="Die Nummernkreise kamen nicht an." locked={mayWrite}>
         {(ranges) => (
           <NumberRangeTable
-            ranges={ranges}
+            ranges={shown ?? ranges}
             words={words}
             mayWrite={mayWrite}
             said={said}
@@ -270,6 +273,7 @@ function NumberRangeRow<Key extends string>({
   const changed = pattern.trim() !== range.pattern || counterMoved
 
   const save = useMutation({
+    mutationKey: rangesKey,
     mutationFn: () =>
       changeNumberRange(range.key, {
         pattern: pattern.trim(),
@@ -278,7 +282,7 @@ function NumberRangeRow<Key extends string>({
     onSuccess: (saved) => {
       onSaid({ tone: 'status', text: words.saved(range.key, saved.next) })
 
-      return readAnew(queries, ['number-ranges'])
+      return readAnew(queries, rangesKey)
     },
     onError: (error) => {
       onSaid({ tone: 'alert', text: saidWhy(error, 'Der Nummernkreis ließ sich nicht speichern.') })

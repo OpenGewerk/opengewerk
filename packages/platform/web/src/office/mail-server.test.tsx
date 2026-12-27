@@ -4,7 +4,7 @@ import { userEvent } from '@testing-library/user-event'
 import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { holdAnswer } from '../in-frame.js'
+import { holdAnswer } from '../hold-answer.js'
 import { InRouter } from '../in-router.js'
 import { InProbe } from '../probe-application.js'
 import type { MailServer } from '../session/mail.js'
@@ -99,6 +99,17 @@ async function readsAgain(set: MailServer) {
     window.dispatchEvent(new Event('visibilitychange'))
     await Promise.resolve()
   })
+}
+
+/** What was read is there, and the form shows what was sent, held until the answer. */
+async function isStill() {
+  await act(async () => {
+    await new Promise((resolve) => {
+      setTimeout(resolve, 20)
+    })
+  })
+  expect(portShown()).toBe('')
+  expect(screen.getByLabelText<HTMLInputElement>('Port').readOnly).toBe(true)
 }
 
 beforeEach(() => {
@@ -319,7 +330,7 @@ describe('the mail server of a tenant, for whoever may see it', () => {
     }
 
     await readsAgain({ ...kept, port: 2525 })
-    expect(await screen.findByDisplayValue('2525')).toBeTruthy()
+    await isStill()
     serverSays('GET', '/settings/mail/server', { server: one.after })
     // What stands after it is read only once the word on it is drawn.
     const read = holdAnswer('GET', '/settings/mail/server')
@@ -329,6 +340,7 @@ describe('the mail server of a tenant, for whoever may see it', () => {
     read()
     await waitFor(() => {
       expect(portShown()).toBe(one.after === null ? '' : String(one.after.port))
+      expect(screen.getByLabelText<HTMLInputElement>('Port').readOnly).toBe(false)
     })
     expect(screen.getByText(one.says)).toBeTruthy()
     // The next change is not ours any more.
@@ -350,13 +362,14 @@ describe('the mail server of a tenant, for whoever may see it', () => {
 
     await user.click(within(await theForm()).getByRole('button', { name: 'Verbindung prüfen' }))
     await readsAgain({ ...kept, port: 2525 })
-    expect(await screen.findByDisplayValue('2525')).toBeTruthy()
+    await isStill()
     await act(async () => {
       release()
       await new Promise((resolve) => {
         setTimeout(resolve, 20)
       })
     })
+    expect(portShown()).toBe('2525')
     expect(screen.queryByText('Er lehnt ab.')).toBeNull()
   })
 
