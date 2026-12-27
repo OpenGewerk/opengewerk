@@ -2143,10 +2143,10 @@ export class SyncClient {
 
   /**
    * Puts a file back on the list of uploads that this device sent long ago
-   * and names only now (opengewerk#1388), after weeks without a network or a
-   * conflict decided late: the server lets go of a file nothing has named for
-   * thirty days, and the change would come back as one whose file is missing,
-   * with the file still here. Sent again it counts as stored just now.
+   * and names only now (opengewerk#1388), after weeks without a network: the
+   * server lets go of a file nothing has named for thirty days, and the change
+   * would come back as one whose file is missing, with the file still here.
+   * Sent again it counts as stored just now.
    */
   private async sendOldFilesAgain(named: readonly string[]): Promise<void> {
     const waiting = await this.store.sendAgain(

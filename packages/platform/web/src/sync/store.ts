@@ -265,7 +265,9 @@ export interface LocalStore {
    * it kept one, goes again as well, and so does one whose time is still to
    * come, since the clock was turned back; one fetched from the server does not.
    * Says how many of the named wait now, those with it that waited already:
-   * another tab of this browser may have put them on the list.
+   * another tab of this browser may have put them on the list. What counts is
+   * what this person did: only who stored a file may name it, so one somebody
+   * else sent, fetched or has waiting here goes up for this person as well.
    */
   sendAgain(hashes: readonly string[], sentBefore: number): Promise<number>
   /**
@@ -631,6 +633,50 @@ interface UploadRow {
   readonly sha256: string
   readonly since: number
   readonly owner?: string
+  /**
+   * Who else on this device has the same file waiting. The list has one row
+   * for each file, and each of them sends it in a session of their own: the
+   * server lets only who stored a file name it. A build of before reads the
+   * first person alone, and the next one comes up once that one is done.
+   */
+  readonly others?: readonly string[]
+}
+
+/** Whether this person sends that file; without one, the store sends for everybody. */
+function waitsFor(row: UploadRow, person: string | undefined): boolean {
+  return sendableBy(row, person) || (person !== undefined && (row.others ?? []).includes(person))
+}
+
+/** The row of a file that waits for this person now, beside whoever it waited for already. */
+function withPerson(
+  row: UploadRow | undefined,
+  sha256: string,
+  person: string | undefined,
+): UploadRow {
+  const since = Date.now()
+
+  if (row?.owner === undefined || person === undefined) {
+    return { ...row, sha256, since, ...(person === undefined ? {} : { owner: person }) }
+  }
+
+  return waitsFor(row, person)
+    ? { ...row, since }
+    : { ...row, since, others: [...(row.others ?? []), person] }
+}
+
+/** What is left of the row once this person does not wait any more, null for nothing. */
+function withoutPerson(row: UploadRow, person: string | undefined): UploadRow | null {
+  if (!waitsFor(row, person)) {
+    return row
+  }
+
+  const { owner, others = [], ...file } = row
+  const [next, ...rest] =
+    person === undefined ? [] : [owner, ...others].filter((each) => each !== person)
+
+  return next === undefined
+    ? null
+    : { ...file, owner: next, ...(rest.length === 0 ? {} : { others: rest as string[] }) }
 }
 
 /** Whether a row of the outbox or the uploads says for nobody whose it is. */
@@ -1435,10 +1481,13 @@ export async function openLocalStore(
       const transaction = transact([outboxStore, uploadStore], 'readonly')
       const [queued, uploads] = await Promise.all([
         promised<unknown[]>(transaction.objectStore(outboxStore).getAll()),
-        promised<unknown[]>(transaction.objectStore(uploadStore).getAll()),
+        promised<UploadRow[]>(transaction.objectStore(uploadStore).getAll()),
       ])
 
-      return [...queued, ...uploads].filter((row) => recordedFor(row) === person).length
+      return (
+        queued.filter((row) => recordedFor(row) === person).length +
+        uploads.filter((row) => waitsFor(row, person)).length
+      )
     },
 
     /** See `LocalStore.leave`: whose the store is asked in the transaction that takes the rows. */
@@ -1489,11 +1538,17 @@ export async function openLocalStore(
       }
 
       for (const each of waiting) {
-        if (each.owner === person) {
+        const left = withoutPerson(each, person)
+
+        if (left === null) {
           uploads.delete(each.sha256)
           theirFiles.add(each.sha256)
         } else {
           keptFiles.add(each.sha256)
+
+          if (left !== each) {
+            uploads.put(left)
+          }
         }
       }
 
@@ -1626,11 +1681,12 @@ export async function openLocalStore(
       // A file waits for its person like a change does: the upload is a row
       // in the log of the tenant, under the person whose session sends it.
       if (waiting) {
-        transaction.objectStore(uploadStore).put({
-          sha256: file.sha256,
-          since: Date.now(),
-          ...(owner === undefined ? {} : { owner }),
-        })
+        const uploads = transaction.objectStore(uploadStore)
+        const listed = uploads.get(file.sha256) as IDBRequest<UploadRow | undefined>
+
+        listed.onsuccess = () => {
+          uploads.put(withPerson(listed.result, file.sha256, owner))
+        }
       }
 
       await finished(transaction)
@@ -1648,10 +1704,8 @@ export async function openLocalStore(
     async waitingFiles() {
       const listed = transact([uploadStore], 'readonly')
       const waiting = (
-        await promised<{ sha256: string; since: number; owner?: string }[]>(
-          listed.objectStore(uploadStore).getAll(),
-        )
-      ).filter((row) => sendableBy(row, owner))
+        await promised<UploadRow[]>(listed.objectStore(uploadStore).getAll())
+      ).filter((row) => waitsFor(row, owner))
 
       // A second transaction with every request made at once. A request made
       // after an `await` may find its transaction already committed.
@@ -1673,18 +1727,16 @@ export async function openLocalStore(
         return await promised<number>(transaction.objectStore(uploadStore).count())
       }
 
-      const rows = await promised<unknown[]>(transaction.objectStore(uploadStore).getAll())
+      const rows = await promised<UploadRow[]>(transaction.objectStore(uploadStore).getAll())
 
-      return rows.filter((row) => sendableBy(row, owner)).length
+      return rows.filter((row) => waitsFor(row, owner)).length
     },
 
     async waitingHashes() {
       const transaction = transact([uploadStore], 'readonly')
-      const rows = await promised<{ sha256: string; owner?: string }[]>(
-        transaction.objectStore(uploadStore).getAll(),
-      )
+      const rows = await promised<UploadRow[]>(transaction.objectStore(uploadStore).getAll())
 
-      return new Set(rows.filter((row) => sendableBy(row, owner)).map((row) => row.sha256))
+      return new Set(rows.filter((row) => waitsFor(row, owner)).map((row) => row.sha256))
     },
 
     async fileSent(sha256) {
@@ -1703,7 +1755,20 @@ export async function openLocalStore(
         }
       }
 
-      transaction.objectStore(uploadStore).delete(sha256)
+      // Sent for this person: somebody else who has the same file waiting
+      // still sends it, since only who stored a file may name it.
+      const uploads = transaction.objectStore(uploadStore)
+      const listed = uploads.get(sha256) as IDBRequest<UploadRow | undefined>
+
+      listed.onsuccess = () => {
+        const left = listed.result && withoutPerson(listed.result, owner)
+
+        if (left) {
+          uploads.put(left)
+        } else {
+          uploads.delete(sha256)
+        }
+      }
 
       await finished(transaction)
     },
@@ -1715,7 +1780,7 @@ export async function openLocalStore(
       let waitingNow = 0
 
       for (const sha256 of hashes) {
-        const waiting = uploads.count(sha256)
+        const waiting = uploads.get(sha256) as IDBRequest<UploadRow | undefined>
         const here = transaction.objectStore(fileStore).count(sha256)
         const sent = transaction.objectStore(metaStore).get(sentKey(sha256)) as IDBRequest<
           MetaRow | undefined
@@ -1723,13 +1788,14 @@ export async function openLocalStore(
 
         // The last of the three, so the other two have their answers.
         sent.onsuccess = () => {
-          if (waiting.result > 0) {
+          if (waiting.result && waitsFor(waiting.result, owner)) {
             waitingNow += 1
 
             return
           }
 
-          const sentAt = sent.result?.value
+          // Sent or fetched by somebody else says nothing about this person.
+          const sentAt = sent.result?.owner === owner ? sent.result?.value : undefined
 
           // A time still to come says the clock was turned back since, and
           // nothing about how long ago it was.
@@ -1741,11 +1807,7 @@ export async function openLocalStore(
             return
           }
 
-          uploads.put({
-            sha256,
-            since: now,
-            ...(owner === undefined ? {} : { owner }),
-          } satisfies UploadRow)
+          uploads.put(withPerson(waiting.result, sha256, owner))
           waitingNow += 1
         }
       }

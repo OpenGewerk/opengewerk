@@ -1160,8 +1160,8 @@ describe('a file made on the device', () => {
 
       expect(await carlas.leave('anna', 'carla')).toBe(true)
       expect(await carlas.readFile(sha256)).not.toBeNull()
-      // Still known as sent a moment ago, by Anna's session.
-      expect(await carlas.sendAgain([sha256], 0)).toBe(0)
+      // With when it was sent, by Anna's session.
+      expect(await carlas.readMeta(`sent:${sha256}`)).toBeTypeOf('number')
       expect(await carlas.leave('bert', 'carla')).toBe(true)
       expect(await carlas.readFile(sha256)).toBeNull()
       expect(await carlas.readMeta(`sent:${sha256}`)).toBeNull()
@@ -1218,6 +1218,100 @@ describe('a file made on the device', () => {
       expect(await carlas.leave('anna', 'carla')).toBe(true)
       expect(await carlas.readFile(sha256)).toBeNull()
       carlas.close()
+    })
+
+    /**
+     * Only who stored a file may name it, and once the server let go of
+     * Anna's nothing says any more that she did. What Bert did with the same
+     * bytes on this device does not send hers.
+     */
+    it.each([
+      ['sent it', true, true],
+      ['fetched it', false, false],
+      ['has it waiting', true, false],
+    ])('goes up again for its person when somebody else %s a moment ago', async (_, made, sent) => {
+      const name = `files${String((counter += 1))}`
+      const sha256 = hashOf(photo)
+      const file = { sha256, bytes: photo, mediaType: 'image/jpeg' }
+      const clock = vi.spyOn(Date, 'now').mockReturnValue(start0)
+      const annas = await openLocalStore(name, 'anna')
+
+      await annas.keepFile(file, true)
+      await annas.fileSent(sha256)
+      await annas.queue({
+        id: 'annas' as Operation['id'],
+        deviceId: 'phone',
+        entity: 'parcels',
+        recordId: 'parcel-anna',
+        kind: 'create',
+        baseVersion: null,
+        recordedAt: new Date(start0),
+        patches: [{ field: 'sha256', from: null, to: sha256 }],
+      })
+      annas.close()
+      clock.mockReturnValue(start0 + (unfiledFileDays + 1) * day)
+
+      const berts = await openLocalStore(name, 'bert')
+
+      await berts.keepFile(file, made)
+
+      if (sent) {
+        await berts.fileSent(sha256)
+      }
+
+      berts.close()
+
+      const back = await openLocalStore(name, 'anna')
+
+      expect(await back.waitingHashes()).toEqual(new Set())
+      expect(await back.sendAgain([sha256], start0 + day)).toBe(1)
+      expect(await back.waitingHashes()).toEqual(new Set([sha256]))
+      expect((await back.waitingFiles()).map((each) => each.sha256)).toEqual([sha256])
+      await back.fileSent(sha256)
+      expect(await back.countWaitingFiles()).toBe(0)
+      back.close()
+
+      // Hers went up, and one of Bert's that waited still does.
+      const again = await openLocalStore(name, 'bert')
+
+      expect(await again.countWaitingFiles()).toBe(made && !sent ? 1 : 0)
+      again.close()
+    })
+
+    it('waits for each of two people who made the same one, until each sent or left it', async () => {
+      const sha256 = hashOf(photo)
+      const file = { sha256, bytes: photo, mediaType: 'image/jpeg' }
+      const made = async (name: string) => {
+        for (const person of ['anna', 'bert', 'anna']) {
+          const store = await openLocalStore(name, person)
+
+          await store.keepFile(file, true)
+          expect(await store.countWaitingFiles()).toBe(1)
+          store.close()
+        }
+
+        const store = await openLocalStore(name, 'carla')
+
+        expect([await store.waitingOf('anna'), await store.waitingOf('bert')]).toEqual([1, 1])
+        expect(await store.countWaitingFiles()).toBe(0)
+
+        return store
+      }
+
+      for (const [first, second] of [
+        ['anna', 'bert'],
+        ['bert', 'anna'],
+      ] as const) {
+        const carlas = await made(`files${String((counter += 1))}`)
+
+        expect(await carlas.leave(first, 'carla')).toBe(true)
+        expect([await carlas.waitingOf(first), await carlas.waitingOf(second)]).toEqual([0, 1])
+        expect(await carlas.readFile(sha256)).not.toBeNull()
+        expect(await carlas.leave(second, 'carla')).toBe(true)
+        expect(await carlas.waitingOf(second)).toBe(0)
+        expect(await carlas.readFile(sha256)).toBeNull()
+        carlas.close()
+      }
     })
 
     it('is waited for as well when another tab put it back on the list', async () => {

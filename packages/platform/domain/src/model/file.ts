@@ -137,7 +137,7 @@ export function fileSizeProblem(sizeBytes: number): string | null {
  * How many days a file stays that nothing names (opengewerk#1388): stored and
  * never filed, or left behind by a record that went. Counted from when somebody
  * stored it last. A device stores a file first and names it later, after
- * holidays without a network or once a conflict is decided, so it is long.
+ * holidays without a network, so it is long.
  *
  * The function in the database that takes such a file decides by itself
  * (`take_unfiled_files`, block `attachments.sql`), and a test holds the two

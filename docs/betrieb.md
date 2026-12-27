@@ -697,7 +697,9 @@ bleibt. Ist ihr Datensatz weg, geht sie mit dem nächsten Lauf, wenn das letzte
 Hochladen 30 Tage her ist, zum Beispiel ein ersetztes Logo, das in keinem Beleg
 steht. Ein Gerät, das länger offline war, schickt eine Datei nach 20 Tagen von
 selbst noch einmal, bevor es den Datensatz dazu überträgt. Der erste Lauf nach dem
-Update nimmt auch, was sich bis dahin angesammelt hat.
+Update nimmt auch, was sich bis dahin angesammelt hat. Er kommt eine Stunde nach dem
+Start. War ein Gerät seit über 30 Tagen nicht am Netz, sollte es deshalb vor dem Update
+einmal abgleichen, denn erst die neue Fassung schickt eine Datei noch einmal.
 
 **Die Sicherung meldet sich als Superuser an**, nicht als Eigentümer der
 Tabellen. Row-Level Security ist auf jeder Tabelle mit `FORCE` gesetzt und gilt

@@ -311,7 +311,7 @@ $$;--> statement-breakpoint
 -- how many went. The bytes the sweep of the store takes after that.
 --
 -- Thirty days, because a device stores a file first and names it later: after
--- holidays without a network, or once somebody has decided a conflict. When it
+-- holidays without a network. When it
 -- was stored last counts, whoever did it. Somebody who stores the same bytes
 -- again has them for as long as the first. A file nobody was written down for,
 -- one sent from outside, counts from its row.
