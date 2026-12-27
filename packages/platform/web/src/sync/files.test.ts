@@ -1371,6 +1371,20 @@ describe('a file made on the device', () => {
       expect(client.status().pending).toBe(0)
     })
 
+    it('goes up again when its person sent it once and opened it since', async () => {
+      const name = `files${String((counter += 1))}`
+      const sha256 = hashOf(photo)
+      const file = { sha256, bytes: photo, mediaType: 'image/jpeg' }
+      const annas = await openLocalStore(name, 'anna')
+
+      vi.spyOn(Date, 'now').mockReturnValue(start0)
+      await annas.keepFile(file, true)
+      await annas.fileSent(sha256)
+      await annas.keepFile(file, false)
+      expect(await annas.sendAgain([sha256], start0 + day)).toBe(1)
+      annas.close()
+    })
+
     it('goes up again when an earlier build sent it and kept no time', async () => {
       const name = `files${String((counter += 1))}`
       const store = await openLocalStore(name)
@@ -1952,6 +1966,70 @@ describe('a photo and its record that waited for nobody', () => {
     )
     expect(server.all('parcels').map((parcel) => parcel['sha256'])).toEqual([sha256])
     expect(client.status().pending).toBe(0)
+  })
+
+  it('keeps what stands behind an older change taken on during a round behind it (opengewerk#1388)', async () => {
+    const tenant = `files${String((counter += 1))}`
+    const before = await openLocalStore(tenant)
+
+    await before.queue({
+      deviceId: 'phone',
+      id: '01a1c10c-0000-7000-8000-000000000011' as OperationId,
+      entity: 'notes',
+      recordId: '01a1c10c-0000-7000-8000-0000000000c1',
+      kind: 'create',
+      baseVersion: null,
+      recordedAt: new Date('2026-10-12T08:14:00Z'),
+      patches: [{ field: 'title', from: null, to: 'Older' }],
+    })
+    before.close()
+
+    const store = await openLocalStore(tenant, 'anna')
+    const client = await SyncClient.start({
+      store,
+      transport: server,
+      writer: server,
+      rules,
+      deviceId: 'phone',
+      entities: ['notes', 'parcels'],
+      onSignedOut: () => {},
+    })
+    const push = server.push.bind(server)
+    const arrived: unknown[] = []
+
+    server.offline = true
+    await client.create('notes', { title: 'Newer' })
+    await client.synchronise()
+    // A file that waits, so that the round asks the store before it pushes.
+    await client.keepFile(photo, 'image/jpeg')
+    await client.synchronise()
+    server.offline = false
+    server.push = (deviceId, operations) => {
+      arrived.push(...operations.flatMap((each) => each.patches.map((patch) => patch.to)))
+
+      return push(deviceId, operations)
+    }
+
+    const waitingHashes = store.waitingHashes.bind(store)
+    let adopting: Promise<void> | undefined
+
+    server.upload = () =>
+      Promise.reject(new RequestRefused(503, 'Der Server ist gerade ausgelastet.', {}))
+    store.waitingHashes = async () => {
+      if (adopting === undefined) {
+        adopting = client.adoptUnowned()
+        await vi.waitFor(() => {
+          expect(client.status().pending).toBe(2)
+        })
+      }
+
+      return waitingHashes()
+    }
+    await client.synchronise()
+    await adopting
+
+    expect(adopting).toBeDefined()
+    expect(arrived).toEqual(['Older', 'Newer'])
   })
 
   it('stays when let go of while a change of somebody still names it (opengewerk#1388)', async () => {

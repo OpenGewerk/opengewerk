@@ -1636,7 +1636,7 @@ export class SyncClient {
     // round trip in front of every push.
     const ready = this.filesWaiting > 0 ? await this.ready(looked) : this.queuedOf(looked)
 
-    for (const part of inTransmissions(inOutboxOrder(ready))) {
+    for (const part of inTransmissions(ready)) {
       // As it stands by now: the answer to a part before may have moved a
       // deletion on (opengewerk#1397).
       const now = new Map(this.outbox.map((operation) => [operation.id, operation]))
@@ -1740,9 +1740,17 @@ export class SyncClient {
     this.publish({ pending: this.outbox.length })
   }
 
-  /** Of these operations, the ones still in the outbox. */
+  /**
+   * Of these operations, the ones still in the outbox, up to the first that is
+   * not of them. What is recorded meanwhile comes behind them all; an older one
+   * the person took on meanwhile (`adoptUnowned`) comes ahead, and what stands
+   * behind it waits with it for the next round instead of overtaking it.
+   */
   private queuedOf(looked: ReadonlySet<OperationId>): readonly Operation[] {
-    return this.outbox.filter((operation) => looked.has(operation.id))
+    const ordered = inOutboxOrder(this.outbox)
+    const first = ordered.findIndex((operation) => !looked.has(operation.id))
+
+    return first === -1 ? ordered : ordered.slice(0, first)
   }
 
   /**
@@ -1767,8 +1775,7 @@ export class SyncClient {
       return queued
     }
 
-    const ordered = inOutboxOrder(queued)
-    const first = ordered.findIndex((operation) =>
+    const first = queued.findIndex((operation) =>
       operation.patches.some((patch) => typeof patch.to === 'string' && waiting.has(patch.to)),
     )
 
@@ -1782,7 +1789,7 @@ export class SyncClient {
       this.wanted = true
     }
 
-    return ordered.slice(0, first)
+    return queued.slice(0, first)
   }
 
   /**

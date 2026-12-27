@@ -1673,11 +1673,21 @@ export async function openLocalStore(
       if (waiting) {
         transaction.objectStore(metaStore).delete(key)
       } else {
-        transaction.objectStore(metaStore).put({
-          key,
-          value: fromTheServer,
-          ...(owner === undefined ? {} : { owner }),
-        } satisfies MetaRow)
+        const meta = transaction.objectStore(metaStore)
+        const sent = meta.get(key) as IDBRequest<MetaRow | undefined>
+
+        sent.onsuccess = () => {
+          // Sent by this person before: when that was stays. The record it was
+          // fetched for may go, and the file with it, and then only the time
+          // says that it has to go up again.
+          if (typeof sent.result?.value !== 'number' || sent.result.owner !== owner) {
+            meta.put({
+              key,
+              value: fromTheServer,
+              ...(owner === undefined ? {} : { owner }),
+            } satisfies MetaRow)
+          }
+        }
       }
 
       // A file waits for its person like a change does: the upload is a row
