@@ -9,6 +9,10 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Hinzugefügt
 
+- Eine Seite zum [Sicherheitsmodell](docs/sicherheit.md) sagt, was OpenGewerk schützt, vor wem und wo der Schutz aufhört.
+  Die README zeigt mehr Abzeichen, darunter die beiden der OpenSSF, und ein Workflow ermittelt deren Scorecard einmal in
+  der Woche und bei jedem Merge. Warum: Wer eine Instanz betreiben will, soll vorher nachlesen können, worauf er sich
+  verlassen kann, und die Abzeichen belegen es von außen.
 - Der Basiszinssatz für das erste Halbjahr 2027 ist eingetragen: 2,02 Prozent ab 01.01.2027 (#1219). Warum: Das
   Regelpaket endete am 31.12.2026, und ohne den neuen Satz ließe sich ab Januar keine Mahnung mit Verzugszinsen
   festschreiben. Gegenüber Unternehmen sind es damit 11,02 Prozent Verzugszinsen, gegenüber Verbrauchern 7,02 Prozent.
