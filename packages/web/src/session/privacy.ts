@@ -24,29 +24,43 @@ import { request, type RequestedFile, requestFile } from '@opengewerk/platform-w
 export interface PrivacyOverview {
   /** Null for somebody who may not read the records of the kinds that are due. */
   readonly due: readonly DueErasure[] | null
+  /** The files that are due and stay, with why (#1381). */
+  readonly held: readonly HeldFile[]
   readonly erasures: readonly Erasure[]
   readonly automations: readonly ErasureAutomation[]
   /** The requests for deletion that run; null for somebody who may not change customers. */
   readonly requests: readonly ErasureRequestView[] | null
   /** Whether the person asking leads the business, and so may delete and switch. */
   readonly leads: boolean
-  /** Deletions whose mails still name what they deleted, to finish in one's own name (#1171). */
+  /** Deletions that left something naming what they deleted, to finish in one's own name (#1171). */
   readonly unfinished: readonly UnfinishedErasure[]
+}
+
+export interface HeldFile {
+  readonly personId: string
+  readonly name: string
+  readonly detail: string
+  readonly reasons: readonly string[]
 }
 
 export interface UnfinishedErasure {
   readonly id: string
-  readonly kind: 'customer' | 'site'
+  readonly kind: 'customer' | 'site' | 'prospect'
   readonly label: string
   readonly erasedAt: string
+  /** Mails in the outbox, and records removed by hand that the change log still tells of. */
   readonly mails: number
+  readonly records: number
 }
 
 /** Finishes those deletions in the name of whoever leads (#1171). */
-export function finishErasures(): Promise<{ readonly emptied: number }> {
-  return request<{ readonly emptied: number }>('/privacy/unfinished-erasures', {
-    method: 'POST',
-  })
+export function finishErasures(): Promise<{ readonly emptied: number; readonly records: number }> {
+  return request<{ readonly emptied: number; readonly records: number }>(
+    '/privacy/unfinished-erasures',
+    {
+      method: 'POST',
+    },
+  )
 }
 
 export const privacyKey = ['privacy'] as const

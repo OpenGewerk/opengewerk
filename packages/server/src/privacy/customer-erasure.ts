@@ -327,6 +327,26 @@ async function ids(tx: TenantTransaction, query: ReturnType<typeof sql>): Promis
 }
 
 /**
+ * The rows of a table that are gone, by what the change log says they hung on:
+ * just now with the deletion, or removed by hand before. Those have no row any
+ * more, and what they said of the customer stands in the log. Any entry tells
+ * what a row hung on, for that never changes: whoever leads may have blacked
+ * out the one of its removal (GHSA-j5j6-vv34-2hwf).
+ */
+function goneFrom(
+  table: 'dunning_holds' | 'maintenance_contracts' | 'offer_declines',
+  field: 'customer_id' | 'document_id' | 'quote_id',
+  of: ReturnType<typeof sql>,
+): ReturnType<typeof sql> {
+  return sql`select distinct tie.record_id as id from audit_entries tie
+     where tie.table_name = ${table} and tie.field = ${field}
+       and coalesce(tie.new_value, tie.old_value)::uuid in ${of}
+       and exists (select 1 from audit_entries gone
+                    where gone.table_name = tie.table_name and gone.record_id = tie.record_id
+                      and gone.operation = 'delete')`
+}
+
+/**
  * Empties a customer and what hangs on it (#845), in the transaction that
  * wrote its line of the protocol, which is what opens the locks
  * (`customer_erasing`, migration 0130). What travels to the devices is
@@ -401,23 +421,16 @@ export async function emptyCustomer(
     'dunning_notices',
     sql`delete from dunning_notices where document_id in ${documentsOf} returning id`,
   )
-  // A hold lifted before is gone as a row, its reason not from the change
-  // log: the log names every hold ever on an invoice of the customer.
+  // Also a hold lifted before, with its reason (`goneFrom`).
   await tx.execute(sql`delete from dunning_holds where document_id in ${documentsOf}`)
-  await take(
-    'dunning_holds',
-    sql`select distinct record_id as id from audit_entries
-     where table_name = 'dunning_holds' and field = 'document_id'
-       and coalesce(new_value, old_value)::uuid in ${documentsOf}`,
-  )
+  await take('dunning_holds', goneFrom('dunning_holds', 'document_id', documentsOf))
   await take(
     'customer_dunning',
     sql`delete from customer_dunning where customer_id = ${k} returning id`,
   )
-  await take(
-    'offer_declines',
-    sql`delete from offer_declines where document_id in ${documentsOf} returning id`,
-  )
+  // Also why an offer was declined that the customer wanted after all.
+  await tx.execute(sql`delete from offer_declines where document_id in ${documentsOf}`)
+  await take('offer_declines', goneFrom('offer_declines', 'document_id', documentsOf))
   await take(
     'document_instruction_choices',
     sql`delete from document_instruction_choices where document_id in ${documentsOf} returning id`,
@@ -538,6 +551,13 @@ export async function emptyCustomer(
     sql`update maintenance_contracts set designation = 'Gelöscht', services = null
      where customer_id = ${k} returning id`,
   )
+  // A contract without a job or an invoice may have been removed by hand. The
+  // offer it came from tells whose it was as well.
+  await take(
+    'maintenance_contracts',
+    sql`${goneFrom('maintenance_contracts', 'customer_id', sql`(${k})`)}
+        union ${goneFrom('maintenance_contracts', 'quote_id', documentsOf)}`,
+  )
   // The ways into its sites go with the customer, with their sealed values.
   const accesses = await ids(
     tx,
@@ -587,7 +607,7 @@ export async function emptyCustomer(
 }
 
 /** The most entries blacked out in one statement. */
-const redactedAtOnce = 500
+export const redactedAtOnce = 500
 
 /**
  * Empties the conflicts of the sync about the rows a deletion touched

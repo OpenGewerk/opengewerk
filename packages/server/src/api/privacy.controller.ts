@@ -57,6 +57,8 @@ import {
   finishErasures,
   finishingLeadersOnly,
   leadersOnly,
+  type HeldFile,
+  heldFilesOf,
   personLeads,
   type UnfinishedErasure,
   unfinishedErasuresOf,
@@ -72,6 +74,8 @@ export interface PrivacyOverview {
    * somebody who may not read the records of the kinds that are due.
    */
   readonly due: readonly DueErasure[] | null
+  /** The files that are due and stay, with why (#1381); none for somebody who may not read them. */
+  readonly held: readonly HeldFile[]
   /** The protocol, newest first. */
   readonly erasures: readonly Erasure[]
   /** The kinds that go by themselves. */
@@ -135,6 +139,7 @@ export class PrivacyController {
 
     return this.database.forTenant(identity, async (tx) => ({
       due: readable.length > 0 ? await dueErasuresOf(tx, day, readable) : null,
+      held: readable.includes('person') ? await heldFilesOf(tx, day) : [],
       erasures: await erasuresOf(tx),
       automations: await automationsOf(tx),
       // Who asked to be erased is for whoever records requests, as in the
@@ -155,7 +160,7 @@ export class PrivacyController {
   @RequiresPermission('settings.read')
   finishUnfinished(
     @CurrentIdentity() identity: RequestIdentity,
-  ): Promise<{ readonly emptied: number }> {
+  ): Promise<{ readonly emptied: number; readonly records: number }> {
     const erasing = { tenantId: identity.tenantId, userId: identity.userId, reason: erasureReason }
 
     return this.database.forTenant(erasing, async (tx) => {
@@ -163,9 +168,7 @@ export class PrivacyController {
         throw new ForbiddenException(finishingLeadersOnly)
       }
 
-      return {
-        emptied: await finishErasures(tx, { tenantId: identity.tenantId, userId: identity.userId }),
-      }
+      return finishErasures(tx, { tenantId: identity.tenantId, userId: identity.userId })
     })
   }
 

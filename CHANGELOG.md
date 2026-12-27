@@ -527,6 +527,14 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Behoben
 
+- Eine Akte bleibt stehen, wenn nach dem eingetragenen letzten Tag noch gearbeitet wurde (#1381). Hatte jemand
+  versehentlich einen Tag eingetragen, der Jahre zurückliegt, war die Akte sofort zum Löschen fällig, und mit
+  eingeschaltetem automatischen Löschen nahm der nächste Lauf sie mit. Jetzt halten sie Arbeitszeiten und Lohnzeilen aus
+  der Zeit danach. Der Tag nach dem letzten zählt noch nicht, denn die letzte Schicht kann über Mitternacht gehen, und
+  eine Auszahlung von Überstunden nach dem Austritt auch nicht. Unter „Einstellungen, Datenschutz“ steht jetzt, welche
+  fällige Akte noch bleibt und warum; bisher fiel eine zurückgehaltene Akte niemandem auf.
+- Das Änderungsprotokoll nennt bei einem früheren Nachweis die Person (#1383). Bisher stand dort nur der Dateiname, und
+  der sagt oft nicht, wessen Nachweis ersetzt wurde.
 - Die Wahl des Betriebs und das Zurücksetzen des zweiten Faktors bleiben nicht mehr halb, wenn die Datenbank mittendrin
   abbricht (#1377). Scheiterte bei der Wahl der letzte Schritt, arbeitete die Person schon im Betrieb, ohne dass der
   Beginn im Änderungsprotokoll stand. Jetzt steht beides oder keins, und wer noch einmal wählt, holt beides nach. Ist
@@ -811,6 +819,17 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Sicherheit
 
+- Das Löschen eines Kunden schwärzt im Änderungsprotokoll auch, was schon vorher von Hand entfernt wurde
+  (GHSA-j5j6-vv34-2hwf): den Grund einer zurückgenommenen Ablehnung zu einem Angebot und die Bezeichnung eines entfernten
+  Wartungsvertrags. Bisher fand das Löschen beides nur, solange es noch als Datensatz da war, und wer das
+  Änderungsprotokoll lesen darf, konnte darin weiter über den Kunden lesen. Hat ein Betrieb schon Kunden gelöscht, zeigen
+  die Einstellungen zum Datenschutz, was davon übrig ist, und wer den Betrieb führt, schwärzt es dort mit einem Knopf.
+  Gefunden wird, wovon das Protokoll noch sagt, zu wem es gehörte. Hat jemand gerade diese Angabe schon überall
+  geschwärzt, sind die übrigen Werte einzeln zu schwärzen.
+- Ein von Hand gelöschter Lead steht jetzt ebenfalls unter diesen Resten (GHSA-r5rr-r595-rxq3). Bisher blieben Name,
+  Anliegen und Kontaktdaten ohne Frist im Änderungsprotokoll, denn geschwärzt wurde nur ein Lead, den das Löschkonzept
+  gelöscht hat. Das Büro darf Leads löschen, schwärzen darf nur, wer den Betrieb führt; deshalb geschieht es nicht von
+  selbst. Auch früher von Hand gelöschte Leads stehen dort.
 - Einen Zugang zu sperren scheitert nicht mehr daran, dass die Person im selben Moment den Betrieb wechselt
   (GHSA-52qc-7rf5-73q4, #1400). Beide schließen denselben Arbeitsabschnitt und warteten dabei aufeinander, bis die
   Datenbank einen von beiden abbrach. Traf es die Sperrung, musste das Büro sie wiederholen. Jetzt nehmen alle Wege, die

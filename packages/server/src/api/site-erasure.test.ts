@@ -945,7 +945,7 @@ describe('deleting a site (#848)', () => {
       .set('x-test-identity', owner)
       .expect(201)
 
-    expect(done.body).toEqual({ emptied: 5 })
+    expect(done.body).toEqual({ emptied: 5, records: 0 })
     expect(
       (
         await admin.query(
