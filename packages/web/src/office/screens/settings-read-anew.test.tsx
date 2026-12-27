@@ -256,7 +256,8 @@ const held = (element: Element | undefined) =>
   // Our button does nothing then; a field that only says so is still open.
   (element.tagName === 'BUTTON'
     ? element.getAttribute('aria-disabled') === 'true'
-    : element.hasAttribute('readonly'))
+    : // A box takes a press all the same where it only says so.
+      element.getAttribute('type') !== 'checkbox' && element.hasAttribute('readonly'))
 const written = () => calls.filter((call) => call.method !== 'GET').length
 
 async function type(person: Person, form: Form, value: string) {
@@ -675,7 +676,10 @@ describe.each([
 })
 
 describe('the draft of a reminder, set to another level', () => {
-  it('is said to be saved, also where the standard words of the level came with it', async () => {
+  it.each([
+    ['is said to be saved, with the standard words of the level', 'Bitte jetzt zahlen.', true],
+    ['is not, where somebody else has written other words since', 'Bitte morgen zahlen.', false],
+  ])('%s', async (_, read, saved) => {
     const second = {
       ...reminder,
       levelPosition: 2,
@@ -688,19 +692,19 @@ describe('the draft of a reminder, set to another level', () => {
       { ...levels[0], position: 2, name: 'Mahnung' },
     ])
     says('GET', '/dunning/notices/d-7', reminder)
-    says('PATCH', '/dunning/notices/d-7', { id: 'd-7' })
+    says('PATCH', '/dunning/notices/d-7', { id: 'd-7', text: second.text })
 
     const person = open(() => <ReminderCard documentId="d-7" editable issued={false} />)
 
     await screen.findByRole('option', { name: 'Mahnung' })
     await person.selectOptions(screen.getByLabelText('Stufe'), 'Mahnung')
-    says('GET', '/dunning/notices/d-7', second)
+    says('GET', '/dunning/notices/d-7', { ...second, text: read })
     await person.click(screen.getByRole('button', { name: 'Speichern' }))
     await waitFor(() => {
-      expect(screen.getByLabelText<HTMLTextAreaElement>('Text').value).toBe(second.text)
+      expect(screen.getByLabelText<HTMLTextAreaElement>('Text').value).toBe(read)
       expect(held(screen.getByLabelText('Text'))).toBe(false)
     })
-    expect(screen.getByText('Gespeichert.')).toBeTruthy()
+    expect(screen.queryByText('Gespeichert.') !== null).toBe(saved)
   })
 })
 

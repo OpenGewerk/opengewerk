@@ -207,7 +207,7 @@ function ReminderForm({
         Number(level) !== notice.levelPosition ||
         (current !== undefined && current.name !== notice.levelName)
 
-      await changeReminder(documentId, {
+      const saved = await changeReminder(documentId, {
         ...(changed ? { levelPosition: Number(level) } : {}),
         payUntil: payUntil as Notice['payUntil'],
         text,
@@ -218,11 +218,11 @@ function ReminderForm({
       const stands = queries.getQueryData<Notice>([...noticeKey(documentId), 'draft']) ?? notice
 
       // Beside what somebody else has set since, it would be said of theirs. The
-      // standard words of a level go with it, whatever was sent.
+      // standard words of a level go with it, so the answer names what was saved.
       settled(
         stands.levelPosition === Number(level) &&
           stands.payUntil === payUntil &&
-          (changed || stands.text === text),
+          stands.text === (saved.text ?? text),
       )
     } catch (error) {
       say({

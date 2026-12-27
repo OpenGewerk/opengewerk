@@ -25,6 +25,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { type ReactNode, useState } from 'react'
 
 import { useMay } from '../../app/queries.js'
+import { useToday } from '../../app/today.js'
 import {
   latestPeriod,
   overSeen,
@@ -1326,7 +1327,7 @@ function TransitionSection({
   const [saved, setSaved] = useState(false)
   const [trouble, setTrouble] = useState<string | null>(null)
 
-  const now = today() as IsoDate
+  const now = useToday()
   const year = transition.from.slice(0, 4)
   const yearBefore = String(Number(year) - 1)
   const over = now > transition.until

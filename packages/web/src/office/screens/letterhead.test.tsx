@@ -181,10 +181,16 @@ describe('the letterhead screen for the owner', () => {
 
     await screen.findByLabelText('Straße')
 
+    const read = () =>
+      calls.filter(({ method, path }) => method === 'GET' && path === '/settings/letterhead').length
+    const before = read()
     const release = holdAnswer('GET', '/settings/letterhead')
 
     act(() => {
       window.dispatchEvent(new Event('visibilitychange'))
+    })
+    await waitFor(() => {
+      expect(read()).toBe(before + 1)
     })
     await user.clear(street())
     await user.type(street(), 'Werftweg')

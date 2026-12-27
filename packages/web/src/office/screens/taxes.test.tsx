@@ -693,6 +693,16 @@ describe('a statement on its way to the server', () => {
   })
 
   it('counts from the day it is stated on, not from the one the page was opened on', async () => {
+    const clocks: (() => void)[] = []
+    const { setInterval: started } = globalThis
+
+    vi.spyOn(globalThis, 'setInterval').mockImplementation(((tick: () => void, every?: number) => {
+      if (every === 30_000) {
+        clocks.push(tick)
+      }
+
+      return started(tick, every)
+    }) as typeof setInterval)
     itIs('2027-03-10')
     signedInAs('owner')
     serverSays('GET', '/settings/parameters', [claimed])
@@ -701,7 +711,14 @@ describe('a statement on its way to the server', () => {
 
     const button = await screen.findByRole('button', { name: 'Erklärung zurücknehmen' })
 
+    expect(screen.getByText(/ab dem 10\.03\.2027 gilt dann wieder die Pflicht/)).toBeTruthy()
     itIs('2027-03-11')
+    act(() => {
+      clocks.forEach((tick) => {
+        tick()
+      })
+    })
+    expect(screen.getByText(/ab dem 11\.03\.2027 gilt dann wieder die Pflicht/)).toBeTruthy()
     await userEvent.setup().click(button)
     await waitFor(() => {
       expect(calls.find(({ method }) => method === 'POST')?.body).toMatchObject({
