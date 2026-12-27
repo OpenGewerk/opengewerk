@@ -154,6 +154,7 @@ describe('the last backup', () => {
         archive: 'probe-2026-09-23T003112Z.tar.gz',
         bytes: 2048,
         encrypted: true,
+        postQuantum: null,
         overdue: false,
         time: '03:15',
       })

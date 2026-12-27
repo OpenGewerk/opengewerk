@@ -71,6 +71,8 @@ export interface BackupWords {
   readonly elsewhere: ReactNode
   /** The warning under an archive that lies unencrypted, and what it holds. */
   readonly unencrypted: ReactNode
+  /** The note under one encrypted to a key from before those that hold against a quantum computer. */
+  readonly olderKey: ReactNode
   /** The sentence under a backup that finished within the last day, if the application says one. */
   readonly fresh?: string
 }
@@ -183,6 +185,11 @@ function LastBackup({
           {words.unencrypted}
         </NoteBox>
       )}
+      {status.postQuantum === false ? (
+        <NoteBox tone="waiting" icon={TriangleAlert}>
+          {words.olderKey}
+        </NoteBox>
+      ) : null}
     </div>
   )
 }

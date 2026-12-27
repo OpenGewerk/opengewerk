@@ -52,6 +52,7 @@ import type { InstanceSettingsCache } from '../instance/settings.js'
 import type { AccountMessages } from '../instance/account-mail.js'
 import type { InstanceUpdates } from '../instance/update.js'
 import { SIGNING, type SigningContext } from '../instance/signing.js'
+import { BACKUP_STATUS } from '../backup/controller.js'
 import { MAIL, type MailContext } from '../mail/context.js'
 import type { MadeByTheApplication } from '../migration/guards.js'
 import { memberships } from '../schema.js'
@@ -315,6 +316,8 @@ export interface ProbeModuleOptions {
   readonly accountMessages?: AccountMessages | null
   /** What the instance signs PDFs with. Left out, this application signs none. */
   readonly signing?: SigningContext | null
+  /** Where the backups record their last run. Left out, the instance knows nothing of them. */
+  readonly backups?: string | null
   /** The version the health check names; left out, it names none, as in a checkout. */
   readonly version?: string | null
   /** The folders shared with a service for updates. Left out, the instance has none. */
@@ -356,6 +359,7 @@ export class ProbeModule {
         { provide: TRUSTED_ORIGINS, useValue: options.trustedOrigins ?? [] },
         { provide: MAIL, useValue: options.mail ?? null },
         { provide: SIGNING, useValue: options.signing ?? null },
+        { provide: BACKUP_STATUS, useValue: options.backups ?? null },
         { provide: VERSION, useValue: options.version ?? null },
         { provide: IDENTITY_SOURCE, useValue: identities },
         { provide: AUTHORIZATION, useValue: probeAuthorization },
@@ -409,6 +413,8 @@ export interface ProbeInstanceOptions extends Pick<
   readonly accountMessages?: AccountMessages | null
   /** What the instance signs PDFs with. Left out, this application signs none. */
   readonly signing?: SigningContext | null
+  /** Where the backups record their last run. Left out, the instance knows nothing of them. */
+  readonly backups?: string | null
   /** The version the instance runs. Left out, none, as in a checkout. */
   readonly version?: string | null
   /** The folders shared with a service for updates. Left out, the instance has none. */
@@ -467,6 +473,7 @@ export async function probeInstance(
     mail = null,
     accountMessages = null,
     signing = null,
+    backups = null,
     version = null,
     instanceUpdates = null,
     additions,
@@ -501,6 +508,7 @@ export async function probeInstance(
               mail,
               accountMessages,
               signing,
+              backups,
               version,
               instanceUpdates,
               ...(additions ? { additions } : {}),

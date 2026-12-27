@@ -513,6 +513,24 @@ else
 fi
 say "$APPLICATION_NAME läuft. Im Browser: $address"
 
+# A key for the backups from before those made to hold against a quantum
+# computer keeps working, so the one who runs the instance hears of it here
+# (#1404). Read as the address above. The two kinds of new ones are those
+# backup.sh knows. Of a value that is no key, such as a comment behind an empty
+# one or another variable, which Docker Compose alone puts in, nothing is said.
+if printenv BACKUP_AGE_RECIPIENT >/dev/null 2>&1; then
+  recipient=$(printenv BACKUP_AGE_RECIPIENT)
+else
+  recipient=$(sed -n 's/^BACKUP_AGE_RECIPIENT=//p' "$here/.env" | tail -n 1 | tr -d "\r\"' ")
+fi
+
+case $recipient in
+age1pq1* | age1tagpq1*) ;;
+age1* | ssh-*)
+  say 'Die Sicherungen gehen noch an einen Schlüssel aus einer früheren Fassung. Ein künftiger Quantencomputer könnte sie lesen. Ein neues Paar macht "age-keygen -pq", wie, steht in docker/.env.example bei BACKUP_AGE_RECIPIENT. Den alten privaten Schlüssel aufheben, solange es Sicherungen gibt, die ihn brauchen.'
+  ;;
+esac
+
 # An instance nobody has set up yet asks for the setup code on its first
 # screen (#215). Said here is where it is and never what it is: the code
 # stands in the .env and nowhere else, not in this output and not in a log.

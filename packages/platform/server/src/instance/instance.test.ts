@@ -1,4 +1,6 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { PassThrough, Writable } from 'node:stream'
 
 import { BadRequestException, ForbiddenException } from '@nestjs/common'
@@ -78,6 +80,8 @@ let environment: Environment
 let database: Database
 /** The settings as the instance keeps them in memory. */
 let inMemory: InstanceSettingsCache
+/** Where the backups of the instance record their last run. */
+let records: string
 
 let north: TenantId
 /** The cookies of each person, signed in and in no tenant. */
@@ -211,7 +215,8 @@ beforeAll(async () => {
 
   database = Database.connect(url)
   inMemory = await InstanceSettingsCache.load(database)
-  instance = await probeInstance(url, { setupCode, instanceSettings: inMemory })
+  records = mkdtempSync(join(tmpdir(), 'instance-backups-'))
+  instance = await probeInstance(url, { setupCode, instanceSettings: inMemory, backups: records })
   visitors = probeVisitors(instance, password)
 
   // The first run, the way an instance begins: through the setup screen.
@@ -257,6 +262,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await instance.close()
+  rmSync(records, { recursive: true, force: true })
   await database.close()
   await foundation.kit.resetSchema(admin)
   await admin.end()
@@ -422,6 +428,28 @@ describe('the settings of the instance', () => {
       after: '03:15:00',
     })
     expect(page.people[idOf(lea)]).toBe(lea.name)
+  })
+})
+
+describe('the key of the backups', () => {
+  /** Whoever runs the instance can give them another one, a tenant cannot (#1404). */
+  it('is told to whoever runs the instance, and to nobody else', async () => {
+    expect((await get('/instance/backup', lea).expect(200)).body).toEqual({ key: null })
+
+    writeFileSync(
+      join(records, 'last.json'),
+      JSON.stringify({
+        finished: '2026-12-25T01:31:12Z',
+        archive: 'probe-2026-12-25T013004Z.tar.gz.age',
+        bytes: 2048,
+        encrypted: true,
+        postQuantum: false,
+      }),
+    )
+
+    expect((await get('/instance/backup', lea).expect(200)).body).toEqual({ key: 'older' })
+    await get('/instance/backup', otto).expect(403)
+    await get('/instance/backup').expect(401)
   })
 })
 
