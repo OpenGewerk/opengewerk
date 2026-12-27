@@ -4,7 +4,7 @@ import { join } from 'node:path'
 
 import type { INestApplication } from '@nestjs/common'
 import { Test } from '@nestjs/testing'
-import { Database, newId } from '@opengewerk/platform-server'
+import { Database, InstanceController, newId } from '@opengewerk/platform-server'
 import type { Pool } from 'pg'
 import request from 'supertest'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -79,6 +79,7 @@ describe('the last backup', () => {
         archive: 'opengewerk-2026-09-23T003112Z.tar.gz',
         bytes: 2048,
         encrypted: false,
+        postQuantum: null,
         storageFiles: 3,
         auditChains: 1,
       }),
@@ -95,9 +96,14 @@ describe('the last backup', () => {
       archive: 'opengewerk-2026-09-23T003112Z.tar.gz',
       bytes: 2048,
       encrypted: false,
+      postQuantum: null,
       overdue: false,
       time: '02:30',
     })
+
+    // The area of the instance reads the same record (#1404). Who may ask is
+    // tested with the route; here only that it finds what this module hands in.
+    expect(await app.get(InstanceController, { strict: false }).backup()).toEqual({ key: 'none' })
   })
 
   it('is not for a technician, who reads no settings', async () => {

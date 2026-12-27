@@ -8,9 +8,24 @@
 <p align="center"><strong>Open-Source-Handwerkersoftware: self-hosted CRM &amp; ERP für Handwerksbetriebe</strong></p>
 
 <p align="center">
-  <a href="https://github.com/OpenGewerk/opengewerk/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/OpenGewerk/opengewerk/actions/workflows/ci.yml/badge.svg"></a>
-  <a href="https://github.com/OpenGewerk/opengewerk/releases"><img alt="Neueste Fassung" src="https://img.shields.io/github/v/release/opengewerk/opengewerk"></a>
-  <a href="LICENSE"><img alt="Lizenz AGPL-3.0" src="https://img.shields.io/github/license/opengewerk/opengewerk"></a>
+  <a href="https://github.com/OpenGewerk/opengewerk/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/OpenGewerk/opengewerk/actions/workflows/ci.yml/badge.svg?branch=main"></a>
+  <a href="https://github.com/OpenGewerk/opengewerk/actions/workflows/codeql.yml"><img alt="CodeQL" src="https://github.com/OpenGewerk/opengewerk/actions/workflows/codeql.yml/badge.svg?branch=main"></a>
+  <a href="https://github.com/OpenGewerk/opengewerk/releases/latest"><img alt="Neueste Fassung" src="https://img.shields.io/github/v/release/OpenGewerk/opengewerk?label=Fassung&color=2ea44f"></a>
+  <a href="LICENSE"><img alt="Lizenz AGPL-3.0" src="https://img.shields.io/badge/Lizenz-AGPL--3.0-2ea44f"></a>
+  <a href="https://hub.docker.com/r/opengewerk/opengewerk"><img alt="Abrufe auf Docker Hub" src="https://img.shields.io/docker/pulls/opengewerk/opengewerk?label=Docker%20Pulls&color=2ea44f"></a>
+</p>
+
+<p align="center">
+  <a href="#schnellstart"><img alt="Self-hosted mit Docker Compose" src="https://img.shields.io/badge/self--hosted-Docker%20Compose-2496ed?logo=docker&logoColor=white"></a>
+  <a href="docs/adr/0002-sprache-und-backend-framework.md"><img alt="Geschrieben in TypeScript" src="https://img.shields.io/badge/gebaut%20mit-TypeScript-3178c6?logo=typescript&logoColor=white"></a>
+  <a href="docs/adr/0003-datenbank-und-datenzugriff.md"><img alt="Datenbank PostgreSQL 19" src="https://img.shields.io/badge/PostgreSQL-19-4169e1?logo=postgresql&logoColor=white"></a>
+  <a href="docs/adr/0005-offline-sync-und-konflikte.md"><img alt="Die Baustellen-App arbeitet ohne Netz" src="https://img.shields.io/badge/Baustelle-ohne%20Netz-c8671f"></a>
+  <a href="https://discord.gg/NRrEvbQdxz"><img alt="Discord-Server" src="https://img.shields.io/badge/Discord-beitreten-5865f2?logo=discord&logoColor=white"></a>
+</p>
+
+<p align="center">
+  <a href="https://www.bestpractices.dev/projects/18586"><img alt="OpenSSF Best Practices" src="https://www.bestpractices.dev/projects/18586/badge"></a>
+  <a href="https://scorecard.dev/viewer/?uri=github.com/OpenGewerk/opengewerk"><img alt="OpenSSF Scorecard" src="https://api.scorecard.dev/projects/github.com/OpenGewerk/opengewerk/badge"></a>
 </p>
 
 ## Was ist OpenGewerk?
@@ -23,7 +38,7 @@ Wie es sich von anderer Handwerkersoftware unterscheidet und was es einmal könn
 
 Das Fundament (Phase 0) und das MVP für den Pilotbetrieb (Phase 1) sind gebaut, die neueste Fassung steht unter [Releases](https://github.com/OpenGewerk/opengewerk/releases). Ein Betrieb schreibt damit Angebote, Auftragsbestätigungen und Rechnungen, an Unternehmen auch als E-Rechnung im Format XRechnung oder ZUGFeRD. Auf der Baustelle entstehen Regiebericht und Zeiterfassung, der Kunde unterschreibt auf dem Gerät; für Elektro gibt es das Stromkreisverzeichnis und das Prüfprotokoll der Erstprüfung nach DIN VDE 0100-600. An Phase 2, dem Kern für Elektro und PV, wird gearbeitet, im [Meilenstein Phase 2](https://github.com/OpenGewerk/opengewerk/milestone/3); mit 0.7.0 ist der größte Teil davon erschienen, von den Prüfprotokollen nach DIN VDE 0105-100 und DGUV Vorschrift 3 über PV, Netzbetreiber, Lager und Plantafel bis zu Abnahme und Mängeln, mit 0.8.0 Serviceaufträge, Notdienst, Wartungsverträge, Leads und die Funktionen für den Datenschutz. Die Buchhaltung kommt mit Phase 3.
 
-> **Noch nicht für den produktiven Einsatz.** Vorher stehen die fachliche Abnahme der Regelpakete und Grenzwerte ([#31](https://github.com/OpenGewerk/opengewerk/issues/31)) und ein Praxistest der E-Rechnung bei einem echten Empfänger ([#133](https://github.com/OpenGewerk/opengewerk/issues/133)) aus.
+> **Noch nicht für den produktiven Einsatz.** Vorher steht noch ein Praxistest der E-Rechnung bei einem echten Empfänger aus ([#133](https://github.com/OpenGewerk/opengewerk/issues/133)).
 
 ## Schnellstart
 
@@ -47,7 +62,9 @@ Alles Weitere, vom ersten Zugang über E-Mail, Sicherung und Rückspielen bis zu
 | --- | --- |
 | Funktionsumfang, Vergleich, Stand und Fahrplan | [`docs/funktionsumfang.md`](docs/funktionsumfang.md) |
 | Betrieb: Installation, Zugänge, E-Mail, Sicherung, Aktualisieren, Reverse Proxy | [`docs/betrieb.md`](docs/betrieb.md) |
+| Welche Verschlüsselung wo, und was davon einem Quantencomputer standhält | [`docs/verschluesselung.md`](docs/verschluesselung.md) |
 | Entwicklung: Werkzeuge, Pakete, Vorschau und wie jeder Baustein gebaut ist | [`docs/entwicklung.md`](docs/entwicklung.md) |
+| Sicherheitsmodell: was geschützt ist, wovor und wo die Grenzen liegen | [`docs/sicherheit.md`](docs/sicherheit.md) |
 | Konzept, die verbindliche Quelle für den Funktionsumfang | [`docs/konzept/`](docs/konzept/) |
 | Architekturentscheidungen | [`docs/adr/`](docs/adr/) |
 | Änderungen je Fassung | [`CHANGELOG.md`](CHANGELOG.md) |
@@ -67,7 +84,7 @@ Gerade jetzt zählt jede fachliche Rückmeldung aus dem Betriebsalltag mehr als 
 - Fragen und Ideen gehören in die [Discussions](https://github.com/OpenGewerk/opengewerk/discussions), kurze Fragen auch auf den [Discord-Server](https://discord.gg/NRrEvbQdxz). Zum Austausch unter Betrieben gibt es [r/OpenGewerk](https://www.reddit.com/r/OpenGewerk/).
 - Fehler und Wünsche laufen über die [Issue-Vorlagen](https://github.com/OpenGewerk/opengewerk/issues/new/choose).
 - Eine Sicherheitslücke bitte nicht öffentlich melden, sondern wie in der [SECURITY.md](https://github.com/OpenGewerk/.github/blob/main/SECURITY.md) beschrieben.
-- Wer Code beitragen will, liest die [CONTRIBUTING.md](https://github.com/OpenGewerk/.github/blob/main/CONTRIBUTING.md) und die [Entwicklung](docs/entwicklung.md); es gilt der [Verhaltenskodex](https://github.com/OpenGewerk/.github/blob/main/CODE_OF_CONDUCT.md).
+- Wer Code beitragen will, liest die [CONTRIBUTING.md](https://github.com/OpenGewerk/.github/blob/main/CONTRIBUTING.md) und die [Entwicklung](docs/entwicklung.md); es gilt der [Verhaltenskodex](https://github.com/OpenGewerk/.github/blob/main/CODE_OF_CONDUCT.md). Wer was entscheidet, sagt die [GOVERNANCE.md](https://github.com/OpenGewerk/.github/blob/main/GOVERNANCE.md).
 
 ## Lizenz
 

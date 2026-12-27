@@ -69,6 +69,7 @@ const recorded = {
   archive: 'opengewerk-2026-09-23T003112Z.tar.gz.age',
   bytes: 12_400_000,
   encrypted: true,
+  postQuantum: true,
   overdue: false,
   time: '02:30',
 } as const
@@ -104,14 +105,33 @@ describe('the screen "Sicherung"', () => {
     ).toBeDefined()
     expect(screen.getByText('Ja')).toBeDefined()
     expect(screen.queryByRole('alert')).toBeNull()
+    expect(screen.queryByText(/Quantencomputer/)).toBeNull()
   })
 
   it('says when the last one is too old, and that an archive in the clear holds customer data', async () => {
-    backup({ ...recorded, encrypted: false, overdue: true })
+    backup({ ...recorded, encrypted: false, postQuantum: null, overdue: true })
     mount(<BackupScreen />)
 
     expect((await screen.findByRole('alert')).textContent).toContain('älter als zwei Tage')
     expect(screen.getByText(/liegt unverschlüsselt/)).toBeDefined()
+    expect(screen.queryByText(/Quantencomputer/)).toBeNull()
+  })
+
+  it('says when the key is from before those that hold against a quantum computer (#1404)', async () => {
+    backup({ ...recorded, postQuantum: false })
+    mount(<BackupScreen />)
+
+    expect(await screen.findByText(/Schlüssel aus einer früheren Fassung/)).toBeDefined()
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(screen.queryByText(/liegt unverschlüsselt/)).toBeNull()
+  })
+
+  it('says nothing of the key where the record of a version before does not name it', async () => {
+    backup({ ...recorded, postQuantum: null })
+    mount(<BackupScreen />)
+
+    expect(await screen.findByText('Ja')).toBeDefined()
+    expect(screen.queryByText(/früheren Fassung/)).toBeNull()
   })
 
   it('waits calmly for the first night of a new business, and not for one of days', async () => {

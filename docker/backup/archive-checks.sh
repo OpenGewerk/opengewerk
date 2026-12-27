@@ -14,7 +14,8 @@
 # it, or whose SHA-256 is another, was not written by this instance or not
 # left as it was written, and is turned away. An installation that encrypts
 # (BACKUP_AGE_RECIPIENT is set) also takes no archive in the clear, since none
-# of its own is one.
+# of its own is one but those from before it encrypted. For them the variable
+# is left empty for one run, which still holds them to the record.
 #
 # A new machine after a lost one has no record. --skip-origin-check takes the
 # archive anyway, on the word of whoever types it, and docs/betrieb.md says when
@@ -38,7 +39,9 @@ check_origin() {
 	*)
 		if [ -n "${BACKUP_AGE_RECIPIENT:-}" ]; then
 			echo "Die Sicherung ${origin_name} ist unverschlüsselt, diese Installation verschlüsselt" >&2
-			echo "ihre Sicherungen aber (BACKUP_AGE_RECIPIENT ist gesetzt). Eine eigene ist das nicht." >&2
+			echo "ihre Sicherungen aber (BACKUP_AGE_RECIPIENT ist gesetzt). Ist sie aus der Zeit davor," >&2
+			echo "nimmt sie ein Lauf mit \"-e BACKUP_AGE_RECIPIENT=\" hinter \"run --rm\". Ihre Prüfsumme" >&2
+			echo "wird dann weiter mit dem Verzeichnis dieser Instanz verglichen." >&2
 			return 1
 		fi
 		;;
