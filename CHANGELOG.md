@@ -399,6 +399,10 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Geändert
 
+- Dependabot hebt die Schritte von `github/codeql-action` jetzt zusammen in einem Pull Request an. Warum: `init` und
+  `analyze` müssen dieselbe Fassung haben, sonst bricht die Analyse ab. In OpenGewerk/.github hatte Dependabot für jeden
+  der beiden Schritte einen eigenen Pull Request geöffnet, und beide blieben rot (OpenGewerk/.github#79,
+  OpenGewerk/.github#80).
 - Die Vorlagen für den Proxy (`docker/proxy/apache.conf`, `docker/proxy/nginx.conf`) lassen Kontoauszüge, E-Rechnungen und
   den Beleg zu einer Eingangsrechnung über 2 MB durch (#1385). Wer seinen Proxy nach einer der Vorlagen eingerichtet hat,
   übernimmt die Änderung von Hand: bei nginx den neuen Block, bei Apache die erste Bedingung. Sonst antwortet er auf
@@ -500,6 +504,7 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   Aktualisierungen kam (opengewerk/opengewerk-haustechnik#680). Warum: So prüft auch OpenGewerk Haustechnik nach jedem
   Release, ob ein Update von der vorigen Fassung über den Updater durchgeht, mit demselben Skript.
 - Das Review der Organisation steht auf `c7d92ce` von OpenGewerk/.github (OpenGewerk/.github#75, OpenGewerk/.github#73). Die Sandbox des Agenten sperrt jetzt auch `~/.config` gegen Schreiben, wo git seine globale Konfiguration sucht, und das Review richtet Node mit `actions/setup-node` 7.2.0 ein. Warum: Bisher schützte nur die angeheftete Fassung von Claude Code `~/.config/git`; jetzt sperrt das Review den ganzen Ordner, unabhängig von der Fassung.
+- Das Review der Organisation steht auf `ad78574` von OpenGewerk/.github (OpenGewerk/.github#83). Die Prüfung der privaten Befunde startet nur noch, wenn sich ihr eigenes leeres Repository anlegen ließ, und ein Befund gilt nur dann als behoben, wenn seine Datei wirklich aus der Basis stammt. Warum: Bisher lief die Prüfung auch ohne dieses Repository weiter, und Hilfsdateien des Reviews zählten als Dateien der Basis.
 - Die Einstellungen von CodeRabbit für dieses Repository stehen jetzt in `.coderabbit.yaml` statt nur im Dashboard: die verknüpften Repositories als Wissensquelle, der Hinweis zur Haustechnik dabei genauer gefasst, alles andere aus den Standards der Organisation. Warum: Das lokale Review mit der CLI vor dem Push las die Einstellungen des Repositorys im Dashboard nicht sicher mit; die Datei lesen am Pull Request und lokal beide.
 
 ### Behoben
