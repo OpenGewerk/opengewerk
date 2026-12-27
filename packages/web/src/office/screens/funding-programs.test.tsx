@@ -155,12 +155,15 @@ let refusedWith: number | null = null
 let since: Record<string, unknown> = {}
 /** Until when the answer to a save is on its way. */
 let saving: Promise<void> = Promise.resolve()
+/** Until when the answer to a reading takes. */
+let reading: Promise<void> = Promise.resolve()
 
 beforeEach(() => {
   server = new TestServer()
   refusedWith = null
   since = {}
   saving = Promise.resolve()
+  reading = Promise.resolve()
   posted.length = 0
   roles = ['office']
 
@@ -204,10 +207,14 @@ beforeEach(() => {
       if (init?.method === 'PATCH') {
         since = JSON.parse(String(init.body)) as Record<string, unknown>
 
-        return saving.then(() => answer(200, { ...programmes[0], ...since }))
+        const stored = { ...programmes[0], ...since }
+
+        return saving.then(() => answer(200, stored))
       }
 
-      return answer(200, { ...programmes[0], ...since })
+      const stands = { ...programmes[0], ...since }
+
+      return reading.then(() => answer(200, stands))
     }
 
     if (path.endsWith('/grid-operator')) {
@@ -552,6 +559,43 @@ describe('one entry that is read anew (#1365)', () => {
       expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Speichern' }).disabled).toBe(
         false,
       )
+    })
+    expect(nameField().value).toBe(before)
+  })
+
+  it('shows the old value where somebody else has set it again before it is read anew', async () => {
+    await mount('/foerderprogramme/f-1')
+    await vi.waitFor(() => {
+      expect(nameField().readOnly).toBe(false)
+    })
+
+    const before = nameField().value
+    let answered: () => void = () => undefined
+    let readAgain: () => void = () => undefined
+
+    saving = new Promise((resolve) => {
+      answered = resolve
+    })
+    await userEvent.type(nameField(), ' neu')
+    await userEvent.click(screen.getByRole('button', { name: 'Speichern' }))
+    since = {}
+    reading = new Promise((resolve) => {
+      readAgain = resolve
+    })
+    // The answer is drawn before the reading comes.
+    await act(async () => {
+      answered()
+      await new Promise((resolve) => {
+        setTimeout(resolve, 20)
+      })
+    })
+    expect(nameField().value).toBe(`${before} neu`)
+    // The old value and the end of the save are drawn at once.
+    await act(async () => {
+      readAgain()
+      await new Promise((resolve) => {
+        setTimeout(resolve, 20)
+      })
     })
     expect(nameField().value).toBe(before)
   })

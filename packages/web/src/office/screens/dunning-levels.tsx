@@ -42,6 +42,26 @@ function wholeDays(text: string): number | null {
 /** The largest fee of a level, as the server allows it (#1262): 1.000 €. */
 const largestFeeCents = 100_000
 
+/** Whether what was sent is what stands there. */
+function isSame(
+  sent: readonly Omit<DunningLevel, 'position'>[],
+  stands: readonly DunningLevel[],
+): boolean {
+  return (
+    sent.length === stands.length &&
+    sent.every((each, index) => {
+      const there = stands[index]
+
+      return (
+        there?.name === each.name &&
+        there.afterDays === each.afterDays &&
+        there.termDays === each.termDays &&
+        there.feeConsumerCents === each.feeConsumerCents
+      )
+    })
+  )
+}
+
 /** The levels to save, or the sentence why they cannot be. */
 function levelsOf(typed: readonly Typed[]): readonly Omit<DunningLevel, 'position'>[] | string {
   const levels: Omit<DunningLevel, 'position'>[] = []
@@ -150,22 +170,18 @@ function LevelsForm({
   const save = useMutation({
     mutationFn: (toSave: readonly Omit<DunningLevel, 'position'>[]) => saveDunningLevels(toSave),
     // The form stays held until the levels are read anew, which draws it again.
-    onSuccess: async () => {
+    onSuccess: async (_, sent) => {
       setTrouble(null)
       setSaved(true)
       await readAnew(queries, levelsKey)
 
-      const before = levels.map(typedOf)
+      const stands = queries.getQueryData<readonly DunningLevel[]>(levelsKey) ?? levels
 
-      // Unless somebody else has set the old ones again meanwhile: they look
-      // as if nothing had been read, and stand here instead of what was saved.
-      if (
-        JSON.stringify(queries.getQueryData(levelsKey)) === JSON.stringify(levels) &&
-        JSON.stringify(typed) !== JSON.stringify(before)
-      ) {
-        setTyped(before)
-        setSaved(false)
-      }
+      // Nothing draws it again where somebody else has set the old ones again
+      // meanwhile: they look as if nothing had been read.
+      setTyped(stands.map(typedOf))
+      // Beside what somebody else has set since, it would be said of theirs.
+      setSaved(isSame(sent, stands))
     },
     onError: (error) => {
       setSaved(false)

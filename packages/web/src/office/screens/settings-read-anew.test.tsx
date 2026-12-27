@@ -391,6 +391,42 @@ describe.each([
   })
 })
 
+describe('the levels of the reminders, once they are saved', () => {
+  const path = '/dunning/levels'
+  const fee = () => screen.getByLabelText<HTMLInputElement>('Gebühr Verbraucher')
+  const saves = async (typed: string, read: number) => {
+    says('GET', path, levels)
+    says('PUT', path, {})
+
+    const person = open(DunningLevelsScreen)
+
+    await screen.findByLabelText('Gebühr Verbraucher')
+    await person.clear(fee())
+    await person.type(fee(), typed)
+    says(
+      'GET',
+      path,
+      levels.map((level) => ({ ...level, feeConsumerCents: read })),
+    )
+    await person.click(screen.getByRole('button', { name: 'Speichern' }))
+    await waitFor(() => {
+      expect([written(), held(fee())]).toEqual([1, false])
+    })
+  }
+
+  it('are saved also where only the way they are written was changed', async () => {
+    await saves('0', 0)
+    expect(fee().value).toBe('0,00')
+    expect(screen.getByText('Gespeichert.')).toBeTruthy()
+  })
+
+  it('are not called saved beside what somebody else has set since', async () => {
+    await saves('3', 500)
+    expect(fee().value).toBe('5,00')
+    expect(screen.queryByText('Gespeichert.')).toBeNull()
+  })
+})
+
 /** The fields of the reports are a version as a whole, so they are followed as a whole. */
 describe('the fields of the reports, saved by somebody else meanwhile', () => {
   const path = '/settings/report-fields'

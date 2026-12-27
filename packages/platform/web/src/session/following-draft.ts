@@ -53,8 +53,16 @@ export function useFollowingDraft<Draft extends object>(
   // What the draft goes on from: what was read last, or kept since.
   const [base, setBase] = useState(stands)
   const [own, setOwn] = useState(false)
+  // Something else was read while the save was on its way. It is gone through
+  // after that, also where what stands by then is what stood there before.
+  const [waited, setWaited] = useState(false)
 
-  if (!sending && text(read) !== text(stands)) {
+  if (sending && !waited && text(read) !== text(stands)) {
+    setWaited(true)
+  }
+
+  if (!sending && (waited || text(read) !== text(stands))) {
+    setWaited(false)
     setRead(stands)
     setBase(stands)
     setOwn(own && text(base) === text(stands))

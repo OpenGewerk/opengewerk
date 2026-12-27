@@ -112,6 +112,21 @@ describe('a draft over a record that is read again', () => {
     expect(form.saved()).toBe(false)
   })
 
+  it('shows the old value where a colleague has set it again after the save that was waited for', () => {
+    const form = opened(before)
+
+    form.type({ name: 'Süd' })
+    form.readAgain(before, true)
+    const answered = form.sent()
+
+    form.readAgain({ name: 'Süd', sponsor: 'Bund' }, true)
+    answered({ name: 'Süd', sponsor: 'Bund' })
+    form.readAgain(before, true)
+    form.readAgain(before)
+    expect(form.draft()).toEqual(before)
+    expect(form.saved()).toBe(false)
+  })
+
   it('shows what a colleague changed after the save, read before its answer was there', () => {
     const form = opened(before)
 
