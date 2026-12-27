@@ -274,8 +274,10 @@ export interface LocalStore {
   /**
    * A file off this device that an application fetched to keep and no longer
    * wants (opengewerk-haustechnik#348). One that still waits for its upload
-   * stays, whoever asks: the server does not have it yet. True when the file
-   * is gone, false when it stays or was never here.
+   * stays, whoever asks: the server does not have it yet. So does one a change
+   * in the outbox names, of whomever: the server may let go of it before the
+   * change gets there (opengewerk#1388). True when the file is gone, false when
+   * it stays or was never here.
    */
   dropFile(sha256: string): Promise<boolean>
 
@@ -589,7 +591,11 @@ function fromStored(row: unknown): Operation {
   return { ...stored, recordedAt: new Date(stored.recordedAt) }
 }
 
-/** The files these changes name, by hash. */
+/**
+ * The files these changes name, by hash. A hash is always a value of its own:
+ * a record that shows a file inside a longer text, as a form with a photo in
+ * it does, holds the id of the record of that file, whose own change names it.
+ */
 export function filesNamedIn(operations: readonly Operation[]): readonly string[] {
   return [
     ...new Set(
@@ -1830,22 +1836,27 @@ export async function openLocalStore(
     },
 
     async dropFile(sha256) {
-      // One transaction over both, so that a file made here in the same
+      // One transaction over all of it, so that a file made here in the same
       // moment is not taken from under its upload. Each request goes out
       // from the callback of the one before: after an `await` the
       // transaction may have committed already.
-      const transaction = transact([fileStore, uploadStore, metaStore], 'readwrite')
+      const transaction = transact([fileStore, uploadStore, outboxStore, metaStore], 'readwrite')
       const waiting = transaction.objectStore(uploadStore).count(sha256)
       let dropped = false
 
       waiting.onsuccess = () => {
-        const held = transaction.objectStore(fileStore).count(sha256)
+        const queued = transaction.objectStore(outboxStore).getAll() as IDBRequest<unknown[]>
 
-        held.onsuccess = () => {
-          if (waiting.result === 0 && held.result > 0) {
-            transaction.objectStore(fileStore).delete(sha256)
-            transaction.objectStore(metaStore).delete(sentKey(sha256))
-            dropped = true
+        queued.onsuccess = () => {
+          const named = filesNamedIn(queued.result.map(fromStored)).includes(sha256)
+          const held = transaction.objectStore(fileStore).count(sha256)
+
+          held.onsuccess = () => {
+            if (waiting.result === 0 && !named && held.result > 0) {
+              transaction.objectStore(fileStore).delete(sha256)
+              transaction.objectStore(metaStore).delete(sentKey(sha256))
+              dropped = true
+            }
           }
         }
       }

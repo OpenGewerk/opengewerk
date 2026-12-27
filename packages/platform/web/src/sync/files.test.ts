@@ -1828,10 +1828,21 @@ describe('a file fetched to stay on the device (opengewerk-haustechnik#348)', ()
     expect(await client.forgetFile(sha256)).toBe(false)
     expect(await client.readFile(sha256)).not.toBeNull()
 
-    // Up on the server, it may go like any other.
-    await attach(client, sha256, photo.byteLength)
+    // Up on the server, but not the change that names it: it stays as well,
+    // since the server may let go of it before that gets there (opengewerk#1388).
     await client.synchronise()
     expect(server.uploaded.has(sha256)).toBe(true)
+    server.offline = true
+    await attach(client, sha256, photo.byteLength)
+    await client.synchronise()
+    expect(client.status().pending).toBeGreaterThan(0)
+    expect(await client.forgetFile(sha256)).toBe(false)
+    expect(await client.readFile(sha256)).not.toBeNull()
+
+    // Once that is through, it may go like any other.
+    server.offline = false
+    await client.synchronise()
+    expect(client.status().pending).toBe(0)
     expect(await client.forgetFile(sha256)).toBe(true)
     expect(await client.readFile(sha256)).toBeNull()
   })
