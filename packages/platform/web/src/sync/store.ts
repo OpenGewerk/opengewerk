@@ -255,9 +255,10 @@ export interface LocalStore {
   waitingHashes(): Promise<ReadonlySet<string>>
   /**
    * Off the list of uploads. The bytes stay, for the screens that show them,
-   * with when they were sent (`sendAgain`).
+   * with when they were sent (`sendAgain`): the moment before the upload, since
+   * a tab may be put to sleep for weeks between the answer and this.
    */
-  fileSent(sha256: string): Promise<void>
+  fileSent(sha256: string, sentAt?: number): Promise<void>
   /**
    * Of the named files, those this device sent before the time given, back on
    * the list of uploads (opengewerk#1388): the server lets go of a file nothing
@@ -1740,7 +1741,7 @@ export async function openLocalStore(
       return new Set(rows.filter((row) => waitsFor(row, owner)).map((row) => row.sha256))
     },
 
-    async fileSent(sha256) {
+    async fileSent(sha256, sentAt = Date.now()) {
       const transaction = transact([fileStore, uploadStore, metaStore], 'readwrite')
       const here = transaction.objectStore(fileStore).count(sha256)
 
@@ -1750,7 +1751,7 @@ export async function openLocalStore(
         if (here.result > 0) {
           transaction.objectStore(metaStore).put({
             key: sentKey(sha256),
-            value: Date.now(),
+            value: sentAt,
             ...(owner === undefined ? {} : { owner }),
           } satisfies MetaRow)
         }

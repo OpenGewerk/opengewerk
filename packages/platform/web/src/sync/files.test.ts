@@ -935,6 +935,26 @@ describe('a file made on the device', () => {
       expect(uploads()).toBe(2)
     })
 
+    it('goes up again when the tab slept between the answer of the server and the note of it', async () => {
+      const clock = vi.spyOn(Date, 'now').mockReturnValue(start0)
+      const client = await start()
+      const { sha256, sizeBytes } = await client.keepFile(photo, 'image/jpeg')
+      const upload = server.upload.bind(server)
+
+      server.upload = async (...sent) => {
+        await upload(...sent)
+        clock.mockReturnValue(start0 + (unfiledFileDays + 1) * day)
+      }
+      await client.synchronise()
+      server.upload = upload
+      expect(uploads()).toBe(1)
+
+      await attach(client, sha256, sizeBytes)
+      await client.synchronise()
+      expect(uploads()).toBe(2)
+      expect(client.status().pending).toBe(0)
+    })
+
     it('goes up again ahead of a record made while another file was going up', async () => {
       const clock = vi.spyOn(Date, 'now').mockReturnValue(start0)
       const client = await start()

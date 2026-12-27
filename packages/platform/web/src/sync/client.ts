@@ -2213,6 +2213,8 @@ export class SyncClient {
     let passedOne = false
 
     for (const file of waiting) {
+      const sentAt = Date.now()
+
       try {
         await this.transport.upload(file.sha256, file.bytes, file.mediaType, this.store.owner)
       } catch (error) {
@@ -2257,7 +2259,7 @@ export class SyncClient {
         }
       }
 
-      await this.store.fileSent(file.sha256)
+      await this.store.fileSent(file.sha256, sentAt)
       this.notCheckedFiles.delete(file.sha256)
     }
 
