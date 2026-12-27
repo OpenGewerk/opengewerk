@@ -37,6 +37,7 @@ import {
   sweepSignIns,
 } from './session-sweep.js'
 import { addStaffMember, replacePassword } from './staff.js'
+import { databaseTime } from './test-time.js'
 
 /**
  * The authentication, end to end and through HTTP, because that is the only
@@ -1059,12 +1060,15 @@ describe('an instance reached at more than one address (#551)', () => {
 
       // A request that carries the cookie is where the origin is asked: from
       // either address it goes through.
-      await twice
+      const asked = await twice
         .http()
-        .post(`${authenticationPath}/sign-out`)
+        .post(`${authenticationPath}/change-password`)
         .set('origin', address)
         .set('cookie', withCookies(cookies))
-        .expect(200)
+        .send({ currentPassword: 'das-falsche-passwort', newPassword: password })
+        .expect(400)
+
+      expect((asked.body as { code: string }).code).toBe('INVALID_PASSWORD')
     }
   })
 
@@ -1082,9 +1086,10 @@ describe('an instance reached at more than one address (#551)', () => {
 
     await twice
       .http()
-      .post(`${authenticationPath}/sign-out`)
+      .post(`${authenticationPath}/change-password`)
       .set('origin', 'https://fremd.example.org')
       .set('cookie', cookie)
+      .send({ currentPassword: password, newPassword: password, revokeOtherSessions: true })
       .expect(403)
 
     const still = await twice
@@ -1667,9 +1672,16 @@ describe('a session that ran out', () => {
       expect((await endOfWork(id))?.getTime()).toBe(at)
     }
 
-    expect(await endOfWork(stuck[0]?.id ?? '')).toBeNull()
-    await sweepExpiredSessions(instance.database)
-    expect(await endOfWork(stuck[0]?.id ?? '')).not.toBeNull()
+    // Theirs is left to the next pass, which closes it when it ran out (#1403).
+    for (const { id } of stuck) {
+      expect(await endOfWork(id)).toBeNull()
+    }
+
+    await sweepSignIns(instance.database)
+
+    for (const { id, at } of stuck) {
+      expect((await endOfWork(id))?.getTime()).toBe(at)
+    }
   })
 
   // Whichever of the two the pass comes to first.
@@ -3556,19 +3568,6 @@ describe('work that cannot be closed when its session ends', () => {
       },
     },
     {
-      what: 'the person signs out on the route of better-auth',
-      email: 'merken-abmelden-dort@example.de',
-      reason: 'session.end',
-      by: 'the person',
-      run: async ({ working }: Ending) => {
-        await http()
-          .post(`${authenticationPath}/sign-out`)
-          .set('cookie', working.cookies)
-          .set('origin', origin)
-          .expect(200)
-      },
-    },
-    {
       what: 'the person cuts one device off',
       email: 'merken-geraet@example.de',
       reason: 'session.revoke',
@@ -3630,13 +3629,14 @@ describe('work that cannot be closed when its session ends', () => {
       const userId = await joinedNorth(way.email)
       const officeId = userIds.get(member.email) ?? ''
       const working = await atWork(way.email)
+      const before = await databaseTime(admin)
       const logged = await whileClosingFails(
         // The record of a new password is written in the person's name.
         ({ reason, userId: name }) =>
           reason === way.reason && (way.by !== 'nobody' || name === undefined),
         () => way.run({ email: way.email, userId, officeId, working }),
       )
-      const { rows: done } = await admin.query<{ now: Date }>('select clock_timestamp() as now')
+      const done = await databaseTime(admin)
 
       expect(logged).not.toHaveLength(0)
       expect(await sessionsOf(way.email)).not.toContain(working.id)
@@ -3645,12 +3645,12 @@ describe('work that cannot be closed when its session ends', () => {
       await sweepSignIns(instance.database)
 
       const { rows } = await admin.query(
-        `select a.reason, a.user_id as by, t.ended_at <= $2 as "whenItEnded"
+        `select a.reason, a.user_id as by, t.ended_at between $2 and $3 as "whenItEnded"
            from tenant_sessions t
            join audit_entries a
              on a.table_name = 'tenant_sessions' and a.record_id = t.id and a.field = 'ended_at'
           where t.session_id = $1`,
-        [working.id, done[0]?.now],
+        [working.id, before, done],
       )
 
       expect(rows).toEqual([

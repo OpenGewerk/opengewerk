@@ -20,6 +20,7 @@ import {
 import { sweepSignIns } from './session-sweep.js'
 import { addStaffMember, replacePassword } from './staff.js'
 import { currentCode } from './test-authenticator.js'
+import { databaseTime } from './test-time.js'
 
 /**
  * The count of an account's credentials (`credentials.ts`), against a
@@ -921,11 +922,12 @@ describe('work that cannot be closed when a revoked session ends', () => {
     )
 
     let asked: Response | undefined
+    const before = await databaseTime(admin)
     const logged = await whileClosingFails('session.revoke', async () => {
       asked = await http().get(`${authenticationPath}/get-session`).set('cookie', browser)
     })
 
-    const { rows: done } = await admin.query<{ now: Date }>('select clock_timestamp() as now')
+    const done = await databaseTime(admin)
 
     expect(asked?.status).toBe(200)
     expect(asked?.body).toBeNull()
@@ -936,12 +938,12 @@ describe('work that cannot be closed when a revoked session ends', () => {
     await sweepSignIns(instance.database)
 
     const { rows } = await admin.query(
-      `select a.reason, a.user_id as by, t.ended_at <= $2 as "whenItEnded"
+      `select a.reason, a.user_id as by, t.ended_at between $2 and $3 as "whenItEnded"
          from tenant_sessions t
          join audit_entries a
            on a.table_name = 'tenant_sessions' and a.record_id = t.id and a.field = 'ended_at'
         where t.user_id = $1`,
-      [userId, done[0]?.now],
+      [userId, before, done],
     )
 
     expect(rows).toEqual([{ reason: 'session.revoke', by: null, whenItEnded: true }])

@@ -20,6 +20,7 @@ import {
 import { sweepSignIns } from './session-sweep.js'
 import { addStaffMember } from './staff.js'
 import { currentCode } from './test-authenticator.js'
+import { databaseTime } from './test-time.js'
 
 /**
  * The second factor belongs to the session, not to the account (found in the
@@ -663,22 +664,19 @@ describe('work that cannot be closed when the app is set up', () => {
     return logged
   }
 
-  /** Each stretch of work of the account that ended: why, by whom, and whether by this time. */
-  async function endedBy(userId: string, at: Date | undefined): Promise<unknown[]> {
+  /** Each stretch of work of the account that ended: why, by whom, and whether between the two times. */
+  async function endedBy(userId: string, before: string, done: string): Promise<unknown[]> {
     const { rows } = await admin.query(
-      `select a.reason, a.user_id as by, t.ended_at <= $2 as "whenItEnded"
+      `select a.reason, a.user_id as by, t.ended_at between $2 and $3 as "whenItEnded"
          from tenant_sessions t
          join audit_entries a
            on a.table_name = 'tenant_sessions' and a.record_id = t.id and a.field = 'ended_at'
         where t.user_id = $1`,
-      [userId, at],
+      [userId, before, done],
     )
 
     return rows
   }
-
-  const now = async () =>
-    (await admin.query<{ now: Date }>('select clock_timestamp() as now')).rows[0]?.now
 
   it('still sets the app up, and the pass closes it as what ended it (#1403)', async () => {
     const email = 'app-schliessen@nord.example.de'
@@ -688,16 +686,17 @@ describe('work that cannot be closed when the app is set up', () => {
 
     await instance.chooseTenant(other, north.id)
 
+    const before = await databaseTime(admin)
     // `setUpApp` expects every step to answer 200.
     const logged = await whileClosingFails('second-factor.app', () => setUpApp(email))
-    const done = await now()
+    const done = await databaseTime(admin)
 
     expect(logged).not.toHaveLength(0)
-    expect(await endedBy(userId, done)).toEqual([])
+    expect(await endedBy(userId, before, done)).toEqual([])
 
     await sweepSignIns(instance.database)
 
-    expect(await endedBy(userId, done)).toEqual([
+    expect(await endedBy(userId, before, done)).toEqual([
       { reason: 'second-factor.app', by: userId, whenItEnded: true },
     ])
   })
@@ -706,21 +705,22 @@ describe('work that cannot be closed when the app is set up', () => {
     const email = 'code-schliessen@nord.example.de'
     const userId = await leader(email)
     const { totpUri } = await setUpApp(email)
-    const before = await withCode(email, totpUri)
+    const old = await withCode(email, totpUri)
 
-    await instance.chooseTenant(before, north.id)
+    await instance.chooseTenant(old, north.id)
     // As one from before the account had the app.
     await admin.query('update auth_sessions set second_factor = false where user_id = $1', [userId])
 
+    const before = await databaseTime(admin)
     const logged = await whileClosingFails('session.second-factor', () => withCode(email, totpUri))
-    const done = await now()
+    const done = await databaseTime(admin)
 
     expect(logged).not.toHaveLength(0)
-    expect(await endedBy(userId, done)).toEqual([])
+    expect(await endedBy(userId, before, done)).toEqual([])
 
     await sweepSignIns(instance.database)
 
-    expect(await endedBy(userId, done)).toEqual([
+    expect(await endedBy(userId, before, done)).toEqual([
       { reason: 'session.second-factor', by: userId, whenItEnded: true },
     ])
   })

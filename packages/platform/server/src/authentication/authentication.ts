@@ -216,6 +216,9 @@ export const disabledPaths: readonly string[] = [
   '/revoke-session',
   '/revoke-sessions',
   '/revoke-other-sessions',
+  // The sign out of better-auth: it answers that it worked also where the
+  // session could not be ended. Ours says so (`AuthenticationController`).
+  '/sign-out',
   '/sign-up/email',
   '/sign-in/social',
   '/link-social',
@@ -290,12 +293,6 @@ const askingForTheSession = '/get-session'
 const resettingPassword = '/reset-password'
 
 /**
- * The sign out better-auth has itself. The clients call ours
- * (`AuthenticationController`), and this one is reachable all the same.
- */
-const signingOut = '/sign-out'
-
-/**
  * The reason a stretch of work ends under when better-auth takes its session
  * out on one of these routes (opengewerk#1029). Elsewhere the session ran out
  * or ended.
@@ -304,7 +301,6 @@ const endingReasons: Readonly<Record<string, string>> = {
   [confirmingTheApp]: 'second-factor.app',
   [replacingSession]: 'password.change',
   [resettingPassword]: 'password.reset',
-  [signingOut]: 'session.end',
 }
 
 /** The account a link to a new password is for, from the hook before the route to the write. */
@@ -662,8 +658,7 @@ export function createAuthentication({
           // session delete without better-auth.
           before: async (session, context) => {
             // What took it out names the reason, and the person did it: the
-            // app set up, a new password, a password reset through its link, or
-            // a sign out.
+            // app set up, a new password or a password reset through its link.
             // A session that had run out already names none, also when its
             // cookie came back on one of those routes, which then refuses: it
             // ran out, and nothing the route would do happened (`closeNoted`).
