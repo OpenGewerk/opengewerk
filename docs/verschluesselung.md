@@ -18,6 +18,7 @@ Verfahren mit öffentlichem Schlüssel, läuft immer ein altes mit (X25519 oder 
 | Passwörter der Konten | Argon2id | Ja. Gespeichert ist nur der Hash, ein kurzes Passwort bleibt trotzdem erratbar |
 | Hinterlegte Zugangsdaten, etwa das Passwort des Mailservers | AES-256-GCM, der Schlüssel kommt mit HKDF aus `SESSION_SECRET` | Ja |
 | Zweiter Faktor (App) und Wiederherstellungscodes | XChaCha20-Poly1305, der Schlüssel kommt ebenfalls aus `SESSION_SECRET` | Ja |
+| Links zum Einladen, zum Bestätigen einer E-Mail-Adresse und zum Kalender | 256 Bit Zufall, gespeichert ist nur ihr Hash mit SHA-256 | Ja |
 | Push-Nachrichten | ECDH auf P-256 mit AES-128-GCM, so schreibt es [RFC 8291](https://www.rfc-editor.org/rfc/rfc8291) vor | Nein. In einer Nachricht steht weder ein Name noch ein Ort |
 | Datenbank und Dateispeicher auf der Platte | keines von OpenGewerk | Das ist Sache des Servers, siehe unten |
 | Was Browser und Telefon für die Arbeit ohne Netz speichern | keines von OpenGewerk | Das ist Sache des Geräts, siehe unten |
