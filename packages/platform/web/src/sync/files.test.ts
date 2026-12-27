@@ -2011,6 +2011,7 @@ describe('a photo and its record that waited for nobody', () => {
     }
 
     const waitingHashes = store.waitingHashes.bind(store)
+    const readUnowned = store.readUnowned.bind(store)
     let adopting: Promise<void> | undefined
 
     server.upload = () =>
@@ -2018,6 +2019,7 @@ describe('a photo and its record that waited for nobody', () => {
     store.waitingHashes = async () => {
       if (adopting === undefined) {
         adopting = client.adoptUnowned()
+        adopting.catch(() => undefined)
         await vi.waitFor(() => {
           expect(client.status().pending).toBe(2)
         })
@@ -2025,11 +2027,18 @@ describe('a photo and its record that waited for nobody', () => {
 
       return waitingHashes()
     }
-    await client.synchronise()
-    await adopting
+    // The list cannot be read again: the next round comes all the same.
+    store.readUnowned = () => {
+      store.readUnowned = readUnowned
 
+      return Promise.reject(new Error('not read'))
+    }
+    await client.synchronise()
     expect(adopting).toBeDefined()
+    await expect(adopting).rejects.toThrow('not read')
+
     expect(arrived).toEqual(['Older', 'Newer'])
+    expect(client.status().pending).toBe(0)
   })
 
   it('stays when let go of while a change of somebody still names it (opengewerk#1388)', async () => {

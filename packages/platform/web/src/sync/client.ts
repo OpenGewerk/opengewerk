@@ -2369,11 +2369,17 @@ export class SyncClient {
     this.regroup()
     this.publish({ pending: this.outbox.length })
 
-    if (!(await this.reloadUnowned())) {
-      return
-    }
+    // Also where the list could not be read again: what was taken on waits in
+    // the outbox, and what stands behind it waits with it (`queuedOf`).
+    let stillOurs = true
 
-    await this.synchronise()
+    try {
+      stillOurs = await this.reloadUnowned()
+    } finally {
+      if (stillOurs) {
+        await this.synchronise()
+      }
+    }
   }
 
   /**
