@@ -1,7 +1,7 @@
 import { reportDefinition } from '@opengewerk/domain'
 import { holdAnswer } from '@opengewerk/platform-web/testing'
 import { QueryClient, QueryClientProvider, QueryObserver } from '@tanstack/react-query'
-import { act, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
 import type { ComponentType } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -617,6 +617,28 @@ describe.each([
     expect(box().value).toBe(form.typed)
     expect(screen.getByText(form.saved)).toBeTruthy()
   })
+
+  // The card of a reminder goes with the page of its document, and what it saves with it.
+  it.runIf(form.name !== 'the draft of a reminder')(
+    'is held as well for whoever leaves the page and comes back before the answer',
+    async () => {
+      const release = await sentWhileOthersSave(
+        Array.isArray(form.ours) ? form.ours[0] : form.ours,
+        200,
+      )
+
+      cleanup()
+      open(form.Screen)
+      await screen.findByRole('textbox', { name: form.label })
+      expect(held(box())).toBe(true)
+      expect(held(screen.getByRole('button', { name: /speichern$|^Einen Moment$/i }))).toBe(true)
+      says('GET', form.path, form.ours)
+      release()
+      await waitFor(() => {
+        expect([box().value, held(box())]).toEqual([form.typed, false])
+      })
+    },
+  )
 })
 
 /** The fields of the reports are a version as a whole, so they are followed as a whole. */

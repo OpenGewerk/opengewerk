@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { act, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
 import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -388,6 +388,28 @@ describe('the mail server of a tenant, for whoever may see it', () => {
     await readsAgain({ ...kept, port: 2525 })
     expect(await screen.findByDisplayValue('2525')).toBeTruthy()
     expect(screen.queryByText(/^Gespeichert\. Die Verbindung/)).toBeNull()
+  })
+
+  it('is held as well for whoever leaves the page and comes back before the answer', async () => {
+    const shown = inQueries(<MailServerSection mayWrite words={words} />)
+
+    serverSays('GET', '/settings/mail/server', { server: kept })
+    serverSays('PUT', '/settings/mail/server', { message: 'So nimmt ihn niemand.' }, 400)
+    render(shown)
+
+    const release = holdAnswer('PUT', '/settings/mail/server')
+
+    await userEvent.click(within(await theForm()).getByRole('button', { name: 'Speichern' }))
+    cleanup()
+    render(shown)
+
+    const port = async () => within(await theForm()).getByLabelText<HTMLInputElement>('Port')
+
+    expect((await port()).readOnly).toBe(true)
+    release()
+    await waitFor(async () => {
+      expect((await port()).readOnly).toBe(false)
+    })
   })
 
   it('asks before it removes the mail server', async () => {

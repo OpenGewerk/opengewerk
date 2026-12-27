@@ -115,7 +115,8 @@ export function DunningLevelsScreen() {
   // Kept here: the answer to a save draws the form anew, and with it the word
   // that it was saved would go, or why it was not.
   const [said, say, settled] = useSaidOf<Said>(JSON.stringify(levels.data))
-  const shown = useStill(levels.data, useIsMutating({ mutationKey: levelsKey }) > 0)
+  const saving = useIsMutating({ mutationKey: levelsKey }) > 0
+  const shown = useStill(levels.data, saving)
 
   return (
     <SettingsPage active="mahnwesen" title="Mahnwesen" sub="Mahnstufen, Fristen und Gebühren.">
@@ -126,6 +127,7 @@ export function DunningLevelsScreen() {
             key={JSON.stringify(shown ?? read)}
             levels={shown ?? read}
             mayWrite={mayWrite}
+            saving={saving}
             said={said}
             say={say}
             settled={settled}
@@ -163,12 +165,15 @@ export function DunningLevelsScreen() {
 function LevelsForm({
   levels,
   mayWrite,
+  saving,
   said,
   say,
   settled,
 }: {
   readonly levels: readonly DunningLevel[]
   readonly mayWrite: boolean
+  /** Whether levels are saved, also from a form that is gone. */
+  readonly saving: boolean
   readonly said: Said | null
   readonly say: (said: Said | null, of?: SaidOf) => void
   readonly settled: () => void
@@ -217,7 +222,7 @@ function LevelsForm({
           <Button
             size="small"
             icon={Plus}
-            disabled={save.isPending}
+            disabled={saving}
             onClick={() => {
               say(null)
               setTyped((before) => [
@@ -254,10 +259,7 @@ function LevelsForm({
       >
         {/* Held while a save runs: the answer draws the levels anew, and what
             was typed meanwhile would be gone. */}
-        <fieldset
-          disabled={save.isPending}
-          className="m-0 flex min-w-0 flex-col gap-4 border-0 p-0"
-        >
+        <fieldset disabled={saving} className="m-0 flex min-w-0 flex-col gap-4 border-0 p-0">
           {typed.map((each, index) => (
             <fieldset
               key={each.key}
@@ -328,7 +330,7 @@ function LevelsForm({
           ) : null}
           {mayWrite ? (
             <div className="flex items-center gap-2">
-              <Button tone="primary" icon={Check} type="submit" disabled={save.isPending}>
+              <Button tone="primary" icon={Check} type="submit" disabled={saving}>
                 Speichern
               </Button>
               {said !== null && !trouble ? (

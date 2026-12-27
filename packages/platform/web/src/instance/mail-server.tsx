@@ -103,10 +103,8 @@ export function InstanceMailServer() {
   const sentences = useInstanceSentences().settings
   const state = useQuery({ queryKey: mailServerKey, queryFn: instanceMailServer })
   const [said, say, settled] = useSaidOf<Said>(keyOf(state.data?.server ?? null))
-  const server = useStill(
-    state.data?.server ?? null,
-    useIsMutating({ mutationKey: mailServerKey }) > 0,
-  )
+  const saving = useIsMutating({ mutationKey: mailServerKey }) > 0
+  const server = useStill(state.data?.server ?? null, saving)
 
   return (
     <Panel title="Mailserver der Instanz" roomy>
@@ -145,6 +143,7 @@ export function InstanceMailServer() {
                 // A form reads once what it begins with: a server saved, changed or removed is another form.
                 key={keyOf(server)}
                 stored={server}
+                saving={saving}
                 onSaid={say}
                 onSettled={settled}
               />
@@ -188,10 +187,13 @@ function keyOf(stored: InstanceMailServerView | null): string {
 
 function MailServerForm({
   stored,
+  saving,
   onSaid,
   onSettled,
 }: {
   readonly stored: InstanceMailServerView | null
+  /** Whether something is saved, removed or checked, also from a form that is gone. */
+  readonly saving: boolean
   readonly onSaid: (said: Said | null, of?: SaidOf) => void
   /** The change is read. */
   readonly onSettled: () => void
@@ -265,7 +267,7 @@ function MailServerForm({
       onSaid({ tone: 'alert', text: saidWhy(error, 'Der Mailserver ließ sich nicht entfernen.') })
     },
   })
-  const working = save.isPending || check.isPending || remove.isPending || confirming !== null
+  const working = saving || confirming !== null
 
   return (
     <div className="flex flex-col gap-3">

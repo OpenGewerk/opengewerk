@@ -171,7 +171,8 @@ export function MailServerSection({
 }) {
   const stored = useQuery({ queryKey: mailServerKey, queryFn: mailServer })
   const [said, say, settled] = useSaidOf<Said>(keyOf(stored.data ?? null))
-  const server = useStill(stored.data ?? null, useIsMutating({ mutationKey: mailServerKey }) > 0)
+  const saving = useIsMutating({ mutationKey: mailServerKey }) > 0
+  const server = useStill(stored.data ?? null, saving)
 
   return (
     <Panel title="Mailserver" roomy>
@@ -191,6 +192,7 @@ export function MailServerSection({
               stored={server}
               mayWrite={mayWrite}
               words={words}
+              saving={saving}
               onSaid={say}
               onSettled={settled}
             />
@@ -212,12 +214,15 @@ function MailServerForm({
   stored,
   mayWrite,
   words,
+  saving,
   onSaid,
   onSettled,
 }: {
   readonly stored: MailServer | null
   readonly mayWrite: boolean
   readonly words: MailServerWords
+  /** Whether something is saved, removed or checked, also from a form that is gone. */
+  readonly saving: boolean
   readonly onSaid: (said: Said | null, of?: SaidOf) => void
   /** The change is read. */
   readonly onSettled: () => void
@@ -306,7 +311,7 @@ function MailServerForm({
     },
   })
 
-  const working = save.isPending || check.isPending || remove.isPending
+  const working = saving
 
   return (
     <form

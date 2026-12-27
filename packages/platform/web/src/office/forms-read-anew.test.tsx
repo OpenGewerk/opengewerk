@@ -1,9 +1,10 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { act, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
 import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { holdAnswer } from '../hold-answer.js'
 import { aTenant } from '../in-frame.js'
 import { InRouter } from '../in-router.js'
 import { InstanceLegalTextsScreen } from '../instance/legal-texts.js'
@@ -393,6 +394,32 @@ describe('what somebody else saved meanwhile', () => {
     })
     // That one was not saved here.
     expect(screen.queryByText(/^Gespeichert/)).toBeNull()
+  })
+
+  it('leaves the mail server of the instance held for whoever goes and comes back before the answer', async () => {
+    const form = formOf('the mail server of the instance')
+
+    says('PUT', '/instance/mail-server', { message: 'So nimmt ihn niemand.' }, 400)
+
+    const person = await opened(form)
+    const release = holdAnswer('PUT', '/instance/mail-server')
+
+    await person.click(button())
+    await person.type(
+      await screen.findByLabelText('Passwort', { selector: '[autocomplete="current-password"]' }),
+      'ein-ordentlich-langes-passwort',
+    )
+    await person.click(screen.getByRole('button', { name: 'Weiter' }))
+    await waitFor(() => {
+      expect(calls.some(({ method }) => method === 'PUT')).toBe(true)
+    })
+    cleanup()
+    await read(form)
+    expect([held(field(form)), held(button())]).toEqual([true, true])
+    release()
+    await waitFor(() => {
+      expect([held(field(form)), held(button())]).toEqual([false, false])
+    })
   })
 
   it('is not the old legal text, read before the save and answered after it', async () => {

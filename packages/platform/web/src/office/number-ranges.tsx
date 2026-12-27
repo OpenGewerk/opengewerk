@@ -95,7 +95,6 @@ export function NumberRangesScreen<Key extends string>({ rights, words }: Number
   const loaded = useQuery({ queryKey: rangesKey, queryFn: () => numberRanges<Key>() })
   const mayWrite = useRight(rights.write)
   const [said, setSaid] = useState<Said | null>(null)
-  const shown = useStill(loaded.data, useIsMutating({ mutationKey: rangesKey }) > 0)
 
   return (
     <SettingsPage active="nummernkreise" title="Nummernkreise" sub={words.sub}>
@@ -104,7 +103,7 @@ export function NumberRangesScreen<Key extends string>({ rights, words }: Number
       <AsRead asked={loaded} otherwise="Die Nummernkreise kamen nicht an." locked={mayWrite}>
         {(ranges) => (
           <NumberRangeTable
-            ranges={shown ?? ranges}
+            ranges={ranges}
             words={words}
             mayWrite={mayWrite}
             said={said}
@@ -130,9 +129,6 @@ function NumberRangeTable<Key extends string>({
   readonly onSaid: (said: Said | null) => void
 }) {
   const band = useBand()
-  // A row is remounted with what the server keeps after every save.
-  const keyOf = (range: NumberRangeView<Key>) =>
-    `${range.key}:${range.pattern}:${String(range.nextValue)}`
 
   const note = (
     <div className="flex flex-col gap-1.5">
@@ -155,11 +151,11 @@ function NumberRangeTable<Key extends string>({
         <ul aria-label="Nummernkreise" className="flex flex-col gap-2.5">
           {ranges.map((range) => (
             <li
-              key={keyOf(range)}
+              key={range.key}
               aria-label={words.ranges[range.key].title}
               className="rounded-[4px] border border-line bg-ground p-2.5"
             >
-              <NumberRangeRow
+              <NumberRangeForm
                 range={range}
                 words={words}
                 mayWrite={mayWrite}
@@ -191,8 +187,8 @@ function NumberRangeTable<Key extends string>({
       </thead>
       <tbody>
         {ranges.map((range) => (
-          <NumberRangeRow
-            key={keyOf(range)}
+          <NumberRangeForm
+            key={range.key}
             range={range}
             words={words}
             mayWrite={mayWrite}
@@ -238,19 +234,40 @@ function RowInput({
   )
 }
 
-function NumberRangeRow<Key extends string>({
-  range,
-  words,
-  mayWrite,
-  onSaid,
-  stacked = false,
-}: {
+interface RowProps<Key extends string> {
   readonly range: NumberRangeView<Key>
   readonly words: NumberRangeWords<Key>
   readonly mayWrite: boolean
   readonly onSaid: (said: Said | null) => void
   /** In a box of its own on a phone instead of a row of the table. */
   readonly stacked?: boolean
+}
+
+/** One sequence, drawn anew with what the server keeps, but not in the middle of its own save. */
+function NumberRangeForm<Key extends string>({ range, ...rest }: RowProps<Key>) {
+  const saving = useIsMutating({ mutationKey: [...rangesKey, range.key] }) > 0
+  const shown = useStill(range, saving)
+
+  return (
+    <NumberRangeRow
+      key={`${shown.pattern}:${String(shown.nextValue)}`}
+      range={shown}
+      saving={saving}
+      {...rest}
+    />
+  )
+}
+
+function NumberRangeRow<Key extends string>({
+  range,
+  words,
+  mayWrite,
+  saving,
+  onSaid,
+  stacked = false,
+}: RowProps<Key> & {
+  /** Whether it is saved, also from a row that is gone. */
+  readonly saving: boolean
 }) {
   const queries = useQueryClient()
   const [pattern, setPattern] = useState(range.pattern)
@@ -273,7 +290,7 @@ function NumberRangeRow<Key extends string>({
   const changed = pattern.trim() !== range.pattern || counterMoved
 
   const save = useMutation({
-    mutationKey: rangesKey,
+    mutationKey: [...rangesKey, range.key],
     mutationFn: () =>
       changeNumberRange(range.key, {
         pattern: pattern.trim(),
@@ -300,7 +317,7 @@ function NumberRangeRow<Key extends string>({
   )
   const patternField = mayWrite ? (
     <RowInput
-      readOnly={save.isPending}
+      readOnly={saving}
       label={`Muster der ${title}`}
       problem={problem}
       name="pattern"
@@ -317,7 +334,7 @@ function NumberRangeRow<Key extends string>({
   )
   const nextField = mayWrite ? (
     <RowInput
-      readOnly={save.isPending}
+      readOnly={saving}
       label={`Nächste Nummer der ${title}`}
       problem={counterProblem}
       name="nextValue"
@@ -346,9 +363,9 @@ function NumberRangeRow<Key extends string>({
         type="submit"
         size="small"
         aria-label={`${title} speichern`}
-        disabled={save.isPending || !changed || problem !== null || counterProblem !== null}
+        disabled={saving || !changed || problem !== null || counterProblem !== null}
       >
-        {save.isPending ? 'Einen Moment' : 'Speichern'}
+        {saving ? 'Einen Moment' : 'Speichern'}
       </Button>
     </form>
   ) : null
