@@ -459,7 +459,7 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   und nur ohne Namen „Mahnung“ (#1262). Warum: Bisher stand auf jeder Stufe „Mahnung“, und der Kunde sah nicht, wie
   weit das Mahnwesen schon war.
 
-- Der Renderer für die PDFs läuft auf browserless/chromium 2.67.0 statt 2.65.0, im Betrieb wie in der Prüfung der
+- Der Renderer für die PDFs läuft auf browserless/chromium 2.68.0 statt 2.65.0, im Betrieb wie in der Prüfung der
   E-Rechnung und in `docs/entwicklung.md` (#1264, #1389). Warum: Es ist die neueste Fassung. Seit 2.66.1 prüft sie
   Anfragen strenger und liefert nur noch Dateien aus ihren öffentlichen Ordnern aus, und die CI prüft die PDFs mit
   demselben Renderer, mit dem eine Instanz sie erzeugt.
