@@ -13,6 +13,7 @@ import type {
   PrivacyDocumentsSummary,
   ProcessingActivityKey,
   ProcessingRecordView,
+  RestsConfirmed,
 } from '@opengewerk/domain'
 import { request, type RequestedFile, requestFile } from '@opengewerk/platform-web/sync'
 
@@ -44,23 +45,34 @@ export interface HeldFile {
 }
 
 export interface UnfinishedErasure {
-  readonly id: string
+  /** Null for the leads deleted by hand, which stand together in one. */
+  readonly id: string | null
   readonly kind: 'customer' | 'site' | 'prospect'
   readonly label: string
-  readonly erasedAt: string
+  readonly erasedAt: string | null
   /** Mails in the outbox, and records removed by hand that the change log still tells of. */
   readonly mails: number
   readonly records: number
 }
 
-/** Finishes those deletions in the name of whoever leads (#1171). */
-export function finishErasures(): Promise<{ readonly emptied: number; readonly records: number }> {
-  return request<{ readonly emptied: number; readonly records: number }>(
-    '/privacy/unfinished-erasures',
-    {
-      method: 'POST',
-    },
-  )
+/**
+ * Finishes those deletions in the name of whoever leads (#1171), only what
+ * was `confirmed`. A server set back to an earlier version empties the mails
+ * alone and says nothing of the change log: what it left is no success.
+ */
+export async function finishErasures(
+  confirmed: RestsConfirmed,
+): Promise<{ readonly emptied: number; readonly records: number }> {
+  const { emptied, records } = await request<{
+    readonly emptied: number
+    readonly records?: number
+  }>('/privacy/unfinished-erasures', { method: 'POST', body: JSON.stringify(confirmed) })
+
+  if (confirmed.records && records === undefined) {
+    throw new Error('The server does not black out what the change log tells.')
+  }
+
+  return { emptied, records: records ?? 0 }
 }
 
 export const privacyKey = ['privacy'] as const
@@ -68,8 +80,22 @@ export const privacyKey = ['privacy'] as const
 /** The overview by itself, which the page waits for; the rest is under `privacyKey` beside it. */
 export const privacyOverviewKey = [...privacyKey, 'overview'] as const
 
-export function privacyOverview(): Promise<PrivacyOverview> {
-  return request<PrivacyOverview>('/privacy')
+/** The overview, also from a server set back to a version that knows neither files held nor the log. */
+export async function privacyOverview(): Promise<PrivacyOverview> {
+  const answer = await request<
+    Omit<PrivacyOverview, 'held' | 'unfinished'> & {
+      readonly held?: readonly HeldFile[]
+      readonly unfinished: readonly (Omit<UnfinishedErasure, 'records'> & {
+        readonly records?: number
+      })[]
+    }
+  >('/privacy')
+
+  return {
+    ...answer,
+    held: answer.held ?? [],
+    unfinished: answer.unfinished.map((entry) => ({ ...entry, records: entry.records ?? 0 })),
+  }
 }
 
 /** Deletes the records of a kind the office confirmed, all of them or none. */

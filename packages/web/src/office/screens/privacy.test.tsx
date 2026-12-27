@@ -316,6 +316,11 @@ describe('deletions from before that are not finished (#1171)', () => {
         '/privacy/unfinished-erasures',
       ])
     })
+    // Only what the question named goes.
+    expect(calls.find((call) => call.method === 'POST')?.body).toEqual({
+      mails: true,
+      records: false,
+    })
     // Done is no warning.
     expect((await screen.findByText('3 Mails geschwärzt.')).getAttribute('role')).toBeNull()
   })
@@ -347,6 +352,57 @@ describe('deletions from before that are not finished (#1171)', () => {
     expect(
       await screen.findByText('1 Mail und 2 Reste im Änderungsprotokoll geschwärzt.'),
     ).toBeTruthy()
+    expect(calls.find((call) => call.method === 'POST')?.body).toEqual({
+      mails: false,
+      records: true,
+    })
+  })
+
+  it('counts each lead deleted by hand, which stand together in one', async () => {
+    signedInAs('owner')
+    overview(true, [], [], [], due, [
+      unfinished[1],
+      { id: null, kind: 'prospect', label: 'Lead', erasedAt: null, mails: 0, records: 3 },
+    ])
+    render(inQueries(<PrivacyScreen />))
+
+    expect(
+      await screen.findByText(
+        /^4 Löschungen von früher sind nicht vollständig: 1 Mail im Postausgang und 3 Reste im Änderungsprotokoll nennen/,
+      ),
+    ).toBeTruthy()
+  })
+
+  it('calls nothing done that a server set back to an earlier version does not do', async () => {
+    signedInAs('owner')
+    overview(true, [], [], [], due, [{ ...unfinished[0], records: 1 }])
+    render(inQueries(<PrivacyScreen />))
+
+    const user = userEvent.setup()
+
+    await user.click(await screen.findByRole('button', { name: 'Reste schwärzen' }))
+    // It empties the mails, and knows neither the log nor files that are held.
+    serverSays('POST', '/privacy/unfinished-erasures', { emptied: 2 })
+    serverSays('GET', '/privacy', {
+      due: [],
+      erasures: [],
+      automations: [],
+      requests: [],
+      leads: true,
+      unfinished: [{ id: 'e-2', kind: 'site', label: 'Objekt', erasedAt: '2026-10-02', mails: 1 }],
+    })
+    await user.click(
+      within(await screen.findByRole('alertdialog')).getByRole('button', {
+        name: 'Jetzt schwärzen',
+      }),
+    )
+    expect((await screen.findByRole('alert')).textContent).toContain('ließ sich nicht bestätigen')
+    expect(
+      await screen.findByText(
+        /^1 Löschung von früher ist nicht vollständig: 1 Mail im Postausgang nennt/,
+      ),
+    ).toBeTruthy()
+    expect(screen.getByText('Zum Löschen fällig')).toBeTruthy()
   })
 
   it('offers nothing to press to whoever does not lead', async () => {
