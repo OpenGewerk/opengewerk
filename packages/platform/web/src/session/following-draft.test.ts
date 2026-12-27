@@ -8,6 +8,7 @@ import { useFollowingDraft } from './following-draft.js'
 interface Program {
   readonly name: string
   readonly sponsor: string
+  readonly note?: string
 }
 
 const before: Program = { name: 'Nord', sponsor: 'Bund' }
@@ -54,6 +55,19 @@ describe('a draft over a record that is read again', () => {
     form.type({ name: 'Süd' })
     form.readAgain({ name: 'West', sponsor: 'Land' })
     expect(form.draft()).toEqual({ name: 'Süd', sponsor: 'Land' })
+  })
+
+  it('keeps what was typed into a field the record says nothing of, and drops what it no longer says', () => {
+    const typed = opened(before)
+
+    typed.type({ note: 'Bis März' })
+    typed.readAgain({ name: 'West', sponsor: 'Bund' })
+    expect(typed.draft()).toEqual({ name: 'West', sponsor: 'Bund', note: 'Bis März' })
+
+    const untouched = opened({ ...before, note: 'Bis März' })
+
+    untouched.readAgain(before)
+    expect('note' in untouched.draft()).toBe(false)
   })
 
   it('shows what was saved until the record is read again, and what was typed on', () => {

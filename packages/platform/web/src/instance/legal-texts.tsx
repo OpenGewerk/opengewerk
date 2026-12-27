@@ -60,7 +60,6 @@ export function InstanceLegalTextsScreen() {
   )
 }
 
-/** When and by whom a text was last changed, as far as the log of the instance knows. */
 /**
  * Each text as it was changed last. An answer carries both: the other one may
  * be newer in it, set by somebody else, or older, where the answer to a save
@@ -76,6 +75,7 @@ function newerOf(
   return { imprint: newer('imprint'), privacy: newer('privacy') }
 }
 
+/** When and by whom a text was last changed, as far as the log of the instance knows. */
 function changedLine(view: InstanceLegalTextsView[LegalTextKind]): string | null {
   if (view.changedAt === null) {
     return null
