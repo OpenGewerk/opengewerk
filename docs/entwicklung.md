@@ -22,6 +22,14 @@ pnpm run test --filter=@opengewerk/domain --force -- --coverage
 
 Die Tabelle steht danach im Terminal, der Bericht unter `coverage/` im Paket. Bei einem roten Test entsteht beides nicht. Ohne `--force` wiederholt Turborepo nach einem unveränderten Lauf nur dessen Ausgabe. In der CI misst der Job "Codeabdeckung" alle Pakete, führt ihre Teilberichte zu einem zusammen und meldet ihn an GitHub, das ihn am Pull Request mit `main` vergleicht. Eine Mindestzahl gibt es nicht. Pull Requests aus Forks und von Dependabot werden nicht gemessen, weil ihr Token das Ergebnis nicht melden darf. Ein roter Test hält diesen Job nicht auf; ob die Tests bestehen, entscheidet "Typprüfung, Lint und Tests". Ein neues Paket mit Tests gehört in die Matrix des Jobs, sonst wird "Codeabdeckung zusammenführen" rot und nennt es.
 
+Derselbe Stand ergibt beim Bauen dieselben Dateien, Byte für Byte, auch in einem anderen Ordner. Nachprüfen lässt es sich mit zwei Klonen desselben Commits: in beiden `pnpm install --frozen-lockfile` und `pnpm run build --force`, dann in beiden dieser Befehl, und beide Ausgaben sind gleich (zuletzt geprüft am 27.12.2026 mit `7dc7fe27a`):
+
+```bash
+find packages -type d -name node_modules -prune -o -type f -path '*/dist/*' -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum
+```
+
+Das gilt für das, was aus dem Quelltext entsteht. Die Abbilder darum herum tragen Zeitstempel und unterscheiden sich von Bau zu Bau; welches Abbild zu einer Fassung gehört, sagen Digest und Signatur.
+
 An der Oberfläche arbeitet man mit zwei Prozessen nebeneinander: der Server auf Port 23700, und daneben
 
 ```bash
@@ -150,7 +158,7 @@ Was diese Vorlage bewusst noch nicht kann: Skonto, Reverse Charge mit den Angabe
 Ein PDF lokal ansehen geht mit demselben Renderer wie im Betrieb:
 
 ```bash
-docker run -d --rm --name renderer -p 127.0.0.1:3999:3000 -e TOKEN=probe ghcr.io/browserless/chromium:v2.67.0@sha256:33a1c40c9da0801c2ef9a8c360c20289081c245e1e23ed585f2d14205e87c7d9
+docker run -d --rm --name renderer -p 127.0.0.1:3999:3000 -e TOKEN=probe ghcr.io/browserless/chromium:v2.68.0@sha256:73ac8ef8dad161361ca3c4f1087db845670690b593861e7147f0d9b8ab02ceb4
 ```
 
 und dann `RENDERER_URL=http://127.0.0.1:3999` und `RENDERER_TOKEN=probe` für den Server. Die Tests der Route arbeiten mit einem Ersatz, der feste Bytes zurückgibt. Den echten Renderer fragen in der CI zwei Jobs: der zur E-Rechnung, der mit ihm Muster für Mustang druckt, und der Betrieb über Docker Compose, der aus dem Standardstapel ein PDF holt.

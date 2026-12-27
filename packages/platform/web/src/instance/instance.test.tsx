@@ -625,6 +625,40 @@ describe('the settings of the instance', () => {
     })
   })
 
+  /** Whoever runs the instance is the one who can change the key (#1404). */
+  it.each([
+    { key: 'older', said: /ging an einen Schlüssel aus einer früheren Fassung/ },
+    { key: 'none', said: /liegt unverschlüsselt/ },
+  ])('say how the backups get another key, where the last went to $key', async ({ key, said }) => {
+    server.answer('GET', '/instance/settings', settings)
+    server.answer('GET', '/instance/backup', { key })
+    await area('/instanz/einstellungen')
+
+    const note = await screen.findByText(said)
+
+    expect(note.closest('section')?.textContent).toContain('Nächtliche Sicherung')
+    expect(note.textContent).toContain('BACKUP_AGE_RECIPIENT')
+  })
+
+  // The note stands first and has to go, so that an answer still on its way is not taken for none.
+  it.each([{ key: 'postQuantum' }, { key: null }])(
+    'say nothing of the key of the backups where it is $key',
+    async ({ key }) => {
+      server.answer('GET', '/instance/settings', settings)
+      server.answer('GET', '/instance/backup', { key: 'older' })
+      const { queries } = await area('/instanz/einstellungen')
+      await screen.findByText(/BACKUP_AGE_RECIPIENT/)
+
+      server.answer('GET', '/instance/backup', { key })
+      await queries.invalidateQueries({ queryKey: ['instance-backup'] })
+
+      await waitFor(() => {
+        expect(screen.queryByText(/BACKUP_AGE_RECIPIENT/)).toBeNull()
+      })
+      expect(screen.getByText('Nächtliche Sicherung')).toBeDefined()
+    },
+  )
+
   /**
    * The budget of a tenant in the store and the box for tenants of one's own
    * (B9 and N11 of the security audit): typed in gigabytes, sent in bytes,

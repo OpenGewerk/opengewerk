@@ -5,7 +5,7 @@ import {
   tenantStorageProblem,
 } from '@opengewerk/platform-domain'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Check } from 'lucide-react'
+import { Check, TriangleAlert } from 'lucide-react'
 import { type FormEvent, useState } from 'react'
 
 import { useInstanceSentences } from '../application.js'
@@ -13,8 +13,9 @@ import { Button } from '../components/button.js'
 import { Field, TextArea } from '../components/field.js'
 import { Panel } from '../components/panel.js'
 import { date } from '../format.js'
+import { NoteBox } from '../office/kit.js'
 import { Saved, SettingsText } from '../office/settings.js'
-import { instanceSettings, saveInstanceSettings } from '../session/instance.js'
+import { instanceBackup, instanceSettings, saveInstanceSettings } from '../session/instance.js'
 import { RequestRefused } from '../sync/transport.js'
 import { InstancePage } from './frame.js'
 import { InstanceMailServer } from './mail-server.js'
@@ -162,6 +163,41 @@ function MailHosts({ settings }: { readonly settings: InstanceSettingsView }) {
   )
 }
 
+/**
+ * What the last backup is encrypted to, where that is to be changed (#1404),
+ * and how: a key from before those that hold against a quantum computer goes
+ * on working, so nothing else would ever ask for a new one. Nothing with a new
+ * key, and nothing while it is not known.
+ */
+function BackupKeyNote() {
+  const backup = useQuery({ queryKey: ['instance-backup'], queryFn: instanceBackup })
+  const key = backup.data?.key
+
+  if (key !== 'older' && key !== 'none') {
+    return null
+  }
+
+  return (
+    <NoteBox tone="waiting" icon={TriangleAlert}>
+      {key === 'older' ? (
+        <>
+          Die letzte Sicherung ging an einen Schlüssel aus einer früheren Fassung. Ein künftiger
+          Quantencomputer könnte sie lesen, auch eine Kopie, die schon heute jemand mitnimmt. Ein
+          neues Paar macht <code>age-keygen -pq</code>; wie, steht in{' '}
+          <code>docker/.env.example</code> bei <code>BACKUP_AGE_RECIPIENT</code>. Der alte private
+          Schlüssel bleibt nötig, solange es Sicherungen gibt, die mit ihm verschlüsselt sind.
+        </>
+      ) : (
+        <>
+          Die letzte Sicherung liegt unverschlüsselt. Mit einem öffentlichen Schlüssel in{' '}
+          <code>BACKUP_AGE_RECIPIENT</code> werden die nächsten verschlüsselt; wie, steht in{' '}
+          <code>docker/.env.example</code>. Vorhandene Archive bleiben, wie sie sind.
+        </>
+      )}
+    </NoteBox>
+  )
+}
+
 function BackupTime({ settings }: { readonly settings: InstanceSettingsView }) {
   const save = useSave()
   const [time, setTime] = useState(settings.backupTime)
@@ -201,6 +237,7 @@ function BackupTime({ settings }: { readonly settings: InstanceSettingsView }) {
           Generationen bleiben. War der Rechner zur Uhrzeit aus, holt sie die Sicherung nach, sobald
           er wieder läuft.
         </SettingsText>
+        <BackupKeyNote />
         <div className="max-w-[140px] max-sm:max-w-none">
           <Field
             label="Uhrzeit"
