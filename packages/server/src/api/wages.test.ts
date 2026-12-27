@@ -633,6 +633,23 @@ describe('a holiday', () => {
     expect(await april()).toEqual([])
   })
 
+  it('begin no three months at the business with journeys, which are not there', async () => {
+    await call('put', `/payroll/people/${jonas}`, 204, { businessIsFirstWorkplace: false })
+
+    for (let week = 0; week < 15; week += 1) {
+      for (const offset of [0, 1, 2]) {
+        const on = new Date(Date.UTC(2026, 0, 5 + week * 7 + offset)).toISOString().slice(0, 10)
+
+        await recorded('jonas', `${on} 07:00`, `${on} 09:00`, { jobId: null, kind: 'travel' })
+      }
+    }
+
+    await recorded('jonas', '2026-04-15 09:00', '2026-04-15 18:00', { jobId: null })
+    expect((await month('2026-04')).person?.daysAway).toMatchObject([
+      { on: '2026-04-15', limited: false, allowanceCents: 1_400 },
+    ])
+  })
+
   it('name the allowance for a day at the business alone, until its three months are over', async () => {
     await call('put', `/payroll/people/${jonas}`, 204, { businessIsFirstWorkplace: false })
     await set('wage.away_day_cents', 2_500)

@@ -698,6 +698,8 @@ interface Counting {
   readonly away: AwayDay | null
   /** What the business pays for its days. */
   readonly paid: number
+  /** What of that is free of tax. */
+  readonly free: number
   /** What the allowances of its days come to. */
   readonly granted: number
   readonly days: number
@@ -708,7 +710,7 @@ interface Counting {
 /**
  * The days away, with the parts of each stretch over midnight counted so that
  * nobody loses what the business pays for a day; of those ways the one with the
- * highest allowances, and then the one with most days away: a day has the whole
+ * most of that free of tax, then the one with the highest allowances, and then the one with most days away: a day has the whole
  * of the stretches with their greater part on it, or else what is on itself,
  * never some of both, and no part counts for two. Where both ways bring as much,
  * the greater part decides, as the law has it. What a day comes to says `dayOf`
@@ -770,9 +772,14 @@ function countedDays(
 
       const there = byClock.get(addDays(night, 1)) ?? []
 
-      if (there.some((part) => part.stops.length > 0)) {
+      if (there.some((part) => part.stops.some(({ siteId }) => siteId !== businessPlace))) {
         next = there
         break
+      }
+
+      // The business only where no site comes in all those nights.
+      if (next.length === 0 && there.some((part) => part.stops.length > 0)) {
+        next = there
       }
     }
 
@@ -826,6 +833,7 @@ function countedDays(
   }
   const better = (left: Counting, right: Counting) =>
     (right.paid - left.paid ||
+      right.free - left.free ||
       right.granted - left.granted ||
       right.days - left.days ||
       left.owns - right.owns) > 0
@@ -839,6 +847,7 @@ function countedDays(
       endedAt: null,
       away: null,
       paid: 0,
+      free: 0,
       granted: 0,
       days: 0,
       owns: 0,
@@ -857,6 +866,7 @@ function countedDays(
           endedAt,
           away,
           paid: before.paid + (away?.paidCents ?? 0),
+          free: before.free + (away?.taxFreeCents ?? 0),
           granted: before.granted + (away?.allowanceCents ?? 0),
           days: before.days + (away === null ? 0 : 1),
           owns: before.owns + (own ? 1 : 0),
@@ -883,6 +893,9 @@ function countedDays(
   return found.toReversed()
 }
 
+/** The stops at a site, without the business. */
+const siteStops = (stops: readonly Stop[]) => stops.filter(({ siteId }) => siteId !== businessPlace)
+
 /**
  * The days away of the days asked for. How long somebody was away runs from
  * the first entry to the last, breaks and gaps included, over every stretch
@@ -895,7 +908,8 @@ function countedDays(
  * whatever of it belongs to such a stretch: the tax office takes either way of
  * counting (example 31 of its letter of 25 November 2020). No time counts for
  * two days, and of the ways to count, the one the business pays most for is
- * taken, then the one with the highest allowances, then the one with the most
+ * taken, then the one with the most of it free of tax, then the one with the
+ * highest allowances, then the one with the most
  * days. A stretch over midnight of 24 hours or more, counted for one day, makes
  * it a whole one, without a night away, too: 28 euros and not 14 (the same example,
  * at its end, and number 47).
@@ -913,7 +927,8 @@ function countedDays(
  * Whoever has no first place of work is away wherever they work (number 2 of
  * the same letter, and section 9 (4a) sentence 4), the business included, also
  * where every day begins there (number 40). It is a place like a site then,
- * with its own three months. What the business pays is another matter: that is
+ * with its own three months. Beside a night away it says where somebody was only
+ * where no site does: nobody travelled there to stay. What the business pays is another matter: that is
  * for work on a job, and asks for more than eight hours with a job in the
  * stretch, or for a night away.
  */
@@ -926,10 +941,10 @@ export function awayDaysOf(
   rules: RuleSet,
   businessIsFirstWorkplace: boolean,
 ): AwayDay[] {
-  const atBusiness = (entry: WageEntry) =>
-    businessIsFirstWorkplace && entry.jobId === null && entry.kind !== 'travel'
+  const withoutJob = (entry: WageEntry) => entry.jobId === null && entry.kind !== 'travel'
+  const atBusiness = (entry: WageEntry) => businessIsFirstWorkplace && withoutJob(entry)
   // Without a job and no journey is at the business, a place of its own where it is
-  // nobody's first place of work. Of a break it is not known.
+  // nobody's first place of work. Of a break the work beside it says so.
   const placeOf = (entry: WageEntry) =>
     entry.siteId ??
     (!businessIsFirstWorkplace && entry.jobId === null && entry.kind === 'work'
@@ -974,7 +989,7 @@ export function awayDaysOf(
     // How many of the pieces up to each one were at the business, so that a break
     // asks for all of those beside it at once.
     let count = 0
-    const atBusinessUpTo = worked.map((piece) => (count += atBusiness(piece.entry) ? 1 : 0))
+    const atBusinessUpTo = worked.map((piece) => (count += withoutJob(piece.entry) ? 1 : 0))
     const besideBusiness = (pause: Span) => {
       const before = firstWhere(worked, (piece) => piece.start >= pause.start) - 1
       const after = firstWhere(worked, (piece) => piece.end > pause.end)
@@ -1008,7 +1023,14 @@ export function awayDaysOf(
     // Where somebody was: of jobs that overlap at the one that counts. Of a break it is known
     // where it names a job.
     const placed = pieces.flatMap(({ entry, start, end }) => {
-      const siteId = placeOf(entry)
+      const siteId =
+        placeOf(entry) ??
+        (!businessIsFirstWorkplace &&
+        entry.kind === 'break' &&
+        entry.jobId === null &&
+        besideBusiness({ start, end })
+          ? businessPlace
+          : null)
 
       return siteId === null ? [] : [{ siteId, start, end }]
     })
@@ -1089,7 +1111,8 @@ export function awayDaysOf(
     const later =
       known === undefined
         ? 1
-        : (visit.until ?? 0) - (known.until ?? 0) ||
+        : Number(known.siteId === businessPlace) - Number(visit.siteId === businessPlace) ||
+          (visit.until ?? 0) - (known.until ?? 0) ||
           Number(visit.abroad ?? false) - Number(known.abroad ?? false)
 
     if (later > 0) {
@@ -1105,11 +1128,14 @@ export function awayDaysOf(
     const after = nightsAway.has(on)
     const stay = before && after && !backOn.has(on) ? 'whole' : before || after ? 'edge' : 'none'
     const gone = lengthOf(counted, (part) => part.gone)
-    // A day whose own hours name no place is where somebody was on it by the clock.
+    // A day whose own hours name no site is where somebody was on it by the clock.
     const placed = (those: readonly AwayPart[]) => {
       const stops = those.flatMap((part) => part.stops)
+      const byClock = day.there.flatMap((part) => part.stops)
 
-      return stops.length === 0 ? day.there.flatMap((part) => part.stops) : stops
+      return siteStops(stops).length === 0 && (stops.length === 0 || siteStops(byClock).length > 0)
+        ? byClock
+        : stops
     }
     const spans = new Map<string, Span[]>()
 
@@ -1120,26 +1146,32 @@ export function awayDaysOf(
       spans.set(siteId, there)
     }
 
+    // Beside a night away the business says where somebody was only if nothing else does: work
+    // without a job is also the report written in the evening, or the loading before they left.
     // Where most of the day was spent, or null.
     const mostly =
       [...spans]
+        .filter(([siteId]) => siteId !== businessPlace)
         .map(([siteId, there]) => ({ siteId, spent: coveredBy(there) }))
         .toSorted((left, right) => right.spent - left.spent)[0]?.siteId ?? null
     // Where the day began after a night away.
     const wokeAt = before ? stayedAt : null
     // Nothing recorded between two nights: somebody was where they were before, or goes to.
+    const nextAt = after ? next.flatMap((part) => part.stops) : []
+    const goesTo =
+      siteStops(nextAt).toSorted((left, right) => left.from - right.from)[0]?.siteId ?? null
     const place =
       mostly ??
-      wokeAt ??
-      (after
-        ? (next.flatMap((part) => part.stops).toSorted((left, right) => left.from - right.from)[0]
-            ?.siteId ?? null)
-        : null)
+      (wokeAt === businessPlace ? null : wokeAt) ??
+      goesTo ??
+      (wokeAt !== null || spans.size > 0 || nextAt.length > 0 ? businessPlace : null)
+    const visited = visitedLast.get(on)?.siteId ?? null
     // Where it ended, which is where somebody stays for the night.
     const endedAt =
-      placed(day.given).toSorted((left, right) => right.until - left.until)[0]?.siteId ??
-      visitedLast.get(on)?.siteId ??
-      place
+      siteStops(placed(day.given)).toSorted((left, right) => right.until - left.until)[0]?.siteId ??
+      (visited === businessPlace ? null : visited) ??
+      place ??
+      visited
     const enough = enoughOn(on)
 
     if (stay === 'none' && gone <= enough) {
