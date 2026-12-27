@@ -15,7 +15,12 @@ import type {
   ProcessingRecordView,
   RestsConfirmed,
 } from '@opengewerk/domain'
-import { request, type RequestedFile, requestFile } from '@opengewerk/platform-web/sync'
+import {
+  request,
+  type RequestedFile,
+  requestFile,
+  RequestRefused,
+} from '@opengewerk/platform-web/sync'
 
 /**
  * The deletion concept (#317, #845) as the server keeps it: nothing of it
@@ -57,22 +62,23 @@ export interface UnfinishedErasure {
 
 /**
  * Finishes those deletions in the name of whoever leads (#1171), only what
- * was `confirmed`. A server set back to an earlier version empties the mails
- * alone and says nothing of the change log: what it left is no success.
+ * was `confirmed`. A server set back to an earlier version does not know the
+ * address and does nothing: it would empty the mails whatever was confirmed.
  */
 export async function finishErasures(
   confirmed: RestsConfirmed,
 ): Promise<{ readonly emptied: number; readonly records: number }> {
-  const { emptied, records } = await request<{
-    readonly emptied: number
-    readonly records?: number
-  }>('/privacy/unfinished-erasures', { method: 'POST', body: JSON.stringify(confirmed) })
-
-  if (confirmed.records && records === undefined) {
-    throw new Error('The server does not black out what the change log tells.')
+  try {
+    return await request<{ readonly emptied: number; readonly records: number }>(
+      '/privacy/unfinished-erasures/confirmed',
+      { method: 'POST', body: JSON.stringify(confirmed) },
+    )
+  } catch (error) {
+    // What it says of an address it does not know tells nobody anything.
+    throw error instanceof RequestRefused && error.status === 404
+      ? new Error('The server does not know the address.', { cause: error })
+      : error
   }
-
-  return { emptied, records: records ?? 0 }
 }
 
 export const privacyKey = ['privacy'] as const

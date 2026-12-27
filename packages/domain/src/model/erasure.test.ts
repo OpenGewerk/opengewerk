@@ -117,14 +117,17 @@ describe('a confirmation to black out what deletions left', () => {
     expect(restsConfirmed({ mails: false, records: false })).toBeNull()
   })
 
-  it('is the mails alone from a page that knew nothing else', () => {
-    for (const body of [undefined, null, {}]) {
-      expect(restsConfirmed(body)).toEqual({ mails: true, records: false })
-    }
-  })
-
   it('is none where it does not say', () => {
-    for (const body of ['ja', [], { mails: true }, { records: true }, { mails: 1, records: 1 }]) {
+    for (const body of [
+      undefined,
+      null,
+      {},
+      'ja',
+      [],
+      { mails: true },
+      { records: true },
+      { mails: 1, records: 1 },
+    ]) {
       expect(restsConfirmed(body)).toBeNull()
     }
   })

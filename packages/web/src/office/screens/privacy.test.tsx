@@ -284,7 +284,7 @@ describe('deletions from before that are not finished (#1171)', () => {
   it('says so and lets whoever leads black out what is left, after asking', async () => {
     signedInAs('owner')
     overview(true, [], [], [], due, unfinished)
-    serverSays('POST', '/privacy/unfinished-erasures', { emptied: 3, records: 0 })
+    serverSays('POST', '/privacy/unfinished-erasures/confirmed', { emptied: 3, records: 0 })
     render(inQueries(<PrivacyScreen />))
 
     const user = userEvent.setup()
@@ -307,7 +307,7 @@ describe('deletions from before that are not finished (#1171)', () => {
 
     await waitFor(() => {
       expect(calls.filter((call) => call.method === 'POST').map((call) => call.path)).toEqual([
-        '/privacy/unfinished-erasures',
+        '/privacy/unfinished-erasures/confirmed',
       ])
     })
     // Only what the question named goes.
@@ -322,7 +322,7 @@ describe('deletions from before that are not finished (#1171)', () => {
   it('says what a deletion left in the change log, alone or beside its mails', async () => {
     signedInAs('owner')
     overview(true, [], [], [], due, [{ ...unfinished[0], mails: 0, records: 1 }])
-    serverSays('POST', '/privacy/unfinished-erasures', { emptied: 1, records: 2 })
+    serverSays('POST', '/privacy/unfinished-erasures/confirmed', { emptied: 1, records: 2 })
     render(inQueries(<PrivacyScreen />))
 
     const user = userEvent.setup()
@@ -375,8 +375,8 @@ describe('deletions from before that are not finished (#1171)', () => {
     const user = userEvent.setup()
 
     await user.click(await screen.findByRole('button', { name: 'Reste schwärzen' }))
-    // It empties the mails, and knows neither the log nor files that are held.
-    serverSays('POST', '/privacy/unfinished-erasures', { emptied: 2 })
+    // It knows neither the address, nor the log or files that are held.
+    serverSays('POST', '/privacy/unfinished-erasures/confirmed', { message: 'Cannot POST' }, 404)
     serverSays('GET', '/privacy', {
       due: [],
       erasures: [],
@@ -391,6 +391,8 @@ describe('deletions from before that are not finished (#1171)', () => {
       }),
     )
     expect((await screen.findByRole('alert')).textContent).toContain('ließ sich nicht bestätigen')
+    // Nor is it asked at the address where it would empty the mails unasked.
+    expect(calls.filter((call) => call.method === 'POST')).toHaveLength(1)
     expect(
       await screen.findByText(
         /^1 Löschung von früher ist nicht vollständig: 1 Mail im Postausgang nennt/,

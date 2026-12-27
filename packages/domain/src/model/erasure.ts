@@ -242,25 +242,12 @@ export interface RestsConfirmed {
   readonly records: boolean
 }
 
-/**
- * What a confirmation to black out rests covers, or null when it is none.
- * Without a word of it, it comes from a page opened before the change log was
- * part of it: that one named the mails, and nothing else is blacked out for it.
- */
+/** What a confirmation to black out rests covers, or null when it is none. */
 export function restsConfirmed(body: unknown): RestsConfirmed | null {
-  if (body === undefined || body === null) {
-    return { mails: true, records: false }
-  }
-
-  if (typeof body !== 'object' || Array.isArray(body)) {
-    return null
-  }
-
-  const { mails, records } = body as { readonly mails?: unknown; readonly records?: unknown }
-
-  if (mails === undefined && records === undefined) {
-    return { mails: true, records: false }
-  }
+  const { mails, records } =
+    typeof body === 'object' && body !== null
+      ? (body as { readonly mails?: unknown; readonly records?: unknown })
+      : {}
 
   return typeof mails === 'boolean' && typeof records === 'boolean' && (mails || records)
     ? { mails, records }
