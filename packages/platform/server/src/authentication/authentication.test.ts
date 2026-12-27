@@ -3556,6 +3556,19 @@ describe('work that cannot be closed when its session ends', () => {
       },
     },
     {
+      what: 'the person signs out on the route of better-auth',
+      email: 'merken-abmelden-dort@example.de',
+      reason: 'session.end',
+      by: 'the person',
+      run: async ({ working }: Ending) => {
+        await http()
+          .post(`${authenticationPath}/sign-out`)
+          .set('cookie', working.cookies)
+          .set('origin', origin)
+          .expect(200)
+      },
+    },
+    {
       what: 'the person cuts one device off',
       email: 'merken-geraet@example.de',
       reason: 'session.revoke',
