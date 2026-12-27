@@ -292,26 +292,19 @@ export async function sessionStands(
   userId: string,
   sessionId: string,
 ): Promise<boolean> {
-  return database.forInstance((tx) => sessionStandsIn(tx, userId, sessionId), userId)
-}
+  return database.forInstance(async (tx) => {
+    const [account] = await tx
+      .select({ generation: authUsers.credentialGeneration })
+      .from(authUsers)
+      .where(eq(authUsers.id, userId))
+      .for('share')
+    const [session] = await tx
+      .select({ generation: authSessions.credentialGeneration })
+      .from(authSessions)
+      .where(and(theSession(sessionId), eq(authSessions.userId, userId)))
 
-/** The same inside a transaction. */
-export async function sessionStandsIn(
-  tx: InstanceTransaction,
-  userId: string,
-  sessionId: string,
-): Promise<boolean> {
-  const [account] = await tx
-    .select({ generation: authUsers.credentialGeneration })
-    .from(authUsers)
-    .where(eq(authUsers.id, userId))
-    .for('share')
-  const [session] = await tx
-    .select({ generation: authSessions.credentialGeneration })
-    .from(authSessions)
-    .where(and(theSession(sessionId), eq(authSessions.userId, userId)))
-
-  return account !== undefined && session?.generation === account.generation
+    return account !== undefined && session?.generation === account.generation
+  }, userId)
 }
 
 /**

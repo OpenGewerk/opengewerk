@@ -2423,19 +2423,119 @@ describe('taking a second factor away', () => {
 
   it('keeps no session for such a passkey whose own credentials were taken back', async () => {
     const { userId } = await withAPasskey('veraltet@example.de')
-    const { rows } = await admin.query<{ id: string }>(
-      `select id from auth_sessions where user_id = $1 and sign_in_method = 'passkey'`,
-      [userId],
-    )
+    const sessions = async () =>
+      (
+        await admin.query<{ id: string; method: string }>(
+          'select id, sign_in_method as method from auth_sessions where user_id = $1',
+          [userId],
+        )
+      ).rows
+    const before = await sessions()
 
-    // Counted up and the session not gone yet: it must not get the new count.
+    expect(before.map((row) => row.method).sort()).toEqual(['passkey', 'password'])
+
+    // Counted up and the sessions not gone yet: they must not get the new count.
     await admin.query(
       'update auth_users set credential_generation = credential_generation + 1 where id = $1',
       [userId],
     )
-    await takeBackPasskey(instance.database, userId, 'unbekannt', rows[0]?.id ?? null)
+    await takeBackPasskey(
+      instance.database,
+      userId,
+      (await passkeyRows(userId))[0]?.id ?? '',
+      before.find((row) => row.method === 'passkey')?.id ?? null,
+    )
 
-    expect(rows).toHaveLength(1)
+    expect(await sessions()).toEqual([])
+  })
+
+  it('leaves whoever signed in again with the password meanwhile signed in', async () => {
+    const { userId } = await withAPasskey('wieder-da@example.de')
+    const cookies = await sessionToChange('wieder-da@example.de')
+    const late = probeAuthenticator()
+
+    await reconfirm(cookies, { password }).expect(200)
+    await whileHeld(admin, 'insert', 'auth_passkeys', async (store) => {
+      const registering = register(cookies, late, { name: 'Zu spät' })
+
+      await waitingForALock(admin, 1)
+      await removeSecondFactor(instance.database, userId)
+
+      const again = await signIn('wieder-da@example.de')
+
+      await store()
+
+      expect((await registering).status).toBe(401)
+      await http().get('/auth/passkeys').set('cookie', again).expect(200)
+    })
+
+    expect(await passkeyRows(userId)).toEqual([])
+  })
+
+  it('ends no session for a passkey that is gone already', async () => {
+    const { userId } = await withAPasskey('schon-weg@example.de')
+
+    await takeBackPasskey(instance.database, userId, 'unbekannt', null)
+
+    expect(await openedWithAPasskey(userId)).toBe(1)
+  })
+
+  /** Breaks off whatever waits for a lock, as a lost connection would. */
+  const breakOff = () =>
+    admin.query(
+      `select pg_cancel_backend(pid) from pg_stat_activity
+        where datname = current_database() and wait_event_type = 'Lock'`,
+    )
+  /** The one that waits for a lock, by when its statement began. */
+  const waitingSince = async () => {
+    const { rows } = await admin.query<{ since: string }>(
+      `select query_start::text as since from pg_stat_activity
+        where datname = current_database() and wait_event_type = 'Lock'`,
+    )
+
+    return rows[0]?.since
+  }
+
+  it('takes such a passkey back when the database breaks off each step once', async () => {
+    const { userId } = await withAPasskey('zweiter-versuch@example.de')
+    const passkeyId = (await passkeyRows(userId))[0]?.id ?? ''
+    const again = async () => {
+      const first = await waitingSince()
+
+      await breakOff()
+      await vi.waitFor(async () => {
+        const now = await waitingSince()
+
+        expect(now).toBeDefined()
+        expect(now).not.toBe(first)
+      })
+    }
+    const holding = await admin.connect()
+
+    try {
+      await holding.query('begin')
+      await holding.query('select 1 from auth_users where id = $1 for no key update', [userId])
+
+      let taking: Promise<void> | undefined
+
+      await whileHeld(admin, 'delete', 'auth_passkeys', async (release) => {
+        taking = takeBackPasskey(instance.database, userId, passkeyId, null)
+        await waitingForALock(admin, 1, 'advisory')
+        await again()
+        await release()
+        // Gone, and on to the sessions, which wait for the account.
+        await waitingForALock(admin, 1, 'transactionid')
+      })
+
+      expect(await passkeyRows(userId)).toEqual([])
+      await again()
+      await holding.query('commit')
+      await taking
+    } finally {
+      await holding.query('rollback')
+      holding.release()
+    }
+
     expect(await openedWithAPasskey(userId)).toBe(0)
   })
 

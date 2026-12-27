@@ -812,9 +812,9 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   Passwort ersetzt, bleibt nicht mehr stehen (#1399, GHSA-3q6p-mr5w-c76h). Die Anfrage kam noch mit der alten
   Anmeldung durch, gespeichert wurde der Passkey erst danach, und er meldete weiter an. Jetzt wird nach dem Speichern
   gefragt, ob die Anmeldung noch gilt. Wenn nicht oder wenn die Frage scheitert, geht der Passkey gleich wieder, und
-  mit ihm enden die Anmeldungen des Kontos wie beim Löschen eines Passkeys, denn eine davon kann schon mit ihm
-  begonnen haben. Dasselbe gilt für einen Passkey, der sich nicht im Protokoll festhalten oder nicht melden ließ;
-  angemeldet bleibt dann nur das Gerät, das ihn anlegen wollte. Nur wenn der Server genau dazwischen abstürzt oder die
+  mit ihm enden die Anmeldungen, die mit einem Passkey begonnen haben, denn eine davon kann schon seine sein. Wer sich
+  inzwischen mit dem Passwort neu angemeldet hat, bleibt angemeldet. Dasselbe gilt für einen Passkey, der sich nicht im
+  Protokoll festhalten oder nicht melden ließ; das Gerät, das ihn anlegen wollte, bleibt dann ebenfalls angemeldet. Nur wenn der Server genau dazwischen abstürzt oder die
   Datenbank ausfällt oder überlastet ist, kann etwas davon stehen bleiben: der Passkey unter „Konto“, die Anmeldung
   unter den angemeldeten Geräten, und beides lässt sich dort beenden.
 - Einen Zugang zu sperren scheitert nicht mehr daran, dass die Person im selben Moment den Betrieb wechselt
