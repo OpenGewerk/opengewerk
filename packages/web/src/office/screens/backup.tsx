@@ -22,8 +22,8 @@ const words: BackupWords = {
   unencrypted: (
     <>
       Das Archiv liegt unverschlüsselt, und es enthält Kundendaten und Belege. Mit einem
-      öffentlichen Schlüssel in <code>BACKUP_AGE_RECIPIENT</code> wird es verschlüsselt; die
-      Anleitung zum Betrieb beschreibt, wie.
+      öffentlichen Schlüssel in <code>BACKUP_AGE_RECIPIENT</code> werden die nächsten verschlüsselt;
+      die Anleitung zum Betrieb beschreibt, wie. Vorhandene Archive bleiben, wie sie sind.
     </>
   ),
   olderKey: (
