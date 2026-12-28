@@ -806,10 +806,16 @@ export async function writeName(
     throw new Error('Whoever is not the account itself has to name the tenants.')
   }
 
+  // For the account and all the logs together: whoever is behind another
+  // change of the name does not wait for the same log a second time.
+  const until = longEnough()
+
   return database
     .forInstanceAndTenant(
       reason,
       async ({ tx, enter }) => {
+        await holdToTimeLeft(tx, until)
+
         const [before] = await tx
           .select({ name: authUsers.name, email: authUsers.email })
           .from(authUsers)
@@ -831,10 +837,8 @@ export async function writeName(
           .set({ name, updatedAt: new Date() })
           .where(eq(authUsers.id, userId))
 
-        // By their key, since each holds the lock of its log until the end, and
-        // within seconds for all of them: the account is held meanwhile.
+        // By their key, since each holds the lock of its log until the end.
         const told = [...(tenants ?? (await tenantsIn(tx, userId)))].sort()
-        const until = longEnough()
 
         for (const tenantId of told) {
           await enter(tenantId, actor)

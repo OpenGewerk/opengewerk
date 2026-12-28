@@ -1678,6 +1678,33 @@ describe('correcting the name and the address of somebody', () => {
     expect(await correctionsOf(idOf(nora))).toHaveLength(written + 1)
   })
 
+  it('gives up within seconds, also behind another name that waits for the same log', async () => {
+    const cookies = await workIn(lea.email, north.id)
+    const before = await accountOf(idOf(nora))
+    const send = async (name: string) => {
+      const since = Date.now()
+      const { status } = await correct(cookies, idOf(nora), { name })
+
+      return { status, took: Date.now() - since }
+    }
+
+    await whileHeld(admin, 'insert', 'account_corrections', async () => {
+      const first = send('Nora Eins')
+
+      await waitingForALock(admin, 1)
+
+      const second = send('Nora Zwei')
+
+      for (const { status, took } of await Promise.all([first, second])) {
+        expect(status).toBe(503)
+        // Twice the wait would be ten.
+        expect(took).toBeLessThan(8_000)
+      }
+    })
+
+    expect(await accountOf(idOf(nora))).toEqual(before)
+  }, 15_000)
+
   it('leaves the same name standing that somebody else wrote while the log refused it', async () => {
     const cookies = await workIn(lea.email, north.id)
     const answers: Promise<unknown>[] = []
