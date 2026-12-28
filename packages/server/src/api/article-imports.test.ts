@@ -2513,6 +2513,43 @@ describe('a large delivery', () => {
     ).toBe(0)
   })
 
+  it('leaves nothing at a supplier that somebody deletes meanwhile (#1443)', async () => {
+    const closing = (await send('post', '/suppliers', { name: 'Schließt gerade' }, 201)).id
+    const file = cp850([header('011026'), 'A;N;7800043;00;Mantelleitung;;1;0;m;500;RG30;051;;'])
+    const sha256 = createHash('sha256').update(file).digest('hex')
+
+    await put(file, office, sha256, closing).expect(200)
+
+    const path = `/suppliers/${closing}/imports`
+    const read = await send('post', path, { files: [{ name: 'DATANORM.001', sha256 }] }, 202)
+
+    await imports.settled()
+    await keepListening()
+
+    const metals = holdQuery((text) => text.includes('from supplier_article_metals m'))
+
+    await send('post', `${path}/${read.id}/apply`, {}, 202)
+    await metals.reached
+    await http().delete(`/suppliers/${closing}`).set('x-test-identity', office).expect(200)
+    metals.release()
+    await imports.settled()
+
+    const { rows } = await admin.query(
+      'select status, problem from article_imports where id = $1',
+      [read.id],
+    )
+
+    expect(rows).toEqual([
+      {
+        status: 'failed',
+        problem: expect.stringContaining('hat jemand diesen Lieferanten gelöscht') as string,
+      },
+    ])
+    expect(
+      await count('select count(*) from supplier_articles where supplier_id = $1', [closing]),
+    ).toBe(0)
+  })
+
   it.each([
     ['gives another number', '7700001', `supplier_number = '7700002'`],
     ['takes the main supplier from', '7700003', 'main = false'],

@@ -732,6 +732,17 @@ export class ArticlesController {
           })
           .returning()
 
+        // Asked again now that the log has taken the link, which it does for
+        // one change after the other: a supplier deleted between the question
+        // above and here has taken its articles along already, and this one
+        // would stay behind (#1443). One deleted from here on takes it along.
+        await requireReferences(
+          tx,
+          supplierArticles,
+          { articleId: article.id, supplierId: values['supplierId'] },
+          true,
+        )
+
         if (created && first) {
           await tx
             .insert(purchasePrices)

@@ -691,6 +691,21 @@ export class ArticleImports {
             updatedAt: new Date(),
           })
           .where(eq(articleImports.id, row.id))
+
+        // Asked once the log has taken that entry, which it does for one
+        // change after the other: a supplier deleted meanwhile has taken its
+        // articles along already, and these would stay behind (#1443). One
+        // deleted from here on waits for this takeover and takes them along.
+        const [left] = await tx
+          .select({ id: suppliers.id })
+          .from(suppliers)
+          .where(and(eq(suppliers.id, row.supplierId), isNull(suppliers.deletedAt)))
+
+        if (!left) {
+          throw new ImportRefused(
+            'Während der Übernahme hat jemand diesen Lieferanten gelöscht. Übernommen wurde nichts.',
+          )
+        }
       })
     } catch (error) {
       await this.fail(importer, row.id, 'applying', problemOf(error, true))
