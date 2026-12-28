@@ -309,6 +309,43 @@ describe('the focus of a form that is held after it saved', () => {
     }
   })
 
+  it('is not taken by the notice of another form while this one only saves', async () => {
+    asInABrowser()
+
+    const other = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+
+    render(
+      <>
+        <QueryClientProvider client={other}>
+          <section aria-label="oben">
+            <Page />
+          </section>
+        </QueryClientProvider>
+        <QueryClientProvider client={queries}>
+          <section aria-label="unten">
+            <Page />
+          </section>
+        </QueryClientProvider>
+      </>,
+    )
+
+    const [above, below] = ['oben', 'unten'].map((name) =>
+      within(screen.getByRole('region', { name })),
+    )
+
+    await screen.findAllByLabelText('Wert')
+    await userEvent.setup().click(below!.getByLabelText('Wert'))
+    // Held by its own save, which has not failed.
+    act(() => {
+      below!.getByLabelText('Wert').setAttribute('disabled', '')
+    })
+    answer = failing
+    await act(() => other.invalidateQueries({ queryKey: ['kept'] }))
+    expect(await above!.findByText(sentence)).toBeTruthy()
+    expect(below!.queryByText(sentence)).toBeNull()
+    expect(document.activeElement).toBe(document.body)
+  })
+
   it('goes to the same field of a form that was drawn anew with what was read', async () => {
     const person = await savedAndUnread(true)
     const before = field()

@@ -90,6 +90,16 @@ describe('what a form said last', () => {
     expect(form.said()).toBeNull()
   })
 
+  it('leaves what is said of the state by now, where the answer to a check comes too late', () => {
+    const form = opened('a')
+    const checked = form.sent()
+
+    form.reads('b')
+    form.sent()('Gespeichert.')
+    checked('Verbindung geht.', 'sent')
+    expect(form.said()).toBe('Gespeichert.')
+  })
+
   it('is said also where something else was read before the answer', () => {
     const form = opened('a')
     const refused = form.sent()

@@ -58,13 +58,24 @@ function wayTo(field: HTMLElement): () => HTMLElement | null {
   }
 }
 
-/** The notice that locks a field, where a page has several: the last one above it. */
-function noticeOver(field: HTMLElement): Element | null {
-  return (
-    [...document.querySelectorAll('[data-locks]')].findLast(
-      (each) => (each.compareDocumentPosition(field) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0,
-    ) ?? null
+/**
+ * Whether it is this notice that says why a field is locked, where a page has
+ * several: the last one above the field. A field among forms that are not held
+ * is locked by its own save, and none of the notices is about that.
+ */
+function isWhy(notice: Element | null, field: HTMLElement): boolean {
+  if (
+    field.closest('[data-until-read]') !== null &&
+    field.closest('[data-until-read][disabled]') === null
+  ) {
+    return false
+  }
+
+  const above = [...document.querySelectorAll('[data-locks]')].findLast(
+    (each) => (each.compareDocumentPosition(field) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0,
   )
+
+  return above === undefined || above === notice
 }
 
 /**
@@ -198,11 +209,7 @@ export function FromBefore({
 
       back.current = field === null ? null : wayTo(field)
 
-      if (
-        field !== null &&
-        isLocked(field) &&
-        (noticeOver(field) ?? notice.current) === notice.current
-      ) {
+      if (field !== null && isLocked(field) && isWhy(notice.current, field)) {
         notice.current?.focus()
         waits.current = true
       }
@@ -269,6 +276,7 @@ export function UntilRead({
     <HeldFormContext.Provider value={form}>
       <fieldset
         disabled={locked}
+        data-until-read=""
         // It only locks: the forms in it say themselves what they are.
         role="presentation"
         className="m-0 flex min-w-0 flex-col gap-3 border-0 p-0"

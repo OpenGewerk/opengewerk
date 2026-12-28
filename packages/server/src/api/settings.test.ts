@@ -237,9 +237,11 @@ describe('a setting a business makes', () => {
     const kept = async () => {
       const { body } = await http().get('/settings/parameters').set('x-test-identity', owner())
 
-      return (body as { key: string; validFrom: string; value: number }[])
+      return (
+        body as { key: string; validFrom: string; validUntil: string | null; value: number }[]
+      )
         .filter(({ key }) => key.startsWith('emergency.weekend_'))
-        .map(({ key, validFrom, value }) => [key, validFrom, value])
+        .map(({ key, validFrom, validUntil, value }) => [key, validFrom, validUntil, value])
         .toSorted()
     }
     const flat = { key: 'emergency.weekend_flat_cents', from: '2036-01-01', value: 4_500 }
@@ -250,8 +252,8 @@ describe('a setting a business makes', () => {
     const both = await kept()
 
     expect(both).toEqual([
-      [percent.key, percent.from, 0],
-      [flat.key, flat.from, 4_500],
+      [percent.key, percent.from, null, 0],
+      [flat.key, flat.from, null, 4_500],
     ])
     // The percentage would do, the flat amount is refused: neither is kept.
     await together([

@@ -211,6 +211,19 @@ describe('a draft over a record that is read again', () => {
     expect(form.draft().name).toBe('West')
   })
 
+  it('follows what was set back during a save that failed, once another save has kept it', () => {
+    const form = opened(before)
+
+    form.type({ name: 'Süd' })
+    form.readAgain(before, true)
+    form.type({ name: 'Nord' })
+    form.readAgain(before)
+    // Sent as it stood there before, so nothing else is read after it.
+    form.sent()(before)
+    form.readAgain({ name: 'West', sponsor: 'Bund' })
+    expect(form.draft().name).toBe('West')
+  })
+
   it('follows again what was set back only after a save had failed', () => {
     const form = opened(before)
 

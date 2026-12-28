@@ -50,15 +50,22 @@ export function useSaidOf<Said>(
   return [
     last?.said ?? null,
     (said, of = 'now') => {
-      setLast(
-        said === null
-          ? null
-          : {
-              said,
-              of: of === 'sent' ? stands : null,
-              change: of === 'change' ? 'awaited' : 'none',
-            },
-      )
+      setLast((current) => {
+        if (said === null) {
+          return null
+        }
+
+        // Too late: something is said by now of what has come since.
+        if (of === 'sent' && current !== null && current.of !== null && current.of !== stands) {
+          return current
+        }
+
+        return {
+          said,
+          of: of === 'sent' ? stands : null,
+          change: of === 'change' ? 'awaited' : 'none',
+        }
+      })
     },
     (own = true) => {
       setRounds((before) => before + 1)

@@ -141,9 +141,12 @@ describe('the settings of the surcharges (#293)', () => {
   })
 
   it.each([
-    ['before it is read anew', true],
-    ['later on', false],
-  ])('are not called saved beside what somebody else has set %s (#1365)', async (_, atOnce) => {
+    ['before it is read anew', true, 7_000, '70,00'],
+    ['before it is read anew, the same amount from another day', true, 6_000, '60,00'],
+    ['later on', false, 7_000, '70,00'],
+  ])('are not called saved beside what somebody else has set %s (#1365)', async (...of) => {
+    const [, atOnce, cents, shows] = of
+
     vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-22T10:00:00Z') })
     mount('owner')
 
@@ -153,7 +156,7 @@ describe('the settings of the surcharges (#293)', () => {
     const amount = () => within(weekend).getByLabelText<HTMLInputElement>('Betrag in €')
     const word = () => within(weekend).queryByText(/^Gespeichert/)
     const theirs = () => {
-      stands('theirs', '2026-12-23', 7_000)
+      stands('theirs', '2026-12-23', cents)
     }
 
     await userEvent.type(amount(), '60')
@@ -178,7 +181,51 @@ describe('the settings of the surcharges (#293)', () => {
     }
 
     await vi.waitFor(() => {
-      expect([amount().value, amount().readOnly]).toEqual(['70,00', false])
+      expect([amount().value, amount().readOnly]).toEqual([shows, false])
+    })
+    expect(word()).toBeNull()
+  })
+
+  it('are not called saved beside another end of the night either (#1365)', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-22T10:00:00Z') })
+    mount('owner')
+
+    const night = (await screen.findByRole('heading', { name: 'Nacht' })).closest(
+      'section',
+    ) as HTMLElement
+    const until = () => within(night).getByLabelText<HTMLInputElement>('bis')
+    const word = () => within(night).queryByText(/^Gespeichert/)
+    const period = (id: string, key: string, value: number, validFrom = '2026-12-22') => ({
+      id,
+      key: `emergency.night_${key}`,
+      validFrom,
+      validUntil: null,
+      value,
+      note: null,
+    })
+    const mine = [
+      period('flat', 'flat_cents', 4_500),
+      period('percent', 'basis_points', 0),
+      period('from', 'from_minute', 1_200),
+      period('until', 'until_minute', 300),
+    ]
+
+    await userEvent.clear(until())
+    await userEvent.type(until(), '05:00')
+    answers.set('/settings/parameters', mine)
+    await userEvent.click(within(night).getByRole('button', { name: 'Speichern' }))
+    await vi.waitFor(() => {
+      expect([until().value, until().readOnly, word() === null]).toEqual(['05:00', false, false])
+    })
+    answers.set('/settings/parameters', [
+      ...mine,
+      period('theirs', 'until_minute', 420, '2026-12-23'),
+    ])
+    act(() => {
+      window.dispatchEvent(new Event('visibilitychange'))
+    })
+    await vi.waitFor(() => {
+      expect(until().value).toBe('07:00')
     })
     expect(word()).toBeNull()
   })
