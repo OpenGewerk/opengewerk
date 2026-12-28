@@ -65,7 +65,7 @@ export async function holdingsOf(
   // One parameter, whatever the count: a price file of a whole catalogue
   // names 700,000 numbers, ten times what a statement takes as parameters.
   const named = numbers === null ? null : sql`${sql.param([...numbers])}::text[]`
-  const ofLinks = named === null ? sql`` : sql`and s.supplier_number = any(${named})`
+  const underThem = named === null ? sql`` : sql`and s.supplier_number = any(${named})`
 
   // A link without the supplier's number cannot be found by one; the oldest
   // where a number stands twice.
@@ -73,15 +73,22 @@ export async function holdingsOf(
     select s.id, s.article_id, s.supplier_number, s.discount_group, s.main
       from supplier_articles s
      where s.supplier_id = ${supplierId}
-       and s.supplier_number is not null ${ofLinks}
+       and s.supplier_number is not null ${underThem}
      order by s.created_at desc, s.id desc`)
 
   // By their ids and not by a join: right after an import the database knows
   // nothing of the rows it wrote, and went through every link anew for every
   // article, until the time limit ended the next file with prices (#1372).
-  const articleIds = named === null ? null : linkRows.rows.map((row) => row['article_id'] as string)
+  // And by the ids of the links and not by their numbers again: a link that
+  // somebody gave another number meanwhile was left without its metals.
+  const idsOf = (key: 'id' | 'article_id') =>
+    sql`any(${sql.param(linkRows.rows.map((row) => row[key]))}::uuid[])`
+  const ofLinks = (column: SQL) =>
+    named === null
+      ? sql`${column} in (select s.id from supplier_articles s where s.supplier_id = ${supplierId})`
+      : sql`${column} = ${idsOf('id')}`
   const ofArticles = (column: SQL) =>
-    articleIds === null ? sql`` : sql`and ${column} = any(${sql.param(articleIds)}::uuid[])`
+    named === null ? sql`` : sql`and ${column} = ${idsOf('article_id')}`
 
   // Whether an article has a main supplier already (#463): a link added to
   // one that has none becomes the main one, by the trigger of 0099.
@@ -116,14 +123,12 @@ export async function holdingsOf(
     select m.supplier_article_id as link, false as scaled, m.metal, m.base_euros, m.grams_per_thousand,
            null as kilograms, null as per, null as from_euros, null as to_euros, null as cents
       from supplier_article_metals m
-      join supplier_articles s on s.id = m.supplier_article_id
-     where s.supplier_id = ${supplierId} ${ofLinks}
+     where ${ofLinks(sql`m.supplier_article_id`)}
      union all
     select c.supplier_article_id, true, c.metal, null, null,
            c.kilograms, c.per, c.from_euros, c.to_euros, c.cents
       from supplier_article_metal_scales c
-      join supplier_articles s on s.id = c.supplier_article_id
-     where s.supplier_id = ${supplierId} ${ofLinks}
+     where ${ofLinks(sql`c.supplier_article_id`)}
      order by metal, from_euros`)
   const weighed = metalRows.rows.filter((row) => row['scaled'] !== true)
   const scaleLines = metalRows.rows.filter((row) => row['scaled'] === true)
@@ -163,9 +168,8 @@ export async function holdingsOf(
            p.id, p.supplier_article_id as owner, p.valid_from::text as valid_from,
            p.unit_price_cents as cents, p.price_base, p.import_id is not null as from_import
       from list_prices p
-      join supplier_articles s on s.id = p.supplier_article_id
-     where s.supplier_id = ${supplierId}
-       and p.valid_from <= ${validFrom} ${ofLinks}
+     where ${ofLinks(sql`p.supplier_article_id`)}
+       and p.valid_from <= ${validFrom}
      order by p.supplier_article_id, p.valid_from desc`)
 
   const purchasePrices = await tx.execute(sql`
@@ -173,9 +177,8 @@ export async function holdingsOf(
            p.id, p.supplier_article_id as owner, p.valid_from::text as valid_from,
            p.unit_price_cents as cents, p.price_base, p.import_id is not null as from_import
       from purchase_prices p
-      join supplier_articles s on s.id = p.supplier_article_id
-     where s.supplier_id = ${supplierId}
-       and p.valid_from <= ${validFrom} ${ofLinks}
+     where ${ofLinks(sql`p.supplier_article_id`)}
+       and p.valid_from <= ${validFrom}
      order by p.supplier_article_id, p.valid_from desc`)
 
   const sellingPrices = await tx.execute(sql`

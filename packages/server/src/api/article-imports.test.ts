@@ -24,7 +24,7 @@ import { deliveryTooLarge, largestUnpackedBytes } from '@opengewerk/platform-ser
 import { ApiModule } from './api.module.js'
 import { ArticleImportsController } from './article-imports.controller.js'
 import { as, testIdentities as identities } from './test-identity.js'
-import { waitingFor } from './test-hold.js'
+import { holdQuery, waitingFor } from './test-hold.js'
 
 /**
  * Imports from DATANORM through the routes (#297): the preview that writes
@@ -2224,6 +2224,15 @@ describe('a large delivery', () => {
            select tenant_id, id, $2, 1500 from articles where tenant_id = $1 and number like 'weser-%'`,
         [north.id, today],
       )
+
+      for (const prices of ['list_prices', 'purchase_prices']) {
+        await writing.query(
+          `insert into ${prices} (tenant_id, supplier_article_id, valid_from, unit_price_cents)
+             select tenant_id, id, $2, 900 from supplier_articles where supplier_id = $1`,
+          [wholesaler, today],
+        )
+      }
+
       await writing.query('commit')
     } finally {
       // Closed and not kept: one that failed has its transaction open still.
@@ -2247,6 +2256,8 @@ describe('a large delivery', () => {
     expect(priced.links).toEqual(links)
     expect(priced.articles.size).toBe(count)
     expect(priced.sellingPrices.size).toBe(count)
+    expect(priced.listPrices.size).toBe(count)
+    expect(priced.purchasePrices.size).toBe(count)
     expect([...(links.get('weser-1')?.metals ?? [])]).toEqual([
       ['copper', { baseEuros: 150, gramsPerThousand: 9600 }],
       [
@@ -2263,7 +2274,8 @@ describe('a large delivery', () => {
     ])
   })
 
-  it('sees a metal that somebody turns from a table into a base and a weight meanwhile (#1372)', async () => {
+  /** A cable with a table for its copper and a list price, at a supplier of its own. */
+  async function cableWithTable(number: string) {
     const wholesaler = newId()
     const article = newId()
     const link = newId()
@@ -2271,17 +2283,17 @@ describe('a large delivery', () => {
     await admin.query('insert into suppliers (id, tenant_id, name) values ($1, $2, $3)', [
       wholesaler,
       north.id,
-      'Elektro-Großhandel Ems',
+      `Großhandel ${number}`,
     ])
     await admin.query(
       `insert into articles (id, tenant_id, number, designation, unit)
-         values ($1, $2, 'ems-1', 'Mantelleitung', 'metre')`,
-      [article, north.id],
+         values ($1, $2, $3, 'Mantelleitung', 'metre')`,
+      [article, north.id, number],
     )
     await admin.query(
       `insert into supplier_articles (id, tenant_id, article_id, supplier_id, supplier_number)
-         values ($1, $2, $3, $4, 'ems-1')`,
-      [link, north.id, article, wholesaler],
+         values ($1, $2, $3, $4, $5)`,
+      [link, north.id, article, wholesaler, number],
     )
     await admin.query(
       `insert into supplier_article_metal_scales
@@ -2289,7 +2301,36 @@ describe('a large delivery', () => {
          values ($1, $2, 'copper', 100, 100, 0, 1000, 5)`,
       [north.id, link],
     )
+    await admin.query(
+      `insert into list_prices (tenant_id, supplier_article_id, valid_from, unit_price_cents)
+         values ($1, $2, $3, 900)`,
+      [north.id, link, today],
+    )
 
+    return { wholesaler: wholesaler as SupplierId, link }
+  }
+
+  it('keeps metals and prices of a link that somebody gives another number meanwhile (#1372)', async () => {
+    const { wholesaler, link } = await cableWithTable('ems-2')
+    const metals = holdQuery((text) => text.includes('from supplier_article_metals m'))
+    const reading = database.forTenant({ tenantId: north.id }, (tx) =>
+      holdingsOf(tx, wholesaler, today, ['ems-2']),
+    )
+
+    await metals.reached
+    await admin.query(`update supplier_articles set supplier_number = 'ems-3' where id = $1`, [
+      link,
+    ])
+    metals.release()
+
+    const { links, listPrices } = await reading
+
+    expect([...(links.get('ems-2')?.metals.keys() ?? [])]).toEqual(['copper'])
+    expect(listPrices.get(link)?.cents).toBe(900)
+  })
+
+  it('sees a metal that somebody turns from a table into a base and a weight meanwhile (#1372)', async () => {
+    const { wholesaler, link } = await cableWithTable('ems-1')
     const editing = await admin.connect()
 
     try {
@@ -2299,7 +2340,7 @@ describe('a large delivery', () => {
       await editing.query('lock table supplier_article_metal_scales in access exclusive mode')
 
       const reading = database.forTenant({ tenantId: north.id }, (tx) =>
-        holdingsOf(tx, wholesaler as SupplierId, today),
+        holdingsOf(tx, wholesaler, today),
       )
 
       await waitingFor(admin, editing, reading)
