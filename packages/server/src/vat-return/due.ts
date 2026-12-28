@@ -19,7 +19,11 @@ import {
 import {
   discountShares,
   type IncomingPosition,
+  incomingRates,
+  incomingTaxDay,
   isOwnTax,
+  type OwnTax,
+  ownTaxCents,
   ownTaxDay,
   ownTaxesByRule,
 } from '@opengewerk/domain/incoming-invoice'
@@ -407,6 +411,8 @@ async function ownPartsOf(
       journalEntryId: incomingInvoices.journalEntryId,
       ownTaxEntryId: incomingInvoices.ownTaxEntryId,
       serviceTaxEntryId: incomingInvoices.serviceTaxEntryId,
+      issuedOn: incomingInvoices.issuedOn,
+      suppliedOn: incomingInvoices.suppliedOn,
     })
     .from(incomingInvoices)
     .where(
@@ -455,11 +461,23 @@ async function ownPartsOf(
   for (const invoice of invoices) {
     const owed = owedOn(positions.get(invoice.id) ?? [], invoice.creditNote ? -1 : 1)
     const withInvoice: OwnPart[] = []
+    const rates = incomingRates(
+      incomingTaxDay({
+        issuedOn: invoice.issuedOn as IsoDate,
+        suppliedOn: invoice.suppliedOn as IsoDate | null,
+      }),
+    )
+    const taxed = (taxes: readonly OwnTax[]) =>
+      owed.some((part) => taxes.some((tax) => tax === part.tax) && ownTaxCents(part, rates) !== 0)
 
     // The base goes with the tax, where that has a booking of its own.
     for (const [entryId, taxes] of [
-      // Approved before 0209, the tax of a service stands in the one booking there was.
-      [invoice.serviceTaxEntryId ?? invoice.ownTaxEntryId, ownTaxesByRule.service],
+      // Approved before 0209, the tax of a service stands in the one booking there was. One
+      // of a cent or two has no tax to book, and its base stays with the invoice.
+      [
+        invoice.serviceTaxEntryId ?? (taxed(ownTaxesByRule.service) ? invoice.ownTaxEntryId : null),
+        ownTaxesByRule.service,
+      ],
       [invoice.ownTaxEntryId, ownTaxesByRule.others],
     ] as const) {
       const parts = owed.filter((part) => taxes.some((tax) => tax === part.tax))
