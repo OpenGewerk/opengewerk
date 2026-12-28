@@ -11,17 +11,29 @@ import {
 } from '@opengewerk/domain'
 import { Button, Field, Panel, SelectField, TextArea } from '@opengewerk/platform-web'
 import { centsAsInput, date, euros, parseEuros, today } from '@opengewerk/platform-web/format'
-import { Saved, SettingsPage, SettingsState, SettingsText } from '@opengewerk/platform-web/office'
+import {
+  AsRead,
+  missing,
+  Saved,
+  SettingsPage,
+  SettingsState,
+  SettingsText,
+} from '@opengewerk/platform-web/office'
+import { readAnew } from '@opengewerk/platform-web/session'
 import { RequestRefused } from '@opengewerk/platform-web/sync'
-import { notifyManager, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { type ReactNode, useState } from 'react'
 
 import { useMay } from '../../app/queries.js'
-import { readAnew } from '../../app/read-anew.js'
+import { useToday } from '../../app/today.js'
 import {
-  type ParameterPeriod,
-  type ParameterSetting,
+  keptAllTheSame,
+  latestPeriod,
+  overSeen,
   parameterHistory,
+  type ParameterPeriod,
+  readWhereChanged,
+  type SeenSetting,
   setParameter,
   setParametersTogether,
 } from '../../session/parameters.js'
@@ -31,7 +43,6 @@ import {
   vatReturnsKey,
   vatReturnsOf,
 } from '../../session/vat-returns.js'
-import { FromBefore, missing, UntilRead } from '../from-before.js'
 
 /** The claim of section 27 (38) number 2 UStG, the transition of 2027. */
 const transitionKey = 'e_invoice.transition_claimed'
@@ -137,17 +148,6 @@ function latestStart(periods: readonly Pick<ParameterPeriod, 'validFrom'>[]): Is
   return periods.reduce<IsoDate | null>(
     (last, period) => (last === null || period.validFrom > last ? period.validFrom : last),
     null,
-  )
-}
-
-/**
- * The newest period, which says what the business states from now on: every
- * new period begins after it. Not the one covering today, which a statement
- * made for a day still ahead would leave saying the opposite.
- */
-export function latestPeriod(periods: readonly ParameterPeriod[]): ParameterPeriod | null {
-  return (
-    [...periods].sort((left, right) => right.validFrom.localeCompare(left.validFrom))[0] ?? null
   )
 }
 
@@ -372,19 +372,12 @@ export function TaxScreen() {
         Zeit stehen.
       </SettingsText>
 
-      {history.isPending ? (
-        <SettingsText muted>Wird geladen.</SettingsText>
-      ) : missing(history) ? (
-        <SettingsText muted>
-          {saidWhy(history.error, 'Die Erklärungen kamen nicht an.')}
-        </SettingsText>
-      ) : (
-        <>
-          <FromBefore asked={history} locked={mayWrite} />
-          {mayWrite ? null : (
-            <p className="text-[14px] font-semibold">Erklären kann das nur der Inhaber.</p>
-          )}
-          <UntilRead asked={history}>
+      <AsRead asked={history} otherwise="Die Erklärungen kamen nicht an." locked={mayWrite}>
+        {() => (
+          <>
+            {mayWrite ? null : (
+              <p className="text-[14px] font-semibold">Erklären kann das nur der Inhaber.</p>
+            )}
             <SmallBusinessSection periods={of('small_business.claimed')} mayWrite={mayWrite} />
             <CashAccountingSection periods={of('cash_accounting.permitted')} mayWrite={mayWrite} />
             <VatReturnSection
@@ -401,9 +394,9 @@ export function TaxScreen() {
                 mayWrite={mayWrite}
               />
             ))}
-          </UntilRead>
-        </>
-      )}
+          </>
+        )}
+      </AsRead>
     </SettingsPage>
   )
 }
@@ -494,12 +487,7 @@ function VatReturnSection({
         )}
         {mayWrite ? (
           <>
-            <RhythmForm
-              key={`rhythm-${latest?.id ?? ''}`}
-              periods={rhythm}
-              now={now}
-              stands={latest?.value ?? null}
-            />
+            <RhythmForm periods={rhythm} now={now} stands={latest?.value ?? null} />
             {formChanged ||
             months === 1 ||
             months === 3 ||
@@ -532,39 +520,49 @@ function VatReturnSection({
 
 /** The list of a year, for as long as the settings are the ones it was read for. */
 function useReturnsOf(year: number, settings: readonly string[], enabled: boolean): Listing {
-  const { data, isError } = useQuery({
+  const asked = useQuery({
     queryKey: [...vatReturnsKey, 'year', year, 'by', ...settings],
     queryFn: () => vatReturnsOf(year),
     enabled,
   })
 
-  // What was read before the right to see it was taken away stays in the cache.
-  return enabled ? { data, isError } : { data: undefined, isError: false }
+  // What was read before the right to see it was taken away stays in the
+  // cache, whether this device knows of that already or only the server.
+  return {
+    data: enabled && !missing(asked) ? asked.data : undefined,
+    isError: enabled && asked.isError,
+  }
 }
 
 /**
  * A form of the section that saves, and says how it went. `onRead` is told
  * whether it was kept, once the form has the settings read anew after it.
  */
-function useSaving<Sent = void>(
+function useSaving<Sent extends SeenSetting | readonly SeenSetting[]>(
   work: (sent: Sent) => Promise<unknown>,
   onRead?: (kept: boolean) => void,
 ) {
   const queries = useQueryClient()
 
-  return useMutation({
+  const saving = useMutation({
     mutationFn: work,
     // Also where it was refused: somebody else changed what it goes by.
-    onSettled: (_answer, error) => {
+    onSettled: (_answer, error, sent) => {
       void readAnew(queries, ['parameters']).then(() => {
-        // In line behind the queries, which tell the form what they read the same way.
-        notifyManager.schedule(() => {
-          onRead?.(error === null)
-        })
+        const anyway = error !== null && keptAllTheSame(queries, error, [sent].flat())
+
+        // Kept, it does not say any more that it was not.
+        if (anyway) {
+          saving.reset()
+        }
+
+        onRead?.(error === null || anyway)
       })
       void queries.invalidateQueries({ queryKey: vatReturnsKey })
     },
   })
+
+  return saving
 }
 
 function Trouble({ error }: { readonly error: unknown }) {
@@ -585,20 +583,27 @@ function RhythmForm({
   readonly stands: number | null
 }) {
   const earliest = earliestFrom(periods)
-  const [chosen, setChosen] = useState(String(stands ?? 1))
-  const [from, setFrom] = useState<string>(() => proposedYear(periods, now))
+  // Empty until somebody chooses, and again once that is kept: until then both
+  // follow what is stored. What was refused stays, with what the server said.
+  const [picked, setPicked] = useState<{ readonly months?: string; readonly from?: string }>({})
+  const chosen = picked.months ?? String(stands ?? 1)
+  const from = picked.from ?? proposedYear(periods, now)
   const problem = !isoDay.test(from)
     ? 'Bitte einen Tag wählen.'
     : earliest !== null && from < earliest
       ? `Frühestens ab dem ${date(earliest)}, davor gilt, was zuletzt eingetragen wurde.`
       : null
-  const saving = useSaving(() =>
-    setParameter({
-      key: 'vat_return.months',
-      from: from as IsoDate,
-      value: Number(chosen),
-      note: null,
-    }),
+  // Until the settings are read anew: a second click would enter it once more.
+  const [busy, setBusy] = useState(false)
+  const saving = useSaving(
+    (sent: SeenSetting) => setParameter(sent),
+    (kept) => {
+      setBusy(false)
+
+      if (kept) {
+        setPicked({})
+      }
+    },
   )
 
   return (
@@ -607,8 +612,16 @@ function RhythmForm({
       onSubmit={(event) => {
         event.preventDefault()
 
-        if (problem === null) {
-          saving.mutate()
+        if (!busy && problem === null) {
+          setBusy(true)
+          saving.mutate(
+            overSeen(periods, {
+              key: 'vat_return.months',
+              from: from as IsoDate,
+              value: Number(chosen),
+              note: null,
+            }),
+          )
         }
       }}
     >
@@ -620,7 +633,10 @@ function RhythmForm({
             value: String(each),
             label: vatReturnRhythmLabels[each],
           }))}
-          onChange={setChosen}
+          disabled={busy}
+          onChange={(months) => {
+            setPicked((before) => ({ ...before, months }))
+          }}
         />
         <Field
           label="Gilt ab"
@@ -629,13 +645,16 @@ function RhythmForm({
           min={earliest ?? undefined}
           hint="In der Regel der 1. Januar."
           problem={problem ?? undefined}
+          disabled={busy}
           onChange={(event) => {
-            setFrom(event.target.value)
+            const day = event.target.value
+
+            setPicked((before) => ({ ...before, from: day }))
           }}
         />
       </div>
       <div>
-        <Button type="submit" disabled={saving.isPending || problem !== null}>
+        <Button type="submit" disabled={busy || problem !== null}>
           Zeitraum speichern
         </Button>
       </div>
@@ -758,11 +777,12 @@ function ExtensionForm({
   const setOffOn = isOver(year) ? null : setOffDayOf(year)
   const withPrepayment = setOffOn !== null
   const prepaidFrom = proposedFrom(prepayment, `${String(year)}-01-01` as IsoDate)
-  const proposed = useQuery({
+  const proposal = useQuery({
     queryKey: [...vatReturnsKey, 'special-prepayment', year],
     queryFn: () => proposedPrepayment(year),
     enabled: withPrepayment,
-  }).data?.proposed
+  })
+  const proposed = missing(proposal) ? undefined : proposal.data?.proposed
   const listed = listing.data?.periods
   const returned = setOffAlready(listing)
   // Nothing typed is no answer yet. A prepayment of 0 € is one.
@@ -800,7 +820,7 @@ function ExtensionForm({
     entered !== null &&
     entered.over !== paid
   const saving = useSaving(
-    (changes: readonly ParameterSetting[]) => setParametersTogether(changes),
+    (changes: readonly SeenSetting[]) => setParametersTogether(changes),
     (kept) => {
       setBusy(false)
 
@@ -816,25 +836,29 @@ function ExtensionForm({
   )
 
   /** What is changed, as it stands in the form at the click. */
-  function changesHere(): ParameterSetting[] {
-    const changes: ParameterSetting[] = []
+  function changesHere(): SeenSetting[] {
+    const changes: SeenSetting[] = []
 
     if (changing) {
-      changes.push({
-        key: 'vat_return.extension',
-        from: from as IsoDate,
-        value: wanted === 'yes' ? 1 : 0,
-        note: null,
-      })
+      changes.push(
+        overSeen(extension, {
+          key: 'vat_return.extension',
+          from: from as IsoDate,
+          value: wanted === 'yes' ? 1 : 0,
+          note: null,
+        }),
+      )
     }
 
     if (entering) {
-      changes.push({
-        key: 'vat_return.special_prepayment_cents',
-        from: prepaidFrom,
-        value: cents ?? 0,
-        note: null,
-      })
+      changes.push(
+        overSeen(prepayment, {
+          key: 'vat_return.special_prepayment_cents',
+          from: prepaidFrom,
+          value: cents ?? 0,
+          note: null,
+        }),
+      )
     }
 
     return changes
@@ -1049,24 +1073,27 @@ function PeriodForm({
       ? `Frühestens ab dem ${date(earliest)}, davor gilt, was zuletzt erklärt wurde.`
       : null
 
+  const isSaved = () => {
+    setTrouble(null)
+    setNote('')
+    setPicked(null)
+    setSaved(true)
+  }
+
   const change = useMutation({
-    mutationFn: () =>
-      setParameter({
-        key: setting,
-        from: from as IsoDate,
-        value: stated ? 0 : 1,
-        note: stated || note.trim() === '' ? null : note.trim(),
-      }),
+    mutationFn: setParameter,
     onSuccess: () => {
-      setTrouble(null)
-      setNote('')
-      setPicked(null)
-      setSaved(true)
-      void queries.invalidateQueries({ queryKey: ['parameters'] })
+      isSaved()
+
+      return readAnew(queries, ['parameters'])
     },
-    onError: (error) => {
+    onError: async (error, sent) => {
       setSaved(false)
       setTrouble(saidWhy(error, 'Die Erklärung ließ sich nicht speichern.'))
+
+      if (await readWhereChanged(queries, error, sent)) {
+        isSaved()
+      }
     },
   })
 
@@ -1077,7 +1104,14 @@ function PeriodForm({
         event.preventDefault()
 
         if (problem === null) {
-          change.mutate()
+          change.mutate(
+            overSeen(periods, {
+              key: setting,
+              from: from as IsoDate,
+              value: stated ? 0 : 1,
+              note: stated || note.trim() === '' ? null : note.trim(),
+            }),
+          )
         }
       }}
     >
@@ -1089,6 +1123,8 @@ function PeriodForm({
           min={earliest ?? undefined}
           hint={dateHint}
           problem={problem ?? undefined}
+          // Changed while it is being saved, it would be gone with what was sent.
+          disabled={change.isPending}
           onChange={(event) => {
             setSaved(false)
             setPicked(event.target.value)
@@ -1099,6 +1135,7 @@ function PeriodForm({
             label={noteLabel}
             hint={noteHint}
             value={note}
+            readOnly={change.isPending}
             onChange={(event) => {
               setSaved(false)
               setNote(event.target.value)
@@ -1306,7 +1343,7 @@ function TransitionSection({
   const [saved, setSaved] = useState(false)
   const [trouble, setTrouble] = useState<string | null>(null)
 
-  const now = today() as IsoDate
+  const now = useToday()
   const year = transition.from.slice(0, 4)
   const yearBefore = String(Number(year) - 1)
   const over = now > transition.until
@@ -1318,23 +1355,26 @@ function TransitionSection({
   const claimed = standing?.value === 1
   const start = nextStart(periods, transition, now)
 
+  const isSaved = () => {
+    setTrouble(null)
+    setNote('')
+    setSaved(true)
+  }
+
   const change = useMutation({
-    mutationFn: () =>
-      setParameter({
-        key: transitionKey,
-        from: start,
-        value: claimed ? 0 : 1,
-        note: claimed || note.trim() === '' ? null : note.trim(),
-      }),
+    mutationFn: setParameter,
     onSuccess: () => {
-      setTrouble(null)
-      setNote('')
-      setSaved(true)
-      void queries.invalidateQueries({ queryKey: ['parameters'] })
+      isSaved()
+
+      return readAnew(queries, ['parameters'])
     },
-    onError: (error) => {
+    onError: async (error, sent) => {
       setSaved(false)
       setTrouble(saidWhy(error, 'Die Erklärung ließ sich nicht speichern.'))
+
+      if (await readWhereChanged(queries, error, sent)) {
+        isSaved()
+      }
     },
   })
 
@@ -1377,7 +1417,15 @@ function TransitionSection({
             className="flex flex-col gap-[11px]"
             onSubmit={(event) => {
               event.preventDefault()
-              change.mutate()
+              change.mutate(
+                overSeen(periods, {
+                  key: transitionKey,
+                  // The day of saving, not the one the page was opened on.
+                  from: nextStart(periods, transition, today() as IsoDate),
+                  value: claimed ? 0 : 1,
+                  note: claimed || note.trim() === '' ? null : note.trim(),
+                }),
+              )
             }}
           >
             {claimed ? null : (
@@ -1386,6 +1434,8 @@ function TransitionSection({
                   label="Grundlage der Erklärung"
                   hint={`Freiwillig, etwa der Gesamtumsatz ${yearBefore} laut Buchhaltung. Steht mit im Verlauf.`}
                   value={note}
+                  // Typed while it is being saved, it would be gone with what was sent.
+                  readOnly={change.isPending}
                   onChange={(event) => {
                     setSaved(false)
                     setNote(event.target.value)

@@ -1,7 +1,7 @@
 import { documentKindLabel } from '@opengewerk/domain'
 import { Button, cardLink, Cell, Column, Panel, TablePanel } from '@opengewerk/platform-web'
 import { date, euros } from '@opengewerk/platform-web/format'
-import { Empty, PageHead, Screen } from '@opengewerk/platform-web/office'
+import { FromBefore, missing, Empty, PageHead, Screen } from '@opengewerk/platform-web/office'
 import { useQuery } from '@tanstack/react-query'
 import { Link, useParams } from '@tanstack/react-router'
 import { Download, FileText } from 'lucide-react'
@@ -10,6 +10,7 @@ import { useState } from 'react'
 import { berlinMoment } from '../../app/appointments.js'
 import { useMay } from '../../app/queries.js'
 import { saveFile } from '../../app/save-file.js'
+import { sentenceOf } from '../../app/sentence-of.js'
 import {
   accessLog,
   type AccessEntry,
@@ -20,10 +21,8 @@ import {
   bookFile,
   booksKey,
 } from '../../session/books.js'
-import { FromBefore, missing } from '../from-before.js'
 import { Fact, Facts } from '../layout.js'
 import { InquiryPanel } from './inquiries.js'
-import { sentenceOf } from './received-invoices.js'
 
 /**
  * The issued invoices for the tax adviser (#326), where the office has its

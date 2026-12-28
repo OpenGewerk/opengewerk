@@ -5,7 +5,7 @@ import type {
   InstanceLegalTextsView,
   InstanceLogPage,
 } from '@opengewerk/platform-domain'
-import { screen, within } from '@testing-library/react'
+import { act, screen, waitFor, within } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
 import { FileText, History } from 'lucide-react'
 import type { ReactNode } from 'react'
@@ -120,14 +120,16 @@ describe('the legal texts of the instance', () => {
 
   it('save one text on its own, and leave the other one out of the request', async () => {
     server.answer('GET', '/instance/legal-texts', kept)
-    server.answer('PUT', '/instance/legal-texts', {
+    const saved = {
       ...kept,
       privacy: {
         text: 'Verantwortlich ist die Probewerk GmbH.',
         changedAt: '2026-10-14T08:00:00.000Z',
         changedBy: 'Anna Abel',
       },
-    })
+    }
+
+    server.answer('PUT', '/instance/legal-texts', saved)
     await area('/instanz/rechtstexte')
     const user = userEvent.setup()
     const privacy = await panelOf('Datenschutzhinweise')
@@ -137,6 +139,7 @@ describe('the legal texts of the instance', () => {
     expect((save as HTMLButtonElement).disabled).toBe(true)
 
     await user.type(fieldOf('Datenschutzhinweise'), 'Verantwortlich ist die Probewerk GmbH.')
+    server.answer('GET', '/instance/legal-texts', saved)
     await user.click(save)
 
     expect(await within(privacy).findByText('Gespeichert.')).toBeTruthy()
@@ -145,17 +148,157 @@ describe('the legal texts of the instance', () => {
     ])
   })
 
-  it('take a text off when it is emptied, by sending it empty', async () => {
+  it('keep the other text as its own save left it, where the answers come the wrong way round', async () => {
+    const answered: ((body: unknown) => void)[] = []
+    const heardBy = globalThis.fetch
+
+    const privacy = {
+      text: 'Alt',
+      changedAt: '2026-10-02T07:10:00.000Z',
+      changedBy: 'Anna Abel',
+    }
+
+    server.answer('GET', '/instance/legal-texts', { ...kept, privacy })
+    vi.stubGlobal('fetch', (path: string, init?: RequestInit) =>
+      init?.method === 'PUT'
+        ? new Promise<Response>((resolve) => {
+            answered.push((body) => {
+              resolve(
+                new Response(JSON.stringify(body), {
+                  headers: { 'Content-Type': 'application/json' },
+                }),
+              )
+            })
+          })
+        : heardBy(path, init),
+    )
+    await area('/instanz/rechtstexte')
+
+    const user = userEvent.setup()
+
+    for (const label of ['Impressum', 'Datenschutzhinweise']) {
+      const panel = await panelOf(label)
+
+      await user.type(fieldOf(label), ' neu')
+      await user.click(within(panel).getByRole('button', { name: 'Speichern' }))
+    }
+
+    const imprint = { ...kept.imprint, text: `${kept.imprint.text ?? ''} neu` }
+
+    // The second one knows both, the first only its own.
+    const both = {
+      imprint,
+      privacy: { ...privacy, text: 'Alt neu', changedAt: '2026-10-14T08:00:00.000Z' },
+    }
+
+    server.answer('GET', '/instance/legal-texts', both)
+    answered[1]?.(both)
+    expect(
+      await within(await panelOf('Datenschutzhinweise')).findByText('Gespeichert.'),
+    ).toBeTruthy()
+    // Read just as the other was saved: its moment, and the words from before.
+    answered[0]?.({
+      imprint,
+      privacy: { ...privacy, changedAt: '2026-10-14T08:00:00.000Z' },
+    })
+    expect(await within(await panelOf('Impressum')).findByText('Gespeichert.')).toBeTruthy()
+    expect(fieldOf('Datenschutzhinweise').value).toBe('Alt neu')
+  })
+
+  it('show the other text as somebody else has set it', async () => {
     server.answer('GET', '/instance/legal-texts', kept)
+
+    const now = {
+      imprint: {
+        text: `${kept.imprint.text ?? ''} neu`,
+        changedAt: '2026-10-14T08:00:00.000Z',
+        changedBy: 'Anna Abel',
+      },
+      privacy: {
+        text: 'Vom Kollegen',
+        changedAt: '2026-10-14T07:00:00.000Z',
+        changedBy: 'Bernd Blum',
+      },
+    }
+
+    server.answer('PUT', '/instance/legal-texts', now)
+    await area('/instanz/rechtstexte')
+
+    const user = userEvent.setup()
+    const imprint = await panelOf('Impressum')
+
+    await user.type(fieldOf('Impressum'), ' neu')
+    server.answer('GET', '/instance/legal-texts', now)
+    await user.click(within(imprint).getByRole('button', { name: 'Speichern' }))
+    expect(await within(imprint).findByText('Gespeichert.')).toBeTruthy()
+    expect(fieldOf('Datenschutzhinweise').value).toBe('Vom Kollegen')
+  })
+
+  /**
+   * The moment of a change is when it began: one that began first and had to wait may
+   * well be the last one written.
+   */
+  it.each([
+    ['later', '02'],
+    ['earlier', '00'],
+  ])('show what somebody else saved after us, also where that began %s', async (_, theirs) => {
+    const heardBy = globalThis.fetch
+    let answered: (() => void) | undefined
+
+    server.answer('GET', '/instance/legal-texts', kept)
+    vi.stubGlobal('fetch', async (path: string, init?: RequestInit) => {
+      if (init?.method === 'PUT') {
+        await new Promise<void>((resolve) => {
+          answered = resolve
+        })
+      }
+
+      return heardBy(path, init)
+    })
+    await area('/instanz/rechtstexte')
+
+    const user = userEvent.setup()
+    const panel = await panelOf('Impressum')
+    const text = `${kept.imprint.text ?? ''} neu`
+    const at = (minute: string) => `2026-10-14T08:${minute}:00.000Z`
+
     server.answer('PUT', '/instance/legal-texts', {
       ...kept,
-      imprint: { text: null, changedAt: '2026-10-14T08:00:00.000Z', changedBy: 'Anna Abel' },
+      imprint: { ...kept.imprint, text, changedAt: at('01') },
     })
+    await user.type(fieldOf('Impressum'), ' neu')
+    await user.click(within(panel).getByRole('button', { name: 'Speichern' }))
+    server.answer('GET', '/instance/legal-texts', {
+      ...kept,
+      imprint: { text: 'Von der Kollegin', changedAt: at(theirs), changedBy: 'Berta Blum' },
+    })
+    act(() => {
+      window.dispatchEvent(new Event('visibilitychange'))
+    })
+    // Read, while our answer is still on its way.
+    await within(panel).findByText(/von Berta Blum/)
+    answered?.()
+    await waitFor(() => {
+      expect(fieldOf('Impressum').value).toBe('Von der Kollegin')
+      expect(fieldOf('Impressum').readOnly).toBe(false)
+    })
+    expect(within(panel).queryByText('Gespeichert.')).toBeNull()
+  })
+
+  it('take a text off when it is emptied, by sending it empty', async () => {
+    server.answer('GET', '/instance/legal-texts', kept)
+    const saved = {
+      ...kept,
+      imprint: { text: null, changedAt: '2026-10-14T08:00:00.000Z', changedBy: 'Anna Abel' },
+    }
+
+    server.answer('PUT', '/instance/legal-texts', saved)
     await area('/instanz/rechtstexte')
     const user = userEvent.setup()
     const imprint = await panelOf('Impressum')
 
     await user.clear(fieldOf('Impressum'))
+    server.answer('GET', '/instance/legal-texts', saved)
     await user.click(within(imprint).getByRole('button', { name: 'Speichern' }))
 
     expect(await within(imprint).findByText('Gespeichert.')).toBeTruthy()

@@ -7,6 +7,7 @@ import {
   heldByThePersonAsking,
   readableByTheOwner,
   tenantIsolation,
+  timedByTheDatabase,
 } from './rls.js'
 import { tenantColumn } from './tenants.js'
 
@@ -24,11 +25,13 @@ import { tenantColumn } from './tenants.js'
  *
  * Inserted and read, never changed and never deleted by the application: the
  * grant stops at INSERT. A file a record points at has to outlive every
- * mistake. A row goes only with the last version of a document that goes for
- * good at the end of a retention, taken by the trigger of the version as the
- * owner of the tables (`version_takes_its_files`, #658). The bytes of a file
- * no row names any more the sweep of the store takes out (`sweepFileStore`,
- * #657).
+ * mistake. A row goes with the last version of a document that goes for good
+ * at the end of a retention, taken by the trigger of the version as the owner
+ * of the tables (`version_takes_its_files`, #658), or once nobody has stored
+ * it for thirty days and nothing names it (`take_unfiled_files`,
+ * opengewerk#1388): stored and never filed, or left behind by a record that
+ * went. The bytes of a file no row names any more the sweep of the store takes
+ * out (`sweepFileStore`, #657).
  */
 export const files = pgTable(
   'files',
@@ -47,7 +50,8 @@ export const files = pgTable(
     // (`files_held`, #657). It hands out nothing else.
     readableByTheOwner(),
     // For the trigger that takes the file of a version going with its document
-    // (#658); the trigger on the table lets only that file through.
+    // (#658), and for the run that takes a file nothing names (opengewerk#1388);
+    // the trigger on the table lets only that file through.
     deletableByTheOwner(),
     unique('files_tenant_id_key').on(table.tenantId, table.id),
     uniqueIndex('files_content').on(table.tenantId, table.sha256),
@@ -71,8 +75,12 @@ export const files = pgTable(
  * read it there. Having sent the bytes is the proof of having them.
  *
  * Each person sees their own rows and nobody else's (`heldByThePersonAsking`):
- * who sent which file is nothing the rest of the tenant needs to know. Added
- * and never changed or removed, like the file.
+ * who sent which file is nothing the rest of the tenant needs to know. Added,
+ * and never removed but with the file.
+ *
+ * `updated_at` is when the person stored the bytes last, moved on when they
+ * send them again (`fileRowFor`). From the latest of them the time runs after
+ * which a file nothing names goes (`take_unfiled_files`, opengewerk#1388).
  */
 export const fileUploads = pgTable(
   'file_uploads',
@@ -86,10 +94,14 @@ export const fileUploads = pgTable(
   (table) => [
     tenantIsolation(table.tenantId),
     heldByThePersonAsking(table.userId),
+    // For the function that asks when a file was stored last, whoever did it
+    // (`take_unfiled_files`, opengewerk#1388). It names nobody.
+    readableByTheOwner(),
+    // The thirty days run from it, and only from the moment it is written.
+    timedByTheDatabase(table.updatedAt),
     uniqueIndex('file_uploads_once').on(table.tenantId, table.sha256, table.userId),
     // Who stored a file goes with the file (#658): a row of `files` goes only
-    // with the last version of a document that named it, and then nobody has
-    // it any more. Cascading is done by the database itself, past the policy
+    // once nothing names it, and then nobody has it any more. Cascading is done by the database itself, past the policy
     // that shows each person only their own rows here.
     foreignKey({
       columns: [table.tenantId, table.sha256],

@@ -97,7 +97,7 @@ export function removeStore(storeId: string): Promise<unknown> {
 export function keepArticle(
   storeId: string,
   articleId: string,
-  place: { readonly bin: string | null; readonly minimumMilli: number | null },
+  place: { readonly bin?: string | null; readonly minimumMilli?: number | null },
 ): Promise<unknown> {
   return request(`${at(storeId)}/articles/${encodeURIComponent(articleId)}`, {
     method: 'PUT',

@@ -1,8 +1,9 @@
 import { Button, Field, Panel } from '@opengewerk/platform-web'
 import { centsAsInput, parseEuros } from '@opengewerk/platform-web/format'
-import { SettingsPage, SettingsText } from '@opengewerk/platform-web/office'
+import { AsRead, SettingsPage, SettingsText } from '@opengewerk/platform-web/office'
+import { readAnew, type SaidOf, useSaidOf, useStill } from '@opengewerk/platform-web/session'
 import { RequestRefused } from '@opengewerk/platform-web/sync'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Check, Plus } from 'lucide-react'
 import { useState } from 'react'
 
@@ -10,6 +11,11 @@ import { useMay } from '../../app/queries.js'
 import { type DunningLevel, dunningLevels, saveDunningLevels } from '../../session/dunning.js'
 
 const levelsKey = ['dunning', 'levels'] as const
+
+/** That it was saved, or why it was not. */
+interface Said {
+  readonly trouble: string | null
+}
 
 function saidWhy(error: unknown, otherwise: string): string {
   return error instanceof RequestRefused && error.message ? error.message : otherwise
@@ -40,6 +46,26 @@ function wholeDays(text: string): number | null {
 
 /** The largest fee of a level, as the server allows it (#1262): 1.000 €. */
 const largestFeeCents = 100_000
+
+/** Whether what was sent is what stands there. */
+function isSame(
+  sent: readonly Omit<DunningLevel, 'position'>[],
+  stands: readonly DunningLevel[],
+): boolean {
+  return (
+    sent.length === stands.length &&
+    sent.every((each, index) => {
+      const there = stands[index]
+
+      return (
+        there?.name === each.name &&
+        there.afterDays === each.afterDays &&
+        there.termDays === each.termDays &&
+        there.feeConsumerCents === each.feeConsumerCents
+      )
+    })
+  )
+}
 
 /** The levels to save, or the sentence why they cannot be. */
 function levelsOf(typed: readonly Typed[]): readonly Omit<DunningLevel, 'position'>[] | string {
@@ -87,25 +113,27 @@ export function DunningLevelsScreen() {
   const levels = useQuery({ queryKey: levelsKey, queryFn: () => dunningLevels() })
   const mayWrite = useMay('settings.write')
   // Kept here: the answer to a save draws the form anew, and with it the word
-  // that it was saved would go.
-  const [saved, setSaved] = useState(false)
+  // that it was saved would go, or why it was not.
+  const [said, say, settled, rounds] = useSaidOf<Said>(JSON.stringify(levels.data))
+  const saving = useIsMutating({ mutationKey: levelsKey }) > 0
+  const [shown, round] = useStill(levels.data, saving, rounds)
 
   return (
     <SettingsPage active="mahnwesen" title="Mahnwesen" sub="Mahnstufen, Fristen und Gebühren.">
-      {levels.isPending ? (
-        <SettingsText muted>Wird geladen.</SettingsText>
-      ) : levels.isError ? (
-        <SettingsText muted>{saidWhy(levels.error, 'Die Mahnstufen kamen nicht an.')}</SettingsText>
-      ) : (
-        <LevelsForm
-          // Drawn anew from what the server answers after a save.
-          key={JSON.stringify(levels.data)}
-          levels={levels.data}
-          mayWrite={mayWrite}
-          saved={saved}
-          setSaved={setSaved}
-        />
-      )}
+      <AsRead asked={levels} otherwise="Die Mahnstufen kamen nicht an." locked={mayWrite}>
+        {(read) => (
+          <LevelsForm
+            // Drawn anew from what the server answers after a save.
+            key={`${JSON.stringify(shown ?? read)}|${String(round)}`}
+            levels={shown ?? read}
+            mayWrite={mayWrite}
+            saving={saving}
+            said={said}
+            say={say}
+            settled={settled}
+          />
+        )}
+      </AsRead>
       <Panel title="Was das Gesetz vorgibt" roomy>
         <SettingsText>
           Im Verzug ist eine Rechnung ab dem Zugang der ersten Mahnung, ohne Mahnung 30 Tage nach
@@ -137,34 +165,40 @@ export function DunningLevelsScreen() {
 function LevelsForm({
   levels,
   mayWrite,
-  saved,
-  setSaved,
+  saving,
+  said,
+  say,
+  settled,
 }: {
   readonly levels: readonly DunningLevel[]
   readonly mayWrite: boolean
-  readonly saved: boolean
-  readonly setSaved: (saved: boolean) => void
+  /** Whether levels are saved, also from a form that is gone. */
+  readonly saving: boolean
+  readonly said: Said | null
+  readonly say: (said: Said | null, of?: SaidOf) => void
+  readonly settled: (own: boolean) => void
 }) {
   const queries = useQueryClient()
   const [typed, setTyped] = useState<readonly Typed[]>(() => levels.map(typedOf))
-  const [trouble, setTrouble] = useState<string | null>(null)
+  const trouble = said?.trouble
   const save = useMutation({
+    mutationKey: levelsKey,
     mutationFn: (toSave: readonly Omit<DunningLevel, 'position'>[]) => saveDunningLevels(toSave),
     // The form stays held until the levels are read anew, which draws it again.
-    onSuccess: () => {
-      setTrouble(null)
-      setSaved(true)
+    onSuccess: async (_, sent) => {
+      say({ trouble: null }, 'change')
+      await readAnew(queries, levelsKey)
 
-      return queries.invalidateQueries({ queryKey: levelsKey })
+      // Beside what somebody else has set since, it would be said of theirs.
+      settled(isSame(sent, queries.getQueryData<readonly DunningLevel[]>(levelsKey) ?? levels))
     },
     onError: (error) => {
-      setSaved(false)
-      setTrouble(saidWhy(error, 'Die Mahnstufen ließen sich nicht speichern.'))
+      say({ trouble: saidWhy(error, 'Die Mahnstufen ließen sich nicht speichern.') })
     },
   })
 
   function change(index: number, field: keyof Omit<Typed, 'key'>, value: string) {
-    setSaved(false)
+    say(null)
     setTyped((before) =>
       before.map((each, at) => (at === index ? { ...each, [field]: value } : each)),
     )
@@ -179,9 +213,9 @@ function LevelsForm({
           <Button
             size="small"
             icon={Plus}
-            disabled={save.isPending}
+            disabled={saving}
             onClick={() => {
-              setSaved(false)
+              say(null)
               setTyped((before) => [
                 ...before,
                 {
@@ -206,7 +240,7 @@ function LevelsForm({
           const read = levelsOf(typed)
 
           if (typeof read === 'string') {
-            setTrouble(read)
+            say({ trouble: read })
 
             return
           }
@@ -216,10 +250,7 @@ function LevelsForm({
       >
         {/* Held while a save runs: the answer draws the levels anew, and what
             was typed meanwhile would be gone. */}
-        <fieldset
-          disabled={save.isPending}
-          className="m-0 flex min-w-0 flex-col gap-4 border-0 p-0"
-        >
+        <fieldset disabled={saving} className="m-0 flex min-w-0 flex-col gap-4 border-0 p-0">
           {typed.map((each, index) => (
             <fieldset
               key={each.key}
@@ -273,7 +304,7 @@ function LevelsForm({
                     size="small"
                     aria-label={`Stufe ${String(index + 1)} entfernen`}
                     onClick={() => {
-                      setSaved(false)
+                      say(null)
                       setTyped((before) => before.filter((_, at) => at !== index))
                     }}
                   >
@@ -290,10 +321,12 @@ function LevelsForm({
           ) : null}
           {mayWrite ? (
             <div className="flex items-center gap-2">
-              <Button tone="primary" icon={Check} type="submit" disabled={save.isPending}>
+              <Button tone="primary" icon={Check} type="submit" disabled={saving}>
                 Speichern
               </Button>
-              {saved ? <span className="text-[13px] text-done">Gespeichert.</span> : null}
+              {said !== null && !trouble ? (
+                <span className="text-[13px] text-done">Gespeichert.</span>
+              ) : null}
             </div>
           ) : null}
         </fieldset>

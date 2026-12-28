@@ -475,10 +475,16 @@ describe('what the business pays on top', () => {
     expect(sent('POST').map((call) => call.path)).toEqual(['/settings/parameters/together'])
     expect(savedIn()).toEqual([
       [
-        { key: 'wage.night_basis_points', from: '2026-11-01', value: 2_500, note: null },
-        { key: 'wage.away_day_cents', from: '2026-11-01', value: 1_400, note: null },
-        { key: 'wage.only_highest', from: '2026-11-01', value: 1, note: null },
-        { key: 'wage.eves', from: '2026-11-01', value: 1, note: null },
+        {
+          key: 'wage.night_basis_points',
+          from: '2026-11-01',
+          value: 2_500,
+          note: null,
+          over: null,
+        },
+        { key: 'wage.away_day_cents', from: '2026-11-01', value: 1_400, note: null, over: null },
+        { key: 'wage.only_highest', from: '2026-11-01', value: 1, note: null, over: null },
+        { key: 'wage.eves', from: '2026-11-01', value: 1, note: null, over: null },
       ],
     ])
   })
@@ -609,10 +615,11 @@ describe('what the business pays on top', () => {
     ])
     lost = gone
     await user.click(screen.getByRole('button', { name: 'Speichern' }))
-    await screen.findByRole('alert')
-    await waitFor(() => {
-      expect(night).toHaveProperty('disabled', false)
-    })
+    expect((await screen.findByRole('status')).textContent).toBe(
+      'Gespeichert, gilt ab dem 01.11.2026.',
+    )
+    expect(night).toHaveProperty('disabled', false)
+    expect(screen.queryByRole('alert')).toBeNull()
     lost = false
     await user.click(screen.getByRole('button', { name: 'Speichern' }))
     expect((await screen.findByRole('status')).textContent).toBe(
@@ -667,7 +674,14 @@ describe('what the business pays on top', () => {
         ['wage.night_basis_points', '2026-12-01'],
         // Changed again since, and not now.
         ['wage.holiday_basis_points', '2026-12-04'],
-      ].map(([key, validFrom]) => ({ key, value: 2_500, validFrom, validUntil: null, note: null })),
+      ].map(([key, validFrom]) => ({
+        id: `period of ${String(key)}`,
+        key,
+        value: 2_500,
+        validFrom,
+        validUntil: null,
+        note: null,
+      })),
     )
     shown(<WageSupplementsScreen />)
 
@@ -683,8 +697,20 @@ describe('what the business pays on top', () => {
     )
     expect(savedIn()).toEqual([
       [
-        { key: 'wage.night_basis_points', from: '2026-12-02', value: 3_000, note: null },
-        { key: 'wage.sunday_basis_points', from: '2026-12-01', value: 5_000, note: null },
+        {
+          key: 'wage.night_basis_points',
+          from: '2026-12-02',
+          value: 3_000,
+          note: null,
+          over: 'period of wage.night_basis_points',
+        },
+        {
+          key: 'wage.sunday_basis_points',
+          from: '2026-12-01',
+          value: 5_000,
+          note: null,
+          over: null,
+        },
       ],
     ])
     // Typed anew, it is not saved.
@@ -778,8 +804,14 @@ describe('what the business pays on top', () => {
     await screen.findByRole('status')
     expect(savedIn()).toEqual([
       [
-        { key: 'wage.night_late_basis_points', from: '2026-12-01', value: 0, note: null },
-        { key: 'wage.night_until_minute', from: '2026-12-01', value: 360, note: null },
+        {
+          key: 'wage.night_late_basis_points',
+          from: '2026-12-01',
+          value: 0,
+          note: null,
+          over: null,
+        },
+        { key: 'wage.night_until_minute', from: '2026-12-01', value: 360, note: null, over: null },
       ],
     ])
   })
@@ -809,7 +841,15 @@ describe('what the business pays on top', () => {
       'Gespeichert, gilt ab dem 01.01.2027.',
     )
     expect(savedIn()).toEqual([
-      [{ key: 'wage.sunday_basis_points', from: '2027-01-01', value: 5_000, note: null }],
+      [
+        {
+          key: 'wage.sunday_basis_points',
+          from: '2027-01-01',
+          value: 5_000,
+          note: null,
+          over: null,
+        },
+      ],
     ])
   })
 

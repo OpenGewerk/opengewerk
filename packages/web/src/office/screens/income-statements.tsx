@@ -9,6 +9,7 @@ import { useState } from 'react'
 import { csvFile, inCsv } from '../../app/csv.js'
 import { useMay } from '../../app/queries.js'
 import { saveFile } from '../../app/save-file.js'
+import { sentenceOf } from '../../app/sentence-of.js'
 import {
   type IncomeLineView,
   incomeStatementPdf,
@@ -19,7 +20,6 @@ import {
 import { Fact, Facts } from '../layout.js'
 import { ReportPreview } from '../report-preview.js'
 import { ReportButton } from './appliances.js'
-import { sentenceOf } from './received-invoices.js'
 
 /**
  * The profit of a year as receipts less expenses (EÜR, #341), line by line as
