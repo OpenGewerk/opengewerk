@@ -117,10 +117,11 @@ export async function holdLinks(
 
   // Compared here and not in the statement: it waits for a change under way
   // and then returns the row as changed, which a condition on the number would
-  // have passed over before it waited.
+  // have passed over before it waited. The ids go as one parameter: a
+  // catalogue changes more links than a statement takes parameters.
   const held = await tx.execute(sql`
     select id, supplier_number from supplier_articles
-     where id = any(${idArray(touched.map((link) => link.id))})
+     where id = any(${sql.param(touched.map((link) => link.id))}::uuid[])
      order by id
        for share`)
   const numbers = new Map(held.rows.map((row) => [row['id'], row['supplier_number']]))

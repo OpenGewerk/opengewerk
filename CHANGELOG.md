@@ -604,12 +604,11 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 - Ein halber Tag Urlaub und ein halber Tag Krankheit am selben Tag nehmen im Zeitkonto jetzt den ganzen Tag vom Soll, wenn
   der eine den Vormittag und der andere den Nachmittag betrifft (#348). Bisher zählte nur einer der beiden, und der
   Person fehlte die Hälfte ihres Tagessolls. Betreffen beide dieselbe Hälfte, bleibt die andere wie bisher im Soll.
-- Ein großer DATANORM-Import gelingt auch direkt nach einem anderen (#1372). Warum: Die Datenbank hatte die gerade
-  geschriebenen Zeilen noch nicht gezählt und ging für jeden Artikel alle Metalle von vorn durch. Schon bei
-  20.000 Artikeln endete die Vorschau nach zwei Minuten mit „Die Dateien ließen sich nicht lesen.“, bis die
-  Datenbank von selbst nachgezählt hatte. Jetzt steht sie nach wenigen Sekunden da, bei der letzten Messung nach 3,5
-  mit 20.000 und nach 8,4 mit 100.000 Artikeln. Dasselbe gilt für eine Datei nur mit Preisen gleich nach dem ersten
-  großen Katalog.
+- Ein großer DATANORM-Import gelingt auch direkt nach einem anderen (#1372), und ebenso eine Datei nur mit Preisen
+  gleich nach dem ersten großen Katalog. Die Vorschau stand bei der letzten Messung mit 20.000 Artikeln nach
+  3,5 Sekunden und mit 100.000 nach 8,4 Sekunden da. Warum: Die Datenbank hatte die gerade geschriebenen Zeilen noch
+  nicht gezählt und ging für jeden Artikel alle Metalle von vorn durch, sodass die Vorschau schon bei 20.000 Artikeln
+  nach zwei Minuten mit „Die Dateien ließen sich nicht lesen.“ endete.
 - Ändert jemand die Nummer eines Artikels beim Lieferanten, während ein Import sie gerade übernimmt, bricht der Import
   mit einem Satz dazu ab und übernimmt nichts (#1372). Warum: Er hätte einen Preis sonst an einen Artikel schreiben
   können, der diese Nummer nicht mehr hat.

@@ -18,7 +18,9 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { applicationDatabaseUrl, connect, resetToMigrated } from '../database/test-database.js'
 import { holdingsOf } from '../datanorm/holdings.js'
 import { ArticleImports, endInterruptedImports } from '../datanorm/imports.js'
+import type { ImportPlan } from '../datanorm/plan.js'
 import { startPlanning } from '../datanorm/planner.js'
+import { holdLinks } from '../datanorm/take-over.js'
 import { cp850, header, zipOf } from '@opengewerk/platform-server/testing'
 import { deliveryTooLarge, largestUnpackedBytes } from '@opengewerk/platform-server'
 import { ApiModule } from './api.module.js'
@@ -2333,6 +2335,42 @@ describe('a large delivery', () => {
     expect([...(links.get('ems-2')?.metals.keys() ?? [])]).toEqual(['copper'])
     expect(listPrices.get(link)?.cents).toBe(900)
     expect(purchasePrices.get(link)?.cents).toBe(700)
+  })
+
+  it('compares the numbers of more links than a statement takes parameters (#1372)', async () => {
+    // None of these links is there, so that all of them count as removed; what
+    // matters is that the statement gets as far as that answer.
+    const links = Array.from({ length: 70_000 }, (_, at) => ({
+      id: newId(),
+      articleId: newId(),
+      supplierNumber: `viele-${String(at)}`,
+      discountGroup: null,
+      metals: new Map(),
+      main: true,
+    }))
+    const plan = {
+      articles: [],
+      links: [],
+      discountGroups: [],
+      metals: [],
+      removedLinks: links.map((link) => link.id),
+      listPrices: [],
+      purchasePrices: [],
+      sellingPrices: [],
+    } as unknown as ImportPlan
+
+    await expect(
+      database.forTenant({ tenantId: north.id }, (tx) =>
+        holdLinks(tx, plan, {
+          articles: new Map(),
+          links: new Map(links.map((link) => [link.supplierNumber, link])),
+          articleMarkups: new Map(),
+          listPrices: new Map(),
+          purchasePrices: new Map(),
+          sellingPrices: new Map(),
+        }),
+      ),
+    ).rejects.toThrow('Während der Übernahme ist die Nummer viele-0 bei diesem Lieferanten')
   })
 
   it('writes no price to an article that somebody gives another number meanwhile (#1372)', async () => {
