@@ -117,14 +117,17 @@ export async function revokeCredentials(
  * That they are to be closed, and as what, is noted with the password
  * (opengewerk#1403), and so is that the tenants are to learn of one set
  * through a link (opengewerk#1424).
+ *
+ * The person waits for that until `until`, which a request that ended sessions
+ * before this has begun already.
  */
 export async function writePassword(
   database: Database,
   userId: string,
   hash: string,
   asking: unknown,
+  until = longEnough(),
 ): Promise<number | null> {
-  const until = longEnough()
   const revoked = await database.forInstance(async (tx) => {
     // Not `for update`, since no key of the account changes: that one would
     // also wait for whoever only points at the account. Somebody choosing a

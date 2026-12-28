@@ -1870,6 +1870,64 @@ describe('a session that ran out', () => {
     expect(rows, moved).toEqual([{ open: reason === null, reason }])
   })
 
+  it('does not keep a block from going through while it waits for the log (#1424)', async () => {
+    const email = 'sperre-beim-einrichten@example.de'
+    const { userId } = await addStaffMember(instance.authentication, instance.database, {
+      email,
+      name: 'Sina Sperre',
+      password,
+      tenantId: north.id,
+      roles: ['member'],
+    })
+    const working = await atWork(email)
+    const copy = newId<'session'>()
+
+    await admin.query(
+      `insert into auth_sessions (id, token, user_id, expires_at, credential_generation, active_tenant_id)
+       select $1, $2, user_id, now() + interval '1 hour', credential_generation, active_tenant_id
+         from auth_sessions where id = $3`,
+      [copy, `token-${copy}`, working.id],
+    )
+
+    const blocking = await admin.connect()
+    let carrying: Promise<void>
+    let blocked: Promise<unknown>
+
+    try {
+      await blocking.query('begin')
+      await blocking.query('select 1 from audit_chains where tenant_id = $1 for update', [north.id])
+
+      const carried = { id: copy, userId, activeTenantId: north.id }
+
+      carrying = carryStretch(instance.database, carried, true)
+      await waitingForALock(admin, 1)
+      blocked = setBlocked(
+        probeAccess,
+        instance.database,
+        { tenantId: north.id, userId },
+        userId,
+        true,
+      )
+      await waitingForALock(admin, 2)
+    } finally {
+      await blocking.query('rollback')
+      blocking.release()
+    }
+
+    await Promise.all([carrying, blocked])
+
+    const { rows } = await admin.query(
+      `select (select blocked_at is not null from memberships
+                where tenant_id = $2 and user_id = $1) as blocked,
+              (select count(*)::int from auth_sessions where user_id = $1) as sessions,
+              (select count(*)::int from tenant_sessions
+                where user_id = $1 and ended_at is null) as open`,
+      [userId, north.id],
+    )
+
+    expect(rows).toEqual([{ blocked: true, sessions: 0, open: 0 }])
+  })
+
   it('leaves the stretch open that a session came back to the tenant for meanwhile (#1424)', async () => {
     const template = await atWork(member.email)
     const copy = newId<'session'>()

@@ -666,7 +666,9 @@ export function createAuthentication({
             // cookie came back on one of those routes, which then refuses: it
             // ran out, and nothing the route would do happened (`closeNoted`).
             const reason = endingReasons[context?.path ?? '']
-            const until = longEnough()
+            // One request takes out every session of an account, one after the
+            // other, and the person waits once for all of them.
+            const until = untilOf(context)
             const closing = await database.forInstance(async (tx) => {
               const [gone] = await tx
                 .delete(authSessions)
@@ -751,6 +753,7 @@ export function createAuthentication({
                 ? ((asking.session as { credentialGeneration?: unknown }).credentialGeneration ??
                     null)
                 : undefined,
+              untilOf(context),
             )
 
             if (generation === null) {
@@ -1451,8 +1454,9 @@ async function timeOfTheDatabase(database: Database): Promise<Date> {
 
 /**
  * The moment the person of a request has waited long enough, the same for every
- * hook of it: setting up the app writes its session in one and tells the tenants
- * in another (opengewerk#1424).
+ * hook of it (opengewerk#1424): setting up the app writes its session in one and
+ * tells the tenants in another, and a new password ends each session in one of
+ * its own. better-auth copies its context for each request.
  */
 function untilOf(context: { readonly context: unknown } | null | undefined): Date {
   const request = context?.context as Record<string, unknown> | undefined

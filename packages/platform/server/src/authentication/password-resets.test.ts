@@ -262,6 +262,11 @@ describe('a new password in the log of every tenant', () => {
     const email = 'belegt@nord.example.de'
     const busy = await person(email)
 
+    // Three devices at work there, whose sessions the new password ends.
+    for (let device = 0; device < 3; device += 1) {
+      await instance.chooseTenant(await instance.signIn(email, first), north.id)
+    }
+
     await whileBusy(north.id, async () => {
       const began = Date.now()
 

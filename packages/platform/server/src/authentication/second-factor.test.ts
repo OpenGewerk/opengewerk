@@ -701,58 +701,73 @@ describe('work that cannot be closed when the app is set up', () => {
     ])
   })
 
-  it('answers in time while the log of the tenant is busy, and tells it later (#1424)', async () => {
-    const email = 'app-belegt@nord.example.de'
-    const userId = await leader(email)
-    const signedIn = await withPassword(email)
+  it.each([
+    ['the password alone', false],
+    // As with a passkey. better-auth ends that one itself, in a hook of its own.
+    ['a second factor', true],
+  ])(
+    'answers in time while the log is busy, and tells it later, signed in with %s (#1424)',
+    async (_, secondFactor) => {
+      const email = `app-belegt-${secondFactor ? 'zwei' : 'eins'}@nord.example.de`
+      const userId = await leader(email)
+      const signedIn = await withPassword(email)
 
-    await instance.chooseTenant(signedIn, north.id)
+      await instance.chooseTenant(signedIn, north.id)
+      await admin.query('update auth_sessions set second_factor = $2 where user_id = $1', [
+        userId,
+        secondFactor,
+      ])
 
-    const { totpURI } = (await post('/two-factor/enable', signedIn).send({ password }).expect(200))
-      .body as { totpURI: string }
-    const code = await currentCode(totpURI)
-    const inTheLog = async () =>
-      (
-        await admin.query<{ open: number; changes: number }>(
-          `select (select count(*)::int from tenant_sessions
+      const { totpURI } = (
+        await post('/two-factor/enable', signedIn).send({ password }).expect(200)
+      ).body as { totpURI: string }
+      const code = await currentCode(totpURI)
+      const inTheLog = async () =>
+        (
+          await admin.query<{ open: number; changes: number }>(
+            `select (select count(*)::int from tenant_sessions
                     where user_id = $1 and ended_at is null) as open,
                   (select count(*)::int from second_factor_changes where user_id = $1) as changes`,
-          [userId],
-        )
-      ).rows[0]
-    const blocking = await admin.connect()
-    let took: number
+            [userId],
+          )
+        ).rows[0]
+      const blocking = await admin.connect()
+      let took: number
 
-    try {
-      await blocking.query('begin')
-      await blocking.query('select 1 from audit_chains where tenant_id = $1 for update', [north.id])
+      try {
+        await blocking.query('begin')
+        await blocking.query('select 1 from audit_chains where tenant_id = $1 for update', [
+          north.id,
+        ])
 
-      const began = Date.now()
+        const began = Date.now()
 
-      await post('/two-factor/verify-totp', signedIn).send({ code }).expect(200)
-      took = Date.now() - began
-      // The stretch of the old session, and nothing of the new one yet.
-      expect(await inTheLog()).toEqual({ open: 1, changes: 0 })
-    } finally {
-      await blocking.query('rollback')
-      blocking.release()
-    }
+        await post('/two-factor/verify-totp', signedIn).send({ code }).expect(200)
+        took = Date.now() - began
+        // The stretch of the old session, and nothing of the new one yet.
+        expect(await inTheLog()).toEqual({ open: 1, changes: 0 })
+      } finally {
+        await blocking.query('rollback')
+        blocking.release()
+      }
 
-    // Ten seconds where each hook of the request took a time of its own.
-    expect(took).toBeLessThan(8_000)
-    await vi.waitFor(async () => {
-      expect(await inTheLog()).toEqual({ open: 1, changes: 1 })
-    })
+      // Ten seconds where each hook of the request took a time of its own.
+      expect(took).toBeLessThan(8_000)
+      await vi.waitFor(async () => {
+        expect(await inTheLog()).toEqual({ open: 1, changes: 1 })
+      })
 
-    // The one that is open is of the session that goes on.
-    const { rows } = await admin.query(
-      `select 1 from tenant_sessions t join auth_sessions s on s.id = t.session_id
+      // The one that is open is of the session that goes on.
+      const { rows } = await admin.query(
+        `select 1 from tenant_sessions t join auth_sessions s on s.id = t.session_id
         where t.user_id = $1 and t.ended_at is null`,
-      [userId],
-    )
+        [userId],
+      )
 
-    expect(rows).toHaveLength(1)
-  }, 30_000)
+      expect(rows).toHaveLength(1)
+    },
+    30_000,
+  )
 
   it('still signs in with the code from the app, and the pass closes what that ended (#1403)', async () => {
     const email = 'code-schliessen@nord.example.de'

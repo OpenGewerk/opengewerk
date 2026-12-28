@@ -291,8 +291,10 @@ export async function carryStretch(
         return null
       }
 
-      // Shared, so that a block that comes in at the same moment waits and
-      // closes this stretch along with the others.
+      // Read under the log of the tenant, which a block takes as well: one that
+      // came first is seen here, and one that comes after finds this stretch and
+      // closes it. No lock on the membership: a block holds it before the log,
+      // and the two would wait for each other.
       const [member] = await tx
         .select({ userId: memberships.userId })
         .from(memberships)
@@ -304,7 +306,6 @@ export async function carryStretch(
             beforeItsEnd(),
           ),
         )
-        .for('share')
 
       if (!member) {
         return null
