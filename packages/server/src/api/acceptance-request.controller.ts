@@ -12,7 +12,7 @@ import {
   StreamableFile,
   UnprocessableEntityException,
 } from '@nestjs/common'
-import { isAllowed, isCalendarDay, type JobId, missingPermission } from '@opengewerk/domain'
+import { isAllowed, type JobId, missingPermission } from '@opengewerk/domain'
 import {
   addressLines,
   Database,
@@ -29,6 +29,7 @@ import { customers, jobs, letterheads, sites, tenants } from '../database/schema
 import { acceptanceRequestJob } from '../forms/acceptance-request.js'
 import { todayInGermany } from '../today.js'
 import { RequiresPermission } from './authorization.js'
+import { dayIn } from './day-parameters.js'
 import { CurrentIdentity, type RequestIdentity } from './identity.js'
 import { pdf, safe } from './pv-documents.controller.js'
 
@@ -51,7 +52,7 @@ export class AcceptanceRequestController {
   async request(
     @CurrentIdentity() identity: RequestIdentity,
     @Param('jobId') jobId: string,
-    @Query('until') until: unknown,
+    @Query('until') last: unknown,
     @Res({ passthrough: true }) response: Response,
   ): Promise<StreamableFile> {
     // A letter to the customer, with their name and address: only for an
@@ -67,8 +68,9 @@ export class AcceptanceRequestController {
 
     const on = todayInGermany()
 
-    // A text and nothing else: a parameter given twice arrives as an array.
-    if (!isCalendarDay(until) || until < on) {
+    const until = dayIn(last)
+
+    if (until === null || until < on) {
       throw new UnprocessableEntityException(
         'Die Frist zur Abnahme ist ein Tag, heute oder später.',
       )

@@ -1,28 +1,19 @@
 import { BadRequestException, Controller, Get, Query } from '@nestjs/common'
-import {
-  addDays,
-  calendarYears,
-  inCalendarYears,
-  isCalendarDay,
-  type IsoDate,
-} from '@opengewerk/domain'
+import { addDays, calendarYears, inCalendarYears, type IsoDate } from '@opengewerk/domain'
 import { Database } from '@opengewerk/platform-server'
 
 import { accountOf } from '../time-account/time-account.js'
 import { todayInGermany } from '../today.js'
 import { RequiresMembership, RequiresPermission } from './authorization.js'
+import { stretchIn } from './day-parameters.js'
 import { CurrentIdentity, type RequestIdentity } from './identity.js'
 
 /** The most days one answer covers: a year and a little, so that a year of months fits. */
 export const accountDaysAtOnce = 400
 
 /** The stretch a screen asks about, from one day to another. */
-function stretchOf(from: unknown, to: unknown): { from: IsoDate; to: IsoDate } {
-  if (!isCalendarDay(from) || !isCalendarDay(to) || to < from) {
-    throw new BadRequestException(
-      'Von und bis sind Tage, geschrieben 2026-10-03, bis nicht vor von.',
-    )
-  }
+function stretchOf(first: unknown, last: unknown): { from: IsoDate; to: IsoDate } {
+  const { from, to } = stretchIn(first, last)
 
   // The account counts from its beginning to the later of the last day
   // asked for and the last day counted, so a day far off would stretch the

@@ -527,6 +527,10 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Behoben
 
+- CodeQL meldet sechs Tage aus der Adresse einer Anfrage nicht mehr als Typverwechslung (#1412). Eine Lücke war es nicht,
+  jeder dieser Tage wurde schon geprüft, nur in einem Paket, in das CodeQL nicht hineinsieht. Kalender, Abwesenheiten,
+  Zeitkonto und die Frist zur Abnahme prüfen jetzt an einer gemeinsamen Stelle. Warum: Solange sechs falsche Meldungen
+  der höchsten Stufe offen stehen, fällt eine echte daneben kaum auf.
 - Eine Akte bleibt stehen, wenn nach dem eingetragenen letzten Tag noch gearbeitet wurde (#1381). Hatte jemand
   versehentlich einen Tag eingetragen, der Jahre zurückliegt, war die Akte sofort zum Löschen fällig, und mit
   eingeschaltetem automatischen Löschen nahm der nächste Lauf sie mit. Jetzt halten sie Arbeitszeiten und Lohnzeilen aus
