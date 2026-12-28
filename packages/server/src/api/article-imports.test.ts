@@ -2835,6 +2835,9 @@ describe('a large delivery', () => {
 
     try {
       await entering.query('begin')
+      // Who looks for the circle is broken off by it: the import, for the price
+      // waits longer before it looks than this test runs.
+      await entering.query(`set local deadlock_timeout = '5min'`)
       await entering.query(`select set_config('app.tenant_id', $1, true)`, [north.id])
 
       const entered = entering.query(
@@ -2844,9 +2847,6 @@ describe('a large delivery', () => {
       )
 
       await waitingForProcess(admin, last.holder(), entered)
-      // PostgreSQL looks for a circle once, a second after a wait began: the
-      // price has looked by then, so that the import is the one broken off.
-      await new Promise((resolve) => setTimeout(resolve, 1500))
       last.release()
       await entered
       await entering.query('commit')
