@@ -5,6 +5,7 @@ import { shippedRules } from '../rules/shipped.js'
 import {
   awayDaysOf,
   businessPlace,
+  businessVisitsOf,
   mealLimitOver,
   supplementsOf,
   wageParameterProblem,
@@ -2116,6 +2117,49 @@ describe('a great many nights away', () => {
     expect(counted.length).toBe(21)
     expect(counted.every((each) => each.abroad)).toBe(true)
   }, 10_000)
+})
+
+describe('the days at the business', () => {
+  const inside = { jobId: null, siteId: null }
+
+  it('are those with time of work left there once every moment counts once', () => {
+    expect(
+      businessVisitsOf([
+        // All of it beneath a job, and then an hour of it left.
+        work(['2026-10-05', '07:00'], ['2026-10-05', '17:00'], inside),
+        work(['2026-10-05', '07:00'], ['2026-10-05', '17:00']),
+        work(['2026-10-06', '07:00'], ['2026-10-06', '17:00'], inside),
+        work(['2026-10-06', '08:00'], ['2026-10-06', '17:00']),
+        // A break takes nothing away, and a journey is not there.
+        work(['2026-10-07', '07:00'], ['2026-10-07', '17:00'], inside),
+        work(['2026-10-07', '07:00'], ['2026-10-07', '17:00'], { ...inside, kind: 'break' }),
+        work(['2026-10-08', '07:00'], ['2026-10-08', '09:00'], { ...inside, kind: 'travel' }),
+      ]),
+    ).toEqual([
+      {
+        siteId: businessPlace,
+        on: '2026-10-06',
+        until: at('2026-10-06', '08:00').getTime() / 1000,
+      },
+      {
+        siteId: businessPlace,
+        on: '2026-10-07',
+        until: at('2026-10-07', '17:00').getTime() / 1000,
+      },
+    ])
+  })
+
+  it('ask each day of a shift past midnight for itself', () => {
+    const shift = work(['2026-10-05', '22:00'], ['2026-10-06', '06:00'], inside)
+
+    expect(businessVisitsOf([shift]).map((visit) => visit.on)).toEqual(['2026-10-05', '2026-10-06'])
+    // A job has all of the second day.
+    expect(
+      businessVisitsOf([shift, work(['2026-10-06', '00:00'], ['2026-10-06', '06:00'])]).map(
+        (visit) => visit.on,
+      ),
+    ).toEqual(['2026-10-05'])
+  })
 })
 
 describe('a month with a great many entries', () => {

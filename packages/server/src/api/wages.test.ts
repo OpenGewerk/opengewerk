@@ -679,6 +679,75 @@ describe('a holiday', () => {
     },
   )
 
+  it('keep the three months at the business of a month that went out, with the place of work it had', async () => {
+    await call('put', `/payroll/people/${jonas}`, 204, { businessIsFirstWorkplace: false })
+
+    for (let week = 0; week < 14; week += 1) {
+      for (const offset of [0, 1, 2]) {
+        const on = new Date(Date.UTC(2026, 0, 5 + week * 7 + offset)).toISOString().slice(0, 10)
+
+        await recorded('jonas', `${on} 07:00`, `${on} 17:00`, { jobId: null })
+      }
+    }
+
+    await recorded('jonas', '2026-04-10 07:00', '2026-04-10 16:30', { jobId: null })
+    await call('put', `/payroll/people/${jonas}`, 204, { businessIsFirstWorkplace: true })
+
+    // April went out while it was not: its line says so, whatever holds now.
+    const client = await admin.connect()
+
+    try {
+      await client.query('begin')
+      await client.query('set local session_replication_role = replica')
+      await client.query(
+        `insert into payroll_lines (tenant_id, export_id, person_id, for_month, kind, count, salaried, business_is_first_workplace)
+         values ($1, $2, $3, '2026-04-01', 'person', 1, false, false)`,
+        [north.id, newId(), jonas],
+      )
+      await client.query('commit')
+    } finally {
+      // Without effect once it is committed.
+      await client.query('rollback')
+      client.release()
+    }
+
+    const april = (await month('2026-04')).person
+
+    expect(april).toMatchObject({ businessIsFirstWorkplace: false })
+    expect((april?.daysAway ?? []).some((each) => each.on === '2026-04-10')).toBe(false)
+  })
+
+  // Nothing limits how many somebody records, and every later month reads them all. Asked by
+  // what overlaps what, this many took the better part of a minute.
+  it('are counted in time by the number of the entries, not by its square', async () => {
+    await call('put', `/payroll/people/${jonas}`, 204, { businessIsFirstWorkplace: false })
+
+    const client = await admin.connect()
+
+    // Past the log, which takes entries one by one.
+    try {
+      await client.query('begin')
+      await client.query('set local session_replication_role = replica')
+      await client.query(
+        `insert into time_entries (tenant_id, user_id, kind, chain_year, started_at, ended_at)
+         select $1, 'jonas', k::time_entry_kind, 2026, '2026-01-05 07:00+01'::timestamptz + n * interval '1 second',
+                '2026-01-05 17:00+01'::timestamptz
+           from generate_series(1, 8000) n, unnest(array['work', 'travel']) k`,
+        [north.id],
+      )
+      await client.query('commit')
+    } finally {
+      // Without effect once it is committed.
+      await client.query('rollback')
+      client.release()
+    }
+
+    const began = Date.now()
+
+    await month('2026-04')
+    expect(Date.now() - began).toBeLessThan(10_000)
+  }, 90_000)
+
   it('name the allowance for a day at the business alone, until its three months are over', async () => {
     await call('put', `/payroll/people/${jonas}`, 204, { businessIsFirstWorkplace: false })
     await set('wage.away_day_cents', 2_500)

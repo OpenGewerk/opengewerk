@@ -3,7 +3,7 @@ import {
   type AwayDay,
   awayDaysOf,
   berlinDay,
-  businessPlace,
+  businessVisitsOf,
   countedOnce,
   effectiveEntries,
   type HolidaySetting,
@@ -22,7 +22,7 @@ import {
 } from '@opengewerk/domain'
 import { siteFederalState } from '@opengewerk/domain/state-duty'
 import { isUuid, type TenantTransaction } from '@opengewerk/platform-server'
-import { and, asc, eq, gte, inArray, isNotNull, isNull, lt, sql } from 'drizzle-orm'
+import { and, asc, eq, gte, inArray, isNotNull, isNull, lt, ne, or, sql } from 'drizzle-orm'
 
 import { holidaySettingOf, feastsOf } from '../absences/absences.js'
 import { parameterHistory } from '../database/parameters.js'
@@ -159,12 +159,11 @@ async function visitsOf(
     abroad: boolean
     until: number
   }>(sql`
-    select t.user_id, coalesce(j.site_id::text, ${businessPlace}) as site_id, d."on" as "on",
-           coalesce(s.country <> 'DE', false) as abroad,
+    select t.user_id, j.site_id, d."on" as "on", s.country <> 'DE' as abroad,
            extract(epoch from max(coalesce(t.ended_at, t.started_at)))::float8 as until
       from time_entries t
-      left join jobs j on j.tenant_id = t.tenant_id and j.id = t.job_id
-      left join sites s on s.tenant_id = j.tenant_id and s.id = j.site_id
+      join jobs j on j.tenant_id = t.tenant_id and j.id = t.job_id
+      join sites s on s.tenant_id = j.tenant_id and s.id = j.site_id
       -- Every day somebody worked there, a shift past midnight on both of its
       -- days: the three days in a week count the days of work at the place.
       cross join lateral (
@@ -179,30 +178,11 @@ async function visitsOf(
        userIds.map((id) => sql`${id}`),
        sql`, `,
      )})
-       and (j.site_id is not null or (t.job_id is null and t.kind = 'work')) and not t.withdrawn and t.deleted_at is null and t.kind <> 'break'
+       and j.site_id is not null and not t.withdrawn and t.deleted_at is null and t.kind <> 'break'
        -- To the end of the week the month ends in: its days there count together.
        and t.started_at < ${until}::date + 8
        and not exists (select 1 from time_entries c
                         where c.tenant_id = t.tenant_id and c.corrects_entry_id = t.id)
-       -- At the business only where time is left there on that day: what overlaps
-       -- it and has begun later takes that time away, as in countedOnce.
-       and (t.job_id is not null or t.ended_at is null or not (
-         tstzmultirange(tstzrange(t.started_at, t.ended_at) * tstzrange(
-           d."on"::date::timestamp at time zone 'Europe/Berlin',
-           (d."on"::date + 1)::timestamp at time zone 'Europe/Berlin'
-         )) <@ coalesce((
-           select range_agg(tstzrange(o.started_at, o.ended_at))
-             from time_entries o
-            where o.tenant_id = t.tenant_id and o.user_id = t.user_id
-              and o.started_at >= t.started_at and o.started_at < t.ended_at
-              and (o.started_at, -extract(epoch from o.ended_at), o.id::text)
-                > (t.started_at, -extract(epoch from t.ended_at), t.id::text)
-              and (o.job_id is not null or o.kind <> 'work') and o.kind <> 'break'
-              and not o.withdrawn and o.deleted_at is null
-              and not exists (select 1 from time_entries c
-                               where c.tenant_id = o.tenant_id and c.corrects_entry_id = o.id)
-         ), '{}'::tstzmultirange)
-       ))
      group by t.user_id, j.site_id, d."on", s.country`)
 
   for (const row of rows) {
@@ -210,6 +190,70 @@ async function visitsOf(
 
     visits.push({ siteId: row.site_id, on: row.on, abroad: row.abroad, until: row.until })
     found.set(row.user_id, visits)
+  }
+
+  for (const [userId, entries] of await entriesWithoutFirstWorkplace(tx, userIds, until)) {
+    found.set(userId, [...(found.get(userId) ?? []), ...businessVisitsOf(entries)])
+  }
+
+  return found
+}
+
+/**
+ * The entries that count of those of these accounts whose first place of work
+ * is not the business, now or in a month that went out: only they need the
+ * days there. Read as they are and counted in `domain`, with the same rule as
+ * the month itself, instead of asking the database for what overlaps what: that
+ * grew with the square of the entries.
+ */
+async function entriesWithoutFirstWorkplace(
+  tx: TenantTransaction,
+  userIds: readonly string[],
+  until: IsoDate,
+) {
+  const found = new Map<string, Parameters<typeof businessVisitsOf>[0][number][]>()
+
+  for (const { userId, ...entry } of await tx
+    .select({
+      userId: timeEntries.userId,
+      id: timeEntries.id,
+      kind: timeEntries.kind,
+      jobId: timeEntries.jobId,
+      startedAt: timeEntries.startedAt,
+      endedAt: timeEntries.endedAt,
+    })
+    .from(timeEntries)
+    .where(
+      and(
+        inArray(
+          timeEntries.userId,
+          tx
+            .select({ userId: sql<string>`${people.userId}` })
+            .from(people)
+            .leftJoin(payrollPeople, eq(payrollPeople.personId, people.id))
+            .where(
+              and(
+                inArray(people.userId, [...userIds]),
+                or(
+                  eq(payrollPeople.businessIsFirstWorkplace, false),
+                  sql`exists (select 1 from payroll_lines l where l.tenant_id = ${people.tenantId}
+                                 and l.person_id = ${people.id} and not l.business_is_first_workplace)`,
+                ),
+              ),
+            ),
+        ),
+        ne(timeEntries.kind, 'break'),
+        eq(timeEntries.withdrawn, false),
+        isNull(timeEntries.deletedAt),
+        lt(timeEntries.startedAt, sql`${until}::date + 8`),
+        sql`not exists (select 1 from time_entries c
+                         where c.tenant_id = ${timeEntries.tenantId} and c.corrects_entry_id = ${timeEntries.id})`,
+      ),
+    )) {
+    const own = found.get(userId) ?? []
+
+    own.push(entry)
+    found.set(userId, own)
   }
 
   return found

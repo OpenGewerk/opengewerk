@@ -557,6 +557,32 @@ export interface SiteVisit {
   readonly until?: number
 }
 
+/**
+ * The days somebody was at the business, each with when the last of its time
+ * there ended: only where time of work without a job is left once every moment
+ * counts once (`countedOnce`), so that an hour at the business written down
+ * beneath a whole day at a site makes none.
+ *
+ * Expects the entries that count (`effectiveEntries`).
+ */
+export function businessVisitsOf(
+  entries: readonly Pick<WageEntry, 'id' | 'kind' | 'jobId' | 'startedAt' | 'endedAt'>[],
+): SiteVisit[] {
+  const until = new Map<IsoDate, number>()
+
+  for (const piece of countedOnce(entries)) {
+    if (piece.entry.jobId !== null || piece.entry.kind !== 'work') {
+      continue
+    }
+
+    for (const on of daysOf(piece)) {
+      until.set(on, Math.max(until.get(on) ?? 0, piece.end / 1000))
+    }
+  }
+
+  return [...until].map(([on, last]) => ({ siteId: businessPlace, on, until: last }))
+}
+
 /** The day after so many months that begin with a day: the 1st of the next where the last one is too short for it. */
 function addMonths(on: IsoDate, months: number): IsoDate {
   const [year = 0, month = 1, day = 1] = on.split('-').map(Number)
