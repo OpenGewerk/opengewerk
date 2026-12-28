@@ -155,9 +155,22 @@ export function HolidaysScreen() {
             />
           </div>
           {data === undefined ? (
-            <SettingsText muted>
-              {view.isError ? sentenceOf(view.error) : 'Wird geladen.'}
-            </SettingsText>
+            <>
+              <SettingsText muted>
+                {view.isError ? sentenceOf(view.error) : 'Wird geladen.'}
+              </SettingsText>
+              {view.isError ? (
+                <div>
+                  <Button
+                    size="small"
+                    disabled={view.isFetching}
+                    onClick={() => void view.refetch()}
+                  >
+                    Noch einmal laden
+                  </Button>
+                </div>
+              ) : null}
+            </>
           ) : shown === null ? (
             <SettingsText muted>
               Ohne Bundesland zählt OpenGewerk keine Feiertage, und jeder Werktag der Arbeitszeit

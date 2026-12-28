@@ -1452,7 +1452,7 @@ describe('the holidays', () => {
     expect(screen.queryByText(/^Gespeichert/)).toBeNull()
     holding = null
     says('GET', path, holidays('DE-HE', []))
-    await act(() => queries.invalidateQueries())
+    await userEvent.click(screen.getByRole('button', { name: 'Noch einmal laden' }))
     await waitFor(() => {
       expect(state().value).toBe('DE-HE')
     })
