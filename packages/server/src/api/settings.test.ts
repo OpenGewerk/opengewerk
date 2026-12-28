@@ -409,7 +409,9 @@ describe('a setting a business makes', () => {
     const waiting = (count: number) =>
       vi.waitFor(async () => {
         const { rowCount } = await admin.query(
-          "select 1 from pg_locks where locktype = 'advisory' and not granted",
+          `select 1 from pg_locks
+            where locktype = 'advisory' and not granted
+              and database = (select oid from pg_database where datname = current_database())`,
         )
 
         expect(rowCount).toBe(count)

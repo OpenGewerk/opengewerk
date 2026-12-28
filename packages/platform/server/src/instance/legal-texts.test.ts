@@ -110,6 +110,14 @@ describe('the legal texts for anybody', () => {
   })
 })
 
+describe('the legal texts on their screen', () => {
+  it('are there before the log knows a change of either', async () => {
+    const none = { text: null, changedAt: null, changedBy: null }
+
+    expect(await forTheirScreen()).toEqual({ imprint: none, privacy: none })
+  })
+})
+
 describe('who keeps the legal texts', () => {
   it('is nobody who is not signed in, and nobody who leads a tenant and does not run the instance', async () => {
     await get('/instance/legal-texts').expect(401)

@@ -86,6 +86,12 @@ export function useFollowingDraft<Draft extends object>(
   }))
   const { draft, base, own, sent, waited, back } = state
   const moved = text(state.read) !== text(stands)
+  const untouched = (field: keyof Draft) => text(draft[field]) === text(base[field])
+  const setBack = (Object.keys({ ...draft, ...sent }) as (keyof Draft)[]).filter(
+    (field) =>
+      back.includes(field) ||
+      (sent !== null && untouched(field) && text(draft[field]) !== text(sent[field])),
+  )
 
   if (sending) {
     if (sent === null || (moved && !waited)) {
@@ -93,33 +99,20 @@ export function useFollowingDraft<Draft extends object>(
     }
   } else if (moved || waited) {
     setState({
-      draft: followed(
-        draft,
-        stands,
-        (field) =>
-          text(draft[field]) === text(base[field]) &&
-          !back.includes(field) &&
-          (sent === null || text(draft[field]) === text(sent[field])),
-      ),
+      draft: followed(draft, stands, (field) => untouched(field) && !setBack.includes(field)),
       read: stands,
       base: stands,
       own: own && text(base) === text(stands),
       sent: null,
       waited: false,
-      back: [],
+      // Where this still says what stood there, the next one may not: the save may
+      // have come through all the same.
+      back: setBack.filter(
+        (field) => untouched(field) && text(draft[field]) === text(stands[field]),
+      ),
     })
   } else if (sent !== null) {
-    setState({
-      ...state,
-      sent: null,
-      back: [
-        ...back,
-        ...(Object.keys({ ...draft, ...sent }) as (keyof Draft)[]).filter(
-          (field) =>
-            text(draft[field]) === text(base[field]) && text(draft[field]) !== text(sent[field]),
-        ),
-      ],
-    })
+    setState({ ...state, sent: null, back: setBack })
   }
 
   return [

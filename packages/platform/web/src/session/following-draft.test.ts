@@ -211,6 +211,47 @@ describe('a draft over a record that is read again', () => {
     expect(form.draft().name).toBe('West')
   })
 
+  it('keeps what was set back during a save that failed, also where another field is read first', () => {
+    const form = opened(before)
+
+    form.type({ name: 'Süd' })
+    form.readAgain(before, true)
+    form.type({ name: 'Nord' })
+    // Read before the save, which then came through, and its answer was lost.
+    form.readAgain({ name: 'Nord', sponsor: 'Land' }, true)
+    form.readAgain({ name: 'Nord', sponsor: 'Land' })
+    expect(form.draft()).toEqual({ name: 'Nord', sponsor: 'Land' })
+    form.readAgain({ name: 'Nord', sponsor: 'Kreis' })
+    form.readAgain({ name: 'Süd', sponsor: 'Bund' })
+    expect(form.draft()).toEqual({ name: 'Nord', sponsor: 'Bund' })
+  })
+
+  it('follows what was set back once somebody types what stands there by now', () => {
+    const form = opened(before)
+
+    form.type({ name: 'Süd' })
+    form.readAgain(before, true)
+    form.type({ name: 'Nord' })
+    form.readAgain(before)
+    form.readAgain({ name: 'Süd', sponsor: 'Bund' })
+    form.type({ name: 'Süd' })
+    form.readAgain({ name: 'Ost', sponsor: 'Bund' })
+    expect(form.draft().name).toBe('Ost')
+  })
+
+  it('follows what was typed over once set back, where a colleague has set just that', () => {
+    const form = opened(before)
+
+    form.type({ name: 'Süd' })
+    form.readAgain(before, true)
+    form.type({ name: 'Nord' })
+    form.readAgain(before)
+    form.type({ name: 'West' })
+    form.readAgain({ name: 'West', sponsor: 'Bund' })
+    form.readAgain({ name: 'Ost', sponsor: 'Bund' })
+    expect(form.draft().name).toBe('Ost')
+  })
+
   it('follows what was set back during a save that failed, once another save has kept it', () => {
     const form = opened(before)
 
