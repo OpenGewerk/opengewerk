@@ -893,6 +893,24 @@ describe('a guarantee of durability of the producer (#433)', () => {
     })
   })
 
+  /** The server takes all three or none (#1417). */
+  it('goes out whole where only its model is another', async () => {
+    signedInAs('office')
+    serverSays('GET', /^\/articles\/a-1$/, wallbox)
+    serverSays('PATCH', /^\/articles\/a-1$/, { id: 'a-1' })
+    await mount('/artikel/a-1/bearbeiten')
+
+    await userEvent.type(await screen.findByLabelText('Modellkennung'), ' 2')
+    await userEvent.click(screen.getByRole('button', { name: 'Speichern' }))
+    await waitFor(() => {
+      expect(calls.find((call) => call.method === 'PATCH')?.body).toEqual({
+        durabilityHalfYears: 10,
+        durabilityProducer: 'Voltaro',
+        durabilityModel: 'WB-11 Pro 2',
+      })
+    })
+  })
+
   it('is refused before anything is sent: half a field, or years that are no half years', async () => {
     signedInAs('office')
     serverSays('GET', /^\/articles\/a-1$/, cable)

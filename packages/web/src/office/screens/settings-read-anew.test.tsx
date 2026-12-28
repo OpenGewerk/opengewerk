@@ -636,6 +636,40 @@ describe.each([
     expect(document.activeElement).toBe(button())
   })
 
+  it('gives no focus back to who has clicked past the form meanwhile (#1422)', async () => {
+    const answer = Array.isArray(form.ours) ? form.ours[0] : form.ours
+    const release = await sentWhileOthersSave(answer, 200)
+
+    await userEvent.click(document.body)
+    act(() => {
+      if (document.activeElement instanceof HTMLElement) {
+        document.activeElement.blur()
+      }
+    })
+    says('GET', form.path, form.ours)
+    release()
+    await waitFor(() => {
+      expect(held(box())).toBe(false)
+    })
+    expect(document.activeElement).toBe(document.body)
+
+    // That was then: the next save by the keyboard has it back.
+    says(method, written, answer)
+    await userEvent.clear(box())
+    await userEvent.type(box(), form.shown)
+    act(() => {
+      screen.getByRole('button', { name: form.button }).focus()
+    })
+    says('GET', form.path, form.theirs)
+    await userEvent.keyboard('{Enter}')
+    await waitFor(() => {
+      expect([box().value, held(box())]).toEqual([form.shown, false])
+    })
+    await waitFor(() => {
+      expect(document.activeElement).toBe(screen.getByRole('button', { name: form.button }))
+    })
+  })
+
   it('leaves the focus with who went somewhere else meanwhile (#1422)', async () => {
     const answer = Array.isArray(form.ours) ? form.ours[0] : form.ours
     const release = await sentWhileOthersSave(answer, 200)
@@ -1725,4 +1759,24 @@ describe.each([
       expect(word()).toBeNull()
     })
   })
+})
+
+/** The number has the year in it, and is another one from the first of January on (#1417). */
+it('names no next number that is gone with the old year', async () => {
+  says('GET', '/settings/number-ranges', [invoices])
+  says('PUT', '/settings/number-ranges/invoice', {
+    ...invoices,
+    nextValue: 20,
+    next: 'RE-2026-0020',
+  })
+
+  const person = open(NumberRangesScreen)
+
+  await types(person, 'Nächste Nummer der Rechnungen', '20')
+  says('GET', '/settings/number-ranges', [{ ...invoices, nextValue: 20, next: 'RE-2027-0020' }])
+  await presses(person, null, 'Rechnungen speichern')
+  await waitFor(() => {
+    expect([written(), queries.isFetching(), queries.isMutating()]).toEqual([1, 0, 0])
+  })
+  expect(screen.queryByText(/^Gespeichert/)).toBeNull()
 })

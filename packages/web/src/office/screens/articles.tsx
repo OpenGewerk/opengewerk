@@ -2,6 +2,7 @@ import {
   articleProblems,
   articleUnitProblem,
   basisPointsFrom,
+  durabilityFields,
   durabilityYears,
   gramsFrom,
   halfYearsOf,
@@ -2001,7 +2002,15 @@ function ArticleFormScreen({ article }: { readonly article: ArticleView | null }
       const changed = changedSince(opened, fields)
 
       if (changed !== null) {
-        await updateArticle(opened.id, changed)
+        const { durabilityHalfYears, durabilityProducer, durabilityModel } = fields
+
+        await updateArticle(opened.id, {
+          ...changed,
+          // A guarantee is all three or none: one of them alone the server refuses.
+          ...(durabilityFields.some((field) => field in changed)
+            ? { durabilityHalfYears, durabilityProducer, durabilityModel }
+            : {}),
+        })
       }
 
       return opened.id

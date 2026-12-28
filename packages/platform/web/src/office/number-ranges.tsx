@@ -307,7 +307,12 @@ function NumberRangeForm<Key extends string>({
         .getQueryData<readonly NumberRangeView<Key>[]>(rangesKey)
         ?.find(({ key }) => key === range.key)
 
-      onRead(now?.pattern === saved.pattern && now.nextValue === saved.nextValue)
+      // The number itself as well: with a new year in it, it is another one.
+      onRead(
+        now?.pattern === saved.pattern &&
+          now.nextValue === saved.nextValue &&
+          now.next === saved.next,
+      )
     },
     onError: (error) => {
       onSaid({ tone: 'alert', text: saidWhy(error, 'Der Nummernkreis ließ sich nicht speichern.') })

@@ -1,4 +1,4 @@
-import { useLayoutEffect, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 
 import { giveBack, wayTo } from '../components/focus.js'
 
@@ -97,7 +97,7 @@ export function useSaidOf<Said>(
  *
  * Drawn anew, the form lets go of the focus, and whoever goes by the keyboard
  * would start at the top of the page: it goes back to where it was at the save,
- * unless somebody went anywhere else meanwhile.
+ * unless somebody went anywhere else meanwhile, also by a click on what takes no focus.
  */
 export function useStill<Read>(
   now: Read,
@@ -112,6 +112,8 @@ export function useStill<Read>(
     readonly back: (() => HTMLElement | null) | null
   }>({ now, rounds, saving, back: null })
   const { back } = shown
+  // What was clicked or got the focus since the save began.
+  const went = useRef<Node | null>(null)
 
   if (saving && !shown.saving) {
     const from = document.activeElement
@@ -125,10 +127,31 @@ export function useStill<Read>(
     setShown({ now, rounds, saving, back })
   }
 
+  useEffect(() => {
+    if (!saving) {
+      return
+    }
+
+    const goes = (event: Event) => {
+      went.current = event.target instanceof Node ? event.target : null
+    }
+
+    went.current = null
+    document.addEventListener('click', goes)
+    document.addEventListener('focusin', goes)
+
+    return () => {
+      document.removeEventListener('click', goes)
+      document.removeEventListener('focusin', goes)
+    }
+  }, [saving])
+
   useLayoutEffect(() => {
     const at = document.activeElement
+    // Not where that is gone with the form, as the question for the password is.
+    const left = went.current?.isConnected === true
 
-    if (!saving && back !== null && (at === null || at === document.body)) {
+    if (!saving && back !== null && !left && (at === null || at === document.body)) {
       return giveBack(back)
     }
   }, [saving, back])
