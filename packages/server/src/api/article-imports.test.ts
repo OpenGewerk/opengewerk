@@ -26,7 +26,7 @@ import { deliveryTooLarge, largestUnpackedBytes } from '@opengewerk/platform-ser
 import { ApiModule } from './api.module.js'
 import { ArticleImportsController } from './article-imports.controller.js'
 import { as, testIdentities as identities } from './test-identity.js'
-import { holdQuery, waitingFor } from './test-hold.js'
+import { holdQuery, waitingFor, waitingForProcess } from './test-hold.js'
 
 /**
  * Imports from DATANORM through the routes (#297): the preview that writes
@@ -2370,73 +2370,140 @@ describe('a large delivery', () => {
           sellingPrices: new Map(),
         }),
       ),
-    ).rejects.toThrow('Während der Übernahme ist die Nummer viele-0 bei diesem Lieferanten')
+    ).rejects.toThrow('Während der Übernahme hat jemand den Artikel mit der Nummer viele-0')
   })
 
-  it('writes no price to an article that somebody gives another number meanwhile (#1372)', async () => {
+  it.each([
+    ['the main supplier of an article is taken from it', '7800001'],
+    ['the main supplier of an article is deleted', '7800002'],
+    ['an article is deleted', '7800003'],
+  ] as const)('is taken over while %s, which waits for it (#1372)', async (what, number) => {
     const article = (
       await send(
         'post',
         '/articles',
-        { number: 'ems-4', designation: 'Mantelleitung', unit: 'metre' },
+        { number: `leine-${number}`, designation: 'Mantelleitung', unit: 'metre' },
         201,
       )
+    ).id
+    const wholesaler = (await send('post', '/suppliers', { name: `Großhandel ${number}` }, 201)).id
+    // The first supplier is the main one; the import's takes its place when it goes.
+    const main = (
+      await send('post', `/articles/${article}/suppliers`, { supplierId: wholesaler }, 201)
     ).id
     const link = (
       await send(
         'post',
         `/articles/${article}/suppliers`,
-        { supplierId: hansa, supplierNumber: '7700001' },
+        { supplierId: hansa, supplierNumber: number },
         201,
       )
     ).id
     const prices = await preview([
-      { name: 'DATPREIS.001', bytes: cp850([header('011026'), 'P;A;7700001;1;99500;0;;;;;;']) },
+      { name: 'DATPREIS.001', bytes: cp850([header('011026'), `P;A;${number};1;99500;0;;;;;;`]) },
     ])
+    const path = {
+      'the main supplier of an article is taken from it': `/articles/${article}/suppliers/${main}`,
+      'the main supplier of an article is deleted': `/suppliers/${wholesaler}`,
+      'an article is deleted': `/articles/${article}`,
+    }[what]
 
-    expect(prices.summary).toMatchObject({ articles: 1, updated: 1 })
-    await admin.query(
-      `insert into list_prices (tenant_id, supplier_article_id, valid_from, unit_price_cents)
-         values ($1, $2, $3, 900)`,
-      [north.id, link, prices.validFrom],
+    // All is written, and the entry in the change log is what is left.
+    const last = holdQuery(
+      (text, values) => text.startsWith('update "article_imports"') && values.includes('applied'),
     )
+    const taking = takeOver(prices.id)
 
-    const editing = await admin.connect()
+    await last.reached
 
-    try {
-      // Not committed yet when the takeover reads the link, which has its old
-      // number for it, and has to wait for what comes of it before it writes.
-      // Without the change log, at which the start of the takeover would wait.
-      await editing.query('begin')
-      await editing.query('set local session_replication_role = replica')
-      await editing.query(
-        `update supplier_articles set supplier_number = '7700002' where id = $1`,
-        [link],
+    const removing = http()
+      .delete(path)
+      .set('x-test-identity', office)
+      .then((answer) => answer.status)
+
+    await waitingForProcess(admin, last.holder(), removing)
+    last.release()
+
+    expect(await taking).toMatchObject({ status: 'applied', problem: null })
+    expect(await removing).toBe(200)
+    expect(
+      await count('select count(*) from supplier_articles where article_id = $1 and main', [
+        article,
+      ]),
+    ).toBe(what === 'an article is deleted' ? 0 : 1)
+    expect(
+      await count('select count(*) from list_prices where supplier_article_id = $1', [link]),
+    ).toBe(what === 'an article is deleted' ? 0 : 1)
+  })
+
+  it.each([
+    ['gives another number', '7700001', `supplier_number = '7700002'`],
+    ['takes the main supplier from', '7700003', 'main = false'],
+  ])(
+    'writes no price to an article that somebody %s meanwhile (#1372)',
+    async (_, number, change) => {
+      const article = (
+        await send(
+          'post',
+          '/articles',
+          { number: `ems-${number}`, designation: 'Mantelleitung', unit: 'metre' },
+          201,
+        )
+      ).id
+      const link = (
+        await send(
+          'post',
+          `/articles/${article}/suppliers`,
+          { supplierId: hansa, supplierNumber: number },
+          201,
+        )
+      ).id
+      const prices = await preview([
+        { name: 'DATPREIS.001', bytes: cp850([header('011026'), `P;A;${number};1;99500;0;;;;;;`]) },
+      ])
+
+      expect(prices.summary).toMatchObject({ articles: 1, updated: 1 })
+      await admin.query(
+        `insert into list_prices (tenant_id, supplier_article_id, valid_from, unit_price_cents)
+         values ($1, $2, $3, 900)`,
+        [north.id, link, prices.validFrom],
       )
 
-      const taking = takeOver(prices.id)
+      const editing = await admin.connect()
 
-      await waitingFor(admin, editing, taking)
-      await editing.query('commit')
+      try {
+        // Not committed yet when the takeover reads the link, which is as it was
+        // for it, and has to wait for what comes of it before it writes.
+        // Without the change log, at which the start of the takeover would wait.
+        await editing.query('begin')
+        await editing.query('set local session_replication_role = replica')
+        await editing.query(`update supplier_articles set ${change} where id = $1`, [link])
 
-      expect(await taking).toMatchObject({
-        status: 'failed',
-        problem:
-          'Während der Übernahme ist die Nummer 7700001 bei diesem Lieferanten geändert oder ' +
-          'entfernt worden. Übernommen wurde nichts; wird der Import neu eingelesen, gilt der neue Stand.',
-      })
-    } finally {
-      await editing.query('rollback').catch(() => undefined)
-      editing.release()
-    }
+        const taking = takeOver(prices.id)
 
-    expect(
-      await count(
-        'select unit_price_cents as count from list_prices where supplier_article_id = $1',
-        [link],
-      ),
-    ).toBe(900)
-  })
+        await waitingFor(admin, editing, taking)
+        await editing.query('commit')
+
+        expect(await taking).toMatchObject({
+          status: 'failed',
+          problem:
+            `Während der Übernahme hat jemand den Artikel mit der Nummer ${number} bei diesem ` +
+            'Lieferanten geändert oder entfernt. Übernommen wurde nichts; wird der Import neu ' +
+            'eingelesen, gilt der neue Stand.',
+        })
+      } finally {
+        await editing.query('rollback').catch(() => undefined)
+        editing.release()
+      }
+
+      expect(
+        await count(
+          'select unit_price_cents as count from list_prices where supplier_article_id = $1',
+          [link],
+        ),
+      ).toBe(900)
+    },
+  )
 
   it('sees a metal that somebody turns from a table into a base and a weight meanwhile (#1372)', async () => {
     const { wholesaler, link } = await cableWithTable('ems-1')

@@ -609,9 +609,11 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   3,5 Sekunden und mit 100.000 nach 8,4 Sekunden da. Warum: Die Datenbank hatte die gerade geschriebenen Zeilen noch
   nicht gezählt und ging für jeden Artikel alle Metalle von vorn durch, sodass die Vorschau schon bei 20.000 Artikeln
   nach zwei Minuten mit „Die Dateien ließen sich nicht lesen.“ endete.
-- Ändert jemand die Nummer eines Artikels beim Lieferanten, während ein Import sie gerade übernimmt, bricht der Import
-  mit einem Satz dazu ab und übernimmt nichts (#1372). Warum: Er hätte einen Preis sonst an einen Artikel schreiben
-  können, der diese Nummer nicht mehr hat.
+- Ändert jemand die Nummer oder den Hauptlieferanten eines Artikels, während ein Import ihn gerade übernimmt, bricht der
+  Import mit einem Satz dazu ab und übernimmt nichts (#1372). Warum: Er hätte einen Preis sonst an einen Artikel
+  schreiben können, der diese Nummer nicht mehr hat.
+- Wer einen Artikel, einen Lieferanten oder den Lieferanten eines Artikels löscht, während ein Import an diesen Artikel
+  schreibt, wartet auf den Import (#1372). Warum: Beide konnten aufeinander warten, und dann brach der ganze Import ab.
 - Berichte gehören zum Mandanten der Seite, von der sie geöffnet werden (#1350). Wechselte jemand in einem anderen Tab
   den Mandanten und drückte danach auf der noch offenen Seite auf „Als PDF“, kam ohne Hinweis der Bericht aus dem
   anderen. Der Browser lädt einen Link selbst, und dabei fehlte, für welchen Mandanten die Seite steht. Jetzt steht er

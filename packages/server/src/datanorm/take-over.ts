@@ -94,7 +94,8 @@ export function rowsOf(plan: ImportPlan): number {
  * where one of them no longer has the number the files name (#1372). The plan
  * knows them by that number and writes by their ids: a price for a number
  * would otherwise go to a link that somebody gave another one after it was
- * read, and take the place of the price of that day.
+ * read, and take the place of the price of that day. The same where it became
+ * the main one or no longer is, which decides whether a selling price follows.
  */
 export async function holdLinks(
   tx: TenantTransaction,
@@ -120,18 +121,22 @@ export async function holdLinks(
   // have passed over before it waited. The ids go as one parameter: a
   // catalogue changes more links than a statement takes parameters.
   const held = await tx.execute(sql`
-    select id, supplier_number from supplier_articles
+    select id, supplier_number, main from supplier_articles
      where id = any(${sql.param(touched.map((link) => link.id))}::uuid[])
      order by id
        for share`)
-  const numbers = new Map(held.rows.map((row) => [row['id'], row['supplier_number']]))
-  const changed = touched.find((link) => numbers.get(link.id) !== link.supplierNumber)
+  const now = new Map(held.rows.map((row) => [row['id'], row]))
+  const changed = touched.find((link) => {
+    const row = now.get(link.id)
+
+    return row?.['supplier_number'] !== link.supplierNumber || row['main'] !== link.main
+  })
 
   if (changed) {
     throw new ImportRefused(
-      `Während der Übernahme ist die Nummer ${changed.supplierNumber} bei diesem Lieferanten ` +
-        'geändert oder entfernt worden. Übernommen wurde nichts; wird der Import neu eingelesen, ' +
-        'gilt der neue Stand.',
+      `Während der Übernahme hat jemand den Artikel mit der Nummer ${changed.supplierNumber} bei ` +
+        'diesem Lieferanten geändert oder entfernt. Übernommen wurde nichts; wird der Import neu ' +
+        'eingelesen, gilt der neue Stand.',
     )
   }
 }
