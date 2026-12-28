@@ -599,6 +599,16 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 - Ein Notdienstzuschlag gilt ab dem Tag, an dem er gespeichert wird (#1378). Blieb die Seite über Mitternacht offen, galt
   er rückwirkend ab dem Tag davor, und zu sehen war das erst in der Meldung nach dem Speichern. Dasselbe gilt jetzt für
   Zahlungsziel, Aufschlag, Metallzuschlag, den Versand per E-Mail und die Erklärung zur Übergangsfrist.
+- „Gespeichert“ verschwindet, sobald etwas anderes gilt (#1417). Änderte jemand anderes den Wert später, stand der neue
+  Wert neben der alten Meldung, als hätte man ihn selbst gespeichert. Das betraf die Mails an Kunden, Metallzuschlag und
+  Lohnzuschläge, die Erklärungen in den Steuern, Kontenrahmen, Lohnprogramm und Personalnummern, das Metall am Artikel,
+  die Nummernkreise und den Bereich der Instanz. Bei den Nummernkreisen nannte der Satz unter Umständen eine nächste
+  Nummer, die schon vergeben war. Einstellungen und Maßnahmen der Instanz und das Metall am Artikel übernehmen jetzt
+  auch, was jemand anderes gespeichert hat, solange im Feld niemand tippt. „Artikel bearbeiten“ schickt nur noch das
+  Geänderte und nimmt damit nichts mehr zurück, was inzwischen jemand berichtigt hat. Lässt sich ein geöffneter Artikel
+  einmal nicht neu laden, bleibt er stehen und heißt nicht mehr „Nicht gefunden“.
+- Nach dem Speichern bleibt der Fokus, wo er war (#1422). Briefkopf, Mahnstufen, Mahnung, Nummernkreise und die beiden
+  Seiten für den Mailserver ließen ihn los, und wer mit der Tastatur arbeitet, fing wieder oben auf der Seite an.
 - Ein DATANORM-Import übernimmt keine Metallangaben mehr, wenn der Betrieb den Artikel in einer anderen Einheit zählt
   als der Großhändler (#1371). Das Kupfer eines Rings stand sonst am Artikel in Metern, und eine Position rechnete
   den Zuschlag eines Rings auf jeden Meter. Die Vorschau sagt, dass Preise und Metallangaben bleiben, wie sie sind.

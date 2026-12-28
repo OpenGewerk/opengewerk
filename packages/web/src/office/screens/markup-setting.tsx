@@ -25,6 +25,7 @@ import {
   readWhereChanged,
   setParameter,
 } from '../../session/parameters.js'
+import { useSettingSave } from './setting-save.js'
 import { History, proposedFrom } from './taxes.js'
 
 /** The setting this screen changes: the markup on material of the whole business (#463). */
@@ -239,35 +240,16 @@ function MetalSection({
   readonly periods: readonly ParameterPeriod[]
   readonly mayWrite: boolean
 }) {
-  const queries = useQueryClient()
-  const [trouble, setTrouble] = useState<string | null>(null)
-  const [saved, setSaved] = useState(false)
-
   const standing = latestPeriod(periods)
   const on = standing?.value === 1
   const from = proposedFrom(periods, useToday())
 
-  const isSaved = () => {
-    setTrouble(null)
-    setSaved(true)
-  }
-
-  const change = useMutation({
-    mutationFn: setParameter,
-    onSuccess: () => {
-      isSaved()
-
-      return readAnew(queries, ['parameters'])
-    },
-    onError: async (error, sent) => {
-      setSaved(false)
-      setTrouble(saidWhy(error, 'Die Einstellung ließ sich nicht speichern.'))
-
-      if (await readWhereChanged(queries, error, sent)) {
-        isSaved()
-      }
-    },
-  })
+  const {
+    save: change,
+    saved,
+    trouble,
+    unsay,
+  } = useSettingSave(periods, 'Die Einstellung ließ sich nicht speichern.')
 
   return (
     <Panel title="Metallzuschlag" roomy>
@@ -291,7 +273,7 @@ function MetalSection({
             <Button
               disabled={change.isPending}
               onClick={() => {
-                setSaved(false)
+                unsay()
                 change.mutate(
                   overSeen(periods, {
                     key: metalSetting,

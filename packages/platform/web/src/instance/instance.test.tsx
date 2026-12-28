@@ -625,6 +625,69 @@ describe('the settings of the instance', () => {
     })
   })
 
+  /** Read again, a field nobody typed in shows what somebody else has saved (opengewerk#1417). */
+  it('follow what somebody else saves, and keep what is typed', async () => {
+    server.answer('GET', '/instance/settings', settings)
+    server.answer('PUT', '/instance/settings', { ...settings, backupTime: '03:15' })
+    const { queries } = await area('/instanz/einstellungen')
+    const user = userEvent.setup()
+    const time = await screen.findByLabelText<HTMLInputElement>('Uhrzeit')
+    const hosts = screen.getByLabelText<HTMLTextAreaElement>('Freigegebene Mailserver')
+    const own = screen.getByRole<HTMLInputElement>('checkbox')
+    const before = own.checked
+
+    server.answer('GET', '/instance/settings', {
+      ...settings,
+      mailInternalHosts: ['anderer.intern.example'],
+    })
+    await queries.invalidateQueries({ queryKey: ['instance-settings'] })
+    await waitFor(() => {
+      expect(hosts.value).toBe('anderer.intern.example')
+    })
+
+    await user.clear(time)
+    await user.type(time, '03:15')
+    await user.click(
+      within(time.closest('form') as HTMLFormElement).getByRole('button', { name: 'Speichern' }),
+    )
+    expect(await screen.findByText('Gespeichert.')).toBeTruthy()
+    await user.type(hosts, '\nzweiter.intern.example')
+
+    const typed = hosts.value
+
+    server.answer('GET', '/instance/settings', {
+      ...settings,
+      backupTime: '04:00',
+      mailInternalHosts: ['dritter.intern.example'],
+      ownTenantsAllowed: !before,
+    })
+    await queries.invalidateQueries({ queryKey: ['instance-settings'] })
+    await waitFor(() => {
+      expect(time.value).toBe('04:00')
+    })
+    expect(screen.queryByText('Gespeichert.')).toBeNull()
+    expect(own.checked).toBe(!before)
+    expect(hosts.value).toBe(typed)
+  })
+
+  it('keep what is typed where reading them anew failed, held until it works', async () => {
+    server.answer('GET', '/instance/settings', settings)
+    const { queries } = await area('/instanz/einstellungen')
+    const user = userEvent.setup()
+    const hosts = await screen.findByLabelText<HTMLTextAreaElement>('Freigegebene Mailserver')
+
+    await user.type(hosts, '\nzweiter.intern.example')
+
+    const typed = hosts.value
+
+    server.answer('GET', '/instance/settings', {}, 503)
+    await queries.invalidateQueries({ queryKey: ['instance-settings'] })
+    expect(await screen.findByText(/ließ sich nicht laden/)).toBeTruthy()
+    expect(hosts.isConnected).toBe(true)
+    expect(hosts.value).toBe(typed)
+    expect(hosts.closest('fieldset[disabled]')).not.toBeNull()
+  })
+
   /** Whoever runs the instance is the one who can change the key (#1404). */
   it.each([
     { key: 'older', said: /ging an einen Schlüssel aus einer früheren Fassung/ },

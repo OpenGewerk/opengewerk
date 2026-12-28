@@ -58,6 +58,17 @@ export function overSeen(seen: readonly ParameterPeriod[], setting: ParameterSet
   }
 }
 
+/** Whether what was read last has each of these settings as it was sent, from that day on. */
+export function standsAsSent(queries: QueryClient, sent: readonly SeenSetting[]): boolean {
+  const read = queries.getQueryData<readonly ParameterPeriod[]>(['parameters']) ?? []
+
+  return sent.every(({ key, from, value, note }) => {
+    const now = latestPeriod(read.filter((period) => period.key === key))
+
+    return now?.validFrom === from && now.value === value && now.note === note
+  })
+}
+
 /**
  * Whether settings whose answer was lost were kept all the same: each of them stands
  * by now, from the day it was sent with. Asked once they are read anew. Said to have
@@ -68,16 +79,7 @@ export function keptAllTheSame(
   error: unknown,
   sent: readonly SeenSetting[],
 ): boolean {
-  const read = queries.getQueryData<readonly ParameterPeriod[]>(['parameters']) ?? []
-
-  return (
-    !isRefusedForGood(error) &&
-    sent.every(({ key, from, value, note }) => {
-      const now = latestPeriod(read.filter((period) => period.key === key))
-
-      return now?.validFrom === from && now.value === value && now.note === note
-    })
-  )
+  return !isRefusedForGood(error) && standsAsSent(queries, sent)
 }
 
 /**

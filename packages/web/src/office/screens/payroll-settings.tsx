@@ -11,7 +11,7 @@ import {
 } from '@opengewerk/domain'
 import { Button, Field, Panel, SelectField } from '@opengewerk/platform-web'
 import { AsRead, SettingsPage, SettingsText } from '@opengewerk/platform-web/office'
-import { readAnew } from '@opengewerk/platform-web/session'
+import { readAnew, useSaidOf } from '@opengewerk/platform-web/session'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Check } from 'lucide-react'
 import { type FormEvent, useState } from 'react'
@@ -51,6 +51,18 @@ const takenOver =
   (before: number | null | undefined, now: number | null | undefined) => (typed: string) =>
     numberOf(typed) === (before ?? null) ? shown(now) : typed
 
+const setupKey = [...payrollKey, 'setup'] as const
+
+/** Whether what was read is what was sent, whatever order the kinds of pay came in. */
+function sameSettings(read: PayrollSettings | null | undefined, sent: PayrollSettings): boolean {
+  return (
+    read?.program === sent.program &&
+    read.adviserNumber === sent.adviserNumber &&
+    read.clientNumber === sent.clientNumber &&
+    payrollKinds.every((kind) => read.wageTypes[kind] === sent.wageTypes[kind])
+  )
+}
+
 function Said({ problem, saved }: { readonly problem: string | null; readonly saved: boolean }) {
   return problem !== null ? (
     <p role="alert" className="m-0 text-[13px] font-semibold text-conflict">
@@ -75,7 +87,7 @@ function ProgramForm({ setup }: { readonly setup: PayrollSetup }) {
     Object.fromEntries(payrollKinds.map((kind) => [kind, shown(setup.settings?.wageTypes[kind])])),
   )
   const [problem, setProblem] = useState<string | null>(null)
-  const [saved, setSaved] = useState(false)
+  const [saved, say, settled] = useSaidOf<true>(String(setup.settingsVersion))
   const [busy, setBusy] = useState(false)
   const [read, setRead] = useState(setup.settingsVersion)
 
@@ -102,7 +114,7 @@ function ProgramForm({ setup }: { readonly setup: PayrollSetup }) {
 
   async function save(event: FormEvent) {
     event.preventDefault()
-    setSaved(false)
+    say(null)
 
     const wageTypes: WageTypes = Object.fromEntries(
       payrollKinds.flatMap((kind) => {
@@ -131,7 +143,7 @@ function ProgramForm({ setup }: { readonly setup: PayrollSetup }) {
     try {
       await savePayrollSettings(values, setup.settingsVersion)
       setKept(values)
-      setSaved(true)
+      say(true, 'change')
     } catch (error) {
       setProblem(sentenceOf(error))
     }
@@ -140,13 +152,14 @@ function ProgramForm({ setup }: { readonly setup: PayrollSetup }) {
     // by it. Locked until then, for a value typed back meanwhile looks like one
     // nobody touched.
     await readAnew(queries, payrollKey)
+    settled(sameSettings(queries.getQueryData<PayrollSetup>(setupKey)?.settings, values))
     setBusy(false)
   }
 
   const change = (set: (value: string) => void) => (event: { target: { value: string } }) => {
     set(event.target.value)
     setProblem(null)
-    setSaved(false)
+    say(null)
   }
 
   return (
@@ -164,7 +177,7 @@ function ProgramForm({ setup }: { readonly setup: PayrollSetup }) {
             onChange={(value) => {
               setProgram(value as PayrollProgram)
               setProblem(null)
-              setSaved(false)
+              say(null)
             }}
           />
           {program === 'csv' ? null : (
@@ -203,7 +216,7 @@ function ProgramForm({ setup }: { readonly setup: PayrollSetup }) {
             ))}
           </div>
         </fieldset>
-        <Said problem={problem} saved={saved} />
+        <Said problem={problem} saved={saved !== null} />
         {mayWrite ? (
           <div>
             <Button type="submit" tone="primary" icon={Check} disabled={busy}>
@@ -228,7 +241,7 @@ function PersonRow({ person }: { readonly person: PayrollSetup['people'][number]
     businessIsFirstWorkplace: person.businessIsFirstWorkplace,
   })
   const [problem, setProblem] = useState<string | null>(null)
-  const [saved, setSaved] = useState(false)
+  const [saved, say, settled] = useSaidOf<true>(String(person.version))
   const [busy, setBusy] = useState(false)
   const [read, setRead] = useState(person)
 
@@ -275,7 +288,7 @@ function PersonRow({ person }: { readonly person: PayrollSetup['people'][number]
     setProblem(null)
 
     if (Object.keys(changed).length === 0) {
-      setSaved(true)
+      say(true)
 
       return
     }
@@ -285,7 +298,7 @@ function PersonRow({ person }: { readonly person: PayrollSetup['people'][number]
     try {
       await savePayrollPerson(person.personId, changed, person.version)
       setKept(now)
-      setSaved(true)
+      say(true, 'change')
     } catch (error) {
       // An answer that got lost says nothing of what the server has now: these are sent again.
       setKept((was) =>
@@ -296,6 +309,16 @@ function PersonRow({ person }: { readonly person: PayrollSetup['people'][number]
 
     // The first place of work changes the days away of the month as well.
     await readAnew(queries, payrollKey, wagesKey)
+
+    const read = queries
+      .getQueryData<PayrollSetup>(setupKey)
+      ?.people.find(({ personId }) => personId === person.personId)
+
+    settled(
+      read?.personnelNumber === now.personnelNumber &&
+        read.salaried === now.salaried &&
+        read.businessIsFirstWorkplace === now.businessIsFirstWorkplace,
+    )
     setBusy(false)
   }
 
@@ -319,7 +342,7 @@ function PersonRow({ person }: { readonly person: PayrollSetup['people'][number]
             onChange={(event) => {
               setNumber(event.target.value)
               setProblem(null)
-              setSaved(false)
+              say(null)
             }}
           />
         </div>
@@ -332,7 +355,7 @@ function PersonRow({ person }: { readonly person: PayrollSetup['people'][number]
             onChange={(event) => {
               setSalaried(event.target.checked)
               setProblem(null)
-              setSaved(false)
+              say(null)
             }}
           />
           Gehalt statt Stundenlohn
@@ -346,7 +369,7 @@ function PersonRow({ person }: { readonly person: PayrollSetup['people'][number]
             onChange={(event) => {
               setAtBusiness(event.target.checked)
               setProblem(null)
-              setSaved(false)
+              say(null)
             }}
           />
           Erste Tätigkeitsstätte ist der Betrieb
@@ -354,14 +377,14 @@ function PersonRow({ person }: { readonly person: PayrollSetup['people'][number]
         <Button type="submit" disabled={busy}>
           Speichern
         </Button>
-        <Said problem={problem} saved={saved} />
+        <Said problem={problem} saved={saved !== null} />
       </form>
     </li>
   )
 }
 
 export function PayrollSettingsScreen() {
-  const asked = useQuery({ queryKey: [...payrollKey, 'setup'], queryFn: payrollSetup })
+  const asked = useQuery({ queryKey: setupKey, queryFn: payrollSetup })
 
   return (
     <SettingsPage

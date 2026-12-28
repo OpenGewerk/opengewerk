@@ -36,6 +36,8 @@ let answers: Map<string, { status: number; body: unknown }>
 let held: readonly { key: string; validFrom: string; validUntil: string | null; value: number }[]
 /** What an answer waits for, by its request, where a test lets it come late. */
 let late: Map<string, Promise<void>>
+/** Whether a setting that was sent is there for the next reading. */
+let keeps: boolean
 
 function serverSays(method: string, path: string, body: unknown, status = 200): void {
   answers.set(`${method} ${path}`, { status, body })
@@ -153,12 +155,38 @@ const claimed = {
   note: 'Umsatz laut Steuerberater',
 }
 
+interface Sent {
+  readonly key: string
+  readonly from: string
+  readonly value: number
+  readonly note: string | null
+}
+
+/** The settings as they stand after a save, for the server of the test to go on from. */
+function withSettings(stands: unknown, body: unknown): readonly unknown[] {
+  const sent = body as { readonly settings?: readonly Sent[] } | Sent
+  const settings = 'settings' in sent && sent.settings ? sent.settings : [sent as Sent]
+
+  return [
+    ...(Array.isArray(stands) ? (stands as readonly unknown[]) : []),
+    ...settings.map(({ key, from, value, note }) => ({
+      id: `${key}-${from}`,
+      key,
+      validFrom: from,
+      validUntil: null,
+      value,
+      note,
+    })),
+  ]
+}
+
 beforeEach(() => {
   calls = []
   answers = new Map()
   itIs('2026-09-22')
 
   late = new Map()
+  keeps = false
   serverSays('GET', '/settings/parameters', [])
 
   vi.stubGlobal('fetch', async (path: string, init?: RequestInit) => {
@@ -177,6 +205,15 @@ beforeEach(() => {
     }
 
     await late.get(`${method} ${path}`)
+
+    // Kept, a setting is there for the next reading.
+    if (keeps && method === 'POST' && path === '/settings/parameters') {
+      serverSays(
+        'GET',
+        '/settings/parameters',
+        withSettings(answers.get('GET /settings/parameters')?.body, JSON.parse(String(init?.body))),
+      )
+    }
 
     return new Response(JSON.stringify(answer.body), {
       status: answer.status,
@@ -236,6 +273,7 @@ describe('the day a new period of the statement begins', () => {
 
 describe('the tax screen for the owner', () => {
   it('states the transition from its first day, with what the statement rests on', async () => {
+    keeps = true
     signedInAs('owner')
     serverSays('POST', '/settings/parameters', { ...claimed, note: 'Umsatz 2026: 412.000 Euro' })
     render(inQueries(<TaxScreen />))
@@ -263,6 +301,7 @@ describe('the tax screen for the owner', () => {
   })
 
   it('takes a statement back no earlier than the day after its period began', async () => {
+    keeps = true
     signedInAs('owner')
     serverSays('GET', '/settings/parameters', [claimed])
     serverSays('POST', '/settings/parameters', { ...claimed, id: 'p-2', validFrom: '2027-01-02' })
@@ -446,6 +485,7 @@ describe('the figures the screen names', () => {
 
 describe('the small business rule', () => {
   it('is stated from the first day of the year, with what it rests on', async () => {
+    keeps = true
     signedInAs('owner')
     serverSays('POST', '/settings/parameters', {
       id: 'p-3',

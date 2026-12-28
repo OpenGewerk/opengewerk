@@ -106,15 +106,17 @@ async function mount(path: string) {
   await client.synchronise()
   router = makeRouter(path)
 
+  const queries = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+
   render(
-    <QueryClientProvider
-      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
-    >
+    <QueryClientProvider client={queries}>
       <SyncProvider client={client}>
         <RouterProvider router={router} />
       </SyncProvider>
     </QueryClientProvider>,
   )
+
+  return { queries }
 }
 
 /** The rows the list asked for, as "offset limit search". */
@@ -546,6 +548,80 @@ describe('an article', () => {
     })
   })
 
+  it('shows the metal somebody else has set, beside what is typed, and calls only its own saved (#1417)', async () => {
+    const withMetals = (copper: number, aluminium: number | null): ArticleView => ({
+      ...following,
+      suppliers: following.suppliers.map((link) => ({
+        ...link,
+        metals:
+          link.id === 'l-1'
+            ? [
+                { metal: 'copper', baseEuros: 150, gramsPerThousand: copper },
+                ...(aluminium === null
+                  ? []
+                  : [{ metal: 'aluminium' as const, baseEuros: 0, gramsPerThousand: aluminium }]),
+              ]
+            : [],
+      })),
+    })
+
+    signedInAs('office')
+    serverSays('GET', /^\/articles\/a-1$/, withMetals(43_200, null))
+    serverSays('PUT', /^\/articles\/a-1\/suppliers\/l-1\/metals$/, { metals: [] })
+
+    const { queries } = await mount('/artikel/a-1')
+    const suppliers = await screen.findByRole('table', { name: 'Lieferanten und Einkaufspreise' })
+
+    await userEvent.click(
+      within(suppliers).getByRole('button', {
+        name: 'Elektro-Großhandel Rhein-Neckar GmbH ändern',
+      }),
+    )
+
+    const form = await screen.findByRole('form', { name: 'Metall' })
+    const weights = () =>
+      within(form)
+        .getAllByLabelText<HTMLInputElement>(/^Gewicht/)
+        .slice(0, 2)
+        .map((field) => field.value)
+    const bases = within(form).getAllByLabelText(/^Basis/)
+
+    await userEvent.type(bases[1] as HTMLElement, '0')
+    await userEvent.type(within(form).getAllByLabelText(/^Gewicht/)[1] as HTMLElement, '1,5')
+    serverSays('GET', /^\/articles\/a-1$/, withMetals(9_600, null))
+    await queries.invalidateQueries()
+    await waitFor(() => {
+      expect(weights()).toEqual(['9,6', '1,5'])
+    })
+    serverSays('GET', /^\/articles\/a-1$/, withMetals(9_600, 1_500))
+    await userEvent.click(within(form).getByRole('button', { name: 'Metall speichern' }))
+    expect(await within(form).findByText('Gespeichert.')).toBeTruthy()
+    expect(calls.find((call) => call.path.endsWith('/metals'))?.body).toEqual({
+      metals: [
+        { metal: 'copper', baseEuros: 150, gramsPerThousand: 9_600 },
+        { metal: 'aluminium', baseEuros: 0, gramsPerThousand: 1_500 },
+      ],
+    })
+    serverSays('GET', /^\/articles\/a-1$/, withMetals(8_000, 1_500))
+    await queries.invalidateQueries()
+    await waitFor(() => {
+      expect(weights()).toEqual(['8', '1,5'])
+    })
+    expect(within(form).queryByText('Gespeichert.')).toBeNull()
+
+    // Kept, and not read after it: the old weight does not come back.
+    await userEvent.clear(within(form).getAllByLabelText(/^Gewicht/)[0] as HTMLElement)
+    await userEvent.type(within(form).getAllByLabelText(/^Gewicht/)[0] as HTMLElement, '7')
+    serverSays('GET', /^\/articles\/a-1$/, { message: 'Gerade nicht.' }, 503)
+    await userEvent.click(within(form).getByRole('button', { name: 'Metall speichern' }))
+    expect(await within(form).findByText('Gespeichert.')).toBeTruthy()
+    await waitFor(() => {
+      expect(within(form).getByRole('button', { name: 'Metall speichern' })).toBeTruthy()
+    })
+    expect(weights()).toEqual(['7', '1,5'])
+    expect(screen.getByText(/ließ sich nicht laden/)).toBeTruthy()
+  })
+
   it('names the copper of its suppliers, keeps it by hand and takes a word on its markup (#462)', async () => {
     const withCopper: ArticleView = {
       ...following,
@@ -705,12 +781,45 @@ describe('an article', () => {
     const patch = calls.find((call) => call.method === 'PATCH')
 
     expect(patch?.path).toBe('/articles/a-1')
-    expect(patch?.body).toMatchObject({
-      number: '1042',
-      designation: 'Mantelleitung NYM-J 3 × 1,5 mm², Ring 50 m',
-      frequent: true,
+    // The rest may have been changed by somebody else since it opened (#1417).
+    expect(patch?.body).toEqual({ designation: 'Mantelleitung NYM-J 3 × 1,5 mm², Ring 50 m' })
+  })
+
+  it('takes back nothing somebody else has changed since the form opened, and sends nothing for nothing (#1417)', async () => {
+    signedInAs('office')
+    serverSays('GET', /^\/articles\/a-1$/, cable)
+    serverSays('PATCH', /^\/articles\/a-1$/, { id: 'a-1' })
+
+    const { queries } = await mount('/artikel/a-1/bearbeiten')
+    const designation = await screen.findByLabelText<HTMLInputElement>('Bezeichnung')
+
+    await userEvent.type(designation, ' grau')
+
+    const typed = designation.value
+
+    serverSays('GET', /^\/articles\/a-1$/, { ...cable, number: '4711' })
+    await queries.invalidateQueries({ queryKey: ['articles', 'one'] })
+    // One reading that fails takes nothing away either.
+    serverSays('GET', /^\/articles\/a-1$/, { message: 'Gerade nicht.' }, 503)
+    await queries.invalidateQueries({ queryKey: ['articles', 'one'] })
+    expect(designation.isConnected).toBe(true)
+    expect(designation.value).toBe(typed)
+    serverSays('GET', /^\/articles\/a-1$/, { ...cable, number: '4711' })
+    await userEvent.click(screen.getByRole('button', { name: 'Speichern' }))
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe('/artikel/a-1')
     })
-    expect(patch?.body).not.toHaveProperty('price')
+    expect(calls.filter((call) => call.method === 'PATCH').map((call) => call.body)).toEqual([
+      { designation: typed },
+    ])
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Bearbeiten' }))
+    await screen.findByLabelText('Bezeichnung')
+    await userEvent.click(screen.getByRole('button', { name: 'Speichern' }))
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe('/artikel/a-1')
+    })
+    expect(calls.filter((call) => call.method === 'PATCH')).toHaveLength(1)
   })
 
   it('keeps an article with a purchase price per 100 from becoming a lump sum (#456)', async () => {

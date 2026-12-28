@@ -156,6 +156,14 @@ describe('the mail server of the instance among its settings', () => {
         'Gespeichert. Die Verbindung zum Mailserver funktioniert, die Anmeldung wurde angenommen.',
       ),
     ).toBeTruthy()
+    // Drawn anew, it has the focus where it was (opengewerk#1422).
+    await waitFor(() => {
+      expect(document.activeElement).toBe(
+        within(
+          screen.getByLabelText('Absenderadresse').closest('form') as HTMLFormElement,
+        ).getByRole('button', { name: 'Speichern' }),
+      )
+    })
     expect(sent('POST', '/api/auth/reconfirm')).toEqual([
       { password: 'ein-ordentlich-langes-passwort' },
     ])

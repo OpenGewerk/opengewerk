@@ -39,18 +39,28 @@ import {
 } from '@opengewerk/platform-web'
 import { date, euros, parseEuros, today } from '@opengewerk/platform-web/format'
 import {
+  changedSince,
   ChangesButton,
   Chip,
   Empty,
   FactList,
   FilterSelect,
+  FromBefore,
+  missing,
   PageHead,
   RecordColumns,
   Screen,
   SortChoice,
 } from '@opengewerk/platform-web/office'
+import { useFollowingDraft } from '@opengewerk/platform-web/session'
 import { RequestRefused, text, useRecords } from '@opengewerk/platform-web/sync'
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import {
+  keepPreviousData,
+  notifyManager,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query'
 import { Link, useNavigate, useParams } from '@tanstack/react-router'
 import clsx from 'clsx'
 import { Check, Pencil, Plus, Trash2 } from 'lucide-react'
@@ -484,7 +494,8 @@ export function ArticleScreen() {
     )
   }
 
-  if (found.isError) {
+  // What was read before stays where only this reading failed, and with it what is typed.
+  if (found.data === undefined || missing(found)) {
     return (
       <Screen>
         <PageHead title="Nicht gefunden" crumbs={[{ to: '/artikel', label: 'Artikel' }]} />
@@ -530,6 +541,7 @@ export function ArticleScreen() {
           </>
         }
       />
+      <FromBefore asked={found} />
       <RecordColumns
         main={
           reading ? (
@@ -1724,6 +1736,13 @@ function SupplierLinkForm({
           link={link}
           onSaved={async () => {
             await refresh()
+            // In line behind the page, which is told what was read the same way.
+            await new Promise<void>((resolve) => {
+              notifyManager.schedule(resolve)
+            })
+
+            // Done as well where the reading failed: it still waits for the next one then.
+            return client.getQueryState(['articles', 'one', articleId])?.isInvalidated === false
           }}
         />
       ) : null}
@@ -1743,6 +1762,24 @@ function SupplierLinkForm({
   )
 }
 
+/** The metals of a link as the form shows them, a metal it has none of left empty. */
+function metalsAsTyped(
+  held: readonly LinkMetal[],
+): Readonly<Record<Metal, { readonly base: string; readonly weight: string }>> {
+  return Object.fromEntries(
+    metals.map((metal) => {
+      const entry = held.find((each) => each.metal === metal)
+
+      return [
+        metal,
+        entry === undefined
+          ? { base: '', weight: '' }
+          : { base: String(entry.baseEuros), weight: kilogramsLabel(entry.gramsPerThousand) },
+      ]
+    }),
+  ) as Record<Metal, { base: string; weight: string }>
+}
+
 /**
  * "Metall" in the form of a supplier's link (#462): what its purchase price
  * already holds of each metal, the base in euros for 100 kg and the weight in
@@ -1758,28 +1795,14 @@ function LinkMetalsForm({
   readonly articleId: string
   readonly unit: LineUnit
   readonly link: SupplierLinkView
-  readonly onSaved: () => Promise<void>
+  /** Reads the article anew, and says whether that worked. */
+  readonly onSaved: () => Promise<boolean>
 }) {
-  const held = (metal: Metal) => (link.metals ?? []).find((entry) => entry.metal === metal)
-  const [typed, setTyped] = useState<Readonly<Record<Metal, { base: string; weight: string }>>>(
-    () =>
-      Object.fromEntries(
-        metals.map((metal) => {
-          const entry = held(metal)
-
-          return [
-            metal,
-            entry === undefined
-              ? { base: '', weight: '' }
-              : { base: String(entry.baseEuros), weight: kilogramsLabel(entry.gramsPerThousand) },
-          ]
-        }),
-      ) as Record<Metal, { base: string; weight: string }>,
-  )
+  // What nobody types in shows what stands by now, also where somebody else has set it.
+  const [typed, setTyped, kept, saved] = useFollowingDraft(metalsAsTyped(link.metals ?? []))
   const [problems, setProblems] = useState<Readonly<Record<string, string>>>({})
   const [working, setWorking] = useState(false)
   const [trouble, setTrouble] = useState<string | null>(null)
-  const [saved, setSaved] = useState(false)
 
   async function save(event: FormEvent) {
     event.preventDefault()
@@ -1811,7 +1834,6 @@ function LinkMetalsForm({
     }
 
     setProblems(found)
-    setSaved(false)
 
     if (Object.keys(found).length > 0) {
       return
@@ -1822,8 +1844,13 @@ function LinkMetalsForm({
 
     try {
       await setLinkMetals(articleId, link.id, chosen)
-      setSaved(true)
-      await onSaved()
+
+      const nowRead = kept(typed, metalsAsTyped(chosen))
+
+      // Not read, the form shows what was saved until a later reading comes through.
+      if (await onSaved()) {
+        nowRead()
+      }
     } catch (error) {
       setTrouble(saidWhy(error, 'Das Metall ließ sich nicht speichern. Keine Verbindung.'))
     } finally {
@@ -1860,6 +1887,7 @@ function LinkMetalsForm({
             label="Basis in Euro je 100 kg"
             inputMode="numeric"
             numeric
+            readOnly={working}
             value={typed[metal].base}
             {...(problems[`${metal}-base`] ? { problem: problems[`${metal}-base`] } : {})}
             onChange={(event) => {
@@ -1870,6 +1898,7 @@ function LinkMetalsForm({
             label={`Gewicht in kg je ${priceBaseLabel(1000, unit)}`}
             inputMode="decimal"
             numeric
+            readOnly={working}
             value={typed[metal].weight}
             {...(problems[`${metal}-weight`] ? { problem: problems[`${metal}-weight`] } : {})}
             onChange={(event) => {
@@ -1887,7 +1916,9 @@ function LinkMetalsForm({
         <Button type="submit" size="small" icon={Check} disabled={working}>
           {working ? 'Wird gespeichert' : 'Metall speichern'}
         </Button>
-        {saved ? <span className="text-[13px] text-ink-muted">Gespeichert.</span> : null}
+        {saved && trouble === null ? (
+          <span className="text-[13px] text-ink-muted">Gespeichert.</span>
+        ) : null}
       </div>
     </form>
   )
@@ -1942,6 +1973,9 @@ function ArticleFormScreen({ article }: { readonly article: ArticleView | null }
     queryFn: articleGroups,
     staleTime: 60_000,
   })
+  // As it was when the form opened. Only what is another by now goes out: the rest may
+  // have been changed by somebody else since.
+  const [opened] = useState(article)
   const [draft, setDraft] = useState<ArticleDraft>(() => draftOf(article))
   const [amount, setAmount] = useState('')
   const [base, setBase] = useState('1')
@@ -1963,10 +1997,14 @@ function ArticleFormScreen({ article }: { readonly article: ArticleView | null }
   }
 
   async function save(fields: ArticleFields, cents: number | null): Promise<string> {
-    if (article) {
-      await updateArticle(article.id, fields)
+    if (opened) {
+      const changed = changedSince(opened, fields)
 
-      return article.id
+      if (changed !== null) {
+        await updateArticle(opened.id, changed)
+      }
+
+      return opened.id
     }
 
     const created = await createArticle(
@@ -2333,7 +2371,8 @@ export function EditArticleScreen() {
     )
   }
 
-  if (found.isError) {
+  // What was read before stays where only this reading failed, and with it what is typed.
+  if (found.data === undefined || missing(found)) {
     return (
       <Screen>
         <PageHead title="Nicht gefunden" crumbs={[{ to: '/artikel', label: 'Artikel' }]} />

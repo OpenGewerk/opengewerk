@@ -11,8 +11,10 @@ import {
   TablePanel,
 } from '@opengewerk/platform-web'
 import { Saved, SettingsPage, SettingsState, SettingsText } from '@opengewerk/platform-web/office'
+import { useSaidOf } from '@opengewerk/platform-web/session'
 import { RequestRefused } from '@opengewerk/platform-web/sync'
 import {
+  notifyManager,
   type QueryClient,
   useIsMutating,
   useMutation,
@@ -146,6 +148,11 @@ async function readAgain(queries: QueryClient): Promise<boolean> {
   // have been a later one, and without one in its place what the server took
   // would stand for a choice another tab made after it.
   await queries.invalidateQueries({ queryKey: ['chart'], refetchType: 'all' })
+  // In line behind the screen, which is told what was read the same way: what is
+  // said of the change goes by what the screen shows.
+  await new Promise<void>((resolve) => {
+    notifyManager.schedule(resolve)
+  })
 
   return readings(queries) > before
 }
@@ -246,7 +253,7 @@ function ChoicePanel({
   const standing = took ?? view.chart
   const picked = draft ?? standing
   const [trouble, setTrouble] = useState<string | null>(null)
-  const [saved, setSaved] = useState(false)
+  const [saved, say, settled] = useSaidOf<true>(standing ?? '')
 
   const save = useMutation({
     // What `onSuccess` does is part of the change: the lock holds until the chart is read again.
@@ -254,15 +261,20 @@ function ChoicePanel({
     mutationFn: (chart: Chart) => chooseChart(chart),
     onSuccess: async (_answer, chart) => {
       setTrouble(null)
-      setSaved(true)
+      say(true, 'change')
 
       const through = await readAgain(queries)
 
       setTook(through ? null : chart)
       setDraft(null)
+
+      // Not read, it is the one the server took.
+      if (through) {
+        settled(queries.getQueryData<ChartView>(['chart'])?.chart === chart)
+      }
     },
     onError: async (error) => {
-      setSaved(false)
+      say(null)
       setTrouble(saidWhy(error, 'Der Kontenrahmen ließ sich nicht speichern.'))
 
       // A conflict tells of a change meanwhile, such as an own account kept in
@@ -279,7 +291,7 @@ function ChoicePanel({
         className="flex flex-col gap-3"
         onSubmit={(event) => {
           event.preventDefault()
-          setSaved(false)
+          say(null)
 
           if (picked !== null) {
             save.mutate(picked)
@@ -294,7 +306,7 @@ function ChoicePanel({
           disabled={!mayWrite || writing}
           onChange={(value) => {
             setDraft(value)
-            setSaved(false)
+            say(null)
           }}
         />
         <SettingsText muted small>
@@ -319,7 +331,7 @@ function ChoicePanel({
             >
               {save.isPending ? 'Einen Moment' : 'Speichern'}
             </Button>
-            {saved ? <Saved>Gespeichert.</Saved> : null}
+            {saved !== null ? <Saved>Gespeichert.</Saved> : null}
           </div>
         ) : null}
         {trouble ? (

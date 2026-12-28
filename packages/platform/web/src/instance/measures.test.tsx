@@ -1,7 +1,7 @@
 import 'fake-indexeddb/auto'
 
 import type { InstanceMeasuresView } from '@opengewerk/platform-domain'
-import { screen, within } from '@testing-library/react'
+import { screen, waitFor, within } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
 import { Lock } from 'lucide-react'
 import type { ReactNode } from 'react'
@@ -160,6 +160,43 @@ describe('the measures of the instance', () => {
         ],
       },
     ])
+  })
+
+  /** It all goes out together, and would take back what somebody else has saved (opengewerk#1417). */
+  it('go out with what somebody else has saved meanwhile, but for what is changed here', async () => {
+    server.answer('GET', '/instance/measures', kept)
+    const { queries } = await area()
+    const user = userEvent.setup()
+    const place = await screen.findByRole<HTMLInputElement>('textbox', {
+      name: 'Land und Ort des Servers',
+    })
+    const theirs = {
+      ...kept,
+      measures: { ...kept.measures, serverPlace: 'Deutschland, Falkenstein' },
+      subprocessors: [{ ...server1, place: 'Finnland' }],
+      changedAt: '2026-10-19T08:00:00.000Z',
+    }
+    const ours = { ...theirs, measures: { ...theirs.measures, encryptionDisks: true } }
+
+    await user.click(
+      screen.getByRole('checkbox', { name: 'die Datenträger des Servers sind verschlüsselt' }),
+    )
+    server.answer('GET', '/instance/measures', theirs)
+    await queries.invalidateQueries({ queryKey: ['instance-measures'] })
+    await waitFor(() => {
+      expect(place.value).toBe('Deutschland, Falkenstein')
+    })
+    server.answer('PUT', '/instance/measures', ours)
+    await user.click(save())
+    expect(await screen.findByText('Gespeichert.')).toBeTruthy()
+    expect(sent()).toEqual([{ measures: ours.measures, subprocessors: ours.subprocessors }])
+
+    // Somebody else changes a row later on: that was not saved here.
+    server.answer('GET', '/instance/measures', { ...ours, subprocessors: [server1] })
+    await queries.invalidateQueries({ queryKey: ['instance-measures'] })
+    await waitFor(() => {
+      expect(screen.queryByText('Gespeichert.')).toBeNull()
+    })
   })
 
   it('take a tick back without a change, and send a box left empty as nothing', async () => {

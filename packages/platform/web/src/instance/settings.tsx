@@ -13,8 +13,10 @@ import { Button } from '../components/button.js'
 import { Field, TextArea } from '../components/field.js'
 import { Panel } from '../components/panel.js'
 import { date } from '../format.js'
+import { AsRead } from '../office/from-before.js'
 import { NoteBox } from '../office/kit.js'
 import { Saved, SettingsText } from '../office/settings.js'
+import { useFollowingDraft } from '../session/following-draft.js'
 import { instanceBackup, instanceSettings, saveInstanceSettings } from '../session/instance.js'
 import { RequestRefused } from '../sync/transport.js'
 import { InstancePage } from './frame.js'
@@ -37,6 +39,11 @@ function hostsOf(text: string): readonly string[] {
   ]
 }
 
+/** The servers as their field shows them. */
+const hostsAsTyped = (settings: InstanceSettingsView) => ({
+  text: settings.mailInternalHosts.join('\n'),
+})
+
 /**
  * What holds for every tenant on the instance (#188), `instanz_einstellungen()`
  * of the canvas: the mail servers in the own network a tenant may send
@@ -50,21 +57,17 @@ export function InstanceSettingsScreen() {
 
   return (
     <InstancePage title="Einstellungen" sub={sentences.what}>
-      {settings.isPending ? (
-        <SettingsText muted>Wird geladen.</SettingsText>
-      ) : settings.isError ? (
-        <SettingsText muted>
-          {saidWhy(settings.error, 'Die Einstellungen kamen nicht an.')}
-        </SettingsText>
-      ) : (
-        <>
-          <InstanceMailServer />
-          <MailHosts settings={settings.data} />
-          <BackupTime settings={settings.data} />
-          <TenantLimits settings={settings.data} />
-          <InstanceSigning />
-        </>
-      )}
+      <InstanceMailServer />
+      <AsRead asked={settings} otherwise="Die Einstellungen kamen nicht an.">
+        {(read) => (
+          <>
+            <MailHosts settings={read} />
+            <BackupTime settings={read} />
+            <TenantLimits settings={read} />
+          </>
+        )}
+      </AsRead>
+      <InstanceSigning />
     </InstancePage>
   )
 }
@@ -89,8 +92,7 @@ function useSave() {
 function MailHosts({ settings }: { readonly settings: InstanceSettingsView }) {
   const sentences = useInstanceSentences().settings
   const save = useSave()
-  const [text, setText] = useState(settings.mailInternalHosts.join('\n'))
-  const [saved, setSaved] = useState(false)
+  const [{ text }, setDraft, kept, saved] = useFollowingDraft(hostsAsTyped(settings))
   const [trouble, setTrouble] = useState<string | null>(null)
   const hosts = hostsOf(text)
   const problem = hosts.map(mailHostProblem).find((found) => found !== null) ?? undefined
@@ -98,7 +100,6 @@ function MailHosts({ settings }: { readonly settings: InstanceSettingsView }) {
 
   function submit(event: FormEvent) {
     event.preventDefault()
-    setSaved(false)
     setTrouble(null)
 
     if (problem) {
@@ -109,8 +110,7 @@ function MailHosts({ settings }: { readonly settings: InstanceSettingsView }) {
       { mailInternalHosts: hosts },
       {
         onSuccess: (answer) => {
-          setText(answer.mailInternalHosts.join('\n'))
-          setSaved(true)
+          kept({ text }, hostsAsTyped(answer))
         },
         onError: (error) => {
           setTrouble(saidWhy(error, 'Die Mailserver ließen sich nicht speichern.'))
@@ -130,6 +130,7 @@ function MailHosts({ settings }: { readonly settings: InstanceSettingsView }) {
           rows={4}
           value={text}
           spellCheck={false}
+          readOnly={save.isPending}
           hint={
             settings.takenOverAt
               ? `Einer je Zeile, als Name oder Adresse, ohne Port. Übernommen aus MAIL_INTERNAL_HOSTS in der .env am ${date(settings.takenOverAt)}; seitdem gilt, was hier steht.`
@@ -137,8 +138,7 @@ function MailHosts({ settings }: { readonly settings: InstanceSettingsView }) {
           }
           {...(problem ? { problem } : {})}
           onChange={(event) => {
-            setSaved(false)
-            setText(event.target.value)
+            setDraft({ text: event.target.value })
           }}
         />
         {trouble ? (
@@ -147,7 +147,7 @@ function MailHosts({ settings }: { readonly settings: InstanceSettingsView }) {
           </p>
         ) : null}
         <div className="flex flex-wrap items-center gap-2">
-          {saved ? <Saved /> : null}
+          {saved && trouble === null ? <Saved /> : null}
           <div className="grow" />
           <Button
             tone="primary"
@@ -200,15 +200,13 @@ function BackupKeyNote() {
 
 function BackupTime({ settings }: { readonly settings: InstanceSettingsView }) {
   const save = useSave()
-  const [time, setTime] = useState(settings.backupTime)
-  const [saved, setSaved] = useState(false)
+  const [{ time }, setDraft, kept, saved] = useFollowingDraft({ time: settings.backupTime })
   const [trouble, setTrouble] = useState<string | null>(null)
   const problem = backupTimeProblem(time) ?? undefined
   const changed = time !== settings.backupTime
 
   function submit(event: FormEvent) {
     event.preventDefault()
-    setSaved(false)
     setTrouble(null)
 
     if (problem) {
@@ -219,8 +217,7 @@ function BackupTime({ settings }: { readonly settings: InstanceSettingsView }) {
       { backupTime: time },
       {
         onSuccess: (answer) => {
-          setTime(answer.backupTime)
-          setSaved(true)
+          kept({ time }, { time: answer.backupTime })
         },
         onError: (error) => {
           setTrouble(saidWhy(error, 'Die Uhrzeit ließ sich nicht speichern.'))
@@ -243,10 +240,10 @@ function BackupTime({ settings }: { readonly settings: InstanceSettingsView }) {
             label="Uhrzeit"
             type="time"
             value={time}
+            readOnly={save.isPending}
             {...(problem ? { problem } : {})}
             onChange={(event) => {
-              setSaved(false)
-              setTime(event.target.value)
+              setDraft({ time: event.target.value })
             }}
           />
         </div>
@@ -259,7 +256,7 @@ function BackupTime({ settings }: { readonly settings: InstanceSettingsView }) {
           </p>
         ) : null}
         <div className="flex flex-wrap items-center gap-2">
-          {saved ? <Saved /> : null}
+          {saved && trouble === null ? <Saved /> : null}
           <div className="grow" />
           <Button
             tone="primary"
@@ -280,6 +277,12 @@ function gigabytesOf(bytes: number | null): string {
   return bytes === null ? '' : String(Math.round(bytes / 1_000_000_000))
 }
 
+/** The limits as their fields show them. */
+const limitsAsTyped = (settings: InstanceSettingsView) => ({
+  gigabytes: gigabytesOf(settings.tenantStorageBytes),
+  own: settings.ownTenantsAllowed,
+})
+
 /**
  * The budget of a tenant in the file store and whether whoever leads one
  * makes further ones of their own (B9 and N11 of the security audit). The
@@ -289,9 +292,8 @@ function gigabytesOf(bytes: number | null): string {
 function TenantLimits({ settings }: { readonly settings: InstanceSettingsView }) {
   const sentences = useInstanceSentences().settings.tenantLimits
   const save = useSave()
-  const [gigabytes, setGigabytes] = useState(gigabytesOf(settings.tenantStorageBytes))
-  const [own, setOwn] = useState(settings.ownTenantsAllowed)
-  const [saved, setSaved] = useState(false)
+  const [draft, setDraft, kept, saved] = useFollowingDraft(limitsAsTyped(settings))
+  const { gigabytes, own } = draft
   const [trouble, setTrouble] = useState<string | null>(null)
   const problem = tenantStorageProblem(gigabytes) ?? undefined
   const changed =
@@ -300,7 +302,6 @@ function TenantLimits({ settings }: { readonly settings: InstanceSettingsView })
 
   function submit(event: FormEvent) {
     event.preventDefault()
-    setSaved(false)
     setTrouble(null)
 
     if (problem) {
@@ -316,9 +317,7 @@ function TenantLimits({ settings }: { readonly settings: InstanceSettingsView })
       },
       {
         onSuccess: (answer) => {
-          setGigabytes(gigabytesOf(answer.tenantStorageBytes))
-          setOwn(answer.ownTenantsAllowed)
-          setSaved(true)
+          kept(draft, limitsAsTyped(answer))
         },
         onError: (error) => {
           setTrouble(saidWhy(error, 'Die Grenzen ließen sich nicht speichern.'))
@@ -336,10 +335,12 @@ function TenantLimits({ settings }: { readonly settings: InstanceSettingsView })
             label={sentences.storageLabel}
             inputMode="numeric"
             value={gigabytes}
+            readOnly={save.isPending}
             {...(problem ? { problem } : {})}
             onChange={(event) => {
-              setSaved(false)
-              setGigabytes(event.target.value)
+              const { value } = event.target
+
+              setDraft((before) => ({ ...before, gigabytes: value }))
             }}
           />
         </div>
@@ -351,9 +352,11 @@ function TenantLimits({ settings }: { readonly settings: InstanceSettingsView })
             type="checkbox"
             className="mt-0.5 size-4 shrink-0 accent-copper-solid"
             checked={own}
+            disabled={save.isPending}
             onChange={(event) => {
-              setSaved(false)
-              setOwn(event.target.checked)
+              const { checked } = event.target
+
+              setDraft((before) => ({ ...before, own: checked }))
             }}
           />
           <span className="text-[14px] leading-[1.4]">
@@ -367,7 +370,7 @@ function TenantLimits({ settings }: { readonly settings: InstanceSettingsView })
           </p>
         ) : null}
         <div className="flex flex-wrap items-center gap-2">
-          {saved ? <Saved /> : null}
+          {saved && trouble === null ? <Saved /> : null}
           <div className="grow" />
           <Button
             tone="primary"
