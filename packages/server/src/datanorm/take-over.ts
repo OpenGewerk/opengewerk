@@ -116,6 +116,12 @@ export async function holdLinks(
     return
   }
 
+  // Where a link goes, the trigger of 0099 may make another of its article the
+  // main one, so those are held as well: in one statement and in the order of
+  // `holdLinksOf`, or a route that holds them would wait for this and this for it.
+  const removed = new Set(plan.removedLinks)
+  const losing = touched.filter((link) => removed.has(link.id)).map((link) => link.articleId)
+
   // Compared here and not in the statement: it waits for a change under way
   // and then returns the row as changed, which a condition on the number would
   // have passed over before it waited. The ids go as one parameter: a
@@ -123,6 +129,7 @@ export async function holdLinks(
   const held = await tx.execute(sql`
     select id, supplier_number, main from supplier_articles
      where id = any(${sql.param(touched.map((link) => link.id))}::uuid[])
+        or article_id = any(${sql.param(losing)}::uuid[])
      order by id
        for share`)
   const now = new Map(held.rows.map((row) => [row['id'], row]))

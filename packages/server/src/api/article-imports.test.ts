@@ -2436,6 +2436,60 @@ describe('a large delivery', () => {
     ).toBe(what === 'an article is deleted' ? 0 : 1)
   })
 
+  it('takes the main supplier from an article while somebody takes the other one (#1372)', async () => {
+    const article = (
+      await send(
+        'post',
+        '/articles',
+        { number: 'leine-7800004', designation: 'Mantelleitung', unit: 'metre' },
+        201,
+      )
+    ).id
+    const wholesaler = (await send('post', '/suppliers', { name: 'Großhandel 7800004' }, 201)).id
+    // The other link is the older one, which a route holds first.
+    const second = (
+      await send('post', `/articles/${article}/suppliers`, { supplierId: wholesaler }, 201)
+    ).id
+    const main = (
+      await send(
+        'post',
+        `/articles/${article}/suppliers`,
+        { supplierId: hansa, supplierNumber: '7800004' },
+        201,
+      )
+    ).id
+
+    await send('put', `/articles/${article}/suppliers/${main}/main`, {}, 200)
+
+    const deleted = await preview([
+      {
+        name: 'DATANORM.002',
+        bytes: cp850([header('011026'), 'A;L;7800004;00;Mantelleitung;;1;0;m;145;;;;']),
+      },
+    ])
+
+    expect(deleted.summary).toMatchObject({ removed: 1 })
+
+    const removal = holdQuery((text) => text.startsWith('delete from "supplier_articles"'))
+    const taking = takeOver(deleted.id)
+
+    await removal.reached
+
+    const removing = http()
+      .delete(`/articles/${article}/suppliers/${second}`)
+      .set('x-test-identity', office)
+      .then((answer) => answer.status)
+
+    await waitingForProcess(admin, removal.holder(), removing)
+    removal.release()
+
+    expect(await taking).toMatchObject({ status: 'applied', problem: null })
+    expect(await removing).toBe(200)
+    expect(
+      await count('select count(*) from supplier_articles where article_id = $1', [article]),
+    ).toBe(0)
+  })
+
   it.each([
     ['gives another number', '7700001', `supplier_number = '7700002'`],
     ['takes the main supplier from', '7700003', 'main = false'],
