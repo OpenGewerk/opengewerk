@@ -1463,6 +1463,19 @@ describe('the holidays', () => {
     open(HolidaysScreen)
     expect(await screen.findByText('Gerade nicht.')).toBeTruthy()
     expect(screen.queryByText(/Ohne Bundesland/)).toBeNull()
+
+    const again = screen.getByRole('button', { name: 'Noch einmal laden' })
+
+    // Whoever asks again by the keyboard is still on it where that fails too.
+    await userEvent.click(again)
+    expect(await screen.findByText('Gerade nicht.')).toBeTruthy()
+    expect(document.activeElement).toBe(again)
+    says('GET', path, holidays('DE-HE', []))
+    await userEvent.keyboard('{Enter}')
+    await waitFor(() => {
+      expect(state().value).toBe('DE-HE')
+    })
+    expect(again.isConnected).toBe(false)
   })
 
   it('stay as they were read where reading them anew failed, held until it works', async () => {

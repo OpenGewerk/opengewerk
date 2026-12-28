@@ -159,13 +159,10 @@ export function HolidaysScreen() {
               <SettingsText muted>
                 {view.isError ? sentenceOf(view.error) : 'Wird geladen.'}
               </SettingsText>
-              {view.isError ? (
+              {/* It stays while it asks again: whoever goes by the keyboard is still on it. */}
+              {view.errorUpdateCount > 0 ? (
                 <div>
-                  <Button
-                    size="small"
-                    disabled={view.isFetching}
-                    onClick={() => void view.refetch()}
-                  >
+                  <Button size="small" onClick={() => void view.refetch()}>
                     Noch einmal laden
                   </Button>
                 </div>
