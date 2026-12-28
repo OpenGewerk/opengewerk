@@ -5,7 +5,7 @@ import type { SignedInUser } from '../api/identity.js'
 import type { Database } from '../database/database.js'
 import { accountCorrections, authUsers } from '../schema.js'
 import { type PendingAddress, requestAddress } from './address-confirmation.js'
-import { type CorrectedAccount, normalise, writeAccount } from './administration.js'
+import { type CorrectedAccount, normalise, writeName } from './administration.js'
 import type { AddressMail } from './notices.js'
 import { tenantsOf } from './passkeys.js'
 import { claimReconfirmation } from './reconfirmation.js'
@@ -110,7 +110,7 @@ export async function changeOwnAccount(
     return { ...after, pending }
   }
 
-  await writeAccount(database, user.userId, user.userId, after)
+  const now = await writeName(database, user.userId, user.userId, after.name)
 
   try {
     for (const tenantId of await tenantsOf(database, user.userId)) {
@@ -126,10 +126,10 @@ export async function changeOwnAccount(
       )
     }
   } catch (error) {
-    await writeAccount(database, user.userId, user.userId, before)
+    await writeName(database, user.userId, user.userId, before.name)
 
     throw error
   }
 
-  return { ...after, pending }
+  return { ...after, ...now, pending }
 }

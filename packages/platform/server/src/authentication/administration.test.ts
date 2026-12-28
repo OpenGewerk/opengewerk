@@ -25,6 +25,7 @@ import {
   type ProbeInstance,
   probeInstance,
   probeOrigin as origin,
+  waitingForALock,
 } from './probe-application.js'
 import { addStaffMember } from './staff.js'
 import { currentCode } from './test-authenticator.js'
@@ -1547,6 +1548,38 @@ describe('correcting the name and the address of somebody', () => {
    * whoever reads that inbox, which is the address the correction just took
    * off the account.
    */
+  it('leaves an address confirmed at the same moment as it is (#1447)', async () => {
+    const cookies = await workIn(lea.email, north.id)
+    const before = await accountOf(idOf(nora))
+    const moved = 'nora.umgezogen@nord.example.de'
+    // The new address, as `confirmAddress` sets it: written, not committed.
+    const confirming = await admin.connect()
+
+    try {
+      await confirming.query('begin')
+      await confirming.query('update auth_users set email = $1 where id = $2', [moved, idOf(nora)])
+
+      const changing = correct(cookies, idOf(nora), { name: 'Nora Umgezogen' }).then(
+        (answer) => answer,
+      )
+
+      await waitingForALock(admin, 1)
+      await confirming.query('commit')
+
+      const answer = await changing
+
+      expect(answer.status).toBe(200)
+      expect(answer.body).toMatchObject({ name: 'Nora Umgezogen', email: moved })
+      expect(await accountOf(idOf(nora))).toEqual({ name: 'Nora Umgezogen', email: moved })
+    } finally {
+      confirming.release(true)
+      await admin.query('update auth_users set email = $1 where id = $2', [
+        before.email,
+        idOf(nora),
+      ])
+    }
+  })
+
   it('ends no link to a new password with a name', async () => {
     const cookies = await workIn(lea.email, north.id)
     const { email } = await accountOf(idOf(nora))

@@ -893,7 +893,9 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 - Offene Links zu einem neuen Passwort speichert OpenGewerk jetzt so wie Einladungen und die Links zum Kalender
   (#1415). Links, die beim Update offen sind, gelten bis zum Ende ihrer Stunde weiter. Ein Link geht außerdem nur noch
   hinaus, wenn das Konto beim Versand die Adresse hat, für die er angefordert wurde. Warum: Alle Links, die per Mail
-  kommen, sollen gleich behandelt werden.
+  kommen, sollen gleich behandelt werden, und keiner soll an eine Adresse gehen, die nicht mehr gilt.
+- Ein neuer Name lässt die E-Mail-Adresse des Kontos jetzt in Ruhe (#1447). Warum: Wer den Namen änderte, während eine
+  neue Adresse bestätigt wurde, setzte damit die alte wieder ein, obwohl das Protokoll die neue nannte.
 - Ein Passkey, der genau in dem Moment angelegt wird, in dem jemand den zweiten Faktor des Kontos zurücksetzt oder das
   Passwort ersetzt, bleibt nicht mehr stehen (#1399, GHSA-3q6p-mr5w-c76h). Die Anfrage kam noch mit der alten
   Anmeldung durch, gespeichert wurde der Passkey erst danach, und er meldete weiter an. Jetzt wird nach dem Speichern
