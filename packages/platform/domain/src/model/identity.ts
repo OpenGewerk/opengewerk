@@ -33,6 +33,14 @@ export interface TenantIdentity {
 export const workingInHeader = 'x-opengewerk-tenant'
 
 /**
+ * The tenant a page works in, in the address of a file the browser fetches
+ * by itself (opengewerk#1350): a report opened from a link sends no header of
+ * the page. The server holds it against the session as it does the header,
+ * and refuses the report of another tenant than the page shows.
+ */
+export const workingInParameter = 'workingIn'
+
+/**
  * The header a page names the account in that it works for (opengewerk#882).
  *
  * The cookie of a session belongs to the browser and not to a tab. Once

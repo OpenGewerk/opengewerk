@@ -36,9 +36,17 @@ import { beforeItsEnd, hasEnded, refuseWithoutLastDay, stillWorks } from './last
 import type { AddressMail } from './notices.js'
 import { holdRoles, leadsItsTenant, rolesOfTenant } from './roles.js'
 import { removeSecondFactor, type ResetAccount } from './second-factor.js'
-import { notLeftToANote, sessionsNotedIn } from './closings.js'
-import { endStretchesOfRevoked, revokeCredentials } from './credentials.js'
-import { endPastLastDayOrLeaveIt, endStretchesOfTakenOut, firstOf } from './session-sweep.js'
+import {
+  closeNoted,
+  goneSession,
+  noteClosingOf,
+  noteClosingOfRevoked,
+  notLeftToANote,
+  sessionsNotedIn,
+} from './closings.js'
+import { revokeCredentials } from './credentials.js'
+import { endPastLastDayOrLeaveIt } from './session-sweep.js'
+import { longEnough, waitAtMost } from './wait-at-most.js'
 
 /**
  * Who works in one tenant, and everything whoever leads it can do about it.
@@ -859,45 +867,40 @@ export async function revokeDeviceOf(
   userId: string,
   sessionId: string,
 ): Promise<void> {
+  const until = longEnough()
+
   await database.forTenant(identity, (tx) => membershipOf(access, tx, identity.tenantId, userId))
-
-  const removed = await database.forInstance(
-    (tx) =>
-      tx
-        .delete(authSessions)
-        .where(
-          and(
-            eq(authSessions.id, sessionId),
-            eq(authSessions.userId, userId),
-            eq(authSessions.activeTenantId, identity.tenantId),
-          ),
-        )
-        .returning({
-          id: authSessions.id,
-          expiresAt: authSessions.expiresAt,
-          at: sql<Date | string>`clock_timestamp()`,
-        }),
-    identity.userId,
-  )
-
-  if (removed.length === 0) {
-    throw new NotFoundException(access.sentences.noSuchSessionHere)
-  }
 
   // As the person cutting off their own device (opengewerk#1030): a device
   // that ran out ended its work then, an access that ended before ended it
   // with the access.
-  await endStretchesOfTakenOut(
-    database,
-    removed.map((row) => ({
-      id: row.id,
-      userId,
-      tenantId: identity.tenantId,
-      expiresAt: row.expiresAt,
-    })),
-    firstOf(removed),
-    { reason: 'session.revoke', actor: identity.userId },
-  )
+  const removed = await database.forInstance(async (tx) => {
+    const [gone] = await tx
+      .delete(authSessions)
+      .where(
+        and(
+          eq(authSessions.id, sessionId),
+          eq(authSessions.userId, userId),
+          eq(authSessions.activeTenantId, identity.tenantId),
+        ),
+      )
+      .returning({ ...goneSession, at: sql<Date | string>`clock_timestamp()` })
+
+    return gone
+      ? {
+          closing: await noteClosingOf(tx, [gone], new Date(gone.at), {
+            reason: 'session.revoke',
+            actor: identity.userId,
+          }),
+        }
+      : null
+  }, identity.userId)
+
+  if (removed === null) {
+    throw new NotFoundException(access.sentences.noSuchSessionHere)
+  }
+
+  await waitAtMost(closeNoted(database, removed.closing), until)
 }
 
 /** What removing the data of an access that has ended took away. */
@@ -946,6 +949,8 @@ export async function removeAccountData(
   actor: Actor,
   userId: string,
 ): Promise<RemovedAccountData> {
+  const until = longEnough()
+
   // What the pass did not close yet ends with the access, not now
   // (opengewerk#1030); nothing where the access has not ended, which the
   // check below refuses.
@@ -995,11 +1000,21 @@ export async function removeAccountData(
     return { account: false }
   }
 
-  const revoked = await database.forInstance(async (tx) => {
+  const closing = await database.forInstance(async (tx) => {
     // The sessions and every sign in under way go, and the count of the
     // credentials goes up (`credentials.ts`): a sign in that read the
     // password before it went is refused as it writes its session.
     const taken = await revokeCredentials(tx, userId)
+    // What it took out of the tenants next door ends there as on every other
+    // way (opengewerk#1050): with the access, or when a session ran out
+    // before, and not later with the pass.
+    const noted = await noteClosingOfRevoked(
+      tx,
+      userId,
+      taken,
+      actor.reason ?? 'session.end',
+      actor.userId ?? userId,
+    )
 
     await tx.delete(authPasskeys).where(eq(authPasskeys.userId, userId))
     await tx.delete(authTwoFactors).where(eq(authTwoFactors.userId, userId))
@@ -1015,19 +1030,10 @@ export async function removeAccountData(
       })
       .where(eq(authUsers.id, userId))
 
-    return taken
+    return noted
   }, actor.userId)
 
-  // What it took out of the tenants next door ends there as on every other
-  // way (opengewerk#1050): with the access, or when a session ran out
-  // before, and not later with the pass.
-  await endStretchesOfRevoked(
-    database,
-    userId,
-    revoked,
-    actor.reason ?? 'session.end',
-    actor.userId ?? userId,
-  )
+  await waitAtMost(closeNoted(database, closing), until)
 
   return { account: true }
 }

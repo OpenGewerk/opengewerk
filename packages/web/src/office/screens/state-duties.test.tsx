@@ -347,6 +347,7 @@ describe('the inspections of the state at a site', () => {
         state: 'DE-NW',
         ruleValidFrom: '2009-12-28',
         buildingKind: 'retail',
+        systemNote: null,
         installationId: 'i-1',
         lastInspectedOn: '2024-06-18',
         intervalMonths: null,
@@ -427,6 +428,16 @@ describe('the inspections of the state at a site', () => {
     const card = await dutiesCard()
     const user = userEvent.setup()
 
+    // Three entries of the ordinance, two of them from the same place.
+    expect(within(card).getByText(/^Bayern · /).textContent).toMatch(
+      / · §§ 1 und 2 SPrüfV · § 2 Abs\. 4 SPrüfV$/,
+    )
+    expect(
+      within(card)
+        .getByText(/^Bayern · /)
+        .textContent?.split('§§ 1 und 2 SPrüfV'),
+    ).toHaveLength(2)
+
     await user.click(
       within(card).getByRole('button', { name: /weitere Anlagen der Verordnung anzeigen/ }),
     )
@@ -455,10 +466,57 @@ describe('the inspections of the state at a site', () => {
         state: 'DE-BY',
         ruleValidFrom: '2018-09-01',
         buildingKind: 'school',
+        systemNote: null,
         installationId: 'i-1',
         lastInspectedOn: null,
         intervalMonths: 48,
       },
+    ])
+  })
+
+  it('tells the two duties for risers in Bavaria apart, taken over and suggested (#1410)', async () => {
+    const riser = {
+      ...electrical,
+      state: 'DE-BY',
+      buildingKind: 'school',
+      systemKind: 'manual_extinguishing',
+      installationId: null,
+      installation: null,
+    }
+    const wet = 'Nichtselbsttätige Feuerlöschanlagen mit nassen Steigleitungen'
+    const dry = 'Nichtselbsttätige Feuerlöschanlagen mit trockenen Steigleitungen'
+
+    duties = [
+      { ...riser, id: 'd-wet', ruleKey: 'wet_risers' },
+      // From before the two were apart: which riser it has nobody said.
+      { ...riser, id: 'd-unsaid', ruleKey: 'safety_installations' },
+    ]
+    await mount({ ...market, postalCode: '80331', buildingKind: 'school' })
+    const card = await dutiesCard()
+    const user = userEvent.setup()
+
+    expect(await within(card).findByRole('button', { name: `${wet} bearbeiten` })).toBeTruthy()
+    expect(
+      within(card).getByRole('button', { name: 'Nichtselbsttätige Feuerlöschanlagen bearbeiten' }),
+    ).toBeTruthy()
+
+    await user.click(
+      within(card).getByRole('button', { name: /weitere Anlagen der Verordnung anzeigen/ }),
+    )
+
+    const suggested = within(card).getByText(dry).closest('li')
+
+    await user.click(within(suggested as HTMLElement).getByRole('button', { name: 'Übernehmen' }))
+
+    const dialog = await screen.findByRole('dialog', { name: `Prüfpflicht übernehmen: ${dry}` })
+    const note = 'nur Anlagen mit trockenen Steigleitungen, soweit bauordnungsrechtlich verlangt'
+
+    // What it shows goes along, for the server to hold against the package.
+    expect(within(dialog).getByText(note, { exact: false })).toBeTruthy()
+    await user.type(within(dialog).getByLabelText(/^Frist/), '24')
+    await user.click(within(dialog).getByRole('button', { name: 'Übernehmen' }))
+    expect(posted().map((call) => call.body)).toEqual([
+      expect.objectContaining({ ruleKey: 'dry_risers', systemNote: note }),
     ])
   })
 

@@ -170,8 +170,8 @@ export class FileStore implements FileStorage {
   /**
    * Takes out of the store what no tenant holds any more (#657): every file
    * last written or put before `before` whose name `held` does not give back,
-   * and a stray `.part` of a write that never finished, or a `.gone` of a
-   * sweep that never did. Says how many files went.
+   * and a stray `.part` of a write that never finished. Says how many files
+   * went.
    *
    * The store is one for the instance and a file lies in it once, whoever
    * stored it; whether any tenant still has a row for it is a question for
@@ -181,9 +181,16 @@ export class FileStore implements FileStorage {
    * removed when it is still as old as it was: a put that came before the
    * move made it new again, and it goes back; one that comes after it finds
    * no file and writes its own.
+   *
+   * A sweep that was cut off between the two leaves the file aside, though a
+   * tenant may hold it by then: the next one puts it back before anything
+   * else (`putBack`, opengewerk#1388). One that cannot be put back stays
+   * where it is and holds up nothing: the sweep goes on to its end and says
+   * then what failed.
    */
   async sweep(held: HeldFiles, before: Date): Promise<number> {
     const old: string[] = []
+    const failed: unknown[] = []
 
     for (const first of await entries(this.root)) {
       for (const second of await entries(join(this.root, first))) {
@@ -191,6 +198,17 @@ export class FileStore implements FileStorage {
 
         for (const name of await entries(folder)) {
           const path = join(folder, name)
+
+          if (name.endsWith('.gone')) {
+            try {
+              await this.putBack(path, name)
+            } catch (error) {
+              failed.push(error)
+            }
+
+            continue
+          }
+
           const written = await modified(path)
 
           if (written === null || written >= before) {
@@ -199,7 +217,7 @@ export class FileStore implements FileStorage {
 
           if (sha256Pattern.test(name)) {
             old.push(name)
-          } else if (name.endsWith('.part') || name.endsWith('.gone')) {
+          } else if (name.endsWith('.part')) {
             await rm(path, { force: true })
           }
         }
@@ -219,7 +237,44 @@ export class FileStore implements FileStorage {
       }
     }
 
+    if (failed.length > 0) {
+      throw new AggregateError(
+        failed,
+        `Not every file moved aside could be put back: ${failed.map(String).join('; ')}`,
+      )
+    }
+
     return removed
+  }
+
+  /**
+   * Gives a file that a sweep moved aside and never finished with its name
+   * back, however old it is: moved aside it cannot be read, and only the next
+   * look at who holds it says whether it may go. As new as a put, since a row
+   * for it may just be on its way; nobody's, it goes with a later sweep. Where
+   * the same bytes were stored again meanwhile, what lies aside goes. So does
+   * one that is damaged: a put that comes at this moment would lose its good
+   * bytes to it, and every later one would find the name taken.
+   */
+  private async putBack(aside: string, name: string): Promise<void> {
+    const [sha256 = ''] = name.split('.')
+
+    if (!sha256Pattern.test(sha256) || (await exists(this.pathOf(sha256)))) {
+      await rm(aside, { force: true })
+
+      return
+    }
+
+    if (hashOf(await readFile(aside)) !== sha256) {
+      await rm(aside, { force: true })
+
+      return
+    }
+
+    const now = new Date()
+
+    await utimes(aside, now, now)
+    await rename(aside, this.pathOf(sha256))
   }
 
   /** Moves a file aside and removes it, unless a put made it new meanwhile. */

@@ -1,14 +1,15 @@
 import 'fake-indexeddb/auto'
 
-import { workingInHeader } from '@opengewerk/platform-domain'
+import { workingInHeader, workingInParameter } from '@opengewerk/platform-domain'
 import type { TenantId } from '@opengewerk/platform-domain'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { probeRules } from '../probe-application.js'
+import { certificatePath } from '../session/people.js'
 import { SyncClient } from '../sync/client.js'
 import { openLocalStore } from '../sync/store.js'
 import { TestServer } from '../sync/test-server.js'
-import { request, workIn } from '../sync/transport.js'
+import { linkTo, request, workIn } from '../sync/transport.js'
 import { switchTenant } from './tenants.js'
 
 /**
@@ -51,6 +52,18 @@ describe('the tenant a page works in', () => {
 
     expect(heard[0]?.headers[workingInHeader]).toBeUndefined()
     expect(heard[1]?.headers[workingInHeader]).toBe('t-1')
+  })
+
+  it('is in the address of a file the browser fetches by itself, beside what else is there', () => {
+    expect(linkTo('/shelves/s-1/pdf')).toBe('/shelves/s-1/pdf')
+    workIn('t 1&x')
+    expect(linkTo('/shelves/s-1/pdf')).toBe(`/shelves/s-1/pdf?${workingInParameter}=t%201%26x`)
+    expect(linkTo('/shelves/s-1/pdf?size=3')).toBe(
+      `/shelves/s-1/pdf?size=3&${workingInParameter}=t%201%26x`,
+    )
+    expect(certificatePath('p-1', 'q-1')).toBe(
+      `/people/p-1/qualifications/q-1/certificate?${workingInParameter}=t%201%26x`,
+    )
   })
 })
 

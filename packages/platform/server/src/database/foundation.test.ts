@@ -145,8 +145,10 @@ describe('the foundation, built from its building blocks alone', () => {
       'session_fits_its_credentials',
       'stamp_sync_columns',
       'take_sync_numbers',
+      'take_unfiled_files',
       'tenant_role_stays_whole',
       'tenants_with_leads',
+      'unfiled_files',
       'verify_audit_chain',
       'version_takes_its_files',
     ])
@@ -348,7 +350,7 @@ describe('the foundation, built from its building blocks alone', () => {
     const reading = await readDefinerFunctions(admin, { 'long_gone()': 'of an earlier day' })
 
     expect(reading.unexplained).toEqual(Object.keys(foundationDefinerFunctions).sort())
-    expect(reading.unexplained).toHaveLength(16)
+    expect(reading.unexplained).toHaveLength(17)
     expect(reading.stale).toEqual(['long_gone()'])
   })
 

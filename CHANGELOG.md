@@ -527,6 +527,31 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Behoben
 
+- Die Vorschläge zu den Prüfpflichten der Länder sagen genauer, was gemeint ist (#1410). Baden-Württemberg, Bayern,
+  das Saarland und Thüringen schlagen die maschinelle Rauchfreihaltung von Rettungswegen jetzt eigens vor, Bayern dazu
+  die trockenen Steigleitungen, die Sachkundige prüfen, und Hamburg die Sicherheitsbeleuchtung, auch in Schulen. In
+  Schleswig-Holstein nennt der Vorschlag zum Rauchabzug die Rauchfreihaltung mit, wie die Verordnung. An
+  der Anlage steht, welche gemeint ist, etwa bei Lüftungsanlagen und Steigleitungen, und in Sachsen-Anhalt, wann ein
+  natürlicher Rauchabzug einen Prüfsachverständigen braucht. „Maschinelle Rauchabzugsanlagen“ heißt eine Pflicht nur
+  noch, wo die Verordnung allein diese meint; sonst gehören auch natürliche dazu. Berichtigt sind auch Fundstellen: Die
+  Rauchwarnmelder in Hamburg standen bis Ende 2025 in § 45 Abs. 6 HBauO, in Nordrhein-Westfalen bis Ende 2023 in § 47
+  Abs. 3 BauO NRW.
+  Eine Pflicht, die das Büro schon übernommen hat, behält Frist, Prüfer, Hinweis und Fundstelle. In Bayern steht neben
+  einer schon übernommenen Pflicht für nichtselbsttätige Feuerlöschanlagen wieder je ein Vorschlag für nasse und
+  trockene Steigleitungen, weil sie nicht sagt, welche gemeint ist. Ein Dialog, der vor dem Update offen war, übernimmt
+  keine Pflicht, zu der es jetzt einen anderen Hinweis gibt. Warum: Beim Abgleich
+  mit den Verordnungen fielen falsche und zu knappe Angaben auf, und nach ihnen richtet sich, was der Betrieb seinem
+  Kunden zur Prüfung anbietet.
+- Eine Datei, die hochgeladen und nie abgelegt wurde, geht nach 30 Tagen (#1388). Schloss jemand das Formular nach dem
+  Hochladen, brach die Verbindung ab oder lehnte der Server den Datensatz ab, blieb die Datei für immer im Speicher,
+  auch ein Foto mit Personen, und niemand sah sie noch, um sie zu löschen. Gezählt wird ab dem letzten Hochladen.
+  Ebenso geht eine Datei, deren Datensatz es nicht mehr gibt, etwa ein ersetztes Logo, das in keinem Beleg steht. Ein
+  Gerät, das lange offline war, schickt eine Datei nach 20 Tagen von selbst noch einmal, bevor es den Datensatz dazu
+  überträgt. Für alles, was vor dem Update hochgeladen wurde, beginnen die 30 Tage mit dem Update, außer bei Dateien
+  ohne vermerkte Person, etwa einem Dokument, das der Server von sich aus gedruckt hat. Jedes Gerät sollte in den 30
+  Tagen nach dem Update einmal abgleichen, und Tabs, die beim Update offen sind, sollten danach neu geladen werden.
+  Das Änderungsprotokoll nennt jede Datei, die geht. Die Migration 0208 bringt zwei Funktionen und stellt den
+  Zeitpunkt der vorhandenen Uploads auf das Update.
 - Eine Akte bleibt stehen, wenn nach dem eingetragenen letzten Tag noch gearbeitet wurde (#1381). Hatte jemand
   versehentlich einen Tag eingetragen, der Jahre zurückliegt, war die Akte sofort zum Löschen fällig, und mit
   eingeschaltetem automatischen Löschen nahm der nächste Lauf sie mit. Jetzt halten sie Arbeitszeiten und Lohnzeilen aus
@@ -553,6 +578,16 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   löschen.
   Auf der Baustelle versucht es ein Gerät nach zehn Sekunden selbst noch einmal, wenn der Server bei seiner Anmeldung
   belegt war, und ein zweiter Tab holt die Sitzung nicht mehr in den Betrieb zurück, den sie verlassen hat.
+- Das Änderungsprotokoll hält auch dann fest, wann, warum und durch wen ein Arbeitsabschnitt endete, wenn er erst
+  später schließt (#1403): beim Abmelden, beim Abmelden eines Geräts durch die Person oder das Büro, bei einem neuen
+  Passwort, beim Einrichten der App als zweiter Faktor, bei der Anmeldung mit ihrem Code, beim Entfernen der
+  Kontodaten und bei Sitzungen, die abgelaufen oder durch neue Zugangsdaten ungültig sind. Später schließt er, wenn
+  der Server genau dazwischen anhält oder das Protokoll des Betriebs belegt ist. Bisher trug der stündliche Lauf dann
+  seine eigene Zeit ein und niemanden, der es war. Das Abmelden über die eingebaute Route der Anmeldebibliothek
+  (`/api/auth/sign-out`), die unsere Oberfläche nicht benutzt, ist abgeschaltet, weil sie auch dann Erfolg meldete,
+  wenn die Sitzung blieb. Wer sich abmeldet, wartet außerdem höchstens fünf Sekunden auf ein belegtes Protokoll.
+  Erfährt ein Betrieb von einem Passkey erst, wenn er gelöscht ist, haben Beginn und Ende bei ihm jetzt dieselbe Zeit.
+  Bisher lag das Ende vor dem Beginn.
 - Wer unter „Eingangsrechnungen“ mehrere E-Rechnungen auf einmal aufnimmt und dabei den Betrieb wechselt, nimmt die
   übrigen nicht mehr in den neuen Betrieb auf (#1380). Sie lagen dort sonst für dessen Leute sichtbar, und im richtigen
   Betrieb fehlten sie. Eine veröffentlichte Fassung war nicht betroffen.
@@ -574,6 +609,10 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   20.000 Artikeln endete die Vorschau nach zwei Minuten mit „Die Dateien ließen sich nicht lesen.“, bis die
   Datenbank von selbst nachgezählt hatte. Jetzt steht sie bei 20.000 Artikeln nach gut zwei Sekunden da, bei 100.000
   nach gut fünf. Dasselbe gilt für eine Datei nur mit Preisen gleich nach dem ersten großen Katalog.
+- Berichte gehören zum Mandanten der Seite, von der sie geöffnet werden (#1350). Wechselte jemand in einem anderen Tab
+  den Mandanten und drückte danach auf der noch offenen Seite auf „Als PDF“, kam ohne Hinweis der Bericht aus dem
+  anderen. Der Browser lädt einen Link selbst, und dabei fehlte, für welchen Mandanten die Seite steht. Jetzt steht er
+  in der Adresse, bei allen Berichten, Dateien und Anhängen, und der Server weist einen Link ab, der nicht passt.
 - Formulare in den Einstellungen gehen nach dem Speichern erst wieder auf, wenn der neue Stand da ist (#1365). Riss die
   Verbindung in dem Moment ab, stand dort der alte Stand, und ein zweiter Klick konnte ihn zurückschreiben oder dasselbe
   noch einmal eintragen. Lässt sich der neue Stand nicht laden, sagt es die Seite und bietet „Noch einmal laden“ an. Was

@@ -7,6 +7,7 @@ import {
   type SyncConflict,
   workingAsHeader,
   workingInHeader,
+  workingInParameter,
 } from '@opengewerk/platform-domain'
 
 /**
@@ -338,6 +339,24 @@ export function workingInHeaders(): Readonly<Record<string, string>> {
     ...(workingIn === null ? {} : { [workingInHeader]: workingIn }),
     ...(workingAs === null ? {} : { [workingAsHeader]: workingAs }),
   }
+}
+
+/**
+ * The address of a file the browser fetches by itself, a report opened from a
+ * link or a picture, with the tenant this page works in (opengewerk#1350).
+ * Such a request sends no header of the page, and the server took the tenant
+ * the session is in: after a switch in another tab that was the report of the
+ * other one. Every address of the server that is not asked for with `request`
+ * or `requestFile` goes through here.
+ */
+export function linkTo(address: string): string {
+  if (workingIn === null) {
+    return address
+  }
+
+  const named = `${workingInParameter}=${encodeURIComponent(workingIn)}`
+
+  return `${address}${address.includes('?') ? '&' : '?'}${named}`
 }
 
 /**
