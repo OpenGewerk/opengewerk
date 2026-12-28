@@ -110,6 +110,12 @@ export function InstanceMailServer() {
   // Which change waits for the confirmation with the password, if one does. The form
   // stands still from then on: drawn anew, it would take the question away.
   const [confirming, setConfirming] = useState<Change | null>(null)
+
+  // The question is gone with the form, and does not come back with the next one.
+  if (confirming !== null && (missing(state) || state.data?.sends === false)) {
+    setConfirming(null)
+  }
+
   const [server, round] = useStill(
     state.data?.server ?? null,
     saving || confirming !== null,

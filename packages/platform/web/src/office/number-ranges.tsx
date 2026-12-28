@@ -1,7 +1,7 @@
 import { numberFromPattern, patternProblem } from '@opengewerk/platform-domain'
 import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import clsx from 'clsx'
-import { type InputHTMLAttributes, type ReactNode, useId } from 'react'
+import { type InputHTMLAttributes, type ReactNode, useId, useRef } from 'react'
 
 import { useBand } from '../components/band.js'
 import { Button } from '../components/button.js'
@@ -98,6 +98,8 @@ export function NumberRangesScreen<Key extends string>({ rights, words }: Number
   // Of what is read by now: once another number is handed out, or somebody else
   // has changed one, the sentence that names the next number is not true any more.
   const [said, say, settled] = useSaidOf<Said>(JSON.stringify(loaded.data))
+  // Which row spoke last: another one that is done meanwhile takes nothing of it back.
+  const speaker = useRef<Key | null>(null)
 
   return (
     <SettingsPage active="nummernkreise" title="Nummernkreise" sub={words.sub}>
@@ -110,8 +112,18 @@ export function NumberRangesScreen<Key extends string>({ rights, words }: Number
             words={words}
             mayWrite={mayWrite}
             said={said}
-            onSaid={say}
-            onRead={settled}
+            onSaid={(by, now, of) => {
+              if (now !== null) {
+                speaker.current = by
+              }
+
+              say(now, of)
+            }}
+            onRead={(by, own) => {
+              if (speaker.current === by) {
+                settled(own)
+              }
+            }}
           />
         )}
       </AsRead>
@@ -131,8 +143,8 @@ function NumberRangeTable<Key extends string>({
   readonly words: NumberRangeWords<Key>
   readonly mayWrite: boolean
   readonly said: Said | null
-  readonly onSaid: (said: Said | null, of?: SaidOf) => void
-  readonly onRead: (own: boolean) => void
+  readonly onSaid: (by: Key, said: Said | null, of?: SaidOf) => void
+  readonly onRead: (by: Key, own: boolean) => void
 }) {
   const band = useBand()
 
@@ -165,8 +177,12 @@ function NumberRangeTable<Key extends string>({
                 range={range}
                 words={words}
                 mayWrite={mayWrite}
-                onSaid={onSaid}
-                onRead={onRead}
+                onSaid={(now, of) => {
+                  onSaid(range.key, now, of)
+                }}
+                onRead={(own) => {
+                  onRead(range.key, own)
+                }}
                 stacked
               />
             </li>
@@ -199,8 +215,12 @@ function NumberRangeTable<Key extends string>({
             range={range}
             words={words}
             mayWrite={mayWrite}
-            onSaid={onSaid}
-            onRead={onRead}
+            onSaid={(now, of) => {
+              onSaid(range.key, now, of)
+            }}
+            onRead={(own) => {
+              onRead(range.key, own)
+            }}
           />
         ))}
       </tbody>

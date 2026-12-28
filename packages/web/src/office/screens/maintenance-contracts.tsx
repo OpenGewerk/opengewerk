@@ -44,7 +44,6 @@ import {
 } from '@opengewerk/platform-web'
 import { date, euros, parseEuros, today } from '@opengewerk/platform-web/format'
 import {
-  changedSince,
   Empty,
   FactList,
   ListCard,
@@ -54,6 +53,7 @@ import {
   PageHead,
   RecordColumns,
   Screen,
+  useChanges,
 } from '@opengewerk/platform-web/office'
 import type { ListColumn } from '@opengewerk/platform-web/office'
 import {
@@ -928,13 +928,11 @@ const together: readonly (readonly (keyof MaintenanceContractValues)[])[] = [
   ['priceKind', 'flatCents', 'paymentRhythm', 'issueByItself'],
 ]
 
-/** What of a contract is another than when its form opened; nothing where all of it stands. */
-function changesOf(
-  opened: Draft,
+/** What goes out of a contract, with what has to go along; nothing where nothing has to. */
+function wholeOf(
+  changed: Partial<MaintenanceContractValues> | null,
   values: MaintenanceContractValues,
 ): Partial<MaintenanceContractValues> | null {
-  const changed = changedSince(valuesOf(opened), values)
-
   if (changed === null) {
     return null
   }
@@ -1083,6 +1081,7 @@ function ContractForm({
   const { online } = useSyncStatus()
   // As it opened: only what is another now goes out.
   const [opened] = useState<Draft>(initial)
+  const changes = useChanges<MaintenanceContractValues>(valuesOf(opened))
   const [draft, setDraft] = useState<Draft>(opened)
   const [problems, setProblems] = useState<Readonly<Record<string, string>>>({})
   const [working, setWorking] = useState(false)
@@ -1126,7 +1125,7 @@ function ContractForm({
       return
     }
 
-    const changed = changesOf(opened, values)
+    const changed = wholeOf(changes.of(values), values)
 
     if (entry && changed === null) {
       await navigate({ to: back })
@@ -1148,6 +1147,7 @@ function ContractForm({
       await queries.invalidateQueries({ queryKey: ['maintenance-contract', saved.id] })
       await navigate({ to: `/wartungsvertraege/${saved.id}` })
     } catch (error) {
+      changes.failed(error, changed)
       setTrouble(
         error instanceof RequestRefused
           ? error.message

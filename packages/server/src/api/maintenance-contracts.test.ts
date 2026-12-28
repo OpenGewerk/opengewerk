@@ -409,6 +409,39 @@ describe('a maintenance contract out of a quote (#294)', () => {
 
     expect(late.body).toMatchObject({ endsOn: addDays(addMonths(today, 36), -1) })
   })
+
+  it('ends with the term that stands once a change on its way is through (#1432)', async () => {
+    const made = await contract()
+    const other = await admin.connect()
+
+    try {
+      await other.query('begin')
+      await other.query('update maintenance_contracts set term_months = 12 where id = $1', [
+        made.id,
+      ])
+
+      const notice = http()
+        .post(`/maintenance-contracts/${made.id}/notice`)
+        .set('x-test-identity', office())
+        .send({ receivedOn: today })
+        .then((answer) => answer)
+
+      await expect
+        .poll(async () => {
+          const { rows } = await admin.query<{ n: number }>(
+            `select count(*)::int as n from pg_stat_activity
+              where datname = current_database() and cardinality(pg_blocking_pids(pid)) > 0`,
+          )
+
+          return rows[0]?.n
+        })
+        .toBe(1)
+      await other.query('commit')
+      expect((await notice).body).toMatchObject({ endsOn: addDays(addMonths(today, 12), -1) })
+    } finally {
+      other.release()
+    }
+  })
 })
 
 describe('the maintenances of a contract (#294)', () => {

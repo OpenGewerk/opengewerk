@@ -33,6 +33,8 @@ let roles: readonly string[] = ['office']
 let rights: readonly string[] | null = null
 /** What a lead is answered with instead, where the server does not give it. */
 let refuses: number | null = null
+/** Whether what is sent comes through and its answer does not. */
+let losesAnswers = false
 const posted: { path: string; method: string; body: unknown }[] = []
 const on = today() as IsoDate
 
@@ -230,6 +232,7 @@ beforeEach(() => {
   roles = ['office']
   rights = null
   refuses = null
+  losesAnswers = false
 
   vi.stubGlobal('fetch', (path: string, init?: RequestInit) => {
     const answer = (status: number, body: unknown) =>
@@ -257,6 +260,10 @@ beforeEach(() => {
       const body = init.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : null
 
       posted.push({ path, method: init.method, body })
+
+      if (losesAnswers) {
+        return Promise.reject(new TypeError('Failed to fetch'))
+      }
 
       if (path.endsWith('/conversion')) {
         return answer(201, {
@@ -515,6 +522,28 @@ describe('a lead that is read already (#1429)', () => {
     refuses = 503
     await user.click(screen.getByRole('button', { name: 'Speichern' }))
     expect(await screen.findByText('06203 1')).toBeTruthy()
+  })
+
+  it('sends a field set back after an answer that got lost (#1431)', async () => {
+    const user = userEvent.setup()
+
+    await mount('/leads/l-1/bearbeiten')
+
+    const before = (await edited()).value
+    const saves = async (phone: string) => {
+      await user.clear(await edited())
+      await user.type(await edited(), phone)
+      await user.click(screen.getByRole('button', { name: 'Speichern' }))
+    }
+
+    losesAnswers = true
+    await saves('06203 1')
+    expect(await screen.findByRole('alert')).toBeTruthy()
+    losesAnswers = false
+    await saves(before)
+    await waitFor(() => {
+      expect(posted.map(({ body }) => body)).toEqual([{ phone: '06203 1' }, { phone: before }])
+    })
   })
 
   it('keeps a new one that is typed without a connection', async () => {

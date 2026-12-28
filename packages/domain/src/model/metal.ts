@@ -1,4 +1,10 @@
-import type { Id, IsoDate, Metal, TenantOwned } from '@opengewerk/platform-domain'
+import {
+  type Id,
+  type IsoDate,
+  type Metal,
+  scaledNumber,
+  type TenantOwned,
+} from '@opengewerk/platform-domain'
 
 import {
   copperLimits,
@@ -170,13 +176,13 @@ export function markupOnMetalOf(
 export function gramsFrom(
   input: string,
 ): { readonly grams: number } | { readonly problem: string } {
-  const shaped = /^(\d{1,6})(?:[,.](\d{1,3}))?$/.exec(input.trim())
+  // As `kilogramsLabel` writes it, "1.200" is a thousand and two hundred.
+  const grams = scaledNumber(input, 3)
 
-  if (shaped === null) {
+  if (grams === null) {
     return { problem: 'Das Gewicht ist eine Zahl in kg mit höchstens drei Stellen nach dem Komma.' }
   }
 
-  const grams = Number(shaped[1]) * 1000 + Number((shaped[2] ?? '').padEnd(3, '0'))
   const problem = articleMetalProblem(0, grams)
 
   return problem === null ? { grams } : { problem }

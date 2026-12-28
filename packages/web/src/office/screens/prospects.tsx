@@ -28,7 +28,6 @@ import {
 } from '@opengewerk/platform-web'
 import { date, today } from '@opengewerk/platform-web/format'
 import {
-  changedSince,
   Empty,
   FactList,
   ListCard,
@@ -38,6 +37,7 @@ import {
   PageHead,
   RecordColumns,
   Screen,
+  useChanges,
 } from '@opengewerk/platform-web/office'
 import type { ListColumn, ListFilter } from '@opengewerk/platform-web/office'
 import {
@@ -754,6 +754,7 @@ function ProspectForm({
   const { online } = useSyncStatus()
   // As it opened: only what is another now goes out.
   const [opened] = useState<Draft>(() => draftOf(entry))
+  const changes = useChanges<ProspectValues>(valuesOf(opened))
   const [draft, setDraft] = useState<Draft>(opened)
   const [problems, setProblems] = useState<Readonly<Record<string, string>>>({})
   const [working, setWorking] = useState(false)
@@ -785,7 +786,7 @@ function ProspectForm({
       return
     }
 
-    const changed = changedSince(valuesOf(opened), values)
+    const changed = changes.of(values)
 
     if (entry && changed === null) {
       await navigate({ to: back })
@@ -805,6 +806,7 @@ function ProspectForm({
       await queries.invalidateQueries({ queryKey: prospectKey(saved.id) })
       await navigate({ to: `/leads/${saved.id}` })
     } catch (error) {
+      changes.failed(error, changed)
       setTrouble(
         error instanceof RequestRefused ? error.message : `Keine Verbindung. ${prospectsOffline}`,
       )

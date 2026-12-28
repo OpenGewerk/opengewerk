@@ -40,6 +40,8 @@ const posted: { path: string; body: unknown }[] = []
 const asked: string[] = []
 /** What a contract is answered with instead, where the server does not give it. */
 let refuses: number | null = null
+/** Whether what is sent comes through and its answer does not. */
+let losesAnswers = false
 const on = today() as IsoDate
 // Begun eleven months ago with a first term of two years: the end is thirteen months away.
 const startsOn = addMonths(on, -11)
@@ -234,6 +236,7 @@ beforeEach(() => {
   posted.length = 0
   asked.length = 0
   refuses = null
+  losesAnswers = false
   roles = ['office']
 
   vi.stubGlobal('fetch', (path: string, init?: RequestInit) => {
@@ -262,7 +265,9 @@ beforeEach(() => {
 
       posted.push({ path, body })
 
-      return answer(200, { ...contract, ...body })
+      return losesAnswers
+        ? Promise.reject(new TypeError('Failed to fetch'))
+        : answer(200, { ...contract, ...body })
     }
 
     if (init?.method === 'POST') {
@@ -592,6 +597,33 @@ describe('the maintenance contracts of the office (#294)', () => {
     await waitFor(() => {
       expect(posted.map(({ body }) => body)).toEqual([
         { paymentRhythm: 'monthly', issueByItself: false, priceKind: 'flat', flatCents: 48_000 },
+      ])
+    })
+  })
+
+  it('sends a price set back after an answer that got lost, with what goes along (#1431)', async () => {
+    const user = userEvent.setup()
+
+    await mount('/wartungsvertraege/wv-1/bearbeiten')
+
+    const price = await screen.findByLabelText<HTMLInputElement>(/^Pauschale netto/)
+    const before = price.value
+    const saves = async (euros: string) => {
+      await user.clear(price)
+      await user.type(price, euros)
+      await user.click(screen.getByRole('button', { name: 'Speichern' }))
+    }
+    const sent = { priceKind: 'flat', paymentRhythm: 'visit', issueByItself: false }
+
+    losesAnswers = true
+    await saves('500')
+    expect(await screen.findByRole('alert')).toBeTruthy()
+    losesAnswers = false
+    await saves(before)
+    await waitFor(() => {
+      expect(posted.map(({ body }) => body)).toEqual([
+        { ...sent, flatCents: 50_000 },
+        { ...sent, flatCents: 48_000 },
       ])
     })
   })

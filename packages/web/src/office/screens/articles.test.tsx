@@ -622,6 +622,40 @@ describe('an article', () => {
     expect(screen.getByText(/ließ sich nicht laden/)).toBeTruthy()
   })
 
+  it('keeps a heavy cable as heavy as it is where only its base is changed (#1430)', async () => {
+    signedInAs('office')
+    serverSays('GET', /^\/articles\/a-1$/, {
+      ...following,
+      suppliers: following.suppliers.map((link) => ({
+        ...link,
+        metals:
+          link.id === 'l-1'
+            ? [{ metal: 'copper', baseEuros: 150, gramsPerThousand: 1_200_000 }]
+            : [],
+      })),
+    })
+    serverSays('PUT', /^\/articles\/a-1\/suppliers\/l-1\/metals$/, { metals: [] })
+    await mount('/artikel/a-1')
+    await userEvent.click(
+      within(
+        await screen.findByRole('table', { name: 'Lieferanten und Einkaufspreise' }),
+      ).getByRole('button', { name: 'Elektro-Großhandel Rhein-Neckar GmbH ändern' }),
+    )
+
+    const form = within(await screen.findByRole('form', { name: 'Metall' }))
+    const base = form.getAllByLabelText(/^Basis/)[0] as HTMLElement
+
+    expect(form.getAllByLabelText<HTMLInputElement>(/^Gewicht/)[0]?.value).toBe('1.200')
+    await userEvent.clear(base)
+    await userEvent.type(base, '0')
+    await userEvent.click(form.getByRole('button', { name: 'Metall speichern' }))
+    await waitFor(() => {
+      expect(calls.find((call) => call.path.endsWith('/metals'))?.body).toEqual({
+        metals: [{ metal: 'copper', baseEuros: 0, gramsPerThousand: 1_200_000 }],
+      })
+    })
+  })
+
   it('names the copper of its suppliers, keeps it by hand and takes a word on its markup (#462)', async () => {
     const withCopper: ArticleView = {
       ...following,
@@ -802,6 +836,7 @@ describe('an article', () => {
     // One reading that fails takes nothing away either.
     serverSays('GET', /^\/articles\/a-1$/, { message: 'Gerade nicht.' }, 503)
     await queries.invalidateQueries({ queryKey: ['articles', 'one'] })
+    expect(await screen.findByText(/ließ sich nicht laden/)).toBeTruthy()
     expect(designation.isConnected).toBe(true)
     expect(designation.value).toBe(typed)
     serverSays('GET', /^\/articles\/a-1$/, { ...cable, number: '4711' })
@@ -820,6 +855,32 @@ describe('an article', () => {
       expect(router.state.location.pathname).toBe('/artikel/a-1')
     })
     expect(calls.filter((call) => call.method === 'PATCH')).toHaveLength(1)
+  })
+
+  it('sends a number set back after an answer that got lost (#1431)', async () => {
+    signedInAs('office')
+    serverSays('GET', /^\/articles\/a-1$/, cable)
+    serverSays('PATCH', /^\/articles\/a-1$/, { message: 'Bad gateway' }, 502)
+    await mount('/artikel/a-1/bearbeiten')
+
+    const number = await screen.findByLabelText<HTMLInputElement>('Nummer')
+    const before = number.value
+    const saves = async (typed: string) => {
+      await userEvent.clear(number)
+      await userEvent.type(number, typed)
+      await userEvent.click(screen.getByRole('button', { name: 'Speichern' }))
+    }
+
+    await saves('10429')
+    expect(await screen.findByRole('alert')).toBeTruthy()
+    serverSays('PATCH', /^\/articles\/a-1$/, { id: 'a-1' })
+    await saves(before)
+    await waitFor(() => {
+      expect(calls.filter((call) => call.method === 'PATCH').map((call) => call.body)).toEqual([
+        { number: '10429' },
+        { number: before },
+      ])
+    })
   })
 
   it('keeps an article with a purchase price per 100 from becoming a lump sum (#456)', async () => {

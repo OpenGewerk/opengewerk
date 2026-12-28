@@ -313,6 +313,9 @@ describe('the capacity and the power of an installation (#307)', () => {
     expect(ratingOf('7,68')).toBe(7680)
     expect(ratingOf('11')).toBe(11_000)
     expect(ratingOf('1.5')).toBe(1500)
+    // A dot before three figures is one of thousands, as everywhere else (#1430).
+    expect(ratingOf('1.200')).toBe(1_200_000)
+    expect(ratingOf('-1')).toBeUndefined()
     expect(ratingOf(' ')).toBeNull()
     expect(ratingOf('elf')).toBeUndefined()
     expect(ratingOf('1,2345')).toBeUndefined()

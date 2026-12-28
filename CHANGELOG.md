@@ -609,6 +609,16 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   einmal nicht neu laden, bleibt er stehen und heißt nicht mehr „Nicht gefunden“.
 - Nach dem Speichern bleibt der Fokus, wo er war (#1422). Briefkopf, Mahnstufen, Mahnung, Nummernkreise und die beiden
   Seiten für den Mailserver ließen ihn los, und wer mit der Tastatur arbeitet, fing wieder oben auf der Seite an.
+- Ein Metallgewicht ab 1.000 kg bleibt beim Speichern, wie es ist (#1430). Im Formular „Metall“ stand zum Beispiel
+  „1.200“, und beim Speichern wurden daraus 1,2 kg, auch wenn jemand nur die Basis änderte. Der Metallzuschlag auf
+  Angeboten und Rechnungen war danach viel zu niedrig. Das betrifft die Fassungen seit 0.10.0: Wer dort bei einem
+  schweren Kabel das Metall gespeichert hat, sollte das Gewicht am Artikel nachsehen, denn bestehende Werte ändert
+  OpenGewerk nicht von selbst. Ein Punkt vor genau drei Ziffern ist jetzt auch beim Aufschlag und bei Kapazität und
+  Leistung eines Speichers ein Tausenderpunkt.
+- Ein Feld lässt sich nach einem Verbindungsabbruch wieder zurücksetzen (#1431). War die Änderung schon gespeichert und
+  nur die Antwort verloren, blieb der verworfene Wert stehen, obwohl das Formular ohne Fehler schloss.
+- Wird ein Wartungsvertrag gekündigt, während jemand seine Laufzeit ändert, stimmt das Vertragsende (#1432). Bisher
+  konnte es noch nach der alten Laufzeit gerechnet sein.
 - Ein Lead und ein Wartungsvertrag behalten, was getippt ist, wenn kurz die Verbindung oder der Server ausfällt (#1429).
   Bisher ersetzte eine Meldung das ganze Formular, und bei einem Aussetzer des Servers hieß es „Nicht gefunden“, obwohl
   es den Lead noch gab. Gespeichert wird nur noch, was geändert ist.

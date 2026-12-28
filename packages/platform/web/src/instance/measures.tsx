@@ -105,7 +105,13 @@ function MeasuresForm({ view }: { readonly view: InstanceMeasuresView }) {
   // Ticking a box and taking the tick back again is no change.
   const changed = 'problem' in checked || !same(checked, view)
   function set(key: string, value: string | boolean) {
-    setMeasures((before) => ({ ...before, [key]: value }))
+    setMeasures((before) => {
+      const { [key]: _, ...others } = before
+      const none = value === '' || value === false
+
+      // The server keeps no empty box: left empty again, it is untouched and follows.
+      return none && !(key in view.measures) ? others : { ...before, [key]: value }
+    })
   }
 
   function setRow(at: number, part: keyof Subprocessor, value: string) {

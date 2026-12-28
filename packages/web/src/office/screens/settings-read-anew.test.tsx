@@ -661,7 +661,14 @@ describe.each([
       screen.getByRole('button', { name: form.button }).focus()
     })
     says('GET', form.path, form.theirs)
+
+    const releaseAgain = holdAnswer(method, written)
+
     await userEvent.keyboard('{Enter}')
+    await waitFor(() => {
+      expect(held(box())).toBe(true)
+    })
+    releaseAgain()
     await waitFor(() => {
       expect([box().value, held(box())]).toEqual([form.shown, false])
     })
@@ -1802,6 +1809,48 @@ describe.each([
       expect(word()).toBeNull()
     })
   })
+})
+
+/** One sentence for the whole table, and each row is done on its own (#1417). */
+it('keeps the word of a number range while another one that was saved before it is done', async () => {
+  const quotes = {
+    ...invoices,
+    key: 'quote',
+    pattern: 'AN-{year}-{number:4}',
+    nextValue: 1,
+    next: 'AN-2026-0001',
+  }
+  const saved = {
+    invoice: { ...invoices, nextValue: 20, next: 'RE-2026-0020' },
+    quote: { ...quotes, nextValue: 5, next: 'AN-2026-0005' },
+  }
+
+  says('GET', '/settings/number-ranges', [invoices, quotes])
+  says('PUT', '/settings/number-ranges/invoice', saved.invoice)
+  says('PUT', '/settings/number-ranges/quote', saved.quote)
+
+  const person = open(NumberRangesScreen)
+
+  await types(person, 'Nächste Nummer der Rechnungen', '20')
+  await types(person, 'Nächste Nummer der Angebote', '5')
+  holding = (asked) => asked === '/settings/number-ranges'
+  await presses(person, null, 'Rechnungen speichern')
+  await screen.findByText(/^Gespeichert.*RE-2026-0020/)
+  await presses(person, null, 'Angebote speichern')
+  await screen.findByText(/^Gespeichert.*AN-2026-0005/)
+  // An invoice was issued meanwhile: what the first row said is not true any more.
+  says('GET', '/settings/number-ranges', [
+    { ...saved.invoice, nextValue: 21, next: 'RE-2026-0021' },
+    saved.quote,
+  ])
+  holding = null
+  letGo.forEach((go) => {
+    go()
+  })
+  await waitFor(() => {
+    expect([written(), queries.isFetching(), queries.isMutating()]).toEqual([2, 0, 0])
+  })
+  expect(screen.getByText(/^Gespeichert.*AN-2026-0005/)).toBeTruthy()
 })
 
 /** The number has the year in it, and is another one from the first of January on (#1417). */

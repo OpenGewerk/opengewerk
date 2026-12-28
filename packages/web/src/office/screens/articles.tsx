@@ -40,7 +40,6 @@ import {
 } from '@opengewerk/platform-web'
 import { date, euros, parseEuros, today } from '@opengewerk/platform-web/format'
 import {
-  changedSince,
   ChangesButton,
   Chip,
   Empty,
@@ -52,6 +51,7 @@ import {
   RecordColumns,
   Screen,
   SortChoice,
+  useChanges,
 } from '@opengewerk/platform-web/office'
 import { useFollowingDraft } from '@opengewerk/platform-web/session'
 import { RequestRefused, text, useRecords } from '@opengewerk/platform-web/sync'
@@ -61,6 +61,7 @@ import {
   useMutation,
   useQuery,
   useQueryClient,
+  type UseQueryResult,
 } from '@tanstack/react-query'
 import { Link, useNavigate, useParams } from '@tanstack/react-router'
 import clsx from 'clsx'
@@ -1966,7 +1967,13 @@ const unreadYears = 'Mehr als zwei Jahre, ganz oder halb, etwa 3 oder 2,5, und h
  * buttons in the head. Every change goes to the server at once; the catalogue
  * is not on the device.
  */
-function ArticleFormScreen({ article }: { readonly article: ArticleView | null }) {
+function ArticleFormScreen({
+  article,
+  asked,
+}: {
+  readonly article: ArticleView | null
+  readonly asked?: UseQueryResult
+}) {
   const navigate = useNavigate()
   const client = useQueryClient()
   const groups = useQuery({
@@ -1977,6 +1984,7 @@ function ArticleFormScreen({ article }: { readonly article: ArticleView | null }
   // As it was when the form opened. Only what is another by now goes out: the rest may
   // have been changed by somebody else since.
   const [opened] = useState(article)
+  const changes = useChanges<ArticleFields>(opened ?? {})
   const [draft, setDraft] = useState<ArticleDraft>(() => draftOf(article))
   const [amount, setAmount] = useState('')
   const [base, setBase] = useState('1')
@@ -1999,18 +2007,24 @@ function ArticleFormScreen({ article }: { readonly article: ArticleView | null }
 
   async function save(fields: ArticleFields, cents: number | null): Promise<string> {
     if (opened) {
-      const changed = changedSince(opened, fields)
+      const changed = changes.of(fields)
 
       if (changed !== null) {
         const { durabilityHalfYears, durabilityProducer, durabilityModel } = fields
-
-        await updateArticle(opened.id, {
+        const sent = {
           ...changed,
           // A guarantee is all three or none: one of them alone the server refuses.
           ...(durabilityFields.some((field) => field in changed)
             ? { durabilityHalfYears, durabilityProducer, durabilityModel }
             : {}),
-        })
+        }
+
+        try {
+          await updateArticle(opened.id, sent)
+        } catch (error) {
+          changes.failed(error, sent)
+          throw error
+        }
       }
 
       return opened.id
@@ -2100,6 +2114,7 @@ function ArticleFormScreen({ article }: { readonly article: ArticleView | null }
             </>
           }
         />
+        {asked ? <FromBefore asked={asked} /> : null}
         {trouble ? (
           <p role="alert" className="text-[13px] font-semibold text-conflict">
             {trouble}
@@ -2397,5 +2412,5 @@ export function EditArticleScreen() {
 
   // Keyed by the article, so that the form starts from its values once more
   // when the address changes to another one.
-  return <ArticleFormScreen key={found.data.id} article={found.data} />
+  return <ArticleFormScreen key={found.data.id} article={found.data} asked={found} />
 }

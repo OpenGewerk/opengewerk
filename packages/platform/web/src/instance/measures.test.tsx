@@ -199,6 +199,27 @@ describe('the measures of the instance', () => {
     })
   })
 
+  it('follow what somebody else ticks also where a tick was taken back here (opengewerk#1417)', async () => {
+    server.answer('GET', '/instance/measures', kept)
+
+    const { queries } = await area()
+    const user = userEvent.setup()
+    const disks = await screen.findByRole<HTMLInputElement>('checkbox', {
+      name: 'die Datenträger des Servers sind verschlüsselt',
+    })
+
+    await user.click(disks)
+    await user.click(disks)
+    server.answer('GET', '/instance/measures', {
+      ...kept,
+      measures: { ...kept.measures, encryptionDisks: true },
+    })
+    await queries.invalidateQueries({ queryKey: ['instance-measures'] })
+    await waitFor(() => {
+      expect(disks.checked).toBe(true)
+    })
+  })
+
   it('take a tick back without a change, and send a box left empty as nothing', async () => {
     server.answer('GET', '/instance/measures', kept)
     server.answer('PUT', '/instance/measures', {

@@ -160,6 +160,11 @@ describe('the figures of a metal', () => {
     expect(gramsFrom('')).toHaveProperty('problem')
     expect(kilogramsLabel(43_200)).toBe('43,2')
     expect(kilogramsLabel(96)).toBe('0,096')
+
+    // A field shows the one and reads the other: a thousand must not become one (#1430).
+    for (const grams of [96, 43_200, 999_999, 1_000_000, 1_200_000, 1_234_500]) {
+      expect(gramsFrom(kilogramsLabel(grams))).toEqual({ grams })
+    }
   })
 
   it('keeps a base in whole euros and a weight within the limits', () => {
