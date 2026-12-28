@@ -50,22 +50,19 @@ import { holdAccount } from './hold-account.js'
 import { endOtherSessions } from './other-sessions.js'
 import { markUsed, recordAdded, recordWithdrawn, takeBackPasskey } from './passkeys.js'
 import { shortestPassword } from './password.js'
-import { recordPasswordReset, waitingAfterReset, waitsAfterReset } from './password-resets.js'
+import { waitingAfterReset, waitsAfterReset } from './password-resets.js'
 import {
   claimReconfirmation,
   reconfirmation,
   reconfirmationPath,
   recentlyReconfirmed,
 } from './reconfirmation.js'
-import {
-  lacksSecondFactor,
-  recordSecondFactorChange,
-  secondFactorSessionRequired,
-} from './second-factor.js'
+import { lacksSecondFactor, secondFactorSessionRequired } from './second-factor.js'
 import { keptResetLinks } from './reset-links.js'
 import { renewSession, sessionLifetimes } from './session-lifetime.js'
 import { carryStretch, firstOf } from './session-sweep.js'
 import { clearCodesAtSignIn, reserveCodeAtSignIn } from './sign-in-codes.js'
+import { noteChange, tellNoted, type ToldChange } from './told-tenants.js'
 import { longEnough, waitAtMost } from './wait-at-most.js'
 
 export { sessionLifetimes } from './session-lifetime.js'
@@ -310,6 +307,9 @@ const accountOfReset = 'openGewerkAccountOfReset'
 /** The count a new password was written with, for the session written in the place of the old one. */
 const generationOfNewPassword = 'openGewerkGenerationOfNewPassword'
 
+/** Until when a person waits for the logs of their tenants, over all hooks of the request. */
+const waitingUntil = 'openGewerkWaitingUntil'
+
 /** How better-auth names the row of a sign in that waits for its second code. */
 const secondStep = '2fa-'
 
@@ -498,20 +498,6 @@ export function createAuthentication({
           },
         )
       },
-      // Into the log of every tenant of the account, once the new password is
-      // set (opengewerk-haustechnik#360). Whoever runs the instance sets up the
-      // mail server the link went out through; whoever leads a tenant sees here
-      // that a link was used, when and for whom, and never the link. Awaited:
-      // should it fail, the route answers with an error rather than with a
-      // reset the log does not know of.
-      //
-      // The password and its count were written together before
-      // (`writePassword`, in the hook of the accounts), whatever becomes of
-      // the log. A link that sets the first password of an account has no old
-      // one a sign in could have checked, and counts nothing.
-      onPasswordReset: async ({ user }) => {
-        await recordPasswordReset(database, user.id)
-      },
     },
     user: {
       additionalFields: {
@@ -639,16 +625,29 @@ export function createAuthentication({
           // the count, an open link and a sign in waiting on another device
           // alone.
           after: async (session, context) => {
+            const until = untilOf(context)
+
             if (session.secondFactor === true) {
               await endSessionsWithoutSecondFactor(
                 database,
                 session.userId,
                 session.id,
                 context?.path === confirmingTheApp && Boolean(context.context.session),
+                until,
               )
             }
 
-            await carryStretch(database, session, context?.path === confirmingTheApp)
+            const carried = carryStretch(database, session, context?.path === confirmingTheApp)
+            let answered = false
+
+            // One that fails while the answer waits fails it, as before.
+            carried.catch((error: unknown) => {
+              if (answered) {
+                console.error('Ein Arbeitsabschnitt ließ sich nicht öffnen.', error)
+              }
+            })
+            await waitAtMost(carried, until)
+            answered = true
           },
         },
         delete: {
@@ -691,7 +690,26 @@ export function createAuthentication({
         },
       },
       account: {
+        create: {
+          // The first password of an account through a link. There is no old
+          // one a sign in could have checked, so it counts nothing, but the
+          // tenants learn of it as of any other.
+          after: async (account, context) => {
+            if (context?.path !== resettingPassword || account.providerId !== 'credential') {
+              return
+            }
+
+            await tellTenants(database, account.userId, 'password-reset', untilOf(context))
+          },
+        },
         update: {
+          // A new password through a link goes into the log of every tenant of
+          // the account (opengewerk-haustechnik#360). Whoever runs the instance
+          // sets up the mail server the link went out through; whoever leads a
+          // tenant sees there that a link was used, when and for whom, and
+          // never the link. It is noted with the password: no reset goes by the
+          // log, however long that is busy (opengewerk#1424).
+          //
           // A new password, at a change or through a link, is written here and
           // not by better-auth: with the count, under the lock of the account,
           // and at a change only while the account still has the count of the
@@ -1011,7 +1029,7 @@ export function createAuthentication({
                 await endSessionsWithoutSecondFactor(database, user.id, session.id, true)
               }
 
-              await afterAppSetUp(user)
+              await afterAppSetUp(user, untilOf(ctx))
             }
           }
 
@@ -1231,12 +1249,16 @@ export function createAuthentication({
    *
    * Unlike a passkey, an app that cannot be put into the log stays: by now
    * the session it was set up in has taken the place of the old one, and
-   * taking the app back would leave the device with neither. The failure is
-   * written to the console of the server instead.
+   * taking the app back would leave the device with neither. A tenant whose log
+   * cannot be written now learns of it with the hourly pass; only where not
+   * even that can be noted is the failure left to the console of the server.
    */
-  async function afterAppSetUp(user: { id: string; email: string; name: string }): Promise<void> {
+  async function afterAppSetUp(
+    user: { id: string; email: string; name: string },
+    until: Date,
+  ): Promise<void> {
     try {
-      await recordSecondFactorChange(database, user.id, 'app')
+      await tellTenants(database, user.id, 'second-factor-app', until)
     } catch (error) {
       console.error('Die eingerichtete App ließ sich nicht im Protokoll festhalten.', error)
     }
@@ -1428,6 +1450,47 @@ async function timeOfTheDatabase(database: Database): Promise<Date> {
 }
 
 /**
+ * The moment the person of a request has waited long enough, the same for every
+ * hook of it: setting up the app writes its session in one and tells the tenants
+ * in another (opengewerk#1424).
+ */
+function untilOf(context: { readonly context: unknown } | null | undefined): Date {
+  const request = context?.context as Record<string, unknown> | undefined
+  const known = request?.[waitingUntil]
+
+  if (known instanceof Date) {
+    return known
+  }
+
+  const until = longEnough()
+
+  if (request) {
+    request[waitingUntil] = until
+  }
+
+  return until
+}
+
+/**
+ * Tells the tenants of a change better-auth has written itself, and has the
+ * person wait for that until then at the most.
+ */
+async function tellTenants(
+  database: Database,
+  userId: string,
+  change: ToldChange,
+  until: Date,
+): Promise<void> {
+  const noted = await database.forInstance(async (tx) => {
+    const { rows } = await tx.execute<{ at: Date | string }>(sql`select clock_timestamp() as at`)
+
+    return noteChange(tx, change, userId, new Date(rows[0]?.at ?? Date.now()))
+  }, userId)
+
+  await waitAtMost(tellNoted(database, noted), until)
+}
+
+/**
  * Ends every session of an account that carries no second factor, apart from
  * the one named, once the account has the app (opengewerk-haustechnik#360).
  * As a new password ends the other sessions: the rows go, and with them the
@@ -1453,8 +1516,8 @@ async function endSessionsWithoutSecondFactor(
   userId: string,
   keep: string,
   appSetUp: boolean,
+  until = longEnough(),
 ): Promise<void> {
-  const until = longEnough()
   const closing = await database.forInstance(async (tx) => {
     if (!appSetUp) {
       await holdAccount(tx, userId)

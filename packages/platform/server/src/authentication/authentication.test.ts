@@ -1832,6 +1832,44 @@ describe('a session that ran out', () => {
     expect(rows).toEqual([{ ended: true }])
   })
 
+  it.each([
+    ['works elsewhere', 'session.switch'],
+    ['has chosen the tenant itself', null],
+  ])('leaves no second stretch where the session meanwhile %s (#1424)', async (moved, reason) => {
+    const template = await atWork(member.email)
+    const copy = newId<'session'>()
+    const userId = userIds.get(member.email) ?? ''
+
+    await admin.query(
+      `insert into auth_sessions (id, token, user_id, expires_at, credential_generation, active_tenant_id)
+       select $1, $2, user_id, now() + interval '1 hour', credential_generation, $4::uuid
+         from auth_sessions where id = $3`,
+      [copy, `token-${copy}`, template.id, reason === null ? north.id : south.id],
+    )
+
+    if (reason === null) {
+      await admin.query(
+        'insert into tenant_sessions (tenant_id, user_id, session_id) values ($1, $2, $3)',
+        [north.id, userId, copy],
+      )
+    }
+
+    const carried = { id: copy, userId, activeTenantId: north.id }
+
+    await carryStretch(instance.database, carried, true)
+
+    const { rows } = await admin.query<{ open: boolean; reason: string | null }>(
+      `select t.ended_at is null as open,
+              (select a.reason from audit_entries a
+                where a.table_name = 'tenant_sessions' and a.record_id = t.id
+                  and a.field = 'ended_at') as reason
+         from tenant_sessions t where t.session_id = $1`,
+      [copy],
+    )
+
+    expect(rows, moved).toEqual([{ open: reason === null, reason }])
+  })
+
   it('never ends a stretch before it began', async () => {
     const working = await atWork(member.email)
 

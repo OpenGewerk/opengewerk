@@ -2546,21 +2546,45 @@ describe('taking a second factor away', () => {
     const code = await currentCode((begun.body as { totpURI: string }).totpURI)
 
     // The account has the app and the new session is written, the app itself
-    // is not confirmed yet.
-    await whileHeld(admin, 'insert', 'tenant_sessions', async (release) => {
+    // is not confirmed yet: held up before the first tenant hears of it, since
+    // whoever writes there holds its log, which a reset needs as well.
+    const forTenant = instance.database.forTenant.bind(instance.database)
+    let release: () => void = () => undefined
+    const released = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const holding = vi.spyOn(instance.database, 'forTenant').mockImplementation((async (
+      identity: Parameters<Database['forTenant']>[0],
+      work: Parameters<Database['forTenant']>[1],
+    ) => {
+      if (identity.reason === 'second-factor.app') {
+        await released
+      }
+
+      return forTenant(identity, work)
+    }) as unknown as Database['forTenant'])
+
+    try {
       const confirming = send(`${authenticationPath}/two-factor/verify-totp`, { code }).then(
         (answer) => answer,
       )
 
-      await waitingForALock(admin, 1)
+      await vi.waitFor(() => {
+        expect(holding.mock.calls.map(([identity]) => identity.reason)).toContain(
+          'second-factor.app',
+        )
+      })
       await taking(userId)
-      await release()
+      release()
 
       const answer = await confirming
 
       expect(answer.status).toBe(401)
       expect((answer.body as { code?: string }).code).toBe('SESSION_REVOKED')
-    })
+    } finally {
+      release()
+      holding.mockRestore()
+    }
 
     const { rows } = await admin.query(
       `select two_factor_enabled as app,

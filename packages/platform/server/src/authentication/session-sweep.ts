@@ -20,6 +20,7 @@ import { holdAccount } from './hold-account.js'
 import { takeNoteAway } from './notes.js'
 import { finishRemovals } from './passkeys.js'
 import { beforeItsEnd, pastItsEnd } from './last-day.js'
+import { finishTelling } from './told-tenants.js'
 import { type RepeatingJob, startRepeating } from '../start/repeat.js'
 
 /**
@@ -238,6 +239,12 @@ export function firstOf(removed: readonly { readonly at: Date | string }[]): Dat
  * closed here when its session is gone. No lock on the session row, which the
  * tenant's half of the transaction could not reach, and which a block, holding
  * the membership first, would wait on in the other order.
+ *
+ * The answer does not wait for this longer than a person may (opengewerk#1424),
+ * so the session may have moved on by the time the log is free: a stretch
+ * written after it left for another tenant closes here too, and one of a
+ * session that has chosen this tenant itself meanwhile is left out, since that
+ * choice opened its own.
  */
 export async function carryStretch(
   database: Database,
@@ -260,6 +267,21 @@ export async function carryStretch(
   const opened = await database.forTenant(
     { tenantId, userId: session.userId, reason, deviceId: deviceId ?? undefined },
     async (tx) => {
+      // Before the membership and the stretch, as everybody who closes one
+      // takes it (opengewerk#1400): what the choices before this one opened is
+      // seen, and those after it see this one.
+      await holdTenantWrites(tx)
+
+      const [chosen] = await tx
+        .select({ id: tenantSessions.id })
+        .from(tenantSessions)
+        .where(and(eq(tenantSessions.tenantId, tenantId), eq(tenantSessions.sessionId, session.id)))
+        .limit(1)
+
+      if (chosen) {
+        return false
+      }
+
       // Shared, so that a block that comes in at the same moment waits and
       // closes this stretch along with the others.
       const [member] = await tx
@@ -298,12 +320,15 @@ export async function carryStretch(
   }
 
   const [alive] = await database.forInstance((tx) =>
-    tx.select({ id: authSessions.id }).from(authSessions).where(eq(authSessions.id, session.id)),
+    tx
+      .select({ tenantId: authSessions.activeTenantId })
+      .from(authSessions)
+      .where(eq(authSessions.id, session.id)),
   )
 
-  if (!alive) {
+  if (alive?.tenantId !== tenantId) {
     await endStretchesOf(database, [{ id: session.id, userId: session.userId, tenantId }], {
-      reason: 'session.revoke',
+      reason: alive ? 'session.switch' : 'session.revoke',
     })
   }
 }
@@ -1184,15 +1209,17 @@ async function closeOrphans(
 
 /**
  * One pass of the job below: the sessions, and with them the passkeys whose end
- * did not reach the log of a tenant (opengewerk#1377). First the stretches with
- * a note of when they ended and why; the sweep of the sessions leaves those it
- * could not close to that note (`notLeftToANote`). Of the passkeys first those
- * with a note of who deleted them, then those a tenant still has on record
- * although they are gone, under the reason of a passkey removed, since who it
- * was, and how, is not known any more.
+ * did not reach the log of a tenant (opengewerk#1377), and the changes of an
+ * account a tenant has not heard of yet (opengewerk#1424). After those the
+ * stretches with a note of when they ended and why; the sweep of the sessions
+ * leaves those it could not close to that note (`notLeftToANote`). Of the
+ * passkeys first those with a note of who deleted them, then those a tenant
+ * still has on record although they are gone, under the reason of a passkey
+ * removed, since who it was, and how, is not known any more.
  */
 export async function sweepSignIns(database: Database): Promise<void> {
   await eachInTurn([
+    () => finishTelling(database),
     () => finishClosings(database),
     () => sweepExpiredSessions(database),
     () => finishRemovals(database),
