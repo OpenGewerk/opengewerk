@@ -3068,7 +3068,10 @@ describe('work that cannot be closed when its session ends', () => {
     // The note is still there, and says nothing about the stretch begun since.
     await setBlocked(probeAccess, instance.database, { tenantId: north.id, userId }, userId, true)
 
-    expect(await inNorth()).toEqual([backAtWork[0], { open: false, asItLeft: false, reason: null }])
+    expect(await inNorth()).toEqual([
+      backAtWork[0],
+      { open: false, asItLeft: false, reason: 'session.end' },
+    ])
   })
 
   /**
@@ -3580,6 +3583,53 @@ describe('work that cannot be closed when its session ends', () => {
 
     expect(rows).toEqual([{ ended: true, reason: 'membership.write', blocked: true }])
   })
+
+  it('ends the work of somebody who signs out while their block waits for a busy log no later than that (#1441)', async () => {
+    const email = 'abmelden-waehrend-sperre@example.de'
+    const userId = await joinedNorth(email)
+    const working = await atWork(email)
+    const blocking = await admin.connect()
+    let leftBy: string
+
+    try {
+      await blocking.query('begin')
+      await blocking.query('select 1 from audit_chains where tenant_id = $1 for update', [north.id])
+
+      const block = setBlocked(
+        probeAccess,
+        instance.database,
+        { tenantId: north.id, userId, reason: 'membership.write' },
+        userId,
+        true,
+      )
+
+      await waitingForALock(admin, 1)
+      await http()
+        .post('/auth/sign-out')
+        .set('cookie', working.cookies)
+        .set('origin', origin)
+        .timeout(8_000)
+      expect(await sessionsOf(email)).not.toContain(working.id)
+      leftBy = await databaseTime(admin)
+      await blocking.query('commit')
+      await block
+    } finally {
+      await blocking.query('rollback')
+      blocking.release()
+    }
+
+    const { rows } = await admin.query(
+      `select t.ended_at <= $2::timestamptz as "inTime", a.reason, m.blocked_at is not null as blocked
+         from tenant_sessions t
+         join memberships m on m.tenant_id = t.tenant_id and m.user_id = t.user_id
+         left join audit_entries a
+           on a.table_name = 'tenant_sessions' and a.record_id = t.id and a.field = 'ended_at'
+        where t.session_id = $1`,
+      [working.id, leftBy],
+    )
+
+    expect(rows).toEqual([{ inTime: true, reason: 'membership.write', blocked: true }])
+  }, 20_000)
 
   /**
    * Whoever takes several sessions of an account waits at one that chooses a

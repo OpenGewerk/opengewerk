@@ -597,6 +597,9 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   wenn die Sitzung blieb. Wer sich abmeldet, wartet außerdem höchstens fünf Sekunden auf ein belegtes Protokoll.
   Erfährt ein Betrieb von einem Passkey erst, wenn er gelöscht ist, haben Beginn und Ende bei ihm jetzt dieselbe Zeit.
   Bisher lag das Ende vor dem Beginn.
+- Sperrt das Büro einen Zugang, während das Protokoll des Betriebs belegt ist, meldet es die Person jetzt sofort ab und
+  wartet erst danach (#1441). Meldete sie sich bisher in dieser Wartezeit selbst ab, stand ihr Arbeitsabschnitt mit einem
+  zu späten Ende im Protokoll, und die Person konnte bis dahin weiterarbeiten.
 - Wer unter „Eingangsrechnungen“ mehrere E-Rechnungen auf einmal aufnimmt und dabei den Betrieb wechselt, nimmt die
   übrigen nicht mehr in den neuen Betrieb auf (#1380). Sie lagen dort sonst für dessen Leute sichtbar, und im richtigen
   Betrieb fehlten sie. Eine veröffentlichte Fassung war nicht betroffen.
