@@ -745,8 +745,24 @@ describe('an import of articles', () => {
       'stamp_sync_columns articles',
     ])
 
+    // What goes with a deleted supplier stands in the entry of its deletion
+    // (#1443): the material of a supplier, and none of the articles themselves.
+    const withSupplier = [
+      'audit_changes list_prices',
+      'audit_changes purchase_prices',
+      'audit_changes supplier_article_metal_scales',
+      'audit_changes supplier_article_metals',
+      'audit_changes supplier_articles',
+    ]
+
     for (const row of rows) {
-      expect(row.definition).toMatch(/WHEN \(\(NOT (public\.)?article_import_writing\(\)\)\)/)
+      const condition = /WHEN \((.*)\) EXECUTE/.exec(row.definition)?.[1]?.replaceAll('public.', '')
+
+      expect(condition, row.name).toBe(
+        withSupplier.includes(row.name)
+          ? '((NOT article_import_writing()) AND (NOT supplier_deletion_writing()))'
+          : '(NOT article_import_writing())',
+      )
     }
   })
 
