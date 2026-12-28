@@ -70,7 +70,7 @@ function newerOf(
   answer: InstanceLegalTextsView,
 ): InstanceLegalTextsView {
   const newer = (kind: LegalTextKind) =>
-    (answer[kind].changedAt ?? '') > (stood[kind].changedAt ?? '') ? answer[kind] : stood[kind]
+    (answer[kind].changedAt ?? '') >= (stood[kind].changedAt ?? '') ? answer[kind] : stood[kind]
 
   return { imprint: newer('imprint'), privacy: newer('privacy') }
 }
@@ -109,7 +109,7 @@ function LegalText({
       // Asked before the save, a reading still on its way would bring the old text back.
       await queries.cancelQueries({ queryKey: ['instance-legal-texts'] })
       queries.setQueryData<InstanceLegalTextsView>(['instance-legal-texts'], (stood) =>
-        stood === undefined ? answer : { ...newerOf(stood, answer), [kind]: answer[kind] },
+        stood === undefined ? answer : newerOf(stood, answer),
       )
       // The foot of the sign in in this browser reads the texts anew.
       void queries.invalidateQueries({ queryKey: legalTextsQuery.queryKey })
@@ -127,7 +127,13 @@ function LegalText({
 
     save.mutate(kind === 'imprint' ? { imprint: text } : { privacy: text }, {
       onSuccess: (answer) => {
-        kept({ text }, { text: answer[kind].text ?? '' })
+        const nowRead = kept({ text }, { text: answer[kind].text ?? '' })
+        const stands = queries.getQueryData<InstanceLegalTextsView>(['instance-legal-texts'])
+
+        // Somebody else saved after us, and that was read before this answer came.
+        if (stands !== undefined && stands[kind].text !== answer[kind].text) {
+          nowRead()
+        }
       },
       onError: (error) => {
         setTrouble(saidWhy(error, `${titles[kind]} ließ sich nicht speichern.`))

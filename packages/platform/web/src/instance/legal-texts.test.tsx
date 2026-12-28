@@ -5,7 +5,7 @@ import type {
   InstanceLegalTextsView,
   InstanceLogPage,
 } from '@opengewerk/platform-domain'
-import { screen, within } from '@testing-library/react'
+import { act, screen, waitFor, within } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
 import { FileText, History } from 'lucide-react'
 import type { ReactNode } from 'react'
@@ -218,6 +218,50 @@ describe('the legal texts of the instance', () => {
     await user.click(within(imprint).getByRole('button', { name: 'Speichern' }))
     expect(await within(imprint).findByText('Gespeichert.')).toBeTruthy()
     expect(fieldOf('Datenschutzhinweise').value).toBe('Vom Kollegen')
+  })
+
+  it('show what somebody else saved after us, also where that is read before our answer comes', async () => {
+    const heardBy = globalThis.fetch
+    let answered: (() => void) | undefined
+
+    server.answer('GET', '/instance/legal-texts', kept)
+    vi.stubGlobal('fetch', async (path: string, init?: RequestInit) => {
+      if (init?.method === 'PUT') {
+        await new Promise<void>((resolve) => {
+          answered = resolve
+        })
+      }
+
+      return heardBy(path, init)
+    })
+    await area('/instanz/rechtstexte')
+
+    const user = userEvent.setup()
+    const panel = await panelOf('Impressum')
+    const text = `${kept.imprint.text ?? ''} neu`
+    const at = (minute: string) => `2026-10-14T08:${minute}:00.000Z`
+
+    server.answer('PUT', '/instance/legal-texts', {
+      ...kept,
+      imprint: { ...kept.imprint, text, changedAt: at('00') },
+    })
+    await user.type(fieldOf('Impressum'), ' neu')
+    await user.click(within(panel).getByRole('button', { name: 'Speichern' }))
+    server.answer('GET', '/instance/legal-texts', {
+      ...kept,
+      imprint: { text: 'Von der Kollegin', changedAt: at('01'), changedBy: 'Berta Blum' },
+    })
+    act(() => {
+      window.dispatchEvent(new Event('visibilitychange'))
+    })
+    // Read, while our answer is still on its way.
+    await within(panel).findByText(/von Berta Blum/)
+    answered?.()
+    await waitFor(() => {
+      expect(fieldOf('Impressum').value).toBe('Von der Kollegin')
+      expect(fieldOf('Impressum').readOnly).toBe(false)
+    })
+    expect(within(panel).queryByText('Gespeichert.')).toBeNull()
   })
 
   it('take a text off when it is emptied, by sending it empty', async () => {
