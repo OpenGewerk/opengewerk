@@ -1224,6 +1224,7 @@
         },
         {
           "kind": "smoke_extraction",
+          "name": "Rauchabzugsanlagen und maschinelle Anlagen zur Rauchfreihaltung von Rettungswegen",
           "intervalMonths": 36,
           "inspector": "certified_expert"
         },

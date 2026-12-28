@@ -529,7 +529,8 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 - Die Vorschläge zu den Prüfpflichten der Länder sagen genauer, was gemeint ist (#1410). Baden-Württemberg, Bayern,
   das Saarland und Thüringen schlagen die maschinelle Rauchfreihaltung von Rettungswegen jetzt eigens vor, Bayern dazu
-  die trockenen Steigleitungen, die Sachkundige prüfen, und Hamburg die Sicherheitsbeleuchtung, auch in Schulen. An
+  die trockenen Steigleitungen, die Sachkundige prüfen, und Hamburg die Sicherheitsbeleuchtung, auch in Schulen. In
+  Schleswig-Holstein nennt der Vorschlag zum Rauchabzug die Rauchfreihaltung mit, wie die Verordnung. An
   der Anlage steht, welche gemeint ist, etwa bei Lüftungsanlagen und Steigleitungen, und in Sachsen-Anhalt, wann ein
   natürlicher Rauchabzug einen Prüfsachverständigen braucht. „Maschinelle Rauchabzugsanlagen“ heißt eine Pflicht nur
   noch, wo die Verordnung allein diese meint; sonst gehören auch natürliche dazu. Berichtigt sind auch Fundstellen: Die

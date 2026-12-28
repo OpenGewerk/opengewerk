@@ -307,7 +307,8 @@ export function StateDutiesPanel({
   const intro = [
     state === null ? null : ruleScopeNames[state.state],
     buildingKind === null ? null : siteBuildingKindLabels[buildingKind],
-    ...entries.map((entry) => entry.source),
+    // Two entries can come from the same place, the risers of Bavaria do.
+    ...new Set(entries.map((entry) => entry.source)),
   ].filter((part): part is string => part !== null)
 
   return (

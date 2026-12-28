@@ -345,7 +345,9 @@ describe('the law of the states that ships with the foundation (ADR 0018)', () =
     expect(named.filter(([, name]) => name === theirs).map(([state]) => state)).toEqual(
       federalStates.filter((state) => ['DE-BW', 'DE-BY', 'DE-SL', 'DE-TH'].includes(state)),
     )
-    // Every other ordinance speaks of pressurisation and is not said to ask for more.
+    // Schleswig-Holstein asks for them as well, in one number with the smoke
+    // extraction and beside the pressurisation; every other ordinance speaks
+    // of pressurisation and is not said to ask for more.
     expect(new Set(named.map(([, name]) => name))).toEqual(
       new Set([theirs, 'Druckbelüftungsanlagen']),
     )
@@ -389,6 +391,7 @@ describe('the law of the states that ships with the foundation (ADR 0018)', () =
         'DE-BW garage: Maschinelle Rauchabzugsanlagen',
         'DE-NW technical_installations: Maschinelle Rauchabzugsanlagen',
         'DE-RP technical_installations: Maschinelle Rauchabzugsanlagen',
+        'DE-SH technical_installations: Rauchabzugsanlagen und maschinelle Anlagen zur Rauchfreihaltung von Rettungswegen',
         'DE-ST technical_installations: Maschinelle und automatisch ausgelöste Rauchabzugsanlagen',
       ]),
     )

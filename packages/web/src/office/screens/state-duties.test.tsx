@@ -428,6 +428,16 @@ describe('the inspections of the state at a site', () => {
     const card = await dutiesCard()
     const user = userEvent.setup()
 
+    // Three entries of the ordinance, two of them from the same place.
+    expect(within(card).getByText(/^Bayern · /).textContent).toMatch(
+      / · §§ 1 und 2 SPrüfV · § 2 Abs\. 4 SPrüfV$/,
+    )
+    expect(
+      within(card)
+        .getByText(/^Bayern · /)
+        .textContent?.split('§§ 1 und 2 SPrüfV'),
+    ).toHaveLength(2)
+
     await user.click(
       within(card).getByRole('button', { name: /weitere Anlagen der Verordnung anzeigen/ }),
     )
