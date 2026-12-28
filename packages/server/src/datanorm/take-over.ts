@@ -193,7 +193,10 @@ export async function requireMainSuppliers(
   const removed = new Set(plan.removedLinks)
   const touched = [
     ...plan.links.filter((link) => joined.has(link.id)),
-    ...[...holdings.links.values()].filter((link) => removed.has(link.id)),
+    // One that had no main supplier before is not what changed meanwhile.
+    ...[...holdings.links.values()].filter(
+      (link) => removed.has(link.id) && holdings.articles.get(link.articleId)?.supplied === true,
+    ),
   ].map((link) => link.articleId)
 
   if (touched.length === 0) {

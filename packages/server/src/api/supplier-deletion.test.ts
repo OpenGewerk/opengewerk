@@ -309,7 +309,7 @@ describe('deleting a supplier (#1443)', () => {
 
       await waitingFor(admin, deleting, adding)
       await deleting.query('commit')
-      await adding
+      expect(await adding).toMatchObject({ main: true })
     } finally {
       await deleting.query('rollback')
       deleting.release()

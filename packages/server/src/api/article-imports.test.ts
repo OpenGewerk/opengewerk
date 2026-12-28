@@ -2717,6 +2717,38 @@ describe('a large delivery', () => {
     },
   )
 
+  it('takes a supplier from an article that had no main one before (#1446)', async () => {
+    const { id: article } = await send(
+      'post',
+      '/articles',
+      { number: 'eigene-7800014', designation: 'Mantelleitung', unit: 'metre' },
+      201,
+    )
+    const second = (await send('post', '/suppliers', { name: 'Bleibt übrig' }, 201)).id
+
+    await send(
+      'post',
+      `/articles/${article}/suppliers`,
+      { supplierId: hansa, supplierNumber: '7800014' },
+      201,
+    )
+    await send('post', `/articles/${article}/suppliers`, { supplierId: second }, 201)
+    // As two at once left it before 0210.
+    await admin.query('update supplier_articles set main = false where article_id = $1', [article])
+
+    const read = await preview([
+      {
+        name: 'DATANORM.001',
+        bytes: cp850([header('011026'), 'A;L;7800014;00;Mantelleitung;;1;0;m;145;;;;']),
+      },
+    ])
+
+    expect(await takeOver(read.id)).toMatchObject({ status: 'applied', problem: null })
+    expect(
+      await count('select count(*) from supplier_articles where article_id = $1', [article]),
+    ).toBe(1)
+  })
+
   it('leaves an article a main supplier that somebody gives another one meanwhile (#1446)', async () => {
     const { id: article } = await send(
       'post',

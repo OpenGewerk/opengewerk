@@ -734,6 +734,10 @@ export class ArticlesController {
           })
           .returning()
 
+        if (!created) {
+          throw new Error('The link was not written.')
+        }
+
         // Asked again now that the log has taken the link, which it does for
         // one change after the other: a supplier deleted between the question
         // above and here has taken its articles along already, and this one
@@ -745,7 +749,7 @@ export class ArticlesController {
           true,
         )
 
-        if (created && first) {
+        if (first) {
           await tx
             .insert(purchasePrices)
             .values({ ...first, supplierArticleId: created.id, tenantId: identity.tenantId })
@@ -754,7 +758,14 @@ export class ArticlesController {
         // The first supplier of an article is its main one.
         await followPurchasePrices(tx, identity.tenantId, [article.id], todayInGermany())
 
-        return created
+        // Read anew: it may have become the main one after it was written, where
+        // the one there was went at the same moment (#1446).
+        const [standing] = await tx
+          .select()
+          .from(supplierArticles)
+          .where(eq(supplierArticles.id, created.id))
+
+        return standing
       })
     } catch (error) {
       throw isUniqueViolation(error, 'supplier_articles_once')
