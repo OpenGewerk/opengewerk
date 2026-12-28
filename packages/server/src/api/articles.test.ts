@@ -782,6 +782,36 @@ describe('a supplier', () => {
     expect(counts[wholesaler]).toBe(1)
   })
 
+  it('does not wait for the other suppliers of an article when the named one is gone (#1372)', async () => {
+    const article = (await post('/articles', {
+      number: 'warten-1',
+      designation: 'Mantelleitung',
+      unit: 'metre',
+    })) as { id: string }
+    const wholesaler = (await post('/suppliers', { name: 'Großhandel Warten' })) as { id: string }
+
+    await post(`/articles/${article.id}/suppliers`, { supplierId: wholesaler.id })
+
+    const importing = await admin.connect()
+
+    try {
+      await importing.query('begin')
+      await importing.query('select id from supplier_articles where article_id = $1 for share', [
+        article.id,
+      ])
+
+      // Should it wait after all, the test says so and does not hang.
+      await http()
+        .delete(`/articles/${article.id}/suppliers/${newId()}`)
+        .set('x-test-identity', office)
+        .timeout(5000)
+        .expect(404)
+    } finally {
+      await importing.query('rollback').catch(() => undefined)
+      importing.release()
+    }
+  })
+
   it('takes what it sells and its people along when it is deleted', async () => {
     const gone = await post('/suppliers', { name: 'Schließt bald' })
     const contact = await post('/contacts', { supplierId: gone.id, familyName: 'Weg' })

@@ -2513,6 +2513,51 @@ describe('a large delivery', () => {
     ).toBe(0)
   })
 
+  it('gives no supplier to an article that somebody deletes meanwhile (#1372)', async () => {
+    const article = (
+      await send(
+        'post',
+        '/articles',
+        {
+          number: 'leine-7800005',
+          designation: 'Mantelleitung',
+          unit: 'metre',
+          ean: '4006381334006',
+        },
+        201,
+      )
+    ).id
+    // Found by its EAN, so that the import adds the supplier to it.
+    const read = await preview([
+      {
+        name: 'DATANORM.001',
+        bytes: cp850([
+          header('011026'),
+          'A;N;7800005;00;Mantelleitung;;1;0;m;500;RG30;051;;',
+          'B;N;7800005; ; ; ;;;;4006381334006; ;0510;0;0; ; ;',
+        ]),
+      },
+    ])
+
+    expect(read.summary).toMatchObject({ linked: 1 })
+    await keepListening()
+
+    const metals = holdQuery((text) => text.includes('from supplier_article_metals m'))
+    const taking = takeOver(read.id)
+
+    await metals.reached
+    await http().delete(`/articles/${article}`).set('x-test-identity', office).expect(200)
+    metals.release()
+
+    expect(await taking).toMatchObject({
+      status: 'failed',
+      problem: expect.stringContaining('den Artikel mit der Nummer 7800005') as string,
+    })
+    expect(
+      await count('select count(*) from supplier_articles where article_id = $1', [article]),
+    ).toBe(0)
+  })
+
   it.each([
     ['gives another number', '7700001', `supplier_number = '7700002'`],
     ['takes the main supplier from', '7700003', 'main = false'],
