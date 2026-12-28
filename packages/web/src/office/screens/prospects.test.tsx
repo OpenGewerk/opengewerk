@@ -12,7 +12,7 @@ import {
   createRouter,
   RouterProvider,
 } from '@tanstack/react-router'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -31,6 +31,8 @@ let server: TestServer
 let counter = 0
 let roles: readonly string[] = ['office']
 let rights: readonly string[] | null = null
+/** What a lead is answered with instead, where the server does not give it. */
+let refuses: number | null = null
 const posted: { path: string; method: string; body: unknown }[] = []
 const on = today() as IsoDate
 
@@ -209,17 +211,17 @@ async function mount(path: string) {
     history: createMemoryHistory({ initialEntries: [path] }),
   })
 
+  const queries = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+
   render(
-    <QueryClientProvider
-      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
-    >
+    <QueryClientProvider client={queries}>
       <SyncProvider client={client}>
         <RouterProvider router={router} />
       </SyncProvider>
     </QueryClientProvider>,
   )
 
-  return { client, router }
+  return { client, router, queries }
 }
 
 beforeEach(() => {
@@ -227,6 +229,7 @@ beforeEach(() => {
   posted.length = 0
   roles = ['office']
   rights = null
+  refuses = null
 
   vi.stubGlobal('fetch', (path: string, init?: RequestInit) => {
     const answer = (status: number, body: unknown) =>
@@ -278,7 +281,7 @@ beforeEach(() => {
     const one = leads.find((entry) => path === `/prospects/${entry.id}`)
 
     if (one) {
-      return answer(200, one)
+      return refuses === null ? answer(200, one) : answer(refuses, { message: 'Gerade nicht.' })
     }
 
     if (path === '/offer-declines') {
@@ -311,6 +314,8 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  // The library behind the queries remembers it past one test.
+  window.dispatchEvent(new Event('online'))
   vi.unstubAllGlobals()
 })
 
@@ -434,6 +439,94 @@ describe('the leads of the office (#312)', () => {
         lastContactOn: on,
       },
     })
+  })
+})
+
+describe('a lead that is read already (#1429)', () => {
+  const edited = () => screen.findByLabelText<HTMLInputElement>(/^Telefon/)
+
+  it('keeps what is typed without a connection, and saves once it is back', async () => {
+    const user = userEvent.setup()
+
+    await mount('/leads/l-1/bearbeiten')
+    await user.clear(await edited())
+    await user.type(await edited(), '06203 1')
+    act(() => {
+      window.dispatchEvent(new Event('offline'))
+    })
+
+    expect(await screen.findByText(/Hier steht, was zuletzt geladen wurde/)).toBeTruthy()
+    expect((await edited()).value).toBe('06203 1')
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Speichern' }).disabled).toBe(true)
+
+    act(() => {
+      window.dispatchEvent(new Event('online'))
+    })
+    await user.click(screen.getByRole('button', { name: 'Speichern' }))
+    await waitFor(() => {
+      // Only what is another: the rest may be somebody else's by now.
+      expect(posted).toEqual([
+        { path: '/prospects/l-1', method: 'PATCH', body: { phone: '06203 1' } },
+      ])
+    })
+  })
+
+  it('keeps what is typed where reading it anew failed, and goes once it is gone', async () => {
+    const user = userEvent.setup()
+    const { queries } = await mount('/leads/l-1/bearbeiten')
+
+    await user.type(await edited(), '7')
+
+    const typed = (await edited()).value
+
+    refuses = 503
+    await act(() => queries.invalidateQueries())
+    expect(await screen.findByText(/ließ sich nicht laden/)).toBeTruthy()
+    expect((await edited()).value).toBe(typed)
+    refuses = 404
+    await act(() => queries.invalidateQueries())
+    expect(await screen.findByText('Diesen Lead gibt es nicht mehr.')).toBeTruthy()
+  })
+
+  it('is not called gone where it only did not come', async () => {
+    refuses = 503
+    await mount('/leads/l-1')
+    expect(await screen.findByText('Der Lead ließ sich nicht laden.')).toBeTruthy()
+  })
+
+  it('goes back without a request where nothing is changed', async () => {
+    const user = userEvent.setup()
+    const { router } = await mount('/leads/l-1/bearbeiten')
+
+    await edited()
+    await user.click(screen.getByRole('button', { name: 'Speichern' }))
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe('/leads/l-1')
+    })
+    expect(posted).toEqual([])
+  })
+
+  it('shows what was saved where reading it anew failed', async () => {
+    const user = userEvent.setup()
+
+    await mount('/leads/l-1/bearbeiten')
+    await user.clear(await edited())
+    await user.type(await edited(), '06203 1')
+    refuses = 503
+    await user.click(screen.getByRole('button', { name: 'Speichern' }))
+    expect(await screen.findByText('06203 1')).toBeTruthy()
+  })
+
+  it('keeps a new one that is typed without a connection', async () => {
+    const user = userEvent.setup()
+
+    await mount('/leads/neu')
+    await user.type(await screen.findByLabelText(/^Name/), 'Vogel')
+    act(() => {
+      window.dispatchEvent(new Event('offline'))
+    })
+    expect(await screen.findByText(/dafür braucht es Verbindung/)).toBeTruthy()
+    expect(screen.getByLabelText<HTMLInputElement>(/^Name/).value).toBe('Vogel')
   })
 })
 

@@ -609,6 +609,11 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   einmal nicht neu laden, bleibt er stehen und heißt nicht mehr „Nicht gefunden“.
 - Nach dem Speichern bleibt der Fokus, wo er war (#1422). Briefkopf, Mahnstufen, Mahnung, Nummernkreise und die beiden
   Seiten für den Mailserver ließen ihn los, und wer mit der Tastatur arbeitet, fing wieder oben auf der Seite an.
+- Ein Lead und ein Wartungsvertrag behalten, was getippt ist, wenn kurz die Verbindung oder der Server ausfällt (#1429).
+  Bisher ersetzte eine Meldung das ganze Formular, und bei einem Aussetzer des Servers hieß es „Nicht gefunden“, obwohl
+  es den Lead noch gab. Gespeichert wird nur noch, was geändert ist.
+- Scheitert das Entfernen einer Abwesenheit, steht der Grund im Dialog, und er lässt sich wieder schließen (#1428).
+  Bisher blieben beide Knöpfe gesperrt, bis jemand die Seite neu lud.
 - Ein DATANORM-Import übernimmt keine Metallangaben mehr, wenn der Betrieb den Artikel in einer anderen Einheit zählt
   als der Großhändler (#1371). Das Kupfer eines Rings stand sonst am Artikel in Metern, und eine Position rechnete
   den Zuschlag eines Rings auf jeden Meter. Die Vorschau sagt, dass Preise und Metallangaben bleiben, wie sie sind.

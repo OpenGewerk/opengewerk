@@ -28,7 +28,14 @@ import {
   TextArea,
 } from '@opengewerk/platform-web'
 import { date, today } from '@opengewerk/platform-web/format'
-import { Empty, PageHead, RecordColumns, Screen } from '@opengewerk/platform-web/office'
+import {
+  Empty,
+  FromBefore,
+  missing,
+  PageHead,
+  RecordColumns,
+  Screen,
+} from '@opengewerk/platform-web/office'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useParams } from '@tanstack/react-router'
 import { Check, Copy, Info, Pencil, Plus, Trash2, X } from 'lucide-react'
@@ -499,7 +506,8 @@ export function AbsencePersonScreen() {
     setAsking(null)
   }
 
-  if (found.isError) {
+  // What was read before stays where only this reading failed, and with it an open dialog.
+  if (missing(found)) {
     return (
       <Screen>
         <PageHead title="Nicht gefunden" crumbs={[{ to: base, label: 'Abwesenheiten' }]} />
@@ -533,6 +541,7 @@ export function AbsencePersonScreen() {
           ) : null
         }
       />
+      {current ? <FromBefore asked={found} /> : null}
       {current ? (
         <RecordColumns
           sideWidth={282}
@@ -1434,12 +1443,20 @@ function RemoveDialog({
 }) {
   const queries = useQueryClient()
   const [busy, setBusy] = useState(false)
+  const [problem, setProblem] = useState<string | null>(null)
 
   async function remove() {
     setBusy(true)
-    await removeAbsence(absence.id)
-    await queries.invalidateQueries({ queryKey: absencesKey })
-    onClose()
+    setProblem(null)
+
+    try {
+      await removeAbsence(absence.id)
+      await queries.invalidateQueries({ queryKey: absencesKey })
+      onClose()
+    } catch (error) {
+      setProblem(problemOf(error))
+      setBusy(false)
+    }
   }
 
   return (
@@ -1453,6 +1470,7 @@ function RemoveDialog({
       onConfirm={() => void remove()}
     >
       {`${absenceKindLabel[absence.kind]}, ${spanText(absence)}. Das Änderungsprotokoll behält den Eintrag.`}
+      {problem ? <Problem>{problem}</Problem> : null}
     </Confirm>
   )
 }

@@ -20,6 +20,7 @@ import { aTenantChoice } from '../../session/test-tenants.js'
 import { SyncClient } from '../../sync/client.js'
 import { ContractsCard } from './contract-card.js'
 import {
+  EditMaintenanceContractScreen,
   MaintenanceContractList,
   MaintenanceContractScreen,
   NewMaintenanceContractScreen,
@@ -37,6 +38,8 @@ let counter = 0
 let roles: readonly string[] = ['office']
 const posted: { path: string; body: unknown }[] = []
 const asked: string[] = []
+/** What a contract is answered with instead, where the server does not give it. */
+let refuses: number | null = null
 const on = today() as IsoDate
 // Begun eleven months ago with a first term of two years: the end is thirteen months away.
 const startsOn = addMonths(on, -11)
@@ -199,6 +202,11 @@ async function mount(path: string) {
       }),
       createRoute({
         getParentRoute: () => root,
+        path: '/wartungsvertraege/$contractId/bearbeiten',
+        component: EditMaintenanceContractScreen,
+      }),
+      createRoute({
+        getParentRoute: () => root,
         path: '/karte',
         component: () => (
           <ContractsCard filter={{ installationId: 'i-1' }} title="Wartungsvertrag" />
@@ -208,23 +216,24 @@ async function mount(path: string) {
     history: createMemoryHistory({ initialEntries: [path] }),
   })
 
+  const queries = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+
   render(
-    <QueryClientProvider
-      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
-    >
+    <QueryClientProvider client={queries}>
       <SyncProvider client={client}>
         <RouterProvider router={router} />
       </SyncProvider>
     </QueryClientProvider>,
   )
 
-  return { client, router }
+  return { client, router, queries }
 }
 
 beforeEach(() => {
   server = new TestServer()
   posted.length = 0
   asked.length = 0
+  refuses = null
   roles = ['office']
 
   vi.stubGlobal('fetch', (path: string, init?: RequestInit) => {
@@ -248,6 +257,14 @@ beforeEach(() => {
       return answer(200, [aTenantChoice([...roles])])
     }
 
+    if (init?.method === 'PATCH') {
+      const body = JSON.parse(String(init.body)) as Record<string, unknown>
+
+      posted.push({ path, body })
+
+      return answer(200, { ...contract, ...body })
+    }
+
     if (init?.method === 'POST') {
       const body = JSON.parse(String(init.body)) as Record<string, unknown>
 
@@ -255,7 +272,9 @@ beforeEach(() => {
 
       return answer(
         201,
-        path.endsWith('/notice') ? { ...contract, ...body } : { ...contract, ...body, id: 'wv-9' },
+        path.endsWith('/notice')
+          ? { ...contract, cancelledOn: on, endsOn: firstEnd }
+          : { ...contract, ...body, id: 'wv-9' },
       )
     }
 
@@ -268,7 +287,9 @@ beforeEach(() => {
     }
 
     if (path === '/maintenance-contracts/wv-1') {
-      return answer(200, contract)
+      return refuses === null
+        ? answer(200, contract)
+        : answer(refuses, { message: 'Gerade nicht.' })
     }
 
     if (path === '/maintenance-contracts/wv-2') {
@@ -280,6 +301,8 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  // The library behind the queries remembers it past one test.
+  window.dispatchEvent(new Event('online'))
   vi.unstubAllGlobals()
 })
 
@@ -530,6 +553,74 @@ describe('the maintenance contracts of the office (#294)', () => {
     await user.click(screen.getByRole('button', { name: 'Speichern' }))
 
     expect(posted[0]).toMatchObject({ body: { paymentRhythm: 'monthly', rateDay: 'period_end' } })
+  })
+
+  it('keeps what is typed where the server is out of reach, and sends only that (#1429)', async () => {
+    const user = userEvent.setup()
+    const { queries } = await mount('/wartungsvertraege/wv-1/bearbeiten')
+    const name = () => screen.findByLabelText<HTMLInputElement>(/^Bezeichnung/)
+
+    await user.clear(await name())
+    await user.type(await name(), 'Wartung')
+    act(() => {
+      window.dispatchEvent(new Event('offline'))
+    })
+    expect(await screen.findByText(/Hier steht, was zuletzt geladen wurde/)).toBeTruthy()
+    expect((await name()).value).toBe('Wartung')
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Speichern' }).disabled).toBe(true)
+    act(() => {
+      window.dispatchEvent(new Event('online'))
+    })
+    refuses = 503
+    await act(() => queries.invalidateQueries())
+    expect(await screen.findByText(/ließ sich nicht laden/)).toBeTruthy()
+    expect((await name()).value).toBe('Wartung')
+    await user.click(screen.getByRole('button', { name: 'Speichern' }))
+    // The page it goes back to shows it, though it does not come anew.
+    expect(await screen.findByRole('heading', { name: 'Wartung' })).toBeTruthy()
+    expect(posted).toEqual([
+      { path: '/maintenance-contracts/wv-1', body: { designation: 'Wartung' } },
+    ])
+  })
+
+  it('sends together what only holds together (#1429)', async () => {
+    const user = userEvent.setup()
+
+    await mount('/wartungsvertraege/wv-1/bearbeiten')
+    await user.selectOptions(await screen.findByLabelText('Abrechnung'), 'monthly')
+    await user.click(screen.getByRole('button', { name: 'Speichern' }))
+    await waitFor(() => {
+      expect(posted.map(({ body }) => body)).toEqual([
+        { paymentRhythm: 'monthly', issueByItself: false, priceKind: 'flat', flatCents: 48_000 },
+      ])
+    })
+  })
+
+  it('is not called gone where it only did not come, only where it is (#1429)', async () => {
+    refuses = 503
+
+    const { queries } = await mount('/wartungsvertraege/wv-1')
+
+    expect(await screen.findByText('Der Wartungsvertrag ließ sich nicht laden.')).toBeTruthy()
+    refuses = null
+    await act(() => queries.invalidateQueries())
+    expect(await screen.findByRole('heading', { name: contract.designation })).toBeTruthy()
+    refuses = 404
+    await act(() => queries.invalidateQueries())
+    expect(await screen.findByText('Diesen Wartungsvertrag gibt es nicht mehr.')).toBeTruthy()
+  })
+
+  it('shows a notice at once where reading it anew failed (#1429)', async () => {
+    const user = userEvent.setup()
+
+    await mount('/wartungsvertraege/wv-1')
+    await user.click(await screen.findByRole('button', { name: 'Kündigen' }))
+
+    const dialog = within(await screen.findByRole('dialog'))
+
+    refuses = 503
+    await user.click(dialog.getByRole('button', { name: /Kündigung eintragen|Eintragen|Kündigen/ }))
+    expect(await screen.findByRole('button', { name: 'Kündigung zurücknehmen' })).toBeTruthy()
   })
 
   it('shows the contracts of an installation in its card', async () => {
