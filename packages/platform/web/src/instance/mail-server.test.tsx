@@ -380,12 +380,17 @@ describe('the mail server of the instance among its settings', () => {
     expect(screen.queryByText(/^Gespeichert\. Die Verbindung/)).toBeNull()
   })
 
-  it('does not say how a check went of a server that no longer stands there', async () => {
+  it.each([
+    ['refused by it', 200],
+    ['that never came about', 503],
+  ])('says nothing of a check %s where the server no longer stands there', async (_, status) => {
     server.answer('GET', '/instance/mail-server', { sends: true, server: kept })
-    server.answer('POST', '/instance/mail-server/check', {
-      outcome: 'refused',
-      reason: 'Er lehnt ab.',
-    })
+    server.answer(
+      'POST',
+      '/instance/mail-server/check',
+      status === 200 ? { outcome: 'refused', reason: 'Er lehnt ab.' } : { message: 'Er lehnt ab.' },
+      status,
+    )
     const user = await settings()
     const release = holdAnswer('POST', '/instance/mail-server/check')
 

@@ -100,6 +100,20 @@ describe('what a form said last', () => {
     expect(form.said()).toBe('Gespeichert.')
   })
 
+  it('leaves it also where both answers come at once', () => {
+    const { result, rerender } = renderHook((now: string) => useSaidOf<string>(now), {
+      initialProps: 'a',
+    })
+    const checked = result.current[1]
+
+    rerender('b')
+    act(() => {
+      result.current[1]('Gespeichert.')
+      checked('Verbindung geht.', 'sent')
+    })
+    expect(result.current[0]).toBe('Gespeichert.')
+  })
+
   it('is said also where something else was read before the answer', () => {
     const form = opened('a')
     const refused = form.sent()

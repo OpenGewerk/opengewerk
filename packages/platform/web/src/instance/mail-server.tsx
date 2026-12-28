@@ -254,8 +254,8 @@ function MailServerForm({
     onSuccess: (result, say) => {
       say(saidOfCheck(result, username.trim() !== ''), 'sent')
     },
-    onError: (error) => {
-      onSaid({ tone: 'alert', text: saidWhy(error, 'Die Prüfung kam nicht zustande.') })
+    onError: (error, say) => {
+      say({ tone: 'alert', text: saidWhy(error, 'Die Prüfung kam nicht zustande.') }, 'sent')
     },
   })
   const remove = useMutation({

@@ -380,12 +380,17 @@ describe('the mail server of a tenant, for whoever may see it', () => {
     expect(screen.queryByText(/^Gespeichert\. Die Verbindung/)).toBeNull()
   })
 
-  it('does not say how a check went of a server that no longer stands there', async () => {
+  it.each([
+    ['refused by it', 200],
+    ['that never came about', 503],
+  ])('says nothing of a check %s where the server no longer stands there', async (_, status) => {
     serverSays('GET', '/settings/mail/server', { server: kept })
-    serverSays('POST', '/settings/mail/server/check', {
-      outcome: 'refused',
-      reason: 'Er lehnt ab.',
-    })
+    serverSays(
+      'POST',
+      '/settings/mail/server/check',
+      status === 200 ? { outcome: 'refused', reason: 'Er lehnt ab.' } : { message: 'Er lehnt ab.' },
+      status,
+    )
     render(inQueries(<MailServerSection mayWrite words={words} />))
 
     const user = userEvent.setup()

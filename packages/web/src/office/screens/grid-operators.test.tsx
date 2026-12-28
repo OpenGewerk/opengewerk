@@ -221,7 +221,7 @@ beforeEach(() => {
       if (init?.method === 'PATCH') {
         since = JSON.parse(String(init.body)) as Record<string, unknown>
 
-        const stored = { ...operators[0], ...since }
+        const stored = { ...operators[0], ...since, updatedAt: '2026-10-01T10:00:00.000Z' }
 
         return saving.then(() => answer(200, stored))
       }
@@ -540,6 +540,37 @@ describe('one entry that is read anew (#1365)', () => {
       )
     })
     expect(nameField().value).toBe(before)
+  })
+
+  it('keeps what somebody else saved after us, where that was read before our answer came', async () => {
+    const { queries } = await mount('/netzbetreiber/g-1')
+
+    await vi.waitFor(() => {
+      expect(nameField().readOnly).toBe(false)
+    })
+
+    let answered: () => void = () => undefined
+
+    saving = new Promise((resolve) => {
+      answered = resolve
+    })
+    await userEvent.type(nameField(), ' neu')
+    await userEvent.click(screen.getByRole('button', { name: 'Speichern' }))
+    since = { name: 'West', updatedAt: '2026-10-01T10:01:00.000Z' }
+    await act(async () => {
+      await queries.invalidateQueries()
+      await new Promise((resolve) => {
+        setTimeout(resolve, 20)
+      })
+    })
+    // And not to be read again, so that nothing else sets it right.
+    refusedWith = 503
+    answered()
+    expect(await screen.findByText(/ließ sich nicht laden/)).toBeTruthy()
+    await vi.waitFor(() => {
+      expect(nameField().value).toBe('West')
+    })
+    expect(screen.getByRole('heading', { level: 1, name: 'West' })).toBeTruthy()
   })
 
   it('shows the old value where somebody else has set it again before it is read anew', async () => {

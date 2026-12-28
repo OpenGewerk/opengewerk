@@ -37,6 +37,7 @@ import {
   removeGridOperator,
   updateGridOperator,
 } from '../../session/grid-operators.js'
+import { savedOver } from '../../session/saved-over.js'
 
 /** The lead of the deadline of an entry (`elektro.installer_registration`): from then on the list says it runs out soon. */
 const soonDays = 90
@@ -352,9 +353,8 @@ function GridOperatorForm({
 
       // As it was kept, but for what somebody typed on meanwhile. Into the record
       // as well: read during the save, it may still say what stood there before.
-      queries.setQueryData<GridOperatorEntry>(
-        ['grid-operator', saved.id],
-        (stood) => stood && { ...stood, ...saved },
+      queries.setQueryData<GridOperatorEntry>(['grid-operator', saved.id], (stood) =>
+        savedOver(stood, saved),
       )
       kept(draft, draftOf(saved))
       // Both at once: a reading still on its way from before the save ends here.

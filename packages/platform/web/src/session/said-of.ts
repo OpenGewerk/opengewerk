@@ -34,6 +34,8 @@ export function useSaidOf<Said>(
     readonly said: Said
     /** What stood there; null until it is drawn, for whatever stands then. */
     readonly of: string | null
+    /** What stood there when it was said. */
+    readonly by: string
     readonly change: 'none' | 'awaited' | 'read'
   } | null>(null)
 
@@ -56,13 +58,14 @@ export function useSaidOf<Said>(
         }
 
         // Too late: something is said by now of what has come since.
-        if (of === 'sent' && current !== null && current.of !== null && current.of !== stands) {
+        if (of === 'sent' && current !== null && (current.of ?? current.by) !== stands) {
           return current
         }
 
         return {
           said,
           of: of === 'sent' ? stands : null,
+          by: stands,
           change: of === 'change' ? 'awaited' : 'none',
         }
       })

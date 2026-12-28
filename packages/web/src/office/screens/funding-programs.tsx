@@ -52,6 +52,7 @@ import {
   removeFundingProgram,
   updateFundingProgram,
 } from '../../session/funding-programs.js'
+import { savedOver } from '../../session/saved-over.js'
 
 function asRow(entry: FundingProgramEntry): RecordState {
   return entry as unknown as RecordState
@@ -304,9 +305,8 @@ function FundingProgramForm({
 
       // As it was kept, but for what somebody typed on meanwhile. Into the record
       // as well: read during the save, it may still say what stood there before.
-      queries.setQueryData<FundingProgramEntry>(
-        ['funding-program', saved.id],
-        (stood) => stood && { ...stood, ...saved },
+      queries.setQueryData<FundingProgramEntry>(['funding-program', saved.id], (stood) =>
+        savedOver(stood, saved),
       )
       kept(draft, draftOf(saved))
       // Both at once: a reading still on its way from before the save ends here.
