@@ -18,6 +18,7 @@ import { Saved, SettingsText } from '../office/settings.js'
 import { useFollowingDraft } from '../session/following-draft.js'
 import { instanceLegalTexts, saveInstanceLegalTexts } from '../session/instance.js'
 import { legalTextsQuery } from '../session/queries.js'
+import { readAnew } from '../session/read-anew.js'
 import { legalAddress } from '../session/session.js'
 import { RequestRefused } from '../sync/transport.js'
 import { InstancePage } from './frame.js'
@@ -60,26 +61,6 @@ export function InstanceLegalTextsScreen() {
   )
 }
 
-/**
- * Each text as it was changed last. An answer carries both: the other one may
- * be newer in it, set by somebody else, or older, where the answer to a save
- * of that one came first. Of two of the very same moment the answer counts for the
- * text it saved, and what stood there for the other one.
- */
-function newerOf(
-  stood: InstanceLegalTextsView,
-  answer: InstanceLegalTextsView,
-  saved: LegalTextKind,
-): InstanceLegalTextsView {
-  const newer = (kind: LegalTextKind) => {
-    const [before, now] = [stood[kind].changedAt ?? '', answer[kind].changedAt ?? '']
-
-    return now > before || (now === before && kind === saved) ? answer[kind] : stood[kind]
-  }
-
-  return { imprint: newer('imprint'), privacy: newer('privacy') }
-}
-
 /** When and by whom a text was last changed, as far as the log of the instance knows. */
 function changedLine(view: InstanceLegalTextsView[LegalTextKind]): string | null {
   if (view.changedAt === null) {
@@ -109,15 +90,25 @@ function LegalText({
   const problem = legalTextProblem(text.trim()) ?? undefined
   const changed = text.trim() !== (view.text ?? '')
   const save = useMutation({
-    mutationFn: saveInstanceLegalTexts,
-    onSuccess: async (answer) => {
-      // Asked before the save, a reading still on its way would bring the old text back.
-      await queries.cancelQueries({ queryKey: ['instance-legal-texts'] })
-      queries.setQueryData<InstanceLegalTextsView>(['instance-legal-texts'], (stood) =>
-        stood === undefined ? answer : newerOf(stood, answer, kind),
+    // Kept at once, so that it is said to be saved also where reading it anew fails.
+    mutationFn: async () => {
+      const answer = await saveInstanceLegalTexts(
+        kind === 'imprint' ? { imprint: text } : { privacy: text },
       )
+
+      return kept({ text }, { text: answer[kind].text ?? '' })
+    },
+    onSuccess: async (nowRead) => {
       // The foot of the sign in in this browser reads the texts anew.
       void queries.invalidateQueries({ queryKey: legalTextsQuery.queryKey })
+
+      // Read, and not taken from the answer: which of two was written last, not even the
+      // moment in them tells, as that is when a change began.
+      await readAnew(queries, ['instance-legal-texts'])
+      nowRead()
+    },
+    onError: (error) => {
+      setTrouble(saidWhy(error, `${titles[kind]} ließ sich nicht speichern.`))
     },
   })
   const changedAt = changedLine(view)
@@ -130,20 +121,7 @@ function LegalText({
       return
     }
 
-    save.mutate(kind === 'imprint' ? { imprint: text } : { privacy: text }, {
-      onSuccess: (answer) => {
-        const nowRead = kept({ text }, { text: answer[kind].text ?? '' })
-        const stands = queries.getQueryData<InstanceLegalTextsView>(['instance-legal-texts'])
-
-        // Somebody else saved after us, and that was read before this answer came.
-        if (stands !== undefined && stands[kind].text !== answer[kind].text) {
-          nowRead()
-        }
-      },
-      onError: (error) => {
-        setTrouble(saidWhy(error, `${titles[kind]} ließ sich nicht speichern.`))
-      },
-    })
+    save.mutate()
   }
 
   const line =
