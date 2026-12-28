@@ -33,6 +33,8 @@ interface Followed<Draft> {
   readonly own: boolean
   /** The draft as it was when the save that is on its way was sent. */
   readonly sent: Draft | null
+  /** That save is answered, and the form still waits for the record to be read anew. */
+  readonly answered: boolean
   /** Something else was read since. It is gone through after the save. */
   readonly waited: boolean
   /** Set back during a save that failed: not to be told from untouched, and typed all the same. */
@@ -81,16 +83,19 @@ export function useFollowingDraft<Draft extends object>(
     base: stands,
     own: false,
     sent: null,
+    answered: false,
     waited: false,
     back: [],
   }))
-  const { draft, base, own, sent, waited, back } = state
+  const { draft, base, own, sent, answered, waited, back } = state
   const moved = text(state.read) !== text(stands)
   const untouched = (field: keyof Draft) => text(draft[field]) === text(base[field])
+  // Once a save is answered, what stood there before it is known: a field that says
+  // what was saved is untouched, whatever was typed into it in between.
   const setBack = (Object.keys({ ...draft, ...sent }) as (keyof Draft)[]).filter(
     (field) =>
       back.includes(field) ||
-      (sent !== null && untouched(field) && text(draft[field]) !== text(sent[field])),
+      (sent !== null && !answered && untouched(field) && text(draft[field]) !== text(sent[field])),
   )
 
   if (sending) {
@@ -104,6 +109,7 @@ export function useFollowingDraft<Draft extends object>(
       base: stands,
       own: own && text(base) === text(stands),
       sent: null,
+      answered: false,
       waited: false,
       // Where this still says what stood there, the next one may not: the save may
       // have come through all the same.
@@ -111,8 +117,8 @@ export function useFollowingDraft<Draft extends object>(
         (field) => untouched(field) && text(draft[field]) === text(stands[field]),
       ),
     })
-  } else if (sent !== null) {
-    setState({ ...state, sent: null, back: setBack })
+  } else if (sent !== null || answered) {
+    setState({ ...state, sent: null, answered: false, back: setBack })
   }
 
   return [
@@ -138,6 +144,7 @@ export function useFollowingDraft<Draft extends object>(
         base: saved,
         own: true,
         sent: null,
+        answered: true,
         back: [],
       }))
 

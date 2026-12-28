@@ -1,5 +1,5 @@
 import type { InstanceLegalTextsView, TenantId } from '@opengewerk/platform-domain'
-import type { Pool } from 'pg'
+import pg, { type Pool } from 'pg'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import {
@@ -12,7 +12,7 @@ import {
   probeVisitors,
 } from '../authentication/probe-application.js'
 import { addStaffMember } from '../authentication/staff.js'
-import { readInstanceLegalTexts, saveLegalTexts } from './legal-texts.js'
+import { readInstanceLegalTexts } from './legal-texts.js'
 
 /**
  * The legal texts of the instance (opengewerk-haustechnik#129), end to end
@@ -229,23 +229,39 @@ describe('a change of the legal texts', () => {
     )
     const userId = rows[0]?.id ?? ''
     const before = await forTheirScreen()
-    const { database } = instance
-    const reading = database.forInstance.bind(database)
+    const { query } = pg.Client.prototype
+    let changed = false
 
-    // Changed right after the first thing the reading asks for.
-    const asked = vi.spyOn(database, 'forInstance').mockImplementationOnce(async (...asking) => {
-      const found = await reading(...asking)
+    // Changed right after the first statement that asks for the texts or for their
+    // log, whether the next one would be in the same transaction or not.
+    const asked = vi.spyOn(pg.Client.prototype, 'query').mockImplementation(function (
+      this: pg.Client,
+      ...statement: unknown[]
+    ) {
+      const found: unknown = Reflect.apply(query, this, statement)
 
-      await saveLegalTexts(database, userId, { privacy: 'Inzwischen geändert.' })
+      if (changed || !/instance_(settings|changes)/.test(JSON.stringify(statement[0]))) {
+        return found
+      }
 
-      return found
-    })
+      changed = true
+
+      return (found as Promise<unknown>).then(async (rows) => {
+        await admin.query('update instance_settings set privacy_notice = $1 where id = 1', [
+          'Inzwischen geändert.',
+        ])
+
+        return rows
+      })
+    } as typeof query)
 
     try {
-      expect(await readInstanceLegalTexts(database, userId)).toEqual(before)
+      expect(await readInstanceLegalTexts(instance.database, userId)).toEqual(before)
     } finally {
       asked.mockRestore()
     }
+
+    expect(changed).toBe(true)
 
     const after = await forTheirScreen()
 

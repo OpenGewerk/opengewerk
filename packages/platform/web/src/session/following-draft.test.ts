@@ -226,6 +226,40 @@ describe('a draft over a record that is read again', () => {
     expect(form.draft()).toEqual({ name: 'Nord', sponsor: 'Bund' })
   })
 
+  it('follows what was typed on during a save that came through, once that is taken back', () => {
+    const form = opened(before)
+
+    form.type({ name: 'Süd' })
+    form.readAgain(before, true)
+    const answered = form.sent()
+
+    form.type({ name: 'Süd!' })
+    const nowRead = answered({ name: 'Süd', sponsor: 'Bund' })
+
+    // Taken back while the record is still being read anew.
+    form.type({ name: 'Süd' })
+    form.readAgain({ name: 'Süd', sponsor: 'Bund' }, true)
+    nowRead()
+    form.readAgain({ name: 'Süd', sponsor: 'Bund' })
+    expect(form.draft().name).toBe('Süd')
+    form.readAgain({ name: 'West', sponsor: 'Bund' })
+    expect(form.draft().name).toBe('West')
+  })
+
+  it('keeps what was set back during a save that failed, also after one that came through', () => {
+    const form = opened(before)
+
+    form.type({ name: 'Süd' })
+    // Over by the time the answer is there.
+    form.sent()({ name: 'Süd', sponsor: 'Bund' })
+    form.type({ name: 'Ost' })
+    form.readAgain(before, true)
+    form.type({ name: 'Süd' })
+    form.readAgain(before)
+    form.readAgain({ name: 'Ost', sponsor: 'Bund' })
+    expect(form.draft().name).toBe('Süd')
+  })
+
   it('follows what was set back once somebody types what stands there by now', () => {
     const form = opened(before)
 
