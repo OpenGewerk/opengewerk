@@ -1497,23 +1497,46 @@ describe('the holidays', () => {
     expect(screen.queryByText(/^Gespeichert/)).toBeNull()
   })
 
-  it('stay with the state that was saved where the one of the business is not read', async () => {
-    let gone = false
-
+  /** Whatever is read without a state looked at fails once something is saved. */
+  const failsOnceSaved = () => {
     holding = (asked) => {
-      // The last reading of a save asks for no state in particular.
       if (asked === path && written() === 1) {
         says('GET', path, { message: 'Gerade nicht.' }, 503)
-        gone = true
       }
 
       return false
     }
+  }
+
+  it('stay with the state that was saved where the one of the business is not read, and follow it later', async () => {
+    failsOnceSaved()
     await savesBavaria(holidays('DE-BY', []))
     await opened()
-    expect([gone, state().value]).toEqual([true, 'DE-BY'])
+    expect(await screen.findByText(/ließ sich nicht laden/)).toBeTruthy()
+    expect(state().value).toBe('DE-BY')
     expect(screen.getByText(/^Gespeichert/)).toBeTruthy()
-    expect(screen.queryByRole('alert')).toBeNull()
+    // It works again, and somebody else has set another one by then.
+    holding = null
+    says('GET', path, holidays('DE-HE', []))
+    await act(() => queries.invalidateQueries())
+    await waitFor(() => {
+      expect(state().value).toBe('DE-HE')
+    })
+    expect(screen.queryByText(/^Gespeichert/)).toBeNull()
+  })
+
+  it('do not go back to the state from before where the one somebody else has set is not read', async () => {
+    failsOnceSaved()
+    await savesBavaria(holidays('DE-HE', []))
+    expect(await screen.findByText('Gerade nicht.')).toBeTruthy()
+    expect(state().value).toBe('')
+    expect(screen.queryByText(/^Gespeichert/)).toBeNull()
+    holding = null
+    says('GET', path, holidays('DE-HE', []))
+    await userEvent.click(screen.getByRole('button', { name: 'Noch einmal laden' }))
+    await waitFor(() => {
+      expect(state().value).toBe('DE-HE')
+    })
   })
 
   it('say that they did not come, and not that there is no state', async () => {
@@ -1521,6 +1544,26 @@ describe('the holidays', () => {
     open(HolidaysScreen)
     expect(await screen.findByText('Gerade nicht.')).toBeTruthy()
     expect(screen.queryByText(/Ohne Bundesland/)).toBeNull()
+
+    const again = screen.getByRole('button', { name: 'Noch einmal laden' })
+
+    // Whoever asks again by the keyboard is still on it where that fails too.
+    says('GET', path, { message: 'Noch immer nicht.' }, 503)
+    holding = (asked) => asked === path
+    await userEvent.click(again)
+    expect(await screen.findByText('Wird geladen.')).toBeTruthy()
+    holding = null
+    letGo.forEach((go) => {
+      go()
+    })
+    expect(await screen.findByText('Noch immer nicht.')).toBeTruthy()
+    expect(document.activeElement).toBe(again)
+    says('GET', path, holidays('DE-HE', []))
+    await userEvent.keyboard('{Enter}')
+    await waitFor(() => {
+      expect(state().value).toBe('DE-HE')
+    })
+    expect(again.isConnected).toBe(false)
   })
 
   it('stay as they were read where reading them anew failed, held until it works', async () => {

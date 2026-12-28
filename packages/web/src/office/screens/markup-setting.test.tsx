@@ -201,9 +201,11 @@ describe('the markup on material, as the owner sets it', () => {
     // That one was not saved here.
     expect(screen.queryByText(/^Gespeichert/)).toBeNull()
     // With the focus on it, it says so and stays in reach.
-    expect(screen.getByRole('button', { name: 'Speichern' }).getAttribute('aria-disabled')).toBe(
-      'true',
-    )
+    const button = screen.getByRole('button', { name: 'Speichern' })
+
+    expect(button.getAttribute('aria-disabled')).toBe('true')
+    await user.click(button)
+    expect(calls.filter((call) => call.method === 'POST')).toHaveLength(1)
   })
 
   it('refuses a markup out of range, before anything is sent', async () => {

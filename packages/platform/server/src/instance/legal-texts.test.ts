@@ -268,18 +268,4 @@ describe('a change of the legal texts', () => {
     expect(after.privacy.text).toBe('Inzwischen geändert.')
     expect(after.privacy.changedAt).not.toBe(before.privacy.changedAt)
   })
-
-  it('names its moment as exactly as the log has it', async () => {
-    const { rows } = await admin.query<{ moment: string }>(
-      `select extract(epoch from changed_at)::text as moment from instance_changes
-        where table_name = 'instance_settings' and field = 'privacy_notice'
-        order by id desc limit 1`,
-    )
-    const { changedAt } = (await forTheirScreen()).privacy
-
-    // Down to the microsecond, which a date of JavaScript does not hold.
-    expect(changedAt).toMatch(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}Z$/)
-    expect(changedAt?.slice(20, 26)).toBe(rows[0]?.moment.split('.')[1])
-    expect(Date.parse(changedAt ?? '')).toBe(Math.floor(Number(rows[0]?.moment) * 1000))
-  })
 })

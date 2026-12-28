@@ -432,17 +432,27 @@ describe('what somebody else saved meanwhile', () => {
     await waitFor(() => {
       expect(letGo).toHaveLength(1)
     })
-    says('PUT', form.path, {
+    const saved = {
       imprint: { ...nobody, text: 'Am Probehang 4' },
       privacy: { ...nobody, text: null },
-    })
+    }
+
+    says('PUT', form.path, saved)
     await person.click(button())
     expect(await screen.findByText(/^Gespeichert/)).toBeTruthy()
+    // Asked once more after the save, and the older one is answered first.
+    await waitFor(() => {
+      expect(letGo).toHaveLength(2)
+    })
     holding = null
     await act(async () => {
-      letGo.forEach((go) => {
-        go()
-      })
+      letGo[0]?.()
+      await new Promise((done) => setTimeout(done, 20))
+    })
+    expect(box('Impressum').value).toBe('Am Probehang 4')
+    says('GET', form.path, saved)
+    await act(async () => {
+      letGo[1]?.()
       await new Promise((done) => setTimeout(done, 20))
     })
     expect(box('Impressum').value).toBe('Am Probehang 4')

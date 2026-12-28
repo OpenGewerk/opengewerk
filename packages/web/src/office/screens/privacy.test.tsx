@@ -347,6 +347,9 @@ describe('deletions from before that are not finished (#1171)', () => {
       expect(screen.queryByRole('alertdialog')).toBeNull()
     })
     expect(isLocked(blackOut())).toBe(true)
+    await user.click(blackOut())
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+    expect(calls.filter((call) => call.method === 'POST')).toHaveLength(1)
     act(read)
     await waitFor(() => {
       expect(isLocked(blackOut())).toBe(false)

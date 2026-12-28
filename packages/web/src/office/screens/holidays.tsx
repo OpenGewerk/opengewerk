@@ -64,24 +64,32 @@ export function HolidaysScreen() {
 
   /**
    * Shows the state of the business again, whoever sets it from now on. What was read
-   * without one looked at is from before the save, and would stand there again: it is
-   * read first, and where that fails, the state looked at stays, which was just saved.
+   * without one looked at is from before the save, and would stand there again. `now`
+   * says the same where it is the state looked at. Where somebody else has set another
+   * one since, that is read first; and if that fails, the page says so.
    */
-  async function followAgain() {
+  async function followAgain(now: HolidayView | undefined) {
     if (look === null) {
       return
     }
 
-    try {
-      await queries.fetchQuery({
-        queryKey: [...holidaysKey, year, null],
-        queryFn: () => holidaySettings(year),
-        staleTime: 0,
-      })
-      setLook(null)
-    } catch {
-      // It was saved all the same.
+    const queryKey = [...holidaysKey, year, null]
+
+    if (now?.state === look) {
+      queries.setQueryData<HolidayView>(queryKey, now)
+    } else {
+      try {
+        await queries.fetchQuery({
+          queryKey,
+          queryFn: () => holidaySettings(year),
+          staleTime: 0,
+        })
+      } catch {
+        queries.removeQueries({ queryKey, exact: true })
+      }
     }
+
+    setLook(null)
   }
 
   async function save() {
@@ -101,7 +109,7 @@ export function HolidaysScreen() {
 
       setLocal(null)
       settled(now?.state === shown && now.local.toSorted().join() === chosen.toSorted().join())
-      await followAgain()
+      await followAgain(now)
     } catch (error) {
       say(null)
       setProblem(
@@ -147,9 +155,19 @@ export function HolidaysScreen() {
             />
           </div>
           {data === undefined ? (
-            <SettingsText muted>
-              {view.isError ? sentenceOf(view.error) : 'Wird geladen.'}
-            </SettingsText>
+            <>
+              <SettingsText muted>
+                {view.isError ? sentenceOf(view.error) : 'Wird geladen.'}
+              </SettingsText>
+              {/* It stays while it asks again: whoever goes by the keyboard is still on it. */}
+              {view.errorUpdateCount > 0 ? (
+                <div>
+                  <Button size="small" onClick={() => void view.refetch()}>
+                    Noch einmal laden
+                  </Button>
+                </div>
+              ) : null}
+            </>
           ) : shown === null ? (
             <SettingsText muted>
               Ohne Bundesland zählt OpenGewerk keine Feiertage, und jeder Werktag der Arbeitszeit

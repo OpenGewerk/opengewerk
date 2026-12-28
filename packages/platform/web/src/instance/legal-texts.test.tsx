@@ -120,14 +120,16 @@ describe('the legal texts of the instance', () => {
 
   it('save one text on its own, and leave the other one out of the request', async () => {
     server.answer('GET', '/instance/legal-texts', kept)
-    server.answer('PUT', '/instance/legal-texts', {
+    const saved = {
       ...kept,
       privacy: {
         text: 'Verantwortlich ist die Probewerk GmbH.',
         changedAt: '2026-10-14T08:00:00.000Z',
         changedBy: 'Anna Abel',
       },
-    })
+    }
+
+    server.answer('PUT', '/instance/legal-texts', saved)
     await area('/instanz/rechtstexte')
     const user = userEvent.setup()
     const privacy = await panelOf('Datenschutzhinweise')
@@ -137,6 +139,7 @@ describe('the legal texts of the instance', () => {
     expect((save as HTMLButtonElement).disabled).toBe(true)
 
     await user.type(fieldOf('Datenschutzhinweise'), 'Verantwortlich ist die Probewerk GmbH.')
+    server.answer('GET', '/instance/legal-texts', saved)
     await user.click(save)
 
     expect(await within(privacy).findByText('Gespeichert.')).toBeTruthy()
@@ -183,10 +186,13 @@ describe('the legal texts of the instance', () => {
     const imprint = { ...kept.imprint, text: `${kept.imprint.text ?? ''} neu` }
 
     // The second one knows both, the first only its own.
-    answered[1]?.({
+    const both = {
       imprint,
       privacy: { ...privacy, text: 'Alt neu', changedAt: '2026-10-14T08:00:00.000Z' },
-    })
+    }
+
+    server.answer('GET', '/instance/legal-texts', both)
+    answered[1]?.(both)
     expect(
       await within(await panelOf('Datenschutzhinweise')).findByText('Gespeichert.'),
     ).toBeTruthy()
@@ -199,9 +205,10 @@ describe('the legal texts of the instance', () => {
     expect(fieldOf('Datenschutzhinweise').value).toBe('Alt neu')
   })
 
-  it('show the other text as somebody else has set it, which the answer says', async () => {
+  it('show the other text as somebody else has set it', async () => {
     server.answer('GET', '/instance/legal-texts', kept)
-    server.answer('PUT', '/instance/legal-texts', {
+
+    const now = {
       imprint: {
         text: `${kept.imprint.text ?? ''} neu`,
         changedAt: '2026-10-14T08:00:00.000Z',
@@ -212,19 +219,29 @@ describe('the legal texts of the instance', () => {
         changedAt: '2026-10-14T07:00:00.000Z',
         changedBy: 'Bernd Blum',
       },
-    })
+    }
+
+    server.answer('PUT', '/instance/legal-texts', now)
     await area('/instanz/rechtstexte')
 
     const user = userEvent.setup()
     const imprint = await panelOf('Impressum')
 
     await user.type(fieldOf('Impressum'), ' neu')
+    server.answer('GET', '/instance/legal-texts', now)
     await user.click(within(imprint).getByRole('button', { name: 'Speichern' }))
     expect(await within(imprint).findByText('Gespeichert.')).toBeTruthy()
     expect(fieldOf('Datenschutzhinweise').value).toBe('Vom Kollegen')
   })
 
-  it('show what somebody else saved after us, also where that is read before our answer comes', async () => {
+  /**
+   * The moment of a change is when it began: one that began first and had to wait may
+   * well be the last one written.
+   */
+  it.each([
+    ['later', '02'],
+    ['earlier', '00'],
+  ])('show what somebody else saved after us, also where that began %s', async (_, theirs) => {
     const heardBy = globalThis.fetch
     let answered: (() => void) | undefined
 
@@ -247,13 +264,13 @@ describe('the legal texts of the instance', () => {
 
     server.answer('PUT', '/instance/legal-texts', {
       ...kept,
-      imprint: { ...kept.imprint, text, changedAt: at('00') },
+      imprint: { ...kept.imprint, text, changedAt: at('01') },
     })
     await user.type(fieldOf('Impressum'), ' neu')
     await user.click(within(panel).getByRole('button', { name: 'Speichern' }))
     server.answer('GET', '/instance/legal-texts', {
       ...kept,
-      imprint: { text: 'Von der Kollegin', changedAt: at('01'), changedBy: 'Berta Blum' },
+      imprint: { text: 'Von der Kollegin', changedAt: at(theirs), changedBy: 'Berta Blum' },
     })
     act(() => {
       window.dispatchEvent(new Event('visibilitychange'))
@@ -270,15 +287,18 @@ describe('the legal texts of the instance', () => {
 
   it('take a text off when it is emptied, by sending it empty', async () => {
     server.answer('GET', '/instance/legal-texts', kept)
-    server.answer('PUT', '/instance/legal-texts', {
+    const saved = {
       ...kept,
       imprint: { text: null, changedAt: '2026-10-14T08:00:00.000Z', changedBy: 'Anna Abel' },
-    })
+    }
+
+    server.answer('PUT', '/instance/legal-texts', saved)
     await area('/instanz/rechtstexte')
     const user = userEvent.setup()
     const imprint = await panelOf('Impressum')
 
     await user.clear(fieldOf('Impressum'))
+    server.answer('GET', '/instance/legal-texts', saved)
     await user.click(within(imprint).getByRole('button', { name: 'Speichern' }))
 
     expect(await within(imprint).findByText('Gespeichert.')).toBeTruthy()

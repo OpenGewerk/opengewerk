@@ -51,9 +51,7 @@ export async function readLegalTexts(database: Database): Promise<LegalTexts> {
 /**
  * The texts for their screen: each with when it was last changed and by whom, out
  * of the log. Read in one statement, so that a change in between does not put its
- * moment beside the words from before it: the screen tells by the moment which of
- * two answers is the newer one. To the microsecond, as the log has it: two changes
- * may well fall into one millisecond.
+ * moment beside the words from before it.
  */
 export async function readInstanceLegalTexts(
   database: Database,
@@ -61,8 +59,7 @@ export async function readInstanceLegalTexts(
 ): Promise<InstanceLegalTextsView> {
   const last = await database.forInstance(async (tx) => {
     const found = await tx.execute(sql`
-      select settings.imprint, settings.privacy_notice, change.field, change.user_id,
-             to_char(change.changed_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as changed_at
+      select settings.imprint, settings.privacy_notice, change.field, change.changed_at, change.user_id
         from instance_settings settings
         left join (
           select distinct on (field) field, changed_at, user_id
@@ -96,7 +93,7 @@ export async function readInstanceLegalTexts(
 
     return {
       text: texts[columns[kind]],
-      changedAt: change ? change.changed_at : null,
+      changedAt: change ? new Date(change.changed_at).toISOString() : null,
       changedBy: person?.name ?? null,
     }
   }
