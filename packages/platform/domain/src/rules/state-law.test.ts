@@ -7,6 +7,7 @@ import {
   solarAreaApplies,
   type StateLawEducationLeave,
   type StateLawInspection,
+  type StateLawInstallationKind,
   stateLawOf,
   stateLawPackages,
   type StateLawSmokeAlarms,
@@ -186,6 +187,83 @@ describe('the law of the states that ships with the foundation (ADR 0018)', () =
     expect(inForce(shippedStateLaw.smokeAlarms, 'DE-HE', '2020-06-11')[0]?.note).toMatch(
       /besonderer Art/,
     )
+  })
+
+  it.each([
+    ['DE-HH', '2025-12-31', '§ 45 Abs. 6 HBauO', '2010-12-31'],
+    ['DE-HH', '2026-01-01', '§ 48 Abs. 5 HBauO', null],
+    ['DE-NW', '2023-12-31', '§ 47 Abs. 3 BauO NRW 2018', null],
+    ['DE-NW', '2024-01-01', '§ 47 Abs. 2 BauO NRW 2018', null],
+  ] as const)(
+    'names the paragraph for smoke alarms that held in %s on %s',
+    (state, day, source, retrofitUntil) => {
+      expect(inForce(shippedStateLaw.smokeAlarms, state, day)).toMatchObject([
+        { source, retrofitUntil },
+      ])
+    },
+  )
+
+  /** The states whose rule for a kind of installation says this of it, on the day of the test. */
+  function statesSaying(kind: StateLawInstallationKind, said: RegExp): readonly FederalState[] {
+    return federalStates.filter((state) =>
+      inForce(shippedStateLaw.inspections, state, today).some((entry) =>
+        entry.systems.some((system) => system.kind === kind && said.test(system.note ?? '')),
+      ),
+    )
+  }
+
+  it('says of each ordinance which extinguishing systems with a riser it leaves out', () => {
+    expect(
+      statesSaying('manual_extinguishing', /^ohne Anlagen mit trockenen Steigleitungen/),
+    ).toEqual(
+      federalStates.filter((state) =>
+        [
+          'DE-BB',
+          'DE-BE',
+          'DE-HB',
+          'DE-HE',
+          'DE-HH',
+          'DE-MV',
+          'DE-NI',
+          'DE-RP',
+          'DE-SH',
+          'DE-SN',
+          'DE-ST',
+        ].includes(state),
+      ),
+    )
+    expect(statesSaying('manual_extinguishing', /^nur Anlagen mit nassen Steigleitungen/)).toEqual(
+      federalStates.filter((state) => ['DE-BY', 'DE-SL', 'DE-TH'].includes(state)),
+    )
+  })
+
+  it('names the machines that keep escape routes free of smoke beside the smoke extraction', () => {
+    expect(statesSaying('pressurisation', /Rauchfreihaltung von Rettungswegen/)).toEqual(
+      federalStates.filter((state) => ['DE-BY', 'DE-SL', 'DE-TH'].includes(state)),
+    )
+  })
+
+  it('has the safety lighting inspected in Hamburg, but in a school only the power supply for it', () => {
+    const kinds = Object.fromEntries(
+      inForce(shippedStateLaw.inspections, 'DE-HH', today).map((entry) => [
+        entry.key,
+        entry.systems.map((system) => system.kind),
+      ]),
+    )
+
+    expect(kinds['technical_installations']).toContain('safety_lighting')
+    expect(kinds['school_safety_power']).toEqual(['safety_power_supply'])
+  })
+
+  it('leaves a natural smoke extraction in Saxony-Anhalt to a skilled person only without a detector', () => {
+    const [entry] = inForce(shippedStateLaw.inspections, 'DE-ST', today)
+    const natural = entry?.systems.find((system) => system.kind === 'natural_smoke_extraction')
+    const byExpert = entry?.systems.find((system) => system.kind === 'smoke_extraction')
+
+    expect(natural).toMatchObject({ inspector: 'skilled_person' })
+    expect(natural?.note).toMatch(/von Hand .*Rauchmelder .*Prüfsachverständiger/)
+    expect(byExpert).toMatchObject({ inspector: 'certified_expert' })
+    expect(byExpert?.note).toMatch(/natürliche .*Rauchmelder/)
   })
 
   it('answers the Rhineland-Palatinate law of 2026 from 1 March 2026 and the old one until then', () => {

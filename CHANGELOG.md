@@ -527,6 +527,14 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Behoben
 
+- Die Vorschläge zu den Prüfpflichten der Länder sagen genauer, was gemeint ist (#1410). Bayern, das Saarland und
+  Thüringen schlagen die maschinelle Rauchfreihaltung von Rettungswegen jetzt eigens vor, Hamburg die
+  Sicherheitsbeleuchtung. An der Anlage steht, was eine Verordnung ausnimmt, etwa trockene Steigleitungen ohne
+  Druckerhöhung, und in Sachsen-Anhalt, wann ein natürlicher Rauchabzug einen Prüfsachverständigen braucht. Berichtigt
+  sind auch Fundstellen: Die Rauchwarnmelder in Hamburg standen bis Ende 2025 in § 45 Abs. 6 HBauO, in
+  Nordrhein-Westfalen bis Ende 2023 in § 47 Abs. 3 BauO NRW. Eine Pflicht, die das Büro schon übernommen hat, bleibt,
+  wie sie ist. Warum: Beim Abgleich mit den Verordnungen fielen falsche und zu knappe Angaben auf, und nach ihnen
+  richtet sich, was der Betrieb seinem Kunden zur Prüfung anbietet.
 - Eine Akte bleibt stehen, wenn nach dem eingetragenen letzten Tag noch gearbeitet wurde (#1381). Hatte jemand
   versehentlich einen Tag eingetragen, der Jahre zurückliegt, war die Akte sofort zum Löschen fällig, und mit
   eingeschaltetem automatischen Löschen nahm der nächste Lauf sie mit. Jetzt halten sie Arbeitszeiten und Lohnzeilen aus
