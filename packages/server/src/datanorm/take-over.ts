@@ -96,12 +96,39 @@ export function rowsOf(plan: ImportPlan): number {
  * would otherwise go to a link that somebody gave another one after it was
  * read, and take the place of the price of that day. The same where it became
  * the main one or no longer is, which decides whether a selling price follows.
+ *
+ * The articles of the business that get this supplier as a new one are held
+ * as well, and first, as a route that deletes an article does: one deleted
+ * meanwhile would be left with a link that nothing removes any more. They
+ * were found by their EAN, so one that lost it is not the article any more.
  */
 export async function holdLinks(
   tx: TenantTransaction,
   plan: ImportPlan,
   holdings: Holdings,
 ): Promise<void> {
+  const made = new Set(plan.articles.map((article) => article.id))
+  const joined = plan.links.filter((link) => !made.has(link.articleId))
+
+  if (joined.length > 0) {
+    const there = await tx.execute(sql`
+      select id, ean from articles
+       where id = any(${sql.param(joined.map((link) => link.articleId))}::uuid[])
+         and deleted_at is null
+       order by id
+         for share`)
+    const left = new Map(there.rows.map((row) => [row['id'], row['ean']]))
+    const gone = joined.find(
+      (link) =>
+        !left.has(link.articleId) ||
+        left.get(link.articleId) !== holdings.articles.get(link.articleId)?.ean,
+    )
+
+    if (gone) {
+      throw changedMeanwhile(gone.supplierNumber)
+    }
+  }
+
   const links = new Set([
     ...plan.removedLinks,
     ...[...plan.discountGroups, ...plan.metals].map((row) => row.linkId),
@@ -140,12 +167,16 @@ export async function holdLinks(
   })
 
   if (changed) {
-    throw new ImportRefused(
-      `Während der Übernahme hat jemand den Artikel mit der Nummer ${changed.supplierNumber} bei ` +
-        'diesem Lieferanten geändert oder entfernt. Übernommen wurde nichts; wird der Import neu ' +
-        'eingelesen, gilt der neue Stand.',
-    )
+    throw changedMeanwhile(changed.supplierNumber)
   }
+}
+
+function changedMeanwhile(supplierNumber: string): ImportRefused {
+  return new ImportRefused(
+    `Während der Übernahme hat jemand den Artikel mit der Nummer ${supplierNumber} bei ` +
+      'diesem Lieferanten geändert oder entfernt. Übernommen wurde nichts; wird der Import neu ' +
+      'eingelesen, gilt der neue Stand.',
+  )
 }
 
 export async function takeOver(

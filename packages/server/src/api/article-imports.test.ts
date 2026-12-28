@@ -2550,6 +2550,185 @@ describe('a large delivery', () => {
     ).toBe(0)
   })
 
+  it('gives no supplier to an article that somebody deletes meanwhile (#1372)', async () => {
+    const article = (
+      await send(
+        'post',
+        '/articles',
+        {
+          number: 'leine-7800005',
+          designation: 'Mantelleitung',
+          unit: 'metre',
+          ean: '4006381334006',
+        },
+        201,
+      )
+    ).id
+    // Found by its EAN, so that the import adds the supplier to it.
+    const read = await preview([
+      {
+        name: 'DATANORM.001',
+        bytes: cp850([
+          header('011026'),
+          'A;N;7800005;00;Mantelleitung;;1;0;m;500;RG30;051;;',
+          'B;N;7800005; ; ; ;;;;4006381334006; ;0510;0;0; ; ;',
+        ]),
+      },
+    ])
+
+    expect(read.summary).toMatchObject({ linked: 1 })
+    await keepListening()
+
+    const metals = holdQuery((text) => text.includes('from supplier_article_metals m'))
+    const taking = takeOver(read.id)
+
+    await metals.reached
+    await http().delete(`/articles/${article}`).set('x-test-identity', office).expect(200)
+    metals.release()
+
+    expect(await taking).toMatchObject({
+      status: 'failed',
+      problem: expect.stringContaining('den Artikel mit der Nummer 7800005') as string,
+    })
+    expect(
+      await count('select count(*) from supplier_articles where article_id = $1', [article]),
+    ).toBe(0)
+  })
+
+  it('gives no supplier to an article that loses its EAN meanwhile (#1444)', async () => {
+    const article = (
+      await send(
+        'post',
+        '/articles',
+        {
+          number: 'leine-7800006',
+          designation: 'Mantelleitung',
+          unit: 'metre',
+          ean: '4006381334013',
+        },
+        201,
+      )
+    ).id
+    // Found by its EAN, so that the import adds the supplier to it.
+    const read = await preview([
+      {
+        name: 'DATANORM.001',
+        bytes: cp850([
+          header('011026'),
+          'A;N;7800006;00;Mantelleitung;;1;0;m;500;RG30;051;;',
+          'B;N;7800006; ; ; ;;;;4006381334013; ;0510;0;0; ; ;',
+        ]),
+      },
+    ])
+
+    expect(read.summary).toMatchObject({ linked: 1 })
+    await keepListening()
+
+    const metals = holdQuery((text) => text.includes('from supplier_article_metals m'))
+    const taking = takeOver(read.id)
+
+    await metals.reached
+    await send('patch', `/articles/${article}`, { ean: null }, 200)
+    metals.release()
+
+    expect(await taking).toMatchObject({
+      status: 'failed',
+      problem: expect.stringContaining('den Artikel mit der Nummer 7800006') as string,
+    })
+    expect(
+      await count('select count(*) from supplier_articles where article_id = $1', [article]),
+    ).toBe(0)
+  })
+
+  /** An article of the business that the import finds by its EAN and gives a selling price. */
+  async function pricedByEan(number: string, ean: string) {
+    const { id } = await send(
+      'post',
+      '/articles',
+      { number: `eigene-${number}`, designation: 'Mantelleitung', unit: 'metre', ean },
+      201,
+    )
+    const read = await preview([
+      {
+        name: 'DATANORM.001',
+        bytes: cp850([
+          header('011026'),
+          `A;N;${number};00;Mantelleitung;;1;0;m;500;RG30;051;;`,
+          `B;N;${number}; ; ; ;;;;${ean}; ;0510;0;0; ; ;`,
+        ]),
+      },
+    ])
+
+    expect(read.summary).toMatchObject({ linked: 1, sellingPrices: 1 })
+
+    return { article: id, read }
+  }
+
+  it('says so when somebody enters a price for the very day (#1444)', async () => {
+    const { article, read } = await pricedByEan('7800007', '4006381334020')
+
+    await keepListening()
+
+    const writing = holdQuery((text) => text.includes('insert into "article_prices"'))
+    const taking = takeOver(read.id)
+
+    await writing.reached
+    await admin.query(`select set_config('app.tenant_id', $1, false)`, [north.id])
+    await admin.query(
+      `insert into article_prices (tenant_id, article_id, valid_from, unit_price_cents)
+ values ($1, $2, $3, 777)`,
+      [north.id, article, read.validFrom],
+    )
+    writing.release()
+
+    expect(await taking).toMatchObject({
+      status: 'failed',
+      problem: expect.stringContaining('einen Preis oder einen Lieferanten') as string,
+    })
+  })
+
+  it('says so when it and a price entered by hand wait for each other (#1444)', async () => {
+    const { article, read } = await pricedByEan('7800008', '4006381334037')
+
+    const last = holdQuery(
+      (text, values) => text.startsWith('update "article_imports"') && values.includes('applied'),
+    )
+    const taking = takeOver(read.id)
+
+    await last.reached
+
+    // The price takes the counter of the sync and waits for the day, which the
+    // import has written; the import then waits for the counter.
+    const entering = await admin.connect()
+
+    try {
+      await entering.query('begin')
+      await entering.query(`select set_config('app.tenant_id', $1, true)`, [north.id])
+
+      const entered = entering.query(
+        `insert into article_prices (tenant_id, article_id, valid_from, unit_price_cents)
+ values ($1, $2, $3, 777)`,
+        [north.id, article, read.validFrom],
+      )
+
+      await waitingForProcess(admin, last.holder(), entered)
+      // PostgreSQL looks for a circle once, a second after a wait began: the
+      // price has looked by then, so that the import is the one broken off.
+      await new Promise((resolve) => setTimeout(resolve, 1500))
+      last.release()
+      await entered
+      await entering.query('commit')
+
+      expect(await taking).toMatchObject({
+        status: 'failed',
+        problem: expect.stringContaining('einen Preis oder einen Lieferanten') as string,
+      })
+    } finally {
+      await entering.query('rollback').catch(() => undefined)
+      entering.release()
+    }
+  })
+
   it.each([
     ['gives another number', '7700001', `supplier_number = '7700002'`],
     ['takes the main supplier from', '7700003', 'main = false'],

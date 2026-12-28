@@ -24,6 +24,7 @@ import {
   Database,
   everyTenant,
   FILE_STORE,
+  databaseCode,
   type FilePlace,
   type FileStorage,
   isUniqueViolation,
@@ -152,6 +153,23 @@ function problemOf(error: unknown, taking: boolean): string {
     return (
       'Während der Übernahme ist ein Artikel mit einer der neuen Nummern angelegt worden. ' +
       'Übernommen wurde nichts; wird der Import neu eingelesen, bekommt er eine freie Nummer.'
+    )
+  }
+
+  // Somebody entered a price for the very day of the import or this supplier at
+  // one of its articles, before it wrote there or while both were at it (#1444).
+  if (
+    [
+      'article_prices_one_a_day',
+      'purchase_prices_one_a_day',
+      'list_prices_one_a_day',
+      'supplier_articles_once',
+    ].some((index) => isUniqueViolation(error, index)) ||
+    databaseCode(error) === '40P01'
+  ) {
+    return (
+      'Während der Übernahme hat jemand an denselben Artikeln einen Preis oder einen Lieferanten ' +
+      'eingetragen. Übernommen wurde nichts; wird der Import neu eingelesen, gilt der neue Stand.'
     )
   }
 

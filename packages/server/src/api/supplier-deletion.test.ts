@@ -231,6 +231,13 @@ describe('deleting a supplier (#1443)', () => {
     await database.forTenant({ tenantId: north }, (tx) =>
       tx.execute(sql`update suppliers set removed_articles = 5 where id = ${going}`),
     )
+
+    const { rows: standing } = await admin.query(
+      'select removed_articles, removed_prices from suppliers where id = $1',
+      [going],
+    )
+
+    expect(standing).toEqual([{ removed_articles: null, removed_prices: null }])
     await remove(going)
     await database.forTenant({ tenantId: north }, (tx) =>
       tx.execute(

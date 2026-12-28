@@ -1320,20 +1320,23 @@ async function linkOf(
     throw new NotFoundException()
   }
 
+  const named = and(
+    eq(supplierArticles.id, linkId as SupplierArticleId),
+    eq(supplierArticles.articleId, article.id),
+  )
+
   if (held === 'every') {
+    // Looked for first: a link that is gone holds up nobody at the others.
+    const found = await tx.select({ id: supplierArticles.id }).from(supplierArticles).where(named)
+
+    if (found.length === 0) {
+      throw new NotFoundException()
+    }
+
     await holdLinksOf(tx, sql`${article.id}`)
   }
 
-  const [link] = await tx
-    .select()
-    .from(supplierArticles)
-    .where(
-      and(
-        eq(supplierArticles.id, linkId as SupplierArticleId),
-        eq(supplierArticles.articleId, article.id),
-      ),
-    )
-    .for('update')
+  const [link] = await tx.select().from(supplierArticles).where(named).for('update')
 
   if (!link) {
     throw new NotFoundException()
