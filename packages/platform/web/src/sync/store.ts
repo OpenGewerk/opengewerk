@@ -1760,12 +1760,24 @@ export async function openLocalStore(
     async fileSent(sha256, sentAt = Date.now()) {
       const transaction = transact([fileStore, uploadStore, metaStore], 'readwrite')
       const here = transaction.objectStore(fileStore).count(sha256)
+      const meta = transaction.objectStore(metaStore)
+      const holder = meta.get(ownerKey) as IDBRequest<MetaRow | undefined>
+      const noted = meta.get(sentKey(sha256)) as IDBRequest<MetaRow | undefined>
 
       // From the callback, as in `dropFile`: after an `await` the transaction
-      // may have committed already.
-      here.onsuccess = () => {
-        if (here.result > 0) {
-          transaction.objectStore(metaStore).put({
+      // may have committed already. The last of the three, so the other two
+      // have their answers.
+      noted.onsuccess = () => {
+        // The answer may come once somebody else has taken the store over in
+        // another tab. What they noted of the same file says it is theirs to
+        // read (`leave`) and stays; this person sends it once more some day.
+        const theirs =
+          noted.result?.owner !== undefined &&
+          noted.result.owner !== owner &&
+          noted.result.owner === holder.result?.value
+
+        if (here.result > 0 && !theirs) {
+          meta.put({
             key: sentKey(sha256),
             value: sentAt,
             ...(owner === undefined ? {} : { owner }),

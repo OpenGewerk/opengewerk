@@ -1240,6 +1240,38 @@ describe('a file made on the device', () => {
       carlas.close()
     })
 
+    it('stays for the account that fetched it when the answer to an upload of the one before comes late', async () => {
+      const name = `files${String((counter += 1))}`
+      const sha256 = hashOf(photo)
+      const file = { sha256, bytes: photo, mediaType: 'image/jpeg' }
+      const annas = await openLocalStore(name, 'anna')
+
+      await annas.keepFile(file, true)
+      await annas.queue({
+        id: 'annas' as Operation['id'],
+        deviceId: 'phone',
+        entity: 'parcels',
+        recordId: 'parcel-anna',
+        kind: 'create',
+        baseVersion: null,
+        recordedAt: new Date(start0),
+        patches: [{ field: 'sha256', from: null, to: sha256 }],
+      })
+
+      // Bert signs in in another tab while the photo is on its way.
+      const berts = await openLocalStore(name, 'bert')
+
+      await berts.keepFile(file, false)
+      await annas.fileSent(sha256)
+      expect(await annas.countWaitingFiles()).toBe(0)
+      annas.close()
+
+      expect(await berts.leave('anna', 'bert')).toBe(true)
+      expect(await berts.readFile(sha256)).not.toBeNull()
+      expect(await berts.sendAgain([sha256], Date.now() + day)).toBe(0)
+      berts.close()
+    })
+
     /**
      * Only who stored a file may name it, and once the server let go of
      * Anna's nothing says any more that she did. What Bert did with the same
@@ -1289,6 +1321,8 @@ describe('a file made on the device', () => {
       expect((await back.waitingFiles()).map((each) => each.sha256)).toEqual([sha256])
       await back.fileSent(sha256)
       expect(await back.countWaitingFiles()).toBe(0)
+      // Noted as hers, over what Bert noted, so not once more in every round.
+      expect(await back.sendAgain([sha256], start0 + day)).toBe(0)
       back.close()
 
       // Hers went up, and one of Bert's that waited still does.
