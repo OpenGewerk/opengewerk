@@ -440,7 +440,7 @@ export function StateDutiesPanel({
           </span>
           {thresholds.length > 0 ? (
             <span className="text-[13px] text-ink-faint">
-              {`Gilt ${thresholds.join('; ')}. Ob das Objekt das erreicht, entscheidest du.`}
+              {`Die Verordnung grenzt ein: ${thresholds.join('; ')}. Ob das auf das Objekt zutrifft, entscheidest du.`}
             </span>
           ) : null}
         </div>

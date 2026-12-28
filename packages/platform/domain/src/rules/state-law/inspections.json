@@ -19,12 +19,19 @@
         {
           "kind": "ventilation",
           "intervalMonths": 36,
-          "inspector": "recognised_expert"
+          "inspector": "recognised_expert",
+          "note": "ohne Anlagen, die einzelne Räume im selben Geschoss unmittelbar ins Freie be- oder entlüften"
         },
         {
           "kind": "smoke_extraction",
           "intervalMonths": 36,
           "inspector": "recognised_expert"
+        },
+        {
+          "kind": "pressurisation",
+          "intervalMonths": 36,
+          "inspector": "recognised_expert",
+          "note": "maschinelle Anlagen zur Rauchfreihaltung von Rettungswegen"
         },
         {
           "kind": "automatic_extinguishing",
@@ -34,7 +41,8 @@
         {
           "kind": "manual_extinguishing",
           "intervalMonths": 36,
-          "inspector": "recognised_expert"
+          "inspector": "recognised_expert",
+          "note": "nur Anlagen mit nassen Steigleitungen, einschließlich der Druckerhöhungsanlagen und des Anschlusses an die Wasserversorgung"
         },
         {
           "kind": "fire_alarm",
@@ -82,7 +90,8 @@
         {
           "kind": "automatic_extinguishing",
           "intervalMonths": 36,
-          "inspector": "recognised_expert"
+          "inspector": "recognised_expert",
+          "note": "nur Sprinkleranlagen"
         },
         {
           "kind": "smoke_extraction",
@@ -179,9 +188,6 @@
         "special",
         "any"
       ],
-      "thresholds": {
-        "garage": "nur Mittel- und Großgaragen"
-      },
       "systems": [
         {
           "kind": "ventilation",
@@ -352,6 +358,37 @@
       "note": "Sonderbauten nach Art. 2 Abs. 4 BayBO und Mittel- und Großgaragen, wenn eine Sonderbauverordnung, eine Anordnung oder ein geprüfter Brandschutznachweis die Anlage verlangt; bei Industriebauten soll die Bauaufsicht verzichten, wenn die Sicherheit anders gewahrt ist. Die wiederkehrende Prüfung der nichtselbsttätigen Feuerlöschanlagen, der Brandmelde- und Alarmierungsanlagen und der Sicherheitsstromversorgung dürfen auch Sachkundige übernehmen, darunter Handwerker mit abgeschlossener Ausbildung und fünf Jahren Erfahrung in der Fachrichtung (§ 2 Abs. 3). Feuerschutzabschlüsse, automatische Schiebetüren und elektrisch verriegelte Türen in Rettungswegen, Schutzvorhänge, Blitzschutzanlagen, Brandschutzklappen und tragbare Feuerlöscher prüfen Sachkundige vor der ersten Inbetriebnahme und wiederkehrend, ohne Frist in der Verordnung (§ 2 Abs. 4); sie stehen ohne Frist in der Liste. Den Abstand bestimmen auch die Verwendbarkeitsnachweise (§ 2 Abs. 4 Satz 2). Brandschutzklappen einer Lüftungsanlage, die selbst zu prüfen ist, prüft der Prüfsachverständige mit dieser Anlage (Fragen und Antworten des Ministeriums zur SPrüfV, 4.7). Geprüft wird vor der ersten Nutzung, unverzüglich nach einer wesentlichen Änderung der baulichen Anlage oder der technischen Anlage und danach wiederkehrend in der Frist je Anlage."
     },
     {
+      "key": "dry_risers",
+      "state": "DE-BY",
+      "validFrom": "2018-09-01",
+      "validUntil": "2028-12-31",
+      "source": "§ 2 Abs. 4 SPrüfV",
+      "law": "Sicherheitsanlagen-Prüfverordnung (SPrüfV) vom 3. August 2001 (GVBl. S. 593), zuletzt geändert durch § 5 der Verordnung vom 7. August 2018 (GVBl. S. 694); tritt mit Ablauf des 31. Dezember 2028 außer Kraft",
+      "reviewed": false,
+      "buildingKinds": [
+        "high_rise",
+        "retail",
+        "assembly",
+        "hospital",
+        "care",
+        "accommodation",
+        "school",
+        "industrial_hall",
+        "special",
+        "garage"
+      ],
+      "systems": [
+        {
+          "kind": "manual_extinguishing",
+          "intervalMonths": null,
+          "inspector": "skilled_person",
+          "note": "nur Anlagen mit trockenen Steigleitungen, soweit bauordnungsrechtlich verlangt"
+        }
+      ],
+      "retentionYears": 5,
+      "note": "Nichtselbsttätige Feuerlöschanlagen mit trockenen Steigleitungen nennt § 2 Abs. 1 nicht. Nach den Fragen und Antworten des Ministeriums zur SPrüfV (3.5) sind sie sonstige sicherheitstechnisch wichtige Anlagen, soweit sie bauordnungsrechtlich verlangt werden: Sachkundige prüfen sie vor der ersten Inbetriebnahme und wiederkehrend, ohne Frist in der Verordnung (§ 2 Abs. 4). Den Abstand bestimmen auch die Verwendbarkeitsnachweise (§ 2 Abs. 4 Satz 2)."
+    },
+    {
       "key": "technical_installations",
       "state": "DE-BE",
       "validFrom": "2017-04-08",
@@ -493,7 +530,7 @@
           "kind": "safety_lighting",
           "intervalMonths": 36,
           "inspector": "certified_expert",
-          "note": "als Teil der elektrischen Anlagen, nach den Hamburger Grundsätzen für die Prüfung"
+          "note": "gehört nach den Hamburger Grundsätzen für die Prüfung (Teil G Nr. 1.3) zur Sicherheitsstromversorgung"
         },
         {
           "kind": "manual_extinguishing",
@@ -508,7 +545,7 @@
         }
       ],
       "retentionYears": null,
-      "note": "Elektrische Anlagen einschließlich der Sicherheitsstromversorgung; dazu gehört nach den Hamburger Grundsätzen für die Prüfung die Sicherheitsbeleuchtung; Teilprüfungen sind unzulässig, der Bericht geht mit Mängelbericht auch an die Bauaufsicht. Eine Frist für die Aufbewahrung nennt die PrüfVO nicht; nach § 17 BauVorlVO sind Bescheinigungen der Prüfsachverständigen aufzuheben, bis die bauliche Anlage beseitigt oder so geändert oder umgenutzt wird, dass es die Genehmigung berührt. Geprüft wird vor der ersten Aufnahme der Nutzung, unverzüglich nach einer technischen Änderung der baulichen Anlage, unverzüglich nach einer wesentlichen Änderung der technischen Anlage und danach wiederkehrend in der Frist je Anlage (§ 2 Abs. 2); nach einer wesentlichen Änderung veranlasst die Bauherrschaft die Prüfung vor der Wiederinbetriebnahme (§ 2 Abs. 3). Bestehende Anlagen zählen die Frist ab der letzten Prüfung; war eine noch nie geprüft, ist die erste Prüfung binnen eines Jahres nach dem Inkrafttreten durchzuführen (§ 3)."
+      "note": "Elektrische Anlagen einschließlich der Sicherheitsstromversorgung; zu ihr gehört nach den Hamburger Grundsätzen für die Prüfung (Januar 2009, Teil G Nr. 1.3) die Sicherheitsbeleuchtung; Teilprüfungen sind unzulässig, der Bericht geht mit Mängelbericht auch an die Bauaufsicht. Eine Frist für die Aufbewahrung nennt die PrüfVO nicht; nach § 17 BauVorlVO sind Bescheinigungen der Prüfsachverständigen aufzuheben, bis die bauliche Anlage beseitigt oder so geändert oder umgenutzt wird, dass es die Genehmigung berührt. Geprüft wird vor der ersten Aufnahme der Nutzung, unverzüglich nach einer technischen Änderung der baulichen Anlage, unverzüglich nach einer wesentlichen Änderung der technischen Anlage und danach wiederkehrend in der Frist je Anlage (§ 2 Abs. 2); nach einer wesentlichen Änderung veranlasst die Bauherrschaft die Prüfung vor der Wiederinbetriebnahme (§ 2 Abs. 3). Bestehende Anlagen zählen die Frist ab der letzten Prüfung; war eine noch nie geprüft, ist die erste Prüfung binnen eines Jahres nach dem Inkrafttreten durchzuführen (§ 3)."
     },
     {
       "key": "school_safety_power",
@@ -524,10 +561,16 @@
           "kind": "safety_power_supply",
           "intervalMonths": 36,
           "inspector": "certified_expert"
+        },
+        {
+          "kind": "safety_lighting",
+          "intervalMonths": 36,
+          "inspector": "certified_expert",
+          "note": "gehört nach den Hamburger Grundsätzen für die Prüfung (Teil G Nr. 1.3) zur Sicherheitsstromversorgung"
         }
       ],
       "retentionYears": null,
-      "note": "In allgemein- und berufsbildenden Schulen nur die Sicherheitsstromversorgung. Geprüft wird vor der ersten Aufnahme der Nutzung, unverzüglich nach einer technischen Änderung der baulichen Anlage, unverzüglich nach einer wesentlichen Änderung der technischen Anlage und danach wiederkehrend in der Frist je Anlage (§ 2 Abs. 2); nach einer wesentlichen Änderung veranlasst die Bauherrschaft die Prüfung vor der Wiederinbetriebnahme (§ 2 Abs. 3). Bestehende Anlagen zählen die Frist ab der letzten Prüfung; war eine noch nie geprüft, ist die erste Prüfung binnen eines Jahres nach dem Inkrafttreten durchzuführen (§ 3). Für die Aufbewahrung gilt § 17 BauVorlVO wie bei den übrigen Gebäuden."
+      "note": "In allgemein- und berufsbildenden Schulen nur die Sicherheitsstromversorgung, mit der Sicherheitsbeleuchtung, die nach den Hamburger Grundsätzen für die Prüfung (Januar 2009, Teil G Nr. 1.3) zu ihr gehört. Die Grundsätze sind zur früheren Verordnung geschrieben. Geprüft wird vor der ersten Aufnahme der Nutzung, unverzüglich nach einer technischen Änderung der baulichen Anlage, unverzüglich nach einer wesentlichen Änderung der technischen Anlage und danach wiederkehrend in der Frist je Anlage (§ 2 Abs. 2); nach einer wesentlichen Änderung veranlasst die Bauherrschaft die Prüfung vor der Wiederinbetriebnahme (§ 2 Abs. 3). Bestehende Anlagen zählen die Frist ab der letzten Prüfung; war eine noch nie geprüft, ist die erste Prüfung binnen eines Jahres nach dem Inkrafttreten durchzuführen (§ 3). Für die Aufbewahrung gilt § 17 BauVorlVO wie bei den übrigen Gebäuden."
     },
     {
       "key": "technical_installations",
@@ -549,8 +592,7 @@
       "thresholds": {
         "retail": "Verkaufsräume und Ladenstraßen zusammen über 2000 m²",
         "assembly": "Räume für mehr als 200 Besucher, allein oder mit gemeinsamen Rettungswegen; im Freien mehr als 1000 Besucher in Versammlungsstätten mit Szenenflächen, wenn der Besucherbereich ganz oder teilweise aus baulichen Anlagen besteht; Sportstadien für mehr als 5000 Besucher",
-        "accommodation": "mehr als 12 Gastbetten",
-        "garage": "nur Mittel- und Großgaragen"
+        "accommodation": "mehr als 12 Gastbetten"
       },
       "systems": [
         {
@@ -625,7 +667,7 @@
       ],
       "thresholds": {
         "accommodation": "mehr als 12 Betten",
-        "garage": "nur Mittel- und Großgaragen und automatische Garagen"
+        "garage": "auch automatische Garagen"
       },
       "systems": [
         {
@@ -682,7 +724,7 @@
         }
       ],
       "retentionYears": 5,
-      "note": "Bis zum 31.08.2026 prüfen Sachverständige nach § 1 oder § 5 Abs. 1 oder 4 BauSVO. Brandmeldeanlagen einschließlich der Brandfallsteuerung von Aufzügen. Geprüft wird vor der ersten Nutzung, unverzüglich nach einer wesentlichen Änderung und danach wiederkehrend in der Frist je Anlage. Seit dem 01.10.2023 dürfen nach § 36 GewO öffentlich bestellte und vereidigte Sachverständige unter 70 Jahren die wiederkehrende Prüfung übernehmen, nicht aber die des Zusammenwirkens der Anlagen: in Schulen, in Mittel-, Groß- und automatischen Garagen, in Verkaufsstätten bis 7000 m², in Versammlungsstätten bis 2000 Besucher und in Beherbergungsstätten bis 60 Betten (§ 30 Abs. 4 DVO-NBauO, eingefügt durch die Verordnung vom 4. September 2023, Nds. GVBl. S. 201)."
+      "note": "Bis zum 31.08.2026 prüfen Sachverständige nach § 1 oder § 5 Abs. 1 oder 4 BauSVO. Brandmeldeanlagen einschließlich der Brandfallsteuerung von Aufzügen. Geprüft wird vor der ersten Nutzung, unverzüglich nach einer wesentlichen Änderung und danach wiederkehrend in der Frist je Anlage. Seit dem 01.10.2023 dürfen nach § 36 GewO öffentlich bestellte und vereidigte Sachverständige unter 70 Jahren die wiederkehrende Prüfung übernehmen, nicht aber die des Zusammenwirkens der Anlagen: in Schulen, in Mittel-, Groß- und automatischen Garagen, in Verkaufsstätten bis 7000 m², in Versammlungsstätten bis 2000 Besucher und in Beherbergungsstätten bis 60 Betten (§ 30 Abs. 4 DVO-NBauO, eingefügt durch die Verordnung vom 4. September 2023, Nds. GVBl. S. 205)."
     },
     {
       "key": "technical_installations",
@@ -705,7 +747,7 @@
       ],
       "thresholds": {
         "accommodation": "mehr als 12 Betten",
-        "garage": "nur Mittel- und Großgaragen und automatische Garagen"
+        "garage": "auch automatische Garagen"
       },
       "systems": [
         {
@@ -762,7 +804,7 @@
         }
       ],
       "retentionYears": 5,
-      "note": "Ab dem 01.09.2026 prüfen Prüfsachverständige für technische Anlagen nach § 23 oder § 27 NBauPrüfVO. Brandmeldeanlagen einschließlich der Brandfallsteuerung von Aufzügen. Geprüft wird vor der ersten Nutzung, unverzüglich nach einer wesentlichen Änderung und danach wiederkehrend in der Frist je Anlage. Weiter dürfen nach § 36 GewO öffentlich bestellte und vereidigte Sachverständige unter 70 Jahren die wiederkehrende Prüfung übernehmen, nicht aber die des Zusammenwirkens der Anlagen: in Schulen, in Mittel-, Groß- und automatischen Garagen, in Verkaufsstätten bis 7000 m², in Versammlungsstätten bis 2000 Besucher und in Beherbergungsstätten bis 60 Betten (§ 30 Abs. 4 DVO-NBauO, eingefügt durch die Verordnung vom 4. September 2023, Nds. GVBl. S. 201)."
+      "note": "Ab dem 01.09.2026 prüfen Prüfsachverständige für technische Anlagen nach § 23 oder § 27 NBauPrüfVO. Brandmeldeanlagen einschließlich der Brandfallsteuerung von Aufzügen. Geprüft wird vor der ersten Nutzung, unverzüglich nach einer wesentlichen Änderung und danach wiederkehrend in der Frist je Anlage. Weiter dürfen nach § 36 GewO öffentlich bestellte und vereidigte Sachverständige unter 70 Jahren die wiederkehrende Prüfung übernehmen, nicht aber die des Zusammenwirkens der Anlagen: in Schulen, in Mittel-, Groß- und automatischen Garagen, in Verkaufsstätten bis 7000 m², in Versammlungsstätten bis 2000 Besucher und in Beherbergungsstätten bis 60 Betten (§ 30 Abs. 4 DVO-NBauO, eingefügt durch die Verordnung vom 4. September 2023, Nds. GVBl. S. 205)."
     },
     {
       "key": "technical_installations",
@@ -860,9 +902,6 @@
         "garage",
         "school"
       ],
-      "thresholds": {
-        "garage": "nur Mittel- und Großgaragen"
-      },
       "systems": [
         {
           "kind": "ventilation",
@@ -940,8 +979,7 @@
         "care": "über 500 m² Brutto-Grundfläche in einem Gebäude",
         "industrial_hall": "Geschossfläche über 2000 m²",
         "exhibition": "Messebauten und Abfertigungsgebäude von Flughäfen und Bahnhöfen, je über 2000 m² Geschossfläche",
-        "special": "nur, wenn die Bauaufsicht die Prüfung im Einzelfall anordnet",
-        "garage": "nur Mittel- und Großgaragen"
+        "special": "nur, wenn die Bauaufsicht die Prüfung im Einzelfall anordnet"
       },
       "systems": [
         {
@@ -1042,8 +1080,7 @@
         "exhibition": "Messebauten und Abfertigungsgebäude von Flughäfen und Bahnhöfen, je über 2000 m² Geschossfläche",
         "industrial_hall": "Geschossfläche über 2000 m²",
         "accommodation": "mehr als 400 Gastplätze oder mehr als 60 Gastbetten",
-        "care": "Einrichtungen nach §§ 4 und 5 LWTG",
-        "garage": "nur Mittel- und Großgaragen"
+        "care": "Einrichtungen nach §§ 4 und 5 LWTG"
       },
       "systems": [
         {
@@ -1141,8 +1178,7 @@
       ],
       "thresholds": {
         "care": "Pflegeheime und stationäre Einrichtungen nach § 7 SbStG",
-        "special": "nur, wenn die Prüfung als besondere Anforderung nach § 51 Abs. 1 Satz 3 Nr. 23 LBO gestellt wurde",
-        "garage": "nur Mittel- und Großgaragen"
+        "special": "nur, wenn die Prüfung als besondere Anforderung nach § 51 Abs. 1 Satz 3 Nr. 23 LBO gestellt wurde"
       },
       "systems": [
         {
@@ -1223,8 +1259,7 @@
       "thresholds": {
         "care": "Alten-, Altenwohn- und Pflegeheime, Wohnheime für Menschen mit Behinderungen",
         "school": "nicht Schulen nur für Erwachsene",
-        "special": "nur, wenn die Bauaufsicht die Prüfung im Einzelfall anordnet",
-        "garage": "nur Mittel- und Großgaragen"
+        "special": "nur, wenn die Bauaufsicht die Prüfung im Einzelfall anordnet"
       },
       "systems": [
         {
@@ -1285,7 +1320,7 @@
       "validFrom": "2014-11-11",
       "validUntil": null,
       "source": "§§ 1 bis 3 SächsTechPrüfVO",
-      "law": "Sächsische Technische Prüfverordnung (SächsTechPrüfVO) vom 7. Februar 2000, zuletzt geändert durch Art. 3 der Verordnung vom 8. Oktober 2014 (SächsGVBl. S. 647, 654)",
+      "law": "Sächsische Technische Prüfverordnung (SächsTechPrüfVO) vom 7. Februar 2000, § 1 zuletzt geändert durch Art. 3 der Verordnung vom 8. Oktober 2014 (SächsGVBl. S. 647, 654), Überschrift neu gefasst durch Art. 10 der Verordnung vom 25. November 2026 (SächsGVBl. S. 420)",
       "reviewed": false,
       "buildingKinds": [
         "high_rise",
@@ -1303,8 +1338,7 @@
         "assembly": "Räume für mehr als 200 Besucher mit gemeinsamen Rettungswegen; im Freien mehr als 1000 Besucher in Versammlungsstätten mit Szenenflächen und in Freisportanlagen, wenn der Besucherbereich ganz oder teilweise aus baulichen Anlagen besteht",
         "accommodation": "mehr als 12 Gastbetten",
         "school": "auch Hochschulen",
-        "special": "nur, wenn die Bauaufsicht die Prüfung im Einzelfall anordnet",
-        "garage": "nur Mittel- und Großgaragen"
+        "special": "nur, wenn die Bauaufsicht die Prüfung im Einzelfall anordnet"
       },
       "systems": [
         {
@@ -1371,7 +1405,8 @@
         {
           "kind": "ventilation",
           "intervalMonths": 36,
-          "inspector": "certified_expert"
+          "inspector": "certified_expert",
+          "note": "nur Anlagen, die erhebliche Gefahren verhüten"
         },
         {
           "kind": "co_warning",
@@ -1382,7 +1417,7 @@
           "kind": "smoke_extraction",
           "intervalMonths": 36,
           "inspector": "certified_expert",
-          "note": "auch natürliche Rauchabzugsanlagen, die ein Rauchmelder auslöst"
+          "note": "auch natürliche Rauchabzugsanlagen, die ein Rauchmelder oder eine andere automatische Steuerung auslöst"
         },
         {
           "kind": "pressurisation",
@@ -1429,7 +1464,7 @@
           "kind": "natural_smoke_extraction",
           "intervalMonths": 36,
           "inspector": "skilled_person",
-          "note": "nur von Hand oder zusätzlich durch ein Schmelzlot ausgelöst (§ 2 Abs. 2 Nr. 2); löst ein Rauchmelder sie aus, prüft ein Prüfsachverständiger"
+          "note": "nur von Hand oder zusätzlich durch ein Schmelzlot ausgelöst (§ 2 Abs. 2 Nr. 2); löst ein Rauchmelder oder eine andere automatische Steuerung sie aus, prüft ein Prüfsachverständiger"
         },
         {
           "kind": "hold_open_device",
@@ -1477,9 +1512,6 @@
         "garage",
         "school"
       ],
-      "thresholds": {
-        "garage": "nur Mittel- und Großgaragen"
-      },
       "systems": [
         {
           "kind": "ventilation",

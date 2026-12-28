@@ -192,6 +192,8 @@ describe('the law of the states that ships with the foundation (ADR 0018)', () =
   it.each([
     ['DE-HH', '2025-12-31', '§ 45 Abs. 6 HBauO', '2010-12-31'],
     ['DE-HH', '2026-01-01', '§ 48 Abs. 5 HBauO', null],
+    ['DE-MV', '2026-06-11', '§ 48 Abs. 4 LBauO M-V', null],
+    ['DE-MV', '2026-06-12', '§ 48 Abs. 4 LBauO M-V', null],
     ['DE-NW', '2023-12-31', '§ 47 Abs. 3 BauO NRW 2018', null],
     ['DE-NW', '2024-01-01', '§ 47 Abs. 2 BauO NRW 2018', null],
   ] as const)(
@@ -214,20 +216,27 @@ describe('the law of the states that ships with the foundation (ADR 0018)', () =
 
   it('says of each ordinance which extinguishing systems with a riser it leaves out, and that a pump counts', () => {
     const dry = 'ohne Anlagen mit trockenen Steigleitungen ohne Druckerhöhungsanlagen'
+    // A pump is part of the installation there and no condition.
+    const pumpIncluded =
+      'nur Anlagen mit nassen Steigleitungen, einschließlich der Druckerhöhungsanlagen und des Anschlusses an die Wasserversorgung'
     const wet = 'nur Anlagen mit nassen Steigleitungen und Druckerhöhungsanlagen'
+    // The dry risers of Bavaria are an entry of their own, see the next test.
     const said = Object.fromEntries(
       federalStates.flatMap((state) =>
-        inForce(shippedStateLaw.inspections, state, today).flatMap((entry) =>
-          entry.systems
-            .filter((system) => system.kind === 'manual_extinguishing' && system.note)
-            .map((system) => [state, system.note]),
-        ),
+        inForce(shippedStateLaw.inspections, state, today)
+          .filter((entry) => entry.key !== 'dry_risers')
+          .flatMap((entry) =>
+            entry.systems
+              .filter((system) => system.kind === 'manual_extinguishing' && system.note)
+              .map((system) => [state, system.note]),
+          ),
       ),
     )
 
     expect(said).toEqual({
       'DE-BB': dry,
       'DE-BE': dry,
+      'DE-BW': pumpIncluded,
       'DE-BY': wet,
       'DE-HB': dry,
       'DE-HE': dry,
@@ -236,22 +245,36 @@ describe('the law of the states that ships with the foundation (ADR 0018)', () =
       'DE-NI': dry,
       'DE-RP': dry,
       'DE-SH': dry,
-      // A pump is part of the installation there and no condition.
-      'DE-SL':
-        'nur Anlagen mit nassen Steigleitungen, einschließlich der Druckerhöhungsanlagen und des Anschlusses an die Wasserversorgung',
+      'DE-SL': pumpIncluded,
       'DE-SN': dry,
       'DE-ST': dry,
       'DE-TH': wet,
     })
   })
 
+  it('leaves the dry risers of Bavaria to a skilled person, without an interval of the ordinance', () => {
+    const entries = inForce(shippedStateLaw.inspections, 'DE-BY', today)
+    const dry = entries.filter((entry) => entry.key === 'dry_risers')
+    const main = entries.find((entry) => entry.key === 'safety_installations')
+
+    expect(dry).toMatchObject([
+      {
+        source: '§ 2 Abs. 4 SPrüfV',
+        systems: [
+          { kind: 'manual_extinguishing', intervalMonths: null, inspector: 'skilled_person' },
+        ],
+      },
+    ])
+    expect(dry[0]?.buildingKinds).toEqual(main?.buildingKinds)
+  })
+
   it('names the machines that keep escape routes free of smoke beside the smoke extraction', () => {
     expect(statesSaying('pressurisation', /Rauchfreihaltung von Rettungswegen/)).toEqual(
-      federalStates.filter((state) => ['DE-BY', 'DE-SL', 'DE-TH'].includes(state)),
+      federalStates.filter((state) => ['DE-BW', 'DE-BY', 'DE-SL', 'DE-TH'].includes(state)),
     )
   })
 
-  it('has the safety lighting inspected in Hamburg, but in a school only the power supply for it', () => {
+  it('has the safety lighting inspected with its power supply in Hamburg, also in a school', () => {
     const kinds = Object.fromEntries(
       inForce(shippedStateLaw.inspections, 'DE-HH', today).map((entry) => [
         entry.key,
@@ -260,7 +283,7 @@ describe('the law of the states that ships with the foundation (ADR 0018)', () =
     )
 
     expect(kinds['technical_installations']).toContain('safety_lighting')
-    expect(kinds['school_safety_power']).toEqual(['safety_power_supply'])
+    expect(kinds['school_safety_power']).toEqual(['safety_power_supply', 'safety_lighting'])
   })
 
   it('leaves a natural smoke extraction in Saxony-Anhalt to a skilled person only without a detector', () => {
