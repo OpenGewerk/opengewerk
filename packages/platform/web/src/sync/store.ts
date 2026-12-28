@@ -687,6 +687,17 @@ interface UploadRow {
    * done; `sendAgain` puts it back for the change that names the file.
    */
   readonly others?: readonly string[]
+  /**
+   * Since when it waits for each of them, once there is more than one. An
+   * answer for one is held against it (`offTheList`), and somebody else
+   * picking the same file meanwhile says nothing about that answer.
+   */
+  readonly times?: Readonly<Record<string, number>>
+}
+
+/** Since when the file waits for this person. */
+function waitsSince(row: UploadRow, person: string | undefined): number {
+  return (person === undefined ? undefined : row.times?.[person]) ?? row.since
 }
 
 /** Whether this person sends that file; without one, the store sends for everybody. */
@@ -706,9 +717,22 @@ function withPerson(
     return { ...row, sha256, since, ...(person === undefined ? {} : { owner: person }) }
   }
 
-  return waitsFor(row, person)
-    ? { ...row, since }
-    : { ...row, since, others: [...(row.others ?? []), person] }
+  const { owner, others = [] } = row
+  const beside = [owner, ...others].filter((each) => each !== person)
+
+  if (beside.length === 0) {
+    return { ...row, since }
+  }
+
+  return {
+    ...row,
+    since,
+    others: waitsFor(row, person) ? others : [...others, person],
+    times: {
+      ...Object.fromEntries(beside.map((each) => [each, waitsSince(row, each)])),
+      [person]: since,
+    },
+  }
 }
 
 /** What is left of the row once this person does not wait any more, null for nothing. */
@@ -717,13 +741,28 @@ function withoutPerson(row: UploadRow, person: string | undefined): UploadRow | 
     return row
   }
 
-  const { owner, others = [], ...file } = row
-  const [next, ...rest] =
-    person === undefined ? [] : [owner, ...others].filter((each) => each !== person)
+  const { sha256, owner, others = [] } = row
+  const left =
+    person === undefined
+      ? []
+      : [owner, ...others].filter((each) => each !== undefined && each !== person)
+  const [next, ...rest] = left as string[]
 
-  return next === undefined
-    ? null
-    : { ...file, owner: next, ...(rest.length === 0 ? {} : { others: rest as string[] }) }
+  if (next === undefined) {
+    return null
+  }
+
+  if (rest.length === 0) {
+    return { sha256, since: waitsSince(row, next), owner: next }
+  }
+
+  return {
+    sha256,
+    since: row.since,
+    owner: next,
+    others: rest,
+    times: Object.fromEntries([next, ...rest].map((each) => [each, waitsSince(row, each)])),
+  }
 }
 
 /** Whether a row of the outbox or the uploads says for nobody whose it is. */
@@ -1230,7 +1269,7 @@ export async function openLocalStore(
       // it already, which took it off the list.
       if (
         listedSince !== undefined &&
-        (row === undefined || row.since !== listedSince || !waitsFor(row, owner))
+        (row === undefined || waitsSince(row, owner) !== listedSince || !waitsFor(row, owner))
       ) {
         return
       }
@@ -1822,7 +1861,8 @@ export async function openLocalStore(
       const reading = transact([fileStore], 'readonly')
       const store = reading.objectStore(fileStore)
       const found = await Promise.all(
-        [...waiting]
+        waiting
+          .map((row) => ({ sha256: row.sha256, since: waitsSince(row, owner) }))
           .sort((left, right) => left.since - right.since)
           .map(async ({ sha256, since }) => {
             const file = await promised<StoredFile | undefined>(store.get(sha256))

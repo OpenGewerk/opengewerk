@@ -1722,6 +1722,16 @@
             "current_user"
           ],
           "using": "true"
+        },
+        "timed_by_the_database": {
+          "name": "timed_by_the_database",
+          "as": "RESTRICTIVE",
+          "for": "ALL",
+          "to": [
+            "opengewerk_app"
+          ],
+          "using": "true",
+          "withCheck": "\"file_uploads\".\"updated_at\" = now()"
         }
       },
       "checkConstraints": {},

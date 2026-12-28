@@ -1262,6 +1262,81 @@ describe('a file made on the device', () => {
       annas.close()
     })
 
+    it('counts a refusal although somebody else picked the same file meanwhile', async () => {
+      const clock = vi.spyOn(Date, 'now').mockReturnValue(start0)
+      const name = `files${String((counter += 1))}`
+      const sha256 = hashOf(photo)
+      const file = { sha256, bytes: photo, mediaType: 'image/jpeg' }
+      const annas = await openLocalStore(name, 'anna')
+
+      await annas.keepFile(file, true)
+
+      const [annasFile] = await annas.waitingFiles()
+      const berts = await openLocalStore(name, 'bert')
+
+      clock.mockReturnValue(start0 + 1000)
+      await berts.keepFile(file, true)
+      clock.mockReturnValue(start0 + 2000)
+      await annas.fileRefused(sha256, annasFile?.since ?? 0)
+
+      expect(await annas.waitingFiles()).toEqual([])
+      expect(await notedFor(berts, sha256)).toEqual({ anna: 'refused' })
+
+      // His still goes, and an answer for it from before he picked it again
+      // does not count.
+      const [bertsFile] = await berts.waitingFiles()
+
+      await berts.keepFile(file, true)
+      await berts.fileRefused(sha256, bertsFile?.since ?? 0)
+
+      expect((await berts.waitingFiles()).map((each) => each.since)).toEqual([start0 + 2000])
+      expect(await notedFor(berts, sha256)).toEqual({ anna: 'refused' })
+      annas.close()
+      berts.close()
+    })
+
+    it('waits for whoever is left since they picked it, not since the other did', async () => {
+      const clock = vi.spyOn(Date, 'now').mockReturnValue(start0)
+      const name = `files${String((counter += 1))}`
+      const sha256 = hashOf(photo)
+      const file = { sha256, bytes: photo, mediaType: 'image/jpeg' }
+      const berts = await openLocalStore(name, 'bert')
+
+      await berts.keepFile(file, true)
+
+      const [listed] = await berts.waitingFiles()
+      const annas = await openLocalStore(name, 'anna')
+
+      clock.mockReturnValue(start0 + 1000)
+      await annas.keepFile(file, true)
+
+      const carlas = await openLocalStore(name, 'carla')
+      const since = async (store: LocalStore) =>
+        (await store.waitingFiles()).map((each) => each.since)
+
+      clock.mockReturnValue(start0 + 2000)
+      await carlas.keepFile(file, true)
+
+      // One of three done, then one of two.
+      await annas.fileSent(sha256)
+      expect([await since(berts), await since(carlas)]).toEqual([[start0], [start0 + 2000]])
+      await carlas.fileSent(sha256)
+      expect(await since(berts)).toEqual([start0])
+
+      // The answer Bert's tab waited for all the while is the one for this row.
+      await berts.fileRefused(sha256, listed?.since ?? 0)
+
+      expect(await berts.waitingFiles()).toEqual([])
+      expect(await notedFor(carlas, sha256)).toEqual({
+        anna: start0 + 2000,
+        bert: 'refused',
+        carla: start0 + 2000,
+      })
+      annas.close()
+      berts.close()
+      carlas.close()
+    })
+
     it('keeps apart for each account what became of the same file', async () => {
       const name = `files${String((counter += 1))}`
       const sha256 = hashOf(photo)

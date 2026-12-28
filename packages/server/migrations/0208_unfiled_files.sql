@@ -9,8 +9,9 @@
 --   value names it (`file_named_by_a_value`), and the keys at the end. The
 --   application still has no DELETE on `files`.
 -- - `file_uploads.updated_at` is when a person stored the bytes last. The
---   application moves it on, that column and no other, and the owner of the
---   tables reads the table to ask for the latest, whoever it was.
+--   application moves it on, that column and no other, to the time of the
+--   transaction and to no other (`timed_by_the_database`), and the owner of
+--   the tables reads the table to ask for the latest, whoever it was.
 --
 -- The version before this wrote that time once and left it when a person
 -- stored the same bytes again. So nobody can say how old an upload really is,
@@ -21,6 +22,7 @@ ALTER TABLE "file_uploads" NO FORCE ROW LEVEL SECURITY;--> statement-breakpoint
 UPDATE "file_uploads" SET "updated_at" = now();--> statement-breakpoint
 ALTER TABLE "file_uploads" FORCE ROW LEVEL SECURITY;--> statement-breakpoint
 CREATE POLICY "readable_by_the_owner" ON "file_uploads" AS PERMISSIVE FOR SELECT TO current_user USING (true);--> statement-breakpoint
+CREATE POLICY "timed_by_the_database" ON "file_uploads" AS RESTRICTIVE FOR ALL TO "opengewerk_app" USING (true) WITH CHECK ("file_uploads"."updated_at" = now());--> statement-breakpoint
 GRANT UPDATE ("updated_at") ON "file_uploads" TO "opengewerk_app";--> statement-breakpoint
 CREATE FUNCTION "unfiled_files"(p_stored_before timestamp with time zone, p_after text, p_most integer) RETURNS SETOF text
 	LANGUAGE plpgsql

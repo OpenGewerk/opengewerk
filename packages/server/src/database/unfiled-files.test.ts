@@ -13,6 +13,7 @@ import {
   sweepFiles,
   takeUnfiledFiles,
 } from '@opengewerk/platform-server'
+import { sql } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/node-postgres'
 import type { Pool, PoolClient } from 'pg'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
@@ -194,6 +195,32 @@ describe('a file nobody filed (#1388)', () => {
     )
 
     expect(rows).toEqual([{ user_id: 'anna', first_kept: true, last_moved: true }])
+  })
+
+  it('has the time it was stored from the database, and from nobody else', async () => {
+    const old = await stored('alt', unfiledFileDays + 1, { anna: unfiledFileDays - 1 })
+    const other = await stored('daneben', 1)
+    const asAnna = (statement: ReturnType<typeof sql>) =>
+      database
+        .forTenant({ tenantId: tenant, userId: 'anna' }, (tx) => tx.execute(statement))
+        .then(
+          () => 'done',
+          (error: unknown) => String((error as { cause?: unknown }).cause ?? error),
+        )
+
+    for (const time of [sql`now() - interval '31 days'`, sql`now() + interval '1 year'`]) {
+      expect(await asAnna(sql`update file_uploads set updated_at = ${time}`)).toMatch(
+        /row-level security/,
+      )
+      expect(
+        await asAnna(sql`insert into file_uploads (tenant_id, sha256, user_id, updated_at)
+          values (${tenant}, ${other}, 'anna', ${time})`),
+      ).toMatch(/row-level security/)
+    }
+
+    expect(await takeUnfiledFiles(database)).toBe(0)
+    expect([...(await kept())].sort()).toEqual([old, other].sort())
+    expect(await asAnna(sql`update file_uploads set updated_at = now()`)).toBe('done')
   })
 
   it('stays when a value names it', async () => {

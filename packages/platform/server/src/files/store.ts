@@ -184,10 +184,13 @@ export class FileStore implements FileStorage {
    *
    * A sweep that was cut off between the two leaves the file aside, though a
    * tenant may hold it by then: the next one puts it back before anything
-   * else (`putBack`, opengewerk#1388).
+   * else (`putBack`, opengewerk#1388). One that cannot be put back stays
+   * where it is and holds up nothing: the sweep goes on to its end and says
+   * then what failed.
    */
   async sweep(held: HeldFiles, before: Date): Promise<number> {
     const old: string[] = []
+    const failed: unknown[] = []
 
     for (const first of await entries(this.root)) {
       for (const second of await entries(join(this.root, first))) {
@@ -197,7 +200,11 @@ export class FileStore implements FileStorage {
           const path = join(folder, name)
 
           if (name.endsWith('.gone')) {
-            await this.putBack(path, name)
+            try {
+              await this.putBack(path, name)
+            } catch (error) {
+              failed.push(error)
+            }
 
             continue
           }
@@ -228,6 +235,13 @@ export class FileStore implements FileStorage {
           removed += 1
         }
       }
+    }
+
+    if (failed.length > 0) {
+      throw new AggregateError(
+        failed,
+        `Not every file moved aside could be put back: ${failed.map(String).join('; ')}`,
+      )
     }
 
     return removed

@@ -1,5 +1,7 @@
 import { createHash } from 'node:crypto'
 import {
+  existsSync,
+  mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
@@ -243,6 +245,25 @@ describe('the sweep of the file store', () => {
 
     await store.put(new TextEncoder().encode('Beschädigt'))
     expect(new TextDecoder().decode(await store.get(sha256))).toBe('Beschädigt')
+  })
+
+  it('goes on to its end past one that cannot be read, and says so then', async () => {
+    const [unreadable = '', aside = '', orphan = ''] = (
+      await Promise.all(['Erste', 'Zweite', 'Dritte'].map(oldFile))
+    ).sort()
+    const path = cutOff(unreadable)
+
+    // A folder under that name: reading it fails for everybody, root as well.
+    rmSync(`${path}.5678.gone`)
+    mkdirSync(`${path}.5678.gone`)
+    cutOff(aside)
+
+    await expect(store.sweep(holding(unreadable, aside), before())).rejects.toThrow(/EISDIR/)
+
+    // The one behind it is back, what nobody holds is gone, itself it stays.
+    expect((await store.get(aside)).length).toBeGreaterThan(0)
+    await expect(store.get(orphan)).rejects.toThrow(StoredFileMissingError)
+    expect(existsSync(`${path}.5678.gone`)).toBe(true)
   })
 
   it('lets go of what lies aside where the same bytes were stored again', async () => {
