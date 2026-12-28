@@ -1260,6 +1260,19 @@ describe('the passkeys of an account', () => {
       }
     }
 
+    /** What the account has open in a tenant, and what is noted to be closed for it. */
+    const openOf = async (userId: string) => {
+      const { rows } = await admin.query<{ stretches: number; notes: number }>(
+        `select (select count(*)::int from tenant_sessions
+                  where user_id = $1 and ended_at is null) as stretches,
+                (select count(*)::int from auth_verifications
+                  where id like 'stretches-to-close:%' and value like '%' || $1 || '%') as notes`,
+        [userId],
+      )
+
+      return rows[0]
+    }
+
     it('when the pass has told the tenants and only sessions are left', async () => {
       const { id, userId, remove } = await gone('Nur noch Sitzungen')
       const cookies = await signIn(worker.email)
@@ -1277,9 +1290,10 @@ describe('the passkeys of an account', () => {
         expect(await remove()).toEqual({ id })
         expect(Date.now() - asked).toBeLessThan(3_000)
         await http().get('/auth/passkeys').set('cookie', cookies).expect(401)
+        expect(await openOf(userId)).toEqual({ stretches: 1, notes: 1 })
         await release()
         await vi.waitFor(async () => {
-          expect(await notesLeft()).toBe(0)
+          expect(await openOf(userId)).toEqual({ stretches: 0, notes: 0 })
         })
       })
     }, 20_000)

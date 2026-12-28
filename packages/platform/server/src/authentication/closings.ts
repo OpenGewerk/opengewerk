@@ -141,8 +141,6 @@ async function close(
   }))
   const ranOut = (session: { readonly expiresAt?: Date }) =>
     session.expiresAt !== undefined && session.expiresAt <= now
-  // Later than that nothing opens any more.
-  const mayStillOpen = Date.now() - now.getTime() < openingTakes
   let toOpen = false
 
   await eachInTurn(
@@ -156,7 +154,7 @@ async function close(
 
         // Before they are closed: one that opens in between is closed here, and
         // after it nobody could tell it from one that was there all along.
-        if (mayStillOpen && !(await allOpened(database, tenantId, here))) {
+        if (await mayStillOpen(database, tenantId, here, now)) {
           toOpen = true
         }
 
@@ -189,26 +187,35 @@ async function close(
 }
 
 /**
- * For how long after its session went a stretch may still be opened: longer
- * than a statement waits for a busy log, two minutes in every application.
+ * Whether one of these sessions, gone since `at`, may still open its stretch in
+ * the tenant: it has begun none so far, closed or not, and ten minutes are not
+ * over, longer than a statement waits for a busy log. By the clock of the
+ * database, which says when they went as well.
  */
-const openingTakes = 10 * 60 * 1000
-
-/** Whether each of these sessions has begun a stretch in the tenant, closed or not. */
-async function allOpened(
+async function mayStillOpen(
   database: Database,
   tenantId: TenantId,
   sessions: readonly { readonly id: string }[],
+  at: Date,
 ): Promise<boolean> {
   const ids = [...new Set(sessions.map((session) => session.id))]
-  const opened = await database.forTenant({ tenantId }, (tx) =>
-    tx
+
+  return database.forTenant({ tenantId }, async (tx) => {
+    const { rows } = await tx.execute<{ over: boolean }>(
+      sql`select clock_timestamp() >= ${at.toISOString()}::timestamptz + interval '10 minutes' as over`,
+    )
+
+    if (rows[0]?.over !== false) {
+      return false
+    }
+
+    const opened = await tx
       .selectDistinct({ id: tenantSessions.sessionId })
       .from(tenantSessions)
-      .where(and(eq(tenantSessions.tenantId, tenantId), inArray(tenantSessions.sessionId, ids))),
-  )
+      .where(and(eq(tenantSessions.tenantId, tenantId), inArray(tenantSessions.sessionId, ids)))
 
-  return opened.length === ids.length
+    return opened.length < ids.length
+  })
 }
 
 /**

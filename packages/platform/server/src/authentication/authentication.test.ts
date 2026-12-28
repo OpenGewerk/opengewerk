@@ -1932,7 +1932,15 @@ describe('a session that ran out', () => {
          from auth_sessions where id = $3`,
       [copy, `token-${copy}`, template.id],
     )
-    await endOtherSessions(instance.database, userId, template.id, 'password.change')
+
+    // By the clock of the database, however far that of the server is ahead.
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 11 * 60 * 1000 })
+
+    try {
+      await endOtherSessions(instance.database, userId, template.id, 'password.change')
+    } finally {
+      vi.useRealTimers()
+    }
 
     // Nor does the pass take it away, should it come by right now.
     await sweepSignIns(instance.database)
