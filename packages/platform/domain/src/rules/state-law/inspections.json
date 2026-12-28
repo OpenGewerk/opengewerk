@@ -1,6 +1,6 @@
 {
   "package": "state-inspections",
-  "note": "Die Prüfung technischer Anlagen nach dem Bauordnungsrecht der Länder: welche Anlagen in welchen Gebäuden vor der ersten Nutzung, nach einer wesentlichen Änderung und danach wiederkehrend geprüft werden, von wem, in welcher Frist und wie lange die Berichte der wiederkehrenden Prüfungen aufzuheben sind. Wo das steht, ist verschieden: Baden-Württemberg regelt es in den Sonderbauverordnungen, Niedersachsen die Prüfpflicht in § 30 der Durchführungsverordnung zur Bauordnung und seit dem 01.09.2026 die Anerkennung der Prüfsachverständigen, die dort prüfen, in der NBauPrüfVO, Berlin in der BetrVO, die übrigen Länder in einer eigenen Prüfverordnung nach dem Muster der ARGEBAU. Baden-Württemberg ist am 14.10.2026 gelesen und am 16.10.2026 fachlich abgenommen (reviewed: true), die Rauchfreihaltung und die Hinweise an den Anlagen kamen am 28.12.2026 dazu; die übrigen Länder sind am 15.12.2026 an der amtlichen Quelle gelesen und gegengeprüft, Sachsen am 19.12.2026, und zwischen dem 26. und 27.12.2026 ein zweites Mal gegen die Vorschriften gehalten; fachlich abgenommen ist noch keines (reviewed: false). Schwellen, unter denen eine Gebäudeart herausfällt, stehen als Text: Ob ein Gebäude sie erreicht, weiß nur, wer es kennt. Ein Eintrag gilt ab der Fassung, die gelesen ist; wo die Pflicht schon vorher galt, sagt das die Notiz. Für einen Tag vor dem Beginn eines Eintrags heißt kein Eintrag deshalb nicht, dass es keine Pflicht gab, sondern dass die ältere Fassung nicht im Paket steht.",
+  "note": "Die Prüfung technischer Anlagen nach dem Bauordnungsrecht der Länder: welche Anlagen in welchen Gebäuden vor der ersten Nutzung, nach einer wesentlichen Änderung und danach wiederkehrend geprüft werden, von wem, in welcher Frist und wie lange die Berichte der wiederkehrenden Prüfungen aufzuheben sind. Wo das steht, ist verschieden: Baden-Württemberg regelt es in den Sonderbauverordnungen, Niedersachsen die Prüfpflicht in § 30 der Durchführungsverordnung zur Bauordnung und seit dem 01.09.2026 die Anerkennung der Prüfsachverständigen, die dort prüfen, in der NBauPrüfVO, Berlin in der BetrVO, die übrigen Länder in einer eigenen Prüfverordnung nach dem Muster der ARGEBAU. Baden-Württemberg ist am 14.10.2026 gelesen und am 16.10.2026 fachlich abgenommen (reviewed: true); am 28.12.2026 kamen Hinweise an den Anlagen dazu und bei Versammlungsstätten die Rauchfreihaltung, deshalb steht dieser Eintrag bis zu einer neuen Abnahme wieder auf reviewed: false; die übrigen Länder sind am 15.12.2026 an der amtlichen Quelle gelesen und gegengeprüft, Sachsen am 19.12.2026, und zwischen dem 26. und 27.12.2026 ein zweites Mal gegen die Vorschriften gehalten; fachlich abgenommen ist von ihnen noch keines (reviewed: false). Schwellen, unter denen eine Gebäudeart herausfällt, stehen als Text: Ob ein Gebäude sie erreicht, weiß nur, wer es kennt. Ein Eintrag gilt ab der Fassung, die gelesen ist; wo die Pflicht schon vorher galt, sagt das die Notiz. Für einen Tag vor dem Beginn eines Eintrags heißt kein Eintrag deshalb nicht, dass es keine Pflicht gab, sondern dass die ältere Fassung nicht im Paket steht.",
   "researched": "2026-12-15",
   "entries": [
     {
@@ -10,7 +10,7 @@
       "validUntil": null,
       "source": "§ 37 Abs. 1 bis 4 und 6 VStättVO BW",
       "law": "Versammlungsstättenverordnung Baden-Württemberg (VStättVO) vom 28. April 2004 (GBl. S. 311)",
-      "reviewed": true,
+      "reviewed": false,
       "buildingKinds": ["assembly"],
       "thresholds": {
         "assembly": "Versammlungsräume für mehr als 200 Besucher, allein oder mit gemeinsamen Rettungswegen; im Freien Szenenflächen für mehr als 1000, Sportstadien für mehr als 5000 Besucher"
@@ -294,14 +294,6 @@
           "inspector": "certified_expert"
         },
         {
-          "kind": "manual_extinguishing",
-          "name": "Nichtselbsttätige Feuerlöschanlagen mit nassen Steigleitungen",
-          "intervalMonths": 36,
-          "inspector": "certified_expert",
-          "recurringBySkilledPerson": true,
-          "note": "nur Anlagen mit nassen Steigleitungen und Druckerhöhungsanlagen"
-        },
-        {
           "kind": "fire_alarm",
           "intervalMonths": 36,
           "inspector": "certified_expert",
@@ -358,6 +350,39 @@
       ],
       "retentionYears": 5,
       "note": "Sonderbauten nach Art. 2 Abs. 4 BayBO und Mittel- und Großgaragen, wenn eine Sonderbauverordnung, eine Anordnung oder ein geprüfter Brandschutznachweis die Anlage verlangt; bei Industriebauten soll die Bauaufsicht verzichten, wenn die Sicherheit anders gewahrt ist. Die wiederkehrende Prüfung der nichtselbsttätigen Feuerlöschanlagen, der Brandmelde- und Alarmierungsanlagen und der Sicherheitsstromversorgung dürfen auch Sachkundige übernehmen, darunter Handwerker mit abgeschlossener Ausbildung und fünf Jahren Erfahrung in der Fachrichtung (§ 2 Abs. 3). Feuerschutzabschlüsse, automatische Schiebetüren und elektrisch verriegelte Türen in Rettungswegen, Schutzvorhänge, Blitzschutzanlagen, Brandschutzklappen und tragbare Feuerlöscher prüfen Sachkundige vor der ersten Inbetriebnahme und wiederkehrend, ohne Frist in der Verordnung (§ 2 Abs. 4); sie stehen ohne Frist in der Liste. Den Abstand bestimmen auch die Verwendbarkeitsnachweise (§ 2 Abs. 4 Satz 2). Brandschutzklappen einer Lüftungsanlage, die selbst zu prüfen ist, prüft der Prüfsachverständige mit dieser Anlage (Fragen und Antworten des Ministeriums zur SPrüfV, 4.7). Geprüft wird vor der ersten Nutzung, unverzüglich nach einer wesentlichen Änderung der baulichen Anlage oder der technischen Anlage und danach wiederkehrend in der Frist je Anlage."
+    },
+    {
+      "key": "wet_risers",
+      "state": "DE-BY",
+      "validFrom": "2018-09-01",
+      "validUntil": "2028-12-31",
+      "source": "§§ 1 und 2 SPrüfV",
+      "law": "Sicherheitsanlagen-Prüfverordnung (SPrüfV) vom 3. August 2001 (GVBl. S. 593), zuletzt geändert durch § 5 der Verordnung vom 7. August 2018 (GVBl. S. 694); tritt mit Ablauf des 31. Dezember 2028 außer Kraft",
+      "reviewed": false,
+      "buildingKinds": [
+        "high_rise",
+        "retail",
+        "assembly",
+        "hospital",
+        "care",
+        "accommodation",
+        "school",
+        "industrial_hall",
+        "special",
+        "garage"
+      ],
+      "systems": [
+        {
+          "kind": "manual_extinguishing",
+          "name": "Nichtselbsttätige Feuerlöschanlagen mit nassen Steigleitungen",
+          "intervalMonths": 36,
+          "inspector": "certified_expert",
+          "recurringBySkilledPerson": true,
+          "note": "nur Anlagen mit nassen Steigleitungen und Druckerhöhungsanlagen"
+        }
+      ],
+      "retentionYears": 5,
+      "note": "Nichtselbsttätige Feuerlöschanlagen mit nassen Steigleitungen und Druckerhöhungsanlagen (§ 2 Abs. 1). Sie stehen mit einem eigenen Schlüssel neben den trockenen und nicht mehr im Eintrag safety_installations: Eine dort übernommene Pflicht sagt nicht, welche Leitung das Gebäude hat, und behält deshalb den allgemeinen Namen. Die wiederkehrende Prüfung dürfen auch Sachkundige übernehmen, darunter Handwerker mit abgeschlossener Ausbildung und fünf Jahren Erfahrung in der Fachrichtung (§ 2 Abs. 3). Geprüft wird vor der ersten Nutzung, unverzüglich nach einer wesentlichen Änderung der baulichen Anlage oder der technischen Anlage und danach wiederkehrend in der Frist je Anlage."
     },
     {
       "key": "dry_risers",

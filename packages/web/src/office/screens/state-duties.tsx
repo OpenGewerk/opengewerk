@@ -680,6 +680,7 @@ function TakeOverDialog({
         state: state ?? suggestion.entry.state,
         ruleValidFrom: suggestion.entry.validFrom,
         buildingKind: suggestion.conditional || buildingKind === null ? 'any' : buildingKind,
+        systemNote: suggestion.system.note ?? null,
         installationId: installation === '' ? null : installation,
         lastInspectedOn: last === '' ? null : (last as IsoDate),
         intervalMonths: own ? interval : null,

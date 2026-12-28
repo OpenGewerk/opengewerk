@@ -212,22 +212,24 @@ describe('the law of the states that ships with the foundation (ADR 0018)', () =
     expect(after?.note).toMatch(/Flure, die zu Aufenthaltsräumen führen/)
   })
 
-  it('calls the two duties for risers in Bavaria by names of their own, others by their kind', () => {
+  it('calls the two duties for risers in Bavaria by names of their own, and one from before by its kind', () => {
     const name = (state: FederalState, key: string) =>
       stateLawSystemName(shippedStateLaw.inspections, state, key, 'manual_extinguishing')
 
-    expect(name('DE-BY', 'safety_installations')).toBe(
+    expect(name('DE-BY', 'wet_risers')).toBe(
       'Nichtselbsttätige Feuerlöschanlagen mit nassen Steigleitungen',
     )
     expect(name('DE-BY', 'dry_risers')).toBe(
       'Nichtselbsttätige Feuerlöschanlagen mit trockenen Steigleitungen',
     )
+    // Taken over before the two were apart: nobody said which riser it has.
+    expect(name('DE-BY', 'safety_installations')).toBe('Nichtselbsttätige Feuerlöschanlagen')
     expect(name('DE-TH', 'technical_installations')).toBe('Nichtselbsttätige Feuerlöschanlagen')
   })
 
   it('refuses two entries that call the same installation of the same building alike', () => {
     const [entry] = shippedStateLaw.inspections.filter((one) => one.key === 'dry_risers')
-    const [main] = shippedStateLaw.inspections.filter((one) => one.key === 'safety_installations')
+    const [main] = shippedStateLaw.inspections.filter((one) => one.key === 'wet_risers')
 
     if (entry === undefined || main === undefined) {
       throw new Error('Bavaria has both entries')
@@ -310,6 +312,7 @@ describe('the law of the states that ships with the foundation (ADR 0018)', () =
     const entries = inForce(shippedStateLaw.inspections, 'DE-BY', today)
     const dry = entries.filter((entry) => entry.key === 'dry_risers')
     const main = entries.find((entry) => entry.key === 'safety_installations')
+    const wet = entries.find((entry) => entry.key === 'wet_risers')
 
     expect(dry).toMatchObject([
       {
@@ -320,6 +323,12 @@ describe('the law of the states that ships with the foundation (ADR 0018)', () =
       },
     ])
     expect(dry[0]?.buildingKinds).toEqual(main?.buildingKinds)
+    expect(wet).toMatchObject({
+      buildingKinds: main?.buildingKinds,
+      systems: [
+        { kind: 'manual_extinguishing', intervalMonths: 36, inspector: 'certified_expert' },
+      ],
+    })
   })
 
   it('names the machines that keep escape routes free of smoke beside the smoke extraction', () => {
@@ -360,7 +369,9 @@ describe('the law of the states that ships with the foundation (ADR 0018)', () =
     const byExpert = entry?.systems.find((system) => system.kind === 'smoke_extraction')
 
     expect(natural).toMatchObject({ inspector: 'skilled_person' })
-    expect(natural?.note).toMatch(/von Hand .*Rauchmelder .*Prüfsachverständiger/)
+    expect(natural?.note).toBe(
+      'nur von Hand oder zusätzlich durch ein Schmelzlot ausgelöst (§ 2 Abs. 2 Nr. 2); löst ein Rauchmelder oder eine andere automatische Steuerung sie aus, prüft ein Prüfsachverständiger',
+    )
     expect(byExpert).toMatchObject({ inspector: 'certified_expert' })
     expect(byExpert?.note).toMatch(/natürliche .*Rauchmelder/)
     expect(byExpert?.name).toBe('Maschinelle und automatisch ausgelöste Rauchabzugsanlagen')
@@ -399,7 +410,11 @@ describe('the law of the states that ships with the foundation (ADR 0018)', () =
   it('marks only what someone who practises the law has checked as reviewed', () => {
     const reviewed = shippedStateLaw.inspections.filter((entry) => entry.reviewed)
 
-    expect(reviewed.map((entry) => entry.state)).toEqual(['DE-BW', 'DE-BW', 'DE-BW'])
+    // Not the places of assembly, which have a duty more since they were checked.
+    expect(reviewed.map((entry) => `${entry.state} ${entry.key}`)).toEqual([
+      'DE-BW retail',
+      'DE-BW garage',
+    ])
     expect(shippedStateLaw.solar.some((entry) => entry.reviewed)).toBe(false)
     expect(shippedStateLaw.educationLeave.some((entry) => entry.reviewed)).toBe(false)
     expect(shippedStateLaw.smokeAlarms.some((entry) => entry.reviewed)).toBe(false)

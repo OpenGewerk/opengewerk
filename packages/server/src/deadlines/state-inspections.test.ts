@@ -204,8 +204,10 @@ describe('an inspection of a state taken over at a site', () => {
 
       return duty
     }
-    const wet = await bavarian('safety_installations')
+    const wet = await bavarian('wet_risers')
     const dry = await bavarian('dry_risers')
+    // From before the two were apart: which riser it has nobody said.
+    const unsaid = await bavarian('safety_installations')
 
     await runDeadlinesOf({ database }, north, early)
 
@@ -216,6 +218,7 @@ describe('an inspection of a state taken over at a site', () => {
         'Nichtselbsttätige Feuerlöschanlagen mit nassen Steigleitungen am Objekt Markt Lindenthal',
       [dry]:
         'Nichtselbsttätige Feuerlöschanlagen mit trockenen Steigleitungen am Objekt Markt Lindenthal',
+      [unsaid]: 'Nichtselbsttätige Feuerlöschanlagen am Objekt Markt Lindenthal',
     })
   })
 
