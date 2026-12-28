@@ -25,6 +25,8 @@ import {
   type ProbeInstance,
   probeInstance,
   probeOrigin as origin,
+  refusedAfter,
+  waitingForALock,
 } from './probe-application.js'
 import { addStaffMember } from './staff.js'
 import { currentCode } from './test-authenticator.js'
@@ -1542,6 +1544,38 @@ describe('correcting the name and the address of somebody', () => {
     expect(await accountOf(idOf(nora))).toEqual(before)
   })
 
+  it('leaves an address confirmed at the same moment as it is (#1447)', async () => {
+    const cookies = await workIn(lea.email, north.id)
+    const before = await accountOf(idOf(nora))
+    const moved = 'nora.umgezogen@nord.example.de'
+    // The new address, as `confirmAddress` sets it: written, not committed.
+    const confirming = await admin.connect()
+
+    try {
+      await confirming.query('begin')
+      await confirming.query('update auth_users set email = $1 where id = $2', [moved, idOf(nora)])
+
+      const changing = correct(cookies, idOf(nora), { name: 'Nora Umgezogen' }).then(
+        (answer) => answer,
+      )
+
+      await waitingForALock(admin, 1)
+      await confirming.query('commit')
+
+      const answer = await changing
+
+      expect(answer.status).toBe(200)
+      expect(answer.body).toMatchObject({ name: 'Nora Umgezogen', email: moved })
+      expect(await accountOf(idOf(nora))).toEqual({ name: 'Nora Umgezogen', email: moved })
+    } finally {
+      confirming.release(true)
+      await admin.query('update auth_users set email = $1 where id = $2', [
+        before.email,
+        idOf(nora),
+      ])
+    }
+  })
+
   /**
    * A link that is on its way to the old address would hand the account to
    * whoever reads that inbox, which is the address the correction just took
@@ -1602,6 +1636,21 @@ describe('correcting the name and the address of somebody', () => {
 
     expect(await accountOf(idOf(nora))).toEqual(before)
     expect(await correctionsOf(idOf(nora))).toHaveLength(written)
+  })
+
+  it('takes back no name somebody else wrote since, when the log refuses it', async () => {
+    const cookies = await workIn(lea.email, north.id)
+
+    const failed = await refusedAfter(
+      admin,
+      'account_corrections',
+      () => correct(cookies, idOf(nora), { name: 'Nora Ohneprotokoll' }),
+      () =>
+        admin.query('update auth_users set name = $1 where id = $2', ['Seither Neu', idOf(nora)]),
+    )
+
+    expect(failed.status).toBe(403)
+    expect((await accountOf(idOf(nora))).name).toBe('Seither Neu')
   })
 })
 

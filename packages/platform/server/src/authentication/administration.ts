@@ -648,7 +648,7 @@ export async function correctAccount(
     return { ...after, pending }
   }
 
-  await writeAccount(database, identity.userId, userId, after)
+  const now = await writeName(database, identity.userId, userId, after.name)
 
   try {
     await database.forTenant(identity, (tx) =>
@@ -662,15 +662,12 @@ export async function correctAccount(
       }),
     )
   } catch (error) {
-    await writeAccount(database, identity.userId, userId, {
-      name: before.name,
-      email: before.email,
-    })
+    await takeNameBack(database, identity.userId, userId, after.name, before.name)
 
     throw error
   }
 
-  return { ...after, pending }
+  return { ...after, ...now, pending }
 }
 
 /**
@@ -785,19 +782,50 @@ export async function resetSecondFactorOf(
   })
 }
 
-/** Writes the name and the address of an account, outside any tenant, where accounts are. */
-export async function writeAccount(
+/**
+ * Writes the name of an account, outside any tenant, where accounts are, and
+ * answers how the account stands. Never the address with it: the link in the
+ * mail sets that one (`confirmAddress`), and one confirmed since the account
+ * was read would go back to the old one (#1447).
+ */
+export async function writeName(
   database: Database,
   asUser: string,
   userId: string,
-  account: CorrectedAccount,
+  name: string,
+): Promise<CorrectedAccount | undefined> {
+  const [now] = await database.forInstance(
+    (tx) =>
+      tx
+        .update(authUsers)
+        .set({ name, updatedAt: new Date() })
+        .where(eq(authUsers.id, userId))
+        .returning({ name: authUsers.name, email: authUsers.email }),
+    asUser,
+  )
+
+  return now
+}
+
+/**
+ * Takes back a name the log could not hold, unless somebody has written
+ * another one since: that one stands in the log and stays.
+ */
+export async function takeNameBack(
+  database: Database,
+  asUser: string,
+  userId: string,
+  written: string,
+  before: string,
 ): Promise<void> {
-  await database.forInstance(async (tx) => {
-    await tx
-      .update(authUsers)
-      .set({ name: account.name, email: account.email, updatedAt: new Date() })
-      .where(eq(authUsers.id, userId))
-  }, asUser)
+  await database.forInstance(
+    (tx) =>
+      tx
+        .update(authUsers)
+        .set({ name: before, updatedAt: new Date() })
+        .where(and(eq(authUsers.id, userId), eq(authUsers.name, written))),
+    asUser,
+  )
 }
 
 /**

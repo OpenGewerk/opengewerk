@@ -12,6 +12,8 @@ import {
   type ProbeInstance,
   probeInstance,
   probeOrigin as origin,
+  refusedAfter,
+  waitingForALock,
 } from './probe-application.js'
 import { addStaffMember } from './staff.js'
 
@@ -202,6 +204,72 @@ describe('changing the own account', () => {
     // Refused before the confirmation was looked at, so it still holds.
     await change(cookies, { name: 'Anna Anders' }).expect(200)
     expect((await accountOf(idOf(other))).name).toBe('Anna Anders')
+  })
+
+  it('leaves an address confirmed at the same moment as it is (#1447)', async () => {
+    const cookies = await signIn(other.email)
+
+    await reconfirm(cookies)
+
+    const moved = 'anna.umgezogen@example.de'
+    // The new address, as `confirmAddress` sets it: written, not committed.
+    const confirming = await admin.connect()
+
+    try {
+      await confirming.query('begin')
+      await confirming.query('update auth_users set email = $1 where id = $2', [moved, idOf(other)])
+
+      const changing = change(cookies, { name: 'Anna Umgezogen' }).then((answer) => answer)
+
+      await waitingForALock(admin, 1)
+      await confirming.query('commit')
+
+      const answer = await changing
+
+      expect(answer.status).toBe(200)
+      expect(answer.body).toMatchObject({ name: 'Anna Umgezogen', email: moved })
+      expect(await accountOf(idOf(other))).toEqual({ name: 'Anna Umgezogen', email: moved })
+    } finally {
+      confirming.release(true)
+      await admin.query('update auth_users set email = $1 where id = $2', [
+        other.email,
+        idOf(other),
+      ])
+    }
+  })
+
+  it('takes back no name somebody else wrote since, when the log refuses it', async () => {
+    const cookies = await signIn(other.email)
+
+    await reconfirm(cookies)
+
+    const failed = await refusedAfter(
+      admin,
+      'account_corrections',
+      () => change(cookies, { name: 'Anna Ohneprotokoll' }),
+      () =>
+        admin.query('update auth_users set name = $1 where id = $2', ['Seither Neu', idOf(other)]),
+    )
+
+    expect(failed.status).toBe(403)
+    expect((await accountOf(idOf(other))).name).toBe('Seither Neu')
+  })
+
+  it('is taken back when it cannot be written into the log', async () => {
+    const cookies = await signIn(other.email)
+    const before = await accountOf(idOf(other))
+
+    await reconfirm(cookies)
+
+    const failed = await refusedAfter(
+      admin,
+      'account_corrections',
+      () => change(cookies, { name: 'Anna Ohneprotokoll' }),
+      () => Promise.resolve(),
+    )
+
+    expect(failed.status).toBe(403)
+    expect(await accountOf(idOf(other))).toEqual(before)
   })
 
   it('ends no link to a new password with a name', async () => {

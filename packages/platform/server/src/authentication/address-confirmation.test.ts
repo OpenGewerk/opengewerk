@@ -269,12 +269,14 @@ describe('a new address of one’s own', () => {
     expect(offer.body).toEqual({ state: 'open', name: bea.name, email: 'bea.neu@nord.example.de' })
 
     // Two links to a new password that went to the old address, one of them
-    // kept as before #1415.
+    // kept as before #1415. And the same two of somebody else.
     await admin.query(
       `insert into auth_verifications (id, identifier, value, expires_at)
        values ('reset-bea', 'reset-password-hash:bea', $1, now() + interval '1 hour'),
-              ('reset-bea-plain', 'reset-password:bea', $1, now() + interval '1 hour')`,
-      [idOf(bea)],
+              ('reset-bea-plain', 'reset-password:bea', $1, now() + interval '1 hour'),
+              ('reset-nina', 'reset-password-hash:nina', $2, now() + interval '1 hour'),
+              ('reset-nina-plain', 'reset-password:nina', $2, now() + interval '1 hour')`,
+      [idOf(bea), idOf(nina)],
     )
 
     const confirmed = await instance
@@ -285,8 +287,10 @@ describe('a new address of one’s own', () => {
 
     expect(confirmed.body).toEqual({ email: 'bea.neu@nord.example.de', changed: true })
     expect(
-      (await admin.query(`select 1 from auth_verifications where id like 'reset-bea%'`)).rowCount,
-    ).toBe(0)
+      (await admin.query(`select id from auth_verifications where id like 'reset-%' order by id`))
+        .rows,
+    ).toEqual([{ id: 'reset-nina' }, { id: 'reset-nina-plain' }])
+    await admin.query(`delete from auth_verifications where id like 'reset-nina%'`)
     expect(await accountOf(idOf(bea))).toEqual({ email: 'bea.neu@nord.example.de', verified: true })
 
     for (const tenantId of [north, south.id]) {

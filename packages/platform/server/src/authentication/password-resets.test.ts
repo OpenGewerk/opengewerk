@@ -527,6 +527,58 @@ describe('an open link to a new password (#1415)', () => {
     await reset(token).expect(400)
   })
 
+  it('goes nowhere once the account has another address than the one it was asked for', async () => {
+    const email = 'moira@nord.example.de'
+    const moved = 'moira.neu@nord.example.de'
+    const userId = await person(email)
+    const open = async () => {
+      const { rows } = await admin.query<{ id: string }>(
+        `select id from auth_verifications where value = $1 and identifier like 'reset-password%'`,
+        [userId],
+      )
+
+      return rows.length
+    }
+
+    // Something else kept for the account, which is none of the link's business.
+    await admin.query(
+      `insert into auth_verifications (id, identifier, value, expires_at)
+       values ('beside-the-link', 'beside-the-link', $1, now() + interval '1 hour')`,
+      [userId],
+    )
+
+    // The new address, as `confirmAddress` sets it: written, not committed.
+    const confirming = await admin.connect()
+
+    try {
+      await confirming.query('begin')
+      await confirming.query('update auth_users set email = $1 where id = $2', [moved, userId])
+      await http()
+        .post(`${authenticationPath}/request-password-reset`)
+        .set('origin', origin)
+        .send({ email })
+        .expect(200)
+      expect(await open()).toBe(1)
+      await confirming.query('commit')
+    } finally {
+      confirming.release(true)
+    }
+
+    await vi.waitFor(async () => {
+      expect(await open()).toBe(0)
+    })
+
+    const { rowCount } = await admin.query(
+      `select 1 from auth_verifications where id = 'beside-the-link'`,
+    )
+
+    expect(rowCount).toBe(1)
+
+    // The new address gets its link, and by then the old one had its chance.
+    await resetThroughTheLink(moved)
+    expect(links.map(({ requester }) => requester.email)).not.toContain(email)
+  })
+
   it('works for its hour and not after', async () => {
     const { userId, token } = await askedFor('petra@nord.example.de')
     const { rowCount } = await admin.query(

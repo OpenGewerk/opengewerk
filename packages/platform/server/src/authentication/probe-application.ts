@@ -47,6 +47,7 @@ import { Database } from '../database/database.js'
 import { foundationMigration } from '../database/foundation-migration.js'
 import { probeDatabase, probeMigrations } from '../database/probe-database.js'
 import { probeMade } from '../database/probe-schema.js'
+import { applicationRoleName } from '../database/roles.js'
 import type { TestDatabase } from '../database/test-database.js'
 import type { InstanceSettingsCache } from '../instance/settings.js'
 import type { AccountMessages } from '../instance/account-mail.js'
@@ -792,6 +793,36 @@ export async function whileHeld(
     }
   } finally {
     await admin.query(`drop trigger ${name} on ${table}; drop function ${name}()`)
+  }
+}
+
+/**
+ * Sends a request that adds a row to this table, runs something else while
+ * the row waits, and has the database refuse the row then.
+ */
+export async function refusedAfter<T>(
+  admin: Pool,
+  table: string,
+  request: () => PromiseLike<T>,
+  meanwhile: () => Promise<unknown>,
+): Promise<T> {
+  const holding = await admin.connect()
+
+  try {
+    await holding.query(`begin; lock table ${table} in access exclusive mode`)
+    await holding.query(`revoke insert on ${table} from "${applicationRoleName}"`)
+
+    const sent = Promise.resolve(request())
+
+    await waitingForALock(admin, 1)
+    await meanwhile()
+    await holding.query('commit')
+
+    return await sent
+  } finally {
+    // Ends the connection with its lock, whatever state the run left it in.
+    holding.release(true)
+    await admin.query(`grant insert on ${table} to "${applicationRoleName}"`)
   }
 }
 
