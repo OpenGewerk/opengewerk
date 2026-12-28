@@ -1724,6 +1724,43 @@ describe('a session that ran out', () => {
     }
   })
 
+  it('takes the notes of a round away together, and all of them (#1403)', async () => {
+    const notes = async () => {
+      const { rows } = await admin.query<{ value: string }>(
+        "select value from auth_verifications where id like 'stretches-to-close:%'",
+      )
+
+      return rows.map(({ value }) => value).join()
+    }
+    /** How often a pass over these accounts turned to the instance. */
+    const turnsFor = async (ran: readonly { readonly id: string }[]) => {
+      const turns = vi.spyOn(instance.database, 'forInstance')
+
+      try {
+        expect(await sweepExpiredSessions(instance.database)).toBe(ran.length)
+
+        return turns.mock.calls.length
+      } finally {
+        turns.mockRestore()
+      }
+    }
+
+    await sweepSignIns(instance.database)
+
+    const two = await ranOutIn(south, 7)
+    const turnsForTwo = await turnsFor(two)
+    const four = [...(await ranOutIn(north, 8)), ...(await ranOutIn(south, 9))]
+    const turnsForFour = await turnsFor(four)
+
+    // One more for each account that is taken out, none more for its note.
+    expect(turnsForFour - turnsForTwo).toBe(2)
+
+    for (const { id, at } of [...two, ...four]) {
+      expect(await notes()).not.toContain(id)
+      expect((await endOfWork(id))?.getTime()).toBe(at)
+    }
+  })
+
   // Whichever of the two the pass comes to first.
   it.each([
     ['north', north, south],
