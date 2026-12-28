@@ -5,7 +5,7 @@ import type { SignedInUser } from '../api/identity.js'
 import type { Database } from '../database/database.js'
 import { authUsers } from '../schema.js'
 import { type PendingAddress, requestAddress } from './address-confirmation.js'
-import { type CorrectedAccount, normalise, writeName } from './administration.js'
+import { type CorrectedAccount, normalise, standingOf, writeName } from './administration.js'
 import type { AddressMail } from './notices.js'
 import { claimReconfirmation } from './reconfirmation.js'
 
@@ -104,7 +104,7 @@ export async function changeOwnAccount(
     : null
 
   if (!nameChanged) {
-    return { ...after, pending }
+    return { ...(await standingOf(database, user.userId, user.userId, after)), pending }
   }
 
   const now = await writeName(database, {

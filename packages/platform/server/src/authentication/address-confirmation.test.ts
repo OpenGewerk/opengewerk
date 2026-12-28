@@ -20,6 +20,7 @@ import {
   probeOrigin as origin,
   type ProbeVisitors,
   probeVisitors,
+  waitingForALock,
   whileHeld,
 } from './probe-application.js'
 import { addStaffMember } from './staff.js'
@@ -359,6 +360,41 @@ describe('a new address of one’s own', () => {
     expect(message(refused)).toBe('Diese E-Mail-Adresse gehört schon zu einem anderen Konto.')
     expect(smtp.received.length).toBe(before)
   })
+
+  it.each(['one’s own', 'corrected'])(
+    'comes back with the address that holds by then: %s',
+    async (whose) => {
+      const wanted = { email: 'nina.wunsch@nord.example.de' }
+      const moved = 'nina.bestaetigt@nord.example.de'
+      const cookies = await visitors.signIn(nina.email)
+      const asLea = await visitors.workIn(lea.email, north)
+
+      await visitors.reconfirm(nina.email, cookies)
+
+      try {
+        await whileHeld(admin, 'insert', 'auth_address_confirmations', async (release) => {
+          const asking = (
+            whose === 'corrected'
+              ? patch(`/staff/${idOf(nina)}/account`, asLea, wanted)
+              : patch('/auth/account', cookies, wanted)
+          ).then((answer) => answer)
+
+          await waitingForALock(admin, 1)
+          // Another address, whose link was opened a moment before.
+          await admin.query('update auth_users set email = $1 where id = $2', [moved, idOf(nina)])
+          await release()
+
+          expect((await asking).body).toMatchObject({ email: moved, pending: wanted })
+        })
+      } finally {
+        await admin.query('update auth_users set email = $1 where id = $2', [
+          nina.email,
+          idOf(nina),
+        ])
+        await admin.query('delete from auth_address_confirmations where user_id = $1', [idOf(nina)])
+      }
+    },
+  )
 
   it('waits although the name that came with it could not be written, and the answer says both', async () => {
     const own = await visitors.signIn(bea.email.replace('bea@', 'bea.neu@'))

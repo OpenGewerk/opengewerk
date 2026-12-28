@@ -644,7 +644,7 @@ export async function correctAccount(
     : null
 
   if (!nameChanged) {
-    return { ...after, pending }
+    return { ...(await standingOf(database, identity.userId, userId, after)), pending }
   }
 
   const now = await writeName(database, {
@@ -769,6 +769,21 @@ export async function resetSecondFactorOf(
       }
     },
   })
+}
+
+/**
+ * What an account is called and its address, asked again for an answer that
+ * waited for a mail: one confirmed meanwhile holds by then.
+ */
+export async function standingOf(
+  database: Database,
+  asUser: string,
+  userId: string,
+  before: CorrectedAccount,
+): Promise<CorrectedAccount> {
+  const { name, email } = (await accountsOf(database, [userId], asUser)).get(userId) ?? before
+
+  return { name, email }
 }
 
 /**
