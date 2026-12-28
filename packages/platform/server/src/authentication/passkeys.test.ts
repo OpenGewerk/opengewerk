@@ -39,6 +39,7 @@ import { removeSecondFactor, secondFactorSessionRequired } from './second-factor
 import { endPastLastDayOf, startSessionSweep } from './session-sweep.js'
 import { addStaffMember } from './staff.js'
 import { currentCode, type TestAuthenticator } from './test-authenticator.js'
+import { databaseTime } from './test-time.js'
 
 /**
  * Passkeys, end to end and through HTTP (#167, #248): added only after
@@ -1058,15 +1059,34 @@ describe('the passkeys of an account', () => {
 
     // As one from before the tenants had their passkeys on record.
     await admin.query('delete from member_passkeys where passkey_id = $1', [passkeyId])
-    await removePasskey(instance.database, userId, passkeyId, 'none')
+
+    const before = await databaseTime(admin)
+    let gone = ''
+    const said = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+
+    try {
+      await whileRefusing(admin, 'insert', 'member_passkeys', async () => {
+        await removePasskey(instance.database, userId, passkeyId, 'none')
+        gone = await databaseTime(admin)
+      })
+    } finally {
+      said.mockRestore()
+    }
+
+    // The tenants learn of it later, and of the time it went.
+    expect(await aPass()).toEqual([])
 
     const { rows } = await admin.query(
-      `select removed_at = created_at as "sameMoment"
+      `select removed_at = created_at as "sameMoment",
+              removed_at between date_trunc('milliseconds', $2::timestamptz) and $3 as "whenItWent"
          from member_passkeys where passkey_id = $1`,
-      [passkeyId],
+      [passkeyId, before, gone],
     )
 
-    expect(rows).toEqual([{ sameMoment: true }, { sameMoment: true }])
+    expect(rows).toEqual([
+      { sameMoment: true, whenItWent: true },
+      { sameMoment: true, whenItWent: true },
+    ])
   })
 
   it('are not removed before they were added when the clock of the server is behind', async () => {
