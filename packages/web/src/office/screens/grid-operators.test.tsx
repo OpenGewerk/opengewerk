@@ -542,13 +542,17 @@ describe('one entry that is read anew (#1365)', () => {
     expect(nameField().value).toBe(before)
   })
 
-  it('keeps what somebody else saved after us, where that was read before our answer came', async () => {
+  it.each([
+    ['something else', 'West'],
+    ['what stood there before', undefined],
+  ])('shows %s, saved by somebody else after us and read before our answer', async (_, name) => {
     const { queries } = await mount('/netzbetreiber/g-1')
 
     await vi.waitFor(() => {
       expect(nameField().readOnly).toBe(false)
     })
 
+    const theirs = name ?? nameField().value
     let answered: () => void = () => undefined
 
     saving = new Promise((resolve) => {
@@ -556,7 +560,7 @@ describe('one entry that is read anew (#1365)', () => {
     })
     await userEvent.type(nameField(), ' neu')
     await userEvent.click(screen.getByRole('button', { name: 'Speichern' }))
-    since = { name: 'West', updatedAt: '2026-10-01T10:01:00.000Z' }
+    since = { name: theirs, updatedAt: '2026-10-01T10:01:00.000Z' }
     await act(async () => {
       await queries.invalidateQueries()
       await new Promise((resolve) => {
@@ -568,9 +572,9 @@ describe('one entry that is read anew (#1365)', () => {
     answered()
     expect(await screen.findByText(/ließ sich nicht laden/)).toBeTruthy()
     await vi.waitFor(() => {
-      expect(nameField().value).toBe('West')
+      expect(nameField().value).toBe(theirs)
     })
-    expect(screen.getByRole('heading', { level: 1, name: 'West' })).toBeTruthy()
+    expect(screen.getByRole('heading', { level: 1, name: theirs })).toBeTruthy()
   })
 
   it('shows the old value where somebody else has set it again before it is read anew', async () => {

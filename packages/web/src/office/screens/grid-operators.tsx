@@ -37,7 +37,7 @@ import {
   removeGridOperator,
   updateGridOperator,
 } from '../../session/grid-operators.js'
-import { savedOver } from '../../session/saved-over.js'
+import { changedSinceSaved, savedOver } from '../../session/saved-over.js'
 
 /** The lead of the deadline of an entry (`elektro.installer_registration`): from then on the list says it runs out soon. */
 const soonDays = 90
@@ -356,7 +356,15 @@ function GridOperatorForm({
       queries.setQueryData<GridOperatorEntry>(['grid-operator', saved.id], (stood) =>
         savedOver(stood, saved),
       )
-      kept(draft, draftOf(saved))
+      const nowRead = kept(draft, draftOf(saved))
+      const stands = queries.getQueryData<GridOperatorEntry>(['grid-operator', saved.id])
+
+      // The answer did not go into the record, so the form has to be told to go
+      // through that, also where it says what stood there before the save.
+      if (stands !== undefined && changedSinceSaved(stands, saved)) {
+        nowRead()
+      }
+
       // Both at once: a reading still on its way from before the save ends here.
       await Promise.all([
         queries.invalidateQueries({ queryKey: ['grid-operator', saved.id] }),

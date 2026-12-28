@@ -52,7 +52,7 @@ import {
   removeFundingProgram,
   updateFundingProgram,
 } from '../../session/funding-programs.js'
-import { savedOver } from '../../session/saved-over.js'
+import { changedSinceSaved, savedOver } from '../../session/saved-over.js'
 
 function asRow(entry: FundingProgramEntry): RecordState {
   return entry as unknown as RecordState
@@ -308,7 +308,15 @@ function FundingProgramForm({
       queries.setQueryData<FundingProgramEntry>(['funding-program', saved.id], (stood) =>
         savedOver(stood, saved),
       )
-      kept(draft, draftOf(saved))
+      const nowRead = kept(draft, draftOf(saved))
+      const stands = queries.getQueryData<FundingProgramEntry>(['funding-program', saved.id])
+
+      // The answer did not go into the record, so the form has to be told to go
+      // through that, also where it says what stood there before the save.
+      if (stands !== undefined && changedSinceSaved(stands, saved)) {
+        nowRead()
+      }
+
       // Both at once: a reading still on its way from before the save ends here.
       await Promise.all([
         queries.invalidateQueries({ queryKey: ['funding-program', saved.id] }),
