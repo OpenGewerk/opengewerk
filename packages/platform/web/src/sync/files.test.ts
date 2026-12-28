@@ -3,6 +3,7 @@ import 'fake-indexeddb/auto'
 import { createHash } from 'node:crypto'
 
 import {
+  fileDamaged,
   fileNotChecked,
   fileSentAgainAfterDays,
   syncRules,
@@ -2135,6 +2136,142 @@ describe('a file made on the device', () => {
     await client.synchronise()
     expect(tried).toEqual([second, third, first])
     expect([...server.uploaded.keys()]).toEqual([third])
+  })
+
+  describe('that comes in damaged at the server (opengewerk#1435)', () => {
+    const damaged = () =>
+      Promise.reject(
+        new RequestRefused(422, 'Der Inhalt passt nicht zu seiner Prüfsumme.', {
+          statusCode: 422,
+          code: fileDamaged,
+        }),
+      )
+
+    /** What the server got of the changes, by their kind of record. */
+    const sent = () => server.operations().map((operation) => operation.entity)
+
+    /** The uploads the server was asked for; as long as `fails` says so, a photo comes in damaged. */
+    function triedWhile(fails: () => boolean): string[] {
+      const upload = server.upload.bind(server)
+      const tried: string[] = []
+
+      server.upload = (...args: Parameters<typeof upload>) => {
+        if (server.offline) {
+          return upload(...args)
+        }
+
+        tried.push(args[0])
+
+        return args[0] === hashOf(photo) && fails() ? damaged() : upload(...args)
+      }
+
+      return tried
+    }
+
+    /** Does this without a connection, so that every exchange after it is one the test asks for. */
+    async function withoutConnection(
+      client: SyncClient,
+      work: () => Promise<unknown>,
+    ): Promise<void> {
+      server.offline = true
+      await work()
+      // The exchange the work asked for has ended before the connection is back.
+      await client.synchronise()
+      server.offline = false
+    }
+
+    it('goes once more with the next exchange, ahead of what names it, and the others go meanwhile', async () => {
+      let fails = true
+      const tried = triedWhile(() => fails)
+      const client = await start()
+      const sha256 = hashOf(photo)
+      const other = new TextEncoder().encode('Plan').buffer as ArrayBuffer
+
+      await withoutConnection(client, async () => {
+        const { sizeBytes } = await client.keepFile(photo, 'image/jpeg')
+
+        await client.keepFile(other, 'text/plain')
+        await attach(client, sha256, sizeBytes)
+      })
+      await client.synchronise()
+
+      expect(tried.toSorted()).toEqual([sha256, hashOf(other)].toSorted())
+      expect([...server.uploaded.keys()]).toEqual([hashOf(other)])
+      expect(sent()).toEqual(['notes'])
+
+      fails = false
+      await client.synchronise()
+
+      expect(tried).toHaveLength(3)
+      expect(server.uploaded.has(sha256)).toBe(true)
+      expect(sent()).toEqual(['notes', 'parcels'])
+    })
+
+    it('is given up after the third time, so that nothing waits behind it for ever', async () => {
+      const tried = triedWhile(() => true)
+      const client = await start()
+
+      await withoutConnection(client, async () => {
+        const { sha256, sizeBytes } = await client.keepFile(photo, 'image/jpeg')
+
+        await attach(client, sha256, sizeBytes)
+      })
+
+      await client.synchronise()
+      await client.synchronise()
+      expect(tried).toHaveLength(2)
+      expect(sent()).toEqual(['notes'])
+
+      await client.synchronise()
+      expect(tried).toHaveLength(3)
+      expect(sent()).toEqual(['notes', 'parcels'])
+
+      await client.synchronise()
+      expect(tried).toHaveLength(3)
+    })
+
+    it('counts from the beginning once it came through', async () => {
+      const answers = [true, true, false, true, true]
+      const tried = triedWhile(() => answers.shift() ?? false)
+      const client = await start()
+
+      await withoutConnection(client, () => client.keepFile(photo, 'image/jpeg'))
+      await client.synchronise()
+      await client.synchronise()
+      await client.synchronise()
+      expect(server.uploaded.size).toBe(1)
+
+      // Picked anew, and damaged twice again: it still goes once more.
+      await withoutConnection(client, () => client.keepFile(photo, 'image/jpeg'))
+      await client.synchronise()
+      await client.synchronise()
+      expect(tried).toHaveLength(5)
+      await client.synchronise()
+      expect(tried).toHaveLength(6)
+    })
+
+    it('is given up at once where it lies damaged on the device', async () => {
+      const sha256 = hashOf(photo)
+      // The store the client is started on next.
+      const store = await openLocalStore(`files${String(counter + 1)}`)
+      const tried = triedWhile(() => true)
+
+      await store.keepFile(
+        {
+          sha256,
+          bytes: new TextEncoder().encode('halb').buffer as ArrayBuffer,
+          mediaType: 'image/jpeg',
+        },
+        true,
+      )
+      store.close()
+
+      const client = await start()
+
+      await client.synchronise()
+      await client.synchronise()
+      expect(tried).toEqual([sha256])
+    })
   })
 
   it('stays on the device over a 401 as well, and the session is asked for again', async () => {

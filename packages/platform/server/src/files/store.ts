@@ -46,6 +46,8 @@ export interface FileStorage {
    * store that keeps nothing on a disk has nothing to sweep.
    */
   sweep?(held: HeldFiles, before: Date): Promise<number>
+  /** Gives back their names to files a sweep left aside, see `FileStore.putBackMovedAside`. */
+  putBackMovedAside?(): Promise<void>
 }
 
 /**
@@ -62,6 +64,16 @@ export type HeldFiles = (names: readonly string[]) => Promise<ReadonlySet<string
 export const noFileStorage: FileStorage = {
   put: () => Promise.reject(new Error('Für diese Instanz ist kein Dateispeicher eingerichtet.')),
   get: () => Promise.reject(new Error('Für diese Instanz ist kein Dateispeicher eingerichtet.')),
+}
+
+/** Says at the end which files moved aside could not be put back, if any. */
+function failedToPutBack(failed: readonly unknown[]): void {
+  if (failed.length > 0) {
+    throw new AggregateError(
+      failed,
+      `Not every file moved aside could be put back: ${failed.map(String).join('; ')}`,
+    )
+  }
 }
 
 function hashOf(bytes: Uint8Array): string {
@@ -192,35 +204,27 @@ export class FileStore implements FileStorage {
     const old: string[] = []
     const failed: unknown[] = []
 
-    for (const first of await entries(this.root)) {
-      for (const second of await entries(join(this.root, first))) {
-        const folder = join(this.root, first, second)
-
-        for (const name of await entries(folder)) {
-          const path = join(folder, name)
-
-          if (name.endsWith('.gone')) {
-            try {
-              await this.putBack(path, name)
-            } catch (error) {
-              failed.push(error)
-            }
-
-            continue
-          }
-
-          const written = await modified(path)
-
-          if (written === null || written >= before) {
-            continue
-          }
-
-          if (sha256Pattern.test(name)) {
-            old.push(name)
-          } else if (name.endsWith('.part')) {
-            await rm(path, { force: true })
-          }
+    for await (const { path, name } of this.everything()) {
+      if (name.endsWith('.gone')) {
+        try {
+          await this.putBack(path, name)
+        } catch (error) {
+          failed.push(error)
         }
+
+        continue
+      }
+
+      const written = await modified(path)
+
+      if (written === null || written >= before) {
+        continue
+      }
+
+      if (sha256Pattern.test(name)) {
+        old.push(name)
+      } else if (name.endsWith('.part')) {
+        await rm(path, { force: true })
       }
     }
 
@@ -237,14 +241,44 @@ export class FileStore implements FileStorage {
       }
     }
 
-    if (failed.length > 0) {
-      throw new AggregateError(
-        failed,
-        `Not every file moved aside could be put back: ${failed.map(String).join('; ')}`,
-      )
-    }
+    failedToPutBack(failed)
 
     return removed
+  }
+
+  /**
+   * Puts back every file a sweep moved aside and never finished with, and
+   * looks at nothing else. For the start of an instance: until then such a
+   * file cannot be read, and a backup leaves it out (opengewerk#1438). Never
+   * beside a sweep, which moves files aside itself.
+   */
+  async putBackMovedAside(): Promise<void> {
+    const failed: unknown[] = []
+
+    for await (const { path, name } of this.everything()) {
+      if (name.endsWith('.gone')) {
+        try {
+          await this.putBack(path, name)
+        } catch (error) {
+          failed.push(error)
+        }
+      }
+    }
+
+    failedToPutBack(failed)
+  }
+
+  /** What lies in the store, under whatever name, folder by folder. */
+  private async *everything(): AsyncGenerator<{ readonly path: string; readonly name: string }> {
+    for (const first of await entries(this.root)) {
+      for (const second of await entries(join(this.root, first))) {
+        const folder = join(this.root, first, second)
+
+        for (const name of await entries(folder)) {
+          yield { path: join(folder, name), name }
+        }
+      }
+    }
   }
 
   /**

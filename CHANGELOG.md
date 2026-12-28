@@ -537,6 +537,14 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   Tagen nach dem Update einmal abgleichen, und Tabs, die beim Update offen sind, sollten danach neu geladen werden.
   Das Änderungsprotokoll nennt jede Datei, die geht. Die Migration 0208 bringt zwei Funktionen und stellt den
   Zeitpunkt der vorhandenen Uploads auf das Update.
+- Kommt eine Datei beschädigt am Server an, schickt das Gerät sie beim nächsten Abgleich noch einmal (#1435), höchstens
+  dreimal und nur, wenn sie auf dem Gerät noch heil ist. Warum: Der Server kündigte das an, das Gerät gab die Datei
+  aber beim ersten Mal auf, und der Datensatz dazu kam als Konflikt zurück.
+- Bricht das Aufräumen des Dateispeichers mittendrin ab, liegt die Datei, die es gerade beiseitegelegt hatte, gleich
+  nach dem nächsten Start wieder unter ihrem Namen und nicht erst eine Stunde später (#1438). Warum: Eine Sicherung aus
+  dieser Stunde hätte sie ausgelassen.
+- Fünf Tests zu Uploads, die hängen oder abbrechen, warten jetzt, bis der Server den Upload wirklich hält, statt auf
+  feste Zeiten zu setzen (#1437). Warum: Auf einem ausgelasteten Rechner war die Zeit schon um, bevor sie nachsahen.
 - Eine Akte bleibt stehen, wenn nach dem eingetragenen letzten Tag noch gearbeitet wurde (#1381). Hatte jemand
   versehentlich einen Tag eingetragen, der Jahre zurückliegt, war die Akte sofort zum Löschen fällig, und mit
   eingeschaltetem automatischen Löschen nahm der nächste Lauf sie mit. Jetzt halten sie Arbeitszeiten und Lohnzeilen aus

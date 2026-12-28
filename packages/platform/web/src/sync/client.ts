@@ -40,6 +40,7 @@ import {
 } from './store.js'
 import {
   AnsweredForAnotherAccount,
+  isFileDamaged,
   isFileNotChecked,
   isForbidden,
   isOtherAccount,
@@ -650,6 +651,12 @@ export class SyncClient {
    * end, so that two refused every time cannot keep a third from its turn.
    */
   private readonly notCheckedFiles = new Set<string>()
+  /**
+   * How often a file whole on this device came in damaged at the server, by
+   * hash (opengewerk#1435). Something on the way that damages it every time
+   * would otherwise hold back for ever what comes after it.
+   */
+  private readonly damagedOnTheWay = new Map<string, number>()
   private stopListening: (() => void) | null = null
 
   private constructor(
@@ -2215,7 +2222,10 @@ export class SyncClient {
    * the answer comes back to be said once the round is through. A 503 that
    * says the scanner had this file and could not check it (`isFileNotChecked`)
    * is about the file alone: the round goes on with the next, and the file
-   * is sent after the others from then on (#1285). Once in a round: a second
+   * is sent after the others from then on (#1285). A 422 that says its bytes
+   * came in damaged (`isFileDamaged`) counts alike while they are whole on
+   * the device, up to `mostDamagedUploads` times (opengewerk#1435).
+   * Once in a round: a second
    * file refused alike says the scanner fails on every file, and the round
    * ends there. What names the file still waits behind it, and so does every
    * operation after that (`ready`, opengewerk#939); the bytes of the others
@@ -2263,13 +2273,15 @@ export class SyncClient {
         // "Not now" for the whole server: the others would get the same
         // answer, so the round of uploads ends here, and the push and the
         // pull go on. One about this file alone lets the next one go.
-        if (error instanceof RequestRefused && !isRefusedForGood(error)) {
+        const onceMore = isFileDamaged(error) && (await this.goesOnceMore(file))
+
+        if (error instanceof RequestRefused && (onceMore || !isRefusedForGood(error))) {
           notNow = error
 
           // About this file alone: it waits, and the next one is sent; once
           // in a round, as a scanner that fails on every file says so for
           // each, and it would otherwise take all of them and their hour.
-          if (isFileNotChecked(error)) {
+          if (onceMore || isFileNotChecked(error)) {
             // Behind the others next time, the second as well, so that a
             // file not tried yet comes ahead of both; and at the end of
             // those refused before, taken out and put back in.
@@ -2304,6 +2316,7 @@ export class SyncClient {
         ? this.store.fileRefused(file.sha256, file.since)
         : this.store.fileSent(file.sha256, sentAt))
       this.notCheckedFiles.delete(file.sha256)
+      this.damagedOnTheWay.delete(file.sha256)
     }
 
     // Counted again rather than set to nothing: a photo taken while this ran
@@ -2311,6 +2324,19 @@ export class SyncClient {
     this.filesWaiting = await this.store.countWaitingFiles()
 
     return notNow
+  }
+
+  /** Whether a file that came in damaged is whole here and has a try left (opengewerk#1435). */
+  private async goesOnceMore({ sha256, bytes }: StoredFile): Promise<boolean> {
+    if ((await sha256Of(bytes)) !== sha256) {
+      return false
+    }
+
+    const times = (this.damagedOnTheWay.get(sha256) ?? 0) + 1
+
+    this.damagedOnTheWay.set(sha256, times)
+
+    return times < mostDamagedUploads
   }
 
   /**
@@ -2540,6 +2566,9 @@ function hashOf(file: { readonly sha256: string }): string {
 }
 
 /** SHA-256 in lower case hex, the name the server stores a file under. */
+/** How often a file that is whole on the device is sent and comes in damaged before it is given up. */
+const mostDamagedUploads = 3
+
 async function sha256Of(bytes: ArrayBuffer): Promise<string> {
   const digest = await crypto.subtle.digest('SHA-256', bytes)
 
