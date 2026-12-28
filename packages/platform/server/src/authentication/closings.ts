@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 
 import type { TenantId } from '@opengewerk/platform-domain'
-import { sql, type SQL } from 'drizzle-orm'
+import { and, eq, inArray, sql, type SQL } from 'drizzle-orm'
 
 import type { Database, TenantTransaction } from '../database/database.js'
 import { authSessions, tenantSessions } from '../schema.js'
@@ -123,6 +123,10 @@ export async function noteClosingOfRevoked(
  * in `busy` is not asked again: a statement waits for its log for minutes, and
  * a note for each account would hold the pass for hours. One that refuses at
  * once is asked for every note, since it may be about that stretch alone.
+ *
+ * The note also stays while one of the sessions has no stretch yet: one written
+ * in the place of another opens it a moment later (`carryStretch`), and closes
+ * it with what the note says (`closeAsNoted`).
  */
 async function close(
   database: Database,
@@ -137,6 +141,9 @@ async function close(
   }))
   const ranOut = (session: { readonly expiresAt?: Date }) =>
     session.expiresAt !== undefined && session.expiresAt <= now
+  // Later than that nothing opens any more.
+  const mayStillOpen = Date.now() - now.getTime() < openingTakes
+  let toOpen = false
 
   await eachInTurn(
     [...new Set(sessions.map((session) => session.tenantId as TenantId))].map(
@@ -146,6 +153,12 @@ async function close(
         }
 
         const here = sessions.filter((session) => session.tenantId === tenantId)
+
+        // Before they are closed: one that opens in between is closed here, and
+        // after it nobody could tell it from one that was there all along.
+        if (mayStillOpen && !(await allOpened(database, tenantId, here))) {
+          toOpen = true
+        }
 
         try {
           await endStretchesOf(
@@ -169,7 +182,55 @@ async function close(
       },
     ),
   )
-  await takeNoteAway(database, key)
+
+  if (!toOpen) {
+    await takeNoteAway(database, key)
+  }
+}
+
+/**
+ * For how long after its session went a stretch may still be opened: longer
+ * than a statement waits for a busy log, two minutes in every application.
+ */
+const openingTakes = 10 * 60 * 1000
+
+/** Whether each of these sessions has begun a stretch in the tenant, closed or not. */
+async function allOpened(
+  database: Database,
+  tenantId: TenantId,
+  sessions: readonly { readonly id: string }[],
+): Promise<boolean> {
+  const ids = [...new Set(sessions.map((session) => session.id))]
+  const opened = await database.forTenant({ tenantId }, (tx) =>
+    tx
+      .selectDistinct({ id: tenantSessions.sessionId })
+      .from(tenantSessions)
+      .where(and(eq(tenantSessions.tenantId, tenantId), inArray(tenantSessions.sessionId, ids))),
+  )
+
+  return opened.length === ids.length
+}
+
+/**
+ * Closes the stretch a session has just opened in a tenant although it was gone
+ * by then, as the note of what took it out says, and says whether there was one.
+ */
+export async function closeAsNoted(
+  database: Database,
+  sessionId: string,
+  tenantId: TenantId,
+): Promise<boolean> {
+  const notes = (await notesOf<Closing>(database, closingNotes)).filter(
+    ({ value }) =>
+      value.startedBefore === undefined &&
+      value.sessions.some((session) => session.id === sessionId && session.tenantId === tenantId),
+  )
+
+  for (const { key, value } of notes) {
+    await closeNoted(database, { key, closing: value })
+  }
+
+  return notes.length > 0
 }
 
 /**

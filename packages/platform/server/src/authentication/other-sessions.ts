@@ -54,6 +54,8 @@ export async function endOtherSessions(
  * were any. What was signed in after `gone` stays. The session that took the
  * factor away stayed as well, and goes where a later one asks again: nothing on
  * it says that it was the one.
+ *
+ * The person waits until `until`, which whoever asked first has begun already.
  */
 export async function endSessionsFromBefore(
   database: Database,
@@ -61,8 +63,8 @@ export async function endSessionsFromBefore(
   gone: Date,
   keep: string,
   reason: string,
+  until = longEnough(),
 ): Promise<boolean> {
-  const until = longEnough()
   const staying = or(theSession(keep), gt(authSessions.createdAt, gone))
   const ended = await database.forInstance(async (tx) => {
     // Before it looks: of two at once the second finds nothing left, and does

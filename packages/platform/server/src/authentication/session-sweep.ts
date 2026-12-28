@@ -6,6 +6,7 @@ import { everyTenant } from '../database/every-tenant.js'
 import { holdTenantWrites } from '../database/write-order.js'
 import { authSessions, memberships, tenantSessions } from '../schema.js'
 import {
+  closeAsNoted,
   finishClosings,
   goneSession,
   type NotedClosing,
@@ -235,7 +236,8 @@ export function firstOf(removed: readonly { readonly at: Date | string }[]): Dat
  * blocked and not past the last day. And only for a session that still lives:
  * a revocation that takes it out while the stretch is being opened found
  * nothing to close, so the stretch is looked at again once it is written and
- * closed here when its session is gone. No lock on the session row, which the
+ * closed here when its session is gone, as what took it out noted it
+ * (`closeAsNoted`). No lock on the session row, which the
  * tenant's half of the transaction could not reach, and which a block, holding
  * the membership first, would wait on in the other order.
  */
@@ -301,7 +303,7 @@ export async function carryStretch(
     tx.select({ id: authSessions.id }).from(authSessions).where(eq(authSessions.id, session.id)),
   )
 
-  if (!alive) {
+  if (!alive && !(await closeAsNoted(database, session.id, tenantId))) {
     await endStretchesOf(database, [{ id: session.id, userId: session.userId, tenantId }], {
       reason: 'session.revoke',
     })
