@@ -341,7 +341,10 @@ export async function carryStretch(
 
   if (alive?.tenantId !== tenantId) {
     await endStretchesOf(database, [{ id: session.id, userId: session.userId, tenantId }], {
-      reason: alive ? 'session.switch' : 'session.revoke',
+      // The person moved the session on; who ended one that is gone is not known.
+      ...(alive
+        ? { reason: 'session.switch', actor: session.userId }
+        : { reason: 'session.revoke' }),
       // Not one the session opened itself since, back in this tenant.
       stretch: opened.id,
     })

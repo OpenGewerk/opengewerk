@@ -1858,16 +1858,21 @@ describe('a session that ran out', () => {
 
     await carryStretch(instance.database, carried, true)
 
-    const { rows } = await admin.query<{ open: boolean; reason: string | null }>(
+    const { rows } = await admin.query<{ open: boolean; reason: string | null; by: string | null }>(
       `select t.ended_at is null as open,
               (select a.reason from audit_entries a
                 where a.table_name = 'tenant_sessions' and a.record_id = t.id
-                  and a.field = 'ended_at') as reason
+                  and a.field = 'ended_at') as reason,
+              (select a.user_id from audit_entries a
+                where a.table_name = 'tenant_sessions' and a.record_id = t.id
+                  and a.field = 'ended_at') as by
          from tenant_sessions t where t.session_id = $1`,
       [copy],
     )
 
-    expect(rows, moved).toEqual([{ open: reason === null, reason }])
+    expect(rows, moved).toEqual([
+      { open: reason === null, reason, by: reason === null ? null : userId },
+    ])
   })
 
   it('does not keep a block from going through while it waits for the log (#1424)', async () => {
