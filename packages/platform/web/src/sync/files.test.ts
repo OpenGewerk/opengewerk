@@ -63,6 +63,13 @@ async function attach(client: SyncClient, sha256: string, sizeBytes: number) {
   })
 }
 
+/** What the device noted of a file, for each person; null where it noted nothing. */
+async function notedFor(store: LocalStore, sha256: string): Promise<unknown> {
+  const noted = await store.readMeta(`sent:${sha256}`)
+
+  return noted === null ? null : JSON.parse(String(noted))
+}
+
 beforeEach(() => {
   server = new TestServer()
 })
@@ -1068,6 +1075,35 @@ describe('a file made on the device', () => {
       expect(uploads()).toBe(1)
     })
 
+    it('goes once more when somebody picks it anew while the refusal is on its way', async () => {
+      const clock = vi.spyOn(Date, 'now').mockReturnValue(start0)
+      const client = await start()
+      const upload = server.upload.bind(server)
+      let asked = 0
+
+      await client.keepFile(photo, 'image/jpeg')
+      server.upload = async (...sent) => {
+        asked += 1
+
+        if (asked === 1) {
+          clock.mockReturnValue(start0 + 1000)
+          await client.keepFile(photo, 'image/jpeg')
+
+          throw new RequestRefused(422, 'In der Datei steckt ein Virus.', {})
+        }
+
+        await upload(...sent)
+      }
+      await client.synchronise()
+      await client.synchronise()
+
+      expect(asked).toBe(2)
+      expect(uploads()).toBe(1)
+
+      await client.synchronise()
+      expect(asked).toBe(2)
+    })
+
     /**
      * A round with a file and its record made just now, stopped between the
      * look for files sent long ago and the push, where `then` happens.
@@ -1185,8 +1221,53 @@ describe('a file made on the device', () => {
 
       await store.keepFile(file, true)
       await store.fileSent(sha256)
-      expect(await store.readMeta(`sent:${sha256}`)).toBeTypeOf('number')
+      expect(await notedFor(store, sha256)).toEqual({ '': expect.any(Number) as number })
       store.close()
+    })
+
+    it('keeps apart for each account what became of the same file', async () => {
+      const name = `files${String((counter += 1))}`
+      const sha256 = hashOf(photo)
+      const file = { sha256, bytes: photo, mediaType: 'image/jpeg' }
+      const refusedFor = async (person: string) => {
+        const store = await openLocalStore(name, person)
+
+        await store.keepFile(file, true)
+        await store.queue({
+          id: person as Operation['id'],
+          deviceId: 'phone',
+          entity: 'parcels',
+          recordId: `parcel-${person}`,
+          kind: 'create',
+          baseVersion: null,
+          recordedAt: new Date(start0),
+          patches: [{ field: 'sha256', from: null, to: sha256 }],
+        })
+
+        const [listed] = await store.waitingFiles()
+
+        await store.fileRefused(sha256, listed?.since ?? 0)
+        store.close()
+      }
+
+      await refusedFor('anna')
+      await refusedFor('bert')
+
+      // Refused for both: what came for Bert does not have Anna's sent again.
+      const back = await openLocalStore(name, 'anna')
+
+      expect(await back.sendAgain([sha256], Date.now() + day)).toBe(0)
+
+      // Picked anew by her, it goes for her, and stays refused for Bert.
+      await back.keepFile(file, true)
+      expect((await back.waitingFiles()).map((each) => each.sha256)).toEqual([sha256])
+      await back.fileSent(sha256)
+      back.close()
+
+      const berts = await openLocalStore(name, 'bert')
+
+      expect(await berts.sendAgain([sha256], Date.now() + day)).toBe(0)
+      berts.close()
     })
 
     it('takes the time it was sent along when another account takes the store over or leaves', async () => {
@@ -1213,7 +1294,7 @@ describe('a file made on the device', () => {
       // A tab of the account signed in since, which `leave` asks for by name.
       const carlas = await openLocalStore(name, 'carla')
 
-      expect(await carlas.readMeta(`sent:${sha256}`)).toBeTypeOf('number')
+      expect(await notedFor(carlas, sha256)).toEqual({ bert: expect.any(Number) as number })
       expect(await carlas.leave('bert', 'carla')).toBe(true)
       expect(await carlas.readMeta(`sent:${sha256}`)).toBeNull()
       carlas.close()
@@ -1262,8 +1343,8 @@ describe('a file made on the device', () => {
 
       expect(await carlas.leave('anna', 'carla')).toBe(true)
       expect(await carlas.readFile(sha256)).not.toBeNull()
-      // With when it was sent, by Anna's session.
-      expect(await carlas.readMeta(`sent:${sha256}`)).toBeTypeOf('number')
+      // What was noted for Anna went with her.
+      expect(await carlas.readMeta(`sent:${sha256}`)).toBeNull()
       expect(await carlas.leave('bert', 'carla')).toBe(true)
       expect(await carlas.readFile(sha256)).toBeNull()
       expect(await carlas.readMeta(`sent:${sha256}`)).toBeNull()
@@ -2165,6 +2246,64 @@ describe('a photo and its record that waited for nobody', () => {
     await expect(adopting).rejects.toThrow('not read')
 
     expect(arrived).toEqual(['Older', 'Newer'])
+    expect(client.status().pending).toBe(0)
+  })
+
+  it('keeps the next part of a push behind an older change taken on during the first (opengewerk#1388)', async () => {
+    const tenant = `files${String((counter += 1))}`
+    const before = await openLocalStore(tenant)
+
+    await before.queue({
+      deviceId: 'phone',
+      id: '01a1c10c-0000-7000-8000-000000000021' as OperationId,
+      entity: 'notes',
+      recordId: '01a1c10c-0000-7000-8000-0000000000d1',
+      kind: 'create',
+      baseVersion: null,
+      recordedAt: new Date('2026-10-12T08:14:00Z'),
+      patches: [{ field: 'title', from: null, to: 'Older' }],
+    })
+    before.close()
+
+    const client = await SyncClient.start({
+      store: await openLocalStore(tenant, 'anna'),
+      transport: server,
+      writer: server,
+      rules,
+      deviceId: 'phone',
+      entities: ['notes', 'parcels'],
+      onSignedOut: () => {},
+    })
+
+    server.offline = true
+
+    for (let note = 0; note < mostTransmittedOperations; note += 1) {
+      await client.create('notes', { title: `Note ${String(note)}` })
+    }
+
+    await client.create('notes', { title: 'Newer' })
+    await client.synchronise()
+    server.offline = false
+
+    const push = server.push.bind(server)
+    let adopting: Promise<void> | undefined
+
+    server.push = async (deviceId, operations) => {
+      if (adopting === undefined) {
+        adopting = client.adoptUnowned()
+        await vi.waitFor(() => {
+          expect(client.status().pending).toBe(mostTransmittedOperations + 2)
+        })
+      }
+
+      return push(deviceId, operations)
+    }
+    await client.synchronise()
+    await adopting
+
+    const titles = server.operations().map((each) => each.patches[0]?.to)
+
+    expect(titles.slice(mostTransmittedOperations)).toEqual(['Older', 'Newer'])
     expect(client.status().pending).toBe(0)
   })
 

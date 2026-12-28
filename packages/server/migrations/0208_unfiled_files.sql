@@ -12,9 +12,14 @@
 --   application moves it on, that column and no other, and the owner of the
 --   tables reads the table to ask for the latest, whoever it was.
 --
--- What was left behind before this goes with the first run, a file of a
--- device that waits with an unsent record for longer than thirty days among
--- it; the device sends such a file again before the record.
+-- The version before this wrote that time once and left it when a person
+-- stored the same bytes again. So nobody can say how old an upload really is,
+-- and for every one that is there the thirty days begin here. What nobody was
+-- written down for, a document the server printed, goes with the first run
+-- where nothing names it.
+ALTER TABLE "file_uploads" NO FORCE ROW LEVEL SECURITY;--> statement-breakpoint
+UPDATE "file_uploads" SET "updated_at" = now();--> statement-breakpoint
+ALTER TABLE "file_uploads" FORCE ROW LEVEL SECURITY;--> statement-breakpoint
 CREATE POLICY "readable_by_the_owner" ON "file_uploads" AS PERMISSIVE FOR SELECT TO current_user USING (true);--> statement-breakpoint
 GRANT UPDATE ("updated_at") ON "file_uploads" TO "opengewerk_app";--> statement-breakpoint
 CREATE FUNCTION "unfiled_files"(p_stored_before timestamp with time zone, p_after text, p_most integer) RETURNS SETOF text

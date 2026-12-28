@@ -1655,6 +1655,17 @@ export class SyncClient {
         return null
       }
 
+      // Taken on meanwhile (`adoptUnowned`), an older change stands ahead of
+      // what is left and goes ahead of it, with the next round (`queuedOf`).
+      const going = new Set(part.map((each) => each.id))
+      const last = this.outbox.findLastIndex((each) => going.has(each.id))
+
+      if (this.outbox.slice(0, Math.max(last, 0)).some((each) => !looked.has(each.id))) {
+        this.wanted = true
+
+        return null
+      }
+
       // As it stands by now: the answer to a part before may have moved a
       // deletion on (opengewerk#1397).
       const now = new Map(this.outbox.map((operation) => [operation.id, operation]))
@@ -2290,7 +2301,7 @@ export class SyncClient {
       // A refusal is no sending: noted as one, the server would seem to have
       // the file, and since when (opengewerk#1388).
       await (refusedForGood
-        ? this.store.fileRefused(file.sha256)
+        ? this.store.fileRefused(file.sha256, file.since)
         : this.store.fileSent(file.sha256, sentAt))
       this.notCheckedFiles.delete(file.sha256)
     }

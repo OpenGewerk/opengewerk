@@ -696,10 +696,12 @@ wird ab dem letzten Hochladen, gleich von wem. Eine Datei, die ein Datensatz nen
 bleibt. Ist ihr Datensatz weg, geht sie mit dem nächsten Lauf, wenn das letzte
 Hochladen 30 Tage her ist, zum Beispiel ein ersetztes Logo, das in keinem Beleg
 steht. Ein Gerät, das länger offline war, schickt eine Datei nach 20 Tagen von
-selbst noch einmal, bevor es den Datensatz dazu überträgt. Der erste Lauf nach dem
-Update nimmt auch, was sich bis dahin angesammelt hat. Er kommt eine Stunde nach dem
-Start. War ein Gerät seit über 30 Tagen nicht am Netz, sollte es deshalb vor dem Update
-einmal abgleichen, denn erst die neue Fassung schickt eine Datei noch einmal.
+selbst noch einmal, bevor es den Datensatz dazu überträgt.
+
+Für alles, was vor dem Update hochgeladen wurde, beginnen die 30 Tage mit dem Update,
+denn die alte Fassung hat das letzte Hochladen nicht festgehalten. Was sich angesammelt
+hat, geht also erst danach. Jedes Gerät sollte in dieser Zeit einmal abgleichen, denn
+erst die neue Fassung schickt eine Datei noch einmal.
 Ein Tab, der beim Update offen war, arbeitet bis zum Neuladen mit der alten
 Fassung. Meldet sich darin jemand mit einem anderen Konto an, nimmt er eine schon
 hochgeladene Datei vom Gerät, auch wenn ihr Datensatz noch auf die Übertragung

@@ -1,6 +1,7 @@
 -- Back to how 0207 left things: a file that was stored and never filed stays,
 -- and who stored a file is written once. What the runs took out stays out;
--- nothing named it.
+-- nothing named it. The time of the uploads stays as well: the version before
+-- does not ask for it.
 --
 -- Run as the superuser, like every rollback.
 DROP FUNCTION IF EXISTS "take_unfiled_files"(uuid, text[]);--> statement-breakpoint
