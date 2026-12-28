@@ -325,7 +325,9 @@ async function closeTaken(
   // All of them together, a tenant whose log is busy is waited for once.
   await endStretchesOf(database, sessions, { now })
 
-  // A round's together, not a transaction for every account.
+  // A round's together, not a transaction for every account. None of them waits
+  // for a stretch still to be opened, as in `closings.ts`: that happens right
+  // after the session is written, and this one has run out hours later.
   for (let from = 0; from < notes.length; from += sweepBatch) {
     await takeNotesAway(
       database,

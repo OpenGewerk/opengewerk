@@ -3844,12 +3844,13 @@ describe('work that cannot be closed when its session ends', () => {
   // A statement waits for a log that is held for minutes, and there is a note
   // for each account.
   it.each([
-    ['once, where its log is held', '57014', 1],
-    ['for each of them, where it refuses at once', '23514', 2],
+    ['once, where its log is held', '57014', 'session.end', 1],
+    ['once, where not even its stretches can be read', '57014', undefined, 1],
+    ['for each of them, where it refuses at once', '23514', 'session.end', 2],
   ])(
     'asks a tenant with two notes %s, and goes on with the others (#1403)',
-    async (_, code, times) => {
-      const name = `merken-belegt-${code}`
+    async (_, code, refused, times) => {
+      const name = `merken-belegt-${code}-${refused === undefined ? 'lesen' : 'schreiben'}`
       const here = [`${name}-eins@example.de`, `${name}-zwei@example.de`]
       const elsewhere = `${name}-dort@example.de`
       const signedOut: string[] = []
@@ -3886,11 +3887,11 @@ describe('work that cannot be closed when its session ends', () => {
 
       await whileClosingFails(
         ({ reason, tenantId }) => {
-          const northCloses = reason === 'session.end' && tenantId === north.id
+          const fails = reason === refused && tenantId === north.id
 
-          asked += northCloses ? 1 : 0
+          asked += fails ? 1 : 0
 
-          return northCloses
+          return fails
         },
         () => expect(finishClosings(instance.database)).rejects.toThrow(),
         Object.assign(new Error('not closed'), { code }),

@@ -152,13 +152,13 @@ async function close(
 
         const here = sessions.filter((session) => session.tenantId === tenantId)
 
-        // Before they are closed: one that opens in between is closed here, and
-        // after it nobody could tell it from one that was there all along.
-        if (await mayStillOpen(database, tenantId, here, now)) {
-          toOpen = true
-        }
-
         try {
+          // Before they are closed: one that opens in between is closed here,
+          // and after it nobody could tell it from one that was there all along.
+          if (await mayStillOpen(database, tenantId, here, now)) {
+            toOpen = true
+          }
+
           await endStretchesOf(
             database,
             here.filter((session) => !ranOut(session)),
