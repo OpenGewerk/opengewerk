@@ -1,6 +1,7 @@
 import type { RoleKey } from '@opengewerk/domain'
+import { holdAnswer, isLocked } from '@opengewerk/platform-web/testing'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
 import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -323,6 +324,33 @@ describe('deletions from before that are not finished (#1171)', () => {
     })
     // Done is no warning.
     expect((await screen.findByText('3 Mails geschwärzt.')).getAttribute('role')).toBeNull()
+  })
+
+  it('is held while what is left by now is on its way (#1365)', async () => {
+    signedInAs('owner')
+    overview(true, [], [], [], due, unfinished)
+    serverSays('POST', '/privacy/unfinished-erasures/confirmed', { emptied: 1, records: 0 })
+    render(inQueries(<PrivacyScreen />))
+
+    const user = userEvent.setup()
+    const blackOut = () => screen.getByRole('button', { name: 'Reste schwärzen' })
+
+    await user.click(await screen.findByRole('button', { name: 'Reste schwärzen' }))
+
+    const question = await screen.findByRole('alertdialog')
+    // Something else is left by the time it is read.
+    const read = holdAnswer('GET', '/privacy')
+
+    await user.click(within(question).getByRole('button', { name: 'Jetzt schwärzen' }))
+    expect(await screen.findByText('1 Mail geschwärzt.')).toBeTruthy()
+    await waitFor(() => {
+      expect(screen.queryByRole('alertdialog')).toBeNull()
+    })
+    expect(isLocked(blackOut())).toBe(true)
+    act(read)
+    await waitFor(() => {
+      expect(isLocked(blackOut())).toBe(false)
+    })
   })
 
   it('is held where nobody knows what is left by now, until that is read (#1365)', async () => {

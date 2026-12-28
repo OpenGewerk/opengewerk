@@ -658,7 +658,7 @@ describe('one entry that is read anew (#1365)', () => {
     const saved = since
 
     // Somebody else saved a moment before, and that is what is read here.
-    since = { ...saved, name: 'West' }
+    since = { ...saved, name: 'West', updatedAt: '2026-10-01T09:59:00.000Z' }
     await act(() => queries.invalidateQueries())
     since = saved
     refusedWith = 503
