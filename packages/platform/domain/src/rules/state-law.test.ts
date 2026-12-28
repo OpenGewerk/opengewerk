@@ -358,6 +358,8 @@ describe('the law of the states that ships with the foundation (ADR 0018)', () =
     expect(natural?.note).toMatch(/von Hand .*Rauchmelder .*Prüfsachverständiger/)
     expect(byExpert).toMatchObject({ inspector: 'certified_expert' })
     expect(byExpert?.note).toMatch(/natürliche .*Rauchmelder/)
+    // Not only machines, so not by the name of its kind.
+    expect(byExpert?.name).toBe('Maschinelle und automatisch ausgelöste Rauchabzugsanlagen')
   })
 
   it('answers the Rhineland-Palatinate law of 2026 from 1 March 2026 and the old one until then', () => {

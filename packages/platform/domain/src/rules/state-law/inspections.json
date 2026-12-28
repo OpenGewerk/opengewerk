@@ -1417,6 +1417,7 @@
         },
         {
           "kind": "smoke_extraction",
+          "name": "Maschinelle und automatisch ausgelöste Rauchabzugsanlagen",
           "intervalMonths": 36,
           "inspector": "certified_expert",
           "note": "auch natürliche Rauchabzugsanlagen, die ein Rauchmelder oder eine andere automatische Steuerung auslöst"
