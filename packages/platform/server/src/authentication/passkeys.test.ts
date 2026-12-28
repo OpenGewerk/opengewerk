@@ -2568,11 +2568,8 @@ describe('taking a second factor away', () => {
     const code = await currentCode((begun.body as { totpURI: string }).totpURI)
 
     // The account has the app and the new session is written, the app itself
-    // is not confirmed yet: held up before the first tenant hears of it, since
-    // whoever writes there holds its log, which a reset needs as well. The
-    // request waits five seconds for that at the most, so what it reads next is
-    // held up too, and only what takes the app back goes through.
-    const forTenant = instance.database.forTenant.bind(instance.database)
+    // is not confirmed yet: held up at what the request reads next, before it
+    // comes to the logs, for which it waits no longer than a person may.
     const forInstance = instance.database.forInstance.bind(instance.database)
     const taker = new AsyncLocalStorage<true>()
     let reached = false
@@ -2580,22 +2577,19 @@ describe('taking a second factor away', () => {
     const released = new Promise<void>((resolve) => {
       release = resolve
     })
-    const holding = vi.spyOn(instance.database, 'forTenant').mockImplementation((async (
-      identity: Parameters<Database['forTenant']>[0],
-      work: Parameters<Database['forTenant']>[1],
-    ) => {
-      if (identity.reason === 'second-factor.app') {
-        reached = true
-        await released
-      }
-
-      return forTenant(identity, work)
-    }) as unknown as Database['forTenant'])
     const reading = vi.spyOn(instance.database, 'forInstance').mockImplementation((async (
       ...asked: Parameters<Database['forInstance']>
     ) => {
-      if (reached && taker.getStore() !== true) {
-        await released
+      if (taker.getStore() !== true && !reached) {
+        const { rowCount } = await admin.query(
+          'select 1 from auth_sessions where user_id = $1 and second_factor',
+          [userId],
+        )
+
+        if (rowCount === 1) {
+          reached = true
+          await released
+        }
       }
 
       return forInstance(...asked)
@@ -2618,7 +2612,6 @@ describe('taking a second factor away', () => {
       expect((answer.body as { code?: string }).code).toBe('SESSION_REVOKED')
     } finally {
       release()
-      holding.mockRestore()
       reading.mockRestore()
     }
 

@@ -3,6 +3,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import { newId } from '../database/identifier.js'
 import { authenticationPath } from './authentication.js'
+import { hashToken } from './invitation.js'
 import type { ResetRequester } from './notices.js'
 import { waitingAfterReset, waitsAfterReset } from './password-resets.js'
 import {
@@ -513,6 +514,7 @@ describe('an open link to a new password (#1415)', () => {
 
     for (const { row, identifier } of rows) {
       expect(row).not.toContain(token)
+      expect(identifier).toBe(`reset-password-hash:${hashToken(token)}`)
 
       // What follows a colon, and the whole of it.
       for (const found of [identifier, ...identifier.split(':')]) {
