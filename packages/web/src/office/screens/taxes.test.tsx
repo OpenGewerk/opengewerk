@@ -693,6 +693,26 @@ describe('a statement on its way to the server', () => {
   })
 
   it('counts from the day it is stated on, not from the one the page was opened on', async () => {
+    itIs('2027-03-10')
+    signedInAs('owner')
+    serverSays('GET', '/settings/parameters', [claimed])
+    serverSays('POST', '/settings/parameters', {})
+    render(inQueries(<TaxScreen />))
+
+    const button = await screen.findByRole('button', { name: 'Erklärung zurücknehmen' })
+
+    // Right after midnight, before the page has noticed by itself.
+    itIs('2027-03-11')
+    await userEvent.setup().click(button)
+    await waitFor(() => {
+      expect(calls.find(({ method }) => method === 'POST')?.body).toMatchObject({
+        from: '2027-03-11',
+        value: 0,
+      })
+    })
+  })
+
+  it('names the day it would count from, also once that is the next one', async () => {
     const clocks: (() => void)[] = []
     const { setInterval: started } = globalThis
 
@@ -706,11 +726,9 @@ describe('a statement on its way to the server', () => {
     itIs('2027-03-10')
     signedInAs('owner')
     serverSays('GET', '/settings/parameters', [claimed])
-    serverSays('POST', '/settings/parameters', {})
     render(inQueries(<TaxScreen />))
 
-    const button = await screen.findByRole('button', { name: 'Erklärung zurücknehmen' })
-
+    await screen.findByRole('button', { name: 'Erklärung zurücknehmen' })
     expect(screen.getByText(/ab dem 10\.03\.2027 gilt dann wieder die Pflicht/)).toBeTruthy()
     itIs('2027-03-11')
     act(() => {
@@ -719,13 +737,6 @@ describe('a statement on its way to the server', () => {
       })
     })
     expect(screen.getByText(/ab dem 11\.03\.2027 gilt dann wieder die Pflicht/)).toBeTruthy()
-    await userEvent.setup().click(button)
-    await waitFor(() => {
-      expect(calls.find(({ method }) => method === 'POST')?.body).toMatchObject({
-        from: '2027-03-11',
-        value: 0,
-      })
-    })
   })
 })
 

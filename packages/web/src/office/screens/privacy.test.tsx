@@ -519,6 +519,10 @@ describe('deleting by itself', () => {
       expect([reads('/privacy'), reads('/privacy/documents')]).toEqual([2, 2])
       expect(screen.getAllByRole('button', { name: 'Einschalten' }).some(locked)).toBe(false)
     })
+    await user.click(screen.getAllByRole('button', { name: 'Einschalten' })[0] as HTMLElement)
+    await waitFor(() => {
+      expect(calls.filter((call) => call.method === 'PUT')).toHaveLength(2)
+    })
   })
 
   it('stays where the overview could not be read anew, held until it is', async () => {
