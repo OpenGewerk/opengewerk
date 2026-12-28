@@ -11,7 +11,7 @@ import {
 import { Button, Choice, Field, Panel } from '@opengewerk/platform-web'
 import { date, euros, parseEuros, today } from '@opengewerk/platform-web/format'
 import { AsRead, SettingsPage, SettingsState, SettingsText } from '@opengewerk/platform-web/office'
-import { readAnew } from '@opengewerk/platform-web/session'
+import { readAnew, useSaidOf } from '@opengewerk/platform-web/session'
 import { RequestRefused } from '@opengewerk/platform-web/sync'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Check } from 'lucide-react'
@@ -103,8 +103,6 @@ function KindSection({
   const nightFrom = ownFrom ?? standingFrom
   const nightUntil = ownUntil ?? standingUntil
   const [trouble, setTrouble] = useState<string | null>(null)
-  // The day it applies from, as it was sent: the next change begins later.
-  const [saved, setSaved] = useState<IsoDate | null>(null)
   const [working, setWorking] = useState(false)
 
   const relevant = periods.filter(
@@ -112,6 +110,13 @@ function KindSection({
       period.key === key(kind, 'flat') ||
       period.key === key(kind, 'percent') ||
       (night && period.key.startsWith('emergency.night_')),
+  )
+  // The day it applies from, as it was sent: the next change begins later. Said of
+  // what stands here, and not beside what somebody else has set since.
+  const [saved, say, settled] = useSaidOf<IsoDate>(
+    JSON.stringify(
+      [flat, percent, ...(night ? [fromPeriod, untilPeriod] : [])].map((period) => period?.id),
+    ),
   )
   const standing =
     standingMode === 'percent' && percent
@@ -122,7 +127,7 @@ function KindSection({
 
   async function save() {
     setTrouble(null)
-    setSaved(null)
+    say(null)
 
     const amount =
       typed.trim() === ''
@@ -161,24 +166,25 @@ function KindSection({
 
     setWorking(true)
 
-    try {
-      const setting = (sent: TenantParameterKey, value: number) =>
-        overSeen(relevant, { key: sent, from, value, note: null })
+    const setting = (sent: TenantParameterKey, value: number) =>
+      overSeen(relevant, { key: sent, from, value, note: null })
+    // All of it or nothing: one way kept without the other gone would charge both.
+    const settings = [
+      setting(key(kind, mode), amount),
+      setting(key(kind, mode === 'flat' ? 'percent' : 'flat'), 0),
+      ...(startsAt !== null && endsAt !== null
+        ? [
+            setting('emergency.night_from_minute', startsAt),
+            setting('emergency.night_until_minute', endsAt),
+          ]
+        : []),
+    ]
 
-      // All of it or nothing: one way kept without the other gone would charge both.
-      await setParametersTogether([
-        setting(key(kind, mode), amount),
-        setting(key(kind, mode === 'flat' ? 'percent' : 'flat'), 0),
-        ...(startsAt !== null && endsAt !== null
-          ? [
-              setting('emergency.night_from_minute', startsAt),
-              setting('emergency.night_until_minute', endsAt),
-            ]
-          : []),
-      ])
+    try {
+      await setParametersTogether(settings)
 
       kept = true
-      setSaved(from)
+      say(from, 'change')
     } catch (error) {
       setTrouble(saidWhy(error, 'Der Zuschlag ließ sich nicht speichern.'))
     } finally {
@@ -191,6 +197,16 @@ function KindSection({
         setOwn(null)
         setOwnFrom(null)
         setOwnUntil(null)
+
+        const read = queries.getQueryData<readonly ParameterPeriod[]>(['parameters']) ?? periods
+
+        settled(
+          settings.every(({ key: sent, value }) => {
+            const now = latestPeriod(read.filter((period) => period.key === sent))
+
+            return now === null ? value === 0 : now.value === value && now.validFrom === from
+          }),
+        )
       }
 
       setWorking(false)
@@ -225,7 +241,7 @@ function KindSection({
                 },
               ]}
               onChange={(value) => {
-                setSaved(null)
+                say(null)
                 setOwn({ mode: value, typed: '' })
               }}
             />
@@ -238,7 +254,7 @@ function KindSection({
                   hint="Leer heißt kein Zuschlag."
                   readOnly={working}
                   onChange={(event) => {
-                    setSaved(null)
+                    say(null)
                     setOwn({ mode, typed: event.target.value })
                   }}
                 />
@@ -251,7 +267,7 @@ function KindSection({
                       value={nightFrom}
                       readOnly={working}
                       onChange={(event) => {
-                        setSaved(null)
+                        say(null)
                         setOwnFrom(event.target.value)
                       }}
                     />
@@ -262,7 +278,7 @@ function KindSection({
                       value={nightUntil}
                       readOnly={working}
                       onChange={(event) => {
-                        setSaved(null)
+                        say(null)
                         setOwnUntil(event.target.value)
                       }}
                     />

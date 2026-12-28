@@ -194,6 +194,23 @@ describe('a draft over a record that is read again', () => {
     expect(form.saved()).toBe(false)
   })
 
+  it('keeps what was set back during a save that failed, also where nothing is read until later', () => {
+    const form = opened(before)
+
+    form.type({ name: 'Süd' })
+    form.readAgain(before, true)
+    form.type({ name: 'Nord' })
+    // Saved all the same, and the answer was lost.
+    form.readAgain(before)
+    form.readAgain({ name: 'Süd', sponsor: 'Land' })
+    expect(form.draft()).toEqual({ name: 'Nord', sponsor: 'Land' })
+
+    // Gone through once, it is like any other field.
+    form.readAgain(before)
+    form.readAgain({ name: 'West', sponsor: 'Bund' })
+    expect(form.draft().name).toBe('West')
+  })
+
   it('follows again what was set back only after a save had failed', () => {
     const form = opened(before)
 

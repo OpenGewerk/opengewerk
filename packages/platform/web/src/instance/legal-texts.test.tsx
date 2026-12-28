@@ -190,7 +190,11 @@ describe('the legal texts of the instance', () => {
     expect(
       await within(await panelOf('Datenschutzhinweise')).findByText('Gespeichert.'),
     ).toBeTruthy()
-    answered[0]?.({ imprint, privacy })
+    // Read just as the other was saved: its moment, and the words from before.
+    answered[0]?.({
+      imprint,
+      privacy: { ...privacy, changedAt: '2026-10-14T08:00:00.000Z' },
+    })
     expect(await within(await panelOf('Impressum')).findByText('Gespeichert.')).toBeTruthy()
     expect(fieldOf('Datenschutzhinweise').value).toBe('Alt neu')
   })

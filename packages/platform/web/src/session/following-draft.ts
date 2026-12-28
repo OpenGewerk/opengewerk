@@ -35,6 +35,8 @@ interface Followed<Draft> {
   readonly sent: Draft | null
   /** Something else was read since. It is gone through after the save. */
   readonly waited: boolean
+  /** Set back during a save that failed: not to be told from untouched, and typed all the same. */
+  readonly back: readonly (keyof Draft)[]
 }
 
 /**
@@ -80,8 +82,9 @@ export function useFollowingDraft<Draft extends object>(
     own: false,
     sent: null,
     waited: false,
+    back: [],
   }))
-  const { draft, base, own, sent, waited } = state
+  const { draft, base, own, sent, waited, back } = state
   const moved = text(state.read) !== text(stands)
 
   if (sending) {
@@ -95,6 +98,7 @@ export function useFollowingDraft<Draft extends object>(
         stands,
         (field) =>
           text(draft[field]) === text(base[field]) &&
+          !back.includes(field) &&
           (sent === null || text(draft[field]) === text(sent[field])),
       ),
       read: stands,
@@ -102,9 +106,20 @@ export function useFollowingDraft<Draft extends object>(
       own: own && text(base) === text(stands),
       sent: null,
       waited: false,
+      back: [],
     })
   } else if (sent !== null) {
-    setState({ ...state, sent: null })
+    setState({
+      ...state,
+      sent: null,
+      back: [
+        ...back,
+        ...(Object.keys({ ...draft, ...sent }) as (keyof Draft)[]).filter(
+          (field) =>
+            text(draft[field]) === text(base[field]) && text(draft[field]) !== text(sent[field]),
+        ),
+      ],
+    })
   }
 
   return [
@@ -130,6 +145,7 @@ export function useFollowingDraft<Draft extends object>(
         base: saved,
         own: true,
         sent: null,
+        back: [],
       }))
 
       return () => {

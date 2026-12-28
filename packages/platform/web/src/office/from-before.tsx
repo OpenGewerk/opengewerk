@@ -58,6 +58,15 @@ function wayTo(field: HTMLElement): () => HTMLElement | null {
   }
 }
 
+/** The notice that locks a field, where a page has several: the last one above it. */
+function noticeOver(field: HTMLElement): Element | null {
+  return (
+    [...document.querySelectorAll('[data-locks]')].findLast(
+      (each) => (each.compareDocumentPosition(field) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0,
+    ) ?? null
+  )
+}
+
 /**
  * Puts the focus back where it was, as soon as that takes one again: a form
  * that saves stays locked a moment longer than the notice stands. Not once
@@ -189,7 +198,11 @@ export function FromBefore({
 
       back.current = field === null ? null : wayTo(field)
 
-      if (field !== null && isLocked(field)) {
+      if (
+        field !== null &&
+        isLocked(field) &&
+        (noticeOver(field) ?? notice.current) === notice.current
+      ) {
         notice.current?.focus()
         waits.current = true
       }
@@ -209,6 +222,7 @@ export function FromBefore({
     <div
       ref={notice}
       role="status"
+      data-locks={locked ? '' : undefined}
       tabIndex={-1}
       className="sticky top-[calc(var(--sticky-top)+8px)] z-10"
     >

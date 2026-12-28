@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider, useMutation, useQuery } from '@tanstack/react-query'
-import { act, render, screen, waitFor } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
 import { useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -279,6 +279,34 @@ describe('the focus of a form that is held after it saved', () => {
       expect(screen.queryByText(sentence)).toBeNull()
     })
     expect(document.activeElement).toBe(field())
+  })
+
+  it('waits in the notice above its own form, where that of another one failed as well', async () => {
+    asInABrowser()
+    render(
+      <QueryClientProvider client={queries}>
+        <section aria-label="oben">
+          <Page />
+        </section>
+        <section aria-label="unten">
+          <Page />
+        </section>
+      </QueryClientProvider>,
+    )
+
+    const parts = ['oben', 'unten'].map((name) => screen.getByRole('region', { name }))
+
+    await screen.findAllByLabelText('Wert')
+
+    for (const part of parts) {
+      answer = () => Promise.resolve('eins')
+      await again()
+      await userEvent.setup().click(within(part).getByLabelText('Wert'))
+      answer = failing
+      await again()
+      await within(part).findByText(sentence)
+      expect(document.activeElement).toBe(within(part).getByRole('status'))
+    }
   })
 
   it('goes to the same field of a form that was drawn anew with what was read', async () => {

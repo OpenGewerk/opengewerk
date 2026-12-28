@@ -1,6 +1,6 @@
 import type { RoleKey } from '@opengewerk/domain'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -86,6 +86,20 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+/** What the weekend costs from a day on, as it is read from now on. */
+function stands(id: string, validFrom: string, value: number) {
+  answers.set('/settings/parameters', [
+    {
+      id,
+      key: 'emergency.weekend_flat_cents',
+      validFrom,
+      validUntil: null,
+      value,
+      note: null,
+    },
+  ])
+}
+
 describe('the settings of the surcharges (#293)', () => {
   it('show what applies and save a percentage, the flat amount set to nothing from the same day', async () => {
     mount('owner')
@@ -119,10 +133,54 @@ describe('the settings of the surcharges (#293)', () => {
     await userEvent.type(within(weekend).getByLabelText('Betrag in €'), '60')
     // The next morning, with nothing touched in between.
     vi.setSystemTime(new Date('2026-12-23T10:00:00Z'))
+    stands('mine', '2026-12-23', 6_000)
     await userEvent.click(within(weekend).getByRole('button', { name: 'Speichern' }))
 
     expect(await within(weekend).findByText('Gespeichert, gilt ab dem 23.12.2026.')).toBeTruthy()
     expect((await sent()).map(({ from }) => from)).toEqual(['2026-12-23', '2026-12-23'])
+  })
+
+  it.each([
+    ['before it is read anew', true],
+    ['later on', false],
+  ])('are not called saved beside what somebody else has set %s (#1365)', async (_, atOnce) => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-22T10:00:00Z') })
+    mount('owner')
+
+    const weekend = (await screen.findByRole('heading', { name: 'Wochenende' })).closest(
+      'section',
+    ) as HTMLElement
+    const amount = () => within(weekend).getByLabelText<HTMLInputElement>('Betrag in €')
+    const word = () => within(weekend).queryByText(/^Gespeichert/)
+    const theirs = () => {
+      stands('theirs', '2026-12-23', 7_000)
+    }
+
+    await userEvent.type(amount(), '60')
+
+    if (atOnce) {
+      theirs()
+    } else {
+      stands('mine', '2026-12-22', 6_000)
+    }
+
+    await userEvent.click(within(weekend).getByRole('button', { name: 'Speichern' }))
+
+    if (!atOnce) {
+      await vi.waitFor(() => {
+        expect([amount().value, amount().readOnly]).toEqual(['60,00', false])
+      })
+      expect(word()).not.toBeNull()
+      theirs()
+      act(() => {
+        window.dispatchEvent(new Event('visibilitychange'))
+      })
+    }
+
+    await vi.waitFor(() => {
+      expect([amount().value, amount().readOnly]).toEqual(['70,00', false])
+    })
+    expect(word()).toBeNull()
   })
 
   it('save the night with its hours', async () => {
