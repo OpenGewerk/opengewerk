@@ -65,7 +65,7 @@ import {
 import { renewSession, sessionLifetimes } from './session-lifetime.js'
 import { carryStretch, firstOf } from './session-sweep.js'
 import { clearCodesAtSignIn, reserveCodeAtSignIn } from './sign-in-codes.js'
-import { waitAtMost } from './wait-at-most.js'
+import { longEnough, waitAtMost } from './wait-at-most.js'
 
 export { sessionLifetimes } from './session-lifetime.js'
 
@@ -663,6 +663,7 @@ export function createAuthentication({
             // cookie came back on one of those routes, which then refuses: it
             // ran out, and nothing the route would do happened (`closeNoted`).
             const reason = endingReasons[context?.path ?? '']
+            const until = longEnough()
             const closing = await database.forInstance(async (tx) => {
               const [gone] = await tx
                 .delete(authSessions)
@@ -681,7 +682,7 @@ export function createAuthentication({
                 : null
             }, session.userId)
 
-            await waitAtMost(closeNoted(database, closing))
+            await waitAtMost(closeNoted(database, closing), until)
           },
         },
       },
@@ -1449,6 +1450,7 @@ async function endSessionsWithoutSecondFactor(
   keep: string,
   appSetUp: boolean,
 ): Promise<void> {
+  const until = longEnough()
   const closing = await database.forInstance(async (tx) => {
     if (!appSetUp) {
       await holdAccount(tx, userId)
@@ -1494,5 +1496,5 @@ async function endSessionsWithoutSecondFactor(
     return noteClosingOfRevoked(tx, userId, revoked, 'second-factor.app')
   }, userId)
 
-  await waitAtMost(closeNoted(database, closing))
+  await waitAtMost(closeNoted(database, closing), until)
 }

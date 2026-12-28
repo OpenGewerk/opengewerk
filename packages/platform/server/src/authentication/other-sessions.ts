@@ -5,7 +5,7 @@ import { authSessions } from '../schema.js'
 import { closeNoted, noteClosingOfRevoked } from './closings.js'
 import { revokeCredentials, theSession } from './credentials.js'
 import { holdAccount } from './hold-account.js'
-import { waitAtMost } from './wait-at-most.js'
+import { longEnough, waitAtMost } from './wait-at-most.js'
 
 /**
  * Ends every session of an account apart from the one named, as a new
@@ -33,6 +33,7 @@ export async function endOtherSessions(
   keep: string,
   reason: string,
 ): Promise<void> {
+  const until = longEnough()
   const closing = await database.forInstance(
     async (tx) =>
       noteClosingOfRevoked(
@@ -44,7 +45,7 @@ export async function endOtherSessions(
     userId,
   )
 
-  await waitAtMost(closeNoted(database, closing))
+  await waitAtMost(closeNoted(database, closing), until)
 }
 
 /**
@@ -61,6 +62,7 @@ export async function endSessionsFromBefore(
   keep: string,
   reason: string,
 ): Promise<boolean> {
+  const until = longEnough()
   const staying = or(theSession(keep), gt(authSessions.createdAt, gone))
   const ended = await database.forInstance(async (tx) => {
     // Before it looks: of two at once the second finds nothing left, and does
@@ -87,7 +89,7 @@ export async function endSessionsFromBefore(
     return false
   }
 
-  await waitAtMost(closeNoted(database, ended.closing))
+  await waitAtMost(closeNoted(database, ended.closing), until)
 
   return true
 }

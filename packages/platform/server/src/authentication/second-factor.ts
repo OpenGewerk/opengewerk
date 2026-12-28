@@ -150,9 +150,12 @@ export async function removeSecondFactor(
      * How long the answer waits for the stretches: a person does so for seconds,
      * a command that ends with its answer until they are closed.
      */
-    readonly wait?: (closing: Promise<void>) => Promise<void>
+    readonly wait?: (closing: Promise<void>, until: Date) => Promise<void>
   } = {},
 ): Promise<ResetAccount | null> {
+  // For the stretches at the end. The logs below have a time of their own, from
+  // when the account is held.
+  const answered = longEnough()
   const revoked = await database
     .forInstanceAndTenant(
       reasons.reset,
@@ -233,7 +236,7 @@ export async function removeSecondFactor(
   }
 
   // Done is done from here on, however busy the logs are.
-  await wait(closeNoted(database, revoked.closing))
+  await wait(closeNoted(database, revoked.closing), answered)
 
   return revoked.account
 }
