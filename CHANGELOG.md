@@ -891,7 +891,8 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   gelöscht hat. Das Büro darf Leads löschen, schwärzen darf nur, wer den Betrieb führt; deshalb geschieht es nicht von
   selbst. Auch früher von Hand gelöschte Leads stehen dort.
 - Offene Links zu einem neuen Passwort speichert OpenGewerk jetzt so wie Einladungen und die Links zum Kalender
-  (#1415). Links, die beim Update offen sind, gelten bis zum Ende ihrer Stunde weiter. Warum: Alle Links, die per Mail
+  (#1415). Links, die beim Update offen sind, gelten bis zum Ende ihrer Stunde weiter. Ein Link geht außerdem nur noch
+  hinaus, wenn das Konto beim Versand die Adresse hat, für die er angefordert wurde. Warum: Alle Links, die per Mail
   kommen, sollen gleich behandelt werden.
 - Ein Passkey, der genau in dem Moment angelegt wird, in dem jemand den zweiten Faktor des Kontos zurücksetzt oder das
   Passwort ersetzt, bleibt nicht mehr stehen (#1399, GHSA-3q6p-mr5w-c76h). Die Anfrage kam noch mit der alten
