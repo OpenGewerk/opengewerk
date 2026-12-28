@@ -97,7 +97,7 @@ export const fileUploads = pgTable(
     // For the function that asks when a file was stored last, whoever did it
     // (`take_unfiled_files`, opengewerk#1388). It names nobody.
     readableByTheOwner(),
-    // The thirty days run from it: nobody shortens or stretches them.
+    // The thirty days run from it, and only from the moment it is written.
     timedByTheDatabase(table.updatedAt),
     uniqueIndex('file_uploads_once').on(table.tenantId, table.sha256, table.userId),
     // Who stored a file goes with the file (#658): a row of `files` goes only

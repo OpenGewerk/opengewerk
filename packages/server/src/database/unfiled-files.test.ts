@@ -400,6 +400,25 @@ describe('a file nobody filed (#1388)', () => {
   })
 })
 
+describe('the run over rows and bytes', () => {
+  it('goes through the bytes after the rows failed, and says what failed in both', async () => {
+    // Whatever is asked of this database fails, and so does the store.
+    const broken = new Proxy({} as Database, {
+      get: () => () => Promise.reject(new Error('the rows')),
+    })
+    const store = { sweep: () => Promise.reject(new Error('the bytes')) } as unknown as FileStore
+    const failed = await sweepFiles(broken, store).then(
+      () => null,
+      (error: unknown) => error,
+    )
+
+    expect((failed as AggregateError).errors.map(String)).toEqual([
+      'Error: the rows',
+      'Error: the bytes',
+    ])
+  })
+})
+
 describe('the columns that name a file', () => {
   it('each hold it by a key that refuses its deletion, who stored it aside', async () => {
     const { rows } = await admin.query<{ name: string; refuses: boolean }>(

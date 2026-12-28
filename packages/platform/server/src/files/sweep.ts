@@ -1,5 +1,6 @@
 import { sql } from 'drizzle-orm'
 
+import { eachInTurn } from '../authentication/each-in-turn.js'
 import type { Database } from '../database/database.js'
 import { type RepeatingJob, startRepeating } from '../start/repeat.js'
 import type { FileStorage } from './store.js'
@@ -53,14 +54,11 @@ export async function sweepFileStore(
  * One pass over the files of an instance: the rows nothing names any more
  * (opengewerk#1388) and after them the bytes nobody holds, so that a file goes
  * with its row and not a day later. The bytes are looked through also when the
- * rows failed: what lost its row before does not wait for it.
+ * rows failed: what lost its row before does not wait for it. Where both fail,
+ * both are said.
  */
 export async function sweepFiles(database: Database, store: FileStorage): Promise<void> {
-  try {
-    await takeUnfiledFiles(database)
-  } finally {
-    await sweepFileStore(database, store)
-  }
+  await eachInTurn([() => takeUnfiledFiles(database), () => sweepFileStore(database, store)])
 }
 
 /**
