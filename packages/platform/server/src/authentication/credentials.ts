@@ -13,7 +13,7 @@ import {
   authVerifications,
 } from '../schema.js'
 import { closeNoted, goneSession, noteClosingOf, noteClosingOfRevoked } from './closings.js'
-import { waitAtMost } from './wait-at-most.js'
+import { longEnough, waitAtMost } from './wait-at-most.js'
 
 /**
  * The count of an account's credentials, against a session written after
@@ -122,6 +122,7 @@ export async function writePassword(
   hash: string,
   asking: unknown,
 ): Promise<number | null> {
+  const until = longEnough()
   const revoked = await database.forInstance(async (tx) => {
     // Not `for update`, since no key of the account changes: that one would
     // also wait for whoever only points at the account. Somebody choosing a
@@ -184,7 +185,7 @@ export async function writePassword(
     return null
   }
 
-  await waitAtMost(closeNoted(database, revoked.closing))
+  await waitAtMost(closeNoted(database, revoked.closing), until)
 
   return revoked.generation
 }
@@ -402,6 +403,7 @@ export async function hasConfirmedApp(database: Database, userId: string): Promi
  * tenant ends with it (opengewerk#1029).
  */
 export async function endRevokedSession(database: Database, sessionId: string): Promise<boolean> {
+  const until = longEnough()
   const ended = await database.forInstance(async (tx) => {
     const [gone] = await tx
       .delete(authSessions)
@@ -420,7 +422,7 @@ export async function endRevokedSession(database: Database, sessionId: string): 
       : null
   })
 
-  await waitAtMost(closeNoted(database, ended?.closing ?? null))
+  await waitAtMost(closeNoted(database, ended?.closing ?? null), until)
 
   return ended !== null
 }
