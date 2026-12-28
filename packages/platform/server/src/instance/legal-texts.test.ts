@@ -1,6 +1,6 @@
 import type { InstanceLegalTextsView, TenantId } from '@opengewerk/platform-domain'
 import type { Pool } from 'pg'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import {
   type ProbeFoundation,
@@ -12,6 +12,7 @@ import {
   probeVisitors,
 } from '../authentication/probe-application.js'
 import { addStaffMember } from '../authentication/staff.js'
+import { readInstanceLegalTexts, saveLegalTexts } from './legal-texts.js'
 
 /**
  * The legal texts of the instance (opengewerk-haustechnik#129), end to end
@@ -211,5 +212,36 @@ describe('a change of the legal texts', () => {
     expect(Date.parse(view.imprint.changedAt ?? '')).toBeLessThanOrEqual(
       Date.parse(view.privacy.changedAt ?? ''),
     )
+  })
+
+  it('never puts its moment beside the words from before it', async () => {
+    const { rows } = await admin.query<{ id: string }>(
+      'select id from auth_users where email = $1',
+      [lea.email],
+    )
+    const userId = rows[0]?.id ?? ''
+    const before = await forTheirScreen()
+    const { database } = instance
+    const reading = database.forInstance.bind(database)
+
+    // Changed right after the first thing the reading asks for.
+    const asked = vi.spyOn(database, 'forInstance').mockImplementationOnce(async (...asking) => {
+      const found = await reading(...asking)
+
+      await saveLegalTexts(database, userId, { privacy: 'Inzwischen geändert.' })
+
+      return found
+    })
+
+    try {
+      expect(await readInstanceLegalTexts(database, userId)).toEqual(before)
+    } finally {
+      asked.mockRestore()
+    }
+
+    const after = await forTheirScreen()
+
+    expect(after.privacy.text).toBe('Inzwischen geändert.')
+    expect(after.privacy.changedAt).not.toBe(before.privacy.changedAt)
   })
 })

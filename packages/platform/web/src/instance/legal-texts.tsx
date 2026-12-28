@@ -63,9 +63,9 @@ export function InstanceLegalTextsScreen() {
 /**
  * Each text as it was changed last. An answer carries both: the other one may
  * be newer in it, set by somebody else, or older, where the answer to a save
- * of that one came first. Of two of the same moment the answer counts for the
- * text it saved, and what stood there for the other one: the answer may name the
- * moment of that one's save beside the words from before it.
+ * of that one came first. The moment is told to the millisecond: of two of the
+ * same one the answer counts for the text it saved, and what stood there for the
+ * other one.
  */
 function newerOf(
   stood: InstanceLegalTextsView,
