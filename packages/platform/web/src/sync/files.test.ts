@@ -986,6 +986,82 @@ describe('a file made on the device', () => {
       expect(server.log.lastIndexOf(`upload ${old.sha256.slice(0, 8)}`)).toBeLessThan(parcel)
     })
 
+    it('goes up again when the tab slept for days between two parts of the push', async () => {
+      const clock = vi.spyOn(Date, 'now').mockReturnValue(start0)
+      const client = await start()
+      const { sha256, sizeBytes } = await client.keepFile(photo, 'image/jpeg')
+
+      await client.synchronise()
+      expect(uploads()).toBe(1)
+
+      // Named a day before it would go up again, behind a first part full of notes.
+      clock.mockReturnValue(start0 + (fileSentAgainAfterDays - 1) * day)
+      server.offline = true
+
+      for (let note = 0; note < mostTransmittedOperations; note += 1) {
+        await client.create('notes', { title: `Note ${String(note)}` })
+      }
+
+      await attach(client, sha256, sizeBytes)
+      server.offline = false
+
+      const push = server.push.bind(server)
+      let slept = false
+
+      server.push = async (deviceId, operations) => {
+        const receipts = await push(deviceId, operations)
+
+        if (!slept) {
+          slept = true
+          clock.mockReturnValue(start0 + (unfiledFileDays + 1) * day)
+        }
+
+        return receipts
+      }
+      await client.synchronise()
+
+      expect(uploads()).toBe(2)
+      expect(server.log.lastIndexOf(`upload ${sha256.slice(0, 8)}`)).toBeLessThan(
+        server.log.findIndex((entry) => entry.includes('parcels')),
+      )
+      expect(client.status().pending).toBe(0)
+      // The first part went once: what the server answered is not sent again.
+      expect(server.operations()).toHaveLength(mostTransmittedOperations + 2)
+    })
+
+    it('counts a refusal as no sending, and sends the file once somebody picks it anew', async () => {
+      const clock = vi.spyOn(Date, 'now').mockReturnValue(start0)
+      const store = await openLocalStore(`files${String((counter += 1))}`)
+      const client = await SyncClient.start({
+        store,
+        transport: server,
+        writer: server,
+        rules,
+        deviceId: 'phone',
+        entities: ['notes', 'parcels'],
+        onSignedOut: () => {},
+      })
+
+      server.refuseUploads = new RequestRefused(413, 'Die Datei ist größer als 25 MB.', {})
+
+      const { sha256, sizeBytes } = await client.keepFile(photo, 'image/jpeg')
+
+      await client.synchronise()
+      server.refuseUploads = null
+
+      // Not sent, however long ago the refusal was.
+      clock.mockReturnValue(start0 + (fileSentAgainAfterDays + 1) * day)
+      expect(await store.sendAgain([sha256], Date.now())).toBe(0)
+      await attach(client, sha256, sizeBytes)
+      await client.synchronise()
+      expect(uploads()).toBe(0)
+      expect(client.status().pending).toBe(0)
+
+      await client.keepFile(photo, 'image/jpeg')
+      await client.synchronise()
+      expect(uploads()).toBe(1)
+    })
+
     /**
      * A round with a file and its record made just now, stopped between the
      * look for files sent long ago and the push, where `then` happens.

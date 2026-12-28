@@ -260,6 +260,12 @@ export interface LocalStore {
    */
   fileSent(sha256: string, sentAt?: number): Promise<void>
   /**
+   * Off the list of uploads as well, for a file the server refused for good:
+   * noted as refused and not as sent, since the server does not have it from
+   * this. It is not sent again until somebody picks it anew (`keepFile`).
+   */
+  fileRefused(sha256: string): Promise<void>
+  /**
    * Of the named files, those this device sent before the time given, back on
    * the list of uploads (opengewerk#1388): the server lets go of a file nothing
    * names after a while. One it does not know the time of, from a build before
@@ -634,6 +640,7 @@ function sendableBy(row: unknown, owner: string | undefined): boolean {
  */
 const sentKey = (sha256: string) => `sent:${sha256}`
 const fromTheServer = 'server'
+const refusedForGood = 'refused'
 
 /** A row of the list of uploads. */
 interface UploadRow {
@@ -1163,6 +1170,56 @@ export async function openLocalStore(
     }
 
     transaction.objectStore(metaStore).put({ key: ownerKey, value: person } satisfies MetaRow)
+    await finished(transaction)
+  }
+
+  /**
+   * Takes a file off the list of uploads for this person, and notes what
+   * became of it: when it was sent, or that the server refused it for good.
+   */
+  async function offTheList(sha256: string, noted: number | typeof refusedForGood): Promise<void> {
+    const transaction = transact([fileStore, uploadStore, metaStore], 'readwrite')
+    const here = transaction.objectStore(fileStore).count(sha256)
+    const meta = transaction.objectStore(metaStore)
+    const holder = meta.get(ownerKey) as IDBRequest<MetaRow | undefined>
+    const before = meta.get(sentKey(sha256)) as IDBRequest<MetaRow | undefined>
+
+    // From the callback, as in `dropFile`: after an `await` the transaction
+    // may have committed already. The last of the three, so the other two
+    // have their answers.
+    before.onsuccess = () => {
+      // The answer may come once somebody else has taken the store over in
+      // another tab. What they noted of the same file says it is theirs to
+      // read (`leave`) and stays; this person sends it once more some day.
+      const theirs =
+        before.result?.owner !== undefined &&
+        before.result.owner !== owner &&
+        before.result.owner === holder.result?.value
+
+      if (here.result > 0 && !theirs) {
+        meta.put({
+          key: sentKey(sha256),
+          value: noted,
+          ...(owner === undefined ? {} : { owner }),
+        } satisfies MetaRow)
+      }
+    }
+
+    // Sent for this person: somebody else who has the same file waiting
+    // still sends it, since only who stored a file may name it.
+    const uploads = transaction.objectStore(uploadStore)
+    const listed = uploads.get(sha256) as IDBRequest<UploadRow | undefined>
+
+    listed.onsuccess = () => {
+      const left = listed.result && withoutPerson(listed.result, owner)
+
+      if (left) {
+        uploads.put(left)
+      } else {
+        uploads.delete(sha256)
+      }
+    }
+
     await finished(transaction)
   }
 
@@ -1757,50 +1814,12 @@ export async function openLocalStore(
       return new Set(rows.filter((row) => waitsFor(row, owner)).map((row) => row.sha256))
     },
 
-    async fileSent(sha256, sentAt = Date.now()) {
-      const transaction = transact([fileStore, uploadStore, metaStore], 'readwrite')
-      const here = transaction.objectStore(fileStore).count(sha256)
-      const meta = transaction.objectStore(metaStore)
-      const holder = meta.get(ownerKey) as IDBRequest<MetaRow | undefined>
-      const noted = meta.get(sentKey(sha256)) as IDBRequest<MetaRow | undefined>
+    fileSent(sha256, sentAt = Date.now()) {
+      return offTheList(sha256, sentAt)
+    },
 
-      // From the callback, as in `dropFile`: after an `await` the transaction
-      // may have committed already. The last of the three, so the other two
-      // have their answers.
-      noted.onsuccess = () => {
-        // The answer may come once somebody else has taken the store over in
-        // another tab. What they noted of the same file says it is theirs to
-        // read (`leave`) and stays; this person sends it once more some day.
-        const theirs =
-          noted.result?.owner !== undefined &&
-          noted.result.owner !== owner &&
-          noted.result.owner === holder.result?.value
-
-        if (here.result > 0 && !theirs) {
-          meta.put({
-            key: sentKey(sha256),
-            value: sentAt,
-            ...(owner === undefined ? {} : { owner }),
-          } satisfies MetaRow)
-        }
-      }
-
-      // Sent for this person: somebody else who has the same file waiting
-      // still sends it, since only who stored a file may name it.
-      const uploads = transaction.objectStore(uploadStore)
-      const listed = uploads.get(sha256) as IDBRequest<UploadRow | undefined>
-
-      listed.onsuccess = () => {
-        const left = listed.result && withoutPerson(listed.result, owner)
-
-        if (left) {
-          uploads.put(left)
-        } else {
-          uploads.delete(sha256)
-        }
-      }
-
-      await finished(transaction)
+    fileRefused(sha256) {
+      return offTheList(sha256, refusedForGood)
     },
 
     async sendAgain(hashes, sentBefore) {
@@ -1832,6 +1851,7 @@ export async function openLocalStore(
           if (
             here.result === 0 ||
             sentAt === fromTheServer ||
+            sentAt === refusedForGood ||
             (typeof sentAt === 'number' && sentAt >= sentBefore && sentAt <= now)
           ) {
             return

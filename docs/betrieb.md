@@ -700,6 +700,10 @@ selbst noch einmal, bevor es den Datensatz dazu überträgt. Der erste Lauf nach
 Update nimmt auch, was sich bis dahin angesammelt hat. Er kommt eine Stunde nach dem
 Start. War ein Gerät seit über 30 Tagen nicht am Netz, sollte es deshalb vor dem Update
 einmal abgleichen, denn erst die neue Fassung schickt eine Datei noch einmal.
+Ein Tab, der beim Update offen war, arbeitet bis zum Neuladen mit der alten
+Fassung. Meldet sich darin jemand mit einem anderen Konto an, nimmt er eine schon
+hochgeladene Datei vom Gerät, auch wenn ihr Datensatz noch auf die Übertragung
+wartet. Offene Tabs deshalb nach dem Update einmal neu laden.
 
 **Die Sicherung meldet sich als Superuser an**, nicht als Eigentümer der
 Tabellen. Row-Level Security ist auf jeder Tabelle mit `FORCE` gesetzt und gilt

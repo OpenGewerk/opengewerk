@@ -428,6 +428,13 @@ export const largestTransmission = 1_000_000
 export const mostTransmittedOperations = 1000
 
 /**
+ * For how long a round goes by the age of the files it looked at before it
+ * pushed (opengewerk#1388): a day, well within the ten between sending a file
+ * again (`fileSentAgainAfterDays`) and the server letting go of it.
+ */
+const filesLookedAtFor = 24 * 60 * 60 * 1000
+
+/**
  * The outbox, in the order it is sent, cut into transmissions of at most
  * `largest` characters and `most` operations. Never reordered: a part ends
  * where the next operation would not fit, and an operation that is larger on
@@ -1627,6 +1634,7 @@ export class SyncClient {
     // which it asks for itself, and what somebody lets go of does not go.
     const looked = new Set(this.outbox.map((operation) => operation.id))
     const named = filesNamedIn(this.outbox)
+    const lookedAt = Date.now()
 
     if (named.length > 0) {
       await this.sendOldFilesAgain(named)
@@ -1637,6 +1645,16 @@ export class SyncClient {
     const ready = this.filesWaiting > 0 ? await this.ready(looked) : this.queuedOf(looked)
 
     for (const part of inTransmissions(ready)) {
+      // A tab may be put to sleep for days between two parts, or before the
+      // first. How old the files are was looked at before that, so what is
+      // left goes with the next round, which looks again. Either way round: a
+      // clock turned back says nothing about how long it was.
+      if (named.length > 0 && Math.abs(Date.now() - lookedAt) > filesLookedAtFor) {
+        this.wanted = true
+
+        return null
+      }
+
       // As it stands by now: the answer to a part before may have moved a
       // deletion on (opengewerk#1397).
       const now = new Map(this.outbox.map((operation) => [operation.id, operation]))
@@ -2221,6 +2239,7 @@ export class SyncClient {
 
     for (const file of waiting) {
       const sentAt = Date.now()
+      let refusedForGood = false
 
       try {
         await this.transport.upload(file.sha256, file.bytes, file.mediaType, this.store.owner)
@@ -2264,9 +2283,15 @@ export class SyncClient {
         ) {
           throw error
         }
+
+        refusedForGood = true
       }
 
-      await this.store.fileSent(file.sha256, sentAt)
+      // A refusal is no sending: noted as one, the server would seem to have
+      // the file, and since when (opengewerk#1388).
+      await (refusedForGood
+        ? this.store.fileRefused(file.sha256)
+        : this.store.fileSent(file.sha256, sentAt))
       this.notCheckedFiles.delete(file.sha256)
     }
 

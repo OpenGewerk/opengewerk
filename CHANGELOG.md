@@ -533,8 +533,9 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   Ebenso geht eine Datei, deren Datensatz es nicht mehr gibt, etwa ein ersetztes Logo, das in keinem Beleg steht. Ein
   Gerät, das lange offline war, schickt eine Datei nach 20 Tagen von selbst noch einmal, bevor es den Datensatz dazu
   überträgt. Das kann erst die neue Fassung: Ein Gerät, das seit über 30 Tagen nicht am Netz war, sollte vor dem
-  Update einmal abgleichen. Der erste Lauf nach dem Update räumt auch auf, was sich bis dahin angesammelt hat; das
-  Änderungsprotokoll nennt jede Datei, die geht. Die Migration 0208 bringt zwei Funktionen.
+  Update einmal abgleichen, und Tabs, die beim Update offen sind, sollten danach neu geladen werden. Der erste Lauf
+  nach dem Update räumt auch auf, was sich bis dahin angesammelt hat; das Änderungsprotokoll nennt jede Datei, die
+  geht. Die Migration 0208 bringt zwei Funktionen.
 - Eine Akte bleibt stehen, wenn nach dem eingetragenen letzten Tag noch gearbeitet wurde (#1381). Hatte jemand
   versehentlich einen Tag eingetragen, der Jahre zurückliegt, war die Akte sofort zum Löschen fällig, und mit
   eingeschaltetem automatischen Löschen nahm der nächste Lauf sie mit. Jetzt halten sie Arbeitszeiten und Lohnzeilen aus
