@@ -2274,7 +2274,7 @@ describe('a large delivery', () => {
     ])
   })
 
-  /** A cable with a table for its copper and a list price, at a supplier of its own. */
+  /** A cable with a table for its copper, a list and a purchase price, at a supplier of its own. */
   async function cableWithTable(number: string) {
     const wholesaler = newId()
     const article = newId()
@@ -2306,6 +2306,11 @@ describe('a large delivery', () => {
          values ($1, $2, $3, 900)`,
       [north.id, link, today],
     )
+    await admin.query(
+      `insert into purchase_prices (tenant_id, supplier_article_id, valid_from, unit_price_cents)
+         values ($1, $2, $3, 700)`,
+      [north.id, link, today],
+    )
 
     return { wholesaler: wholesaler as SupplierId, link }
   }
@@ -2323,10 +2328,76 @@ describe('a large delivery', () => {
     ])
     metals.release()
 
-    const { links, listPrices } = await reading
+    const { links, listPrices, purchasePrices } = await reading
 
     expect([...(links.get('ems-2')?.metals.keys() ?? [])]).toEqual(['copper'])
     expect(listPrices.get(link)?.cents).toBe(900)
+    expect(purchasePrices.get(link)?.cents).toBe(700)
+  })
+
+  it('writes no price to an article that somebody gives another number meanwhile (#1372)', async () => {
+    const article = (
+      await send(
+        'post',
+        '/articles',
+        { number: 'ems-4', designation: 'Mantelleitung', unit: 'metre' },
+        201,
+      )
+    ).id
+    const link = (
+      await send(
+        'post',
+        `/articles/${article}/suppliers`,
+        { supplierId: hansa, supplierNumber: '7700001' },
+        201,
+      )
+    ).id
+    const prices = await preview([
+      { name: 'DATPREIS.001', bytes: cp850([header('011026'), 'P;A;7700001;1;99500;0;;;;;;']) },
+    ])
+
+    expect(prices.summary).toMatchObject({ articles: 1, updated: 1 })
+    await admin.query(
+      `insert into list_prices (tenant_id, supplier_article_id, valid_from, unit_price_cents)
+         values ($1, $2, $3, 900)`,
+      [north.id, link, prices.validFrom],
+    )
+
+    const editing = await admin.connect()
+
+    try {
+      // Not committed yet when the takeover reads the link, which has its old
+      // number for it, and has to wait for what comes of it before it writes.
+      // Without the change log, at which the start of the takeover would wait.
+      await editing.query('begin')
+      await editing.query('set local session_replication_role = replica')
+      await editing.query(
+        `update supplier_articles set supplier_number = '7700002' where id = $1`,
+        [link],
+      )
+
+      const taking = takeOver(prices.id)
+
+      await waitingFor(admin, editing, taking)
+      await editing.query('commit')
+
+      expect(await taking).toMatchObject({
+        status: 'failed',
+        problem:
+          'Während der Übernahme ist die Nummer 7700001 bei diesem Lieferanten geändert oder ' +
+          'entfernt worden. Übernommen wurde nichts; wird der Import neu eingelesen, gilt der neue Stand.',
+      })
+    } finally {
+      await editing.query('rollback').catch(() => undefined)
+      editing.release()
+    }
+
+    expect(
+      await count(
+        'select unit_price_cents as count from list_prices where supplier_article_id = $1',
+        [link],
+      ),
+    ).toBe(900)
   })
 
   it('sees a metal that somebody turns from a table into a base and a weight meanwhile (#1372)', async () => {

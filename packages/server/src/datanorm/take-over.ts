@@ -26,7 +26,7 @@ import {
   supplierArticles,
 } from '../database/schema/index.js'
 import { articlesOnDevices } from '../database/device-scope.js'
-import type { ImportPlan } from './plan.js'
+import { type Holdings, type ImportPlan, ImportRefused } from './plan.js'
 
 /**
  * Writes a plan (#297), inside the transaction that names the import in
@@ -87,6 +87,52 @@ export function rowsOf(plan: ImportPlan): number {
     plan.purchasePrices.length +
     plan.sellingPrices.length
   )
+}
+
+/**
+ * Holds the links a plan writes to until the takeover commits, and refuses it
+ * where one of them no longer has the number the files name (#1372). The plan
+ * knows them by that number and writes by their ids: a price for a number
+ * would otherwise go to a link that somebody gave another one after it was
+ * read, and take the place of the price of that day.
+ */
+export async function holdLinks(
+  tx: TenantTransaction,
+  plan: ImportPlan,
+  holdings: Holdings,
+): Promise<void> {
+  const links = new Set([
+    ...plan.removedLinks,
+    ...[...plan.discountGroups, ...plan.metals].map((row) => row.linkId),
+    ...[...plan.listPrices, ...plan.purchasePrices].map((price) => price.ownerId),
+  ])
+  const articlesPriced = new Set(plan.sellingPrices.map((price) => price.ownerId))
+  const touched = [...holdings.links.values()].filter(
+    (link) => links.has(link.id) || articlesPriced.has(link.articleId),
+  )
+
+  if (touched.length === 0) {
+    return
+  }
+
+  // Compared here and not in the statement: it waits for a change under way
+  // and then returns the row as changed, which a condition on the number would
+  // have passed over before it waited.
+  const held = await tx.execute(sql`
+    select id, supplier_number from supplier_articles
+     where id = any(${idArray(touched.map((link) => link.id))})
+     order by id
+       for share`)
+  const numbers = new Map(held.rows.map((row) => [row['id'], row['supplier_number']]))
+  const changed = touched.find((link) => numbers.get(link.id) !== link.supplierNumber)
+
+  if (changed) {
+    throw new ImportRefused(
+      `Während der Übernahme ist die Nummer ${changed.supplierNumber} bei diesem Lieferanten ` +
+        'geändert oder entfernt worden. Übernommen wurde nichts; wird der Import neu eingelesen, ' +
+        'gilt der neue Stand.',
+    )
+  }
 }
 
 export async function takeOver(

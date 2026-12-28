@@ -607,8 +607,12 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 - Ein großer DATANORM-Import gelingt auch direkt nach einem anderen (#1372). Warum: Die Datenbank hatte die gerade
   geschriebenen Zeilen noch nicht gezählt und ging für jeden Artikel alle Metalle von vorn durch. Schon bei
   20.000 Artikeln endete die Vorschau nach zwei Minuten mit „Die Dateien ließen sich nicht lesen.“, bis die
-  Datenbank von selbst nachgezählt hatte. Jetzt steht sie bei 20.000 Artikeln nach gut zwei Sekunden da, bei 100.000
-  nach gut fünf. Dasselbe gilt für eine Datei nur mit Preisen gleich nach dem ersten großen Katalog.
+  Datenbank von selbst nachgezählt hatte. Jetzt steht sie nach wenigen Sekunden da, bei der letzten Messung nach 3,5
+  mit 20.000 und nach 8,4 mit 100.000 Artikeln. Dasselbe gilt für eine Datei nur mit Preisen gleich nach dem ersten
+  großen Katalog.
+- Ändert jemand die Nummer eines Artikels beim Lieferanten, während ein Import sie gerade übernimmt, bricht der Import
+  mit einem Satz dazu ab und übernimmt nichts (#1372). Warum: Er hätte einen Preis sonst an einen Artikel schreiben
+  können, der diese Nummer nicht mehr hat.
 - Berichte gehören zum Mandanten der Seite, von der sie geöffnet werden (#1350). Wechselte jemand in einem anderen Tab
   den Mandanten und drückte danach auf der noch offenen Seite auf „Als PDF“, kam ohne Hinweis der Bericht aus dem
   anderen. Der Browser lädt einen Link selbst, und dabei fehlte, für welchen Mandanten die Seite steht. Jetzt steht er
