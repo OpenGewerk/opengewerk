@@ -1242,6 +1242,29 @@ describe('a file made on the device', () => {
       store.close()
     })
 
+    it('keeps when another tab sent it over a later refusal, also while it waits for somebody else', async () => {
+      const name = `files${String((counter += 1))}`
+      const sha256 = hashOf(photo)
+      const file = { sha256, bytes: photo, mediaType: 'image/jpeg' }
+      const berts = await openLocalStore(name, 'bert')
+
+      await berts.keepFile(file, true)
+      berts.close()
+
+      const annas = await openLocalStore(name, 'anna')
+
+      await annas.keepFile(file, true)
+
+      const [listed] = await annas.waitingFiles()
+
+      // The row stays for Bert, with the same time.
+      await annas.fileSent(sha256)
+      await annas.fileRefused(sha256, listed?.since ?? 0)
+
+      expect(await notedFor(annas, sha256)).toEqual({ anna: expect.any(Number) as number })
+      annas.close()
+    })
+
     it('keeps apart for each account what became of the same file', async () => {
       const name = `files${String((counter += 1))}`
       const sha256 = hashOf(photo)
