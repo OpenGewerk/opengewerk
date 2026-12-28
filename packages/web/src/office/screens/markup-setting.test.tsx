@@ -167,7 +167,7 @@ describe('the markup on material, as the owner sets it', () => {
     await user.type(field, '27,5')
     await setTo(3500, '2026-09-15')
     expect(await screen.findByText(/seit dem 15\.09\.2026/)).toBeTruthy()
-    expect(field.value).toBe('27,5')
+    expect(screen.getByLabelText<HTMLInputElement>('Aufschlag').value).toBe('27,5')
   })
 
   it('shows what was saved in its own words, and follows it from there', async () => {

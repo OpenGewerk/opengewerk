@@ -20,8 +20,7 @@ import {
   saveMailServer,
 } from '../session/mail.js'
 import { readAnew } from '../session/read-anew.js'
-import { type SaidOf, useSaidOf } from '../session/said-of.js'
-import { useStill } from '../session/still.js'
+import { type SaidOf, useSaidOf, useStill } from '../session/said-of.js'
 import { RequestRefused } from '../sync/transport.js'
 import { AsRead } from './from-before.js'
 import { Saved, SettingsText } from './settings.js'

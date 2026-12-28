@@ -305,6 +305,45 @@ describe('a store', () => {
   })
 })
 
+describe('the place and the minimum of an article (opengewerk#1365)', () => {
+  const address = '/stores/van/articles/a-1042'
+
+  it.each([
+    ['the place', 'Lagerplatz', 'Fach 7', [{ bin: 'Fach 7' }]],
+    ['the minimum', 'Mindestbestand', '20', [{ minimumMilli: 20_000 }]],
+    ['nothing', 'Lagerplatz', 'Fach 1', []],
+  ])('are saved as far as somebody changed them here: %s', async (_, label, typed, puts) => {
+    serverSays('PUT', address, {})
+    render(
+      inQueries(
+        <StoreScreen
+          {...screenProps}
+          mayWrite
+          storeId="van"
+          findArticles={() => Promise.resolve([])}
+        />,
+      ),
+    )
+    await userEvent.click(
+      await screen.findByRole('button', {
+        name: 'Lagerplatz und Mindestbestand von Mantelleitung NYM-J 3 × 1,5 mm² ändern',
+      }),
+    )
+
+    const field = screen.getByLabelText(label)
+
+    await userEvent.clear(field)
+    await userEvent.type(field, typed)
+    await userEvent.click(
+      within(screen.getByRole('dialog')).getByRole('button', { name: 'Speichern' }),
+    )
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).toBeNull()
+    })
+    expect(sent('PUT', address)).toEqual(puts)
+  })
+})
+
 describe('a store that could not be read (opengewerk#1365)', () => {
   it.each([
     [404, 'Diesen Lagerort gibt es nicht oder nicht mehr.'],

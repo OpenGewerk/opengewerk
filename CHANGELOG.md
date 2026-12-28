@@ -581,7 +581,7 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   Änderte jemand den Zuschlag genau in diesem Moment, konnte sie die alte Pauschale mit dem neuen Prozentsatz nennen.
   Ein Förderprogramm oder ein Netzbetreiber lässt sich erst wieder speichern, wenn der neue Stand da ist, denn dabei
   gehen alle Felder hinaus. Wer in einer Akte etwas ändert, auch eine Arbeitszeit oder einen
-  Nachweis, schickt nur noch das Geänderte: Vorher ging alles mit hinaus, was beim Öffnen dastand, auch wenn es
+  Nachweis, oder im Lager Platz und Mindestbestand eines Artikels, schickt nur noch das Geänderte: Vorher ging alles mit hinaus, was beim Öffnen dastand, auch wenn es
   inzwischen jemand berichtigt hatte. Bei den Fristen, den Rechtstexten und den Feldern des Regieberichts übernimmt die
   offene Seite, was jemand anderes gespeichert hat, solange dort niemand tippt. Der Mailserver der Instanz beginnt dann
   mit den neuen Angaben von vorn, wie der des Betriebs.

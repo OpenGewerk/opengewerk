@@ -17,6 +17,23 @@ export function missing(asked: Pick<UseQueryResult, 'data' | 'isError' | 'error'
   return asked.isError && (asked.data === undefined || isRefusedForGood(asked.error))
 }
 
+/**
+ * What of a form is another than when it opened. Only that goes out: the rest
+ * may have been changed by somebody else since, and would be taken back.
+ */
+export function changedSince<Fields extends object>(
+  before: object,
+  fields: Fields,
+): Partial<Fields> | null {
+  const stood = before as Readonly<Record<string, unknown>>
+  const orNone = (value: unknown) => (value === undefined || value === '' ? null : value)
+  const changed = Object.entries(fields).filter(
+    ([field, value]) => orNone(value) !== orNone(stood[field]),
+  )
+
+  return changed.length === 0 ? null : (Object.fromEntries(changed) as Partial<Fields>)
+}
+
 /** Whether a field or a button takes no focus, by itself or with the form around it. */
 function isLocked(element: HTMLElement): boolean {
   return element.closest(':disabled, fieldset[disabled]') !== null

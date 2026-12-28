@@ -48,7 +48,7 @@ import {
   type WorkingTimeRow,
 } from '../session/people.js'
 import { isNotThere } from '../sync/transport.js'
-import { FromBefore, missing } from './from-before.js'
+import { changedSince, FromBefore, missing } from './from-before.js'
 import { Empty, PageHead, RecordColumns, Screen } from './kit.js'
 
 /**
@@ -115,23 +115,6 @@ const personWord: Readonly<Record<PersonStanding, string>> = {
 
 function problemOf(error: unknown): string {
   return error instanceof Error ? error.message : 'Das hat nicht geklappt.'
-}
-
-/**
- * What of a form is another than when it opened. Only that goes out: the rest
- * may have been changed by somebody else since, and would be taken back.
- */
-function changedSince(
-  before: object,
-  fields: Readonly<Record<string, unknown>>,
-): Record<string, unknown> | null {
-  const stood = before as Readonly<Record<string, unknown>>
-  const orNone = (value: unknown) => (value === undefined || value === '' ? null : value)
-  const changed = Object.entries(fields).filter(
-    ([field, value]) => orNone(value) !== orNone(stood[field]),
-  )
-
-  return changed.length === 0 ? null : Object.fromEntries(changed)
 }
 
 /** Minutes as hours the way a form shows them: "8", "7,5", "0". */

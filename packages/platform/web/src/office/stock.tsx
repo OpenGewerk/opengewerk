@@ -25,7 +25,7 @@ import {
   type StoreSummary,
 } from '../session/stock.js'
 import { isNotThere } from '../sync/transport.js'
-import { FromBefore, missing } from './from-before.js'
+import { changedSince, FromBefore, missing } from './from-before.js'
 import { Empty, NoteBox, PageHead, Screen } from './kit.js'
 
 /**
@@ -682,10 +682,15 @@ function BookingDialog(props: BookingDialogProps) {
       }
 
       if (asking.kind === 'keep') {
-        await keepArticle(storeId, article, {
+        const place = {
           bin: bin.trim() === '' ? null : bin.trim(),
           minimumMilli: minimum.trim() === '' ? null : parseQuantity(minimum),
-        })
+        }
+        const changed = asking.row === null ? place : changedSince(asking.row, place)
+
+        if (changed !== null) {
+          await keepArticle(storeId, article, changed)
+        }
       } else if (milli === null) {
         throw new Error('Die Menge ist eine Zahl ab null.')
       } else if (asking.kind === 'transfer') {
