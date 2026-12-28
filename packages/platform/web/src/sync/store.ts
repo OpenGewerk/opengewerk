@@ -268,7 +268,8 @@ export interface LocalStore {
    * noted as refused and not as sent, since the server does not have it from
    * this. It is not sent again until this person picks it anew (`keepFile`).
    * `listedSince` is what `waitingFiles` said with the file: put on the list
-   * anew since then, it stays there and goes once more.
+   * anew since then, it stays there and goes once more, and one that another
+   * tab has taken off meanwhile keeps what was noted there.
    */
   fileRefused(sha256: string, listedSince: number): Promise<void>
   /**
@@ -1225,8 +1226,12 @@ export async function openLocalStore(
       const row = listed.result
 
       // Put on the list anew while this answer was on its way: it goes once
-      // more, and that answer counts.
-      if (listedSince !== undefined && row !== undefined && row.since !== listedSince) {
+      // more, and that answer counts. So does the answer another tab had for
+      // it already, which took it off the list.
+      if (
+        listedSince !== undefined &&
+        (row === undefined || row.since !== listedSince || !waitsFor(row, owner))
+      ) {
         return
       }
 

@@ -234,6 +234,17 @@ describe('the sweep of the file store', () => {
     expect(everything()).toEqual([])
   })
 
+  it('puts nothing back that is damaged, so that the bytes can be stored again', async () => {
+    const sha256 = await oldFile('Beschädigt')
+
+    writeFileSync(`${cutOff(sha256)}.5678.gone`, 'halb')
+    await store.sweep(holding(sha256), before())
+    expect(everything()).toEqual([])
+
+    await store.put(new TextEncoder().encode('Beschädigt'))
+    expect(new TextDecoder().decode(await store.get(sha256))).toBe('Beschädigt')
+  })
+
   it('lets go of what lies aside where the same bytes were stored again', async () => {
     const sha256 = await oldFile('Neu gekommen')
 

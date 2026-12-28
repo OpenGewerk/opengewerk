@@ -238,12 +238,20 @@ export class FileStore implements FileStorage {
    * back, however old it is: moved aside it cannot be read, and only the next
    * look at who holds it says whether it may go. As new as a put, since a row
    * for it may just be on its way; nobody's, it goes with a later sweep. Where
-   * the same bytes were stored again meanwhile, what lies aside goes.
+   * the same bytes were stored again meanwhile, what lies aside goes. So does
+   * one that is damaged: a put that comes at this moment would lose its good
+   * bytes to it, and every later one would find the name taken.
    */
   private async putBack(aside: string, name: string): Promise<void> {
     const [sha256 = ''] = name.split('.')
 
     if (!sha256Pattern.test(sha256) || (await exists(this.pathOf(sha256)))) {
+      await rm(aside, { force: true })
+
+      return
+    }
+
+    if (hashOf(await readFile(aside)) !== sha256) {
       await rm(aside, { force: true })
 
       return
