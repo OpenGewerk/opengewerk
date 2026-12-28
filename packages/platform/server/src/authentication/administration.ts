@@ -655,6 +655,7 @@ export async function correctAccount(
     reason: identity.reason ?? '',
     name: after.name,
     tenants: [identity.tenantId],
+    addressWaits: pending !== null,
   })
 
   return { ...now, pending }
@@ -790,6 +791,7 @@ export async function writeName(
     reason,
     name,
     tenants,
+    addressWaits,
   }: {
     readonly userId: string
     readonly actor: string
@@ -797,6 +799,8 @@ export async function writeName(
     readonly name: string
     /** Left out by the account itself: nobody else sees from outside where it works. */
     readonly tenants?: readonly TenantId[]
+    /** Whether a new address was asked for with it, whose mail is on its way. */
+    readonly addressWaits: boolean
   },
 ): Promise<CorrectedAccount> {
   return database
@@ -846,7 +850,11 @@ export async function writeName(
       },
       actor,
     )
-    .catch(sayBusy)
+    .catch((error: unknown) =>
+      addressWaits
+        ? sayBusy(error, 'Die neue Adresse wartet auf ihre Bestätigung, der Name ist noch der alte')
+        : sayBusy(error),
+    )
 }
 
 /**

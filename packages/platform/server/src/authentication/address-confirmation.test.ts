@@ -20,6 +20,7 @@ import {
   probeOrigin as origin,
   type ProbeVisitors,
   probeVisitors,
+  whileHeld,
 } from './probe-application.js'
 import { addStaffMember } from './staff.js'
 
@@ -358,6 +359,40 @@ describe('a new address of one’s own', () => {
     expect(message(refused)).toBe('Diese E-Mail-Adresse gehört schon zu einem anderen Konto.')
     expect(smtp.received.length).toBe(before)
   })
+
+  it('waits although the name that came with it could not be written, and the answer says both', async () => {
+    const own = await visitors.signIn(bea.email.replace('bea@', 'bea.neu@'))
+    const asLea = await visitors.workIn(lea.email, north)
+
+    await visitors.reconfirm('bea.neu@nord.example.de', own)
+
+    // A log that is busy for longer than an answer waits.
+    await whileHeld(admin, 'insert', 'account_corrections', async () => {
+      const answers = await Promise.all([
+        patch('/auth/account', own, { name: 'Bea Wartet', email: 'bea.dritte@nord.example.de' }),
+        patch(`/staff/${idOf(nina)}/account`, asLea, {
+          name: 'Nina Wartet',
+          email: 'nina.neu@nord.example.de',
+        }),
+      ])
+
+      for (const answer of answers) {
+        expect(answer.status).toBe(503)
+        expect(message(answer)).toContain('wartet auf ihre Bestätigung, der Name ist noch der alte')
+      }
+    })
+
+    const { rows } = await admin.query<{ name: string; email: string }>(
+      `select u.name, a.email from auth_address_confirmations a
+         join auth_users u on u.id = a.user_id order by a.email`,
+    )
+
+    expect(rows).toEqual([
+      { name: bea.name, email: 'bea.dritte@nord.example.de' },
+      { name: nina.name, email: 'nina.neu@nord.example.de' },
+    ])
+    await admin.query('delete from auth_address_confirmations')
+  }, 15_000)
 })
 
 describe('an address corrected by whoever leads a tenant', () => {

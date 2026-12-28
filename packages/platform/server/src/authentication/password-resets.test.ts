@@ -12,6 +12,8 @@ import {
   type ProbeInstance,
   probeInstance,
   probeOrigin as origin,
+  waitingForALock,
+  whileHeld,
 } from './probe-application.js'
 import { addStaffMember, replacePassword } from './staff.js'
 
@@ -336,7 +338,7 @@ describe('an open link to a new password (#1415)', () => {
     ['of today', 'paula@nord.example.de', false],
     ['from before the hash', 'paul@nord.example.de', true],
   ])(
-    '%s works for one of several at the same moment, whose password counts',
+    '%s works for one of two at the same moment, whose password counts',
     async (_, email, before) => {
       const { userId, token } = await askedFor(email)
 
@@ -347,8 +349,34 @@ describe('an open link to a new password (#1415)', () => {
         ])
       }
 
-      const chosen = ['eins', 'zwei', 'drei'].map((each) => `ein-langes-passwort-${each}`)
-      const answers = await Promise.all(chosen.map((each) => reset(token, each)))
+      // Through two servers on one database: better-auth lets one after the
+      // other within a server. Both hold the link and are about to take it.
+      const beside = await probeInstance(foundation.kit.applicationDatabaseUrl(), {
+        secret: 'r'.repeat(64),
+      })
+      const chosen = ['eins', 'zwei'].map((each) => `ein-langes-passwort-${each}`)
+      let answers: { status: number }[] = []
+
+      try {
+        await whileHeld(admin, 'delete', 'auth_verifications', async (release) => {
+          const sent = Promise.all(
+            [instance, beside].map((each, index) =>
+              each
+                .http()
+                .post(`${authenticationPath}/reset-password`)
+                .set('origin', origin)
+                .send({ token, newPassword: chosen[index] }),
+            ),
+          )
+
+          await waitingForALock(admin, 2)
+          await release()
+          answers = await sent
+        })
+      } finally {
+        await beside.close()
+      }
+
       const signedIn = await Promise.all(
         chosen.map((each) =>
           http()
@@ -358,7 +386,7 @@ describe('an open link to a new password (#1415)', () => {
         ),
       )
 
-      expect(answers.map(({ status }) => status).toSorted()).toEqual([200, 400, 400])
+      expect(answers.map(({ status }) => status).toSorted()).toEqual([200, 400])
       expect(signedIn.map(({ status }) => status === 200)).toEqual(
         answers.map(({ status }) => status === 200),
       )
