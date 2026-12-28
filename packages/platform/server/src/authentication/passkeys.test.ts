@@ -1300,10 +1300,11 @@ describe('the passkeys of an account', () => {
 
     it('when another request came first and it looks again', async () => {
       const { id, remove } = await gone('Noch einmal nachgesehen')
-      const reading = await admin.connect()
 
-      try {
-        await whileHeld(admin, 'update', 'member_passkeys', async (release) => {
+      await whileHeld(admin, 'update', 'member_passkeys', async (release) => {
+        const reading = await admin.connect()
+
+        try {
           await reading.query('begin; lock table member_passkeys in access exclusive mode')
 
           const both = Promise.all([remove(), remove()])
@@ -1315,14 +1316,16 @@ describe('the passkeys of an account', () => {
           await reading.query('commit')
           expect(await both).toEqual([{ id }, { id }])
           expect(Date.now() - asked).toBeLessThan(3_000)
-          await release()
-          await vi.waitFor(async () => {
-            expect(await notesLeft()).toBe(0)
-          })
+        } finally {
+          // Before the table is cleared up, which would wait for the lock.
+          reading.release(true)
+        }
+
+        await release()
+        await vi.waitFor(async () => {
+          expect(await notesLeft()).toBe(0)
         })
-      } finally {
-        reading.release(true)
-      }
+      })
     }, 20_000)
   })
 
