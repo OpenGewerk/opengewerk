@@ -722,7 +722,7 @@ keys)
   # comes from the command the README names, through the image the
   # installation has (#155).
   compose --profile backup build backup
-  compose --profile backup run --rm --no-deps -T backup age-keygen > "$temp/key.txt" 2> "$temp/keygen.txt"
+  compose --profile backup run --rm --no-deps -T backup age-keygen -pq > "$temp/key.txt" 2> "$temp/keygen.txt"
   grep -o 'AGE-SECRET-KEY-[A-Z0-9-]*' "$temp/key.txt" > "$temp/identity.txt"
   recipient=$(grep -o 'age1[a-z0-9]*' "$temp/keygen.txt" | head -n 1)
   sed -i "s|^BACKUP_AGE_RECIPIENT=.*|BACKUP_AGE_RECIPIENT=${recipient}|" "$here/.env"

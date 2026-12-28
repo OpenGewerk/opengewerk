@@ -941,11 +941,12 @@ describe('deleting a site (#848)', () => {
     ])
 
     const done = await http()
-      .post('/privacy/unfinished-erasures')
+      .post('/privacy/unfinished-erasures/confirmed')
       .set('x-test-identity', owner)
+      .send({ mails: true, records: true })
       .expect(201)
 
-    expect(done.body).toEqual({ emptied: 5 })
+    expect(done.body).toEqual({ emptied: 5, records: 0 })
     expect(
       (
         await admin.query(

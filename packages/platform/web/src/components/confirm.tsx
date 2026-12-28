@@ -1,7 +1,9 @@
-import { useEffect, useId, useRef } from 'react'
+import { useContext, useEffect, useId, useRef } from 'react'
 import type { ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 
 import { Button } from './button.js'
+import { HeldFormContext } from './held.js'
 
 export interface ConfirmProps {
   /** Whether the question is on screen. */
@@ -39,6 +41,9 @@ export interface ConfirmProps {
  * The way out has the focus when it opens, so Enter on a keyboard does not do
  * the thing by reflex; Escape and a tap beside the card take the way out as
  * well. An `alertdialog`, because it interrupts and wants an answer.
+ *
+ * Open while the form around it is held (`UntilRead`), only the action waits:
+ * the way out stays one.
  */
 export function Confirm({
   open,
@@ -54,6 +59,8 @@ export function Confirm({
   const heading = useId()
   const text = useId()
   const way = useRef<HTMLButtonElement>(null)
+  const form = useContext(HeldFormContext)
+  const beside = form?.beside ?? null
 
   useEffect(() => {
     if (!open) {
@@ -73,13 +80,14 @@ export function Confirm({
     return () => {
       document.removeEventListener('keydown', onKey)
     }
-  }, [open, onCancel])
+    // Drawn anew where its place beside the form is there only now.
+  }, [open, onCancel, beside])
 
   if (!open) {
     return null
   }
 
-  return (
+  const card = (
     <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto p-4">
       <div
         aria-hidden="true"
@@ -103,11 +111,13 @@ export function Confirm({
           <Button ref={way} tone="secondary" disabled={busy} onClick={onCancel}>
             {cancel}
           </Button>
-          <Button tone={tone} disabled={busy} onClick={onConfirm}>
+          <Button tone={tone} disabled={busy || form?.locked === true} onClick={onConfirm}>
             {confirm}
           </Button>
         </div>
       </div>
     </div>
   )
+
+  return beside === null ? card : createPortal(card, beside)
 }

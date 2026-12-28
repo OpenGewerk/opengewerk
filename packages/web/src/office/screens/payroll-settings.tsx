@@ -10,13 +10,14 @@ import {
   type WageTypes,
 } from '@opengewerk/domain'
 import { Button, Field, Panel, SelectField } from '@opengewerk/platform-web'
-import { SettingsPage, SettingsText } from '@opengewerk/platform-web/office'
+import { AsRead, SettingsPage, SettingsText } from '@opengewerk/platform-web/office'
+import { readAnew } from '@opengewerk/platform-web/session'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Check } from 'lucide-react'
 import { type FormEvent, useState } from 'react'
 
 import { useMay } from '../../app/queries.js'
-import { readAnew } from '../../app/read-anew.js'
+import { sentenceOf } from '../../app/sentence-of.js'
 import {
   payrollKey,
   type PayrollSetup,
@@ -25,8 +26,6 @@ import {
   savePayrollSettings,
 } from '../../session/payroll.js'
 import { wagesKey } from '../../session/wages.js'
-import { FromBefore, missing, UntilRead } from '../from-before.js'
-import { sentenceOf } from './received-invoices.js'
 
 /**
  * What the payroll program knows the business and its people by (#348): the
@@ -374,27 +373,22 @@ export function PayrollSettingsScreen() {
         Die Nummern nennt die Steuerkanzlei oder das Lohnbüro. Eine Lohnart braucht nur, was im
         Betrieb vorkommt. Übergeben wird jeder Monat unter „Lohnvorbereitung“.
       </SettingsText>
-      {asked.data === undefined || missing(asked) ? (
-        <SettingsText muted>
-          {asked.isError ? sentenceOf(asked.error) : 'Wird geladen.'}
-        </SettingsText>
-      ) : (
-        <>
-          <FromBefore asked={asked} locked />
-          <UntilRead asked={asked}>
-            <ProgramForm setup={asked.data} />
-            {asked.data.people.length === 0 ? null : (
+      <AsRead asked={asked} otherwise={sentenceOf(asked.error)}>
+        {(setup) => (
+          <>
+            <ProgramForm setup={setup} />
+            {setup.people.length === 0 ? null : (
               <Panel title="Mitarbeiter" roomy>
                 <ul className="m-0 flex list-none flex-col p-0">
-                  {asked.data.people.map((person) => (
+                  {setup.people.map((person) => (
                     <PersonRow key={person.personId} person={person} />
                   ))}
                 </ul>
               </Panel>
             )}
-          </UntilRead>
-        </>
-      )}
+          </>
+        )}
+      </AsRead>
     </SettingsPage>
   )
 }

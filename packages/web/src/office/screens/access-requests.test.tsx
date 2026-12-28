@@ -55,6 +55,7 @@ function signedInAs(...roles: RoleKey[]) {
   serverSays('GET', '/auth/tenants', [aTenantChoice(roles)])
   serverSays('GET', '/privacy', {
     due: [],
+    held: [],
     erasures: [],
     automations: [],
     requests: [],

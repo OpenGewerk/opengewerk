@@ -62,14 +62,18 @@ export function personErasureDueOn(leftOn: IsoDate, today: IsoDate, rules: RuleS
  * sign in has not left in the sense that matters here. And overtime paid out,
  * or put right, that the payroll has not heard of yet (#348): with the file
  * goes the number it would go out under, and no month after it could go out.
+ * And work after the last day entered for them (#1381): the day is most likely
+ * a slip, and the file could not be put right once it is gone.
  */
-export const personHolds = ['access_open', 'payout_waiting'] as const
+export const personHolds = ['access_open', 'payout_waiting', 'worked_after'] as const
 
 export type PersonHold = (typeof personHolds)[number]
 
 const personHoldWords: Readonly<Record<PersonHold, string>> = {
   access_open: 'Ihr Zugang hat keinen letzten Tag, der vorbei ist.',
   payout_waiting: 'Eine Auszahlung von Überstunden ist noch nicht an die Lohnabrechnung übergeben.',
+  worked_after:
+    'Nach dem eingetragenen letzten Tag stehen noch Arbeitszeiten oder Lohnzeilen. Bitte den letzten Tag in der Akte prüfen.',
 }
 
 /** What the office reads about a hold, as the reason a file is not deleted. */

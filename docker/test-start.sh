@@ -139,7 +139,8 @@ export CALLS PATH
 # machine this runs on comes in, a version exported in its shell neither
 # (#1124).
 unset HANG_UNTIL DOCKER_CONTEXT DOCKER_HOST CONTEXT_FAILS CONTEXT_IN_USE DOCKER_SERVER DOCKER_SERVERS DOCKER_ID DOCKER_IDS \
-  WATCHED SETUP_NEEDED TRUSTED_ORIGINS APP_LOCKED OPENGEWERK_VERSION CLUSTER MOVE_FAILS POSTGRES_RUNNING
+  WATCHED SETUP_NEEDED TRUSTED_ORIGINS APP_LOCKED OPENGEWERK_VERSION CLUSTER MOVE_FAILS POSTGRES_RUNNING \
+  BACKUP_AGE_RECIPIENT
 
 check() {
   printf 'check: %s\n' "$1"
@@ -667,6 +668,52 @@ printf '%s' "$out" | grep -q 'Im Browser: https://werkstatt.example.org$' || {
   exit 1
 }
 check 'Adresse im Browser: aus der Umgebung vor der .env, ohne Zeilenende aus Windows'
+
+# A key for the backups from before those made to hold against a quantum
+# computer is named at the start (#1404), a new one and none are not. The
+# environment counts before the .env here too, as for the backup itself.
+older='einen Schlüssel aus einer früheren Fassung'
+backup_key() {
+  sed "s/^BACKUP_AGE_RECIPIENT=.*\$/BACKUP_AGE_RECIPIENT=$1/" "$work/docker/.env" > "$work/docker/.env.key"
+  mv "$work/docker/.env.key" "$work/docker/.env"
+  grep -q "^BACKUP_AGE_RECIPIENT=" "$work/docker/.env"
+}
+starts_with_key() {
+  : > "$CALLS"
+  out=$(env "$@" sh "$work/docker/start.sh" < /dev/null 2>&1)
+  printf '%s' "$out" | grep -q 'Im Browser: '
+}
+names_older_key() {
+  printf '%s' "$out" | grep -qF "$older"
+}
+must_name_older_key() {
+  names_older_key || {
+    printf 'FEHLER: start.sh sagte nichts zu einem Schlüssel aus einer früheren Fassung, %s\n' "$1"
+    printf '%s\n' "$out"
+    exit 1
+  }
+}
+backup_key age1ql3z7hjy54pw3hyww5ayyfg7zqgvc7w3j2elw8zmrj2kg5sfn9aqmcac8p
+starts_with_key A=1
+must_name_older_key 'er steht in der .env'
+starts_with_key BACKUP_AGE_RECIPIENT=age1pq1neu
+if names_older_key; then
+  echo 'FEHLER: start.sh las den Schlüssel aus der .env statt aus der Umgebung'
+  exit 1
+fi
+for key in '"age1pq1neu"' age1tagpq1neu '' '"" # keiner' '${AGE_KEY}'; do
+  backup_key "$key"
+  starts_with_key A=1
+  if names_older_key; then
+    printf 'FEHLER: start.sh nannte einen alten Schlüssel, in der .env steht "%s"\n' "$key"
+    exit 1
+  fi
+done
+starts_with_key BACKUP_AGE_RECIPIENT=age1ql3z7hjy54pw3hyww5ayyfg7zqgvc7w3j2elw8zmrj2kg5sfn9aqmcac8p
+must_name_older_key 'er steht in der Umgebung'
+starts_with_key 'BACKUP_AGE_RECIPIENT=ssh-ed25519 AAAA'
+must_name_older_key 'er ist einer von ssh'
+check 'Schlüssel der Sicherung: ein alter wird genannt, ein neuer und keiner nicht'
 
 # 17. A version older than a service of compose.yaml has no image of it
 # (#1115): the updater came with 0.9.0. The start refuses it before anything

@@ -228,6 +228,41 @@ describe('a setting a business makes', () => {
     }
   })
 
+  it('sets a surcharge of an emergency call in one go, never the one way without the other gone (#1365)', async () => {
+    const together = (settings: unknown) =>
+      http()
+        .post('/settings/parameters/together')
+        .set('x-test-identity', owner())
+        .send({ settings })
+    const kept = async () => {
+      const { body } = await http().get('/settings/parameters').set('x-test-identity', owner())
+
+      return (
+        body as { key: string; validFrom: string; validUntil: string | null; value: number }[]
+      )
+        .filter(({ key }) => key.startsWith('emergency.weekend_'))
+        .map(({ key, validFrom, validUntil, value }) => [key, validFrom, validUntil, value])
+        .toSorted()
+    }
+    const flat = { key: 'emergency.weekend_flat_cents', from: '2036-01-01', value: 4_500 }
+    const percent = { key: 'emergency.weekend_basis_points', from: '2036-02-01', value: 0 }
+
+    await together([flat, percent]).expect(201)
+
+    const both = await kept()
+
+    expect(both).toEqual([
+      [percent.key, percent.from, null, 0],
+      [flat.key, flat.from, null, 4_500],
+    ])
+    // The percentage would do, the flat amount is refused: neither is kept.
+    await together([
+      { ...percent, from: '2036-03-01', value: 5_000 },
+      { ...flat, value: 0 },
+    ]).expect(400)
+    expect(await kept()).toEqual(both)
+  })
+
   it('sets together only what belongs together, and by the owner alone', async () => {
     const extension = { key: 'vat_return.extension', from: '2031-01-01', value: 1 }
     const together = (who: string, settings: unknown) =>
@@ -243,6 +278,7 @@ describe('a setting a business makes', () => {
       [extension, { ...extension, key: 'vat.standard' }],
       [{ key: 'invoice.payment_term_days', from: '2031-01-01', value: 14 }],
       [{ key: 'wage.eves', from: '2031-01-01', value: 1 }, extension],
+      [{ key: 'emergency.night_flat_cents', from: '2031-01-01', value: 1 }, extension],
       [extension, { key: 'wage.eves', from: '2031-01-01', value: 1 }],
       [null],
     ]) {
@@ -292,6 +328,115 @@ describe('a setting a business makes', () => {
         expect(refused.body.message).toBe('Der Beginn muss ein Datum der Form 2026-01-01 sein.')
       }
     }
+  })
+
+  /**
+   * With what the page has shown (#1370): once somebody else has set it, the
+   * change is not a wrong one but a late one, and the page has to tell the two
+   * apart to read the settings anew.
+   */
+  it('is not set over a period the page has not shown, alone and together', async () => {
+    const set = (body: object, path = '/settings/parameters') =>
+      http().post(path).set('x-test-identity', owner()).send(body)
+    const history = async (key: string) =>
+      (
+        await http().get('/settings/parameters').set('x-test-identity', owner()).expect(200)
+      ).body.filter((each: { key: string }) => each.key === key)
+    const term = { key: 'invoice.payment_term_days', value: 14 }
+    const first = await set({ ...term, from: '2033-01-01', over: null }).expect(201)
+    const refused = await set({ ...term, from: '2034-01-01', over: null }).expect(409)
+
+    expect(refused.body.message).toBe(
+      'Für das Zahlungsziel ist inzwischen ein Wert ab 01.01.2033 gespeichert. ' +
+        'Bitte ansehen, was jetzt gilt, und dann noch einmal speichern.',
+    )
+    // Neither an id nor none is none that was shown.
+    for (const over of [7, true, {}, [first.body.id]]) {
+      await set({ ...term, from: '2034-01-01', over }).expect(400)
+    }
+    expect(await history(term.key)).toHaveLength(1)
+    // As it was seen, and from a page that says nothing about it.
+    await set({ ...term, from: '2034-01-01', over: first.body.id }).expect(201)
+
+    const kept = await history(term.key)
+
+    // Shown once, and no longer the newest, though its value is the same.
+    await set({ ...term, from: '2035-01-01', over: first.body.id }).expect(409)
+    expect(await history(term.key)).toEqual(kept)
+    await set({ ...term, from: '2035-01-01' }).expect(201)
+
+    const [extension, prepayment] = [
+      { key: 'vat_return.extension', from: '2033-01-01', value: 1 },
+      { key: 'vat_return.special_prepayment_cents', from: '2033-01-01', value: 90_000 },
+    ]
+    const together = '/settings/parameters/together'
+
+    // The first of them would do, and does not stay without the second.
+    await set(
+      {
+        settings: [
+          { ...extension, over: null },
+          { ...prepayment, over: first.body.id },
+        ],
+      },
+      together,
+    ).expect(409)
+    expect([await history(extension.key), await history(prepayment.key)]).toEqual([[], []])
+    await set(
+      {
+        settings: [
+          { ...extension, over: null },
+          { ...prepayment, over: null },
+        ],
+      },
+      together,
+    ).expect(201)
+  })
+
+  /**
+   * The markup asks for the selling prices first, which is logged: with the log
+   * in hand and the settings still to wait for, it would meet any other setting
+   * that has them and waits for the log.
+   */
+  it('is set next to the markup on material at the same moment', async () => {
+    const set = (key: string, value: number) =>
+      http()
+        .post('/settings/parameters')
+        .set('x-test-identity', owner())
+        .send({ key, from: '2041-01-01', value })
+        .then(({ status }) => status)
+    const settings = await admin.connect()
+    const waiting = (count: number) =>
+      vi.waitFor(async () => {
+        const { rowCount } = await admin.query(
+          `select 1 from pg_locks
+            where locktype = 'advisory' and not granted
+              and database = (select oid from pg_database where datname = current_database())`,
+        )
+
+        expect(rowCount).toBe(count)
+      })
+    const answers: Promise<number>[] = []
+
+    // Held until both have come as far as they get, the other setting first in
+    // line for the settings.
+    try {
+      await settings.query('begin')
+      await settings.query(
+        "select pg_advisory_xact_lock(hashtextextended('tenant-parameters:' || $1, 0))",
+        [north.id],
+      )
+      answers.push(set('invoice.payment_term_days', 14))
+      await waiting(1)
+      answers.push(set('material.markup_basis_points', 2_500))
+      await waiting(2)
+    } finally {
+      await settings.query('rollback')
+      settings.release()
+      await Promise.allSettled(answers)
+    }
+
+    expect(await Promise.all(answers)).toEqual([201, 201])
   })
 
   it('refuses a value that is not a whole number', async () => {

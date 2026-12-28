@@ -9,13 +9,21 @@ import {
   Status,
 } from '@opengewerk/platform-web'
 import { date, euros } from '@opengewerk/platform-web/format'
-import { Empty, NoteBox, PageHead, Screen } from '@opengewerk/platform-web/office'
+import {
+  Empty,
+  FromBefore,
+  missing,
+  NoteBox,
+  PageHead,
+  Screen,
+} from '@opengewerk/platform-web/office'
 import { accountTurn, stillTurn } from '@opengewerk/platform-web/sync'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Check, Plus } from 'lucide-react'
 import { type FormEvent, useRef, useState } from 'react'
 
 import { useMay } from '../../app/queries.js'
+import { sentenceOf } from '../../app/sentence-of.js'
 import { uncheckedFiles } from '../../app/unchecked-files.js'
 import {
   bank,
@@ -33,11 +41,9 @@ import {
 } from '../../session/bank.js'
 import { incomingInvoicesKey, paymentProposal } from '../../session/incoming-invoices.js'
 import { openItems } from '../../session/open-items.js'
-import { FromBefore, missing } from '../from-before.js'
 import { SettingsLink } from '../settings-link.js'
 import { incomingChanged } from './incoming-invoices.js'
 import { openItemsKey, paymentsChanged } from './open-items.js'
-import { sentenceOf } from './received-invoices.js'
 
 /**
  * The bank account against the books (#333): statements read in, and each

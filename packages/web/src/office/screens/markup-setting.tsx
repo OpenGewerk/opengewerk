@@ -2,26 +2,39 @@ import { basisPointsFrom, type IsoDate, markupLabel } from '@opengewerk/domain'
 import { Button, Field, Panel } from '@opengewerk/platform-web'
 import { date, today } from '@opengewerk/platform-web/format'
 import {
+  AsRead,
   Saved,
   SettingsHistory,
   SettingsPage,
   SettingsState,
   SettingsText,
 } from '@opengewerk/platform-web/office'
+import { readAnew, useFollowingDraft } from '@opengewerk/platform-web/session'
 import { RequestRefused } from '@opengewerk/platform-web/sync'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Check } from 'lucide-react'
 import { useState } from 'react'
 
 import { useMay } from '../../app/queries.js'
-import { type ParameterPeriod, parameterHistory, setParameter } from '../../session/parameters.js'
-import { History, latestPeriod, proposedFrom } from './taxes.js'
+import { useToday } from '../../app/today.js'
+import {
+  latestPeriod,
+  overSeen,
+  parameterHistory,
+  type ParameterPeriod,
+  readWhereChanged,
+  setParameter,
+} from '../../session/parameters.js'
+import { History, proposedFrom } from './taxes.js'
 
 /** The setting this screen changes: the markup on material of the whole business (#463). */
 export const markupSetting = 'material.markup_basis_points'
 
 /** Whether that markup also comes on the metal surcharge of a cable (#462). */
 export const metalSetting = 'material.markup_on_metal'
+
+/** A markup as its field holds it. */
+const asTyped = (basisPoints: number) => String(basisPoints / 100).replace('.', ',')
 
 function saidWhy(error: unknown, fallback: string): string {
   return error instanceof RequestRefused ? error.message : fallback
@@ -48,24 +61,20 @@ export function MarkupSettingScreen() {
       title="Aufschlag auf Material"
       sub="Wie aus dem Einkaufspreis eines Artikels sein Verkaufspreis wird."
     >
-      {history.isPending ? (
-        <SettingsText muted>Wird geladen.</SettingsText>
-      ) : history.isError ? (
-        <SettingsText muted>
-          {saidWhy(history.error, 'Die Einstellungen kamen nicht an.')}
-        </SettingsText>
-      ) : (
-        <>
-          <MarkupSection
-            periods={history.data.filter((period) => period.key === markupSetting)}
-            mayWrite={mayWrite}
-          />
-          <MetalSection
-            periods={history.data.filter((period) => period.key === metalSetting)}
-            mayWrite={mayWrite}
-          />
-        </>
-      )}
+      <AsRead asked={history} otherwise="Die Einstellungen kamen nicht an." locked={mayWrite}>
+        {(periods) => (
+          <>
+            <MarkupSection
+              periods={periods.filter((period) => period.key === markupSetting)}
+              mayWrite={mayWrite}
+            />
+            <MetalSection
+              periods={periods.filter((period) => period.key === metalSetting)}
+              mayWrite={mayWrite}
+            />
+          </>
+        )}
+      </AsRead>
       <Panel title="Gut zu wissen" roomy>
         <div className="flex flex-col gap-2">
           <SettingsText>
@@ -91,28 +100,38 @@ function MarkupSection({
 }) {
   const queries = useQueryClient()
   const standing = latestPeriod(periods)
-  const [typed, setTyped] = useState(
-    standing === null ? '' : String(standing.value / 100).replace('.', ','),
-  )
+  // Untouched it shows what applies by now, also where somebody else set it meanwhile.
+  const [{ typed }, setDraft, kept, saved] = useFollowingDraft({
+    typed: standing === null ? '' : asTyped(standing.value),
+  })
   const [trouble, setTrouble] = useState<string | null>(null)
-  const [saved, setSaved] = useState(false)
 
-  const from = proposedFrom(periods, today() as IsoDate)
+  const from = proposedFrom(periods, useToday())
   const read = basisPointsFrom(typed)
   const problem = typed.trim() === '' || 'basisPoints' in read ? null : read.problem
   const unchanged = 'basisPoints' in read && read.basisPoints === standing?.value
 
   const save = useMutation({
-    mutationFn: (basisPoints: number) =>
-      setParameter({ key: markupSetting, from, value: basisPoints, note: null }),
-    onSuccess: () => {
-      setTrouble(null)
-      setSaved(true)
-      void queries.invalidateQueries({ queryKey: ['parameters'] })
+    // Kept at once, so that it is said to be saved also where reading it anew fails.
+    mutationFn: async (change: Parameters<typeof setParameter>[0]) => {
+      await setParameter(change)
+
+      return kept({ typed }, { typed: asTyped(change.value) })
     },
-    onError: (error) => {
-      setSaved(false)
+    onSuccess: async (nowRead) => {
+      setTrouble(null)
+
+      await readAnew(queries, ['parameters'])
+      nowRead()
+    },
+    onError: async (error, change) => {
       setTrouble(saidWhy(error, 'Der Aufschlag ließ sich nicht speichern.'))
+
+      if (await readWhereChanged(queries, error, change)) {
+        setTrouble(null)
+        // What stands is read already.
+        kept({ typed }, { typed: asTyped(change.value) })()
+      }
     },
   })
 
@@ -144,10 +163,19 @@ function MarkupSection({
             className="flex flex-col gap-3"
             onSubmit={(event) => {
               event.preventDefault()
-              setSaved(false)
 
               if ('basisPoints' in read) {
-                save.mutate(read.basisPoints)
+                const { basisPoints } = read
+
+                save.mutate(
+                  overSeen(periods, {
+                    key: markupSetting,
+                    // The day of saving, not the one the page was opened on.
+                    from: proposedFrom(periods, today() as IsoDate),
+                    value: basisPoints,
+                    note: null,
+                  }),
+                )
               }
             }}
           >
@@ -161,8 +189,10 @@ function MarkupSection({
                 required
                 unit="%"
                 value={typed}
+                // Typed while it is being saved, it would stand there as saved.
+                readOnly={save.isPending}
                 onChange={(event) => {
-                  setTyped(event.target.value)
+                  setDraft({ typed: event.target.value })
                 }}
                 {...(problem === null ? {} : { problem })}
                 hint={
@@ -180,7 +210,7 @@ function MarkupSection({
               >
                 {save.isPending ? 'Einen Moment' : 'Speichern'}
               </Button>
-              {saved ? (
+              {saved && trouble === null ? (
                 <Saved>Gespeichert. Die Verkaufspreise rechnen sich im Hintergrund neu.</Saved>
               ) : null}
             </div>
@@ -215,18 +245,27 @@ function MetalSection({
 
   const standing = latestPeriod(periods)
   const on = standing?.value === 1
-  const from = proposedFrom(periods, today() as IsoDate)
+  const from = proposedFrom(periods, useToday())
+
+  const isSaved = () => {
+    setTrouble(null)
+    setSaved(true)
+  }
 
   const change = useMutation({
-    mutationFn: () => setParameter({ key: metalSetting, from, value: on ? 0 : 1, note: null }),
+    mutationFn: setParameter,
     onSuccess: () => {
-      setTrouble(null)
-      setSaved(true)
-      void queries.invalidateQueries({ queryKey: ['parameters'] })
+      isSaved()
+
+      return readAnew(queries, ['parameters'])
     },
-    onError: (error) => {
+    onError: async (error, sent) => {
       setSaved(false)
       setTrouble(saidWhy(error, 'Die Einstellung ließ sich nicht speichern.'))
+
+      if (await readWhereChanged(queries, error, sent)) {
+        isSaved()
+      }
     },
   })
 
@@ -253,7 +292,15 @@ function MetalSection({
               disabled={change.isPending}
               onClick={() => {
                 setSaved(false)
-                change.mutate()
+                change.mutate(
+                  overSeen(periods, {
+                    key: metalSetting,
+                    // The day of saving, not the one the page was opened on.
+                    from: proposedFrom(periods, today() as IsoDate),
+                    value: on ? 0 : 1,
+                    note: null,
+                  }),
+                )
               }}
             >
               {change.isPending ? 'Einen Moment' : on ? 'Ausschalten' : 'Einschalten'}

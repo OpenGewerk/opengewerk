@@ -38,6 +38,11 @@ export interface StraddlingTransaction {
    * every row the transaction writes carries them in the audit log.
    */
   enter(tenantId: TenantId, userId: string): Promise<void>
+  /**
+   * What the transaction writes from here on carries this reason in the audit
+   * log: for one that does two things a reader of the log tells apart.
+   */
+  because(reason: string): Promise<void>
 }
 
 /**
@@ -342,7 +347,9 @@ export class Database {
    * is the step that does it. Before it the `auth_` tables are in reach and
    * the business tables are empty; after it the other way round, by the same
    * policies as everywhere else. Nothing here widens what either half can see,
-   * it only walks from one to the other once.
+   * it only walks from one to the other, and never back. What belongs to every
+   * business of an account walks through one after the other, in the order of
+   * their keys, since each keeps the lock of its log until the end.
    *
    * Read committed is spelled out rather than left to the server's default,
    * because the first run setup depends on it: `create_first_tenant` takes a
@@ -389,6 +396,9 @@ export class Database {
                     set_config('app.user_id', $2, true)`,
             [tenantId, userId],
           )
+        },
+        because: async (given: string) => {
+          await client.query(`select set_config('app.reason', $1, true)`, [given])
         },
       })
 

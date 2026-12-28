@@ -15,6 +15,11 @@ import type { TenantTransaction } from './database.js'
  * its row with a share lock and writes nothing, so it waits for no lock a
  * deletion holds.
  *
+ * Whoever closes a stretch of work takes them first as well (opengewerk#1400):
+ * a block holds them by then, since it has changed the membership, and wants
+ * every open stretch of the person. One that held a stretch and waited for
+ * them would have PostgreSQL end one of the two, and that could be the block.
+ *
  * Not to be taken ahead of a write that locks a row another transaction may
  * lock for update before its first logged change, as the deletion of a
  * customer locks him: a key onto him checks his row with a share lock, and

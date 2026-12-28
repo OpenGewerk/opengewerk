@@ -1,6 +1,6 @@
 import { inquiryStateLabel, type InquirySubject, inquiryTextProblem } from '@opengewerk/domain'
 import { Button, Panel, Status, TextArea } from '@opengewerk/platform-web'
-import { Empty, PageHead, Screen } from '@opengewerk/platform-web/office'
+import { Empty, FromBefore, missing, PageHead, Screen } from '@opengewerk/platform-web/office'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { MessageCircleQuestionMark } from 'lucide-react'
@@ -8,6 +8,7 @@ import { type FormEvent, useState } from 'react'
 
 import { berlinMoment } from '../../app/appointments.js'
 import { useMay } from '../../app/queries.js'
+import { sentenceOf } from '../../app/sentence-of.js'
 import {
   answerInquiry,
   ask,
@@ -18,8 +19,6 @@ import {
   inquiriesKey,
   type Inquiry,
 } from '../../session/books.js'
-import { FromBefore, missing } from '../from-before.js'
-import { sentenceOf } from './received-invoices.js'
 
 /**
  * The questions about documents (#326): at the document they are about, and

@@ -13,8 +13,14 @@ import type {
   PrivacyDocumentsSummary,
   ProcessingActivityKey,
   ProcessingRecordView,
+  RestsConfirmed,
 } from '@opengewerk/domain'
-import { request, type RequestedFile, requestFile } from '@opengewerk/platform-web/sync'
+import {
+  request,
+  type RequestedFile,
+  requestFile,
+  RequestRefused,
+} from '@opengewerk/platform-web/sync'
 
 /**
  * The deletion concept (#317, #845) as the server keeps it: nothing of it
@@ -24,35 +30,78 @@ import { request, type RequestedFile, requestFile } from '@opengewerk/platform-w
 export interface PrivacyOverview {
   /** Null for somebody who may not read the records of the kinds that are due. */
   readonly due: readonly DueErasure[] | null
+  /** The files that are due and stay, with why (#1381). */
+  readonly held: readonly HeldFile[]
   readonly erasures: readonly Erasure[]
   readonly automations: readonly ErasureAutomation[]
   /** The requests for deletion that run; null for somebody who may not change customers. */
   readonly requests: readonly ErasureRequestView[] | null
   /** Whether the person asking leads the business, and so may delete and switch. */
   readonly leads: boolean
-  /** Deletions whose mails still name what they deleted, to finish in one's own name (#1171). */
+  /** Deletions that left something naming what they deleted, to finish in one's own name (#1171). */
   readonly unfinished: readonly UnfinishedErasure[]
 }
 
-export interface UnfinishedErasure {
-  readonly id: string
-  readonly kind: 'customer' | 'site'
-  readonly label: string
-  readonly erasedAt: string
-  readonly mails: number
+export interface HeldFile {
+  readonly personId: string
+  readonly name: string
+  readonly detail: string
+  readonly reasons: readonly string[]
 }
 
-/** Finishes those deletions in the name of whoever leads (#1171). */
-export function finishErasures(): Promise<{ readonly emptied: number }> {
-  return request<{ readonly emptied: number }>('/privacy/unfinished-erasures', {
-    method: 'POST',
-  })
+export interface UnfinishedErasure {
+  /** Null for the leads deleted by hand, which stand together in one. */
+  readonly id: string | null
+  readonly kind: 'customer' | 'site' | 'prospect'
+  readonly label: string
+  readonly erasedAt: string | null
+  /** Mails in the outbox, and records removed by hand that the change log still tells of. */
+  readonly mails: number
+  readonly records: number
+}
+
+/**
+ * Finishes those deletions in the name of whoever leads (#1171), only what
+ * was `confirmed`. A server set back to an earlier version does not know the
+ * address and does nothing: it would empty the mails whatever was confirmed.
+ */
+export async function finishErasures(
+  confirmed: RestsConfirmed,
+): Promise<{ readonly emptied: number; readonly records: number }> {
+  try {
+    return await request<{ readonly emptied: number; readonly records: number }>(
+      '/privacy/unfinished-erasures/confirmed',
+      { method: 'POST', body: JSON.stringify(confirmed) },
+    )
+  } catch (error) {
+    // What it says of an address it does not know tells nobody anything.
+    throw error instanceof RequestRefused && error.status === 404
+      ? new Error('The server does not know the address.', { cause: error })
+      : error
+  }
 }
 
 export const privacyKey = ['privacy'] as const
 
-export function privacyOverview(): Promise<PrivacyOverview> {
-  return request<PrivacyOverview>('/privacy')
+/** The overview by itself, which the page waits for; the rest is under `privacyKey` beside it. */
+export const privacyOverviewKey = [...privacyKey, 'overview'] as const
+
+/** The overview, also from a server set back to a version that knows neither files held nor the log. */
+export async function privacyOverview(): Promise<PrivacyOverview> {
+  const answer = await request<
+    Omit<PrivacyOverview, 'held' | 'unfinished'> & {
+      readonly held?: readonly HeldFile[]
+      readonly unfinished: readonly (Omit<UnfinishedErasure, 'records'> & {
+        readonly records?: number
+      })[]
+    }
+  >('/privacy')
+
+  return {
+    ...answer,
+    held: answer.held ?? [],
+    unfinished: answer.unfinished.map((entry) => ({ ...entry, records: entry.records ?? 0 })),
+  }
 }
 
 /** Deletes the records of a kind the office confirmed, all of them or none. */

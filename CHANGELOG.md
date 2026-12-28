@@ -9,6 +9,24 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Hinzugefügt
 
+- Wer seine Sicherungen noch an einen Schlüssel aus einer früheren Fassung schickt, erfährt es jetzt (#1404): im Bereich
+  der Instanz unter „Einstellungen“ mit dem Weg zum neuen Schlüssel, im Büro unter „Einstellungen“, „Sicherung“, und
+  beim Start mit `sh docker/start.sh`. So ein Schlüssel gilt weiter, aber ein künftiger Quantencomputer könnte lesen,
+  was damit verschlüsselt ist. In der Oberfläche steht der Hinweis ab der ersten Sicherung nach dem Update. Der Bereich
+  der Instanz sagt dort auch, wenn die letzte Sicherung unverschlüsselt liegt. Warum: Bisher warnte nur age im Protokoll
+  der Sicherung, auf Englisch, und das liest kaum jemand.
+- Wer die Verschlüsselung der Sicherung einschaltet und danach ein älteres, unverschlüsseltes Archiv prüfen oder
+  zurückspielen will, erfährt jetzt den Weg dahin (#1404): Mit `-e BACKUP_AGE_RECIPIENT=` für den einen Lauf nimmt es die
+  Instanz und vergleicht seine Prüfsumme weiter. Warum: Die Meldung nannte nur `--skip-origin-check`, und das schaltet
+  den Vergleich ab.
+- Die Anleitung sagt, wann die Verbindung zur Instanz auch gegen einen Quantencomputer geschützt ist und wie man es an
+  der eigenen Adresse nachsieht, und eine neue Seite `docs/verschluesselung.md` nennt für jede Stelle das Verfahren
+  (#1405). Mit OpenSSL ab 3.5 einigen sich Browser und Proxy von selbst auf `X25519MLKEM768`; die CI prüft das für
+  beide Vorlagen. Warum: Es hängt an der Fassung des Servers, und darüber stand bisher nirgends etwas.
+- Eine Seite zum [Sicherheitsmodell](docs/sicherheit.md) sagt, was OpenGewerk schützt, vor wem und wo der Schutz aufhört.
+  Die README zeigt mehr Abzeichen, darunter die beiden der OpenSSF, und ein Workflow ermittelt deren Scorecard einmal in
+  der Woche und bei jedem Merge. Warum: Wer eine Instanz betreiben will, soll vorher nachlesen können, worauf er sich
+  verlassen kann, und die Abzeichen belegen es von außen.
 - Der Basiszinssatz für das erste Halbjahr 2027 ist eingetragen: 2,02 Prozent ab 01.01.2027 (#1219). Warum: Das
   Regelpaket endete am 31.12.2026, und ohne den neuen Satz ließe sich ab Januar keine Mahnung mit Verzugszinsen
   festschreiben. Gegenüber Unternehmen sind es damit 11,02 Prozent Verzugszinsen, gegenüber Verbrauchern 7,02 Prozent.
@@ -399,6 +417,10 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Geändert
 
+- Dependabot hebt die Schritte von `github/codeql-action` jetzt zusammen in einem Pull Request an. Warum: `init` und
+  `analyze` müssen dieselbe Fassung haben, sonst bricht die Analyse ab. In OpenGewerk/.github hatte Dependabot für jeden
+  der beiden Schritte einen eigenen Pull Request geöffnet, und beide blieben rot (OpenGewerk/.github#79,
+  OpenGewerk/.github#80).
 - Die Vorlagen für den Proxy (`docker/proxy/apache.conf`, `docker/proxy/nginx.conf`) lassen Kontoauszüge, E-Rechnungen und
   den Beleg zu einer Eingangsrechnung über 2 MB durch (#1385). Wer seinen Proxy nach einer der Vorlagen eingerichtet hat,
   übernimmt die Änderung von Hand: bei nginx den neuen Block, bei Apache die erste Bedingung. Sonst antwortet er auf
@@ -451,7 +473,7 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   und nur ohne Namen „Mahnung“ (#1262). Warum: Bisher stand auf jeder Stufe „Mahnung“, und der Kunde sah nicht, wie
   weit das Mahnwesen schon war.
 
-- Der Renderer für die PDFs läuft auf browserless/chromium 2.67.0 statt 2.65.0, im Betrieb wie in der Prüfung der
+- Der Renderer für die PDFs läuft auf browserless/chromium 2.68.0 statt 2.65.0, im Betrieb wie in der Prüfung der
   E-Rechnung und in `docs/entwicklung.md` (#1264, #1389). Warum: Es ist die neueste Fassung. Seit 2.66.1 prüft sie
   Anfragen strenger und liefert nur noch Dateien aus ihren öffentlichen Ordnern aus, und die CI prüft die PDFs mit
   demselben Renderer, mit dem eine Instanz sie erzeugt.
@@ -500,10 +522,37 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   Aktualisierungen kam (opengewerk/opengewerk-haustechnik#680). Warum: So prüft auch OpenGewerk Haustechnik nach jedem
   Release, ob ein Update von der vorigen Fassung über den Updater durchgeht, mit demselben Skript.
 - Das Review der Organisation steht auf `c7d92ce` von OpenGewerk/.github (OpenGewerk/.github#75, OpenGewerk/.github#73). Die Sandbox des Agenten sperrt jetzt auch `~/.config` gegen Schreiben, wo git seine globale Konfiguration sucht, und das Review richtet Node mit `actions/setup-node` 7.2.0 ein. Warum: Bisher schützte nur die angeheftete Fassung von Claude Code `~/.config/git`; jetzt sperrt das Review den ganzen Ordner, unabhängig von der Fassung.
+- Das Review der Organisation steht auf `ad78574` von OpenGewerk/.github (OpenGewerk/.github#83). Die Prüfung der privaten Befunde startet nur noch, wenn sich ihr eigenes leeres Repository anlegen ließ, und ein Befund gilt nur dann als behoben, wenn seine Datei wirklich aus der Basis stammt. Warum: Bisher lief die Prüfung auch ohne dieses Repository weiter, und Hilfsdateien des Reviews zählten als Dateien der Basis.
 - Die Einstellungen von CodeRabbit für dieses Repository stehen jetzt in `.coderabbit.yaml` statt nur im Dashboard: die verknüpften Repositories als Wissensquelle, der Hinweis zur Haustechnik dabei genauer gefasst, alles andere aus den Standards der Organisation. Warum: Das lokale Review mit der CLI vor dem Push las die Einstellungen des Repositorys im Dashboard nicht sicher mit; die Datei lesen am Pull Request und lokal beide.
 
 ### Behoben
 
+- Eine Akte bleibt stehen, wenn nach dem eingetragenen letzten Tag noch gearbeitet wurde (#1381). Hatte jemand
+  versehentlich einen Tag eingetragen, der Jahre zurückliegt, war die Akte sofort zum Löschen fällig, und mit
+  eingeschaltetem automatischen Löschen nahm der nächste Lauf sie mit. Jetzt halten sie Arbeitszeiten und Lohnzeilen aus
+  der Zeit danach. Der Tag nach dem letzten zählt noch nicht, denn die letzte Schicht kann über Mitternacht gehen, und
+  eine Auszahlung von Überstunden nach dem Austritt auch nicht. Unter „Einstellungen, Datenschutz“ steht jetzt, welche
+  fällige Akte noch bleibt und warum; bisher fiel eine zurückgehaltene Akte niemandem auf.
+- Das Änderungsprotokoll nennt bei einem früheren Nachweis die Person (#1383). Bisher stand dort nur der Dateiname, und
+  der sagt oft nicht, wessen Nachweis ersetzt wurde.
+- Die Wahl des Betriebs und das Zurücksetzen des zweiten Faktors bleiben nicht mehr halb, wenn die Datenbank mittendrin
+  abbricht (#1377). Scheiterte bei der Wahl der letzte Schritt, arbeitete die Person schon im Betrieb, ohne dass der
+  Beginn im Änderungsprotokoll stand. Jetzt steht beides oder keins, und wer noch einmal wählt, holt beides nach. Ist
+  das Protokoll gerade belegt, bittet die Seite nach einigen Sekunden darum, statt weiter zu warten. Beim Zurücksetzen
+  gehen der zweite Faktor und alle Anmeldungen zusammen mit den Einträgen im Änderungsprotokoll. Scheitert ein Schritt
+  oder ist das Protokoll zu lange belegt, bleibt alles, wie es war, und der nächste Versuch macht alles. Bisher ging der
+  Faktor schon beim ersten, und die Seite bot das Zurücksetzen danach nicht mehr an. Wer einen Passkey löscht, meldet im
+  selben Zug alle anderen Geräte ab.
+  Kommt das Löschen im Änderungsprotokoll eines Betriebs nicht an, holt es der stündliche Lauf über die Sitzungen nach,
+  mit dem Namen dessen, der gelöscht hat. Ohne Namen steht dort nur ein Passkey, zu dem keiner festgehalten wurde, etwa
+  weil ihn noch eine ältere Fassung gelöscht hat. Ebenso schließt der Lauf die Arbeitsabschnitte, die beim Zurücksetzen,
+  beim Löschen oder beim Wechsel des Betriebs offen blieben, mit dem Zeitpunkt und dem Grund von damals. Kann ein
+  Betrieb gerade nicht schreiben, schließt der Lauf die Abschnitte der anderen trotzdem. Eine Einschränkung bleibt:
+  Wechselt jemand den Betrieb genau während der eigenen Sperrung, endet der Abschnitt wie bisher erst mit der Sperrung.
+  Ist ein Passkey gelöscht und nur der Eintrag darüber scheitert, meldet die Seite nicht mehr, er ließe sich nicht
+  löschen.
+  Auf der Baustelle versucht es ein Gerät nach zehn Sekunden selbst noch einmal, wenn der Server bei seiner Anmeldung
+  belegt war, und ein zweiter Tab holt die Sitzung nicht mehr in den Betrieb zurück, den sie verlassen hat.
 - Wer unter „Eingangsrechnungen“ mehrere E-Rechnungen auf einmal aufnimmt und dabei den Betrieb wechselt, nimmt die
   übrigen nicht mehr in den neuen Betrieb auf (#1380). Sie lagen dort sonst für dessen Leute sichtbar, und im richtigen
   Betrieb fehlten sie. Eine veröffentlichte Fassung war nicht betroffen.
@@ -520,6 +569,36 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 - Ein halber Tag Urlaub und ein halber Tag Krankheit am selben Tag nehmen im Zeitkonto jetzt den ganzen Tag vom Soll, wenn
   der eine den Vormittag und der andere den Nachmittag betrifft (#348). Bisher zählte nur einer der beiden, und der
   Person fehlte die Hälfte ihres Tagessolls. Betreffen beide dieselbe Hälfte, bleibt die andere wie bisher im Soll.
+- Formulare in den Einstellungen gehen nach dem Speichern erst wieder auf, wenn der neue Stand da ist (#1365). Riss die
+  Verbindung in dem Moment ab, stand dort der alte Stand, und ein zweiter Klick konnte ihn zurückschreiben oder dasselbe
+  noch einmal eintragen. Lässt sich der neue Stand nicht laden, sagt es die Seite und bietet „Noch einmal laden“ an. Was
+  gerade getippt ist, bleibt stehen; bisher verschwand bei einem Fehler das ganze Formular. Das gilt auch für den
+  Mailserver, die Rechtstexte, Fristen und Nummernkreise, für Mahnungen, Förderprogramme, Netzbetreiber, den Datenschutz
+  und die Steuern.
+  Eine Akte oder ein Lagerort heißt bei einem Aussetzer des Servers auch nicht mehr „Nicht gefunden“. Betrag, Prozentsatz
+  und Nachtzeiten eines Notdienstzuschlags werden jetzt zusammen gespeichert: Brach das Speichern dazwischen ab, galten
+  Pauschale und Prozentsatz am selben Tag beide. Geht nur die Antwort verloren und der Zuschlag ist trotzdem gespeichert,
+  sagt die Seite das auch. Vorher stand dort ein Fehler, und der nächste Klick trug dasselbe ab einem späteren Tag noch
+  einmal ein. Genauso ist es jetzt bei der Voranmeldung, den Erklärungen in den Steuern, Zahlungsziel, Aufschlag,
+  Metallzuschlag, Lohnzuschlägen und den Mails an Kunden. „Reste schwärzen“ im Datenschutz geht erst wieder, wenn der
+  neue Stand gelesen ist, denn geschwärzt ist endgültig. Die Auskunft vor dem Auftrag liest sie auch aus einem einzigen Stand:
+  Änderte jemand den Zuschlag genau in diesem Moment, konnte sie die alte Pauschale mit dem neuen Prozentsatz nennen.
+  Ein Förderprogramm oder ein Netzbetreiber lässt sich erst wieder speichern, wenn der neue Stand da ist, denn dabei
+  gehen alle Felder hinaus. Wer in einer Akte etwas ändert, auch eine Arbeitszeit oder einen
+  Nachweis, oder im Lager Platz und Mindestbestand eines Artikels, schickt nur noch das Geänderte: Vorher ging alles mit
+  hinaus, was beim Öffnen dastand, auch wenn es inzwischen jemand berichtigt hatte. Ein Mindestbestand, der keine Zahl
+  ist, wird jetzt abgewiesen und löscht nicht mehr den gespeicherten. Bei den Fristen, den Rechtstexten und den Feldern des Regieberichts übernimmt die
+  offene Seite, was jemand anderes gespeichert hat, solange dort niemand tippt. Der Mailserver der Instanz beginnt dann
+  mit den neuen Angaben von vorn, wie der des Betriebs.
+- Eine Einstellung mit einem Tag, ab dem sie gilt, löst keinen Wert mehr ab, den die Seite nicht gezeigt hat (#1370).
+  Hatten zwei Leute dasselbe Formular offen, ersetzte der zweite ohne Hinweis, was der erste gespeichert hatte. Jetzt
+  weist der Server das ab, die Seite zeigt, was inzwischen gilt, und wer dabei bleibt, speichert noch einmal. Betroffen
+  waren Zahlungsziel, Aufschläge, Versand per E-Mail, Notdienst, Lohnzuschläge und die Angaben zu den Steuern. Beim
+  Notdienst steht jetzt auch dabei, von wann bis wann die Nacht gilt. Zahlungsziel und Aufschlag zeigen im Feld den Wert,
+  der inzwischen gilt, solange dort niemand tippt; bisher blieb der vom Öffnen der Seite stehen.
+- Ein Notdienstzuschlag gilt ab dem Tag, an dem er gespeichert wird (#1378). Blieb die Seite über Mitternacht offen, galt
+  er rückwirkend ab dem Tag davor, und zu sehen war das erst in der Meldung nach dem Speichern. Dasselbe gilt jetzt für
+  Zahlungsziel, Aufschlag, Metallzuschlag, den Versand per E-Mail und die Erklärung zur Übergangsfrist.
 - Ein DATANORM-Import übernimmt keine Metallangaben mehr, wenn der Betrieb den Artikel in einer anderen Einheit zählt
   als der Großhändler (#1371). Das Kupfer eines Rings stand sonst am Artikel in Metern, und eine Position rechnete
   den Zuschlag eines Rings auf jeden Meter. Die Vorschau sagt, dass Preise und Metallangaben bleiben, wie sie sind.
@@ -748,6 +827,36 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Sicherheit
 
+- Das Löschen eines Kunden schwärzt im Änderungsprotokoll auch, was schon vorher von Hand entfernt wurde
+  (GHSA-j5j6-vv34-2hwf): den Grund einer zurückgenommenen Ablehnung zu einem Angebot und die Bezeichnung eines entfernten
+  Wartungsvertrags. Bisher fand das Löschen beides nur, solange es noch als Datensatz da war, und wer das
+  Änderungsprotokoll lesen darf, konnte darin weiter über den Kunden lesen. Hat ein Betrieb schon Kunden gelöscht, zeigen
+  die Einstellungen zum Datenschutz, was davon übrig ist, und wer den Betrieb führt, schwärzt es dort mit einem Knopf.
+  Gefunden wird, wovon das Protokoll noch sagt, zu wem es gehörte. Hat jemand gerade diese Angabe schon überall
+  geschwärzt, sind die übrigen Werte einzeln zu schwärzen.
+- Ein von Hand gelöschter Lead steht jetzt ebenfalls unter diesen Resten (GHSA-r5rr-r595-rxq3). Bisher blieben Name,
+  Anliegen und Kontaktdaten ohne Frist im Änderungsprotokoll, denn geschwärzt wurde nur ein Lead, den das Löschkonzept
+  gelöscht hat. Das Büro darf Leads löschen, schwärzen darf nur, wer den Betrieb führt; deshalb geschieht es nicht von
+  selbst. Auch früher von Hand gelöschte Leads stehen dort.
+- Ein Passkey, der genau in dem Moment angelegt wird, in dem jemand den zweiten Faktor des Kontos zurücksetzt oder das
+  Passwort ersetzt, bleibt nicht mehr stehen (#1399, GHSA-3q6p-mr5w-c76h). Die Anfrage kam noch mit der alten
+  Anmeldung durch, gespeichert wurde der Passkey erst danach, und er meldete weiter an. Jetzt wird nach dem Speichern
+  gefragt, ob die Anmeldung noch gilt. Wenn nicht oder wenn die Frage scheitert, geht der Passkey gleich wieder, und
+  mit ihm enden die Anmeldungen des Kontos wie beim Löschen eines Passkeys, denn eine davon kann schon mit ihm
+  begonnen haben. Wie dort verfällt auch ein offener Link für ein neues Passwort. Dasselbe gilt für einen Passkey, der
+  sich nicht im Protokoll festhalten oder nicht melden ließ; angemeldet bleibt dann nur das Gerät, das ihn anlegen
+  wollte. Nur wenn der Server genau dazwischen abstürzt oder die Datenbank ausfällt oder überlastet ist, kann etwas
+  davon stehen bleiben: der Passkey unter „Konto“, die Anmeldung unter den angemeldeten Geräten, und beides lässt sich
+  dort beenden. Ist er der einzige zweite Faktor des Kontos, geht das nicht aus einer Anmeldung nur mit dem Passwort;
+  dann entfernt ihn ein Zurücksetzen des zweiten Faktors.
+- Ein neues Passwort verwirft eine App für den zweiten Faktor, deren Einrichtung begonnen, aber nie bestätigt wurde
+  (#1399). Bisher blieb sie stehen und ließ sich später ohne Passwort bestätigen. Wer gerade dabei war, fängt nach dem
+  neuen Passwort noch einmal an; eine bestätigte App bleibt. Wird sie genau dann bestätigt, wenn ein neues Passwort
+  oder ein Zurücksetzen sie entfernt, meldet OpenGewerk das jetzt, statt sie als eingerichtet zu melden.
+- Einen Zugang zu sperren scheitert nicht mehr daran, dass die Person im selben Moment den Betrieb wechselt
+  (GHSA-52qc-7rf5-73q4, #1400). Beide schließen denselben Arbeitsabschnitt und warteten dabei aufeinander, bis die
+  Datenbank einen von beiden abbrach. Traf es die Sperrung, musste das Büro sie wiederholen. Jetzt nehmen alle Wege, die
+  Arbeitsabschnitte schließen, zuerst das Änderungsprotokoll des Betriebs, auch der stündliche Lauf.
 - Das PDF der technischen und organisatorischen Maßnahmen liest die Angaben der Instanz jetzt, bevor es die des Betriebs
   liest (GHSA-3f5j-j523-m729). Bisher brauchte ein Abruf zwei Verbindungen zur Datenbank zugleich, und viele Abrufe im
   selben Moment konnten die Instanz für alle Betriebe aufhalten. Abrufen kann es nur, wer die Einstellungen lesen darf.

@@ -23,7 +23,7 @@ export { PathSlot, PersonMenu } from './top-bar.js'
 export { OfficeSearch } from './search.js'
 // The tenants of the person signed in and the switch between them, for the
 // header and for a screen that lists them.
-export { switchTenant, useTenants } from './tenants.js'
+export { switchTenant, useTenants, whyNotSwitched } from './tenants.js'
 
 // What somebody looks after about their own account: light or dark, the
 // second factor, the passkeys, the password and the devices. An application
@@ -198,6 +198,10 @@ export {
   SettingsText,
   useSettingsEntries,
 } from './settings.js'
+
+// A page over what it asked the server for: what was read before stays, with
+// what is typed in it, where reading it anew failed.
+export { AsRead, FromBefore, missing, UntilRead } from './from-before.js'
 
 // How a tenant sends mail: its mail server for whoever may see it, with the
 // signature under every message, and one sentence for everybody else. What

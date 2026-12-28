@@ -25,7 +25,7 @@ import type { Account } from '../session/session.js'
 import type { SyncClient } from '../sync/client.js'
 import { SyncProvider } from '../sync/provider.js'
 import { type LocalStore, openLocalStore, StoreTakenOver } from '../sync/store.js'
-import { workAs, workIn } from '../sync/transport.js'
+import { RequestRefused, workAs, workIn } from '../sync/transport.js'
 import { Gate, GateText, GateWaiting, InstanceLegalTexts, InstanceVersion } from './frame.js'
 import { AddressScreen } from './address.js'
 import { InvitationScreen } from './invitation.js'
@@ -33,6 +33,9 @@ import { LegalScreen } from './legal.js'
 import { PasswordResetScreen } from './password-reset.js'
 import { SecondFactorSetupScreen, SecondFactorSignInAgainScreen, SetupScreen } from './setup.js'
 import { SecondFactorScreen, SignInScreen, TenantScreen } from './sign-in.js'
+
+/** How long the device of a session waits for a busy server before it asks again, in milliseconds. */
+const registersAgainAfter = 10_000
 
 type Step = 'second-factor' | 'asking' | 'working'
 
@@ -284,7 +287,8 @@ function BootSteps({ entry, children }: { readonly entry: Entry; readonly childr
   // (opengewerk-haustechnik, 19.10.2026). Registered here as the sign in on
   // the site does it, once per page and answer.
   const sessionDevice = account.data?.deviceId
-  const registered = useRef<string | null>(null)
+  const [asking, setAsking] = useState(0)
+  const registered = useRef<{ readonly asked: string } | null>(null)
 
   useEffect(() => {
     if (
@@ -298,18 +302,31 @@ function BootSteps({ entry, children }: { readonly entry: Entry; readonly childr
 
     const asked = `${tenantId}:${sessionDevice ?? ''}`
 
-    if (registered.current === asked) {
+    if (registered.current?.asked === asked) {
       return
     }
 
-    registered.current = asked
+    const attempt = { asked }
+
+    registered.current = attempt
     void registerDevice(tenantId, deviceId).then(
       () => queries.invalidateQueries({ queryKey: accountQuery.queryKey }),
-      () => {
-        // Without a network or turned down: asked again at the next start.
+      (error: unknown) => {
+        // Without a network or turned down: asked again at the next start. A
+        // server that is busy asks for another try, and gets it from here
+        // (opengewerk#1377), unless the session has moved since: a registration
+        // after this one has its own answer, and its own ten seconds.
+        if (error instanceof RequestRefused && error.status === 503) {
+          setTimeout(() => {
+            if (registered.current === attempt) {
+              registered.current = null
+              setAsking((count) => count + 1)
+            }
+          }, registersAgainAfter)
+        }
       },
     )
-  }, [entry, tenantId, sessionDevice, deviceId, queries])
+  }, [entry, tenantId, sessionDevice, deviceId, queries, asking])
 
   if (token) {
     return <InvitationScreen token={token} />

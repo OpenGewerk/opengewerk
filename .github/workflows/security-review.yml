@@ -24,7 +24,7 @@ permissions: {}
 jobs:
   security-review:
     name: Security-Review
-    uses: OpenGewerk/.github/.github/workflows/security-review.yml@c7d92cefaaf553f5d18dd86f35fd2062f2bfd8bb # main
+    uses: OpenGewerk/.github/.github/workflows/security-review.yml@ad78574bf151c9f8671c5604dc191242a13414c1 # main
     # The test database of this repository, as its tests expect it. The
     # review starts a PostgreSQL of its own for it, inside its sandbox.
     with:

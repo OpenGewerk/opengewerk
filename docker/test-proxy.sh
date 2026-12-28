@@ -3,8 +3,10 @@
 # read them, for the CI and for anybody who changes one: nginx -t and
 # httpd -t, each with the oldest release a supported distribution still ships
 # and with the newest, with the modules the template asks for and a
-# certificate made here at the path certbot puts it under. Another application
-# runs it against its own templates: sh test-proxy.sh <folder>.
+# certificate made here at the path certbot puts it under. The newest of each
+# is started as well and asked for the key exchange that holds against a quantum
+# computer (#1405). Another application runs it against its own templates:
+# sh test-proxy.sh <folder>.
 #
 # Prints what it checks and stops at the first thing that is wrong.
 set -eu
@@ -20,7 +22,8 @@ httpd_images='httpd:2.4.52-alpine@sha256:c7b8040505e2e63eafc82d37148b687ff488bf6
 httpd:2.4.69-alpine@sha256:3440c39d8d6f54fa9ad2549e5a60c19ddd435faadc29c1ad28aa795f71888889'
 
 work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
+server=''
+trap 'if [ -n "$server" ]; then docker rm -f "$server" > /dev/null 2>&1; fi; rm -rf "$work" "$work.log"' EXIT
 
 check() {
   printf 'check: %s\n' "$1"
@@ -96,15 +99,27 @@ run() {
   tar -C "$work" -cf - . | docker run -i --rm --pull never "$image" sh -c "$script" 2>&1
 }
 
-for image in $nginx_images; do
-  out=$(run "$image" '
+nginx_setup='
     set -e
     mkdir -p /tmp/in /etc/letsencrypt /var/www/html
     tar -x -C /tmp/in
     cp -R /tmp/in/letsencrypt/live /etc/letsencrypt/
     cp /tmp/in/nginx.conf /etc/nginx/conf.d/proxy.conf
-    nginx -t
-  ') || {
+'
+httpd_setup='
+    set -e
+    mkdir -p /tmp/in /etc/letsencrypt /var/www/html
+    tar -x -C /tmp/in
+    cp -R /tmp/in/letsencrypt/live /etc/letsencrypt/
+    cp /tmp/in/apache.conf conf/extra/proxy.conf
+    for module in ssl proxy proxy_http headers rewrite; do
+      sed -i "s|^#\(LoadModule ${module}_module \)|\1|" conf/httpd.conf
+    done
+    printf "%s\n" "ServerName localhost" "Listen 443" "Include conf/extra/proxy.conf" >> conf/httpd.conf
+'
+
+for image in $nginx_images; do
+  out=$(run "$image" "$nginx_setup nginx -t") || {
     printf '%s\n' "$out"
     fail "nginx -t mit ${image%@*}"
   }
@@ -118,18 +133,7 @@ for image in $nginx_images; do
 done
 
 for image in $httpd_images; do
-  out=$(run "$image" '
-    set -e
-    mkdir -p /tmp/in /etc/letsencrypt /var/www/html
-    tar -x -C /tmp/in
-    cp -R /tmp/in/letsencrypt/live /etc/letsencrypt/
-    cp /tmp/in/apache.conf conf/extra/proxy.conf
-    for module in ssl proxy proxy_http headers rewrite; do
-      sed -i "s|^#\(LoadModule ${module}_module \)|\1|" conf/httpd.conf
-    done
-    printf "%s\n" "ServerName localhost" "Listen 443" "Include conf/extra/proxy.conf" >> conf/httpd.conf
-    httpd -t
-  ') || {
+  out=$(run "$image" "$httpd_setup httpd -t") || {
     printf '%s\n' "$out"
     fail "httpd -t mit ${image%@*}"
   }
@@ -141,3 +145,40 @@ for image in $httpd_images; do
   fi
   check "httpd -t mit ${image%@*}"
 done
+
+# What a browser agrees on with a server set up this way (#1405): from OpenSSL
+# 3.5 on both take the exchange that holds against a quantum computer as well by
+# themselves, X25519MLKEM768. A template that names the groups itself would lose
+# it without anybody noticing. Asked with the curl of the newest nginx, which
+# offers what its OpenSSL offers, from inside the network of the server: only the
+# handshake counts, there is no application behind the proxy here.
+client=$(printf '%s\n' "$nginx_images" | tail -n 1)
+agrees() {
+  image=$1
+  script=$2
+  server=$(docker create -i --pull never "$image" sh -c "$script")
+  tar -C "$work" -cf - . | docker start -i "$server" > "$work.log" 2>&1 &
+  used=''
+  tries=0
+  while [ -z "$used" ] && [ "$tries" -lt 30 ]; do
+    tries=$((tries + 1))
+    sleep 1
+    used=$(docker run --rm --pull never --network "container:$server" "$client" \
+      curl -skv --max-time 5 --resolve "$name:443:127.0.0.1" -o /dev/null "https://$name/" 2>&1 |
+      sed -n 's/^\* SSL connection using //p') || used=''
+  done
+  docker rm -f "$server" > /dev/null 2>&1
+  server=''
+  wait || true
+  case $used in
+  *X25519MLKEM768*) ;;
+  *)
+    cat "$work.log"
+    fail "${image%@*} einigt sich nicht auf X25519MLKEM768: ${used:-keine Verbindung}"
+    ;;
+  esac
+  rm -f "$work.log"
+  check "${image%@*} einigt sich auf X25519MLKEM768"
+}
+agrees "$client" "$nginx_setup exec nginx -g 'daemon off;'"
+agrees "$(printf '%s\n' "$httpd_images" | tail -n 1)" "$httpd_setup exec httpd -DFOREGROUND"
