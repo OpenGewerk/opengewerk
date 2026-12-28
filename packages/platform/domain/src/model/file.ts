@@ -132,3 +132,22 @@ export function fileSizeProblem(sizeBytes: number): string | null {
         'lässt sich oft als PDF kleiner speichern.'
     : null
 }
+
+/**
+ * How many days a file stays that nothing names (opengewerk#1388): stored and
+ * never filed, or left behind by a record that went. Counted from when somebody
+ * stored it last. A device stores a file first and names it later, after
+ * holidays without a network, so it is long.
+ *
+ * The function in the database that takes such a file decides by itself
+ * (`take_unfiled_files`, block `attachments.sql`), and a test holds the two
+ * together.
+ */
+export const unfiledFileDays = 30
+
+/**
+ * After how many days a device sends a file again before it names it
+ * (opengewerk#1388): the server may be about to let go of it by then. Well
+ * below `unfiledFileDays`, so that what is named in the same exchange finds it.
+ */
+export const fileSentAgainAfterDays = 20

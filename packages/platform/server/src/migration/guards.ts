@@ -297,10 +297,11 @@ export const foundationGuards: readonly TableGuard[] = [
   },
   // A file of a tenant goes only with the last version that named it, on the
   // way an application opens for a document (#658), and only while nothing
-  // else names it. The application has no DELETE: the trigger of the version
-  // takes the file as the owner of the tables (`version_takes_its_files`),
-  // and the trigger here refuses every deletion but that one, the owner's
-  // included.
+  // else names it, or once nothing has named it for long enough
+  // (opengewerk#1388). The application has no DELETE: the trigger of the
+  // version and the run for files nobody filed take the file as the owner of
+  // the tables (`version_takes_its_files`, `take_unfiled_files`), and the
+  // trigger here refuses every deletion but those, the owner's included.
   {
     table: 'files',
     grants: ['select', 'insert'],
@@ -314,8 +315,15 @@ export const foundationGuards: readonly TableGuard[] = [
       },
     ],
   },
-  // Who stored a file: added, and read by the person it names alone.
-  { table: 'file_uploads', grants: ['select', 'insert'], audited: false, synced: false },
+  // Who stored a file, and when last: read by the person it names alone, and
+  // only the time changes, when they store the same bytes again (opengewerk#1388).
+  {
+    table: 'file_uploads',
+    grants: ['select', 'insert'],
+    updatableColumns: ['updated_at'],
+    audited: false,
+    synced: false,
+  },
   { table: 'mail_settings', grants: everything, audited: true, synced: false },
   { table: 'deadline_settings', grants: noDelete, audited: true, synced: false },
   { table: 'deadline_runs', grants: noDelete, audited: false, synced: false },

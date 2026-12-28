@@ -532,6 +532,16 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   die neueste. Der Test wäre rot geworden, obwohl nichts fehlt.
 - Ein Test zu abgelehnten Änderungen wartet, bis der Knopf zum Verwerfen wieder frei ist (#1436). Warum: Er klickte
   manchmal zu früh, und die CI wurde rot, obwohl nichts kaputt war.
+- Eine Datei, die hochgeladen und nie abgelegt wurde, geht nach 30 Tagen (#1388). Schloss jemand das Formular nach dem
+  Hochladen, brach die Verbindung ab oder lehnte der Server den Datensatz ab, blieb die Datei für immer im Speicher,
+  auch ein Foto mit Personen, und niemand sah sie noch, um sie zu löschen. Gezählt wird ab dem letzten Hochladen.
+  Ebenso geht eine Datei, deren Datensatz es nicht mehr gibt, etwa ein ersetztes Logo, das in keinem Beleg steht. Ein
+  Gerät, das lange offline war, schickt eine Datei nach 20 Tagen von selbst noch einmal, bevor es den Datensatz dazu
+  überträgt. Für alles, was vor dem Update hochgeladen wurde, beginnen die 30 Tage mit dem Update, außer bei Dateien
+  ohne vermerkte Person, etwa einem Dokument, das der Server von sich aus gedruckt hat. Jedes Gerät sollte in den 30
+  Tagen nach dem Update einmal abgleichen, und Tabs, die beim Update offen sind, sollten danach neu geladen werden.
+  Das Änderungsprotokoll nennt jede Datei, die geht. Die Migration 0208 bringt zwei Funktionen und stellt den
+  Zeitpunkt der vorhandenen Uploads auf das Update.
 - Eine Akte bleibt stehen, wenn nach dem eingetragenen letzten Tag noch gearbeitet wurde (#1381). Hatte jemand
   versehentlich einen Tag eingetragen, der Jahre zurückliegt, war die Akte sofort zum Löschen fällig, und mit
   eingeschaltetem automatischen Löschen nahm der nächste Lauf sie mit. Jetzt halten sie Arbeitszeiten und Lohnzeilen aus

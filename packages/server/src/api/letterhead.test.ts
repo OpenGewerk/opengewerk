@@ -7,7 +7,7 @@ import { Test } from '@nestjs/testing'
 import { Database, FileStore, newId } from '@opengewerk/platform-server'
 import type { Pool } from 'pg'
 import request from 'supertest'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import { applicationDatabaseUrl, connect, resetToMigrated } from '../database/test-database.js'
 import { ApiModule } from './api.module.js'
@@ -293,6 +293,48 @@ describe('the logo', () => {
       "select count(*) from files where media_type = 'image/png'",
     )
     expect(Number(rows[0]?.count)).toBe(1)
+  })
+
+  it.each([
+    ['taken off', () => http().delete('/settings/letterhead/logo')],
+    ['saved with the rest', () => http().put('/settings/letterhead').send({ city: 'Hamburg' })],
+  ])('has its upload go through while it is %s (#1388)', async (_what, change) => {
+    await http()
+      .put('/settings/letterhead')
+      .set('x-test-identity', owner())
+      .send({ city: 'Hamburg' })
+      .expect(200)
+
+    // What an upload does: the lock of the files first, then the row.
+    const upload = await admin.connect()
+
+    try {
+      await upload.query('begin')
+      await upload.query("select set_config('app.tenant_id', $1, true)", [north.id])
+      await upload.query('select public.file_naming_lock($1::uuid)', [north.id])
+
+      const pid = Number(
+        (await upload.query<{ pid: number }>('select pg_backend_pid() as pid')).rows[0]?.pid,
+      )
+      const changed = change()
+        .set('x-test-identity', owner())
+        .then((answer) => answer.status)
+
+      await vi.waitFor(async () => {
+        const waiting = await admin.query(
+          'select 1 from pg_stat_activity where $1 = any (pg_blocking_pids(pid))',
+          [pid],
+        )
+
+        expect(waiting.rows).toHaveLength(1)
+      })
+      await upload.query("update letterheads set city = 'Bremen' where tenant_id = $1", [north.id])
+      await upload.query('commit')
+      expect(await changed).toBe(200)
+    } finally {
+      await upload.query('rollback')
+      upload.release()
+    }
   })
 
   it('belongs to the owner as well', async () => {

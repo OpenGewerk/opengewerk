@@ -280,6 +280,22 @@ export function heldByThePersonAsking(userId: PgColumn) {
 }
 
 /**
+ * The time in this column is that of the transaction whenever the application
+ * writes the row, new or again: it can neither put it back nor ahead, where a
+ * period runs from it. Restrictive and open for reading, so that the policies
+ * beside it say who sees the row.
+ */
+export function timedByTheDatabase(column: PgColumn) {
+  return pgPolicy('timed_by_the_database', {
+    as: 'restrictive',
+    for: 'all',
+    to: applicationRole,
+    using: sql`true`,
+    withCheck: sql`${column} = now()`,
+  })
+}
+
+/**
  * The policies of the redactions of the log (ADR 0013): the application reads
  * and adds them for its tenant, as everywhere, and the restrictive one narrows
  * adding to whoever leads the tenant: a role of their membership that leads,
