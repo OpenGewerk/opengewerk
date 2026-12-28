@@ -213,6 +213,58 @@ describe('the answers of a page when another account signs in on it', () => {
   })
 })
 
+describe('an answer the server refuses later', () => {
+  /** What the cache holds for a screen after the answers that came one after the other. */
+  async function heldAfter(key: string, ...errors: unknown[]) {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const shown = render(createElement(QueryProvider, { client, children: null }))
+    let answer: () => Promise<string> = () => Promise.resolve('read before')
+    let told: unknown
+    const leave = new QueryObserver(client, {
+      queryKey: [key],
+      queryFn: () => answer(),
+    }).subscribe((result) => {
+      told = result.data
+    })
+    const held: unknown[] = []
+
+    await vi.waitFor(() => {
+      expect(client.getQueryData([key])).toBe('read before')
+    })
+
+    for (const error of errors) {
+      answer = () => Promise.reject(error as Error)
+      await client.invalidateQueries({ queryKey: [key] })
+      expect(client.getQueryState([key])).toMatchObject({ status: 'error', error })
+      // The screen is told the same, and does not go on with what it had.
+      await vi.waitFor(() => {
+        expect(told).toBe(client.getQueryData([key]))
+      })
+      held.push(told)
+    }
+
+    leave()
+    shown.unmount()
+    client.clear()
+
+    return held
+  }
+
+  it('goes, and does not come back with the next failure', async () => {
+    expect(await heldAfter('file', broken(), refused(403), refused(503))).toEqual([
+      'read before',
+      undefined,
+      undefined,
+    ])
+    expect(await heldAfter('file', refused(404), broken())).toEqual([undefined, undefined])
+  })
+
+  it('stays where nobody is signed in any more, and where it belongs to the browser', async () => {
+    expect(await heldAfter('file', refused(401))).toEqual(['read before'])
+    expect(await heldAfter('legal-texts', refused(404))).toEqual(['read before'])
+  })
+})
+
 /**
  * The account a page works for (opengewerk#882) is asked again when the
  * server says another one is signed in on the browser; which one the page

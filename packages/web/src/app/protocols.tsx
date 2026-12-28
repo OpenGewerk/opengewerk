@@ -66,6 +66,7 @@ import { amount, date, largestStored, scaledNumber, today } from '@opengewerk/pl
 import { useHoldUpdates } from '@opengewerk/platform-web/shell'
 import { NotSent, SiteRow, SiteRows } from '@opengewerk/platform-web/site'
 import {
+  linkTo,
   refusalFor,
   text,
   useBinnedRecords,
@@ -1995,7 +1996,7 @@ export function missingBeforeSigning(
 
 /** The address of a protocol on paper. */
 export function protocolPdfAddress(recordId: string): string {
-  return `/form-records/${encodeURIComponent(recordId)}/pdf`
+  return linkTo(`/form-records/${encodeURIComponent(recordId)}/pdf`)
 }
 
 /**

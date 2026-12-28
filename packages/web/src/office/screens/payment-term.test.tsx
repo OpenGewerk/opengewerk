@@ -1,6 +1,6 @@
 import type { RoleKey } from '@opengewerk/domain'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor } from '@testing-library/react'
+import { act, render, screen, waitFor } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
 import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -21,6 +21,7 @@ interface Call {
   readonly body: unknown
 }
 
+let queries: QueryClient
 let calls: Call[]
 let answers: Map<string, { status: number; body: unknown }>
 
@@ -30,6 +31,8 @@ function serverSays(method: string, path: string, body: unknown, status = 200): 
 
 function inQueries(node: ReactNode) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+
+  queries = client
 
   // In a router, for the links at the side of every settings screen (#219).
   return (
@@ -109,6 +112,9 @@ describe('the payment term, as the owner sets it', () => {
     const user = userEvent.setup()
     await user.clear(days)
     await user.type(days, '30')
+    serverSays('GET', '/settings/parameters', [
+      { ...periods.at(-1), validFrom: '2026-09-22', value: 30 },
+    ])
     await user.click(screen.getByRole('button', { name: 'Speichern' }))
 
     await waitFor(() => {
@@ -117,6 +123,7 @@ describe('the payment term, as the owner sets it', () => {
         from: '2026-09-22',
         value: 30,
         note: null,
+        over: null,
       })
     })
     expect(await screen.findByRole('status')).toBeTruthy()
@@ -130,6 +137,72 @@ describe('the payment term, as the owner sets it', () => {
     expect(await screen.findByText('30 Tage seit dem 01.09.2026.')).toBeTruthy()
     expect(screen.getByText('Ab 01.01.2026: 14 Tage')).toBeTruthy()
     expect(screen.getByText('Ab 01.09.2026: 30 Tage')).toBeTruthy()
+  })
+
+  it('follows what somebody else set as long as nobody types here, and keeps what was typed', async () => {
+    signedInAs('owner')
+    serverSays('GET', '/settings/parameters', periods)
+    render(inQueries(<PaymentTermScreen />))
+
+    const field = await screen.findByLabelText<HTMLInputElement>('Tage')
+    const user = userEvent.setup()
+    const setTo = async (value: number, from: string) => {
+      serverSays('GET', '/settings/parameters', [
+        ...periods.slice(0, -1),
+        { ...periods.at(-1), id: `p-${String(value)}`, validFrom: from, value },
+      ])
+      await act(() => queries.invalidateQueries())
+    }
+
+    expect(field.value).toBe('30')
+    // Saved as it stood here, it would take back what a colleague has just set.
+    await setTo(21, '2026-09-10')
+    await waitFor(() => {
+      expect(field.value).toBe('21')
+    })
+    expect(screen.getByRole('button', { name: 'Speichern' })).toHaveProperty('disabled', true)
+
+    await user.clear(field)
+    await user.type(field, '10')
+    await setTo(45, '2026-09-15')
+    expect(await screen.findByText(/seit dem 15\.09\.2026/)).toBeTruthy()
+    expect(field.value).toBe('10')
+  })
+
+  it('shows what was saved in its own words, and follows it from there', async () => {
+    signedInAs('owner')
+    serverSays('GET', '/settings/parameters', periods)
+    render(inQueries(<PaymentTermScreen />))
+
+    const field = await screen.findByLabelText<HTMLInputElement>('Tage')
+    const user = userEvent.setup()
+
+    await user.clear(field)
+    await user.type(field, '014')
+    serverSays('GET', '/settings/parameters', [
+      ...periods.slice(0, -1),
+      { ...periods.at(-1), id: 'p-9', value: 14 },
+    ])
+    await user.click(screen.getByRole('button', { name: 'Speichern' }))
+    expect(await screen.findByText(/^Gespeichert/)).toBeTruthy()
+    await waitFor(() => {
+      expect(field.value).toBe('14')
+    })
+
+    serverSays('GET', '/settings/parameters', [
+      ...periods.slice(0, -1),
+      { ...periods.at(-1), id: 'p-10', value: 21 },
+    ])
+    await act(() => queries.invalidateQueries())
+    await waitFor(() => {
+      expect(field.value).toBe('21')
+    })
+    // That one was not saved here.
+    expect(screen.queryByText(/^Gespeichert/)).toBeNull()
+    // With the focus on it, it says so and stays in reach.
+    expect(screen.getByRole('button', { name: 'Speichern' }).getAttribute('aria-disabled')).toBe(
+      'true',
+    )
   })
 
   it('refuses what no document may state, before anything is sent', async () => {

@@ -1,4 +1,9 @@
-import { otherAccountSignedIn, workingAsHeader, workingInHeader } from '@opengewerk/platform-domain'
+import {
+  otherAccountSignedIn,
+  workingAsHeader,
+  workingInHeader,
+  workingInParameter,
+} from '@opengewerk/platform-domain'
 import { and, eq, sql } from 'drizzle-orm'
 import { Client, type Pool } from 'pg'
 import request from 'supertest'
@@ -459,6 +464,39 @@ describe('the choice of tenant', () => {
       .send({ text: 'Aus dem neuen Tab' })
       .expect(201, { tenantId: south.id })
     await http().get('/probe/members').set('cookie', cookies).expect(200)
+  })
+
+  /**
+   * A report opened from a link (opengewerk#1350): the browser fetches it
+   * without the headers of the page, so the address names the tenant.
+   */
+  it('refuses a link of a page that still shows the tenant the session left', async () => {
+    const cookies = await signIn(both.email)
+    const follow = (tenants: string | string[], header?: string) => {
+      const asked = http()
+        .get('/probe/members')
+        .query({ [workingInParameter]: tenants })
+        .set('cookie', cookies)
+
+      return header === undefined ? asked : asked.set(workingInHeader, header)
+    }
+
+    await instance.chooseTenant(cookies, north.id)
+    await instance.chooseTenant(cookies, south.id)
+
+    const refused = await follow(north.id).expect(401)
+
+    expect((refused.body as { message: string }).message).toBe(
+      'Diese Seite arbeitet noch bei einem anderen Mandanten.',
+    )
+    // The one does not speak for the other, nor the first for the second.
+    await follow(north.id, south.id).expect(401)
+    await follow(south.id, north.id).expect(401)
+    await follow([south.id, north.id]).expect(401)
+    await follow([north.id, south.id]).expect(401)
+    await follow('').expect(401)
+    await follow(south.id).expect(200)
+    await follow(south.id, south.id).expect(200)
   })
 })
 
@@ -1682,6 +1720,43 @@ describe('a session that ran out', () => {
     await sweepSignIns(instance.database)
 
     for (const { id, at } of stuck) {
+      expect((await endOfWork(id))?.getTime()).toBe(at)
+    }
+  })
+
+  it('takes the notes of a round away together, and all of them (#1403)', async () => {
+    const notes = async () => {
+      const { rows } = await admin.query<{ value: string }>(
+        "select value from auth_verifications where id like 'stretches-to-close:%'",
+      )
+
+      return rows.map(({ value }) => value).join()
+    }
+    /** How often a pass over these accounts turned to the instance. */
+    const turnsFor = async (ran: readonly { readonly id: string }[]) => {
+      const turns = vi.spyOn(instance.database, 'forInstance')
+
+      try {
+        expect(await sweepExpiredSessions(instance.database)).toBe(ran.length)
+
+        return turns.mock.calls.length
+      } finally {
+        turns.mockRestore()
+      }
+    }
+
+    await sweepSignIns(instance.database)
+
+    const two = await ranOutIn(south, 7)
+    const turnsForTwo = await turnsFor(two)
+    const four = [...(await ranOutIn(north, 8)), ...(await ranOutIn(south, 9))]
+    const turnsForFour = await turnsFor(four)
+
+    // One more for each account that is taken out, none more for its note.
+    expect(turnsForFour - turnsForTwo).toBe(2)
+
+    for (const { id, at } of [...two, ...four]) {
+      expect(await notes()).not.toContain(id)
       expect((await endOfWork(id))?.getTime()).toBe(at)
     }
   })
@@ -4017,6 +4092,126 @@ describe('work that cannot be closed when its session ends', () => {
     },
     30_000,
   )
+
+  describe('a new password while the log is busy (#1403)', () => {
+    /** Somebody at work on a device in each tenant, and a sign in that has chosen neither. */
+    async function onTwoDevices(email: string) {
+      const userId = await joinedNorth(email)
+
+      await admin.query(
+        `insert into memberships (tenant_id, user_id, roles)
+         select $1, user_id, roles from memberships where tenant_id = $2 and user_id = $3`,
+        [south.id, north.id, userId],
+      )
+
+      return {
+        userId,
+        devices: [await atWork(email), await atWork(email, south.id)],
+        here: await signIn(email),
+      }
+    }
+
+    async function hashOf(userId: string): Promise<string | undefined> {
+      const { rows } = await admin.query<{ password: string }>(
+        `select password from auth_accounts where user_id = $1 and provider_id = 'credential'`,
+        [userId],
+      )
+
+      return rows[0]?.password
+    }
+
+    /** The answer to a change of the password, and how long it took. */
+    async function changed(cookies: string): Promise<{ status: number; took: number }> {
+      const began = Date.now()
+      const { status } = await http()
+        .post('/api/auth/change-password')
+        .set('cookie', cookies)
+        .set('origin', origin)
+        .send({ currentPassword: password, newPassword: 'ein-neues-langes-passwort' })
+
+      return { status, took: Date.now() - began }
+    }
+
+    /** Does this while somebody else holds the logs of both tenants. */
+    async function behindBusyLogs(work: () => Promise<void>): Promise<void> {
+      const blocking = await admin.connect()
+
+      try {
+        await blocking.query('begin')
+        await blocking.query('select 1 from audit_chains where tenant_id = any($1) for update', [
+          [north.id, south.id],
+        ])
+        await work()
+      } finally {
+        await blocking.query('rollback')
+        blocking.release()
+      }
+    }
+
+    it('counts at once, and so does the end of every other device, before the answer comes', async () => {
+      const email = 'passwort-protokoll-belegt@example.de'
+      const { userId, devices, here } = await onTwoDevices(email)
+      const before = await hashOf(userId)
+
+      await behindBusyLogs(async () => {
+        let answered = false
+        const changing = changed(here).finally(() => {
+          answered = true
+        })
+
+        await waitingForALock(admin, 1)
+
+        const left = await sessionsOf(email)
+        const now = await hashOf(userId)
+
+        expect(answered).toBe(false)
+        expect(left).not.toContain(devices[0]?.id)
+        expect(left).not.toContain(devices[1]?.id)
+        expect(now).not.toBe(before)
+
+        const { status, took } = await changing
+
+        expect(status).toBe(200)
+        // Ten seconds where each device waited anew.
+        expect(took).toBeLessThan(8_000)
+
+        // What is still to be closed takes one connection, not one for each device.
+        await new Promise((resolve) => setTimeout(resolve, 200))
+        await waitingForALock(admin, 1)
+      })
+
+      for (const { id } of devices) {
+        await vi.waitFor(async () => {
+          expect(await endOfWork(id)).toBeInstanceOf(Date)
+        })
+      }
+    }, 30_000)
+
+    it('waits once, also behind devices that change the tenant', async () => {
+      const { devices, here } = await onTwoDevices('passwort-geraete-wechseln@example.de')
+
+      await behindBusyLogs(async () => {
+        // Each holds the row of its session while it waits for the log of the other tenant.
+        const moving = devices.map(({ cookies }, index) =>
+          http()
+            .post('/auth/tenant')
+            .set('cookie', cookies)
+            .set('origin', origin)
+            .send({ tenantId: index === 0 ? south.id : north.id })
+            .then(({ status }) => status),
+        )
+
+        await waitingForALock(admin, 2)
+
+        const { status, took } = await changed(here)
+
+        expect(status).toBe(200)
+        // Ten seconds where the wait began anew once the rows were free.
+        expect(took).toBeLessThan(8_000)
+        expect(await Promise.all(moving)).toEqual([503, 503])
+      })
+    }, 30_000)
+  })
 
   it('does not make the command line report a password it set as not set', async () => {
     const email = 'schliessen-kommandozeile@example.de'

@@ -530,6 +530,31 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Behoben
 
+- Die Vorschläge zu den Prüfpflichten der Länder sagen genauer, was gemeint ist (#1410). Baden-Württemberg, Bayern,
+  das Saarland und Thüringen schlagen die maschinelle Rauchfreihaltung von Rettungswegen jetzt eigens vor, Bayern dazu
+  die trockenen Steigleitungen, die Sachkundige prüfen, und Hamburg die Sicherheitsbeleuchtung, auch in Schulen. In
+  Schleswig-Holstein nennt der Vorschlag zum Rauchabzug die Rauchfreihaltung mit, wie die Verordnung. An
+  der Anlage steht, welche gemeint ist, etwa bei Lüftungsanlagen und Steigleitungen, und in Sachsen-Anhalt, wann ein
+  natürlicher Rauchabzug einen Prüfsachverständigen braucht. „Maschinelle Rauchabzugsanlagen“ heißt eine Pflicht nur
+  noch, wo die Verordnung allein diese meint; sonst gehören auch natürliche dazu. Berichtigt sind auch Fundstellen: Die
+  Rauchwarnmelder in Hamburg standen bis Ende 2025 in § 45 Abs. 6 HBauO, in Nordrhein-Westfalen bis Ende 2023 in § 47
+  Abs. 3 BauO NRW.
+  Eine Pflicht, die das Büro schon übernommen hat, behält Frist, Prüfer, Hinweis und Fundstelle. In Bayern steht neben
+  einer schon übernommenen Pflicht für nichtselbsttätige Feuerlöschanlagen wieder je ein Vorschlag für nasse und
+  trockene Steigleitungen, weil sie nicht sagt, welche gemeint ist. Ein Dialog, der vor dem Update offen war, übernimmt
+  keine Pflicht, zu der es jetzt einen anderen Hinweis gibt. Warum: Beim Abgleich
+  mit den Verordnungen fielen falsche und zu knappe Angaben auf, und nach ihnen richtet sich, was der Betrieb seinem
+  Kunden zur Prüfung anbietet.
+- Eine Datei, die hochgeladen und nie abgelegt wurde, geht nach 30 Tagen (#1388). Schloss jemand das Formular nach dem
+  Hochladen, brach die Verbindung ab oder lehnte der Server den Datensatz ab, blieb die Datei für immer im Speicher,
+  auch ein Foto mit Personen, und niemand sah sie noch, um sie zu löschen. Gezählt wird ab dem letzten Hochladen.
+  Ebenso geht eine Datei, deren Datensatz es nicht mehr gibt, etwa ein ersetztes Logo, das in keinem Beleg steht. Ein
+  Gerät, das lange offline war, schickt eine Datei nach 20 Tagen von selbst noch einmal, bevor es den Datensatz dazu
+  überträgt. Für alles, was vor dem Update hochgeladen wurde, beginnen die 30 Tage mit dem Update, außer bei Dateien
+  ohne vermerkte Person, etwa einem Dokument, das der Server von sich aus gedruckt hat. Jedes Gerät sollte in den 30
+  Tagen nach dem Update einmal abgleichen, und Tabs, die beim Update offen sind, sollten danach neu geladen werden.
+  Das Änderungsprotokoll nennt jede Datei, die geht. Die Migration 0208 bringt zwei Funktionen und stellt den
+  Zeitpunkt der vorhandenen Uploads auf das Update.
 - Eine Akte bleibt stehen, wenn nach dem eingetragenen letzten Tag noch gearbeitet wurde (#1381). Hatte jemand
   versehentlich einen Tag eingetragen, der Jahre zurückliegt, war die Akte sofort zum Löschen fällig, und mit
   eingeschaltetem automatischen Löschen nahm der nächste Lauf sie mit. Jetzt halten sie Arbeitszeiten und Lohnzeilen aus
@@ -587,6 +612,40 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 - Ein halber Tag Urlaub und ein halber Tag Krankheit am selben Tag nehmen im Zeitkonto jetzt den ganzen Tag vom Soll, wenn
   der eine den Vormittag und der andere den Nachmittag betrifft (#348). Bisher zählte nur einer der beiden, und der
   Person fehlte die Hälfte ihres Tagessolls. Betreffen beide dieselbe Hälfte, bleibt die andere wie bisher im Soll.
+- Berichte gehören zum Mandanten der Seite, von der sie geöffnet werden (#1350). Wechselte jemand in einem anderen Tab
+  den Mandanten und drückte danach auf der noch offenen Seite auf „Als PDF“, kam ohne Hinweis der Bericht aus dem
+  anderen. Der Browser lädt einen Link selbst, und dabei fehlte, für welchen Mandanten die Seite steht. Jetzt steht er
+  in der Adresse, bei allen Berichten, Dateien und Anhängen, und der Server weist einen Link ab, der nicht passt.
+- Formulare in den Einstellungen gehen nach dem Speichern erst wieder auf, wenn der neue Stand da ist (#1365). Riss die
+  Verbindung in dem Moment ab, stand dort der alte Stand, und ein zweiter Klick konnte ihn zurückschreiben oder dasselbe
+  noch einmal eintragen. Lässt sich der neue Stand nicht laden, sagt es die Seite und bietet „Noch einmal laden“ an. Was
+  gerade getippt ist, bleibt stehen; bisher verschwand bei einem Fehler das ganze Formular. Das gilt auch für den
+  Mailserver, die Rechtstexte, Fristen und Nummernkreise, für Mahnungen, Förderprogramme, Netzbetreiber, den Datenschutz
+  und die Steuern.
+  Eine Akte oder ein Lagerort heißt bei einem Aussetzer des Servers auch nicht mehr „Nicht gefunden“. Betrag, Prozentsatz
+  und Nachtzeiten eines Notdienstzuschlags werden jetzt zusammen gespeichert: Brach das Speichern dazwischen ab, galten
+  Pauschale und Prozentsatz am selben Tag beide. Geht nur die Antwort verloren und der Zuschlag ist trotzdem gespeichert,
+  sagt die Seite das auch. Vorher stand dort ein Fehler, und der nächste Klick trug dasselbe ab einem späteren Tag noch
+  einmal ein. Genauso ist es jetzt bei der Voranmeldung, den Erklärungen in den Steuern, Zahlungsziel, Aufschlag,
+  Metallzuschlag, Lohnzuschlägen und den Mails an Kunden. „Reste schwärzen“ im Datenschutz geht erst wieder, wenn der
+  neue Stand gelesen ist, denn geschwärzt ist endgültig. Die Auskunft vor dem Auftrag liest sie auch aus einem einzigen Stand:
+  Änderte jemand den Zuschlag genau in diesem Moment, konnte sie die alte Pauschale mit dem neuen Prozentsatz nennen.
+  Ein Förderprogramm oder ein Netzbetreiber lässt sich erst wieder speichern, wenn der neue Stand da ist, denn dabei
+  gehen alle Felder hinaus. Wer in einer Akte etwas ändert, auch eine Arbeitszeit oder einen
+  Nachweis, oder im Lager Platz und Mindestbestand eines Artikels, schickt nur noch das Geänderte: Vorher ging alles mit
+  hinaus, was beim Öffnen dastand, auch wenn es inzwischen jemand berichtigt hatte. Ein Mindestbestand, der keine Zahl
+  ist, wird jetzt abgewiesen und löscht nicht mehr den gespeicherten. Bei den Fristen, den Rechtstexten und den Feldern des Regieberichts übernimmt die
+  offene Seite, was jemand anderes gespeichert hat, solange dort niemand tippt. Der Mailserver der Instanz beginnt dann
+  mit den neuen Angaben von vorn, wie der des Betriebs.
+- Eine Einstellung mit einem Tag, ab dem sie gilt, löst keinen Wert mehr ab, den die Seite nicht gezeigt hat (#1370).
+  Hatten zwei Leute dasselbe Formular offen, ersetzte der zweite ohne Hinweis, was der erste gespeichert hatte. Jetzt
+  weist der Server das ab, die Seite zeigt, was inzwischen gilt, und wer dabei bleibt, speichert noch einmal. Betroffen
+  waren Zahlungsziel, Aufschläge, Versand per E-Mail, Notdienst, Lohnzuschläge und die Angaben zu den Steuern. Beim
+  Notdienst steht jetzt auch dabei, von wann bis wann die Nacht gilt. Zahlungsziel und Aufschlag zeigen im Feld den Wert,
+  der inzwischen gilt, solange dort niemand tippt; bisher blieb der vom Öffnen der Seite stehen.
+- Ein Notdienstzuschlag gilt ab dem Tag, an dem er gespeichert wird (#1378). Blieb die Seite über Mitternacht offen, galt
+  er rückwirkend ab dem Tag davor, und zu sehen war das erst in der Meldung nach dem Speichern. Dasselbe gilt jetzt für
+  Zahlungsziel, Aufschlag, Metallzuschlag, den Versand per E-Mail und die Erklärung zur Übergangsfrist.
 - Ein DATANORM-Import übernimmt keine Metallangaben mehr, wenn der Betrieb den Artikel in einer anderen Einheit zählt
   als der Großhändler (#1371). Das Kupfer eines Rings stand sonst am Artikel in Metern, und eine Position rechnete
   den Zuschlag eines Rings auf jeden Meter. Die Vorschau sagt, dass Preise und Metallangaben bleiben, wie sie sind.

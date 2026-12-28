@@ -1,6 +1,7 @@
 import type { RoleKey } from '@opengewerk/domain'
+import { holdAnswer } from '@opengewerk/platform-web/testing'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
 import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -125,6 +126,7 @@ describe('the letterhead screen for the owner', () => {
 
     const person = userEvent.setup()
     await person.type(await screen.findByLabelText('IBAN'), 'DE89 3704 0044 0532 0130 00')
+    serverSays('GET', '/settings/letterhead', { ...stored, iban: 'DE89 3704 0044 0532 0130 00' })
     await person.click(await screen.findByRole('button', { name: 'Briefkopf speichern' }))
 
     expect(await screen.findByText('Gespeichert.')).toBeTruthy()
@@ -159,6 +161,7 @@ describe('the letterhead screen for the owner', () => {
       calls.filter((call) => call.method === 'GET' && call.path === '/auth/tenants').length
     const before = asked()
 
+    serverSays('GET', '/settings/letterhead', { ...stored, businessName: 'Elektro Nord' })
     await person.click(screen.getByRole('button', { name: 'Briefkopf speichern' }))
     expect(await screen.findByText('Gespeichert.')).toBeTruthy()
 
@@ -167,6 +170,81 @@ describe('the letterhead screen for the owner', () => {
     await vi.waitFor(() => {
       expect(asked()).toBeGreaterThan(before)
     })
+  })
+
+  it('shows what was saved, also where a reading from before comes after it (#1365)', async () => {
+    signedInAs('owner')
+    render(inQueries(<LetterheadScreen />))
+
+    const user = userEvent.setup()
+    const street = () => screen.getByLabelText<HTMLInputElement>('Straße')
+
+    await screen.findByLabelText('Straße')
+
+    const read = () =>
+      calls.filter(({ method, path }) => method === 'GET' && path === '/settings/letterhead').length
+    const before = read()
+    const release = holdAnswer('GET', '/settings/letterhead')
+
+    act(() => {
+      window.dispatchEvent(new Event('visibilitychange'))
+    })
+    await waitFor(() => {
+      expect(read()).toBe(before + 1)
+    })
+    await user.clear(street())
+    await user.type(street(), 'Werftweg')
+    serverSays('PUT', '/settings/letterhead', { ...stored, street: 'Werftweg' })
+    serverSays('GET', '/settings/letterhead', { ...stored, street: 'Werftweg' })
+    await user.click(screen.getByRole('button', { name: 'Briefkopf speichern' }))
+    expect(await screen.findByText('Gespeichert.')).toBeTruthy()
+    release()
+    await waitFor(() => {
+      expect(street().readOnly).toBe(false)
+    })
+    await act(async () => {
+      await new Promise((resolve) => {
+        setTimeout(resolve, 20)
+      })
+    })
+    expect(street().value).toBe('Werftweg')
+  })
+
+  it('shows what was saved, also where the answer to a logo from before comes after it (#1365)', async () => {
+    const logo = { fileName: 'logo.png' }
+
+    signedInAs('owner')
+    serverSays('GET', '/settings/letterhead', { ...stored, logo })
+    render(inQueries(<LetterheadScreen />))
+
+    const user = userEvent.setup()
+    const street = () => screen.getByLabelText<HTMLInputElement>('Straße')
+
+    await screen.findByLabelText('Straße')
+    serverSays('DELETE', '/settings/letterhead/logo', stored)
+
+    const release = holdAnswer('DELETE', '/settings/letterhead/logo')
+
+    await user.click(screen.getByRole('button', { name: /Logo entfernen|^Entfernen/ }))
+    await user.click(
+      within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Entfernen' }),
+    )
+    serverSays('PUT', '/settings/letterhead', { ...stored, street: 'Werftweg' })
+    serverSays('GET', '/settings/letterhead', { ...stored, street: 'Werftweg' })
+    fireEvent.change(street(), { target: { value: 'Werftweg' } })
+    fireEvent.click(screen.getByText('Briefkopf speichern'))
+    expect(await screen.findByText('Gespeichert.')).toBeTruthy()
+    await waitFor(() => {
+      expect(street().readOnly).toBe(false)
+    })
+    release()
+    await act(async () => {
+      await new Promise((resolve) => {
+        setTimeout(resolve, 20)
+      })
+    })
+    expect(street().value).toBe('Werftweg')
+    expect(screen.queryByRole('alertdialog')).toBeNull()
   })
 
   it('says at the field that the name is missing, and sends nothing without one', async () => {

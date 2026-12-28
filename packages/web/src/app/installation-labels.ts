@@ -1,5 +1,6 @@
 import type { LabelFormat, RecordState } from '@opengewerk/domain'
 import {
+  linkTo,
   request,
   useHoldsAll,
   useRecords,
@@ -142,5 +143,5 @@ export function labelPdfAddress(
     query.set('start', String(start))
   }
 
-  return `${base(installationId)}/${encodeURIComponent(labelId)}/pdf?${query.toString()}`
+  return linkTo(`${base(installationId)}/${encodeURIComponent(labelId)}/pdf?${query.toString()}`)
 }

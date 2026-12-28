@@ -12,7 +12,7 @@ import {
   createRouter,
   RouterProvider,
 } from '@tanstack/react-router'
-import { render, screen, within } from '@testing-library/react'
+import { act, render, screen, within } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -125,6 +125,7 @@ async function mount(path: string) {
 
   await client.synchronise()
 
+  const queries = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   const root = createRootRoute()
   const router = createRouter({
     routeTree: root.addChildren([
@@ -153,20 +154,31 @@ async function mount(path: string) {
   })
 
   render(
-    <QueryClientProvider
-      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
-    >
+    <QueryClientProvider client={queries}>
       <SyncProvider client={client}>
         <RouterProvider router={router} />
       </SyncProvider>
     </QueryClientProvider>,
   )
 
-  return { client, router }
+  return { client, router, queries }
 }
+
+/** The answer to one entry, where it is not the entry. */
+let refusedWith: number | null = null
+/** What somebody else changed of the entry since. */
+let since: Record<string, unknown> = {}
+/** Until when the answer to a save is on its way. */
+let saving: Promise<void> = Promise.resolve()
+/** Until when the answer to a reading takes. */
+let reading: Promise<void> = Promise.resolve()
 
 beforeEach(() => {
   server = new TestServer()
+  refusedWith = null
+  since = {}
+  saving = Promise.resolve()
+  reading = Promise.resolve()
   posted.length = 0
 
   vi.stubGlobal('fetch', (path: string, init?: RequestInit) => {
@@ -202,7 +214,21 @@ beforeEach(() => {
     }
 
     if (path === '/grid-operators/g-1') {
-      return answer(200, { ...operators[0], named: [] })
+      if (refusedWith !== null) {
+        return answer(refusedWith, { message: 'Nein.' })
+      }
+
+      if (init?.method === 'PATCH') {
+        since = JSON.parse(String(init.body)) as Record<string, unknown>
+
+        const stored = { ...operators[0], ...since, updatedAt: '2026-10-01T10:00:00.000Z' }
+
+        return saving.then(() => answer(200, stored))
+      }
+
+      const stands = { ...operators[0], ...since, named: [] }
+
+      return reading.then(() => answer(200, stands))
     }
 
     if (path === '/installations/i-1/grid-operator') {
@@ -381,5 +407,281 @@ describe('the grid operators of the business', () => {
         },
       ])
     })
+  })
+})
+
+describe('one entry that is read anew (#1365)', () => {
+  const nameField = () => screen.getAllByLabelText<HTMLInputElement>(/^Name/)[0] as HTMLInputElement
+
+  it.each([
+    [404, 'Diesen Netzbetreiber gibt es nicht mehr.'],
+    // Not theirs to see says nothing about whether it is there.
+    [403, 'Der Netzbetreiber ließ sich nicht laden.'],
+    [503, 'Der Netzbetreiber ließ sich nicht laden.'],
+  ])('says in its own words that it did not come (%i)', async (status, words) => {
+    refusedWith = status
+    await mount('/netzbetreiber/g-1')
+    expect(await screen.findByText(words)).toBeTruthy()
+  })
+
+  it('shows what somebody else changed once it is read again, and keeps what is typed', async () => {
+    const { queries } = await mount('/netzbetreiber/g-1')
+    const portal = () => screen.getByLabelText<HTMLInputElement>(/portal/i)
+
+    await screen.findByDisplayValue(operators[0]?.name ?? '')
+    await vi.waitFor(() => {
+      expect(portal().readOnly).toBe(false)
+    })
+    await userEvent.type(portal(), '/neu')
+    refusedWith = 503
+    await act(() => queries.invalidateQueries())
+
+    const typed = portal().value
+
+    refusedWith = null
+    since = { name: 'Netze Nord', portalUrl: 'https://nord.example' }
+    await userEvent.click(await screen.findByRole('button', { name: 'Noch einmal laden' }))
+    await vi.waitFor(() => {
+      expect(nameField().value).toBe('Netze Nord')
+    })
+    expect(portal().value).toBe(typed)
+  })
+
+  it('shows after a save what was kept', async () => {
+    await mount('/netzbetreiber/g-1')
+    await screen.findByDisplayValue(operators[0]?.name ?? '')
+
+    const portal = screen.getByLabelText<HTMLInputElement>(/portal/i)
+
+    // Who may write is known a moment after the entry.
+    await vi.waitFor(() => {
+      expect(portal.readOnly).toBe(false)
+    })
+    await userEvent.clear(portal)
+    await userEvent.type(portal, 'netz.example')
+
+    let answered: () => void = () => undefined
+
+    saving = new Promise((resolve) => {
+      answered = resolve
+    })
+    await userEvent.click(screen.getByRole('button', { name: 'Speichern' }))
+    // Typed while the answer is on its way, that is not taken away.
+    await userEvent.type(nameField(), ' neu')
+
+    const typed = nameField().value
+
+    expect(typed.endsWith(' neu')).toBe(true)
+    answered()
+    await vi.waitFor(() => {
+      expect(portal.value).toBe('https://netz.example')
+    })
+    expect(nameField().value).toBe(typed)
+  })
+
+  it('keeps what was put back while it was saving, also once it is read again', async () => {
+    const { queries } = await mount('/netzbetreiber/g-1')
+
+    await screen.findByDisplayValue(operators[0]?.name ?? '')
+    await vi.waitFor(() => {
+      expect(nameField().readOnly).toBe(false)
+    })
+
+    const before = nameField().value
+    let answered: () => void = () => undefined
+
+    saving = new Promise((resolve) => {
+      answered = resolve
+    })
+    await userEvent.type(nameField(), ' neu')
+    await userEvent.clear(screen.getByLabelText(/portal/i))
+    await userEvent.type(screen.getByLabelText(/portal/i), 'netz.example')
+    await userEvent.click(screen.getByRole('button', { name: 'Speichern' }))
+    await userEvent.type(nameField(), '{Backspace>4/}')
+    expect(nameField().value).toBe(before)
+    answered()
+    await vi.waitFor(() => {
+      expect(screen.getByLabelText<HTMLInputElement>(/portal/i).value).toBe('https://netz.example')
+    })
+    await act(() => queries.invalidateQueries())
+    expect(since['name']).toBe(`${before} neu`)
+    expect(nameField().value).toBe(before)
+  })
+
+  it('keeps what was put back while it was saving, where what was saved is read before the answer', async () => {
+    const { queries } = await mount('/netzbetreiber/g-1')
+
+    await vi.waitFor(() => {
+      expect(nameField().readOnly).toBe(false)
+    })
+
+    const before = nameField().value
+    let answered: () => void = () => undefined
+
+    saving = new Promise((resolve) => {
+      answered = resolve
+    })
+    await userEvent.type(nameField(), ' neu')
+    await userEvent.click(screen.getByRole('button', { name: 'Speichern' }))
+    await userEvent.type(nameField(), '{Backspace>4/}')
+    // Read and drawn, and not only read: the answer comes after that.
+    await act(async () => {
+      await queries.invalidateQueries()
+      await new Promise((resolve) => {
+        setTimeout(resolve, 20)
+      })
+    })
+    expect(since['name']).toBe(`${before} neu`)
+    expect(nameField().value).toBe(before)
+    answered()
+    await vi.waitFor(() => {
+      expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Speichern' }).disabled).toBe(
+        false,
+      )
+    })
+    expect(nameField().value).toBe(before)
+  })
+
+  it.each([
+    ['something else', 'West'],
+    ['what stood there before', undefined],
+  ])('shows %s, saved by somebody else after us and read before our answer', async (_, name) => {
+    const { queries } = await mount('/netzbetreiber/g-1')
+
+    await vi.waitFor(() => {
+      expect(nameField().readOnly).toBe(false)
+    })
+
+    const theirs = name ?? nameField().value
+    let answered: () => void = () => undefined
+
+    saving = new Promise((resolve) => {
+      answered = resolve
+    })
+    await userEvent.type(nameField(), ' neu')
+    await userEvent.click(screen.getByRole('button', { name: 'Speichern' }))
+    since = { name: theirs, updatedAt: '2026-10-01T10:01:00.000Z' }
+    await act(async () => {
+      await queries.invalidateQueries()
+      await new Promise((resolve) => {
+        setTimeout(resolve, 20)
+      })
+    })
+    // And not to be read again, so that nothing else sets it right.
+    refusedWith = 503
+    answered()
+    expect(await screen.findByText(/ließ sich nicht laden/)).toBeTruthy()
+    await vi.waitFor(() => {
+      expect(nameField().value).toBe(theirs)
+    })
+    expect(screen.getByRole('heading', { level: 1, name: theirs })).toBeTruthy()
+  })
+
+  it('shows the old value where somebody else has set it again before it is read anew', async () => {
+    await mount('/netzbetreiber/g-1')
+    await vi.waitFor(() => {
+      expect(nameField().readOnly).toBe(false)
+    })
+
+    const before = nameField().value
+    let answered: () => void = () => undefined
+    let readAgain: () => void = () => undefined
+
+    saving = new Promise((resolve) => {
+      answered = resolve
+    })
+    await userEvent.type(nameField(), ' neu')
+    await userEvent.click(screen.getByRole('button', { name: 'Speichern' }))
+    since = {}
+    reading = new Promise((resolve) => {
+      readAgain = resolve
+    })
+    // The answer is drawn before the reading comes.
+    await act(async () => {
+      answered()
+      await new Promise((resolve) => {
+        setTimeout(resolve, 20)
+      })
+    })
+    expect(nameField().value).toBe(`${before} neu`)
+    // The old value and the end of the save are drawn at once.
+    await act(async () => {
+      readAgain()
+      await new Promise((resolve) => {
+        setTimeout(resolve, 20)
+      })
+    })
+    expect(nameField().value).toBe(before)
+  })
+
+  it('shows what was saved, also where an older state came in between and the next one did not', async () => {
+    const { queries } = await mount('/netzbetreiber/g-1')
+
+    await screen.findByDisplayValue(operators[0]?.name ?? '')
+    await vi.waitFor(() => {
+      expect(nameField().readOnly).toBe(false)
+    })
+
+    let answered: () => void = () => undefined
+
+    saving = new Promise((resolve) => {
+      answered = resolve
+    })
+    await userEvent.clear(nameField())
+    await userEvent.type(nameField(), 'Süd')
+    await userEvent.click(screen.getByRole('button', { name: 'Speichern' }))
+
+    const saved = since
+
+    // Somebody else saved a moment before, and that is what is read here.
+    since = { ...saved, name: 'West', updatedAt: '2026-10-01T09:59:00.000Z' }
+    await act(() => queries.invalidateQueries())
+    since = saved
+    refusedWith = 503
+    answered()
+    expect(await screen.findByRole('button', { name: 'Noch einmal laden' })).toBeTruthy()
+    expect(nameField().value).toBe('Süd')
+  })
+
+  it('keeps what is typed without a connection and where reading it anew failed', async () => {
+    const { queries } = await mount('/netzbetreiber/g-1')
+
+    await userEvent.type(await screen.findByDisplayValue(operators[0]?.name ?? ''), ' neu')
+
+    const typed = nameField().value
+
+    expect(typed.endsWith(' neu')).toBe(true)
+    refusedWith = 503
+    await act(() => queries.invalidateQueries())
+    expect((await screen.findByText(/ließ sich nicht laden/)).textContent).toContain(
+      'Ändern lässt es sich erst wieder',
+    )
+    expect(nameField().value).toBe(typed)
+    // A save sends every field, and would take back what somebody else changed since.
+    expect(nameField().closest('fieldset[disabled]')).not.toBeNull()
+
+    for (const name of ['Speichern', 'Entfernen']) {
+      expect(screen.getByRole<HTMLButtonElement>('button', { name }).disabled).toBe(true)
+    }
+
+    refusedWith = null
+    await userEvent.click(screen.getByRole('button', { name: 'Noch einmal laden' }))
+    await vi.waitFor(() => {
+      expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Speichern' }).disabled).toBe(
+        false,
+      )
+    })
+    expect(nameField().closest('fieldset[disabled]')).toBeNull()
+    expect(nameField().value).toBe(typed)
+    act(() => {
+      window.dispatchEvent(new Event('offline'))
+    })
+    // Without a connection there is nothing to save with, and still what is typed.
+    await vi.waitFor(() => {
+      expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Speichern' }).disabled).toBe(
+        true,
+      )
+    })
+    expect(nameField().value).toBe(typed)
   })
 })

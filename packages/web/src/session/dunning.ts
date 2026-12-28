@@ -79,11 +79,17 @@ export function reminderNotice(documentId: string): Promise<Notice> {
   return request<Notice>(`/dunning/notices/${encodeURIComponent(documentId)}`)
 }
 
+/** What the answer to a change of a reminder names: the words saved, which may be the standard ones of a new level. */
+export interface ReminderChanged {
+  readonly id: string
+  readonly text?: string
+}
+
 export function changeReminder(
   documentId: string,
   change: Partial<Pick<Notice, 'levelPosition' | 'payUntil' | 'text'>>,
-): Promise<{ readonly id: string }> {
-  return request<{ readonly id: string }>(`/dunning/notices/${encodeURIComponent(documentId)}`, {
+): Promise<ReminderChanged> {
+  return request<ReminderChanged>(`/dunning/notices/${encodeURIComponent(documentId)}`, {
     method: 'PATCH',
     body: JSON.stringify(change),
   })

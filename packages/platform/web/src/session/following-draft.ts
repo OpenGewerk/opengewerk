@@ -1,0 +1,159 @@
+import { useState } from 'react'
+import type { Dispatch, SetStateAction } from 'react'
+
+/** A value as text to compare, with the fields of an object in one order whoever wrote them. */
+const text = (value: unknown): string =>
+  JSON.stringify(value, (_, each: unknown) =>
+    typeof each === 'object' && each !== null && !Array.isArray(each)
+      ? Object.fromEntries(Object.entries(each).toSorted(([a], [b]) => (a < b ? -1 : 1)))
+      : each,
+  )
+
+/** The draft with the fields it `follows` as they stand now, and the others as they are. */
+function followed<Draft extends object>(
+  draft: Draft,
+  now: Draft,
+  follows: (field: keyof Draft) => boolean,
+): Draft {
+  return Object.fromEntries(
+    (Object.keys({ ...now, ...draft }) as (keyof Draft)[]).flatMap((field) => {
+      const from = follows(field) ? now : draft
+
+      return field in from ? [[field, from[field]]] : []
+    }),
+  ) as Draft
+}
+
+interface Followed<Draft> {
+  readonly draft: Draft
+  /** What was read last, and gone through. */
+  readonly read: Draft
+  /** What the draft goes on from: what was read last, or kept since. */
+  readonly base: Draft
+  readonly own: boolean
+  /** The draft as it was when the save that is on its way was sent. */
+  readonly sent: Draft | null
+  /** That save is answered, and the form still waits for the record to be read anew. */
+  readonly answered: boolean
+  /** Something else was read since. It is gone through after the save. */
+  readonly waited: boolean
+  /** Set back during a save that failed: not to be told from untouched, and typed all the same. */
+  readonly back: readonly (keyof Draft)[]
+}
+
+/**
+ * The draft of a form over a record that is read again while the form is open:
+ * a field nobody touched here shows what stands there by now, and what was
+ * typed stays. Has somebody else set just that, the field says nothing of its
+ * own any more, and goes on following. `stands` is the draft as the record
+ * gives it, and may be a new object each time.
+ *
+ * `kept` is for the answer to a save: from the draft that was sent to what the
+ * server made of it. What was typed on meanwhile stays, also where it is what
+ * stood there before the save. To be called from the render the save was sent
+ * in.
+ *
+ * It gives back what to call once the record is read anew after the save. What
+ * was read before may be older than the save, and does not take the place of
+ * its answer. From that call on what stands is gone through, also where it says
+ * the same as before the save, as a colleague may have set the old value again.
+ * An answer that goes into the cache itself needs no such call.
+ *
+ * `sending` is for a form that can be typed in while its save is on the way:
+ * what is read meanwhile waits for the answer. What was typed since then stays
+ * whatever comes of the save: before the answer nobody can tell a field set
+ * back to what stood there from one that was never touched. Once the save is
+ * over, what stands is gone through, so its answer has to be in the cache by then.
+ *
+ * The last says whether the form shows what was saved here: from that answer
+ * on, until something else is typed or read. Beside a value that somebody
+ * else has set since, "saved" would be said of theirs.
+ */
+export function useFollowingDraft<Draft extends object>(
+  stands: Draft,
+  sending = false,
+): readonly [
+  Draft,
+  Dispatch<SetStateAction<Draft>>,
+  (sent: Draft, saved: Draft) => () => void,
+  boolean,
+] {
+  const [state, setState] = useState<Followed<Draft>>(() => ({
+    draft: stands,
+    read: stands,
+    base: stands,
+    own: false,
+    sent: null,
+    answered: false,
+    waited: false,
+    back: [],
+  }))
+  const { draft, base, own, sent, answered, waited, back } = state
+  const moved = text(state.read) !== text(stands)
+  const untouched = (field: keyof Draft) => text(draft[field]) === text(base[field])
+  // Once a save is answered, what stood there before it is known: a field that says
+  // what was saved is untouched, whatever was typed into it in between.
+  const fields = new Set([...back, ...(Object.keys({ ...draft, ...sent }) as (keyof Draft)[])])
+  const setBack = [...fields].filter(
+    (field) =>
+      back.includes(field) ||
+      (sent !== null && !answered && untouched(field) && text(draft[field]) !== text(sent[field])),
+  )
+
+  if (sending) {
+    if (sent === null || (moved && !waited)) {
+      setState({ ...state, sent: sent ?? draft, waited: waited || moved })
+    }
+  } else if (moved || waited) {
+    setState({
+      draft: followed(draft, stands, (field) => untouched(field) && !setBack.includes(field)),
+      read: stands,
+      base: stands,
+      own: own && text(base) === text(stands),
+      sent: null,
+      answered: false,
+      waited: false,
+      // Where this still says what stood there, the next one may not: the save may
+      // have come through all the same.
+      back: setBack.filter(
+        (field) => untouched(field) && text(draft[field]) === text(stands[field]),
+      ),
+    })
+  } else if (sent !== null || answered) {
+    setState({ ...state, sent: null, answered: false, back: setBack })
+  }
+
+  return [
+    draft,
+    (next) => {
+      setState((current) => ({
+        ...current,
+        draft: typeof next === 'function' ? next(current.draft) : next,
+      }))
+    },
+    (sentDraft, saved) => {
+      setState((current) => ({
+        ...current,
+        draft: followed(current.draft, saved, (field) => {
+          const shown = text(current.draft[field])
+
+          return (
+            shown === text(sentDraft[field]) ||
+            // Followed something read since it was sent, and not typed.
+            (shown === text(current.base[field]) && shown !== text(base[field]))
+          )
+        }),
+        base: saved,
+        own: true,
+        sent: null,
+        answered: true,
+        back: [],
+      }))
+
+      return () => {
+        setState((current) => ({ ...current, read: saved }))
+      }
+    },
+    own && text(draft) === text(base),
+  ]
+}

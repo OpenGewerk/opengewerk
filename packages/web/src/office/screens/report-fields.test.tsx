@@ -109,6 +109,7 @@ describe('the fields of the reports, as the owner sets them', () => {
     expect(screen.getByRole('button', { name: 'Speichern' })).toHaveProperty('disabled', true)
 
     await user.type(screen.getByLabelText('Möglichkeiten'), '{Enter}Regen')
+    serverSays('GET', '/settings/report-fields', { definition: reportDefinition(1, [weather]) })
     await user.click(screen.getByRole('button', { name: 'Speichern' }))
 
     await waitFor(() => {

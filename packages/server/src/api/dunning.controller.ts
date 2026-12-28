@@ -328,7 +328,8 @@ export class DunningController {
             .where(eq(dunningNotices.documentId, id as never))
         }
 
-        return { id }
+        // The words saved may be others than those sent.
+        return { id, ...(change.text === undefined ? {} : { text: change.text }) }
       }),
     )
   }

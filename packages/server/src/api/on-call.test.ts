@@ -3123,6 +3123,36 @@ describe('the tariffs of an emergency call (#1024)', () => {
     ])
   })
 
+  it('are those of one moment, where the amount and the percentage change while they are read', async () => {
+    const weekend = async () => (await tariffs())[0]?.surcharges.weekend
+    const before = await weekend()
+    const keys = ['emergency.weekend_flat_cents', 'emergency.weekend_basis_points'] as const
+    const held = holdQuery((text, values) => text.startsWith('select') && values.includes(keys[1]))
+    const reading = weekend()
+
+    try {
+      // The amount is read by now, and the percentage is not.
+      await held.reached
+      await post(
+        '/settings/parameters/together',
+        {
+          settings: keys.map((key, at) => ({ key, from: today, value: [2000, 0][at], note: null })),
+        },
+        owner(),
+      )
+      held.release()
+      expect(before).toEqual({ flatCents: 0, basisPoints: 5000 })
+      expect(await reading).toEqual(before)
+      expect(await weekend()).toEqual({ flatCents: 2000, basisPoints: 0 })
+    } finally {
+      held.release()
+
+      for (const key of keys) {
+        await settingTakenBack(key, today)
+      }
+    }
+  })
+
   it('take the public holidays of the business of this year and the next', async () => {
     await http()
       .put('/holidays')
@@ -3217,6 +3247,22 @@ describe('the line of the surcharge on a draft, after the settings (#1087)', () 
 
     expect(await surcharge()).toEqual([
       { designation: 'Notdienstzuschlag Wochenende', net_cents: 5000 },
+    ])
+
+    // Several set in one go (#1365), as the form does.
+    await post(
+      '/settings/parameters/together',
+      {
+        settings: [
+          { key: 'emergency.weekend_basis_points', from: '2026-10-30', value: 4000, note: null },
+          { key: 'emergency.weekend_flat_cents', from: '2026-10-30', value: 0, note: null },
+        ],
+      },
+      owner(),
+    )
+
+    expect(await surcharge()).toEqual([
+      { designation: 'Notdienstzuschlag Wochenende', net_cents: 4000 },
     ])
 
     await post(

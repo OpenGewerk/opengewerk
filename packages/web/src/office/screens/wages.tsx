@@ -9,13 +9,21 @@ import {
   TablePanel,
 } from '@opengewerk/platform-web'
 import { date, euros, today } from '@opengewerk/platform-web/format'
-import { Empty, NoteBox, PageHead, Screen } from '@opengewerk/platform-web/office'
+import {
+  Empty,
+  FromBefore,
+  missing,
+  NoteBox,
+  PageHead,
+  Screen,
+} from '@opengewerk/platform-web/office'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { ChevronLeft, ChevronRight, Plus, X } from 'lucide-react'
 import { type FormEvent, useState } from 'react'
 
 import { useMay } from '../../app/queries.js'
+import { sentenceOf } from '../../app/sentence-of.js'
 import { payrollKey } from '../../session/payroll.js'
 import {
   type PersonWages,
@@ -24,9 +32,7 @@ import {
   wageMonth,
   wagesKey,
 } from '../../session/wages.js'
-import { FromBefore, missing } from '../from-before.js'
 import { monthLabel, PayrollPanel } from './payroll-panel.js'
-import { sentenceOf } from './received-invoices.js'
 
 /**
  * What a month brings beside the wage (#347, Feature-Gliederung 4.4): for

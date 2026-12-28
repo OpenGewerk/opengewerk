@@ -3,6 +3,7 @@ import { and, eq, sql } from 'drizzle-orm'
 
 import type { TenantTransaction } from '../database/database.js'
 import { files, fileUploads } from '../database/schema/files.js'
+import { lockFileNaming } from './naming.js'
 import type { StoredBlob } from './store.js'
 
 /**
@@ -16,14 +17,20 @@ import type { StoredBlob } from './store.js'
  * there is: each of them reaches it through its own row.
  *
  * DO NOTHING is safe here, unlike in the audit chain. Two transactions
- * inserting the same file meet at the unique index, the second waits for the
- * first to commit, and the select that follows sees the row either way.
+ * inserting the same file meet at the lock, the second waits for the first to
+ * commit, and the select that follows sees the row either way.
  *
  * The person of the transaction is written down as holding the file
  * (`file_uploads`), whether the row was there already or not: the second
  * person to send the same bytes has them as much as the first, and may name
  * them in a record of their own (`mayNameFile`). A transaction without a
- * person, a photo sent from outside, writes nobody down.
+ * person, a photo sent from outside, writes nobody down. Somebody who sends
+ * the same bytes again has stored them now: from then on the time runs after
+ * which a file nothing names goes (`take_unfiled_files`, opengewerk#1388).
+ *
+ * All of it under the lock that run takes a file under (`lockFileNaming`), so
+ * that a row found here is still there when the transaction names it. A file
+ * that is new takes the same lock with its first logged row anyway.
  */
 export async function fileRowFor(
   tx: TenantTransaction,
@@ -31,6 +38,7 @@ export async function fileRowFor(
   blob: StoredBlob,
   mediaType: string,
 ): Promise<FileId> {
+  await lockFileNaming(tx, tenantId)
   await tx
     .insert(files)
     .values({ tenantId, sha256: blob.sha256, sizeBytes: blob.sizeBytes, mediaType })
@@ -50,7 +58,7 @@ export async function fileRowFor(
     select ${tenantId}, ${blob.sha256}, asking.user_id
       from (select nullif(current_setting('app.user_id', true), '') as user_id) as asking
      where asking.user_id is not null
-    on conflict do nothing`)
+    on conflict (tenant_id, sha256, user_id) do update set updated_at = now()`)
 
   return row.id
 }
