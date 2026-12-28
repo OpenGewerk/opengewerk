@@ -12,6 +12,7 @@ import {
   type ProbeInstance,
   probeInstance,
   probeOrigin as origin,
+  refusedAfter,
   waitingForALock,
 } from './probe-application.js'
 import { addStaffMember } from './staff.js'
@@ -235,6 +236,40 @@ describe('changing the own account', () => {
         idOf(other),
       ])
     }
+  })
+
+  it('takes back no name somebody else wrote since, when the log refuses it', async () => {
+    const cookies = await signIn(other.email)
+
+    await reconfirm(cookies)
+
+    const failed = await refusedAfter(
+      admin,
+      'account_corrections',
+      () => change(cookies, { name: 'Anna Ohneprotokoll' }),
+      () =>
+        admin.query('update auth_users set name = $1 where id = $2', ['Seither Neu', idOf(other)]),
+    )
+
+    expect(failed.status).toBe(403)
+    expect((await accountOf(idOf(other))).name).toBe('Seither Neu')
+  })
+
+  it('is taken back when it cannot be written into the log', async () => {
+    const cookies = await signIn(other.email)
+    const before = await accountOf(idOf(other))
+
+    await reconfirm(cookies)
+
+    const failed = await refusedAfter(
+      admin,
+      'account_corrections',
+      () => change(cookies, { name: 'Anna Ohneprotokoll' }),
+      () => Promise.resolve(),
+    )
+
+    expect(failed.status).toBe(403)
+    expect(await accountOf(idOf(other))).toEqual(before)
   })
 
   it('ends no link to a new password with a name', async () => {

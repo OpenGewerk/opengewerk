@@ -5,7 +5,7 @@ import type { SignedInUser } from '../api/identity.js'
 import type { Database } from '../database/database.js'
 import { accountCorrections, authUsers } from '../schema.js'
 import { type PendingAddress, requestAddress } from './address-confirmation.js'
-import { type CorrectedAccount, normalise, writeName } from './administration.js'
+import { type CorrectedAccount, normalise, takeNameBack, writeName } from './administration.js'
 import type { AddressMail } from './notices.js'
 import { tenantsOf } from './passkeys.js'
 import { claimReconfirmation } from './reconfirmation.js'
@@ -126,7 +126,7 @@ export async function changeOwnAccount(
       )
     }
   } catch (error) {
-    await writeName(database, user.userId, user.userId, before.name)
+    await takeNameBack(database, user.userId, user.userId, after.name, before.name)
 
     throw error
   }

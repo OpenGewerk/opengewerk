@@ -662,7 +662,7 @@ export async function correctAccount(
       }),
     )
   } catch (error) {
-    await writeName(database, identity.userId, userId, before.name)
+    await takeNameBack(database, identity.userId, userId, after.name, before.name)
 
     throw error
   }
@@ -805,6 +805,27 @@ export async function writeName(
   )
 
   return now
+}
+
+/**
+ * Takes back a name the log could not hold, unless somebody has written
+ * another one since: that one stands in the log and stays.
+ */
+export async function takeNameBack(
+  database: Database,
+  asUser: string,
+  userId: string,
+  written: string,
+  before: string,
+): Promise<void> {
+  await database.forInstance(
+    (tx) =>
+      tx
+        .update(authUsers)
+        .set({ name: before, updatedAt: new Date() })
+        .where(and(eq(authUsers.id, userId), eq(authUsers.name, written))),
+    asUser,
+  )
 }
 
 /**

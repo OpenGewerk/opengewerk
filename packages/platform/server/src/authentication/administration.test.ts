@@ -25,6 +25,7 @@ import {
   type ProbeInstance,
   probeInstance,
   probeOrigin as origin,
+  refusedAfter,
   waitingForALock,
 } from './probe-application.js'
 import { addStaffMember } from './staff.js'
@@ -1635,6 +1636,21 @@ describe('correcting the name and the address of somebody', () => {
 
     expect(await accountOf(idOf(nora))).toEqual(before)
     expect(await correctionsOf(idOf(nora))).toHaveLength(written)
+  })
+
+  it('takes back no name somebody else wrote since, when the log refuses it', async () => {
+    const cookies = await workIn(lea.email, north.id)
+
+    const failed = await refusedAfter(
+      admin,
+      'account_corrections',
+      () => correct(cookies, idOf(nora), { name: 'Nora Ohneprotokoll' }),
+      () =>
+        admin.query('update auth_users set name = $1 where id = $2', ['Seither Neu', idOf(nora)]),
+    )
+
+    expect(failed.status).toBe(403)
+    expect((await accountOf(idOf(nora))).name).toBe('Seither Neu')
   })
 })
 
