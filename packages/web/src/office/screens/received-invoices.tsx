@@ -3,7 +3,7 @@ import { isCreditNote } from '@opengewerk/domain/received-invoice'
 import { Button, cardLink, Cell, Column, Status, TablePanel } from '@opengewerk/platform-web'
 import { date } from '@opengewerk/platform-web/format'
 import { Empty, NoteBox, PageHead, Screen } from '@opengewerk/platform-web/office'
-import { accountTurn, RequestRefused, stillTurn } from '@opengewerk/platform-web/sync'
+import { accountTurn, stillTurn } from '@opengewerk/platform-web/sync'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { Plus, TriangleAlert } from 'lucide-react'
@@ -11,6 +11,7 @@ import { type ReactNode, useRef, useState } from 'react'
 
 import { berlinMoment } from '../../app/appointments.js'
 import { useMay } from '../../app/queries.js'
+import { sentenceOf } from '../../app/sentence-of.js'
 import { uncheckedFiles } from '../../app/unchecked-files.js'
 import {
   receivedInvoices,
@@ -52,12 +53,6 @@ export function askedFor(cents: number | null, type: string | null): number | nu
 
 export function invoiceKind(type: ReceivedInvoice['type']): 'Gutschrift' | 'Rechnung' {
   return isCreditNote({ type }) ? 'Gutschrift' : 'Rechnung'
-}
-
-export function sentenceOf(error: unknown): string {
-  return error instanceof RequestRefused
-    ? error.message
-    : 'Das geht nur mit einer Verbindung zum Server.'
 }
 
 export function Found({ count }: { readonly count: number }) {

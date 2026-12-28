@@ -14,7 +14,7 @@ import { tenantParameters } from './schema/index.js'
  * sentence, the unit its value is counted in and what its value has to be,
  * all three from `domain`.
  */
-export const { parameterAt, setParameter, parameterHistory } = tenantParameterStore(
+export const { lockParameters, parameterAt, setParameter, parameterHistory } = tenantParameterStore(
   tenantParameters,
   {
     names: tenantParameterNames,

@@ -574,6 +574,36 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   20.000 Artikeln endete die Vorschau nach zwei Minuten mit „Die Dateien ließen sich nicht lesen.“, bis die
   Datenbank von selbst nachgezählt hatte. Jetzt steht sie bei 20.000 Artikeln nach gut zwei Sekunden da, bei 100.000
   nach gut fünf. Dasselbe gilt für eine Datei nur mit Preisen gleich nach dem ersten großen Katalog.
+- Formulare in den Einstellungen gehen nach dem Speichern erst wieder auf, wenn der neue Stand da ist (#1365). Riss die
+  Verbindung in dem Moment ab, stand dort der alte Stand, und ein zweiter Klick konnte ihn zurückschreiben oder dasselbe
+  noch einmal eintragen. Lässt sich der neue Stand nicht laden, sagt es die Seite und bietet „Noch einmal laden“ an. Was
+  gerade getippt ist, bleibt stehen; bisher verschwand bei einem Fehler das ganze Formular. Das gilt auch für den
+  Mailserver, die Rechtstexte, Fristen und Nummernkreise, für Mahnungen, Förderprogramme, Netzbetreiber, den Datenschutz
+  und die Steuern.
+  Eine Akte oder ein Lagerort heißt bei einem Aussetzer des Servers auch nicht mehr „Nicht gefunden“. Betrag, Prozentsatz
+  und Nachtzeiten eines Notdienstzuschlags werden jetzt zusammen gespeichert: Brach das Speichern dazwischen ab, galten
+  Pauschale und Prozentsatz am selben Tag beide. Geht nur die Antwort verloren und der Zuschlag ist trotzdem gespeichert,
+  sagt die Seite das auch. Vorher stand dort ein Fehler, und der nächste Klick trug dasselbe ab einem späteren Tag noch
+  einmal ein. Genauso ist es jetzt bei der Voranmeldung, den Erklärungen in den Steuern, Zahlungsziel, Aufschlag,
+  Metallzuschlag, Lohnzuschlägen und den Mails an Kunden. „Reste schwärzen“ im Datenschutz geht erst wieder, wenn der
+  neue Stand gelesen ist, denn geschwärzt ist endgültig. Die Auskunft vor dem Auftrag liest sie auch aus einem einzigen Stand:
+  Änderte jemand den Zuschlag genau in diesem Moment, konnte sie die alte Pauschale mit dem neuen Prozentsatz nennen.
+  Ein Förderprogramm oder ein Netzbetreiber lässt sich erst wieder speichern, wenn der neue Stand da ist, denn dabei
+  gehen alle Felder hinaus. Wer in einer Akte etwas ändert, auch eine Arbeitszeit oder einen
+  Nachweis, oder im Lager Platz und Mindestbestand eines Artikels, schickt nur noch das Geänderte: Vorher ging alles mit
+  hinaus, was beim Öffnen dastand, auch wenn es inzwischen jemand berichtigt hatte. Ein Mindestbestand, der keine Zahl
+  ist, wird jetzt abgewiesen und löscht nicht mehr den gespeicherten. Bei den Fristen, den Rechtstexten und den Feldern des Regieberichts übernimmt die
+  offene Seite, was jemand anderes gespeichert hat, solange dort niemand tippt. Der Mailserver der Instanz beginnt dann
+  mit den neuen Angaben von vorn, wie der des Betriebs.
+- Eine Einstellung mit einem Tag, ab dem sie gilt, löst keinen Wert mehr ab, den die Seite nicht gezeigt hat (#1370).
+  Hatten zwei Leute dasselbe Formular offen, ersetzte der zweite ohne Hinweis, was der erste gespeichert hatte. Jetzt
+  weist der Server das ab, die Seite zeigt, was inzwischen gilt, und wer dabei bleibt, speichert noch einmal. Betroffen
+  waren Zahlungsziel, Aufschläge, Versand per E-Mail, Notdienst, Lohnzuschläge und die Angaben zu den Steuern. Beim
+  Notdienst steht jetzt auch dabei, von wann bis wann die Nacht gilt. Zahlungsziel und Aufschlag zeigen im Feld den Wert,
+  der inzwischen gilt, solange dort niemand tippt; bisher blieb der vom Öffnen der Seite stehen.
+- Ein Notdienstzuschlag gilt ab dem Tag, an dem er gespeichert wird (#1378). Blieb die Seite über Mitternacht offen, galt
+  er rückwirkend ab dem Tag davor, und zu sehen war das erst in der Meldung nach dem Speichern. Dasselbe gilt jetzt für
+  Zahlungsziel, Aufschlag, Metallzuschlag, den Versand per E-Mail und die Erklärung zur Übergangsfrist.
 - Ein DATANORM-Import übernimmt keine Metallangaben mehr, wenn der Betrieb den Artikel in einer anderen Einheit zählt
   als der Großhändler (#1371). Das Kupfer eines Rings stand sonst am Artikel in Metern, und eine Position rechnete
   den Zuschlag eines Rings auf jeden Meter. Die Vorschau sagt, dass Preise und Metallangaben bleiben, wie sie sind.

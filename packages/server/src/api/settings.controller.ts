@@ -1,4 +1,12 @@
-import { BadRequestException, Body, Controller, Get, Post, Query } from '@nestjs/common'
+import {
+  BadRequestException,
+  Body,
+  ConflictException,
+  Controller,
+  Get,
+  Post,
+  Query,
+} from '@nestjs/common'
 import {
   isCalendarDay,
   type IsoDate,
@@ -6,10 +14,20 @@ import {
   type TenantParameterKey,
   tenantParameterKeys,
 } from '@opengewerk/domain'
-import { Database, ParameterError, type TenantTransaction } from '@opengewerk/platform-server'
+import {
+  Database,
+  ParameterChangedError,
+  ParameterError,
+  type TenantTransaction,
+} from '@opengewerk/platform-server'
 import { sql } from 'drizzle-orm'
 
-import { parameterAt, parameterHistory, setParameter } from '../database/parameters.js'
+import {
+  lockParameters,
+  parameterAt,
+  parameterHistory,
+  setParameter,
+} from '../database/parameters.js'
 import { SellingPrices } from '../pricing/selling-prices.js'
 import { lockVatSettings, prepaymentSetOffAlready } from '../vat-return/vat-returns.js'
 import {
@@ -26,8 +44,11 @@ const ofVatReturn = tenantParameterKeys.filter((key) => key.startsWith('vat_retu
 /** What is paid on top of the wage (#347), which is one form. */
 const ofWages = tenantParameterKeys.filter((key) => key.startsWith('wage.'))
 
+/** The surcharges of an emergency call (#293): of a flat amount and a percentage one is nothing. */
+const ofEmergencies = tenantParameterKeys.filter((key) => key.startsWith('emergency.'))
+
 /** What is set in one go, each of them by itself. */
-const setTogether = [ofVatReturn, ofWages]
+const setTogether = [ofVatReturn, ofWages, ofEmergencies]
 
 function asKey(value: unknown): TenantParameterKey {
   if (typeof value !== 'string' || !(tenantParameterKeys as readonly string[]).includes(value)) {
@@ -55,6 +76,11 @@ interface Wanted {
   readonly from: IsoDate
   readonly value: number
   readonly note: string | null
+  /**
+   * The newest period the form showed, null for none. Undefined from a page of
+   * the version before, which says nothing about it and is not held up.
+   */
+  readonly over: string | null | undefined
 }
 
 function asWanted(body: unknown): Wanted {
@@ -63,16 +89,21 @@ function asWanted(body: unknown): Wanted {
   const from = asDate(fields['from'], 'Der Beginn')
   const value = fields['value']
   const note = fields['note']
+  const over = fields['over']
 
   if (!Number.isInteger(value)) {
     throw new BadRequestException('Der Wert muss eine ganze Zahl sein.')
+  }
+
+  if (over !== undefined && over !== null && typeof over !== 'string') {
+    throw new BadRequestException('Der zuletzt gesehene Zeitraum ist eine Kennung oder leer.')
   }
 
   // What the value has to be for this setting is asked where it is stored
   // (`tenantParameterProblem` in `domain`): the payment term has the range a
   // document may state, a yes or no is a 1 or a 0. The refusal comes back
   // from there with its sentence.
-  return { key, from, value: value as number, note: typeof note === 'string' ? note : null }
+  return { key, from, value: value as number, note: typeof note === 'string' ? note : null, over }
 }
 
 /** Stores one of the VAT return, under the lock its transaction took first. */
@@ -101,6 +132,10 @@ async function lockWageSettings(tx: TenantTransaction, tenantId: TenantId): Prom
 
 /** A refusal of the store, said to whoever asked. */
 function refused(error: unknown): unknown {
+  if (error instanceof ParameterChangedError) {
+    return new ConflictException(error.message)
+  }
+
   return error instanceof ParameterError ? new BadRequestException(error.message) : error
 }
 
@@ -173,8 +208,10 @@ export class SettingsController {
           await lockWageSettings(tx, identity.tenantId)
         }
 
-        // First, before the setting is written and logged (`request`).
+        // First, before the setting is written and logged (`request`). What it
+        // writes is logged itself, so the lock of the settings comes before it.
         if (markup) {
+          await lockParameters(tx, identity.tenantId)
           await this.sellingPrices.request(tx, {
             tenantId: identity.tenantId,
             userId: identity.userId,
@@ -210,7 +247,8 @@ export class SettingsController {
    * answer: one after the other, a return handed in between the two would set
    * off the amount that is about to be corrected, and it could not be any more.
    * What is paid on top of the wage is one form (#347): kept by half, the rest
-   * would begin on another day.
+   * would begin on another day. A surcharge of an emergency call that changes
+   * from a flat amount to a percentage would charge both (#1365).
    */
   @Post('together')
   @RequiresPermission('settings.write')
@@ -235,13 +273,20 @@ export class SettingsController {
     // The others have locks and drafts of their own, which `set` sees to.
     if (group === undefined || wanted.some(({ key }) => !group.includes(key))) {
       throw new BadRequestException(
-        'Zusammen lassen sich nur die Einstellungen der Voranmeldung oder die Lohnzuschläge speichern.',
+        'Zusammen lassen sich nur die Einstellungen der Voranmeldung, die Lohnzuschläge oder die Notdienstzuschläge speichern.',
       )
     }
 
     try {
       return await this.database.forTenant(identity, async (tx) => {
-        await (group === ofVatReturn ? lockVatSettings : lockWageSettings)(tx, identity.tenantId)
+        // As in `set`, before anything is written.
+        const drafts = group === ofEmergencies ? await lockSurchargeDrafts(tx) : []
+
+        if (group === ofVatReturn) {
+          await lockVatSettings(tx, identity.tenantId)
+        } else if (group === ofWages) {
+          await lockWageSettings(tx, identity.tenantId)
+        }
 
         const stored = []
 
@@ -252,6 +297,8 @@ export class SettingsController {
               : await setParameter(tx, identity.tenantId, each),
           )
         }
+
+        await refreshSurchargeLines(tx, drafts)
 
         return stored
       })

@@ -2,7 +2,12 @@ import { QueryClient, QueryClientProvider, queryOptions, useQuery } from '@tanst
 import { syncRights } from '@opengewerk/platform-domain'
 import { type ReactNode, useEffect } from 'react'
 
-import { accountChanged, isRefusedForGood, onOtherAccount } from '../sync/transport.js'
+import {
+  accountChanged,
+  isRefusedForGood,
+  onOtherAccount,
+  RequestRefused,
+} from '../sync/transport.js'
 import { type Account, availableTenants, currentAccount, legalTexts } from './session.js'
 
 /**
@@ -119,6 +124,34 @@ export function forgetOnAccountChange(client: QueryClient): () => void {
 }
 
 /**
+ * Takes an answer out of the cache once the server refuses it. A screen goes on
+ * showing what it read before where reading it anew only failed, and would show
+ * what was refused again as soon as the next try ends in a lost connection
+ * (opengewerk#1365). Not where nobody is signed in any more, which is the gate's
+ * to see to, and not what belongs to the browser. Returns the way to stop
+ * watching.
+ */
+export function forgetRefused(client: QueryClient): () => void {
+  return client.getQueryCache().subscribe((event) => {
+    if (event.type !== 'updated' || event.action.type !== 'error') {
+      return
+    }
+
+    const { query } = event
+    const error: unknown = event.action.error
+
+    if (
+      query.state.data !== undefined &&
+      isRefusedForGood(error) &&
+      !(error instanceof RequestRefused && error.status === 401) &&
+      !keptAcrossAccounts.has(String(query.queryKey[0]))
+    ) {
+      query.setState({ data: undefined })
+    }
+  })
+}
+
+/**
  * Asks again who is signed in whenever the server says another account is
  * signed in on the browser than the one this page named (opengewerk#882),
  * from a screen as much as from the sync client. The answer moves the page
@@ -139,8 +172,9 @@ export function askAgainOnOtherAccount(client: QueryClient): () => void {
 /**
  * The cache for the screens of an application, with what goes with it on
  * every page: the answers of the account before go when another signs in
- * (`forgetOnAccountChange`), and who is signed in is asked again when the
- * server names another account (`askAgainOnOtherAccount`).
+ * (`forgetOnAccountChange`), one the server refuses goes as well
+ * (`forgetRefused`), and who is signed in is asked again when the server names
+ * another account (`askAgainOnOtherAccount`).
  */
 export function QueryProvider({
   client,
@@ -150,6 +184,7 @@ export function QueryProvider({
   readonly children: ReactNode
 }) {
   useEffect(() => forgetOnAccountChange(client), [client])
+  useEffect(() => forgetRefused(client), [client])
   useEffect(() => askAgainOnOtherAccount(client), [client])
 
   return <QueryClientProvider client={client}>{children}</QueryClientProvider>

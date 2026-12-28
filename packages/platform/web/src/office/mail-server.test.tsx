@@ -1,9 +1,10 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
 import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { holdAnswer } from '../hold-answer.js'
 import { InRouter } from '../in-router.js'
 import { InProbe } from '../probe-application.js'
 import type { MailServer } from '../session/mail.js'
@@ -88,6 +89,29 @@ async function theForm(): Promise<HTMLFormElement> {
   return (await screen.findByLabelText('Absenderadresse')).closest('form') as HTMLFormElement
 }
 
+/** What the field of the port shows: nothing for the usual one. */
+const portShown = () => screen.getByLabelText<HTMLInputElement>('Port').value
+
+/** Somebody else has set this server, and the page reads it as it comes back to the front. */
+async function readsAgain(set: MailServer) {
+  serverSays('GET', '/settings/mail/server', { server: set })
+  await act(async () => {
+    window.dispatchEvent(new Event('visibilitychange'))
+    await Promise.resolve()
+  })
+}
+
+/** What was read is there, and the form shows what was sent, held until the answer. */
+async function isStill() {
+  await act(async () => {
+    await new Promise((resolve) => {
+      setTimeout(resolve, 20)
+    })
+  })
+  expect(portShown()).toBe('')
+  expect(screen.getByLabelText<HTMLInputElement>('Port').readOnly).toBe(true)
+}
+
 beforeEach(() => {
   calls = []
   answers = new Map()
@@ -168,6 +192,7 @@ describe('the mail server of a tenant, for whoever may see it', () => {
     await user.type(within(form).getByLabelText('Benutzername'), 'werk@example.de')
     await user.type(within(form).getByLabelText('Passwort'), 'geheim-und-lang')
     await user.type(within(form).getByLabelText('Absenderadresse'), 'werk@example.de')
+    serverSays('GET', '/settings/mail/server', { server: kept })
     await user.click(within(form).getByRole('button', { name: 'Speichern' }))
 
     await waitFor(() => {
@@ -230,6 +255,199 @@ describe('the mail server of a tenant, for whoever may see it', () => {
     ).toBe(true)
   })
 
+  it('does not leave the word of a check beside a server somebody else has set since', async () => {
+    serverSays('GET', '/settings/mail/server', { server: kept })
+    serverSays('POST', '/settings/mail/server/check', {
+      outcome: 'refused',
+      reason: 'Der Mailserver lehnt die Anmeldung ab.',
+    })
+    render(inQueries(<MailServerSection mayWrite words={words} />))
+
+    await userEvent.click(
+      within(await theForm()).getByRole('button', { name: 'Verbindung prüfen' }),
+    )
+    expect(await screen.findByText('Der Mailserver lehnt die Anmeldung ab.')).toBeTruthy()
+    serverSays('GET', '/settings/mail/server', { server: { ...kept, port: 2525 } })
+    act(() => {
+      window.dispatchEvent(new Event('visibilitychange'))
+    })
+    expect(await screen.findByDisplayValue('2525')).toBeTruthy()
+    expect(screen.queryByText('Der Mailserver lehnt die Anmeldung ab.')).toBeNull()
+  })
+
+  /** Somebody else sets another server while ours is on its way: what became of ours is said all the same. */
+  it.each([
+    {
+      name: 'that saving was refused',
+      press: 'Speichern',
+      method: 'PUT',
+      answer: { message: 'So nimmt ihn niemand.' },
+      status: 400,
+      after: { ...kept, port: 2525 },
+      says: 'So nimmt ihn niemand.',
+    },
+    {
+      name: 'that the saved one does not answer',
+      press: 'Speichern',
+      method: 'PUT',
+      answer: {
+        server: { ...kept, port: 2626 },
+        check: { outcome: 'refused', reason: 'Er schweigt.' },
+      },
+      status: 200,
+      after: { ...kept, port: 2626 },
+      says: /^Gespeichert, aber .* Er schweigt\.$/,
+    },
+    {
+      name: 'that removing was refused',
+      press: 'Entfernen',
+      method: 'DELETE',
+      answer: { message: 'Er bleibt.' },
+      status: 400,
+      after: { ...kept, port: 2525 },
+      says: 'Er bleibt.',
+    },
+    {
+      name: 'that it is removed',
+      press: 'Entfernen',
+      method: 'DELETE',
+      answer: {},
+      status: 200,
+      after: null,
+      says: /^Der Mailserver ist entfernt, samt Anmeldung\./,
+    },
+  ])('says $name, also where another server was read meanwhile', async (one) => {
+    serverSays('GET', '/settings/mail/server', { server: kept })
+    serverSays(one.method, '/settings/mail/server', one.answer, one.status)
+    render(inQueries(<MailServerSection mayWrite words={words} />))
+
+    const user = userEvent.setup()
+    const release = holdAnswer(one.method, '/settings/mail/server')
+
+    if (one.press === 'Entfernen') {
+      await user.click(
+        within(await theForm()).getByRole('button', { name: 'Mailserver entfernen' }),
+      )
+      await user.click(await screen.findByRole('button', { name: 'Entfernen' }))
+    } else {
+      await user.click(within(await theForm()).getByRole('button', { name: 'Speichern' }))
+    }
+
+    await readsAgain({ ...kept, port: 2525 })
+    await isStill()
+    serverSays('GET', '/settings/mail/server', { server: one.after })
+    // What stands after it is read only once the word on it is drawn.
+    const read = holdAnswer('GET', '/settings/mail/server')
+
+    release()
+    expect(await screen.findByText(one.says)).toBeTruthy()
+    read()
+    await waitFor(() => {
+      expect(portShown()).toBe(one.after === null ? '' : String(one.after.port))
+      expect(screen.getByLabelText<HTMLInputElement>('Port').readOnly).toBe(false)
+    })
+    expect(screen.getByText(one.says)).toBeTruthy()
+    // The next change is not ours any more.
+    await readsAgain({ ...kept, port: 4000 })
+    expect(await screen.findByDisplayValue('4000')).toBeTruthy()
+    expect(screen.queryByText(one.says)).toBeNull()
+  })
+
+  it('begins anew, and says nothing of its save, where somebody else has set the old server again', async () => {
+    serverSays('GET', '/settings/mail/server', { server: kept })
+    serverSays('PUT', '/settings/mail/server', {
+      server: { ...kept, port: 2626 },
+      check: { outcome: 'ready' },
+    })
+    render(inQueries(<MailServerSection mayWrite words={words} />))
+
+    const user = userEvent.setup()
+    const port = within(await theForm()).getByLabelText<HTMLInputElement>('Port')
+    const before = port.value
+
+    await user.clear(port)
+    await user.type(port, '2626')
+
+    const release = holdAnswer('PUT', '/settings/mail/server')
+
+    await user.click(within(await theForm()).getByRole('button', { name: 'Speichern' }))
+    release()
+    await waitFor(() => {
+      expect(sent('PUT', '/settings/mail/server')).toHaveLength(1)
+      expect(portShown()).toBe(before)
+      expect(screen.getByLabelText<HTMLInputElement>('Port').readOnly).toBe(false)
+    })
+    expect(screen.queryByText(/^Gespeichert\. Die Verbindung/)).toBeNull()
+  })
+
+  it.each([
+    ['refused by it', 200],
+    ['that never came about', 503],
+  ])('says nothing of a check %s where the server no longer stands there', async (_, status) => {
+    serverSays('GET', '/settings/mail/server', { server: kept })
+    serverSays(
+      'POST',
+      '/settings/mail/server/check',
+      status === 200 ? { outcome: 'refused', reason: 'Er lehnt ab.' } : { message: 'Er lehnt ab.' },
+      status,
+    )
+    render(inQueries(<MailServerSection mayWrite words={words} />))
+
+    const user = userEvent.setup()
+    const release = holdAnswer('POST', '/settings/mail/server/check')
+
+    await user.click(within(await theForm()).getByRole('button', { name: 'Verbindung prüfen' }))
+    await readsAgain({ ...kept, port: 2525 })
+    await isStill()
+    await act(async () => {
+      release()
+      await new Promise((resolve) => {
+        setTimeout(resolve, 20)
+      })
+    })
+    expect(portShown()).toBe('2525')
+    expect(screen.queryByText('Er lehnt ab.')).toBeNull()
+  })
+
+  it('takes a save that changed nothing back as well, once somebody else changes the server', async () => {
+    serverSays('GET', '/settings/mail/server', { server: kept })
+    serverSays('PUT', '/settings/mail/server', { server: kept, check: { outcome: 'ready' } })
+    render(inQueries(<MailServerSection mayWrite words={words} />))
+
+    const user = userEvent.setup()
+    await user.click(within(await theForm()).getByRole('button', { name: 'Speichern' }))
+
+    expect(await screen.findByText(/^Gespeichert\. Die Verbindung/)).toBeTruthy()
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Speichern' })).toHaveProperty('disabled', false)
+    })
+    await readsAgain({ ...kept, port: 2525 })
+    expect(await screen.findByDisplayValue('2525')).toBeTruthy()
+    expect(screen.queryByText(/^Gespeichert\. Die Verbindung/)).toBeNull()
+  })
+
+  it('is held as well for whoever leaves the page and comes back before the answer', async () => {
+    const shown = inQueries(<MailServerSection mayWrite words={words} />)
+
+    serverSays('GET', '/settings/mail/server', { server: kept })
+    serverSays('PUT', '/settings/mail/server', { message: 'So nimmt ihn niemand.' }, 400)
+    render(shown)
+
+    const release = holdAnswer('PUT', '/settings/mail/server')
+
+    await userEvent.click(within(await theForm()).getByRole('button', { name: 'Speichern' }))
+    cleanup()
+    render(shown)
+
+    const port = async () => within(await theForm()).getByLabelText<HTMLInputElement>('Port')
+
+    expect((await port()).readOnly).toBe(true)
+    release()
+    await waitFor(async () => {
+      expect((await port()).readOnly).toBe(false)
+    })
+  })
+
   it('asks before it removes the mail server', async () => {
     serverSays('GET', '/settings/mail/server', { server: kept })
     serverSays('DELETE', '/settings/mail/server', {})
@@ -243,6 +461,7 @@ describe('the mail server of a tenant, for whoever may see it', () => {
     const question = await screen.findByRole('alertdialog', { name: 'Mailserver entfernen?' })
 
     expect(sent('DELETE', '/settings/mail/server')).toHaveLength(0)
+    serverSays('GET', '/settings/mail/server', { server: null })
 
     await user.click(within(question).getByRole('button', { name: 'Entfernen' }))
 
