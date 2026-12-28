@@ -13,6 +13,7 @@ import {
   removeAccountData,
   removeAccountName,
   removedAddress,
+  writeName,
 } from './administration.js'
 import { authenticationPath } from './authentication.js'
 import type { InvitationMail, InvitationMailing } from './invitation-mailing.js'
@@ -1637,6 +1638,21 @@ describe('correcting the name and the address of somebody', () => {
 
     expect(await accountOf(idOf(nora))).toEqual(before)
     expect(await correctionsOf(idOf(nora))).toHaveLength(written)
+  })
+
+  it('is refused to anybody else who does not say in which tenants it is written down', async () => {
+    const before = await accountOf(idOf(nora))
+
+    await expect(
+      writeName(instance.database, {
+        userId: idOf(nora),
+        actor: idOf(lea),
+        reason: '',
+        name: 'Nora Ohnemandant',
+        addressWaits: false,
+      }),
+    ).rejects.toThrow('has to name the tenants')
+    expect(await accountOf(idOf(nora))).toEqual(before)
   })
 
   it('is written down once when two people write the same name at the same moment', async () => {

@@ -577,10 +577,8 @@ export const oneAccountPerAddress = 'auth_users_email_unique'
  * account is corrected by the person and by nobody else.
  *
  * What was changed into what goes into the log of this tenant, through
- * `account_corrections`. The account is written first and the record second,
- * each where it is in reach, and a record that cannot be written takes the
- * change back: a change the log does not show is the one thing the log is
- * there to prevent.
+ * `account_corrections`, in one transaction with the name (`writeName`): a
+ * change the log does not show is the one thing the log is there to prevent.
  *
  * A link to a new password that is still open ends with a change of the
  * address, since it was sent to the old one. The sessions of the person stay;
@@ -803,6 +801,11 @@ export async function writeName(
     readonly addressWaits: boolean
   },
 ): Promise<CorrectedAccount> {
+  if (tenants === undefined && actor !== userId) {
+    // It would see none of them, and write a name no log knows of.
+    throw new Error('Whoever is not the account itself has to name the tenants.')
+  }
+
   return database
     .forInstanceAndTenant(
       reason,
