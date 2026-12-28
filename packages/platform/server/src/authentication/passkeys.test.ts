@@ -1,3 +1,5 @@
+import { AsyncLocalStorage } from 'node:async_hooks'
+
 import type { PasskeyEntry, TenantId } from '@opengewerk/platform-domain'
 import { eq } from 'drizzle-orm'
 import type { Pool } from 'pg'
@@ -2567,8 +2569,13 @@ describe('taking a second factor away', () => {
 
     // The account has the app and the new session is written, the app itself
     // is not confirmed yet: held up before the first tenant hears of it, since
-    // whoever writes there holds its log, which a reset needs as well.
+    // whoever writes there holds its log, which a reset needs as well. The
+    // request waits five seconds for that at the most, so what it reads next is
+    // held up too, and only what takes the app back goes through.
     const forTenant = instance.database.forTenant.bind(instance.database)
+    const forInstance = instance.database.forInstance.bind(instance.database)
+    const taker = new AsyncLocalStorage<true>()
+    let reached = false
     let release: () => void = () => undefined
     const released = new Promise<void>((resolve) => {
       release = resolve
@@ -2578,11 +2585,21 @@ describe('taking a second factor away', () => {
       work: Parameters<Database['forTenant']>[1],
     ) => {
       if (identity.reason === 'second-factor.app') {
+        reached = true
         await released
       }
 
       return forTenant(identity, work)
     }) as unknown as Database['forTenant'])
+    const reading = vi.spyOn(instance.database, 'forInstance').mockImplementation((async (
+      ...asked: Parameters<Database['forInstance']>
+    ) => {
+      if (reached && taker.getStore() !== true) {
+        await released
+      }
+
+      return forInstance(...asked)
+    }) as unknown as Database['forInstance'])
 
     try {
       const confirming = send(`${authenticationPath}/two-factor/verify-totp`, { code }).then(
@@ -2590,11 +2607,9 @@ describe('taking a second factor away', () => {
       )
 
       await vi.waitFor(() => {
-        expect(holding.mock.calls.map(([identity]) => identity.reason)).toContain(
-          'second-factor.app',
-        )
+        expect(reached).toBe(true)
       })
-      await taking(userId)
+      await taker.run(true, () => taking(userId))
       release()
 
       const answer = await confirming
@@ -2604,6 +2619,7 @@ describe('taking a second factor away', () => {
     } finally {
       release()
       holding.mockRestore()
+      reading.mockRestore()
     }
 
     const { rows } = await admin.query(
