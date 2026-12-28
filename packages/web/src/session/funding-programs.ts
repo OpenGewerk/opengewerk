@@ -1,5 +1,5 @@
 import type { FundingProgram } from '@opengewerk/domain'
-import { request } from '@opengewerk/platform-web/sync'
+import { linkTo, request } from '@opengewerk/platform-web/sync'
 
 /**
  * The funding programmes of the business as templates (#307), as the server
@@ -43,5 +43,7 @@ export function removeFundingProgram(id: string): Promise<unknown> {
 
 /** "Förderunterlagen" of a programme for an installation, printed by the server. */
 export function fundingPapersAddress(installationId: string, programId: string): string {
-  return `/installations/${encodeURIComponent(installationId)}/funding/${encodeURIComponent(programId)}`
+  return linkTo(
+    `/installations/${encodeURIComponent(installationId)}/funding/${encodeURIComponent(programId)}`,
+  )
 }

@@ -33,6 +33,7 @@ export const authorization: Authorization<Permission> = {
   sentences: {
     operatorsOnly: 'Diesen Bereich erreicht nur ein Betreiber der Instanz.',
     workingInAnotherTenant:
-      'Diese Seite arbeitet noch in einem anderen Betrieb als die Anmeldung und lädt neu.',
+      'Die Seite, von der diese Anfrage kommt, arbeitet noch in einem anderen Betrieb als die ' +
+      'Anmeldung. Bitte dort neu laden.',
   },
 }

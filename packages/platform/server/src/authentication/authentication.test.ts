@@ -1,4 +1,9 @@
-import { otherAccountSignedIn, workingAsHeader, workingInHeader } from '@opengewerk/platform-domain'
+import {
+  otherAccountSignedIn,
+  workingAsHeader,
+  workingInHeader,
+  workingInParameter,
+} from '@opengewerk/platform-domain'
 import { and, eq, sql } from 'drizzle-orm'
 import { Client, type Pool } from 'pg'
 import request from 'supertest'
@@ -456,6 +461,39 @@ describe('the choice of tenant', () => {
       .send({ text: 'Aus dem neuen Tab' })
       .expect(201, { tenantId: south.id })
     await http().get('/probe/members').set('cookie', cookies).expect(200)
+  })
+
+  /**
+   * A report opened from a link (opengewerk#1350): the browser fetches it
+   * without the headers of the page, so the address names the tenant.
+   */
+  it('refuses a link of a page that still shows the tenant the session left', async () => {
+    const cookies = await signIn(both.email)
+    const follow = (tenants: string | string[], header?: string) => {
+      const asked = http()
+        .get('/probe/members')
+        .query({ [workingInParameter]: tenants })
+        .set('cookie', cookies)
+
+      return header === undefined ? asked : asked.set(workingInHeader, header)
+    }
+
+    await instance.chooseTenant(cookies, north.id)
+    await instance.chooseTenant(cookies, south.id)
+
+    const refused = await follow(north.id).expect(401)
+
+    expect((refused.body as { message: string }).message).toBe(
+      'Diese Seite arbeitet noch bei einem anderen Mandanten.',
+    )
+    // The one does not speak for the other, nor the first for the second.
+    await follow(north.id, south.id).expect(401)
+    await follow(south.id, north.id).expect(401)
+    await follow([south.id, north.id]).expect(401)
+    await follow([north.id, south.id]).expect(401)
+    await follow('').expect(401)
+    await follow(south.id).expect(200)
+    await follow(south.id, south.id).expect(200)
   })
 })
 

@@ -1,5 +1,5 @@
 import type { Chart } from '@opengewerk/domain'
-import { request } from '@opengewerk/platform-web/sync'
+import { linkTo, request } from '@opengewerk/platform-web/sync'
 
 /** The profit of a year as receipts less expenses (EÜR, #341), worked out on the server. */
 
@@ -57,4 +57,5 @@ export function incomeYear(year: number): Promise<IncomeYear> {
 }
 
 /** Where the PDF of a year comes from; the server prints it. */
-export const incomeStatementPdf = (year: number): string => `/income-statements/${String(year)}/pdf`
+export const incomeStatementPdf = (year: number): string =>
+  linkTo(`/income-statements/${String(year)}/pdf`)
