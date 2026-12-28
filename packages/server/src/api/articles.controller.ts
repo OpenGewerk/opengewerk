@@ -710,7 +710,9 @@ export class ArticlesController {
 
     try {
       return await this.database.forTenant(identity, async (tx) => {
-        const article = await articleOf(tx, id, 'share')
+        // One supplier after the other: of two at once, both would be the first
+        // and so the main one (#1446).
+        const article = await articleOf(tx, id, 'no key update')
 
         if (first) {
           perOneForLumpSum(article.unit, first.priceBase)

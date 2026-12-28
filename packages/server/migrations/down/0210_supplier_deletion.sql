@@ -45,6 +45,8 @@ BEGIN
 	RETURN NULL;
 END;
 $$;--> statement-breakpoint
+DROP TRIGGER "main_supplier_stands" ON "supplier_articles";--> statement-breakpoint
+DROP FUNCTION "main_supplier_stands"();--> statement-breakpoint
 DROP TRIGGER "audit_changes" ON "supplier_articles";--> statement-breakpoint
 CREATE TRIGGER "audit_changes" AFTER INSERT OR UPDATE OR DELETE ON "supplier_articles"
 	FOR EACH ROW WHEN (NOT public.article_import_writing()) EXECUTE FUNCTION "record_change"();--> statement-breakpoint

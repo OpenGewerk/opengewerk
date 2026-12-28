@@ -1,3 +1,5 @@
+import type { Server } from 'node:http'
+
 import type { INestApplication } from '@nestjs/common'
 import { Test } from '@nestjs/testing'
 import { Database, newId } from '@opengewerk/platform-server'
@@ -8,7 +10,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
 import { applicationDatabaseUrl, connect, resetToMigrated } from '../database/test-database.js'
 import { ApiModule } from './api.module.js'
-import { holdQuery } from './test-hold.js'
+import { holdQuery, waitingFor, waitingForProcess } from './test-hold.js'
 import { as, testIdentities as identities } from './test-identity.js'
 
 /**
@@ -267,6 +269,77 @@ describe('deleting a supplier (#1443)', () => {
     })
 
     expect(await logged()).toEqual(['supplier_articles update supplier_number NEU'])
+  })
+
+  it.each([
+    ['a link', 'delete from supplier_articles where article_id'],
+    ['an article', 'update articles set deleted_at = now() where id'],
+  ])('logs what goes with %s under the name of a deletion that is none', async (_, statement) => {
+    const link = await linkOf(articles[0] as string, going)
+
+    await post(`/articles/${String(articles[0])}/suppliers/${String(link?.id)}/prices`, {
+      unitPriceCents: 777,
+      validFrom: '2026-02-01',
+    })
+    await remember()
+    await database.forTenant({ tenantId: north }, async (tx) => {
+      await tx.execute(sql`select set_config('app.supplier_deletion', ${going}, true)`)
+      await tx.execute(sql`${sql.raw(statement)} = ${articles[0]}`)
+    })
+
+    const lines = await logged()
+
+    // Two prices, the imported one and the one entered by hand.
+    expect(
+      lines.filter((line) => line === 'purchase_prices delete unit_price_cents -'),
+    ).toHaveLength(2)
+    expect(lines).toContain('supplier_articles delete main -')
+  })
+
+  it('makes a supplier the main one that comes while the main one goes (#1446)', async () => {
+    const deleting = await admin.connect()
+
+    try {
+      await deleting.query('begin')
+      await deleting.query(`select set_config('app.tenant_id', $1, true)`, [north])
+      await deleting.query('update suppliers set deleted_at = now() where id = $1', [going])
+
+      // It still sees the main supplier, and the deletion did not see it.
+      const adding = post(`/articles/${String(articles[0])}/suppliers`, { supplierId: staying })
+
+      await waitingFor(admin, deleting, adding)
+      await deleting.query('commit')
+      await adding
+    } finally {
+      await deleting.query('rollback')
+      deleting.release()
+    }
+
+    expect(await linkOf(articles[0] as string, staying)).toMatchObject({ main: true })
+  })
+
+  it('takes two first suppliers of an article one after the other (#1446)', async () => {
+    const number = `A-${newId().slice(-12)}`
+    const { id } = await post('/articles', { number, designation: 'Leitung', unit: 'metre' })
+    const path = `/articles/${id}/suppliers`
+
+    await new Promise<void>((resolve) => {
+      ;(app.getHttpServer() as Server).listen(0, '127.0.0.1', resolve)
+    })
+
+    const written = holdQuery((text) => text.toLowerCase() === 'commit')
+    const first = post(path, { supplierId: staying })
+
+    await written.reached
+
+    const second = post(path, { supplierId: going })
+
+    await waitingForProcess(admin, written.holder(), second)
+    written.release()
+    await Promise.all([first, second])
+
+    expect(await linkOf(id, staying)).toMatchObject({ main: true })
+    expect(await linkOf(id, going)).toMatchObject({ main: false })
   })
 
   it('gives no article to a supplier that is deleted meanwhile', async () => {

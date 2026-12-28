@@ -2513,7 +2513,10 @@ describe('a large delivery', () => {
     ).toBe(0)
   })
 
-  it('leaves nothing at a supplier that somebody deletes meanwhile (#1443)', async () => {
+  it.each([
+    ['meanwhile', 'from supplier_article_metals m'],
+    ['before it is asked for', `set_config('app.article_import'`],
+  ])('leaves nothing at a supplier that somebody deletes %s (#1443)', async (_, statement) => {
     const closing = (await send('post', '/suppliers', { name: 'Schließt gerade' }, 201)).id
     const file = cp850([header('011026'), 'A;N;7800043;00;Mantelleitung;;1;0;m;500;RG30;051;;'])
     const sha256 = createHash('sha256').update(file).digest('hex')
@@ -2526,12 +2529,12 @@ describe('a large delivery', () => {
     await imports.settled()
     await keepListening()
 
-    const metals = holdQuery((text) => text.includes('from supplier_article_metals m'))
+    const reading = holdQuery((text) => text.includes(statement))
 
     await send('post', `${path}/${read.id}/apply`, {}, 202)
-    await metals.reached
+    await reading.reached
     await http().delete(`/suppliers/${closing}`).set('x-test-identity', office).expect(200)
-    metals.release()
+    reading.release()
     await imports.settled()
 
     const { rows } = await admin.query(
@@ -2664,6 +2667,103 @@ describe('a large delivery', () => {
     return { article: id, read }
   }
 
+  it.each([
+    ['before it writes', '7800011', '4006381334044', true],
+    ['while it writes', '7800012', '4006381334051', false],
+  ])(
+    'gives no supplier to an article whose main one goes %s (#1446)',
+    async (_, number, ean, atOnce) => {
+      const { article, read: first } = await pricedByEan(number, ean)
+      const main = (await send('post', '/suppliers', { name: `Geht bald ${number}` }, 201)).id
+
+      await send('post', `/articles/${article}/suppliers`, { supplierId: main }, 201)
+      await keepListening()
+
+      const metals = holdQuery((text) => text.includes('from supplier_article_metals m'))
+      const taking = takeOver(first.id)
+
+      await metals.reached
+
+      const deleting = await admin.connect()
+
+      try {
+        await deleting.query('begin')
+        await deleting.query(`select set_config('app.tenant_id', $1, true)`, [north.id])
+        await deleting.query('update suppliers set deleted_at = now() where id = $1', [main])
+
+        if (atOnce) {
+          await deleting.query('commit')
+          metals.release()
+        } else {
+          metals.release()
+          await waitingFor(admin, deleting, taking)
+          await deleting.query('commit')
+        }
+
+        expect(await taking).toMatchObject({
+          status: 'failed',
+          problem: expect.stringContaining(
+            `der Hauptlieferant des Artikels eigene-${number} geändert`,
+          ) as string,
+        })
+      } finally {
+        await deleting.query('rollback')
+        deleting.release()
+      }
+
+      expect(
+        await count('select count(*) from supplier_articles where article_id = $1', [article]),
+      ).toBe(0)
+    },
+  )
+
+  it('leaves an article a main supplier that somebody gives another one meanwhile (#1446)', async () => {
+    const { id: article } = await send(
+      'post',
+      '/articles',
+      { number: 'eigene-7800013', designation: 'Mantelleitung', unit: 'metre' },
+      201,
+    )
+    const second = (await send('post', '/suppliers', { name: 'Kommt dazu' }, 201)).id
+
+    await send(
+      'post',
+      `/articles/${article}/suppliers`,
+      { supplierId: hansa, supplierNumber: '7800013' },
+      201,
+    )
+
+    const read = await preview([
+      {
+        name: 'DATANORM.001',
+        bytes: cp850([header('011026'), 'A;L;7800013;00;Mantelleitung;;1;0;m;145;;;;']),
+      },
+    ])
+
+    expect(read.summary).toMatchObject({ removed: 1 })
+    await keepListening()
+
+    const last = holdQuery(
+      (text, values) => text.startsWith('update "article_imports"') && values.includes('applied'),
+    )
+    const taking = takeOver(read.id)
+
+    await last.reached
+    // The one the import removes is still there for it.
+    await send('post', `/articles/${article}/suppliers`, { supplierId: second }, 201)
+    last.release()
+
+    expect(await taking).toMatchObject({
+      status: 'failed',
+      problem: expect.stringContaining('der Hauptlieferant des Artikels eigene-7800013') as string,
+    })
+    expect(
+      await count('select count(*) from supplier_articles where article_id = $1 and main', [
+        article,
+      ]),
+    ).toBe(1)
+  })
+
   it('says so when somebody enters a price for the very day (#1444)', async () => {
     const { article, read } = await pricedByEan('7800007', '4006381334020')
 
@@ -2683,7 +2783,7 @@ describe('a large delivery', () => {
 
     expect(await taking).toMatchObject({
       status: 'failed',
-      problem: expect.stringContaining('einen Preis oder einen Lieferanten') as string,
+      problem: expect.stringContaining('Preise, Aufschläge oder Lieferanten') as string,
     })
   })
 
@@ -2721,7 +2821,7 @@ describe('a large delivery', () => {
 
       expect(await taking).toMatchObject({
         status: 'failed',
-        problem: expect.stringContaining('einen Preis oder einen Lieferanten') as string,
+        problem: expect.stringContaining('Preise, Aufschläge oder Lieferanten') as string,
       })
     } finally {
       await entering.query('rollback').catch(() => undefined)

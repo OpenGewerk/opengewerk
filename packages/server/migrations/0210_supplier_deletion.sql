@@ -14,16 +14,29 @@ ALTER TABLE "suppliers" ADD COLUMN "passed_on_articles" integer;--> statement-br
 
 -- Whether a row goes, or becomes the main link, with a deleted supplier:
 -- `material_follows_deletion` says so in `app.supplier_deletion`, and it only
--- counts inside a trigger. A route that set the name itself would still have
--- each of its own changes logged. Asked for every row of a catalogue, so it
--- reads no table.
+-- counts inside a trigger and once the log has the deletion of that supplier
+-- from this very transaction. A route that only set the name would still have
+-- everything logged, also what a key or a trigger takes along; as with an
+-- import (0062), nothing passes the log without an entry that says so.
 CREATE FUNCTION "supplier_deletion_writing"() RETURNS boolean
 	LANGUAGE plpgsql
 	STABLE
 	SET search_path = pg_catalog, public, pg_temp
 AS $$
+DECLARE
+	named text := nullif(current_setting('app.supplier_deletion', true), '');
 BEGIN
-	RETURN coalesce(current_setting('app.supplier_deletion', true), '') <> '' AND pg_trigger_depth() > 0;
+	IF named IS NULL OR pg_trigger_depth() = 0 THEN
+		RETURN false;
+	END IF;
+
+	RETURN EXISTS (
+		SELECT 1 FROM public.audit_entries
+		 WHERE tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid
+		   AND table_name = 'suppliers' AND record_id = named::uuid
+		   AND field = 'deleted_at' AND new_value IS NOT NULL
+		   AND changed_at = now()
+	);
 END;
 $$;--> statement-breakpoint
 
@@ -109,6 +122,33 @@ BEGIN
 	RETURN NULL;
 END;
 $$;--> statement-breakpoint
+
+-- A link that found a main one when it came is asked again once the log has
+-- taken it, which it does for one change after the other (its trigger runs
+-- first, by its name): the main one may have gone meanwhile, unseen by both
+-- (#1446). An import writes past the log and asks at its end.
+CREATE FUNCTION "main_supplier_stands"() RETURNS trigger
+	LANGUAGE plpgsql
+	SET search_path = pg_catalog, public, pg_temp
+AS $$
+BEGIN
+	IF NOT EXISTS (
+		SELECT 1 FROM public.supplier_articles
+		 WHERE tenant_id = new.tenant_id AND article_id = new.article_id AND main
+	) THEN
+		UPDATE public.supplier_articles SET main = true, updated_at = now()
+		 WHERE id = (
+			SELECT id FROM public.supplier_articles
+			 WHERE tenant_id = new.tenant_id AND article_id = new.article_id
+			 ORDER BY created_at, id
+			 LIMIT 1
+		 );
+	END IF;
+	RETURN NULL;
+END;
+$$;--> statement-breakpoint
+CREATE TRIGGER "main_supplier_stands" AFTER INSERT ON "supplier_articles"
+	FOR EACH ROW WHEN (NOT new.main AND NOT public.article_import_writing()) EXECUTE FUNCTION "main_supplier_stands"();--> statement-breakpoint
 
 -- The numbers of the search, as in 0103, but only for a link whose number or
 -- article changed: one that becomes the main link has the same number, and a
