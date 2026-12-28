@@ -1,6 +1,6 @@
 import type { InstanceLegalTextsView, TenantId } from '@opengewerk/platform-domain'
-import type { Pool } from 'pg'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import pg, { type Pool } from 'pg'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import {
   type ProbeFoundation,
@@ -12,6 +12,7 @@ import {
   probeVisitors,
 } from '../authentication/probe-application.js'
 import { addStaffMember } from '../authentication/staff.js'
+import { readInstanceLegalTexts } from './legal-texts.js'
 
 /**
  * The legal texts of the instance (opengewerk-haustechnik#129), end to end
@@ -106,6 +107,14 @@ afterAll(async () => {
 describe('the legal texts for anybody', () => {
   it('answer without a session, and with no text while none is kept', async () => {
     expect(await forAnybody()).toEqual({ imprint: null, privacy: null })
+  })
+})
+
+describe('the legal texts on their screen', () => {
+  it('are there before the log knows a change of either', async () => {
+    const none = { text: null, changedAt: null, changedBy: null }
+
+    expect(await forTheirScreen()).toEqual({ imprint: none, privacy: none })
   })
 })
 
@@ -211,5 +220,52 @@ describe('a change of the legal texts', () => {
     expect(Date.parse(view.imprint.changedAt ?? '')).toBeLessThanOrEqual(
       Date.parse(view.privacy.changedAt ?? ''),
     )
+  })
+
+  it('never puts its moment beside the words from before it', async () => {
+    const { rows } = await admin.query<{ id: string }>(
+      'select id from auth_users where email = $1',
+      [lea.email],
+    )
+    const userId = rows[0]?.id ?? ''
+    const before = await forTheirScreen()
+    const { query } = pg.Client.prototype
+    let changed = false
+
+    // Changed right after the first statement that asks for the texts or for their
+    // log, whether the next one would be in the same transaction or not.
+    const asked = vi.spyOn(pg.Client.prototype, 'query').mockImplementation(function (
+      this: pg.Client,
+      ...statement: unknown[]
+    ) {
+      const found: unknown = Reflect.apply(query, this, statement)
+
+      if (changed || !/instance_(settings|changes)/.test(JSON.stringify(statement[0]))) {
+        return found
+      }
+
+      changed = true
+
+      return (found as Promise<unknown>).then(async (rows) => {
+        await admin.query('update instance_settings set privacy_notice = $1 where id = 1', [
+          'Inzwischen geändert.',
+        ])
+
+        return rows
+      })
+    } as typeof query)
+
+    try {
+      expect(await readInstanceLegalTexts(instance.database, userId)).toEqual(before)
+    } finally {
+      asked.mockRestore()
+    }
+
+    expect(changed).toBe(true)
+
+    const after = await forTheirScreen()
+
+    expect(after.privacy.text).toBe('Inzwischen geändert.')
+    expect(after.privacy.changedAt).not.toBe(before.privacy.changedAt)
   })
 })

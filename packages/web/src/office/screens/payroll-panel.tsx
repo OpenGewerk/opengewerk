@@ -9,13 +9,14 @@ import {
 } from '@opengewerk/domain'
 import { Button, ButtonLink, Dialog, DialogActions, Field, Panel } from '@opengewerk/platform-web'
 import { date, euros, today } from '@opengewerk/platform-web/format'
-import { NoteBox } from '@opengewerk/platform-web/office'
+import { FromBefore, missing, NoteBox } from '@opengewerk/platform-web/office'
+import { readAnew } from '@opengewerk/platform-web/session'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { Check, Download, Undo2 } from 'lucide-react'
 import { type FormEvent, useState } from 'react'
 
-import { readAnew } from '../../app/read-anew.js'
+import { sentenceOf } from '../../app/sentence-of.js'
 import {
   exportPayroll,
   payrollFileAddress,
@@ -26,8 +27,6 @@ import {
   setPayout,
   withdrawPayroll,
 } from '../../session/payroll.js'
-import { FromBefore, missing } from '../from-before.js'
-import { sentenceOf } from './received-invoices.js'
 
 /**
  * The month as it goes to the payroll (#348, Feature-Gliederung 4.4): what is

@@ -17,6 +17,7 @@ import { SyncClient } from '../sync/client.js'
 import { SyncProvider } from '../sync/provider.js'
 import { openLocalStore } from '../sync/store.js'
 import { TestServer } from '../sync/test-server.js'
+import { workIn } from '../sync/transport.js'
 import {
   addAttachment,
   addVersion,
@@ -428,6 +429,15 @@ describe('opening a version', () => {
       '_blank',
       'noopener',
     )
+    // With the tenant the page works in, once it does (opengewerk#1350).
+    workIn('t-1')
+    await openVersion(client, { id: 'v-9', sha256: 'f'.repeat(64) })
+    expect(opened).toHaveBeenLastCalledWith(
+      '/attachments/versions/v-9/content?workingIn=t-1',
+      '_blank',
+      'noopener',
+    )
+    workIn(null)
     expect(versionPath('v-9', 'preview')).toBe('/attachments/versions/v-9/preview')
 
     vi.restoreAllMocks()

@@ -199,3 +199,34 @@ describe('the number ranges', () => {
     expect(within(row('Rechnungen')).getByText(/kann nur steigen, von 14 an/)).toBeTruthy()
   })
 })
+
+describe('a sequence around the reading after a save (#1365)', () => {
+  const fields = () => {
+    const at = within(row('Rechnungen'))
+
+    return [
+      at.getByLabelText<HTMLInputElement>('Muster der Rechnungen'),
+      at.getByLabelText<HTMLInputElement>('Nächste Nummer der Rechnungen'),
+    ] as const
+  }
+
+  it('keeps the pattern typed where the new state could not be read, held until it is', async () => {
+    signedInAs('owner')
+    render(inQueries(<NumberRangesScreen />))
+
+    const person = userEvent.setup()
+
+    await screen.findByLabelText('Muster der Rechnungen')
+    await person.clear(fields()[0])
+    await person.type(fields()[0], 'R-{{number:5}')
+    serverSays('GET', '/settings/number-ranges', { message: 'Gerade nicht.' }, 503)
+    await person.click(within(row('Rechnungen')).getByRole('button', { name: /speichern/ }))
+    expect(await screen.findByText(/ließ sich nicht laden/)).toBeTruthy()
+    expect(calls.filter((call) => call.method === 'PUT')).toHaveLength(1)
+    expect(fields()[0].value).toBe('R-{number:5}')
+    expect(fields().map((field) => field.closest('fieldset[disabled]') !== null)).toEqual([
+      true,
+      true,
+    ])
+  })
+})

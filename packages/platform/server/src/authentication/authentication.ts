@@ -45,7 +45,13 @@ import {
   sessionRevoked,
   theSession,
 } from './credentials.js'
-import { closeNoted, goneSession, noteClosingOf, noteClosingOfRevoked } from './closings.js'
+import {
+  closeNoted,
+  goneSession,
+  type NotedClosing,
+  noteClosingOf,
+  noteClosingOfRevoked,
+} from './closings.js'
 import { holdAccount } from './hold-account.js'
 import { endOtherSessions } from './other-sessions.js'
 import { markUsed, recordAdded, recordWithdrawn, takeBackPasskey } from './passkeys.js'
@@ -287,6 +293,15 @@ const replacingSession = '/change-password'
  */
 const generationAtStart = 'openGewerkCredentialGeneration'
 
+/**
+ * Where the moment the person has waited long enough is kept for all the
+ * sessions one request takes out (`untilOf`), on the same context.
+ */
+const waitingUntil = 'platformWaitingUntil'
+
+/** Where what one request still closes is kept, on the same context (`oneAfterAnother`). */
+const closingUnderWay = 'platformClosingUnderWay'
+
 /** The route that answers with the session of the cookies, or with none. */
 const askingForTheSession = '/get-session'
 
@@ -438,6 +453,9 @@ export function createAuthentication({
   secondFactorNotice,
 }: AuthenticationOptions): Authentication {
   const party = relyingParty(trustedOrigins)
+
+  /** What a session better-auth takes out leaves to be closed, from one hook to the next. */
+  const closingOf = new WeakMap<object, { readonly closing: NotedClosing; readonly until: Date }>()
 
   const authentication = betterAuth({
     appName: application.name,
@@ -660,6 +678,11 @@ export function createAuthentication({
           // (opengewerk#1403), and better-auth hands none in. A delete that
           // fails leaves the session as it was. Our own routes that end a
           // session delete without better-auth.
+          //
+          // Nothing waits for a log here: better-auth calls this for one
+          // session after the other, and writes a new password only after
+          // the last. Behind a busy log the old password and the devices
+          // still in line would go on working for as long as that is busy.
           before: async (session, context) => {
             // What took it out names the reason, and the person did it: the
             // app set up, a new password or a password reset through its link.
@@ -667,7 +690,7 @@ export function createAuthentication({
             // cookie came back on one of those routes, which then refuses: it
             // ran out, and nothing the route would do happened (`closeNoted`).
             const reason = endingReasons[context?.path ?? '']
-            const until = longEnough()
+            const until = untilOf(context)
             const closing = await database.forInstance(async (tx) => {
               const [gone] = await tx
                 .delete(authSessions)
@@ -686,7 +709,21 @@ export function createAuthentication({
                 : null
             }, session.userId)
 
-            await waitAtMost(closeNoted(database, closing), until)
+            if (closing) {
+              closingOf.set(session, { closing, until })
+            }
+          },
+          // Once the request has written all it writes, also where it failed:
+          // the session is gone either way. The same object as above.
+          after: async (session, context) => {
+            const left = closingOf.get(session)
+
+            if (left) {
+              await waitAtMost(
+                oneAfterAnother(context, () => closeNoted(database, left.closing)),
+                left.until,
+              )
+            }
           },
         },
       },
@@ -1425,6 +1462,50 @@ async function timeOfTheDatabase(database: Database): Promise<Date> {
   const now = rows[0]?.now
 
   return now === undefined ? new Date() : new Date(now)
+}
+
+/**
+ * The moment the person of a request has waited long enough, the same for every
+ * session it takes out: better-auth takes out one after the other, and they wait
+ * once for all of them. It copies its context for each request.
+ */
+function untilOf(context: { readonly context: unknown } | null | undefined): Date {
+  const request = context?.context as Record<string, unknown> | undefined
+  const known = request?.[waitingUntil]
+
+  if (known instanceof Date) {
+    return known
+  }
+
+  const until = longEnough()
+
+  if (request) {
+    request[waitingUntil] = until
+  }
+
+  return until
+}
+
+/**
+ * Does this once everything of the kind the same request began before is done.
+ * Once the person has waited long enough nobody waits for the work any more, and
+ * the next begins: each holds a connection for as long as the log is busy, and
+ * somebody with a dozen devices would take all of the pool. The work catches
+ * what goes wrong in it.
+ */
+function oneAfterAnother(
+  context: { readonly context: unknown } | null | undefined,
+  work: () => Promise<void>,
+): Promise<void> {
+  const request = context?.context as Record<string, unknown> | undefined
+  const before = request?.[closingUnderWay]
+  const all = before instanceof Promise ? before.then(work) : work()
+
+  if (request) {
+    request[closingUnderWay] = all
+  }
+
+  return all
 }
 
 /**

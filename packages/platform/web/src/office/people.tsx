@@ -47,6 +47,8 @@ import {
   storeCertificate,
   type WorkingTimeRow,
 } from '../session/people.js'
+import { isNotThere } from '../sync/transport.js'
+import { changedSince, FromBefore, missing } from './from-before.js'
 import { Empty, PageHead, RecordColumns, Screen } from './kit.js'
 
 /**
@@ -300,11 +302,18 @@ export function PersonScreen({
     setAsking(null)
   }
 
-  if (file.isError) {
+  if (missing(file)) {
+    const gone = isNotThere(file.error)
+
     return (
       <Screen>
-        <PageHead title="Nicht gefunden" crumbs={[{ to: paths.people, label: 'Mitarbeiter' }]} />
-        <Empty>Diese Akte gibt es nicht oder nicht mehr.</Empty>
+        <PageHead
+          title={gone ? 'Nicht gefunden' : 'Nicht geladen'}
+          crumbs={[{ to: paths.people, label: 'Mitarbeiter' }]}
+        />
+        <Empty>
+          {gone ? 'Diese Akte gibt es nicht oder nicht mehr.' : 'Diese Akte ließ sich nicht laden.'}
+        </Empty>
       </Screen>
     )
   }
@@ -351,6 +360,7 @@ export function PersonScreen({
           ) : null
         }
       />
+      <FromBefore asked={file} />
       {current ? (
         <RecordColumns
           sideWidth={282}
@@ -900,6 +910,7 @@ function EditPersonDialog({
 }) {
   const queries = useQueryClient()
   const accounts = useQuery({ queryKey: [...peopleKey, 'accounts'], queryFn: freeAccounts })
+  const [before] = useState(file)
   const [name, setName] = useState(file.name)
   const [userId, setUserId] = useState(file.userId ?? '')
   const [joinedOn, setJoinedOn] = useState(file.joinedOn ?? '')
@@ -920,13 +931,18 @@ function EditPersonDialog({
     event.preventDefault()
 
     try {
-      await changePerson(file.id, {
+      const changed = changedSince(before, {
         name,
         userId: userId === '' ? null : userId,
         joinedOn: joinedOn === '' ? null : joinedOn,
         leftOn: leftOn === '' ? null : leftOn,
       })
-      await queries.invalidateQueries({ queryKey: peopleKey })
+
+      if (changed !== null) {
+        await changePerson(file.id, changed)
+        await queries.invalidateQueries({ queryKey: peopleKey })
+      }
+
       onClose()
     } catch (error) {
       setProblem(problemOf(error))
@@ -1057,9 +1073,14 @@ function WorkingTimeDialog({
     }
 
     try {
-      await (time === null
-        ? addWorkingTime(file.id, { validFrom, ...minutes })
-        : changeWorkingTime(file.id, time.id, { validFrom, ...minutes }))
+      const changed = changedSince(time ?? {}, { validFrom, ...minutes })
+
+      if (time === null) {
+        await addWorkingTime(file.id, { validFrom, ...minutes })
+      } else if (changed !== null) {
+        await changeWorkingTime(file.id, time.id, changed)
+      }
+
       await queries.invalidateQueries({ queryKey: peopleKey })
       onClose()
     } catch (error) {
@@ -1194,9 +1215,16 @@ function QualificationDialog({
             ? { certificateSha256: null, certificateName: null }
             : {}
 
-      await (qualification === null
-        ? addQualification(file.id, { ...fields, ...certificate })
-        : changeQualification(file.id, qualification.id, { ...fields, ...certificate }))
+      // The file goes out with its name, also where that is the one before:
+      // somebody else may have put another file with its own name there since.
+      const changed = { ...changedSince(qualification ?? {}, fields), ...certificate }
+
+      if (qualification === null) {
+        await addQualification(file.id, { ...fields, ...certificate })
+      } else if (Object.keys(changed).length > 0) {
+        await changeQualification(file.id, qualification.id, changed)
+      }
+
       await queries.invalidateQueries({ queryKey: peopleKey })
       onClose()
     } catch (error) {

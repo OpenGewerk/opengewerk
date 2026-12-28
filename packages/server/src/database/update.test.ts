@@ -4553,6 +4553,42 @@ describe('an instance whose cluster lets every role create in public', () => {
 })
 
 /**
+ * When the files from before 0208 were stored last (opengewerk#1388): nobody
+ * wrote it down, so their thirty days begin with the update. Under FORCE, as
+ * an installation migrates.
+ */
+describe('the uploads from before 0208', () => {
+  it('count as stored with the update, so that the first run takes none of them (#1388)', async () => {
+    const at = readMigrationIndex().findIndex((entry) => entry.tag === '0208_unfiled_files')
+    const sha256 = 'ab'.repeat(32)
+
+    expect(at).toBeGreaterThan(0)
+    await resetSchema(admin)
+    await runMigrations(ownerDatabaseUrl(), releaseFolder(at))
+    await admin.query('insert into tenants (id, name) values ($1, $2)', [tenant.id, tenant.name])
+    await admin.query(
+      `insert into files (tenant_id, sha256, size_bytes, media_type, created_at)
+       values ($1, $2, 3, 'image/png', now() - interval '90 days')`,
+      [tenant.id, sha256],
+    )
+    await admin.query(
+      `insert into file_uploads (tenant_id, sha256, user_id, created_at, updated_at)
+       values ($1, $2, 'kurt', now() - interval '90 days', now() - interval '90 days')`,
+      [tenant.id, sha256],
+    )
+
+    await runMigrations(ownerDatabaseUrl(), migrationsFolder)
+
+    const { rows } = await admin.query<{ fresh: boolean; forced: boolean }>(
+      `select u.updated_at > now() - interval '1 hour' as fresh, c.relforcerowsecurity as forced
+         from file_uploads u, pg_class c where c.oid = 'public.file_uploads'::regclass`,
+    )
+
+    expect(rows).toEqual([{ fresh: true, forced: true }])
+  })
+})
+
+/**
  * The year of the chains of time from before 0161 (opengewerk#1044): every
  * entry gets the year of the first of its chain, past a hundred links too,
  * and keeps the moment it was written, without a line in the log. Under

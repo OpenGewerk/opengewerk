@@ -153,6 +153,9 @@ export function periodText(period: { readonly from: IsoDate; readonly to: IsoDat
 /** Everything the screens of absences read, so that a change makes all of them read again. */
 export const absencesKey = ['absences'] as const
 
+/** The holidays of the business are kept under `absencesKey`, which go by them. */
+export const holidaysKey = [...absencesKey, 'holidays'] as const
+
 const json = (body: unknown) => ({ body: JSON.stringify(body) })
 
 export function absenceOverview(year: number): Promise<AbsenceOverview> {

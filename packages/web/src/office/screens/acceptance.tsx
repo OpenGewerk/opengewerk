@@ -1,7 +1,7 @@
 import { acceptanceResults, yearsText } from '@opengewerk/domain'
 import { Button, Field, Panel, Status } from '@opengewerk/platform-web'
 import { date, today } from '@opengewerk/platform-web/format'
-import { text, useSync, useSyncStatus } from '@opengewerk/platform-web/sync'
+import { linkTo, text, useSync, useSyncStatus } from '@opengewerk/platform-web/sync'
 import { Link, useNavigate } from '@tanstack/react-router'
 import { Eye, Plus, Signature } from 'lucide-react'
 import { useState } from 'react'
@@ -50,7 +50,9 @@ export function warrantySentence(warranty: ReturnType<typeof warrantyOf>): strin
 
 /** Where the request to accept a job is printed (#310). */
 export function acceptanceRequestAddress(jobId: string, until: string): string {
-  return `/jobs/${encodeURIComponent(jobId)}/acceptance-request?until=${encodeURIComponent(until)}`
+  return linkTo(
+    `/jobs/${encodeURIComponent(jobId)}/acceptance-request?until=${encodeURIComponent(until)}`,
+  )
 }
 
 /**

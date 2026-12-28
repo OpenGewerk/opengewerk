@@ -1157,24 +1157,6 @@ describe('a VAT return handed in', () => {
 
       const figures = await readOff(of, '2026-06')
       const holding = await admin.connect()
-      const waiting = async (count: number) => {
-        const { rows } = await holding.query<{ pid: number }>('select pg_backend_pid() as pid')
-
-        for (let tries = 0; tries < 200; tries += 1) {
-          const { rows: held } = await admin.query<{ waiting: number }>(
-            'select count(*)::int as waiting from pg_stat_activity where $1 = any(pg_blocking_pids(pid))',
-            [rows[0]?.pid],
-          )
-
-          if ((held[0]?.waiting ?? 0) >= count) {
-            return
-          }
-
-          await new Promise((resolve) => setTimeout(resolve, 50))
-        }
-
-        throw new Error(`Not ${String(count)} waiting.`)
-      }
 
       try {
         // The lock both take first, held here until both wait for it: the filing in front.
@@ -1189,7 +1171,7 @@ describe('a VAT return handed in', () => {
           .send({ filedOn: '2026-08-10', figures })
           .then((answer) => answer)
 
-        await waiting(1)
+        await waitingFor(admin, holding, filed)
 
         const changed = request(app.getHttpServer())
           .post(path)
@@ -1204,7 +1186,7 @@ describe('a VAT return handed in', () => {
           )
           .then((answer) => answer)
 
-        await waiting(2)
+        await waitingFor(admin, holding, changed, 2)
         await holding.query('commit')
 
         expect((await filed).status).toBe(201)
@@ -1250,24 +1232,6 @@ describe('a VAT return handed in', () => {
     const of = await business('Elektro Umstellung GmbH')
     const figures = await readOff(of, '2026-08')
     const holding = await admin.connect()
-    const waiting = async (count: number) => {
-      const { rows } = await holding.query<{ pid: number }>('select pg_backend_pid() as pid')
-
-      for (let tries = 0; tries < 200; tries += 1) {
-        const { rows: held } = await admin.query<{ waiting: number }>(
-          'select count(*)::int as waiting from pg_stat_activity where $1 = any(pg_blocking_pids(pid))',
-          [rows[0]?.pid],
-        )
-
-        if ((held[0]?.waiting ?? 0) >= count) {
-          return
-        }
-
-        await new Promise((resolve) => setTimeout(resolve, 50))
-      }
-
-      throw new Error(`Not ${String(count)} waiting.`)
-    }
 
     try {
       // What a change of the settings takes first, held here until both wait for it.
@@ -1283,7 +1247,7 @@ describe('a VAT return handed in', () => {
         note: null,
       })
 
-      await waiting(1)
+      await waitingFor(admin, holding, changed)
 
       const filed = request(app.getHttpServer())
         .post('/vat-returns/2026-08/filing')
@@ -1291,7 +1255,7 @@ describe('a VAT return handed in', () => {
         .send({ filedOn: '2026-09-10', figures })
         .then((answer) => answer)
 
-      await waiting(2)
+      await waitingFor(admin, holding, filed, 2)
       await holding.query('commit')
       await changed
 

@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
 import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -32,6 +32,7 @@ interface Call {
   readonly body: unknown
 }
 
+let queries: QueryClient
 let calls: Call[]
 let answers: Map<string, { status: number; body: unknown }>
 
@@ -45,6 +46,8 @@ function sent(method: string, path: string): unknown[] {
 
 function inQueries(node: ReactNode) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+
+  queries = client
 
   return (
     <QueryClientProvider client={client}>
@@ -427,6 +430,26 @@ describe('the certificate of a qualification', () => {
     expect(calls.filter((call) => call.method === 'PUT')).toHaveLength(1)
   })
 
+  it('is replaced together with its name, also by a file of the same name', async () => {
+    render(inQueries(<PersonScreen {...screenProps} personId="anna" mayWrite />))
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Führerschein ändern' }))
+
+    const dialog = screen.getByRole('dialog')
+
+    await userEvent.upload(
+      within(dialog).getByLabelText('Datei des Nachweises'),
+      new File([bytes], 'fuehrerschein.pdf', { type: 'application/pdf' }),
+    )
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Speichern' }))
+
+    await waitFor(() => {
+      expect(sent('PATCH', '/people/anna/qualifications/q-licence')).toEqual([
+        { certificateSha256: hash, certificateName: 'fuehrerschein.pdf' },
+      ])
+    })
+  })
+
   it('is taken off without the qualification, and sends that it names none', async () => {
     render(inQueries(<PersonScreen {...screenProps} personId="anna" mayWrite />))
 
@@ -443,7 +466,7 @@ describe('the certificate of a qualification', () => {
 
     await waitFor(() => {
       expect(sent('PATCH', '/people/anna/qualifications/q-licence')).toEqual([
-        expect.objectContaining({ certificateSha256: null, certificateName: null }),
+        { certificateSha256: null, certificateName: null },
       ])
     })
     expect(calls.some((call) => call.method === 'PUT')).toBe(false)
@@ -457,14 +480,16 @@ describe('the certificate of a qualification', () => {
     const dialog = screen.getByRole('dialog')
 
     expect(within(dialog).getByText('fuehrerschein.pdf')).toBeTruthy()
+    // Nor anything else that was not changed: it may be another one by now.
+    await userEvent.type(within(dialog).getByLabelText('Notiz'), ' geprüft')
     await userEvent.click(within(dialog).getByRole('button', { name: 'Speichern' }))
 
     await waitFor(() => {
       expect(sent('PATCH', '/people/anna/qualifications/q-licence')).toHaveLength(1)
     })
-    expect(sent('PATCH', '/people/anna/qualifications/q-licence')[0]).not.toHaveProperty(
-      'certificateSha256',
-    )
+    expect(sent('PATCH', '/people/anna/qualifications/q-licence')).toEqual([
+      { note: 'Klasse BE geprüft' },
+    ])
     expect(calls.some((call) => call.method === 'PUT')).toBe(false)
   })
 
@@ -507,5 +532,106 @@ describe('the own file under "Konto"', () => {
       expect(calls.some((call) => call.path === '/people/mine')).toBe(true)
     })
     expect(container.textContent).not.toContain('Meine Akte')
+  })
+})
+
+describe('the details of a person', () => {
+  beforeEach(() => {
+    serverSays('GET', '/people/accounts', [])
+  })
+
+  it('send only what was changed, for the rest may be another one by now', async () => {
+    serverSays('PATCH', '/people/anna', {})
+    render(inQueries(<PersonScreen {...screenProps} personId="anna" mayWrite />))
+
+    const person = userEvent.setup()
+
+    await person.click(await screen.findByRole('button', { name: 'Bearbeiten' }))
+    // Renamed by somebody else while the dialog is open.
+    serverSays('GET', '/people/anna', { ...anna, name: 'Anna Weber-Ruiz' })
+    await act(() => queries.invalidateQueries())
+    expect(await screen.findByRole('heading', { name: 'Anna Weber-Ruiz' })).toBeTruthy()
+
+    const dialog = within(screen.getByRole('dialog'))
+
+    await person.clear(dialog.getByLabelText('Eintritt'))
+    await person.type(dialog.getByLabelText('Eintritt'), '2023-04-01')
+    await person.click(dialog.getByRole('button', { name: 'Speichern' }))
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).toBeNull()
+    })
+    expect(sent('PATCH', '/people/anna')).toEqual([{ joinedOn: '2023-04-01' }])
+  })
+
+  it('go out for a working time day by day', async () => {
+    serverSays('PATCH', '/people/anna/working-times/t-later', {})
+    render(inQueries(<PersonScreen {...screenProps} personId="anna" mayWrite />))
+
+    const person = userEvent.setup()
+
+    await person.click(
+      await screen.findByRole('button', { name: 'Arbeitszeit ab 01.01.2099 ändern' }),
+    )
+
+    const friday = within(screen.getByRole('dialog')).getByLabelText('Freitag')
+
+    await person.clear(friday)
+    await person.type(friday, '4')
+    await person.click(
+      within(screen.getByRole('dialog')).getByRole('button', { name: 'Speichern' }),
+    )
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).toBeNull()
+    })
+    expect(sent('PATCH', '/people/anna/working-times/t-later')).toEqual([{ fridayMinutes: 240 }])
+  })
+
+  it.each(['Bearbeiten', 'Arbeitszeit ab 01.01.2099 ändern', 'Führerschein ändern'])(
+    'send nothing where nothing was changed (%s)',
+    async (name) => {
+      serverSays('GET', '/people/anna', {
+        ...anna,
+        // Nothing noted, which the form shows as an empty field.
+        qualifications: anna.qualifications.map((each) => ({ ...each, note: null })),
+      })
+      render(inQueries(<PersonScreen {...screenProps} personId="anna" mayWrite />))
+
+      const person = userEvent.setup()
+
+      await person.click(await screen.findByRole('button', { name }))
+      await person.click(
+        within(screen.getByRole('dialog')).getByRole('button', { name: 'Speichern' }),
+      )
+      await waitFor(() => {
+        expect(screen.queryByRole('dialog')).toBeNull()
+      })
+      expect(calls.filter(({ method }) => method !== 'GET')).toEqual([])
+    },
+  )
+})
+
+describe('a file that could not be read (opengewerk#1365)', () => {
+  it.each([
+    [404, 'Diese Akte gibt es nicht oder nicht mehr.'],
+    // Not theirs to see says nothing about whether it is there.
+    [403, 'Diese Akte ließ sich nicht laden.'],
+    [503, 'Diese Akte ließ sich nicht laden.'],
+  ])('says so in its own words (%i)', async (status, words) => {
+    serverSays('GET', '/people/anna', { message: 'Nein.' }, status)
+    render(inQueries(<PersonScreen {...screenProps} personId="anna" mayWrite />))
+    expect(await screen.findByText(words)).toBeTruthy()
+  })
+
+  it('stays on the screen where only reading it anew failed, and goes where it is gone', async () => {
+    render(inQueries(<PersonScreen {...screenProps} personId="anna" mayWrite />))
+    await screen.findByRole('heading', { name: 'Anna Weber' })
+    serverSays('GET', '/people/anna', { message: 'Gerade nicht.' }, 503)
+    await act(() => queries.invalidateQueries())
+    expect(await screen.findByText(/ließ sich nicht laden/)).toBeTruthy()
+    expect(screen.getByRole('heading', { name: 'Anna Weber' })).toBeTruthy()
+    serverSays('GET', '/people/anna', { message: 'Nein.' }, 404)
+    await act(() => queries.invalidateQueries())
+    expect(await screen.findByText('Diese Akte gibt es nicht oder nicht mehr.')).toBeTruthy()
+    expect(screen.queryByRole('heading', { name: 'Anna Weber' })).toBeNull()
   })
 })

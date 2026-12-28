@@ -6,6 +6,7 @@ import { ChevronLeft, ChevronRight, TriangleAlert } from 'lucide-react'
 import { useState } from 'react'
 
 import { useMay } from '../../app/queries.js'
+import { sentenceOf } from '../../app/sentence-of.js'
 import {
   analysisPdf,
   type AnalysisRowView,
@@ -15,7 +16,6 @@ import {
   type MonthlyAnalysisView,
 } from '../../session/monthly-analyses.js'
 import { ReportButton } from './appliances.js'
-import { sentenceOf } from './received-invoices.js'
 
 /**
  * The monthly business analysis (BWA, #343): what a month brought and cost, as

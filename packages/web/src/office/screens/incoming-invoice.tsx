@@ -31,6 +31,7 @@ import { berlinMoment } from '../../app/appointments.js'
 import { useAuthorName } from '../../app/defects.js'
 import { useMay } from '../../app/queries.js'
 import { saveFile } from '../../app/save-file.js'
+import { sentenceOf } from '../../app/sentence-of.js'
 import { uncheckedFiles } from '../../app/unchecked-files.js'
 import { cashBookKey } from '../../session/cash-book.js'
 import {
@@ -50,7 +51,7 @@ import { JobLink } from '../job-link.js'
 import { Fact, Facts } from '../layout.js'
 import { incomingChanged, signed, StandOf } from './incoming-invoices.js'
 import { InquiryPanel } from './inquiries.js'
-import { incomingInvoicesUnseen, sentenceOf } from './received-invoices.js'
+import { incomingInvoicesUnseen } from './received-invoices.js'
 
 /**
  * One invoice of a supplier (#338), after the board "Eingangsrechnung

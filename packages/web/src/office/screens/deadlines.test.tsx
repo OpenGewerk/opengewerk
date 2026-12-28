@@ -255,6 +255,7 @@ describe('the list "Fristen"', () => {
       intervalMonths: 36,
       inspector: 'certified_expert',
       recurringBySkilledPerson: false,
+      systemNote: 'nur mit automatischen Meldern',
       lastInspectedOn: '2023-09-29',
       dueOn: '2026-09-29',
     }
@@ -280,6 +281,7 @@ describe('the list "Fristen"', () => {
     })
 
     expect(within(dialog).getByText('Brandmeldezentrale, Technikraum')).toBeTruthy()
+    expect(within(dialog).getByText('nur mit automatischen Meldern')).toBeTruthy()
     expect(within(dialog).getByText('29.09.2023')).toBeTruthy()
     expect(
       within(dialog).getByRole<HTMLButtonElement>('button', { name: 'Eintragen' }).disabled,
@@ -584,10 +586,12 @@ describe('"Fristen" in the settings', () => {
 
   it('saves what the owner changes, and the kind’s own value as empty', async () => {
     signedInAs('owner')
-    serverSays('PUT', '/settings/deadlines/quote.follow_up', {
+    const changed = {
       ...followUp,
       setting: { intervalDays: 21, leadDays: null, responsibleUserId: 'u-2' },
-    })
+    }
+
+    serverSays('PUT', '/settings/deadlines/quote.follow_up', changed)
     render(inQueries(<DeadlineSettingsScreen />))
 
     const interval = await screen.findByLabelText('Wiedervorlage nach')
@@ -595,6 +599,7 @@ describe('"Fristen" in the settings', () => {
     await user.clear(interval)
     await user.type(interval, '21')
     await user.selectOptions(screen.getByLabelText('Verantwortlich'), 'u-2')
+    serverSays('GET', '/settings/deadlines', [changed])
     await user.click(screen.getByRole('button', { name: 'Speichern' }))
 
     await waitFor(() => {

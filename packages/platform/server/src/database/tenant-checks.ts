@@ -260,6 +260,8 @@ export const foundationDefinerFunctions: Readonly<Record<string, string>> = {
     'the application may not write the counter of a tenant; the number is handed out by this alone',
   'record_change()': 'the trigger writes the log of a tenant whoever made the change',
   'record_instance_change()': 'the trigger writes the log of the instance whoever made the change',
+  'take_unfiled_files(p_tenant uuid, p_hashes text[])':
+    'a file nothing names goes thirty days after it was stored last, and the application may not delete files (opengewerk#1388)',
   'version_takes_its_files()':
     'a file goes with the version of a document going for good, and the application may not delete files',
   'tenants_with_leads()':

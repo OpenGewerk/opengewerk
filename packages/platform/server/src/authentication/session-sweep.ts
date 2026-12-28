@@ -17,7 +17,7 @@ import {
 import { eachInTurn } from './each-in-turn.js'
 import { recordGonePasskeys } from './gone-passkeys.js'
 import { holdAccount } from './hold-account.js'
-import { takeNoteAway } from './notes.js'
+import { takeNotesAway } from './notes.js'
 import { finishRemovals } from './passkeys.js'
 import { beforeItsEnd, pastItsEnd } from './last-day.js'
 import { type RepeatingJob, startRepeating } from '../start/repeat.js'
@@ -323,8 +323,12 @@ async function closeTaken(
   // All of them together, a tenant whose log is busy is waited for once.
   await endStretchesOf(database, sessions, { now })
 
-  for (const { key } of notes) {
-    await takeNoteAway(database, key)
+  // A round's together, not a transaction for every account.
+  for (let from = 0; from < notes.length; from += sweepBatch) {
+    await takeNotesAway(
+      database,
+      notes.slice(from, from + sweepBatch).map(({ key }) => key),
+    )
   }
 }
 
