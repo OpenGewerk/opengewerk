@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from 'node:crypto'
+import { randomUUID } from 'node:crypto'
 
 import type { Id, TenantId } from '@opengewerk/platform-domain'
 import { and, asc, eq, lte, sql } from 'drizzle-orm'
@@ -89,10 +89,13 @@ export async function notedChanges(
 
 /**
  * The key of the row a note makes in a tenant, the same each time: a pass that
- * failed in one tenant comes back to all of them.
+ * failed in one tenant comes back to all of them. The random key of the note
+ * and the one of the tenant laid over each other: another note gives another
+ * row, and so does another tenant.
  */
-function rowOf({ key }: NotedChange, tenantId: TenantId): string {
-  const hex = createHash('sha256').update(`${key}:${tenantId}`).digest('hex')
+function rowOf({ key, change }: NotedChange, tenantId: TenantId): string {
+  const bits = (id: string) => BigInt(`0x${id.replaceAll('-', '')}`)
+  const hex = (bits(key.slice(change.length + 1)) ^ bits(tenantId)).toString(16).padStart(32, '0')
 
   return [
     hex.slice(0, 8),
