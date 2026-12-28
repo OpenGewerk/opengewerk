@@ -129,7 +129,7 @@ export const stateLawInstallationKindLabels: Readonly<Record<StateLawInstallatio
   co_warning: 'CO-Warnanlagen',
   smoke_extraction: 'Rauchabzugsanlagen',
   natural_smoke_extraction: 'Natürliche Rauchabzugsanlagen',
-  pressurisation: 'Druckbelüftung und maschinelle Rauchfreihaltung',
+  pressurisation: 'Druckbelüftungsanlagen',
   automatic_extinguishing: 'Selbsttätige Feuerlöschanlagen',
   manual_extinguishing: 'Nichtselbsttätige Feuerlöschanlagen',
   fire_alarm: 'Brandmeldeanlagen',

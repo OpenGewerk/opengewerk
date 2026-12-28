@@ -7,7 +7,6 @@ import {
   solarAreaApplies,
   type StateLawEducationLeave,
   type StateLawInspection,
-  type StateLawInstallationKind,
   stateLawInstallationKindLabels,
   stateLawOf,
   stateLawPackages,
@@ -269,15 +268,6 @@ describe('the law of the states that ships with the foundation (ADR 0018)', () =
     ).not.toThrow()
   })
 
-  /** The states whose rule for a kind of installation says this of it, on the day of the test. */
-  function statesSaying(kind: StateLawInstallationKind, said: RegExp): readonly FederalState[] {
-    return federalStates.filter((state) =>
-      inForce(shippedStateLaw.inspections, state, today).some((entry) =>
-        entry.systems.some((system) => system.kind === kind && said.test(system.note ?? '')),
-      ),
-    )
-  }
-
   it('says of each ordinance which extinguishing systems with a riser it leaves out, and that a pump counts', () => {
     const dry = 'ohne Anlagen mit trockenen Steigleitungen ohne Druckerhöhungsanlagen'
     // A pump is part of the installation there and no condition.
@@ -333,8 +323,22 @@ describe('the law of the states that ships with the foundation (ADR 0018)', () =
   })
 
   it('names the machines that keep escape routes free of smoke beside the smoke extraction', () => {
-    expect(statesSaying('pressurisation', /Rauchfreihaltung von Rettungswegen/)).toEqual(
+    const named = federalStates.flatMap((state) =>
+      inForce(shippedStateLaw.inspections, state, today)
+        .filter((entry) => entry.systems.some((system) => system.kind === 'pressurisation'))
+        .map((entry) => [
+          state,
+          stateLawSystemName(shippedStateLaw.inspections, state, entry.key, 'pressurisation'),
+        ]),
+    )
+    const theirs = 'Maschinelle Anlagen zur Rauchfreihaltung von Rettungswegen'
+
+    expect(named.filter(([, name]) => name === theirs).map(([state]) => state)).toEqual(
       federalStates.filter((state) => ['DE-BW', 'DE-BY', 'DE-SL', 'DE-TH'].includes(state)),
+    )
+    // Every other ordinance speaks of pressurisation and is not said to ask for more.
+    expect(new Set(named.map(([, name]) => name))).toEqual(
+      new Set([theirs, 'Druckbelüftungsanlagen']),
     )
   })
 

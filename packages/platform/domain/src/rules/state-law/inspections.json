@@ -29,9 +29,9 @@
         },
         {
           "kind": "pressurisation",
+          "name": "Maschinelle Anlagen zur Rauchfreihaltung von Rettungswegen",
           "intervalMonths": 36,
-          "inspector": "recognised_expert",
-          "note": "maschinelle Anlagen zur Rauchfreihaltung von Rettungswegen"
+          "inspector": "recognised_expert"
         },
         {
           "kind": "automatic_extinguishing",
@@ -284,9 +284,9 @@
         },
         {
           "kind": "pressurisation",
+          "name": "Maschinelle Anlagen zur Rauchfreihaltung von Rettungswegen",
           "intervalMonths": 36,
-          "inspector": "certified_expert",
-          "note": "maschinelle Anlagen zur Rauchfreihaltung von Rettungswegen"
+          "inspector": "certified_expert"
         },
         {
           "kind": "automatic_extinguishing",
@@ -1061,7 +1061,7 @@
     {
       "key": "technical_installations",
       "state": "DE-RP",
-      "validFrom": "2022-07-30",
+      "validFrom": "2025-02-08",
       "validUntil": null,
       "source": "§§ 1 und 2 und Anlage AnlPrüfVO",
       "law": "Landesverordnung über die Prüfung technischer Anlagen (AnlPrüfVO) vom 13. Juli 2022 (GVBl. S. 260), § 1 in der Fassung ab 8. Februar 2025, Anlage in der Fassung ab 26. August 2023",
@@ -1082,7 +1082,7 @@
       ],
       "thresholds": {
         "exhibition": "Messebauten und Abfertigungsgebäude von Flughäfen und Bahnhöfen, je über 2000 m² Geschossfläche",
-        "industrial_hall": "Geschossfläche über 2000 m²",
+        "industrial_hall": "Geschossfläche über 2000 m², davon ein Arbeitsraum mit mehr als 2000 m² oder mehrere mit je mindestens 500 m² und zusammen mehr als 2000 m²",
         "accommodation": "mehr als 400 Gastplätze oder mehr als 60 Gastbetten",
         "care": "Einrichtungen nach §§ 4 und 5 LWTG"
       },
@@ -1160,7 +1160,7 @@
         }
       ],
       "retentionYears": 6,
-      "note": "Prüfsachverständige für technische Anlagen. In Sonderbauten nur Anlagen, die das Bauordnungsrecht fordert oder an die es Anforderungen des Brandschutzes stellt (§ 1 Abs. 1). Nach § 1 Abs. 2 auch Gebäude, die keine Sonderbauten sind, wenn die Anlage nach § 15 Abs. 4 Satz 4 Nr. 1 oder § 69 Abs. 1 LBauO gefordert ist. Geprüft wird vor der ersten Nutzung, nach einer wesentlichen Änderung vor der Wiederinbetriebnahme (§ 2 Abs. 1) und danach wiederkehrend in der Frist je Anlage. Die Ausnahmen für Geräte einzelner Räume und für trockene Steigleitungen stehen seit dem 26.08.2023 so in der Anlage; davor nahm die Verordnung Lüftungsanlagen aus, deren Leitungen durch keine Decke oder Wand mit vorgeschriebenem Feuerwiderstand führen."
+      "note": "Prüfsachverständige für technische Anlagen. In Sonderbauten nur Anlagen, die das Bauordnungsrecht fordert oder an die es Anforderungen des Brandschutzes stellt (§ 1 Abs. 1). Nach § 1 Abs. 2 auch Gebäude, die keine Sonderbauten sind, wenn die Anlage nach § 15 Abs. 4 Satz 4 Nr. 1 oder § 69 Abs. 1 LBauO gefordert ist. Geprüft wird vor der ersten Nutzung, nach einer wesentlichen Änderung vor der Wiederinbetriebnahme (§ 2 Abs. 1) und danach wiederkehrend in der Frist je Anlage. Der Eintrag beginnt mit der geltenden Fassung von § 1. Die Ausnahmen für Geräte einzelner Räume und für trockene Steigleitungen stehen seit dem 26.08.2023 so in der Anlage; davor nahm die Verordnung Lüftungsanlagen aus, deren Leitungen durch keine Decke oder Wand mit vorgeschriebenem Feuerwiderstand führen."
     },
     {
       "key": "technical_installations",
@@ -1285,9 +1285,9 @@
         },
         {
           "kind": "pressurisation",
+          "name": "Maschinelle Anlagen zur Rauchfreihaltung von Rettungswegen",
           "intervalMonths": 36,
-          "inspector": "certified_expert",
-          "note": "maschinelle Anlagen zur Rauchfreihaltung von Rettungswegen"
+          "inspector": "certified_expert"
         },
         {
           "kind": "automatic_extinguishing",
@@ -1499,7 +1499,7 @@
         }
       ],
       "retentionYears": 5,
-      "note": "Jedes Gebäude, wenn die Anlage bauordnungsrechtlich gefordert ist oder Anforderungen an ihre Wirksamkeit, ihre Betriebssicherheit oder den Brandschutz an sie gestellt werden (§ 1). Prüfsachverständige prüfen automatische Brandmelde- und Alarmierungsanlagen, Sachkundige solche mit nichtautomatischen Meldern und die nichtautomatische Alarmierung. Die Prüfung entfällt, wenn eine andere Rechtsvorschrift sie schon verlangt. Geprüft wird vor der ersten Nutzung, unverzüglich nach einer wesentlichen Änderung und danach wiederkehrend in der Frist je Anlage."
+      "note": "Jedes Gebäude, wenn die Anlage bauordnungsrechtlich gefordert ist oder Anforderungen an ihre Wirksamkeit, ihre Betriebssicherheit oder den Brandschutz an sie gestellt werden (§ 1). Von den nichtselbsttätigen Feuerlöschanlagen sind seit dem 1. Dezember 2014 nur die mit trockenen Steigleitungen ohne Druckerhöhungsanlagen ausgenommen (§ 2 Abs. 1 Nr. 5); nur nasse Steigleitungen mit Druckerhöhungsanlagen nannte die Fassung von 2006. Prüfsachverständige prüfen automatische Brandmelde- und Alarmierungsanlagen, Sachkundige solche mit nichtautomatischen Meldern und die nichtautomatische Alarmierung. Die Prüfung entfällt, wenn eine andere Rechtsvorschrift sie schon verlangt. Geprüft wird vor der ersten Nutzung, unverzüglich nach einer wesentlichen Änderung und danach wiederkehrend in der Frist je Anlage."
     },
     {
       "key": "technical_installations",
@@ -1537,9 +1537,9 @@
         },
         {
           "kind": "pressurisation",
+          "name": "Maschinelle Anlagen zur Rauchfreihaltung von Rettungswegen",
           "intervalMonths": 36,
-          "inspector": "certified_expert",
-          "note": "maschinelle Anlagen zur Rauchfreihaltung von Rettungswegen"
+          "inspector": "certified_expert"
         },
         {
           "kind": "automatic_extinguishing",
