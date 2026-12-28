@@ -13,7 +13,7 @@ import { Database, FileStore, newId } from '@opengewerk/platform-server'
 import { sql } from 'drizzle-orm'
 import type { Pool } from 'pg'
 import request from 'supertest'
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest'
 
 import { applicationDatabaseUrl, connect, resetToMigrated } from '../database/test-database.js'
 import { holdingsOf } from '../datanorm/holdings.js'
@@ -187,6 +187,25 @@ async function preview(files: readonly { name: string; bytes: Uint8Array }[]) {
   await imports.settled()
 
   return (await get(`/suppliers/${hansa}/imports/${started.id}`)) as ArticleImport
+}
+
+/**
+ * Keeps the server open until the test ends, for one that sends a request
+ * while another is under way. Supertest opens it for each request and closes
+ * it again, and took the connection of the second one with the first (#1372).
+ */
+async function keepListening(): Promise<void> {
+  const server = app.getHttpServer() as Server
+
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+  onTestFinished(
+    () =>
+      new Promise<void>((resolve) => {
+        server.close(() => {
+          resolve()
+        })
+      }),
+  )
 }
 
 async function takeOver(id: string) {
@@ -2408,6 +2427,8 @@ describe('a large delivery', () => {
       'an article is deleted': `/articles/${article}`,
     }[what]
 
+    await keepListening()
+
     // All is written, and the entry in the change log is what is left.
     const last = holdQuery(
       (text, values) => text.startsWith('update "article_imports"') && values.includes('applied'),
@@ -2469,6 +2490,8 @@ describe('a large delivery', () => {
     ])
 
     expect(deleted.summary).toMatchObject({ removed: 1 })
+
+    await keepListening()
 
     const removal = holdQuery((text) => text.startsWith('delete from "supplier_articles"'))
     const taking = takeOver(deleted.id)
