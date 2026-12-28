@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 
 import type { Id, TenantId } from '@opengewerk/platform-domain'
-import { and, asc, eq, lte } from 'drizzle-orm'
+import { and, asc, eq, lte, sql } from 'drizzle-orm'
 
 import type { Database, TenantTransaction } from '../database/database.js'
 import { memberships, passwordResets, secondFactorChanges } from '../schema.js'
@@ -106,7 +106,8 @@ function rowOf({ key }: NotedChange, tenantId: TenantId): string {
 /**
  * Writes a change into every tenant the account worked in at the time, blocked
  * or not, as the account and with the time of the change: one transaction per
- * tenant, as for a passkey. One that fails does not keep the others from it,
+ * tenant, as for a passkey. The time went through a `Date`, which cuts it to
+ * the millisecond, so the start of the work is cut as well. One that fails does not keep the others from it,
  * and the note stays until all of them have it. One in `busy` is not asked
  * again, as for the stretches of work (`closings.ts`).
  */
@@ -122,7 +123,12 @@ async function tell(
       tx
         .select({ tenantId: memberships.tenantId })
         .from(memberships)
-        .where(and(eq(memberships.userId, userId), lte(memberships.createdAt, at)))
+        .where(
+          and(
+            eq(memberships.userId, userId),
+            lte(sql`date_trunc('milliseconds', ${memberships.createdAt})`, at.toISOString()),
+          ),
+        )
         .orderBy(asc(memberships.createdAt)),
     userId,
   )

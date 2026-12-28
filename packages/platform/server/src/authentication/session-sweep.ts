@@ -1,4 +1,9 @@
-import { type SignInMethod, signInMethods, type TenantId } from '@opengewerk/platform-domain'
+import {
+  type Id,
+  type SignInMethod,
+  signInMethods,
+  type TenantId,
+} from '@opengewerk/platform-domain'
 import { and, asc, eq, inArray, isNull, lte, notInArray, or, sql } from 'drizzle-orm'
 
 import type { Database } from '../database/database.js'
@@ -67,15 +72,19 @@ export async function endStretchesOf(
      * within that millisecond before the switch.
      */
     readonly startedBefore?: string
+    /** Only this one of the stretches a session has in the tenant. */
+    readonly stretch?: Id<'tenant-session'>
   } = {},
 ): Promise<number> {
   let closed = 0
   const now = how.now ?? new Date()
-  const { reason, actor, startedBefore } = how
-  const begunBefore =
-    startedBefore === undefined
+  const { reason, actor, startedBefore, stretch } = how
+  const these = [
+    ...(startedBefore === undefined
       ? []
-      : [sql`${tenantSessions.startedAt} < ${startedBefore}::timestamptz`]
+      : [sql`${tenantSessions.startedAt} < ${startedBefore}::timestamptz`]),
+    ...(stretch === undefined ? [] : [eq(tenantSessions.id, stretch)]),
+  ]
   const byTenant = new Map<TenantId, EndedSession[]>()
 
   for (const session of sessions) {
@@ -144,7 +153,7 @@ export async function endStretchesOf(
                 eq(tenantSessions.sessionId, session.id),
                 eq(tenantSessions.userId, session.userId),
                 isNull(tenantSessions.endedAt),
-                ...begunBefore,
+                ...these,
               ),
             )
             .returning({ id: tenantSessions.id })
@@ -189,7 +198,7 @@ export async function endStretchesOf(
                 eq(tenantSessions.sessionId, session.id),
                 eq(tenantSessions.userId, session.userId),
                 isNull(tenantSessions.endedAt),
-                ...begunBefore,
+                ...these,
               ),
             )
             .returning({ id: tenantSessions.id })
@@ -279,7 +288,7 @@ export async function carryStretch(
         .limit(1)
 
       if (chosen) {
-        return false
+        return null
       }
 
       // Shared, so that a block that comes in at the same moment waits and
@@ -298,20 +307,23 @@ export async function carryStretch(
         .for('share')
 
       if (!member) {
-        return false
+        return null
       }
 
-      await tx.insert(tenantSessions).values({
-        tenantId,
-        userId: session.userId,
-        sessionId: session.id,
-        deviceId: deviceId ?? null,
-        signInMethod: signInMethods.includes(signInMethod as SignInMethod)
-          ? (signInMethod as SignInMethod)
-          : 'password',
-      })
+      const [written] = await tx
+        .insert(tenantSessions)
+        .values({
+          tenantId,
+          userId: session.userId,
+          sessionId: session.id,
+          deviceId: deviceId ?? null,
+          signInMethod: signInMethods.includes(signInMethod as SignInMethod)
+            ? (signInMethod as SignInMethod)
+            : 'password',
+        })
+        .returning({ id: tenantSessions.id })
 
-      return true
+      return written ?? null
     },
   )
 
@@ -329,6 +341,8 @@ export async function carryStretch(
   if (alive?.tenantId !== tenantId) {
     await endStretchesOf(database, [{ id: session.id, userId: session.userId, tenantId }], {
       reason: alive ? 'session.switch' : 'session.revoke',
+      // Not one the session opened itself since, back in this tenant.
+      stretch: opened.id,
     })
   }
 }

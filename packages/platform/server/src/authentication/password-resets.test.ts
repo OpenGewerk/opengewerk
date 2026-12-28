@@ -14,7 +14,7 @@ import {
   whileRefusing,
 } from './probe-application.js'
 import { addStaffMember, replacePassword } from './staff.js'
-import { finishTelling } from './told-tenants.js'
+import { finishTelling, noteChange } from './told-tenants.js'
 
 /**
  * Every new password stands in the log of every tenant the account works in,
@@ -342,6 +342,21 @@ describe('a new password in the log of every tenant', () => {
       expect(rows).toEqual([{ times: 1 }])
     },
   )
+
+  it('stands there where the work began within the same millisecond before it (#1424)', async () => {
+    const just = await person('eben@nord.example.de')
+    const at = new Date()
+
+    await admin.query(
+      `update memberships set created_at = $2::timestamptz + interval '400 microseconds'
+        where user_id = $1`,
+      [just, at.toISOString()],
+    )
+    await instance.database.forInstance((tx) => noteChange(tx, 'password-reset', just, at), just)
+    await finishTelling(instance.database)
+
+    expect(await resetsOf(just)).toEqual({ [north.id]: 1, [south.id]: 1 })
+  })
 
   it('does not stand there for a password changed with the old one', async () => {
     const wim = await person('wim@nord.example.de')

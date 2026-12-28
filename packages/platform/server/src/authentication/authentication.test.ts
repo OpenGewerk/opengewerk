@@ -1870,6 +1870,58 @@ describe('a session that ran out', () => {
     expect(rows, moved).toEqual([{ open: reason === null, reason }])
   })
 
+  it('leaves the stretch open that a session came back to the tenant for meanwhile (#1424)', async () => {
+    const template = await atWork(member.email)
+    const copy = newId<'session'>()
+    const userId = userIds.get(member.email) ?? ''
+
+    await admin.query(
+      `insert into auth_sessions (id, token, user_id, expires_at, credential_generation, active_tenant_id)
+       select $1, $2, user_id, now() + interval '1 hour', credential_generation, $4::uuid
+         from auth_sessions where id = $3`,
+      [copy, `token-${copy}`, template.id, south.id],
+    )
+
+    const forInstance = instance.database.forInstance.bind(instance.database)
+    const own = newId<'tenant-session'>()
+    // Right after the session was seen in the other tenant.
+    const returning = vi.spyOn(instance.database, 'forInstance').mockImplementationOnce((async (
+      work: Parameters<Database['forInstance']>[0],
+    ) => {
+      const seen = await forInstance(work)
+
+      await admin.query('update auth_sessions set active_tenant_id = $2 where id = $1', [
+        copy,
+        north.id,
+      ])
+      await admin.query(
+        'insert into tenant_sessions (id, tenant_id, user_id, session_id) values ($1, $2, $3, $4)',
+        [own, north.id, userId, copy],
+      )
+
+      return seen
+    }) as unknown as Database['forInstance'])
+
+    try {
+      const carried = { id: copy, userId, activeTenantId: north.id }
+
+      await carryStretch(instance.database, carried, true)
+    } finally {
+      returning.mockRestore()
+    }
+
+    const { rows } = await admin.query<{ own: boolean; open: boolean }>(
+      `select id = $2 as own, ended_at is null as open from tenant_sessions
+        where session_id = $1 order by own`,
+      [copy, own],
+    )
+
+    expect(rows).toEqual([
+      { own: false, open: false },
+      { own: true, open: true },
+    ])
+  })
+
   it('never ends a stretch before it began', async () => {
     const working = await atWork(member.email)
 
