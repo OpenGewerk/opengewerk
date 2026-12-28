@@ -68,7 +68,8 @@ export async function sweepFiles(database: Database, store: FileStorage): Promis
  *
  * What the last run left aside when it was cut off comes back at once, beside
  * whatever else the start does, and the first run waits for that
- * (opengewerk#1438). Cut off itself, it is taken up by the next start.
+ * (opengewerk#1438). Stopping waits for it as for a run; cut off itself, it is
+ * taken up by the next start.
  */
 export function startFileSweep(
   database: Database,
@@ -79,7 +80,7 @@ export function startFileSweep(
     complain('Beiseitegelegte Dateien ließen sich beim Start nicht alle zurücklegen.', error)
   })
 
-  return startRepeating({
+  const job = startRepeating({
     run: async () => {
       await putBack
       await sweepFiles(database, store)
@@ -90,4 +91,11 @@ export function startFileSweep(
       'Das Aufräumen des Dateispeichers ist gescheitert, der nächste Lauf kommt in einem Tag.',
     complain,
   })
+
+  return {
+    stop: async () => {
+      await job.stop()
+      await putBack
+    },
+  }
 }

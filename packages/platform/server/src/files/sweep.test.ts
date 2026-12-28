@@ -1,11 +1,11 @@
-import { mkdirSync, mkdtempSync, renameSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, renameSync, rmSync, utimesSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { Database } from '../database/database.js'
-import { FileStore } from './store.js'
+import { type FileStorage, FileStore, noFileStorage } from './store.js'
 import { startFileSweep } from './sweep.js'
 
 // The run itself is tested against a database in the application
@@ -83,9 +83,35 @@ describe('the start of the sweep', () => {
     expect(new TextDecoder().decode(await store.get(second.sha256))).not.toBe('')
   })
 
+  it('is stopped only once everything is back', async () => {
+    let back: () => void = () => undefined
+    const slow: FileStorage = {
+      ...noFileStorage,
+      putBackMovedAside: () =>
+        new Promise((resolve) => {
+          back = resolve
+        }),
+    }
+    const job = startFileSweep(database, slow, vi.fn())
+    let stopped = false
+    const stopping = job.stop().then(() => {
+      stopped = true
+    })
+
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(stopped).toBe(false)
+
+    back()
+    await stopping
+    expect(stopped).toBe(true)
+  })
+
   it('leaves everything else in the store alone, however old', async () => {
     const { sha256 } = await store.put(new TextEncoder().encode('Niemandes'))
+    const years = new Date('2020-01-01')
 
+    // Old enough for a run to take it.
+    utimesSync(join(root, sha256.slice(0, 2), sha256.slice(2, 4), sha256), years, years)
     await leftAside('Unterbrochen')
     await store.putBackMovedAside()
 

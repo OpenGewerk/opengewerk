@@ -273,6 +273,14 @@ export interface LocalStore {
    */
   fileRefused(sha256: string, listedSince: number): Promise<void>
   /**
+   * Notes that a file came in damaged at the server though it is whole here,
+   * and says how often that is by now (opengewerk#1435); it stays on the list.
+   * Kept with the list, so that it goes on counting after the page is loaded
+   * again. `listedSince` as with `fileRefused`: put on the list anew, by this
+   * person, it counts from the beginning.
+   */
+  fileCameInDamaged(sha256: string, listedSince: number): Promise<number>
+  /**
    * Of the named files, those this device sent before the time given, back on
    * the list of uploads (opengewerk#1388): the server lets go of a file nothing
    * names after a while. One it does not know the time of, from a build before
@@ -693,6 +701,11 @@ interface UploadRow {
    * picking the same file meanwhile says nothing about that answer.
    */
   readonly times?: Readonly<Record<string, number>>
+  /**
+   * How often it came in damaged at the server, for each of them, counted for
+   * the time it has waited since `since` (`fileCameInDamaged`).
+   */
+  readonly damaged?: Readonly<Record<string, { readonly since: number; readonly times: number }>>
 }
 
 /** Since when the file waits for this person. */
@@ -741,7 +754,7 @@ function withoutPerson(row: UploadRow, person: string | undefined): UploadRow | 
     return row
   }
 
-  const { sha256, owner, others = [] } = row
+  const { sha256, owner, others = [], damaged } = row
   const left =
     person === undefined
       ? []
@@ -752,11 +765,16 @@ function withoutPerson(row: UploadRow, person: string | undefined): UploadRow | 
     return null
   }
 
+  // An entry of who left is read by nobody: put on the list anew, the file
+  // waits since another time.
+  const kept = damaged === undefined ? {} : { damaged }
+
   if (rest.length === 0) {
-    return { sha256, since: waitsSince(row, next), owner: next }
+    return { ...kept, sha256, since: waitsSince(row, next), owner: next }
   }
 
   return {
+    ...kept,
     sha256,
     since: row.since,
     owner: next,
@@ -1902,6 +1920,35 @@ export async function openLocalStore(
 
     fileRefused(sha256, listedSince) {
       return offTheList(sha256, refusedForGood, listedSince)
+    },
+
+    async fileCameInDamaged(sha256, listedSince) {
+      const transaction = transact([uploadStore], 'readwrite')
+      const uploads = transaction.objectStore(uploadStore)
+      const listed = uploads.get(sha256) as IDBRequest<UploadRow | undefined>
+      let times = 0
+
+      listed.onsuccess = () => {
+        const row = listed.result
+
+        // Put on the list anew meanwhile, or taken off it by another tab: this
+        // answer says nothing about what is there now.
+        if (row === undefined || waitsSince(row, owner) !== listedSince || !waitsFor(row, owner)) {
+          return
+        }
+
+        const before = row.damaged?.[owner ?? nobody]
+
+        times = (before?.since === listedSince ? before.times : 0) + 1
+        uploads.put({
+          ...row,
+          damaged: { ...row.damaged, [owner ?? nobody]: { since: listedSince, times } },
+        } satisfies UploadRow)
+      }
+
+      await finished(transaction)
+
+      return times
     },
 
     async sendAgain(hashes, sentBefore) {

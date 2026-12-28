@@ -34,6 +34,7 @@ import {
   noVersion,
   placeKey,
   settledKey,
+  type FileToSend,
   type StoredFile,
   StoreTakenOver,
   type UnownedChanges,
@@ -651,12 +652,6 @@ export class SyncClient {
    * end, so that two refused every time cannot keep a third from its turn.
    */
   private readonly notCheckedFiles = new Set<string>()
-  /**
-   * How often a file whole on this device came in damaged at the server, by
-   * hash (opengewerk#1435). Something on the way that damages it every time
-   * would otherwise hold back for ever what comes after it.
-   */
-  private readonly damagedOnTheWay = new Map<string, number>()
   private stopListening: (() => void) | null = null
 
   private constructor(
@@ -2316,7 +2311,6 @@ export class SyncClient {
         ? this.store.fileRefused(file.sha256, file.since)
         : this.store.fileSent(file.sha256, sentAt))
       this.notCheckedFiles.delete(file.sha256)
-      this.damagedOnTheWay.delete(file.sha256)
     }
 
     // Counted again rather than set to nothing: a photo taken while this ran
@@ -2326,17 +2320,17 @@ export class SyncClient {
     return notNow
   }
 
-  /** Whether a file that came in damaged is whole here and has a try left (opengewerk#1435). */
-  private async goesOnceMore({ sha256, bytes }: StoredFile): Promise<boolean> {
+  /**
+   * Whether a file that came in damaged is whole here and has a try left
+   * (opengewerk#1435). Something on the way that damages it every time would
+   * otherwise hold back for ever what comes after it.
+   */
+  private async goesOnceMore({ sha256, bytes, since }: FileToSend): Promise<boolean> {
     if ((await sha256Of(bytes)) !== sha256) {
       return false
     }
 
-    const times = (this.damagedOnTheWay.get(sha256) ?? 0) + 1
-
-    this.damagedOnTheWay.set(sha256, times)
-
-    return times < mostDamagedUploads
+    return (await this.store.fileCameInDamaged(sha256, since)) < mostDamagedUploads
   }
 
   /**
@@ -2565,10 +2559,13 @@ function hashOf(file: { readonly sha256: string }): string {
   return file.sha256
 }
 
-/** SHA-256 in lower case hex, the name the server stores a file under. */
-/** How often a file that is whole on the device is sent and comes in damaged before it is given up. */
+/**
+ * How often a file that is whole on the device is sent and comes in damaged
+ * before it is given up, the first time included.
+ */
 const mostDamagedUploads = 3
 
+/** SHA-256 in lower case hex, the name the server stores a file under. */
 async function sha256Of(bytes: ArrayBuffer): Promise<string> {
   const digest = await crypto.subtle.digest('SHA-256', bytes)
 

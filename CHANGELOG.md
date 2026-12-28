@@ -537,9 +537,10 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   Tagen nach dem Update einmal abgleichen, und Tabs, die beim Update offen sind, sollten danach neu geladen werden.
   Das Änderungsprotokoll nennt jede Datei, die geht. Die Migration 0208 bringt zwei Funktionen und stellt den
   Zeitpunkt der vorhandenen Uploads auf das Update.
-- Kommt eine Datei beschädigt am Server an, schickt das Gerät sie beim nächsten Abgleich noch einmal (#1435), höchstens
-  dreimal und nur, wenn sie auf dem Gerät noch heil ist. Warum: Der Server kündigte das an, das Gerät gab die Datei
-  aber beim ersten Mal auf, und der Datensatz dazu kam als Konflikt zurück.
+- Kommt eine Datei beschädigt am Server an, schickt das Gerät sie beim nächsten Abgleich noch einmal, wenn sie dort
+  noch heil ist (#1435). Nach drei Versuchen insgesamt gibt es sie auf, damit nichts für immer hinter ihr wartet.
+  Warum: Der Server kündigte das neue Schicken an, das Gerät gab die Datei aber beim ersten Mal auf, und der Datensatz
+  dazu kam als Konflikt zurück.
 - Bricht das Aufräumen des Dateispeichers mittendrin ab, liegt die Datei, die es gerade beiseitegelegt hatte, gleich
   nach dem nächsten Start wieder unter ihrem Namen und nicht erst eine Stunde später (#1438). Warum: Eine Sicherung aus
   dieser Stunde hätte sie ausgelassen.

@@ -29,9 +29,9 @@ const rules = syncRules(probePolicies)
 let server: TestServer
 let counter = 0
 
-async function start() {
+async function start(name = `files${String((counter += 1))}`) {
   return await SyncClient.start({
-    store: await openLocalStore(`files${String((counter += 1))}`),
+    store: await openLocalStore(name),
     transport: server,
     writer: server,
     rules,
@@ -2230,6 +2230,71 @@ describe('a file made on the device', () => {
       expect(tried).toHaveLength(3)
     })
 
+    it('is given up after the third time as well when the page is loaded anew each time', async () => {
+      const name = `files${String((counter += 1))}`
+      const tried = triedWhile(() => true)
+      const first = await start(name)
+
+      await withoutConnection(first, async () => {
+        const { sha256, sizeBytes } = await first.keepFile(photo, 'image/jpeg')
+
+        await attach(first, sha256, sizeBytes)
+      })
+
+      for (const times of [1, 2]) {
+        const client = await start(name)
+
+        await client.synchronise()
+        expect(tried).toHaveLength(times)
+        expect(sent()).toEqual(['notes'])
+      }
+
+      const last = await start(name)
+
+      await last.synchronise()
+      await last.synchronise()
+      expect(tried).toHaveLength(3)
+      expect(sent()).toEqual(['notes', 'parcels'])
+    })
+
+    it('counts for each person apart, and anew once somebody picks it anew', async () => {
+      const name = `files${String((counter += 1))}`
+      const sha256 = hashOf(photo)
+      const file = { sha256, bytes: photo, mediaType: 'image/jpeg' }
+      const clock = vi.spyOn(Date, 'now')
+      const since = async (store: LocalStore) => (await store.waitingFiles())[0]?.since ?? 0
+
+      try {
+        clock.mockReturnValue(1_000)
+        let store = await openLocalStore(name, 'mia')
+
+        await store.keepFile(file, true)
+        expect(await store.fileCameInDamaged(sha256, 1_000)).toBe(1)
+        expect(await store.fileCameInDamaged(sha256, 1_000)).toBe(2)
+        store.close()
+
+        // Nina has the same file, since the same moment, and begins at one.
+        store = await openLocalStore(name, 'nina')
+        await store.keepFile(file, true)
+        expect(await store.fileCameInDamaged(sha256, await since(store))).toBe(1)
+        await store.fileSent(sha256)
+        store.close()
+
+        // Done for her, and mia's count is still there.
+        store = await openLocalStore(name, 'mia')
+        expect(await store.fileCameInDamaged(sha256, await since(store))).toBe(3)
+
+        // Picked anew: an answer for the time before counts no longer.
+        clock.mockReturnValue(3_000)
+        await store.keepFile(file, true)
+        expect(await store.fileCameInDamaged(sha256, 1_000)).toBe(0)
+        expect(await store.fileCameInDamaged(sha256, await since(store))).toBe(1)
+        store.close()
+      } finally {
+        clock.mockRestore()
+      }
+    })
+
     it('counts from the beginning once it came through', async () => {
       const answers = [true, true, false, true, true]
       const tried = triedWhile(() => answers.shift() ?? false)
@@ -2251,9 +2316,9 @@ describe('a file made on the device', () => {
     })
 
     it('is given up at once where it lies damaged on the device', async () => {
+      const name = `files${String((counter += 1))}`
       const sha256 = hashOf(photo)
-      // The store the client is started on next.
-      const store = await openLocalStore(`files${String(counter + 1)}`)
+      const store = await openLocalStore(name)
       const tried = triedWhile(() => true)
 
       await store.keepFile(
@@ -2266,7 +2331,7 @@ describe('a file made on the device', () => {
       )
       store.close()
 
-      const client = await start()
+      const client = await start(name)
 
       await client.synchronise()
       await client.synchronise()
