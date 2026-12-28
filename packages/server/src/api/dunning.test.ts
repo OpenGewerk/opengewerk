@@ -542,8 +542,10 @@ describe('the Mahnwesen (#328)', () => {
         .expect(200)
 
     // The form sends the words it shows along with the level.
-    await change({ levelPosition: 2, text: await textOf() })
+    const { body: answer } = await change({ levelPosition: 2, text: await textOf() })
+
     expect(await textOf()).toMatch(/^Leider konnten wir/u)
+    expect(answer).toEqual({ id: draft.id, text: await textOf() })
 
     await change({ text: 'Bitte zahlen Sie bis zum genannten Tag.' })
     await change({ levelPosition: 1, text: 'Bitte zahlen Sie bis zum genannten Tag.' })

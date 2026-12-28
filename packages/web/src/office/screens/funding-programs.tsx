@@ -23,15 +23,19 @@ import {
 } from '@opengewerk/platform-web'
 import {
   Empty,
+  FromBefore,
+  UntilRead,
   ListCard,
   ListScreen,
+  missing,
   PageHead,
   RecordColumns,
   Screen,
 } from '@opengewerk/platform-web/office'
+import { useFollowingDraft } from '@opengewerk/platform-web/session'
 import type { ListColumn } from '@opengewerk/platform-web/office'
-import { RequestRefused, useSyncStatus } from '@opengewerk/platform-web/sync'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { isNotThere, RequestRefused, useSyncStatus } from '@opengewerk/platform-web/sync'
+import { useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query'
 import { useNavigate, useParams } from '@tanstack/react-router'
 import { ArrowDown, ArrowUp, Check, Eye, HandCoins, Plus, Trash2 } from 'lucide-react'
 import { useState } from 'react'
@@ -48,6 +52,7 @@ import {
   removeFundingProgram,
   updateFundingProgram,
 } from '../../session/funding-programs.js'
+import { changedSinceSaved, savedOver } from '../../session/saved-over.js'
 
 function asRow(entry: FundingProgramEntry): RecordState {
   return entry as unknown as RecordState
@@ -228,23 +233,20 @@ export function FundingProgramScreen() {
     retry: false,
   })
 
-  if (!online) {
-    return (
+  // Without a connection what was read stays, and with it what is typed.
+  if (one.data === undefined || missing(one)) {
+    return !online ? (
       <Frame title="Förderprogramme">
         Die Förderprogramme liegen auf dem Server, dafür braucht es Verbindung.
       </Frame>
+    ) : !one.isError ? null : isNotThere(one.error) ? (
+      <Frame title="Nicht gefunden">Dieses Förderprogramm gibt es nicht mehr.</Frame>
+    ) : (
+      <Frame title="Nicht geladen">Das Förderprogramm ließ sich nicht laden.</Frame>
     )
   }
 
-  if (one.isError) {
-    return <Frame title="Nicht gefunden">Dieses Förderprogramm gibt es nicht mehr.</Frame>
-  }
-
-  if (!one.data) {
-    return null
-  }
-
-  return <FundingProgramForm key={one.data.id} entry={one.data} />
+  return <FundingProgramForm key={one.data.id} entry={one.data} asked={one} />
 }
 
 const sourceOptions = fundingEvidenceSources.map((source) => ({
@@ -252,17 +254,28 @@ const sourceOptions = fundingEvidenceSources.map((source) => ({
   label: fundingSourceLabel[source],
 }))
 
-function FundingProgramForm({ entry }: { readonly entry: FundingProgramEntry | undefined }) {
+function FundingProgramForm({
+  entry,
+  asked,
+}: {
+  readonly entry: FundingProgramEntry | undefined
+  /**
+   * What it was read with. Held where that failed anew: a save sends every
+   * field, and would take back what somebody else has changed since.
+   */
+  readonly asked?: UseQueryResult
+}) {
   const writes = useMay('funding_program.write')
   const { online } = useSyncStatus()
   const navigate = useNavigate()
   const queries = useQueryClient()
-  const [draft, setDraft] = useState<Draft>(() => draftOf(entry))
-  const [problems, setProblems] = useState<Readonly<Record<string, string>>>({})
   const [working, setWorking] = useState(false)
+  const [draft, setDraft, kept] = useFollowingDraft(draftOf(entry), working)
+  const [problems, setProblems] = useState<Readonly<Record<string, string>>>({})
   const [trouble, setTrouble] = useState<string | null>(null)
   const [asking, setAsking] = useState(false)
   const editing = entry !== undefined
+  const held = asked?.isError === true
 
   const setEvidence = (
     change: (current: readonly FundingEvidence[]) => readonly FundingEvidence[],
@@ -290,8 +303,25 @@ function FundingProgramForm({ entry }: { readonly entry: FundingProgramEntry | u
         ? await updateFundingProgram(entry.id, values)
         : await createFundingProgram(values)
 
-      await queries.invalidateQueries({ queryKey: ['funding-programs'] })
-      await queries.invalidateQueries({ queryKey: ['funding-program', saved.id] })
+      // As it was kept, but for what somebody typed on meanwhile. Into the record
+      // as well: read during the save, it may still say what stood there before.
+      queries.setQueryData<FundingProgramEntry>(['funding-program', saved.id], (stood) =>
+        savedOver(stood, saved),
+      )
+      const nowRead = kept(draft, draftOf(saved))
+      const stands = queries.getQueryData<FundingProgramEntry>(['funding-program', saved.id])
+
+      // The answer did not go into the record, so the form has to be told to go
+      // through that, also where it says what stood there before the save.
+      if (stands !== undefined && changedSinceSaved(stands, saved)) {
+        nowRead()
+      }
+
+      // Both at once: a reading still on its way from before the save ends here.
+      await Promise.all([
+        queries.invalidateQueries({ queryKey: ['funding-program', saved.id] }),
+        queries.invalidateQueries({ queryKey: ['funding-programs'] }),
+      ])
 
       if (!editing) {
         await navigate({ to: `/foerderprogramme/${saved.id}` })
@@ -518,14 +548,19 @@ function FundingProgramForm({ entry }: { readonly entry: FundingProgramEntry | u
                 <>
                   <Button
                     icon={Trash2}
-                    disabled={working || !online}
+                    disabled={working || !online || held}
                     onClick={() => {
                       setAsking(true)
                     }}
                   >
                     Entfernen
                   </Button>
-                  <Button type="submit" tone="primary" icon={Check} disabled={working || !online}>
+                  <Button
+                    type="submit"
+                    tone="primary"
+                    icon={Check}
+                    disabled={working || !online || held}
+                  >
                     {working ? 'Wird gespeichert' : 'Speichern'}
                   </Button>
                 </>
@@ -547,6 +582,7 @@ function FundingProgramForm({ entry }: { readonly entry: FundingProgramEntry | u
             ) : null
           }
         />
+        {asked ? <FromBefore asked={asked} locked={writes} /> : null}
 
         {trouble ? (
           <p role="alert" className="text-[13px] font-semibold text-conflict">
@@ -555,7 +591,7 @@ function FundingProgramForm({ entry }: { readonly entry: FundingProgramEntry | u
         ) : null}
 
         <RecordColumns
-          main={form}
+          main={<UntilRead asked={{ isError: held }}>{form}</UntilRead>}
           side={
             <Panel title="So wird es benutzt">
               <div className="flex flex-col gap-2.5 text-[13px] leading-[1.4] text-ink-muted">
@@ -573,21 +609,25 @@ function FundingProgramForm({ entry }: { readonly entry: FundingProgramEntry | u
         />
       </form>
 
-      <Confirm
-        open={asking}
-        title={`„${entry?.name ?? ''}“ entfernen?`}
-        confirm="Entfernen"
-        tone="danger"
-        onConfirm={() => {
-          void remove()
-        }}
-        onCancel={() => {
-          setAsking(false)
-        }}
-      >
-        Die Vorlage geht, mit ihren Nachweisen und dem Text der Erklärung. Förderunterlagen, die
-        schon gedruckt sind, bleiben, wie sie sind.
-      </Confirm>
+      {asking ? (
+        <UntilRead asked={{ isError: held }}>
+          <Confirm
+            open
+            title={`„${entry?.name ?? ''}“ entfernen?`}
+            confirm="Entfernen"
+            tone="danger"
+            onConfirm={() => {
+              void remove()
+            }}
+            onCancel={() => {
+              setAsking(false)
+            }}
+          >
+            Die Vorlage geht, mit ihren Nachweisen und dem Text der Erklärung. Förderunterlagen, die
+            schon gedruckt sind, bleiben, wie sie sind.
+          </Confirm>
+        </UntilRead>
+      ) : null}
     </Screen>
   )
 }

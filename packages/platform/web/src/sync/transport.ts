@@ -119,6 +119,15 @@ export function isRefusedForGood(error: unknown): boolean {
 }
 
 /**
+ * Whether the server says that there is no such record: none under this id, or an
+ * address that names none at all. Not where somebody may not see it any more,
+ * which says nothing about whether it is there.
+ */
+export function isNotThere(error: unknown): boolean {
+  return error instanceof RequestRefused && (error.status === 404 || error.status === 400)
+}
+
+/**
  * What Nest answers for a route that gave no sentence of its own, by status,
  * and the sentence that stands in for it on the screen. The server has these
  * three without a sentence; the English word would otherwise be what a person
