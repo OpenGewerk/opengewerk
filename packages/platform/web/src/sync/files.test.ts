@@ -12,7 +12,7 @@ import type { Operation, OperationId, RecordState } from '@opengewerk/platform-d
 import { probePolicies } from '@opengewerk/platform-domain/testing'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { mostTransmittedOperations, SyncClient } from './client.js'
+import { largestTransmission, mostTransmittedOperations, SyncClient } from './client.js'
 import { type LocalStore, openLocalStore } from './store.js'
 import { TestServer } from './test-server.js'
 import { RequestRefused } from './transport.js'
@@ -1004,14 +1004,11 @@ describe('a file made on the device', () => {
       await client.synchronise()
       expect(uploads()).toBe(1)
 
-      // Named a day before it would go up again, behind a first part full of notes.
+      // Named a day before it would go up again, behind a note that fills the
+      // first part alone.
       clock.mockReturnValue(start0 + (fileSentAgainAfterDays - 1) * day)
       server.offline = true
-
-      for (let note = 0; note < mostTransmittedOperations; note += 1) {
-        await client.create('notes', { title: `Note ${String(note)}` })
-      }
-
+      await client.create('notes', { title: 'x'.repeat(largestTransmission) })
       await attach(client, sha256, sizeBytes)
       // The rounds the changes asked for end here, so that nothing but the
       // one below is left to ask for the next.
@@ -1039,7 +1036,7 @@ describe('a file made on the device', () => {
       )
       expect(client.status().pending).toBe(0)
       // The first part went once: what the server answered is not sent again.
-      expect(server.operations()).toHaveLength(mostTransmittedOperations + 2)
+      expect(server.operations()).toHaveLength(3)
     })
 
     it('counts a refusal as no sending, and sends the file once somebody picks it anew', async () => {
@@ -2343,11 +2340,8 @@ describe('a photo and its record that waited for nobody', () => {
     })
 
     server.offline = true
-
-    for (let note = 0; note < mostTransmittedOperations; note += 1) {
-      await client.create('notes', { title: `Note ${String(note)}` })
-    }
-
+    // Fills the first part alone.
+    await client.create('notes', { title: 'x'.repeat(largestTransmission) })
     await client.create('notes', { title: 'Newer' })
     await client.synchronise()
     server.offline = false
@@ -2359,7 +2353,7 @@ describe('a photo and its record that waited for nobody', () => {
       if (adopting === undefined) {
         adopting = client.adoptUnowned()
         await vi.waitFor(() => {
-          expect(client.status().pending).toBe(mostTransmittedOperations + 2)
+          expect(client.status().pending).toBe(3)
         })
       }
 
@@ -2370,7 +2364,7 @@ describe('a photo and its record that waited for nobody', () => {
 
     const titles = server.operations().map((each) => each.patches[0]?.to)
 
-    expect(titles.slice(mostTransmittedOperations)).toEqual(['Older', 'Newer'])
+    expect(titles.slice(1)).toEqual(['Older', 'Newer'])
     expect(client.status().pending).toBe(0)
   })
 
