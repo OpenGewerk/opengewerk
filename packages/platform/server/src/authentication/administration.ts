@@ -45,7 +45,7 @@ import {
 } from './closings.js'
 import { revokeCredentials } from './credentials.js'
 import { endPastLastDayOrLeaveIt } from './session-sweep.js'
-import { waitAtMost } from './wait-at-most.js'
+import { longEnough, waitAtMost } from './wait-at-most.js'
 
 /**
  * Who works in one tenant, and everything whoever leads it can do about it.
@@ -848,6 +848,8 @@ export async function revokeDeviceOf(
   userId: string,
   sessionId: string,
 ): Promise<void> {
+  const until = longEnough()
+
   await database.forTenant(identity, (tx) => membershipOf(access, tx, identity.tenantId, userId))
 
   // As the person cutting off their own device (opengewerk#1030): a device
@@ -879,7 +881,7 @@ export async function revokeDeviceOf(
     throw new NotFoundException(access.sentences.noSuchSessionHere)
   }
 
-  await waitAtMost(closeNoted(database, removed.closing))
+  await waitAtMost(closeNoted(database, removed.closing), until)
 }
 
 /** What removing the data of an access that has ended took away. */
@@ -928,6 +930,8 @@ export async function removeAccountData(
   actor: Actor,
   userId: string,
 ): Promise<RemovedAccountData> {
+  const until = longEnough()
+
   // What the pass did not close yet ends with the access, not now
   // (opengewerk#1030); nothing where the access has not ended, which the
   // check below refuses.
@@ -1010,7 +1014,7 @@ export async function removeAccountData(
     return noted
   }, actor.userId)
 
-  await waitAtMost(closeNoted(database, closing))
+  await waitAtMost(closeNoted(database, closing), until)
 
   return { account: true }
 }
