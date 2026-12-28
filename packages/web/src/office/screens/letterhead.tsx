@@ -454,9 +454,7 @@ function LogoSection({
         <div className="flex h-24 w-64 max-w-full shrink-0 items-center justify-center rounded-control border border-line bg-paper p-2">
           {view.logo ? (
             <img
-              // The size in the address makes a new logo a new address, so the
-              // browser does not show the old one from its cache.
-              src={`${logoAddress}?size=${String(view.logo.sizeBytes)}`}
+              src={logoAddress(view.logo.sizeBytes)}
               alt="Das Logo auf den Belegen"
               className="max-h-full max-w-full object-contain"
             />

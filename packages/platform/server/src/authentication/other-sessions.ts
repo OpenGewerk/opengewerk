@@ -5,7 +5,7 @@ import { authSessions } from '../schema.js'
 import { closeNoted, noteClosingOfRevoked } from './closings.js'
 import { revokeCredentials, theSession } from './credentials.js'
 import { holdAccount } from './hold-account.js'
-import { waitAtMost } from './wait-at-most.js'
+import { longEnough, waitAtMost } from './wait-at-most.js'
 
 /**
  * Ends every session of an account apart from the one named, as a new
@@ -33,6 +33,7 @@ export async function endOtherSessions(
   keep: string,
   reason: string,
 ): Promise<void> {
+  const until = longEnough()
   const closing = await database.forInstance(
     async (tx) =>
       noteClosingOfRevoked(
@@ -44,7 +45,7 @@ export async function endOtherSessions(
     userId,
   )
 
-  await waitAtMost(closeNoted(database, closing))
+  await waitAtMost(closeNoted(database, closing), until)
 }
 
 /**
@@ -53,6 +54,8 @@ export async function endOtherSessions(
  * were any. What was signed in after `gone` stays. The session that took the
  * factor away stayed as well, and goes where a later one asks again: nothing on
  * it says that it was the one.
+ *
+ * The person waits until `until`, which whoever asked first has begun already.
  */
 export async function endSessionsFromBefore(
   database: Database,
@@ -60,6 +63,7 @@ export async function endSessionsFromBefore(
   gone: Date,
   keep: string,
   reason: string,
+  until = longEnough(),
 ): Promise<boolean> {
   const staying = or(theSession(keep), gt(authSessions.createdAt, gone))
   const ended = await database.forInstance(async (tx) => {
@@ -87,7 +91,7 @@ export async function endSessionsFromBefore(
     return false
   }
 
-  await waitAtMost(closeNoted(database, ended.closing))
+  await waitAtMost(closeNoted(database, ended.closing), until)
 
   return true
 }

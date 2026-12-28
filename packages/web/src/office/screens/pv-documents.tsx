@@ -1,6 +1,6 @@
 import { Button, Panel } from '@opengewerk/platform-web'
 import { date } from '@opengewerk/platform-web/format'
-import { request, useSyncStatus } from '@opengewerk/platform-web/sync'
+import { linkTo, request, useSyncStatus } from '@opengewerk/platform-web/sync'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Check, Eye } from 'lucide-react'
 import { useState } from 'react'
@@ -17,7 +17,7 @@ interface PvHandover {
 
 /** Stringplan and component list as the structure stands, printed by the server. */
 export function pvPlanAddress(installationId: string): string {
-  return `/installations/${encodeURIComponent(installationId)}/pv-plan`
+  return linkTo(`/installations/${encodeURIComponent(installationId)}/pv-plan`)
 }
 
 function handoversAddress(installationId: string): string {
@@ -26,7 +26,7 @@ function handoversAddress(installationId: string): string {
 
 /** The folder of one handover, as it was frozen. */
 export function handoverAddress(installationId: string, handoverId: string): string {
-  return `${handoversAddress(installationId)}/${encodeURIComponent(handoverId)}/pdf`
+  return linkTo(`${handoversAddress(installationId)}/${encodeURIComponent(handoverId)}/pdf`)
 }
 
 const link =

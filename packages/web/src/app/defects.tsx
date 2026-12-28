@@ -15,13 +15,14 @@ import { useWho } from '@opengewerk/platform-web/session'
 import { NotSent } from '@opengewerk/platform-web/site'
 import {
   type EditResult,
+  linkTo,
   maybeText,
+  type SyncClient,
   text,
   useRecord,
   useRecords,
   useRelated,
   useSync,
-  type SyncClient,
 } from '@opengewerk/platform-web/sync'
 import clsx from 'clsx'
 import { Check, Clock, type LucideIcon, Signature, TriangleAlert } from 'lucide-react'
@@ -273,7 +274,7 @@ export function useDefectHome(jobId: string | null, installationId: string | nul
 
 /** Where the report of the defects of a job is printed (#311). */
 export function defectReportAddress(jobId: string): string {
-  return `/jobs/${encodeURIComponent(jobId)}/defect-report`
+  return linkTo(`/jobs/${encodeURIComponent(jobId)}/defect-report`)
 }
 
 /** Who a person of the business is, by the id the server wrote; the person looking for one not sent yet. */
