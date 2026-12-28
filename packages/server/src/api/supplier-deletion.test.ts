@@ -151,6 +151,10 @@ describe('deleting a supplier (#1443)', () => {
        values ($1, $2, $3, false)`,
       [north, articles[0], staying],
     )
+
+    const links = await Promise.all(articles.map((article) => linkOf(article, going)))
+
+    expect(links.every((link) => link !== undefined)).toBe(true)
     await remove(going)
 
     expect(await logged()).toEqual([
@@ -160,18 +164,15 @@ describe('deleting a supplier (#1443)', () => {
       'suppliers update removed_prices 6',
     ])
 
-    for (const table of [
-      'supplier_articles',
-      'purchase_prices',
-      'list_prices',
-      'supplier_article_metals',
-    ]) {
-      const column = table === 'supplier_articles' ? 'article_id' : 'supplier_article_id'
-      const { rows } = await admin.query(
-        `select 1 from ${table} t where t.${column} = any($1)
-           ${column === 'article_id' ? 'and supplier_id = $2' : 'and $2::uuid is not null'}`,
-        [articles, going],
-      )
+    for (const [table, column] of [
+      ['supplier_articles', 'id'],
+      ['purchase_prices', 'supplier_article_id'],
+      ['list_prices', 'supplier_article_id'],
+      ['supplier_article_metals', 'supplier_article_id'],
+    ] as const) {
+      const { rows } = await admin.query(`select id from ${table} where ${column} = any($1)`, [
+        links.map((link) => link?.id),
+      ])
 
       expect(rows, table).toEqual([])
     }
