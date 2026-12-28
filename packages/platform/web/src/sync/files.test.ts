@@ -1605,6 +1605,26 @@ describe('a file made on the device', () => {
       berts.close()
     })
 
+    it('stays for the account that has yet to send it when the one who sent the same signs out', async () => {
+      const name = `files${String((counter += 1))}`
+      const sha256 = hashOf(photo)
+      const file = { sha256, bytes: photo, mediaType: 'image/jpeg' }
+      const annas = await openLocalStore(name, 'anna')
+
+      await annas.keepFile(file, true)
+
+      // Bert picks the same photo while hers is on its way.
+      const berts = await openLocalStore(name, 'bert')
+
+      await berts.keepFile(file, true)
+      await annas.fileSent(sha256)
+      annas.close()
+
+      expect(await berts.leave('anna', 'bert')).toBe(true)
+      expect((await berts.waitingFiles()).map((each) => each.sha256)).toEqual([sha256])
+      berts.close()
+    })
+
     /**
      * Only who stored a file may name it, and once the server let go of
      * Anna's nothing says any more that she did. What Bert did with the same
