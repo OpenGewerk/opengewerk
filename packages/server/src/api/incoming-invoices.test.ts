@@ -4,9 +4,15 @@ import { join } from 'node:path'
 
 import type { INestApplication } from '@nestjs/common'
 import { Test } from '@nestjs/testing'
-import { addDays, type TenantId } from '@opengewerk/domain'
+import { addDays, type IsoDate, type TenantId } from '@opengewerk/domain'
 import { invoiceParticulars } from '@opengewerk/domain/incoming-invoice'
-import { Database, type FileScanner, FileStore, newId } from '@opengewerk/platform-server'
+import {
+  Database,
+  type FileScanner,
+  FileStore,
+  newId,
+  type TenantTransaction,
+} from '@opengewerk/platform-server'
 import type { Pool } from 'pg'
 import request from 'supertest'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -21,6 +27,7 @@ import {
 import { untilWaiting, whileWaiting } from '../database/test-locks.js'
 import { runDeadlinesOf } from '../deadlines/engine.js'
 import { taskStillDue } from '../notifications/notify.js'
+import { changeIncomingInvoice, enterIncomingInvoice } from '../purchase/incoming-invoices.js'
 import { ublInvoice } from '../purchase/test-received.js'
 import { ApiModule } from './api.module.js'
 import { as, testIdentities as identities } from './test-identity.js'
@@ -783,6 +790,31 @@ describe('an incoming invoice approved', () => {
           group by 1, 2 order by 1, 2`,
       )
     ).rows.map((row) => [row.day, row.account, Number(row.cents)])
+
+  it('stands in the transaction of the request, which takes it back as a whole (#1448)', async () => {
+    const { id } = await entered({ number: 'R-GANZ' })
+    const today = '2026-11-20' as IsoDate
+    const failing = (write: (tx: TenantTransaction) => Promise<unknown>) =>
+      database.forTenant({ tenantId: north.id, userId: 'owner' }, async (tx) => {
+        await write(tx)
+        throw new Error('something after it')
+      })
+
+    await expect(
+      failing((tx) => enterIncomingInvoice(tx, north.id, invoice({ number: 'R-HALB' }), today)),
+    ).rejects.toThrow('something after it')
+    await expect(
+      failing((tx) =>
+        changeIncomingInvoice(tx, north.id, id, invoice({ number: 'R-ANDERS', version: 1 }), today),
+      ),
+    ).rejects.toThrow('something after it')
+
+    const { rows } = await admin.query(
+      `select number, version from incoming_invoices where number in ('R-GANZ', 'R-HALB', 'R-ANDERS')`,
+    )
+
+    expect(rows).toEqual([{ number: 'R-GANZ', version: 1 }])
+  })
 
   it('books the tax of a service from the EU and that of the rest of the invoice each on its own day (#1349)', async () => {
     const { id } = await approved({

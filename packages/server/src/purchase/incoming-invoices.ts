@@ -489,25 +489,24 @@ export async function enterIncomingInvoice(
   }
 
   try {
-    // A savepoint: the index that refuses a second one ends only this.
-    return await tx.transaction(async (inner) => {
-      const [written] = await inner
-        .insert(incomingInvoices)
-        .values({
-          tenantId,
-          ...columnsOf(values, particularsIn(input['particulars'])),
-          receivedInvoiceId: from as never,
-        })
-        .returning({ id: incomingInvoices.id })
+    // In the transaction of the caller: a nested one of drizzle would commit
+    // it, for that of a tenant is a connection with its own BEGIN (#1448).
+    const [written] = await tx
+      .insert(incomingInvoices)
+      .values({
+        tenantId,
+        ...columnsOf(values, particularsIn(input['particulars'])),
+        receivedInvoiceId: from as never,
+      })
+      .returning({ id: incomingInvoices.id })
 
-      if (!written) {
-        throw new Error('The invoice was not written.')
-      }
+    if (!written) {
+      throw new Error('The invoice was not written.')
+    }
 
-      await writePositions(inner, tenantId, written.id as IncomingInvoiceId, values.positions)
+    await writePositions(tx, tenantId, written.id as IncomingInvoiceId, values.positions)
 
-      return written
-    })
+    return written
   } catch (error) {
     throw alreadyEntered(error)
   }
@@ -566,19 +565,15 @@ export async function changeIncomingInvoice(
   await checked(tx, values, today)
 
   try {
-    await tx.transaction(async (inner) => {
-      await inner
-        .update(incomingInvoices)
-        .set({
-          ...columnsOf(values, particularsIn(input['particulars'])),
-          version: row.version + 1,
-        })
-        .where(eq(incomingInvoices.id, row.id))
-      await inner
-        .delete(incomingInvoicePositions)
-        .where(eq(incomingInvoicePositions.invoiceId, row.id))
-      await writePositions(inner, tenantId, row.id as IncomingInvoiceId, values.positions)
-    })
+    await tx
+      .update(incomingInvoices)
+      .set({
+        ...columnsOf(values, particularsIn(input['particulars'])),
+        version: row.version + 1,
+      })
+      .where(eq(incomingInvoices.id, row.id))
+    await tx.delete(incomingInvoicePositions).where(eq(incomingInvoicePositions.invoiceId, row.id))
+    await writePositions(tx, tenantId, row.id as IncomingInvoiceId, values.positions)
   } catch (error) {
     throw alreadyEntered(error)
   }
