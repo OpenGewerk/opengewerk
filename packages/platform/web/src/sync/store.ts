@@ -1660,7 +1660,9 @@ export async function openLocalStore(
       const keptFiles = new Set(filesNamedIn(others))
 
       // One the account signed in now sent or fetched is theirs to read. What
-      // the person noted goes with them.
+      // the person noted goes with them, and the file it is about: the answer
+      // to their change may have come after the store changed hands, and then
+      // nothing of theirs names it any more.
       for (const each of kept) {
         if (each.key.startsWith(sentKey(''))) {
           const sha256 = each.key.slice(sentKey('').length)
@@ -1671,6 +1673,7 @@ export async function openLocalStore(
           }
 
           if (notes[person] !== undefined) {
+            theirFiles.add(sha256)
             putNotes(meta, sha256, { ...notes, [person]: undefined })
           }
         }

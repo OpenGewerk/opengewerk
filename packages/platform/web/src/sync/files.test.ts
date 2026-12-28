@@ -1574,6 +1574,37 @@ describe('a file made on the device', () => {
       berts.close()
     })
 
+    it('goes with the one who sent it when the answer to their change comes late as well', async () => {
+      const name = `files${String((counter += 1))}`
+      const sha256 = hashOf(photo)
+      const annas = await openLocalStore(name, 'anna')
+      const id = 'annas' as Operation['id']
+
+      await annas.keepFile({ sha256, bytes: photo, mediaType: 'image/jpeg' }, true)
+      await annas.queue({
+        id,
+        deviceId: 'phone',
+        entity: 'parcels',
+        recordId: 'parcel-anna',
+        kind: 'create',
+        baseVersion: null,
+        recordedAt: new Date(start0),
+        patches: [{ field: 'sha256', from: null, to: sha256 }],
+      })
+
+      // Bert signs in in another tab while both are on their way.
+      const berts = await openLocalStore(name, 'bert')
+
+      await annas.fileSent(sha256)
+      await annas.dequeue([id])
+      annas.close()
+
+      expect(await berts.readFile(sha256)).not.toBeNull()
+      expect(await berts.leave('anna', 'bert')).toBe(true)
+      expect(await berts.readFile(sha256)).toBeNull()
+      berts.close()
+    })
+
     /**
      * Only who stored a file may name it, and once the server let go of
      * Anna's nothing says any more that she did. What Bert did with the same
