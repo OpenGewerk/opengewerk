@@ -1468,7 +1468,13 @@ describe('the holidays', () => {
 
     // Whoever asks again by the keyboard is still on it where that fails too.
     says('GET', path, { message: 'Noch immer nicht.' }, 503)
+    holding = (asked) => asked === path
     await userEvent.click(again)
+    expect(await screen.findByText('Wird geladen.')).toBeTruthy()
+    holding = null
+    letGo.forEach((go) => {
+      go()
+    })
     expect(await screen.findByText('Noch immer nicht.')).toBeTruthy()
     expect(document.activeElement).toBe(again)
     says('GET', path, holidays('DE-HE', []))
