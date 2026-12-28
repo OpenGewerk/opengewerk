@@ -11,7 +11,7 @@ import type {
   RecurringChange,
   SnippetPurpose,
 } from '@opengewerk/domain'
-import { RequestRefused, request } from '@opengewerk/platform-web/sync'
+import { linkTo, RequestRefused, request } from '@opengewerk/platform-web/sync'
 
 /**
  * The calls about documents that go straight to the server instead of into
@@ -282,7 +282,7 @@ export function recordPayment(
  * cookie goes along by itself.
  */
 export function pdfAddress(id: string): string {
-  return `/documents/${encodeURIComponent(id)}/pdf`
+  return linkTo(`/documents/${encodeURIComponent(id)}/pdf`)
 }
 
 /**
@@ -297,12 +297,12 @@ export function eInvoiceOf(id: string): Promise<EInvoiceStatus> {
 
 /** Where the XRechnung of an issued invoice is, a download like the PDF. */
 export function xrechnungAddress(id: string): string {
-  return `/documents/${encodeURIComponent(id)}/xrechnung`
+  return linkTo(`/documents/${encodeURIComponent(id)}/xrechnung`)
 }
 
 /** Where the ZUGFeRD PDF of an issued invoice is, the PDF with the e-invoice inside. */
 export function zugferdAddress(id: string): string {
-  return `/documents/${encodeURIComponent(id)}/zugferd`
+  return linkTo(`/documents/${encodeURIComponent(id)}/zugferd`)
 }
 
 /** One message with a document, as the server keeps it. */

@@ -1,5 +1,5 @@
 import type { IsoDate, PayrollLine, PayrollProgram, PayrollSettings } from '@opengewerk/domain'
-import { request } from '@opengewerk/platform-web/sync'
+import { linkTo, request } from '@opengewerk/platform-web/sync'
 
 /** The payroll of a month (#348), as the server works it out and keeps it. */
 
@@ -119,5 +119,7 @@ export function withdrawPayroll(month: string, at: string): Promise<unknown> {
 
 /** Where a file of a month that went out is, a download of the handover the page shows. */
 export function payrollFileAddress(month: string, name: string, at: string): string {
-  return `/payroll/months/${month}/files/${encodeURIComponent(name)}?at=${encodeURIComponent(at)}`
+  return linkTo(
+    `/payroll/months/${month}/files/${encodeURIComponent(name)}?at=${encodeURIComponent(at)}`,
+  )
 }

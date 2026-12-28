@@ -432,7 +432,10 @@ Betrieb neu, mit dessen lokaler Ablage. Jede Anfrage einer Seite nennt im Kopf
 `x-opengewerk-tenant` den Betrieb, in dem sie arbeitet, und der Server lehnt
 sie ab, wenn die Sitzung inzwischen in einem anderen steht: ein zweiter Tab,
 der nach einem Wechsel noch im alten Betrieb steht, schickt seinen Postausgang
-so nicht in den neuen, sondern fragt neu und lädt den Betrieb der Sitzung.
+so nicht in den neuen, sondern fragt neu und lädt den Betrieb der Sitzung. Ein
+Link zu einem Bericht oder einer Datei nennt ihn in der Adresse (`workingIn`),
+denn der Browser schickt dort keinen eigenen Kopf mit; er steht deshalb auch in
+den Protokollen eines vorgeschalteten Servers.
 
 **Das Protokoll der Instanz** steht in `instance_changes`, geschrieben vom
 Trigger `record_instance_change` an `instance_operators`, `instance_settings`

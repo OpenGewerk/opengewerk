@@ -20,6 +20,8 @@ export interface TakeOver {
   readonly state: string
   readonly ruleValidFrom: string
   readonly buildingKind: string
+  /** What the dialog said the ordinance adds about the installation, null for nothing. */
+  readonly systemNote: string | null
   readonly installationId: string | null
   readonly lastInspectedOn: IsoDate | null
   /** Only where the ordinance names no interval. */

@@ -17,8 +17,9 @@ import {
   Screen,
 } from '@opengewerk/platform-web/office'
 import {
-  RecordForm,
+  linkTo,
   maybeText,
+  RecordForm,
   text,
   useRecord,
   useSync,
@@ -53,7 +54,7 @@ import { FilesPanel } from './attachments.js'
 
 /** Where the report of a site comes from; the server prints it out of what it holds. */
 export function applianceReportAddress(siteId: string): string {
-  return `/sites/${encodeURIComponent(siteId)}/appliance-report`
+  return linkTo(`/sites/${encodeURIComponent(siteId)}/appliance-report`)
 }
 
 /**

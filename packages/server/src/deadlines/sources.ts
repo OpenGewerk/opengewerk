@@ -34,7 +34,12 @@ import {
   termEndOn,
   warrantyTerms,
 } from '@opengewerk/domain'
-import { stateDutyDueOn, stateLawInstallationKindLabels } from '@opengewerk/domain/state-duty'
+import {
+  shippedStateLaw,
+  type SiteStateDuty,
+  stateDutyDueOn,
+  stateLawSystemName,
+} from '@opengewerk/domain/state-duty'
 import { type SourceQuery, stockLevels } from '@opengewerk/platform-server'
 import { and, desc, eq, inArray, isNotNull, isNull, type SQL, sql } from 'drizzle-orm'
 
@@ -1117,7 +1122,7 @@ export const openReceivables: SourceQuery<DeadlineValues> = async (tx, only) => 
 /**
  * The inspections of a state's ordinance the office took over at a site
  * (#1293): one source for each living duty of a living site of a living
- * customer, named by the kind of installation and the site, as
+ * customer, named by the installation as the ordinance names it and the site, as
  * "Brandmeldeanlagen am Objekt Markt Lindenthal", or by the installation it
  * hangs on where it hangs on one. Due an interval after the last inspection,
  * or on the day it was taken over where none is known (`stateDutyDueOn`); a
@@ -1129,7 +1134,9 @@ export const openReceivables: SourceQuery<DeadlineValues> = async (tx, only) => 
 export const stateInspectionsDue: SourceQuery<DeadlineValues> = async (tx) => {
   const { rows } = await tx.execute<{
     id: string
-    system_kind: keyof typeof stateLawInstallationKindLabels
+    state: SiteStateDuty['state']
+    rule_key: string
+    system_kind: SiteStateDuty['systemKind']
     interval_months: number
     last_inspected_on: string | null
     taken_over_on: string
@@ -1139,7 +1146,7 @@ export const stateInspectionsDue: SourceQuery<DeadlineValues> = async (tx) => {
     site: string
     customer_id: string
   }>(sql`
-    select d.id, d.system_kind, d.interval_months, d.last_inspected_on::text as last_inspected_on,
+    select d.id, d.state, d.rule_key, d.system_kind, d.interval_months, d.last_inspected_on::text as last_inspected_on,
            d.taken_over_on::text as taken_over_on, i.id as installation_id,
            i.designation as installation, s.id as site_id, s.designation as site, s.customer_id
       from site_state_duties d
@@ -1152,7 +1159,12 @@ export const stateInspectionsDue: SourceQuery<DeadlineValues> = async (tx) => {
   return rows.map((row) => {
     const lastInspectedOn = row.last_inspected_on as IsoDate | null
     const takenOverOn = row.taken_over_on as IsoDate
-    const kind = stateLawInstallationKindLabels[row.system_kind]
+    const kind = stateLawSystemName(
+      shippedStateLaw.inspections,
+      row.state,
+      row.rule_key,
+      row.system_kind,
+    )
     const what = row.installation === null ? kind : `${kind}, ${row.installation}`
 
     return {

@@ -174,14 +174,28 @@ describe('taking an inspection of a state over at a site', () => {
   })
 
   it('keeps what the ordinance adds about the installation, for whoever reads the duty later (#1308)', async () => {
-    const note = /im Krankenhaus nur die dem Krankenhausbetrieb dienenden/
+    const systemNote =
+      'im Krankenhaus nur die dem Krankenhausbetrieb dienenden, im Hochhaus wiederkehrend nur außerhalb der Wohnungen, in Garagen nur in geschlossenen Großgaragen'
+    const taking = { ...fireAlarm, systemKind: 'electrical_installation' }
+
+    // A dialog that showed no note, or another one, showed another duty.
+    for (const shown of [{}, { systemNote: null }, { systemNote: 'nur im Krankenhaus' }]) {
+      const stale = await http()
+        .post(`/sites/${market}/state-duties`)
+        .set('x-test-identity', office())
+        .send({ ...taking, ...shown })
+        .expect(409)
+
+      expect(refusal(stale)).toContain('seit der Vorschlag angezeigt wurde')
+    }
+
     const answer = await http()
       .post(`/sites/${market}/state-duties`)
       .set('x-test-identity', office())
-      .send({ ...fireAlarm, systemKind: 'electrical_installation' })
+      .send({ ...taking, systemNote })
       .expect(201)
 
-    expect(answer.body).toMatchObject({ systemNote: expect.stringMatching(note) as unknown })
+    expect(answer.body).toMatchObject({ systemNote })
 
     // As it was taken over: what the package says later does not reach it.
     await admin.query("update site_state_duties set system_note = 'Stand von damals'")
