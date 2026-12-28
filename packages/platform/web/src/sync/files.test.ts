@@ -986,7 +986,10 @@ describe('a file made on the device', () => {
       expect(server.log.lastIndexOf(`upload ${old.sha256.slice(0, 8)}`)).toBeLessThan(parcel)
     })
 
-    it('goes up again when the tab slept for days between two parts of the push', async () => {
+    it.each([
+      ['the tab slept for days', unfiledFileDays + 1],
+      ['the clock was turned back', -1],
+    ])('goes up again when %s between two parts of the push', async (_what, then) => {
       const clock = vi.spyOn(Date, 'now').mockReturnValue(start0)
       const client = await start()
       const { sha256, sizeBytes } = await client.keepFile(photo, 'image/jpeg')
@@ -1003,6 +1006,9 @@ describe('a file made on the device', () => {
       }
 
       await attach(client, sha256, sizeBytes)
+      // The rounds the changes asked for end here, so that nothing but the
+      // one below is left to ask for the next.
+      await client.synchronise()
       server.offline = false
 
       const push = server.push.bind(server)
@@ -1013,7 +1019,7 @@ describe('a file made on the device', () => {
 
         if (!slept) {
           slept = true
-          clock.mockReturnValue(start0 + (unfiledFileDays + 1) * day)
+          clock.mockReturnValue(start0 + then * day)
         }
 
         return receipts
