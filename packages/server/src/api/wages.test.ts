@@ -69,6 +69,7 @@ async function recorded(
     readonly jobId?: string | null
     readonly kind?: string
     readonly corrects?: string
+    readonly withdrawn?: boolean
   } = {},
 ): Promise<string> {
   const client = await admin.connect()
@@ -78,8 +79,8 @@ async function recorded(
     await client.query("select set_config('app.user_id', $1, true)", [userId])
 
     const { rows } = await client.query<{ id: string }>(
-      `insert into time_entries (tenant_id, user_id, kind, job_id, started_at, ended_at, corrects_entry_id)
-         values ($1, $2, $3, $4, $5::timestamp at time zone 'Europe/Berlin', $6::timestamp at time zone 'Europe/Berlin', $7)
+      `insert into time_entries (tenant_id, user_id, kind, job_id, started_at, ended_at, corrects_entry_id, withdrawn)
+         values ($1, $2, $3, $4, $5::timestamp at time zone 'Europe/Berlin', $6::timestamp at time zone 'Europe/Berlin', $7, $8)
        returning id`,
       [
         north.id,
@@ -89,6 +90,7 @@ async function recorded(
         from,
         until,
         change.corrects ?? null,
+        change.withdrawn ?? false,
       ],
     )
 
@@ -678,6 +680,30 @@ describe('a holiday', () => {
       expect(april.some((each) => each.on === '2026-04-10')).toBe(!limited)
     },
   )
+
+  it.each([
+    { what: 'withdrawn', change: { jobId: null, withdrawn: true } },
+    // It was on a job, and later.
+    { what: 'corrected', change: {} },
+  ])('begin no three months at the business with time $what since', async ({ change }) => {
+    await call('put', `/payroll/people/${jonas}`, 204, { businessIsFirstWorkplace: false })
+
+    for (let week = 0; week < 14; week += 1) {
+      for (const offset of [0, 1, 2]) {
+        const on = new Date(Date.UTC(2026, 0, 5 + week * 7 + offset)).toISOString().slice(0, 10)
+        const wrong = await recorded('jonas', `${on} 07:00`, `${on} 09:00`, { jobId: null })
+
+        await recorded('jonas', `${on} 09:00`, `${on} 11:00`, { ...change, corrects: wrong })
+      }
+    }
+
+    // Nine hours at the business: away, unless its three months are over.
+    await recorded('jonas', '2026-04-10 07:00', '2026-04-10 16:30', { jobId: null })
+
+    const april = (await month('2026-04')).person?.daysAway ?? []
+
+    expect(april.some((each) => each.on === '2026-04-10')).toBe(true)
+  })
 
   it('keep the three months at the business of a month that went out, with the place of work it had', async () => {
     await call('put', `/payroll/people/${jonas}`, 204, { businessIsFirstWorkplace: false })
