@@ -22,6 +22,7 @@ import { useAuthorName } from '../../app/defects.js'
 import { csvFile, inCsv } from '../../app/csv.js'
 import { useMay } from '../../app/queries.js'
 import { saveFile } from '../../app/save-file.js'
+import { sentenceOf } from '../../app/sentence-of.js'
 import {
   fileVatReturn,
   type VatFigures,
@@ -35,7 +36,6 @@ import {
 import { Fact, Facts } from '../layout.js'
 import { ReportPreview } from '../report-preview.js'
 import { SettingsLink } from '../settings-link.js'
-import { sentenceOf } from './received-invoices.js'
 
 /**
  * The VAT returns of a business (#342): those of a year, and one of them field

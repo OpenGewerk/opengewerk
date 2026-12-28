@@ -1,4 +1,4 @@
-import { inOutboxOrder } from '@opengewerk/platform-domain'
+import { fileHashProblem, inOutboxOrder } from '@opengewerk/platform-domain'
 import type { Operation, OperationId, RecordState, SyncConflict } from '@opengewerk/platform-domain'
 
 /**
@@ -48,6 +48,11 @@ export interface StoredFile {
   readonly sha256: string
   readonly bytes: ArrayBuffer
   readonly mediaType: string
+}
+
+/** A file on the list of uploads, with since when it waits there. */
+export interface FileToSend extends StoredFile {
+  readonly since: number
 }
 
 /** What the store recorded for its person when they took a list on. */
@@ -245,20 +250,47 @@ export interface LocalStore {
   readFile(sha256: string): Promise<StoredFile | null>
   /**
    * The files made here that still have to go up, oldest first; of the
-   * person the store is open for, like the outbox.
+   * person the store is open for, like the outbox. With since when each waits.
    */
-  waitingFiles(): Promise<readonly StoredFile[]>
+  waitingFiles(): Promise<readonly FileToSend[]>
   /** How many that is, without reading a single byte of them. */
   countWaitingFiles(): Promise<number>
   /** Their hashes, without reading a single byte of them either. */
   waitingHashes(): Promise<ReadonlySet<string>>
-  /** Off the list of uploads. The bytes stay, for the screens that show them. */
-  fileSent(sha256: string): Promise<void>
+  /**
+   * Off the list of uploads. The bytes stay, for the screens that show them,
+   * with when they were sent (`sendAgain`): the moment before the upload, since
+   * a tab may be put to sleep for weeks between the answer and this.
+   */
+  fileSent(sha256: string, sentAt?: number): Promise<void>
+  /**
+   * Off the list of uploads as well, for a file the server refused for good:
+   * noted as refused and not as sent, since the server does not have it from
+   * this. It is not sent again until this person picks it anew (`keepFile`).
+   * `listedSince` is what `waitingFiles` said with the file: put on the list
+   * anew since then, it stays there and goes once more, and one that another
+   * tab has taken off meanwhile keeps what was noted there.
+   */
+  fileRefused(sha256: string, listedSince: number): Promise<void>
+  /**
+   * Of the named files, those this device sent before the time given, back on
+   * the list of uploads (opengewerk#1388): the server lets go of a file nothing
+   * names after a while. One it does not know the time of, from a build before
+   * it kept one, goes again as well, and so does one whose time is still to
+   * come, since the clock was turned back; one fetched from the server does not.
+   * Says how many of the named wait now, those with it that waited already:
+   * another tab of this browser may have put them on the list. What counts is
+   * what this person did: only who stored a file may name it, so one somebody
+   * else sent, fetched or has waiting here goes up for this person as well.
+   */
+  sendAgain(hashes: readonly string[], sentBefore: number): Promise<number>
   /**
    * A file off this device that an application fetched to keep and no longer
    * wants (opengewerk-haustechnik#348). One that still waits for its upload
-   * stays, whoever asks: the server does not have it yet. True when the file
-   * is gone, false when it stays or was never here.
+   * stays, whoever asks: the server does not have it yet. So does one a change
+   * in the outbox names, of whomever: the server may let go of it before the
+   * change gets there (opengewerk#1388). True when the file is gone, false when
+   * it stays or was never here.
    */
   dropFile(sha256: string): Promise<boolean>
 
@@ -572,6 +604,23 @@ function fromStored(row: unknown): Operation {
   return { ...stored, recordedAt: new Date(stored.recordedAt) }
 }
 
+/**
+ * The files these changes name, by hash. A hash is always a value of its own:
+ * a record that shows a file inside a longer text, as a form with a photo in
+ * it does, holds the id of the record of that file, whose own change names it.
+ */
+export function filesNamedIn(operations: readonly Operation[]): readonly string[] {
+  return [
+    ...new Set(
+      operations.flatMap((operation) =>
+        operation.patches.flatMap((patch) =>
+          typeof patch.to === 'string' && fileHashProblem(patch.to) === null ? [patch.to] : [],
+        ),
+      ),
+    ),
+  ]
+}
+
 /** The person a change or a file to send was recorded for, or undefined for nobody. */
 function recordedFor(row: unknown): string | undefined {
   return (row as { owner?: string }).owner
@@ -589,11 +638,131 @@ function sendableBy(row: unknown, owner: string | undefined): boolean {
   return owner === undefined || recordedFor(row) === owner
 }
 
+/**
+ * Where the meta store keeps what became of a file (opengewerk#1388): when the
+ * server took it, `fromTheServer` for one that came from there, or
+ * `refusedForGood`; nothing for one sent by a build of before. Beside the file
+ * and not in its row, which is read and written with all its bytes.
+ *
+ * For each person of the device their own, since the server lets only who
+ * stored a file name it: what one sent, fetched or had refused says nothing
+ * about another. It also says whose the file is to read, so that it stays for
+ * them when somebody else signs out (`leave`).
+ */
+const sentKey = (sha256: string) => `sent:${sha256}`
+const fromTheServer = 'server'
+const refusedForGood = 'refused'
+
+type FileNote = number | typeof fromTheServer | typeof refusedForGood
+type FileNotes = Readonly<Record<string, FileNote | undefined>>
+
+/** Under whom a store opened without a person notes a file. */
+const nobody = ''
+
+function notesIn(row: MetaRow | undefined): FileNotes {
+  return typeof row?.value === 'string' ? (JSON.parse(row.value) as FileNotes) : {}
+}
+
+/** Writes the notes of a file, and no row where nothing is left of them. */
+function putNotes(meta: IDBObjectStore, sha256: string, notes: FileNotes): void {
+  const key = sentKey(sha256)
+
+  if (Object.values(notes).some((note) => note !== undefined)) {
+    meta.put({ key, value: JSON.stringify(notes) } satisfies MetaRow)
+  } else {
+    meta.delete(key)
+  }
+}
+
 /** A row of the list of uploads. */
 interface UploadRow {
   readonly sha256: string
   readonly since: number
   readonly owner?: string
+  /**
+   * Who else on this device has the same file waiting. The list has one row
+   * for each file, and each of them sends it in a session of their own: the
+   * server lets only who stored a file name it. A tab with a build of before
+   * knows the first person alone and takes the whole row off once that one is
+   * done; `sendAgain` puts it back for the change that names the file.
+   */
+  readonly others?: readonly string[]
+  /**
+   * Since when it waits for each of them, once there is more than one. An
+   * answer for one is held against it (`offTheList`), and somebody else
+   * picking the same file meanwhile says nothing about that answer.
+   */
+  readonly times?: Readonly<Record<string, number>>
+}
+
+/** Since when the file waits for this person. */
+function waitsSince(row: UploadRow, person: string | undefined): number {
+  return (person === undefined ? undefined : row.times?.[person]) ?? row.since
+}
+
+/** Whether this person sends that file; without one, the store sends for everybody. */
+function waitsFor(row: UploadRow, person: string | undefined): boolean {
+  return sendableBy(row, person) || (person !== undefined && (row.others ?? []).includes(person))
+}
+
+/** The row of a file that waits for this person now, beside whoever it waited for already. */
+function withPerson(
+  row: UploadRow | undefined,
+  sha256: string,
+  person: string | undefined,
+): UploadRow {
+  const since = Date.now()
+
+  if (row?.owner === undefined || person === undefined) {
+    return { ...row, sha256, since, ...(person === undefined ? {} : { owner: person }) }
+  }
+
+  const { owner, others = [] } = row
+  const beside = [owner, ...others].filter((each) => each !== person)
+
+  if (beside.length === 0) {
+    return { ...row, since }
+  }
+
+  return {
+    ...row,
+    since,
+    others: waitsFor(row, person) ? others : [...others, person],
+    times: {
+      ...Object.fromEntries(beside.map((each) => [each, waitsSince(row, each)])),
+      [person]: since,
+    },
+  }
+}
+
+/** What is left of the row once this person does not wait any more, null for nothing. */
+function withoutPerson(row: UploadRow, person: string | undefined): UploadRow | null {
+  if (!waitsFor(row, person)) {
+    return row
+  }
+
+  const { sha256, owner, others = [] } = row
+  const left =
+    person === undefined
+      ? []
+      : [owner, ...others].filter((each) => each !== undefined && each !== person)
+  const [next, ...rest] = left as string[]
+
+  if (next === undefined) {
+    return null
+  }
+
+  if (rest.length === 0) {
+    return { sha256, since: waitsSince(row, next), owner: next }
+  }
+
+  return {
+    sha256,
+    since: row.since,
+    owner: next,
+    others: rest,
+    times: Object.fromEntries([next, ...rest].map((each) => [each, waitsSince(row, each)])),
+  }
 }
 
 /** Whether a row of the outbox or the uploads says for nobody whose it is. */
@@ -1027,7 +1196,7 @@ export async function openLocalStore(
     // and the second took it over with what was pulled for the first. Two
     // transactions that write the same stores run one after the other, so the
     // second finds the owner the first wrote.
-    const names = [recordStore, conflictStore, metaStore, fileStore, uploadStore]
+    const names = [recordStore, outboxStore, conflictStore, metaStore, fileStore, uploadStore]
     const transaction = transact(names, 'readwrite')
     const row = await promised<MetaRow | undefined>(
       transaction.objectStore(metaStore).get(ownerKey),
@@ -1050,21 +1219,76 @@ export async function openLocalStore(
       transaction.objectStore(metaStore).delete(key)
     }
 
-    const waiting = new Set(
-      (await promised<IDBValidKey[]>(transaction.objectStore(uploadStore).getAllKeys())).map(
+    // The files still to be sent, and those the changes that stay name: sent
+    // already, such a file is let go of by the server after a while, and goes
+    // up again ahead of the change once its person is back (opengewerk#1388).
+    const waiting = new Set([
+      ...(await promised<IDBValidKey[]>(transaction.objectStore(uploadStore).getAllKeys())).map(
         String,
       ),
-    )
+      ...filesNamedIn(
+        (await promised<unknown[]>(transaction.objectStore(outboxStore).getAll())).map(fromStored),
+      ),
+    ])
 
     for (const key of await promised<IDBValidKey[]>(
       transaction.objectStore(fileStore).getAllKeys(),
     )) {
       if (!waiting.has(String(key))) {
         transaction.objectStore(fileStore).delete(key)
+        transaction.objectStore(metaStore).delete(sentKey(String(key)))
       }
     }
 
     transaction.objectStore(metaStore).put({ key: ownerKey, value: person } satisfies MetaRow)
+    await finished(transaction)
+  }
+
+  /**
+   * Takes a file off the list of uploads for this person, and notes what
+   * became of it: when it was sent, or that the server refused it for good.
+   * The answer may come once somebody else has taken the store over in another
+   * tab; what they noted of the same file stays beside it.
+   */
+  async function offTheList(sha256: string, note: FileNote, listedSince?: number): Promise<void> {
+    const transaction = transact([fileStore, uploadStore, metaStore], 'readwrite')
+    const uploads = transaction.objectStore(uploadStore)
+    const meta = transaction.objectStore(metaStore)
+    const here = transaction.objectStore(fileStore).count(sha256)
+    const listed = uploads.get(sha256) as IDBRequest<UploadRow | undefined>
+    const noted = meta.get(sentKey(sha256)) as IDBRequest<MetaRow | undefined>
+
+    // From the callback, as in `dropFile`: after an `await` the transaction
+    // may have committed already. The last of the three, so the other two
+    // have their answers.
+    noted.onsuccess = () => {
+      const row = listed.result
+
+      // Put on the list anew while this answer was on its way: it goes once
+      // more, and that answer counts. So does the answer another tab had for
+      // it already, which took it off the list.
+      if (
+        listedSince !== undefined &&
+        (row === undefined || waitsSince(row, owner) !== listedSince || !waitsFor(row, owner))
+      ) {
+        return
+      }
+
+      if (here.result > 0) {
+        putNotes(meta, sha256, { ...notesIn(noted.result), [owner ?? nobody]: note })
+      }
+
+      // For this person alone: somebody else who has the same file waiting
+      // still sends it, since only who stored a file may name it.
+      const left = row && withoutPerson(row, owner)
+
+      if (left) {
+        uploads.put(left)
+      } else {
+        uploads.delete(sha256)
+      }
+    }
+
     await finished(transaction)
   }
 
@@ -1391,10 +1615,13 @@ export async function openLocalStore(
       const transaction = transact([outboxStore, uploadStore], 'readonly')
       const [queued, uploads] = await Promise.all([
         promised<unknown[]>(transaction.objectStore(outboxStore).getAll()),
-        promised<unknown[]>(transaction.objectStore(uploadStore).getAll()),
+        promised<UploadRow[]>(transaction.objectStore(uploadStore).getAll()),
       ])
 
-      return [...queued, ...uploads].filter((row) => recordedFor(row) === person).length
+      return (
+        queued.filter((row) => recordedFor(row) === person).length +
+        uploads.filter((row) => waitsFor(row, person)).length
+      )
     },
 
     /** See `LocalStore.leave`: whose the store is asked in the transaction that takes the rows. */
@@ -1427,16 +1654,56 @@ export async function openLocalStore(
         }
       }
 
-      for (const each of queued) {
-        if (recordedFor(each) === person) {
-          outbox.delete((each as { id: string }).id)
+      const theirs = queued.filter((each) => recordedFor(each) === person).map(fromStored)
+      const others = queued.filter((each) => recordedFor(each) !== person).map(fromStored)
+      const theirFiles = new Set(filesNamedIn(theirs))
+      const keptFiles = new Set(filesNamedIn(others))
+
+      // One the account signed in now sent or fetched is theirs to read. What
+      // the person noted goes with them, and the file it is about: the answer
+      // to their change may have come after the store changed hands, and then
+      // nothing of theirs names it any more.
+      for (const each of kept) {
+        if (each.key.startsWith(sentKey(''))) {
+          const sha256 = each.key.slice(sentKey('').length)
+          const notes = notesIn(each)
+
+          if (notes[keptFor] !== undefined) {
+            keptFiles.add(sha256)
+          }
+
+          if (notes[person] !== undefined) {
+            theirFiles.add(sha256)
+            putNotes(meta, sha256, { ...notes, [person]: undefined })
+          }
         }
       }
 
+      for (const each of theirs) {
+        outbox.delete(each.id)
+      }
+
       for (const each of waiting) {
-        if (each.owner === person) {
+        const left = withoutPerson(each, person)
+
+        if (left === null) {
           uploads.delete(each.sha256)
-          transaction.objectStore(fileStore).delete(each.sha256)
+          theirFiles.add(each.sha256)
+        } else {
+          keptFiles.add(each.sha256)
+
+          if (left !== each) {
+            uploads.put(left)
+          }
+        }
+      }
+
+      // The files of theirs, sent or not (`claimFor`), unless somebody else
+      // needs the same one.
+      for (const sha256 of theirFiles) {
+        if (!keptFiles.has(sha256)) {
+          transaction.objectStore(fileStore).delete(sha256)
+          meta.delete(sentKey(sha256))
         }
       }
 
@@ -1541,20 +1808,37 @@ export async function openLocalStore(
     async keepFile(file, waiting) {
       // A photo to send is the person's own, as a change in the outbox is, and
       // waits for them; a file kept for reading is what was pulled.
-      const transaction = waiting
-        ? transact([fileStore, uploadStore], 'readwrite')
-        : await held([fileStore, uploadStore], 'readwrite')
+      const names = [fileStore, uploadStore, metaStore]
+      const transaction = waiting ? transact(names, 'readwrite') : await held(names, 'readwrite')
+      const meta = transaction.objectStore(metaStore)
+      const noted = meta.get(sentKey(file.sha256)) as IDBRequest<MetaRow | undefined>
 
       transaction.objectStore(fileStore).put(file)
+
+      noted.onsuccess = () => {
+        const notes = notesIn(noted.result)
+        const own = notes[owner ?? nobody]
+
+        // Fetched, and sent by this person before: when that was stays. The
+        // record it was fetched for may go, and the file with it, and then
+        // only the time says that it has to go up again.
+        if (waiting || typeof own !== 'number') {
+          putNotes(meta, file.sha256, {
+            ...notes,
+            [owner ?? nobody]: waiting ? undefined : fromTheServer,
+          })
+        }
+      }
 
       // A file waits for its person like a change does: the upload is a row
       // in the log of the tenant, under the person whose session sends it.
       if (waiting) {
-        transaction.objectStore(uploadStore).put({
-          sha256: file.sha256,
-          since: Date.now(),
-          ...(owner === undefined ? {} : { owner }),
-        })
+        const uploads = transaction.objectStore(uploadStore)
+        const listed = uploads.get(file.sha256) as IDBRequest<UploadRow | undefined>
+
+        listed.onsuccess = () => {
+          uploads.put(withPerson(listed.result, file.sha256, owner))
+        }
       }
 
       await finished(transaction)
@@ -1572,22 +1856,25 @@ export async function openLocalStore(
     async waitingFiles() {
       const listed = transact([uploadStore], 'readonly')
       const waiting = (
-        await promised<{ sha256: string; since: number; owner?: string }[]>(
-          listed.objectStore(uploadStore).getAll(),
-        )
-      ).filter((row) => sendableBy(row, owner))
+        await promised<UploadRow[]>(listed.objectStore(uploadStore).getAll())
+      ).filter((row) => waitsFor(row, owner))
 
       // A second transaction with every request made at once. A request made
       // after an `await` may find its transaction already committed.
       const reading = transact([fileStore], 'readonly')
       const store = reading.objectStore(fileStore)
       const found = await Promise.all(
-        [...waiting]
+        waiting
+          .map((row) => ({ sha256: row.sha256, since: waitsSince(row, owner) }))
           .sort((left, right) => left.since - right.since)
-          .map(({ sha256 }) => promised<StoredFile | undefined>(store.get(sha256))),
+          .map(async ({ sha256, since }) => {
+            const file = await promised<StoredFile | undefined>(store.get(sha256))
+
+            return file && { ...file, since }
+          }),
       )
 
-      return found.filter((file): file is StoredFile => file !== undefined)
+      return found.filter((file) => file !== undefined)
     },
 
     async countWaitingFiles() {
@@ -1597,44 +1884,92 @@ export async function openLocalStore(
         return await promised<number>(transaction.objectStore(uploadStore).count())
       }
 
-      const rows = await promised<unknown[]>(transaction.objectStore(uploadStore).getAll())
+      const rows = await promised<UploadRow[]>(transaction.objectStore(uploadStore).getAll())
 
-      return rows.filter((row) => sendableBy(row, owner)).length
+      return rows.filter((row) => waitsFor(row, owner)).length
     },
 
     async waitingHashes() {
       const transaction = transact([uploadStore], 'readonly')
-      const rows = await promised<{ sha256: string; owner?: string }[]>(
-        transaction.objectStore(uploadStore).getAll(),
-      )
+      const rows = await promised<UploadRow[]>(transaction.objectStore(uploadStore).getAll())
 
-      return new Set(rows.filter((row) => sendableBy(row, owner)).map((row) => row.sha256))
+      return new Set(rows.filter((row) => waitsFor(row, owner)).map((row) => row.sha256))
     },
 
-    async fileSent(sha256) {
-      const transaction = transact([uploadStore], 'readwrite')
+    fileSent(sha256, sentAt = Date.now()) {
+      return offTheList(sha256, sentAt)
+    },
 
-      transaction.objectStore(uploadStore).delete(sha256)
+    fileRefused(sha256, listedSince) {
+      return offTheList(sha256, refusedForGood, listedSince)
+    },
+
+    async sendAgain(hashes, sentBefore) {
+      const transaction = transact([fileStore, uploadStore, metaStore], 'readwrite')
+      const uploads = transaction.objectStore(uploadStore)
+      const now = Date.now()
+      let waitingNow = 0
+
+      for (const sha256 of hashes) {
+        const waiting = uploads.get(sha256) as IDBRequest<UploadRow | undefined>
+        const here = transaction.objectStore(fileStore).count(sha256)
+        const sent = transaction.objectStore(metaStore).get(sentKey(sha256)) as IDBRequest<
+          MetaRow | undefined
+        >
+
+        // The last of the three, so the other two have their answers.
+        sent.onsuccess = () => {
+          if (waiting.result && waitsFor(waiting.result, owner)) {
+            waitingNow += 1
+
+            return
+          }
+
+          const sentAt = notesIn(sent.result)[owner ?? nobody]
+
+          // A time still to come says the clock was turned back since, and
+          // nothing about how long ago it was.
+          if (
+            here.result === 0 ||
+            sentAt === fromTheServer ||
+            sentAt === refusedForGood ||
+            (typeof sentAt === 'number' && sentAt >= sentBefore && sentAt <= now)
+          ) {
+            return
+          }
+
+          uploads.put(withPerson(waiting.result, sha256, owner))
+          waitingNow += 1
+        }
+      }
 
       await finished(transaction)
+
+      return waitingNow
     },
 
     async dropFile(sha256) {
-      // One transaction over both, so that a file made here in the same
+      // One transaction over all of it, so that a file made here in the same
       // moment is not taken from under its upload. Each request goes out
       // from the callback of the one before: after an `await` the
       // transaction may have committed already.
-      const transaction = transact([fileStore, uploadStore], 'readwrite')
+      const transaction = transact([fileStore, uploadStore, outboxStore, metaStore], 'readwrite')
       const waiting = transaction.objectStore(uploadStore).count(sha256)
       let dropped = false
 
       waiting.onsuccess = () => {
-        const held = transaction.objectStore(fileStore).count(sha256)
+        const queued = transaction.objectStore(outboxStore).getAll() as IDBRequest<unknown[]>
 
-        held.onsuccess = () => {
-          if (waiting.result === 0 && held.result > 0) {
-            transaction.objectStore(fileStore).delete(sha256)
-            dropped = true
+        queued.onsuccess = () => {
+          const named = filesNamedIn(queued.result.map(fromStored)).includes(sha256)
+          const held = transaction.objectStore(fileStore).count(sha256)
+
+          held.onsuccess = () => {
+            if (waiting.result === 0 && !named && held.result > 0) {
+              transaction.objectStore(fileStore).delete(sha256)
+              transaction.objectStore(metaStore).delete(sentKey(sha256))
+              dropped = true
+            }
           }
         }
       }
@@ -1718,7 +2053,8 @@ export async function openLocalStore(
       const transaction = await held([outboxStore, uploadStore, fileStore], 'readwrite')
       const outbox = transaction.objectStore(outboxStore)
       const uploads = transaction.objectStore(uploadStore)
-      const [queued, waiting] = await Promise.all([
+      const [all, queued, waiting] = await Promise.all([
+        promised<unknown[]>(outbox.getAll()),
         Promise.all(operations.map((id) => promised<unknown>(outbox.get(id)))),
         Promise.all(files.map((sha256) => promised<UploadRow | undefined>(uploads.get(sha256)))),
       ])
@@ -1731,10 +2067,24 @@ export async function openLocalStore(
         }
       })
 
+      // The bytes stay where a change that stays names them: it sends the file
+      // itself, sent once already or not (opengewerk#1388).
+      const dropped = new Set<string>(operations)
+      const named = new Set(
+        filesNamedIn(
+          all
+            .filter((row) => !nobodys(row) || !dropped.has((row as { id: string }).id))
+            .map(fromStored),
+        ),
+      )
+
       for (const row of waiting) {
         if (row !== undefined && nobodys(row)) {
           uploads.delete(row.sha256)
-          transaction.objectStore(fileStore).delete(row.sha256)
+
+          if (!named.has(row.sha256)) {
+            transaction.objectStore(fileStore).delete(row.sha256)
+          }
         }
       }
 

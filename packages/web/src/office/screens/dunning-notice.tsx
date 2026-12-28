@@ -10,7 +10,8 @@ import {
   TextArea,
 } from '@opengewerk/platform-web'
 import { date, euros } from '@opengewerk/platform-web/format'
-import { NoteBox } from '@opengewerk/platform-web/office'
+import { FromBefore, missing, NoteBox, UntilRead } from '@opengewerk/platform-web/office'
+import { readAnew, type SaidOf, useSaidOf, useStill } from '@opengewerk/platform-web/session'
 import { RequestRefused } from '@opengewerk/platform-web/sync'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
@@ -28,6 +29,18 @@ const percentages = new Intl.NumberFormat('de-DE', { maximumFractionDigits: 2 })
 
 function percent(basisPoints: number): string {
   return `${percentages.format(basisPoints / 100)} %`
+}
+
+/** That it was saved, or why it was not. */
+interface Said {
+  readonly problem: string | null
+}
+
+/** One state of what can be changed in a reminder from another. */
+function keyOf(notice: Notice | undefined): string {
+  return notice === undefined
+    ? ''
+    : `${String(notice.levelPosition)}|${notice.payUntil}|${notice.text}`
 }
 
 function noticeKey(documentId: string) {
@@ -58,13 +71,15 @@ export function ReminderCard({
   readonly cancelsId?: string | null
 }) {
   const mayRead = useMay('payment.read')
-  const [saved, setSaved] = useState(false)
+  const [busy, setBusy] = useState(false)
   const notice = useQuery({
     // Issued, it is read anew: the issuing moved its date and day to pay by.
     queryKey: [...noticeKey(documentId), issued ? 'issued' : 'draft'],
     queryFn: () => reminderNotice(documentId),
     enabled: mayRead,
   })
+  const [said, say, settled, rounds] = useSaidOf<Said>(`${documentId}|${keyOf(notice.data)}`)
+  const [shown, round] = useStill(notice.data, busy, rounds)
 
   if (!mayRead) {
     return (
@@ -80,7 +95,7 @@ export function ReminderCard({
     return <p className="text-[13px] text-ink-muted">Wird geladen.</p>
   }
 
-  if (notice.isError) {
+  if (notice.data === undefined || missing(notice)) {
     // Gone on the server, as after the deletion of its customer, it is not a
     // matter of the connection (#1262).
     const gone = notice.error instanceof RequestRefused && notice.error.status === 404
@@ -98,21 +113,34 @@ export function ReminderCard({
 
   if (notice.data.cancels) {
     return (
-      <CancellationCards notice={notice.data} cancels={notice.data.cancels} cancelsId={cancelsId} />
+      <>
+        <FromBefore asked={notice} locked={false} />
+        <CancellationCards
+          notice={notice.data}
+          cancels={notice.data.cancels}
+          cancelsId={cancelsId}
+        />
+      </>
     )
   }
 
   return (
     <>
+      <FromBefore asked={notice} locked={editable} />
       {editable ? (
-        // Drawn anew from what the server answers after a save.
-        <ReminderForm
-          key={`${documentId}|${String(notice.data.levelPosition)}|${notice.data.payUntil}|${notice.data.text}`}
-          documentId={documentId}
-          notice={notice.data}
-          saved={saved}
-          setSaved={setSaved}
-        />
+        <UntilRead asked={notice}>
+          <ReminderForm
+            // Drawn anew from what the server answers after a save.
+            key={`${documentId}|${keyOf(shown ?? notice.data)}|${String(round)}`}
+            documentId={documentId}
+            notice={shown ?? notice.data}
+            busy={busy}
+            setBusy={setBusy}
+            said={said}
+            say={say}
+            settled={settled}
+          />
+        </UntilRead>
       ) : (
         <Panel title="Kopf und Text">
           <dl className="grid grid-cols-[130px_1fr] gap-x-3 gap-y-1.5 text-[14px]">
@@ -136,14 +164,20 @@ export function ReminderCard({
 function ReminderForm({
   documentId,
   notice,
-  saved,
-  setSaved,
+  busy,
+  setBusy,
+  said,
+  say,
+  settled,
 }: {
   readonly documentId: string
   readonly notice: Notice
-  /** Kept by the card: the answer to a save draws this form anew. */
-  readonly saved: boolean
-  readonly setSaved: (saved: boolean) => void
+  /** These are kept by the card: the answer to a save draws this form anew. */
+  readonly busy: boolean
+  readonly setBusy: (busy: boolean) => void
+  readonly said: Said | null
+  readonly say: (said: Said | null, of?: SaidOf) => void
+  readonly settled: (own: boolean) => void
 }) {
   const queries = useQueryClient()
   const mayReadSettings = useMay('settings.read')
@@ -155,16 +189,14 @@ function ReminderForm({
   const [level, setLevel] = useState(String(notice.levelPosition))
   const [payUntil, setPayUntil] = useState<string>(notice.payUntil)
   const [text, setText] = useState(notice.text)
-  const [problem, setProblem] = useState<string | null>(null)
-  const [busy, setBusy] = useState(false)
+  const problem = said?.problem
 
   const choices = levels.data ?? [{ position: notice.levelPosition, name: notice.levelName }]
 
   async function save(event: FormEvent) {
     event.preventDefault()
     setBusy(true)
-    setProblem(null)
-    setSaved(false)
+    say(null)
 
     try {
       // The level where it changed, or was renamed at its place; not where it
@@ -175,19 +207,30 @@ function ReminderForm({
         Number(level) !== notice.levelPosition ||
         (current !== undefined && current.name !== notice.levelName)
 
-      await changeReminder(documentId, {
+      const saved = await changeReminder(documentId, {
         ...(changed ? { levelPosition: Number(level) } : {}),
         payUntil: payUntil as Notice['payUntil'],
         text,
       })
-      await queries.invalidateQueries({ queryKey: noticeKey(documentId) })
-      setSaved(true)
-    } catch (error) {
-      setProblem(
-        error instanceof RequestRefused && error.message
-          ? error.message
-          : 'Das ging gerade nicht. Bitte noch einmal versuchen.',
+      say({ problem: null }, 'change')
+      await readAnew(queries, noticeKey(documentId))
+
+      const stands = queries.getQueryData<Notice>([...noticeKey(documentId), 'draft']) ?? notice
+
+      // Beside what somebody else has set since, it would be said of theirs. The
+      // standard words of a level go with it, so the answer names what was saved.
+      settled(
+        stands.levelPosition === Number(level) &&
+          stands.payUntil === payUntil &&
+          stands.text === (saved.text ?? text),
       )
+    } catch (error) {
+      say({
+        problem:
+          error instanceof RequestRefused && error.message
+            ? error.message
+            : 'Das ging gerade nicht. Bitte noch einmal versuchen.',
+      })
     } finally {
       setBusy(false)
     }
@@ -208,7 +251,7 @@ function ReminderForm({
                 label: choice.name,
               }))}
               onChange={(value) => {
-                setSaved(false)
+                say(null)
                 setLevel(value)
               }}
             />
@@ -218,7 +261,7 @@ function ReminderForm({
               type="date"
               value={payUntil}
               onChange={(event) => {
-                setSaved(false)
+                say(null)
                 setPayUntil(event.target.value)
               }}
             />
@@ -229,7 +272,7 @@ function ReminderForm({
             value={text}
             maxLength={2000}
             onChange={(event) => {
-              setSaved(false)
+              say(null)
               setText(event.target.value)
             }}
             hint="Steht über den gemahnten Rechnungen."
@@ -243,7 +286,9 @@ function ReminderForm({
             <Button tone="primary" type="submit" disabled={busy}>
               Speichern
             </Button>
-            {saved ? <span className="text-[13px] text-done">Gespeichert.</span> : null}
+            {said !== null && !problem ? (
+              <span className="text-[13px] text-done">Gespeichert.</span>
+            ) : null}
           </div>
         </fieldset>
       </form>

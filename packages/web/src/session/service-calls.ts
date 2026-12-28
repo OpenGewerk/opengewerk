@@ -1,5 +1,5 @@
 import type { InstructionSheet } from '@opengewerk/domain'
-import { request } from '@opengewerk/platform-web/sync'
+import { linkTo, request } from '@opengewerk/platform-web/sync'
 
 /**
  * The instructions of a service call (#292) as the server keeps them: put
@@ -57,5 +57,5 @@ export function sendCallInstructions(jobId: string, to: string | null): Promise<
 export function callInstructionsAddress(jobId: string, requestId?: string): string {
   const base = `/jobs/${encodeURIComponent(jobId)}/instructions/pdf`
 
-  return requestId ? `${base}?request=${encodeURIComponent(requestId)}` : base
+  return linkTo(requestId ? `${base}?request=${encodeURIComponent(requestId)}` : base)
 }

@@ -432,7 +432,10 @@ Betrieb neu, mit dessen lokaler Ablage. Jede Anfrage einer Seite nennt im Kopf
 `x-opengewerk-tenant` den Betrieb, in dem sie arbeitet, und der Server lehnt
 sie ab, wenn die Sitzung inzwischen in einem anderen steht: ein zweiter Tab,
 der nach einem Wechsel noch im alten Betrieb steht, schickt seinen Postausgang
-so nicht in den neuen, sondern fragt neu und lädt den Betrieb der Sitzung.
+so nicht in den neuen, sondern fragt neu und lädt den Betrieb der Sitzung. Ein
+Link zu einem Bericht oder einer Datei nennt ihn in der Adresse (`workingIn`),
+denn der Browser schickt dort keinen eigenen Kopf mit; er steht deshalb auch in
+den Protokollen eines vorgeschalteten Servers.
 
 **Das Protokoll der Instanz** steht in `instance_changes`, geschrieben vom
 Trigger `record_instance_change` an `instance_operators`, `instance_settings`
@@ -687,6 +690,28 @@ Betrieb mehr hält und die seit einem Tag niemand abgelegt hat, dazu Reste
 abgebrochener Schreibvorgänge. Eine Sicherung, die eine solche Datei noch
 enthält, bringt sie beim Zurückspielen mit ihrer Zeile zurück; eine ohne Zeile
 geht am nächsten Tag wieder. Eine geschlossene Instanz räumt nicht auf.
+
+**Eine Datei, die hochgeladen und nie abgelegt wurde, geht nach 30 Tagen** (#1388).
+Das passiert, wenn jemand ein Formular nach dem Hochladen schließt, die Verbindung
+abbricht oder der Server den Datensatz ablehnt. Derselbe Lauf nimmt dann zuerst
+ihre Zeile und danach die Bytes, und das Änderungsprotokoll hält es fest. Gezählt
+wird ab dem letzten Hochladen, gleich von wem. Eine Datei, die ein Datensatz nennt,
+bleibt. Ist ihr Datensatz weg, geht sie mit dem nächsten Lauf, wenn das letzte
+Hochladen 30 Tage her ist, zum Beispiel ein ersetztes Logo, das in keinem Beleg
+steht. Ein Gerät, das länger offline war, schickt eine Datei nach 20 Tagen von
+selbst noch einmal, bevor es den Datensatz dazu überträgt.
+
+Für alles, was vor dem Update hochgeladen wurde, beginnen die 30 Tage mit dem Update,
+denn die alte Fassung hat das letzte Hochladen nicht festgehalten. Was sich angesammelt
+hat, geht also erst danach. Ausgenommen sind Dateien, bei denen keine Person vermerkt
+ist, etwa ein Dokument, das der Server von sich aus gedruckt hat: Nennt sie nichts mehr
+und sind sie älter als 30 Tage, gehen sie schon mit dem ersten Lauf, eine Stunde nach
+dem Start. Jedes Gerät sollte in den 30 Tagen nach dem Update einmal abgleichen, denn
+erst die neue Fassung schickt eine Datei noch einmal.
+Ein Tab, der beim Update offen war, arbeitet bis zum Neuladen mit der alten
+Fassung. Meldet sich darin jemand mit einem anderen Konto an, nimmt er eine schon
+hochgeladene Datei vom Gerät, auch wenn ihr Datensatz noch auf die Übertragung
+wartet. Offene Tabs deshalb nach dem Update einmal neu laden.
 
 **Die Sicherung meldet sich als Superuser an**, nicht als Eigentümer der
 Tabellen. Row-Level Security ist auf jeder Tabelle mit `FORCE` gesetzt und gilt

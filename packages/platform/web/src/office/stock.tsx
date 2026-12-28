@@ -24,6 +24,8 @@ import {
   storesOf,
   type StoreSummary,
 } from '../session/stock.js'
+import { isNotThere } from '../sync/transport.js'
+import { changedSince, FromBefore, missing } from './from-before.js'
 import { Empty, NoteBox, PageHead, Screen } from './kit.js'
 
 /**
@@ -330,11 +332,20 @@ export function StoreScreen(props: StoreScreenProps) {
     placeholderData: keepPreviousData,
   })
 
-  if (store.isError) {
+  if (missing(store)) {
+    const gone = isNotThere(store.error)
+
     return (
       <Screen>
-        <PageHead title="Nicht gefunden" crumbs={[{ to: paths.stores, label: 'Lager' }]} />
-        <Empty>Diesen Lagerort gibt es nicht oder nicht mehr.</Empty>
+        <PageHead
+          title={gone ? 'Nicht gefunden' : 'Nicht geladen'}
+          crumbs={[{ to: paths.stores, label: 'Lager' }]}
+        />
+        <Empty>
+          {gone
+            ? 'Diesen Lagerort gibt es nicht oder nicht mehr.'
+            : 'Dieser Lagerort ließ sich nicht laden.'}
+        </Empty>
       </Screen>
     )
   }
@@ -387,6 +398,7 @@ export function StoreScreen(props: StoreScreenProps) {
           ) : null
         }
       />
+      <FromBefore asked={store} />
       {below.map((row) => (
         <NoteBox
           key={row.articleId}
@@ -670,10 +682,19 @@ function BookingDialog(props: BookingDialogProps) {
       }
 
       if (asking.kind === 'keep') {
-        await keepArticle(storeId, article, {
-          bin: bin.trim() === '' ? null : bin.trim(),
-          minimumMilli: minimum.trim() === '' ? null : parseQuantity(minimum),
-        })
+        const minimumMilli = minimum.trim() === '' ? null : parseQuantity(minimum)
+
+        // None is an empty field. What is no number would take the minimum away.
+        if (minimumMilli === null && minimum.trim() !== '') {
+          throw new Error('Der Mindestbestand ist eine Zahl ab null.')
+        }
+
+        const place = { bin: bin.trim() === '' ? null : bin.trim(), minimumMilli }
+        const changed = asking.row === null ? place : changedSince(asking.row, place)
+
+        if (changed !== null) {
+          await keepArticle(storeId, article, changed)
+        }
       } else if (milli === null) {
         throw new Error('Die Menge ist eine Zahl ab null.')
       } else if (asking.kind === 'transfer') {

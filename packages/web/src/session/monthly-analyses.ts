@@ -1,5 +1,5 @@
 import type { Chart } from '@opengewerk/domain'
-import { request } from '@opengewerk/platform-web/sync'
+import { linkTo, request } from '@opengewerk/platform-web/sync'
 
 /** The monthly business analysis (BWA, #343), worked out on the server. */
 
@@ -38,4 +38,4 @@ export function monthlyAnalysis(month: string): Promise<MonthlyAnalysisView> {
 }
 
 /** Where the PDF of a month comes from; the server prints it. */
-export const analysisPdf = (month: string): string => `${address(month)}/pdf`
+export const analysisPdf = (month: string): string => linkTo(`${address(month)}/pdf`)

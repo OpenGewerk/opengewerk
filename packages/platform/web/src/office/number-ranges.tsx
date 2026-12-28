@@ -1,5 +1,5 @@
 import { numberFromPattern, patternProblem } from '@opengewerk/platform-domain'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import clsx from 'clsx'
 import { type InputHTMLAttributes, type ReactNode, useId, useState } from 'react'
 
@@ -8,7 +8,10 @@ import { Button } from '../components/button.js'
 import { Panel, TablePanel } from '../components/panel.js'
 import { Cell, Column } from '../components/table.js'
 import { useRight } from '../session/queries.js'
+import { readAnew } from '../session/read-anew.js'
+import { useStill } from '../session/said-of.js'
 import { request, RequestRefused } from '../sync/transport.js'
+import { AsRead } from './from-before.js'
 import { SettingsPage, SettingsText } from './settings.js'
 
 /** One sequence of a tenant as the route of the settings shows it. */
@@ -22,6 +25,7 @@ export interface NumberRangeView<Key extends string = string> {
 }
 
 const path = '/settings/number-ranges'
+const rangesKey = ['number-ranges'] as const
 
 /** The sequences of the tenant, read straight at the route like every setting. */
 export function numberRanges<Key extends string>(): Promise<readonly NumberRangeView<Key>[]> {
@@ -88,7 +92,7 @@ interface Said {
  * is changed: a copper button in every row was one of the findings of #223.
  */
 export function NumberRangesScreen<Key extends string>({ rights, words }: NumberRangesProps<Key>) {
-  const loaded = useQuery({ queryKey: ['number-ranges'], queryFn: () => numberRanges<Key>() })
+  const loaded = useQuery({ queryKey: rangesKey, queryFn: () => numberRanges<Key>() })
   const mayWrite = useRight(rights.write)
   const [said, setSaid] = useState<Said | null>(null)
 
@@ -96,21 +100,17 @@ export function NumberRangesScreen<Key extends string>({ rights, words }: Number
     <SettingsPage active="nummernkreise" title="Nummernkreise" sub={words.sub}>
       <SettingsText>{words.explanation}</SettingsText>
 
-      {loaded.isPending ? (
-        <SettingsText muted>Wird geladen.</SettingsText>
-      ) : loaded.isError ? (
-        <SettingsText muted>
-          {saidWhy(loaded.error, 'Die Nummernkreise kamen nicht an.')}
-        </SettingsText>
-      ) : (
-        <NumberRangeTable
-          ranges={loaded.data}
-          words={words}
-          mayWrite={mayWrite}
-          said={said}
-          onSaid={setSaid}
-        />
-      )}
+      <AsRead asked={loaded} otherwise="Die Nummernkreise kamen nicht an." locked={mayWrite}>
+        {(ranges) => (
+          <NumberRangeTable
+            ranges={ranges}
+            words={words}
+            mayWrite={mayWrite}
+            said={said}
+            onSaid={setSaid}
+          />
+        )}
+      </AsRead>
     </SettingsPage>
   )
 }
@@ -129,9 +129,6 @@ function NumberRangeTable<Key extends string>({
   readonly onSaid: (said: Said | null) => void
 }) {
   const band = useBand()
-  // A row is remounted with what the server keeps after every save.
-  const keyOf = (range: NumberRangeView<Key>) =>
-    `${range.key}:${range.pattern}:${String(range.nextValue)}`
 
   const note = (
     <div className="flex flex-col gap-1.5">
@@ -154,11 +151,11 @@ function NumberRangeTable<Key extends string>({
         <ul aria-label="Nummernkreise" className="flex flex-col gap-2.5">
           {ranges.map((range) => (
             <li
-              key={keyOf(range)}
+              key={range.key}
               aria-label={words.ranges[range.key].title}
               className="rounded-[4px] border border-line bg-ground p-2.5"
             >
-              <NumberRangeRow
+              <NumberRangeForm
                 range={range}
                 words={words}
                 mayWrite={mayWrite}
@@ -190,8 +187,8 @@ function NumberRangeTable<Key extends string>({
       </thead>
       <tbody>
         {ranges.map((range) => (
-          <NumberRangeRow
-            key={keyOf(range)}
+          <NumberRangeForm
+            key={range.key}
             range={range}
             words={words}
             mayWrite={mayWrite}
@@ -237,19 +234,48 @@ function RowInput({
   )
 }
 
-function NumberRangeRow<Key extends string>({
-  range,
-  words,
-  mayWrite,
-  onSaid,
-  stacked = false,
-}: {
+interface RowProps<Key extends string> {
   readonly range: NumberRangeView<Key>
   readonly words: NumberRangeWords<Key>
   readonly mayWrite: boolean
   readonly onSaid: (said: Said | null) => void
   /** In a box of its own on a phone instead of a row of the table. */
   readonly stacked?: boolean
+}
+
+/** One sequence, drawn anew with what the server keeps, but not in the middle of its own save. */
+function NumberRangeForm<Key extends string>({ range, ...rest }: RowProps<Key>) {
+  const saving = useIsMutating({ mutationKey: [...rangesKey, range.key] }) > 0
+  // Counted, so that it is drawn anew also where somebody else has set it back meanwhile.
+  const [rounds, setRounds] = useState(0)
+  const [shown, round] = useStill(range, saving, rounds)
+
+  return (
+    <NumberRangeRow
+      key={`${shown.pattern}:${String(shown.nextValue)}:${String(round)}`}
+      range={shown}
+      saving={saving}
+      onRead={() => {
+        setRounds((before) => before + 1)
+      }}
+      {...rest}
+    />
+  )
+}
+
+function NumberRangeRow<Key extends string>({
+  range,
+  words,
+  mayWrite,
+  saving,
+  onRead,
+  onSaid,
+  stacked = false,
+}: RowProps<Key> & {
+  /** Whether it is saved, also from a row that is gone. */
+  readonly saving: boolean
+  /** What was saved is read. */
+  readonly onRead: () => void
 }) {
   const queries = useQueryClient()
   const [pattern, setPattern] = useState(range.pattern)
@@ -272,14 +298,16 @@ function NumberRangeRow<Key extends string>({
   const changed = pattern.trim() !== range.pattern || counterMoved
 
   const save = useMutation({
+    mutationKey: [...rangesKey, range.key],
     mutationFn: () =>
       changeNumberRange(range.key, {
         pattern: pattern.trim(),
         ...(counterMoved ? { nextValue: counter } : {}),
       }),
-    onSuccess: (saved) => {
+    onSuccess: async (saved) => {
       onSaid({ tone: 'status', text: words.saved(range.key, saved.next) })
-      void queries.invalidateQueries({ queryKey: ['number-ranges'] })
+      await readAnew(queries, rangesKey)
+      onRead()
     },
     onError: (error) => {
       onSaid({ tone: 'alert', text: saidWhy(error, 'Der Nummernkreis ließ sich nicht speichern.') })
@@ -297,6 +325,7 @@ function NumberRangeRow<Key extends string>({
   )
   const patternField = mayWrite ? (
     <RowInput
+      readOnly={saving}
       label={`Muster der ${title}`}
       problem={problem}
       name="pattern"
@@ -313,6 +342,7 @@ function NumberRangeRow<Key extends string>({
   )
   const nextField = mayWrite ? (
     <RowInput
+      readOnly={saving}
       label={`Nächste Nummer der ${title}`}
       problem={counterProblem}
       name="nextValue"
@@ -341,9 +371,9 @@ function NumberRangeRow<Key extends string>({
         type="submit"
         size="small"
         aria-label={`${title} speichern`}
-        disabled={save.isPending || !changed || problem !== null || counterProblem !== null}
+        disabled={saving || !changed || problem !== null || counterProblem !== null}
       >
-        {save.isPending ? 'Einen Moment' : 'Speichern'}
+        {saving ? 'Einen Moment' : 'Speichern'}
       </Button>
     </form>
   ) : null

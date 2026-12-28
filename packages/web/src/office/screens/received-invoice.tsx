@@ -22,6 +22,7 @@ import { berlinMoment } from '../../app/appointments.js'
 import { useAuthorName } from '../../app/defects.js'
 import { useMay } from '../../app/queries.js'
 import { saveFile } from '../../app/save-file.js'
+import { sentenceOf } from '../../app/sentence-of.js'
 import {
   attachmentOf,
   originalOf,
@@ -36,7 +37,6 @@ import {
   incomingInvoicesUnseen,
   invoiceKind,
   invoiceMoney,
-  sentenceOf,
   ToInvoice,
 } from './received-invoices.js'
 

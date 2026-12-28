@@ -1,4 +1,5 @@
 import { useBlockCircuitsOf, useBoardsOf } from '@opengewerk/platform-web/electrical'
+import { linkTo } from '@opengewerk/platform-web/sync'
 
 /**
  * The electrical structure below an installation, as this application binds
@@ -22,5 +23,5 @@ export function useBlockCircuits(installationId: string | undefined) {
 export function circuitChartAddress(installationId: string, boardId?: string): string {
   const base = `/installations/${encodeURIComponent(installationId)}/circuit-chart`
 
-  return boardId === undefined ? base : `${base}?board=${encodeURIComponent(boardId)}`
+  return linkTo(boardId === undefined ? base : `${base}?board=${encodeURIComponent(boardId)}`)
 }
