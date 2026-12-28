@@ -109,24 +109,30 @@ export async function holdingsOf(
   // The metals of the links stand beside them since #462, each in a row of its
   // own, and so do the lines of a table (#798). Read by themselves and put
   // together here for the same reason: gathered in the statement of the links
-  // they were gone through anew for every link.
-  const metals = await tx.execute(sql`
-    select m.supplier_article_id as link, m.metal, m.base_euros, m.grams_per_thousand
+  // they were gone through anew for every link. Both in one statement, which
+  // sees one moment: somebody who turned a table into a base and a weight
+  // between two of them left the metal out of both.
+  const metalRows = await tx.execute(sql`
+    select m.supplier_article_id as link, false as scaled, m.metal, m.base_euros, m.grams_per_thousand,
+           null as kilograms, null as per, null as from_euros, null as to_euros, null as cents
       from supplier_article_metals m
       join supplier_articles s on s.id = m.supplier_article_id
-     where s.supplier_id = ${supplierId} ${ofLinks}`)
-  const scaleLines = await tx.execute(sql`
-    select c.supplier_article_id as link, c.metal, c.kilograms, c.per, c.from_euros, c.to_euros, c.cents
+     where s.supplier_id = ${supplierId} ${ofLinks}
+     union all
+    select c.supplier_article_id, true, c.metal, null, null,
+           c.kilograms, c.per, c.from_euros, c.to_euros, c.cents
       from supplier_article_metal_scales c
       join supplier_articles s on s.id = c.supplier_article_id
      where s.supplier_id = ${supplierId} ${ofLinks}
-     order by c.metal, c.from_euros`)
-  const weighedOf = byLink(metals.rows, (row): WeighedMetal => [
+     order by metal, from_euros`)
+  const weighed = metalRows.rows.filter((row) => row['scaled'] !== true)
+  const scaleLines = metalRows.rows.filter((row) => row['scaled'] === true)
+  const weighedOf = byLink(weighed, (row): WeighedMetal => [
     row['metal'] as Metal,
     row['base_euros'] as number,
     row['grams_per_thousand'] as number,
   ])
-  const linesOf = byLink(scaleLines.rows, (row): ScaleLine => [
+  const linesOf = byLink(scaleLines, (row): ScaleLine => [
     row['metal'] as Metal,
     row['kilograms'] as 1 | 100,
     row['per'] as PriceBase,

@@ -2262,4 +2262,65 @@ describe('a large delivery', () => {
       ],
     ])
   })
+
+  it('sees a metal that somebody turns from a table into a base and a weight meanwhile (#1372)', async () => {
+    const wholesaler = newId()
+    const article = newId()
+    const link = newId()
+
+    await admin.query('insert into suppliers (id, tenant_id, name) values ($1, $2, $3)', [
+      wholesaler,
+      north.id,
+      'Elektro-Großhandel Ems',
+    ])
+    await admin.query(
+      `insert into articles (id, tenant_id, number, designation, unit)
+         values ($1, $2, 'ems-1', 'Mantelleitung', 'metre')`,
+      [article, north.id],
+    )
+    await admin.query(
+      `insert into supplier_articles (id, tenant_id, article_id, supplier_id, supplier_number)
+         values ($1, $2, $3, $4, 'ems-1')`,
+      [link, north.id, article, wholesaler],
+    )
+    await admin.query(
+      `insert into supplier_article_metal_scales
+         (tenant_id, supplier_article_id, metal, kilograms, per, from_euros, to_euros, cents)
+         values ($1, $2, 'copper', 100, 100, 0, 1000, 5)`,
+      [north.id, link],
+    )
+
+    const editing = await admin.connect()
+
+    try {
+      // The lock stops the reader at the tables; the base and the weight are
+      // there once it goes on, and whatever it read before that was too early.
+      await editing.query('begin')
+      await editing.query('lock table supplier_article_metal_scales in access exclusive mode')
+
+      const reading = database.forTenant({ tenantId: north.id }, (tx) =>
+        holdingsOf(tx, wholesaler as SupplierId, today),
+      )
+
+      await waitingFor(admin, editing, reading)
+      await editing.query(
+        'delete from supplier_article_metal_scales where supplier_article_id = $1',
+        [link],
+      )
+      await editing.query(
+        `insert into supplier_article_metals
+           (tenant_id, supplier_article_id, metal, base_euros, grams_per_thousand)
+           values ($1, $2, 'copper', 150, 43000)`,
+        [north.id, link],
+      )
+      await editing.query('commit')
+
+      expect([...((await reading).links.get('ems-1')?.metals ?? [])]).toEqual([
+        ['copper', { baseEuros: 150, gramsPerThousand: 43000 }],
+      ])
+    } finally {
+      await editing.query('rollback').catch(() => undefined)
+      editing.release()
+    }
+  })
 })
