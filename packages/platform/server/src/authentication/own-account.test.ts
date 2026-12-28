@@ -304,7 +304,6 @@ describe('the routes of better-auth', () => {
       'POST /request-password-reset',
       'POST /reset-password',
       'POST /sign-in/email',
-      'POST /sign-out',
       'POST /two-factor/enable',
       'POST /two-factor/generate-backup-codes',
       'POST /two-factor/verify-backup-code',

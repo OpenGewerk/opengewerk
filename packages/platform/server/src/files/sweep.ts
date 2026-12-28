@@ -1,8 +1,10 @@
 import { sql } from 'drizzle-orm'
 
+import { eachInTurn } from '../authentication/each-in-turn.js'
 import type { Database } from '../database/database.js'
 import { type RepeatingJob, startRepeating } from '../start/repeat.js'
 import type { FileStorage } from './store.js'
+import { takeUnfiledFiles } from './unfiled.js'
 
 /**
  * How long a file stays in the store with no row naming it (#657). A route
@@ -15,9 +17,10 @@ export const fileSweepGraceMs = 24 * 60 * 60 * 1000
 
 /**
  * Takes out of the store every file older than the grace that no tenant holds
- * any more (#657), and says how many went. The rows of a file are deleted
- * only on the ways an application opens for it (#658); this takes out the
- * bytes once the last row is gone.
+ * any more (#657), and says how many went. The row of a file is deleted on
+ * the ways an application opens for it (#658) or once nothing has named it for
+ * long enough (`takeUnfiledFiles`, opengewerk#1388); this takes out the bytes
+ * once the last row is gone.
  *
  * Which names any tenant still holds is asked of `files_held`, which runs as
  * the owner of the tables: the run works for every tenant and acts for no
@@ -48,7 +51,18 @@ export async function sweepFileStore(
 }
 
 /**
- * The sweep of the store as a job of an instance: an hour after the start,
+ * One pass over the files of an instance: the rows nothing names any more
+ * (opengewerk#1388) and after them the bytes nobody holds, so that a file goes
+ * with its row and not a day later. The bytes are looked through also when the
+ * rows failed: what lost its row before does not wait for it. Where both fail,
+ * both are said.
+ */
+export async function sweepFiles(database: Database, store: FileStorage): Promise<void> {
+  await eachInTurn([() => takeUnfiledFiles(database), () => sweepFileStore(database, store)])
+}
+
+/**
+ * The sweep of the files as a job of an instance: an hour after the start,
  * then once a day. Not on a closed instance, which writes nothing; the
  * application decides that and does not start it there.
  */
@@ -58,7 +72,7 @@ export function startFileSweep(
   complain?: (line: string, error: unknown) => void,
 ): RepeatingJob {
   return startRepeating({
-    run: () => sweepFileStore(database, store),
+    run: () => sweepFiles(database, store),
     intervalMs: 24 * 60 * 60 * 1000,
     firstAfterMs: 60 * 60 * 1000,
     failure:

@@ -25,9 +25,14 @@ export function longEnough(): Date {
   return new Date(Date.now() + longestWait)
 }
 
+/** Whether this went wrong because something was waited for as long as it may be. */
+export function waitedInVain(error: unknown): boolean {
+  return error instanceof TimeUp || ranOut.has(databaseCode(error) ?? '')
+}
+
 /** Says so to whoever asked where such a transaction gave up, and passes on the rest. */
 export function sayBusy(error: unknown): never {
-  if (error instanceof TimeUp || ranOut.has(databaseCode(error) ?? '')) {
+  if (waitedInVain(error)) {
     throw new ServiceUnavailableException(
       'Hier wird gerade etwas Größeres gespeichert. Geändert ist nichts, bitte gleich noch einmal versuchen.',
     )
@@ -41,8 +46,12 @@ export function sayBusy(error: unknown): never {
  * follows once the answer is certain, as the end of a stretch of work once the
  * session is elsewhere. The work catches what goes wrong in it, since nobody
  * listens any more by then.
+ *
+ * `until` is taken before the first thing the answer waits for, and not here:
+ * the row of a session may be held by a change of the tenant that waits for a
+ * busy log itself, and the person would wait twice (opengewerk#1403).
  */
-export async function waitAtMost(work: Promise<void>, until: Date = longEnough()): Promise<void> {
+export async function waitAtMost(work: Promise<void>, until: Date): Promise<void> {
   let timer: NodeJS.Timeout | undefined
   const enough = new Promise<void>((resolve) => {
     // Not below nought, where the moment has gone by: Node warns of that.

@@ -26,7 +26,7 @@ import {
   supplierArticles,
 } from '../database/schema/index.js'
 import { articlesOnDevices } from '../database/device-scope.js'
-import type { ImportPlan } from './plan.js'
+import { type Holdings, type ImportPlan, ImportRefused } from './plan.js'
 
 /**
  * Writes a plan (#297), inside the transaction that names the import in
@@ -86,6 +86,91 @@ export function rowsOf(plan: ImportPlan): number {
     plan.listPrices.length +
     plan.purchasePrices.length +
     plan.sellingPrices.length
+  )
+}
+
+/**
+ * Holds the links a plan writes to until the takeover commits, and refuses it
+ * where one of them no longer has the number the files name (#1372). The plan
+ * knows them by that number and writes by their ids: a price for a number
+ * would otherwise go to a link that somebody gave another one after it was
+ * read, and take the place of the price of that day. The same where it became
+ * the main one or no longer is, which decides whether a selling price follows.
+ *
+ * The articles of the business that get this supplier as a new one are held
+ * as well, and first, as a route that deletes an article does: one deleted
+ * meanwhile would be left with a link that nothing removes any more.
+ */
+export async function holdLinks(
+  tx: TenantTransaction,
+  plan: ImportPlan,
+  holdings: Holdings,
+): Promise<void> {
+  const made = new Set(plan.articles.map((article) => article.id))
+  const joined = plan.links.filter((link) => !made.has(link.articleId))
+
+  if (joined.length > 0) {
+    const there = await tx.execute(sql`
+      select id from articles
+       where id = any(${sql.param(joined.map((link) => link.articleId))}::uuid[])
+         and deleted_at is null
+       order by id
+         for share`)
+    const left = new Set(there.rows.map((row) => row['id']))
+    const gone = joined.find((link) => !left.has(link.articleId))
+
+    if (gone) {
+      throw changedMeanwhile(gone.supplierNumber)
+    }
+  }
+
+  const links = new Set([
+    ...plan.removedLinks,
+    ...[...plan.discountGroups, ...plan.metals].map((row) => row.linkId),
+    ...[...plan.listPrices, ...plan.purchasePrices].map((price) => price.ownerId),
+  ])
+  const articlesPriced = new Set(plan.sellingPrices.map((price) => price.ownerId))
+  const touched = [...holdings.links.values()].filter(
+    (link) => links.has(link.id) || articlesPriced.has(link.articleId),
+  )
+
+  if (touched.length === 0) {
+    return
+  }
+
+  // Where a link goes, the trigger of 0099 may make another of its article the
+  // main one, so those are held as well: in one statement and in the order of
+  // `holdLinksOf`, or a route that holds them would wait for this and this for it.
+  const removed = new Set(plan.removedLinks)
+  const losing = touched.filter((link) => removed.has(link.id)).map((link) => link.articleId)
+
+  // Compared here and not in the statement: it waits for a change under way
+  // and then returns the row as changed, which a condition on the number would
+  // have passed over before it waited. The ids go as one parameter: a
+  // catalogue changes more links than a statement takes parameters.
+  const held = await tx.execute(sql`
+    select id, supplier_number, main from supplier_articles
+     where id = any(${sql.param(touched.map((link) => link.id))}::uuid[])
+        or article_id = any(${sql.param(losing)}::uuid[])
+     order by id
+       for share`)
+  const now = new Map(held.rows.map((row) => [row['id'], row]))
+  const changed = touched.find((link) => {
+    const row = now.get(link.id)
+
+    return row?.['supplier_number'] !== link.supplierNumber || row['main'] !== link.main
+  })
+
+  if (changed) {
+    throw changedMeanwhile(changed.supplierNumber)
+  }
+}
+
+function changedMeanwhile(supplierNumber: string): ImportRefused {
+  return new ImportRefused(
+    `Während der Übernahme hat jemand den Artikel mit der Nummer ${supplierNumber} bei ` +
+      'diesem Lieferanten geändert oder entfernt. Übernommen wurde nichts; wird der Import neu ' +
+      'eingelesen, gilt der neue Stand.',
   )
 }
 
