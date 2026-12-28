@@ -331,14 +331,16 @@ export async function finishRemovals(database: Database): Promise<void> {
  * session says which key that was (`endOtherSessions`). Ended after it, a
  * failure in between would leave them (opengewerk#1377). The session that
  * deletes it stays.
+ *
+ * The person waits until `until`, also where it has to look a second time.
  */
 export async function removePasskey(
   database: Database,
   userId: string,
   passkeyId: string,
   sessionId: string,
+  until = longEnough(),
 ): Promise<{ readonly id: string } | null> {
-  const until = longEnough()
   const removed = await database.forInstance(async (tx) => {
     // The account before what belongs to it, as a reset of the second factor
     // and the removal of an account take them.
@@ -414,12 +416,12 @@ export async function removePasskey(
     // same request sent twice. What that one left is looked at anew: a session
     // that signed in after it is not ended with those from before. The passkey
     // was there when this was asked, so it is confirmed as gone either way.
-    return (await removePasskey(database, userId, passkeyId, sessionId)) ?? { id: passkeyId }
+    return (await removePasskey(database, userId, passkeyId, sessionId, until)) ?? { id: passkeyId }
   }
 
   const left =
     found !== null &&
-    (await endSessionsFromBefore(database, userId, gone, sessionId, 'passkey.remove'))
+    (await endSessionsFromBefore(database, userId, gone, sessionId, 'passkey.remove', until))
 
   return left ? { id: passkeyId } : null
 }

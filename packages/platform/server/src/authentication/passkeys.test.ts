@@ -1241,6 +1241,96 @@ describe('the passkeys of an account', () => {
     20_000,
   )
 
+  /**
+   * One moment for all of it, also where the removal has to look again or finds
+   * only what is left of one before (CodeRabbit on #1420). Waited long enough
+   * already, so that a way that began to wait anew would show.
+   */
+  describe('wait no second time for a busy log', () => {
+    const gone = async (name: string) => {
+      await addPasskey(worker.email, name)
+      const userId = userIds.get(worker.email) ?? ''
+      const [passkey] = (await passkeyRows(userId)).filter((row) => row.name === name)
+      const id = passkey?.id ?? ''
+
+      await admin.query('delete from auth_passkeys where id = $1', [id])
+
+      return {
+        id,
+        userId,
+        remove: () => removePasskey(instance.database, userId, id, 'none', new Date()),
+      }
+    }
+
+    /** What the account has open in a tenant, and what is noted to be closed for it. */
+    const openOf = async (userId: string) => {
+      const { rows } = await admin.query<{ stretches: number; notes: number }>(
+        `select (select count(*)::int from tenant_sessions
+                  where user_id = $1 and ended_at is null) as stretches,
+                (select count(*)::int from auth_verifications
+                  where id like 'stretches-to-close:%' and value like '%' || $1 || '%') as notes`,
+        [userId],
+      )
+
+      return rows[0]
+    }
+
+    it('when the pass has told the tenants and only sessions are left', async () => {
+      const { id, userId, remove } = await gone('Nur noch Sitzungen')
+      const cookies = await signIn(worker.email)
+
+      await instance.chooseTenant(cookies, north.id)
+      await admin.query(
+        `update auth_sessions set created_at = now() - interval '1 hour' where user_id = $1`,
+        [userId],
+      )
+      expect(await aPass()).toEqual([])
+
+      await whileHeld(admin, 'update', 'tenant_sessions', async (release) => {
+        const asked = Date.now()
+
+        expect(await remove()).toEqual({ id })
+        expect(Date.now() - asked).toBeLessThan(3_000)
+        await http().get('/auth/passkeys').set('cookie', cookies).expect(401)
+        expect(await openOf(userId)).toEqual({ stretches: 1, notes: 1 })
+        await release()
+        await vi.waitFor(async () => {
+          expect(await openOf(userId)).toEqual({ stretches: 0, notes: 0 })
+        })
+      })
+    }, 20_000)
+
+    it('when another request came first and it looks again', async () => {
+      const { id, remove } = await gone('Noch einmal nachgesehen')
+
+      await whileHeld(admin, 'update', 'member_passkeys', async (release) => {
+        const reading = await admin.connect()
+
+        try {
+          await reading.query('begin; lock table member_passkeys in access exclusive mode')
+
+          const both = Promise.all([remove(), remove()])
+
+          await waitingForALock(admin, 2)
+
+          const asked = Date.now()
+
+          await reading.query('commit')
+          expect(await both).toEqual([{ id }, { id }])
+          expect(Date.now() - asked).toBeLessThan(3_000)
+        } finally {
+          // Before the table is cleared up, which would wait for the lock.
+          reading.release(true)
+        }
+
+        await release()
+        await vi.waitFor(async () => {
+          expect(await notesLeft()).toBe(0)
+        })
+      })
+    }, 20_000)
+  })
+
   /** The other sessions of the account, by a factor taken away or new recovery codes. */
   it.each([
     {
