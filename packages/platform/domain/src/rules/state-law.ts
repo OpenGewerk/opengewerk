@@ -173,6 +173,11 @@ export const stateLawInspectorLabels: Readonly<Record<StateLawInspector, string>
 export interface StateLawInspectedSystem {
   readonly kind: StateLawInstallationKind
   /**
+   * What it is called in place of its kind, where another entry of the state
+   * asks for the same kind in the same buildings: `stateLawSystemName`.
+   */
+  readonly name?: string
+  /**
    * The longest time between two recurring inspections. None where the law
    * asks for recurring inspections by a skilled person without naming a time.
    */
@@ -517,6 +522,34 @@ function wholeOrNull(value: number | null, message: string): void {
 }
 
 /**
+ * Refuses two entries of a state that ask for the same kind of installation
+ * in the same kind of building at the same time under one name: both duties
+ * at a site would read the same, and an inspection is soon recorded at the
+ * wrong one.
+ */
+function checkNamesApart(entries: readonly StateLawInspection[]): void {
+  entries.forEach((entry, index) => {
+    for (const other of entries.slice(index + 1)) {
+      const meet =
+        entry.state === other.state &&
+        entry.key !== other.key &&
+        (entry.validUntil === null || other.validFrom <= entry.validUntil) &&
+        (other.validUntil === null || entry.validFrom <= other.validUntil) &&
+        entry.buildingKinds.some((kind) => other.buildingKinds.includes(kind))
+
+      for (const { kind } of meet ? entry.systems : []) {
+        check(
+          !other.systems.some((system) => system.kind === kind) ||
+            stateLawSystemName(entries, entry.state, entry.key, kind) !==
+              stateLawSystemName(entries, other.state, other.key, kind),
+          `Prüfpflichten ${entry.key} und ${other.key} (${entry.state}): ${kind} heißt in beiden gleich.`,
+        )
+      }
+    }
+  })
+}
+
+/**
  * The law of the states as shipped, checked. A mistake in a package stops
  * whoever loads it at once, with the entry and what is wrong, instead of
  * answering a question with it later.
@@ -585,6 +618,11 @@ export function stateLawOf(files: {
         `Prüfpflicht ${entry.key} (${entry.state}): Die Frist von ${installation.kind} ist keine Zahl von Monaten, und ohne Frist prüfen nur Sachkundige.`,
       )
       check(
+        installation.name === undefined ||
+          (typeof installation.name === 'string' && installation.name.trim().length > 0),
+        `Prüfpflicht ${entry.key} (${entry.state}): Der Name von ${installation.kind} ist kein Text.`,
+      )
+      check(
         installation.recurringBySkilledPerson === undefined ||
           isBoolean(installation.recurringBySkilledPerson),
         `Prüfpflicht ${entry.key} (${entry.state}): recurringBySkilledPerson von ${installation.kind} ist weder true noch false.`,
@@ -596,6 +634,8 @@ export function stateLawOf(files: {
       `Prüfpflicht ${entry.key} (${entry.state}): Die Aufbewahrung ist keine Zahl von Jahren.`,
     )
   }
+
+  checkNamesApart(files.inspections.entries)
 
   for (const entry of files.smokeAlarms.entries) {
     checkEntry(entry, 'Rauchwarnmelder')
@@ -914,6 +954,25 @@ export const stateLawPackages = {
  * them; the tests check the shipped packages on every run either way.
  */
 export const shippedStateLaw: StateLaw = /* @__PURE__ */ stateLawOf(stateLawPackages)
+
+/**
+ * What an installation is called where a duty of an entry is shown: the name
+ * the entry gives it, or its kind. Read from any version of the entry, since
+ * a duty outlives the version it was taken over from.
+ */
+export function stateLawSystemName(
+  entries: readonly StateLawInspection[],
+  state: FederalState,
+  key: string,
+  kind: StateLawInstallationKind,
+): string {
+  const named = entries
+    .filter((entry) => entry.state === state && entry.key === key)
+    .flatMap((entry) => entry.systems)
+    .find((system) => system.kind === kind && system.name !== undefined)
+
+  return named?.name ?? stateLawInstallationKindLabels[kind]
+}
 
 /**
  * The entries in force in a state on a day.

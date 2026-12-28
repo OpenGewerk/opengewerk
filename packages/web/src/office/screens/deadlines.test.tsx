@@ -255,6 +255,7 @@ describe('the list "Fristen"', () => {
       intervalMonths: 36,
       inspector: 'certified_expert',
       recurringBySkilledPerson: false,
+      systemNote: 'nur mit automatischen Meldern',
       lastInspectedOn: '2023-09-29',
       dueOn: '2026-09-29',
     }
@@ -280,6 +281,7 @@ describe('the list "Fristen"', () => {
     })
 
     expect(within(dialog).getByText('Brandmeldezentrale, Technikraum')).toBeTruthy()
+    expect(within(dialog).getByText('nur mit automatischen Meldern')).toBeTruthy()
     expect(within(dialog).getByText('29.09.2023')).toBeTruthy()
     expect(
       within(dialog).getByRole<HTMLButtonElement>('button', { name: 'Eintragen' }).disabled,

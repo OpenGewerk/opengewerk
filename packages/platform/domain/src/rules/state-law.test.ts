@@ -12,6 +12,7 @@ import {
   stateLawPackages,
   type StateLawSmokeAlarms,
   type StateLawSolar,
+  stateLawSystemName,
 } from './state-law.js'
 
 /** The shipped packages with one list replaced, for a test that breaks one entry. */
@@ -192,8 +193,6 @@ describe('the law of the states that ships with the foundation (ADR 0018)', () =
   it.each([
     ['DE-HH', '2025-12-31', '§ 45 Abs. 6 HBauO', '2010-12-31'],
     ['DE-HH', '2026-01-01', '§ 48 Abs. 5 HBauO', null],
-    ['DE-MV', '2026-06-11', '§ 48 Abs. 4 LBauO M-V', null],
-    ['DE-MV', '2026-06-12', '§ 48 Abs. 4 LBauO M-V', null],
     ['DE-NW', '2023-12-31', '§ 47 Abs. 3 BauO NRW 2018', null],
     ['DE-NW', '2024-01-01', '§ 47 Abs. 2 BauO NRW 2018', null],
   ] as const)(
@@ -204,6 +203,62 @@ describe('the law of the states that ships with the foundation (ADR 0018)', () =
       ])
     },
   )
+
+  it('has the smoke alarms of Mecklenburg-Western Pomerania in the wording of the day', () => {
+    const [before] = inForce(shippedStateLaw.smokeAlarms, 'DE-MV', '2026-06-11')
+    const [after] = inForce(shippedStateLaw.smokeAlarms, 'DE-MV', '2026-06-12')
+
+    expect(before?.note).toMatch(/Flure, über die Rettungswege von Aufenthaltsräumen führen/)
+    expect(after?.note).toMatch(/Flure, die zu Aufenthaltsräumen führen/)
+  })
+
+  it('calls the two duties for risers in Bavaria by names of their own, others by their kind', () => {
+    const name = (state: FederalState, key: string) =>
+      stateLawSystemName(shippedStateLaw.inspections, state, key, 'manual_extinguishing')
+
+    expect(name('DE-BY', 'safety_installations')).toBe(
+      'Nichtselbsttätige Feuerlöschanlagen mit nassen Steigleitungen',
+    )
+    expect(name('DE-BY', 'dry_risers')).toBe(
+      'Nichtselbsttätige Feuerlöschanlagen mit trockenen Steigleitungen',
+    )
+    expect(name('DE-TH', 'technical_installations')).toBe('Nichtselbsttätige Feuerlöschanlagen')
+  })
+
+  it('refuses two entries that call the same installation of the same building alike', () => {
+    const [entry] = shippedStateLaw.inspections.filter((one) => one.key === 'dry_risers')
+    const [main] = shippedStateLaw.inspections.filter((one) => one.key === 'safety_installations')
+
+    if (entry === undefined || main === undefined) {
+      throw new Error('Bavaria has both entries')
+    }
+
+    const unnamed = (one: typeof entry) => ({
+      ...one,
+      systems: one.systems.map(({ name: _name, ...system }) => system),
+    })
+
+    expect(() => stateLawOf(withEntries('inspections', [unnamed(main), unnamed(entry)]))).toThrow(
+      /heißt in beiden gleich/,
+    )
+    // Other buildings, or a time after the first has ended, leave no mix-up.
+    expect(() =>
+      stateLawOf(
+        withEntries('inspections', [
+          { ...unnamed(main), buildingKinds: ['school'], thresholds: undefined },
+          { ...unnamed(entry), buildingKinds: ['retail'], thresholds: undefined },
+        ]),
+      ),
+    ).not.toThrow()
+    expect(() =>
+      stateLawOf(
+        withEntries('inspections', [
+          unnamed(main),
+          { ...unnamed(entry), validFrom: '2029-01-01', validUntil: null },
+        ]),
+      ),
+    ).not.toThrow()
+  })
 
   /** The states whose rule for a kind of installation says this of it, on the day of the test. */
   function statesSaying(kind: StateLawInstallationKind, said: RegExp): readonly FederalState[] {

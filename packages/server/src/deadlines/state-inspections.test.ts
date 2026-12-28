@@ -191,6 +191,23 @@ describe('an inspection of a state taken over at a site', () => {
     ])
   })
 
+  it('tells the two duties for risers in Bavaria apart (#1410)', async () => {
+    for (const key of ['safety_installations', 'dry_risers']) {
+      await admin.query(
+        `update site_state_duties
+            set state = 'DE-BY', rule_key = $2, system_kind = 'manual_extinguishing'
+          where id = $1`,
+        [await aDuty({}), key],
+      )
+    }
+    await runDeadlinesOf({ database }, north, early)
+
+    expect((await kept()).map((row) => row.sourceLabel).sort()).toEqual([
+      'Nichtselbsttätige Feuerlöschanlagen mit nassen Steigleitungen am Objekt Markt Lindenthal',
+      'Nichtselbsttätige Feuerlöschanlagen mit trockenen Steigleitungen am Objekt Markt Lindenthal',
+    ])
+  })
+
   it('moves with a new last inspection', async () => {
     const duty = await aDuty({})
 

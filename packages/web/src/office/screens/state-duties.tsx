@@ -19,7 +19,7 @@ import {
   stateDutySuggestions,
   type StateLawInspector,
   stateLawInspectorLabels,
-  stateLawInstallationKindLabels,
+  stateLawSystemName,
 } from '@opengewerk/domain/state-duty'
 import {
   Button,
@@ -212,7 +212,7 @@ export function StateDutiesPanel({
     )
   /** Its kind, and its installation where the site has more than one of the kind. */
   const dutyName = (duty: SiteStateDutyEntry) => {
-    const kind = stateLawInstallationKindLabels[duty.systemKind]
+    const kind = kindName(duty)
 
     return besides(duty).length > 1 && duty.installation !== null
       ? `${kind}, ${duty.installation}`
@@ -236,7 +236,7 @@ export function StateDutiesPanel({
 
     return (
       <IconButton
-        label={`${stateLawInstallationKindLabels[duty.systemKind]} für eine weitere Anlage übernehmen`}
+        label={`${kindName(duty)} für eine weitere Anlage übernehmen`}
         onClick={() => {
           setTaking({ suggestion, state: state?.state ?? null, buildingKind, beside })
         }}
@@ -247,7 +247,7 @@ export function StateDutiesPanel({
   }
 
   const row = (suggestion: StateDutySuggestion, index: number, last: boolean) => {
-    const label = stateLawInstallationKindLabels[suggestion.system.kind]
+    const label = suggestionName(suggestion)
     const extra = [
       suggestion.conditional ? `Ist die Anlage bauordnungsrechtlich gefordert?` : null,
       inspectors.length > 1 || suggestion.conditional
@@ -346,9 +346,7 @@ export function StateDutiesPanel({
               className="flex items-center gap-[10px] border-b border-row px-[14px] py-[9px] last:border-b-0"
             >
               <div className="flex min-w-0 grow flex-col gap-px">
-                <span className="font-medium">
-                  {stateLawInstallationKindLabels[duty.systemKind]}
-                </span>
+                <span className="font-medium">{kindName(duty)}</span>
                 {duty.installation === null ? null : (
                   <span className="text-[12px] text-ink-faint">{duty.installation}</span>
                 )}
@@ -393,9 +391,7 @@ export function StateDutiesPanel({
                 <tr key={duty.id}>
                   <Cell>
                     <div className="flex flex-col gap-px">
-                      <span className="font-medium">
-                        {stateLawInstallationKindLabels[duty.systemKind]}
-                      </span>
+                      <span className="font-medium">{kindName(duty)}</span>
                       {duty.installation === null ? null : (
                         <span className="text-[12px] text-ink-faint">{duty.installation}</span>
                       )}
@@ -440,7 +436,7 @@ export function StateDutiesPanel({
           </span>
           {thresholds.length > 0 ? (
             <span className="text-[13px] text-ink-faint">
-              {`Die Verordnung grenzt ein: ${thresholds.join('; ')}. Ob das auf das Objekt zutrifft, entscheidest du.`}
+              {`Die Verordnung sagt dazu: ${thresholds.join('; ')}. Ob das auf das Objekt zutrifft, entscheidest du.`}
             </span>
           ) : null}
         </div>
@@ -551,6 +547,16 @@ function inspectorText(inspector: StateLawInspector, skilled: boolean): string {
 }
 
 /** What the ordinance adds about the installation or its inspector (#1308), if anything. */
+/** What the installation of a duty taken over is called. */
+function kindName(duty: SiteStateDutyEntry) {
+  return stateLawSystemName(shippedStateLaw.inspections, duty.state, duty.ruleKey, duty.systemKind)
+}
+
+/** What the installation of a suggestion is called. */
+function suggestionName({ entry, system }: StateDutySuggestion) {
+  return stateLawSystemName(shippedStateLaw.inspections, entry.state, entry.key, system.kind)
+}
+
 function noteFact(note: string | null) {
   return note === null ? [] : [{ label: 'Hinweis', value: note }]
 }
@@ -655,7 +661,7 @@ function TakeOverDialog({
   // While a request runs, nothing else is sent; a failure frees it again.
   const [busy, setBusy] = useState(false)
   const interval = own ? typedMonths(months) : suggestion.system.intervalMonths
-  const label = stateLawInstallationKindLabels[suggestion.system.kind]
+  const label = suggestionName(suggestion)
 
   async function save(event: FormEvent) {
     event.preventDefault()
@@ -825,7 +831,7 @@ function ChangeDialog({
   // While a change or the removal runs, neither is sent again; a failure frees it.
   const [busy, setBusy] = useState(false)
   const interval = duty.intervalFromOrdinance ? duty.intervalMonths : typedMonths(months)
-  const label = stateLawInstallationKindLabels[duty.systemKind]
+  const label = kindName(duty)
   const options = installationOptions(installations)
   const known = options.some((option) => option.value === installation)
 
@@ -1062,11 +1068,7 @@ export function RecordInspectionDialog({
 
   return (
     <Dialog
-      title={
-        duty === undefined
-          ? 'Prüfung eintragen'
-          : `Prüfung eintragen: ${stateLawInstallationKindLabels[duty.systemKind]}`
-      }
+      title={duty === undefined ? 'Prüfung eintragen' : `Prüfung eintragen: ${kindName(duty)}`}
       onClose={onClose}
       width={600}
     >
@@ -1097,6 +1099,7 @@ export function RecordInspectionDialog({
                 label: 'Prüfen dürfen',
                 value: inspectorText(duty.inspector, duty.recurringBySkilledPerson),
               },
+              ...noteFact(duty.systemNote ?? null),
             ]}
           />
         )}

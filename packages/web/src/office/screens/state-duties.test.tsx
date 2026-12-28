@@ -462,6 +462,37 @@ describe('the inspections of the state at a site', () => {
     ])
   })
 
+  it('tells the two duties for risers in Bavaria apart, taken over and suggested (#1410)', async () => {
+    const riser = {
+      ...electrical,
+      state: 'DE-BY',
+      buildingKind: 'school',
+      systemKind: 'manual_extinguishing',
+      installationId: null,
+      installation: null,
+    }
+    const wet = 'Nichtselbsttätige Feuerlöschanlagen mit nassen Steigleitungen'
+    const dry = 'Nichtselbsttätige Feuerlöschanlagen mit trockenen Steigleitungen'
+
+    duties = [{ ...riser, id: 'd-wet', ruleKey: 'safety_installations' }]
+    await mount({ ...market, postalCode: '80331', buildingKind: 'school' })
+    const card = await dutiesCard()
+    const user = userEvent.setup()
+
+    expect(await within(card).findByRole('button', { name: `${wet} bearbeiten` })).toBeTruthy()
+
+    await user.click(
+      within(card).getByRole('button', { name: /weitere Anlagen der Verordnung anzeigen/ }),
+    )
+
+    const suggested = within(card).getByText(dry).closest('li')
+
+    await user.click(within(suggested as HTMLElement).getByRole('button', { name: 'Übernehmen' }))
+    expect(
+      await screen.findByRole('dialog', { name: `Prüfpflicht übernehmen: ${dry}` }),
+    ).toBeTruthy()
+  })
+
   it('sends a duty once while its answer is outstanding', async () => {
     holdPosts = true
     await mount()
