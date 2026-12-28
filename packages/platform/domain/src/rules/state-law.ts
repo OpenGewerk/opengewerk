@@ -525,7 +525,7 @@ function wholeOrNull(value: number | null, message: string): void {
  * Refuses two entries of a state that ask for the same kind of installation
  * in the same kind of building at the same time under one name: both duties
  * at a site would read the same, and an inspection is soon recorded at the
- * wrong one.
+ * wrong one. An entry for any building meets every other one.
  */
 function checkNamesApart(entries: readonly StateLawInspection[]): void {
   entries.forEach((entry, index) => {
@@ -535,7 +535,9 @@ function checkNamesApart(entries: readonly StateLawInspection[]): void {
         entry.key !== other.key &&
         (entry.validUntil === null || other.validFrom <= entry.validUntil) &&
         (other.validUntil === null || entry.validFrom <= other.validUntil) &&
-        entry.buildingKinds.some((kind) => other.buildingKinds.includes(kind))
+        (entry.buildingKinds.includes('any') ||
+          other.buildingKinds.includes('any') ||
+          entry.buildingKinds.some((kind) => other.buildingKinds.includes(kind)))
 
       for (const { kind } of meet ? entry.systems : []) {
         check(

@@ -241,6 +241,14 @@ describe('the law of the states that ships with the foundation (ADR 0018)', () =
     expect(() => stateLawOf(withEntries('inspections', [unnamed(main), unnamed(entry)]))).toThrow(
       /heißt in beiden gleich/,
     )
+    expect(() =>
+      stateLawOf(
+        withEntries('inspections', [
+          { ...unnamed(main), buildingKinds: ['any'], thresholds: undefined },
+          { ...unnamed(entry), buildingKinds: ['retail'], thresholds: undefined },
+        ]),
+      ),
+    ).toThrow(/heißt in beiden gleich/)
     // Other buildings, or a time after the first has ended, leave no mix-up.
     expect(() =>
       stateLawOf(

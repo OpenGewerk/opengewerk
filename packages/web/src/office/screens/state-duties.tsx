@@ -546,7 +546,6 @@ function inspectorText(inspector: StateLawInspector, skilled: boolean): string {
   return skilled && inspector !== 'skilled_person' ? `${who}; wiederkehrend auch Sachkundige` : who
 }
 
-/** What the ordinance adds about the installation or its inspector (#1308), if anything. */
 /** What the installation of a duty taken over is called. */
 function kindName(duty: SiteStateDutyEntry) {
   return stateLawSystemName(shippedStateLaw.inspections, duty.state, duty.ruleKey, duty.systemKind)
@@ -557,6 +556,7 @@ function suggestionName({ entry, system }: StateDutySuggestion) {
   return stateLawSystemName(shippedStateLaw.inspections, entry.state, entry.key, system.kind)
 }
 
+/** What the ordinance adds about the installation or its inspector (#1308), if anything. */
 function noteFact(note: string | null) {
   return note === null ? [] : [{ label: 'Hinweis', value: note }]
 }
