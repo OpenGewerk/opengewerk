@@ -19,6 +19,7 @@ import { useState } from 'react'
 
 import { useMay } from '../../app/queries.js'
 import {
+  keptAllTheSame,
   latestPeriod,
   overSeen,
   parameterHistory,
@@ -163,6 +164,7 @@ function KindSection({
     const from = proposedFrom(relevant, today() as IsoDate)
 
     let kept = false
+    let refused: unknown = null
 
     setWorking(true)
 
@@ -186,11 +188,18 @@ function KindSection({
       kept = true
       say(from, 'change')
     } catch (error) {
+      refused = error
       setTrouble(saidWhy(error, 'Der Zuschlag ließ sich nicht speichern.'))
     } finally {
       // Also where it failed: somebody else may have set it, and an answer that
       // was lost on its way does not say whether it was kept.
       await readAnew(queries, ['parameters'])
+
+      if (!kept && keptAllTheSame(queries, refused, settings)) {
+        kept = true
+        setTrouble(null)
+        say(from, 'change')
+      }
 
       // What applies now is what was typed. Refused, it stays, beside what applies.
       if (kept) {

@@ -27,6 +27,7 @@ import { type ReactNode, useState } from 'react'
 import { useMay } from '../../app/queries.js'
 import { useToday } from '../../app/today.js'
 import {
+  keptAllTheSame,
   latestPeriod,
   overSeen,
   parameterHistory,
@@ -537,22 +538,31 @@ function useReturnsOf(year: number, settings: readonly string[], enabled: boolea
  * A form of the section that saves, and says how it went. `onRead` is told
  * whether it was kept, once the form has the settings read anew after it.
  */
-function useSaving<Sent = void>(
+function useSaving<Sent extends SeenSetting | readonly SeenSetting[]>(
   work: (sent: Sent) => Promise<unknown>,
   onRead?: (kept: boolean) => void,
 ) {
   const queries = useQueryClient()
 
-  return useMutation({
+  const saving = useMutation({
     mutationFn: work,
     // Also where it was refused: somebody else changed what it goes by.
-    onSettled: (_answer, error) => {
+    onSettled: (_answer, error, sent) => {
       void readAnew(queries, ['parameters']).then(() => {
-        onRead?.(error === null)
+        const anyway = error !== null && keptAllTheSame(queries, error, [sent].flat())
+
+        // Kept, it does not say any more that it was not.
+        if (anyway) {
+          saving.reset()
+        }
+
+        onRead?.(error === null || anyway)
       })
       void queries.invalidateQueries({ queryKey: vatReturnsKey })
     },
   })
+
+  return saving
 }
 
 function Trouble({ error }: { readonly error: unknown }) {

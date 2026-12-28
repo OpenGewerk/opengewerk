@@ -810,6 +810,36 @@ describe('the VAT return in advance', () => {
     })
   })
 
+  it.each([
+    ['nothing of it where it was kept', 3, true],
+    ['so where it was not', null, false],
+    ['so where somebody else has entered another', 1, false],
+  ])('says after a lost answer %s (#1365)', async (_, stands, kept) => {
+    signedInAs('owner')
+    render(inQueries(<TaxScreen />))
+    await screen.findByRole('region', { name })
+
+    const section = within(region(name))
+    const person = userEvent.setup()
+    const chosen = () => section.getByLabelText<HTMLSelectElement>('Voranmeldung')
+    const from = section.getByLabelText<HTMLInputElement>('Gilt ab').value
+
+    await person.selectOptions(chosen(), '3')
+    serverSays('POST', '/settings/parameters', { message: 'Gerade nicht.' }, 503)
+    serverSays(
+      'GET',
+      '/settings/parameters',
+      stands === null ? [] : [period('vat_return.months', stands, from)],
+    )
+    await person.click(section.getByRole('button', { name: 'Zeitraum speichern' }))
+    await waitFor(() => {
+      expect(set()).toHaveLength(1)
+      expect(chosen().disabled).toBe(false)
+    })
+    expect(chosen().value).toBe('3')
+    expect(section.queryByRole('alert') === null).toBe(kept)
+  })
+
   it('enters the rhythm once, held until the settings are read anew (#1365)', async () => {
     signedInAs('owner')
     render(inQueries(<TaxScreen />))

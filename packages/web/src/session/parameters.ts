@@ -70,6 +70,28 @@ export async function readWhereChanged(queries: QueryClient, error: unknown): Pr
   }
 }
 
+/**
+ * Whether settings whose answer was lost were kept all the same: each of them stands
+ * by now, from the day it was sent with. Asked once they are read anew. Said to have
+ * failed, they would be saved again, and as that day is taken, from a later one.
+ */
+export function keptAllTheSame(
+  queries: QueryClient,
+  error: unknown,
+  sent: readonly SeenSetting[],
+): boolean {
+  const read = queries.getQueryData<readonly ParameterPeriod[]>(['parameters']) ?? []
+
+  return (
+    !isRefusedForGood(error) &&
+    sent.every(({ key, from, value }) => {
+      const now = latestPeriod(read.filter((period) => period.key === key))
+
+      return now?.validFrom === from && now.value === value
+    })
+  )
+}
+
 /** Every period of every setting, the newest first within each key. */
 export function parameterHistory(): Promise<readonly ParameterPeriod[]> {
   return request<readonly ParameterPeriod[]>(path)

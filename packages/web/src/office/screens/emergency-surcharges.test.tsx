@@ -50,8 +50,12 @@ async function sent() {
   ).settings
 }
 
+/** Whether the answer to a save gets lost on its way. */
+let lost: boolean
+
 beforeEach(() => {
   calls = []
+  lost = false
   answers = new Map()
   answers.set('/settings/parameters', [
     {
@@ -69,6 +73,10 @@ beforeEach(() => {
     const body = init?.body ? JSON.parse(String(init.body)) : null
 
     calls.push({ path, method, body })
+
+    if (method === 'POST' && lost) {
+      return Promise.resolve(new Response(null, { status: 503 }))
+    }
 
     const answer = method === 'POST' ? { id: 'x', ...(body as object) } : (answers.get(path) ?? {})
 
@@ -138,6 +146,44 @@ describe('the settings of the surcharges (#293)', () => {
 
     expect(await within(weekend).findByText('Gespeichert, gilt ab dem 23.12.2026.')).toBeTruthy()
     expect((await sent()).map(({ from }) => from)).toEqual(['2026-12-23', '2026-12-23'])
+  })
+
+  it.each([
+    ['as they were kept', '2026-12-22', 6_000, true],
+    ['not where they were not', '2026-01-01', 4_500, false],
+    // Theirs from the same day, or the same amount from another one.
+    ['not where somebody else has set another amount', '2026-12-22', 7_000, false],
+    ['not where it stands from another day', '2026-12-21', 6_000, false],
+  ])('are called saved after a lost answer, %s (#1365)', async (_, validFrom, cents, saved) => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-22T10:00:00Z') })
+    mount('owner')
+
+    const weekend = (await screen.findByRole('heading', { name: 'Wochenende' })).closest(
+      'section',
+    ) as HTMLElement
+    const amount = within(weekend).getByLabelText<HTMLInputElement>('Betrag in €')
+    const period = (key: string, value: number) => ({
+      id: key,
+      key: `emergency.weekend_${key}`,
+      validFrom,
+      validUntil: null,
+      value,
+      note: null,
+    })
+
+    await userEvent.type(amount, '60')
+    lost = true
+    answers.set('/settings/parameters', [period('flat_cents', cents), period('basis_points', 0)])
+    await userEvent.click(within(weekend).getByRole('button', { name: 'Speichern' }))
+    await vi.waitFor(() => {
+      expect(
+        calls.filter(({ method, path }) => method === 'GET' && path === '/settings/parameters'),
+      ).toHaveLength(2)
+      expect(amount.readOnly).toBe(false)
+    })
+    expect(within(weekend).queryByText('Gespeichert, gilt ab dem 22.12.2026.') !== null).toBe(saved)
+    expect(within(weekend).queryByRole('alert') === null).toBe(saved)
+    expect(amount.value).toBe(saved ? '60,00' : '60')
   })
 
   it.each([
