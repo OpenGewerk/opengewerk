@@ -527,6 +527,9 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Behoben
 
+- Im Stapeltest „Sicherung und Rückspielen“ ruht der Zeitplan der Sicherung, solange der Test seine eigene macht (#1433).
+  Warum: Kurz nach 02:30 Uhr hätte der Zeitplan eine zweite Sicherung hinterhergeschickt, und zurückgespielt wird immer
+  die neueste. Der Test wäre rot geworden, obwohl nichts fehlt.
 - Eine Akte bleibt stehen, wenn nach dem eingetragenen letzten Tag noch gearbeitet wurde (#1381). Hatte jemand
   versehentlich einen Tag eingetragen, der Jahre zurückliegt, war die Akte sofort zum Löschen fällig, und mit
   eingeschaltetem automatischen Löschen nahm der nächste Lauf sie mit. Jetzt halten sie Arbeitszeiten und Lohnzeilen aus
