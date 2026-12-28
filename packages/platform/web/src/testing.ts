@@ -12,6 +12,9 @@ export type { TokenUsage, TokenUsageOptions } from './styles/usage.js'
 // outbox.
 export { TestServer } from './sync/test-server.js'
 
+// Holds back one answer, for what a form does until it is there.
+export { holdAnswer } from './hold-answer.js'
+
 // A router around one screen, for a test that renders a screen and not a
 // whole entry.
 export { InRouter } from './in-router.js'

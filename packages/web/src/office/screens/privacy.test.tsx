@@ -1,6 +1,7 @@
 import type { RoleKey } from '@opengewerk/domain'
+import { holdAnswer, isLocked } from '@opengewerk/platform-web/testing'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
 import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -194,6 +195,12 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+/** Whether a button takes no click: held itself, or within a fieldset held. */
+const locked = (button: HTMLElement) =>
+  button.matches(':disabled') ||
+  button.getAttribute('aria-disabled') === 'true' ||
+  button.closest('fieldset[disabled]') !== null
+
 describe('what is due', () => {
   it('shows each lead with who it is and since when, all chosen to go', async () => {
     signedInAs('owner')
@@ -317,6 +324,69 @@ describe('deletions from before that are not finished (#1171)', () => {
     })
     // Done is no warning.
     expect((await screen.findByText('3 Mails geschwärzt.')).getAttribute('role')).toBeNull()
+  })
+
+  it('is held while what is left by now is on its way (#1365)', async () => {
+    signedInAs('owner')
+    overview(true, [], [], [], due, unfinished)
+    serverSays('POST', '/privacy/unfinished-erasures/confirmed', { emptied: 1, records: 0 })
+    render(inQueries(<PrivacyScreen />))
+
+    const user = userEvent.setup()
+    const blackOut = () => screen.getByRole('button', { name: 'Reste schwärzen' })
+
+    await user.click(await screen.findByRole('button', { name: 'Reste schwärzen' }))
+
+    const question = await screen.findByRole('alertdialog')
+    // Something else is left by the time it is read.
+    const read = holdAnswer('GET', '/privacy')
+
+    await user.click(within(question).getByRole('button', { name: 'Jetzt schwärzen' }))
+    expect(await screen.findByText('1 Mail geschwärzt.')).toBeTruthy()
+    await waitFor(() => {
+      expect(screen.queryByRole('alertdialog')).toBeNull()
+    })
+    expect(isLocked(blackOut())).toBe(true)
+    await user.click(blackOut())
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+    expect(calls.filter((call) => call.method === 'POST')).toHaveLength(1)
+    act(read)
+    await waitFor(() => {
+      expect(isLocked(blackOut())).toBe(false)
+    })
+  })
+
+  it('is held where nobody knows what is left by now, until that is read (#1365)', async () => {
+    signedInAs('owner')
+    overview(true, [], [], [], due, unfinished)
+    serverSays('POST', '/privacy/unfinished-erasures/confirmed', { emptied: 3, records: 0 })
+    render(inQueries(<PrivacyScreen />))
+
+    const user = userEvent.setup()
+    const blackOut = () => screen.queryByRole('button', { name: 'Reste schwärzen' })
+
+    await user.click(await screen.findByRole('button', { name: 'Reste schwärzen' }))
+    serverSays('GET', '/privacy', { message: 'Gerade nicht.' }, 503)
+    await user.click(
+      within(await screen.findByRole('alertdialog')).getByRole('button', {
+        name: 'Jetzt schwärzen',
+      }),
+    )
+    expect(await screen.findByText(/ließ sich nicht laden/)).toBeTruthy()
+    expect(blackOut()?.closest('fieldset[disabled]')).toBeTruthy()
+
+    if (blackOut()) {
+      await user.click(blackOut() as HTMLElement)
+    }
+
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+    overview(true, [], [], [], due, [])
+    await user.click(screen.getByRole('button', { name: 'Noch einmal laden' }))
+    await waitFor(() => {
+      expect(blackOut()).toBeNull()
+    })
+    expect(screen.getByText('3 Mails geschwärzt.')).toBeTruthy()
+    expect(calls.filter((call) => call.method === 'POST')).toHaveLength(1)
   })
 
   it('says what a deletion left in the change log, alone or beside its mails', async () => {
@@ -490,6 +560,62 @@ describe('deleting by itself', () => {
       expect(calls.some((call) => call.method === 'PUT')).toBe(true)
     })
     expect(calls.find((call) => call.method === 'PUT')?.path).toBe('/privacy/automations/prospect')
+  })
+
+  it('is open again once the overview is read, whatever else the page asked for', async () => {
+    signedInAs('owner')
+    overview(true)
+    serverSays('PUT', '/privacy/automations/prospect', [])
+    render(inQueries(<PrivacyScreen />))
+
+    const user = userEvent.setup()
+    const [button] = await screen.findAllByRole<HTMLButtonElement>('button', {
+      name: 'Einschalten',
+    })
+    const reads = (path: string) => calls.filter((call) => call.path === path).length
+
+    await waitFor(() => {
+      expect(reads('/privacy/documents')).toBe(1)
+    })
+    serverSays('GET', '/privacy/documents', { message: 'Gerade nicht.' }, 503)
+    await user.click(button as HTMLElement)
+    await waitFor(() => {
+      expect([reads('/privacy'), reads('/privacy/documents')]).toEqual([2, 2])
+      expect(screen.getAllByRole('button', { name: 'Einschalten' }).some(locked)).toBe(false)
+    })
+    await user.click(screen.getAllByRole('button', { name: 'Einschalten' })[0] as HTMLElement)
+    await waitFor(() => {
+      expect(calls.filter((call) => call.method === 'PUT')).toHaveLength(2)
+    })
+  })
+
+  it('stays where the overview could not be read anew, held until it is', async () => {
+    signedInAs('owner')
+    overview(true)
+    serverSays('PUT', '/privacy/automations/prospect', [])
+    render(inQueries(<PrivacyScreen />))
+
+    const user = userEvent.setup()
+    const switches = () => screen.getAllByRole('button', { name: 'Einschalten' })
+    const [button] = await screen.findAllByRole('button', { name: 'Einschalten' })
+
+    serverSays('GET', '/privacy', { message: 'Gerade nicht.' }, 503)
+    await user.click(button as HTMLElement)
+    expect((await screen.findByText(/ließ sich nicht laden/)).textContent).toContain(
+      'Ändern lässt es sich erst wieder',
+    )
+    expect(switches().every(locked)).toBe(true)
+    await user.click(switches()[0] as HTMLElement)
+    expect(calls.filter((call) => call.method === 'PUT')).toHaveLength(1)
+    overview(true)
+    await user.click(screen.getByRole('button', { name: 'Noch einmal laden' }))
+    await waitFor(() => {
+      expect(switches().some(locked)).toBe(false)
+    })
+    await user.click(switches()[0] as HTMLElement)
+    await waitFor(() => {
+      expect(calls.filter((call) => call.method === 'PUT')).toHaveLength(2)
+    })
   })
 
   it('offers to switch on only the kinds the person may see', async () => {

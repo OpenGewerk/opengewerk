@@ -344,6 +344,7 @@ describe('a signed report', () => {
         from: '2026-09-22',
         value: 1,
         note: null,
+        over: null,
       })
     })
   })
@@ -421,6 +422,7 @@ describe('a signed delivery note (#299)', () => {
         from: '2026-09-22',
         value: 1,
         note: null,
+        over: null,
       })
     })
   })
@@ -460,8 +462,20 @@ describe('the confirmations to a customer (#315)', () => {
 
     await waitFor(() => {
       expect(calls.filter((call) => call.method === 'POST').map((call) => call.body)).toEqual([
-        { key: 'appointment.mail_to_customer', from: '2026-09-22', value: 1, note: null },
-        { key: 'service_call.mail_on_receipt', from: '2026-09-22', value: 1, note: null },
+        {
+          key: 'appointment.mail_to_customer',
+          from: '2026-09-22',
+          value: 1,
+          note: null,
+          over: null,
+        },
+        {
+          key: 'service_call.mail_on_receipt',
+          from: '2026-09-22',
+          value: 1,
+          note: null,
+          over: null,
+        },
       ])
     })
   })
@@ -485,7 +499,7 @@ describe('the reminders to a customer (#316)', () => {
 
     await waitFor(() => {
       expect(calls.filter((call) => call.method === 'POST').map((call) => call.body)).toEqual([
-        { key: 'customer_reminder.mail', from: '2026-09-22', value: 1, note: null },
+        { key: 'customer_reminder.mail', from: '2026-09-22', value: 1, note: null, over: null },
       ])
     })
   })

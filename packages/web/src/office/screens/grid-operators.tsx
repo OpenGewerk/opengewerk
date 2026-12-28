@@ -8,16 +8,20 @@ import { Button, Confirm, Field, Panel, Status, TextArea } from '@opengewerk/pla
 import { date, today } from '@opengewerk/platform-web/format'
 import {
   Empty,
+  FromBefore,
+  UntilRead,
   ListCard,
   ListScreen,
+  missing,
   NoteBox,
   PageHead,
   RecordColumns,
   Screen,
 } from '@opengewerk/platform-web/office'
+import { useFollowingDraft } from '@opengewerk/platform-web/session'
 import type { ListColumn } from '@opengewerk/platform-web/office'
-import { RequestRefused, useSyncStatus } from '@opengewerk/platform-web/sync'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { isNotThere, RequestRefused, useSyncStatus } from '@opengewerk/platform-web/sync'
+import { useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query'
 import { Link, useNavigate, useParams } from '@tanstack/react-router'
 import { CalendarClock, Check, Trash2, UtilityPole } from 'lucide-react'
 import { useState } from 'react'
@@ -33,6 +37,7 @@ import {
   removeGridOperator,
   updateGridOperator,
 } from '../../session/grid-operators.js'
+import { changedSinceSaved, savedOver } from '../../session/saved-over.js'
 
 /** The lead of the deadline of an entry (`elektro.installer_registration`): from then on the list says it runs out soon. */
 const soonDays = 90
@@ -274,30 +279,33 @@ export function GridOperatorScreen() {
     retry: false,
   })
 
-  if (!online) {
-    return (
+  // Without a connection what was read stays, and with it what is typed.
+  if (one.data === undefined || missing(one)) {
+    return !online ? (
       <Frame title="Netzbetreiber">
         Die Netzbetreiber liegen auf dem Server, dafür braucht es Verbindung.
       </Frame>
+    ) : !one.isError ? null : isNotThere(one.error) ? (
+      <Frame title="Nicht gefunden">Diesen Netzbetreiber gibt es nicht mehr.</Frame>
+    ) : (
+      <Frame title="Nicht geladen">Der Netzbetreiber ließ sich nicht laden.</Frame>
     )
   }
 
-  if (one.isError) {
-    return <Frame title="Nicht gefunden">Diesen Netzbetreiber gibt es nicht mehr.</Frame>
-  }
-
-  if (!one.data) {
-    return null
-  }
-
-  return <GridOperatorForm key={one.data.id} entry={one.data} named={one.data.named} />
+  return <GridOperatorForm key={one.data.id} entry={one.data} named={one.data.named} asked={one} />
 }
 
 function GridOperatorForm({
   entry,
   named = [],
+  asked,
 }: {
   readonly entry: GridOperatorEntry | undefined
+  /**
+   * What it was read with. Held where that failed anew: a save sends every
+   * field, and would take back what somebody else has changed since.
+   */
+  readonly asked?: UseQueryResult
   readonly named?: readonly {
     readonly id: string
     readonly designation: string
@@ -310,12 +318,13 @@ function GridOperatorForm({
   const { online } = useSyncStatus()
   const navigate = useNavigate()
   const queries = useQueryClient()
-  const [draft, setDraft] = useState<Draft>(() => draftOf(entry))
-  const [problems, setProblems] = useState<Readonly<Record<string, string>>>({})
   const [working, setWorking] = useState(false)
+  const [draft, setDraft, kept] = useFollowingDraft(draftOf(entry), working)
+  const [problems, setProblems] = useState<Readonly<Record<string, string>>>({})
   const [trouble, setTrouble] = useState<string | null>(null)
   const [asking, setAsking] = useState(false)
   const editing = entry !== undefined
+  const held = asked?.isError === true
   const state = entry ? registrationState(entry, today()) : 'none'
 
   const set = (field: keyof Draft) => (value: string) => {
@@ -342,8 +351,25 @@ function GridOperatorForm({
         ? await updateGridOperator(entry.id, values)
         : await createGridOperator(values)
 
-      await queries.invalidateQueries({ queryKey: ['grid-operators'] })
-      await queries.invalidateQueries({ queryKey: ['grid-operator', saved.id] })
+      // As it was kept, but for what somebody typed on meanwhile. Into the record
+      // as well: read during the save, it may still say what stood there before.
+      queries.setQueryData<GridOperatorEntry>(['grid-operator', saved.id], (stood) =>
+        savedOver(stood, saved),
+      )
+      const nowRead = kept(draft, draftOf(saved))
+      const stands = queries.getQueryData<GridOperatorEntry>(['grid-operator', saved.id])
+
+      // The answer did not go into the record, so the form has to be told to go
+      // through that, also where it says what stood there before the save.
+      if (stands !== undefined && changedSinceSaved(stands, saved)) {
+        nowRead()
+      }
+
+      // Both at once: a reading still on its way from before the save ends here.
+      await Promise.all([
+        queries.invalidateQueries({ queryKey: ['grid-operator', saved.id] }),
+        queries.invalidateQueries({ queryKey: ['grid-operators'] }),
+      ])
 
       if (!editing) {
         await navigate({ to: `/netzbetreiber/${saved.id}` })
@@ -463,14 +489,19 @@ function GridOperatorForm({
                 <>
                   <Button
                     icon={Trash2}
-                    disabled={working || !online}
+                    disabled={working || !online || held}
                     onClick={() => {
                       setAsking(true)
                     }}
                   >
                     Entfernen
                   </Button>
-                  <Button type="submit" tone="primary" icon={Check} disabled={working || !online}>
+                  <Button
+                    type="submit"
+                    tone="primary"
+                    icon={Check}
+                    disabled={working || !online || held}
+                  >
                     {working ? 'Wird gespeichert' : 'Speichern'}
                   </Button>
                 </>
@@ -492,6 +523,7 @@ function GridOperatorForm({
             ) : null
           }
         />
+        {asked ? <FromBefore asked={asked} locked={writes} /> : null}
 
         {trouble ? (
           <p role="alert" className="text-[13px] font-semibold text-conflict">
@@ -501,7 +533,7 @@ function GridOperatorForm({
 
         {editing ? (
           <RecordColumns
-            main={form}
+            main={<UntilRead asked={{ isError: held }}>{form}</UntilRead>}
             side={
               <Panel title="Anlagen mit diesem Netzbetreiber">
                 <div className="flex flex-col gap-2.5">
@@ -547,21 +579,25 @@ function GridOperatorForm({
         )}
       </form>
 
-      <Confirm
-        open={asking}
-        title={`„${entry?.name ?? ''}“ entfernen?`}
-        confirm="Entfernen"
-        tone="danger"
-        onConfirm={() => {
-          void remove()
-        }}
-        onCancel={() => {
-          setAsking(false)
-        }}
-      >
-        Mit ihm geht die Frist seiner Eintragung im Installateurverzeichnis. Eine Anlage, die ihn
-        nennt, hält ihn fest.
-      </Confirm>
+      {asking ? (
+        <UntilRead asked={{ isError: held }}>
+          <Confirm
+            open
+            title={`„${entry?.name ?? ''}“ entfernen?`}
+            confirm="Entfernen"
+            tone="danger"
+            onConfirm={() => {
+              void remove()
+            }}
+            onCancel={() => {
+              setAsking(false)
+            }}
+          >
+            Mit ihm geht die Frist seiner Eintragung im Installateurverzeichnis. Eine Anlage, die
+            ihn nennt, hält ihn fest.
+          </Confirm>
+        </UntilRead>
+      ) : null}
     </Screen>
   )
 }

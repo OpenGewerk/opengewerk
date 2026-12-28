@@ -29,17 +29,16 @@ const columns = {
 const missing =
   'The settings of the instance are missing; the migration that creates the table writes them.'
 
-async function textsOf(
-  database: Database,
-  asUser?: string,
-): Promise<{ readonly imprint: string | null; readonly privacy: string | null }> {
-  const [row] = await database.forInstance(
-    (tx) =>
-      tx
-        .select({ imprint: instanceSettings.imprint, privacy: instanceSettings.privacyNotice })
-        .from(instanceSettings)
-        .where(eq(instanceSettings.id, 1)),
-    asUser,
+/**
+ * The texts for anybody: the text, or null where none is kept. Nothing else
+ * of the instance comes with them, neither who keeps them nor when.
+ */
+export async function readLegalTexts(database: Database): Promise<LegalTexts> {
+  const [row] = await database.forInstance((tx) =>
+    tx
+      .select({ imprint: instanceSettings.imprint, privacy: instanceSettings.privacyNotice })
+      .from(instanceSettings)
+      .where(eq(instanceSettings.id, 1)),
   )
 
   if (!row) {
@@ -50,28 +49,41 @@ async function textsOf(
 }
 
 /**
- * The texts for anybody: the text, or null where none is kept. Nothing else
- * of the instance comes with them, neither who keeps them nor when.
+ * The texts for their screen: each with when it was last changed and by whom, out
+ * of the log. Read in one statement, so that a change in between does not put its
+ * moment beside the words from before it.
  */
-export function readLegalTexts(database: Database): Promise<LegalTexts> {
-  return textsOf(database)
-}
-
-/** The texts for their screen: each with when it was last changed and by whom, out of the log. */
 export async function readInstanceLegalTexts(
   database: Database,
   asUser: string,
 ): Promise<InstanceLegalTextsView> {
-  const texts = await textsOf(database, asUser)
   const last = await database.forInstance(async (tx) => {
     const found = await tx.execute(sql`
-      select distinct on (field) field, changed_at, user_id
-        from instance_changes
-       where table_name = 'instance_settings' and field in (${columns.imprint}, ${columns.privacy})
-       order by field, id desc`)
+      select settings.imprint, settings.privacy_notice, change.field, change.changed_at, change.user_id
+        from instance_settings settings
+        left join (
+          select distinct on (field) field, changed_at, user_id
+            from instance_changes
+           where table_name = 'instance_settings'
+             and field in (${columns.imprint}, ${columns.privacy})
+           order by field, id desc
+        ) change on true
+       where settings.id = 1`)
 
-    return found.rows as { field: string; changed_at: string; user_id: string | null }[]
+    return found.rows as {
+      imprint: string | null
+      privacy_notice: string | null
+      field: string | null
+      changed_at: string
+      user_id: string | null
+    }[]
   }, asUser)
+  const [texts] = last
+
+  if (!texts) {
+    throw new Error(missing)
+  }
+
   const people = last.flatMap((change) => (change.user_id ? [change.user_id] : []))
   const accounts = await accountsOf(database, people, asUser)
 
@@ -80,7 +92,7 @@ export async function readInstanceLegalTexts(
     const person = change?.user_id ? accounts.get(change.user_id) : undefined
 
     return {
-      text: texts[kind],
+      text: texts[columns[kind]],
       changedAt: change ? new Date(change.changed_at).toISOString() : null,
       changedBy: person?.name ?? null,
     }

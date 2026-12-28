@@ -153,7 +153,9 @@ export class OnCallController {
       throw new BadRequestException('Der erste Tag liegt höchstens ein Jahr vor oder nach heute.')
     }
 
-    return this.database.forTenant(identity, (tx) => emergencyTariffsFrom(tx, from ?? today))
+    // From one moment: the amount and the percentage are changed together, and
+    // named to a caller from two states they would be a tariff there never was.
+    return this.database.readingTenant(identity, (tx) => emergencyTariffsFrom(tx, from ?? today))
   }
 
   /**

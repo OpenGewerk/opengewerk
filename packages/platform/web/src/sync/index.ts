@@ -72,6 +72,7 @@ export {
   httpTransport,
   isForbidden,
   isOtherAccount,
+  isNotThere,
   isRefusedForGood,
   isUnauthenticated,
   refusalOf,
