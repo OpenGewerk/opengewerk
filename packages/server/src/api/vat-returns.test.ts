@@ -557,6 +557,57 @@ describe('the fields of a VAT return', () => {
     expect(await fields(of, '2026-04')).toEqual({ 89: 200, 61: 3_800, 83: 0 })
   })
 
+  it('keep a service too small for a tax with its invoice, beside goods booked apart (#1349)', async () => {
+    const of = await business('Elektro Cent GmbH')
+    const bill = await billsOf(of)
+
+    // A cent short of the euro the form asks for, all of it in March.
+    await bill('EU-1', {
+      suppliedOn: '2026-03-20',
+      issuedOn: '2026-03-20',
+      receivedOn: '2026-03-20',
+      positions: [bought('3123', 'eu_service', 9_999)],
+    })
+    expect(await fields(of, '2026-03')).toEqual({ 46: 99, 47: 1_900, 67: 1_900, 83: 0 })
+    await bill('EU-2', {
+      suppliedOn: '2026-01-15',
+      issuedOn: '2026-02-10',
+      receivedOn: '2026-03-02',
+      positions: [bought('3123', 'eu_service', 1), bought('3425', 'eu_standard', 20_000)],
+    })
+    expect(await fields(of, '2026-02')).toEqual({ 89: 200, 61: 3_800, 83: 0 })
+    expect(await fields(of, '2026-03')).toEqual({ 46: 100, 47: 1_900, 67: 1_900, 83: 0 })
+  })
+
+  it('leave goods without a tax in the month whose closing waited for them (#1349)', async () => {
+    const of = await business('Elektro Abschluss GmbH')
+    const bill = await billsOf(of)
+    const closing = await admin.connect()
+
+    try {
+      // Begun before the approval, and closed after it.
+      await closing.query('begin')
+      await closing.query('select now()')
+      await bill('PV-1', {
+        suppliedOn: '2026-01-10',
+        issuedOn: '2026-01-15',
+        receivedOn: '2026-03-02',
+        positions: [bought('3100', 'eu_zero', 50_000)],
+      })
+      await closing.query(
+        'insert into journal_periods (tenant_id, year, month) values ($1, 2026, 1)',
+        [of.id],
+      )
+      await closing.query('commit')
+    } finally {
+      await closing.query('rollback')
+      closing.release()
+    }
+
+    expect(await fields(of, '2026-01')).toEqual({ 90: 500, 83: 0 })
+    expect(await fields(of, '2026-02')).toEqual({ 83: 0 })
+  })
+
   it('refuse goods without a tax where their month is closed just then, for no booking does (#1349)', async () => {
     const of = await business('Elektro Gleichzeitig GmbH')
     const bill = await billsOf(of)
