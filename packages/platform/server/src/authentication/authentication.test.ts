@@ -1907,6 +1907,103 @@ describe('a session that ran out', () => {
     expect(rows).toEqual([{ ended: true }])
   })
 
+  /**
+   * What took the session out closes what it finds, which is nothing yet. Its
+   * note has to wait for the stretch (CodeRabbit on #1420).
+   */
+  it('closes the stretch it carries over as what took the session out meanwhile noted it (#1403)', async () => {
+    const template = await atWork(member.email)
+    const userId = userIds.get(member.email) ?? ''
+    const copy = newId<'session'>()
+    const noteOf = async () => {
+      const { rows } = await admin.query<{ at: string }>(
+        `select value::jsonb ->> 'at' as at from auth_verifications
+          where id like 'stretches-to-close:%' and value like $1`,
+        [`%${copy}%`],
+      )
+
+      return rows
+    }
+
+    await sweepSignIns(instance.database)
+    await admin.query(
+      `insert into auth_sessions (id, token, user_id, expires_at, credential_generation, active_tenant_id)
+       select $1, $2, user_id, now() + interval '1 hour', credential_generation, active_tenant_id
+         from auth_sessions where id = $3`,
+      [copy, `token-${copy}`, template.id],
+    )
+
+    // By the clock of the database, however far that of the server is ahead.
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 11 * 60 * 1000 })
+
+    try {
+      await endOtherSessions(instance.database, userId, template.id, 'password.change')
+    } finally {
+      vi.useRealTimers()
+    }
+
+    // Nor does the pass take it away, should it come by right now.
+    await sweepSignIns(instance.database)
+
+    const noted = await noteOf()
+
+    expect(noted).toHaveLength(1)
+
+    await carryStretch(
+      instance.database,
+      { id: copy, userId, activeTenantId: north.id } as { id: string; userId: string },
+      true,
+    )
+
+    const { rows } = await admin.query(
+      `select a.reason, a.user_id as by,
+              t.ended_at = greatest(t.started_at, $2::timestamptz) as "asNoted"
+         from tenant_sessions t
+         join audit_entries a
+           on a.table_name = 'tenant_sessions' and a.record_id = t.id and a.field = 'ended_at'
+        where t.session_id = $1`,
+      [copy, noted[0]?.at],
+    )
+
+    expect(rows).toEqual([{ reason: 'password.change', by: userId, asNoted: true }])
+    expect(await noteOf()).toEqual([])
+  })
+
+  it('takes the note of a session away that never opened a stretch, once it cannot any more (#1403)', async () => {
+    const userId = userIds.get(member.email) ?? ''
+    const left = async () => {
+      const { rows } = await admin.query<{ id: string }>(
+        `select id from auth_verifications where id like 'stretches-to-close:nie-%' order by id`,
+      )
+
+      return rows.map(({ id }) => id)
+    }
+
+    for (const [key, minutes] of [
+      ['stretches-to-close:nie-eben', 1],
+      ['stretches-to-close:nie-vorhin', 15],
+    ] as const) {
+      const at = new Date(Date.now() - minutes * 60 * 1000)
+
+      await admin.query(
+        `insert into auth_verifications (id, identifier, value, expires_at)
+         values ($1, $1, $2, now() + interval '1 year')`,
+        [
+          key,
+          JSON.stringify({
+            sessions: [{ id: newId<'session'>(), userId, tenantId: north.id }],
+            at: at.toISOString(),
+            reason: 'session.end',
+          }),
+        ],
+      )
+    }
+
+    await sweepSignIns(instance.database)
+    expect(await left()).toEqual(['stretches-to-close:nie-eben'])
+    await admin.query("delete from auth_verifications where id = 'stretches-to-close:nie-eben'")
+  })
+
   it('never ends a stretch before it began', async () => {
     const working = await atWork(member.email)
 
@@ -3747,12 +3844,13 @@ describe('work that cannot be closed when its session ends', () => {
   // A statement waits for a log that is held for minutes, and there is a note
   // for each account.
   it.each([
-    ['once, where its log is held', '57014', 1],
-    ['for each of them, where it refuses at once', '23514', 2],
+    ['once, where its log is held', '57014', 'session.end', 1],
+    ['once, where not even its stretches can be read', '57014', undefined, 1],
+    ['for each of them, where it refuses at once', '23514', 'session.end', 2],
   ])(
     'asks a tenant with two notes %s, and goes on with the others (#1403)',
-    async (_, code, times) => {
-      const name = `merken-belegt-${code}`
+    async (_, code, refused, times) => {
+      const name = `merken-belegt-${code}-${refused === undefined ? 'lesen' : 'schreiben'}`
       const here = [`${name}-eins@example.de`, `${name}-zwei@example.de`]
       const elsewhere = `${name}-dort@example.de`
       const signedOut: string[] = []
@@ -3789,11 +3887,11 @@ describe('work that cannot be closed when its session ends', () => {
 
       await whileClosingFails(
         ({ reason, tenantId }) => {
-          const northCloses = reason === 'session.end' && tenantId === north.id
+          const fails = reason === refused && tenantId === north.id
 
-          asked += northCloses ? 1 : 0
+          asked += fails ? 1 : 0
 
-          return northCloses
+          return fails
         },
         () => expect(finishClosings(instance.database)).rejects.toThrow(),
         Object.assign(new Error('not closed'), { code }),
@@ -4282,6 +4380,54 @@ describe('an access past its last day', () => {
       expect(await reasonOfEnd(working.id)).toBe('membership.end')
     })
   }
+
+  it('leaves to the pass when the work in a tenant next door ended, when the data of the access are removed (#1403)', async () => {
+    const email = 'merken-daten-nebenan@example.de'
+    const userId = await joined(email, [north.id, south.id])
+    const working = await atWork(email, north.id)
+
+    await begunDaysAgo(working.id)
+    await lastDayAgo(north.id, userId, 1)
+    await lastDayAgo(south.id, userId, 1)
+
+    // Ran out before its last day there, which only the row of the session says.
+    const { rows: ran } = await admin.query<{ at: Date }>(
+      `update auth_sessions
+          set expires_at = date_trunc('milliseconds', now() - interval '3 days')
+        where id = $1 returning expires_at as at`,
+      [working.id],
+    )
+
+    const said = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+
+    try {
+      await whileRefusing(
+        admin,
+        'update',
+        'tenant_sessions',
+        async () => {
+          expect(
+            await removeAccountData(
+              probeAccess,
+              instance.database,
+              { tenantId: south.id, userId: userIds.get(member.email) ?? '' },
+              userId,
+            ),
+          ).toEqual({ account: true })
+        },
+        north.id,
+      )
+    } finally {
+      said.mockRestore()
+    }
+
+    expect((await endsIn(working.id, north.id)).map((end) => end.at)).toEqual([null])
+
+    await sweepSignIns(instance.database)
+
+    expect((await endOfWork(working.id))?.getTime()).toBe(ran[0]?.at.getTime())
+    expect(await reasonOfEnd(working.id)).toBe('session.expire')
+  })
 
   it('ends a session that ran out before a last day moved on meanwhile when it ran out, when the office blocks the access', async () => {
     const email = 'letzter-tag-verschoben-sperre@example.de'
