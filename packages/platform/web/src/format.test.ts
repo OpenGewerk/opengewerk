@@ -33,6 +33,9 @@ describe('a typed amount', () => {
     expect(parseEuros('2.5')).toBe(250)
     expect(parseQuantity('2.5')).toBe(2500)
     expect(parseQuantity('1.234')).toBe(1_234_000)
+    // No thousand begins with a zero.
+    expect(parseQuantity('0.250')).toBe(250)
+    expect(parseQuantity('-.250')).toBe(-250)
   })
 
   it('ignores spaces, a no-break space and a euro sign', () => {

@@ -154,6 +154,8 @@ describe('the figures of a metal', () => {
     expect(gramsFrom('9,6')).toEqual({ grams: 9_600 })
     expect(gramsFrom(' 43.2 ')).toEqual({ grams: 43_200 })
     expect(gramsFrom('0,096')).toEqual({ grams: 96 })
+    // A thousand begins with no zero: this is a comma typed as a dot.
+    expect(gramsFrom('0.096')).toEqual({ grams: 96 })
     expect(gramsFrom('120')).toEqual({ grams: 120_000 })
     expect(gramsFrom('0,0192')).toHaveProperty('problem')
     expect(gramsFrom('-1')).toHaveProperty('problem')

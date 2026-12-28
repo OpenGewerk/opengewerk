@@ -439,6 +439,8 @@ describe('a maintenance contract out of a quote (#294)', () => {
       await other.query('commit')
       expect((await notice).body).toMatchObject({ endsOn: addDays(addMonths(today, 12), -1) })
     } finally {
+      // Nothing to take back once it is through; a lock left behind would hold up the rest.
+      await other.query('rollback').catch(() => undefined)
       other.release()
     }
   })

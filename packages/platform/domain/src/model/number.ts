@@ -10,7 +10,8 @@ export const largestStored = 2_147_483_647
  * separator: "1.234,5" is one thousand two hundred and thirty-four and a
  * half. Without a comma a single dot is read as a decimal point unless
  * exactly three digits follow it, because "2.5" is a slip on an English
- * keyboard and "1.234" is how a thousand is written here.
+ * keyboard and "1.234" is how a thousand is written here. "0.096" is that
+ * slip as well: no thousand begins with a zero.
  *
  * Not `parseFloat`. It stops at the first character it does not know and
  * reads "1.234,56" as 1.234, which on an invoice is a price off by a factor
@@ -31,7 +32,7 @@ export function scaledNumber(input: string, places: number): number | null {
 
   const normal = digits.includes(',')
     ? digits.replaceAll('.', '').replace(',', '.')
-    : dots === 1 && !/\.\d{3}$/.test(digits)
+    : dots === 1 && (/^0*\./.test(digits) || !/\.\d{3}$/.test(digits))
       ? digits
       : digits.replaceAll('.', '')
 

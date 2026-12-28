@@ -1,7 +1,7 @@
 import { numberFromPattern, patternProblem } from '@opengewerk/platform-domain'
 import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import clsx from 'clsx'
-import { type InputHTMLAttributes, type ReactNode, useId, useRef } from 'react'
+import { type InputHTMLAttributes, type ReactNode, useId, useRef, useState } from 'react'
 
 import { useBand } from '../components/band.js'
 import { Button } from '../components/button.js'
@@ -95,11 +95,15 @@ interface Said {
 export function NumberRangesScreen<Key extends string>({ rights, words }: NumberRangesProps<Key>) {
   const loaded = useQuery({ queryKey: rangesKey, queryFn: () => numberRanges<Key>() })
   const mayWrite = useRight(rights.write)
-  // Of what is read by now: once another number is handed out, or somebody else
-  // has changed one, the sentence that names the next number is not true any more.
-  const [said, say, settled] = useSaidOf<Said>(JSON.stringify(loaded.data))
-  // Which row spoke last: another one that is done meanwhile takes nothing of it back.
+  // Which row spoke last: another one that is done or read meanwhile takes nothing of
+  // it back. As well at hand for an answer that comes later than it was drawn.
+  const [spoke, setSpoke] = useState<Key | null>(null)
   const speaker = useRef<Key | null>(null)
+  // Of what is read of that row by now: once another number of it is handed out, or
+  // somebody else has changed it, the sentence that names the next is not true any more.
+  const [said, say, settled] = useSaidOf<Said>(
+    JSON.stringify(loaded.data?.find(({ key }) => key === spoke) ?? null),
+  )
 
   return (
     <SettingsPage active="nummernkreise" title="Nummernkreise" sub={words.sub}>
@@ -115,6 +119,7 @@ export function NumberRangesScreen<Key extends string>({ rights, words }: Number
             onSaid={(by, now, of) => {
               if (now !== null) {
                 speaker.current = by
+                setSpoke(by)
               }
 
               say(now, of)

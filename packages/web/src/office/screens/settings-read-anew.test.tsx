@@ -1812,46 +1812,71 @@ describe.each([
 })
 
 /** One sentence for the whole table, and each row is done on its own (#1417). */
-it('keeps the word of a number range while another one that was saved before it is done', async () => {
-  const quotes = {
-    ...invoices,
-    key: 'quote',
-    pattern: 'AN-{year}-{number:4}',
-    nextValue: 1,
-    next: 'AN-2026-0001',
-  }
-  const saved = {
-    invoice: { ...invoices, nextValue: 20, next: 'RE-2026-0020' },
-    quote: { ...quotes, nextValue: 5, next: 'AN-2026-0005' },
-  }
+it.each([
+  { name: 'saved', status: 200, says: /^Gespeichert.*AN-2026-0005/ },
+  { name: 'refused', status: 422, says: 'So nicht.' },
+])(
+  'keeps the word of a number range that was $name while another one is still read',
+  async (second) => {
+    const quotes = {
+      ...invoices,
+      key: 'quote',
+      pattern: 'AN-{year}-{number:4}',
+      nextValue: 1,
+      next: 'AN-2026-0001',
+    }
+    const saved = {
+      invoice: { ...invoices, nextValue: 20, next: 'RE-2026-0020' },
+      quote: { ...quotes, nextValue: 5, next: 'AN-2026-0005' },
+    }
+    const done = second.status === 200
 
-  says('GET', '/settings/number-ranges', [invoices, quotes])
-  says('PUT', '/settings/number-ranges/invoice', saved.invoice)
-  says('PUT', '/settings/number-ranges/quote', saved.quote)
+    says('GET', '/settings/number-ranges', [invoices, quotes])
+    says('PUT', '/settings/number-ranges/invoice', saved.invoice)
+    says(
+      'PUT',
+      '/settings/number-ranges/quote',
+      done ? saved.quote : { message: 'So nicht.' },
+      second.status,
+    )
 
-  const person = open(NumberRangesScreen)
+    const person = open(NumberRangesScreen)
 
-  await types(person, 'Nächste Nummer der Rechnungen', '20')
-  await types(person, 'Nächste Nummer der Angebote', '5')
-  holding = (asked) => asked === '/settings/number-ranges'
-  await presses(person, null, 'Rechnungen speichern')
-  await screen.findByText(/^Gespeichert.*RE-2026-0020/)
-  await presses(person, null, 'Angebote speichern')
-  await screen.findByText(/^Gespeichert.*AN-2026-0005/)
-  // An invoice was issued meanwhile: what the first row said is not true any more.
-  says('GET', '/settings/number-ranges', [
-    { ...saved.invoice, nextValue: 21, next: 'RE-2026-0021' },
-    saved.quote,
-  ])
-  holding = null
-  letGo.forEach((go) => {
-    go()
-  })
-  await waitFor(() => {
-    expect([written(), queries.isFetching(), queries.isMutating()]).toEqual([2, 0, 0])
-  })
-  expect(screen.getByText(/^Gespeichert.*AN-2026-0005/)).toBeTruthy()
-})
+    await types(person, 'Nächste Nummer der Rechnungen', '20')
+    await types(person, 'Nächste Nummer der Angebote', '5')
+    holding = (asked) => asked === '/settings/number-ranges'
+    await presses(person, null, 'Rechnungen speichern')
+    await screen.findByText(/^Gespeichert.*RE-2026-0020/)
+    await presses(person, null, 'Angebote speichern')
+    await screen.findByText(second.says)
+    // An invoice was issued meanwhile: what the first row said is not true any more.
+    says('GET', '/settings/number-ranges', [
+      { ...saved.invoice, nextValue: 21, next: 'RE-2026-0021' },
+      done ? saved.quote : quotes,
+    ])
+    holding = null
+    letGo.forEach((go) => {
+      go()
+    })
+    await waitFor(() => {
+      expect([written(), queries.isFetching(), queries.isMutating()]).toEqual([2, 0, 0])
+      expect(screen.getByLabelText<HTMLInputElement>('Nächste Nummer der Rechnungen').value).toBe(
+        '21',
+      )
+    })
+    expect(screen.getByText(second.says)).toBeTruthy()
+
+    // Its own row is another matter.
+    says('GET', '/settings/number-ranges', [
+      { ...saved.invoice, nextValue: 21, next: 'RE-2026-0021' },
+      { ...saved.quote, nextValue: 6, next: 'AN-2026-0006' },
+    ])
+    await act(() => queries.invalidateQueries())
+    await waitFor(() => {
+      expect(screen.queryByText(second.says)).toBeNull()
+    })
+  },
+)
 
 /** The number has the year in it, and is another one from the first of January on (#1417). */
 it('names no next number that is gone with the old year', async () => {

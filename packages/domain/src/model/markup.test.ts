@@ -148,7 +148,7 @@ describe('a markup as the office types and reads it', () => {
     // A long run of spaces is no markup; how long reading it takes, CodeQL holds.
     expect(basisPointsFrom(`${' '.repeat(100_000)}x`)).toHaveProperty('problem')
 
-    for (const typed of ['', 'zwölf', '22,555', '-5', '1000,01', '%']) {
+    for (const typed of ['', 'zwölf', '22,555', '0.500', '-5', '1000,01', '%']) {
       expect(basisPointsFrom(typed)).toEqual({
         problem:
           'Ein Aufschlag liegt zwischen 0 und 1.000 % und hat höchstens zwei Stellen nach dem Komma.',
