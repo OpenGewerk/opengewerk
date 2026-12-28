@@ -219,10 +219,13 @@ describe('an answer the server refuses later', () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     const shown = render(createElement(QueryProvider, { client, children: null }))
     let answer: () => Promise<string> = () => Promise.resolve('read before')
+    let told: unknown
     const leave = new QueryObserver(client, {
       queryKey: [key],
       queryFn: () => answer(),
-    }).subscribe(() => {})
+    }).subscribe((result) => {
+      told = result.data
+    })
     const held: unknown[] = []
 
     await vi.waitFor(() => {
@@ -233,7 +236,11 @@ describe('an answer the server refuses later', () => {
       answer = () => Promise.reject(error as Error)
       await client.invalidateQueries({ queryKey: [key] })
       expect(client.getQueryState([key])).toMatchObject({ status: 'error', error })
-      held.push(client.getQueryData([key]))
+      // The screen is told the same, and does not go on with what it had.
+      await vi.waitFor(() => {
+        expect(told).toBe(client.getQueryData([key]))
+      })
+      held.push(told)
     }
 
     leave()

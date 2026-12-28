@@ -655,12 +655,13 @@ describe('cash accounting', () => {
 describe('a statement on its way to the server', () => {
   it.each([
     [
+      'the small business rule',
       'Kleinunternehmerregelung erklären',
       ['Kleinunternehmerregelung ab', 'Grundlage zur Kleinunternehmerregelung'],
     ],
-    ['Ist-Versteuerung erklären', ['Ist-Versteuerung ab']],
-    ['Übergang erklären', ['Grundlage der Erklärung']],
-  ] as const)('takes nothing more: %s', async (button, labels) => {
+    ['tax on what is paid', 'Ist-Versteuerung erklären', ['Ist-Versteuerung ab']],
+    ['the transition', 'Übergang erklären', ['Grundlage der Erklärung']],
+  ] as const)('takes nothing more: %s', async (_, button, labels) => {
     let answer = () => {}
 
     signedInAs('owner')
@@ -745,8 +746,8 @@ describe('a statement over one the page has not shown', () => {
   const refusal = 'Es ist inzwischen ein Wert gespeichert.'
 
   it.each([
-    ['Übergangsfrist', 'e_invoice.transition_claimed', 'Übergang erklären'],
-    ['Kleinunternehmerregelung', 'small_business.claimed', 'Kleinunternehmerregelung erklären'],
+    ['the transition', 'e_invoice.transition_claimed', 'Übergang erklären'],
+    ['the small business rule', 'small_business.claimed', 'Kleinunternehmerregelung erklären'],
   ] as const)('is refused, and the page shows that one: %s', async (_, key, button) => {
     signedInAs('owner')
     serverSays('GET', '/settings/parameters', [])
