@@ -62,7 +62,8 @@ interface Followed<Draft> {
  * `sending` is for a form that can be typed in while its save is on the way:
  * what is read meanwhile waits for the answer. What was typed since then stays
  * whatever comes of the save: before the answer nobody can tell a field set
- * back to what stood there from one that was never touched.
+ * back to what stood there from one that was never touched. Once the save is
+ * over, what stands is gone through, so its answer has to be in the cache by then.
  *
  * The last says whether the form shows what was saved here: from that answer
  * on, until something else is typed or read. Beside a value that somebody
@@ -92,7 +93,8 @@ export function useFollowingDraft<Draft extends object>(
   const untouched = (field: keyof Draft) => text(draft[field]) === text(base[field])
   // Once a save is answered, what stood there before it is known: a field that says
   // what was saved is untouched, whatever was typed into it in between.
-  const setBack = (Object.keys({ ...draft, ...sent }) as (keyof Draft)[]).filter(
+  const fields = new Set([...back, ...(Object.keys({ ...draft, ...sent }) as (keyof Draft)[])])
+  const setBack = [...fields].filter(
     (field) =>
       back.includes(field) ||
       (sent !== null && !answered && untouched(field) && text(draft[field]) !== text(sent[field])),

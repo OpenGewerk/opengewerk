@@ -273,6 +273,26 @@ describe('a draft over a record that is read again', () => {
     expect(form.draft().name).toBe('Ost')
   })
 
+  it('leaves out what was taken out during a save that failed, where the save came through', () => {
+    const { result, rerender } = renderHook(
+      ({ now, sending }: { now: Program; sending: boolean }) => useFollowingDraft(now, sending),
+      { initialProps: { now: before, sending: false } },
+    )
+    const draftIs = (draft: Program) => {
+      act(() => {
+        result.current[1](draft)
+      })
+    }
+
+    draftIs({ ...before, note: 'Bis März' })
+    rerender({ now: before, sending: true })
+    // The field itself goes, not only what it says.
+    draftIs(before)
+    rerender({ now: before, sending: false })
+    rerender({ now: { ...before, note: 'Bis März' }, sending: false })
+    expect(result.current[0]).toEqual(before)
+  })
+
   it('follows what was typed over once set back, where a colleague has set just that', () => {
     const form = opened(before)
 
