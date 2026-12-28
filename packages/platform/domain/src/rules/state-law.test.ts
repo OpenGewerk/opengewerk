@@ -212,29 +212,37 @@ describe('the law of the states that ships with the foundation (ADR 0018)', () =
     )
   }
 
-  it('says of each ordinance which extinguishing systems with a riser it leaves out', () => {
-    expect(
-      statesSaying('manual_extinguishing', /^ohne Anlagen mit trockenen Steigleitungen/),
-    ).toEqual(
-      federalStates.filter((state) =>
-        [
-          'DE-BB',
-          'DE-BE',
-          'DE-HB',
-          'DE-HE',
-          'DE-HH',
-          'DE-MV',
-          'DE-NI',
-          'DE-RP',
-          'DE-SH',
-          'DE-SN',
-          'DE-ST',
-        ].includes(state),
+  it('says of each ordinance which extinguishing systems with a riser it leaves out, and that a pump counts', () => {
+    const dry = 'ohne Anlagen mit trockenen Steigleitungen ohne Druckerhöhungsanlagen'
+    const wet = 'nur Anlagen mit nassen Steigleitungen und Druckerhöhungsanlagen'
+    const said = Object.fromEntries(
+      federalStates.flatMap((state) =>
+        inForce(shippedStateLaw.inspections, state, today).flatMap((entry) =>
+          entry.systems
+            .filter((system) => system.kind === 'manual_extinguishing' && system.note)
+            .map((system) => [state, system.note]),
+        ),
       ),
     )
-    expect(statesSaying('manual_extinguishing', /^nur Anlagen mit nassen Steigleitungen/)).toEqual(
-      federalStates.filter((state) => ['DE-BY', 'DE-SL', 'DE-TH'].includes(state)),
-    )
+
+    expect(said).toEqual({
+      'DE-BB': dry,
+      'DE-BE': dry,
+      'DE-BY': wet,
+      'DE-HB': dry,
+      'DE-HE': dry,
+      'DE-HH': dry,
+      'DE-MV': dry,
+      'DE-NI': dry,
+      'DE-RP': dry,
+      'DE-SH': dry,
+      // A pump is part of the installation there and no condition.
+      'DE-SL':
+        'nur Anlagen mit nassen Steigleitungen, einschließlich der Druckerhöhungsanlagen und des Anschlusses an die Wasserversorgung',
+      'DE-SN': dry,
+      'DE-ST': dry,
+      'DE-TH': wet,
+    })
   })
 
   it('names the machines that keep escape routes free of smoke beside the smoke extraction', () => {
