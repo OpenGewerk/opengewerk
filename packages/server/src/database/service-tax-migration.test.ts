@@ -4,9 +4,9 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 import { connect, resetToMigrated, rollbackTo } from './test-database.js'
 
-/** The rollback of 0208 (#1349), with and without a tax on a service from the EU on its own day. */
+/** The rollback of 0209 (#1349), with and without a tax on a service from the EU on its own day. */
 
-const rollback = rollbackTo('0208_service_tax_day.sql')
+const rollback = rollbackTo('0209_service_tax_day.sql')
 const tenant = newId<'tenant'>()
 
 let admin: Pool
@@ -56,6 +56,6 @@ describe('the rollback of the tax on a service on its own day', () => {
   })
 
   it('stops while an invoice has one', async () => {
-    await expect(rolledBack('gen_random_uuid()')).rejects.toThrow(/Rücknahme von 0208 bricht ab/)
+    await expect(rolledBack('gen_random_uuid()')).rejects.toThrow(/Rücknahme von 0209 bricht ab/)
   })
 })

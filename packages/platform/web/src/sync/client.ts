@@ -2,6 +2,7 @@ import {
   circuitAlong,
   type ConflictReason,
   type FieldPatch,
+  fileSentAgainAfterDays,
   inOutboxOrder,
   type Operation,
   type OperationId,
@@ -27,6 +28,7 @@ import {
   checkedKey,
   cursorKey,
   entitiesKey,
+  filesNamedIn,
   type LocalStore,
   narrowedKey,
   noVersion,
@@ -424,6 +426,13 @@ export const largestTransmission = 1_000_000
  * transaction.
  */
 export const mostTransmittedOperations = 1000
+
+/**
+ * For how long a round goes by the age of the files it looked at before it
+ * pushed (opengewerk#1388): a day, well within the ten between sending a file
+ * again (`fileSentAgainAfterDays`) and the server letting go of it.
+ */
+const filesLookedAtFor = 24 * 60 * 60 * 1000
 
 /**
  * The outbox, in the order it is sent, cut into transmissions of at most
@@ -1618,11 +1627,45 @@ export class SyncClient {
    * it brought in stays in, since every part is answered on its own.
    */
   private async pushOutbox(): Promise<RefusedOperation | null> {
+    // A change may name a file sent long ago, which goes up again before it
+    // (opengewerk#1388): `ready` holds the change back for the next round.
+    // Looked at here and not ahead of the uploads, since changes are recorded
+    // while those run. What is recorded from here on goes with the next round,
+    // which it asks for itself, and what somebody lets go of does not go.
+    const looked = new Set(this.outbox.map((operation) => operation.id))
+    const named = filesNamedIn(this.outbox)
+    const lookedAt = Date.now()
+
+    if (named.length > 0) {
+      await this.sendOldFilesAgain(named)
+    }
+
     // Only where a file waits: asking the store on every exchange would put a
     // round trip in front of every push.
-    const ready = this.filesWaiting > 0 ? await this.ready() : this.outbox
+    const ready = this.filesWaiting > 0 ? await this.ready(looked) : this.queuedOf(looked)
 
-    for (const part of inTransmissions(inOutboxOrder(ready))) {
+    for (const part of inTransmissions(ready)) {
+      // A tab may be put to sleep for days between two parts, or before the
+      // first. How old the files are was looked at before that, so what is
+      // left goes with the next round, which looks again. Either way round: a
+      // clock turned back says nothing about how long it was.
+      if (named.length > 0 && Math.abs(Date.now() - lookedAt) > filesLookedAtFor) {
+        this.wanted = true
+
+        return null
+      }
+
+      // Taken on meanwhile (`adoptUnowned`), an older change stands ahead of
+      // what is left and goes ahead of it, with the next round (`queuedOf`).
+      const going = new Set(part.map((each) => each.id))
+      const last = this.outbox.findLastIndex((each) => going.has(each.id))
+
+      if (this.outbox.slice(0, Math.max(last, 0)).some((each) => !looked.has(each.id))) {
+        this.wanted = true
+
+        return null
+      }
+
       // As it stands by now: the answer to a part before may have moved a
       // deletion on (opengewerk#1397).
       const now = new Map(this.outbox.map((operation) => [operation.id, operation]))
@@ -1727,6 +1770,19 @@ export class SyncClient {
   }
 
   /**
+   * Of these operations, the ones still in the outbox, up to the first that is
+   * not of them. What is recorded meanwhile comes behind them all; an older one
+   * the person took on meanwhile (`adoptUnowned`) comes ahead, and what stands
+   * behind it waits with it for the next round instead of overtaking it.
+   */
+  private queuedOf(looked: ReadonlySet<OperationId>): readonly Operation[] {
+    const ordered = inOutboxOrder(this.outbox)
+    const first = ordered.findIndex((operation) => !looked.has(operation.id))
+
+    return first === -1 ? ordered : ordered.slice(0, first)
+  }
+
+  /**
    * What may go up now: the outbox in its order up to the first operation
    * that names a file still waiting for its upload
    * (opengewerk-haustechnik#451). A photo kept while the upload of the one
@@ -1740,20 +1796,20 @@ export class SyncClient {
    * file; unless the server said "not now" to a file in this round
    * (`filesDeferred`), when asking at once would only be told the same again.
    */
-  private async ready(): Promise<readonly Operation[]> {
+  private async ready(looked: ReadonlySet<OperationId>): Promise<readonly Operation[]> {
     const waiting = await this.store.waitingHashes()
+    const queued = this.queuedOf(looked)
 
     if (waiting.size === 0) {
-      return this.outbox
+      return queued
     }
 
-    const ordered = inOutboxOrder(this.outbox)
-    const first = ordered.findIndex((operation) =>
+    const first = queued.findIndex((operation) =>
       operation.patches.some((patch) => typeof patch.to === 'string' && waiting.has(patch.to)),
     )
 
     if (first === -1) {
-      return this.outbox
+      return queued
     }
 
     this.filesWaiting = Math.max(this.filesWaiting, waiting.size)
@@ -1762,7 +1818,7 @@ export class SyncClient {
       this.wanted = true
     }
 
-    return ordered.slice(0, first)
+    return queued.slice(0, first)
   }
 
   /**
@@ -2122,6 +2178,24 @@ export class SyncClient {
   }
 
   /**
+   * Puts a file back on the list of uploads that this device sent long ago
+   * and names only now (opengewerk#1388), after weeks without a network: the
+   * server lets go of a file nothing has named for thirty days, and the change
+   * would come back as one whose file is missing, with the file still here.
+   * Sent again it counts as stored just now.
+   */
+  private async sendOldFilesAgain(named: readonly string[]): Promise<void> {
+    const waiting = await this.store.sendAgain(
+      named,
+      Date.now() - fileSentAgainAfterDays * 24 * 60 * 60 * 1000,
+    )
+
+    // Those another tab put back on the list count as well, and what was kept
+    // meanwhile stays counted: at least so many wait.
+    this.filesWaiting = Math.max(this.filesWaiting, waiting)
+  }
+
+  /**
    * Sends the files made here that the server does not have yet, oldest
    * first.
    *
@@ -2175,6 +2249,9 @@ export class SyncClient {
     let passedOne = false
 
     for (const file of waiting) {
+      const sentAt = Date.now()
+      let refusedForGood = false
+
       try {
         await this.transport.upload(file.sha256, file.bytes, file.mediaType, this.store.owner)
       } catch (error) {
@@ -2217,9 +2294,15 @@ export class SyncClient {
         ) {
           throw error
         }
+
+        refusedForGood = true
       }
 
-      await this.store.fileSent(file.sha256)
+      // A refusal is no sending: noted as one, the server would seem to have
+      // the file, and since when (opengewerk#1388).
+      await (refusedForGood
+        ? this.store.fileRefused(file.sha256, file.since)
+        : this.store.fileSent(file.sha256, sentAt))
       this.notCheckedFiles.delete(file.sha256)
     }
 
@@ -2322,11 +2405,17 @@ export class SyncClient {
     this.regroup()
     this.publish({ pending: this.outbox.length })
 
-    if (!(await this.reloadUnowned())) {
-      return
-    }
+    // Also where the list could not be read again: what was taken on waits in
+    // the outbox, and what stands behind it waits with it (`queuedOf`).
+    let stillOurs = true
 
-    await this.synchronise()
+    try {
+      stillOurs = await this.reloadUnowned()
+    } finally {
+      if (stillOurs) {
+        await this.synchronise()
+      }
+    }
   }
 
   /**

@@ -1,4 +1,4 @@
--- Takes back 0208 (#1349): the booking of the tax on a service from the EU on
+-- Takes back 0209 (#1349): the booking of the tax on a service from the EU on
 -- a day of its own. The version before knows one such booking for an invoice.
 -- It would read this one as a booking by hand and leave it standing when the
 -- invoice is cancelled, so the rollback stops while an invoice has one.
@@ -9,7 +9,7 @@ LOCK TABLE "incoming_invoices" IN ACCESS EXCLUSIVE MODE;--> statement-breakpoint
 DO $$
 BEGIN
 	IF EXISTS (SELECT 1 FROM "incoming_invoices" WHERE "service_tax_entry_id" IS NOT NULL) THEN
-		RAISE EXCEPTION 'Es gibt Eingangsrechnungen, deren Steuer auf eine EU-Leistung an einem eigenen Tag gebucht ist. Die Rücknahme von 0208 bricht ab.';
+		RAISE EXCEPTION 'Es gibt Eingangsrechnungen, deren Steuer auf eine EU-Leistung an einem eigenen Tag gebucht ist. Die Rücknahme von 0209 bricht ab.';
 	END IF;
 END
 $$;--> statement-breakpoint

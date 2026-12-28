@@ -458,7 +458,7 @@ async function ownPartsOf(
 
     // The base goes with the tax, where that has a booking of its own.
     for (const [entryId, taxes] of [
-      // Approved before 0208, the tax of a service stands in the one booking there was.
+      // Approved before 0209, the tax of a service stands in the one booking there was.
       [invoice.serviceTaxEntryId ?? invoice.ownTaxEntryId, ownTaxesByRule.service],
       [invoice.ownTaxEntryId, ownTaxesByRule.others],
     ] as const) {

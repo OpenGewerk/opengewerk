@@ -292,8 +292,8 @@ describe('an issued invoice', () => {
     await http().post(`/documents/${id}/issue`).set('x-test-identity', office()).expect(201)
 
     // The customer is erased while the file is made: the deletion holds the
-    // write locks of the business, and the file waits for it with its first
-    // write. What the deletion took of the document's files, it took then.
+    // write locks of the business, and the file waits for it with the lock
+    // it takes first. What the deletion took of the document's files, it took then.
     const answer = await whileDeleting(
       admin,
       north.id,
@@ -304,7 +304,7 @@ describe('an issued invoice', () => {
       },
       () => Promise.resolve(pdfOf(id)),
       { text: 'delete from document_files where document_id = $1', values: [id] },
-      'insert into%',
+      'select public.file_naming_lock%',
     )
 
     expect(answer.status).toBe(409)

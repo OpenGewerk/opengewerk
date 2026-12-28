@@ -154,7 +154,7 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   Rücknahme hält an, solange eine Rechnung eine davon hat. Stehen Ware, Bauleistung und EU-Leistung auf einer Rechnung,
   zählt jede Steuer in dem Monat, in dem sie entsteht (#1349): bei der EU-Leistung mit der Leistung, bei Ware und
   Bauleistung mit der Rechnung, spätestens am Ende des Monats nach der Lieferung. Fällt das
-  auf einen anderen Tag als die Buchung der Rechnung, bekommt die Steuer eine eigene; die Migration 0208 bringt die
+  auf einen anderen Tag als die Buchung der Rechnung, bekommt die Steuer eine eigene; die Migration 0209 bringt die
   Spalte für die der EU-Leistung, und ihre Rücknahme hält an, solange eine Rechnung eine solche Buchung hat. Ware zum Nullsteuersatz, etwa für die eigene Photovoltaikanlage, hat eine eigene Auswahl ohne Steuer; ihr Wert
   steht in Kennzahl 90 der Voranmeldung (#1347), auch er in dem Monat, in dem die Steuer entstünde.
 - Eingangsrechnungen bar aus der Kasse bezahlen (#1324). Wer im Baumarkt Schrauben bar bezahlt, konnte die Rechnung
@@ -527,6 +527,16 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Behoben
 
+- Eine Datei, die hochgeladen und nie abgelegt wurde, geht nach 30 Tagen (#1388). Schloss jemand das Formular nach dem
+  Hochladen, brach die Verbindung ab oder lehnte der Server den Datensatz ab, blieb die Datei für immer im Speicher,
+  auch ein Foto mit Personen, und niemand sah sie noch, um sie zu löschen. Gezählt wird ab dem letzten Hochladen.
+  Ebenso geht eine Datei, deren Datensatz es nicht mehr gibt, etwa ein ersetztes Logo, das in keinem Beleg steht. Ein
+  Gerät, das lange offline war, schickt eine Datei nach 20 Tagen von selbst noch einmal, bevor es den Datensatz dazu
+  überträgt. Für alles, was vor dem Update hochgeladen wurde, beginnen die 30 Tage mit dem Update, außer bei Dateien
+  ohne vermerkte Person, etwa einem Dokument, das der Server von sich aus gedruckt hat. Jedes Gerät sollte in den 30
+  Tagen nach dem Update einmal abgleichen, und Tabs, die beim Update offen sind, sollten danach neu geladen werden.
+  Das Änderungsprotokoll nennt jede Datei, die geht. Die Migration 0208 bringt zwei Funktionen und stellt den
+  Zeitpunkt der vorhandenen Uploads auf das Update.
 - Eine Akte bleibt stehen, wenn nach dem eingetragenen letzten Tag noch gearbeitet wurde (#1381). Hatte jemand
   versehentlich einen Tag eingetragen, der Jahre zurückliegt, war die Akte sofort zum Löschen fällig, und mit
   eingeschaltetem automatischen Löschen nahm der nächste Lauf sie mit. Jetzt halten sie Arbeitszeiten und Lohnzeilen aus

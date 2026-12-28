@@ -1,5 +1,5 @@
 {
-  "id": "13c62dee-9c33-4b96-96a4-0d18de9e9a97",
+  "id": "4aefc567-7674-4067-b3d5-e70c47fcefbd",
   "prevId": "420ee56b-9e7c-41dc-b6b4-aa6d1a79a4d7",
   "version": "7",
   "dialect": "postgresql",
@@ -1713,6 +1713,25 @@
           ],
           "using": "\"file_uploads\".\"user_id\" = nullif(current_setting('app.user_id', true), '')",
           "withCheck": "\"file_uploads\".\"user_id\" = nullif(current_setting('app.user_id', true), '')"
+        },
+        "readable_by_the_owner": {
+          "name": "readable_by_the_owner",
+          "as": "PERMISSIVE",
+          "for": "SELECT",
+          "to": [
+            "current_user"
+          ],
+          "using": "true"
+        },
+        "timed_by_the_database": {
+          "name": "timed_by_the_database",
+          "as": "RESTRICTIVE",
+          "for": "ALL",
+          "to": [
+            "opengewerk_app"
+          ],
+          "using": "true",
+          "withCheck": "\"file_uploads\".\"updated_at\" = now()"
         }
       },
       "checkConstraints": {},
@@ -22227,12 +22246,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "service_tax_entry_id": {
-          "name": "service_tax_entry_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
         "version": {
           "name": "version",
           "type": "integer",
@@ -22439,21 +22452,6 @@
           ],
           "onDelete": "restrict",
           "onUpdate": "no action"
-        },
-        "incoming_invoices_service_tax_in_tenant": {
-          "name": "incoming_invoices_service_tax_in_tenant",
-          "tableFrom": "incoming_invoices",
-          "tableTo": "journal_entries",
-          "columnsFrom": [
-            "tenant_id",
-            "service_tax_entry_id"
-          ],
-          "columnsTo": [
-            "tenant_id",
-            "id"
-          ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -22480,14 +22478,6 @@
           "columns": [
             "tenant_id",
             "own_tax_entry_id"
-          ]
-        },
-        "incoming_invoices_service_tax_booking": {
-          "name": "incoming_invoices_service_tax_booking",
-          "nullsNotDistinct": false,
-          "columns": [
-            "tenant_id",
-            "service_tax_entry_id"
           ]
         }
       },
@@ -22531,10 +22521,6 @@
         "incoming_invoices_own_tax_beside_booking": {
           "name": "incoming_invoices_own_tax_beside_booking",
           "value": "\"incoming_invoices\".\"own_tax_entry_id\" is null or \"incoming_invoices\".\"journal_entry_id\" is not null"
-        },
-        "incoming_invoices_service_tax_beside_booking": {
-          "name": "incoming_invoices_service_tax_beside_booking",
-          "value": "\"incoming_invoices\".\"service_tax_entry_id\" is null or \"incoming_invoices\".\"journal_entry_id\" is not null"
         },
         "incoming_invoices_reason_given": {
           "name": "incoming_invoices_reason_given",
