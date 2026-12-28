@@ -579,6 +579,10 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 - Ein halber Tag Urlaub und ein halber Tag Krankheit am selben Tag nehmen im Zeitkonto jetzt den ganzen Tag vom Soll, wenn
   der eine den Vormittag und der andere den Nachmittag betrifft (#348). Bisher zählte nur einer der beiden, und der
   Person fehlte die Hälfte ihres Tagessolls. Betreffen beide dieselbe Hälfte, bleibt die andere wie bisher im Soll.
+- Berichte gehören zum Mandanten der Seite, von der sie geöffnet werden (#1350). Wechselte jemand in einem anderen Tab
+  den Mandanten und drückte danach auf der noch offenen Seite auf „Als PDF“, kam ohne Hinweis der Bericht aus dem
+  anderen. Der Browser lädt einen Link selbst, und dabei fehlte, für welchen Mandanten die Seite steht. Jetzt steht er
+  in der Adresse, bei allen Berichten, Dateien und Anhängen, und der Server weist einen Link ab, der nicht passt.
 - Formulare in den Einstellungen gehen nach dem Speichern erst wieder auf, wenn der neue Stand da ist (#1365). Riss die
   Verbindung in dem Moment ab, stand dort der alte Stand, und ein zweiter Klick konnte ihn zurückschreiben oder dasselbe
   noch einmal eintragen. Lässt sich der neue Stand nicht laden, sagt es die Seite und bietet „Noch einmal laden“ an. Was

@@ -6,7 +6,7 @@ import type {
   QualificationStanding,
 } from '@opengewerk/platform-domain'
 
-import { httpTransport, request } from '../sync/transport.js'
+import { httpTransport, linkTo, request } from '../sync/transport.js'
 
 /**
  * The routes of the files of the people (ADR 0016, opengewerk#287) as the
@@ -193,7 +193,7 @@ export function removeQualification(personId: string, qualificationId: string): 
  * the files every role reads (ADR 0012).
  */
 export function certificatePath(personId: string, qualificationId: string): string {
-  return `${at(personId)}/qualifications/${encodeURIComponent(qualificationId)}/certificate`
+  return linkTo(`${at(personId)}/qualifications/${encodeURIComponent(qualificationId)}/certificate`)
 }
 
 /**

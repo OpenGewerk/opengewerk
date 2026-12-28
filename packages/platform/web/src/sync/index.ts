@@ -75,6 +75,7 @@ export {
   isNotThere,
   isRefusedForGood,
   isUnauthenticated,
+  linkTo,
   refusalOf,
   refusalSentence,
   request,
