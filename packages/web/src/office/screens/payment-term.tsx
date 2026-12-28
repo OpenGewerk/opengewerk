@@ -133,10 +133,14 @@ function PaymentTermSection({
       await readAnew(queries, ['parameters'])
       nowRead()
     },
-    onError: (error) => {
+    onError: async (error, change) => {
       setTrouble(saidWhy(error, 'Das Zahlungsziel ließ sich nicht speichern.'))
 
-      return readWhereChanged(queries, error)
+      if (await readWhereChanged(queries, error, change)) {
+        setTrouble(null)
+        // What stands is read already.
+        kept({ typed }, { typed: String(change.value) })()
+      }
     },
   })
 

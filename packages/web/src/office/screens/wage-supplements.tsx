@@ -18,6 +18,7 @@ import { type FormEvent, useState } from 'react'
 
 import { useMay } from '../../app/queries.js'
 import {
+  keptAllTheSame,
   latestPeriod,
   overSeen,
   parameterHistory,
@@ -231,28 +232,33 @@ function Form({
     const dayOf = (key: string) => (later.includes(key) ? from : since)
     const begins = [...new Set(changes.map(([key]) => dayOf(key)))].toSorted()
 
+    const settings = changes.map(([key, value]) =>
+      overSeen(own, { key, from: dayOf(key), value, note: null }),
+    )
+    const word = `Gespeichert, gilt ab dem ${begins.map(date).join('. Was ab dann schon gespeichert war, ändert sich ab dem ')}.`
+    let refused: unknown = null
+
     setBusy(true)
 
     try {
-      if (changes.length > 0) {
-        await setParametersTogether(
-          changes.map(([key, value]) =>
-            overSeen(own, { key, from: dayOf(key), value, note: null }),
-          ),
-        )
+      if (settings.length > 0) {
+        await setParametersTogether(settings)
       }
 
-      setSaved(
-        changes.length === 0
-          ? 'Es gilt schon alles so, zu ändern gab es nichts.'
-          : `Gespeichert, gilt ab dem ${begins.map(date).join('. Was ab dann schon gespeichert war, ändert sich ab dem ')}.`,
-      )
+      setSaved(settings.length === 0 ? 'Es gilt schon alles so, zu ändern gab es nichts.' : word)
     } catch (error) {
+      refused = error
       setTrouble(error instanceof RequestRefused ? error.message : 'Das ließ sich nicht speichern.')
     } finally {
       // Saving again waits for the history read anew: where only the answer got
       // lost, all of it is kept, and a second time from the same day is refused.
       await readAnew(queries, ['parameters'], wagesKey, payrollKey)
+
+      if (refused !== null && keptAllTheSame(queries, refused, settings)) {
+        setTrouble(null)
+        setSaved(word)
+      }
+
       setBusy(false)
     }
   }

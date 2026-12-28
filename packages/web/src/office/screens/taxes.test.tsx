@@ -825,6 +825,10 @@ describe('the VAT return in advance', () => {
     const from = section.getByLabelText<HTMLInputElement>('Gilt ab').value
 
     await person.selectOptions(chosen(), '3')
+    // Chosen here, and not only proposed.
+    for (const day of ['2027-01-01', from]) {
+      fireEvent.change(section.getByLabelText('Gilt ab'), { target: { value: day } })
+    }
     serverSays('POST', '/settings/parameters', { message: 'Gerade nicht.' }, 503)
     serverSays(
       'GET',
@@ -838,6 +842,8 @@ describe('the VAT return in advance', () => {
     })
     expect(chosen().value).toBe('3')
     expect(section.queryByRole('alert') === null).toBe(kept)
+    // Kept, the form begins with what stands: that day is taken.
+    expect(section.getByLabelText<HTMLInputElement>('Gilt ab').value > from).toBe(kept)
   })
 
   it('enters the rhythm once, held until the settings are read anew (#1365)', async () => {

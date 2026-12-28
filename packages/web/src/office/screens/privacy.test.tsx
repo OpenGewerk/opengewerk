@@ -325,6 +325,39 @@ describe('deletions from before that are not finished (#1171)', () => {
     expect((await screen.findByText('3 Mails geschwärzt.')).getAttribute('role')).toBeNull()
   })
 
+  it('is held where nobody knows what is left by now, until that is read (#1365)', async () => {
+    signedInAs('owner')
+    overview(true, [], [], [], due, unfinished)
+    serverSays('POST', '/privacy/unfinished-erasures/confirmed', { emptied: 3, records: 0 })
+    render(inQueries(<PrivacyScreen />))
+
+    const user = userEvent.setup()
+    const blackOut = () => screen.queryByRole('button', { name: 'Reste schwärzen' })
+
+    await user.click(await screen.findByRole('button', { name: 'Reste schwärzen' }))
+    serverSays('GET', '/privacy', { message: 'Gerade nicht.' }, 503)
+    await user.click(
+      within(await screen.findByRole('alertdialog')).getByRole('button', {
+        name: 'Jetzt schwärzen',
+      }),
+    )
+    expect(await screen.findByText(/ließ sich nicht laden/)).toBeTruthy()
+    expect(blackOut()?.closest('fieldset[disabled]')).toBeTruthy()
+
+    if (blackOut()) {
+      await user.click(blackOut() as HTMLElement)
+    }
+
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+    overview(true, [], [], [], due, [])
+    await user.click(screen.getByRole('button', { name: 'Noch einmal laden' }))
+    await waitFor(() => {
+      expect(blackOut()).toBeNull()
+    })
+    expect(screen.getByText('3 Mails geschwärzt.')).toBeTruthy()
+    expect(calls.filter((call) => call.method === 'POST')).toHaveLength(1)
+  })
+
   it('says what a deletion left in the change log, alone or beside its mails', async () => {
     signedInAs('owner')
     overview(true, [], [], [], due, [{ ...unfinished[0], mails: 0, records: 1 }])

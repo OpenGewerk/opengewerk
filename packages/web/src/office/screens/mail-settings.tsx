@@ -192,19 +192,25 @@ function SignedSection({
   const on = standing?.value === 1
   const from = proposedFrom(periods, useToday())
 
+  const isSaved = () => {
+    setTrouble(null)
+    setSaved(true)
+  }
+
   const change = useMutation({
     mutationFn: setParameter,
     onSuccess: () => {
-      setTrouble(null)
-      setSaved(true)
+      isSaved()
 
       return readAnew(queries, ['parameters'])
     },
-    onError: (error) => {
+    onError: async (error, sent) => {
       setSaved(false)
       setTrouble(saidWhy(error, 'Die Einstellung ließ sich nicht speichern.'))
 
-      return readWhereChanged(queries, error)
+      if (await readWhereChanged(queries, error, sent)) {
+        isSaved()
+      }
     },
   })
 

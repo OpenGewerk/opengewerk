@@ -124,10 +124,14 @@ function MarkupSection({
       await readAnew(queries, ['parameters'])
       nowRead()
     },
-    onError: (error) => {
+    onError: async (error, change) => {
       setTrouble(saidWhy(error, 'Der Aufschlag ließ sich nicht speichern.'))
 
-      return readWhereChanged(queries, error)
+      if (await readWhereChanged(queries, error, change)) {
+        setTrouble(null)
+        // What stands is read already.
+        kept({ typed }, { typed: asTyped(change.value) })()
+      }
     },
   })
 
@@ -243,19 +247,25 @@ function MetalSection({
   const on = standing?.value === 1
   const from = proposedFrom(periods, useToday())
 
+  const isSaved = () => {
+    setTrouble(null)
+    setSaved(true)
+  }
+
   const change = useMutation({
     mutationFn: setParameter,
     onSuccess: () => {
-      setTrouble(null)
-      setSaved(true)
+      isSaved()
 
       return readAnew(queries, ['parameters'])
     },
-    onError: (error) => {
+    onError: async (error, sent) => {
       setSaved(false)
       setTrouble(saidWhy(error, 'Die Einstellung ließ sich nicht speichern.'))
 
-      return readWhereChanged(queries, error)
+      if (await readWhereChanged(queries, error, sent)) {
+        isSaved()
+      }
     },
   })
 

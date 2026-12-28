@@ -578,8 +578,10 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   Eine Akte oder ein Lagerort heißt bei einem Aussetzer des Servers auch nicht mehr „Nicht gefunden“. Betrag, Prozentsatz
   und Nachtzeiten eines Notdienstzuschlags werden jetzt zusammen gespeichert: Brach das Speichern dazwischen ab, galten
   Pauschale und Prozentsatz am selben Tag beide. Geht nur die Antwort verloren und der Zuschlag ist trotzdem gespeichert,
-  sagt die Seite das auch, ebenso beim Zeitraum der Voranmeldung. Vorher stand dort ein Fehler, und der nächste Klick
-  trug dasselbe ab einem späteren Tag noch einmal ein. Die Auskunft vor dem Auftrag liest sie auch aus einem einzigen Stand:
+  sagt die Seite das auch. Vorher stand dort ein Fehler, und der nächste Klick trug dasselbe ab einem späteren Tag noch
+  einmal ein. Genauso ist es jetzt bei der Voranmeldung, den Erklärungen in den Steuern, Zahlungsziel, Aufschlag,
+  Metallzuschlag, Lohnzuschlägen und den Mails an Kunden. „Reste schwärzen“ im Datenschutz geht erst wieder, wenn der
+  neue Stand gelesen ist, denn geschwärzt ist endgültig. Die Auskunft vor dem Auftrag liest sie auch aus einem einzigen Stand:
   Änderte jemand den Zuschlag genau in diesem Moment, konnte sie die alte Pauschale mit dem neuen Prozentsatz nennen.
   Ein Förderprogramm oder ein Netzbetreiber lässt sich erst wieder speichern, wenn der neue Stand da ist, denn dabei
   gehen alle Felder hinaus. Wer in einer Akte etwas ändert, auch eine Arbeitszeit oder einen

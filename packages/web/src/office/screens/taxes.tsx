@@ -1073,21 +1073,27 @@ function PeriodForm({
       ? `Frühestens ab dem ${date(earliest)}, davor gilt, was zuletzt erklärt wurde.`
       : null
 
+  const isSaved = () => {
+    setTrouble(null)
+    setNote('')
+    setPicked(null)
+    setSaved(true)
+  }
+
   const change = useMutation({
     mutationFn: setParameter,
     onSuccess: () => {
-      setTrouble(null)
-      setNote('')
-      setPicked(null)
-      setSaved(true)
+      isSaved()
 
       return readAnew(queries, ['parameters'])
     },
-    onError: (error) => {
+    onError: async (error, sent) => {
       setSaved(false)
       setTrouble(saidWhy(error, 'Die Erklärung ließ sich nicht speichern.'))
 
-      return readWhereChanged(queries, error)
+      if (await readWhereChanged(queries, error, sent)) {
+        isSaved()
+      }
     },
   })
 
@@ -1349,20 +1355,26 @@ function TransitionSection({
   const claimed = standing?.value === 1
   const start = nextStart(periods, transition, now)
 
+  const isSaved = () => {
+    setTrouble(null)
+    setNote('')
+    setSaved(true)
+  }
+
   const change = useMutation({
     mutationFn: setParameter,
     onSuccess: () => {
-      setTrouble(null)
-      setNote('')
-      setSaved(true)
+      isSaved()
 
       return readAnew(queries, ['parameters'])
     },
-    onError: (error) => {
+    onError: async (error, sent) => {
       setSaved(false)
       setTrouble(saidWhy(error, 'Die Erklärung ließ sich nicht speichern.'))
 
-      return readWhereChanged(queries, error)
+      if (await readWhereChanged(queries, error, sent)) {
+        isSaved()
+      }
     },
   })
 

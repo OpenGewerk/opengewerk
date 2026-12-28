@@ -8,7 +8,7 @@ import {
   SettingsPage,
   SettingsText,
 } from '@opengewerk/platform-web/office'
-import { readAnew } from '@opengewerk/platform-web/session'
+import { readAnew, useSaidOf } from '@opengewerk/platform-web/session'
 import { RequestRefused } from '@opengewerk/platform-web/sync'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Check } from 'lucide-react'
@@ -20,6 +20,7 @@ import {
   absencesKey,
   holidaySettings,
   holidaysKey,
+  type HolidayView,
   setHolidaySettings,
 } from '../../session/absences.js'
 
@@ -48,7 +49,6 @@ export function HolidaysScreen() {
   const queries = useQueryClient()
   const [look, setLook] = useState<FederalState | null>(null)
   const [local, setLocal] = useState<readonly string[] | null>(null)
-  const [saved, setSaved] = useState(false)
   const [busy, setBusy] = useState(false)
   const [problem, setProblem] = useState<string | null>(null)
   const view = useQuery({
@@ -59,7 +59,30 @@ export function HolidaysScreen() {
   // The state chosen stands there at once, its holidays as soon as they are read.
   const shown = look ?? data?.shown ?? null
   const chosen = local ?? (data && data.state === shown ? data.local : [])
+  const [saved, say, settled] = useSaidOf<true>(JSON.stringify([data?.state, data?.local]))
   const unchanged = data === undefined || (data.state === shown && local === null)
+
+  /**
+   * Shows the state of the business again, whoever sets it from now on. What was read
+   * without one looked at is from before the save, and would stand there again: it is
+   * read first, and where that fails, the state looked at stays, which was just saved.
+   */
+  async function followAgain() {
+    if (look === null) {
+      return
+    }
+
+    try {
+      await queries.fetchQuery({
+        queryKey: [...holidaysKey, year, null],
+        queryFn: () => holidaySettings(year),
+        staleTime: 0,
+      })
+      setLook(null)
+    } catch {
+      // It was saved all the same.
+    }
+  }
 
   async function save() {
     if (shown === null) {
@@ -71,13 +94,16 @@ export function HolidaysScreen() {
     try {
       await setHolidaySettings(shown, chosen)
       setProblem(null)
-      setSaved(true)
-      // The state looked at stays the one asked for: what was read without one
-      // is from before, and would stand there again until it is read anew.
+      say(true, 'change')
       await readAnew(queries, holidaysKey, absencesKey)
+
+      const now = queries.getQueryData<HolidayView>([...holidaysKey, year, look])
+
       setLocal(null)
+      settled(now?.state === shown && now.local.toSorted().join() === chosen.toSorted().join())
+      await followAgain()
     } catch (error) {
-      setSaved(false)
+      say(null)
       setProblem(
         error instanceof RequestRefused
           ? error.message
@@ -114,7 +140,7 @@ export function HolidaysScreen() {
                   .map((state) => ({ value: state, label: ruleScopeNames[state] })),
               ]}
               onChange={(value) => {
-                setSaved(false)
+                say(null)
                 setLocal(null)
                 setLook(value === '' ? null : (value as FederalState))
               }}
@@ -156,7 +182,7 @@ export function HolidaysScreen() {
                       disabled={!mayWrite || busy || view.isError}
                       checked={chosen.includes(option.key)}
                       onChange={(event) => {
-                        setSaved(false)
+                        say(null)
                         setLocal(
                           event.target.checked
                             ? [...chosen, option.key]

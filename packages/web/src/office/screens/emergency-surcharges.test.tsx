@@ -50,12 +50,12 @@ async function sent() {
   ).settings
 }
 
-/** Whether the answer to a save gets lost on its way. */
-let lost: boolean
+/** What a save is answered with where it does not come through, a 503 for one that is lost. */
+let refused: number | null
 
 beforeEach(() => {
   calls = []
-  lost = false
+  refused = null
   answers = new Map()
   answers.set('/settings/parameters', [
     {
@@ -74,8 +74,8 @@ beforeEach(() => {
 
     calls.push({ path, method, body })
 
-    if (method === 'POST' && lost) {
-      return Promise.resolve(new Response(null, { status: 503 }))
+    if (method === 'POST' && refused !== null) {
+      return Promise.resolve(new Response(null, { status: refused }))
     }
 
     const answer = method === 'POST' ? { id: 'x', ...(body as object) } : (answers.get(path) ?? {})
@@ -149,12 +149,15 @@ describe('the settings of the surcharges (#293)', () => {
   })
 
   it.each([
-    ['as they were kept', '2026-12-22', 6_000, true],
-    ['not where they were not', '2026-01-01', 4_500, false],
+    ['as they were kept', 503, '2026-12-22', 6_000, true],
+    ['not where they were not', 503, '2026-01-01', 4_500, false],
+    ['not where it was no', 409, '2026-12-22', 6_000, false],
     // Theirs from the same day, or the same amount from another one.
-    ['not where somebody else has set another amount', '2026-12-22', 7_000, false],
-    ['not where it stands from another day', '2026-12-21', 6_000, false],
-  ])('are called saved after a lost answer, %s (#1365)', async (_, validFrom, cents, saved) => {
+    ['not where somebody else has set another amount', 503, '2026-12-22', 7_000, false],
+    ['not where it stands from another day', 503, '2026-12-21', 6_000, false],
+  ])('are called saved after a lost answer, %s (#1365)', async (...of) => {
+    const [, status, validFrom, cents, saved] = of
+
     vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-22T10:00:00Z') })
     mount('owner')
 
@@ -172,7 +175,7 @@ describe('the settings of the surcharges (#293)', () => {
     })
 
     await userEvent.type(amount, '60')
-    lost = true
+    refused = status
     answers.set('/settings/parameters', [period('flat_cents', cents), period('basis_points', 0)])
     await userEvent.click(within(weekend).getByRole('button', { name: 'Speichern' }))
     await vi.waitFor(() => {

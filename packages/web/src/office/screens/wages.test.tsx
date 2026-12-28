@@ -615,10 +615,11 @@ describe('what the business pays on top', () => {
     ])
     lost = gone
     await user.click(screen.getByRole('button', { name: 'Speichern' }))
-    await screen.findByRole('alert')
-    await waitFor(() => {
-      expect(night).toHaveProperty('disabled', false)
-    })
+    expect((await screen.findByRole('status')).textContent).toBe(
+      'Gespeichert, gilt ab dem 01.11.2026.',
+    )
+    expect(night).toHaveProperty('disabled', false)
+    expect(screen.queryByRole('alert')).toBeNull()
     lost = false
     await user.click(screen.getByRole('button', { name: 'Speichern' }))
     expect((await screen.findByRole('status')).textContent).toBe(

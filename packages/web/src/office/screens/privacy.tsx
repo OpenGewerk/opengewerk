@@ -31,10 +31,11 @@ import {
   NoteBox,
   SettingsPage,
   SettingsText,
+  UntilRead,
 } from '@opengewerk/platform-web/office'
 import { readAnew, useRights } from '@opengewerk/platform-web/session'
 import { RequestRefused } from '@opengewerk/platform-web/sync'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { Lock, Trash2 } from 'lucide-react'
 import { useState } from 'react'
@@ -163,7 +164,7 @@ export function PrivacyScreen() {
       sub="Was nach dem Löschkonzept fällig ist, was gelöscht wurde und wie lange Unterlagen bleiben."
     >
       {/* Above everything, as the board draws it (#1171). */}
-      {shown ? <UnfinishedNote overview={shown} /> : null}
+      {shown ? <UnfinishedNote overview={shown} asked={overview} /> : null}
       <AccessSection />
       <AsRead
         asked={overview}
@@ -204,9 +205,16 @@ function remainsOf(mails: number, records: number, ofMails = ''): string {
  * Deletions that left something naming what they deleted, a mail (#1171,
  * opengewerk#1214) or a record removed by hand that the log still tells of:
  * whoever leads now blacks out what is left in their own name, and the log
- * names them. Shown only while there is any.
+ * names them. Shown only while there is any, and held as long as nobody knows
+ * how much there is by now: what goes here does not come back.
  */
-function UnfinishedNote({ overview }: { readonly overview: PrivacyOverview }) {
+function UnfinishedNote({
+  overview,
+  asked,
+}: {
+  readonly overview: PrivacyOverview
+  readonly asked: Pick<UseQueryResult, 'isError'>
+}) {
   const queries = useQueryClient()
   const [asking, setAsking] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -239,8 +247,8 @@ function UnfinishedNote({ overview }: { readonly overview: PrivacyOverview }) {
       })
     } finally {
       setAsking(false)
+      await readAnew(queries, privacyOverviewKey, privacyKey)
       setBusy(false)
-      await queries.invalidateQueries({ queryKey: privacyKey })
     }
   }
 
@@ -249,7 +257,7 @@ function UnfinishedNote({ overview }: { readonly overview: PrivacyOverview }) {
   }
 
   return (
-    <>
+    <UntilRead asked={asked}>
       <NoteBox
         tone="waiting"
         icon={Lock}
@@ -306,7 +314,7 @@ function UnfinishedNote({ overview }: { readonly overview: PrivacyOverview }) {
                 : 'Ihre Werte und die übrigen Reste'
           } im Änderungsprotokoll werden in deinem Namen geschwärzt. Das lässt sich nicht zurücknehmen.`}
       </Confirm>
-    </>
+    </UntilRead>
   )
 }
 

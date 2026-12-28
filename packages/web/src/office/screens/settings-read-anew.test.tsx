@@ -18,6 +18,8 @@ import { MarkupSettingScreen } from './markup-setting.js'
 import { NumberRangesScreen } from './number-ranges.js'
 import { PaymentTermScreen } from './payment-term.js'
 import { ReportFieldsScreen } from './report-fields.js'
+import { TaxScreen } from './taxes.js'
+import { WageSupplementsScreen } from './wage-supplements.js'
 
 /**
  * What every form of the settings does around the reading that follows a save
@@ -898,6 +900,140 @@ describe('a switch of the settings', () => {
     expect(held(button)).toBe(true)
     await person.click(button)
     expect(written()).toBe(1)
+    holding = null
+    act(() => {
+      letGo.forEach((go) => {
+        go()
+      })
+    })
+    await waitFor(() => {
+      expect(held(section.getByRole('button', { name: /schalten$/ }))).toBe(false)
+    })
+  })
+})
+
+/**
+ * Where only the answer gets lost, what is read after it says whether the setting
+ * was kept (opengewerk#1365): "not saved" beside the new value would be wrong.
+ */
+describe.each([
+  { name: 'the payment term', Screen: PaymentTermScreen, label: 'Tage', typed: '30' },
+  {
+    name: 'the markup on material',
+    Screen: MarkupSettingScreen,
+    label: 'Aufschlag',
+    typed: '22.5',
+  },
+  { name: 'the metal surcharge', Screen: MarkupSettingScreen, section: 'Metallzuschlag' },
+  {
+    name: 'a mail that goes by itself',
+    Screen: MailSettingsScreen,
+    section: 'Regiebericht nach der Unterschrift',
+  },
+  {
+    name: 'the small business rule',
+    Screen: TaxScreen,
+    label: 'Grundlage zur Kleinunternehmerregelung',
+    typed: 'Umsatz laut Buchhaltung',
+    button: 'Kleinunternehmerregelung erklären',
+  },
+  {
+    name: 'the transition to the e-invoice',
+    Screen: TaxScreen,
+    label: 'Grundlage der Erklärung',
+    typed: 'Umsatz laut Buchhaltung',
+    button: 'Übergang erklären',
+  },
+  {
+    name: 'the supplements of the wage',
+    Screen: WageSupplementsScreen,
+    label: 'Nacht',
+    typed: '25',
+  },
+] as readonly {
+  readonly name: string
+  readonly Screen: ComponentType
+  readonly section?: string
+  readonly label?: string
+  readonly typed?: string
+  readonly button?: string
+}[])('$name, saved with the answer lost', ({ Screen, section, label, typed, button }) => {
+  interface Sent {
+    readonly key: string
+    readonly from: string
+    readonly value: number
+    readonly note: string | null
+  }
+
+  it.each([
+    ['is called saved where it was kept', 503, {}, true],
+    ['is not where it was not', 503, null, false],
+    ['is not where somebody else set another value', 503, { value: 7 }, false],
+    ['is not where it stands from another day', 503, { from: '2026-09-21' }, false],
+    ['is not where it stands for another reason', 503, { note: 'von jemand anderem' }, false],
+    ['is not where the server said no', 409, {}, false],
+  ] as const)('%s', async (_, status, other, saved) => {
+    says('GET', '/settings/parameters', [])
+    says('GET', '/settings/mail', { configured: true, from: 'info@nord.example.de' })
+    says('GET', '/settings/mail/server', { server: null })
+    says('GET', '/settings/letterhead', letterhead)
+    says('POST', '/settings/parameters', { message: 'Das ging nicht.' }, status)
+    says('POST', '/settings/parameters/together', { message: 'Das ging nicht.' }, status)
+
+    const person = open(Screen)
+    const field = label === undefined ? null : await screen.findByLabelText(label)
+
+    if (field !== null && typed !== undefined) {
+      await person.clear(field)
+      await person.type(field, typed)
+    }
+
+    const from =
+      section === undefined
+        ? null
+        : await screen.findByRole('heading', { name: new RegExp(section) })
+    const form = field?.closest('form') ?? field?.closest('section') ?? from?.closest('section')
+    const part = within(form as HTMLElement)
+    const press = part.getAllByRole('button', { name: button ?? /^(Speichern|Einschalten)$/ })[0]
+
+    holding = (path) => path === '/settings/parameters'
+    await person.click(press as HTMLElement)
+    await waitFor(() => {
+      expect(letGo.length).toBeGreaterThan(0)
+    })
+
+    const body = calls.find(({ method }) => method === 'POST')?.body as
+      Sent | { readonly settings: readonly Sent[] }
+    const sent = 'settings' in body ? body.settings : [body]
+
+    expect(sent).toHaveLength(1)
+    says(
+      'GET',
+      '/settings/parameters',
+      other === null
+        ? []
+        : sent
+            .map((each) => ({ ...each, ...other }))
+            .map(({ key, from: validFrom, value, note }) => ({
+              ...parameter(key, value),
+              validFrom,
+              note,
+            })),
+    )
+    holding = null
+    act(() => {
+      letGo.forEach((go) => {
+        go()
+      })
+    })
+    // The same button may say something else by now.
+    await waitFor(() => {
+      expect(screen.queryByRole('button', { name: 'Einen Moment' })).toBeNull()
+      expect(field === null || !held(field) || !field.isConnected).toBe(true)
+    })
+    expect(screen.queryByText(/^Gespeichert/) !== null).toBe(saved)
+    expect(screen.queryByRole('alert') === null).toBe(saved)
+    expect(written()).toBe(1)
   })
 })
 
@@ -993,8 +1129,8 @@ describe('a setting somebody else has changed since it was read', () => {
     says('POST', form.path, { message: 'So nicht.' }, status)
     says('GET', form.path, [theirs('invoice.payment_term_days', 30)])
     await person.click(buttonOf(form))
-    expect(await screen.findByText('So nicht.')).toBeTruthy()
     await waitFor(() => {
+      expect(written()).toBe(1)
       expect(queries.isFetching()).toBe(0)
       expect(held(fieldOf(form))).toBe(false)
     })
@@ -1002,6 +1138,7 @@ describe('a setting somebody else has changed since it was read', () => {
       reads,
     )
     expect(screen.queryByText(/^30 Tage seit dem 22\.09\.2026/) !== null).toBe(reads === 2)
+    expect(screen.queryByText('So nicht.') !== null).toBe(status === 400)
   })
 
   it.each([
@@ -1223,6 +1360,79 @@ describe('the holidays', () => {
       expect(calls.filter((call) => call.path === beside)).toHaveLength(2)
       expect(held(screen.getByRole('checkbox', { name: /Mariä Himmelfahrt/ }))).toBe(false)
     })
+  })
+
+  /** Saves Bavaria over North Rhine-Westphalia. `now` is what stands by the time it is read. */
+  const savesBavaria = async (now: ReturnType<typeof holidays>) => {
+    const looked = `${path}&state=DE-BY`
+
+    says('GET', path, holidays('DE-NW', []))
+    says('GET', looked, { ...holidays('DE-NW', []), shown: 'DE-BY' })
+    says('PUT', '/holidays', {})
+
+    const person = open(HolidaysScreen)
+
+    await screen.findByRole('checkbox')
+    await person.selectOptions(state(), 'DE-BY')
+    await waitFor(() => {
+      expect(held(screen.getByRole('button', { name: 'Speichern' }))).toBe(false)
+    })
+    says('GET', path, now)
+    says('GET', looked, { ...now, shown: 'DE-BY' })
+    await person.click(screen.getByRole('button', { name: 'Speichern' }))
+
+    return { person, looked }
+  }
+  const state = () => screen.getByRole<HTMLSelectElement>('combobox', { name: 'Bundesland' })
+  const opened = () =>
+    waitFor(() => {
+      expect(held(state())).toBe(false)
+    })
+
+  it('follow the state of the business again once one is saved (#1365)', async () => {
+    const { looked } = await savesBavaria(holidays('DE-BY', []))
+
+    await opened()
+    expect(state().value).toBe('DE-BY')
+    expect(screen.getByText(/^Gespeichert/)).toBeTruthy()
+    // Somebody else sets another one, later on.
+    says('GET', path, holidays('DE-HE', []))
+    says('GET', looked, { ...holidays('DE-HE', []), shown: 'DE-BY' })
+    await act(() => queries.invalidateQueries())
+    await waitFor(() => {
+      expect(state().value).toBe('DE-HE')
+    })
+    expect(screen.queryByText(/^Gespeichert/)).toBeNull()
+    expect(held(screen.getByRole('button', { name: 'Speichern' }))).toBe(true)
+  })
+
+  it.each([
+    ['another state', holidays('DE-HE', []), 'DE-HE'],
+    ['another local holiday', holidays('DE-BY', ['local_holiday.assumption_day']), 'DE-BY'],
+  ])('are not called saved beside %s set at the same time (#1365)', async (_, now, shown) => {
+    await savesBavaria(now)
+    await opened()
+    expect(state().value).toBe(shown)
+    expect(screen.queryByText(/^Gespeichert/)).toBeNull()
+  })
+
+  it('stay with the state that was saved where the one of the business is not read', async () => {
+    let gone = false
+
+    holding = (asked) => {
+      // The last reading of a save asks for no state in particular.
+      if (asked === path && written() === 1) {
+        says('GET', path, { message: 'Gerade nicht.' }, 503)
+        gone = true
+      }
+
+      return false
+    }
+    await savesBavaria(holidays('DE-BY', []))
+    await opened()
+    expect([gone, state().value]).toEqual([true, 'DE-BY'])
+    expect(screen.getByText(/^Gespeichert/)).toBeTruthy()
+    expect(screen.queryByRole('alert')).toBeNull()
   })
 
   it('say that they did not come, and not that there is no state', async () => {

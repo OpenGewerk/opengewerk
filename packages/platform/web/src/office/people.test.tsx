@@ -487,9 +487,9 @@ describe('the certificate of a qualification', () => {
     await waitFor(() => {
       expect(sent('PATCH', '/people/anna/qualifications/q-licence')).toHaveLength(1)
     })
-    expect(
-      Object.keys(sent('PATCH', '/people/anna/qualifications/q-licence')[0] as object),
-    ).toEqual(['note'])
+    expect(sent('PATCH', '/people/anna/qualifications/q-licence')).toEqual([
+      { note: 'Klasse BE geprüft' },
+    ])
     expect(calls.some((call) => call.method === 'PUT')).toBe(false)
   })
 
