@@ -1543,11 +1543,6 @@ describe('correcting the name and the address of somebody', () => {
     expect(await accountOf(idOf(nora))).toEqual(before)
   })
 
-  /**
-   * A link that is on its way to the old address would hand the account to
-   * whoever reads that inbox, which is the address the correction just took
-   * off the account.
-   */
   it('leaves an address confirmed at the same moment as it is (#1447)', async () => {
     const cookies = await workIn(lea.email, north.id)
     const before = await accountOf(idOf(nora))
@@ -1580,6 +1575,11 @@ describe('correcting the name and the address of somebody', () => {
     }
   })
 
+  /**
+   * A link that is on its way to the old address would hand the account to
+   * whoever reads that inbox, which is the address the correction just took
+   * off the account.
+   */
   it('ends no link to a new password with a name', async () => {
     const cookies = await workIn(lea.email, north.id)
     const { email } = await accountOf(idOf(nora))
