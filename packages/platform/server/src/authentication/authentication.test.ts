@@ -3752,6 +3752,57 @@ describe('work that cannot be closed when its session ends', () => {
     expect(await endOfWork(working.id)).toBeInstanceOf(Date)
   })
 
+  it('waits once for a busy log at a sign out, also behind a change of the tenant (#1403)', async () => {
+    const email = 'abmelden-hinter-wechsel@example.de'
+    const userId = await joinedNorth(email)
+
+    await admin.query(
+      `insert into memberships (tenant_id, user_id, roles)
+       select $1, user_id, roles from memberships where tenant_id = $2 and user_id = $3`,
+      [south.id, north.id, userId],
+    )
+
+    const working = await atWork(email)
+    const blocking = await admin.connect()
+
+    try {
+      await blocking.query('begin')
+      await blocking.query('select 1 from audit_chains where tenant_id = any($1) for update', [
+        [north.id, south.id],
+      ])
+
+      // Holds the row of the session while it waits for the log of the south.
+      const moving = http()
+        .post('/auth/tenant')
+        .set('cookie', working.cookies)
+        .set('origin', origin)
+        .send({ tenantId: south.id })
+        .then(({ status }) => status)
+
+      await waitingForALock(admin, 1)
+
+      const began = Date.now()
+
+      await http()
+        .post('/auth/sign-out')
+        .set('cookie', working.cookies)
+        .set('origin', origin)
+        .expect(201)
+
+      // Twice the longest wait where each began anew.
+      expect(Date.now() - began).toBeLessThan(8_000)
+      expect(await moving).toBe(503)
+    } finally {
+      await blocking.query('rollback')
+      blocking.release()
+    }
+
+    expect(await sessionsOf(email)).not.toContain(working.id)
+    await vi.waitFor(async () => {
+      expect(await endOfWork(working.id)).toBeInstanceOf(Date)
+    })
+  }, 30_000)
+
   it('does not make the command line report a password it set as not set', async () => {
     const email = 'schliessen-kommandozeile@example.de'
 

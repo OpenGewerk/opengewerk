@@ -586,6 +586,9 @@ export class AuthenticationController {
     sessionId: string,
     reason: string,
   ): Promise<boolean> {
+    // From here on, not from when the row went: another request that moves the
+    // session to a tenant may hold the row, and waits as long for a busy log.
+    const until = longEnough()
     const ended = await this.database.forInstance(async (tx) => {
       const [gone] = await tx
         .delete(authSessions)
@@ -602,7 +605,7 @@ export class AuthenticationController {
         : null
     }, user.userId)
 
-    await waitAtMost(closeNoted(this.database, ended?.closing ?? null))
+    await waitAtMost(closeNoted(this.database, ended?.closing ?? null), until)
 
     return ended !== null
   }
