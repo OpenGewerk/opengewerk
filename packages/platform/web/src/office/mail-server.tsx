@@ -1,5 +1,5 @@
 import { defaultSmtpPorts, smtpSecurities, type SmtpSecurity } from '@opengewerk/platform-domain'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Check, RefreshCw } from 'lucide-react'
 import { type ComponentType, useState } from 'react'
 
@@ -19,8 +19,13 @@ import {
   type SavedMailServer,
   saveMailServer,
 } from '../session/mail.js'
+import { readAnew } from '../session/read-anew.js'
+import { type SaidOf, useSaidOf, useStill } from '../session/said-of.js'
 import { RequestRefused } from '../sync/transport.js'
+import { AsRead } from './from-before.js'
 import { Saved, SettingsText } from './settings.js'
+
+const mailServerKey = ['mail-server'] as const
 
 function saidWhy(error: unknown, fallback: string): string {
   return error instanceof RequestRefused ? error.message : fallback
@@ -163,8 +168,10 @@ export function MailServerSection({
   readonly mayWrite: boolean
   readonly words: MailServerWords
 }) {
-  const stored = useQuery({ queryKey: ['mail-server'], queryFn: mailServer })
-  const [said, setSaid] = useState<Said | null>(null)
+  const stored = useQuery({ queryKey: mailServerKey, queryFn: mailServer })
+  const [said, say, settled, rounds] = useSaidOf<Said>(keyOf(stored.data ?? null))
+  const saving = useIsMutating({ mutationKey: mailServerKey }) > 0
+  const [server, round] = useStill(stored.data ?? null, saving, rounds)
 
   return (
     <Panel title="Mailserver" roomy>
@@ -173,21 +180,23 @@ export function MailServerSection({
           {`${words.what} Die Angaben stehen beim E-Mail-Anbieter, meist unter „SMTP“ oder „Postausgangsserver“.`}
         </SettingsText>
 
-        {stored.isPending ? (
-          <SettingsText muted>Wird geladen.</SettingsText>
-        ) : stored.isError ? (
-          <SettingsText muted>
-            {saidWhy(stored.error, 'Die Angaben zum Mailserver kamen nicht an.')}
-          </SettingsText>
-        ) : (
-          <MailServerForm
-            key={keyOf(stored.data)}
-            stored={stored.data}
-            mayWrite={mayWrite}
-            words={words}
-            onSaid={setSaid}
-          />
-        )}
+        <AsRead
+          asked={stored}
+          otherwise="Die Angaben zum Mailserver kamen nicht an."
+          locked={mayWrite}
+        >
+          {() => (
+            <MailServerForm
+              key={`${keyOf(server)}|${String(round)}`}
+              stored={server}
+              mayWrite={mayWrite}
+              words={words}
+              saving={saving}
+              onSaid={say}
+              onSettled={settled}
+            />
+          )}
+        </AsRead>
 
         {said?.tone === 'status' ? <Saved>{said.text}</Saved> : null}
         {said?.tone === 'alert' ? (
@@ -204,12 +213,18 @@ function MailServerForm({
   stored,
   mayWrite,
   words,
+  saving,
   onSaid,
+  onSettled,
 }: {
   readonly stored: MailServer | null
   readonly mayWrite: boolean
   readonly words: MailServerWords
-  readonly onSaid: (said: Said | null) => void
+  /** Whether something is saved, removed or checked, also from a form that is gone. */
+  readonly saving: boolean
+  readonly onSaid: (said: Said | null, of?: SaidOf) => void
+  /** The change is read. */
+  readonly onSettled: (own: boolean) => void
 }) {
   const queries = useQueryClient()
 
@@ -240,16 +255,22 @@ function MailServerForm({
     }
   }
 
-  function refresh() {
-    void queries.invalidateQueries({ queryKey: ['mail-server'] })
-    void queries.invalidateQueries({ queryKey: ['mail-status'] })
+  // The form stays held until it is there, and is drawn anew with it. What was
+  // saved is not said beside what somebody else has set since.
+  const refresh = async (saved: MailServer | null) => {
+    await readAnew(queries, mailServerKey, ['mail-status'])
+    onSettled(
+      keyOf(queries.getQueryData<MailServer | null>(mailServerKey) ?? null) === keyOf(saved),
+    )
   }
 
   const save = useMutation({
+    mutationKey: mailServerKey,
     mutationFn: () => saveMailServer(input()),
     onSuccess: (saved) => {
-      onSaid(saidOfSaving(saved))
-      refresh()
+      onSaid(saidOfSaving(saved), 'change')
+
+      return refresh(saved.server)
     },
     onError: (error) => {
       onSaid({ tone: 'alert', text: saidWhy(error, 'Die Angaben ließen sich nicht speichern.') })
@@ -257,27 +278,34 @@ function MailServerForm({
   })
 
   const check = useMutation({
-    mutationFn: () => checkMailServer(input()),
-    onSuccess: (result) => {
-      onSaid(saidOfCheck(result, username.trim() !== ''))
+    mutationKey: mailServerKey,
+    // Says it as of when it was asked, not of what somebody else has set since.
+    mutationFn: (_say: typeof onSaid) => checkMailServer(input()),
+    onSuccess: (result, say) => {
+      say(saidOfCheck(result, username.trim() !== ''), 'sent')
     },
-    onError: (error) => {
-      onSaid({ tone: 'alert', text: saidWhy(error, 'Die Prüfung kam nicht zustande.') })
+    onError: (error, say) => {
+      say({ tone: 'alert', text: saidWhy(error, 'Die Prüfung kam nicht zustande.') }, 'sent')
     },
   })
 
   const [asking, setAsking] = useState(false)
   const remove = useMutation({
+    mutationKey: mailServerKey,
     mutationFn: removeMailServer,
     onSuccess: () => {
       setAsking(false)
-      onSaid({
-        tone: 'status',
-        text:
-          'Der Mailserver ist entfernt, samt Anmeldung. E-Mails, die noch warteten, gehen nicht ' +
-          'mehr hinaus.',
-      })
-      refresh()
+      onSaid(
+        {
+          tone: 'status',
+          text:
+            'Der Mailserver ist entfernt, samt Anmeldung. E-Mails, die noch warteten, gehen nicht ' +
+            'mehr hinaus.',
+        },
+        'change',
+      )
+
+      return refresh(null)
     },
     onError: (error) => {
       setAsking(false)
@@ -285,7 +313,7 @@ function MailServerForm({
     },
   })
 
-  const working = save.isPending || check.isPending || remove.isPending
+  const working = saving
 
   return (
     <form
@@ -300,6 +328,7 @@ function MailServerForm({
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1.3fr)_minmax(0,0.8fr)]">
           <div className="min-w-0 sm:col-span-2 lg:col-span-1">
             <Field
+              readOnly={working}
               label="Server"
               name="host"
               autoComplete="off"
@@ -312,6 +341,7 @@ function MailServerForm({
             />
           </div>
           <SelectField
+            disabled={working}
             label="Verschlüsselung"
             value={security}
             options={smtpSecurities.map((value) => ({ value, label: securityLabels[value] }))}
@@ -326,6 +356,7 @@ function MailServerForm({
             }}
           />
           <Field
+            readOnly={working}
             label="Port"
             name="port"
             inputMode="numeric"
@@ -340,6 +371,7 @@ function MailServerForm({
         </div>
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           <Field
+            readOnly={working}
             label="Benutzername"
             name="username"
             autoComplete="off"
@@ -355,7 +387,7 @@ function MailServerForm({
             type="password"
             autoComplete="new-password"
             value={password}
-            disabled={username.trim() === ''}
+            disabled={username.trim() === '' || working}
             onChange={(event) => {
               setPassword(event.target.value)
             }}
@@ -374,6 +406,7 @@ function MailServerForm({
           />
           <div className="min-w-0 sm:col-span-2 lg:col-span-1">
             <Field
+              readOnly={working}
               label="Absenderadresse"
               name="fromAddress"
               type="email"
@@ -389,6 +422,7 @@ function MailServerForm({
         </div>
         <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)]">
           <TextArea
+            readOnly={working}
             label="Signatur"
             name="signature"
             rows={4}
@@ -420,7 +454,7 @@ function MailServerForm({
             disabled={working}
             onClick={() => {
               onSaid(null)
-              check.mutate()
+              check.mutate(onSaid)
             }}
           >
             {check.isPending ? 'Wird geprüft' : 'Verbindung prüfen'}

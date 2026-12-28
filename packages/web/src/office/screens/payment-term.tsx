@@ -7,20 +7,30 @@ import {
 import { Button, Field, Panel } from '@opengewerk/platform-web'
 import { date, today } from '@opengewerk/platform-web/format'
 import {
+  AsRead,
   Saved,
   SettingsHistory,
   SettingsPage,
   SettingsState,
   SettingsText,
 } from '@opengewerk/platform-web/office'
+import { readAnew, useFollowingDraft } from '@opengewerk/platform-web/session'
 import { RequestRefused } from '@opengewerk/platform-web/sync'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Check } from 'lucide-react'
 import { useState } from 'react'
 
 import { useMay } from '../../app/queries.js'
-import { type ParameterPeriod, parameterHistory, setParameter } from '../../session/parameters.js'
-import { latestPeriod, proposedFrom } from './taxes.js'
+import { useToday } from '../../app/today.js'
+import {
+  latestPeriod,
+  overSeen,
+  parameterHistory,
+  type ParameterPeriod,
+  readWhereChanged,
+  setParameter,
+} from '../../session/parameters.js'
+import { proposedFrom } from './taxes.js'
 
 /** The setting this screen changes: the payment term of every document without its own. */
 export const paymentTermSetting = 'invoice.payment_term_days'
@@ -79,18 +89,14 @@ export function PaymentTermScreen() {
       title="Zahlungsziel"
       sub="Wie viel Zeit Kunden zum Bezahlen haben."
     >
-      {history.isPending ? (
-        <SettingsText muted>Wird geladen.</SettingsText>
-      ) : history.isError ? (
-        <SettingsText muted>
-          {saidWhy(history.error, 'Die Einstellungen kamen nicht an.')}
-        </SettingsText>
-      ) : (
-        <PaymentTermSection
-          periods={history.data.filter((period) => period.key === paymentTermSetting)}
-          mayWrite={mayWrite}
-        />
-      )}
+      <AsRead asked={history} otherwise="Die Einstellungen kamen nicht an." locked={mayWrite}>
+        {(periods) => (
+          <PaymentTermSection
+            periods={periods.filter((period) => period.key === paymentTermSetting)}
+            mayWrite={mayWrite}
+          />
+        )}
+      </AsRead>
     </SettingsPage>
   )
 }
@@ -105,26 +111,36 @@ function PaymentTermSection({
   const queries = useQueryClient()
   const standing = latestPeriod(periods)
   const current = standing?.value ?? defaultPaymentTermDays
-  const [typed, setTyped] = useState(String(current))
+  // Untouched it shows what applies by now, also where somebody else set it meanwhile.
+  const [{ typed }, setDraft, kept, saved] = useFollowingDraft({ typed: String(current) })
   const [trouble, setTrouble] = useState<string | null>(null)
-  const [saved, setSaved] = useState(false)
 
-  const from = proposedFrom(periods, today() as IsoDate)
+  const from = proposedFrom(periods, useToday())
   const read = daysFrom(typed)
   const problem = 'problem' in read ? read.problem : null
   const unchanged = 'days' in read && read.days === current
 
   const save = useMutation({
-    mutationFn: (days: number) =>
-      setParameter({ key: paymentTermSetting, from, value: days, note: null }),
-    onSuccess: () => {
-      setTrouble(null)
-      setSaved(true)
-      void queries.invalidateQueries({ queryKey: ['parameters'] })
+    // Kept at once, so that it is said to be saved also where reading it anew fails.
+    mutationFn: async (change: Parameters<typeof setParameter>[0]) => {
+      await setParameter(change)
+
+      return kept({ typed }, { typed: String(change.value) })
     },
-    onError: (error) => {
-      setSaved(false)
+    onSuccess: async (nowRead) => {
+      setTrouble(null)
+
+      await readAnew(queries, ['parameters'])
+      nowRead()
+    },
+    onError: async (error, change) => {
       setTrouble(saidWhy(error, 'Das Zahlungsziel ließ sich nicht speichern.'))
+
+      if (await readWhereChanged(queries, error, change)) {
+        setTrouble(null)
+        // What stands is read already.
+        kept({ typed }, { typed: String(change.value) })()
+      }
     },
   })
 
@@ -155,10 +171,19 @@ function PaymentTermSection({
             className="flex flex-col gap-3"
             onSubmit={(event) => {
               event.preventDefault()
-              setSaved(false)
 
               if ('days' in read) {
-                save.mutate(read.days)
+                const { days } = read
+
+                save.mutate(
+                  overSeen(periods, {
+                    key: paymentTermSetting,
+                    // The day of saving, not the one the page was opened on.
+                    from: proposedFrom(periods, today() as IsoDate),
+                    value: days,
+                    note: null,
+                  }),
+                )
               }
             }}
           >
@@ -171,8 +196,10 @@ function PaymentTermSection({
                 numeric
                 required
                 value={typed}
+                // Typed while it is being saved, it would stand there as saved.
+                readOnly={save.isPending}
                 onChange={(event) => {
-                  setTyped(event.target.value)
+                  setDraft({ typed: event.target.value })
                 }}
                 {...(problem === null ? {} : { problem })}
                 hint={
@@ -190,7 +217,7 @@ function PaymentTermSection({
               >
                 {save.isPending ? 'Einen Moment' : 'Speichern'}
               </Button>
-              {saved ? (
+              {saved && trouble === null ? (
                 <Saved>
                   Gespeichert. Belege, die vorher datiert sind, behalten ihr Zahlungsziel.
                 </Saved>

@@ -83,6 +83,9 @@ export async function finishErasures(
 
 export const privacyKey = ['privacy'] as const
 
+/** The overview by itself, which the page waits for; the rest is under `privacyKey` beside it. */
+export const privacyOverviewKey = [...privacyKey, 'overview'] as const
+
 /** The overview, also from a server set back to a version that knows neither files held nor the log. */
 export async function privacyOverview(): Promise<PrivacyOverview> {
   const answer = await request<

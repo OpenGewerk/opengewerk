@@ -13,9 +13,12 @@ import { TextArea } from '../components/field.js'
 import { Markdown } from '../components/markdown.js'
 import { Panel } from '../components/panel.js'
 import { date } from '../format.js'
+import { AsRead } from '../office/from-before.js'
 import { Saved, SettingsText } from '../office/settings.js'
+import { useFollowingDraft } from '../session/following-draft.js'
 import { instanceLegalTexts, saveInstanceLegalTexts } from '../session/instance.js'
 import { legalTextsQuery } from '../session/queries.js'
+import { readAnew } from '../session/read-anew.js'
 import { legalAddress } from '../session/session.js'
 import { RequestRefused } from '../sync/transport.js'
 import { InstancePage } from './frame.js'
@@ -46,16 +49,14 @@ export function InstanceLegalTextsScreen() {
       title="Rechtstexte"
       sub="Impressum und Datenschutzhinweise der Instanz. Sie stehen nicht im Quelltext."
     >
-      {texts.isPending ? (
-        <SettingsText muted>Wird geladen.</SettingsText>
-      ) : texts.isError ? (
-        <SettingsText muted>{saidWhy(texts.error, 'Die Rechtstexte kamen nicht an.')}</SettingsText>
-      ) : (
-        <>
-          <LegalText kind="imprint" texts={texts.data} rows={7} />
-          <LegalText kind="privacy" texts={texts.data} rows={6} />
-        </>
-      )}
+      <AsRead asked={texts} otherwise="Die Rechtstexte kamen nicht an.">
+        {(read) => (
+          <>
+            <LegalText kind="imprint" texts={read} rows={7} />
+            <LegalText kind="privacy" texts={read} rows={6} />
+          </>
+        )}
+      </AsRead>
     </InstancePage>
   )
 }
@@ -83,40 +84,44 @@ function LegalText({
   const sentences = useInstanceSentences().legal
   const queries = useQueryClient()
   const view = texts[kind]
-  const [text, setText] = useState(view.text ?? '')
+  const [{ text }, setDraft, kept, saved] = useFollowingDraft({ text: view.text ?? '' })
   const [preview, setPreview] = useState(false)
-  const [saved, setSaved] = useState(false)
   const [trouble, setTrouble] = useState<string | null>(null)
   const problem = legalTextProblem(text.trim()) ?? undefined
   const changed = text.trim() !== (view.text ?? '')
   const save = useMutation({
-    mutationFn: saveInstanceLegalTexts,
-    onSuccess: (answer) => {
-      queries.setQueryData(['instance-legal-texts'], answer)
+    // Kept at once, so that it is said to be saved also where reading it anew fails.
+    mutationFn: async () => {
+      const answer = await saveInstanceLegalTexts(
+        kind === 'imprint' ? { imprint: text } : { privacy: text },
+      )
+
+      return kept({ text }, { text: answer[kind].text ?? '' })
+    },
+    onSuccess: async (nowRead) => {
       // The foot of the sign in in this browser reads the texts anew.
       void queries.invalidateQueries({ queryKey: legalTextsQuery.queryKey })
+
+      // Read, and not taken from the answer: which of two was written last, not even the
+      // moment in them tells, as that is when a change began.
+      await readAnew(queries, ['instance-legal-texts'])
+      nowRead()
+    },
+    onError: (error) => {
+      setTrouble(saidWhy(error, `${titles[kind]} ließ sich nicht speichern.`))
     },
   })
   const changedAt = changedLine(view)
 
   function submit(event: FormEvent) {
     event.preventDefault()
-    setSaved(false)
     setTrouble(null)
 
     if (problem) {
       return
     }
 
-    save.mutate(kind === 'imprint' ? { imprint: text } : { privacy: text }, {
-      onSuccess: (answer) => {
-        setText(answer[kind].text ?? '')
-        setSaved(true)
-      },
-      onError: (error) => {
-        setTrouble(saidWhy(error, `${titles[kind]} ließ sich nicht speichern.`))
-      },
-    })
+    save.mutate()
   }
 
   const line =
@@ -134,13 +139,13 @@ function LegalText({
           </SettingsText>
         ) : null}
         <TextArea
+          readOnly={save.isPending}
           label={titles[kind]}
           rows={rows}
           value={text}
           {...(problem ? { problem } : {})}
           onChange={(event) => {
-            setSaved(false)
-            setText(event.target.value)
+            setDraft({ text: event.target.value })
           }}
         />
         {preview ? (
@@ -161,7 +166,7 @@ function LegalText({
           </p>
         ) : null}
         <div className="flex flex-wrap items-center gap-2">
-          {saved ? (
+          {saved && trouble === null ? (
             <Saved />
           ) : (
             <SettingsText small muted={kind === 'privacy' || changedAt !== null}>
