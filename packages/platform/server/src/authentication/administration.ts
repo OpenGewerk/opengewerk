@@ -33,6 +33,7 @@ import type { InvitationMail, InvitationMailing } from './invitation-mailing.js'
 import { holdAccount } from './hold-account.js'
 import { beforeItsEnd, hasEnded, refuseWithoutLastDay, stillWorks } from './last-day.js'
 import type { AddressMail } from './notices.js'
+import { tenantsIn } from './passkeys.js'
 import { holdRoles, leadsItsTenant, rolesOfTenant } from './roles.js'
 import { removeSecondFactor, type ResetAccount } from './second-factor.js'
 import {
@@ -45,7 +46,7 @@ import {
 } from './closings.js'
 import { revokeCredentials } from './credentials.js'
 import { endPastLastDayOrLeaveIt } from './session-sweep.js'
-import { longEnough, waitAtMost } from './wait-at-most.js'
+import { longEnough, sayBusy, waitAtMost } from './wait-at-most.js'
 
 /**
  * Who works in one tenant, and everything whoever leads it can do about it.
@@ -588,7 +589,7 @@ export const oneAccountPerAddress = 'auth_users_email_unique'
 export async function correctAccount(
   access: Pick<AccessRules, 'sentences'>,
   database: Database,
-  identity: TenantIdentity,
+  identity: TenantIdentity & Pick<Actor, 'reason'>,
   userId: string,
   wanted: { readonly name?: string; readonly email?: string },
   mail: AddressMail | null,
@@ -648,26 +649,15 @@ export async function correctAccount(
     return { ...after, pending }
   }
 
-  const now = await writeName(database, identity.userId, userId, after.name)
+  const now = await writeName(database, {
+    userId,
+    actor: identity.userId,
+    reason: identity.reason ?? '',
+    name: after.name,
+    tenants: [identity.tenantId],
+  })
 
-  try {
-    await database.forTenant(identity, (tx) =>
-      tx.insert(accountCorrections).values({
-        tenantId: identity.tenantId,
-        userId,
-        nameBefore: before.name,
-        nameAfter: after.name,
-        emailBefore: null,
-        emailAfter: null,
-      }),
-    )
-  } catch (error) {
-    await takeNameBack(database, identity.userId, userId, after.name, before.name)
-
-    throw error
-  }
-
-  return { ...after, ...now, pending }
+  return { ...now, pending }
 }
 
 /**
@@ -783,49 +773,80 @@ export async function resetSecondFactorOf(
 }
 
 /**
- * Writes the name of an account, outside any tenant, where accounts are, and
- * answers how the account stands. Never the address with it: the link in the
- * mail sets that one (`confirmAddress`), and one confirmed since the account
- * was read would go back to the old one (#1447).
+ * Writes the name of an account and what it was into the log of these tenants,
+ * or of every one the account works in, and answers how the account stands.
+ *
+ * One transaction: a name the log cannot hold is not written, and whoever
+ * writes one at the same moment comes after, with nothing taken back over it.
+ * Never the address with it: the link in the mail sets that one
+ * (`confirmAddress`), and one confirmed since the account was read would go
+ * back to the old one (#1447).
  */
 export async function writeName(
   database: Database,
-  asUser: string,
-  userId: string,
-  name: string,
-): Promise<CorrectedAccount | undefined> {
-  const [now] = await database.forInstance(
-    (tx) =>
-      tx
-        .update(authUsers)
-        .set({ name, updatedAt: new Date() })
-        .where(eq(authUsers.id, userId))
-        .returning({ name: authUsers.name, email: authUsers.email }),
-    asUser,
-  )
+  {
+    userId,
+    actor,
+    reason,
+    name,
+    tenants,
+  }: {
+    readonly userId: string
+    readonly actor: string
+    readonly reason: string
+    readonly name: string
+    /** Left out by the account itself: nobody else sees from outside where it works. */
+    readonly tenants?: readonly TenantId[]
+  },
+): Promise<CorrectedAccount> {
+  return database
+    .forInstanceAndTenant(
+      reason,
+      async ({ tx, enter }) => {
+        const [before] = await tx
+          .select({ name: authUsers.name, email: authUsers.email })
+          .from(authUsers)
+          .where(eq(authUsers.id, userId))
+          .for('no key update')
 
-  return now
-}
+        if (!before) {
+          // The account went since it was read.
+          throw new NotFoundException()
+        }
 
-/**
- * Takes back a name the log could not hold, unless somebody has written
- * another one since: that one stands in the log and stays.
- */
-export async function takeNameBack(
-  database: Database,
-  asUser: string,
-  userId: string,
-  written: string,
-  before: string,
-): Promise<void> {
-  await database.forInstance(
-    (tx) =>
-      tx
-        .update(authUsers)
-        .set({ name: before, updatedAt: new Date() })
-        .where(and(eq(authUsers.id, userId), eq(authUsers.name, written))),
-    asUser,
-  )
+        if (before.name === name) {
+          // Somebody else wrote it since, and it stands in the log as theirs.
+          return before
+        }
+
+        await tx
+          .update(authUsers)
+          .set({ name, updatedAt: new Date() })
+          .where(eq(authUsers.id, userId))
+
+        // By their key, since each holds the lock of its log until the end, and
+        // within seconds for all of them: the account is held meanwhile.
+        const told = [...(tenants ?? (await tenantsIn(tx, userId)))].sort()
+        const until = longEnough()
+
+        for (const tenantId of told) {
+          await enter(tenantId, actor)
+          await holdToTimeLeft(tx, until)
+          await tx.insert(accountCorrections).values({
+            tenantId,
+            userId,
+            nameBefore: before.name,
+            nameAfter: name,
+            emailBefore: null,
+            emailAfter: null,
+          })
+        }
+
+        return { name, email: before.email }
+      },
+      actor,
+    )
+    .catch(sayBusy)
 }
 
 /**

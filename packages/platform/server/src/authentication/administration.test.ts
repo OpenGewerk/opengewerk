@@ -25,8 +25,9 @@ import {
   type ProbeInstance,
   probeInstance,
   probeOrigin as origin,
-  refusedAfter,
   waitingForALock,
+  whileHeld,
+  whileRefusing,
 } from './probe-application.js'
 import { addStaffMember } from './staff.js'
 import { currentCode } from './test-authenticator.js'
@@ -1638,19 +1639,56 @@ describe('correcting the name and the address of somebody', () => {
     expect(await correctionsOf(idOf(nora))).toHaveLength(written)
   })
 
-  it('takes back no name somebody else wrote since, when the log refuses it', async () => {
+  it('is written down once when two people write the same name at the same moment', async () => {
     const cookies = await workIn(lea.email, north.id)
+    const written = (await correctionsOf(idOf(nora))).length
+    const send = () =>
+      correct(cookies, idOf(nora), { name: 'Nora Doppelt' }).then((answer) => answer)
 
-    const failed = await refusedAfter(
-      admin,
-      'account_corrections',
-      () => correct(cookies, idOf(nora), { name: 'Nora Ohneprotokoll' }),
-      () =>
-        admin.query('update auth_users set name = $1 where id = $2', ['Seither Neu', idOf(nora)]),
+    await whileHeld(admin, 'insert', 'account_corrections', async (release) => {
+      const first = send()
+
+      await waitingForALock(admin, 1)
+
+      const second = send()
+
+      await waitingForALock(admin, 2)
+      await release()
+
+      expect((await first).status).toBe(200)
+      expect((await second).body).toMatchObject({ name: 'Nora Doppelt' })
+    })
+
+    expect(await correctionsOf(idOf(nora))).toHaveLength(written + 1)
+  })
+
+  it('leaves the same name standing that somebody else wrote while the log refused it', async () => {
+    const cookies = await workIn(lea.email, north.id)
+    const answers: Promise<unknown>[] = []
+
+    await whileRefusing(admin, 'insert', 'account_corrections', () =>
+      whileHeld(admin, 'insert', 'account_corrections', async (release) => {
+        const refused = correct(cookies, idOf(nora), { name: 'Nora Zugleich' }).then(
+          (answer) => answer,
+        )
+
+        await waitingForALock(admin, 1)
+
+        const theirs = admin.query('update auth_users set name = $1 where id = $2', [
+          'Nora Zugleich',
+          idOf(nora),
+        ])
+
+        answers.push(refused, theirs)
+        await waitingForALock(admin, 2)
+        await release()
+        expect((await refused).status).toBe(500)
+        await theirs
+      }),
     )
+    await Promise.allSettled(answers)
 
-    expect(failed.status).toBe(403)
-    expect((await accountOf(idOf(nora))).name).toBe('Seither Neu')
+    expect((await accountOf(idOf(nora))).name).toBe('Nora Zugleich')
   })
 })
 
