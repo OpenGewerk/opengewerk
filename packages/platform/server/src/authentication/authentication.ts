@@ -298,6 +298,9 @@ const generationAtStart = 'openGewerkCredentialGeneration'
  */
 const waitingUntil = 'platformWaitingUntil'
 
+/** Where what one request still closes is kept, on the same context (`oneAfterAnother`). */
+const closingUnderWay = 'platformClosingUnderWay'
+
 /** The route that answers with the session of the cookies, or with none. */
 const askingForTheSession = '/get-session'
 
@@ -708,11 +711,14 @@ export function createAuthentication({
           },
           // Once the request has written all it writes, also where it failed:
           // the session is gone either way. The same object as above.
-          after: async (session) => {
+          after: async (session, context) => {
             const left = closingOf.get(session)
 
             if (left) {
-              await waitAtMost(closeNoted(database, left.closing), left.until)
+              await waitAtMost(
+                oneAfterAnother(context, () => closeNoted(database, left.closing)),
+                left.until,
+              )
             }
           },
         },
@@ -1474,6 +1480,28 @@ function untilOf(context: { readonly context: unknown } | null | undefined): Dat
   }
 
   return until
+}
+
+/**
+ * Does this once everything of the kind the same request began before is done.
+ * Once the person has waited long enough nobody waits for the work any more, and
+ * the next begins: each holds a connection for as long as the log is busy, and
+ * somebody with a dozen devices would take all of the pool. The work catches
+ * what goes wrong in it.
+ */
+function oneAfterAnother(
+  context: { readonly context: unknown } | null | undefined,
+  work: () => Promise<void>,
+): Promise<void> {
+  const request = context?.context as Record<string, unknown> | undefined
+  const before = request?.[closingUnderWay]
+  const all = before instanceof Promise ? before.then(work) : work()
+
+  if (request) {
+    request[closingUnderWay] = all
+  }
+
+  return all
 }
 
 /**

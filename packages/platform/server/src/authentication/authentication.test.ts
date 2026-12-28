@@ -3904,7 +3904,7 @@ describe('work that cannot be closed when its session ends', () => {
   )
 
   describe('a new password while the log is busy (#1403)', () => {
-    /** Somebody in both tenants, at work on two devices, and a sign in that has chosen neither. */
+    /** Somebody at work on a device in each tenant, and a sign in that has chosen neither. */
     async function onTwoDevices(email: string) {
       const userId = await joinedNorth(email)
 
@@ -3916,7 +3916,7 @@ describe('work that cannot be closed when its session ends', () => {
 
       return {
         userId,
-        devices: [await atWork(email), await atWork(email)],
+        devices: [await atWork(email), await atWork(email, south.id)],
         here: await signIn(email),
       }
     }
@@ -3984,6 +3984,10 @@ describe('work that cannot be closed when its session ends', () => {
         expect(status).toBe(200)
         // Ten seconds where each device waited anew.
         expect(took).toBeLessThan(8_000)
+
+        // What is still to be closed takes one connection, not one for each device.
+        await new Promise((resolve) => setTimeout(resolve, 200))
+        await waitingForALock(admin, 1)
       })
 
       for (const { id } of devices) {
@@ -3997,13 +4001,13 @@ describe('work that cannot be closed when its session ends', () => {
       const { devices, here } = await onTwoDevices('passwort-geraete-wechseln@example.de')
 
       await behindBusyLogs(async () => {
-        // Each holds the row of its session while it waits for the log of the south.
-        const moving = devices.map(({ cookies }) =>
+        // Each holds the row of its session while it waits for the log of the other tenant.
+        const moving = devices.map(({ cookies }, index) =>
           http()
             .post('/auth/tenant')
             .set('cookie', cookies)
             .set('origin', origin)
-            .send({ tenantId: south.id })
+            .send({ tenantId: index === 0 ? south.id : north.id })
             .then(({ status }) => status),
         )
 
