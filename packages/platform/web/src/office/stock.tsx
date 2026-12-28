@@ -682,10 +682,14 @@ function BookingDialog(props: BookingDialogProps) {
       }
 
       if (asking.kind === 'keep') {
-        const place = {
-          bin: bin.trim() === '' ? null : bin.trim(),
-          minimumMilli: minimum.trim() === '' ? null : parseQuantity(minimum),
+        const minimumMilli = minimum.trim() === '' ? null : parseQuantity(minimum)
+
+        // None is an empty field. What is no number would take the minimum away.
+        if (minimumMilli === null && minimum.trim() !== '') {
+          throw new Error('Der Mindestbestand ist eine Zahl ab null.')
         }
+
+        const place = { bin: bin.trim() === '' ? null : bin.trim(), minimumMilli }
         const changed = asking.row === null ? place : changedSince(asking.row, place)
 
         if (changed !== null) {

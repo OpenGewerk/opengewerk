@@ -344,6 +344,62 @@ describe('the place and the minimum of an article (opengewerk#1365)', () => {
   })
 })
 
+describe('an article taken into a store, or one whose minimum is no number', () => {
+  it('goes out with both, also with the one left empty', async () => {
+    serverSays('PUT', '/stores/van/articles/a-7', {})
+    render(
+      inQueries(
+        <StoreScreen
+          {...screenProps}
+          mayWrite
+          storeId="van"
+          findArticles={() =>
+            Promise.resolve([{ id: 'a-7', number: '7', designation: 'Dübel 8 mm', unit: 'piece' }])
+          }
+        />,
+      ),
+    )
+    await userEvent.click(await screen.findByRole('button', { name: 'Artikel aufnehmen' }))
+    await userEvent.type(screen.getByLabelText('Artikel suchen'), 'Dübel')
+    await userEvent.click(await screen.findByRole('button', { name: /Dübel 8 mm/ }))
+    await userEvent.type(screen.getByLabelText('Lagerplatz'), 'Fach 9')
+    await userEvent.click(
+      within(screen.getByRole('dialog')).getByRole('button', { name: 'Speichern' }),
+    )
+    await waitFor(() => {
+      expect(sent('PUT', '/stores/van/articles/a-7')).toEqual([
+        { bin: 'Fach 9', minimumMilli: null },
+      ])
+    })
+  })
+
+  it('is told so, and keeps the minimum there was', async () => {
+    serverSays('PUT', '/stores/van/articles/a-1042', {})
+    render(
+      inQueries(
+        <StoreScreen
+          {...screenProps}
+          mayWrite
+          storeId="van"
+          findArticles={() => Promise.resolve([])}
+        />,
+      ),
+    )
+    await userEvent.click(
+      await screen.findByRole('button', {
+        name: 'Lagerplatz und Mindestbestand von Mantelleitung NYM-J 3 × 1,5 mm² ändern',
+      }),
+    )
+    await userEvent.clear(screen.getByLabelText('Mindestbestand'))
+    await userEvent.type(screen.getByLabelText('Mindestbestand'), 'abc')
+    await userEvent.click(
+      within(screen.getByRole('dialog')).getByRole('button', { name: 'Speichern' }),
+    )
+    expect(await screen.findByText('Der Mindestbestand ist eine Zahl ab null.')).toBeTruthy()
+    expect(sent('PUT', '/stores/van/articles/a-1042')).toEqual([])
+  })
+})
+
 describe('a store that could not be read (opengewerk#1365)', () => {
   it.each([
     [404, 'Diesen Lagerort gibt es nicht oder nicht mehr.'],
