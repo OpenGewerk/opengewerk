@@ -132,6 +132,7 @@
       "systems": [
         {
           "kind": "smoke_extraction",
+          "name": "Maschinelle Rauchabzugsanlagen",
           "intervalMonths": 36,
           "inspector": "recognised_expert"
         },
@@ -1013,6 +1014,7 @@
         },
         {
           "kind": "smoke_extraction",
+          "name": "Maschinelle Rauchabzugsanlagen",
           "intervalMonths": 36,
           "inspector": "certified_expert"
         },
@@ -1105,6 +1107,7 @@
         },
         {
           "kind": "smoke_extraction",
+          "name": "Maschinelle Rauchabzugsanlagen",
           "intervalMonths": 36,
           "inspector": "certified_expert"
         },

@@ -127,7 +127,7 @@ export const stateLawInstallationKindLabels: Readonly<Record<StateLawInstallatio
   ventilation: 'Lüftungsanlagen',
   garage_ventilation: 'Maschinelle Lüftung geschlossener Garagen',
   co_warning: 'CO-Warnanlagen',
-  smoke_extraction: 'Maschinelle Rauchabzugsanlagen',
+  smoke_extraction: 'Rauchabzugsanlagen',
   natural_smoke_extraction: 'Natürliche Rauchabzugsanlagen',
   pressurisation: 'Druckbelüftung und maschinelle Rauchfreihaltung',
   automatic_extinguishing: 'Selbsttätige Feuerlöschanlagen',
@@ -174,7 +174,8 @@ export interface StateLawInspectedSystem {
   readonly kind: StateLawInstallationKind
   /**
    * What it is called in place of its kind, where another entry of the state
-   * asks for the same kind in the same buildings: `stateLawSystemName`.
+   * asks for the same kind in the same buildings, or where the state means only
+   * a part of the kind: `stateLawSystemName`.
    */
   readonly name?: string
   /**

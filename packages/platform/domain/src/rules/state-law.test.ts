@@ -8,6 +8,7 @@ import {
   type StateLawEducationLeave,
   type StateLawInspection,
   type StateLawInstallationKind,
+  stateLawInstallationKindLabels,
   stateLawOf,
   stateLawPackages,
   type StateLawSmokeAlarms,
@@ -358,8 +359,27 @@ describe('the law of the states that ships with the foundation (ADR 0018)', () =
     expect(natural?.note).toMatch(/von Hand .*Rauchmelder .*Prüfsachverständiger/)
     expect(byExpert).toMatchObject({ inspector: 'certified_expert' })
     expect(byExpert?.note).toMatch(/natürliche .*Rauchmelder/)
-    // Not only machines, so not by the name of its kind.
     expect(byExpert?.name).toBe('Maschinelle und automatisch ausgelöste Rauchabzugsanlagen')
+  })
+
+  it('calls smoke extraction mechanical only where the ordinance means nothing else', () => {
+    const named = shippedStateLaw.inspections.flatMap((entry) =>
+      entry.systems
+        .filter((system) => system.kind === 'smoke_extraction')
+        .map((system) => `${entry.state} ${entry.key}: ${system.name ?? 'by its kind'}`),
+    )
+
+    expect(new Set(named.filter((line) => !line.endsWith('by its kind')))).toEqual(
+      new Set([
+        'DE-BW garage: Maschinelle Rauchabzugsanlagen',
+        'DE-NW technical_installations: Maschinelle Rauchabzugsanlagen',
+        'DE-RP technical_installations: Maschinelle Rauchabzugsanlagen',
+        'DE-ST technical_installations: Maschinelle und automatisch ausgelöste Rauchabzugsanlagen',
+      ]),
+    )
+    // Everywhere else natural ones are asked for as well, in Bavaria in
+    // industrial buildings above all.
+    expect(stateLawInstallationKindLabels.smoke_extraction).toBe('Rauchabzugsanlagen')
   })
 
   it('answers the Rhineland-Palatinate law of 2026 from 1 March 2026 and the old one until then', () => {
