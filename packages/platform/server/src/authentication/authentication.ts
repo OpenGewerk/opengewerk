@@ -282,7 +282,7 @@ const replacingSession = '/change-password'
  * hands the same to the hook before a route and to the hooks of its tables.
  * Server side only; nothing a client sends reaches it.
  */
-const generationAtStart = 'openGewerkCredentialGeneration'
+const generationAtStart = 'platformCredentialGeneration'
 
 /** The route that answers with the session of the cookies, or with none. */
 const askingForTheSession = '/get-session'
@@ -302,13 +302,13 @@ const endingReasons: Readonly<Record<string, string>> = {
 }
 
 /** The account a link to a new password is for, from the hook before the route to the write. */
-const accountOfReset = 'openGewerkAccountOfReset'
+const accountOfReset = 'platformAccountOfReset'
 
 /** The count a new password was written with, for the session written in the place of the old one. */
-const generationOfNewPassword = 'openGewerkGenerationOfNewPassword'
+const generationOfNewPassword = 'platformGenerationOfNewPassword'
 
 /** Until when a person waits for the logs of their tenants, over all hooks of the request. */
-const waitingUntil = 'openGewerkWaitingUntil'
+const waitingUntil = 'platformWaitingUntil'
 
 /** How better-auth names the row of a sign in that waits for its second code. */
 const secondStep = '2fa-'
@@ -1029,7 +1029,13 @@ export function createAuthentication({
               // taken the app back (`reinstateConfirmedApp`). Switched on
               // again, it ends what setting it up ends.
               if (await reinstateConfirmedApp(database, user.id)) {
-                await endSessionsWithoutSecondFactor(database, user.id, session.id, true)
+                await endSessionsWithoutSecondFactor(
+                  database,
+                  user.id,
+                  session.id,
+                  true,
+                  untilOf(ctx),
+                )
               }
 
               await afterAppSetUp(user, untilOf(ctx))
@@ -1520,7 +1526,7 @@ async function endSessionsWithoutSecondFactor(
   userId: string,
   keep: string,
   appSetUp: boolean,
-  until = longEnough(),
+  until: Date,
 ): Promise<void> {
   const closing = await database.forInstance(async (tx) => {
     if (!appSetUp) {

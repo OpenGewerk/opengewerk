@@ -107,9 +107,10 @@ function rowOf({ key }: NotedChange, tenantId: TenantId): string {
  * Writes a change into every tenant the account worked in at the time, blocked
  * or not, as the account and with the time of the change: one transaction per
  * tenant, as for a passkey. The time went through a `Date`, which cuts it to
- * the millisecond, so the start of the work is cut as well. One that fails does not keep the others from it,
- * and the note stays until all of them have it. One in `busy` is not asked
- * again, as for the stretches of work (`closings.ts`).
+ * the millisecond, so the start of the work is cut as well. One that fails does
+ * not keep the others from it, and the note stays until all of them have it.
+ * One in `busy` is not asked again, as for the stretches of work
+ * (`closings.ts`).
  */
 async function tell(
   database: Database,
