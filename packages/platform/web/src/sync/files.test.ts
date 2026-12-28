@@ -1270,6 +1270,33 @@ describe('a file made on the device', () => {
       berts.close()
     })
 
+    it('goes up for an account of which nothing is noted, whatever is noted of another', async () => {
+      const name = `files${String((counter += 1))}`
+      const sha256 = hashOf(photo)
+      const annas = await openLocalStore(name, 'anna')
+
+      await annas.keepFile({ sha256, bytes: photo, mediaType: 'image/jpeg' }, true)
+      await annas.queue({
+        id: 'annas' as Operation['id'],
+        deviceId: 'phone',
+        entity: 'parcels',
+        recordId: 'parcel-anna',
+        kind: 'create',
+        baseVersion: null,
+        recordedAt: new Date(start0),
+        patches: [{ field: 'sha256', from: null, to: sha256 }],
+      })
+      await annas.fileSent(sha256)
+      expect(await annas.sendAgain([sha256], Date.now() - day)).toBe(0)
+      annas.close()
+
+      // Bert's was sent by a build of before, which noted nothing.
+      const berts = await openLocalStore(name, 'bert')
+
+      expect(await berts.sendAgain([sha256], Date.now() - day)).toBe(1)
+      berts.close()
+    })
+
     it('takes the time it was sent along when another account takes the store over or leaves', async () => {
       const name = `files${String((counter += 1))}`
       const sha256 = hashOf(photo)
