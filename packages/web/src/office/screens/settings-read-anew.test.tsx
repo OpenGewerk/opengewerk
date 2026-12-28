@@ -1467,8 +1467,9 @@ describe('the holidays', () => {
     const again = screen.getByRole('button', { name: 'Noch einmal laden' })
 
     // Whoever asks again by the keyboard is still on it where that fails too.
+    says('GET', path, { message: 'Noch immer nicht.' }, 503)
     await userEvent.click(again)
-    expect(await screen.findByText('Gerade nicht.')).toBeTruthy()
+    expect(await screen.findByText('Noch immer nicht.')).toBeTruthy()
     expect(document.activeElement).toBe(again)
     says('GET', path, holidays('DE-HE', []))
     await userEvent.keyboard('{Enter}')
