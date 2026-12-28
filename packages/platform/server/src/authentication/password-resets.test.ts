@@ -401,10 +401,13 @@ describe('an open link to a new password (#1415)', () => {
 
     await admin.query(
       `insert into auth_verifications (id, identifier, value, expires_at)
-       values ('from-before', 'reset-password:from-before', $1, now() + interval '1 hour')`,
+       values ('from-before', 'reset-password:from-before', $1, now() + interval '1 hour'),
+              ('run-out', 'reset-password:run-out', $1, now() - interval '1 minute')`,
       [userId],
     )
 
+    // The one that ran out first: the other takes every link of the account.
+    await reset('run-out').expect(400)
     await reset('from-before').expect(200)
     await reset('from-before').expect(400)
   })
