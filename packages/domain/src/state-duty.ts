@@ -29,4 +29,5 @@ export {
   stateLawBuildingKinds,
   type StateLawSmokeAlarms,
   stateLawInspectors,
+  stateLawSystemName,
 } from '@opengewerk/platform-domain/state-law'

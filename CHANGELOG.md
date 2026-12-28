@@ -527,6 +527,21 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Behoben
 
+- Die Vorschläge zu den Prüfpflichten der Länder sagen genauer, was gemeint ist (#1410). Baden-Württemberg, Bayern,
+  das Saarland und Thüringen schlagen die maschinelle Rauchfreihaltung von Rettungswegen jetzt eigens vor, Bayern dazu
+  die trockenen Steigleitungen, die Sachkundige prüfen, und Hamburg die Sicherheitsbeleuchtung, auch in Schulen. In
+  Schleswig-Holstein nennt der Vorschlag zum Rauchabzug die Rauchfreihaltung mit, wie die Verordnung. An
+  der Anlage steht, welche gemeint ist, etwa bei Lüftungsanlagen und Steigleitungen, und in Sachsen-Anhalt, wann ein
+  natürlicher Rauchabzug einen Prüfsachverständigen braucht. „Maschinelle Rauchabzugsanlagen“ heißt eine Pflicht nur
+  noch, wo die Verordnung allein diese meint; sonst gehören auch natürliche dazu. Berichtigt sind auch Fundstellen: Die
+  Rauchwarnmelder in Hamburg standen bis Ende 2025 in § 45 Abs. 6 HBauO, in Nordrhein-Westfalen bis Ende 2023 in § 47
+  Abs. 3 BauO NRW.
+  Eine Pflicht, die das Büro schon übernommen hat, behält Frist, Prüfer, Hinweis und Fundstelle. In Bayern steht neben
+  einer schon übernommenen Pflicht für nichtselbsttätige Feuerlöschanlagen wieder je ein Vorschlag für nasse und
+  trockene Steigleitungen, weil sie nicht sagt, welche gemeint ist. Ein Dialog, der vor dem Update offen war, übernimmt
+  keine Pflicht, zu der es jetzt einen anderen Hinweis gibt. Warum: Beim Abgleich
+  mit den Verordnungen fielen falsche und zu knappe Angaben auf, und nach ihnen richtet sich, was der Betrieb seinem
+  Kunden zur Prüfung anbietet.
 - Eine Datei, die hochgeladen und nie abgelegt wurde, geht nach 30 Tagen (#1388). Schloss jemand das Formular nach dem
   Hochladen, brach die Verbindung ab oder lehnte der Server den Datensatz ab, blieb die Datei für immer im Speicher,
   auch ein Foto mit Personen, und niemand sah sie noch, um sie zu löschen. Gezählt wird ab dem letzten Hochladen.
