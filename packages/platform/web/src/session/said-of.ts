@@ -141,8 +141,7 @@ export function useStill<Read>(
 
       went.current = to && {
         to,
-        // Enter in a field clicks the button that saves, with no pointer anywhere.
-        past: event instanceof MouseEvent && event.detail > 0 && to.closest(takesTheClick) === null,
+        past: event.type === 'click' && to.closest(takesTheClick) === null,
       }
     }
 

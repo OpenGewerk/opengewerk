@@ -359,7 +359,11 @@ describe('a draft over a record that is read again', () => {
       }
 
       lost(gone)
-      form.type({ name: 'Nord' })
+
+      if (!before_) {
+        form.type({ name: 'Nord' })
+      }
+
       // It came through all the same.
       form.readAgain({ name: 'Süd', sponsor: 'Land' })
       expect(form.draft()).toEqual({ name: 'Nord', sponsor: 'Land' })
@@ -377,6 +381,31 @@ describe('a draft over a record that is read again', () => {
       form.readAgain({ name: 'Nord', sponsor: 'Land' })
       form.readAgain({ name: 'West', sponsor: 'Land' })
       expect(form.draft().name).toBe('West')
+    })
+
+    it('keeps it where it was set back only after another field was read', () => {
+      const form = opened(before)
+
+      form.type({ name: 'Süd' })
+      form.fails()(gone)
+      form.readAgain({ name: 'Nord', sponsor: 'Land' })
+      form.type({ name: 'Nord' })
+      form.readAgain({ name: 'Süd', sponsor: 'Land' })
+      expect(form.draft().name).toBe('Nord')
+    })
+
+    it('follows what was read since, also where the answer is given up only then', () => {
+      const form = opened(before)
+
+      form.type({ name: 'Süd' })
+
+      const lost = form.fails()
+
+      form.readAgain({ name: 'Süd', sponsor: 'Bund' })
+      form.readAgain({ name: 'West', sponsor: 'Bund' })
+      lost(gone)
+      form.readAgain({ name: 'Ost', sponsor: 'Bund' })
+      expect(form.draft().name).toBe('Ost')
     })
 
     it('follows again what was read as sent, before or after that', () => {

@@ -224,6 +224,15 @@ describe('the focus of a form that is drawn anew after its save', () => {
     expect(document.activeElement).toBe(button)
   })
 
+  it('goes back from a notice that had it for a moment', async () => {
+    const { button } = await saves((old) => {
+      old.text.tabIndex = -1
+      old.text.focus()
+    })
+
+    expect(document.activeElement).toBe(button)
+  })
+
   it('stays away from who has clicked a text of the form, which went with it', async () => {
     await saves((old) => userEvent.click(old.text))
 

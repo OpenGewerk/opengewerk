@@ -76,8 +76,8 @@ interface Followed<Draft> {
  *
  * The last is for a save that failed, with the draft that was sent, and like
  * `kept` from the render it was sent in. Without an answer it may have come
- * through all the same: a field that was in it stays as typed until its state is
- * read, also where somebody sets it back to what stood there before.
+ * through all the same: a field that was in it stays as typed until something
+ * else is read of it, also where somebody sets it back to what stood there before.
  */
 export function useFollowingDraft<Draft extends object>(
   stands: Draft,
@@ -126,9 +126,7 @@ export function useFollowingDraft<Draft extends object>(
       waited: false,
       // Where this still says what stood there, the next one may not: the save may
       // have come through all the same.
-      back: setBack.filter(
-        (field) => untouched(field) && text(draft[field]) === text(stands[field]),
-      ),
+      back: setBack.filter((field) => text(base[field]) === text(stands[field])),
     })
   } else if (sent !== null || answered) {
     setState({ ...state, sent: null, answered: false, back: setBack })
@@ -175,8 +173,8 @@ export function useFollowingDraft<Draft extends object>(
         const unsure = (Object.keys({ ...base, ...sentDraft }) as (keyof Draft)[]).filter(
           (field) =>
             text(sentDraft[field]) !== text(base[field]) &&
-            // Read since then, it is known to have come through.
-            text(sentDraft[field]) !== text(current.base[field]),
+            // Something else was read of it since then, and gone through.
+            text(current.base[field]) === text(base[field]),
         )
 
         return { ...current, back: [...new Set([...current.back, ...unsure])] }

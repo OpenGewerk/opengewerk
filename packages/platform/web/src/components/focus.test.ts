@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { wayTo } from './focus.js'
+import { isLocked, wayTo } from './focus.js'
 
 afterEach(() => {
   document.body.replaceChildren()
@@ -57,5 +57,37 @@ describe('the way back to a button', () => {
 
     first.remove()
     expect(back()).toBeNull()
+    // As many as before, and still not the same form.
+    document.body.append(formWith('Prüfen'))
+    expect(back()).toBeNull()
+    document.body.append(formWith('Speichern'))
+    expect(back()).toBeNull()
+  })
+})
+
+it('leads nowhere where all were drawn anew, and one less', () => {
+  const [first, second] = [formWith('Speichern'), formWith('Speichern')]
+
+  document.body.append(first, second)
+
+  const back = wayTo(buttonOf(first))
+
+  document.body.replaceChildren(formWith('Speichern'))
+  expect(back()).toBeNull()
+})
+
+describe('a button that takes no focus', () => {
+  it('is one that is locked itself or with the form around it, but for the title of that', () => {
+    const [locked, around, title, open] = ['', '', '', ''].map(() =>
+      document.createElement('button'),
+    ) as [HTMLButtonElement, HTMLButtonElement, HTMLButtonElement, HTMLButtonElement]
+    const [set, legend] = [document.createElement('fieldset'), document.createElement('legend')]
+
+    locked.disabled = true
+    set.disabled = true
+    legend.append(title)
+    set.append(legend, around)
+    document.body.append(locked, set, open)
+    expect([locked, around, title, open].map(isLocked)).toEqual([true, true, false, false])
   })
 })
