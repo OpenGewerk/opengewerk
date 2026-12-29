@@ -547,6 +547,15 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 - Trägt jemand während einer Übernahme einen Preis für denselben Artikel und denselben Tag ein, nennt der abgebrochene
   Import den Grund (#1444). Nimmt jemand dem Artikel die EAN, über die der Import ihn gefunden hat, merkt die Übernahme
   auch das. Warum: Im Büro stand nur, dass die Übernahme abgebrochen ist.
+- Im Stapeltest „Sicherung und Rückspielen“ ruht der Zeitplan der Sicherung, solange der Test seine eigene macht (#1433).
+  Warum: Kurz nach 02:30 Uhr hätte der Zeitplan eine zweite Sicherung hinterhergeschickt, und zurückgespielt wird immer
+  die neueste. Der Test wäre rot geworden, obwohl nichts fehlt.
+- Ein Test zu abgelehnten Änderungen wartet, bis der Knopf zum Verwerfen wieder frei ist (#1436). Warum: Er klickte
+  manchmal zu früh, und die CI wurde rot, obwohl nichts kaputt war.
+- Die Tests der Oberfläche warten bis zu vier Sekunden auf das, was sie erwarten, statt nur eine (#1451). Warum: Auf
+  einer ausgelasteten Maschine der CI reichte die eine Sekunde nicht immer, und ein Test wurde rot, obwohl nichts kaputt
+  war. Ein Test zur Messung der Seitenbreiten wartet aus demselben Grund auf die anderen Messungen statt auf eine feste
+  Zeit.
 - Eine erfasste oder geänderte Eingangsrechnung steht mit ihren Positionen ganz in der Transaktion der Anfrage (#1448).
   Warum: Eine verschachtelte Transaktion schloss sie vorzeitig ab, und ein Fehler danach hätte die Rechnung nicht mehr
   zurückgenommen.
