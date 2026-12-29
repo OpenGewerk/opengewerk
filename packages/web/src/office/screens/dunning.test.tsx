@@ -665,6 +665,68 @@ describe('the levels of the Mahnwesen in the settings', () => {
     },
   )
 
+  it('takes a level somebody else gave the same name for no sign that the own save came through (#1460)', async () => {
+    const other = { ...reminder, name: 'Mahnung', position: 2, afterDays: 14 }
+
+    signedInAs(['owner'])
+    serverSays('GET', '/dunning/levels', [reminder, other])
+    serverSays('PUT', '/dunning/levels', null, 502)
+    render(inQueries(<DunningLevelsScreen />))
+
+    const user = userEvent.setup()
+    const name = await screen.findByLabelText('Stufe')
+
+    await user.clear(name)
+    await user.type(name, 'Hinweis')
+    await user.click(screen.getByRole('button', { name: 'Speichern' }))
+    await screen.findByRole('alert')
+
+    // Nothing was stored, and somebody else has called the second one so.
+    serverSays('GET', '/dunning/levels', [reminder, { ...other, name: 'Hinweis' }])
+    await act(() => queries.invalidateQueries())
+
+    // Both stand there, each with its own days.
+    await waitFor(() => {
+      expect(
+        ['Tage nach Fälligkeit', 'Tage nach der vorigen'].map(
+          (label) => screen.getByLabelText<HTMLInputElement>(label).value,
+        ),
+      ).toEqual([String(reminder.afterDays), '14'])
+    })
+    expect(screen.getAllByDisplayValue('Hinweis')).toHaveLength(2)
+  })
+
+  it('does not bring back a new level taken off again after an answer got lost (#1460)', async () => {
+    signedInAs(['owner'])
+    serverSays('GET', '/dunning/levels', [reminder])
+    serverSays('PUT', '/dunning/levels', null, 502)
+    render(inQueries(<DunningLevelsScreen />))
+
+    const user = userEvent.setup()
+
+    await screen.findByLabelText('Stufe')
+    await user.click(screen.getByRole('button', { name: 'Stufe hinzufügen' }))
+    await user.type(screen.getByLabelText('Stufe 2'), 'Mahnung')
+    await user.click(screen.getByRole('button', { name: 'Speichern' }))
+    await screen.findByRole('alert')
+    await user.click(screen.getByRole('button', { name: 'Stufe 2 entfernen' }))
+
+    // Stored all the same, and somebody else has set the term of the first one since.
+    serverSays('GET', '/dunning/levels', [
+      { ...reminder, termDays: 9 },
+      { ...reminder, name: 'Mahnung', position: 2, afterDays: 14 },
+    ])
+    await act(() => queries.invalidateQueries())
+    await waitFor(() => {
+      expect(
+        screen
+          .getAllByLabelText<HTMLInputElement>('Neue Frist in Tagen')
+          .map((field) => field.value),
+      ).toEqual(['9'])
+    })
+    expect(screen.queryByRole('status')).toBeNull()
+  })
+
   it('refuses a level without a name before anything is sent', async () => {
     signedInAs(['owner'])
     render(inQueries(<DunningLevelsScreen />))

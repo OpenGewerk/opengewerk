@@ -45,6 +45,9 @@ type Draft = Readonly<Record<string, string>>
 const fieldOf = (row: string, field: LevelField | 'place') => `${field}:${row}`
 const rowOf = (key: string) => key.slice(key.indexOf(':') + 1)
 
+/** The place of a row taken off here that is read all the same: it stays away. */
+const takenOff = 'taken off'
+
 function draftOf(levels: readonly Omit<DunningLevel, 'position'>[]): Draft {
   const saidBy = ({
     name,
@@ -85,6 +88,7 @@ function rowsOf(draft: Draft): readonly Typed[] {
       ).map((field) => draft[fieldOf(row, field)])
 
       return place === undefined ||
+        place === takenOff ||
         name === undefined ||
         afterDays === undefined ||
         termDays === undefined ||
@@ -130,39 +134,49 @@ interface Unsure {
 }
 
 /**
- * Whether what stands there now shows that the save came through: a name that
- * only it brought in is there, or, where it brought none, the names in its order.
+ * Whether what stands there now shows that the save came through: a level that
+ * only it brought in is there as it was sent, or, where it brought none, the names
+ * in its order. A name alone may be somebody else's, who had the same idea.
  */
 function cameThrough({ before, sent }: Unsure, stands: readonly DunningLevel[]): boolean {
   const added = sent.filter(({ name }) => !before.some((level) => level.name === name))
 
   return added.length > 0
-    ? added.some(({ name }) => stands.some((level) => level.name === name))
+    ? added.some((level) => stands.some((there) => isSame([level], [there])))
     : sent.map(({ name }) => name).join('|') === stands.map(({ name }) => name).join('|')
 }
 
 /**
  * The draft with each row going by the name its level was stored under. What was
- * typed since it was sent stays, and the rest reads as it is stored.
+ * typed since it was sent stays, a row taken off since stays away, and the rest
+ * reads as it is stored.
  */
 function asStored(draft: Draft, { sent, draft: before }: Unsure): Draft {
   const stored = draftOf(sent)
   const names = rowsOf(stored).map(({ row }) => row)
   const now = new Map(rowsOf(before).map(({ row }, index) => [row, names[index] ?? row]))
 
-  return Object.fromEntries(
-    Object.entries(draft).map(([key, value]) => {
+  const left = new Set(Object.keys(draft).map(rowOf))
+  const gone = [...now].filter(([row]) => !left.has(row))
+
+  return Object.fromEntries([
+    ...gone.map(([, row]) => [fieldOf(row, 'place'), takenOff] as const),
+    ...Object.entries(draft).map(([key, value]) => {
       const row = rowOf(key)
       const next = `${key.slice(0, key.indexOf(':'))}:${now.get(row) ?? row}`
 
-      return [next, value === before[key] ? (stored[next] ?? value) : value]
+      return [next, value === before[key] ? (stored[next] ?? value) : value] as const
     }),
-  )
+  ])
 }
 
 /** Whether something typed here belongs to a level that somebody else has taken off or renamed. */
 function isSomethingGone(draft: Draft, rows: readonly Typed[]): boolean {
-  return Object.keys(draft).some((key) => !rows.some(({ row }) => row === rowOf(key)))
+  return Object.keys(draft).some(
+    (key) =>
+      draft[fieldOf(rowOf(key), 'place')] !== takenOff &&
+      !rows.some(({ row }) => row === rowOf(key)),
+  )
 }
 
 /** The levels to save, or the sentence why they cannot be. */

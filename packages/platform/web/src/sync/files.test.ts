@@ -2158,7 +2158,7 @@ describe('a file made on the device', () => {
     const sent = () => server.operations().map((operation) => operation.entity)
 
     /** The uploads the server was asked for; as long as `fails` says so, a photo comes in damaged. */
-    function triedWhile(fails: () => boolean): string[] {
+    function triedWhile(fails: () => boolean, which: readonly ArrayBuffer[] = [photo]): string[] {
       const upload = server.upload.bind(server)
       const tried: string[] = []
 
@@ -2169,7 +2169,9 @@ describe('a file made on the device', () => {
 
         tried.push(args[0])
 
-        return args[0] === hashOf(photo) && fails() ? damaged() : upload(...args)
+        return which.some((bytes) => hashOf(bytes) === args[0]) && fails()
+          ? damaged()
+          : upload(...args)
       }
 
       return tried
@@ -2239,6 +2241,33 @@ describe('a file made on the device', () => {
 
       await client.synchronise()
       expect(tried).toHaveLength(2)
+    })
+
+    it('does not keep an open page from sending one that was never tried behind two of them (#1460)', async () => {
+      const contents = ['Plan', 'Skizze', 'Aufmaß'].map(
+        (text) => new TextEncoder().encode(text).buffer as ArrayBuffer,
+      )
+      let damages = true
+      const tried = triedWhile(() => damages, contents)
+      const client = await start()
+
+      await withoutConnection(client, async () => {
+        for (const content of contents) {
+          await client.keepFile(content, 'text/plain')
+        }
+      })
+      await client.synchronise()
+      expect(tried).toHaveLength(2)
+      expect(client.status()).toMatchObject({ troubleKind: 'exchange_refused', passes: true })
+
+      const damaged = [...tried]
+
+      damages = false
+      await client.synchronise({ files: 'again' })
+      expect(tried).toHaveLength(3)
+      expect(damaged).not.toContain(tried[2])
+      expect([...server.uploaded.keys()]).toEqual([tried[2]])
+      expect(client.status()).toMatchObject({ troubleKind: 'exchange_refused', passes: false })
     })
 
     it('stays behind where the page sends another one again that the scanner could not take (#1460)', async () => {

@@ -2414,7 +2414,9 @@ export class SyncClient {
     return notNow
       ? { error: notNow, passes: true }
       : damaged
-        ? { error: damaged, passes: false }
+        ? // Behind two that came in damaged one may wait that was never sent: an
+          // open page sends that one by itself, and leaves the others (opengewerk#1460).
+          { error: damaged, passes: this.filesWaiting > this.damagedFiles.size }
         : null
   }
 
