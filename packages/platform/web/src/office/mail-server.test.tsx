@@ -327,6 +327,10 @@ describe('the mail server of a tenant, for whoever may see it', () => {
     await act(() => Promise.resolve())
     expect(screen.getByDisplayValue('smtp.neu.example')).toBeTruthy()
     expect(screen.queryByText(/inzwischen geändert/)).toBeNull()
+
+    // Nor once something else is typed after it.
+    await user.type(screen.getByLabelText('Port'), '26')
+    expect(screen.queryByText(/inzwischen geändert/)).toBeNull()
   })
 
   it('does not leave the word of a check beside a server somebody else has set since', async () => {

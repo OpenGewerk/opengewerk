@@ -53,17 +53,15 @@ export function SetMeanwhile({
   readonly stands: MailConnection
 }) {
   const now = JSON.stringify(stands)
-  const untouched = JSON.stringify(typed) === now
-  /** What stood there when nothing was typed yet. */
-  const [before, setBefore] = useState(now)
-
-  if (untouched && before !== now) {
-    setBefore(now)
-  }
-
   // Theirs is not told from one's own that was stored and whose answer got lost:
   // the password alone is no other server, as nobody ever reads it back.
   const same = JSON.stringify({ ...typed, password: '' }) === now
+  /** What stood there when nothing else was typed yet. */
+  const [before, setBefore] = useState(now)
+
+  if (same && before !== now) {
+    setBefore(now)
+  }
 
   return same || before === now ? null : (
     <div role="status">
