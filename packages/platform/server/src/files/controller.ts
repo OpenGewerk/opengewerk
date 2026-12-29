@@ -16,6 +16,7 @@ import {
 } from '@nestjs/common'
 import {
   fileHashProblem,
+  fileDamaged,
   fileNotChecked,
   fileSizeProblem,
   largestFileBytes,
@@ -445,10 +446,13 @@ function filesController(right: string): Type<unknown> {
           const bytes = new Uint8Array(body.buffer, body.byteOffset, body.byteLength)
 
           if (createHash('sha256').update(bytes).digest('hex') !== sha256) {
-            throw new UnprocessableEntityException(
-              'Der Inhalt passt nicht zu seiner Prüfsumme. Die Datei ist unterwegs beschädigt ' +
+            throw new UnprocessableEntityException({
+              statusCode: 422,
+              code: fileDamaged,
+              message:
+                'Der Inhalt passt nicht zu seiner Prüfsumme. Die Datei ist unterwegs beschädigt ' +
                 'worden; der nächste Abgleich schickt sie noch einmal.',
-            )
+            })
           }
 
           const declared = request.header('x-media-type') ?? ''

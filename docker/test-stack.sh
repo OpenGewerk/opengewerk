@@ -189,7 +189,7 @@ snapshot() {
   printf '%s\n' "$files" | tr -d '\r' > "$temp/$1-files.txt"
 
   if [ "${2:-}" = quiet ]; then
-    compose stop app
+    compose stop app backup-schedule
   fi
 
   # Counted into a variable first: a failure inside the argument of printf
@@ -785,6 +785,11 @@ snapshot)
   # application stands from the count until the backup is written; pg_dump
   # does not need it, and a backup in operation is no different, only this
   # comparison is.
+  #
+  # The schedule stands with it, until lose-data starts the stack anew. Shortly
+  # after 02:30 it would make a backup of its own behind the one of the test,
+  # with what the step record writes in between, and "restore.sh latest" takes
+  # the newest (#1433).
   before_snapshot
   snapshot before quiet
   ;;

@@ -1782,7 +1782,7 @@ describe('a session that ran out', () => {
       )
 
       expect(await endOfWork(stuck?.id ?? '')).toBeNull()
-      expect(await endOfWork(other?.id ?? '')).not.toBeNull()
+      expect(await endOfWork(other?.id ?? '')).toBeInstanceOf(Date)
       await sweepExpiredSessions(instance.database)
     },
   )
@@ -1868,7 +1868,7 @@ describe('a session that ran out', () => {
     }
 
     expect(await sessionsOf(other?.email ?? '')).not.toContain(other?.id)
-    expect(await endOfWork(other?.id ?? '')).not.toBeNull()
+    expect(await endOfWork(other?.id ?? '')).toBeInstanceOf(Date)
     expect(await sessionsOf(held?.email ?? '')).toContain(held?.id)
     expect(await endOfWork(held?.id ?? '')).toBeNull()
 
@@ -3466,7 +3466,10 @@ describe('work that cannot be closed when its session ends', () => {
     // The note is still there, and says nothing about the stretch begun since.
     await setBlocked(probeAccess, instance.database, { tenantId: north.id, userId }, userId, true)
 
-    expect(await inNorth()).toEqual([backAtWork[0], { open: false, asItLeft: false, reason: null }])
+    expect(await inNorth()).toEqual([
+      backAtWork[0],
+      { open: false, asItLeft: false, reason: 'session.end' },
+    ])
   })
 
   /**
@@ -3978,6 +3981,129 @@ describe('work that cannot be closed when its session ends', () => {
 
     expect(rows).toEqual([{ ended: true, reason: 'membership.write', blocked: true }])
   })
+
+  it('ends the work of somebody who signs out while their block waits for a busy log no later than that (#1441)', async () => {
+    const email = 'abmelden-waehrend-sperre@example.de'
+    const userId = await joinedNorth(email)
+    const working = await atWork(email)
+    const blocking = await admin.connect()
+    let leftBy: string
+
+    try {
+      await blocking.query('begin')
+      await blocking.query('select 1 from audit_chains where tenant_id = $1 for update', [north.id])
+
+      const block = setBlocked(
+        probeAccess,
+        instance.database,
+        { tenantId: north.id, userId, reason: 'membership.write' },
+        userId,
+        true,
+      )
+
+      await waitingForALock(admin, 1)
+      await http()
+        .post('/auth/sign-out')
+        .set('cookie', working.cookies)
+        .set('origin', origin)
+        .timeout(8_000)
+      expect(await sessionsOf(email)).not.toContain(working.id)
+      leftBy = await databaseTime(admin)
+      await blocking.query('commit')
+      await block
+    } finally {
+      await blocking.query('rollback')
+      blocking.release()
+    }
+
+    const { rows } = await admin.query(
+      `select t.ended_at <= $2::timestamptz as "inTime", a.reason, m.blocked_at is not null as blocked
+         from tenant_sessions t
+         join memberships m on m.tenant_id = t.tenant_id and m.user_id = t.user_id
+         left join audit_entries a
+           on a.table_name = 'tenant_sessions' and a.record_id = t.id and a.field = 'ended_at'
+        where t.session_id = $1`,
+      [working.id, leftBy],
+    )
+
+    expect(rows).toEqual([{ inTime: true, reason: 'membership.write', blocked: true }])
+  }, 20_000)
+
+  it('ends the work of somebody signed out by a block that then fails, without the hourly pass (#1441)', async () => {
+    const email = 'sperre-scheitert@example.de'
+    const userId = await joinedNorth(email)
+    const working = await atWork(email)
+
+    await whileRefusing(admin, 'update', 'memberships', async () => {
+      await expect(
+        setBlocked(
+          probeAccess,
+          instance.database,
+          { tenantId: north.id, userId, reason: 'membership.write' },
+          userId,
+          true,
+        ),
+      ).rejects.toThrow()
+    })
+
+    expect(await sessionsOf(email)).not.toContain(working.id)
+    await vi.waitFor(async () => {
+      expect(await endOfWork(working.id)).toBeInstanceOf(Date)
+    })
+  })
+
+  it('ends it as well where the block counts and a new sign-in cannot be taken back (#1441)', async () => {
+    const email = 'sperre-scheitert-danach@example.de'
+    const userId = await joinedNorth(email)
+    const working = await atWork(email)
+    const again = newId<'session'>()
+    const blocking = await admin.connect()
+
+    try {
+      await blocking.query('begin')
+      await blocking.query('select 1 from audit_chains where tenant_id = $1 for update', [north.id])
+
+      const block = setBlocked(
+        probeAccess,
+        instance.database,
+        { tenantId: north.id, userId, reason: 'membership.write' },
+        userId,
+        true,
+      )
+
+      // Signed out already, and signed in again while the block waits.
+      await waitingForALock(admin, 1)
+      expect(await sessionsOf(email)).not.toContain(working.id)
+      await admin.query(
+        `insert into auth_sessions (id, token, user_id, expires_at, credential_generation, active_tenant_id)
+         select $1, $2, id, now() + interval '1 hour', credential_generation, $4::uuid
+           from auth_users where id = $3`,
+        [again, `token-${again}`, userId, north.id],
+      )
+
+      await whileRefusing(admin, 'delete', 'auth_sessions', async () => {
+        await blocking.query('commit')
+        await expect(block).rejects.toThrow()
+      })
+    } finally {
+      await blocking.query('rollback')
+      blocking.release()
+    }
+
+    expect(await sessionsOf(email)).toContain(again)
+
+    const { rows } = await admin.query(
+      `select blocked_at is not null as blocked from memberships
+        where tenant_id = $1 and user_id = $2`,
+      [north.id, userId],
+    )
+
+    // The session that is left opens nothing: the block counts.
+    expect(rows).toEqual([{ blocked: true }])
+    await vi.waitFor(async () => {
+      expect(await endOfWork(working.id)).toBeInstanceOf(Date)
+    })
+  }, 20_000)
 
   /**
    * Whoever takes several sessions of an account waits at one that chooses a
@@ -5786,7 +5912,7 @@ describe('an access past its last day', () => {
 
     expect(await sessionsOf(email)).toEqual([])
     expect(await sessionsOf(nearby)).toEqual([])
-    expect(await endOfWork(other.id)).not.toBeNull()
+    expect(await endOfWork(other.id)).toBeInstanceOf(Date)
   }, 120_000)
 
   it('leaves to the last days a stretch whose access ended between reading the orphans and closing them', async () => {

@@ -34,12 +34,14 @@ import {
   noVersion,
   placeKey,
   settledKey,
+  type FileToSend,
   type StoredFile,
   StoreTakenOver,
   type UnownedChanges,
 } from './store.js'
 import {
   AnsweredForAnotherAccount,
+  isFileDamaged,
   isFileNotChecked,
   isForbidden,
   isOtherAccount,
@@ -2215,7 +2217,10 @@ export class SyncClient {
    * the answer comes back to be said once the round is through. A 503 that
    * says the scanner had this file and could not check it (`isFileNotChecked`)
    * is about the file alone: the round goes on with the next, and the file
-   * is sent after the others from then on (#1285). Once in a round: a second
+   * is sent after the others from then on (#1285). A 422 that says its bytes
+   * came in damaged (`isFileDamaged`) counts alike while they are whole on
+   * the device, up to `mostDamagedUploads` times (opengewerk#1435).
+   * Once in a round: a second
    * file refused alike says the scanner fails on every file, and the round
    * ends there. What names the file still waits behind it, and so does every
    * operation after that (`ready`, opengewerk#939); the bytes of the others
@@ -2251,6 +2256,7 @@ export class SyncClient {
     for (const file of waiting) {
       const sentAt = Date.now()
       let refusedForGood = false
+      let givenUp = false
 
       try {
         await this.transport.upload(file.sha256, file.bytes, file.mediaType, this.store.owner)
@@ -2263,13 +2269,16 @@ export class SyncClient {
         // "Not now" for the whole server: the others would get the same
         // answer, so the round of uploads ends here, and the push and the
         // pull go on. One about this file alone lets the next one go.
-        if (error instanceof RequestRefused && !isRefusedForGood(error)) {
+        const damaged = isFileDamaged(error) ? await this.cameInDamaged(file) : null
+        const onceMore = damaged === 'once more'
+
+        if (error instanceof RequestRefused && (onceMore || !isRefusedForGood(error))) {
           notNow = error
 
           // About this file alone: it waits, and the next one is sent; once
           // in a round, as a scanner that fails on every file says so for
           // each, and it would otherwise take all of them and their hour.
-          if (isFileNotChecked(error)) {
+          if (onceMore || isFileNotChecked(error)) {
             // Behind the others next time, the second as well, so that a
             // file not tried yet comes ahead of both; and at the end of
             // those refused before, taken out and put back in.
@@ -2296,13 +2305,18 @@ export class SyncClient {
         }
 
         refusedForGood = true
+        givenUp = damaged === 'given up'
       }
 
       // A refusal is no sending: noted as one, the server would seem to have
-      // the file, and since when (opengewerk#1388).
-      await (refusedForGood
-        ? this.store.fileRefused(file.sha256, file.since)
-        : this.store.fileSent(file.sha256, sentAt))
+      // the file, and since when (opengewerk#1388). One given up is off the
+      // list already, with its last count.
+      if (!givenUp) {
+        await (refusedForGood
+          ? this.store.fileRefused(file.sha256, file.since)
+          : this.store.fileSent(file.sha256, sentAt))
+      }
+
       this.notCheckedFiles.delete(file.sha256)
     }
 
@@ -2311,6 +2325,27 @@ export class SyncClient {
     this.filesWaiting = await this.store.countWaitingFiles()
 
     return notNow
+  }
+
+  /**
+   * What becomes of a file that came in damaged (opengewerk#1435). Whole here,
+   * it goes once more while it has a try left: something on the way that
+   * damages it every time would otherwise hold back for ever what comes after
+   * it. Given up, the store has taken it off the list already. Broken here as
+   * well, it is refused like any other.
+   */
+  private async cameInDamaged({
+    sha256,
+    bytes,
+    since,
+  }: FileToSend): Promise<'once more' | 'given up' | 'broken here'> {
+    if ((await sha256Of(bytes)) !== sha256) {
+      return 'broken here'
+    }
+
+    const times = await this.store.fileCameInDamaged(sha256, since, mostDamagedUploads)
+
+    return times < mostDamagedUploads ? 'once more' : 'given up'
   }
 
   /**
@@ -2538,6 +2573,12 @@ export class SyncClient {
 function hashOf(file: { readonly sha256: string }): string {
   return file.sha256
 }
+
+/**
+ * How often a file that is whole on the device is sent and comes in damaged
+ * before it is given up, the first time included.
+ */
+const mostDamagedUploads = 3
 
 /** SHA-256 in lower case hex, the name the server stores a file under. */
 async function sha256Of(bytes: ArrayBuffer): Promise<string> {

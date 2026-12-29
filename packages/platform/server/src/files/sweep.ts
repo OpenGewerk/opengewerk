@@ -65,18 +65,37 @@ export async function sweepFiles(database: Database, store: FileStorage): Promis
  * The sweep of the files as a job of an instance: an hour after the start,
  * then once a day. Not on a closed instance, which writes nothing; the
  * application decides that and does not start it there.
+ *
+ * What the last run left aside when it was cut off comes back at once, beside
+ * whatever else the start does, and the first run waits for that
+ * (opengewerk#1438). Stopping waits for it as for a run; cut off itself, it is
+ * taken up by the next start.
  */
 export function startFileSweep(
   database: Database,
   store: FileStorage,
-  complain?: (line: string, error: unknown) => void,
+  complain: (line: string, error: unknown) => void = console.error,
 ): RepeatingJob {
-  return startRepeating({
-    run: () => sweepFiles(database, store),
+  const putBack = store.putBackMovedAside?.().catch((error: unknown) => {
+    complain('Beiseitegelegte Dateien ließen sich beim Start nicht alle zurücklegen.', error)
+  })
+
+  const job = startRepeating({
+    run: async () => {
+      await putBack
+      await sweepFiles(database, store)
+    },
     intervalMs: 24 * 60 * 60 * 1000,
     firstAfterMs: 60 * 60 * 1000,
     failure:
       'Das Aufräumen des Dateispeichers ist gescheitert, der nächste Lauf kommt in einem Tag.',
-    ...(complain === undefined ? {} : { complain }),
+    complain,
   })
+
+  return {
+    stop: async () => {
+      await job.stop()
+      await putBack
+    },
+  }
 }

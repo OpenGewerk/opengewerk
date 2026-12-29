@@ -1542,6 +1542,10 @@ describe('an entry the server refused', () => {
     await userEvent.setup().click(screen.getByRole('button', { name: 'Erneut senden' }))
     await waitFor(() => {
       expect(server.pulled).toBeGreaterThan(pulls)
+      // Asleep while the round runs: a click on it before its end does nothing.
+      expect(
+        screen.getByRole<HTMLButtonElement>('button', { name: 'Änderung verwerfen' }).disabled,
+      ).toBe(false)
     })
 
     await userEvent.setup().click(screen.getByRole('button', { name: 'Änderung verwerfen' }))

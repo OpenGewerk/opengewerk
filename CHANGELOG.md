@@ -554,6 +554,15 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 - Trägt jemand während einer Übernahme einen Preis für denselben Artikel und denselben Tag ein, nennt der abgebrochene
   Import den Grund (#1444). Nimmt jemand dem Artikel die EAN, über die der Import ihn gefunden hat, merkt die Übernahme
   auch das. Warum: Im Büro stand nur, dass die Übernahme abgebrochen ist.
+- Im Stapeltest „Sicherung und Rückspielen“ ruht der Zeitplan der Sicherung, solange der Test seine eigene macht (#1433).
+  Warum: Kurz nach 02:30 Uhr hätte der Zeitplan eine zweite Sicherung hinterhergeschickt, und zurückgespielt wird immer
+  die neueste. Der Test wäre rot geworden, obwohl nichts fehlt.
+- Ein Test zu abgelehnten Änderungen wartet, bis der Knopf zum Verwerfen wieder frei ist (#1436). Warum: Er klickte
+  manchmal zu früh, und die CI wurde rot, obwohl nichts kaputt war.
+- Die Tests der Oberfläche warten bis zu vier Sekunden auf das, was sie erwarten, statt nur eine (#1451). Warum: Auf
+  einer ausgelasteten Maschine der CI reichte die eine Sekunde nicht immer, und ein Test wurde rot, obwohl nichts kaputt
+  war. Ein Test zur Messung der Seitenbreiten wartet aus demselben Grund auf die anderen Messungen statt auf eine feste
+  Zeit.
 - Eine erfasste oder geänderte Eingangsrechnung steht mit ihren Positionen ganz in der Transaktion der Anfrage (#1448).
   Warum: Eine verschachtelte Transaktion schloss sie vorzeitig ab, und ein Fehler danach hätte die Rechnung nicht mehr
   zurückgenommen.
@@ -589,6 +598,15 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   Tagen nach dem Update einmal abgleichen, und Tabs, die beim Update offen sind, sollten danach neu geladen werden.
   Das Änderungsprotokoll nennt jede Datei, die geht. Die Migration 0208 bringt zwei Funktionen und stellt den
   Zeitpunkt der vorhandenen Uploads auf das Update.
+- Kommt eine Datei beschädigt am Server an, schickt das Gerät sie beim nächsten Abgleich noch einmal, wenn sie dort
+  noch heil ist (#1435). Nach drei Versuchen insgesamt gibt es sie auf, damit nichts für immer hinter ihr wartet.
+  Warum: Der Server kündigte das neue Schicken an, das Gerät gab die Datei aber beim ersten Mal auf, und der Datensatz
+  dazu kam als Konflikt zurück.
+- Bricht das Aufräumen des Dateispeichers mittendrin ab, liegt die Datei, die es gerade beiseitegelegt hatte, gleich
+  nach dem nächsten Start wieder unter ihrem Namen und nicht erst eine Stunde später (#1438). Warum: Eine Sicherung aus
+  dieser Stunde hätte sie ausgelassen.
+- Fünf Tests zu Uploads, die hängen oder abbrechen, warten jetzt, bis der Server den Upload wirklich hält, statt auf
+  feste Zeiten zu setzen (#1437). Warum: Auf einem ausgelasteten Rechner war die Zeit schon um, bevor sie nachsahen.
 - Eine Akte bleibt stehen, wenn nach dem eingetragenen letzten Tag noch gearbeitet wurde (#1381). Hatte jemand
   versehentlich einen Tag eingetragen, der Jahre zurückliegt, war die Akte sofort zum Löschen fällig, und mit
   eingeschaltetem automatischen Löschen nahm der nächste Lauf sie mit. Jetzt halten sie Arbeitszeiten und Lohnzeilen aus
@@ -625,6 +643,9 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   wenn die Sitzung blieb. Wer sich abmeldet, wartet außerdem höchstens fünf Sekunden auf ein belegtes Protokoll.
   Erfährt ein Betrieb von einem Passkey erst, wenn er gelöscht ist, haben Beginn und Ende bei ihm jetzt dieselbe Zeit.
   Bisher lag das Ende vor dem Beginn.
+- Sperrt das Büro einen Zugang, während das Protokoll des Betriebs belegt ist, meldet es die Person jetzt sofort ab und
+  wartet erst danach (#1441). Meldete sie sich bisher in dieser Wartezeit selbst ab, stand ihr Arbeitsabschnitt mit einem
+  zu späten Ende im Protokoll, und die Person konnte bis dahin weiterarbeiten.
 - Wer sein Passwort über den Link aus der Mail neu setzt oder die App als zweiten Faktor einrichtet, wartet höchstens
   fünf Sekunden auf ein belegtes Änderungsprotokoll (#1424). Was dann noch fehlt, trägt der Server nach, mit der Uhrzeit
   von damals, und der Tag, in dem sich nach einem neuen Passwort kein zweiter Faktor einrichten lässt, beginnt trotzdem
