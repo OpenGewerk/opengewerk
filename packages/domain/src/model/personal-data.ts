@@ -479,6 +479,7 @@ export const personalDataCatalogue: Readonly<Record<string, PersonalData>> = {
   supplier_article_metal_scales: none,
   supplier_article_metals: none,
   supplier_articles: none,
+  supplier_deletions: none,
   supplier_markups: none,
   supplier_metal_prices: none,
   suppliers: business('name', 'email', 'phone', 'street', 'house_number', 'postal_code', 'city'),

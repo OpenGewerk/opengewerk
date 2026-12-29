@@ -8,16 +8,65 @@
 -- many articles and prices went. The stored files show each of their values. A
 -- row the log knows by itself, since somebody entered or changed it by hand,
 -- is still logged by itself.
+--
+-- The rows of the import go before the deletion takes the counter of the sync
+-- and the chain of the log, which every other change of the business waits
+-- for: `imported_material_goes` comes before `stamp_sync_columns` by its name.
+-- Under those locks only the rest is left, what is logged by itself or came
+-- meanwhile.
 ALTER TABLE "suppliers" ADD COLUMN "removed_articles" integer;--> statement-breakpoint
 ALTER TABLE "suppliers" ADD COLUMN "removed_prices" integer;--> statement-breakpoint
 ALTER TABLE "suppliers" ADD COLUMN "passed_on_articles" integer;--> statement-breakpoint
+CREATE TABLE "supplier_deletions" (
+	"tenant_id" uuid NOT NULL,
+	"supplier_id" uuid NOT NULL,
+	"began_at" timestamp with time zone DEFAULT now() NOT NULL,
+	CONSTRAINT "supplier_deletions_pk" PRIMARY KEY("tenant_id","supplier_id")
+);
+--> statement-breakpoint
+ALTER TABLE "supplier_deletions" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint
+ALTER TABLE "supplier_deletions" ADD CONSTRAINT "supplier_deletions_tenant_id_tenants_id_fk" FOREIGN KEY ("tenant_id") REFERENCES "public"."tenants"("id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
+CREATE POLICY "written_by_trigger" ON "supplier_deletions" AS PERMISSIVE FOR ALL TO public USING (true) WITH CHECK (true);--> statement-breakpoint
+CREATE POLICY "tenant_isolation" ON "supplier_deletions" AS RESTRICTIVE FOR ALL TO "opengewerk_app" USING ("supplier_deletions"."tenant_id" = nullif(current_setting('app.tenant_id', true), '')::uuid) WITH CHECK (false);--> statement-breakpoint
+ALTER TABLE "supplier_deletions" FORCE ROW LEVEL SECURITY;--> statement-breakpoint
+GRANT SELECT ON "supplier_deletions" TO "opengewerk_app";--> statement-breakpoint
 
--- Whether a row goes, or becomes the main link, with a deleted supplier:
--- `material_follows_deletion` says so in `app.supplier_deletion`, and it only
--- counts inside a trigger and once the log has the deletion of that supplier
--- from this very transaction. A route that only set the name would still have
--- everything logged, also what a key or a trigger takes along; as with an
--- import (0062), nothing passes the log without an entry that says so.
+-- The two triggers that write the table, as its owner: the first and the last
+-- of the statement that deletes a supplier.
+CREATE FUNCTION "supplier_deletion_begins"() RETURNS trigger
+	LANGUAGE plpgsql
+	SECURITY DEFINER
+	SET search_path = pg_catalog, public, pg_temp
+AS $$
+BEGIN
+	INSERT INTO public.supplier_deletions (tenant_id, supplier_id) VALUES (old.tenant_id, old.id);
+	RETURN new;
+END;
+$$;--> statement-breakpoint
+REVOKE ALL ON FUNCTION "supplier_deletion_begins"() FROM PUBLIC;--> statement-breakpoint
+CREATE FUNCTION "supplier_deletion_ends"() RETURNS trigger
+	LANGUAGE plpgsql
+	SECURITY DEFINER
+	SET search_path = pg_catalog, public, pg_temp
+AS $$
+BEGIN
+	DELETE FROM public.supplier_deletions WHERE tenant_id = old.tenant_id AND supplier_id = old.id;
+	RETURN NULL;
+END;
+$$;--> statement-breakpoint
+REVOKE ALL ON FUNCTION "supplier_deletion_ends"() FROM PUBLIC;--> statement-breakpoint
+CREATE TRIGGER "begins_supplier_deletion" BEFORE UPDATE OF "deleted_at" ON "suppliers"
+	FOR EACH ROW WHEN (old.deleted_at IS NULL AND new.deleted_at IS NOT NULL) EXECUTE FUNCTION "supplier_deletion_begins"();--> statement-breakpoint
+CREATE TRIGGER "supplier_deletion_ends" AFTER UPDATE OF "deleted_at" ON "suppliers"
+	FOR EACH ROW WHEN (old.deleted_at IS NULL AND new.deleted_at IS NOT NULL) EXECUTE FUNCTION "supplier_deletion_ends"();--> statement-breakpoint
+
+-- Whether a row goes, or becomes the main link, with a deleted supplier: the
+-- triggers below say so in `app.supplier_deletion`, and it only counts inside
+-- a trigger and while the deletion of that supplier is under way
+-- (`supplier_deletions`), which the log gets by the end of the same statement.
+-- A route that only set the name would still have everything logged, also what
+-- a key or a trigger takes along; as with an import (0062), nothing passes the
+-- log without an entry that says so.
 CREATE FUNCTION "supplier_deletion_writing"() RETURNS boolean
 	LANGUAGE plpgsql
 	STABLE
@@ -31,11 +80,9 @@ BEGIN
 	END IF;
 
 	RETURN EXISTS (
-		SELECT 1 FROM public.audit_entries
+		SELECT 1 FROM public.supplier_deletions
 		 WHERE tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid
-		   AND table_name = 'suppliers' AND record_id = named::uuid
-		   AND field = 'deleted_at' AND new_value IS NOT NULL
-		   AND changed_at = now()
+		   AND supplier_id = named::uuid AND began_at = now()
 	);
 END;
 $$;--> statement-breakpoint
@@ -56,15 +103,106 @@ DROP TRIGGER "audit_changes" ON "supplier_article_metal_scales";--> statement-br
 CREATE TRIGGER "audit_changes" AFTER INSERT OR UPDATE OR DELETE ON "supplier_article_metal_scales"
 	FOR EACH ROW WHEN (NOT public.article_import_writing() AND NOT public.supplier_deletion_writing()) EXECUTE FUNCTION "record_change"();--> statement-breakpoint
 
+-- What an import wrote goes past the log, before the deletion waits for or
+-- holds anything another change of the business needs. The links are locked
+-- first, which whoever changes one or what hangs on it does as well: they are
+-- waited for, and what the log then knows by itself stays for
+-- `material_follows_deletion`, with the link it hangs on.
+CREATE FUNCTION "imported_material_goes"() RETURNS trigger
+	LANGUAGE plpgsql
+	SET search_path = pg_catalog, public, pg_temp
+AS $$
+DECLARE
+	-- What hangs on a link, before the link itself.
+	parts text[] := ARRAY['supplier_article_metal_scales', 'supplier_article_metals', 'purchase_prices', 'list_prices'];
+	part text;
+	links uuid[];
+	held integer := -1;
+	gone bigint;
+	lost uuid[];
+	heirs uuid[];
+BEGIN
+	new.removed_prices := 0;
+
+	-- Its own alone: the route holds the other links of these articles already
+	-- (`holdLinksOf`), and one that came since would be taken out of order here.
+	-- Until no more come: an import that was waited for brought its own.
+	LOOP
+		SELECT coalesce(array_agg(l.id), '{}') INTO links
+		  FROM (SELECT id FROM public.supplier_articles
+		         WHERE tenant_id = old.tenant_id AND supplier_id = old.id
+		         ORDER BY id FOR UPDATE) l;
+		EXIT WHEN cardinality(links) = held;
+		held := cardinality(links);
+	END LOOP;
+
+	PERFORM set_config('app.supplier_deletion', old.id::text, true);
+
+	FOREACH part IN ARRAY parts LOOP
+		EXECUTE format(
+			'DELETE FROM public.%I p
+			  WHERE p.tenant_id = $1 AND p.supplier_article_id = ANY ($2)
+			    AND NOT EXISTS (SELECT 1 FROM public.audit_entries a
+			                     WHERE a.tenant_id = $1 AND a.table_name = %L AND a.record_id = p.id)',
+			part, part) USING old.tenant_id, links;
+		GET DIAGNOSTICS gone = ROW_COUNT;
+
+		IF part IN ('purchase_prices', 'list_prices') THEN
+			new.removed_prices := new.removed_prices + gone;
+		END IF;
+	END LOOP;
+
+	WITH removed AS (
+		DELETE FROM public.supplier_articles l
+		 WHERE l.tenant_id = old.tenant_id AND l.id = ANY (links)
+		   AND NOT EXISTS (SELECT 1 FROM public.audit_entries a
+		                    WHERE a.tenant_id = old.tenant_id AND a.table_name = 'supplier_articles' AND a.record_id = l.id)
+		   AND NOT EXISTS (SELECT 1 FROM public.supplier_article_metal_scales p WHERE p.tenant_id = old.tenant_id AND p.supplier_article_id = l.id)
+		   AND NOT EXISTS (SELECT 1 FROM public.supplier_article_metals p WHERE p.tenant_id = old.tenant_id AND p.supplier_article_id = l.id)
+		   AND NOT EXISTS (SELECT 1 FROM public.purchase_prices p WHERE p.tenant_id = old.tenant_id AND p.supplier_article_id = l.id)
+		   AND NOT EXISTS (SELECT 1 FROM public.list_prices p WHERE p.tenant_id = old.tenant_id AND p.supplier_article_id = l.id)
+		RETURNING l.article_id, l.main
+	)
+	SELECT count(*), coalesce(array_agg(article_id) FILTER (WHERE main), '{}')
+	  INTO new.removed_articles, lost FROM removed;
+
+	-- The next main supplier of their articles in one step instead of one by
+	-- one, as far as the log does not know that link by itself.
+	SELECT coalesce(array_agg(h.id), '{}') INTO heirs
+	  FROM (SELECT id FROM public.supplier_articles
+	         WHERE id IN (SELECT DISTINCT ON (article_id) id FROM public.supplier_articles
+	                       WHERE tenant_id = old.tenant_id AND article_id = ANY (lost)
+	                       ORDER BY article_id, created_at, id)
+	         ORDER BY id FOR UPDATE) h;
+
+	UPDATE public.supplier_articles l SET main = true, updated_at = now()
+	 WHERE l.tenant_id = old.tenant_id AND l.id = ANY (heirs)
+	   AND NOT EXISTS (SELECT 1 FROM public.audit_entries a
+	                    WHERE a.tenant_id = old.tenant_id AND a.table_name = 'supplier_articles' AND a.record_id = l.id);
+
+	PERFORM set_config('app.supplier_deletion', '', true);
+	-- For the two triggers below, which look at these articles again. By the
+	-- supplier, since one statement may delete several.
+	PERFORM set_config('app.passed_on_' || replace(old.id::text, '-', ''), array_to_string(lost, ','), true);
+
+	RETURN new;
+END;
+$$;--> statement-breakpoint
+CREATE TRIGGER "imported_material_goes" BEFORE UPDATE OF "deleted_at" ON "suppliers"
+	FOR EACH ROW WHEN (old.deleted_at IS NULL AND new.deleted_at IS NOT NULL) EXECUTE FUNCTION "imported_material_goes"();--> statement-breakpoint
+
 -- What goes with a supplier, counted at its deletion and written by nobody
 -- else: a value a route or a device sends is put back. Its name comes after
 -- `stamp_sync_columns`, and triggers run by name: the stamp waits for the
--- counter of the sync, which every other change of these rows takes as well,
--- so that what somebody was just adding is counted.
+-- counter of the sync, which every logged change of these rows takes as well,
+-- so that what somebody was just adding is counted with what is gone already.
 CREATE FUNCTION "supplier_material_counted"() RETURNS trigger
 	LANGUAGE plpgsql
 	SET search_path = pg_catalog, public, pg_temp
 AS $$
+DECLARE
+	lost uuid[];
+	rest bigint;
 BEGIN
 	IF tg_op = 'INSERT' OR new.deleted_at IS NULL THEN
 		new.removed_articles := NULL;
@@ -80,13 +218,16 @@ BEGIN
 		RETURN new;
 	END IF;
 
-	SELECT count(*), count(*) FILTER (WHERE l.main AND EXISTS (
-			SELECT 1 FROM public.supplier_articles o
-			 WHERE o.tenant_id = l.tenant_id AND o.article_id = l.article_id AND o.id <> l.id
-		))
-	  INTO new.removed_articles, new.passed_on_articles
+	SELECT string_to_array(nullif(current_setting('app.passed_on_' || replace(new.id::text, '-', ''), true), ''), ',')::uuid[]
+	       || coalesce(array_agg(l.article_id) FILTER (WHERE l.main), '{}'),
+	       new.removed_articles + count(*)
+	  INTO lost, new.removed_articles
 	  FROM public.supplier_articles l
 	 WHERE l.tenant_id = new.tenant_id AND l.supplier_id = new.id;
+
+	SELECT count(DISTINCT o.article_id) INTO new.passed_on_articles
+	  FROM public.supplier_articles o
+	 WHERE o.tenant_id = new.tenant_id AND o.article_id = ANY (lost) AND o.supplier_id <> new.id;
 
 	SELECT (SELECT count(*) FROM public.purchase_prices p
 	          JOIN public.supplier_articles l ON l.tenant_id = p.tenant_id AND l.id = p.supplier_article_id
@@ -94,7 +235,8 @@ BEGIN
 	     + (SELECT count(*) FROM public.list_prices p
 	          JOIN public.supplier_articles l ON l.tenant_id = p.tenant_id AND l.id = p.supplier_article_id
 	         WHERE l.tenant_id = new.tenant_id AND l.supplier_id = new.id)
-	  INTO new.removed_prices;
+	  INTO rest;
+	new.removed_prices := new.removed_prices + rest;
 
 	RETURN new;
 END;
@@ -214,8 +356,8 @@ BEGIN
 		RETURN NULL;
 	END IF;
 
-	-- First what the log does not know by itself, which only an import writes:
-	-- the entry of the deletion counts it (`supplier_deletion_writing`).
+	-- What `imported_material_goes` left. First what the log does not know by
+	-- itself, which came meanwhile: the entry of the deletion counts it.
 	PERFORM set_config('app.supplier_deletion', new.id::text, true);
 
 	FOREACH part IN ARRAY parts LOOP
@@ -246,7 +388,8 @@ BEGIN
 
 	-- And the other links, on which nothing hangs any more, with the next main
 	-- supplier of their articles in one step instead of one by one.
-	SELECT coalesce(array_agg(article_id), '{}') INTO lost
+	SELECT string_to_array(nullif(current_setting('app.passed_on_' || replace(new.id::text, '-', ''), true), ''), ',')::uuid[]
+	       || coalesce(array_agg(article_id), '{}') INTO lost
 	  FROM public.supplier_articles
 	 WHERE tenant_id = new.tenant_id AND supplier_id = new.id AND main;
 
@@ -254,6 +397,11 @@ BEGIN
 
 	DELETE FROM public.supplier_articles
 	 WHERE tenant_id = new.tenant_id AND supplier_id = new.id;
+
+	SELECT coalesce(array_agg(o.article_id), '{}') INTO lost
+	  FROM (SELECT article_id FROM public.supplier_articles
+	         WHERE tenant_id = new.tenant_id AND article_id = ANY (lost)
+	         GROUP BY article_id HAVING NOT bool_or(main)) o;
 
 	WITH next AS (
 		SELECT DISTINCT ON (article_id) id FROM public.supplier_articles
@@ -269,13 +417,15 @@ BEGIN
 	PERFORM set_config('app.supplier_deletion', '', true);
 
 	WITH next AS (
-		SELECT DISTINCT ON (article_id) id, main FROM public.supplier_articles
+		SELECT DISTINCT ON (article_id) id FROM public.supplier_articles
 		 WHERE tenant_id = new.tenant_id AND article_id = ANY (lost)
 		 ORDER BY article_id, created_at, id
 	)
 	UPDATE public.supplier_articles l SET main = true, updated_at = now()
 	  FROM next
-	 WHERE l.id = next.id AND NOT next.main;
+	 WHERE l.id = next.id AND NOT l.main;
+
+	PERFORM set_config('app.passed_on_' || replace(new.id::text, '-', ''), '', true);
 
 	UPDATE public.contacts SET deleted_at = new.deleted_at
 	 WHERE tenant_id = new.tenant_id AND supplier_id = new.id AND deleted_at IS NULL;

@@ -6,7 +6,7 @@ import { Database, newId } from '@opengewerk/platform-server'
 import { sql } from 'drizzle-orm'
 import type { Pool } from 'pg'
 import request from 'supertest'
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFinished } from 'vitest'
 
 import { applicationDatabaseUrl, connect, resetToMigrated } from '../database/test-database.js'
 import { ApiModule } from './api.module.js'
@@ -92,6 +92,43 @@ async function remember(): Promise<void> {
 async function remove(supplier: string): Promise<void> {
   await remember()
   await http().delete(`/suppliers/${supplier}`).set('x-test-identity', office).expect(200)
+}
+
+/** Takes the server to a port, for a test with several requests at once. */
+async function listening(): Promise<void> {
+  const server = app.getHttpServer() as Server
+
+  if (!server.listening) {
+    await new Promise<void>((resolve) => {
+      server.listen(0, '127.0.0.1', resolve)
+    })
+  }
+}
+
+/** Somebody at the last link the deletion of `going` locks: it stands there, its rows not gone yet. */
+async function atTheLastLink() {
+  const client = await admin.connect()
+  const { rows } = await client.query<{ id: string; article_id: string }>(
+    'select id, article_id from supplier_articles where supplier_id = $1 order by id',
+    [going],
+  )
+
+  await client.query('begin')
+  await client.query('select 1 from supplier_articles where id = $1 for update', [rows.at(-1)?.id])
+  onTestFinished(async () => {
+    await client.query('rollback')
+    client.release()
+  })
+
+  return { client, first: rows[0]?.article_id as string, leave: () => client.query('commit') }
+}
+
+function removing(supplier: string) {
+  return http()
+    .delete(`/suppliers/${supplier}`)
+    .set('x-test-identity', office)
+    .expect(200)
+    .then(() => undefined)
 }
 
 beforeAll(async () => {
@@ -296,6 +333,135 @@ describe('deleting a supplier (#1443)', () => {
     expect(lines).toContain('supplier_articles delete main -')
   })
 
+  it('finds the next main supplier for each of several deleted at once', async () => {
+    const other = (await post('/suppliers', { name: 'Schließt mit' })).id
+
+    await admin.query('update supplier_articles set supplier_id = $1 where article_id = $2', [
+      other,
+      articles[1],
+    ])
+
+    for (const article of articles) {
+      await post(`/articles/${article}/suppliers`, { supplierId: staying })
+    }
+
+    await database.forTenant({ tenantId: north }, (tx) =>
+      tx.execute(sql`update suppliers set deleted_at = now() where id in (${going}, ${other})`),
+    )
+
+    for (const article of articles) {
+      expect(await linkOf(article, staying)).toMatchObject({ main: true })
+    }
+
+    const { rows } = await admin.query(
+      'select removed_articles, removed_prices, passed_on_articles from suppliers where id = any($1) order by name',
+      [[going, other]],
+    )
+
+    expect(rows).toEqual([
+      { removed_articles: 2, removed_prices: 4, passed_on_articles: 2 },
+      { removed_articles: 1, removed_prices: 2, passed_on_articles: 1 },
+    ])
+  })
+
+  it('gives nobody but the deletion itself the right to say that one is under way', async () => {
+    await expect(
+      database.forTenant({ tenantId: north }, (tx) =>
+        tx.execute(
+          sql`insert into supplier_deletions (tenant_id, supplier_id) values (${north}, ${going})`,
+        ),
+      ),
+    ).rejects.toMatchObject({ cause: { code: '42501' } })
+    await remove(going)
+
+    expect((await admin.query('select * from supplier_deletions')).rows).toEqual([])
+  })
+
+  it('lets everybody else go on saving while a catalogue goes', async () => {
+    await listening()
+
+    const { client, leave } = await atTheLastLink()
+    const deletion = removing(going)
+
+    await waitingFor(admin, client, deletion)
+    await post('/suppliers', { name: 'Kommt dazu' })
+    await leave()
+    await deletion
+
+    expect(await linkOf(articles[0] as string, going)).toBeUndefined()
+  })
+
+  it('logs by itself a price somebody enters while the catalogue goes', async () => {
+    await listening()
+
+    const link = await linkOf(articles[0] as string, going)
+    const written = holdQuery((text) => text.toLowerCase() === 'commit')
+    const price = post(`/articles/${String(articles[0])}/suppliers/${String(link?.id)}/prices`, {
+      unitPriceCents: 777,
+      validFrom: '2026-02-01',
+    })
+
+    await written.reached
+    await remember()
+
+    // Without the route, which holds the links itself: as a device deletes one.
+    const deletion = database.forTenant({ tenantId: north }, (tx) =>
+      tx.execute(sql`update suppliers set deleted_at = now() where id = ${going}`),
+    )
+
+    await waitingForProcess(admin, written.holder(), deletion)
+    written.release()
+    await Promise.all([price, deletion])
+
+    const lines = await logged()
+
+    expect(lines).toContain('suppliers update removed_prices 7')
+    expect(lines).toContain('purchase_prices delete unit_price_cents -')
+  })
+
+  it('deletes an article of the catalogue at the same time', async () => {
+    await listening()
+
+    const { client, first, leave } = await atTheLastLink()
+    const deletion = removing(going)
+
+    await waitingFor(admin, client, deletion)
+
+    const { rows } = await admin.query<{ pid: number }>(
+      'select pid from pg_stat_activity where cardinality(pg_blocking_pids(pid)) > 0',
+    )
+    // Held up by the first link, which the deletion of the supplier has locked.
+    const article = http()
+      .delete(`/articles/${first}`)
+      .set('x-test-identity', office)
+      .expect(200)
+      .then(() => undefined)
+
+    await waitingForProcess(admin, rows[0]?.pid ?? 0, article)
+    await leave()
+    await Promise.all([deletion, article])
+  })
+
+  it('finds a second supplier that came after the catalogue was gone (#1446)', async () => {
+    await listening()
+
+    const written = holdQuery((text) => text.toLowerCase() === 'commit')
+    const adding = post(`/articles/${String(articles[0])}/suppliers`, { supplierId: staying })
+
+    // It has seen the main supplier, and holds the counter of the sync.
+    await written.reached
+    await remember()
+
+    const deletion = removing(going)
+
+    await waitingForProcess(admin, written.holder(), deletion)
+    written.release()
+    await Promise.all([adding, deletion])
+
+    expect(await logged()).toContain('suppliers update passed_on_articles 1')
+    expect(await linkOf(articles[0] as string, staying)).toMatchObject({ main: true })
+  })
+
   it('makes a supplier the main one that comes while the main one goes (#1446)', async () => {
     const deleting = await admin.connect()
 
@@ -323,9 +489,7 @@ describe('deleting a supplier (#1443)', () => {
     const { id } = await post('/articles', { number, designation: 'Leitung', unit: 'metre' })
     const path = `/articles/${id}/suppliers`
 
-    await new Promise<void>((resolve) => {
-      ;(app.getHttpServer() as Server).listen(0, '127.0.0.1', resolve)
-    })
+    await listening()
 
     const written = holdQuery((text) => text.toLowerCase() === 'commit')
     const first = post(path, { supplierId: staying })

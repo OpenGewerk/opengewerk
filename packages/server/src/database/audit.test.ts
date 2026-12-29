@@ -49,6 +49,8 @@ const outsideTheLog = {
     'infected_file_marks',
     // A log itself (#326): what somebody from outside was shown, written once.
     'access_log',
+    // There only while a supplier is being deleted, which the log gets itself (#1443).
+    'supplier_deletions',
   ],
 }
 
