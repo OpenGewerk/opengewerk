@@ -8,6 +8,7 @@ import { authSessions, tenantSessions } from '../schema.js'
 import type { revokeCredentials } from './credentials.js'
 import { eachInTurn } from './each-in-turn.js'
 import { leaveNote, notesIn, notesOf, takeNoteAway } from './notes.js'
+import { sessionsToOpen } from './openings.js'
 import { endStretchesOf } from './session-sweep.js'
 import { waitedInVain } from './wait-at-most.js'
 
@@ -188,9 +189,10 @@ async function close(
 
 /**
  * Whether one of these sessions, gone since `at`, may still open its stretch in
- * the tenant: it has begun none so far, closed or not, and ten minutes are not
- * over, longer than a statement waits for a busy log. By the clock of the
- * database, which says when they went as well.
+ * the tenant: it has begun none so far, closed or not, and either ten minutes
+ * are not over, longer than a statement waits for a busy log, or the hourly pass
+ * still has it to open (`openings.ts`). By the clock of the database, which says
+ * when they went as well.
  */
 async function mayStillOpen(
   database: Database,
@@ -199,13 +201,14 @@ async function mayStillOpen(
   at: Date,
 ): Promise<boolean> {
   const ids = [...new Set(sessions.map((session) => session.id))]
+  const toOpen = await sessionsToOpen(database, ids)
 
   return database.forTenant({ tenantId }, async (tx) => {
     const { rows } = await tx.execute<{ over: boolean }>(
       sql`select clock_timestamp() >= ${at.toISOString()}::timestamptz + interval '10 minutes' as over`,
     )
 
-    if (rows[0]?.over !== false) {
+    if (rows[0]?.over !== false && toOpen.size === 0) {
       return false
     }
 
@@ -219,19 +222,21 @@ async function mayStillOpen(
 }
 
 /**
- * Closes the stretch a session has just opened in a tenant although it was gone
- * by then, as the note of what took it out says, and says whether there was one.
+ * Closes the stretch a session was written with in a tenant although it was gone
+ * or elsewhere by the time it opened, as the note of what ended it says, the
+ * first where there are several: each of them came after the session began. Says
+ * whether there was one.
  */
 export async function closeAsNoted(
   database: Database,
   sessionId: string,
   tenantId: TenantId,
 ): Promise<boolean> {
-  const notes = (await notesOf<Closing>(database, closingNotes)).filter(
-    ({ value }) =>
-      value.startedBefore === undefined &&
+  const notes = (await notesOf<Closing>(database, closingNotes))
+    .filter(({ value }) =>
       value.sessions.some((session) => session.id === sessionId && session.tenantId === tenantId),
-  )
+    )
+    .sort((one, other) => one.at.getTime() - other.at.getTime())
 
   for (const { key, value } of notes) {
     await closeNoted(database, { key, closing: value })

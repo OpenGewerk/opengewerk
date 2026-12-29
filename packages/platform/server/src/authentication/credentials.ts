@@ -13,6 +13,7 @@ import {
   authVerifications,
 } from '../schema.js'
 import { closeNoted, goneSession, noteClosingOf, noteClosingOfRevoked } from './closings.js'
+import { noteChange, tellNoted } from './told-tenants.js'
 import { longEnough, waitAtMost } from './wait-at-most.js'
 
 /**
@@ -114,15 +115,19 @@ export async function revokeCredentials(
  * a change that keeps the other devices signed in leaves them to this, the
  * one that asks included. A session that had run out already ends as run out.
  * That they are to be closed, and as what, is noted with the password
- * (opengewerk#1403).
+ * (opengewerk#1403), and so is that the tenants are to learn of one set
+ * through a link (opengewerk#1424).
+ *
+ * The person waits for that until `until`, which a request that ended sessions
+ * before this has begun already.
  */
 export async function writePassword(
   database: Database,
   userId: string,
   hash: string,
   asking: unknown,
+  until = longEnough(),
 ): Promise<number | null> {
-  const until = longEnough()
   const revoked = await database.forInstance(async (tx) => {
     // Not `for update`, since no key of the account changes: that one would
     // also wait for whoever only points at the account. Somebody choosing a
@@ -178,14 +183,23 @@ export async function writePassword(
     const { generation, ...gone } = await revokeCredentials(tx, userId)
     const reason = asking === undefined ? 'password.reset' : 'password.change'
 
-    return { generation, closing: await noteClosingOfRevoked(tx, userId, gone, reason) }
+    return {
+      generation,
+      closing: await noteClosingOfRevoked(tx, userId, gone, reason),
+      reset: asking === undefined ? await noteChange(tx, 'password-reset', userId, gone.at) : null,
+    }
   }, userId)
 
   if (revoked === null) {
     return null
   }
 
-  await waitAtMost(closeNoted(database, revoked.closing), until)
+  const tell = async () => {
+    await tellNoted(database, revoked.reset)
+    await closeNoted(database, revoked.closing)
+  }
+
+  await waitAtMost(tell(), until)
 
   return revoked.generation
 }

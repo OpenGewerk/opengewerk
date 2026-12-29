@@ -12,8 +12,7 @@ import {
 } from '../schema.js'
 import { closeNoted, noteClosingOfRevoked } from './closings.js'
 import { revokeCredentials } from './credentials.js'
-import type { SecondFactorChange } from './notices.js'
-import { tenantsIn, tenantsOf } from './passkeys.js'
+import { tenantsIn } from './passkeys.js'
 import { longEnough, sayBusy, waitAtMost } from './wait-at-most.js'
 
 /**
@@ -49,11 +48,8 @@ export const secondFactorSessionRequired =
 const setUp = sql<boolean>`(${authUsers.twoFactorEnabled} is true or exists (
   select 1 from auth_passkeys where auth_passkeys.user_id = auth_users.id))`
 
-/** The reason each change is written into the log with, and which says what it was. */
-const reasons: Readonly<Record<SecondFactorChange, string>> = {
-  app: 'second-factor.app',
-  reset: 'second-factor.reset',
-}
+/** The reason a reset is written into the log with, and which says what it was. */
+const reasonOfReset = 'second-factor.reset'
 
 /**
  * Whether the session lacks the second factor its account has. A session that
@@ -87,23 +83,6 @@ async function isSetUp(tx: TenantTransaction, userId: string): Promise<boolean> 
   const [row] = await tx.select({ setUp }).from(authUsers).where(eq(authUsers.id, userId)).limit(1)
 
   return row?.setUp === true
-}
-
-/**
- * Writes a change its person made to the second factor into every tenant the
- * account works in, blocked or not: one transaction per tenant, as for a new
- * password. A tenant that fails stops the rest and throws.
- */
-export async function recordSecondFactorChange(
-  database: Database,
-  userId: string,
-  change: SecondFactorChange,
-): Promise<void> {
-  for (const tenantId of await tenantsOf(database, userId)) {
-    await database.forTenant({ tenantId, userId, reason: reasons[change] }, (tx) =>
-      tx.insert(secondFactorChanges).values({ tenantId, userId }),
-    )
-  }
 }
 
 /** Whose second factor is gone, for the message about it. */
@@ -158,7 +137,7 @@ export async function removeSecondFactor(
   const answered = longEnough()
   const revoked = await database
     .forInstanceAndTenant(
-      reasons.reset,
+      reasonOfReset,
       async ({ tx, enter }) => {
         // The account first of all, as whoever deletes a passkey takes it, and
         // the question under it: of two at once the second finds nothing left.
@@ -179,7 +158,7 @@ export async function removeSecondFactor(
         // pause would keep the reset away.
         const ended = await revokeCredentials(tx, userId)
         // In the name of whoever reset it (opengewerk#1048).
-        const closing = await noteClosingOfRevoked(tx, userId, ended, reasons.reset, actor)
+        const closing = await noteClosingOfRevoked(tx, userId, ended, reasonOfReset, actor)
 
         await tx.delete(authTwoFactors).where(eq(authTwoFactors.userId, userId))
         await tx.delete(authPasskeys).where(eq(authPasskeys.userId, userId))
