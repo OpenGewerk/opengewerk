@@ -580,7 +580,11 @@ describe.each([
       })
     })
   }
-  const sentWhileOthersSave = async (answer: unknown, status: number) => {
+  const sentWhileOthersSave = async (
+    answer: unknown,
+    status: number,
+    by: 'mouse' | 'keyboard' = 'mouse',
+  ) => {
     says('GET', '/dunning/levels', levels)
     says('GET', form.path, form.before)
     says(method, written, answer, status)
@@ -593,7 +597,15 @@ describe.each([
 
     const release = holdAnswer(method, written)
 
-    await person.click(screen.getByRole('button', { name: form.button }))
+    if (by === 'keyboard') {
+      act(() => {
+        screen.getByRole('button', { name: form.button }).focus()
+      })
+      await person.keyboard('{Enter}')
+    } else {
+      await person.click(screen.getByRole('button', { name: form.button }))
+    }
+
     await readsAgain(form.theirs)
     expect([box().value, held(box())]).toEqual([form.typed, true])
 
@@ -638,7 +650,7 @@ describe.each([
 
   it('gives no focus back to who has clicked past the form meanwhile (#1422)', async () => {
     const answer = Array.isArray(form.ours) ? form.ours[0] : form.ours
-    const release = await sentWhileOthersSave(answer, 200)
+    const release = await sentWhileOthersSave(answer, 200, 'keyboard')
 
     await userEvent.click(document.body)
     act(() => {
@@ -679,7 +691,7 @@ describe.each([
 
   it('leaves the focus with who went somewhere else meanwhile (#1422)', async () => {
     const answer = Array.isArray(form.ours) ? form.ours[0] : form.ours
-    const release = await sentWhileOthersSave(answer, 200)
+    const release = await sentWhileOthersSave(answer, 200, 'keyboard')
     const elsewhere = document.createElement('button')
 
     document.body.append(elsewhere)
@@ -1897,4 +1909,85 @@ it('names no next number that is gone with the old year', async () => {
     expect([written(), queries.isFetching(), queries.isMutating()]).toEqual([1, 0, 0])
   })
   expect(screen.queryByText(/^Gespeichert/)).toBeNull()
+})
+
+/** Without an answer the save may have come through all the same (#1417). */
+it.each([
+  {
+    name: 'the payment term',
+    Screen: PaymentTermScreen,
+    path: '/settings/parameters',
+    writes: ['POST', '/settings/parameters'],
+    before: [parameter('invoice.payment_term_days', 21)],
+    label: 'Tage',
+    shown: '21',
+    typed: '30',
+    after: [parameter('invoice.payment_term_days', 30)],
+  },
+  {
+    name: 'the markup on material',
+    Screen: MarkupSettingScreen,
+    path: '/settings/parameters',
+    writes: ['POST', '/settings/parameters'],
+    before: [parameter('material.markup_basis_points', 2_000)],
+    label: 'Aufschlag',
+    shown: '20',
+    typed: '25',
+    after: [parameter('material.markup_basis_points', 2_500)],
+  },
+  {
+    name: 'the fields of the reports',
+    Screen: ReportFieldsScreen,
+    path: '/settings/report-fields',
+    writes: ['PUT', '/settings/report-fields'],
+    before: reportFields(2, 'Wetter'),
+    label: 'Beschriftung',
+    shown: 'Wetter',
+    typed: 'Anfahrt',
+    after: reportFields(3, 'Anfahrt'),
+  },
+  {
+    name: 'a number range',
+    Screen: NumberRangesScreen,
+    path: '/settings/number-ranges',
+    writes: ['PUT', '/settings/number-ranges/invoice'],
+    before: [invoices],
+    label: 'Nächste Nummer der Rechnungen',
+    shown: '14',
+    typed: '20',
+    button: 'Rechnungen speichern',
+    after: [{ ...invoices, nextValue: 20, next: 'RE-2026-0020' }],
+  },
+])('$name keeps what is set back after a lost answer', async (form) => {
+  const [method = '', written = ''] = form.writes
+  const field = () => screen.getAllByLabelText<HTMLInputElement>(form.label)[0] as HTMLInputElement
+
+  says('GET', form.path, form.before)
+  says(method, written, { message: 'Gerade nicht.' }, 503)
+
+  const person = open(form.Screen)
+
+  await screen.findAllByLabelText(form.label)
+  await waitFor(() => {
+    expect([field().value, held(field())]).toEqual([form.shown, false])
+  })
+  await person.clear(field())
+  await person.type(field(), form.typed)
+  await presses(person, null, form.button ?? 'Speichern')
+  expect(await screen.findByRole('alert')).toBeTruthy()
+  await waitFor(() => {
+    expect([queries.isFetching(), held(field())]).toEqual([0, false])
+  })
+  await person.clear(field())
+  await person.type(field(), form.shown)
+  says('GET', form.path, form.after)
+  await act(async () => {
+    await queries.invalidateQueries()
+    // What is read is drawn a moment later.
+    await new Promise((resolve) => {
+      setTimeout(resolve, 20)
+    })
+  })
+  expect(queries.getQueriesData({}).some(([, read]) => read === undefined)).toBe(false)
+  expect(field().value).toBe(form.shown)
 })

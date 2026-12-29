@@ -1,6 +1,9 @@
 /** The largest figure a column of the database holds, a signed 32 bit integer. */
 export const largestStored = 2_147_483_647
 
+/** The smallest one: there is one more below zero than above. */
+const smallestStored = -2_147_483_648
+
 /**
  * A number the way somebody in Germany types it, scaled to whole units of a
  * given size: thousandths for a quantity, cents for a price. Null when it is
@@ -43,12 +46,12 @@ export function scaledNumber(input: string, places: number): number | null {
     return null
   }
 
-  const scaled = Number(whole || '0') * 10 ** places + Number(fraction.padEnd(places, '0'))
+  const scaled = sign * (Number(whole || '0') * 10 ** places + Number(fraction.padEnd(places, '0')))
 
-  if (!Number.isSafeInteger(scaled) || scaled > largestStored) {
+  if (!Number.isSafeInteger(scaled) || scaled > largestStored || scaled < smallestStored) {
     return null
   }
 
   // "-0" is zero, and a zero that prints with a minus sign is a question.
-  return scaled === 0 ? 0 : sign * scaled
+  return scaled === 0 ? 0 : scaled
 }

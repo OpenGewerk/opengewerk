@@ -13,6 +13,7 @@ import { House, Settings, Shield } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { holdAnswer } from '../hold-answer.js'
 import { aTenant, inFrame, signedIn, standInServer } from '../in-frame.js'
 import type { StandIn } from '../in-frame.js'
 import { standInWorker } from '../shell/test-updates.js'
@@ -668,6 +669,112 @@ describe('the settings of the instance', () => {
     expect(screen.queryByText('Gespeichert.')).toBeNull()
     expect(own.checked).toBe(!before)
     expect(hosts.value).toBe(typed)
+  })
+
+  it('leave what another form has saved, where an answer comes late (opengewerk#1417)', async () => {
+    const gigabytes = 1_000_000_000
+
+    server.answer('GET', '/instance/settings', { ...settings, tenantStorageBytes: 10 * gigabytes })
+    // The hour was saved first, and its answer still says ten.
+    server.answer('PUT', '/instance/settings', {
+      ...settings,
+      backupTime: '03:15',
+      tenantStorageBytes: 10 * gigabytes,
+    })
+    await area('/instanz/einstellungen')
+    const user = userEvent.setup()
+    const time = await screen.findByLabelText<HTMLInputElement>('Uhrzeit')
+    const own = screen.getByRole<HTMLInputElement>('checkbox')
+    const limits = own.closest('form') as HTMLFormElement
+    const budget = within(limits).getByRole<HTMLInputElement>('textbox')
+    const { fetch } = globalThis
+    const release = holdAnswer('PUT', '/instance/settings')
+    const save = (field: HTMLElement) =>
+      user.click(
+        within(field.closest('form') as HTMLFormElement).getByRole('button', { name: 'Speichern' }),
+      )
+
+    await user.clear(time)
+    await user.type(time, '03:15')
+    await save(time)
+    await waitFor(() => {
+      expect(sent('PUT', '/instance/settings')).toHaveLength(1)
+    })
+    vi.stubGlobal('fetch', fetch)
+    server.answer('PUT', '/instance/settings', { ...settings, tenantStorageBytes: 20 * gigabytes })
+    await user.clear(budget)
+    await user.type(budget, '20')
+    await save(budget)
+    expect(await within(limits).findByText('Gespeichert.')).toBeTruthy()
+    // The hour was not in that, and stays as it is typed.
+    expect(time.value).toBe('03:15')
+    release()
+    expect(
+      await within(time.closest('form') as HTMLFormElement).findByText('Gespeichert.'),
+    ).toBeTruthy()
+    expect(budget.value).toBe('20')
+
+    await user.click(own)
+    await save(own)
+    await waitFor(() => {
+      expect(sent('PUT', '/instance/settings').at(-1)).toEqual({
+        tenantStorageBytes: 20 * gigabytes,
+        ownTenantsAllowed: false,
+      })
+    })
+  })
+
+  it.each([
+    {
+      name: 'mail servers',
+      field: () => screen.getByLabelText<HTMLTextAreaElement>('Freigegebene Mailserver'),
+      typed: 'neu.intern.example',
+      before: 'mail.intern.example',
+      saved: { mailInternalHosts: ['neu.intern.example'] },
+    },
+    {
+      name: 'hour of the backup',
+      field: () => screen.getByLabelText<HTMLInputElement>('Uhrzeit'),
+      typed: '03:15',
+      before: '02:30',
+      saved: { backupTime: '03:15' },
+    },
+    {
+      name: 'limits of a tenant',
+      field: () =>
+        within(
+          screen.getByRole('checkbox').closest('form') as HTMLFormElement,
+        ).getByRole<HTMLInputElement>('textbox'),
+      typed: '20',
+      before: '10',
+      saved: { tenantStorageBytes: 20_000_000_000 },
+    },
+  ])('keep the $name set back after a lost answer (opengewerk#1417)', async (form) => {
+    const stands = { ...settings, tenantStorageBytes: 10_000_000_000 }
+
+    server.answer('GET', '/instance/settings', stands)
+    server.answer('PUT', '/instance/settings', { message: 'Gerade nicht.' }, 503)
+    const { queries } = await area('/instanz/einstellungen')
+    const user = userEvent.setup()
+
+    await screen.findByLabelText('Uhrzeit')
+    await user.clear(form.field())
+    await user.type(form.field(), form.typed)
+    await user.click(
+      within(form.field().closest('form') as HTMLFormElement).getByRole('button', {
+        name: 'Speichern',
+      }),
+    )
+    expect(await screen.findByRole('alert')).toBeTruthy()
+    await user.clear(form.field())
+    await user.type(form.field(), form.before)
+    // It came through all the same.
+    server.answer('GET', '/instance/settings', { ...stands, ...form.saved, takenOverAt: null })
+    await queries.invalidateQueries({ queryKey: ['instance-settings'] })
+    await waitFor(() => {
+      expect(screen.queryByText(/Übernommen aus MAIL_INTERNAL_HOSTS/)).toBeNull()
+    })
+    expect(form.field().value).toBe(form.before)
   })
 
   it('keep what is typed where reading them anew failed, held until it works', async () => {

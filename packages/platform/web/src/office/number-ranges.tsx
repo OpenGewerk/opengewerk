@@ -296,7 +296,7 @@ function NumberRangeForm<Key extends string>({
   const queries = useQueryClient()
   // Also from a row that is gone: whoever leaves the page and comes back meets another one.
   const saving = useIsMutating({ mutationKey: [...rangesKey, range.key] }) > 0
-  const [{ pattern, next }, setDraft, kept] = useFollowingDraft(asTyped(range))
+  const [{ pattern, next }, setDraft, kept, , lost] = useFollowingDraft(asTyped(range))
   const formId = useId()
 
   const problem = patternProblem(pattern.trim())
@@ -320,6 +320,9 @@ function NumberRangeForm<Key extends string>({
       changeNumberRange(range.key, {
         pattern: pattern.trim(),
         ...(counterMoved ? { nextValue: counter } : {}),
+      }).catch((error: unknown) => {
+        lost(error, { pattern, next })
+        throw error
       }),
     onSuccess: async (saved) => {
       const nowRead = kept({ pattern, next }, asTyped(saved))

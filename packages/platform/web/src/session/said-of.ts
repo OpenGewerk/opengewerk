@@ -82,6 +82,9 @@ export function useSaidOf<Said>(
   ]
 }
 
+/** What takes the focus itself, or goes with its question once that is answered. */
+const takesTheClick = 'button, a, input, select, textarea, [role="alertdialog"], [role="dialog"]'
+
 /**
  * What a form shows, standing still while `saving`. A form that is drawn anew
  * for whatever is read would otherwise be another one in the middle of its own
@@ -112,8 +115,9 @@ export function useStill<Read>(
     readonly back: (() => HTMLElement | null) | null
   }>({ now, rounds, saving, back: null })
   const { back } = shown
-  // What was clicked or got the focus since the save began.
-  const went = useRef<Node | null>(null)
+  // What was clicked or got the focus since the save began, and whether that was a
+  // click on what takes none.
+  const went = useRef<{ readonly to: Element; readonly past: boolean } | null>(null)
 
   if (saving && !shown.saving) {
     const from = document.activeElement
@@ -133,7 +137,13 @@ export function useStill<Read>(
     }
 
     const goes = (event: Event) => {
-      went.current = event.target instanceof Node ? event.target : null
+      const to = event.target instanceof Element ? event.target : null
+
+      went.current = to && {
+        to,
+        // Enter in a field clicks the button that saves, with no pointer anywhere.
+        past: event instanceof MouseEvent && event.detail > 0 && to.closest(takesTheClick) === null,
+      }
     }
 
     went.current = null
@@ -148,8 +158,9 @@ export function useStill<Read>(
 
   useLayoutEffect(() => {
     const at = document.activeElement
-    // Not where that is gone with the form, as the question for the password is.
-    const left = went.current?.isConnected === true
+    // Not where that is gone by now, as the question for the password is. A text
+    // that went with the form was clicked all the same.
+    const left = went.current?.past === true || went.current?.to.isConnected === true
 
     if (!saving && back !== null && !left && (at === null || at === document.body)) {
       return giveBack(back)

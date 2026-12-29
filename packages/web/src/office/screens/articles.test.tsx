@@ -622,6 +622,57 @@ describe('an article', () => {
     expect(screen.getByText(/ließ sich nicht laden/)).toBeTruthy()
   })
 
+  it('keeps a weight set back after a lost answer, and sends it (#1417)', async () => {
+    const weighing = (gramsPerThousand: number, supplierNumber: string) => ({
+      ...following,
+      suppliers: following.suppliers.map((link) => ({
+        ...link,
+        ...(link.id === 'l-1' ? { supplierNumber } : {}),
+        metals: link.id === 'l-1' ? [{ metal: 'copper', baseEuros: 150, gramsPerThousand }] : [],
+      })),
+    })
+
+    signedInAs('office')
+    serverSays('GET', /^\/articles\/a-1$/, weighing(8_000, 'NR-1'))
+    serverSays(
+      'PUT',
+      /^\/articles\/a-1\/suppliers\/l-1\/metals$/,
+      { message: 'Gerade nicht.' },
+      503,
+    )
+
+    const { queries } = await mount('/artikel/a-1')
+
+    await userEvent.click(
+      within(
+        await screen.findByRole('table', { name: 'Lieferanten und Einkaufspreise' }),
+      ).getByRole('button', { name: 'Elektro-Großhandel Rhein-Neckar GmbH ändern' }),
+    )
+
+    const form = within(await screen.findByRole('form', { name: 'Metall' }))
+    const weight = () => form.getAllByLabelText<HTMLInputElement>(/^Gewicht/)[0] as HTMLInputElement
+    const save = () => userEvent.click(form.getByRole('button', { name: 'Metall speichern' }))
+
+    await userEvent.clear(weight())
+    await userEvent.type(weight(), '7')
+    await save()
+    expect(await form.findByRole('alert')).toBeTruthy()
+    await userEvent.clear(weight())
+    await userEvent.type(weight(), '8')
+    // It came through all the same, and is read with another number of the supplier.
+    serverSays('GET', /^\/articles\/a-1$/, weighing(7_000, 'NR-2'))
+    await queries.invalidateQueries()
+    expect(await screen.findAllByText(/NR-2/)).not.toHaveLength(0)
+    expect(weight().value).toBe('8')
+    await save()
+    await waitFor(() => {
+      expect(calls.filter((call) => call.path.endsWith('/metals')).at(-1)?.body).toEqual({
+        metals: [{ metal: 'copper', baseEuros: 150, gramsPerThousand: 8_000 }],
+      })
+    })
+    expect(calls.filter((call) => call.path.endsWith('/metals'))).toHaveLength(2)
+  })
+
   it('keeps a heavy cable as heavy as it is where only its base is changed (#1430)', async () => {
     signedInAs('office')
     serverSays('GET', /^\/articles\/a-1$/, {

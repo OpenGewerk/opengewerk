@@ -13,9 +13,10 @@ function nameOf(control: HTMLElement): string | null {
 /**
  * The way back to a field, also where its form was drawn anew with what was
  * read: the same control goes by the same name there, at the same place among
- * those that share it. Where none goes by that name any more, as a button that
- * said what it was doing, it is told by its place alone, on a page with as many
- * of its kind as before.
+ * those that share it, as long as there are as many of them as before: with the
+ * form gone, the next one there would be that of another. A button that said what
+ * it was doing goes by another name by then, and is told by its place alone, on a
+ * page with as many of its kind as before.
  */
 export function wayTo(field: HTMLElement): () => HTMLElement | null {
   const name = nameOf(field)
@@ -25,7 +26,7 @@ export function wayTo(field: HTMLElement): () => HTMLElement | null {
       (each) => each.closest('[role="status"]') === null,
     )
   const alike = () => all().filter((each) => nameOf(each) === name)
-  const place = alike().indexOf(field)
+  const [sharing, place] = [alike().length, alike().indexOf(field)]
   const [many, at] = [all().length, all().indexOf(field)]
 
   return () => {
@@ -33,9 +34,9 @@ export function wayTo(field: HTMLElement): () => HTMLElement | null {
       return field
     }
 
-    const now = all()
+    const [now, named] = [all(), alike()]
 
-    return alike()[place] ?? (now.length === many ? (now[at] ?? null) : null)
+    return (named.length === sharing ? named[place] : now.length === many ? now[at] : null) ?? null
   }
 }
 

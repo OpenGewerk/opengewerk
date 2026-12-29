@@ -220,6 +220,38 @@ describe('the measures of the instance', () => {
     })
   })
 
+  it('keep what is set back after a lost answer (opengewerk#1417)', async () => {
+    server.answer('GET', '/instance/measures', kept)
+    server.answer('PUT', '/instance/measures', { message: 'Gerade nicht.' }, 503)
+
+    const { queries } = await area()
+    const user = userEvent.setup()
+    const disks = await screen.findByRole<HTMLInputElement>('checkbox', {
+      name: 'die Datenträger des Servers sind verschlüsselt',
+    })
+    const place = screen.getByLabelText<HTMLInputElement>('Ort der Verarbeitung')
+
+    await user.click(disks)
+    await user.type(place, ' neu')
+    await user.click(save())
+    expect(await screen.findByRole('alert')).toBeTruthy()
+    await user.click(disks)
+    await user.type(place, '{Backspace>4/}')
+    // It came through all the same, and somebody has changed another since.
+    server.answer('GET', '/instance/measures', {
+      ...kept,
+      measures: { serverPlace: 'Finnland', accessFirewall: true, encryptionDisks: true },
+      subprocessors: [{ ...server1, place: 'Deutschland neu' }],
+    })
+    await queries.invalidateQueries({ queryKey: ['instance-measures'] })
+    await waitFor(() => {
+      expect(
+        screen.getByRole<HTMLInputElement>('textbox', { name: 'Land und Ort des Servers' }).value,
+      ).toBe('Finnland')
+    })
+    expect([disks.checked, place.value]).toEqual([false, 'Deutschland'])
+  })
+
   it('take a tick back without a change, and send a box left empty as nothing', async () => {
     server.answer('GET', '/instance/measures', kept)
     server.answer('PUT', '/instance/measures', {

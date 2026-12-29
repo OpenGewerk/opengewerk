@@ -345,6 +345,26 @@ describe('what somebody else saved meanwhile', () => {
     expect(screen.queryByText(/^Gespeichert(\.|$)/)).toBeNull()
   })
 
+  it('keeps a deadline set back after a lost answer (opengewerk#1417)', async () => {
+    const form = formOf('the settings of a deadline')
+
+    says('PUT', '/settings/deadlines/parcel.pickup', { message: 'Gerade nicht.' }, 503)
+
+    const person = await opened(form)
+
+    await person.click(button())
+    expect(await screen.findByRole('alert')).toBeTruthy()
+    await person.clear(box('Vorlauf'))
+    await person.type(box('Vorlauf'), '1')
+    // It came through all the same, and somebody has changed another since.
+    says('GET', form.path, [withSetting({ leadDays: 3, intervalDays: 14 })])
+    await act(() => queries.invalidateQueries())
+    await waitFor(() => {
+      expect(box('Abholung binnen').value).toBe('14')
+    })
+    expect(box('Vorlauf').value).toBe('1')
+  })
+
   it('goes into the settings of a deadline, and is not taken back by saving another of them', async () => {
     const form = formOf('the settings of a deadline')
     const person = await opened(form)

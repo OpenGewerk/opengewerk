@@ -13,6 +13,9 @@ describe('a number as somebody types it', () => {
     ['0.096', 96],
     ['.250', 250],
     ['-0.250', -250],
+    // As much as a column of the database holds, one more below zero than above.
+    ['2147483,647', 2_147_483_647],
+    ['-2147483,648', -2_147_483_648],
   ])('is read with its comma, its thousands and a dot that slipped in: %s', (typed, read) => {
     expect(scaledNumber(typed, 3)).toBe(read)
   })
@@ -30,6 +33,8 @@ describe('a number as somebody types it', () => {
     '12.34,5',
     '1234.567',
     '0.250,5',
+    '2147483,648',
+    '-2147483,649',
   ])('is none where it cannot be read: "%s"', (typed) => {
     expect(scaledNumber(typed, 3)).toBeNull()
   })

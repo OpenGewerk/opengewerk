@@ -72,13 +72,25 @@ export function InstanceSettingsScreen() {
   )
 }
 
+/**
+ * Saves some of the settings. Of the answer only those go into what is shown:
+ * three forms save on their own, and an answer that comes late still says what
+ * stood in the others before.
+ */
 function useSave() {
   const queries = useQueryClient()
 
   return useMutation({
     mutationFn: saveInstanceSettings,
-    onSuccess: (saved) => {
-      queries.setQueryData(['instance-settings'], saved)
+    onSuccess: (saved, sent) => {
+      queries.setQueryData<InstanceSettingsView>(['instance-settings'], (stood) =>
+        stood === undefined
+          ? saved
+          : {
+              ...stood,
+              ...Object.fromEntries(Object.entries(saved).filter(([field]) => field in sent)),
+            },
+      )
     },
   })
 }
@@ -92,7 +104,7 @@ function useSave() {
 function MailHosts({ settings }: { readonly settings: InstanceSettingsView }) {
   const sentences = useInstanceSentences().settings
   const save = useSave()
-  const [{ text }, setDraft, kept, saved] = useFollowingDraft(hostsAsTyped(settings))
+  const [{ text }, setDraft, kept, saved, lost] = useFollowingDraft(hostsAsTyped(settings))
   const [trouble, setTrouble] = useState<string | null>(null)
   const hosts = hostsOf(text)
   const problem = hosts.map(mailHostProblem).find((found) => found !== null) ?? undefined
@@ -113,6 +125,7 @@ function MailHosts({ settings }: { readonly settings: InstanceSettingsView }) {
           kept({ text }, hostsAsTyped(answer))
         },
         onError: (error) => {
+          lost(error, { text })
           setTrouble(saidWhy(error, 'Die Mailserver ließen sich nicht speichern.'))
         },
       },
@@ -200,7 +213,9 @@ function BackupKeyNote() {
 
 function BackupTime({ settings }: { readonly settings: InstanceSettingsView }) {
   const save = useSave()
-  const [{ time }, setDraft, kept, saved] = useFollowingDraft({ time: settings.backupTime })
+  const [{ time }, setDraft, kept, saved, lost] = useFollowingDraft({
+    time: settings.backupTime,
+  })
   const [trouble, setTrouble] = useState<string | null>(null)
   const problem = backupTimeProblem(time) ?? undefined
   const changed = time !== settings.backupTime
@@ -220,6 +235,7 @@ function BackupTime({ settings }: { readonly settings: InstanceSettingsView }) {
           kept({ time }, { time: answer.backupTime })
         },
         onError: (error) => {
+          lost(error, { time })
           setTrouble(saidWhy(error, 'Die Uhrzeit ließ sich nicht speichern.'))
         },
       },
@@ -292,7 +308,7 @@ const limitsAsTyped = (settings: InstanceSettingsView) => ({
 function TenantLimits({ settings }: { readonly settings: InstanceSettingsView }) {
   const sentences = useInstanceSentences().settings.tenantLimits
   const save = useSave()
-  const [draft, setDraft, kept, saved] = useFollowingDraft(limitsAsTyped(settings))
+  const [draft, setDraft, kept, saved, lost] = useFollowingDraft(limitsAsTyped(settings))
   const { gigabytes, own } = draft
   const [trouble, setTrouble] = useState<string | null>(null)
   const problem = tenantStorageProblem(gigabytes) ?? undefined
@@ -320,6 +336,7 @@ function TenantLimits({ settings }: { readonly settings: InstanceSettingsView })
           kept(draft, limitsAsTyped(answer))
         },
         onError: (error) => {
+          lost(error, draft)
           setTrouble(saidWhy(error, 'Die Grenzen ließen sich nicht speichern.'))
         },
       },

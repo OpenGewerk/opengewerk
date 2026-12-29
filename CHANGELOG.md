@@ -677,7 +677,8 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   einer Menge 0,25 und nicht mehr 250. Punkte, die keine Tausender trennen, etwa in „1.2.3“ oder „12.34,5“, lehnt jedes
   Zahlenfeld ab; bisher las es daraus eine Zahl.
 - Ein Feld lässt sich nach einem Verbindungsabbruch wieder zurücksetzen (#1431). War die Änderung schon gespeichert und
-  nur die Antwort verloren, blieb der verworfene Wert stehen, obwohl das Formular ohne Fehler schloss.
+  nur die Antwort verloren, blieb der verworfene Wert stehen, obwohl das Formular ohne Fehler schloss. In den
+  Einstellungen sprang das Feld beim nächsten Lesen von selbst auf den verworfenen Wert zurück.
 - Wird ein Wartungsvertrag gekündigt, während jemand seine Laufzeit ändert, stimmt das Vertragsende (#1432). Bisher
   konnte es noch nach der alten Laufzeit gerechnet sein.
 - Ein Lead und ein Wartungsvertrag behalten, was getippt ist, wenn kurz die Verbindung oder der Server ausfällt (#1429).

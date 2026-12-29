@@ -90,11 +90,11 @@ function MeasuresForm({ view }: { readonly view: InstanceMeasuresView }) {
   })
   // What nobody changed here shows what stands by now, also where somebody else has
   // saved it: it all goes out together, and would be taken back otherwise.
-  const [measures, setMeasures, keptMeasures, savedMeasures] = useFollowingDraft(
+  const [measures, setMeasures, keptMeasures, savedMeasures, lostMeasures] = useFollowingDraft(
     view.measures,
     save.isPending,
   )
-  const [{ rows }, setRows, keptRows, savedRows] = useFollowingDraft(
+  const [{ rows }, setRows, keptRows, savedRows, lostRows] = useFollowingDraft(
     { rows: view.subprocessors },
     save.isPending,
   )
@@ -135,6 +135,8 @@ function MeasuresForm({ view }: { readonly view: InstanceMeasuresView }) {
         setTried(false)
       },
       onError: (error) => {
+        lostMeasures(error, measures)
+        lostRows(error, { rows })
         setTrouble(saidWhy(error, 'Die Maßnahmen ließen sich nicht speichern.'))
       },
     })

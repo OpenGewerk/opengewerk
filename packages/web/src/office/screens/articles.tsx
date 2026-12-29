@@ -1801,7 +1801,7 @@ function LinkMetalsForm({
   readonly onSaved: () => Promise<boolean>
 }) {
   // What nobody types in shows what stands by now, also where somebody else has set it.
-  const [typed, setTyped, kept, saved] = useFollowingDraft(metalsAsTyped(link.metals ?? []))
+  const [typed, setTyped, kept, saved, lost] = useFollowingDraft(metalsAsTyped(link.metals ?? []))
   const [problems, setProblems] = useState<Readonly<Record<string, string>>>({})
   const [working, setWorking] = useState(false)
   const [trouble, setTrouble] = useState<string | null>(null)
@@ -1854,6 +1854,7 @@ function LinkMetalsForm({
         nowRead()
       }
     } catch (error) {
+      lost(error, typed)
       setTrouble(saidWhy(error, 'Das Metall ließ sich nicht speichern. Keine Verbindung.'))
     } finally {
       setWorking(false)
