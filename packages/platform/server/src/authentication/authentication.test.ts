@@ -2141,6 +2141,44 @@ describe('a session that ran out', () => {
     },
   )
 
+  it('looks at the session again where a try before stopped after the stretch was written (#1424)', async () => {
+    const template = await atWork(member.email)
+    const userId = userIds.get(member.email) ?? ''
+    const carried = await carriedOver(template.id, userId, south.id)
+    const noted = await noteOpening(instance.database, carried, true)
+    const began = noted?.at ?? new Date(0)
+    const complained = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    // The first thing read outside of the tenant is whether the session lives.
+    const looking = vi
+      .spyOn(instance.database, 'forInstance')
+      .mockRejectedValueOnce(new Error('The connection is gone.'))
+
+    try {
+      await openNoted(instance.database, noted)
+      expect(complained).toHaveBeenCalledOnce()
+    } finally {
+      looking.mockRestore()
+      complained.mockRestore()
+    }
+
+    const ended = async () => {
+      const { rows } = await admin.query(
+        `select t.started_at = $2::timestamptz as "beganThen", t.ended_at is not null as ended
+           from tenant_sessions t where t.session_id = $1`,
+        [carried.id, began.toISOString()],
+      )
+
+      return rows as unknown[]
+    }
+
+    expect(await ended()).toEqual([{ beganThen: true, ended: false }])
+
+    await openNoted(instance.database, noted)
+
+    expect(await ended()).toEqual([{ beganThen: true, ended: true }])
+    expect(await openingsLeft(carried.id)).toBe(0)
+  })
+
   it('ends the stretch when the session ran out, where the log refused it all that time (#1424)', async () => {
     const template = await atWork(member.email)
     const carried = await carriedOver(template.id, userIds.get(member.email) ?? '')

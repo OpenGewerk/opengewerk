@@ -292,14 +292,17 @@ export async function carryStretch(
       // seen, and those after it see this one.
       await holdTenantWrites(tx)
 
-      const [chosen] = await tx
+      const [begun] = await tx
         .select({ id: tenantSessions.id })
         .from(tenantSessions)
         .where(and(eq(tenantSessions.tenantId, tenantId), eq(tenantSessions.sessionId, session.id)))
+        .orderBy(asc(tenantSessions.startedAt))
         .limit(1)
 
-      if (chosen) {
-        return null
+      // From a choice of the session itself, or from a try before this one that
+      // went no further: the look at the session below is right for both.
+      if (begun) {
+        return begun
       }
 
       // Read under the log of the tenant, which a block takes as well: one that
