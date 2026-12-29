@@ -3,6 +3,7 @@ import { and, eq, max } from 'drizzle-orm'
 import type { Database } from '../database/database.js'
 import { passwordResets } from '../schema.js'
 import { tenantsOf } from './passkeys.js'
+import { notedChanges } from './told-tenants.js'
 
 /**
  * A new password, as the tenants of the account learn of it, and the day an
@@ -14,7 +15,9 @@ import { tenantsOf } from './passkeys.js'
  * every tenant (`mail-server-notice.ts`); what is left is that a reset does not
  * pass unseen. So every one goes into the log of every tenant the account
  * works in, through `password_resets`, whether it came through the link or
- * from the command line of the server.
+ * from the command line of the server. That it is to be told is noted with the
+ * password (`told-tenants.ts`), since the log of a tenant may be busy for minutes and
+ * nobody waits that long for their answer (opengewerk#1424).
  *
  * And a reset does not hand out a second factor at once. Whoever chose the
  * password could otherwise set up the app or a passkey of their own straight
@@ -35,21 +38,18 @@ export const waitingAfterReset =
   'zurückgesetzt hat.'
 
 /**
- * Writes the reset into every tenant the account works in, blocked or not, as
- * the account: one transaction per tenant, as for a passkey. A tenant that
- * fails stops the rest and throws, and the caller says so.
+ * The newest reset of the account, in any of its tenants or noted for them, or
+ * null where there was none. The notes first: one that goes meanwhile has its
+ * rows by then.
  */
-export async function recordPasswordReset(database: Database, userId: string): Promise<void> {
-  for (const tenantId of await tenantsOf(database, userId)) {
-    await database.forTenant({ tenantId, userId, reason: 'password.reset' }, (tx) =>
-      tx.insert(passwordResets).values({ tenantId, userId }),
-    )
-  }
-}
-
-/** The newest reset of the account in any of its tenants, or null where there was none. */
 export async function lastPasswordReset(database: Database, userId: string): Promise<Date | null> {
   let newest: Date | null = null
+
+  for (const { at } of await notedChanges(database, 'password-reset', userId)) {
+    if (newest === null || at > newest) {
+      newest = at
+    }
+  }
 
   for (const tenantId of await tenantsOf(database, userId)) {
     const [row] = await database.forTenant({ tenantId, userId }, (tx) =>

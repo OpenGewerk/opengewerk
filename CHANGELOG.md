@@ -151,12 +151,13 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   fehlte die Erwerbsteuer in den Büchern, und eine Leistung aus der EU ließ sich nur wie eine Bauleistung eintragen und
   stand dann in der falschen Zeile. Eine E-Rechnung mit der Kategorie K lässt sich ohne Tippen erfassen; den Satz
   schlägt OpenGewerk vor, denn auf der Rechnung steht er nicht. Die Migration 0201 bringt die drei neuen Arten, ihre
-  Rücknahme hält an, solange eine Rechnung eine davon hat. Einschränkung: Stehen Ware und Leistung auf einer Rechnung,
-  zählt die Steuer für beide am Tag der Leistung, bei der Ware also höchstens einen Monat zu früh. Ware zum
-  Nullsteuersatz, etwa für die eigene Photovoltaikanlage, hat eine eigene Auswahl ohne Steuer; ihr Wert steht in
-  Kennzahl 90 der Voranmeldung (#1347). Steht auf einer Rechnung nur solche Ware, zählt sie im Monat des Eingangs
-  statt im Monat, in dem die Steuer entsteht; die Grundlage kann so einen Monat zu spät stehen, Steuer fällt keine an
-  (#1349).
+  Rücknahme hält an, solange eine Rechnung eine davon hat. Stehen Ware, Bauleistung und EU-Leistung auf einer Rechnung,
+  zählt jede Steuer in dem Monat, in dem sie entsteht (#1349): bei der EU-Leistung mit der Leistung, bei Ware und
+  Bauleistung mit der Rechnung, spätestens am Ende des Monats nach der Lieferung. Fällt das auf einen anderen Tag als
+  die Buchung der Rechnung, bekommt die Steuer eine eigene; die Migration 0209 bringt die Spalte für die der
+  EU-Leistung, und ihre Rücknahme hält an, solange eine Rechnung eine solche Buchung hat. Ware zum Nullsteuersatz, etwa
+  für die eigene Photovoltaikanlage, hat eine eigene Auswahl ohne Steuer; ihr Wert steht in Kennzahl 90 der
+  Voranmeldung (#1347), auch er in dem Monat, in dem die Steuer entstünde.
 - Eingangsrechnungen bar aus der Kasse bezahlen (#1324). Wer im Baumarkt Schrauben bar bezahlt, konnte die Rechnung
   bisher erfassen, aber nicht aus der Kasse bezahlen, und das Kassenbuch stimmte nicht mit der Kasse überein. Jetzt
   fragt die Zahlung, ob über die Bank oder bar bezahlt wurde, und das Kassenbuch bekommt die Zeile mit Lieferant und
@@ -530,6 +531,9 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Behoben
 
+- Eine erfasste oder geänderte Eingangsrechnung steht mit ihren Positionen ganz in der Transaktion der Anfrage (#1448).
+  Warum: Eine verschachtelte Transaktion schloss sie vorzeitig ab, und ein Fehler danach hätte die Rechnung nicht mehr
+  zurückgenommen.
 - Wer den Betrieb nicht als erste Tätigkeitsstätte hat, bekommt auch für einen Tag nur im Betrieb die Pauschale für
   Verpflegung genannt, wenn er länger als acht Stunden dauert (#1360). Solche Tage fehlten in der Lohnvorbereitung,
   obwohl 14 € steuerfrei möglich sind (§ 9 Abs. 4a EStG). Dasselbe gilt für einen Tag nur mit Fahrten, bei allen. Eine
@@ -610,6 +614,11 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 - Sperrt das Büro einen Zugang, während das Protokoll des Betriebs belegt ist, meldet es die Person jetzt sofort ab und
   wartet erst danach (#1441). Meldete sie sich bisher in dieser Wartezeit selbst ab, stand ihr Arbeitsabschnitt mit einem
   zu späten Ende im Protokoll, und die Person konnte bis dahin weiterarbeiten.
+- Wer sein Passwort über den Link aus der Mail neu setzt oder die App als zweiten Faktor einrichtet, wartet höchstens
+  fünf Sekunden auf ein belegtes Änderungsprotokoll (#1424). Was dann noch fehlt, trägt der Server nach, mit der Uhrzeit
+  von damals, und der Tag, in dem sich nach einem neuen Passwort kein zweiter Faktor einrichten lässt, beginnt trotzdem
+  sofort. Warum: Speicherte im Betrieb gerade jemand etwas Großes, dauerte es bis zu zwei Minuten, und dann meldete die
+  Seite einen Fehler, obwohl das neue Passwort schon galt.
 - Wer unter „Eingangsrechnungen“ mehrere E-Rechnungen auf einmal aufnimmt und dabei den Betrieb wechselt, nimmt die
   übrigen nicht mehr in den neuen Betrieb auf (#1380). Sie lagen dort sonst für dessen Leute sichtbar, und im richtigen
   Betrieb fehlten sie. Eine veröffentlichte Fassung war nicht betroffen.
