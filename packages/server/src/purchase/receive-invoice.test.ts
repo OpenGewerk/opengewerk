@@ -507,14 +507,11 @@ describe('what a file writes that is no value', () => {
     expect(found(unnamed)).toEqual([])
     expect(read(unnamed).totals.taxCents).toBe(read(cii).totals.taxCents)
 
-    const { totals } = read(beside(own))
+    const nothing = own.replace(/>.*?</, '>0.00<')
+    const withNothing = (more: string) => found(cii.replace(own, `${nothing}${more}`))
 
-    expect(
-      invoiceFindings({
-        ...read(beside(own)),
-        totals: { ...totals, taxCents: 0, grossCents: totals.netCents },
-      }).filter((finding) => finding.text.includes('-mal in der Datei')),
-    ).toEqual([])
+    expect(withNothing(nothing)).toEqual([])
+    expect(withNothing(own)).toHaveLength(1)
   })
 
   it('is not counted twice where the invoice does not say its currency', () => {

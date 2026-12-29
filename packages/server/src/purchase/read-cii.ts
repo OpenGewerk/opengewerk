@@ -1,4 +1,8 @@
-import type { InvoiceParty, ReceivedInvoice } from '@opengewerk/domain/received-invoice'
+import {
+  centsOfAmount,
+  type InvoiceParty,
+  type ReceivedInvoice,
+} from '@opengewerk/domain/received-invoice'
 import type { XmlElement } from 'libxml2-wasm'
 
 import { attachmentsOf } from './invoice-papers.js'
@@ -31,6 +35,9 @@ export function readCii(root: XmlElement): ReceivedInvoice {
     namedTotals.length > 0
       ? namedTotals
       : taxTotals.filter((each) => isIn(each.attribute('currencyID'), currency))
+  // The standard does not count them where the tax adds nothing, but holds each
+  // against the breakdown: nothing twice is fine, nothing beside something is not.
+  const isNothing = ownTotals.every((each) => centsOfAmount(each.text() ?? '') === 0)
   const taxTotal = ownTotals[0] ?? new Part(null)
 
   return {
@@ -127,7 +134,9 @@ export function readCii(root: XmlElement): ReceivedInvoice {
       netCents: values.amount('BT-109', sums.at('TaxBasisTotalAmount')),
       taxCents: values.amount('BT-110', taxTotal),
       // Without its currency, the one of the accounts cannot be told from it.
-      ...(currency !== null && ownTotals.length > 1 ? { taxGiven: ownTotals.length } : {}),
+      ...(currency !== null && ownTotals.length > 1 && !isNothing
+        ? { taxGiven: ownTotals.length }
+        : {}),
       grossCents: values.amount('BT-112', sums.at('GrandTotalAmount')),
       prepaidCents: values.amount('BT-113', sums.at('TotalPrepaidAmount')),
       roundingCents: values.amount('BT-114', sums.at('RoundingAmount')),

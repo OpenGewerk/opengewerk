@@ -218,11 +218,7 @@ export function invoiceFindings(invoice: ReceivedInvoice): readonly InvoiceFindi
     )
   }
 
-  // In CII the standard does not count them where the tax adds nothing.
-  if (
-    totals.taxGiven !== undefined &&
-    !(invoice.syntax === 'cii' && totals.netCents !== null && totals.netCents === totals.grossCents)
-  ) {
+  if (totals.taxGiven !== undefined) {
     found(
       'BR-CO-15',
       `Die Umsatzsteuer der ganzen Rechnung steht ${String(totals.taxGiven)}-mal in der Datei, erlaubt ist sie einmal.`,
