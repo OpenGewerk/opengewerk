@@ -10,9 +10,13 @@ import type { MailContext } from '../mail/context.js'
 import { type FakeSmtpServer, fakeSmtpServer } from '../mail/test-smtp.js'
 import { smtpTransport } from '../mail/transport.js'
 import { SecretKey } from '../secrets/key.js'
-import { addressNeedsMail, addressUnconfirmed } from './address-confirmation.js'
+import { addressNeedsMail, addressUnconfirmed, confirmAddress } from './address-confirmation.js'
 import { sweepExpiredAddresses } from './address-sweep.js'
+import { correctAccount } from './administration.js'
+import type { AddressMail } from './notices.js'
+import { changeOwnAccount } from './own-account.js'
 import {
+  probeAccess,
   type ProbeFoundation,
   probeFoundation,
   type ProbeInstance,
@@ -393,6 +397,62 @@ describe('a new address of one’s own', () => {
         ])
         await admin.query('delete from auth_address_confirmations where user_id = $1', [idOf(nina)])
       }
+    },
+  )
+
+  it.each([
+    { whose: 'one’s own', name: undefined },
+    { whose: 'one’s own', name: 'Olga Neu' },
+    { whose: 'corrected', name: undefined },
+    { whose: 'corrected', name: 'Olga Neu' },
+  ])(
+    'waits no more in the answer once its link was opened: $whose, name $name',
+    async ({ whose, name }) => {
+      const person = { name: 'Olga Offen', email: `olga-${newId()}@nord.example.de` }
+      const email = `neu-${person.email}`
+      const { userId } = await addStaffMember(instance.authentication, instance.database, {
+        ...person,
+        password,
+        tenantId: north,
+        roles: ['member'],
+      })
+      // Whoever gets this mail opens the link before the answer is out.
+      const mail: AddressMail = {
+        ready: () => Promise.resolve(true),
+        confirmation: async (_to, { token }) => {
+          await confirmAddress(database, null, token)
+        },
+        changed: () => Promise.resolve(),
+      }
+      const wanted = { email, ...(name === undefined ? {} : { name }) }
+      let answer: unknown
+
+      if (whose === 'corrected') {
+        answer = await correctAccount(
+          probeAccess,
+          database,
+          { tenantId: north, userId: idOf(lea) },
+          userId,
+          wanted,
+          mail,
+        )
+      } else {
+        await visitors.reconfirm(person.email, await visitors.signIn(person.email))
+
+        const { rows } = await admin.query<{ id: string }>(
+          'select id from auth_sessions where user_id = $1',
+          [userId],
+        )
+
+        answer = await changeOwnAccount(
+          database,
+          { userId, sessionId: rows[0]?.id ?? '' },
+          wanted,
+          mail,
+        )
+      }
+
+      expect(answer).toEqual({ name: name ?? person.name, email, pending: null })
     },
   )
 

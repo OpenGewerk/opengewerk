@@ -643,20 +643,20 @@ export async function correctAccount(
       )
     : null
 
-  if (!nameChanged) {
-    return { ...(await standingOf(database, identity.userId, userId, after)), pending }
-  }
+  const now = nameChanged
+    ? await writeName(database, {
+        userId,
+        actor: identity.userId,
+        reason: identity.reason ?? '',
+        name: after.name,
+        tenants: [identity.tenantId],
+        addressWaits: pending !== null,
+      })
+    : after
 
-  const now = await writeName(database, {
-    userId,
-    actor: identity.userId,
-    reason: identity.reason ?? '',
-    name: after.name,
-    tenants: [identity.tenantId],
-    addressWaits: pending !== null,
-  })
-
-  return { ...now, pending }
+  return pending === null
+    ? { ...now, pending }
+    : standingOf(database, identity.userId, userId, { ...now, pending })
 }
 
 /**
@@ -772,18 +772,30 @@ export async function resetSecondFactorOf(
 }
 
 /**
- * What an account is called and its address, asked again for an answer that
- * waited for a mail: one confirmed meanwhile holds by then.
+ * How an account stands once an answer goes out that waited for a mail: name,
+ * address and what still waits for its link, read at one moment. A link
+ * opened meanwhile has set the address, and nothing waits any more.
  */
 export async function standingOf(
   database: Database,
   asUser: string,
   userId: string,
-  before: CorrectedAccount,
-): Promise<CorrectedAccount> {
-  const { name, email } = (await accountsOf(database, [userId], asUser)).get(userId) ?? before
+  before: CorrectedAccount & { readonly pending: PendingAddress | null },
+): Promise<CorrectedAccount & { readonly pending: PendingAddress | null }> {
+  const now = (await accountsOf(database, [userId], asUser)).get(userId)
 
-  return { name, email }
+  if (!now) {
+    return before
+  }
+
+  return {
+    name: now.name,
+    email: now.email,
+    pending:
+      now.pendingEmail !== null && now.pendingUntil !== null
+        ? { email: now.pendingEmail, expiresAt: new Date(now.pendingUntil).toISOString() }
+        : null,
+  }
 }
 
 /**

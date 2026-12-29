@@ -103,17 +103,17 @@ export async function changeOwnAccount(
       )
     : null
 
-  if (!nameChanged) {
-    return { ...(await standingOf(database, user.userId, user.userId, after)), pending }
-  }
+  const now = nameChanged
+    ? await writeName(database, {
+        userId: user.userId,
+        actor: user.userId,
+        reason: 'account.own',
+        name: after.name,
+        addressWaits: pending !== null,
+      })
+    : after
 
-  const now = await writeName(database, {
-    userId: user.userId,
-    actor: user.userId,
-    reason: 'account.own',
-    name: after.name,
-    addressWaits: pending !== null,
-  })
-
-  return { ...now, pending }
+  return pending === null
+    ? { ...now, pending }
+    : standingOf(database, user.userId, user.userId, { ...now, pending })
 }
