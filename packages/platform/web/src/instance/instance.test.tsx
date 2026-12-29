@@ -754,6 +754,62 @@ describe('the settings of the instance', () => {
   })
 
   it.each([
+    { name: 'as it was saved', hour: '03:15', said: true },
+    { name: 'as somebody else has set it since', hour: '05:00', said: false },
+    { name: 'as it was before, set back by somebody else', hour: '02:30', said: false },
+  ])('stay held over an answer where reading them anew failed: $name', async ({ hour, said }) => {
+    const stands = { ...settings, tenantStorageBytes: 10_000_000_000 }
+
+    server.answer('GET', '/instance/settings', stands)
+    server.answer('PUT', '/instance/settings', { ...stands, backupTime: '03:15' })
+    const { queries } = await area('/instanz/einstellungen')
+    const user = userEvent.setup()
+    const time = await screen.findByLabelText<HTMLInputElement>('Uhrzeit')
+    const form = within(time.closest('form') as HTMLFormElement)
+    const budget = screen.getByLabelText<HTMLInputElement>('Speicher je Mandant')
+    const { fetch } = globalThis
+    const release = holdAnswer('PUT', '/instance/settings')
+
+    await user.clear(time)
+    await user.type(time, '03:15')
+    await user.click(form.getByRole('button', { name: 'Speichern' }))
+    await waitFor(() => {
+      expect(sent('PUT', '/instance/settings')).toHaveLength(1)
+    })
+    vi.stubGlobal('fetch', fetch)
+    server.answer('GET', '/instance/settings', {}, 503)
+    await queries.invalidateQueries({ queryKey: ['instance-settings'] })
+    expect(await screen.findByText(/ließ sich nicht laden/)).toBeTruthy()
+
+    const read = sent('GET', '/instance/settings').length
+
+    release()
+    // Asked for once more by itself, which fails as well.
+    await waitFor(() => {
+      expect(sent('GET', '/instance/settings').length).toBeGreaterThan(read)
+    })
+    await new Promise((resolve) => {
+      setTimeout(resolve, 20)
+    })
+    expect(budget.closest('fieldset[disabled]')).not.toBeNull()
+
+    server.answer('GET', '/instance/settings', {
+      ...stands,
+      backupTime: hour,
+      tenantStorageBytes: 20_000_000_000,
+    })
+    await user.click(screen.getByRole('button', { name: 'Noch einmal laden' }))
+    await waitFor(() => {
+      expect(budget.closest('fieldset[disabled]')).toBeNull()
+    })
+    expect(budget.value).toBe('20')
+    await waitFor(() => {
+      expect(time.value).toBe(hour)
+      expect(form.queryByText('Gespeichert.') !== null).toBe(said)
+    })
+  })
+
+  it.each([
     {
       name: 'mail servers',
       field: () => screen.getByLabelText<HTMLTextAreaElement>('Freigegebene Mailserver'),

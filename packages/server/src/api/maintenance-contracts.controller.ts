@@ -175,8 +175,17 @@ async function one(tx: TenantTransaction, id: string): Promise<MaintenanceContra
   return row ?? null
 }
 
-/** The same, to be changed: two changes at once are checked one after the other. */
-async function locked(tx: TenantTransaction, id: string): Promise<MaintenanceContractEntry | null> {
+/**
+ * The same, to be changed: two changes at once are checked one after the other.
+ * Only a deletion holds back who names the contract as well: a service job on its
+ * way has the counter of the sync by then, which a change needs after this lock,
+ * and each would wait for the other.
+ */
+async function locked(
+  tx: TenantTransaction,
+  id: string,
+  hold: 'update' | 'no key update' = 'no key update',
+): Promise<MaintenanceContractEntry | null> {
   if (!isUuid(id)) {
     return null
   }
@@ -185,7 +194,7 @@ async function locked(tx: TenantTransaction, id: string): Promise<MaintenanceCon
     .select()
     .from(maintenanceContracts)
     .where(eq(maintenanceContracts.id, id as MaintenanceContractId))
-    .for('update')
+    .for(hold)
 
   return row ?? null
 }
@@ -517,7 +526,7 @@ export class MaintenanceContractsController {
     @Param('id') id: string,
   ): Promise<{ readonly removed: string }> {
     return this.database.forTenant(identity, async (tx) => {
-      const existing = await locked(tx, id)
+      const existing = await locked(tx, id, 'update')
 
       if (!existing) {
         throw new NotFoundException()

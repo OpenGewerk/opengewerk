@@ -444,6 +444,45 @@ describe('a maintenance contract out of a quote (#294)', () => {
       other.release()
     }
   })
+
+  it('is changed, given notice and taken back while a service job that names it is on its way', async () => {
+    const made = await contract()
+    const job = await admin.connect()
+
+    try {
+      // What the key of the new job holds of the contract until the job is there.
+      await job.query('begin')
+      await job.query('select 1 from maintenance_contracts where id = $1 for key share', [made.id])
+
+      const path = `/maintenance-contracts/${made.id}`
+      const changes = async () => {
+        const statuses: number[] = []
+
+        for (const change of [
+          () => http().patch(path).send({ designation: 'Wartung Halle' }),
+          () => http().post(`${path}/notice`).send({ receivedOn: today }),
+          () => http().delete(`${path}/notice`),
+        ]) {
+          statuses.push((await change().set('x-test-identity', office())).status)
+        }
+
+        return statuses
+      }
+      const through = changes()
+
+      expect(
+        await Promise.race([
+          through,
+          new Promise((resolve) => {
+            setTimeout(resolve, 3000, 'still waiting')
+          }),
+        ]),
+      ).toEqual([200, 201, 200])
+    } finally {
+      await job.query('rollback')
+      job.release()
+    }
+  })
 })
 
 describe('the maintenances of a contract (#294)', () => {

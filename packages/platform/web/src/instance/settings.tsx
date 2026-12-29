@@ -4,7 +4,7 @@ import {
   mailHostProblem,
   tenantStorageProblem,
 } from '@opengewerk/platform-domain'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { notifyManager, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Check, TriangleAlert } from 'lucide-react'
 import { type FormEvent, useState } from 'react'
 
@@ -18,6 +18,7 @@ import { NoteBox } from '../office/kit.js'
 import { Saved, SettingsText } from '../office/settings.js'
 import { useFollowingDraft } from '../session/following-draft.js'
 import { instanceBackup, instanceSettings, saveInstanceSettings } from '../session/instance.js'
+import { readAnew } from '../session/read-anew.js'
 import { RequestRefused } from '../sync/transport.js'
 import { InstancePage } from './frame.js'
 import { InstanceMailServer } from './mail-server.js'
@@ -75,7 +76,11 @@ export function InstanceSettingsScreen() {
 /**
  * Saves some of the settings. Of the answer only those go into what is shown:
  * three forms save on their own, and an answer that comes late still says what
- * stood in the others before.
+ * stood in the others before. Where reading them anew has failed, it goes nowhere:
+ * the forms are held until all of it is read, and an answer would open them again
+ * over what stood in the others.
+ *
+ * Done once whoever looks has been told, so that the form can go on from there.
  */
 function useSave() {
   const queries = useQueryClient()
@@ -85,6 +90,12 @@ function useSave() {
     onSuccess: async (saved, sent) => {
       // A reading from before the save would put the old values back.
       await queries.cancelQueries({ queryKey: ['instance-settings'] })
+
+      if (queries.getQueryState(['instance-settings'])?.status === 'error') {
+        await readAnew(queries, ['instance-settings'])
+        return
+      }
+
       queries.setQueryData<InstanceSettingsView>(['instance-settings'], (stood) =>
         stood === undefined
           ? saved
@@ -93,6 +104,9 @@ function useSave() {
               ...Object.fromEntries(Object.entries(saved).filter(([field]) => field in sent)),
             },
       )
+      await new Promise<void>((resolve) => {
+        notifyManager.schedule(resolve)
+      })
     },
   })
 }
@@ -124,7 +138,7 @@ function MailHosts({ settings }: { readonly settings: InstanceSettingsView }) {
       { mailInternalHosts: hosts },
       {
         onSuccess: (answer) => {
-          kept({ text }, hostsAsTyped(answer))
+          kept({ text }, hostsAsTyped(answer))()
         },
         onError: (error) => {
           lost(error, { text })
@@ -234,7 +248,7 @@ function BackupTime({ settings }: { readonly settings: InstanceSettingsView }) {
       { backupTime: time },
       {
         onSuccess: (answer) => {
-          kept({ time }, { time: answer.backupTime })
+          kept({ time }, { time: answer.backupTime })()
         },
         onError: (error) => {
           lost(error, { time })
@@ -335,7 +349,7 @@ function TenantLimits({ settings }: { readonly settings: InstanceSettingsView })
       },
       {
         onSuccess: (answer) => {
-          kept(draft, limitsAsTyped(answer))
+          kept(draft, limitsAsTyped(answer))()
         },
         onError: (error) => {
           lost(error, draft)
