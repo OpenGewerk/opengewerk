@@ -426,19 +426,35 @@ describe('a draft over a record that is read again', () => {
       expect(form.draft().name).toBe('West')
     })
 
-    it('keeps it also where another field is read before that is known', () => {
-      const form = opened(before)
+    it.each([
+      ['before', true],
+      ['after', false],
+    ])(
+      'keeps what was set back %s another field was read, and that before it is known',
+      (_, first) => {
+        const form = opened(before)
 
-      form.type({ name: 'Süd' })
+        form.type({ name: 'Süd' })
 
-      const lost = form.fails()
+        const lost = form.fails()
+        const steps = [
+          () => {
+            form.type({ name: 'Nord' })
+          },
+          () => {
+            form.readAgain({ name: 'Nord', sponsor: 'Land' })
+          },
+        ]
 
-      form.type({ name: 'Nord' })
-      form.readAgain({ name: 'Nord', sponsor: 'Land' })
-      lost(gone)
-      form.readAgain({ name: 'Süd', sponsor: 'Land' })
-      expect(form.draft().name).toBe('Nord')
-    })
+        for (const step of first ? steps : steps.toReversed()) {
+          step()
+        }
+
+        lost(gone)
+        form.readAgain({ name: 'Süd', sponsor: 'Land' })
+        expect(form.draft().name).toBe('Nord')
+      },
+    )
 
     it('goes on following what was set back before it was sent', () => {
       const form = opened(before)
@@ -467,6 +483,29 @@ describe('a draft over a record that is read again', () => {
         form.readAgain({ name: 'West', sponsor: 'Bund' })
         expect(form.draft().name).toBe('West')
       }
+    })
+
+    it.each([
+      ['as it was read', []],
+      ['as a colleague has set it since', ['Kiel']],
+    ])('follows again what was read as sent, typed over and set back: %s', (_, since) => {
+      const form = opened(before)
+
+      form.type({ name: 'Süd' })
+
+      const lost = form.fails()
+
+      for (const name of ['Süd', ...since]) {
+        form.readAgain({ name, sponsor: 'Bund' })
+      }
+
+      const stands = form.draft().name
+
+      form.type({ name: 'West' })
+      lost(gone)
+      form.type({ name: stands })
+      form.readAgain({ name: 'Ost', sponsor: 'Bund' })
+      expect(form.draft().name).toBe('Ost')
     })
 
     it('goes on following what somebody else changed while it was on its way', () => {
