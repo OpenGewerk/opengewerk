@@ -19,7 +19,7 @@ import {
   useButtonLook,
 } from '@opengewerk/platform-web'
 import { date } from '@opengewerk/platform-web/format'
-import { FactList, SettingsPage, SettingsText } from '@opengewerk/platform-web/office'
+import { AsRead, FactList, SettingsPage, SettingsText } from '@opengewerk/platform-web/office'
 import { useFollowingDraft } from '@opengewerk/platform-web/session'
 import { RequestRefused } from '@opengewerk/platform-web/sync'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
@@ -259,13 +259,9 @@ export function ProcessingRecordScreen() {
         </Link>
       }
     >
-      {record.isPending ? (
-        <SettingsText muted>Wird geladen.</SettingsText>
-      ) : record.isError ? (
-        <SettingsText muted>{saidWhy(record.error, 'Das Verzeichnis kam nicht an.')}</SettingsText>
-      ) : (
-        <RecordPage record={record.data} />
-      )}
+      <AsRead asked={record} otherwise="Das Verzeichnis kam nicht an.">
+        {(read) => <RecordPage record={read} />}
+      </AsRead>
     </SettingsPage>
   )
 }

@@ -787,6 +787,33 @@ describe('the last day of an access (for opengewerk-haustechnik#339)', () => {
     ])
   })
 
+  it('stays as it was set back here after an answer got lost, though that save came through (opengewerk#1460)', async () => {
+    server.answer('PATCH', '/staff/u-2', null, 502)
+    staffScreen()
+
+    const person = userEvent.setup()
+    const dialog = await accessOfMax(person)
+    const lastDay = () => within(dialog).getByLabelText<HTMLInputElement>(/^Letzter Tag/)
+
+    await person.type(lastDay(), '2999-10-31')
+    await save(person, dialog)
+    await within(dialog).findByRole('alert')
+    await person.clear(lastDay())
+
+    // Read by now, with a shelf that only shows that it was.
+    server.answer('GET', '/staff', [
+      lea,
+      { ...max, name: 'Max Neu', lastDay: '2999-10-31', shelf: 'B7' },
+    ])
+    act(() => {
+      window.dispatchEvent(new Event('visibilitychange'))
+    })
+    await waitFor(() => {
+      expect(within(dialog).getByLabelText<HTMLInputElement>('Name').value).toBe('Max Neu')
+    })
+    expect(lastDay().value).toBe('')
+  })
+
   it('is changed and taken away with the role, and the list says until when', async () => {
     server.answer('GET', '/staff', [lea, { ...max, lastDay: '2999-11-30' }])
     server.answer('PATCH', '/staff/u-2', {})

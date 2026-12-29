@@ -216,6 +216,23 @@ describe('the instructions, as the owner keeps them', () => {
     expect((first.getByLabelText('Auftragsbestätigung') as HTMLInputElement).disabled).toBe(false)
   })
 
+  it('keeps an open form where reading the list anew fails once (#1460)', async () => {
+    signedInAs('owner')
+    listed(withdrawal, own)
+    render(inQueries(<InstructionsScreen />))
+
+    const user = userEvent.setup()
+    const entry = async () =>
+      within(await screen.findByRole('region', { name: 'Hinweise zur Wartung' }))
+
+    await user.click((await entry()).getByRole('button', { name: 'Bearbeiten' }))
+    await user.type((await entry()).getByLabelText('Überschrift'), ' am Zähler')
+    serverSays('GET', '/settings/instructions', null, 502)
+    window.dispatchEvent(new Event('visibilitychange'))
+    expect(await screen.findByText(/^Der neue Stand ließ sich nicht laden/)).toBeTruthy()
+    expect(screen.getByDisplayValue('Hinweise zur Wartung am Zähler')).toBeTruthy()
+  })
+
   it('says what a changed model costs as soon as the words leave it, and saves them marked', async () => {
     signedInAs('owner')
     serverSays('PATCH', '/settings/instructions/i-1', { ...withdrawal, changed: true })
@@ -320,7 +337,7 @@ describe('the instructions, as the owner keeps them', () => {
 
     const user = userEvent.setup()
     await user.click(mine.getByRole('button', { name: 'Hinweise zur Wartung entfernen' }))
-    await user.click(mine.getByRole('button', { name: 'Entfernen' }))
+    await user.click(screen.getByRole('button', { name: 'Entfernen' }))
 
     await waitFor(() => {
       expect(calls.some((call) => call.method === 'DELETE')).toBe(true)

@@ -260,6 +260,30 @@ describe('the page of the record', () => {
     })
   })
 
+  it('keeps what is typed where reading it anew fails once, and is held until it works (#1460)', async () => {
+    serverSays('GET', '/privacy/record', aRecord(true))
+    render(inQueries(<ProcessingRecordScreen />))
+
+    const user = userEvent.setup()
+    const outside = () =>
+      screen.getByLabelText<HTMLTextAreaElement>('Verarbeitungen außerhalb von OpenGewerk')
+
+    await screen.findByLabelText('Verarbeitungen außerhalb von OpenGewerk')
+    await user.type(outside(), 'Lohnabrechnung')
+    serverSays('GET', '/privacy/record', null, 502)
+    await act(() => queries.invalidateQueries())
+    expect(await screen.findByText(/^Der neue Stand ließ sich nicht laden/)).toBeTruthy()
+    expect(outside().value).toBe('Lohnabrechnung')
+    expect(outside().closest('fieldset[disabled]') !== null).toBe(true)
+
+    serverSays('GET', '/privacy/record', aRecord(true))
+    await act(() => queries.invalidateQueries())
+    await waitFor(() => {
+      expect(outside().closest('fieldset[disabled]') !== null).toBe(false)
+    })
+    expect(outside().value).toBe('Lohnabrechnung')
+  })
+
   it('confirms an activity with its recipients, and takes it back to the proposal', async () => {
     serverSays('GET', '/privacy/record', aRecord(true))
     serverSays('PUT', '/privacy/record/activities/mail', aRecord(true))

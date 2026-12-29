@@ -1580,8 +1580,13 @@ export class SyncClient {
       try {
         if (this.filesWaiting === 0) {
           this.filesRefused = null
-        } else if (files !== 'new' || this.filesRefused === null) {
+        } else if (files !== 'new' || this.filesRefused?.passes !== true) {
+          // Those that came in damaged stay behind in it, and one never tried goes.
           this.filesRefused = await this.uploadFiles(files === 'all')
+        } else if ((await this.store.countWaitingFiles()) === 0) {
+          // Another tab has sent them, and what this one was told is over.
+          this.filesWaiting = 0
+          this.filesRefused = null
         }
 
         refused = await this.pushOutbox()

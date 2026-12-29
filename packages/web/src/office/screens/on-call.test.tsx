@@ -31,6 +31,7 @@ let server: TestServer
 let calls: { path: string; method: string; body: unknown }[]
 let answers: Map<string, unknown>
 let counter = 0
+let failing = false
 
 const inAWeek = new Date(Date.now() + 7 * 86_400_000)
 const shifts = [
@@ -112,6 +113,7 @@ beforeEach(() => {
   server = new TestServer()
   answers = new Map()
   calls = []
+  failing = false
 
   vi.stubGlobal('fetch', (path: string, init?: RequestInit) => {
     const method = init?.method ?? 'GET'
@@ -128,7 +130,7 @@ beforeEach(() => {
       )
 
     if (path.startsWith('/on-call-shifts') && method === 'GET') {
-      return json(shifts)
+      return failing ? json(null, 502) : json(shifts)
     }
 
     if (
@@ -188,6 +190,21 @@ describe('the on-call plan in the office (#293)', () => {
     expect(
       berlinClock(new Date(String((made?.body as { startsAt?: unknown }).startsAt))),
     ).toMatchObject({ day: today(), minute: 17 * 60 })
+  })
+
+  it('keeps an open form where reading the plan anew fails once (#1460)', async () => {
+    await mount('/plantafel/bereitschaft')
+
+    const user = userEvent.setup()
+
+    await user.click(
+      (await screen.findAllByRole('button', { name: 'Bearbeiten' }))[0] as HTMLElement,
+    )
+    await user.type(screen.getByDisplayValue('Woche 45'), ' und 46')
+    failing = true
+    window.dispatchEvent(new Event('visibilitychange'))
+    expect(await screen.findByText(/^Der neue Stand ließ sich nicht laden/)).toBeTruthy()
+    expect(screen.getByDisplayValue('Woche 45 und 46')).toBeTruthy()
   })
 
   it('swaps the people of two times', async () => {

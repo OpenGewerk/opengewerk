@@ -7,7 +7,7 @@ import {
 } from '@opengewerk/domain'
 import { Button, Confirm, Field, Panel, TextArea } from '@opengewerk/platform-web'
 import { date } from '@opengewerk/platform-web/format'
-import { NoteBox, SettingsPage, SettingsText } from '@opengewerk/platform-web/office'
+import { AsRead, NoteBox, SettingsPage, SettingsText } from '@opengewerk/platform-web/office'
 import { RequestRefused } from '@opengewerk/platform-web/sync'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Check as Tick, Pencil, Plus, RotateCcw } from 'lucide-react'
@@ -626,17 +626,13 @@ export function InstructionsScreen() {
         </Panel>
       ) : null}
 
-      {listed.isPending ? (
-        <SettingsText muted>Wird geladen.</SettingsText>
-      ) : listed.isError ? (
-        <SettingsText muted>
-          {saidWhy(listed.error, 'Die Belehrungen kamen nicht an.')}
-        </SettingsText>
-      ) : (
-        listed.data.map((instruction) => (
-          <InstructionEntry key={instruction.id} instruction={instruction} mayWrite={mayWrite} />
-        ))
-      )}
+      <AsRead asked={listed} otherwise="Die Belehrungen kamen nicht an." locked={mayWrite}>
+        {(read) =>
+          read.map((instruction) => (
+            <InstructionEntry key={instruction.id} instruction={instruction} mayWrite={mayWrite} />
+          ))
+        }
+      </AsRead>
     </SettingsPage>
   )
 }

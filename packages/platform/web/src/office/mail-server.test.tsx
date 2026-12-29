@@ -309,7 +309,9 @@ describe('the mail server of a tenant, for whoever may see it', () => {
     const host = within(await theForm()).getByLabelText('Server')
 
     await user.clear(host)
-    await user.type(host, 'smtp.neu.example')
+    // As the server does not keep it: with a space, and the port that goes without saying.
+    await user.type(host, ' smtp.neu.example')
+    await user.type(screen.getByLabelText('Port'), '587')
     await user.type(within(document.body).getByLabelText(/^Passwort/), 'geheim')
     await user.click(screen.getByRole('button', { name: 'Speichern' }))
     await screen.findByRole('alert')
@@ -325,11 +327,13 @@ describe('the mail server of a tenant, for whoever may see it', () => {
       expect(calls.filter((call) => call.method === 'GET').length).toBeGreaterThan(read)
     })
     await act(() => Promise.resolve())
-    expect(screen.getByDisplayValue('smtp.neu.example')).toBeTruthy()
+    expect(within(document.body).getByLabelText<HTMLInputElement>('Server').value.trim()).toBe(
+      'smtp.neu.example',
+    )
     expect(screen.queryByText(/inzwischen geändert/)).toBeNull()
 
     // Nor once something else is typed after it.
-    await user.type(screen.getByLabelText('Port'), '26')
+    await user.type(within(document.body).getByLabelText(/^Benutzername/), 'x')
     expect(screen.queryByText(/inzwischen geändert/)).toBeNull()
   })
 

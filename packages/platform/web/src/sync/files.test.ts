@@ -2243,6 +2243,57 @@ describe('a file made on the device', () => {
       expect(tried).toHaveLength(2)
     })
 
+    it.each([
+      ['came in damaged', 422],
+      ['could not be taken just then', 503],
+    ])(
+      'is no trouble any more once another tab has sent one that %s (#1460)',
+      async (_, status) => {
+        const name = `tabs${String(status)}`
+        let fails = true
+        const upload = server.upload.bind(server)
+
+        server.upload = (...args: Parameters<typeof upload>) => {
+          if (!fails || server.offline) {
+            return upload(...args)
+          }
+
+          return status === 422
+            ? damaged()
+            : Promise.reject(new RequestRefused(503, 'Der Virenscanner startet noch.', {}))
+        }
+
+        const client = await start(name)
+
+        await withoutConnection(client, () => client.keepFile(photo, 'image/jpeg'))
+        await client.synchronise()
+        expect(client.status().troubleKind).toBe('exchange_refused')
+
+        fails = false
+        await (await start(name)).synchronise()
+        expect(server.uploaded.has(hashOf(photo))).toBe(true)
+
+        await client.synchronise({ files: 'new' })
+        expect(client.status()).toMatchObject({ trouble: null, troubleKind: null })
+      },
+    )
+
+    it('does not keep an open page from sending one that another tab took on since (#1460)', async () => {
+      const other = new TextEncoder().encode('Plan').buffer as ArrayBuffer
+      const tried = triedWhile(() => true)
+      const client = await start('since')
+
+      await withoutConnection(client, () => client.keepFile(photo, 'image/jpeg'))
+      await client.synchronise()
+
+      const tab = await start('since')
+
+      await withoutConnection(tab, () => tab.keepFile(other, 'text/plain'))
+      await client.synchronise({ files: 'new' })
+      expect(tried).toEqual([hashOf(photo), hashOf(other)])
+      expect(server.uploaded.has(hashOf(other))).toBe(true)
+    })
+
     it('does not keep an open page from sending one that was never tried behind two of them (#1460)', async () => {
       const contents = ['Plan', 'Skizze', 'Aufmaß'].map(
         (text) => new TextEncoder().encode(text).buffer as ArrayBuffer,

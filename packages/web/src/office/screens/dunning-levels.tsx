@@ -31,39 +31,27 @@ function saidWhy(error: unknown, otherwise: string): string {
 type LevelField = 'name' | 'afterDays' | 'termDays' | 'feeConsumer'
 type Typed = Readonly<Record<LevelField, string>> & { readonly row: string }
 
+type Level = Omit<DunningLevel, 'position'>
+
 /**
  * The levels as a draft of single fields, each named by its row, so that one
  * that somebody else changes meanwhile is followed beside another typed in here.
- *
- * A row is known by the name its level is stored under, and not by its place:
- * a level taken off by somebody else moves the ones after it up, and what was
- * typed for one of them would otherwise stand at the next. Two of one name are
- * told apart by what else they say.
  */
 type Draft = Readonly<Record<string, string>>
 
 const fieldOf = (row: string, field: LevelField | 'place') => `${field}:${row}`
 const rowOf = (key: string) => key.slice(key.indexOf(':') + 1)
 
-/** The place of a row taken off here that is read all the same: it stays away. */
-const takenOff = 'taken off'
+/** Levels, and the row each of them has in the form. */
+interface Rows {
+  readonly levels: readonly Level[]
+  readonly rows: readonly string[]
+}
 
-function draftOf(levels: readonly Omit<DunningLevel, 'position'>[]): Draft {
-  const saidBy = ({
-    name,
-    afterDays,
-    termDays,
-    feeConsumerCents,
-  }: Omit<DunningLevel, 'position'>) =>
-    levels.filter((level) => level.name === name).length > 1
-      ? [name, afterDays, termDays, feeConsumerCents].join('|')
-      : name
-
+function draftOf({ levels, rows }: Rows): Draft {
   return Object.fromEntries(
     levels.flatMap((level, index) => {
-      const said = saidBy(level)
-      const alike = levels.slice(0, index).filter((before) => saidBy(before) === said).length
-      const row = `${String(alike)} ${said}`
+      const row = rows[index] ?? ''
 
       return [
         [fieldOf(row, 'place'), String(index)],
@@ -74,6 +62,45 @@ function draftOf(levels: readonly Omit<DunningLevel, 'position'>[]): Draft {
       ]
     }),
   )
+}
+
+const isLevel = (one: Level, other: Level) =>
+  one.name === other.name &&
+  one.afterDays === other.afterDays &&
+  one.termDays === other.termDays &&
+  one.feeConsumerCents === other.feeConsumerCents
+
+/**
+ * The rows of what is read now. The server gives a level no mark of its own, so
+ * it goes on in the row of the one it was before: the one that is just the same,
+ * or else the only one left of its name. Its place says nothing: a level taken
+ * off by somebody else moves the ones after it up, and what was typed for one of
+ * them would otherwise stand at the next. Any other is new, in a row named by `turn`.
+ */
+function rowsAfter(before: Rows, levels: readonly Level[], turn: number): Rows {
+  const rows: (string | undefined)[] = levels.map(() => undefined)
+  const left = new Map(before.rows.map((row, index) => [row, before.levels[index]]))
+  const goOn = (index: number, row: string | undefined) => {
+    if (row !== undefined) {
+      rows[index] = row
+      left.delete(row)
+    }
+  }
+
+  for (const [index, level] of levels.entries()) {
+    goOn(index, [...left].find(([, was]) => was !== undefined && isLevel(was, level))?.[0])
+  }
+
+  for (const [index, level] of levels.entries()) {
+    const alike = [...left].filter(([, was]) => was?.name === level.name)
+    const open = levels.filter((each, at) => rows[at] === undefined && each.name === level.name)
+
+    if (rows[index] === undefined && alike.length === 1 && open.length === 1) {
+      goOn(index, alike[0]?.[0])
+    }
+  }
+
+  return { levels, rows: rows.map((row, index) => row ?? `read ${String(turn)}.${String(index)}`) }
 }
 
 /**
@@ -88,7 +115,6 @@ function rowsOf(draft: Draft): readonly Typed[] {
       ).map((field) => draft[fieldOf(row, field)])
 
       return place === undefined ||
-        place === takenOff ||
         name === undefined ||
         afterDays === undefined ||
         termDays === undefined ||
@@ -107,81 +133,45 @@ function wholeDays(text: string): number | null {
 const largestFeeCents = 100_000
 
 /** Whether what was sent is what stands there. */
-function isSame(
-  sent: readonly Omit<DunningLevel, 'position'>[],
-  stands: readonly DunningLevel[],
-): boolean {
+function isSame(sent: readonly Level[], stands: readonly Level[]): boolean {
   return (
     sent.length === stands.length &&
     sent.every((each, index) => {
       const there = stands[index]
 
-      return (
-        there?.name === each.name &&
-        there.afterDays === each.afterDays &&
-        there.termDays === each.termDays &&
-        there.feeConsumerCents === each.feeConsumerCents
-      )
+      return there !== undefined && isLevel(there, each)
     })
   )
 }
 
-/** A save whose answer got lost: what was sent, and from which levels and rows. */
+/** A save whose answer got lost: what was sent, in which rows, and what takes it for kept. */
 interface Unsure {
-  readonly before: readonly DunningLevel[]
-  readonly sent: readonly Omit<DunningLevel, 'position'>[]
-  readonly draft: Draft
+  readonly sent: Rows
+  readonly keep: () => void
 }
 
 /**
- * Whether what stands there now shows that the save came through: a level that
- * only it brought in is there as it was sent, or, where it brought none, the names
- * in its order. A name alone may be somebody else's, who had the same idea.
+ * Whether what stands there now shows that the save came through: it is written
+ * as a whole, so one level that only it brought in or changed is enough, where it
+ * stands there just as it was sent. A name alone may be somebody else's, who had
+ * the same idea.
  */
-function cameThrough({ before, sent }: Unsure, stands: readonly DunningLevel[]): boolean {
-  const added = sent.filter(({ name }) => !before.some((level) => level.name === name))
-
-  return added.length > 0
-    ? added.some((level) => stands.some((there) => isSame([level], [there])))
-    : sent.map(({ name }) => name).join('|') === stands.map(({ name }) => name).join('|')
-}
-
-/**
- * The draft with each row going by the name its level was stored under. What was
- * typed since it was sent stays, a row taken off since stays away, and the rest
- * reads as it is stored.
- */
-function asStored(draft: Draft, { sent, draft: before }: Unsure): Draft {
-  const stored = draftOf(sent)
-  const names = rowsOf(stored).map(({ row }) => row)
-  const now = new Map(rowsOf(before).map(({ row }, index) => [row, names[index] ?? row]))
-
-  const left = new Set(Object.keys(draft).map(rowOf))
-  const gone = [...now].filter(([row]) => !left.has(row))
-
-  return Object.fromEntries([
-    ...gone.map(([, row]) => [fieldOf(row, 'place'), takenOff] as const),
-    ...Object.entries(draft).map(([key, value]) => {
-      const row = rowOf(key)
-      const next = `${key.slice(0, key.indexOf(':'))}:${now.get(row) ?? row}`
-
-      return [next, value === before[key] ? (stored[next] ?? value) : value] as const
-    }),
-  ])
+function cameThrough({ sent }: Unsure, before: Rows, stands: readonly Level[]): boolean {
+  return sent.levels.some(
+    (level) =>
+      !before.levels.some((was) => isLevel(was, level)) &&
+      stands.some((there) => isLevel(there, level)),
+  )
 }
 
 /** Whether something typed here belongs to a level that somebody else has taken off or renamed. */
 function isSomethingGone(draft: Draft, rows: readonly Typed[]): boolean {
-  return Object.keys(draft).some(
-    (key) =>
-      draft[fieldOf(rowOf(key), 'place')] !== takenOff &&
-      !rows.some(({ row }) => row === rowOf(key)),
-  )
+  return Object.keys(draft).some((key) => !rows.some(({ row }) => row === rowOf(key)))
 }
 
 /** The levels to save, or the sentence why they cannot be. */
-function levelsOf(typed: readonly Typed[]): readonly Omit<DunningLevel, 'position'>[] | string {
-  const levels: Omit<DunningLevel, 'position'>[] = []
+function levelsOf(typed: readonly Typed[]): readonly Level[] | string {
+  const levels: Level[] = []
 
   for (const [index, each] of typed.entries()) {
     const position = String(index + 1)
@@ -291,29 +281,31 @@ function LevelsForm({
   readonly settled: (own: boolean) => void
 }) {
   const queries = useQueryClient()
+  const [known, setKnown] = useState(() => ({
+    ...rowsAfter({ levels: [], rows: [] }, levels, 0),
+    turn: 0,
+  }))
   // Whether a save without an answer came through is only seen in what is read next,
-  // and with several of them any may have, the last one first. Until then their rows
-  // go by the names they had, and stand still for that one render.
+  // and with several of them any may have, the last one first.
   const [unsure, setUnsure] = useState<readonly Unsure[]>([])
-  const [last] = unsure
-  const isRead = last !== undefined && JSON.stringify(last.before) !== JSON.stringify(levels)
-  const [draft, setDraft, , , lost] = useFollowingDraft(draftOf(isRead ? last.before : levels))
+  const [draft, setDraft, keep, , lost] = useFollowingDraft(draftOf(known))
 
-  if (isRead) {
+  // What is read goes into the draft with the next render, once its rows are known.
+  if (JSON.stringify(known.levels) !== JSON.stringify(levels)) {
+    const stored = unsure.find((each) => cameThrough(each, known, levels))
+    const turn = known.turn + 1
+
+    // What was sent is what stood there before this, then: the rest is somebody else's.
+    stored?.keep()
     setUnsure([])
-
-    const stored = unsure.find((each) => cameThrough(each, levels))
-
-    if (stored !== undefined) {
-      setDraft((before) => asStored(before, stored))
-    }
+    setKnown({ ...rowsAfter(stored?.sent ?? known, levels, turn), turn })
   }
 
   const typed = rowsOf(draft)
   const trouble = said?.trouble
   const save = useMutation({
     mutationKey: levelsKey,
-    mutationFn: (toSave: readonly Omit<DunningLevel, 'position'>[]) => saveDunningLevels(toSave),
+    mutationFn: (toSave: readonly Level[]) => saveDunningLevels(toSave),
     // The form stays held until the levels are read anew, which draws it again.
     onSuccess: async (_, sent) => {
       say({ trouble: null }, 'change')
@@ -326,7 +318,17 @@ function LevelsForm({
       lost(error, draft)
 
       if (!isRefusedForGood(error)) {
-        setUnsure((earlier) => [{ before: levels, sent, draft }, ...earlier])
+        const rows = { levels: sent, rows: typed.map(({ row }) => row) }
+
+        setUnsure((earlier) => [
+          {
+            sent: rows,
+            keep: () => {
+              keep(draft, draftOf(rows))
+            },
+          },
+          ...earlier,
+        ])
       }
 
       say({ trouble: saidWhy(error, 'Die Mahnstufen ließen sich nicht speichern.') })

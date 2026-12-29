@@ -743,6 +743,107 @@ describe('the levels of the Mahnwesen in the settings', () => {
     expect(screen.getAllByDisplayValue('Hinweis')).toHaveLength(2)
   })
 
+  it('keeps what is typed for a level where somebody else adds another of its name (#1460)', async () => {
+    signedInAs(['owner'])
+    serverSays('GET', '/dunning/levels', [reminder])
+    render(inQueries(<DunningLevelsScreen />))
+
+    const user = userEvent.setup()
+    const term = await screen.findByLabelText<HTMLInputElement>('Neue Frist in Tagen')
+
+    await user.clear(term)
+    await user.type(term, '20')
+    serverSays('GET', '/dunning/levels', [reminder, { ...reminder, position: 2, afterDays: 14 }])
+    await act(() => queries.invalidateQueries())
+    await waitFor(() => {
+      expect(
+        screen
+          .getAllByLabelText<HTMLInputElement>('Neue Frist in Tagen')
+          .map((field) => field.value),
+      ).toEqual(['20', String(reminder.termDays)])
+    })
+    expect(screen.queryByRole('status')).toBeNull()
+  })
+
+  it.each([
+    ['renamed', 9, 7],
+    ['added', reminder.termDays, 9],
+  ])(
+    'follows what somebody else has set in a level %s here, though the answer to that got lost (#1460)',
+    async (_, first, second) => {
+      signedInAs(['owner'])
+      serverSays('GET', '/dunning/levels', [reminder])
+      serverSays('PUT', '/dunning/levels', null, 502)
+      render(inQueries(<DunningLevelsScreen />))
+
+      const user = userEvent.setup()
+      const name = await screen.findByLabelText('Stufe')
+
+      await user.clear(name)
+      await user.type(name, 'Erinnerung')
+      await user.click(screen.getByRole('button', { name: 'Stufe hinzufügen' }))
+      await user.type(screen.getByLabelText('Stufe 2'), 'Mahnung')
+      await user.click(screen.getByRole('button', { name: 'Speichern' }))
+      await screen.findByRole('alert')
+
+      // Stored, and the term of one of them is another by the time it is read.
+      serverSays('GET', '/dunning/levels', [
+        { ...reminder, name: 'Erinnerung', termDays: first },
+        { ...reminder, name: 'Mahnung', position: 2, afterDays: 14, termDays: second },
+      ])
+      await act(() => queries.invalidateQueries())
+      await waitFor(() => {
+        expect(
+          screen
+            .getAllByLabelText<HTMLInputElement>('Neue Frist in Tagen')
+            .map((field) => field.value),
+        ).toEqual([String(first), String(second)])
+      })
+      expect(screen.queryByRole('status')).toBeNull()
+    },
+  )
+
+  it('does not guess which of two levels of one name is left where that one was changed as well (#1460)', async () => {
+    const twin = { ...reminder, name: 'Mahnung', afterDays: 5 }
+
+    signedInAs(['owner'])
+    serverSays('GET', '/dunning/levels', [twin, { ...twin, position: 2, afterDays: 14 }])
+    render(inQueries(<DunningLevelsScreen />))
+
+    const user = userEvent.setup()
+    const days = await screen.findByLabelText('Tage nach Fälligkeit')
+
+    await user.clear(days)
+    await user.type(days, '9')
+    serverSays('GET', '/dunning/levels', [{ ...twin, afterDays: 15 }])
+    await act(() => queries.invalidateQueries())
+    await waitFor(() => {
+      expect(screen.getByLabelText<HTMLInputElement>('Tage nach Fälligkeit').value).toBe('15')
+    })
+    expect(screen.getByRole('status').textContent).toContain('Diese Änderung ist weg.')
+  })
+
+  it('keeps what is typed where a save without an answer did not come through, and follows the rest (#1460)', async () => {
+    signedInAs(['owner'])
+    serverSays('GET', '/dunning/levels', [reminder])
+    serverSays('PUT', '/dunning/levels', null, 502)
+    render(inQueries(<DunningLevelsScreen />))
+
+    const user = userEvent.setup()
+    const term = await screen.findByLabelText<HTMLInputElement>('Neue Frist in Tagen')
+
+    await user.clear(term)
+    await user.type(term, '20')
+    await user.click(screen.getByRole('button', { name: 'Speichern' }))
+    await screen.findByRole('alert')
+    serverSays('GET', '/dunning/levels', [{ ...reminder, afterDays: 33 }])
+    await act(() => queries.invalidateQueries())
+    await waitFor(() => {
+      expect(screen.getByLabelText<HTMLInputElement>('Tage nach Fälligkeit').value).toBe('33')
+    })
+    expect(screen.getByLabelText<HTMLInputElement>('Neue Frist in Tagen').value).toBe('20')
+  })
+
   it('does not bring back a new level taken off again after an answer got lost (#1460)', async () => {
     signedInAs(['owner'])
     serverSays('GET', '/dunning/levels', [reminder])

@@ -1,7 +1,7 @@
 import { addDays, berlinInstant, type IsoDate } from '@opengewerk/domain'
 import { Button, Field, Panel, SelectField } from '@opengewerk/platform-web'
 import { today } from '@opengewerk/platform-web/format'
-import { NoteBox, PageHead, Screen } from '@opengewerk/platform-web/office'
+import { FromBefore, missing, NoteBox, PageHead, Screen } from '@opengewerk/platform-web/office'
 import { RequestRefused } from '@opengewerk/platform-web/sync'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Check, Pencil, Plus, Repeat, Trash2 } from 'lucide-react'
@@ -338,9 +338,10 @@ export function OnCallScreen() {
           ) : null
         }
       >
+        {plan.data !== undefined && !missing(plan) ? <FromBefore asked={plan} /> : null}
         {plan.isPending ? (
           <p className="text-[13px] text-ink-muted">Wird geladen.</p>
-        ) : plan.isError ? (
+        ) : missing(plan) ? (
           <NoteBox tone="waiting">{problemOf(plan.error, 'Der Plan kam nicht an.')}</NoteBox>
         ) : shifts.length === 0 ? (
           <p className="text-[13px] text-ink-muted">

@@ -41,6 +41,19 @@ export function connectionOf(stored: StoredConnection | null): MailConnection {
   }
 }
 
+/** A connection as the server would keep it, but for the password, which nobody reads back. */
+function asKept({ host, security, port, username, fromAddress }: MailConnection): MailConnection {
+  return {
+    host: host.trim(),
+    security,
+    port:
+      port.trim() === '' || Number(port) === defaultSmtpPorts[security] ? '' : String(Number(port)),
+    username: username.trim(),
+    password: '',
+    fromAddress: fromAddress.trim(),
+  }
+}
+
 /**
  * Says that somebody else has set another server since this one was typed in
  * here. What was typed stays as a whole, and saving it takes theirs away.
@@ -55,7 +68,7 @@ export function SetMeanwhile({
   const now = JSON.stringify(stands)
   // Theirs is not told from one's own that was stored and whose answer got lost:
   // the password alone is no other server, as nobody ever reads it back.
-  const same = JSON.stringify({ ...typed, password: '' }) === now
+  const same = JSON.stringify(asKept(typed)) === now
   /** What stood there when nothing else was typed yet. */
   const [before, setBefore] = useState(now)
 
