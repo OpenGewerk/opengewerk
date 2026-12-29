@@ -187,7 +187,7 @@ describe('the wages of a month', () => {
     expect(table.getByRole('row', { name: /^Notdienst 1:00 Std\. 20 % 0 %$/ })).toBeTruthy()
     expect(person.getByText(/Auslöse 40,00\s€, davon steuerfrei 14,00\s€/)).toBeTruthy()
     expect(person.getByText('Länger als drei Monate am selben Ort')).toBeTruthy()
-    expect(person.getByText('Ohne Auftrag, deshalb keine Auslöse')).toBeTruthy()
+    expect(person.getByText('Zu wenig Stunden mit Auftrag, deshalb keine Auslöse')).toBeTruthy()
     expect(screen.getByText('Ohne Einträge in diesem Monat: Lena Planung.')).toBeTruthy()
   })
 

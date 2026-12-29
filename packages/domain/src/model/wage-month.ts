@@ -781,6 +781,8 @@ function countedDays(
     )
   // Kept for each night passed: a row of them may go on for years, and is walked once.
   const nextAfter = new Map<IsoDate, readonly AwayPart[]>()
+  const namesSite = (there: readonly AwayPart[]) =>
+    there.some((part) => siteStops(part.stops).length > 0)
   /** What names the next place after a day, as long as somebody is away every night until there. */
   const nextOf = (on: IsoDate): readonly AwayPart[] => {
     const passed: IsoDate[] = []
@@ -796,20 +798,20 @@ function countedDays(
 
       passed.push(night)
 
-      const there = byClock.get(addDays(night, 1)) ?? []
-
-      if (there.some((part) => part.stops.some(({ siteId }) => siteId !== businessPlace))) {
-        next = there
+      if (namesSite(byClock.get(addDays(night, 1)) ?? [])) {
         break
-      }
-
-      // The business only where no site comes in all those nights.
-      if (next.length === 0 && there.some((part) => part.stops.length > 0)) {
-        next = there
       }
     }
 
-    for (const night of passed) {
+    // From the last one back, for what is true after one night need not be after the
+    // next: the business counts only where no site comes in all the nights from there on.
+    for (const night of passed.toReversed()) {
+      const there = byClock.get(addDays(night, 1)) ?? []
+
+      if (namesSite(there) || (!namesSite(next) && there.some((part) => part.stops.length > 0))) {
+        next = there
+      }
+
       nextAfter.set(night, next)
     }
 

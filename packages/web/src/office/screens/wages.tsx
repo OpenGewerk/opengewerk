@@ -212,7 +212,7 @@ function Person({ person }: { readonly person: PersonWages }) {
             title: date(each.on),
             sub:
               `${stayOf(each)}${each.abroad ? ', im Ausland' : each.limited ? ', Dreimonatsfrist vorbei' : ''}` +
-              (each.withoutJob ? ', ohne Auftrag' : '') +
+              (each.withoutJob ? ', ohne Auslöse' : '') +
               (each.paidCents === 0
                 ? ''
                 : `; Auslöse ${euros(each.paidCents)}, davon steuerfrei ${euros(each.taxFreeCents)}`),
@@ -240,7 +240,7 @@ function Person({ person }: { readonly person: PersonWages }) {
                         ? 'Im Ausland, eigene Pauschale in der Lohnabrechnung'
                         : each.limited
                           ? 'Länger als drei Monate am selben Ort'
-                          : 'Ohne Auftrag, deshalb keine Auslöse'}
+                          : 'Zu wenig Stunden mit Auftrag, deshalb keine Auslöse'}
                     </span>
                   ) : null}
                 </Cell>

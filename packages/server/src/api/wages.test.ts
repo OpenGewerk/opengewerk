@@ -768,10 +768,11 @@ describe('a holiday', () => {
       client.release()
     }
 
-    const began = Date.now()
+    // `Date` stands still in these tests.
+    const began = performance.now()
 
     await month('2026-04')
-    expect(Date.now() - began).toBeLessThan(10_000)
+    expect(performance.now() - began).toBeLessThan(10_000)
   }, 90_000)
 
   it('name the allowance for a day at the business alone, until its three months are over', async () => {
