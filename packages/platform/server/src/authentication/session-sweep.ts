@@ -355,7 +355,7 @@ export async function carryStretch(
     return
   }
 
-  if (await closeAsNoted(database, session.id, tenantId, at)) {
+  if (await closeAsNoted(database, session.id, tenantId)) {
     return
   }
 

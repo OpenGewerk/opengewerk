@@ -222,21 +222,19 @@ async function mayStillOpen(
 }
 
 /**
- * Closes the stretch a session has opened in a tenant, begun at `startedAt`,
- * although it was gone or elsewhere by then, as the note of what ended it says,
- * the first where there are several. Says whether there was one.
+ * Closes the stretch a session was written with in a tenant although it was gone
+ * or elsewhere by the time it opened, as the note of what ended it says, the
+ * first where there are several: each of them came after the session began. Says
+ * whether there was one.
  */
 export async function closeAsNoted(
   database: Database,
   sessionId: string,
   tenantId: TenantId,
-  startedAt: Date,
 ): Promise<boolean> {
   const notes = (await notesOf<Closing>(database, closingNotes))
-    .filter(
-      ({ value }) =>
-        (value.startedBefore === undefined || new Date(value.startedBefore) > startedAt) &&
-        value.sessions.some((session) => session.id === sessionId && session.tenantId === tenantId),
+    .filter(({ value }) =>
+      value.sessions.some((session) => session.id === sessionId && session.tenantId === tenantId),
     )
     .sort((one, other) => one.at.getTime() - other.at.getTime())
 

@@ -2085,17 +2085,19 @@ describe('a session that ran out', () => {
   })
 
   it.each([
-    ['went elsewhere', 'session.switch'],
-    ['ended', 'session.end'],
+    ['went elsewhere', 'session.switch', 20],
+    // The note has the switch to the microsecond, a `Date` has not.
+    ['went elsewhere within the same millisecond', 'session.switch', 0],
+    ['ended', 'session.end', 20],
   ])(
     'ends the stretch the pass opens when the session %s, long ago as that is (#1424)',
-    async (what, reason) => {
+    async (what, reason, minutes) => {
       const template = await atWork(member.email)
       const userId = userIds.get(member.email) ?? ''
       const carried = await carriedOver(template.id, userId, south.id)
       const noted = await noteOpening(instance.database, carried, true)
-      const began = new Date(Date.now() - 50 * 60 * 1000)
       const left = new Date(Date.now() - 30 * 60 * 1000)
+      const began = new Date(left.getTime() - minutes * 60 * 1000)
 
       if (what === 'ended') {
         await admin.query('delete from auth_sessions where id = $1', [carried.id])
@@ -2111,7 +2113,7 @@ describe('a session that ran out', () => {
           at: left.toISOString(),
           reason,
           actor: userId,
-          ...(what === 'ended' ? {} : { startedBefore: left.toISOString() }),
+          ...(what === 'ended' ? {} : { startedBefore: left.toISOString().replace('Z', '500Z') }),
         }),
       )
 
