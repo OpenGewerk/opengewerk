@@ -12,6 +12,9 @@ import {
   type ProbeInstance,
   probeInstance,
   probeOrigin as origin,
+  waitingForALock,
+  whileHeld,
+  whileRefusing,
 } from './probe-application.js'
 import { addStaffMember } from './staff.js'
 
@@ -96,7 +99,7 @@ async function logged(
 async function openResetsOf(userId: string): Promise<number> {
   const { rows } = await admin.query<{ count: number }>(
     `select count(*)::int as count from auth_verifications
-      where value = $1 and identifier like 'reset-password:%'`,
+      where value = $1 and identifier like 'reset-password%'`,
     [userId],
   )
 
@@ -203,6 +206,109 @@ describe('changing the own account', () => {
     await change(cookies, { name: 'Anna Anders' }).expect(200)
     expect((await accountOf(idOf(other))).name).toBe('Anna Anders')
   })
+
+  it('leaves an address confirmed at the same moment as it is (#1447)', async () => {
+    const cookies = await signIn(other.email)
+
+    await reconfirm(cookies)
+
+    const moved = 'anna.umgezogen@example.de'
+    // The new address, as `confirmAddress` sets it: written, not committed.
+    const confirming = await admin.connect()
+
+    try {
+      await confirming.query('begin')
+      await confirming.query('update auth_users set email = $1 where id = $2', [moved, idOf(other)])
+
+      const changing = change(cookies, { name: 'Anna Umgezogen' }).then((answer) => answer)
+
+      await waitingForALock(admin, 1)
+      await confirming.query('commit')
+
+      const answer = await changing
+
+      expect(answer.status).toBe(200)
+      expect(answer.body).toMatchObject({ name: 'Anna Umgezogen', email: moved })
+      expect(await accountOf(idOf(other))).toEqual({ name: 'Anna Umgezogen', email: moved })
+    } finally {
+      confirming.release(true)
+      await admin.query('update auth_users set email = $1 where id = $2', [
+        other.email,
+        idOf(other),
+      ])
+    }
+  })
+
+  it('leaves the same name standing that somebody else wrote while the log refused it', async () => {
+    const cookies = await signIn(other.email)
+
+    await reconfirm(cookies)
+
+    const answers: Promise<unknown>[] = []
+
+    await whileRefusing(admin, 'insert', 'account_corrections', () =>
+      whileHeld(admin, 'insert', 'account_corrections', async (release) => {
+        const refused = change(cookies, { name: 'Anna Zugleich' }).then((answer) => answer)
+
+        await waitingForALock(admin, 1)
+
+        const theirs = admin.query('update auth_users set name = $1 where id = $2', [
+          'Anna Zugleich',
+          idOf(other),
+        ])
+
+        answers.push(refused, theirs)
+        await waitingForALock(admin, 2)
+        await release()
+        expect((await refused).status).toBe(500)
+        await theirs
+      }),
+    )
+    await Promise.allSettled(answers)
+
+    expect((await accountOf(idOf(other))).name).toBe('Anna Zugleich')
+  })
+
+  it('is written nowhere when the log of one of several tenants refuses it', async () => {
+    const cookies = await signIn(both.email)
+    const before = await accountOf(idOf(both))
+    const written = [await logged(north.id, 'name_after'), await logged(south.id, 'name_after')]
+
+    // The one that comes last, so that the other has its entry by then.
+    const [, last] = [north.id, south.id].sort()
+
+    await reconfirm(cookies)
+    await whileRefusing(
+      admin,
+      'insert',
+      'account_corrections',
+      async () => {
+        expect((await change(cookies, { name: 'Bea Halb' })).status).toBe(500)
+      },
+      last,
+    )
+
+    expect(await accountOf(idOf(both))).toEqual(before)
+    expect([await logged(north.id, 'name_after'), await logged(south.id, 'name_after')]).toEqual(
+      written,
+    )
+  })
+
+  it('gives up on a busy log within seconds, and changes nothing', async () => {
+    const cookies = await signIn(other.email)
+    const before = await accountOf(idOf(other))
+
+    await reconfirm(cookies)
+    await whileHeld(admin, 'insert', 'account_corrections', async () => {
+      const since = Date.now()
+
+      expect((await change(cookies, { name: 'Anna Wartet' })).status).toBe(503)
+      // Five are promised, and the rest is the way there and back.
+      expect(Date.now() - since).toBeLessThan(8_000)
+    })
+
+    expect(await accountOf(idOf(other))).toEqual(before)
+  }, 15_000)
 
   it('ends no link to a new password with a name', async () => {
     await http()

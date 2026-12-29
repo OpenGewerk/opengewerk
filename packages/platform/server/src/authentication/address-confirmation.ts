@@ -17,10 +17,11 @@ import {
   instanceOperators,
   memberships,
 } from '../schema.js'
-import { normalise, oneAccountPerAddress, openPasswordResets } from './administration.js'
+import { normalise, oneAccountPerAddress } from './administration.js'
 import { hashToken, mintToken } from './invitation.js'
 import type { AddressMail } from './notices.js'
 import { tenantsOf } from './passkeys.js'
+import { openPasswordResets } from './reset-links.js'
 
 /**
  * An address holds only once a mail reached it (N28 of the security audit,
