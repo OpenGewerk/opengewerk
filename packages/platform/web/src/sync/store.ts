@@ -733,10 +733,11 @@ function withPerson(
   person: string | undefined,
 ): UploadRow {
   const now = Date.now()
-  // Never the moment it waited since before: an answer for that time would
-  // count for this one as well (`fileCameInDamaged`, `fileRefused`).
+  // Always later than it waited since before, also where the clock was set
+  // back: an answer for a moment that comes a second time would count for this
+  // one as well (`fileCameInDamaged`, `fileRefused`).
   const since =
-    listed && waitsFor(listed, person) && waitsSince(listed, person) === now ? now + 1 : now
+    listed && waitsFor(listed, person) ? Math.max(now, waitsSince(listed, person) + 1) : now
   const row = listed && countedAnew(listed, person)
 
   if (row?.owner === undefined || person === undefined) {

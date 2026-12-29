@@ -2284,14 +2284,18 @@ describe('a file made on the device', () => {
         store = await openLocalStore(name, 'mia')
         expect(await store.fileCameInDamaged(sha256, await since(store))).toBe(3)
 
-        // Picked anew within the same millisecond, or after the clock was set back.
-        const before = await since(store)
+        // Picked anew within the same millisecond, and twice after the clock
+        // was set back: no answer for a time before is ever taken for this one.
+        for (const back of [0, 1, 1]) {
+          const before = await since(store)
 
-        clock.mockReturnValue(before)
-        await store.keepFile(file, true)
-        expect(await store.fileCameInDamaged(sha256, before)).toBe(0)
-        await store.fileRefused(sha256, before)
-        expect(await store.fileCameInDamaged(sha256, await since(store))).toBe(1)
+          clock.mockReturnValue(before - back)
+          await store.keepFile(file, true)
+          expect(await since(store)).toBeGreaterThan(before)
+          expect(await store.fileCameInDamaged(sha256, before)).toBe(0)
+          await store.fileRefused(sha256, before)
+          expect(await store.fileCameInDamaged(sha256, await since(store))).toBe(1)
+        }
 
         // Picked anew: an answer for the time before counts no longer.
         clock.mockReturnValue(3_000)
