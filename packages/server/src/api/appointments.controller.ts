@@ -14,7 +14,7 @@ import {
   Query,
   UnprocessableEntityException,
 } from '@nestjs/common'
-import { addDays, isAllowed, isCalendarDay } from '@opengewerk/domain'
+import { addDays, isAllowed } from '@opengewerk/domain'
 import { Database, pick } from '@opengewerk/platform-server'
 
 import {
@@ -32,6 +32,7 @@ import {
 } from '../appointments/appointments.js'
 import { notifyPush } from '../notifications/occasions.js'
 import { RequiresMembership, RequiresPermission } from './authorization.js'
+import { stretchIn } from './day-parameters.js'
 import { CurrentIdentity, type RequestIdentity } from './identity.js'
 
 /** The refusals as answers: what to change, what is not there, what changed in the meantime. */
@@ -104,14 +105,10 @@ export class AppointmentsController {
   @RequiresPermission('job.write')
   board(
     @CurrentIdentity() identity: RequestIdentity,
-    @Query('from') from: unknown,
-    @Query('to') to: unknown,
+    @Query('from') first: unknown,
+    @Query('to') last: unknown,
   ) {
-    if (!isCalendarDay(from) || !isCalendarDay(to) || to < from) {
-      throw new BadRequestException(
-        'Von und bis sind Tage, geschrieben 2026-10-03, bis nicht vor von.',
-      )
-    }
+    const { from, to } = stretchIn(first, last)
 
     if (addDays(from, boardDays) < to) {
       throw new BadRequestException(`Höchstens ${String(boardDays)} Tage auf einmal.`)

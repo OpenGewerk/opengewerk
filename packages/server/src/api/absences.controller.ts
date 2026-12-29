@@ -14,7 +14,7 @@ import {
   Put,
   Query,
 } from '@nestjs/common'
-import { addDays, isAllowed, isCalendarDay } from '@opengewerk/domain'
+import { addDays, isAllowed } from '@opengewerk/domain'
 import { Database, pick } from '@opengewerk/platform-server'
 
 import {
@@ -44,6 +44,7 @@ import { notifyPush } from '../notifications/occasions.js'
 import { lockSurchargeDrafts, refreshSurchargeLines } from '../service-calls/on-call.js'
 import { todayInGermany, yearInGermany } from '../today.js'
 import { RequiresMembership, RequiresPermission } from './authorization.js'
+import { stretchIn } from './day-parameters.js'
 import { CurrentIdentity, type RequestIdentity } from './identity.js'
 
 const absenceFields = ['kind', 'firstDay', 'lastDay', 'startsAtNoon', 'endsAtNoon', 'note'] as const
@@ -131,14 +132,10 @@ export class AbsencesController {
   @RequiresPermission('job.write')
   planning(
     @CurrentIdentity() identity: RequestIdentity,
-    @Query('from') from: unknown,
-    @Query('to') to: unknown,
+    @Query('from') first: unknown,
+    @Query('to') last: unknown,
   ) {
-    if (!isCalendarDay(from) || !isCalendarDay(to) || to < from) {
-      throw new BadRequestException(
-        'Von und bis sind Tage, geschrieben 2026-10-03, bis nicht vor von.',
-      )
-    }
+    const { from, to } = stretchIn(first, last)
 
     if (addDays(from, planningDays) < to) {
       throw new BadRequestException(`Höchstens ${String(planningDays)} Tage auf einmal.`)

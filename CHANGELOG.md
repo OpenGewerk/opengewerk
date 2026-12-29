@@ -531,6 +531,10 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Behoben
 
+- CodeQL meldet sechs Tage aus der Adresse einer Anfrage nicht mehr als Typverwechslung (#1412). Eine Lücke war es nicht,
+  jeder dieser Tage wurde schon geprüft, nur in einem Paket, in das CodeQL nicht hineinsieht. Kalender, Abwesenheiten,
+  Zeitkonto und die Frist zur Abnahme prüfen jetzt an einer gemeinsamen Stelle. Warum: Solange sechs falsche Meldungen
+  der höchsten Stufe offen stehen, fällt eine echte daneben kaum auf.
 - Ein Lieferant mit einem großen Katalog lässt sich wieder löschen (#1443): 100.000 importierte Artikel mit ihren
   Preisen gehen in knapp 20 Sekunden mit, vorher brauchten 20.000 schon 72. Der Rest des Betriebs speichert
   währenddessen weiter, bisher wartete er so lange. Das Änderungsprotokoll hält das Löschen als einen Eintrag fest und
