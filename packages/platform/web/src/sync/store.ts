@@ -732,7 +732,11 @@ function withPerson(
   sha256: string,
   person: string | undefined,
 ): UploadRow {
-  const since = Date.now()
+  const now = Date.now()
+  // Never the moment it waited since before: an answer for that time would
+  // count for this one as well (`fileCameInDamaged`, `fileRefused`).
+  const since =
+    listed && waitsFor(listed, person) && waitsSince(listed, person) === now ? now + 1 : now
   const row = listed && countedAnew(listed, person)
 
   if (row?.owner === undefined || person === undefined) {

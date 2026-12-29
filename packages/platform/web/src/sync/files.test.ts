@@ -2285,8 +2285,12 @@ describe('a file made on the device', () => {
         expect(await store.fileCameInDamaged(sha256, await since(store))).toBe(3)
 
         // Picked anew within the same millisecond, or after the clock was set back.
-        clock.mockReturnValue(await since(store))
+        const before = await since(store)
+
+        clock.mockReturnValue(before)
         await store.keepFile(file, true)
+        expect(await store.fileCameInDamaged(sha256, before)).toBe(0)
+        await store.fileRefused(sha256, before)
         expect(await store.fileCameInDamaged(sha256, await since(store))).toBe(1)
 
         // Picked anew: an answer for the time before counts no longer.
