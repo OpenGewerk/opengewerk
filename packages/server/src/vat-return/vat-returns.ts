@@ -32,7 +32,7 @@ import { closedPeriodsOf, closePeriod } from '../database/journal.js'
 import { parameterAt } from '../database/parameters.js'
 import { journalEntries, vatReturns } from '../database/schema/index.js'
 import { paymentsPending } from '../payments/pending.js'
-import { untaxedPaymentsOf, vatBookingsOf } from './due.js'
+import { untaxedPaymentsOf, vatBookingsOf, zeroGoodsSince } from './due.js'
 
 /**
  * The VAT returns of a business (#342): for which months, until when, what
@@ -138,11 +138,12 @@ export async function prepaymentSetOffAlready(
     : null
 }
 
-/** The day of the first booking there is, or null in an empty journal. */
-async function bookedSince(tx: TenantTransaction): Promise<IsoDate | null> {
+/** The first day a return counts anything of, or null in an empty journal. */
+async function bookedSince(tx: TenantTransaction, chart: Chart | null): Promise<IsoDate | null> {
   const [row] = await tx.select({ first: min(journalEntries.bookedOn) }).from(journalEntries)
+  const days = [row?.first ?? null, chart === null ? null : await zeroGoodsSince(tx, chart)]
 
-  return (row?.first ?? null) as IsoDate | null
+  return (days.filter((day) => day !== null).sort()[0] ?? null) as IsoDate | null
 }
 
 /**
@@ -181,7 +182,8 @@ async function dueOn(tx: TenantTransaction, period: VatReturnPeriod): Promise<Is
 /** The returns of a year with where each stands. */
 export async function vatReturnsOf(tx: TenantTransaction, year: number, today: IsoDate) {
   const filed = await filedIn(tx, year)
-  const since = await bookedSince(tx)
+  const chart = await chosenChartOf(tx)
+  const since = await bookedSince(tx, chart)
   const { last: off, monthly } = await setOffPeriodOf(tx, year, filed)
   const periods = []
 
@@ -206,7 +208,7 @@ export async function vatReturnsOf(tx: TenantTransaction, year: number, today: I
   }
 
   // Whether a special prepayment is paid for the year; one entered all the same is set off as well.
-  return { year, chart: await chosenChartOf(tx), prepays: monthly, periods }
+  return { year, chart, prepays: monthly, periods }
 }
 
 /**
@@ -366,7 +368,7 @@ export async function vatReturnOn(tx: TenantTransaction, period: VatReturnPeriod
   const amounts = chart === null ? null : await amountsIn(tx, chart, period)
   const found = form === null || amounts === null ? null : vatReturnOf(form, amounts)
   const closed = (await closedPeriodsOf(tx, period.year)).map((row) => row.month)
-  const since = await bookedSince(tx)
+  const since = await bookedSince(tx, chart)
   const due = (await periodsOf(tx, period.year, rows)).some(
     (each) => vatPeriodKey(each) === vatPeriodKey(period),
   )

@@ -4,9 +4,15 @@ import { join } from 'node:path'
 
 import type { INestApplication } from '@nestjs/common'
 import { Test } from '@nestjs/testing'
-import { addDays, type TenantId } from '@opengewerk/domain'
+import { addDays, type IsoDate, type TenantId } from '@opengewerk/domain'
 import { invoiceParticulars } from '@opengewerk/domain/incoming-invoice'
-import { Database, type FileScanner, FileStore, newId } from '@opengewerk/platform-server'
+import {
+  Database,
+  type FileScanner,
+  FileStore,
+  newId,
+  type TenantTransaction,
+} from '@opengewerk/platform-server'
 import type { Pool } from 'pg'
 import request from 'supertest'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -21,6 +27,7 @@ import {
 import { untilWaiting, whileWaiting } from '../database/test-locks.js'
 import { runDeadlinesOf } from '../deadlines/engine.js'
 import { taskStillDue } from '../notifications/notify.js'
+import { changeIncomingInvoice, enterIncomingInvoice } from '../purchase/incoming-invoices.js'
 import { ublInvoice } from '../purchase/test-received.js'
 import { ApiModule } from './api.module.js'
 import { as, testIdentities as identities } from './test-identity.js'
@@ -773,6 +780,100 @@ describe('an incoming invoice approved', () => {
     })
   })
 
+  /** What stands on each account by the day it was booked on. */
+  const bookedByDay = async () =>
+    (
+      await admin.query<{ day: string; account: string; cents: string }>(
+        `select e.booked_on::text as day, l.account,
+                sum(case l.side when 'debit' then l.amount_cents else -l.amount_cents end) as cents
+           from journal_entries e join journal_lines l on l.entry_id = e.id
+          group by 1, 2 order by 1, 2`,
+      )
+    ).rows.map((row) => [row.day, row.account, Number(row.cents)])
+
+  it('stands in the transaction of the request, which takes it back as a whole (#1448)', async () => {
+    const { id } = await entered({ number: 'R-GANZ' })
+    const today = '2026-11-20' as IsoDate
+    const failing = (write: (tx: TenantTransaction) => Promise<unknown>) =>
+      database.forTenant({ tenantId: north.id, userId: 'owner' }, async (tx) => {
+        await write(tx)
+        throw new Error('something after it')
+      })
+
+    await expect(
+      failing((tx) => enterIncomingInvoice(tx, north.id, invoice({ number: 'R-HALB' }), today)),
+    ).rejects.toThrow('something after it')
+    await expect(
+      failing((tx) =>
+        changeIncomingInvoice(tx, north.id, id, invoice({ number: 'R-ANDERS', version: 1 }), today),
+      ),
+    ).rejects.toThrow('something after it')
+
+    const { rows } = await admin.query(
+      `select number, version from incoming_invoices where number in ('R-GANZ', 'R-HALB', 'R-ANDERS')`,
+    )
+
+    expect(rows).toEqual([{ number: 'R-GANZ', version: 1 }])
+  })
+
+  it('books the tax of a service from the EU and that of the rest of the invoice each on its own day (#1349)', async () => {
+    const { id } = await approved({
+      suppliedOn: '2026-08-20',
+      issuedOn: '2026-09-10',
+      receivedOn: '2026-10-02',
+      dueOn: null,
+      positions: [
+        part({ account: '3425', tax: 'eu_standard', taxCents: 0 }),
+        part({ account: '3120', tax: 'reverse_charge', netCents: 20_000, taxCents: 0 }),
+        part({ account: '3123', tax: 'eu_service', netCents: 5_900, taxCents: 0 }),
+      ],
+      discounts: [{ until: '2026-10-20', hundredths: 200 }],
+    })
+
+    expect(await bookedByDay()).toEqual([
+      ['2026-08-20', '1577', 1_121],
+      ['2026-08-20', '1787', -1_121],
+      ['2026-09-10', '1574', 19_000],
+      ['2026-09-10', '1577', 3_800],
+      ['2026-09-10', '1774', -19_000],
+      ['2026-09-10', '1787', -3_800],
+      ['2026-10-02', '1600', -125_900],
+      ['2026-10-02', '3120', 20_000],
+      ['2026-10-02', '3123', 5_900],
+      ['2026-10-02', '3425', 100_000],
+    ])
+    await call('post', `/incoming-invoices/${id}/cancellation`, 200, {
+      version: 2,
+      reason: 'Doppelt',
+    })
+    expect((await admin.query('select 1 from journal_entries')).rowCount).toBe(6)
+    expect((await bookedByDay()).every(([, , cents]) => cents === 0)).toBe(true)
+  })
+
+  it('takes the tax of a service from the EU back with the discount, where it alone was booked apart (#1349)', async () => {
+    const { id } = await approved({
+      suppliedOn: '2026-08-20',
+      issuedOn: '2026-09-10',
+      receivedOn: '2026-10-02',
+      dueOn: null,
+      positions: [part({ account: '3123', tax: 'eu_service', netCents: 100_000, taxCents: 0 })],
+      discounts: [{ until: '2026-10-20', hundredths: 200 }],
+    })
+
+    await call('post', `/incoming-invoices/${id}/payments`, 201, {
+      version: 2,
+      paidOn: '2026-10-12',
+      amountCents: 98_000,
+      discountCents: 2_000,
+    })
+    expect(await balances()).toEqual({
+      '1200': -98_000,
+      '1577': 18_620,
+      '1787': -18_620,
+      '3123': 98_000,
+    })
+  })
+
   it('books the tax of section 13b with the invoice, and the rest when it came', async () => {
     const { id } = await approved({
       issuedOn: '2026-09-28',
@@ -785,17 +886,8 @@ describe('an incoming invoice approved', () => {
       ],
       discounts: [],
     })
-    const booked = async () =>
-      (
-        await admin.query<{ day: string; account: string; cents: string }>(
-          `select e.booked_on::text as day, l.account,
-                  sum(case l.side when 'debit' then l.amount_cents else -l.amount_cents end) as cents
-             from journal_entries e join journal_lines l on l.entry_id = e.id
-            group by 1, 2 order by 1, 2`,
-        )
-      ).rows.map((row) => [row.day, row.account, Number(row.cents)])
 
-    expect(await booked()).toEqual([
+    expect(await bookedByDay()).toEqual([
       ['2026-09-28', '1577', 19_000],
       ['2026-09-28', '1787', -19_000],
       ['2026-10-02', '1576', 1_900],
@@ -807,7 +899,7 @@ describe('an incoming invoice approved', () => {
       version: 2,
       reason: 'Doppelt',
     })
-    expect((await booked()).every(([, , cents]) => cents === 0)).toBe(true)
+    expect((await bookedByDay()).every(([, , cents]) => cents === 0)).toBe(true)
   })
 
   it('books both at once where a closed month moves them to the same day', async () => {

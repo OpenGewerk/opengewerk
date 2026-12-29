@@ -378,7 +378,7 @@ describe('a VAT return', () => {
     [
       'the first booking',
       { bookedSince: '2026-09-14' },
-      /Die erste Buchung im Journal ist vom 14\.09\.2026/,
+      /OpenGewerk zählt hier erst ab dem 14\.09\.2026/,
     ],
   ] as const)('puts the note on %s into the file, and no other', async (_, changed, note) => {
     const text = await csvOf(
@@ -726,7 +726,7 @@ describe('a VAT return', () => {
     unmount()
     serverSays('GET', '/vat-returns/2026-09', { ...view, bookedSince: '2026-09-14' })
     shown(<VatReturnScreen />)
-    expect(await screen.findByText(/erste Buchung im Journal ist vom 14\.09\.2026/)).toBeTruthy()
+    expect(await screen.findByText(/OpenGewerk zählt hier erst ab dem 14\.09\.2026/)).toBeTruthy()
   })
 
   it('leads to the settings only whoever may see them (#326)', async () => {

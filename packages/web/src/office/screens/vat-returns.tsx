@@ -257,7 +257,7 @@ function wordsOf(view: VatReturnView): string | null {
   }
 
   if (view.state !== 'filed' && view.bookedSince !== null) {
-    return `Die erste Buchung im Journal ist vom ${date(view.bookedSince)}. Was der Betrieb davor in diesem Zeitraum woanders gebucht hat, fehlt in diesen Werten.`
+    return `OpenGewerk zählt hier erst ab dem ${date(view.bookedSince)}. Was der Betrieb davor in diesem Zeitraum woanders gebucht hat, fehlt in diesen Werten.`
   }
 
   return view.state === 'running'
@@ -577,7 +577,7 @@ export function csvOf(
     view.differs &&
       `Im Journal stehen ${euros(Math.abs(view.roundingCents))} ${view.roundingCents > 0 ? 'mehr' : 'weniger'} Umsatzsteuer, als der Vordruck ergibt.`,
     view.bookedSince !== null &&
-      `Die erste Buchung im Journal ist vom ${date(view.bookedSince)}. Was davor woanders gebucht wurde, fehlt.`,
+      `OpenGewerk zählt hier erst ab dem ${date(view.bookedSince)}. Was davor woanders gebucht wurde, fehlt.`,
     ...figures.unplaced.map(
       ({ label, cents }) => `Ohne Kennzahl, bitte einer Zeile zuordnen: ${label} ${euros(cents)}.`,
     ),
