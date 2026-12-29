@@ -236,7 +236,8 @@ describe('the measures of the instance', () => {
     const release = holdAnswer('GET', '/instance/measures')
     const reads = () => server.heard.filter((call) => call.path === '/instance/measures').length
 
-    void queries.invalidateQueries({ queryKey: ['instance-measures'] })
+    const reading = queries.invalidateQueries({ queryKey: ['instance-measures'] })
+
     await waitFor(() => {
       expect(reads()).toBe(2)
     })
@@ -244,7 +245,8 @@ describe('the measures of the instance', () => {
     await user.click(save())
     expect(await screen.findByText('Gespeichert.')).toBeTruthy()
     release()
-    // What is read is drawn a moment later.
+    await reading
+    // What was read is drawn a moment later.
     await new Promise((resolve) => {
       setTimeout(resolve, 20)
     })

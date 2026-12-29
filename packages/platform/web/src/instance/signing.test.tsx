@@ -136,7 +136,8 @@ describe('the signature of the PDFs among the settings of the instance', () => {
     const shown = await card()
     const release = holdAnswer('GET', '/instance/signing')
 
-    void queries.invalidateQueries({ queryKey: ['instance-signing'] })
+    const reading = queries.invalidateQueries({ queryKey: ['instance-signing'] })
+
     await waitFor(() => {
       expect(sent('GET', '/instance/signing')).toHaveLength(2)
     })
@@ -146,7 +147,8 @@ describe('the signature of the PDFs among the settings of the instance', () => {
     )
     expect(await within(shown).findByText('AA:BB')).toBeTruthy()
     release()
-    // What is read is drawn a moment later.
+    await reading
+    // What was read is drawn a moment later.
     await new Promise((resolve) => {
       setTimeout(resolve, 20)
     })

@@ -681,7 +681,8 @@ describe('the settings of the instance', () => {
     const form = within(time.closest('form') as HTMLFormElement)
     const release = holdAnswer('GET', '/instance/settings')
 
-    void queries.invalidateQueries({ queryKey: ['instance-settings'] })
+    const reading = queries.invalidateQueries({ queryKey: ['instance-settings'] })
+
     await waitFor(() => {
       expect(sent('GET', '/instance/settings')).toHaveLength(2)
     })
@@ -690,7 +691,8 @@ describe('the settings of the instance', () => {
     await user.click(form.getByRole('button', { name: 'Speichern' }))
     expect(await form.findByText('Gespeichert.')).toBeTruthy()
     release()
-    // What is read is drawn a moment later.
+    await reading
+    // What was read is drawn a moment later.
     await new Promise((resolve) => {
       setTimeout(resolve, 20)
     })
