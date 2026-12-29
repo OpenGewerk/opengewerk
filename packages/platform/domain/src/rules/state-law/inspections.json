@@ -1,6 +1,6 @@
 {
   "package": "state-inspections",
-  "note": "Die Prüfung technischer Anlagen nach dem Bauordnungsrecht der Länder: welche Anlagen in welchen Gebäuden vor der ersten Nutzung, nach einer wesentlichen Änderung und danach wiederkehrend geprüft werden, von wem, in welcher Frist und wie lange die Berichte der wiederkehrenden Prüfungen aufzuheben sind. Wo das steht, ist verschieden: Baden-Württemberg regelt es in den Sonderbauverordnungen, Niedersachsen die Prüfpflicht in § 30 der Durchführungsverordnung zur Bauordnung und seit dem 01.09.2026 die Anerkennung der Prüfsachverständigen, die dort prüfen, in der NBauPrüfVO, Berlin in der BetrVO, die übrigen Länder in einer eigenen Prüfverordnung nach dem Muster der ARGEBAU. Baden-Württemberg ist am 14.10.2026 gelesen und am 16.10.2026 fachlich abgenommen (reviewed: true); die übrigen Länder sind am 15.12.2026 an der amtlichen Quelle gelesen und gegengeprüft, Sachsen am 19.12.2026, fachlich abgenommen ist noch keines (reviewed: false). Schwellen, unter denen eine Gebäudeart herausfällt, stehen als Text: Ob ein Gebäude sie erreicht, weiß nur, wer es kennt. Ein Eintrag gilt ab der Fassung, die gelesen ist; wo die Pflicht schon vorher galt, sagt das die Notiz. Für einen Tag vor dem Beginn eines Eintrags heißt kein Eintrag deshalb nicht, dass es keine Pflicht gab, sondern dass die ältere Fassung nicht im Paket steht.",
+  "note": "Die Prüfung technischer Anlagen nach dem Bauordnungsrecht der Länder: welche Anlagen in welchen Gebäuden vor der ersten Nutzung, nach einer wesentlichen Änderung und danach wiederkehrend geprüft werden, von wem, in welcher Frist und wie lange die Berichte der wiederkehrenden Prüfungen aufzuheben sind. Wo das steht, ist verschieden: Baden-Württemberg regelt es in den Sonderbauverordnungen, Niedersachsen die Prüfpflicht in § 30 der Durchführungsverordnung zur Bauordnung und seit dem 01.09.2026 die Anerkennung der Prüfsachverständigen, die dort prüfen, in der NBauPrüfVO, Berlin in der BetrVO, die übrigen Länder in einer eigenen Prüfverordnung nach dem Muster der ARGEBAU. Baden-Württemberg ist am 14.10.2026 gelesen und am 16.10.2026 fachlich abgenommen (reviewed: true); am 28.12.2026 kamen Hinweise an den Anlagen dazu und bei Versammlungsstätten die Rauchfreihaltung, deshalb steht dieser Eintrag bis zu einer neuen Abnahme wieder auf reviewed: false; die übrigen Länder sind am 15.12.2026 an der amtlichen Quelle gelesen und gegengeprüft, Sachsen am 19.12.2026, und zwischen dem 26. und 27.12.2026 ein zweites Mal gegen die Vorschriften gehalten; fachlich abgenommen ist von ihnen noch keines (reviewed: false). Schwellen, unter denen eine Gebäudeart herausfällt, stehen als Text: Ob ein Gebäude sie erreicht, weiß nur, wer es kennt. Ein Eintrag gilt ab der Fassung, die gelesen ist; wo die Pflicht schon vorher galt, sagt das die Notiz. Für einen Tag vor dem Beginn eines Eintrags heißt kein Eintrag deshalb nicht, dass es keine Pflicht gab, sondern dass die ältere Fassung nicht im Paket steht.",
   "researched": "2026-12-15",
   "entries": [
     {
@@ -10,7 +10,7 @@
       "validUntil": null,
       "source": "§ 37 Abs. 1 bis 4 und 6 VStättVO BW",
       "law": "Versammlungsstättenverordnung Baden-Württemberg (VStättVO) vom 28. April 2004 (GBl. S. 311)",
-      "reviewed": true,
+      "reviewed": false,
       "buildingKinds": ["assembly"],
       "thresholds": {
         "assembly": "Versammlungsräume für mehr als 200 Besucher, allein oder mit gemeinsamen Rettungswegen; im Freien Szenenflächen für mehr als 1000, Sportstadien für mehr als 5000 Besucher"
@@ -19,10 +19,17 @@
         {
           "kind": "ventilation",
           "intervalMonths": 36,
-          "inspector": "recognised_expert"
+          "inspector": "recognised_expert",
+          "note": "ohne Anlagen, die einzelne Räume im selben Geschoss unmittelbar ins Freie be- oder entlüften"
         },
         {
           "kind": "smoke_extraction",
+          "intervalMonths": 36,
+          "inspector": "recognised_expert"
+        },
+        {
+          "kind": "pressurisation",
+          "name": "Maschinelle Anlagen zur Rauchfreihaltung von Rettungswegen",
           "intervalMonths": 36,
           "inspector": "recognised_expert"
         },
@@ -34,7 +41,8 @@
         {
           "kind": "manual_extinguishing",
           "intervalMonths": 36,
-          "inspector": "recognised_expert"
+          "inspector": "recognised_expert",
+          "note": "nur Anlagen mit nassen Steigleitungen, einschließlich der Druckerhöhungsanlagen und des Anschlusses an die Wasserversorgung"
         },
         {
           "kind": "fire_alarm",
@@ -82,7 +90,8 @@
         {
           "kind": "automatic_extinguishing",
           "intervalMonths": 36,
-          "inspector": "recognised_expert"
+          "inspector": "recognised_expert",
+          "note": "nur Sprinkleranlagen"
         },
         {
           "kind": "smoke_extraction",
@@ -123,6 +132,7 @@
       "systems": [
         {
           "kind": "smoke_extraction",
+          "name": "Maschinelle Rauchabzugsanlagen",
           "intervalMonths": 36,
           "inspector": "recognised_expert"
         },
@@ -183,7 +193,8 @@
         {
           "kind": "ventilation",
           "intervalMonths": 36,
-          "inspector": "certified_expert"
+          "inspector": "certified_expert",
+          "note": "ohne Anlagen, die einzelne Räume im selben Geschoss unmittelbar ins Freie be- oder entlüften"
         },
         {
           "kind": "co_warning",
@@ -208,7 +219,8 @@
         {
           "kind": "manual_extinguishing",
           "intervalMonths": 36,
-          "inspector": "certified_expert"
+          "inspector": "certified_expert",
+          "note": "ohne Anlagen mit trockenen Steigleitungen ohne Druckerhöhungsanlagen"
         },
         {
           "kind": "fire_alarm",
@@ -232,7 +244,7 @@
         }
       ],
       "retentionYears": 5,
-      "note": "Sonderbauten und nach § 1 Abs. 2 auch andere Gebäude, wenn die Anlage nach § 33 Abs. 2 Satz 3 oder § 67 Abs. 1 BbgBO gefordert ist. Keine Lüftung einzelner Räume unmittelbar ins Freie, keine nichtselbsttätige Löschanlage mit trockener Steigleitung ohne Druckerhöhung. Geprüft wird vor der ersten Nutzung, unverzüglich nach einer wesentlichen Änderung und danach wiederkehrend in der Frist je Anlage. Gelesen ist § 2 in der Fassung seit dem 09.04.2021 (Art. 7 der Verordnung vom 31. März 2021, GVBl. II Nr. 33 vom 8. April 2021, in Kraft am Tag nach der Verkündung; sie ersetzte nur „nichtselbstständige“ durch „nichtselbsttätige“). Die Verordnung gilt seit 2003; ältere Fassungen stehen nicht im Paket."
+      "note": "Sonderbauten und nach § 1 Abs. 2 auch andere Gebäude, wenn die Anlage nach § 33 Abs. 2 Satz 3 oder § 67 Abs. 1 BbgBO gefordert ist. Keine Lüftung einzelner Räume unmittelbar ins Freie, keine nichtselbsttätige Löschanlage mit trockener Steigleitung ohne Druckerhöhung. Geprüft wird vor der ersten Nutzung, unverzüglich nach einer technischen Änderung der baulichen Anlage, unverzüglich nach einer wesentlichen Änderung der technischen Anlage und danach wiederkehrend in der Frist je Anlage. Gelesen ist § 2 in der Fassung seit dem 09.04.2021 (Art. 7 der Verordnung vom 31. März 2021, GVBl. II Nr. 33 vom 8. April 2021, in Kraft am Tag nach der Verkündung; sie ersetzte nur „nichtselbstständige“ durch „nichtselbsttätige“). Die Verordnung gilt seit 2003; ältere Fassungen stehen nicht im Paket."
     },
     {
       "key": "safety_installations",
@@ -271,15 +283,15 @@
           "inspector": "certified_expert"
         },
         {
-          "kind": "automatic_extinguishing",
+          "kind": "pressurisation",
+          "name": "Maschinelle Anlagen zur Rauchfreihaltung von Rettungswegen",
           "intervalMonths": 36,
           "inspector": "certified_expert"
         },
         {
-          "kind": "manual_extinguishing",
+          "kind": "automatic_extinguishing",
           "intervalMonths": 36,
-          "inspector": "certified_expert",
-          "recurringBySkilledPerson": true
+          "inspector": "certified_expert"
         },
         {
           "kind": "fire_alarm",
@@ -327,7 +339,8 @@
         {
           "kind": "fire_damper",
           "intervalMonths": null,
-          "inspector": "skilled_person"
+          "inspector": "skilled_person",
+          "note": "gehört sie zu einer Lüftungsanlage, die selbst zu prüfen ist, prüft sie ein Prüfsachverständiger mit dieser Anlage"
         },
         {
           "kind": "portable_extinguisher",
@@ -336,7 +349,72 @@
         }
       ],
       "retentionYears": 5,
-      "note": "Sonderbauten nach Art. 2 Abs. 4 BayBO und Mittel- und Großgaragen, wenn eine Sonderbauverordnung, eine Anordnung oder ein geprüfter Brandschutznachweis die Anlage verlangt; bei Industriebauten soll die Bauaufsicht verzichten, wenn die Sicherheit anders gewahrt ist. Die wiederkehrende Prüfung der nichtselbsttätigen Feuerlöschanlagen, der Brandmelde- und Alarmierungsanlagen und der Sicherheitsstromversorgung dürfen auch Sachkundige übernehmen, darunter Handwerker mit abgeschlossener Ausbildung und fünf Jahren Erfahrung in der Fachrichtung (§ 2 Abs. 3). Feuerschutzabschlüsse, automatische Schiebetüren und elektrisch verriegelte Türen in Rettungswegen, Schutzvorhänge, Blitzschutzanlagen, Brandschutzklappen und tragbare Feuerlöscher prüfen Sachkundige vor der ersten Inbetriebnahme und wiederkehrend, ohne Frist in der Verordnung (§ 2 Abs. 4); sie stehen ohne Frist in der Liste. Geprüft wird vor der ersten Nutzung, unverzüglich nach einer wesentlichen Änderung und danach wiederkehrend in der Frist je Anlage."
+      "note": "Sonderbauten nach Art. 2 Abs. 4 BayBO und Mittel- und Großgaragen, wenn eine Sonderbauverordnung, eine Anordnung oder ein geprüfter Brandschutznachweis die Anlage verlangt; bei Industriebauten soll die Bauaufsicht verzichten, wenn die Sicherheit anders gewahrt ist. Die wiederkehrende Prüfung der nichtselbsttätigen Feuerlöschanlagen, der Brandmelde- und Alarmierungsanlagen und der Sicherheitsstromversorgung dürfen auch Sachkundige übernehmen, darunter Handwerker mit abgeschlossener Ausbildung und fünf Jahren Erfahrung in der Fachrichtung (§ 2 Abs. 3). Feuerschutzabschlüsse, automatische Schiebetüren und elektrisch verriegelte Türen in Rettungswegen, Schutzvorhänge, Blitzschutzanlagen, Brandschutzklappen und tragbare Feuerlöscher prüfen Sachkundige vor der ersten Inbetriebnahme und wiederkehrend, ohne Frist in der Verordnung (§ 2 Abs. 4); sie stehen ohne Frist in der Liste. Den Abstand bestimmen auch die Verwendbarkeitsnachweise (§ 2 Abs. 4 Satz 2). Brandschutzklappen einer Lüftungsanlage, die selbst zu prüfen ist, prüft der Prüfsachverständige mit dieser Anlage (Fragen und Antworten des Ministeriums zur SPrüfV, 4.7). Geprüft wird vor der ersten Nutzung, unverzüglich nach einer wesentlichen Änderung der baulichen Anlage oder der technischen Anlage und danach wiederkehrend in der Frist je Anlage."
+    },
+    {
+      "key": "wet_risers",
+      "state": "DE-BY",
+      "validFrom": "2018-09-01",
+      "validUntil": "2028-12-31",
+      "source": "§§ 1 und 2 SPrüfV",
+      "law": "Sicherheitsanlagen-Prüfverordnung (SPrüfV) vom 3. August 2001 (GVBl. S. 593), zuletzt geändert durch § 5 der Verordnung vom 7. August 2018 (GVBl. S. 694); tritt mit Ablauf des 31. Dezember 2028 außer Kraft",
+      "reviewed": false,
+      "buildingKinds": [
+        "high_rise",
+        "retail",
+        "assembly",
+        "hospital",
+        "care",
+        "accommodation",
+        "school",
+        "industrial_hall",
+        "special",
+        "garage"
+      ],
+      "systems": [
+        {
+          "kind": "manual_extinguishing",
+          "name": "Nichtselbsttätige Feuerlöschanlagen mit nassen Steigleitungen",
+          "intervalMonths": 36,
+          "inspector": "certified_expert",
+          "recurringBySkilledPerson": true,
+          "note": "nur Anlagen mit nassen Steigleitungen und Druckerhöhungsanlagen"
+        }
+      ],
+      "retentionYears": 5,
+      "note": "Nichtselbsttätige Feuerlöschanlagen mit nassen Steigleitungen und Druckerhöhungsanlagen (§ 2 Abs. 1). Sie stehen mit einem eigenen Schlüssel neben den trockenen und nicht mehr im Eintrag safety_installations: Eine dort übernommene Pflicht sagt nicht, welche Leitung das Gebäude hat, und behält deshalb den allgemeinen Namen. Die wiederkehrende Prüfung dürfen auch Sachkundige übernehmen, darunter Handwerker mit abgeschlossener Ausbildung und fünf Jahren Erfahrung in der Fachrichtung (§ 2 Abs. 3). Geprüft wird vor der ersten Nutzung, unverzüglich nach einer wesentlichen Änderung der baulichen Anlage oder der technischen Anlage und danach wiederkehrend in der Frist je Anlage."
+    },
+    {
+      "key": "dry_risers",
+      "state": "DE-BY",
+      "validFrom": "2018-09-01",
+      "validUntil": "2028-12-31",
+      "source": "§ 2 Abs. 4 SPrüfV",
+      "law": "Sicherheitsanlagen-Prüfverordnung (SPrüfV) vom 3. August 2001 (GVBl. S. 593), zuletzt geändert durch § 5 der Verordnung vom 7. August 2018 (GVBl. S. 694); tritt mit Ablauf des 31. Dezember 2028 außer Kraft",
+      "reviewed": false,
+      "buildingKinds": [
+        "high_rise",
+        "retail",
+        "assembly",
+        "hospital",
+        "care",
+        "accommodation",
+        "school",
+        "industrial_hall",
+        "special",
+        "garage"
+      ],
+      "systems": [
+        {
+          "kind": "manual_extinguishing",
+          "name": "Nichtselbsttätige Feuerlöschanlagen mit trockenen Steigleitungen",
+          "intervalMonths": null,
+          "inspector": "skilled_person",
+          "note": "nur Anlagen mit trockenen Steigleitungen, soweit bauordnungsrechtlich verlangt"
+        }
+      ],
+      "retentionYears": 5,
+      "note": "Nichtselbsttätige Feuerlöschanlagen mit trockenen Steigleitungen nennt § 2 Abs. 1 nicht. Nach den Fragen und Antworten des Ministeriums zur SPrüfV (3.5) sind sie sonstige sicherheitstechnisch wichtige Anlagen, soweit sie bauordnungsrechtlich verlangt werden: Sachkundige prüfen sie vor der ersten Inbetriebnahme und wiederkehrend, ohne Frist in der Verordnung (§ 2 Abs. 4). Den Abstand bestimmen auch die Verwendbarkeitsnachweise (§ 2 Abs. 4 Satz 2)."
     },
     {
       "key": "technical_installations",
@@ -351,7 +429,8 @@
         {
           "kind": "ventilation",
           "intervalMonths": 36,
-          "inspector": "certified_expert"
+          "inspector": "certified_expert",
+          "note": "ohne Anlagen, die einzelne Räume im selben Geschoss unmittelbar ins Freie be- oder entlüften"
         },
         {
           "kind": "co_warning",
@@ -376,7 +455,8 @@
         {
           "kind": "manual_extinguishing",
           "intervalMonths": 36,
-          "inspector": "certified_expert"
+          "inspector": "certified_expert",
+          "note": "ohne Anlagen mit trockenen Steigleitungen ohne Druckerhöhungsanlagen"
         },
         {
           "kind": "fire_alarm",
@@ -397,17 +477,17 @@
           "kind": "safety_lighting",
           "intervalMonths": 36,
           "inspector": "skilled_person",
-          "note": "§ 2 Abs. 5: Sachkundige mit Fachhochschulabschluss und fünf Jahren Berufserfahrung"
+          "note": "nur wiederkehrend (§ 2 Abs. 5), durch Sachkundige mit Fachhochschulabschluss und fünf Jahren Berufserfahrung (§ 2 Abs. 6)"
         },
         {
           "kind": "smoke_curtain",
           "intervalMonths": 36,
           "inspector": "skilled_person",
-          "note": "§ 2 Abs. 6"
+          "note": "nur wiederkehrend (§ 2 Abs. 5), durch Sachkundige mit Fachhochschulabschluss und fünf Jahren Berufserfahrung (§ 2 Abs. 6)"
         }
       ],
       "retentionYears": 5,
-      "note": "Sicherheitsrelevante technische Anlagen jedes Gebäudes, wenn sie bauordnungsrechtlich gefordert sind oder an sie Anforderungen des Brandschutzes gestellt werden; nicht bei einer Werkfeuerwehr. Geprüft wird vor der ersten Nutzung, unverzüglich nach einer wesentlichen Änderung und danach wiederkehrend in der Frist je Anlage."
+      "note": "Sicherheitsrelevante technische Anlagen jedes Gebäudes, wenn sie bauordnungsrechtlich gefordert sind oder an sie Anforderungen des Brandschutzes gestellt werden. In den eigenen Gebäuden eines Gewerbebetriebs mit staatlich anerkannter Werkfeuerwehr darf unter Verantwortung ihres hauptberuflichen Leiters geprüft werden, die Pflicht bleibt (§ 2 Abs. 2 Satz 2). Geprüft wird vor der ersten Nutzung, unverzüglich nach einer wesentlichen Änderung und danach wiederkehrend in der Frist je Anlage. Für Sicherheitsbeleuchtung und Schutzvorhang verlangt die Verordnung nur die wiederkehrende Prüfung (§ 2 Abs. 5)."
     },
     {
       "key": "technical_installations",
@@ -475,6 +555,12 @@
           "inspector": "certified_expert"
         },
         {
+          "kind": "safety_lighting",
+          "intervalMonths": 36,
+          "inspector": "certified_expert",
+          "note": "gehört nach den Hamburger Grundsätzen für die Prüfung (Teil G Nr. 1.3) zur Sicherheitsstromversorgung"
+        },
+        {
           "kind": "manual_extinguishing",
           "intervalMonths": 36,
           "inspector": "certified_expert",
@@ -487,7 +573,7 @@
         }
       ],
       "retentionYears": null,
-      "note": "Elektrische Anlagen einschließlich der Sicherheitsstromversorgung; Teilprüfungen sind unzulässig, der Bericht geht mit Mängelbericht auch an die Bauaufsicht. Eine Frist für die Aufbewahrung nennt § 2 nicht. Geprüft wird vor der ersten Aufnahme der Nutzung, unverzüglich nach einer technischen Änderung der baulichen Anlage, unverzüglich nach einer wesentlichen Änderung der technischen Anlage und danach wiederkehrend in der Frist je Anlage (§ 2 Abs. 2); nach einer wesentlichen Änderung veranlasst die Bauherrschaft die Prüfung vor der Wiederinbetriebnahme (§ 2 Abs. 3). Bestehende Anlagen zählen die Frist ab der letzten Prüfung; war eine noch nie geprüft, ist die erste Prüfung binnen eines Jahres nach dem Inkrafttreten durchzuführen (§ 3)."
+      "note": "Elektrische Anlagen einschließlich der Sicherheitsstromversorgung; zu ihr gehört nach den Hamburger Grundsätzen für die Prüfung (Januar 2009, Teil G Nr. 1.3) die Sicherheitsbeleuchtung; Teilprüfungen sind unzulässig, der Bericht geht mit Mängelbericht auch an die Bauaufsicht. Eine Frist für die Aufbewahrung nennt die PrüfVO nicht; nach § 17 BauVorlVO sind Bescheinigungen der Prüfsachverständigen aufzuheben, bis die bauliche Anlage beseitigt oder so geändert oder umgenutzt wird, dass es die Genehmigung berührt. Geprüft wird vor der ersten Aufnahme der Nutzung, unverzüglich nach einer technischen Änderung der baulichen Anlage, unverzüglich nach einer wesentlichen Änderung der technischen Anlage und danach wiederkehrend in der Frist je Anlage (§ 2 Abs. 2); nach einer wesentlichen Änderung veranlasst die Bauherrschaft die Prüfung vor der Wiederinbetriebnahme (§ 2 Abs. 3). Bestehende Anlagen zählen die Frist ab der letzten Prüfung; war eine noch nie geprüft, ist die erste Prüfung binnen eines Jahres nach dem Inkrafttreten durchzuführen (§ 3)."
     },
     {
       "key": "school_safety_power",
@@ -503,10 +589,16 @@
           "kind": "safety_power_supply",
           "intervalMonths": 36,
           "inspector": "certified_expert"
+        },
+        {
+          "kind": "safety_lighting",
+          "intervalMonths": 36,
+          "inspector": "certified_expert",
+          "note": "gehört nach den Hamburger Grundsätzen für die Prüfung (Teil G Nr. 1.3) zur Sicherheitsstromversorgung"
         }
       ],
       "retentionYears": null,
-      "note": "In allgemein- und berufsbildenden Schulen nur die Sicherheitsstromversorgung. Geprüft wird vor der ersten Aufnahme der Nutzung, unverzüglich nach einer technischen Änderung der baulichen Anlage, unverzüglich nach einer wesentlichen Änderung der technischen Anlage und danach wiederkehrend in der Frist je Anlage (§ 2 Abs. 2); nach einer wesentlichen Änderung veranlasst die Bauherrschaft die Prüfung vor der Wiederinbetriebnahme (§ 2 Abs. 3). Bestehende Anlagen zählen die Frist ab der letzten Prüfung; war eine noch nie geprüft, ist die erste Prüfung binnen eines Jahres nach dem Inkrafttreten durchzuführen (§ 3)."
+      "note": "In allgemein- und berufsbildenden Schulen nur die Sicherheitsstromversorgung, mit der Sicherheitsbeleuchtung, die nach den Hamburger Grundsätzen für die Prüfung (Januar 2009, Teil G Nr. 1.3) zu ihr gehört. Die Grundsätze sind zur früheren Verordnung geschrieben. Geprüft wird vor der ersten Aufnahme der Nutzung, unverzüglich nach einer technischen Änderung der baulichen Anlage, unverzüglich nach einer wesentlichen Änderung der technischen Anlage und danach wiederkehrend in der Frist je Anlage (§ 2 Abs. 2); nach einer wesentlichen Änderung veranlasst die Bauherrschaft die Prüfung vor der Wiederinbetriebnahme (§ 2 Abs. 3). Bestehende Anlagen zählen die Frist ab der letzten Prüfung; war eine noch nie geprüft, ist die erste Prüfung binnen eines Jahres nach dem Inkrafttreten durchzuführen (§ 3). Für die Aufbewahrung gilt § 17 BauVorlVO wie bei den übrigen Gebäuden."
     },
     {
       "key": "technical_installations",
@@ -527,14 +619,15 @@
       ],
       "thresholds": {
         "retail": "Verkaufsräume und Ladenstraßen zusammen über 2000 m²",
-        "assembly": "Räume für mehr als 200 Besucher, allein oder mit gemeinsamen Rettungswegen; im Freien Szenenflächen für mehr als 1000, Sportstadien für mehr als 5000 Besucher",
+        "assembly": "Räume für mehr als 200 Besucher, allein oder mit gemeinsamen Rettungswegen; im Freien mehr als 1000 Besucher in Versammlungsstätten mit Szenenflächen, wenn der Besucherbereich ganz oder teilweise aus baulichen Anlagen besteht; Sportstadien für mehr als 5000 Besucher",
         "accommodation": "mehr als 12 Gastbetten"
       },
       "systems": [
         {
           "kind": "ventilation",
           "intervalMonths": 36,
-          "inspector": "certified_expert"
+          "inspector": "certified_expert",
+          "note": "ohne Anlagen, die einzelne Räume im selben Geschoss unmittelbar ins Freie be- oder entlüften"
         },
         {
           "kind": "co_warning",
@@ -559,7 +652,8 @@
         {
           "kind": "manual_extinguishing",
           "intervalMonths": 36,
-          "inspector": "certified_expert"
+          "inspector": "certified_expert",
+          "note": "ohne Anlagen mit trockenen Steigleitungen ohne Druckerhöhungsanlagen"
         },
         {
           "kind": "fire_alarm",
@@ -578,7 +672,7 @@
         }
       ],
       "retentionYears": 5,
-      "note": "Eine Neufassung lag im Juli 2026 als Entwurf zur Anhörung vor und ist noch nicht verkündet. Geprüft wird vor der ersten Nutzung, unverzüglich nach einer wesentlichen Änderung und danach wiederkehrend in der Frist je Anlage."
+      "note": "Eine Neufassung lag im Juli 2026 als Entwurf zur Anhörung vor und ist noch nicht verkündet. Geprüft wird vor der ersten Nutzung, unverzüglich nach einer technischen Änderung der baulichen Anlage, unverzüglich nach einer wesentlichen Änderung der technischen Anlage und danach wiederkehrend in der Frist je Anlage."
     },
     {
       "key": "technical_installations",
@@ -607,7 +701,8 @@
         {
           "kind": "ventilation",
           "intervalMonths": 36,
-          "inspector": "recognised_expert"
+          "inspector": "recognised_expert",
+          "note": "ohne Anlagen, die einzelne Räume im selben Geschoss unmittelbar ins Freie be- oder entlüften"
         },
         {
           "kind": "co_warning",
@@ -632,7 +727,8 @@
         {
           "kind": "manual_extinguishing",
           "intervalMonths": 36,
-          "inspector": "recognised_expert"
+          "inspector": "recognised_expert",
+          "note": "ohne Anlagen mit trockenen Steigleitungen ohne Druckerhöhungsanlagen"
         },
         {
           "kind": "alarm",
@@ -656,7 +752,7 @@
         }
       ],
       "retentionYears": 5,
-      "note": "Bis zum 31.08.2026 prüfen Sachverständige nach § 1 oder § 5 Abs. 1 oder 4 BauSVO. Brandmeldeanlagen einschließlich der Brandfallsteuerung von Aufzügen. Geprüft wird vor der ersten Nutzung, unverzüglich nach einer wesentlichen Änderung und danach wiederkehrend in der Frist je Anlage."
+      "note": "Bis zum 31.08.2026 prüfen Sachverständige nach § 1 oder § 5 Abs. 1 oder 4 BauSVO. Brandmeldeanlagen einschließlich der Brandfallsteuerung von Aufzügen. Geprüft wird vor der ersten Nutzung, unverzüglich nach einer wesentlichen Änderung und danach wiederkehrend in der Frist je Anlage. Seit dem 01.10.2023 dürfen nach § 36 GewO öffentlich bestellte und vereidigte Sachverständige unter 70 Jahren die wiederkehrende Prüfung übernehmen, nicht aber die des Zusammenwirkens der Anlagen: in Schulen, in Mittel-, Groß- und automatischen Garagen, in Verkaufsstätten bis 7000 m², in Versammlungsstätten bis 2000 Besucher und in Beherbergungsstätten bis 60 Betten (§ 30 Abs. 4 DVO-NBauO, eingefügt durch die Verordnung vom 4. September 2023, Nds. GVBl. S. 205)."
     },
     {
       "key": "technical_installations",
@@ -685,7 +781,8 @@
         {
           "kind": "ventilation",
           "intervalMonths": 36,
-          "inspector": "certified_expert"
+          "inspector": "certified_expert",
+          "note": "ohne Anlagen, die einzelne Räume im selben Geschoss unmittelbar ins Freie be- oder entlüften"
         },
         {
           "kind": "co_warning",
@@ -710,7 +807,8 @@
         {
           "kind": "manual_extinguishing",
           "intervalMonths": 36,
-          "inspector": "certified_expert"
+          "inspector": "certified_expert",
+          "note": "ohne Anlagen mit trockenen Steigleitungen ohne Druckerhöhungsanlagen"
         },
         {
           "kind": "alarm",
@@ -734,7 +832,7 @@
         }
       ],
       "retentionYears": 5,
-      "note": "Ab dem 01.09.2026 prüfen Prüfsachverständige für technische Anlagen nach § 23 oder § 27 NBauPrüfVO. Brandmeldeanlagen einschließlich der Brandfallsteuerung von Aufzügen. Geprüft wird vor der ersten Nutzung, unverzüglich nach einer wesentlichen Änderung und danach wiederkehrend in der Frist je Anlage."
+      "note": "Ab dem 01.09.2026 prüfen Prüfsachverständige für technische Anlagen nach § 23 oder § 27 NBauPrüfVO. Brandmeldeanlagen einschließlich der Brandfallsteuerung von Aufzügen. Geprüft wird vor der ersten Nutzung, unverzüglich nach einer wesentlichen Änderung und danach wiederkehrend in der Frist je Anlage. Weiter dürfen nach § 36 GewO öffentlich bestellte und vereidigte Sachverständige unter 70 Jahren die wiederkehrende Prüfung übernehmen, nicht aber die des Zusammenwirkens der Anlagen: in Schulen, in Mittel-, Groß- und automatischen Garagen, in Verkaufsstätten bis 7000 m², in Versammlungsstätten bis 2000 Besucher und in Beherbergungsstätten bis 60 Betten (§ 30 Abs. 4 DVO-NBauO, eingefügt durch die Verordnung vom 4. September 2023, Nds. GVBl. S. 205)."
     },
     {
       "key": "technical_installations",
@@ -792,7 +890,8 @@
         {
           "kind": "manual_extinguishing",
           "intervalMonths": 36,
-          "inspector": "certified_expert"
+          "inspector": "certified_expert",
+          "note": "ohne Anlagen mit trockenen Steigleitungen ohne Druckerhöhungsanlagen"
         },
         {
           "kind": "fire_alarm",
@@ -811,7 +910,7 @@
         }
       ],
       "retentionYears": 6,
-      "note": "Die Prüfung entfällt, soweit amtliche oder andere Prüfungen Wirksamkeit und Betriebssicherheit schon feststellen; die Bauaufsicht kann im Einzelfall andere Fristen anordnen. Geprüft wird vor der ersten Nutzung, unverzüglich nach einer wesentlichen Änderung und danach wiederkehrend in der Frist je Anlage."
+      "note": "Die Prüfung entfällt, soweit eine amtliche Prüfung oder eine Prüfung aufgrund anderer Rechtsvorschriften Wirksamkeit und Betriebssicherheit schon feststellt (§ 2 Abs. 3); die Bauaufsicht kann im Einzelfall andere Fristen anordnen. Geprüft wird vor der ersten Nutzung, unverzüglich nach einer technischen Änderung der baulichen Anlage, unverzüglich nach einer wesentlichen Änderung der technischen Anlage und danach wiederkehrend in der Frist je Anlage."
     },
     {
       "key": "technical_installations",
@@ -835,7 +934,8 @@
         {
           "kind": "ventilation",
           "intervalMonths": 36,
-          "inspector": "certified_expert"
+          "inspector": "certified_expert",
+          "note": "ohne Anlagen, die einzelne Räume im selben Geschoss unmittelbar ins Freie be- oder entlüften"
         },
         {
           "kind": "co_warning",
@@ -860,7 +960,8 @@
         {
           "kind": "manual_extinguishing",
           "intervalMonths": 36,
-          "inspector": "certified_expert"
+          "inspector": "certified_expert",
+          "note": "ohne Anlagen mit trockenen Steigleitungen ohne Druckerhöhungsanlagen"
         },
         {
           "kind": "fire_alarm",
@@ -879,7 +980,7 @@
         }
       ],
       "retentionYears": 5,
-      "note": "Geprüft wird vor der ersten Nutzung, unverzüglich nach einer wesentlichen Änderung und danach wiederkehrend in der Frist je Anlage."
+      "note": "Geprüft wird vor der ersten Nutzung, unverzüglich nach einer technischen Änderung der baulichen Anlage, unverzüglich nach einer wesentlichen Änderung der technischen Anlage und danach wiederkehrend in der Frist je Anlage."
     },
     {
       "key": "technical_installations",
@@ -905,7 +1006,7 @@
       "thresholds": {
         "care": "über 500 m² Brutto-Grundfläche in einem Gebäude",
         "industrial_hall": "Geschossfläche über 2000 m²",
-        "exhibition": "über 2000 m²",
+        "exhibition": "Messebauten und Abfertigungsgebäude von Flughäfen und Bahnhöfen, je über 2000 m² Geschossfläche",
         "special": "nur, wenn die Bauaufsicht die Prüfung im Einzelfall anordnet"
       },
       "systems": [
@@ -938,6 +1039,7 @@
         },
         {
           "kind": "smoke_extraction",
+          "name": "Maschinelle Rauchabzugsanlagen",
           "intervalMonths": 36,
           "inspector": "certified_expert"
         },
@@ -984,7 +1086,7 @@
     {
       "key": "technical_installations",
       "state": "DE-RP",
-      "validFrom": "2022-07-30",
+      "validFrom": "2025-02-08",
       "validUntil": null,
       "source": "§§ 1 und 2 und Anlage AnlPrüfVO",
       "law": "Landesverordnung über die Prüfung technischer Anlagen (AnlPrüfVO) vom 13. Juli 2022 (GVBl. S. 260), § 1 in der Fassung ab 8. Februar 2025, Anlage in der Fassung ab 26. August 2023",
@@ -1004,8 +1106,8 @@
         "any"
       ],
       "thresholds": {
-        "exhibition": "über 2000 m²",
-        "industrial_hall": "über 2000 m²",
+        "exhibition": "Messebauten und Abfertigungsgebäude von Flughäfen und Bahnhöfen, je über 2000 m² Geschossfläche",
+        "industrial_hall": "Geschossfläche über 2000 m², davon ein Arbeitsraum mit mehr als 2000 m² oder mehrere mit je mindestens 500 m² und zusammen mehr als 2000 m²",
         "accommodation": "mehr als 400 Gastplätze oder mehr als 60 Gastbetten",
         "care": "Einrichtungen nach §§ 4 und 5 LWTG"
       },
@@ -1013,7 +1115,8 @@
         {
           "kind": "ventilation",
           "intervalMonths": 36,
-          "inspector": "certified_expert"
+          "inspector": "certified_expert",
+          "note": "ohne Geräte, die einzelne Räume im selben Geschoss unmittelbar ins Freie be- oder entlüften"
         },
         {
           "kind": "garage_ventilation",
@@ -1029,6 +1132,7 @@
         },
         {
           "kind": "smoke_extraction",
+          "name": "Maschinelle Rauchabzugsanlagen",
           "intervalMonths": 36,
           "inspector": "certified_expert"
         },
@@ -1050,7 +1154,8 @@
         {
           "kind": "manual_extinguishing",
           "intervalMonths": 72,
-          "inspector": "certified_expert"
+          "inspector": "certified_expert",
+          "note": "ohne Anlagen mit trockenen Steigleitungen ohne Druckerhöhungsanlagen"
         },
         {
           "kind": "safety_lighting",
@@ -1080,7 +1185,7 @@
         }
       ],
       "retentionYears": 6,
-      "note": "Prüfsachverständige für technische Anlagen. Nach § 1 Abs. 2 auch Gebäude, die keine Sonderbauten sind, wenn die Anlage nach § 15 Abs. 4 Satz 4 Nr. 1 oder § 69 Abs. 1 LBauO gefordert ist. Geprüft wird vor der ersten Nutzung, unverzüglich nach einer wesentlichen Änderung und danach wiederkehrend in der Frist je Anlage."
+      "note": "Prüfsachverständige für technische Anlagen. In Sonderbauten nur Anlagen, die das Bauordnungsrecht fordert oder an die es Anforderungen des Brandschutzes stellt (§ 1 Abs. 1). Nach § 1 Abs. 2 auch Gebäude, die keine Sonderbauten sind, wenn die Anlage nach § 15 Abs. 4 Satz 4 Nr. 1 oder § 69 Abs. 1 LBauO gefordert ist. Geprüft wird vor der ersten Nutzung, nach einer wesentlichen Änderung vor der Wiederinbetriebnahme (§ 2 Abs. 1) und danach wiederkehrend in der Frist je Anlage. Der Eintrag beginnt mit der geltenden Fassung von § 1. Die Ausnahmen für Geräte einzelner Räume und für trockene Steigleitungen stehen seit dem 26.08.2023 so in der Anlage; davor nahm die Verordnung Lüftungsanlagen aus, deren Leitungen durch keine Decke oder Wand mit vorgeschriebenem Feuerwiderstand führen."
     },
     {
       "key": "technical_installations",
@@ -1109,7 +1214,8 @@
         {
           "kind": "ventilation",
           "intervalMonths": 36,
-          "inspector": "certified_expert"
+          "inspector": "certified_expert",
+          "note": "ohne Anlagen, die einzelne Räume im selben Geschoss unmittelbar ins Freie be- oder entlüften"
         },
         {
           "kind": "co_warning",
@@ -1118,6 +1224,7 @@
         },
         {
           "kind": "smoke_extraction",
+          "name": "Rauchabzugsanlagen und maschinelle Anlagen zur Rauchfreihaltung von Rettungswegen",
           "intervalMonths": 36,
           "inspector": "certified_expert"
         },
@@ -1134,7 +1241,8 @@
         {
           "kind": "manual_extinguishing",
           "intervalMonths": 36,
-          "inspector": "certified_expert"
+          "inspector": "certified_expert",
+          "note": "ohne Anlagen mit trockenen Steigleitungen ohne Druckerhöhungsanlagen"
         },
         {
           "kind": "fire_alarm",
@@ -1158,7 +1266,7 @@
         }
       ],
       "retentionYears": 5,
-      "note": "Sicherheitsstromversorgung einschließlich der Sicherheitsbeleuchtung; Bestand ohne bisherige Prüfung war binnen eines Jahres nach Inkrafttreten erstmals zu prüfen. Geprüft wird vor der ersten Nutzung, unverzüglich nach einer wesentlichen Änderung und danach wiederkehrend in der Frist je Anlage."
+      "note": "Sicherheitsstromversorgung einschließlich der Sicherheitsbeleuchtung; Bestand ohne bisherige Prüfung war binnen eines Jahres nach Inkrafttreten erstmals zu prüfen. Geprüft wird vor der ersten Nutzung, unverzüglich nach einer technischen Änderung der baulichen Anlage, unverzüglich nach einer wesentlichen Änderung der technischen Anlage und danach wiederkehrend in der Frist je Anlage. Dem Wortlaut nach gelten die fünf Jahre Aufbewahrung nur für die Prüfung nach einer wesentlichen Änderung der technischen Anlage: § 2 Abs. 4 verweist auf Abs. 2 Nr. 3, nicht auf die wiederkehrende nach Nr. 4. Vermutlich ist die Nummer beim Neufassen stehen geblieben; die Jahre stehen hier deshalb für beide."
     },
     {
       "key": "technical_installations",
@@ -1166,7 +1274,7 @@
       "validFrom": "2011-02-11",
       "validUntil": null,
       "source": "§§ 1 bis 3 TPrüfVO",
-      "law": "Technische Prüfverordnung (TPrüfVO) vom 26. Januar 2011 (Amtsbl. I S. 24), zuletzt geändert durch Art. 20 der Verordnung vom 12. November 2015 (Amtsbl. I S. 888)",
+      "law": "Technische Prüfverordnung (TPrüfVO) vom 26. Januar 2011 (Amtsbl. I S. 30), zuletzt geändert durch Art. 20 der Verordnung vom 12. November 2015 (Amtsbl. I S. 888)",
       "reviewed": false,
       "buildingKinds": [
         "retail",
@@ -1188,7 +1296,8 @@
         {
           "kind": "ventilation",
           "intervalMonths": 36,
-          "inspector": "certified_expert"
+          "inspector": "certified_expert",
+          "note": "ohne Anlagen, die einzelne Räume im selben Geschoss unmittelbar ins Freie be- oder entlüften"
         },
         {
           "kind": "co_warning",
@@ -1201,6 +1310,12 @@
           "inspector": "certified_expert"
         },
         {
+          "kind": "pressurisation",
+          "name": "Maschinelle Anlagen zur Rauchfreihaltung von Rettungswegen",
+          "intervalMonths": 36,
+          "inspector": "certified_expert"
+        },
+        {
           "kind": "automatic_extinguishing",
           "intervalMonths": 36,
           "inspector": "certified_expert"
@@ -1208,7 +1323,8 @@
         {
           "kind": "manual_extinguishing",
           "intervalMonths": 36,
-          "inspector": "certified_expert"
+          "inspector": "certified_expert",
+          "note": "nur Anlagen mit nassen Steigleitungen, einschließlich der Druckerhöhungsanlagen und des Anschlusses an die Wasserversorgung"
         },
         {
           "kind": "fire_alarm",
@@ -1235,7 +1351,7 @@
       "validFrom": "2014-11-11",
       "validUntil": null,
       "source": "§§ 1 bis 3 SächsTechPrüfVO",
-      "law": "Sächsische Technische Prüfverordnung (SächsTechPrüfVO) vom 7. Februar 2000, zuletzt geändert durch Art. 3 der Verordnung vom 8. Oktober 2014 (SächsGVBl. S. 647, 654)",
+      "law": "Sächsische Technische Prüfverordnung (SächsTechPrüfVO) vom 7. Februar 2000, § 1 zuletzt geändert durch Art. 3 der Verordnung vom 8. Oktober 2014 (SächsGVBl. S. 647, 654), Überschrift neu gefasst durch Art. 10 der Verordnung vom 25. November 2026 (SächsGVBl. S. 420)",
       "reviewed": false,
       "buildingKinds": [
         "high_rise",
@@ -1250,7 +1366,7 @@
       ],
       "thresholds": {
         "retail": "Verkaufsräume und Ladenstraßen zusammen über 2000 m²",
-        "assembly": "Räume für mehr als 200 Besucher mit gemeinsamen Rettungswegen; im Freien mehr als 1000 Besucher",
+        "assembly": "Räume für mehr als 200 Besucher mit gemeinsamen Rettungswegen; im Freien mehr als 1000 Besucher in Versammlungsstätten mit Szenenflächen und in Freisportanlagen, wenn der Besucherbereich ganz oder teilweise aus baulichen Anlagen besteht",
         "accommodation": "mehr als 12 Gastbetten",
         "school": "auch Hochschulen",
         "special": "nur, wenn die Bauaufsicht die Prüfung im Einzelfall anordnet"
@@ -1285,7 +1401,8 @@
         {
           "kind": "manual_extinguishing",
           "intervalMonths": 36,
-          "inspector": "certified_expert"
+          "inspector": "certified_expert",
+          "note": "ohne Anlagen mit trockenen Steigleitungen ohne Druckerhöhungsanlagen"
         },
         {
           "kind": "fire_alarm",
@@ -1319,7 +1436,8 @@
         {
           "kind": "ventilation",
           "intervalMonths": 36,
-          "inspector": "certified_expert"
+          "inspector": "certified_expert",
+          "note": "nur Anlagen, die erhebliche Gefahren verhüten"
         },
         {
           "kind": "co_warning",
@@ -1328,8 +1446,10 @@
         },
         {
           "kind": "smoke_extraction",
+          "name": "Maschinelle und automatisch ausgelöste Rauchabzugsanlagen",
           "intervalMonths": 36,
-          "inspector": "certified_expert"
+          "inspector": "certified_expert",
+          "note": "auch natürliche Rauchabzugsanlagen, die ein Rauchmelder oder eine andere automatische Steuerung auslöst"
         },
         {
           "kind": "pressurisation",
@@ -1344,7 +1464,8 @@
         {
           "kind": "manual_extinguishing",
           "intervalMonths": 36,
-          "inspector": "certified_expert"
+          "inspector": "certified_expert",
+          "note": "ohne Anlagen mit trockenen Steigleitungen ohne Druckerhöhungsanlagen"
         },
         {
           "kind": "fire_alarm",
@@ -1374,7 +1495,8 @@
         {
           "kind": "natural_smoke_extraction",
           "intervalMonths": 36,
-          "inspector": "skilled_person"
+          "inspector": "skilled_person",
+          "note": "nur von Hand oder zusätzlich durch ein Schmelzlot ausgelöst (§ 2 Abs. 2 Nr. 2); löst ein Rauchmelder oder eine andere automatische Steuerung sie aus, prüft ein Prüfsachverständiger"
         },
         {
           "kind": "hold_open_device",
@@ -1403,7 +1525,7 @@
         }
       ],
       "retentionYears": 5,
-      "note": "Jedes Gebäude, wenn die Anlage bauordnungsrechtlich gefordert ist. Prüfsachverständige prüfen automatische Brandmelde- und Alarmierungsanlagen, Sachkundige solche mit nichtautomatischen Meldern und die nichtautomatische Alarmierung. Die Prüfung entfällt, wenn eine andere Rechtsvorschrift sie schon verlangt. Geprüft wird vor der ersten Nutzung, unverzüglich nach einer wesentlichen Änderung und danach wiederkehrend in der Frist je Anlage."
+      "note": "Jedes Gebäude, wenn die Anlage bauordnungsrechtlich gefordert ist oder Anforderungen an ihre Wirksamkeit, ihre Betriebssicherheit oder den Brandschutz an sie gestellt werden (§ 1). Von den nichtselbsttätigen Feuerlöschanlagen sind seit dem 1. Dezember 2014 nur die mit trockenen Steigleitungen ohne Druckerhöhungsanlagen ausgenommen (§ 2 Abs. 1 Nr. 5); nur nasse Steigleitungen mit Druckerhöhungsanlagen nannte die Fassung von 2006. Prüfsachverständige prüfen automatische Brandmelde- und Alarmierungsanlagen, Sachkundige solche mit nichtautomatischen Meldern und die nichtautomatische Alarmierung. Die Prüfung entfällt, wenn eine andere Rechtsvorschrift sie schon verlangt. Geprüft wird vor der ersten Nutzung, unverzüglich nach einer wesentlichen Änderung und danach wiederkehrend in der Frist je Anlage."
     },
     {
       "key": "technical_installations",
@@ -1426,7 +1548,8 @@
         {
           "kind": "ventilation",
           "intervalMonths": 36,
-          "inspector": "certified_expert"
+          "inspector": "certified_expert",
+          "note": "ohne Anlagen, die einzelne Räume im selben Geschoss unmittelbar ins Freie be- oder entlüften"
         },
         {
           "kind": "co_warning",
@@ -1439,6 +1562,12 @@
           "inspector": "certified_expert"
         },
         {
+          "kind": "pressurisation",
+          "name": "Maschinelle Anlagen zur Rauchfreihaltung von Rettungswegen",
+          "intervalMonths": 36,
+          "inspector": "certified_expert"
+        },
+        {
           "kind": "automatic_extinguishing",
           "intervalMonths": 36,
           "inspector": "certified_expert"
@@ -1446,7 +1575,8 @@
         {
           "kind": "manual_extinguishing",
           "intervalMonths": 36,
-          "inspector": "certified_expert"
+          "inspector": "certified_expert",
+          "note": "nur Anlagen mit nassen Steigleitungen und Druckerhöhungsanlagen"
         },
         {
           "kind": "fire_alarm",

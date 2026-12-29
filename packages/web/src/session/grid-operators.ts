@@ -1,5 +1,5 @@
 import type { GridOperator, InstallationKind } from '@opengewerk/domain'
-import { request } from '@opengewerk/platform-web/sync'
+import { linkTo, request } from '@opengewerk/platform-web/sync'
 
 /**
  * The grid operators of the business and its entry in their installer
@@ -78,15 +78,15 @@ export function installationGridOperator(
 
 /** "Anmeldung beim Netzbetreiber", printed by the server. */
 export function gridApplicationAddress(installationId: string): string {
-  return installationPath(installationId, 'grid-application')
+  return linkTo(installationPath(installationId, 'grid-application'))
 }
 
 /** "Fertigmeldung an den Netzbetreiber", with the commissioning protocols behind it. */
 export function gridCompletionAddress(installationId: string): string {
-  return installationPath(installationId, 'grid-completion')
+  return linkTo(installationPath(installationId, 'grid-completion'))
 }
 
 /** "Ausfüllhilfe für das Marktstammdatenregister". */
 export function marketRegisterAddress(installationId: string): string {
-  return installationPath(installationId, 'market-register')
+  return linkTo(installationPath(installationId, 'market-register'))
 }

@@ -43,6 +43,7 @@ import {
   supplierMetalPrices,
   suppliers,
 } from '../database/schema/index.js'
+import { holdLinksOf } from '../database/supplier-links.js'
 import { SellingPrices } from '../pricing/selling-prices.js'
 import { todayInGermany } from '../today.js'
 import { RequiresPermission } from './authorization.js'
@@ -161,13 +162,18 @@ export class SuppliersController {
   @Delete(':id')
   @RequiresPermission('supplier.write')
   async remove(@CurrentIdentity() identity: RequestIdentity, @Param('id') id: string) {
-    const [removed] = await this.database.forTenant(identity, (tx) =>
-      tx
+    const [removed] = await this.database.forTenant(identity, async (tx) => {
+      await holdLinksOf(
+        tx,
+        sql`select article_id from supplier_articles where supplier_id = ${id as SupplierId}`,
+      )
+
+      return tx
         .update(suppliers)
         .set({ deletedAt: new Date() })
         .where(and(eq(suppliers.id, id as SupplierId), isNull(suppliers.deletedAt)))
-        .returning(),
-    )
+        .returning()
+    })
 
     if (!removed) {
       throw new NotFoundException()

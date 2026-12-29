@@ -36,8 +36,14 @@ import {
 } from './address-confirmation.js'
 import type { CorrectedAccount } from './administration.js'
 import { beforeItsEnd } from './last-day.js'
-import { closeNoted, leftAt, type NotedClosing, noteClosing } from './closings.js'
-import { endStretchesOfTakenOut } from './session-sweep.js'
+import {
+  closeNoted,
+  goneSession,
+  leftAt,
+  type NotedClosing,
+  noteClosing,
+  noteClosingOf,
+} from './closings.js'
 import type { AddressMail } from './notices.js'
 import { changeOwnAccount } from './own-account.js'
 import { rolesHeld } from './roles.js'
@@ -531,10 +537,12 @@ export class AuthenticationController {
    *
    * The row goes first and the stretch closes after, as everywhere a session
    * ends (opengewerk#1031): a delete that fails leaves the session working
-   * with its stretch still open, and a close that fails leaves an orphan the
-   * sweep closes within the hour, while the route answers that the device is
-   * out, as it is. Closed first, a failed delete would leave a session at work
-   * that the tenant's log no longer shows.
+   * with its stretch still open. When it ended, and by whom, is noted with the
+   * row going (opengewerk#1403), so that a close that fails, or a server that
+   * stops in between, leaves the pass within the hour with the right time and
+   * name, while the route answers that the device is out, as it is. Closed
+   * first, a failed delete would leave a session at work that the tenant's log
+   * no longer shows.
    */
   @Delete('devices/:sessionId')
   @RequiresSession()
@@ -542,40 +550,13 @@ export class AuthenticationController {
     @CurrentUser() user: SignedInUser,
     @Param('sessionId') sessionId: string,
   ): Promise<{ revoked: string }> {
-    const [revoked] = await this.database.forInstance(
-      (tx) =>
-        tx
-          .delete(authSessions)
-          .where(and(eq(authSessions.id, sessionId), eq(authSessions.userId, user.userId)))
-          .returning({
-            activeTenantId: authSessions.activeTenantId,
-            expiresAt: authSessions.expiresAt,
-            at: sql<Date | string>`clock_timestamp()`,
-          }),
-      user.userId,
-    )
-
-    if (!revoked) {
+    // The list shows a device that ran out and the sweep has not taken yet:
+    // cut off now, its work ended when it ran out (opengewerk#1030).
+    if (!(await this.endSession(user, sessionId, 'session.revoke'))) {
       // Somebody else's session, or none. One answer for both, so that this
       // cannot be used to find out which session identifiers exist.
       throw new ForbiddenException('Diese Sitzung gehört nicht zu diesem Konto.')
     }
-
-    // The list shows a device that ran out and the sweep has not taken yet:
-    // cut off now, its work ended when it ran out (opengewerk#1030).
-    await endStretchesOfTakenOut(
-      this.database,
-      [
-        {
-          id: sessionId,
-          userId: user.userId,
-          tenantId: revoked.activeTenantId,
-          expiresAt: revoked.expiresAt,
-        },
-      ],
-      new Date(revoked.at),
-      { reason: 'session.revoke', actor: user.userId },
-    )
 
     return { revoked: sessionId }
   }
@@ -592,37 +573,40 @@ export class AuthenticationController {
   @Post('sign-out')
   @RequiresSession()
   async signOut(@CurrentUser() user: SignedInUser): Promise<{ signedOut: true }> {
-    const [ended] = await this.database.forInstance(
-      (tx) =>
-        tx
-          .delete(authSessions)
-          .where(eq(authSessions.id, user.sessionId))
-          .returning({
-            activeTenantId: authSessions.activeTenantId,
-            expiresAt: authSessions.expiresAt,
-            at: sql<Date | string>`clock_timestamp()`,
-          }),
-      user.userId,
-    )
-
     // Alive when the request was let in, run out perhaps by the time its row
     // went: then the work ended when it ran out (#1047).
-    if (ended) {
-      await endStretchesOfTakenOut(
-        this.database,
-        [
-          {
-            id: user.sessionId,
-            userId: user.userId,
-            tenantId: ended.activeTenantId,
-            expiresAt: ended.expiresAt,
-          },
-        ],
-        new Date(ended.at),
-        { reason: 'session.end', actor: user.userId },
-      )
-    }
+    await this.endSession(user, user.sessionId, 'session.end')
 
     return { signedOut: true }
+  }
+
+  /** Ends a session of the person who asks, with its stretch of work, and says whether there was one. */
+  private async endSession(
+    user: SignedInUser,
+    sessionId: string,
+    reason: string,
+  ): Promise<boolean> {
+    // From here on, not from when the row went: another request that moves the
+    // session to a tenant may hold the row, and waits as long for a busy log.
+    const until = longEnough()
+    const ended = await this.database.forInstance(async (tx) => {
+      const [gone] = await tx
+        .delete(authSessions)
+        .where(and(eq(authSessions.id, sessionId), eq(authSessions.userId, user.userId)))
+        .returning({ ...goneSession, at: sql<Date | string>`clock_timestamp()` })
+
+      return gone
+        ? {
+            closing: await noteClosingOf(tx, [gone], new Date(gone.at), {
+              reason,
+              actor: user.userId,
+            }),
+          }
+        : null
+    }, user.userId)
+
+    await waitAtMost(closeNoted(this.database, ended?.closing ?? null), until)
+
+    return ended !== null
   }
 }

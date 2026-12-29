@@ -13,6 +13,7 @@ import {
   removeAccountData,
   removeAccountName,
   removedAddress,
+  writeName,
 } from './administration.js'
 import { authenticationPath } from './authentication.js'
 import type { InvitationMail, InvitationMailing } from './invitation-mailing.js'
@@ -25,6 +26,9 @@ import {
   type ProbeInstance,
   probeInstance,
   probeOrigin as origin,
+  waitingForALock,
+  whileHeld,
+  whileRefusing,
 } from './probe-application.js'
 import { addStaffMember } from './staff.js'
 import { currentCode } from './test-authenticator.js'
@@ -1354,7 +1358,7 @@ describe('correcting the name and the address of somebody', () => {
   async function openResetsOf(userId: string): Promise<number> {
     const { rows } = await admin.query<{ count: number }>(
       `select count(*)::int as count from auth_verifications
-        where value = $1 and identifier like 'reset-password:%'`,
+        where value = $1 and identifier like 'reset-password%'`,
       [userId],
     )
 
@@ -1542,6 +1546,38 @@ describe('correcting the name and the address of somebody', () => {
     expect(await accountOf(idOf(nora))).toEqual(before)
   })
 
+  it('leaves an address confirmed at the same moment as it is (#1447)', async () => {
+    const cookies = await workIn(lea.email, north.id)
+    const before = await accountOf(idOf(nora))
+    const moved = 'nora.umgezogen@nord.example.de'
+    // The new address, as `confirmAddress` sets it: written, not committed.
+    const confirming = await admin.connect()
+
+    try {
+      await confirming.query('begin')
+      await confirming.query('update auth_users set email = $1 where id = $2', [moved, idOf(nora)])
+
+      const changing = correct(cookies, idOf(nora), { name: 'Nora Umgezogen' }).then(
+        (answer) => answer,
+      )
+
+      await waitingForALock(admin, 1)
+      await confirming.query('commit')
+
+      const answer = await changing
+
+      expect(answer.status).toBe(200)
+      expect(answer.body).toMatchObject({ name: 'Nora Umgezogen', email: moved })
+      expect(await accountOf(idOf(nora))).toEqual({ name: 'Nora Umgezogen', email: moved })
+    } finally {
+      confirming.release(true)
+      await admin.query('update auth_users set email = $1 where id = $2', [
+        before.email,
+        idOf(nora),
+      ])
+    }
+  })
+
   /**
    * A link that is on its way to the old address would hand the account to
    * whoever reads that inbox, which is the address the correction just took
@@ -1602,6 +1638,100 @@ describe('correcting the name and the address of somebody', () => {
 
     expect(await accountOf(idOf(nora))).toEqual(before)
     expect(await correctionsOf(idOf(nora))).toHaveLength(written)
+  })
+
+  it('is refused to anybody else who does not say in which tenants it is written down', async () => {
+    const before = await accountOf(idOf(nora))
+
+    await expect(
+      writeName(instance.database, {
+        userId: idOf(nora),
+        actor: idOf(lea),
+        reason: '',
+        name: 'Nora Ohnemandant',
+        addressMailed: false,
+      }),
+    ).rejects.toThrow('has to name the tenants')
+    expect(await accountOf(idOf(nora))).toEqual(before)
+  })
+
+  it('is written down once when two people write the same name at the same moment', async () => {
+    const cookies = await workIn(lea.email, north.id)
+    const written = (await correctionsOf(idOf(nora))).length
+    const send = () =>
+      correct(cookies, idOf(nora), { name: 'Nora Doppelt' }).then((answer) => answer)
+
+    await whileHeld(admin, 'insert', 'account_corrections', async (release) => {
+      const first = send()
+
+      await waitingForALock(admin, 1)
+
+      const second = send()
+
+      await waitingForALock(admin, 2)
+      await release()
+
+      expect((await first).status).toBe(200)
+      expect((await second).body).toMatchObject({ name: 'Nora Doppelt' })
+    })
+
+    expect(await correctionsOf(idOf(nora))).toHaveLength(written + 1)
+  })
+
+  it('gives up within seconds, also behind another name that waits for the same log', async () => {
+    const cookies = await workIn(lea.email, north.id)
+    const before = await accountOf(idOf(nora))
+    const send = async (name: string) => {
+      const since = Date.now()
+      const { status } = await correct(cookies, idOf(nora), { name })
+
+      return { status, took: Date.now() - since }
+    }
+
+    await whileHeld(admin, 'insert', 'account_corrections', async () => {
+      const first = send('Nora Eins')
+
+      await waitingForALock(admin, 1)
+
+      const second = send('Nora Zwei')
+
+      for (const { status, took } of await Promise.all([first, second])) {
+        expect(status).toBe(503)
+        // Twice the wait would be ten.
+        expect(took).toBeLessThan(8_000)
+      }
+    })
+
+    expect(await accountOf(idOf(nora))).toEqual(before)
+  }, 15_000)
+
+  it('leaves the same name standing that somebody else wrote while the log refused it', async () => {
+    const cookies = await workIn(lea.email, north.id)
+    const answers: Promise<unknown>[] = []
+
+    await whileRefusing(admin, 'insert', 'account_corrections', () =>
+      whileHeld(admin, 'insert', 'account_corrections', async (release) => {
+        const refused = correct(cookies, idOf(nora), { name: 'Nora Zugleich' }).then(
+          (answer) => answer,
+        )
+
+        await waitingForALock(admin, 1)
+
+        const theirs = admin.query('update auth_users set name = $1 where id = $2', [
+          'Nora Zugleich',
+          idOf(nora),
+        ])
+
+        answers.push(refused, theirs)
+        await waitingForALock(admin, 2)
+        await release()
+        expect((await refused).status).toBe(500)
+        await theirs
+      }),
+    )
+    await Promise.allSettled(answers)
+
+    expect((await accountOf(idOf(nora))).name).toBe('Nora Zugleich')
   })
 })
 

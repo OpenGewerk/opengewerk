@@ -5,10 +5,20 @@ import type { Database } from '../database/database.js'
 import { everyTenant } from '../database/every-tenant.js'
 import { holdTenantWrites } from '../database/write-order.js'
 import { authSessions, memberships, tenantSessions } from '../schema.js'
-import { finishClosings, type NotedSession, notLeftToANote, sessionsNotedIn } from './closings.js'
+import {
+  closeAsNoted,
+  finishClosings,
+  goneSession,
+  type NotedClosing,
+  type NotedSession,
+  noteClosingOf,
+  notLeftToANote,
+  sessionsNotedIn,
+} from './closings.js'
 import { eachInTurn } from './each-in-turn.js'
 import { recordGonePasskeys } from './gone-passkeys.js'
 import { holdAccount } from './hold-account.js'
+import { takeNotesAway } from './notes.js'
 import { finishRemovals } from './passkeys.js'
 import { beforeItsEnd, pastItsEnd } from './last-day.js'
 import { type RepeatingJob, startRepeating } from '../start/repeat.js'
@@ -202,63 +212,6 @@ export async function endStretchesOf(
   return closed
 }
 
-/**
- * `endStretchesOf` for sessions that are already gone, where what ended them
- * must not fail with the close: a new password, a revocation or the setup of
- * the app has done its work once the rows went, and a close that fails leaves
- * orphans the next pass of the sweep closes within the hour. The failure goes
- * to the log of the server, not to the person.
- */
-export async function endStretchesOrLeaveThem(
-  database: Database,
-  sessions: readonly EndedSession[],
-  how: {
-    readonly now?: Date
-    readonly reason?: string
-    readonly actor?: string
-    /** Only stretches begun before this moment, to the microsecond (`endStretchesOf`). */
-    readonly startedBefore?: string
-  } = {},
-): Promise<void> {
-  try {
-    await endStretchesOf(database, sessions, how)
-  } catch (error) {
-    console.error(
-      'Die Arbeitsabschnitte beendeter Sitzungen ließen sich nicht schließen; ' +
-        'der nächste Lauf über die Sitzungen schließt sie.',
-      error,
-    )
-  }
-}
-
-/**
- * `endStretchesOrLeaveThem` for sessions taken out at one moment, each with
- * when it would have run out (opengewerk#1030): one still to run at `at` ends
- * then, for the reason given and in the name of who took it out; one that had
- * run out by then ends when it did, as run out, as the sweep would have closed
- * it. Either ends with the access where that ended first. `at` is the moment
- * the database took the sessions out (`clock_timestamp()` of the delete), the
- * first of them where there are several, so that no stretch ends after its
- * session went.
- */
-export async function endStretchesOfTakenOut(
-  database: Database,
-  sessions: readonly (EndedSession & { readonly expiresAt: Date })[],
-  at: Date,
-  how: { readonly reason: string; readonly actor?: string },
-): Promise<void> {
-  await endStretchesOrLeaveThem(
-    database,
-    sessions.filter((session) => session.expiresAt > at),
-    { now: at, ...how },
-  )
-  await endStretchesOrLeaveThem(
-    database,
-    sessions.filter((session) => session.expiresAt <= at),
-    { now: at },
-  )
-}
-
 /** The first moment the database took one of the sessions out, or now for none. */
 export function firstOf(removed: readonly { readonly at: Date | string }[]): Date {
   return (
@@ -283,7 +236,8 @@ export function firstOf(removed: readonly { readonly at: Date | string }[]): Dat
  * blocked and not past the last day. And only for a session that still lives:
  * a revocation that takes it out while the stretch is being opened found
  * nothing to close, so the stretch is looked at again once it is written and
- * closed here when its session is gone. No lock on the session row, which the
+ * closed here when its session is gone, as what took it out noted it
+ * (`closeAsNoted`). No lock on the session row, which the
  * tenant's half of the transaction could not reach, and which a block, holding
  * the membership first, would wait on in the other order.
  */
@@ -349,10 +303,36 @@ export async function carryStretch(
     tx.select({ id: authSessions.id }).from(authSessions).where(eq(authSessions.id, session.id)),
   )
 
-  if (!alive) {
+  if (!alive && !(await closeAsNoted(database, session.id, tenantId))) {
     await endStretchesOf(database, [{ id: session.id, userId: session.userId, tenantId }], {
       reason: 'session.revoke',
     })
+  }
+}
+
+/** Sessions a round took out, and the notes of what is to be closed for them. */
+interface Taken {
+  readonly sessions: EndedSession[]
+  readonly notes: NotedClosing[]
+}
+
+/** Closes the stretches of sessions that ran out, when each did, and takes their notes away. */
+async function closeTaken(
+  database: Database,
+  { sessions, notes }: Taken,
+  now: Date,
+): Promise<void> {
+  // All of them together, a tenant whose log is busy is waited for once.
+  await endStretchesOf(database, sessions, { now })
+
+  // A round's together, not a transaction for every account. None of them waits
+  // for a stretch still to be opened, as in `closings.ts`: that happens right
+  // after the session is written, and this one has run out hours later.
+  for (let from = 0; from < notes.length; from += sweepBatch) {
+    await takeNotesAway(
+      database,
+      notes.slice(from, from + sweepBatch).map(({ key }) => key),
+    )
   }
 }
 
@@ -375,8 +355,10 @@ const sweepBatch = 1000
  * keys than PostgreSQL takes. In each round the rows go first and the
  * stretches of work of exactly the rows that went are closed after, as
  * everywhere a session ends: a renewal that is being committed while the pass
- * runs keeps its row, and with it its stretch. A close that fails after the
- * delete leaves an orphan, which the same pass closes at its end. Neither that
+ * runs keeps its row, and with it its stretch. When each ran out is noted in
+ * the transaction its row goes with (opengewerk#1403): where the close fails
+ * after the delete, also at the second try at the end, or the server stops in
+ * between, the next pass closes it at that time (`finishClosings`). Neither that
  * nor an account that cannot be taken ends the rounds: it throws the first
  * failure once everybody else had their turn. The run acts for no person, like
  * the other jobs in the background.
@@ -388,8 +370,9 @@ export async function sweepExpiredSessions(
 ): Promise<number> {
   let gone = 0
   const failures: unknown[] = []
-  // The rows that went and whose stretches could not be closed.
-  const pending: EndedSession[] = []
+  // The rows that went and whose stretches could not be closed, with the notes
+  // that say so.
+  const pending: Taken = { sessions: [], notes: [] }
   // Whose sessions could not be taken, for the rounds after to leave out.
   const stuck: string[] = []
 
@@ -452,12 +435,12 @@ export async function sweepExpiredSessions(
       // stretches close once all of them had their turn: neither an account
       // that cannot be taken nor a tenant whose log refuses keeps the session
       // of somebody else (the review).
-      const deleted: EndedSession[] = []
+      const taken: Taken = { sessions: [], notes: [] }
       const take = async (userId: string, sessions: typeof expired) => {
-        const rows = await database.forInstance(async (tx) => {
+        const { rows, note } = await database.forInstance(async (tx) => {
           await holdAccount(tx, userId)
 
-          return tx
+          const rows = await tx
             .delete(authSessions)
             .where(
               and(
@@ -469,15 +452,16 @@ export async function sweepExpiredSessions(
                 settled,
               ),
             )
-            .returning({
-              id: authSessions.id,
-              userId: authSessions.userId,
-              tenantId: authSessions.activeTenantId,
-              expiresAt: authSessions.expiresAt,
-            })
+            .returning(goneSession)
+
+          return { rows, note: await noteClosingOf(tx, rows, now, { reason: 'session.expire' }) }
         })
 
-        deleted.push(...rows)
+        taken.sessions.push(...rows)
+
+        if (note !== null) {
+          taken.notes.push(note)
+        }
       }
 
       for (const [userId, sessions] of byAccount(expired)) {
@@ -489,12 +473,13 @@ export async function sweepExpiredSessions(
         }
       }
 
-      gone += deleted.length
+      gone += taken.sessions.length
 
       try {
-        await endStretchesOf(database, deleted, { now })
+        await closeTaken(database, taken, now)
       } catch (error) {
-        pending.push(...deleted)
+        pending.sessions.push(...taken.sessions)
+        pending.notes.push(...taken.notes)
         failures.push(error)
       }
 
@@ -510,14 +495,14 @@ export async function sweepExpiredSessions(
     failures.push(error)
   }
 
-  // The stretches that could not be closed after their rows went, once more,
-  // with the time each ran out, which only this pass still knows. What is
-  // left after that goes with the orphans, at the time they are closed.
-  if (pending.length > 0) {
+  // The stretches that could not be closed after their rows went, once more.
+  // What is left after that the notes keep for the next pass, and the orphans
+  // below leave it alone (`notLeftToANote`).
+  if (pending.sessions.length > 0) {
     try {
-      await endStretchesOf(database, pending, { now })
+      await closeTaken(database, pending, now)
     } catch {
-      // The orphans below take what is left.
+      // The failure of the round is the one reported.
     }
   }
 
