@@ -124,16 +124,13 @@ DECLARE
 BEGIN
 	new.removed_prices := 0;
 
-	-- With the other links of the same articles, of which one may become the
-	-- main one, and in the order of the routes (`holdLinksOf`): two suppliers
-	-- of an article deleted at once wait here, with nothing the other needs.
+	-- Its own alone: the route holds the other links of these articles already
+	-- (`holdLinksOf`), and one that came since would be taken out of order here.
 	-- Until no more come: an import that was waited for brought its own.
 	LOOP
-		SELECT coalesce(array_agg(l.id) FILTER (WHERE l.supplier_id = old.id), '{}') INTO links
-		  FROM (SELECT id, supplier_id FROM public.supplier_articles
-		         WHERE tenant_id = old.tenant_id AND article_id IN (
-		               SELECT article_id FROM public.supplier_articles
-		                WHERE tenant_id = old.tenant_id AND supplier_id = old.id)
+		SELECT coalesce(array_agg(l.id), '{}') INTO links
+		  FROM (SELECT id FROM public.supplier_articles
+		         WHERE tenant_id = old.tenant_id AND supplier_id = old.id
 		         ORDER BY id FOR UPDATE) l;
 		EXIT WHEN cardinality(links) = held;
 		held := cardinality(links);
