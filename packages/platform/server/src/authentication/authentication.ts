@@ -53,6 +53,8 @@ import {
   noteClosingOfRevoked,
 } from './closings.js'
 import { holdAccount } from './hold-account.js'
+import { databaseClock } from './notes.js'
+import { noteOpening, openNoted } from './openings.js'
 import { endOtherSessions } from './other-sessions.js'
 import { markUsed, recordAdded, recordWithdrawn, takeBackPasskey } from './passkeys.js'
 import { shortestPassword } from './password.js'
@@ -66,7 +68,7 @@ import {
 import { lacksSecondFactor, secondFactorSessionRequired } from './second-factor.js'
 import { keptResetLinks, mayGoTo } from './reset-links.js'
 import { renewSession, sessionLifetimes } from './session-lifetime.js'
-import { carryStretch, firstOf } from './session-sweep.js'
+import { firstOf } from './session-sweep.js'
 import { clearCodesAtSignIn, reserveCodeAtSignIn } from './sign-in-codes.js'
 import { noteChange, tellNoted, type ToldChange } from './told-tenants.js'
 import { longEnough, waitAtMost } from './wait-at-most.js'
@@ -619,7 +621,7 @@ export function createAuthentication({
                 createdAt:
                   path === confirmingTheApp && context?.context.session
                     ? session.createdAt
-                    : await timeOfTheDatabase(database),
+                    : await database.forInstance(databaseClock),
                 expiresAt: new Date(Date.now() + sessionLifetimes.ordinary * 1000),
                 signInMethod: path === passkeySignIn ? 'passkey' : 'password',
                 secondFactor:
@@ -642,28 +644,22 @@ export function createAuthentication({
           // alone.
           after: async (session, context) => {
             const until = untilOf(context)
+            const settingUp = context?.path === confirmingTheApp
+            // Noted before anything here can wait or fail: the session is
+            // written, and the log of its tenant has to say that it works.
+            const opening = await noteOpening(database, session, settingUp)
 
             if (session.secondFactor === true) {
               await endSessionsWithoutSecondFactor(
                 database,
                 session.userId,
                 session.id,
-                context?.path === confirmingTheApp && Boolean(context.context.session),
+                settingUp && Boolean(context.context.session),
                 until,
               )
             }
 
-            const carried = carryStretch(database, session, context?.path === confirmingTheApp)
-            let answered = false
-
-            // One that fails while the answer waits fails it, as before.
-            carried.catch((error: unknown) => {
-              if (answered) {
-                console.error('Ein Arbeitsabschnitt ließ sich nicht öffnen.', error)
-              }
-            })
-            await waitAtMost(carried, until)
-            answered = true
+            await waitAtMost(openNoted(database, opening), until)
           },
         },
         delete: {
@@ -1481,16 +1477,6 @@ async function generationAtSignIn(
   return verification ? generationOfAccount(database, verification.value) : null
 }
 
-/** What time it is by the clock of the database, to the millisecond. */
-async function timeOfTheDatabase(database: Database): Promise<Date> {
-  const { rows } = await database.forInstance((tx) =>
-    tx.execute<{ now: Date | string }>(sql`select clock_timestamp() as now`),
-  )
-  const now = rows[0]?.now
-
-  return now === undefined ? new Date() : new Date(now)
-}
-
 /**
  * The moment the person of a request has waited long enough, the same for every
  * hook of it (opengewerk#1424): setting up the app writes its session in one and
@@ -1524,11 +1510,10 @@ async function tellTenants(
   change: ToldChange,
   until: Date,
 ): Promise<void> {
-  const noted = await database.forInstance(async (tx) => {
-    const { rows } = await tx.execute<{ at: Date | string }>(sql`select clock_timestamp() as at`)
-
-    return noteChange(tx, change, userId, new Date(rows[0]?.at ?? Date.now()))
-  }, userId)
+  const noted = await database.forInstance(
+    async (tx) => noteChange(tx, change, userId, await databaseClock(tx)),
+    userId,
+  )
 
   await waitAtMost(tellNoted(database, noted), until)
 }

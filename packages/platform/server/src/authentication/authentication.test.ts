@@ -28,8 +28,9 @@ import {
   probeOrigin as origin,
   reached,
 } from './probe-application.js'
-import { finishClosings } from './closings.js'
+import { finishClosings, noteClosing } from './closings.js'
 import { endRevokedSession, writePassword } from './credentials.js'
+import { noteOpening, openNoted } from './openings.js'
 import { endOtherSessions, endSessionsFromBefore } from './other-sessions.js'
 import { takeBackPasskey } from './passkeys.js'
 import { renewSession } from './session-lifetime.js'
@@ -1897,6 +1898,7 @@ describe('a session that ran out', () => {
         userId: string
       },
       true,
+      new Date(),
     )
 
     const { rows } = await admin.query<{ ended: boolean }>(
@@ -1931,7 +1933,7 @@ describe('a session that ran out', () => {
 
     const carried = { id: copy, userId, activeTenantId: north.id }
 
-    await carryStretch(instance.database, carried, true)
+    await carryStretch(instance.database, carried, true, new Date())
 
     const { rows } = await admin.query<{ open: boolean; reason: string | null; by: string | null }>(
       `select t.ended_at is null as open,
@@ -1979,7 +1981,7 @@ describe('a session that ran out', () => {
 
       const carried = { id: copy, userId, activeTenantId: north.id }
 
-      carrying = carryStretch(instance.database, carried, true)
+      carrying = carryStretch(instance.database, carried, true, new Date())
       await waitingForALock(admin, 1)
       blocked = setBlocked(
         probeAccess,
@@ -2006,6 +2008,174 @@ describe('a session that ran out', () => {
     )
 
     expect(rows).toEqual([{ blocked: true, sessions: 0, open: 0 }])
+  })
+
+  /** A session with a tenant and no stretch, as better-auth writes one in the place of another. */
+  async function carriedOver(from: string, userId: string, tenantId: string = north.id) {
+    const id = newId<'session'>()
+
+    await admin.query(
+      `insert into auth_sessions (id, token, user_id, expires_at, credential_generation, active_tenant_id)
+       select $1, $2, user_id, now() + interval '1 hour', credential_generation, $4::uuid
+         from auth_sessions where id = $3`,
+      [id, `token-${id}`, from, tenantId],
+    )
+
+    return { id, userId, activeTenantId: north.id }
+  }
+
+  /** The stretches of a session, and how far from these moments they begin and end. */
+  async function stretchesOf(sessionId: string, began: Date, ended: Date | null = null) {
+    const { rows } = await admin.query(
+      `select t.started_at = $2::timestamptz as "beganThen",
+              t.ended_at is not distinct from $3::timestamptz as "endedThen",
+              (select a.reason from audit_entries a
+                where a.table_name = 'tenant_sessions' and a.record_id = t.id
+                  and a.field = 'ended_at') as reason
+         from tenant_sessions t where t.session_id = $1`,
+      [sessionId, began.toISOString(), ended?.toISOString() ?? null],
+    )
+
+    return rows as unknown[]
+  }
+
+  async function openingsLeft(sessionId: string): Promise<number> {
+    const { rowCount } = await admin.query('select 1 from auth_verifications where id = $1', [
+      `stretch-to-open:${sessionId}`,
+    ])
+
+    return rowCount ?? 0
+  }
+
+  it('opens the stretch with the pass where the log was busy for too long, with the time of then (#1424)', async () => {
+    const template = await atWork(member.email)
+    const carried = await carriedOver(template.id, userIds.get(member.email) ?? '')
+    const complained = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    const noted = await noteOpening(instance.database, carried, true)
+
+    try {
+      await whileHeld(admin, 'insert', 'tenant_sessions', async () => {
+        const opening = openNoted(instance.database, noted)
+
+        await waitingForALock(admin, 1)
+        // As a statement that waited as long as it may.
+        await admin.query(
+          `select pg_cancel_backend(pid) from pg_stat_activity
+            where datname = current_database() and wait_event_type = 'Lock'`,
+        )
+        await opening
+      })
+      expect(complained).toHaveBeenCalledOnce()
+    } finally {
+      complained.mockRestore()
+    }
+
+    const began = noted?.at ?? new Date(0)
+
+    expect(await stretchesOf(carried.id, began)).toEqual([])
+    expect(await openingsLeft(carried.id)).toBe(1)
+
+    await sweepSignIns(instance.database)
+    await sweepSignIns(instance.database)
+
+    expect(await stretchesOf(carried.id, began)).toEqual([
+      { beganThen: true, endedThen: true, reason: null },
+    ])
+    expect(await openingsLeft(carried.id)).toBe(0)
+  })
+
+  it.each([
+    ['went elsewhere', 'session.switch'],
+    ['ended', 'session.end'],
+  ])(
+    'ends the stretch the pass opens when the session %s, long ago as that is (#1424)',
+    async (what, reason) => {
+      const template = await atWork(member.email)
+      const userId = userIds.get(member.email) ?? ''
+      const carried = await carriedOver(template.id, userId, south.id)
+      const noted = await noteOpening(instance.database, carried, true)
+      const began = new Date(Date.now() - 50 * 60 * 1000)
+      const left = new Date(Date.now() - 30 * 60 * 1000)
+
+      if (what === 'ended') {
+        await admin.query('delete from auth_sessions where id = $1', [carried.id])
+      }
+
+      await admin.query('update auth_verifications set created_at = $2 where id = $1', [
+        noted?.key,
+        began.toISOString(),
+      ])
+      await instance.database.forInstance((tx) =>
+        noteClosing(tx, {
+          sessions: [{ id: carried.id, userId, tenantId: north.id }],
+          at: left.toISOString(),
+          reason,
+          actor: userId,
+          ...(what === 'ended' ? {} : { startedBefore: left.toISOString() }),
+        }),
+      )
+
+      const closingsLeft = async () => {
+        const { rowCount } = await admin.query(
+          `select 1 from auth_verifications
+            where id like 'stretches-to-close:%' and value like $1`,
+          [`%${carried.id}%`],
+        )
+
+        return rowCount
+      }
+
+      // The note of the end waits for the opening, however old it is.
+      await finishClosings(instance.database)
+      expect(await closingsLeft()).toBe(1)
+
+      await sweepSignIns(instance.database)
+
+      expect(await stretchesOf(carried.id, began, left)).toEqual([
+        { beganThen: true, endedThen: true, reason },
+      ])
+      expect(await closingsLeft()).toBe(0)
+      expect(await openingsLeft(carried.id)).toBe(0)
+    },
+  )
+
+  it('opens no stretch behind a block that has the log first (#1424)', async () => {
+    const email = 'sperre-zuerst@example.de'
+    const { userId } = await addStaffMember(instance.authentication, instance.database, {
+      email,
+      name: 'Sven Sperre',
+      password,
+      tenantId: north.id,
+      roles: ['member'],
+    })
+    const working = await atWork(email)
+    const carried = await carriedOver(working.id, userId)
+    const blocking = await admin.connect()
+    let blocked: Promise<unknown>
+    let carrying: Promise<void>
+
+    try {
+      await blocking.query('begin')
+      await blocking.query('select 1 from audit_chains where tenant_id = $1 for update', [north.id])
+
+      blocked = setBlocked(
+        probeAccess,
+        instance.database,
+        { tenantId: north.id, userId },
+        userId,
+        true,
+      )
+      await waitingForALock(admin, 1)
+      carrying = carryStretch(instance.database, carried, true, new Date())
+      await waitingForALock(admin, 2)
+    } finally {
+      await blocking.query('rollback')
+      blocking.release()
+    }
+
+    await Promise.all([blocked, carrying])
+
+    expect(await stretchesOf(carried.id, new Date())).toEqual([])
   })
 
   it('leaves the stretch open that a session came back to the tenant for meanwhile (#1424)', async () => {
@@ -2043,7 +2213,7 @@ describe('a session that ran out', () => {
     try {
       const carried = { id: copy, userId, activeTenantId: north.id }
 
-      await carryStretch(instance.database, carried, true)
+      await carryStretch(instance.database, carried, true, new Date())
     } finally {
       returning.mockRestore()
     }
@@ -2111,6 +2281,7 @@ describe('a session that ran out', () => {
       instance.database,
       { id: copy, userId, activeTenantId: north.id } as { id: string; userId: string },
       true,
+      new Date(),
     )
 
     const { rows } = await admin.query(

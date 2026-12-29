@@ -16,6 +16,14 @@ export interface Note<Value> {
   readonly at: Date
 }
 
+/** What time it is by the clock of the database, for a note of what just happened. */
+export async function databaseClock(tx: TenantTransaction): Promise<Date> {
+  const { rows } = await tx.execute<{ now: Date | string }>(sql`select clock_timestamp() as now`)
+  const now = rows[0]?.now
+
+  return now === undefined ? new Date() : new Date(now)
+}
+
 /** Leaves a note with what else waits on the instance, in the transaction of the change. */
 export async function leaveNote(
   tx: TenantTransaction,

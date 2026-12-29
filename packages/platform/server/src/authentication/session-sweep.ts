@@ -26,6 +26,7 @@ import { holdAccount } from './hold-account.js'
 import { takeNotesAway } from './notes.js'
 import { finishRemovals } from './passkeys.js'
 import { beforeItsEnd, pastItsEnd } from './last-day.js'
+import { finishOpenings } from './openings.js'
 import { finishTelling } from './told-tenants.js'
 import { type RepeatingJob, startRepeating } from '../start/repeat.js'
 
@@ -233,6 +234,15 @@ export function firstOf(removed: readonly { readonly at: Date | string }[]): Dat
   )
 }
 
+/** What a session is written with that opens its stretch of work by itself. */
+export interface CarriedSession {
+  readonly id: string
+  readonly userId: string
+  readonly activeTenantId?: string | null | undefined
+  readonly deviceId?: string | null | undefined
+  readonly signInMethod?: string | null | undefined
+}
+
 /**
  * A session better-auth writes in the place of another, when the app is set
  * up or the second factor changes, takes over the tenant the old one had
@@ -255,18 +265,17 @@ export function firstOf(removed: readonly { readonly at: Date | string }[]): Dat
  * so the session may have moved on by the time the log is free: a stretch
  * written after it left for another tenant closes here too, and one of a
  * session that has chosen this tenant itself meanwhile is left out, since that
- * choice opened its own.
+ * choice opened its own. Where even the log came free too late, the hourly pass
+ * is what gets here (`finishOpenings`): the stretch then begins at `at`, when
+ * the session did, and ends when what ended it says it did.
  */
 export async function carryStretch(
   database: Database,
-  session: { readonly id: string; readonly userId: string },
+  session: CarriedSession,
   appSetUp: boolean,
+  at: Date,
 ): Promise<void> {
-  const { activeTenantId, deviceId, signInMethod } = session as {
-    activeTenantId?: string | null
-    deviceId?: string | null
-    signInMethod?: string | null
-  }
+  const { activeTenantId, deviceId, signInMethod } = session
 
   if (!activeTenantId) {
     return
@@ -323,6 +332,7 @@ export async function carryStretch(
           signInMethod: signInMethods.includes(signInMethod as SignInMethod)
             ? (signInMethod as SignInMethod)
             : 'password',
+          startedAt: at,
         })
         .returning({ id: tenantSessions.id })
 
@@ -345,13 +355,13 @@ export async function carryStretch(
     return
   }
 
-  if (!alive && (await closeAsNoted(database, session.id, tenantId))) {
+  if (await closeAsNoted(database, session.id, tenantId, at)) {
     return
   }
 
   await endStretchesOf(database, [{ id: session.id, userId: session.userId, tenantId }], {
-    // The person moved the session on; who ended one that is gone
-    // without a note is not known.
+    // Without a note: the person moved the session on; who ended one that is
+    // gone is not known.
     ...(alive ? { reason: 'session.switch', actor: session.userId } : { reason: 'session.revoke' }),
     // Not one the session opened itself since, back in this tenant.
     stretch: opened.id,
@@ -1242,7 +1252,8 @@ async function closeOrphans(
  * One pass of the job below: the sessions, and with them the passkeys whose end
  * did not reach the log of a tenant (opengewerk#1377), and the changes of an
  * account a tenant has not heard of yet (opengewerk#1424). After those the
- * stretches with a note of when they ended and why; the sweep of the sessions
+ * stretches still to be opened, which a note of their end waits for, and the ones
+ * with such a note, of when they ended and why; the sweep of the sessions
  * leaves those it could not close to that note (`notLeftToANote`). Of the
  * passkeys first those with a note of who deleted them, then those a tenant
  * still has on record although they are gone, under the reason of a passkey
@@ -1251,6 +1262,7 @@ async function closeOrphans(
 export async function sweepSignIns(database: Database): Promise<void> {
   await eachInTurn([
     () => finishTelling(database),
+    () => finishOpenings(database),
     () => finishClosings(database),
     () => sweepExpiredSessions(database),
     () => finishRemovals(database),
