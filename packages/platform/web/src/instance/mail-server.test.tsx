@@ -288,19 +288,25 @@ describe('the mail server of the instance among its settings', () => {
     expect(sent('PUT', '/instance/mail-server')).toEqual([])
   })
 
-  it('keeps what is typed while somebody else sets another field, and shows theirs (opengewerk#1460)', async () => {
+  it('puts no password typed for one server beside another that somebody else sets (opengewerk#1460)', async () => {
     server.answer('GET', '/instance/mail-server', { sends: true, server: kept })
 
     const user = await settings()
     const password = async () => within(await form()).getByLabelText<HTMLInputElement>(/^Passwort/)
 
     await user.type(await password(), 'geheim')
-    server.answer('GET', '/instance/mail-server', { sends: true, server: { ...kept, port: 2525 } })
+    server.answer('GET', '/instance/mail-server', {
+      sends: true,
+      server: { ...kept, host: 'smtp.fremd.example', port: 2525 },
+    })
     act(() => {
       window.dispatchEvent(new Event('visibilitychange'))
     })
-    expect(await screen.findByDisplayValue('2525')).toBeTruthy()
+    expect(await screen.findByText(/inzwischen geändert/)).toBeTruthy()
     expect((await password()).value).toBe('geheim')
+    expect(screen.getByDisplayValue(kept.host)).toBeTruthy()
+    expect(screen.queryByDisplayValue('smtp.fremd.example')).toBeNull()
+    expect(screen.queryByDisplayValue('2525')).toBeNull()
   })
 
   it('does not leave the word of a check beside a server somebody else has set since', async () => {

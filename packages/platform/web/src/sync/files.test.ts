@@ -2228,6 +2228,9 @@ describe('a file made on the device', () => {
         await client.synchronise({ files })
       }
 
+      // Nor on the network coming back, which the browser says by itself.
+      globalThis.dispatchEvent(new Event('online'))
+      await client.synchronise({ files: 'new' })
       expect(tried).toHaveLength(1)
       expect(client.status()).toMatchObject({
         trouble: 'Der Inhalt passt nicht zu seiner Prüfsumme.',

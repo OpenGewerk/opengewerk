@@ -96,8 +96,9 @@ export function followChanges(
   /** From when on an exchange whose trouble passes by itself is tried again, and how long after the next one. */
   let triesFrom = 0
   let triesAfter = asksAgainAfter
-  /** The last exchange brought nothing in, over a trouble that passes. */
+  /** The last exchange brought nothing in, over a trouble that passes; and what was in by then. */
   let stuck = false
+  let stuckAt: Date | null = null
   /** One mark after the other, whichever way it came. */
   let taking: Promise<unknown> = Promise.resolve()
 
@@ -140,6 +141,10 @@ export function followChanges(
       before.lastSyncedAt === null || Date.now() - before.lastSyncedAt.getTime() >= asksAgainAfter
 
     // Over, whichever exchange got through: the next trouble starts anew.
+    if (before.lastSyncedAt !== stuckAt) {
+      stuck = false
+    }
+
     if (!before.passes) {
       triesFrom = 0
       triesAfter = asksAgainAfter
@@ -171,15 +176,17 @@ export function followChanges(
 
     // The mark is from before the exchange, so that what changes while it runs
     // makes another. One that brought nothing in is tried again at the next word;
-    // a page of an older build never gets further, and only a reload helps it.
+    // a page of an older build, or somebody without the right any more, never gets
+    // further, and their lists are read anew all the same.
     const after = client.status()
-    const through = after.lastSyncedAt !== before.lastSyncedAt || after.troubleKind === 'outdated'
+    const through = after.lastSyncedAt !== before.lastSyncedAt || !after.passes
 
     if (changed && through) {
       seen = mark
     }
 
     stuck = after.passes && !through && (stuck || changed || due)
+    stuckAt = after.lastSyncedAt
 
     await readAnew(changed && through)
   }

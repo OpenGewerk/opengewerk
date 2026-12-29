@@ -773,7 +773,8 @@ export class SyncClient {
   private watchTheNetwork(): void {
     const online = () => {
       this.publish({ online: true })
-      void this.synchronise()
+      // Said by the browser and by nobody at the page.
+      void this.synchronise({ files: 'again' })
     }
     const offline = () => {
       // The state itself is worked out from the outbox and nowhere else. The
@@ -1670,7 +1671,10 @@ export class SyncClient {
         exchanging: false,
         ...((error instanceof RequestRefused && !silent) ||
         error instanceof AnsweredForAnotherAccount
-          ? { ...troubled('exchange_refused', error.message), passes: unreachable(error) }
+          ? {
+              ...troubled('exchange_refused', error.message),
+              passes: error instanceof RequestRefused && !isRefusedForGood(error),
+            }
           : troubled('unreachable', 'Keine Verbindung. Die Änderungen bleiben auf dem Gerät.')),
       })
 

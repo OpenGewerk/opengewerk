@@ -30,7 +30,7 @@ describe('a page nobody is at', () => {
     expect(says()).toBe('1')
   })
 
-  it.each(['pointerdown', 'keydown', 'wheel', 'touchstart'])(
+  it.each(['pointerdown', 'keydown', 'click', 'wheel', 'touchstart'])(
     'is attended again after a %s, also where a screen keeps the event to itself',
     (name) => {
       const inner = document.createElement('button')

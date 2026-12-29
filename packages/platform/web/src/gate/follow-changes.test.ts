@@ -65,6 +65,13 @@ function standIn() {
             troubleKind: null,
             passes: false,
           }
+        } else {
+          status = {
+            ...status,
+            trouble: 'Keine Verbindung.',
+            troubleKind: 'unreachable',
+            passes: true,
+          }
         }
 
         return Promise.resolve()
@@ -346,6 +353,32 @@ describe('a page that stands open', () => {
     expect(server.files).toEqual(['new', 'again', 'new', 'again', 'new', 'new', 'new', 'again'])
   })
 
+  it('reads the lists anew for somebody who may not exchange any more, and does not ask again and again', async () => {
+    const { client, server, says } = standIn()
+    const list = shown('list')
+
+    vi.spyOn(client, 'synchronise').mockImplementation(() => {
+      server.synchronised += 1
+      says({ trouble: 'Dafür fehlt das Recht.', troubleKind: 'exchange_refused', passes: false })
+
+      return Promise.resolve()
+    })
+    stop = followChanges(client, queries)
+    await pause()
+
+    const read = list.mock.calls.length
+
+    server.mark = '2.1'
+    await pause()
+    expect(list).toHaveBeenCalledTimes(read + 1)
+
+    const asked = server.synchronised
+
+    await pause()
+    await pause()
+    expect(server.synchronised).toBe(asked)
+  })
+
   it('waits longer and longer for a server that answers the question and takes no exchange', async () => {
     const { client, server, says } = standIn()
 
@@ -370,6 +403,16 @@ describe('a page that stands open', () => {
     server.mark = '9.1'
     await pause()
     expect(server.synchronised).toBe(5)
+
+    // As well where the server did not take a file in it.
+    says({ lastSyncedAt: new Date(), troubleKind: 'exchange_refused', passes: true })
+    server.mark = '10.1'
+    await pause()
+    expect(server.synchronised).toBe(6)
+    says({ lastSyncedAt: new Date() })
+    server.mark = '11.1'
+    await pause()
+    expect(server.synchronised).toBe(7)
   })
 
   it('does not ask who is signed in for every change: the server counts that by the address', async () => {

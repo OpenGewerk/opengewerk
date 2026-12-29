@@ -1,0 +1,72 @@
+import { defaultSmtpPorts, type SmtpSecurity } from '@opengewerk/platform-domain'
+import { useState } from 'react'
+
+import { SettingsText } from './settings.js'
+
+/** What both views of a stored mail server say of its connection. */
+interface StoredConnection {
+  readonly host: string
+  readonly port: number
+  readonly security: SmtpSecurity
+  readonly username: string | null
+  readonly fromAddress: string
+}
+
+/** The connection to a mail server as a form holds it: text as typed. */
+export interface MailConnection {
+  readonly host: string
+  readonly security: SmtpSecurity
+  readonly port: string
+  readonly username: string
+  readonly password: string
+  readonly fromAddress: string
+}
+
+/**
+ * The connection as it is stored. The password never comes back, so its field
+ * begins empty.
+ *
+ * To a form it is one field of its draft and not six: a password typed for one
+ * server beside the address of another, which somebody else has set meanwhile,
+ * would be sent there with the next check (opengewerk#1460).
+ */
+export function connectionOf(stored: StoredConnection | null): MailConnection {
+  return {
+    host: stored?.host ?? '',
+    security: stored?.security ?? 'starttls',
+    port: stored && stored.port !== defaultSmtpPorts[stored.security] ? String(stored.port) : '',
+    username: stored?.username ?? '',
+    password: '',
+    fromAddress: stored?.fromAddress ?? '',
+  }
+}
+
+/**
+ * Says that somebody else has set another server since this one was typed in
+ * here. What was typed stays as a whole, and saving it takes theirs away.
+ */
+export function SetMeanwhile({
+  typed,
+  stands,
+}: {
+  readonly typed: MailConnection
+  readonly stands: MailConnection
+}) {
+  const now = JSON.stringify(stands)
+  const untouched = JSON.stringify(typed) === now
+  /** What stood there when nothing was typed yet. */
+  const [before, setBefore] = useState(now)
+
+  if (untouched && before !== now) {
+    setBefore(now)
+  }
+
+  return untouched || before === now ? null : (
+    <div role="status">
+      <SettingsText muted>
+        Jemand anderes hat den Mailserver inzwischen geändert. Hier stehen noch die eigenen Angaben,
+        und Speichern ersetzt damit den neuen Stand.
+      </SettingsText>
+    </div>
+  )
+}

@@ -15,6 +15,7 @@ import { Confirm } from '../components/confirm.js'
 import { Field, SelectField } from '../components/field.js'
 import { Panel } from '../components/panel.js'
 import { date } from '../format.js'
+import { connectionOf, type MailConnection, SetMeanwhile } from '../office/mail-connection.js'
 import { FromBefore, missing, UntilRead } from '../office/from-before.js'
 import { Reconfirmation } from '../office/passkeys.js'
 import { SettingsText } from '../office/settings.js'
@@ -222,18 +223,15 @@ function MailServerForm({
   readonly onSettled: (own: boolean) => void
 }) {
   const queries = useQueryClient()
+  const stands = connectionOf(stored)
   const [draft, setDraft, , , lost] = useFollowingDraft({
-    host: stored?.host ?? '',
-    security: stored?.security ?? ('starttls' as SmtpSecurity),
-    port: stored && stored.port !== defaultSmtpPorts[stored.security] ? String(stored.port) : '',
-    username: stored?.username ?? '',
-    fromAddress: stored?.fromAddress ?? '',
+    connection: stands,
   })
-  const { host, security, port, username, fromAddress } = draft
-  const change = (fields: Partial<typeof draft>) => {
-    setDraft((before) => ({ ...before, ...fields }))
+  const { connection } = draft
+  const { host, security, port, username, password, fromAddress } = connection
+  const change = (fields: Partial<MailConnection>) => {
+    setDraft((before) => ({ ...before, connection: { ...before.connection, ...fields } }))
   }
-  const [password, setPassword] = useState('')
   const [asking, setAsking] = useState(false)
 
   function input(): InstanceMailServerInput {
@@ -263,7 +261,7 @@ function MailServerForm({
     mutationFn: () => saveInstanceMailServer(input()),
     onSuccess: (saved) => {
       onSaid(saidOfSaving(saved), 'change')
-      setPassword('')
+      change({ password: '' })
 
       return refresh(saved.server)
     },
@@ -310,6 +308,7 @@ function MailServerForm({
           onConfirming('save')
         }}
       >
+        <SetMeanwhile typed={connection} stands={stands} />
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1.3fr)_minmax(0,0.8fr)]">
           <div className="min-w-0 sm:col-span-2 lg:col-span-1">
             <Field
@@ -371,7 +370,7 @@ function MailServerForm({
             autoComplete="new-password"
             value={password}
             onChange={(event) => {
-              setPassword(event.target.value)
+              change({ password: event.target.value })
             }}
             {...(stored?.password === 'unreadable'
               ? {

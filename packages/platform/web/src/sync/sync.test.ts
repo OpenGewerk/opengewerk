@@ -3106,6 +3106,22 @@ describe('an exchange with the server', () => {
       },
     )
 
+    it.each([
+      [429, true],
+      [500, true],
+      [403, false],
+      [409, false],
+    ])('may be tried again by itself after a %i: %s (opengewerk#1460)', async (status, passes) => {
+      const client = await start(transport)
+
+      transport.refuse = new RequestRefused(status, 'Das geht nicht.', {
+        message: 'Das geht nicht.',
+      })
+      await client.synchronise()
+
+      expect(client.status().passes).toBe(passes)
+    })
+
     it('keeps the own sentence of a server that cannot just now, and that this passes', async () => {
       const client = await start(transport)
       const message = 'Das dauerte zu lange. Geändert ist nichts, bitte noch einmal versuchen.'

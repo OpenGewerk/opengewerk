@@ -24,6 +24,7 @@ import { readAnew } from '../session/read-anew.js'
 import { type SaidOf, useSaidOf, useStill } from '../session/said-of.js'
 import { RequestRefused } from '../sync/transport.js'
 import { AsRead } from './from-before.js'
+import { connectionOf, type MailConnection, SetMeanwhile } from './mail-connection.js'
 import { Saved, SettingsText } from './settings.js'
 
 const mailServerKey = ['mail-server'] as const
@@ -229,19 +230,16 @@ function MailServerForm({
 }) {
   const queries = useQueryClient()
 
+  const stands = connectionOf(stored)
   const [draft, setDraft, , , lost] = useFollowingDraft({
-    host: stored?.host ?? '',
-    security: stored?.security ?? ('starttls' as SmtpSecurity),
-    port: stored && stored.port !== defaultSmtpPorts[stored.security] ? String(stored.port) : '',
-    username: stored?.username ?? '',
-    fromAddress: stored?.fromAddress ?? '',
+    connection: stands,
     signature: stored?.signature ?? '',
   })
-  const { host, security, port, username, fromAddress, signature } = draft
-  const change = (fields: Partial<typeof draft>) => {
-    setDraft((before) => ({ ...before, ...fields }))
+  const { connection, signature } = draft
+  const { host, security, port, username, password, fromAddress } = connection
+  const change = (fields: Partial<MailConnection>) => {
+    setDraft((before) => ({ ...before, connection: { ...before.connection, ...fields } }))
   }
-  const [password, setPassword] = useState('')
 
   const template = signature.trim() === '' ? null : signature
   const signatureProblem = words.signature.problem(signature)
@@ -331,6 +329,7 @@ function MailServerForm({
       }}
     >
       <fieldset disabled={!mayWrite} className="flex min-w-0 flex-col gap-3">
+        <SetMeanwhile typed={connection} stands={stands} />
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1.3fr)_minmax(0,0.8fr)]">
           <div className="min-w-0 sm:col-span-2 lg:col-span-1">
             <Field
@@ -395,7 +394,7 @@ function MailServerForm({
             value={password}
             disabled={username.trim() === '' || working}
             onChange={(event) => {
-              setPassword(event.target.value)
+              change({ password: event.target.value })
             }}
             problem={
               stored?.password === 'unreadable'
@@ -435,7 +434,9 @@ function MailServerForm({
             value={signature}
             placeholder={words.signature.placeholder}
             onChange={(event) => {
-              change({ signature: event.target.value })
+              const typed = event.target.value
+
+              setDraft((before) => ({ ...before, signature: typed }))
             }}
             problem={signatureProblem}
             hint={words.signature.hint}

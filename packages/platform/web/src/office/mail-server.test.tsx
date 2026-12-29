@@ -259,7 +259,26 @@ describe('the mail server of a tenant, for whoever may see it', () => {
     ).toBe(true)
   })
 
-  it('keeps what is typed while somebody else sets another field, and shows theirs (opengewerk#1460)', async () => {
+  it('follows another server as a whole beside a signature typed here (opengewerk#1460)', async () => {
+    serverSays('GET', '/settings/mail/server', { server: kept })
+    render(inQueries(<MailServerSection mayWrite words={words} />))
+
+    const user = userEvent.setup()
+
+    await theForm()
+    await user.type(within(document.body).getByLabelText('Signatur'), 'Bis bald')
+    serverSays('GET', '/settings/mail/server', { server: { ...kept, port: 2525 } })
+    act(() => {
+      window.dispatchEvent(new Event('visibilitychange'))
+    })
+    expect(await screen.findByDisplayValue('2525')).toBeTruthy()
+    expect(within(document.body).getByLabelText<HTMLTextAreaElement>('Signatur').value).toContain(
+      'Bis bald',
+    )
+    expect(screen.queryByText(/inzwischen geändert/)).toBeNull()
+  })
+
+  it('puts no password typed for one server beside another that somebody else sets (opengewerk#1460)', async () => {
     serverSays('GET', '/settings/mail/server', { server: kept })
     render(inQueries(<MailServerSection mayWrite words={words} />))
 
@@ -268,12 +287,17 @@ describe('the mail server of a tenant, for whoever may see it', () => {
 
     await theForm()
     await user.type(password(), 'geheim')
-    serverSays('GET', '/settings/mail/server', { server: { ...kept, port: 2525 } })
+    serverSays('GET', '/settings/mail/server', {
+      server: { ...kept, host: 'smtp.fremd.example', port: 2525 },
+    })
     act(() => {
       window.dispatchEvent(new Event('visibilitychange'))
     })
-    expect(await screen.findByDisplayValue('2525')).toBeTruthy()
+    expect(await screen.findByText(/inzwischen geändert/)).toBeTruthy()
     expect(password().value).toBe('geheim')
+    expect(screen.getByDisplayValue(kept.host)).toBeTruthy()
+    expect(screen.queryByDisplayValue('smtp.fremd.example')).toBeNull()
+    expect(screen.queryByDisplayValue('2525')).toBeNull()
   })
 
   it('does not leave the word of a check beside a server somebody else has set since', async () => {
