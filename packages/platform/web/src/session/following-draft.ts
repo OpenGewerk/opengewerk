@@ -44,8 +44,13 @@ interface Followed<Draft> {
    * to be told from untouched, and typed all the same.
    */
   readonly back: readonly (keyof Draft)[]
-  /** Typed in, and nothing of it read since that says the same. */
-  readonly typed: readonly (keyof Draft)[]
+  /**
+   * Typed in, and nothing of it read since that says the same; with how often the
+   * record had been read by then, which tells it from the same field typed in anew.
+   */
+  readonly typed: ReadonlyMap<keyof Draft, number>
+  /** How often something else was read. */
+  readonly reads: number
 }
 
 /**
@@ -100,9 +105,10 @@ export function useFollowingDraft<Draft extends object>(
     answered: false,
     waited: false,
     back: [],
-    typed: [],
+    typed: new Map<keyof Draft, number>(),
+    reads: 0,
   }))
-  const { draft, base, own, sent, answered, waited, back } = state
+  const { draft, base, own, sent, answered, waited, back, typed } = state
   const moved = text(state.read) !== text(stands)
   const untouched = (field: keyof Draft) => text(draft[field]) === text(base[field])
   // Once a save is answered, what stood there before it is known: a field that says
@@ -133,7 +139,10 @@ export function useFollowingDraft<Draft extends object>(
       // Where this still says what stood there, the next one may not: the save may
       // have come through all the same.
       back: setBack.filter(same),
-      typed: state.typed.filter((field) => same(field) || text(now[field]) !== text(stands[field])),
+      typed: new Map(
+        [...typed].filter(([field]) => same(field) || text(now[field]) !== text(stands[field])),
+      ),
+      reads: state.reads + 1,
     })
   } else if (sent !== null || answered) {
     setState({ ...state, sent: null, answered: false, back: setBack })
@@ -148,7 +157,14 @@ export function useFollowingDraft<Draft extends object>(
           (field) => text(current.draft[field]) !== text(now[field]),
         )
 
-        return { ...current, draft: now, typed: [...new Set([...current.typed, ...changed])] }
+        return {
+          ...current,
+          draft: now,
+          typed: new Map([
+            ...changed.map((field) => [field, current.reads] as const),
+            ...current.typed,
+          ]),
+        }
       })
     },
     (sentDraft, saved) => {
@@ -181,8 +197,14 @@ export function useFollowingDraft<Draft extends object>(
       }
 
       setState((current) => {
-        // Not what was read as sent since then: that is known to have come through.
-        const unsure = current.typed.filter((field) => text(sentDraft[field]) !== text(base[field]))
+        // Not what was read as sent since then: that is known to have come through,
+        // also where the field was typed in again after it.
+        const unsure = [...current.typed]
+          .filter(
+            ([field, since]) =>
+              typed.get(field) === since && text(sentDraft[field]) !== text(base[field]),
+          )
+          .map(([field]) => field)
 
         return { ...current, back: [...new Set([...current.back, ...unsure])] }
       })
