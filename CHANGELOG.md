@@ -418,6 +418,9 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Geändert
 
+- Das Fundament legt die Identität einer Anfrage unter neutralen Namen ab, `platformIdentity` und `platformUser`, und die
+  Anwendung übernimmt sie von dort (#1426). Warum: Beide trugen den Produktnamen, und das Fundament soll keine Anwendung
+  kennen. Am Verhalten ändert sich nichts.
 - Die Tests laufen in der CI in sieben Teilen nebeneinander, jeder mit eigener Datenbank, und „Breiten und Auflösungen“
   misst hell und dunkel in zwei Jobs (#1454). Warum: Ein Durchlauf dauerte bis zu 45 Minuten, und 43 davon liefen zwei
   Testreihen nacheinander, weil sie sich eine Datenbank teilten. Welche Datei in welchen Teil kommt, richtet sich nach
