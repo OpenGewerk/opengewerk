@@ -7,6 +7,7 @@ import { Lock } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { holdAnswer } from '../hold-answer.js'
 import { aTenant, inFrame, signedIn, standInServer } from '../in-frame.js'
 import type { StandIn } from '../in-frame.js'
 import { InstanceFrame } from './frame.js'
@@ -218,6 +219,37 @@ describe('the measures of the instance', () => {
     await waitFor(() => {
       expect(disks.checked).toBe(true)
     })
+  })
+
+  it('stay as saved where a reading from before comes late (opengewerk#1417)', async () => {
+    server.answer('GET', '/instance/measures', kept)
+    server.answer('PUT', '/instance/measures', {
+      ...kept,
+      measures: { ...kept.measures, encryptionDisks: true },
+    })
+
+    const { queries } = await area()
+    const user = userEvent.setup()
+    const disks = await screen.findByRole<HTMLInputElement>('checkbox', {
+      name: 'die Datenträger des Servers sind verschlüsselt',
+    })
+    const release = holdAnswer('GET', '/instance/measures')
+    const reads = () => server.heard.filter((call) => call.path === '/instance/measures').length
+
+    void queries.invalidateQueries({ queryKey: ['instance-measures'] })
+    await waitFor(() => {
+      expect(reads()).toBe(2)
+    })
+    await user.click(disks)
+    await user.click(save())
+    expect(await screen.findByText('Gespeichert.')).toBeTruthy()
+    release()
+    // What is read is drawn a moment later.
+    await new Promise((resolve) => {
+      setTimeout(resolve, 20)
+    })
+    expect(disks.checked).toBe(true)
+    expect(screen.queryByText('Gespeichert.')).not.toBeNull()
   })
 
   it('keep what is set back after a lost answer (opengewerk#1417)', async () => {

@@ -671,6 +671,33 @@ describe('the settings of the instance', () => {
     expect(hosts.value).toBe(typed)
   })
 
+  it('stay as saved where a reading from before comes late (opengewerk#1417)', async () => {
+    server.answer('GET', '/instance/settings', settings)
+    server.answer('PUT', '/instance/settings', { ...settings, backupTime: '03:15' })
+
+    const { queries } = await area('/instanz/einstellungen')
+    const user = userEvent.setup()
+    const time = await screen.findByLabelText<HTMLInputElement>('Uhrzeit')
+    const form = within(time.closest('form') as HTMLFormElement)
+    const release = holdAnswer('GET', '/instance/settings')
+
+    void queries.invalidateQueries({ queryKey: ['instance-settings'] })
+    await waitFor(() => {
+      expect(sent('GET', '/instance/settings')).toHaveLength(2)
+    })
+    await user.clear(time)
+    await user.type(time, '03:15')
+    await user.click(form.getByRole('button', { name: 'Speichern' }))
+    expect(await form.findByText('Gespeichert.')).toBeTruthy()
+    release()
+    // What is read is drawn a moment later.
+    await new Promise((resolve) => {
+      setTimeout(resolve, 20)
+    })
+    expect(time.value).toBe('03:15')
+    expect(form.queryByText('Gespeichert.')).not.toBeNull()
+  })
+
   it('leave what another form has saved, where an answer comes late (opengewerk#1417)', async () => {
     const gigabytes = 1_000_000_000
 

@@ -44,6 +44,8 @@ interface Followed<Draft> {
    * to be told from untouched, and typed all the same.
    */
   readonly back: readonly (keyof Draft)[]
+  /** Typed in, and nothing of it read since that says the same. */
+  readonly typed: readonly (keyof Draft)[]
 }
 
 /**
@@ -98,6 +100,7 @@ export function useFollowingDraft<Draft extends object>(
     answered: false,
     waited: false,
     back: [],
+    typed: [],
   }))
   const { draft, base, own, sent, answered, waited, back } = state
   const moved = text(state.read) !== text(stands)
@@ -116,8 +119,11 @@ export function useFollowingDraft<Draft extends object>(
       setState({ ...state, sent: sent ?? draft, waited: waited || moved })
     }
   } else if (moved || waited) {
+    const now = followed(draft, stands, (field) => untouched(field) && !setBack.includes(field))
+    const same = (field: keyof Draft) => text(base[field]) === text(stands[field])
+
     setState({
-      draft: followed(draft, stands, (field) => untouched(field) && !setBack.includes(field)),
+      draft: now,
       read: stands,
       base: stands,
       own: own && text(base) === text(stands),
@@ -126,7 +132,8 @@ export function useFollowingDraft<Draft extends object>(
       waited: false,
       // Where this still says what stood there, the next one may not: the save may
       // have come through all the same.
-      back: setBack.filter((field) => text(base[field]) === text(stands[field])),
+      back: setBack.filter(same),
+      typed: state.typed.filter((field) => same(field) || text(now[field]) !== text(stands[field])),
     })
   } else if (sent !== null || answered) {
     setState({ ...state, sent: null, answered: false, back: setBack })
@@ -135,10 +142,14 @@ export function useFollowingDraft<Draft extends object>(
   return [
     draft,
     (next) => {
-      setState((current) => ({
-        ...current,
-        draft: typeof next === 'function' ? next(current.draft) : next,
-      }))
+      setState((current) => {
+        const now = typeof next === 'function' ? next(current.draft) : next
+        const changed = (Object.keys({ ...current.draft, ...now }) as (keyof Draft)[]).filter(
+          (field) => text(current.draft[field]) !== text(now[field]),
+        )
+
+        return { ...current, draft: now, typed: [...new Set([...current.typed, ...changed])] }
+      })
     },
     (sentDraft, saved) => {
       setState((current) => ({
@@ -170,12 +181,8 @@ export function useFollowingDraft<Draft extends object>(
       }
 
       setState((current) => {
-        const unsure = (Object.keys({ ...base, ...sentDraft }) as (keyof Draft)[]).filter(
-          (field) =>
-            text(sentDraft[field]) !== text(base[field]) &&
-            // Something else was read of it since then, and gone through.
-            text(current.base[field]) === text(base[field]),
-        )
+        // Not what was read as sent since then: that is known to have come through.
+        const unsure = current.typed.filter((field) => text(sentDraft[field]) !== text(base[field]))
 
         return { ...current, back: [...new Set([...current.back, ...unsure])] }
       })

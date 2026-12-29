@@ -82,7 +82,9 @@ function useSave() {
 
   return useMutation({
     mutationFn: saveInstanceSettings,
-    onSuccess: (saved, sent) => {
+    onSuccess: async (saved, sent) => {
+      // A reading from before the save would put the old values back.
+      await queries.cancelQueries({ queryKey: ['instance-settings'] })
       queries.setQueryData<InstanceSettingsView>(['instance-settings'], (stood) =>
         stood === undefined
           ? saved

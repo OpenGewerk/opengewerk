@@ -54,7 +54,9 @@ function SigningBody({ certificate }: { readonly certificate: InstanceCertificat
   const [asking, setAsking] = useState(false)
   const renew = useMutation({
     mutationFn: renewInstanceSigning,
-    onSuccess: (saved: InstanceSigningState) => {
+    onSuccess: async (saved: InstanceSigningState) => {
+      // A reading from before that would put the old key back.
+      await queries.cancelQueries({ queryKey: ['instance-signing'] })
       queries.setQueryData(['instance-signing'], saved)
     },
   })

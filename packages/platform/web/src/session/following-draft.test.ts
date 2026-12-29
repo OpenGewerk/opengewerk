@@ -394,18 +394,60 @@ describe('a draft over a record that is read again', () => {
       expect(form.draft().name).toBe('Nord')
     })
 
-    it('follows what was read since, also where the answer is given up only then', () => {
+    it.each(['West', 'Nord'])(
+      'follows what was read since, also where the answer is given up only then: %s',
+      (since) => {
+        const form = opened(before)
+
+        form.type({ name: 'Süd' })
+
+        const lost = form.fails()
+
+        form.readAgain({ name: 'Süd', sponsor: 'Bund' })
+        form.readAgain({ name: since, sponsor: 'Bund' })
+        lost(gone)
+        form.readAgain({ name: 'Ost', sponsor: 'Bund' })
+        expect(form.draft().name).toBe('Ost')
+      },
+    )
+
+    it('keeps what a colleague had set meanwhile, typed again after it', () => {
       const form = opened(before)
 
       form.type({ name: 'Süd' })
 
       const lost = form.fails()
 
-      form.readAgain({ name: 'Süd', sponsor: 'Bund' })
       form.readAgain({ name: 'West', sponsor: 'Bund' })
       lost(gone)
-      form.readAgain({ name: 'Ost', sponsor: 'Bund' })
-      expect(form.draft().name).toBe('Ost')
+      form.type({ name: 'West' })
+      // The save came after that of the colleague.
+      form.readAgain({ name: 'Süd', sponsor: 'Bund' })
+      expect(form.draft().name).toBe('West')
+    })
+
+    it('keeps it also where another field is read before that is known', () => {
+      const form = opened(before)
+
+      form.type({ name: 'Süd' })
+
+      const lost = form.fails()
+
+      form.type({ name: 'Nord' })
+      form.readAgain({ name: 'Nord', sponsor: 'Land' })
+      lost(gone)
+      form.readAgain({ name: 'Süd', sponsor: 'Land' })
+      expect(form.draft().name).toBe('Nord')
+    })
+
+    it('goes on following what was set back before it was sent', () => {
+      const form = opened(before)
+
+      form.type({ name: 'Süd' })
+      form.type({ name: 'Nord', sponsor: 'Land' })
+      form.fails()(gone)
+      form.readAgain({ name: 'West', sponsor: 'Bund' })
+      expect(form.draft()).toEqual({ name: 'West', sponsor: 'Land' })
     })
 
     it('follows again what was read as sent, before or after that', () => {

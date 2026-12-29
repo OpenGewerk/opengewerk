@@ -84,7 +84,9 @@ function MeasuresForm({ view }: { readonly view: InstanceMeasuresView }) {
   const queries = useQueryClient()
   const save = useMutation({
     mutationFn: saveInstanceMeasures,
-    onSuccess: (answer) => {
+    onSuccess: async (answer) => {
+      // A reading from before the save would put the old values back.
+      await queries.cancelQueries({ queryKey: ['instance-measures'] })
       queries.setQueryData(['instance-measures'], answer)
     },
   })
