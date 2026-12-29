@@ -1,3 +1,5 @@
+import { AsyncLocalStorage } from 'node:async_hooks'
+
 import type { PasskeyEntry, TenantId } from '@opengewerk/platform-domain'
 import { eq } from 'drizzle-orm'
 import type { Pool } from 'pg'
@@ -2656,21 +2658,52 @@ describe('taking a second factor away', () => {
     const code = await currentCode((begun.body as { totpURI: string }).totpURI)
 
     // The account has the app and the new session is written, the app itself
-    // is not confirmed yet.
-    await whileHeld(admin, 'insert', 'tenant_sessions', async (release) => {
+    // is not confirmed yet: held up at what the request reads next, before it
+    // comes to the logs, for which it waits no longer than a person may.
+    const forInstance = instance.database.forInstance.bind(instance.database)
+    const taker = new AsyncLocalStorage<true>()
+    let reached = false
+    let release: () => void = () => undefined
+    const released = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const reading = vi.spyOn(instance.database, 'forInstance').mockImplementation((async (
+      ...asked: Parameters<Database['forInstance']>
+    ) => {
+      if (taker.getStore() !== true && !reached) {
+        const { rowCount } = await admin.query(
+          'select 1 from auth_sessions where user_id = $1 and second_factor',
+          [userId],
+        )
+
+        if (rowCount === 1) {
+          reached = true
+          await released
+        }
+      }
+
+      return forInstance(...asked)
+    }) as unknown as Database['forInstance'])
+
+    try {
       const confirming = send(`${authenticationPath}/two-factor/verify-totp`, { code }).then(
         (answer) => answer,
       )
 
-      await waitingForALock(admin, 1)
-      await taking(userId)
-      await release()
+      await vi.waitFor(() => {
+        expect(reached).toBe(true)
+      })
+      await taker.run(true, () => taking(userId))
+      release()
 
       const answer = await confirming
 
       expect(answer.status).toBe(401)
       expect((answer.body as { code?: string }).code).toBe('SESSION_REVOKED')
-    })
+    } finally {
+      release()
+      reading.mockRestore()
+    }
 
     const { rows } = await admin.query(
       `select two_factor_enabled as app,

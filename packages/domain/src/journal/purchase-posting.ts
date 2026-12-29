@@ -7,6 +7,7 @@ import {
   isOwnTax,
   type OwnTax,
   ownTaxCents,
+  ownTaxes,
   type TaxRates,
 } from '../purchase/incoming-invoice.js'
 import { type JournalEntryDraft, type JournalLine, journalTextLength } from './journal.js'
@@ -39,25 +40,35 @@ export function purchaseBookingDay(invoice: {
 }
 
 /**
- * The day the tax arises that the business owes itself: with the invoice, and
+ * The taxes the business owes itself whose day is told by one rule, so that
+ * those of an invoice arise together (`ownTaxDay`): a service from the EU by
+ * its own, whatever is billed with it by the other (#1349).
+ */
+export const ownTaxesByRule = {
+  service: ['eu_service'],
+  others: ['reverse_charge', 'eu_standard', 'eu_reduced'],
+} as const satisfies Readonly<Record<string, readonly OwnTax[]>>
+
+/**
+ * The day a tax arises that the business owes itself: with the invoice, and
  * no later than the end of the month after the one of the supply (section 13b
- * (2) UStG, and section 13 (1) no. 6 UStG for goods from the EU). When the
- * invoice came does not matter, for it is deducted without one (section 15 (1)
- * sentence 1 nos. 3 and 4 UStG). An invoice written before the supply counts
- * from the supply, and so does a service from the EU whenever it was billed
- * (section 13b (1) UStG), and what is billed with it.
+ * (2) UStG, and section 13 (1) no. 6 UStG for goods from the EU, those at the
+ * zero rate included). When the invoice came does not matter, for it is
+ * deducted without one (section 15 (1) sentence 1 nos. 3 and 4 UStG). An
+ * invoice written before the supply counts from the supply, and so does a
+ * service from the EU whenever it was billed (section 13b (1) UStG).
  */
 export function ownTaxDay(
   invoice: {
     readonly issuedOn: IsoDate
     readonly suppliedOn: IsoDate | null
   },
-  positions: readonly Pick<IncomingPosition, 'tax'>[],
+  tax: OwnTax | 'eu_zero',
 ): IsoDate {
   const { issuedOn } = invoice
   const suppliedOn = invoice.suppliedOn ?? issuedOn
 
-  if (issuedOn <= suppliedOn || positions.some((each) => each.tax === 'eu_service')) {
+  if (issuedOn <= suppliedOn || tax === 'eu_service') {
     return suppliedOn
   }
 
@@ -134,8 +145,8 @@ function textOf(label: string, number: string): string {
  * what it has to (section 15 (1) sentence 1 no. 1 UStG), the one it owes
  * itself without any (nos. 3 and 4).
  *
- * `part` is what of it is booked: what the supplier asks for, the tax the
- * business owes itself that goes with it, or both at once.
+ * `asked` is whether what the supplier asks for is booked, and `owed` which of
+ * the taxes the business owes itself go with it: without either, all of it.
  */
 function bookParts(
   balance: Balance,
@@ -143,16 +154,22 @@ function bookParts(
   day: IsoDate,
   positions: readonly IncomingPosition[],
   sign: 1 | -1,
-  options: { readonly deducts: boolean; readonly withheld?: boolean; readonly rates: TaxRates },
-  part: 'both' | 'asked' | 'own_tax' = 'both',
+  options: {
+    readonly deducts: boolean
+    readonly withheld?: boolean
+    readonly rates: TaxRates
+    readonly asked?: boolean
+    readonly owed?: readonly OwnTax[]
+  },
 ): void {
   const account = (purpose: AccountPurpose) => accountFor(chart, purpose, day).number
+  const { asked: withAsked = true, owed: withOwed = ownTaxes } = options
 
   for (const position of positions) {
     const own = isOwnTax(position.tax) ? position.tax : null
-    const asked = part === 'own_tax' ? 0 : position.netCents + position.taxCents
-    const owed = part === 'asked' ? 0 : ownTaxCents(position, options.rates)
-    const tax = own !== null ? owed : part === 'own_tax' ? 0 : position.taxCents
+    const asked = withAsked ? position.netCents + position.taxCents : 0
+    const owed = own !== null && withOwed.includes(own) ? ownTaxCents(position, options.rates) : 0
+    const tax = own !== null ? owed : withAsked ? position.taxCents : 0
     const vat = inputVatOf[position.tax]
     const deducted =
       options.deducts && (own !== null || !options.withheld) && vat !== null ? tax : 0
@@ -173,8 +190,9 @@ function bookParts(
 
 /**
  * The booking of an approved invoice or credit note. Where the tax the business
- * owes itself arises on another day than the invoice is booked on, the two are
- * bookings of their own: `asked` for the one, `own_tax` for the other.
+ * owes itself arises on another day than the invoice is booked on, it is a
+ * booking of its own, one for each day: that one holds `owed` and not what the
+ * supplier asked for, and the other the taxes that are left to it.
  */
 export function purchasePosting(
   chart: Chart,
@@ -187,28 +205,26 @@ export function purchasePosting(
     readonly withheld?: boolean
     /** The rates of the day the tax it owes itself arises. */
     readonly rates: TaxRates
-    readonly part?: 'both' | 'asked' | 'own_tax'
+    /** Whether it books what the supplier asks for. Without it, yes. */
+    readonly asked?: boolean
+    /** The taxes it owes itself that are booked with it. Without them, all. */
+    readonly owed?: readonly OwnTax[]
   },
 ): JournalEntryDraft {
   const balance = new Balance()
+  const { owed = ownTaxes } = booked
 
-  bookParts(
-    balance,
-    chart,
-    booked.bookedOn,
-    booked.positions,
-    booked.creditNote ? -1 : 1,
-    booked,
-    booked.part,
-  )
+  bookParts(balance, chart, booked.bookedOn, booked.positions, booked.creditNote ? -1 : 1, booked)
 
   return {
     kind: 'regular',
     bookedOn: booked.bookedOn,
     documentDate: booked.documentDate,
     text: textOf(
-      booked.part === 'own_tax'
-        ? booked.positions.some((each) => isOwnTax(each.tax) && !isAcquisition(each.tax))
+      booked.asked === false
+        ? booked.positions.some(
+            ({ tax }) => isOwnTax(tax) && owed.includes(tax) && !isAcquisition(tax),
+          )
           ? 'Steuer nach § 13b UStG zu'
           : 'Erwerbsteuer zu'
         : booked.creditNote

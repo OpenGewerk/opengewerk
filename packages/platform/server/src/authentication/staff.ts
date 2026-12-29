@@ -7,7 +7,7 @@ import type { Database, StraddlingTransaction, TenantTransaction } from '../data
 import { authAccounts, authUsers, memberships } from '../schema.js'
 import { addressUnconfirmed } from './address-confirmation.js'
 import type { Authentication } from './authentication.js'
-import { recordPasswordReset } from './password-resets.js'
+import { noteChange, tellNoted } from './told-tenants.js'
 import { closeNoted, noteClosingOf } from './closings.js'
 import { revokeCredentials } from './credentials.js'
 
@@ -267,16 +267,16 @@ export async function replacePassword(
       { reason: 'password.reset' },
     )
 
-    return { userId: user.id, closing }
+    return { closing, reset: await noteChange(tx, 'password-reset', user.id, at) }
   })
 
   if (replaced === null) {
     return false
   }
 
-  await recordPasswordReset(database, replaced.userId)
-  // After the reset is recorded: a close that fails must not cost the record.
-  // To the end, since the command ends with its answer.
+  // Both to the end, since the command ends with its answer. What fails is left
+  // to the pass by its note.
+  await tellNoted(database, replaced.reset)
   await closeNoted(database, replaced.closing)
 
   return true

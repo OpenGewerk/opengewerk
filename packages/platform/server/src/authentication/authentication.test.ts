@@ -28,8 +28,9 @@ import {
   probeOrigin as origin,
   reached,
 } from './probe-application.js'
-import { finishClosings } from './closings.js'
+import { finishClosings, noteClosing } from './closings.js'
 import { endRevokedSession, writePassword } from './credentials.js'
+import { noteOpening, openNoted } from './openings.js'
 import { endOtherSessions, endSessionsFromBefore } from './other-sessions.js'
 import { takeBackPasskey } from './passkeys.js'
 import { renewSession } from './session-lifetime.js'
@@ -1897,6 +1898,7 @@ describe('a session that ran out', () => {
         userId: string
       },
       true,
+      new Date(),
     )
 
     const { rows } = await admin.query<{ ended: boolean }>(
@@ -1905,6 +1907,396 @@ describe('a session that ran out', () => {
     )
 
     expect(rows).toEqual([{ ended: true }])
+  })
+
+  it.each([
+    ['works elsewhere', 'session.switch'],
+    ['has chosen the tenant itself', null],
+  ])('leaves no second stretch where the session meanwhile %s (#1424)', async (moved, reason) => {
+    const template = await atWork(member.email)
+    const copy = newId<'session'>()
+    const userId = userIds.get(member.email) ?? ''
+
+    await admin.query(
+      `insert into auth_sessions (id, token, user_id, expires_at, credential_generation, active_tenant_id)
+       select $1, $2, user_id, now() + interval '1 hour', credential_generation, $4::uuid
+         from auth_sessions where id = $3`,
+      [copy, `token-${copy}`, template.id, reason === null ? north.id : south.id],
+    )
+
+    if (reason === null) {
+      await admin.query(
+        'insert into tenant_sessions (tenant_id, user_id, session_id) values ($1, $2, $3)',
+        [north.id, userId, copy],
+      )
+    }
+
+    const carried = { id: copy, userId, activeTenantId: north.id }
+
+    await carryStretch(instance.database, carried, true, new Date())
+
+    const { rows } = await admin.query<{ open: boolean; reason: string | null; by: string | null }>(
+      `select t.ended_at is null as open,
+              (select a.reason from audit_entries a
+                where a.table_name = 'tenant_sessions' and a.record_id = t.id
+                  and a.field = 'ended_at') as reason,
+              (select a.user_id from audit_entries a
+                where a.table_name = 'tenant_sessions' and a.record_id = t.id
+                  and a.field = 'ended_at') as by
+         from tenant_sessions t where t.session_id = $1`,
+      [copy],
+    )
+
+    expect(rows, moved).toEqual([
+      { open: reason === null, reason, by: reason === null ? null : userId },
+    ])
+  })
+
+  it('does not keep a block from going through while it waits for the log (#1424)', async () => {
+    const email = 'sperre-beim-einrichten@example.de'
+    const { userId } = await addStaffMember(instance.authentication, instance.database, {
+      email,
+      name: 'Sina Sperre',
+      password,
+      tenantId: north.id,
+      roles: ['member'],
+    })
+    const working = await atWork(email)
+    const copy = newId<'session'>()
+
+    await admin.query(
+      `insert into auth_sessions (id, token, user_id, expires_at, credential_generation, active_tenant_id)
+       select $1, $2, user_id, now() + interval '1 hour', credential_generation, active_tenant_id
+         from auth_sessions where id = $3`,
+      [copy, `token-${copy}`, working.id],
+    )
+
+    const blocking = await admin.connect()
+    let carrying: Promise<void>
+    let blocked: Promise<unknown>
+
+    try {
+      await blocking.query('begin')
+      await blocking.query('select 1 from audit_chains where tenant_id = $1 for update', [north.id])
+
+      const carried = { id: copy, userId, activeTenantId: north.id }
+
+      carrying = carryStretch(instance.database, carried, true, new Date())
+      await waitingForALock(admin, 1)
+      blocked = setBlocked(
+        probeAccess,
+        instance.database,
+        { tenantId: north.id, userId },
+        userId,
+        true,
+      )
+      await waitingForALock(admin, 2)
+    } finally {
+      await blocking.query('rollback')
+      blocking.release()
+    }
+
+    await Promise.all([carrying, blocked])
+
+    const { rows } = await admin.query(
+      `select (select blocked_at is not null from memberships
+                where tenant_id = $2 and user_id = $1) as blocked,
+              (select count(*)::int from auth_sessions where user_id = $1) as sessions,
+              (select count(*)::int from tenant_sessions
+                where user_id = $1 and ended_at is null) as open`,
+      [userId, north.id],
+    )
+
+    expect(rows).toEqual([{ blocked: true, sessions: 0, open: 0 }])
+  })
+
+  /** A session with a tenant and no stretch, as better-auth writes one in the place of another. */
+  async function carriedOver(from: string, userId: string, tenantId: string = north.id) {
+    const id = newId<'session'>()
+
+    await admin.query(
+      `insert into auth_sessions (id, token, user_id, expires_at, credential_generation, active_tenant_id)
+       select $1, $2, user_id, now() + interval '1 hour', credential_generation, $4::uuid
+         from auth_sessions where id = $3`,
+      [id, `token-${id}`, from, tenantId],
+    )
+
+    return { id, userId, activeTenantId: north.id }
+  }
+
+  /** The stretches of a session, and how far from these moments they begin and end. */
+  async function stretchesOf(sessionId: string, began: Date, ended: Date | null = null) {
+    const { rows } = await admin.query(
+      `select t.started_at = $2::timestamptz as "beganThen",
+              t.ended_at is not distinct from $3::timestamptz as "endedThen",
+              (select a.reason from audit_entries a
+                where a.table_name = 'tenant_sessions' and a.record_id = t.id
+                  and a.field = 'ended_at') as reason
+         from tenant_sessions t where t.session_id = $1`,
+      [sessionId, began.toISOString(), ended?.toISOString() ?? null],
+    )
+
+    return rows as unknown[]
+  }
+
+  async function openingsLeft(sessionId: string): Promise<number> {
+    const { rowCount } = await admin.query('select 1 from auth_verifications where id = $1', [
+      `stretch-to-open:${sessionId}`,
+    ])
+
+    return rowCount ?? 0
+  }
+
+  it('opens the stretch with the pass where the log was busy for too long, with the time of then (#1424)', async () => {
+    const template = await atWork(member.email)
+    const carried = await carriedOver(template.id, userIds.get(member.email) ?? '')
+    const complained = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    const noted = await noteOpening(instance.database, carried, true)
+
+    try {
+      await whileHeld(admin, 'insert', 'tenant_sessions', async () => {
+        const opening = openNoted(instance.database, noted)
+
+        await waitingForALock(admin, 1)
+        // As a statement that waited as long as it may.
+        await admin.query(
+          `select pg_cancel_backend(pid) from pg_stat_activity
+            where datname = current_database() and wait_event_type = 'Lock'`,
+        )
+        await opening
+      })
+      expect(complained).toHaveBeenCalledOnce()
+    } finally {
+      complained.mockRestore()
+    }
+
+    const began = noted?.at ?? new Date(0)
+
+    expect(await stretchesOf(carried.id, began)).toEqual([])
+    expect(await openingsLeft(carried.id)).toBe(1)
+
+    await sweepSignIns(instance.database)
+    await sweepSignIns(instance.database)
+
+    expect(await stretchesOf(carried.id, began)).toEqual([
+      { beganThen: true, endedThen: true, reason: null },
+    ])
+    expect(await openingsLeft(carried.id)).toBe(0)
+  })
+
+  it.each([
+    ['went elsewhere', 'session.switch', 20],
+    // The note has the switch to the microsecond, a `Date` has not.
+    ['went elsewhere within the same millisecond', 'session.switch', 0],
+    ['ended', 'session.end', 20],
+  ])(
+    'ends the stretch the pass opens when the session %s, long ago as that is (#1424)',
+    async (what, reason, minutes) => {
+      const template = await atWork(member.email)
+      const userId = userIds.get(member.email) ?? ''
+      const carried = await carriedOver(template.id, userId, south.id)
+      const noted = await noteOpening(instance.database, carried, true)
+      const left = new Date(Date.now() - 30 * 60 * 1000)
+      const began = new Date(left.getTime() - minutes * 60 * 1000)
+
+      if (what === 'ended') {
+        await admin.query('delete from auth_sessions where id = $1', [carried.id])
+      }
+
+      await admin.query('update auth_verifications set created_at = $2 where id = $1', [
+        noted?.key,
+        began.toISOString(),
+      ])
+      await instance.database.forInstance((tx) =>
+        noteClosing(tx, {
+          sessions: [{ id: carried.id, userId, tenantId: north.id }],
+          at: left.toISOString(),
+          reason,
+          actor: userId,
+          ...(what === 'ended' ? {} : { startedBefore: left.toISOString().replace('Z', '500Z') }),
+        }),
+      )
+
+      const closingsLeft = async () => {
+        const { rowCount } = await admin.query(
+          `select 1 from auth_verifications
+            where id like 'stretches-to-close:%' and value like $1`,
+          [`%${carried.id}%`],
+        )
+
+        return rowCount
+      }
+
+      // The note of the end waits for the opening, however old it is.
+      await finishClosings(instance.database)
+      expect(await closingsLeft()).toBe(1)
+
+      await sweepSignIns(instance.database)
+
+      expect(await stretchesOf(carried.id, began, left)).toEqual([
+        { beganThen: true, endedThen: true, reason },
+      ])
+      expect(await closingsLeft()).toBe(0)
+      expect(await openingsLeft(carried.id)).toBe(0)
+    },
+  )
+
+  it('looks at the session again where a try before stopped after the stretch was written (#1424)', async () => {
+    const template = await atWork(member.email)
+    const userId = userIds.get(member.email) ?? ''
+    const carried = await carriedOver(template.id, userId, south.id)
+    const noted = await noteOpening(instance.database, carried, true)
+    const began = noted?.at ?? new Date(0)
+    const complained = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    // The first thing read outside of the tenant is whether the session lives.
+    const looking = vi
+      .spyOn(instance.database, 'forInstance')
+      .mockRejectedValueOnce(new Error('The connection is gone.'))
+
+    try {
+      await openNoted(instance.database, noted)
+      expect(complained).toHaveBeenCalledOnce()
+    } finally {
+      looking.mockRestore()
+      complained.mockRestore()
+    }
+
+    const ended = async () => {
+      const { rows } = await admin.query(
+        `select t.started_at = $2::timestamptz as "beganThen", t.ended_at is not null as ended
+           from tenant_sessions t where t.session_id = $1`,
+        [carried.id, began.toISOString()],
+      )
+
+      return rows as unknown[]
+    }
+
+    expect(await ended()).toEqual([{ beganThen: true, ended: false }])
+
+    await openNoted(instance.database, noted)
+
+    expect(await ended()).toEqual([{ beganThen: true, ended: true }])
+    expect(await openingsLeft(carried.id)).toBe(0)
+  })
+
+  it('ends the stretch when the session ran out, where the log refused it all that time (#1424)', async () => {
+    const template = await atWork(member.email)
+    const carried = await carriedOver(template.id, userIds.get(member.email) ?? '')
+    const noted = await noteOpening(instance.database, carried, true)
+    const ranOut = new Date(Date.now() - 30 * 60 * 1000)
+    const began = new Date(ranOut.getTime() - 12 * 60 * 60 * 1000)
+
+    await admin.query('update auth_verifications set created_at = $2 where id = $1', [
+      noted?.key,
+      began.toISOString(),
+    ])
+    await admin.query('update auth_sessions set expires_at = $2 where id = $1', [
+      carried.id,
+      ranOut.toISOString(),
+    ])
+    await whileRefusing(admin, 'insert', 'tenant_sessions', async () => {
+      await expect(sweepSignIns(instance.database)).rejects.toThrow()
+    })
+
+    expect(await sessionsOf(member.email)).not.toContain(carried.id)
+    expect(await stretchesOf(carried.id, began)).toEqual([])
+
+    await sweepSignIns(instance.database)
+
+    expect(await stretchesOf(carried.id, began, ranOut)).toEqual([
+      { beganThen: true, endedThen: true, reason: 'session.expire' },
+    ])
+  })
+
+  it('opens no stretch behind a block that has the log first (#1424)', async () => {
+    const email = 'sperre-zuerst@example.de'
+    const { userId } = await addStaffMember(instance.authentication, instance.database, {
+      email,
+      name: 'Sven Sperre',
+      password,
+      tenantId: north.id,
+      roles: ['member'],
+    })
+    const working = await atWork(email)
+    const carried = await carriedOver(working.id, userId)
+    const blocking = await admin.connect()
+    let blocked: Promise<unknown>
+    let carrying: Promise<void>
+
+    try {
+      await blocking.query('begin')
+      await blocking.query('select 1 from audit_chains where tenant_id = $1 for update', [north.id])
+
+      blocked = setBlocked(
+        probeAccess,
+        instance.database,
+        { tenantId: north.id, userId },
+        userId,
+        true,
+      )
+      await waitingForALock(admin, 1)
+      carrying = carryStretch(instance.database, carried, true, new Date())
+      await waitingForALock(admin, 2)
+    } finally {
+      await blocking.query('rollback')
+      blocking.release()
+    }
+
+    await Promise.all([blocked, carrying])
+
+    expect(await stretchesOf(carried.id, new Date())).toEqual([])
+  })
+
+  it('leaves the stretch open that a session came back to the tenant for meanwhile (#1424)', async () => {
+    const template = await atWork(member.email)
+    const copy = newId<'session'>()
+    const userId = userIds.get(member.email) ?? ''
+
+    await admin.query(
+      `insert into auth_sessions (id, token, user_id, expires_at, credential_generation, active_tenant_id)
+       select $1, $2, user_id, now() + interval '1 hour', credential_generation, $4::uuid
+         from auth_sessions where id = $3`,
+      [copy, `token-${copy}`, template.id, south.id],
+    )
+
+    const forInstance = instance.database.forInstance.bind(instance.database)
+    const own = newId<'tenant-session'>()
+    // Right after the session was seen in the other tenant.
+    const returning = vi.spyOn(instance.database, 'forInstance').mockImplementationOnce((async (
+      work: Parameters<Database['forInstance']>[0],
+    ) => {
+      const seen = await forInstance(work)
+
+      await admin.query('update auth_sessions set active_tenant_id = $2 where id = $1', [
+        copy,
+        north.id,
+      ])
+      await admin.query(
+        'insert into tenant_sessions (id, tenant_id, user_id, session_id) values ($1, $2, $3, $4)',
+        [own, north.id, userId, copy],
+      )
+
+      return seen
+    }) as unknown as Database['forInstance'])
+
+    try {
+      const carried = { id: copy, userId, activeTenantId: north.id }
+
+      await carryStretch(instance.database, carried, true, new Date())
+    } finally {
+      returning.mockRestore()
+    }
+
+    const { rows } = await admin.query<{ own: boolean; open: boolean }>(
+      `select id = $2 as own, ended_at is null as open from tenant_sessions
+        where session_id = $1 order by own`,
+      [copy, own],
+    )
+
+    expect(rows).toEqual([
+      { own: false, open: false },
+      { own: true, open: true },
+    ])
   })
 
   /**
@@ -1925,6 +2317,11 @@ describe('a session that ran out', () => {
       return rows
     }
 
+    // Sessions the tests before left without a stretch would keep the note.
+    await admin.query('delete from auth_sessions where user_id = $1 and id <> $2', [
+      userId,
+      template.id,
+    ])
     await sweepSignIns(instance.database)
     await admin.query(
       `insert into auth_sessions (id, token, user_id, expires_at, credential_generation, active_tenant_id)
@@ -1953,6 +2350,7 @@ describe('a session that ran out', () => {
       instance.database,
       { id: copy, userId, activeTenantId: north.id } as { id: string; userId: string },
       true,
+      new Date(),
     )
 
     const { rows } = await admin.query(

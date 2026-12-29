@@ -78,6 +78,68 @@ export async function firstOpenDayFrom(
   return dayOf(year, month)
 }
 
+/** The day the journal takes something from that day on, written at that moment. */
+type JournalDay = (day: IsoDate, at: Date) => IsoDate
+
+/**
+ * As `firstOpenDayFrom` answered then: a month closed by now may have been open
+ * when a payment was recorded, and what booked nothing left no day behind.
+ */
+export async function journalDays(tx: TenantTransaction, chart: Chart): Promise<JournalDay> {
+  const closed = new Map(
+    (
+      await tx
+        .select({
+          year: journalPeriods.year,
+          month: journalPeriods.month,
+          lockedAt: journalPeriods.lockedAt,
+        })
+        .from(journalPeriods)
+    ).map((row) => [`${String(row.year)}-${String(row.month).padStart(2, '0')}`, row.lockedAt]),
+  )
+
+  return (day, at) => {
+    let open = day < chartStart(chart) ? chartStart(chart) : day
+
+    for (;;) {
+      const lockedAt = closed.get(open.slice(0, 7))
+
+      if (lockedAt === undefined || lockedAt > at) {
+        return open
+      }
+
+      const [year = 0, month = 1] = open.split('-').map(Number)
+
+      open = new Date(Date.UTC(year, month, 1)).toISOString().slice(0, 10) as IsoDate
+    }
+  }
+}
+
+/**
+ * Whether what is written here without a booking has to be tried again: a
+ * month was closed since this transaction began, and by its begin the return
+ * would count it in that month, handed in without it. A booking is refused by
+ * the database then. Takes the lock of the year, so that no month is closed
+ * between this and the commit.
+ */
+export async function closedMeanwhile(
+  tx: TenantTransaction,
+  tenantId: TenantId,
+  chart: Chart,
+  day: IsoDate,
+): Promise<boolean> {
+  const year = Number((await firstOpenDayFrom(tx, chart, day)).slice(0, 4))
+
+  await tx.execute(sql`select lock_journal_year(${tenantId}::uuid, ${year})`)
+
+  const { rows } = await tx.execute<{ began: string }>(
+    sql`select (extract(epoch from now()) * 1000)::text as began`,
+  )
+  const dayThen = (await journalDays(tx, chart))(day, new Date(Number(rows[0]?.began)))
+
+  return dayThen !== (await firstOpenDayFrom(tx, chart, day))
+}
+
 /**
  * The progress invoices a document takes off that have no booking in the
  * journal, by number: issued before the business chose its chart. A number

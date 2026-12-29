@@ -33,8 +33,10 @@ import {
   invoiceParticulars,
   missingParticulars,
   openOfIncoming,
+  type OwnTax,
   ownTaxCents,
   ownTaxDay,
+  ownTaxesByRule,
   positionProblem,
   proposedAccount,
   purchaseBookingDay,
@@ -46,7 +48,7 @@ import { isUuid, type TenantTransaction } from '@opengewerk/platform-server'
 import { and, asc, desc, eq, inArray, isNull, sql } from 'drizzle-orm'
 
 import { holidaySettingOf, holidaysOf } from '../absences/absences.js'
-import { chosenChartOf, firstOpenDayFrom } from '../database/document-bookings.js'
+import { chosenChartOf, closedMeanwhile, firstOpenDayFrom } from '../database/document-bookings.js'
 import { book, bookingOf, ownAccountsForBooking, reverse } from '../database/journal.js'
 import {
   incomingInvoicePositions,
@@ -487,25 +489,24 @@ export async function enterIncomingInvoice(
   }
 
   try {
-    // A savepoint: the index that refuses a second one ends only this.
-    return await tx.transaction(async (inner) => {
-      const [written] = await inner
-        .insert(incomingInvoices)
-        .values({
-          tenantId,
-          ...columnsOf(values, particularsIn(input['particulars'])),
-          receivedInvoiceId: from as never,
-        })
-        .returning({ id: incomingInvoices.id })
+    // In the transaction of the caller: a nested one of drizzle would commit
+    // it, for that of a tenant is a connection with its own BEGIN (#1448).
+    const [written] = await tx
+      .insert(incomingInvoices)
+      .values({
+        tenantId,
+        ...columnsOf(values, particularsIn(input['particulars'])),
+        receivedInvoiceId: from as never,
+      })
+      .returning({ id: incomingInvoices.id })
 
-      if (!written) {
-        throw new Error('The invoice was not written.')
-      }
+    if (!written) {
+      throw new Error('The invoice was not written.')
+    }
 
-      await writePositions(inner, tenantId, written.id as IncomingInvoiceId, values.positions)
+    await writePositions(tx, tenantId, written.id as IncomingInvoiceId, values.positions)
 
-      return written
-    })
+    return written
   } catch (error) {
     throw alreadyEntered(error)
   }
@@ -564,19 +565,15 @@ export async function changeIncomingInvoice(
   await checked(tx, values, today)
 
   try {
-    await tx.transaction(async (inner) => {
-      await inner
-        .update(incomingInvoices)
-        .set({
-          ...columnsOf(values, particularsIn(input['particulars'])),
-          version: row.version + 1,
-        })
-        .where(eq(incomingInvoices.id, row.id))
-      await inner
-        .delete(incomingInvoicePositions)
-        .where(eq(incomingInvoicePositions.invoiceId, row.id))
-      await writePositions(inner, tenantId, row.id as IncomingInvoiceId, values.positions)
-    })
+    await tx
+      .update(incomingInvoices)
+      .set({
+        ...columnsOf(values, particularsIn(input['particulars'])),
+        version: row.version + 1,
+      })
+      .where(eq(incomingInvoices.id, row.id))
+    await tx.delete(incomingInvoicePositions).where(eq(incomingInvoicePositions.invoiceId, row.id))
+    await writePositions(tx, tenantId, row.id as IncomingInvoiceId, values.positions)
   } catch (error) {
     throw alreadyEntered(error)
   }
@@ -634,11 +631,41 @@ const taxWithheld = (
   missingParticulars(new Set(row.particulars), row.grossCents, positions).length > 0
 
 /**
+ * Refuses to approve or cancel an invoice with goods at the zero rate where the
+ * month they stand in was closed meanwhile (`closedMeanwhile`): they have no
+ * booking the database could refuse. A credit note counts with its booking.
+ */
+async function zeroGoodsPlaced(
+  tx: TenantTransaction,
+  tenantId: TenantId,
+  chart: Chart,
+  row: InvoiceRow,
+  positions: readonly Pick<IncomingPosition, 'tax'>[],
+): Promise<void> {
+  if (row.creditNote || !positions.some(({ tax }) => tax === 'eu_zero')) {
+    return
+  }
+
+  const arises = ownTaxDay(
+    { issuedOn: row.issuedOn as IsoDate, suppliedOn: row.suppliedOn as IsoDate | null },
+    'eu_zero',
+  )
+
+  if (await closedMeanwhile(tx, tenantId, chart, arises)) {
+    throw new IncomingInvoiceChanged(
+      'Gerade wurde ein Monat festgeschrieben, in den diese Rechnung gehört. Bitte noch einmal versuchen.',
+    )
+  }
+}
+
+/**
  * Approves an invoice and books it, in one transaction: no approved invoice
  * without its booking. The day it counts from is the first on which the supply
  * is made and the invoice is there, or the first after it in an open month.
- * The tax the business owes itself arises with the invoice and not when it
- * came: on another day, it gets a booking of its own (`ownTaxDay`).
+ * A tax the business owes itself arises with the invoice or the service and not
+ * when the invoice came (`ownTaxDay`): on another day, it gets a booking of its
+ * own, and a service one beside that of the others, also on the same day, so
+ * that each booking says whose tax it holds (#1349).
  */
 export async function approveIncomingInvoice(
   tx: TenantTransaction,
@@ -680,16 +707,28 @@ export async function approveIncomingInvoice(
   const taxation = await taxationOf(tx, row)
   const withheld = taxWithheld(row, positions)
   const bookedOn = await firstOpenDayFrom(tx, chart, day)
-  // A credit note lessens the tax where it changes the price (section 17 (1) UStG).
-  const taxedOn = row.creditNote
-    ? bookedOn
-    : await firstOpenDayFrom(tx, chart, ownTaxDay(days, positions))
-  const owesTax = positions.some((each) => ownTaxCents(each, taxation.rates) > 0)
-  const apart = owesTax && taxedOn !== bookedOn
+  /** The day taxes the business owes itself are booked on by themselves, or null: with the invoice. */
+  const apartOn = async (taxes: readonly [OwnTax, ...OwnTax[]]): Promise<IsoDate | null> => {
+    // A credit note lessens the tax where it changes the price (section 17 (1) UStG).
+    const owes = positions.some(
+      (each) => taxes.some((tax) => tax === each.tax) && ownTaxCents(each, taxation.rates) > 0,
+    )
+    const on =
+      owes && !row.creditNote
+        ? await firstOpenDayFrom(tx, chart, ownTaxDay(days, taxes[0]))
+        : bookedOn
+
+    return on === bookedOn ? null : on
+  }
+  const serviceOn = await apartOn(ownTaxesByRule.service)
+  const othersOn = await apartOn(ownTaxesByRule.others)
 
   await accountsChecked(tx, chart, positions, day)
 
-  const booking = async (part: 'both' | 'asked' | 'own_tax', on: IsoDate) =>
+  const booking = async (
+    on: IsoDate,
+    part: { readonly asked: boolean; readonly owed: readonly OwnTax[] },
+  ) =>
     book(tx, {
       tenantId: identity.tenantId,
       chart,
@@ -701,11 +740,26 @@ export async function approveIncomingInvoice(
         positions,
         ...taxation,
         withheld,
-        part,
+        ...part,
       }),
     })
-  const entry = await booking(apart ? 'asked' : 'both', bookedOn)
-  const ownTax = apart ? await booking('own_tax', taxedOn) : null
+  const entry = await booking(bookedOn, {
+    asked: true,
+    owed: [
+      ...(serviceOn === null ? ownTaxesByRule.service : []),
+      ...(othersOn === null ? ownTaxesByRule.others : []),
+    ],
+  })
+  const ownTax =
+    othersOn === null
+      ? null
+      : await booking(othersOn, { asked: false, owed: ownTaxesByRule.others })
+  const serviceTax =
+    serviceOn === null
+      ? null
+      : await booking(serviceOn, { asked: false, owed: ownTaxesByRule.service })
+
+  await zeroGoodsPlaced(tx, identity.tenantId, chart, row, positions)
 
   await tx
     .update(incomingInvoices)
@@ -713,6 +767,7 @@ export async function approveIncomingInvoice(
       state: 'approved',
       journalEntryId: entry.id,
       ownTaxEntryId: ownTax?.id ?? null,
+      serviceTaxEntryId: serviceTax?.id ?? null,
       decidedBy: identity.userId,
       decidedAt: new Date(),
       version: row.version + 1,
@@ -761,6 +816,12 @@ export async function rejectIncomingInvoice(
   return { id: row.id }
 }
 
+/** The bookings of an approved invoice: of what it asks for, and of the taxes with a day of their own. */
+const bookingsOf = (
+  row: Pick<InvoiceRow, 'journalEntryId' | 'ownTaxEntryId' | 'serviceTaxEntryId'>,
+): readonly string[] =>
+  [row.journalEntryId, row.ownTaxEntryId, row.serviceTaxEntryId].filter((id) => id !== null)
+
 async function reversed(
   tx: TenantTransaction,
   tenantId: TenantId,
@@ -808,10 +869,14 @@ export async function cancelIncomingInvoice(
     )
   }
 
-  await reversed(tx, tenantId, row.journalEntryId)
+  for (const entryId of bookingsOf(row)) {
+    await reversed(tx, tenantId, entryId)
+  }
 
-  if (row.ownTaxEntryId !== null) {
-    await reversed(tx, tenantId, row.ownTaxEntryId)
+  const chart = await chosenChartOf(tx)
+
+  if (chart !== null) {
+    await zeroGoodsPlaced(tx, tenantId, chart, row, await positionsOfInvoice(tx, row.id))
   }
 
   await tx
@@ -834,12 +899,7 @@ async function wasDeducted(tx: TenantTransaction, chart: Chart, row: InvoiceRow)
     .select({ account: journalLines.account, bookedOn: journalEntries.bookedOn })
     .from(journalLines)
     .innerJoin(journalEntries, eq(journalEntries.id, journalLines.entryId))
-    .where(
-      inArray(
-        journalLines.entryId,
-        [row.journalEntryId, row.ownTaxEntryId].filter((id) => id !== null) as never[],
-      ),
-    )
+    .where(inArray(journalLines.entryId, bookingsOf(row) as never[]))
 
   const on = (purposes: readonly (typeof inputVatPurposes)[number][]) =>
     lines.some((line) =>

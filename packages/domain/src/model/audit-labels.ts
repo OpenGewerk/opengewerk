@@ -199,6 +199,7 @@ export const auditTables: Readonly<Record<string, AuditTableWords>> = {
       reason: 'Grund',
       journal_entry_id: 'Buchung',
       own_tax_entry_id: 'Buchung der Steuer nach § 13b UStG',
+      service_tax_entry_id: 'Buchung der Steuer auf die EU-Leistung',
       decided_by: 'Entschieden von',
       decided_at: 'Entschieden am',
     },
