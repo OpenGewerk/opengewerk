@@ -2125,9 +2125,9 @@ describe('the days at the business', () => {
   it('are those with time of work left there once every moment counts once', () => {
     expect(
       businessVisitsOf([
-        // All of it beneath a job, and then an hour of it left.
-        work(['2026-10-05', '07:00'], ['2026-10-05', '17:00'], inside),
-        work(['2026-10-05', '07:00'], ['2026-10-05', '17:00']),
+        // All of it beneath a job, which of two as long counts by its id, and then an hour of it left.
+        work(['2026-10-05', '07:00'], ['2026-10-05', '17:00'], { ...inside, id: 'a' }),
+        work(['2026-10-05', '07:00'], ['2026-10-05', '17:00'], { id: 'b' }),
         work(['2026-10-06', '07:00'], ['2026-10-06', '17:00'], inside),
         work(['2026-10-06', '08:00'], ['2026-10-06', '17:00']),
         // A break takes nothing away, and a journey is not there.
