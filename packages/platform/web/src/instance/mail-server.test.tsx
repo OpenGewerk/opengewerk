@@ -156,6 +156,14 @@ describe('the mail server of the instance among its settings', () => {
         'Gespeichert. Die Verbindung zum Mailserver funktioniert, die Anmeldung wurde angenommen.',
       ),
     ).toBeTruthy()
+    // Drawn anew, it has the focus where it was (opengewerk#1422).
+    await waitFor(() => {
+      expect(document.activeElement).toBe(
+        within(
+          screen.getByLabelText('Absenderadresse').closest('form') as HTMLFormElement,
+        ).getByRole('button', { name: 'Speichern' }),
+      )
+    })
     expect(sent('POST', '/api/auth/reconfirm')).toEqual([
       { password: 'ein-ordentlich-langes-passwort' },
     ])
@@ -229,6 +237,26 @@ describe('the mail server of the instance among its settings', () => {
     )
     expect(sent('POST', '/api/auth/reconfirm')).toEqual([])
     expect(sent('PUT', '/instance/mail-server')).toEqual([])
+  })
+
+  it('does not come back with the question once the form was gone, and begins with what stands then', async () => {
+    server.answer('GET', '/instance/mail-server', { sends: true, server: kept })
+
+    const user = await settings()
+    const readsNow = (body: unknown) => {
+      server.answer('GET', '/instance/mail-server', body)
+      act(() => {
+        window.dispatchEvent(new Event('visibilitychange'))
+      })
+    }
+
+    await user.click(within(await form()).getByRole('button', { name: 'Speichern' }))
+    await confirmation()
+    readsNow({ sends: false, server: null })
+    expect(await screen.findByText(/Diese Instanz verschickt keine E-Mails/)).toBeTruthy()
+    readsNow({ sends: true, server: { ...kept, port: 2525 } })
+    expect(await screen.findByDisplayValue('2525')).toBeTruthy()
+    expect(screen.queryByRole('region', { name: 'Mailserver der Instanz bestätigen' })).toBeNull()
   })
 
   it('tries a connection without saving it, and says what the mail server said', async () => {

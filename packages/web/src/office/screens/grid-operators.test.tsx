@@ -643,6 +643,35 @@ describe('one entry that is read anew (#1365)', () => {
     expect(nameField().value).toBe('Süd')
   })
 
+  it('keeps what is set back after a lost answer (#1417)', async () => {
+    const { queries } = await mount('/netzbetreiber/g-1')
+
+    await screen.findByDisplayValue(operators[0]?.name ?? '')
+    await vi.waitFor(() => {
+      expect(nameField().readOnly).toBe(false)
+    })
+
+    const before = nameField().value
+
+    await userEvent.type(nameField(), ' neu')
+    refusedWith = 503
+    await userEvent.click(screen.getByRole('button', { name: 'Speichern' }))
+    await screen.findByText('Nein.')
+    await userEvent.type(nameField(), '{Backspace>4/}')
+    expect(nameField().value).toBe(before)
+    // It came through all the same.
+    refusedWith = null
+    since = { name: `${before} neu` }
+    await act(async () => {
+      await queries.invalidateQueries()
+      // What is read is drawn a moment later.
+      await new Promise((resolve) => {
+        setTimeout(resolve, 20)
+      })
+    })
+    expect(nameField().value).toBe(before)
+  })
+
   it('keeps what is typed without a connection and where reading it anew failed', async () => {
     const { queries } = await mount('/netzbetreiber/g-1')
 

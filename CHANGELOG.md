@@ -531,6 +531,22 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Behoben
 
+- Ein Lieferant mit einem großen Katalog lässt sich wieder löschen (#1443): 100.000 importierte Artikel mit ihren
+  Preisen gehen in knapp 20 Sekunden mit, vorher brauchten 20.000 schon 72. Der Rest des Betriebs speichert
+  währenddessen weiter, bisher wartete er so lange. Das Änderungsprotokoll hält das Löschen als einen Eintrag fest und
+  nennt die Zahl der Artikel, der Preise und der Artikel mit neuem Hauptlieferanten; von Hand Eingetragenes steht weiter
+  einzeln darin. Warum: Es bekam für jeden importierten Artikel vier Einträge, obwohl der Import selbst als einer darin
+  steht.
+- Löscht jemand einen Lieferanten, während ein DATANORM-Import für ihn läuft, bricht die Übernahme ab und sagt es (#1443).
+  Ebenso bekommt ein Artikel keinen Lieferanten mehr, den jemand im selben Moment löscht. Warum: Die Artikel blieben an
+  einem Lieferanten hängen, den es nicht mehr gab.
+- Ein Artikel mit Lieferanten behält immer einen Hauptlieferanten, auch wenn jemand den bisherigen löscht und im selben
+  Moment jemand anderes oder ein Import einen neuen einträgt (#1446). Zwei erste Lieferanten zugleich gehen nacheinander
+  durch. Warum: Der Artikel blieb sonst ohne Hauptlieferanten, und sein Verkaufspreis folgte keinem Einkaufspreis mehr.
+  Fehlt er einem Artikel schon, wählt man ihn dort unter Lieferanten.
+- Trägt jemand während einer Übernahme einen Preis für denselben Artikel und denselben Tag ein, nennt der abgebrochene
+  Import den Grund (#1444). Nimmt jemand dem Artikel die EAN, über die der Import ihn gefunden hat, merkt die Übernahme
+  auch das. Warum: Im Büro stand nur, dass die Übernahme abgebrochen ist.
 - Eine erfasste oder geänderte Eingangsrechnung steht mit ihren Positionen ganz in der Transaktion der Anfrage (#1448).
   Warum: Eine verschachtelte Transaktion schloss sie vorzeitig ab, und ein Fehler danach hätte die Rechnung nicht mehr
   zurückgenommen.
@@ -679,6 +695,34 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 - Ein Notdienstzuschlag gilt ab dem Tag, an dem er gespeichert wird (#1378). Blieb die Seite über Mitternacht offen, galt
   er rückwirkend ab dem Tag davor, und zu sehen war das erst in der Meldung nach dem Speichern. Dasselbe gilt jetzt für
   Zahlungsziel, Aufschlag, Metallzuschlag, den Versand per E-Mail und die Erklärung zur Übergangsfrist.
+- „Gespeichert“ verschwindet, sobald etwas anderes gilt (#1417). Änderte jemand anderes den Wert später, stand der neue
+  Wert neben der alten Meldung, als hätte man ihn selbst gespeichert. Das betraf die Mails an Kunden, Metallzuschlag und
+  Lohnzuschläge, die Erklärungen in den Steuern, Kontenrahmen, Lohnprogramm und Personalnummern, das Metall am Artikel,
+  die Nummernkreise und den Bereich der Instanz. Bei den Nummernkreisen nannte der Satz unter Umständen eine nächste
+  Nummer, die schon vergeben war. Einstellungen und Maßnahmen der Instanz und das Metall am Artikel übernehmen jetzt
+  auch, was jemand anderes gespeichert hat, solange im Feld niemand tippt. „Artikel bearbeiten“ schickt nur noch das
+  Geänderte und nimmt damit nichts mehr zurück, was inzwischen jemand berichtigt hat. Lässt sich ein geöffneter Artikel
+  einmal nicht neu laden, bleibt er stehen und heißt nicht mehr „Nicht gefunden“.
+- Nach dem Speichern bleibt der Fokus, wo er war (#1422). Briefkopf, Mahnstufen, Mahnung, Nummernkreise und die beiden
+  Seiten für den Mailserver ließen ihn los, und wer mit der Tastatur arbeitet, fing wieder oben auf der Seite an.
+- Ein Metallgewicht ab 1.000 kg bleibt beim Speichern, wie es ist (#1430). Im Formular „Metall“ stand zum Beispiel
+  „1.200“, und beim Speichern wurden daraus 1,2 kg, auch wenn jemand nur die Basis änderte. Der Metallzuschlag auf
+  Angeboten und Rechnungen war danach viel zu niedrig. Das betrifft die Fassungen seit 0.10.0: Wer dort bei einem
+  schweren Kabel das Metall gespeichert hat, sollte das Gewicht am Artikel nachsehen, denn bestehende Werte ändert
+  OpenGewerk nicht von selbst. Ein Punkt vor genau drei Ziffern ist jetzt auch beim Aufschlag und bei Kapazität und
+  Leistung eines Speichers ein Tausenderpunkt. Steht eine Null davor, ist er überall ein Komma: „0.250“ sind auch bei
+  einer Menge 0,25 und nicht mehr 250. Punkte, die keine Tausender trennen, etwa in „1.2.3“ oder „12.34,5“, lehnt jedes
+  Zahlenfeld ab; bisher las es daraus eine Zahl.
+- Ein Feld lässt sich nach einem Verbindungsabbruch wieder zurücksetzen (#1431). War die Änderung schon gespeichert und
+  nur die Antwort verloren, blieb der verworfene Wert stehen, obwohl das Formular ohne Fehler schloss. In den
+  Einstellungen sprang das Feld beim nächsten Lesen von selbst auf den verworfenen Wert zurück.
+- Wird ein Wartungsvertrag gekündigt, während jemand seine Laufzeit ändert, stimmt das Vertragsende (#1432). Bisher
+  konnte es noch nach der alten Laufzeit gerechnet sein.
+- Ein Lead und ein Wartungsvertrag behalten, was getippt ist, wenn kurz die Verbindung oder der Server ausfällt (#1429).
+  Bisher ersetzte eine Meldung das ganze Formular, und bei einem Aussetzer des Servers hieß es „Nicht gefunden“, obwohl
+  es den Lead noch gab. Gespeichert wird nur noch, was geändert ist.
+- Scheitert das Entfernen einer Abwesenheit, steht der Grund im Dialog, und er lässt sich wieder schließen (#1428).
+  Bisher blieben beide Knöpfe gesperrt, bis jemand die Seite neu lud.
 - Ein DATANORM-Import übernimmt keine Metallangaben mehr, wenn der Betrieb den Artikel in einer anderen Einheit zählt
   als der Großhändler (#1371). Das Kupfer eines Rings stand sonst am Artikel in Metern, und eine Position rechnete
   den Zuschlag eines Rings auf jeden Meter. Die Vorschau sagt, dass Preise und Metallangaben bleiben, wie sie sind.

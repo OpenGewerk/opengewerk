@@ -39,7 +39,10 @@ export const syncPolicies: Readonly<Record<string, SyncPolicy>> = {
    * through the outbox and corrected at its route. What it sells and at which
    * price never travels, those are the office's routes.
    */
-  suppliers: masterData,
+  suppliers: {
+    ...masterData,
+    reserved: ['removedArticles', 'removedPrices', 'passedOnArticles'],
+  },
   sites: masterData,
   installations: fieldWork,
   /**

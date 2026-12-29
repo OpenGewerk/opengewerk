@@ -7,12 +7,14 @@ import type {
   InstanceTenantView,
   OperatorView,
 } from '@opengewerk/platform-domain'
-import { screen, waitFor, within } from '@testing-library/react'
+import { notifyManager } from '@tanstack/react-query'
+import { act, screen, waitFor, within } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
 import { House, Settings, Shield } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { holdAnswer } from '../hold-answer.js'
 import { aTenant, inFrame, signedIn, standInServer } from '../in-frame.js'
 import type { StandIn } from '../in-frame.js'
 import { standInWorker } from '../shell/test-updates.js'
@@ -36,6 +38,14 @@ import { InstanceTenantsScreen } from './tenants.js'
  */
 
 let server: StandIn
+
+/** Waits until what has been read so far is drawn: in line behind whoever looks. */
+const drawn = () =>
+  act(async () => {
+    await new Promise<void>((resolve) => {
+      notifyManager.schedule(resolve)
+    })
+  })
 
 /** The screens of the area as the application that belongs to nobody lists them. */
 const navigation: readonly InstanceEntry[] = [
@@ -623,6 +633,259 @@ describe('the settings of the instance', () => {
     await waitFor(() => {
       expect(sent('PUT', '/instance/settings')).toEqual([{ backupTime: '03:15' }])
     })
+  })
+
+  /** Read again, a field nobody typed in shows what somebody else has saved (opengewerk#1417). */
+  it('follow what somebody else saves, and keep what is typed', async () => {
+    server.answer('GET', '/instance/settings', settings)
+    server.answer('PUT', '/instance/settings', { ...settings, backupTime: '03:15' })
+    const { queries } = await area('/instanz/einstellungen')
+    const user = userEvent.setup()
+    const time = await screen.findByLabelText<HTMLInputElement>('Uhrzeit')
+    const hosts = screen.getByLabelText<HTMLTextAreaElement>('Freigegebene Mailserver')
+    const own = screen.getByRole<HTMLInputElement>('checkbox')
+    const before = own.checked
+
+    server.answer('GET', '/instance/settings', {
+      ...settings,
+      mailInternalHosts: ['anderer.intern.example'],
+    })
+    await queries.invalidateQueries({ queryKey: ['instance-settings'] })
+    await waitFor(() => {
+      expect(hosts.value).toBe('anderer.intern.example')
+    })
+
+    await user.clear(time)
+    await user.type(time, '03:15')
+    await user.click(
+      within(time.closest('form') as HTMLFormElement).getByRole('button', { name: 'Speichern' }),
+    )
+    expect(await screen.findByText('Gespeichert.')).toBeTruthy()
+    await user.type(hosts, '\nzweiter.intern.example')
+
+    const typed = hosts.value
+
+    server.answer('GET', '/instance/settings', {
+      ...settings,
+      backupTime: '04:00',
+      mailInternalHosts: ['dritter.intern.example'],
+      ownTenantsAllowed: !before,
+    })
+    await queries.invalidateQueries({ queryKey: ['instance-settings'] })
+    await waitFor(() => {
+      expect(time.value).toBe('04:00')
+    })
+    expect(screen.queryByText('Gespeichert.')).toBeNull()
+    expect(own.checked).toBe(!before)
+    expect(hosts.value).toBe(typed)
+  })
+
+  it('stay as saved where a reading from before comes late (opengewerk#1417)', async () => {
+    server.answer('GET', '/instance/settings', settings)
+    server.answer('PUT', '/instance/settings', { ...settings, backupTime: '03:15' })
+
+    const { queries } = await area('/instanz/einstellungen')
+    const user = userEvent.setup()
+    const time = await screen.findByLabelText<HTMLInputElement>('Uhrzeit')
+    const form = within(time.closest('form') as HTMLFormElement)
+    const release = holdAnswer('GET', '/instance/settings')
+
+    const reading = queries.invalidateQueries({ queryKey: ['instance-settings'] })
+
+    await waitFor(() => {
+      expect(sent('GET', '/instance/settings')).toHaveLength(2)
+    })
+    await user.clear(time)
+    await user.type(time, '03:15')
+    await user.click(form.getByRole('button', { name: 'Speichern' }))
+    expect(await form.findByText('Gespeichert.')).toBeTruthy()
+    release()
+    await reading
+    await waitFor(() => {
+      expect(queries.isFetching()).toBe(0)
+    })
+    await drawn()
+    expect(time.value).toBe('03:15')
+    expect(form.queryByText('Gespeichert.')).not.toBeNull()
+  })
+
+  it('leave what another form has saved, where an answer comes late (opengewerk#1417)', async () => {
+    const gigabytes = 1_000_000_000
+
+    server.answer('GET', '/instance/settings', { ...settings, tenantStorageBytes: 10 * gigabytes })
+    // The hour was saved first, and its answer still says ten.
+    server.answer('PUT', '/instance/settings', {
+      ...settings,
+      backupTime: '03:15',
+      tenantStorageBytes: 10 * gigabytes,
+    })
+    await area('/instanz/einstellungen')
+    const user = userEvent.setup()
+    const time = await screen.findByLabelText<HTMLInputElement>('Uhrzeit')
+    const own = screen.getByRole<HTMLInputElement>('checkbox')
+    const limits = own.closest('form') as HTMLFormElement
+    const budget = within(limits).getByRole<HTMLInputElement>('textbox')
+    const { fetch } = globalThis
+    const release = holdAnswer('PUT', '/instance/settings')
+    const save = (field: HTMLElement) =>
+      user.click(
+        within(field.closest('form') as HTMLFormElement).getByRole('button', { name: 'Speichern' }),
+      )
+
+    await user.clear(time)
+    await user.type(time, '03:15')
+    await save(time)
+    await waitFor(() => {
+      expect(sent('PUT', '/instance/settings')).toHaveLength(1)
+    })
+    vi.stubGlobal('fetch', fetch)
+    server.answer('PUT', '/instance/settings', { ...settings, tenantStorageBytes: 20 * gigabytes })
+    await user.clear(budget)
+    await user.type(budget, '20')
+    await save(budget)
+    expect(await within(limits).findByText('Gespeichert.')).toBeTruthy()
+    // The hour was not in that, and stays as it is typed.
+    expect(time.value).toBe('03:15')
+    release()
+    expect(
+      await within(time.closest('form') as HTMLFormElement).findByText('Gespeichert.'),
+    ).toBeTruthy()
+    expect(budget.value).toBe('20')
+
+    await user.click(own)
+    await save(own)
+    await waitFor(() => {
+      expect(sent('PUT', '/instance/settings').at(-1)).toEqual({
+        tenantStorageBytes: 20 * gigabytes,
+        ownTenantsAllowed: false,
+      })
+    })
+  })
+
+  it.each([
+    { name: 'as it was saved', hour: '03:15', said: true },
+    { name: 'as somebody else has set it since', hour: '05:00', said: false },
+    { name: 'as it was before, set back by somebody else', hour: '02:30', said: false },
+  ])('stay held over an answer where reading them anew failed: $name', async ({ hour, said }) => {
+    const stands = { ...settings, tenantStorageBytes: 10_000_000_000 }
+
+    server.answer('GET', '/instance/settings', stands)
+    server.answer('PUT', '/instance/settings', { ...stands, backupTime: '03:15' })
+    const { queries } = await area('/instanz/einstellungen')
+    const user = userEvent.setup()
+    const time = await screen.findByLabelText<HTMLInputElement>('Uhrzeit')
+    const form = within(time.closest('form') as HTMLFormElement)
+    const budget = screen.getByLabelText<HTMLInputElement>('Speicher je Mandant')
+    const { fetch } = globalThis
+    const release = holdAnswer('PUT', '/instance/settings')
+
+    await user.clear(time)
+    await user.type(time, '03:15')
+    await user.click(form.getByRole('button', { name: 'Speichern' }))
+    await waitFor(() => {
+      expect(sent('PUT', '/instance/settings')).toHaveLength(1)
+    })
+    vi.stubGlobal('fetch', fetch)
+    server.answer('GET', '/instance/settings', {}, 503)
+    await queries.invalidateQueries({ queryKey: ['instance-settings'] })
+    expect(await screen.findByText(/ließ sich nicht laden/)).toBeTruthy()
+
+    const read = sent('GET', '/instance/settings').length
+
+    release()
+    // Asked for once more by itself, which fails as well.
+    await waitFor(() => {
+      expect(sent('GET', '/instance/settings').length).toBeGreaterThan(read)
+      expect(queries.isFetching()).toBe(0)
+    })
+    await drawn()
+    expect(budget.closest('fieldset[disabled]')).not.toBeNull()
+
+    server.answer('GET', '/instance/settings', {
+      ...stands,
+      backupTime: hour,
+      tenantStorageBytes: 20_000_000_000,
+    })
+    await user.click(screen.getByRole('button', { name: 'Noch einmal laden' }))
+    await waitFor(() => {
+      expect(budget.closest('fieldset[disabled]')).toBeNull()
+    })
+    expect(budget.value).toBe('20')
+    await waitFor(() => {
+      expect(time.value).toBe(hour)
+      expect(form.queryByText('Gespeichert.') !== null).toBe(said)
+    })
+  })
+
+  it.each([
+    {
+      name: 'mail servers',
+      field: () => screen.getByLabelText<HTMLTextAreaElement>('Freigegebene Mailserver'),
+      typed: 'neu.intern.example',
+      before: 'mail.intern.example',
+      saved: { mailInternalHosts: ['neu.intern.example'] },
+    },
+    {
+      name: 'hour of the backup',
+      field: () => screen.getByLabelText<HTMLInputElement>('Uhrzeit'),
+      typed: '03:15',
+      before: '02:30',
+      saved: { backupTime: '03:15' },
+    },
+    {
+      name: 'limits of a tenant',
+      field: () =>
+        within(
+          screen.getByRole('checkbox').closest('form') as HTMLFormElement,
+        ).getByRole<HTMLInputElement>('textbox'),
+      typed: '20',
+      before: '10',
+      saved: { tenantStorageBytes: 20_000_000_000 },
+    },
+  ])('keep the $name set back after a lost answer (opengewerk#1417)', async (form) => {
+    const stands = { ...settings, tenantStorageBytes: 10_000_000_000 }
+
+    server.answer('GET', '/instance/settings', stands)
+    server.answer('PUT', '/instance/settings', { message: 'Gerade nicht.' }, 503)
+    const { queries } = await area('/instanz/einstellungen')
+    const user = userEvent.setup()
+
+    await screen.findByLabelText('Uhrzeit')
+    await user.clear(form.field())
+    await user.type(form.field(), form.typed)
+    await user.click(
+      within(form.field().closest('form') as HTMLFormElement).getByRole('button', {
+        name: 'Speichern',
+      }),
+    )
+    expect(await screen.findByRole('alert')).toBeTruthy()
+    await user.clear(form.field())
+    await user.type(form.field(), form.before)
+    // It came through all the same.
+    server.answer('GET', '/instance/settings', { ...stands, ...form.saved, takenOverAt: null })
+    await queries.invalidateQueries({ queryKey: ['instance-settings'] })
+    await waitFor(() => {
+      expect(screen.queryByText(/Übernommen aus MAIL_INTERNAL_HOSTS/)).toBeNull()
+    })
+    expect(form.field().value).toBe(form.before)
+  })
+
+  it('keep what is typed where reading them anew failed, held until it works', async () => {
+    server.answer('GET', '/instance/settings', settings)
+    const { queries } = await area('/instanz/einstellungen')
+    const user = userEvent.setup()
+    const hosts = await screen.findByLabelText<HTMLTextAreaElement>('Freigegebene Mailserver')
+
+    await user.type(hosts, '\nzweiter.intern.example')
+
+    const typed = hosts.value
+
+    server.answer('GET', '/instance/settings', {}, 503)
+    await queries.invalidateQueries({ queryKey: ['instance-settings'] })
+    expect(await screen.findByText(/ließ sich nicht laden/)).toBeTruthy()
+    expect(hosts.isConnected).toBe(true)
+    expect(hosts.value).toBe(typed)
+    expect(hosts.closest('fieldset[disabled]')).not.toBeNull()
   })
 
   /** Whoever runs the instance is the one who can change the key (#1404). */

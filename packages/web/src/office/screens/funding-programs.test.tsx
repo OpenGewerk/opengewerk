@@ -313,6 +313,9 @@ describe('the capacity and the power of an installation (#307)', () => {
     expect(ratingOf('7,68')).toBe(7680)
     expect(ratingOf('11')).toBe(11_000)
     expect(ratingOf('1.5')).toBe(1500)
+    // A dot before three figures is one of thousands, as everywhere else (#1430).
+    expect(ratingOf('1.200')).toBe(1_200_000)
+    expect(ratingOf('-1')).toBeUndefined()
     expect(ratingOf(' ')).toBeNull()
     expect(ratingOf('elf')).toBeUndefined()
     expect(ratingOf('1,2345')).toBeUndefined()
@@ -665,6 +668,35 @@ describe('one entry that is read anew (#1365)', () => {
     answered()
     expect(await screen.findByRole('button', { name: 'Noch einmal laden' })).toBeTruthy()
     expect(nameField().value).toBe('Süd')
+  })
+
+  it('keeps what is set back after a lost answer (#1417)', async () => {
+    const { queries } = await mount('/foerderprogramme/f-1')
+
+    await screen.findByLabelText(/^Name/)
+    await vi.waitFor(() => {
+      expect(nameField().readOnly).toBe(false)
+    })
+
+    const before = nameField().value
+
+    await userEvent.type(nameField(), ' neu')
+    refusedWith = 503
+    await userEvent.click(screen.getByRole('button', { name: 'Speichern' }))
+    await screen.findByText('Nein.')
+    await userEvent.type(nameField(), '{Backspace>4/}')
+    expect(nameField().value).toBe(before)
+    // It came through all the same.
+    refusedWith = null
+    since = { name: `${before} neu` }
+    await act(async () => {
+      await queries.invalidateQueries()
+      // What is read is drawn a moment later.
+      await new Promise((resolve) => {
+        setTimeout(resolve, 20)
+      })
+    })
+    expect(nameField().value).toBe(before)
   })
 
   it('keeps what is typed without a connection and where reading it anew failed', async () => {

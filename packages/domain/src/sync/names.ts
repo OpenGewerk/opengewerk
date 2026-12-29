@@ -107,6 +107,10 @@ export const syncFieldNames: Readonly<Record<string, string>> = {
   supplierId: 'Lieferant',
   customerNumber: 'Kundennummer',
   shortCode: 'Kürzel',
+  // What went with a deleted supplier (#1443).
+  removedArticles: 'Entfernte Artikel des Lieferanten',
+  removedPrices: 'Entfernte Einkaufs- und Listenpreise',
+  passedOnArticles: 'Artikel mit neuem Hauptlieferanten',
   articleId: 'Artikel',
   validFrom: 'Gültig ab',
   ean: 'EAN',

@@ -48,7 +48,8 @@ import {
   type WorkingTimeRow,
 } from '../session/people.js'
 import { isNotThere } from '../sync/transport.js'
-import { changedSince, FromBefore, missing } from './from-before.js'
+import { useChanges } from './changes.js'
+import { FromBefore, missing } from './from-before.js'
 import { Empty, PageHead, RecordColumns, Screen } from './kit.js'
 
 /**
@@ -911,6 +912,12 @@ function EditPersonDialog({
   const queries = useQueryClient()
   const accounts = useQuery({ queryKey: [...peopleKey, 'accounts'], queryFn: freeAccounts })
   const [before] = useState(file)
+  const changes = useChanges<{
+    name: string
+    userId: string | null
+    joinedOn: string | null
+    leftOn: string | null
+  }>(before)
   const [name, setName] = useState(file.name)
   const [userId, setUserId] = useState(file.userId ?? '')
   const [joinedOn, setJoinedOn] = useState(file.joinedOn ?? '')
@@ -930,14 +937,14 @@ function EditPersonDialog({
   async function save(event: FormEvent) {
     event.preventDefault()
 
-    try {
-      const changed = changedSince(before, {
-        name,
-        userId: userId === '' ? null : userId,
-        joinedOn: joinedOn === '' ? null : joinedOn,
-        leftOn: leftOn === '' ? null : leftOn,
-      })
+    const changed = changes.of({
+      name,
+      userId: userId === '' ? null : userId,
+      joinedOn: joinedOn === '' ? null : joinedOn,
+      leftOn: leftOn === '' ? null : leftOn,
+    })
 
+    try {
       if (changed !== null) {
         await changePerson(file.id, changed)
         await queries.invalidateQueries({ queryKey: peopleKey })
@@ -945,6 +952,7 @@ function EditPersonDialog({
 
       onClose()
     } catch (error) {
+      changes.failed(error, changed)
       setProblem(problemOf(error))
     }
   }
@@ -1055,6 +1063,7 @@ function WorkingTimeDialog({
   readonly onClose: () => void
 }) {
   const queries = useQueryClient()
+  const changes = useChanges<Record<string, string | number>>(time ?? {})
   const [validFrom, setValidFrom] = useState<IsoDate>(time?.validFrom ?? today())
   const [hours, setHours] = useState<HoursTyped>(hoursFrom(time ?? file.workingTimes[0] ?? null))
   const [problem, setProblem] = useState<string | null>(null)
@@ -1072,9 +1081,9 @@ function WorkingTimeDialog({
       return
     }
 
-    try {
-      const changed = changedSince(time ?? {}, { validFrom, ...minutes })
+    const changed = changes.of({ validFrom, ...minutes })
 
+    try {
       if (time === null) {
         await addWorkingTime(file.id, { validFrom, ...minutes })
       } else if (changed !== null) {
@@ -1084,6 +1093,7 @@ function WorkingTimeDialog({
       await queries.invalidateQueries({ queryKey: peopleKey })
       onClose()
     } catch (error) {
+      changes.failed(error, changed)
       setProblem(problemOf(error))
     }
   }
@@ -1138,6 +1148,7 @@ function QualificationDialog({
   readonly onClose: () => void
 }) {
   const queries = useQueryClient()
+  const changes = useChanges(qualification ?? {})
   const kinds = useQuery({ queryKey: [...peopleKey, 'kinds'], queryFn: qualificationKindsOf })
   const initial = qualification?.ownKindId
     ? `own:${qualification.ownKindId}`
@@ -1204,6 +1215,7 @@ function QualificationDialog({
       validUntil: endless || validUntil === '' ? null : validUntil,
       note,
     }
+    let sent: ReturnType<typeof changes.of> = null
 
     try {
       // The file into the store first; the qualification names it after.
@@ -1217,17 +1229,25 @@ function QualificationDialog({
 
       // The file goes out with its name, also where that is the one before:
       // somebody else may have put another file with its own name there since.
-      const changed = { ...changedSince(qualification ?? {}, fields), ...certificate }
-
       if (qualification === null) {
         await addQualification(file.id, { ...fields, ...certificate })
-      } else if (Object.keys(changed).length > 0) {
-        await changeQualification(file.id, qualification.id, changed)
+      } else {
+        const { certificateSha256, certificateName } = qualification
+        const changed = {
+          ...changes.of({ ...fields, certificateSha256, certificateName }),
+          ...certificate,
+        }
+
+        if (Object.keys(changed).length > 0) {
+          sent = changed
+          await changeQualification(file.id, qualification.id, changed)
+        }
       }
 
       await queries.invalidateQueries({ queryKey: peopleKey })
       onClose()
     } catch (error) {
+      changes.failed(error, sent)
       setProblem(problemOf(error))
     } finally {
       saving.current = false

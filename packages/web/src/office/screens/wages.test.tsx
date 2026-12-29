@@ -85,6 +85,8 @@ let answers: Map<string, unknown>
 let refused: Set<string>
 /** What is sent arrives, and its answer does not: without a connection, or from a proxy whose server is gone. */
 let lost: boolean | 'server'
+/** Whether a setting that was sent is there for the next reading. */
+let keeps: boolean
 
 function signedInAs(rights: readonly string[]) {
   answers.set('/api/auth/get-session', {
@@ -122,9 +124,35 @@ const lockedFields = () => {
   return fields.map((each) => each.disabled)
 }
 
+interface Sent {
+  readonly key: string
+  readonly from: string
+  readonly value: number
+  readonly note: string | null
+}
+
+/** The settings as they stand after a save, for the server of the test to go on from. */
+function withSettings(stands: unknown, body: unknown): readonly unknown[] {
+  const sent = body as { readonly settings?: readonly Sent[] } | Sent
+  const settings = 'settings' in sent && sent.settings ? sent.settings : [sent as Sent]
+
+  return [
+    ...(Array.isArray(stands) ? (stands as readonly unknown[]) : []),
+    ...settings.map(({ key, from, value, note }) => ({
+      id: `${key}-${from}`,
+      key,
+      validFrom: from,
+      validUntil: null,
+      value,
+      note,
+    })),
+  ]
+}
+
 beforeEach(() => {
   calls = []
   refused = new Set()
+  keeps = true
   lost = false
   answers = new Map<string, unknown>([
     ['/wages/2026-11', november],
@@ -155,6 +183,13 @@ beforeEach(() => {
     if (settings.some(({ key }) => refused.has(key))) {
       return Promise.resolve(
         new Response(JSON.stringify({ message: 'Gerade nicht.' }), { status: 422 }),
+      )
+    }
+
+    if (keeps && method === 'POST' && path.startsWith('/settings/parameters')) {
+      answers.set(
+        '/settings/parameters',
+        withSettings(answers.get('/settings/parameters'), JSON.parse(String(init?.body))),
       )
     }
 
@@ -769,9 +804,8 @@ describe('what the business pays on top', () => {
       'wage.only_highest': 1,
       'wage.away_day_cents': 1_300,
     })
+    keeps = false
     await save()
-    await screen.findByRole('status')
-    // Read anew after it is said to be saved.
     await waitFor(() => {
       expect([standsThere('Nacht'), standsThere(/^Auslöse ohne Übernachtung/)]).toEqual([
         '30',
@@ -781,6 +815,8 @@ describe('what the business pays on top', () => {
     expect(
       screen.getByRole<HTMLInputElement>('checkbox', { name: /nur der höchste/ }).checked,
     ).toBe(true)
+    // Nor is that called saved, beside the allowance somebody else set back.
+    expect(screen.queryByRole('status')).toBeNull()
     await type('Sonntag', '50')
     await save()
     await waitFor(() => {

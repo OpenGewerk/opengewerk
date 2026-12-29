@@ -85,6 +85,9 @@ function saidOfSaving(saved: {
       }
 }
 
+/** What asks for the confirmation with the password before it goes out. */
+type Change = 'save' | 'remove'
+
 /**
  * The mail server of the instance (opengewerk-haustechnik#81),
  * `instance_mail()` of the canvas: what goes to an account, the link to a new
@@ -104,7 +107,20 @@ export function InstanceMailServer() {
   const state = useQuery({ queryKey: mailServerKey, queryFn: instanceMailServer })
   const [said, say, settled, rounds] = useSaidOf<Said>(keyOf(state.data?.server ?? null))
   const saving = useIsMutating({ mutationKey: mailServerKey }) > 0
-  const [server, round] = useStill(state.data?.server ?? null, saving, rounds)
+  // Which change waits for the confirmation with the password, if one does. The form
+  // stands still from then on: drawn anew, it would take the question away.
+  const [confirming, setConfirming] = useState<Change | null>(null)
+
+  // The question is gone with the form, and does not come back with the next one.
+  if (confirming !== null && (missing(state) || state.data?.sends === false)) {
+    setConfirming(null)
+  }
+
+  const [server, round] = useStill(
+    state.data?.server ?? null,
+    saving || confirming !== null,
+    rounds,
+  )
 
   return (
     <Panel title="Mailserver der Instanz" roomy>
@@ -144,6 +160,8 @@ export function InstanceMailServer() {
                 key={`${keyOf(server)}|${String(round)}`}
                 stored={server}
                 saving={saving}
+                confirming={confirming}
+                onConfirming={setConfirming}
                 onSaid={say}
                 onSettled={settled}
               />
@@ -188,12 +206,16 @@ function keyOf(stored: InstanceMailServerView | null): string {
 function MailServerForm({
   stored,
   saving,
+  confirming,
+  onConfirming,
   onSaid,
   onSettled,
 }: {
   readonly stored: InstanceMailServerView | null
   /** Whether something is saved, removed or checked, also from a form that is gone. */
   readonly saving: boolean
+  readonly confirming: Change | null
+  readonly onConfirming: (change: Change | null) => void
   readonly onSaid: (said: Said | null, of?: SaidOf) => void
   /** The change is read. */
   readonly onSettled: (own: boolean) => void
@@ -208,8 +230,6 @@ function MailServerForm({
   const [password, setPassword] = useState('')
   const [fromAddress, setFromAddress] = useState(stored?.fromAddress ?? '')
   const [asking, setAsking] = useState(false)
-  // Which change waits for the confirmation with the password, if one does.
-  const [confirming, setConfirming] = useState<'save' | 'remove' | null>(null)
 
   function input(): InstanceMailServerInput {
     return {
@@ -281,7 +301,7 @@ function MailServerForm({
         onSubmit={(event) => {
           event.preventDefault()
           onSaid(null)
-          setConfirming('save')
+          onConfirming('save')
         }}
       >
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1.3fr)_minmax(0,0.8fr)]">
@@ -409,7 +429,7 @@ function MailServerForm({
             busy={remove.isPending}
             onConfirm={() => {
               setAsking(false)
-              setConfirming('remove')
+              onConfirming('remove')
             }}
             onCancel={() => {
               setAsking(false)
@@ -430,7 +450,7 @@ function MailServerForm({
             onConfirmed={() => {
               const change = confirming
 
-              setConfirming(null)
+              onConfirming(null)
 
               if (change === 'save') {
                 save.mutate()
@@ -439,7 +459,7 @@ function MailServerForm({
               }
             }}
             onCancel={() => {
-              setConfirming(null)
+              onConfirming(null)
             }}
           />
         </section>

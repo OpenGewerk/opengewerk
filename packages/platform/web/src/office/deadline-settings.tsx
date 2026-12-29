@@ -142,7 +142,7 @@ function KindCard<Kind extends DeadlineKindView>({
     responsible: setting.responsibleUserId ?? '',
     reminder: setting.reminder ?? ('email_and_push' as DeadlineReminder),
   })
-  const [draft, setDraft, kept, saved] = useFollowingDraft(draftOf(kind.setting))
+  const [draft, setDraft, kept, saved, lost] = useFollowingDraft(draftOf(kind.setting))
   const { interval: intervalText, lead, responsible, reminder } = draft
   // How the kind reminds, where it reminds at all (opengewerk-haustechnik#269).
   const reminds = kind.actions.includes(reminderAction)
@@ -183,7 +183,10 @@ function KindCard<Kind extends DeadlineKindView>({
   const save = useMutation({
     // Kept at once, so that it is said to be saved also where reading it anew fails.
     mutationFn: async () => {
-      const answer = await setDeadlineSetting(kind.key, change)
+      const answer = await setDeadlineSetting(kind.key, change).catch((error: unknown) => {
+        lost(error, draft)
+        throw error
+      })
 
       return kept(draft, draftOf(answer.setting))
     },

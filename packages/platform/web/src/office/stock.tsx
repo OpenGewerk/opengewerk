@@ -25,7 +25,8 @@ import {
   type StoreSummary,
 } from '../session/stock.js'
 import { isNotThere } from '../sync/transport.js'
-import { changedSince, FromBefore, missing } from './from-before.js'
+import { useChanges } from './changes.js'
+import { FromBefore, missing } from './from-before.js'
 import { Empty, NoteBox, PageHead, Screen } from './kit.js'
 
 /**
@@ -622,6 +623,9 @@ function BookingDialog(props: BookingDialogProps) {
   const { asking, storeId, storeName, stock, words, findArticles, onClose } = props
   const queries = useQueryClient()
   const others = useQuery({ queryKey: [...stockKey, 'stores'], queryFn: storesOf })
+  const changes = useChanges<{ bin: string | null; minimumMilli: number | null }>(
+    asking.kind === 'keep' ? (asking.row ?? {}) : {},
+  )
   const [articleId, setArticleId] = useState<string | null>(
     asking.kind === 'count'
       ? asking.articleId
@@ -675,6 +679,7 @@ function BookingDialog(props: BookingDialogProps) {
 
     const article = articleId ?? picked?.id ?? null
     const milli = parseQuantity(quantityText)
+    let sent: ReturnType<typeof changes.of> = null
 
     try {
       if (article === null) {
@@ -690,9 +695,10 @@ function BookingDialog(props: BookingDialogProps) {
         }
 
         const place = { bin: bin.trim() === '' ? null : bin.trim(), minimumMilli }
-        const changed = asking.row === null ? place : changedSince(asking.row, place)
+        const changed = asking.row === null ? place : changes.of(place)
 
         if (changed !== null) {
+          sent = changed
           await keepArticle(storeId, article, changed)
         }
       } else if (milli === null) {
@@ -708,6 +714,7 @@ function BookingDialog(props: BookingDialogProps) {
       await queries.invalidateQueries({ queryKey: stockKey })
       onClose()
     } catch (error) {
+      changes.failed(error, sent)
       setProblem(problemOf(error))
     }
   }

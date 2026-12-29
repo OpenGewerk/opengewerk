@@ -32,20 +32,23 @@ import {
   FactList,
   ListCard,
   ListScreen,
+  missing,
   NoteBox,
   PageHead,
   RecordColumns,
   Screen,
+  useChanges,
 } from '@opengewerk/platform-web/office'
 import type { ListColumn, ListFilter } from '@opengewerk/platform-web/office'
 import {
+  isNotThere,
   RequestRefused,
   text,
   useRecord,
   useSync,
   useSyncStatus,
 } from '@opengewerk/platform-web/sync'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query'
 import { Link, useNavigate, useParams } from '@tanstack/react-router'
 import type { LucideIcon } from 'lucide-react'
 import { Check, Funnel, Pencil, Phone, Plus, Trash2, Users, X } from 'lucide-react'
@@ -67,6 +70,7 @@ import {
   removeProspect,
   updateProspect,
 } from '../../session/prospects.js'
+import { LastRead } from './last-read.js'
 
 /** Where the leads live, said wherever the network is missing. */
 export const prospectsOffline = 'Die Leads liegen auf dem Server, dafür braucht es Verbindung.'
@@ -250,28 +254,44 @@ function useProspect(prospectId: string | undefined) {
   })
 }
 
-/** One lead, the board "Lead": what they want, the facts, and making a customer of it. */
-export function ProspectScreen() {
-  const { prospectId } = useParams({ strict: false }) as { prospectId?: string }
+/** Said in place of a lead there is nothing of: no connection, gone, or not read. */
+function NoProspect({ asked }: { readonly asked: UseQueryResult }) {
   const { online } = useSyncStatus()
-  const one = useProspect(prospectId)
 
   if (!online) {
     return <Frame title="Leads">{prospectsOffline}</Frame>
   }
 
-  if (one.isError) {
-    return <Frame title="Nicht gefunden">Diesen Lead gibt es nicht mehr.</Frame>
-  }
-
-  if (!one.data) {
+  if (!asked.isError) {
     return null
   }
 
-  return <ProspectView key={one.data.id} entry={one.data} />
+  return isNotThere(asked.error) ? (
+    <Frame title="Nicht gefunden">Diesen Lead gibt es nicht mehr.</Frame>
+  ) : (
+    <Frame title="Nicht geladen">Der Lead ließ sich nicht laden.</Frame>
+  )
 }
 
-function ProspectView({ entry }: { readonly entry: ProspectEntry }) {
+/** One lead, the board "Lead": what they want, the facts, and making a customer of it. */
+export function ProspectScreen() {
+  const { prospectId } = useParams({ strict: false }) as { prospectId?: string }
+  const one = useProspect(prospectId)
+
+  if (one.data === undefined || missing(one)) {
+    return <NoProspect asked={one} />
+  }
+
+  return <ProspectView key={one.data.id} entry={one.data} asked={one} />
+}
+
+function ProspectView({
+  entry,
+  asked,
+}: {
+  readonly entry: ProspectEntry
+  readonly asked: UseQueryResult
+}) {
   const writes = useMay('prospect.write')
   const createsCustomers = useMay('customer.create')
   const keepsSites = useMay('site.write')
@@ -368,6 +388,7 @@ function ProspectView({ entry }: { readonly entry: ProspectEntry }) {
           ) : null
         }
       />
+      <LastRead asked={asked} offline={prospectsOffline} />
 
       {trouble ? (
         <p role="alert" className="text-[13px] font-semibold text-conflict">
@@ -696,33 +717,18 @@ function valuesOf(draft: Draft): ProspectValues {
 }
 
 export function NewProspectScreen() {
-  const { online } = useSyncStatus()
-
-  if (!online) {
-    return <Frame title="Neuer Lead">{prospectsOffline}</Frame>
-  }
-
   return <ProspectForm entry={undefined} />
 }
 
 export function EditProspectScreen() {
   const { prospectId } = useParams({ strict: false }) as { prospectId?: string }
-  const { online } = useSyncStatus()
   const one = useProspect(prospectId)
 
-  if (!online) {
-    return <Frame title="Leads">{prospectsOffline}</Frame>
+  if (one.data === undefined || missing(one)) {
+    return <NoProspect asked={one} />
   }
 
-  if (one.isError) {
-    return <Frame title="Nicht gefunden">Diesen Lead gibt es nicht mehr.</Frame>
-  }
-
-  if (!one.data) {
-    return null
-  }
-
-  return <ProspectForm key={one.data.id} entry={one.data} />
+  return <ProspectForm key={one.data.id} entry={one.data} asked={one} />
 }
 
 const kindOptions = customerKinds.map((kind) => ({ value: kind, label: customerKindLabel[kind] }))
@@ -736,10 +742,20 @@ const stageOptions = prospectStages.map((stage) => ({
 }))
 
 /** The form of a lead, the board "Neuer Lead": who, what for, how to reach them, where, and the sales facts. */
-function ProspectForm({ entry }: { readonly entry: ProspectEntry | undefined }) {
+function ProspectForm({
+  entry,
+  asked,
+}: {
+  readonly entry: ProspectEntry | undefined
+  readonly asked?: UseQueryResult
+}) {
   const navigate = useNavigate()
   const queries = useQueryClient()
-  const [draft, setDraft] = useState<Draft>(() => draftOf(entry))
+  const { online } = useSyncStatus()
+  // As it opened: only what is another now goes out.
+  const [opened] = useState<Draft>(() => draftOf(entry))
+  const changes = useChanges<ProspectValues>(valuesOf(opened))
+  const [draft, setDraft] = useState<Draft>(opened)
   const [problems, setProblems] = useState<Readonly<Record<string, string>>>({})
   const [working, setWorking] = useState(false)
   const [trouble, setTrouble] = useState<string | null>(null)
@@ -770,15 +786,27 @@ function ProspectForm({ entry }: { readonly entry: ProspectEntry | undefined }) 
       return
     }
 
+    const changed = changes.of(values)
+
+    if (entry && changed === null) {
+      await navigate({ to: back })
+
+      return
+    }
+
     setWorking(true)
 
     try {
-      const saved = entry ? await updateProspect(entry.id, values) : await createProspect(values)
+      const saved =
+        entry && changed ? await updateProspect(entry.id, changed) : await createProspect(values)
 
+      // The page it goes back to shows this, also where reading it anew fails.
+      queries.setQueryData(prospectKey(saved.id), saved)
       await queries.invalidateQueries({ queryKey: prospectsKey })
       await queries.invalidateQueries({ queryKey: prospectKey(saved.id) })
       await navigate({ to: `/leads/${saved.id}` })
     } catch (error) {
+      changes.failed(error, changed)
       setTrouble(
         error instanceof RequestRefused ? error.message : `Keine Verbindung. ${prospectsOffline}`,
       )
@@ -827,12 +855,13 @@ function ProspectForm({ entry }: { readonly entry: ProspectEntry | undefined }) 
               >
                 Abbrechen
               </Button>
-              <Button type="submit" tone="primary" icon={Check} disabled={working}>
+              <Button type="submit" tone="primary" icon={Check} disabled={working || !online}>
                 {working ? 'Wird gespeichert' : entry ? 'Speichern' : 'Lead anlegen'}
               </Button>
             </>
           }
         />
+        <LastRead asked={asked} offline={prospectsOffline} />
 
         {trouble ? (
           <p role="alert" className="text-[13px] font-semibold text-conflict">

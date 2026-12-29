@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { InRouter } from '../../app/in-router.js'
 import { aTenantChoice } from '../../session/test-tenants.js'
+import { ChartScreen } from './chart.js'
 import { DunningLevelsScreen } from './dunning-levels.js'
 import { ReminderCard } from './dunning-notice.js'
 import { EmergencySurchargesScreen } from './emergency-surcharges.js'
@@ -17,6 +18,7 @@ import { MailSettingsScreen } from './mail-settings.js'
 import { MarkupSettingScreen } from './markup-setting.js'
 import { NumberRangesScreen } from './number-ranges.js'
 import { PaymentTermScreen } from './payment-term.js'
+import { PayrollSettingsScreen } from './payroll-settings.js'
 import { ReportFieldsScreen } from './report-fields.js'
 import { TaxScreen } from './taxes.js'
 import { WageSupplementsScreen } from './wage-supplements.js'
@@ -546,6 +548,8 @@ describe.each([
     label: 'Nächste Nummer der Rechnungen',
     typed: '20',
     shown: '30',
+    // It goes on from what is typed, field by field, as nothing of it is drawn anew.
+    refused: '20',
     button: 'Rechnungen speichern',
     saved: /^Gespeichert\. /,
   },
@@ -576,7 +580,11 @@ describe.each([
       })
     })
   }
-  const sentWhileOthersSave = async (answer: unknown, status: number) => {
+  const sentWhileOthersSave = async (
+    answer: unknown,
+    status: number,
+    by: 'mouse' | 'keyboard' = 'mouse',
+  ) => {
     says('GET', '/dunning/levels', levels)
     says('GET', form.path, form.before)
     says(method, written, answer, status)
@@ -589,7 +597,15 @@ describe.each([
 
     const release = holdAnswer(method, written)
 
-    await person.click(screen.getByRole('button', { name: form.button }))
+    if (by === 'keyboard') {
+      act(() => {
+        screen.getByRole('button', { name: form.button }).focus()
+      })
+      await person.keyboard('{Enter}')
+    } else {
+      await person.click(screen.getByRole('button', { name: form.button }))
+    }
+
     await readsAgain(form.theirs)
     expect([box().value, held(box())]).toEqual([form.typed, true])
 
@@ -602,9 +618,93 @@ describe.each([
     release()
     expect(await screen.findByText('So nicht.')).toBeTruthy()
     await waitFor(() => {
-      expect([box().value, held(box())]).toEqual([form.shown, false])
+      expect([box().value, held(box())]).toEqual([form.refused ?? form.shown, false])
     })
     expect(screen.getByText('So nicht.')).toBeTruthy()
+  })
+
+  it('gives the focus back to who saves by the keyboard (#1422)', async () => {
+    const answer = Array.isArray(form.ours) ? form.ours[0] : form.ours
+
+    says('GET', '/dunning/levels', levels)
+    says('GET', form.path, form.before)
+    says(method, written, answer)
+
+    const person = open(form.Screen)
+    const button = () => screen.getByRole('button', { name: form.button })
+
+    await screen.findByRole('textbox', { name: form.label })
+    await person.clear(box())
+    await person.type(box(), form.typed)
+    act(() => {
+      button().focus()
+    })
+    says('GET', form.path, form.ours)
+    await person.keyboard('{Enter}')
+    expect(await screen.findByText(form.saved)).toBeTruthy()
+    await waitFor(() => {
+      expect(held(box())).toBe(false)
+    })
+    expect(document.activeElement).toBe(button())
+  })
+
+  it('gives no focus back to who has clicked past the form meanwhile (#1422)', async () => {
+    const answer = Array.isArray(form.ours) ? form.ours[0] : form.ours
+    const release = await sentWhileOthersSave(answer, 200, 'keyboard')
+
+    await userEvent.click(document.body)
+    act(() => {
+      if (document.activeElement instanceof HTMLElement) {
+        document.activeElement.blur()
+      }
+    })
+    says('GET', form.path, form.ours)
+    release()
+    await waitFor(() => {
+      expect(held(box())).toBe(false)
+    })
+    expect(document.activeElement).toBe(document.body)
+
+    // That was then: the next save by the keyboard has it back.
+    says(method, written, answer)
+    await userEvent.clear(box())
+    await userEvent.type(box(), form.shown)
+    act(() => {
+      screen.getByRole('button', { name: form.button }).focus()
+    })
+    says('GET', form.path, form.theirs)
+
+    const releaseAgain = holdAnswer(method, written)
+
+    await userEvent.keyboard('{Enter}')
+    await waitFor(() => {
+      expect(held(box())).toBe(true)
+    })
+    releaseAgain()
+    await waitFor(() => {
+      expect([box().value, held(box())]).toEqual([form.shown, false])
+    })
+    await waitFor(() => {
+      expect(document.activeElement).toBe(screen.getByRole('button', { name: form.button }))
+    })
+  })
+
+  it('leaves the focus with who went somewhere else meanwhile (#1422)', async () => {
+    const answer = Array.isArray(form.ours) ? form.ours[0] : form.ours
+    const release = await sentWhileOthersSave(answer, 200, 'keyboard')
+    const elsewhere = document.createElement('button')
+
+    document.body.append(elsewhere)
+    act(() => {
+      elsewhere.focus()
+    })
+    says('GET', form.path, form.ours)
+    release()
+    await waitFor(() => {
+      expect(held(box())).toBe(false)
+    })
+    expect(document.activeElement).toBe(elsewhere)
+    elsewhere.remove()
   })
 
   it('stays held until its own state is there, and says that it is saved', async () => {
@@ -1503,4 +1603,391 @@ describe('the holidays', () => {
       true,
     ])
   })
+})
+
+/** "Saved" is said of what was saved here, and of nothing anybody sets later (opengewerk#1417). */
+const payroll = (
+  version: number,
+  settings: object = {},
+  person: { readonly personnelNumber?: number; readonly salaried?: boolean } = {},
+) => ({
+  settings: {
+    program: 'lodas',
+    adviserNumber: 28_547,
+    clientNumber: 12,
+    wageTypes: {},
+    ...settings,
+  },
+  settingsVersion: version,
+  people: [
+    {
+      personId: 'p-1',
+      name: 'Jonas Monteur',
+      personnelNumber: null,
+      salaried: false,
+      businessIsFirstWorkplace: false,
+      version,
+      ...person,
+    },
+  ],
+})
+const chart = (of: string | null) => ({ chart: of, accounts: [], own: [] })
+const types = async (person: Person, label: string, value: string) => {
+  const field = await screen.findByLabelText(label)
+
+  await person.clear(field)
+  await person.type(field, value)
+}
+const presses = async (person: Person, within_: HTMLElement | null, name: RegExp | string) => {
+  const [button] = within(within_ ?? document.body).getAllByRole('button', { name })
+
+  await person.click(button as HTMLElement)
+}
+const sectionOf = async (title: string) =>
+  (await screen.findByRole('heading', { name: new RegExp(title) })).closest('section')
+
+describe.each([
+  {
+    name: 'the metal surcharge',
+    Screen: MarkupSettingScreen,
+    before: [],
+    ours: [parameter('material.markup_on_metal', 1)],
+    theirs: [{ ...parameter('material.markup_on_metal', 0), id: 'p-2', validFrom: '2026-09-23' }],
+    saves: async (person: Person) =>
+      presses(person, await sectionOf('Metallzuschlag'), 'Einschalten'),
+  },
+  {
+    name: 'a mail that goes by itself',
+    Screen: MailSettingsScreen,
+    before: [],
+    ours: [parameter('report.mail_on_signature', 1)],
+    theirs: [{ ...parameter('report.mail_on_signature', 0), id: 'p-2', validFrom: '2026-09-23' }],
+    saves: async (person: Person) =>
+      presses(person, await sectionOf('Regiebericht nach der Unterschrift'), 'Einschalten'),
+  },
+  {
+    name: 'the small business rule',
+    Screen: TaxScreen,
+    before: [],
+    ours: [{ ...parameter('small_business.claimed', 1), validFrom: '2026-01-01' }],
+    theirs: [{ ...parameter('small_business.claimed', 0), id: 'p-2', validFrom: '2026-09-01' }],
+    saves: async (person: Person) => {
+      await screen.findByLabelText('Grundlage zur Kleinunternehmerregelung')
+      await presses(person, null, 'Kleinunternehmerregelung erklären')
+    },
+  },
+  {
+    name: 'the transition to the e-invoice',
+    Screen: TaxScreen,
+    before: [],
+    ours: [{ ...parameter('e_invoice.transition_claimed', 1), validFrom: '2027-01-01' }],
+    theirs: [
+      { ...parameter('e_invoice.transition_claimed', 0), id: 'p-2', validFrom: '2027-02-01' },
+    ],
+    saves: async (person: Person) => {
+      await screen.findByLabelText('Grundlage der Erklärung')
+      await presses(person, null, 'Übergang erklären')
+    },
+  },
+  {
+    name: 'the supplements of the wage',
+    Screen: WageSupplementsScreen,
+    before: [],
+    ours: [{ ...parameter('wage.night_basis_points', 2_500), validFrom: '2026-08-01' }],
+    theirs: [{ ...parameter('wage.night_basis_points', 3_000), id: 'p-2' }],
+    saves: async (person: Person) => {
+      await types(person, 'Nacht', '25')
+      await presses(person, null, 'Speichern')
+    },
+  },
+  {
+    name: 'the payroll program',
+    Screen: PayrollSettingsScreen,
+    path: '/payroll/settings',
+    before: payroll(1),
+    ours: payroll(2, { clientNumber: 17 }),
+    theirs: payroll(3, { clientNumber: 18 }),
+    saves: async (person: Person) => {
+      await types(person, 'Mandantennummer', '17')
+      await presses(person, null, 'Speichern')
+    },
+  },
+  {
+    name: 'a person in the payroll',
+    Screen: PayrollSettingsScreen,
+    path: '/payroll/settings',
+    before: payroll(1),
+    ours: payroll(2, {}, { personnelNumber: 7 }),
+    theirs: payroll(3, {}, { personnelNumber: 8 }),
+    saves: async (person: Person) => {
+      await types(person, 'Personalnummer', '7')
+      await presses(person, screen.getByRole('form', { name: 'Jonas Monteur' }), 'Speichern')
+    },
+  },
+  {
+    name: 'the chart of accounts',
+    Screen: ChartScreen,
+    path: '/settings/chart',
+    before: chart(null),
+    ours: chart('skr04'),
+    theirs: chart('skr03'),
+    saves: async (person: Person) => {
+      await person.click(await screen.findByRole('radio', { name: 'SKR04' }))
+      await presses(person, null, 'Speichern')
+    },
+  },
+  {
+    name: 'a number range',
+    Screen: NumberRangesScreen,
+    path: '/settings/number-ranges',
+    before: [invoices],
+    ours: [{ ...invoices, nextValue: 20, next: 'RE-2026-0020' }],
+    // The next invoice was written: the sentence names a number that is gone.
+    theirs: [{ ...invoices, nextValue: 21, next: 'RE-2026-0021' }],
+    saves: async (person: Person) => {
+      says('PUT', '/settings/number-ranges/invoice', {
+        ...invoices,
+        nextValue: 20,
+        next: 'RE-2026-0020',
+      })
+      await types(person, 'Nächste Nummer der Rechnungen', '20')
+      await presses(person, null, 'Rechnungen speichern')
+    },
+  },
+] as readonly {
+  readonly name: string
+  readonly Screen: ComponentType
+  readonly path?: string
+  readonly before: unknown
+  readonly ours: unknown
+  readonly theirs: unknown
+  readonly saves: (person: Person) => Promise<void>
+}[])('$name, once it is saved', ({ Screen, path = '/settings/parameters', ...form }) => {
+  const word = () => screen.queryByText(/^Gespeichert/)
+  const opened = () => {
+    says('GET', '/settings/mail', { configured: true, from: 'info@nord.example.de' })
+    says('GET', '/settings/mail/server', { server: null })
+    says('GET', '/settings/letterhead', letterhead)
+    says('GET', path, form.before)
+
+    return open(Screen)
+  }
+  /** Saves, and `now` is what stands by the time it is read. */
+  const savesOver = async (now: unknown) => {
+    const person = opened()
+    const reads = () => calls.filter((call) => call.method === 'GET' && call.path === path).length
+
+    // What stands before is there: the save goes by it.
+    await waitFor(() => {
+      expect(queries.isFetching()).toBe(0)
+      expect(reads()).toBe(1)
+    })
+
+    const { fetch } = globalThis
+
+    vi.stubGlobal('fetch', async (asked: string, init?: RequestInit) => {
+      const answer = await fetch(asked, init)
+
+      if ((init?.method ?? 'GET') !== 'GET') {
+        says('GET', path, now)
+      }
+
+      return answer
+    })
+    await form.saves(person)
+    await waitFor(() => {
+      expect([written(), reads(), queries.isFetching(), queries.isMutating()]).toEqual([1, 2, 0, 0])
+    })
+  }
+
+  it('is called so until somebody else sets something else', async () => {
+    await savesOver(form.ours)
+    await waitFor(() => {
+      expect(word()).not.toBeNull()
+    })
+    // Read again with nothing new in it, it stays.
+    await act(() => queries.invalidateQueries())
+    expect(word()).not.toBeNull()
+    says('GET', path, form.theirs)
+    await act(() => queries.invalidateQueries())
+    await waitFor(() => {
+      expect(word()).toBeNull()
+    })
+  })
+
+  it('is not called so beside what somebody else has set at the same time', async () => {
+    await savesOver(form.theirs)
+    await waitFor(() => {
+      expect(word()).toBeNull()
+    })
+  })
+})
+
+/** One sentence for the whole table, and each row is done on its own (#1417). */
+it.each([
+  { name: 'saved', status: 200, says: /^Gespeichert.*AN-2026-0005/ },
+  { name: 'refused', status: 422, says: 'So nicht.' },
+])(
+  'keeps the word of a number range that was $name while another one is still read',
+  async (second) => {
+    const quotes = {
+      ...invoices,
+      key: 'quote',
+      pattern: 'AN-{year}-{number:4}',
+      nextValue: 1,
+      next: 'AN-2026-0001',
+    }
+    const saved = {
+      invoice: { ...invoices, nextValue: 20, next: 'RE-2026-0020' },
+      quote: { ...quotes, nextValue: 5, next: 'AN-2026-0005' },
+    }
+    const done = second.status === 200
+
+    says('GET', '/settings/number-ranges', [invoices, quotes])
+    says('PUT', '/settings/number-ranges/invoice', saved.invoice)
+    says(
+      'PUT',
+      '/settings/number-ranges/quote',
+      done ? saved.quote : { message: 'So nicht.' },
+      second.status,
+    )
+
+    const person = open(NumberRangesScreen)
+
+    await types(person, 'Nächste Nummer der Rechnungen', '20')
+    await types(person, 'Nächste Nummer der Angebote', '5')
+    holding = (asked) => asked === '/settings/number-ranges'
+    await presses(person, null, 'Rechnungen speichern')
+    await screen.findByText(/^Gespeichert.*RE-2026-0020/)
+    await presses(person, null, 'Angebote speichern')
+    await screen.findByText(second.says)
+    // An invoice was issued meanwhile: what the first row said is not true any more.
+    says('GET', '/settings/number-ranges', [
+      { ...saved.invoice, nextValue: 21, next: 'RE-2026-0021' },
+      done ? saved.quote : quotes,
+    ])
+    holding = null
+    letGo.forEach((go) => {
+      go()
+    })
+    await waitFor(() => {
+      expect([written(), queries.isFetching(), queries.isMutating()]).toEqual([2, 0, 0])
+      expect(screen.getByLabelText<HTMLInputElement>('Nächste Nummer der Rechnungen').value).toBe(
+        '21',
+      )
+    })
+    expect(screen.getByText(second.says)).toBeTruthy()
+    expect(screen.queryByText(/RE-2026-0020/)).toBeNull()
+
+    // Its own row is another matter.
+    says('GET', '/settings/number-ranges', [
+      { ...saved.invoice, nextValue: 21, next: 'RE-2026-0021' },
+      { ...saved.quote, nextValue: 6, next: 'AN-2026-0006' },
+    ])
+    await act(() => queries.invalidateQueries())
+    await waitFor(() => {
+      expect(screen.queryByText(second.says)).toBeNull()
+    })
+  },
+)
+
+/** The number has the year in it, and is another one from the first of January on (#1417). */
+it('names no next number that is gone with the old year', async () => {
+  says('GET', '/settings/number-ranges', [invoices])
+  says('PUT', '/settings/number-ranges/invoice', {
+    ...invoices,
+    nextValue: 20,
+    next: 'RE-2026-0020',
+  })
+
+  const person = open(NumberRangesScreen)
+
+  await types(person, 'Nächste Nummer der Rechnungen', '20')
+  says('GET', '/settings/number-ranges', [{ ...invoices, nextValue: 20, next: 'RE-2027-0020' }])
+  await presses(person, null, 'Rechnungen speichern')
+  await waitFor(() => {
+    expect([written(), queries.isFetching(), queries.isMutating()]).toEqual([1, 0, 0])
+  })
+  expect(screen.queryByText(/^Gespeichert/)).toBeNull()
+})
+
+/** Without an answer the save may have come through all the same (#1417). */
+it.each([
+  {
+    name: 'the payment term',
+    Screen: PaymentTermScreen,
+    path: '/settings/parameters',
+    writes: ['POST', '/settings/parameters'],
+    before: [parameter('invoice.payment_term_days', 21)],
+    label: 'Tage',
+    shown: '21',
+    typed: '30',
+    after: [parameter('invoice.payment_term_days', 30)],
+  },
+  {
+    name: 'the markup on material',
+    Screen: MarkupSettingScreen,
+    path: '/settings/parameters',
+    writes: ['POST', '/settings/parameters'],
+    before: [parameter('material.markup_basis_points', 2_000)],
+    label: 'Aufschlag',
+    shown: '20',
+    typed: '25',
+    after: [parameter('material.markup_basis_points', 2_500)],
+  },
+  {
+    name: 'the fields of the reports',
+    Screen: ReportFieldsScreen,
+    path: '/settings/report-fields',
+    writes: ['PUT', '/settings/report-fields'],
+    before: reportFields(2, 'Wetter'),
+    label: 'Beschriftung',
+    shown: 'Wetter',
+    typed: 'Anfahrt',
+    after: reportFields(3, 'Anfahrt'),
+  },
+  {
+    name: 'a number range',
+    Screen: NumberRangesScreen,
+    path: '/settings/number-ranges',
+    writes: ['PUT', '/settings/number-ranges/invoice'],
+    before: [invoices],
+    label: 'Nächste Nummer der Rechnungen',
+    shown: '14',
+    typed: '20',
+    button: 'Rechnungen speichern',
+    after: [{ ...invoices, nextValue: 20, next: 'RE-2026-0020' }],
+  },
+])('$name keeps what is set back after a lost answer', async (form) => {
+  const [method = '', written = ''] = form.writes
+  const field = () => screen.getAllByLabelText<HTMLInputElement>(form.label)[0] as HTMLInputElement
+
+  says('GET', form.path, form.before)
+  says(method, written, { message: 'Gerade nicht.' }, 503)
+
+  const person = open(form.Screen)
+
+  await screen.findAllByLabelText(form.label)
+  await waitFor(() => {
+    expect([field().value, held(field())]).toEqual([form.shown, false])
+  })
+  await person.clear(field())
+  await person.type(field(), form.typed)
+  await presses(person, null, form.button ?? 'Speichern')
+  expect(await screen.findByRole('alert')).toBeTruthy()
+  await waitFor(() => {
+    expect([queries.isFetching(), held(field())]).toEqual([0, false])
+  })
+  await person.clear(field())
+  await person.type(field(), form.shown)
+  says('GET', form.path, form.after)
+  await act(async () => {
+    await queries.invalidateQueries()
+    // What is read is drawn a moment later.
+    await new Promise((resolve) => {
+      setTimeout(resolve, 20)
+    })
+  })
+  expect(queries.getQueriesData({}).some(([, read]) => read === undefined)).toBe(false)
+  expect(field().value).toBe(form.shown)
 })

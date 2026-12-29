@@ -1,12 +1,13 @@
 import 'fake-indexeddb/auto'
 
 import type { InstanceMeasuresView } from '@opengewerk/platform-domain'
-import { screen, within } from '@testing-library/react'
+import { screen, waitFor, within } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
 import { Lock } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { holdAnswer } from '../hold-answer.js'
 import { aTenant, inFrame, signedIn, standInServer } from '../in-frame.js'
 import type { StandIn } from '../in-frame.js'
 import { InstanceFrame } from './frame.js'
@@ -160,6 +161,129 @@ describe('the measures of the instance', () => {
         ],
       },
     ])
+  })
+
+  /** It all goes out together, and would take back what somebody else has saved (opengewerk#1417). */
+  it('go out with what somebody else has saved meanwhile, but for what is changed here', async () => {
+    server.answer('GET', '/instance/measures', kept)
+    const { queries } = await area()
+    const user = userEvent.setup()
+    const place = await screen.findByRole<HTMLInputElement>('textbox', {
+      name: 'Land und Ort des Servers',
+    })
+    const theirs = {
+      ...kept,
+      measures: { ...kept.measures, serverPlace: 'Deutschland, Falkenstein' },
+      subprocessors: [{ ...server1, place: 'Finnland' }],
+      changedAt: '2026-10-19T08:00:00.000Z',
+    }
+    const ours = { ...theirs, measures: { ...theirs.measures, encryptionDisks: true } }
+
+    await user.click(
+      screen.getByRole('checkbox', { name: 'die Datenträger des Servers sind verschlüsselt' }),
+    )
+    server.answer('GET', '/instance/measures', theirs)
+    await queries.invalidateQueries({ queryKey: ['instance-measures'] })
+    await waitFor(() => {
+      expect(place.value).toBe('Deutschland, Falkenstein')
+    })
+    server.answer('PUT', '/instance/measures', ours)
+    await user.click(save())
+    expect(await screen.findByText('Gespeichert.')).toBeTruthy()
+    expect(sent()).toEqual([{ measures: ours.measures, subprocessors: ours.subprocessors }])
+
+    // Somebody else changes a row later on: that was not saved here.
+    server.answer('GET', '/instance/measures', { ...ours, subprocessors: [server1] })
+    await queries.invalidateQueries({ queryKey: ['instance-measures'] })
+    await waitFor(() => {
+      expect(screen.queryByText('Gespeichert.')).toBeNull()
+    })
+  })
+
+  it('follow what somebody else ticks also where a tick was taken back here (opengewerk#1417)', async () => {
+    server.answer('GET', '/instance/measures', kept)
+
+    const { queries } = await area()
+    const user = userEvent.setup()
+    const disks = await screen.findByRole<HTMLInputElement>('checkbox', {
+      name: 'die Datenträger des Servers sind verschlüsselt',
+    })
+
+    await user.click(disks)
+    await user.click(disks)
+    server.answer('GET', '/instance/measures', {
+      ...kept,
+      measures: { ...kept.measures, encryptionDisks: true },
+    })
+    await queries.invalidateQueries({ queryKey: ['instance-measures'] })
+    await waitFor(() => {
+      expect(disks.checked).toBe(true)
+    })
+  })
+
+  it('stay as saved where a reading from before comes late (opengewerk#1417)', async () => {
+    server.answer('GET', '/instance/measures', kept)
+    server.answer('PUT', '/instance/measures', {
+      ...kept,
+      measures: { ...kept.measures, encryptionDisks: true },
+    })
+
+    const { queries } = await area()
+    const user = userEvent.setup()
+    const disks = await screen.findByRole<HTMLInputElement>('checkbox', {
+      name: 'die Datenträger des Servers sind verschlüsselt',
+    })
+    const release = holdAnswer('GET', '/instance/measures')
+    const reads = () => server.heard.filter((call) => call.path === '/instance/measures').length
+
+    const reading = queries.invalidateQueries({ queryKey: ['instance-measures'] })
+
+    await waitFor(() => {
+      expect(reads()).toBe(2)
+    })
+    await user.click(disks)
+    await user.click(save())
+    expect(await screen.findByText('Gespeichert.')).toBeTruthy()
+    release()
+    await reading
+    // What was read is drawn a moment later.
+    await new Promise((resolve) => {
+      setTimeout(resolve, 20)
+    })
+    expect(disks.checked).toBe(true)
+    expect(screen.queryByText('Gespeichert.')).not.toBeNull()
+  })
+
+  it('keep what is set back after a lost answer (opengewerk#1417)', async () => {
+    server.answer('GET', '/instance/measures', kept)
+    server.answer('PUT', '/instance/measures', { message: 'Gerade nicht.' }, 503)
+
+    const { queries } = await area()
+    const user = userEvent.setup()
+    const disks = await screen.findByRole<HTMLInputElement>('checkbox', {
+      name: 'die Datenträger des Servers sind verschlüsselt',
+    })
+    const place = screen.getByLabelText<HTMLInputElement>('Ort der Verarbeitung')
+
+    await user.click(disks)
+    await user.type(place, ' neu')
+    await user.click(save())
+    expect(await screen.findByRole('alert')).toBeTruthy()
+    await user.click(disks)
+    await user.type(place, '{Backspace>4/}')
+    // It came through all the same, and somebody has changed another since.
+    server.answer('GET', '/instance/measures', {
+      ...kept,
+      measures: { serverPlace: 'Finnland', accessFirewall: true, encryptionDisks: true },
+      subprocessors: [{ ...server1, place: 'Deutschland neu' }],
+    })
+    await queries.invalidateQueries({ queryKey: ['instance-measures'] })
+    await waitFor(() => {
+      expect(
+        screen.getByRole<HTMLInputElement>('textbox', { name: 'Land und Ort des Servers' }).value,
+      ).toBe('Finnland')
+    })
+    expect([disks.checked, place.value]).toEqual([false, 'Deutschland'])
   })
 
   it('take a tick back without a change, and send a box left empty as nothing', async () => {

@@ -10,7 +10,7 @@ import {
 import { Button, Field, Panel } from '@opengewerk/platform-web'
 import { centsAsInput, date, euros, parseEuros, today } from '@opengewerk/platform-web/format'
 import { AsRead, SettingsPage, SettingsText } from '@opengewerk/platform-web/office'
-import { readAnew } from '@opengewerk/platform-web/session'
+import { readAnew, useSaidOf } from '@opengewerk/platform-web/session'
 import { RequestRefused } from '@opengewerk/platform-web/sync'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Check } from 'lucide-react'
@@ -24,6 +24,7 @@ import {
   parameterHistory,
   type ParameterPeriod,
   setParametersTogether,
+  standsAsSent,
 } from '../../session/parameters.js'
 import { payrollKey } from '../../session/payroll.js'
 import { wagesKey } from '../../session/wages.js'
@@ -152,6 +153,7 @@ function Form({
 }) {
   const queries = useQueryClient()
   const own = periods.filter((period) => period.key.startsWith('wage.'))
+  const [saved, say, settled] = useSaidOf<string>(JSON.stringify(own))
   const periodOf = (key: TenantParameterKey) =>
     latestPeriod(own.filter((period) => period.key === key))
   const standing = (key: TenantParameterKey) => periodOf(key)?.value
@@ -166,7 +168,7 @@ function Form({
   const change = (key: TenantParameterKey, to: string | boolean) => {
     setChanged((all) => ({ ...all, [key]: { to, over: stateOf(key) } }))
     // What it said is not true of what is typed since.
-    setSaved(null)
+    say(null)
   }
   const changedTo = (key: TenantParameterKey) =>
     changed[key]?.over === stateOf(key) ? changed[key].to : undefined
@@ -175,13 +177,12 @@ function Form({
   const ticked = (key: TenantParameterKey) => changedTo(key) ?? standing(key) === 1
   const [highest, eves] = [ticked('wage.only_highest'), ticked('wage.eves')]
   const [trouble, setTrouble] = useState<string | null>(null)
-  const [saved, setSaved] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
 
   async function save(event: FormEvent) {
     event.preventDefault()
     setTrouble(null)
-    setSaved(null)
+    say(null)
 
     const wanted: [TenantParameterKey, number][] = []
 
@@ -245,7 +246,11 @@ function Form({
         await setParametersTogether(settings)
       }
 
-      setSaved(settings.length === 0 ? 'Es gilt schon alles so, zu ändern gab es nichts.' : word)
+      if (settings.length === 0) {
+        say('Es gilt schon alles so, zu ändern gab es nichts.')
+      } else {
+        say(word, 'change')
+      }
     } catch (error) {
       refused = error
       setTrouble(error instanceof RequestRefused ? error.message : 'Das ließ sich nicht speichern.')
@@ -254,9 +259,11 @@ function Form({
       // lost, all of it is kept, and a second time from the same day is refused.
       await readAnew(queries, ['parameters'], wagesKey, payrollKey)
 
-      if (refused !== null && keptAllTheSame(queries, refused, settings)) {
+      if (refused === null) {
+        settled(standsAsSent(queries, settings))
+      } else if (keptAllTheSame(queries, refused, settings)) {
         setTrouble(null)
-        setSaved(word)
+        say(word)
       }
 
       setBusy(false)

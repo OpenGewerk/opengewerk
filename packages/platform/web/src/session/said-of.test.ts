@@ -1,7 +1,8 @@
 import { act, renderHook } from '@testing-library/react'
-import { describe, expect, it } from 'vitest'
+import { userEvent } from '@testing-library/user-event'
+import { afterEach, describe, expect, it } from 'vitest'
 
-import { type SaidOf, useSaidOf } from './said-of.js'
+import { type SaidOf, useSaidOf, useStill } from './said-of.js'
 
 function opened(stands: string) {
   const { result, rerender } = renderHook((now: string) => useSaidOf<string>(now), {
@@ -149,5 +150,92 @@ describe('what a form said last', () => {
     form.sent()('Gespeichert.')
     form.sent()(null)
     expect(form.said()).toBeNull()
+  })
+})
+
+/** A form with a text beside its button, as it is drawn anew after each save. */
+const drawn = () => {
+  const form = document.createElement('form')
+  const [text, button] = [document.createElement('p'), document.createElement('button')]
+
+  text.textContent = 'Was hier steht.'
+  button.type = 'button'
+  button.textContent = 'Speichern'
+  form.append(text, button)
+
+  return { form, text, button }
+}
+
+describe('the focus of a form that is drawn anew after its save', () => {
+  afterEach(() => {
+    document.body.replaceChildren()
+  })
+
+  /** Saves by the keyboard, `goes` meanwhile, and gives back the new form. */
+  const saves = async (goes: (old: ReturnType<typeof drawn>) => Promise<void> | void) => {
+    const [old, next] = [drawn(), drawn()]
+    const { rerender } = renderHook(({ saving }) => useStill('Nord', saving, 0), {
+      initialProps: { saving: false },
+    })
+
+    document.body.append(old.form)
+    old.button.focus()
+    rerender({ saving: true })
+    await goes(old)
+    old.form.replaceWith(next.form)
+    rerender({ saving: false })
+
+    return next
+  }
+
+  it('goes back to the button it was at', async () => {
+    const { button } = await saves(() => {})
+
+    expect(document.activeElement).toBe(button)
+  })
+
+  it.each([
+    [
+      'Enter',
+      (button: HTMLElement) => {
+        button.click()
+      },
+    ],
+    ['the mouse', (button: HTMLElement) => userEvent.click(button)],
+  ])('goes back where %s has clicked the button itself', async (_, clicks) => {
+    const { button } = await saves((old) => clicks(old.button))
+
+    expect(document.activeElement).toBe(button)
+  })
+
+  it('goes back from a question that is answered', async () => {
+    const { button } = await saves(async () => {
+      const question = document.createElement('div')
+      const [text, yes] = [document.createElement('p'), document.createElement('button')]
+
+      question.setAttribute('role', 'alertdialog')
+      question.append(text, yes)
+      document.body.append(question)
+      await userEvent.click(yes)
+      await userEvent.click(text)
+      question.remove()
+    })
+
+    expect(document.activeElement).toBe(button)
+  })
+
+  it('goes back from a notice that had it for a moment', async () => {
+    const { button } = await saves((old) => {
+      old.text.tabIndex = -1
+      old.text.focus()
+    })
+
+    expect(document.activeElement).toBe(button)
+  })
+
+  it('stays away from who has clicked a text of the form, which went with it', async () => {
+    await saves((old) => userEvent.click(old.text))
+
+    expect(document.activeElement).toBe(document.body)
   })
 })

@@ -154,12 +154,19 @@ describe('the figures of a metal', () => {
     expect(gramsFrom('9,6')).toEqual({ grams: 9_600 })
     expect(gramsFrom(' 43.2 ')).toEqual({ grams: 43_200 })
     expect(gramsFrom('0,096')).toEqual({ grams: 96 })
+    // A thousand begins with no zero: this is a comma typed as a dot.
+    expect(gramsFrom('0.096')).toEqual({ grams: 96 })
     expect(gramsFrom('120')).toEqual({ grams: 120_000 })
     expect(gramsFrom('0,0192')).toHaveProperty('problem')
     expect(gramsFrom('-1')).toHaveProperty('problem')
     expect(gramsFrom('')).toHaveProperty('problem')
     expect(kilogramsLabel(43_200)).toBe('43,2')
     expect(kilogramsLabel(96)).toBe('0,096')
+
+    // A field shows the one and reads the other: a thousand must not become one (#1430).
+    for (const grams of [96, 43_200, 999_999, 1_000_000, 1_200_000, 1_234_500]) {
+      expect(gramsFrom(kilogramsLabel(grams))).toEqual({ grams })
+    }
   })
 
   it('keeps a base in whole euros and a weight within the limits', () => {

@@ -586,6 +586,93 @@ describe('the details of a person', () => {
     expect(sent('PATCH', '/people/anna/working-times/t-later')).toEqual([{ fridayMinutes: 240 }])
   })
 
+  /** The answer got lost, and the server may have it: what is set back goes out as well. */
+  it.each([
+    ['Bearbeiten', 'Name', 'Anna W.', '/people/anna', { name: 'Anna Weber' }],
+    [
+      'Arbeitszeit ab 01.01.2099 ändern',
+      'Freitag',
+      '4',
+      '/people/anna/working-times/t-later',
+      { fridayMinutes: 0 },
+    ],
+    [
+      'Führerschein ändern',
+      'Notiz',
+      'Klasse C',
+      '/people/anna/qualifications/q-licence',
+      { note: 'Klasse BE' },
+    ],
+  ])(
+    'send a field set back after a lost answer (%s, opengewerk#1431)',
+    async (button, label, typed, address, body) => {
+      serverSays('PATCH', address, { message: 'Bad gateway' }, 502)
+      render(inQueries(<PersonScreen {...screenProps} personId="anna" mayWrite />))
+
+      const person = userEvent.setup()
+
+      await person.click(await screen.findByRole('button', { name: button }))
+
+      const dialog = within(screen.getByRole('dialog'))
+      const field = dialog.getByLabelText<HTMLInputElement>(label)
+      const before = field.value
+      const says = async (text: string) => {
+        await person.clear(field)
+        await person.type(field, text)
+        await person.click(dialog.getByRole('button', { name: 'Speichern' }))
+      }
+
+      await says(typed)
+      await waitFor(() => {
+        expect(sent('PATCH', address)).toHaveLength(1)
+      })
+      expect(await dialog.findByRole('alert')).toBeTruthy()
+      serverSays('PATCH', address, {})
+      await says(before)
+      await waitFor(() => {
+        expect(screen.queryByRole('dialog')).toBeNull()
+      })
+
+      const [first, second] = sent('PATCH', address) as object[]
+
+      expect(Object.keys(second ?? {})).toEqual(Object.keys(first ?? {}))
+      expect(second).not.toEqual(first)
+      expect(second).toEqual(body)
+    },
+  )
+
+  it('send the certificate there was once another one is not taken after a lost answer (opengewerk#1431)', async () => {
+    const address = '/people/anna/qualifications/q-licence'
+
+    serverSays('PATCH', address, { message: 'Bad gateway' }, 502)
+    render(inQueries(<PersonScreen {...screenProps} personId="anna" mayWrite />))
+    await userEvent.click(await screen.findByRole('button', { name: 'Führerschein ändern' }))
+
+    const dialog = within(screen.getByRole('dialog'))
+    const choose = (file: File) =>
+      userEvent.upload(dialog.getByLabelText('Datei des Nachweises'), file)
+    const save = () => userEvent.click(dialog.getByRole('button', { name: 'Speichern' }))
+    const large = new File(['x'], 'riesig.pdf', { type: 'application/pdf' })
+
+    Object.defineProperty(large, 'size', { value: 26_000_000 })
+    await choose(new File(['y'], 'neu.pdf', { type: 'application/pdf' }))
+    await save()
+    await waitFor(() => {
+      expect(sent('PATCH', address)).toHaveLength(1)
+    })
+    serverSays('PATCH', address, {})
+    // Nothing is chosen any more, and the dialog names the one there was.
+    await choose(large)
+    expect(dialog.getByText('fuehrerschein.pdf')).toBeTruthy()
+    await save()
+    await waitFor(() => {
+      expect(sent('PATCH', address)[1]).toEqual({
+        certificateSha256: 'b'.repeat(64),
+        certificateName: 'fuehrerschein.pdf',
+      })
+    })
+  })
+
   it.each(['Bearbeiten', 'Arbeitszeit ab 01.01.2099 ändern', 'Führerschein ändern'])(
     'send nothing where nothing was changed (%s)',
     async (name) => {

@@ -1,6 +1,7 @@
 import { act, renderHook } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 
+import { RequestRefused } from '../sync/transport.js'
 import { useFollowingDraft } from './following-draft.js'
 
 /** The draft of a form over a record that others may change at the same time (opengewerk#1365). */
@@ -40,6 +41,16 @@ function opened(stands: Program) {
         return () => {
           act(nowRead)
         }
+      }
+    },
+    /** That the save of what stands there now fails, once that is known. */
+    fails: () => {
+      const [draft, , , , lost] = result.current
+
+      return (error: unknown) => {
+        act(() => {
+          lost(error, draft)
+        })
       }
     },
     readAgain: (now: Program, sending = false) => {
@@ -328,6 +339,204 @@ describe('a draft over a record that is read again', () => {
     form.type({ name: 'Nord' })
     form.readAgain({ name: 'West', sponsor: 'Land' })
     expect(form.draft()).toEqual({ name: 'West', sponsor: 'Land' })
+  })
+
+  describe('after a save whose answer got lost', () => {
+    const gone = new TypeError('Failed to fetch')
+
+    it.each([
+      ['set back only then', false],
+      ['set back while it was on its way', true],
+    ])('keeps what was %s', (_, before_) => {
+      const form = opened(before)
+
+      form.type({ name: 'Süd' })
+
+      const lost = form.fails()
+
+      if (before_) {
+        form.type({ name: 'Nord' })
+      }
+
+      lost(gone)
+
+      if (!before_) {
+        form.type({ name: 'Nord' })
+      }
+
+      // It came through all the same.
+      form.readAgain({ name: 'Süd', sponsor: 'Land' })
+      expect(form.draft()).toEqual({ name: 'Nord', sponsor: 'Land' })
+    })
+
+    it('keeps it also where another field is read first, and no longer once it is gone through', () => {
+      const form = opened(before)
+
+      form.type({ name: 'Süd' })
+      form.fails()(new RequestRefused(503, 'Gerade nicht.'))
+      form.type({ name: 'Nord' })
+      form.readAgain({ name: 'Nord', sponsor: 'Land' })
+      form.readAgain({ name: 'Süd', sponsor: 'Land' })
+      expect(form.draft().name).toBe('Nord')
+      form.readAgain({ name: 'Nord', sponsor: 'Land' })
+      form.readAgain({ name: 'West', sponsor: 'Land' })
+      expect(form.draft().name).toBe('West')
+    })
+
+    it('keeps it where it was set back only after another field was read', () => {
+      const form = opened(before)
+
+      form.type({ name: 'Süd' })
+      form.fails()(gone)
+      form.readAgain({ name: 'Nord', sponsor: 'Land' })
+      form.type({ name: 'Nord' })
+      form.readAgain({ name: 'Süd', sponsor: 'Land' })
+      expect(form.draft().name).toBe('Nord')
+    })
+
+    it.each(['West', 'Nord'])(
+      'follows what was read since, also where the answer is given up only then: %s',
+      (since) => {
+        const form = opened(before)
+
+        form.type({ name: 'Süd' })
+
+        const lost = form.fails()
+
+        form.readAgain({ name: 'Süd', sponsor: 'Bund' })
+        form.readAgain({ name: since, sponsor: 'Bund' })
+        lost(gone)
+        form.readAgain({ name: 'Ost', sponsor: 'Bund' })
+        expect(form.draft().name).toBe('Ost')
+      },
+    )
+
+    it('keeps what a colleague had set meanwhile, typed again after it', () => {
+      const form = opened(before)
+
+      form.type({ name: 'Süd' })
+
+      const lost = form.fails()
+
+      form.readAgain({ name: 'West', sponsor: 'Bund' })
+      lost(gone)
+      form.type({ name: 'West' })
+      // The save came after that of the colleague.
+      form.readAgain({ name: 'Süd', sponsor: 'Bund' })
+      expect(form.draft().name).toBe('West')
+    })
+
+    it.each([
+      ['before', true],
+      ['after', false],
+    ])(
+      'keeps what was set back %s another field was read, and that before it is known',
+      (_, first) => {
+        const form = opened(before)
+
+        form.type({ name: 'Süd' })
+
+        const lost = form.fails()
+        const steps = [
+          () => {
+            form.type({ name: 'Nord' })
+          },
+          () => {
+            form.readAgain({ name: 'Nord', sponsor: 'Land' })
+          },
+        ]
+
+        for (const step of first ? steps : steps.toReversed()) {
+          step()
+        }
+
+        lost(gone)
+        form.readAgain({ name: 'Süd', sponsor: 'Land' })
+        expect(form.draft().name).toBe('Nord')
+      },
+    )
+
+    it('goes on following what was set back before it was sent', () => {
+      const form = opened(before)
+
+      form.type({ name: 'Süd' })
+      form.type({ name: 'Nord', sponsor: 'Land' })
+      form.fails()(gone)
+      form.readAgain({ name: 'West', sponsor: 'Bund' })
+      expect(form.draft()).toEqual({ name: 'West', sponsor: 'Land' })
+    })
+
+    it('follows again what was read as sent, before or after that', () => {
+      const [early, late] = [opened(before), opened(before)]
+
+      early.type({ name: 'Süd' })
+
+      const lost = early.fails()
+
+      early.readAgain({ name: 'Süd', sponsor: 'Bund' })
+      lost(gone)
+      late.type({ name: 'Süd' })
+      late.fails()(gone)
+      late.readAgain({ name: 'Süd', sponsor: 'Bund' })
+
+      for (const form of [early, late]) {
+        form.readAgain({ name: 'West', sponsor: 'Bund' })
+        expect(form.draft().name).toBe('West')
+      }
+    })
+
+    it.each([
+      ['as it was read', []],
+      ['as a colleague has set it since', ['Kiel']],
+    ])('follows again what was read as sent, typed over and set back: %s', (_, since) => {
+      const form = opened(before)
+
+      form.type({ name: 'Süd' })
+
+      const lost = form.fails()
+
+      for (const name of ['Süd', ...since]) {
+        form.readAgain({ name, sponsor: 'Bund' })
+      }
+
+      const stands = form.draft().name
+
+      form.type({ name: 'West' })
+      lost(gone)
+      form.type({ name: stands })
+      form.readAgain({ name: 'Ost', sponsor: 'Bund' })
+      expect(form.draft().name).toBe('Ost')
+    })
+
+    it('goes on following what somebody else changed while it was on its way', () => {
+      const form = opened(before)
+
+      form.type({ name: 'Süd' })
+
+      const lost = form.fails()
+
+      form.readAgain({ name: 'Nord', sponsor: 'Land' })
+      lost(gone)
+      form.readAgain({ name: 'Nord', sponsor: 'Kreis' })
+      expect(form.draft()).toEqual({ name: 'Süd', sponsor: 'Kreis' })
+    })
+
+    it('goes on following what was not in it, and all of it where it was refused', () => {
+      const [other, refused] = [opened(before), opened(before)]
+
+      other.type({ name: 'Süd' })
+      other.fails()(gone)
+      refused.type({ name: 'Süd' })
+      refused.fails()(new RequestRefused(400, 'So nicht.'))
+      refused.type({ name: 'Nord' })
+
+      for (const form of [other, refused]) {
+        form.readAgain({ name: 'West', sponsor: 'Land' })
+      }
+
+      expect(other.draft()).toEqual({ name: 'Süd', sponsor: 'Land' })
+      expect(refused.draft()).toEqual({ name: 'West', sponsor: 'Land' })
+    })
   })
 
   it('is saved from the answer on, until something else is typed or stands there', () => {

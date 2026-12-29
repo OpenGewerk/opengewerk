@@ -176,6 +176,30 @@ async function one(tx: TenantTransaction, id: string): Promise<MaintenanceContra
 }
 
 /**
+ * The same, to be changed: two changes at once are checked one after the other.
+ * Only a deletion holds back who names the contract as well: a service job on its
+ * way has the counter of the sync by then, which a change needs after this lock,
+ * and each would wait for the other.
+ */
+async function locked(
+  tx: TenantTransaction,
+  id: string,
+  hold: 'update' | 'no key update' = 'no key update',
+): Promise<MaintenanceContractEntry | null> {
+  if (!isUuid(id)) {
+    return null
+  }
+
+  const [row] = await tx
+    .select()
+    .from(maintenanceContracts)
+    .where(eq(maintenanceContracts.id, id as MaintenanceContractId))
+    .for(hold)
+
+  return row ?? null
+}
+
+/**
  * The installations of a contract are the site's, each once and not
  * removed: the list is checked against what the business sees, so an
  * installation of another business, or of another site, is refused.
@@ -394,7 +418,7 @@ export class MaintenanceContractsController {
     requireSomething(values)
 
     return this.database.forTenant(identity, async (tx) => {
-      const existing = await one(tx, id)
+      const existing = await locked(tx, id)
 
       if (!existing) {
         throw new NotFoundException()
@@ -434,7 +458,7 @@ export class MaintenanceContractsController {
     const on = receivedOn(body)
 
     return this.database.forTenant(identity, async (tx) => {
-      const existing = await one(tx, id)
+      const existing = await locked(tx, id)
 
       if (!existing) {
         throw new NotFoundException()
@@ -470,7 +494,7 @@ export class MaintenanceContractsController {
     @Param('id') id: string,
   ): Promise<MaintenanceContractEntry> {
     return this.database.forTenant(identity, async (tx) => {
-      const existing = await one(tx, id)
+      const existing = await locked(tx, id)
 
       if (!existing) {
         throw new NotFoundException()
@@ -502,7 +526,7 @@ export class MaintenanceContractsController {
     @Param('id') id: string,
   ): Promise<{ readonly removed: string }> {
     return this.database.forTenant(identity, async (tx) => {
-      const existing = await one(tx, id)
+      const existing = await locked(tx, id, 'update')
 
       if (!existing) {
         throw new NotFoundException()

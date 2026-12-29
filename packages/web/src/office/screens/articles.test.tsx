@@ -106,15 +106,17 @@ async function mount(path: string) {
   await client.synchronise()
   router = makeRouter(path)
 
+  const queries = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+
   render(
-    <QueryClientProvider
-      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
-    >
+    <QueryClientProvider client={queries}>
       <SyncProvider client={client}>
         <RouterProvider router={router} />
       </SyncProvider>
     </QueryClientProvider>,
   )
+
+  return { queries }
 }
 
 /** The rows the list asked for, as "offset limit search". */
@@ -546,6 +548,165 @@ describe('an article', () => {
     })
   })
 
+  it('shows the metal somebody else has set, beside what is typed, and calls only its own saved (#1417)', async () => {
+    const withMetals = (copper: number, aluminium: number | null): ArticleView => ({
+      ...following,
+      suppliers: following.suppliers.map((link) => ({
+        ...link,
+        metals:
+          link.id === 'l-1'
+            ? [
+                { metal: 'copper', baseEuros: 150, gramsPerThousand: copper },
+                ...(aluminium === null
+                  ? []
+                  : [{ metal: 'aluminium' as const, baseEuros: 0, gramsPerThousand: aluminium }]),
+              ]
+            : [],
+      })),
+    })
+
+    signedInAs('office')
+    serverSays('GET', /^\/articles\/a-1$/, withMetals(43_200, null))
+    serverSays('PUT', /^\/articles\/a-1\/suppliers\/l-1\/metals$/, { metals: [] })
+
+    const { queries } = await mount('/artikel/a-1')
+    const suppliers = await screen.findByRole('table', { name: 'Lieferanten und Einkaufspreise' })
+
+    await userEvent.click(
+      within(suppliers).getByRole('button', {
+        name: 'Elektro-Großhandel Rhein-Neckar GmbH ändern',
+      }),
+    )
+
+    const form = await screen.findByRole('form', { name: 'Metall' })
+    const weights = () =>
+      within(form)
+        .getAllByLabelText<HTMLInputElement>(/^Gewicht/)
+        .slice(0, 2)
+        .map((field) => field.value)
+    const bases = within(form).getAllByLabelText(/^Basis/)
+
+    await userEvent.type(bases[1] as HTMLElement, '0')
+    await userEvent.type(within(form).getAllByLabelText(/^Gewicht/)[1] as HTMLElement, '1,5')
+    serverSays('GET', /^\/articles\/a-1$/, withMetals(9_600, null))
+    await queries.invalidateQueries()
+    await waitFor(() => {
+      expect(weights()).toEqual(['9,6', '1,5'])
+    })
+    serverSays('GET', /^\/articles\/a-1$/, withMetals(9_600, 1_500))
+    await userEvent.click(within(form).getByRole('button', { name: 'Metall speichern' }))
+    expect(await within(form).findByText('Gespeichert.')).toBeTruthy()
+    expect(calls.find((call) => call.path.endsWith('/metals'))?.body).toEqual({
+      metals: [
+        { metal: 'copper', baseEuros: 150, gramsPerThousand: 9_600 },
+        { metal: 'aluminium', baseEuros: 0, gramsPerThousand: 1_500 },
+      ],
+    })
+    serverSays('GET', /^\/articles\/a-1$/, withMetals(8_000, 1_500))
+    await queries.invalidateQueries()
+    await waitFor(() => {
+      expect(weights()).toEqual(['8', '1,5'])
+    })
+    expect(within(form).queryByText('Gespeichert.')).toBeNull()
+
+    // Kept, and not read after it: the old weight does not come back.
+    await userEvent.clear(within(form).getAllByLabelText(/^Gewicht/)[0] as HTMLElement)
+    await userEvent.type(within(form).getAllByLabelText(/^Gewicht/)[0] as HTMLElement, '7')
+    serverSays('GET', /^\/articles\/a-1$/, { message: 'Gerade nicht.' }, 503)
+    await userEvent.click(within(form).getByRole('button', { name: 'Metall speichern' }))
+    expect(await within(form).findByText('Gespeichert.')).toBeTruthy()
+    await waitFor(() => {
+      expect(within(form).getByRole('button', { name: 'Metall speichern' })).toBeTruthy()
+    })
+    expect(weights()).toEqual(['7', '1,5'])
+    expect(screen.getByText(/ließ sich nicht laden/)).toBeTruthy()
+  })
+
+  it('keeps a weight set back after a lost answer, and sends it (#1417)', async () => {
+    const weighing = (gramsPerThousand: number, supplierNumber: string) => ({
+      ...following,
+      suppliers: following.suppliers.map((link) => ({
+        ...link,
+        ...(link.id === 'l-1' ? { supplierNumber } : {}),
+        metals: link.id === 'l-1' ? [{ metal: 'copper', baseEuros: 150, gramsPerThousand }] : [],
+      })),
+    })
+
+    signedInAs('office')
+    serverSays('GET', /^\/articles\/a-1$/, weighing(8_000, 'NR-1'))
+    serverSays(
+      'PUT',
+      /^\/articles\/a-1\/suppliers\/l-1\/metals$/,
+      { message: 'Gerade nicht.' },
+      503,
+    )
+
+    const { queries } = await mount('/artikel/a-1')
+
+    await userEvent.click(
+      within(
+        await screen.findByRole('table', { name: 'Lieferanten und Einkaufspreise' }),
+      ).getByRole('button', { name: 'Elektro-Großhandel Rhein-Neckar GmbH ändern' }),
+    )
+
+    const form = within(await screen.findByRole('form', { name: 'Metall' }))
+    const weight = () => form.getAllByLabelText<HTMLInputElement>(/^Gewicht/)[0] as HTMLInputElement
+    const save = () => userEvent.click(form.getByRole('button', { name: 'Metall speichern' }))
+
+    await userEvent.clear(weight())
+    await userEvent.type(weight(), '7')
+    await save()
+    expect(await form.findByRole('alert')).toBeTruthy()
+    await userEvent.clear(weight())
+    await userEvent.type(weight(), '8')
+    // It came through all the same, and is read with another number of the supplier.
+    serverSays('GET', /^\/articles\/a-1$/, weighing(7_000, 'NR-2'))
+    await queries.invalidateQueries()
+    expect(await screen.findAllByText(/NR-2/)).not.toHaveLength(0)
+    expect(weight().value).toBe('8')
+    await save()
+    await waitFor(() => {
+      expect(calls.filter((call) => call.path.endsWith('/metals')).at(-1)?.body).toEqual({
+        metals: [{ metal: 'copper', baseEuros: 150, gramsPerThousand: 8_000 }],
+      })
+    })
+    expect(calls.filter((call) => call.path.endsWith('/metals'))).toHaveLength(2)
+  })
+
+  it('keeps a heavy cable as heavy as it is where only its base is changed (#1430)', async () => {
+    signedInAs('office')
+    serverSays('GET', /^\/articles\/a-1$/, {
+      ...following,
+      suppliers: following.suppliers.map((link) => ({
+        ...link,
+        metals:
+          link.id === 'l-1'
+            ? [{ metal: 'copper', baseEuros: 150, gramsPerThousand: 1_200_000 }]
+            : [],
+      })),
+    })
+    serverSays('PUT', /^\/articles\/a-1\/suppliers\/l-1\/metals$/, { metals: [] })
+    await mount('/artikel/a-1')
+    await userEvent.click(
+      within(
+        await screen.findByRole('table', { name: 'Lieferanten und Einkaufspreise' }),
+      ).getByRole('button', { name: 'Elektro-Großhandel Rhein-Neckar GmbH ändern' }),
+    )
+
+    const form = within(await screen.findByRole('form', { name: 'Metall' }))
+    const base = form.getAllByLabelText(/^Basis/)[0] as HTMLElement
+
+    expect(form.getAllByLabelText<HTMLInputElement>(/^Gewicht/)[0]?.value).toBe('1.200')
+    await userEvent.clear(base)
+    await userEvent.type(base, '0')
+    await userEvent.click(form.getByRole('button', { name: 'Metall speichern' }))
+    await waitFor(() => {
+      expect(calls.find((call) => call.path.endsWith('/metals'))?.body).toEqual({
+        metals: [{ metal: 'copper', baseEuros: 0, gramsPerThousand: 1_200_000 }],
+      })
+    })
+  })
+
   it('names the copper of its suppliers, keeps it by hand and takes a word on its markup (#462)', async () => {
     const withCopper: ArticleView = {
       ...following,
@@ -705,12 +866,72 @@ describe('an article', () => {
     const patch = calls.find((call) => call.method === 'PATCH')
 
     expect(patch?.path).toBe('/articles/a-1')
-    expect(patch?.body).toMatchObject({
-      number: '1042',
-      designation: 'Mantelleitung NYM-J 3 × 1,5 mm², Ring 50 m',
-      frequent: true,
+    // The rest may have been changed by somebody else since it opened (#1417).
+    expect(patch?.body).toEqual({ designation: 'Mantelleitung NYM-J 3 × 1,5 mm², Ring 50 m' })
+  })
+
+  it('takes back nothing somebody else has changed since the form opened, and sends nothing for nothing (#1417)', async () => {
+    signedInAs('office')
+    serverSays('GET', /^\/articles\/a-1$/, cable)
+    serverSays('PATCH', /^\/articles\/a-1$/, { id: 'a-1' })
+
+    const { queries } = await mount('/artikel/a-1/bearbeiten')
+    const designation = await screen.findByLabelText<HTMLInputElement>('Bezeichnung')
+
+    await userEvent.type(designation, ' grau')
+
+    const typed = designation.value
+
+    serverSays('GET', /^\/articles\/a-1$/, { ...cable, number: '4711' })
+    await queries.invalidateQueries({ queryKey: ['articles', 'one'] })
+    // One reading that fails takes nothing away either.
+    serverSays('GET', /^\/articles\/a-1$/, { message: 'Gerade nicht.' }, 503)
+    await queries.invalidateQueries({ queryKey: ['articles', 'one'] })
+    expect(await screen.findByText(/ließ sich nicht laden/)).toBeTruthy()
+    expect(designation.isConnected).toBe(true)
+    expect(designation.value).toBe(typed)
+    serverSays('GET', /^\/articles\/a-1$/, { ...cable, number: '4711' })
+    await userEvent.click(screen.getByRole('button', { name: 'Speichern' }))
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe('/artikel/a-1')
     })
-    expect(patch?.body).not.toHaveProperty('price')
+    expect(calls.filter((call) => call.method === 'PATCH').map((call) => call.body)).toEqual([
+      { designation: typed },
+    ])
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Bearbeiten' }))
+    await screen.findByLabelText('Bezeichnung')
+    await userEvent.click(screen.getByRole('button', { name: 'Speichern' }))
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe('/artikel/a-1')
+    })
+    expect(calls.filter((call) => call.method === 'PATCH')).toHaveLength(1)
+  })
+
+  it('sends a number set back after an answer that got lost (#1431)', async () => {
+    signedInAs('office')
+    serverSays('GET', /^\/articles\/a-1$/, cable)
+    serverSays('PATCH', /^\/articles\/a-1$/, { message: 'Bad gateway' }, 502)
+    await mount('/artikel/a-1/bearbeiten')
+
+    const number = await screen.findByLabelText<HTMLInputElement>('Nummer')
+    const before = number.value
+    const saves = async (typed: string) => {
+      await userEvent.clear(number)
+      await userEvent.type(number, typed)
+      await userEvent.click(screen.getByRole('button', { name: 'Speichern' }))
+    }
+
+    await saves('10429')
+    expect(await screen.findByRole('alert')).toBeTruthy()
+    serverSays('PATCH', /^\/articles\/a-1$/, { id: 'a-1' })
+    await saves(before)
+    await waitFor(() => {
+      expect(calls.filter((call) => call.method === 'PATCH').map((call) => call.body)).toEqual([
+        { number: '10429' },
+        { number: before },
+      ])
+    })
   })
 
   it('keeps an article with a purchase price per 100 from becoming a lump sum (#456)', async () => {
@@ -780,6 +1001,24 @@ describe('a guarantee of durability of the producer (#433)', () => {
         durabilityHalfYears: 5,
         durabilityProducer: 'Voltaro',
         durabilityModel: 'WB-11 Pro',
+      })
+    })
+  })
+
+  /** The server takes all three or none (#1417). */
+  it('goes out whole where only its model is another', async () => {
+    signedInAs('office')
+    serverSays('GET', /^\/articles\/a-1$/, wallbox)
+    serverSays('PATCH', /^\/articles\/a-1$/, { id: 'a-1' })
+    await mount('/artikel/a-1/bearbeiten')
+
+    await userEvent.type(await screen.findByLabelText('Modellkennung'), ' 2')
+    await userEvent.click(screen.getByRole('button', { name: 'Speichern' }))
+    await waitFor(() => {
+      expect(calls.find((call) => call.method === 'PATCH')?.body).toEqual({
+        durabilityHalfYears: 10,
+        durabilityProducer: 'Voltaro',
+        durabilityModel: 'WB-11 Pro 2',
       })
     })
   })

@@ -1,15 +1,16 @@
 import { numberFromPattern, patternProblem } from '@opengewerk/platform-domain'
 import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import clsx from 'clsx'
-import { type InputHTMLAttributes, type ReactNode, useId, useState } from 'react'
+import { type InputHTMLAttributes, type ReactNode, useId, useRef, useState } from 'react'
 
 import { useBand } from '../components/band.js'
 import { Button } from '../components/button.js'
 import { Panel, TablePanel } from '../components/panel.js'
 import { Cell, Column } from '../components/table.js'
+import { useFollowingDraft } from '../session/following-draft.js'
 import { useRight } from '../session/queries.js'
 import { readAnew } from '../session/read-anew.js'
-import { useStill } from '../session/said-of.js'
+import { type SaidOf, useSaidOf } from '../session/said-of.js'
 import { request, RequestRefused } from '../sync/transport.js'
 import { AsRead } from './from-before.js'
 import { SettingsPage, SettingsText } from './settings.js'
@@ -94,7 +95,15 @@ interface Said {
 export function NumberRangesScreen<Key extends string>({ rights, words }: NumberRangesProps<Key>) {
   const loaded = useQuery({ queryKey: rangesKey, queryFn: () => numberRanges<Key>() })
   const mayWrite = useRight(rights.write)
-  const [said, setSaid] = useState<Said | null>(null)
+  // Which row spoke last: another one that is done or read meanwhile takes nothing of
+  // it back. As well at hand for an answer that comes later than it was drawn.
+  const [spoke, setSpoke] = useState<Key | null>(null)
+  const speaker = useRef<Key | null>(null)
+  // Of what is read of that row by now: once another number of it is handed out, or
+  // somebody else has changed it, the sentence that names the next is not true any more.
+  const [said, say, settled] = useSaidOf<Said>(
+    JSON.stringify(loaded.data?.find(({ key }) => key === spoke) ?? null),
+  )
 
   return (
     <SettingsPage active="nummernkreise" title="Nummernkreise" sub={words.sub}>
@@ -107,7 +116,19 @@ export function NumberRangesScreen<Key extends string>({ rights, words }: Number
             words={words}
             mayWrite={mayWrite}
             said={said}
-            onSaid={setSaid}
+            onSaid={(by, now, of) => {
+              if (now !== null) {
+                speaker.current = by
+                setSpoke(by)
+              }
+
+              say(now, of)
+            }}
+            onRead={(by, own) => {
+              if (speaker.current === by) {
+                settled(own)
+              }
+            }}
           />
         )}
       </AsRead>
@@ -121,12 +142,14 @@ function NumberRangeTable<Key extends string>({
   mayWrite,
   said,
   onSaid,
+  onRead,
 }: {
   readonly ranges: readonly NumberRangeView<Key>[]
   readonly words: NumberRangeWords<Key>
   readonly mayWrite: boolean
   readonly said: Said | null
-  readonly onSaid: (said: Said | null) => void
+  readonly onSaid: (by: Key, said: Said | null, of?: SaidOf) => void
+  readonly onRead: (by: Key, own: boolean) => void
 }) {
   const band = useBand()
 
@@ -159,7 +182,12 @@ function NumberRangeTable<Key extends string>({
                 range={range}
                 words={words}
                 mayWrite={mayWrite}
-                onSaid={onSaid}
+                onSaid={(now, of) => {
+                  onSaid(range.key, now, of)
+                }}
+                onRead={(own) => {
+                  onRead(range.key, own)
+                }}
                 stacked
               />
             </li>
@@ -192,7 +220,12 @@ function NumberRangeTable<Key extends string>({
             range={range}
             words={words}
             mayWrite={mayWrite}
-            onSaid={onSaid}
+            onSaid={(now, of) => {
+              onSaid(range.key, now, of)
+            }}
+            onRead={(own) => {
+              onRead(range.key, own)
+            }}
           />
         ))}
       </tbody>
@@ -238,48 +271,32 @@ interface RowProps<Key extends string> {
   readonly range: NumberRangeView<Key>
   readonly words: NumberRangeWords<Key>
   readonly mayWrite: boolean
-  readonly onSaid: (said: Said | null) => void
+  readonly onSaid: (said: Said | null, of?: SaidOf) => void
+  /** What was saved is read, and whether it is what was saved here. */
+  readonly onRead: (own: boolean) => void
   /** In a box of its own on a phone instead of a row of the table. */
   readonly stacked?: boolean
 }
 
-/** One sequence, drawn anew with what the server keeps, but not in the middle of its own save. */
-function NumberRangeForm<Key extends string>({ range, ...rest }: RowProps<Key>) {
-  const saving = useIsMutating({ mutationKey: [...rangesKey, range.key] }) > 0
-  // Counted, so that it is drawn anew also where somebody else has set it back meanwhile.
-  const [rounds, setRounds] = useState(0)
-  const [shown, round] = useStill(range, saving, rounds)
+/** A sequence as its row shows it. */
+const asTyped = (range: { readonly pattern: string; readonly nextValue: number }) => ({
+  pattern: range.pattern,
+  next: String(range.nextValue),
+})
 
-  return (
-    <NumberRangeRow
-      key={`${shown.pattern}:${String(shown.nextValue)}:${String(round)}`}
-      range={shown}
-      saving={saving}
-      onRead={() => {
-        setRounds((before) => before + 1)
-      }}
-      {...rest}
-    />
-  )
-}
-
-function NumberRangeRow<Key extends string>({
+/** One sequence. What nobody types in shows what the server keeps by now. */
+function NumberRangeForm<Key extends string>({
   range,
   words,
   mayWrite,
-  saving,
-  onRead,
   onSaid,
+  onRead,
   stacked = false,
-}: RowProps<Key> & {
-  /** Whether it is saved, also from a row that is gone. */
-  readonly saving: boolean
-  /** What was saved is read. */
-  readonly onRead: () => void
-}) {
+}: RowProps<Key>) {
   const queries = useQueryClient()
-  const [pattern, setPattern] = useState(range.pattern)
-  const [next, setNext] = useState(String(range.nextValue))
+  // Also from a row that is gone: whoever leaves the page and comes back meets another one.
+  const saving = useIsMutating({ mutationKey: [...rangesKey, range.key] }) > 0
+  const [{ pattern, next }, setDraft, kept, , lost] = useFollowingDraft(asTyped(range))
   const formId = useId()
 
   const problem = patternProblem(pattern.trim())
@@ -303,11 +320,27 @@ function NumberRangeRow<Key extends string>({
       changeNumberRange(range.key, {
         pattern: pattern.trim(),
         ...(counterMoved ? { nextValue: counter } : {}),
+      }).catch((error: unknown) => {
+        lost(error, { pattern, next })
+        throw error
       }),
     onSuccess: async (saved) => {
-      onSaid({ tone: 'status', text: words.saved(range.key, saved.next) })
+      const nowRead = kept({ pattern, next }, asTyped(saved))
+
+      onSaid({ tone: 'status', text: words.saved(range.key, saved.next) }, 'change')
       await readAnew(queries, rangesKey)
-      onRead()
+      nowRead()
+
+      const now = queries
+        .getQueryData<readonly NumberRangeView<Key>[]>(rangesKey)
+        ?.find(({ key }) => key === range.key)
+
+      // The number itself as well: with a new year in it, it is another one.
+      onRead(
+        now?.pattern === saved.pattern &&
+          now.nextValue === saved.nextValue &&
+          now.next === saved.next,
+      )
     },
     onError: (error) => {
       onSaid({ tone: 'alert', text: saidWhy(error, 'Der Nummernkreis ließ sich nicht speichern.') })
@@ -334,7 +367,9 @@ function NumberRangeRow<Key extends string>({
       form={formId}
       value={pattern}
       onChange={(event) => {
-        setPattern(event.target.value)
+        const { value } = event.target
+
+        setDraft((before) => ({ ...before, pattern: value }))
       }}
     />
   ) : (
@@ -351,7 +386,9 @@ function NumberRangeRow<Key extends string>({
       form={formId}
       value={next}
       onChange={(event) => {
-        setNext(event.target.value)
+        const { value } = event.target
+
+        setDraft((before) => ({ ...before, next: value }))
       }}
     />
   ) : (

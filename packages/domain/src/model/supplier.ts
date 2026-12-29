@@ -22,6 +22,14 @@ export interface Supplier extends Synced, Address {
    * appends to an article number the business already uses: "1042-HAN".
    */
   readonly shortCode: string | null
+  /**
+   * What went when the supplier was deleted (#1443), counted by the database
+   * and null before: its articles, their prices, and the articles that have
+   * another main supplier since.
+   */
+  readonly removedArticles: number | null
+  readonly removedPrices: number | null
+  readonly passedOnArticles: number | null
   readonly email: string | null
   readonly phone: string | null
   readonly notes: string | null

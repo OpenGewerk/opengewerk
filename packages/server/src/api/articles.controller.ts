@@ -710,7 +710,9 @@ export class ArticlesController {
 
     try {
       return await this.database.forTenant(identity, async (tx) => {
-        const article = await articleOf(tx, id, 'share')
+        // One supplier after the other: of two at once, both would be the first
+        // and so the main one (#1446).
+        const article = await articleOf(tx, id, 'no key update')
 
         if (first) {
           perOneForLumpSum(article.unit, first.priceBase)
@@ -732,7 +734,22 @@ export class ArticlesController {
           })
           .returning()
 
-        if (created && first) {
+        if (!created) {
+          throw new Error('The link was not written.')
+        }
+
+        // Asked again now that the log has taken the link, which it does for
+        // one change after the other: a supplier deleted between the question
+        // above and here has taken its articles along already, and this one
+        // would stay behind (#1443). One deleted from here on takes it along.
+        await requireReferences(
+          tx,
+          supplierArticles,
+          { articleId: article.id, supplierId: values['supplierId'] },
+          true,
+        )
+
+        if (first) {
           await tx
             .insert(purchasePrices)
             .values({ ...first, supplierArticleId: created.id, tenantId: identity.tenantId })
@@ -741,7 +758,14 @@ export class ArticlesController {
         // The first supplier of an article is its main one.
         await followPurchasePrices(tx, identity.tenantId, [article.id], todayInGermany())
 
-        return created
+        // Read anew: it may have become the main one after it was written, where
+        // the one there was went at the same moment (#1446).
+        const [standing] = await tx
+          .select()
+          .from(supplierArticles)
+          .where(eq(supplierArticles.id, created.id))
+
+        return standing
       })
     } catch (error) {
       throw isUniqueViolation(error, 'supplier_articles_once')

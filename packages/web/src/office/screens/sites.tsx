@@ -11,7 +11,7 @@ import {
   siteBuildingKinds,
 } from '@opengewerk/domain/state-duty'
 import { Button, Cell, Column, Panel, Status, TablePanel, cardLink } from '@opengewerk/platform-web'
-import { date } from '@opengewerk/platform-web/format'
+import { date, scaledNumber } from '@opengewerk/platform-web/format'
 import {
   ChangesButton,
   Empty,
@@ -189,9 +189,9 @@ export function ratingOf(typed: string | undefined): number | null | undefined {
     return null
   }
 
-  const match = /^(\d{1,6})(?:[,.](\d{1,3}))?$/.exec(value)
+  const read = scaledNumber(value, 3)
 
-  return match ? Number(match[1]) * 1000 + Number((match[2] ?? '').padEnd(3, '0')) : undefined
+  return read === null || read < 0 ? undefined : read
 }
 
 /** A capacity or a power as the form shows it, "7,68" for 7680. */

@@ -344,6 +344,45 @@ describe('the place and the minimum of an article (opengewerk#1365)', () => {
   })
 })
 
+describe('the place of an article after an answer that got lost (opengewerk#1431)', () => {
+  it('goes out again where it is set back', async () => {
+    const address = '/stores/van/articles/a-1042'
+
+    serverSays('PUT', address, { message: 'Bad gateway' }, 502)
+    render(
+      inQueries(
+        <StoreScreen
+          {...screenProps}
+          mayWrite
+          storeId="van"
+          findArticles={() => Promise.resolve([])}
+        />,
+      ),
+    )
+    await userEvent.click(
+      await screen.findByRole('button', {
+        name: 'Lagerplatz und Mindestbestand von Mantelleitung NYM-J 3 × 1,5 mm² ändern',
+      }),
+    )
+
+    const dialog = within(screen.getByRole('dialog'))
+    const saves = async (bin: string) => {
+      await userEvent.clear(dialog.getByLabelText('Lagerplatz'))
+      await userEvent.type(dialog.getByLabelText('Lagerplatz'), bin)
+      await userEvent.click(dialog.getByRole('button', { name: 'Speichern' }))
+    }
+
+    await saves('Fach 7')
+    expect(await dialog.findByRole('alert')).toBeTruthy()
+    serverSays('PUT', address, {})
+    await saves('Fach 1')
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).toBeNull()
+    })
+    expect(sent('PUT', address)).toEqual([{ bin: 'Fach 7' }, { bin: 'Fach 1' }])
+  })
+})
+
 describe('an article taken into a store, or one whose minimum is no number', () => {
   it('goes out with both, also with the one left empty', async () => {
     serverSays('PUT', '/stores/van/articles/a-7', {})

@@ -48,13 +48,16 @@ import {
   FactList,
   ListCard,
   ListScreen,
+  missing,
   NoteBox,
   PageHead,
   RecordColumns,
   Screen,
+  useChanges,
 } from '@opengewerk/platform-web/office'
 import type { ListColumn } from '@opengewerk/platform-web/office'
 import {
+  isNotThere,
   maybeText,
   RequestRefused,
   text,
@@ -63,7 +66,7 @@ import {
   useRelated,
   useSyncStatus,
 } from '@opengewerk/platform-web/sync'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query'
 import { Link, useNavigate, useParams } from '@tanstack/react-router'
 import { Check, FileClock, Pencil, Trash2, TriangleAlert } from 'lucide-react'
 import { useMemo, useState } from 'react'
@@ -91,6 +94,7 @@ import {
 } from '../../session/maintenance-contracts.js'
 import { nextMaintenanceOf } from './contract-card.js'
 import { beyondEnd, numbersOf } from './contract-end.js'
+import { LastRead } from './last-read.js'
 
 const toneOf: Readonly<Record<'running' | 'ending' | 'over', StatusTone>> = {
   running: 'done',
@@ -264,6 +268,25 @@ function useContract(contractId: string | undefined) {
   })
 }
 
+/** Said in place of a contract there is nothing of: no connection, gone, or not read. */
+function NoContract({ asked }: { readonly asked: UseQueryResult }) {
+  const { online } = useSyncStatus()
+
+  if (!online) {
+    return <Frame title="Wartungsverträge">{offline}</Frame>
+  }
+
+  if (!asked.isError) {
+    return null
+  }
+
+  return isNotThere(asked.error) ? (
+    <Frame title="Nicht gefunden">Diesen Wartungsvertrag gibt es nicht mehr.</Frame>
+  ) : (
+    <Frame title="Nicht geladen">Der Wartungsvertrag ließ sich nicht laden.</Frame>
+  )
+}
+
 /** "24 Monate, bis 31.12.2027", or the months alone once the first term is over. */
 function termText(contract: MaintenanceContractEntry, on: IsoDate): string {
   const end = termEndOn(contract, on)
@@ -290,25 +313,22 @@ function priceText(
  */
 export function MaintenanceContractScreen() {
   const { contractId } = useParams({ strict: false }) as { contractId?: string }
-  const { online } = useSyncStatus()
   const one = useContract(contractId)
 
-  if (!online) {
-    return <Frame title="Wartungsverträge">{offline}</Frame>
+  if (one.data === undefined || missing(one)) {
+    return <NoContract asked={one} />
   }
 
-  if (one.isError) {
-    return <Frame title="Nicht gefunden">Diesen Wartungsvertrag gibt es nicht mehr.</Frame>
-  }
-
-  if (!one.data) {
-    return null
-  }
-
-  return <ContractView key={one.data.id} contract={one.data} />
+  return <ContractView key={one.data.id} contract={one.data} asked={one} />
 }
 
-function ContractView({ contract }: { readonly contract: MaintenanceContractEntry }) {
+function ContractView({
+  contract,
+  asked,
+}: {
+  readonly contract: MaintenanceContractEntry
+  readonly asked: UseQueryResult
+}) {
   const writes = useMay('document.issue')
   const navigate = useNavigate()
   const queries = useQueryClient()
@@ -353,6 +373,11 @@ function ContractView({ contract }: { readonly contract: MaintenanceContractEntr
   const refresh = async () => {
     await queries.invalidateQueries({ queryKey: ['maintenance-contracts'] })
     await queries.invalidateQueries({ queryKey: ['maintenance-contract', contract.id] })
+  }
+
+  // Shown at once: reading it anew may fail, and the notice would not be there.
+  const stands = (saved: MaintenanceContractEntry) => {
+    queries.setQueryData(['maintenance-contract', contract.id], saved)
   }
 
   async function act(step: () => Promise<unknown>, after?: () => Promise<void>) {
@@ -478,7 +503,7 @@ function ContractView({ contract }: { readonly contract: MaintenanceContractEntr
                   Kündigen
                 </Button>
               ) : (
-                <Button onClick={() => void act(() => withdrawNotice(contract.id))}>
+                <Button onClick={() => void act(() => withdrawNotice(contract.id).then(stands))}>
                   Kündigung zurücknehmen
                 </Button>
               )}
@@ -490,6 +515,7 @@ function ContractView({ contract }: { readonly contract: MaintenanceContractEntr
           ) : null
         }
       />
+      <LastRead asked={asked} offline={offline} />
 
       {trouble ? (
         <p role="alert" className="text-[13px] font-semibold text-conflict">
@@ -726,7 +752,7 @@ function ContractView({ contract }: { readonly contract: MaintenanceContractEntr
           }}
           onGiven={async (receivedOn) => {
             setNoticeOpen(false)
-            await act(() => giveNotice(contract.id, receivedOn))
+            await act(() => giveNotice(contract.id, receivedOn).then(stands))
           }}
         />
       ) : null}
@@ -896,6 +922,29 @@ function valuesOf(draft: Draft): MaintenanceContractValues {
   }
 }
 
+/** What only holds together: one of it alone would stand beside what somebody else has chosen. */
+const together: readonly (readonly (keyof MaintenanceContractValues)[])[] = [
+  ['renewal', 'renewalMonths'],
+  ['priceKind', 'flatCents', 'paymentRhythm', 'issueByItself'],
+]
+
+/** What goes out of a contract, with what has to go along; nothing where nothing has to. */
+function wholeOf(
+  changed: Partial<MaintenanceContractValues> | null,
+  values: MaintenanceContractValues,
+): Partial<MaintenanceContractValues> | null {
+  if (changed === null) {
+    return null
+  }
+
+  const whole = together
+    .filter((fields) => fields.some((field) => field in changed))
+    .flat()
+    .map((field) => [field, values[field]])
+
+  return { ...changed, ...Object.fromEntries(whole) }
+}
+
 /**
  * A new contract out of an issued quote, the board "Neuer Wartungsvertrag aus
  * einem Angebot": customer and site from the quote, its lines as the services,
@@ -917,10 +966,6 @@ export function NewMaintenanceContractScreen() {
     return (
       <Frame title="Wartungsverträge">Wartungsverträge anlegen darf dieser Zugang nicht.</Frame>
     )
-  }
-
-  if (!online) {
-    return <Frame title="Wartungsverträge">{offline}</Frame>
   }
 
   if (!quote || documentKindOf(quote) !== 'quote' || documentStatusOf(quote) !== 'issued') {
@@ -945,8 +990,15 @@ export function NewMaintenanceContractScreen() {
     )
   }
 
+  // Once it is known that there is none yet, the form stays without a connection.
   if (!taken.data) {
-    return null
+    return !online ? (
+      <Frame title="Wartungsverträge">{offline}</Frame>
+    ) : taken.isError ? (
+      <Frame title="Neuer Wartungsvertrag">
+        Ob es zu diesem Angebot schon einen Wartungsvertrag gibt, ließ sich nicht laden.
+      </Frame>
+    ) : null
   }
 
   const items = [...lines]
@@ -984,7 +1036,6 @@ export function NewMaintenanceContractScreen() {
 export function EditMaintenanceContractScreen() {
   const { contractId } = useParams({ strict: false }) as { contractId?: string }
   const writes = useMay('document.issue')
-  const { online } = useSyncStatus()
   const one = useContract(contractId)
   const quote = useRecord('documents', one.data?.quoteId)
 
@@ -992,21 +1043,14 @@ export function EditMaintenanceContractScreen() {
     return <Frame title="Wartungsverträge">Wartungsverträge ändern darf dieser Zugang nicht.</Frame>
   }
 
-  if (!online) {
-    return <Frame title="Wartungsverträge">{offline}</Frame>
-  }
-
-  if (one.isError) {
-    return <Frame title="Nicht gefunden">Diesen Wartungsvertrag gibt es nicht mehr.</Frame>
-  }
-
-  if (!one.data) {
-    return null
+  if (one.data === undefined || missing(one)) {
+    return <NoContract asked={one} />
   }
 
   return (
     <ContractForm
       key={one.data.id}
+      asked={one}
       quote={quote ?? undefined}
       entry={one.data}
       initial={draftOf(one.data)}
@@ -1018,7 +1062,9 @@ function ContractForm({
   quote,
   entry,
   initial,
+  asked,
 }: {
+  readonly asked?: UseQueryResult
   readonly quote: RecordState | undefined
   readonly entry: MaintenanceContractEntry | undefined
   readonly initial: Draft
@@ -1032,7 +1078,11 @@ function ContractForm({
   const atSite = useRelated('installations', 'siteId', siteId ?? undefined).filter(
     (installation) => installation['deletedAt'] == null,
   )
-  const [draft, setDraft] = useState<Draft>(initial)
+  const { online } = useSyncStatus()
+  // As it opened: only what is another now goes out.
+  const [opened] = useState<Draft>(initial)
+  const changes = useChanges<MaintenanceContractValues>(valuesOf(opened))
+  const [draft, setDraft] = useState<Draft>(opened)
   const [problems, setProblems] = useState<Readonly<Record<string, string>>>({})
   const [working, setWorking] = useState(false)
   const [trouble, setTrouble] = useState<string | null>(null)
@@ -1075,17 +1125,29 @@ function ContractForm({
       return
     }
 
+    const changed = wholeOf(changes.of(values), values)
+
+    if (entry && changed === null) {
+      await navigate({ to: back })
+
+      return
+    }
+
     setWorking(true)
 
     try {
-      const saved = entry
-        ? await updateMaintenanceContract(entry.id, values)
-        : await createMaintenanceContract(text(quote as RecordState, 'id'), values)
+      const saved =
+        entry && changed
+          ? await updateMaintenanceContract(entry.id, changed)
+          : await createMaintenanceContract(text(quote as RecordState, 'id'), values)
 
+      // The page it goes back to shows this, also where reading it anew fails.
+      queries.setQueryData(['maintenance-contract', saved.id], saved)
       await queries.invalidateQueries({ queryKey: ['maintenance-contracts'] })
       await queries.invalidateQueries({ queryKey: ['maintenance-contract', saved.id] })
       await navigate({ to: `/wartungsvertraege/${saved.id}` })
     } catch (error) {
+      changes.failed(error, changed)
       setTrouble(
         error instanceof RequestRefused
           ? error.message
@@ -1126,12 +1188,13 @@ function ContractForm({
               >
                 Abbrechen
               </Button>
-              <Button type="submit" tone="primary" icon={Check} disabled={working}>
+              <Button type="submit" tone="primary" icon={Check} disabled={working || !online}>
                 {working ? 'Wird gespeichert' : 'Speichern'}
               </Button>
             </>
           }
         />
+        <LastRead asked={asked} offline={offline} />
 
         {trouble ? (
           <p role="alert" className="text-[13px] font-semibold text-conflict">

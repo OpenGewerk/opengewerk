@@ -88,6 +88,16 @@ export const { articles, suppliers, stores, storeArticles, stockMovements } = st
     columns: {
       /** A few capitals an import appends to a number the business already uses (#297). */
       shortCode: text('short_code'),
+      /**
+       * What went when the supplier was deleted (#1443): the articles it no
+       * longer supplies, their purchase and list prices, and the articles
+       * another supplier is the main one of since. The database counts them
+       * itself, and the log names them in the entry of the deletion instead of
+       * a line for every row of a catalogue.
+       */
+      removedArticles: integer('removed_articles'),
+      removedPrices: integer('removed_prices'),
+      passedOnArticles: integer('passed_on_articles'),
     },
     constraints: (table): PgTableExtraConfigValue[] => [
       check(

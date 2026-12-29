@@ -285,6 +285,29 @@ describe('the legal texts of the instance', () => {
     expect(within(panel).queryByText('Gespeichert.')).toBeNull()
   })
 
+  it('keep a text set back after a lost answer (opengewerk#1417)', async () => {
+    server.answer('GET', '/instance/legal-texts', kept)
+    server.answer('PUT', '/instance/legal-texts', { message: 'Gerade nicht.' }, 503)
+
+    const { queries } = await area('/instanz/rechtstexte')
+    const user = userEvent.setup()
+    const panel = await panelOf('Impressum')
+    const before = fieldOf('Impressum').value
+
+    await user.type(fieldOf('Impressum'), ' neu')
+    await user.click(within(panel).getByRole('button', { name: 'Speichern' }))
+    expect(await within(panel).findByRole('alert')).toBeTruthy()
+    await user.type(fieldOf('Impressum'), '{Backspace>4/}')
+    // It came through all the same.
+    server.answer('GET', '/instance/legal-texts', {
+      ...kept,
+      imprint: { ...kept.imprint, text: `${before} neu`, changedBy: 'Berta Blum' },
+    })
+    await act(() => queries.invalidateQueries({ queryKey: ['instance-legal-texts'] }))
+    await within(panel).findByText(/von Berta Blum/)
+    expect(fieldOf('Impressum').value).toBe(before)
+  })
+
   it('take a text off when it is emptied, by sending it empty', async () => {
     server.answer('GET', '/instance/legal-texts', kept)
     const saved = {

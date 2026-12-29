@@ -409,6 +409,83 @@ describe('a maintenance contract out of a quote (#294)', () => {
 
     expect(late.body).toMatchObject({ endsOn: addDays(addMonths(today, 36), -1) })
   })
+
+  it('ends with the term that stands once a change on its way is through (#1432)', async () => {
+    const made = await contract()
+    const other = await admin.connect()
+
+    try {
+      const { rows: own } = await other.query<{ pid: number }>('select pg_backend_pid() as pid')
+
+      await other.query('begin')
+      await other.query('update maintenance_contracts set term_months = 12 where id = $1', [
+        made.id,
+      ])
+
+      const notice = http()
+        .post(`/maintenance-contracts/${made.id}/notice`)
+        .set('x-test-identity', office())
+        .send({ receivedOn: today })
+        .then((answer) => answer)
+
+      await expect
+        .poll(async () => {
+          const { rows } = await admin.query<{ n: number }>(
+            `select count(*)::int as n from pg_stat_activity
+              where datname = current_database() and $1::int = any(pg_blocking_pids(pid))`,
+            [own[0]?.pid],
+          )
+
+          return rows[0]?.n
+        })
+        .toBe(1)
+      await other.query('commit')
+      expect((await notice).body).toMatchObject({ endsOn: addDays(addMonths(today, 12), -1) })
+    } finally {
+      // Nothing to take back once it is through; a lock left behind would hold up the rest.
+      await other.query('rollback').catch(() => undefined)
+      other.release()
+    }
+  })
+
+  it('is changed, given notice and taken back while a service job that names it is on its way', async () => {
+    const made = await contract()
+    const job = await admin.connect()
+
+    try {
+      // What the key of the new job holds of the contract until the job is there.
+      await job.query('begin')
+      await job.query('select 1 from maintenance_contracts where id = $1 for key share', [made.id])
+
+      const path = `/maintenance-contracts/${made.id}`
+      const changes = async () => {
+        const statuses: number[] = []
+
+        for (const change of [
+          () => http().patch(path).send({ designation: 'Wartung Halle' }),
+          () => http().post(`${path}/notice`).send({ receivedOn: today }),
+          () => http().delete(`${path}/notice`),
+        ]) {
+          statuses.push((await change().set('x-test-identity', office())).status)
+        }
+
+        return statuses
+      }
+      const through = changes()
+
+      expect(
+        await Promise.race([
+          through,
+          new Promise((resolve) => {
+            setTimeout(resolve, 3000, 'still waiting')
+          }),
+        ]),
+      ).toEqual([200, 201, 200])
+    } finally {
+      await job.query('rollback')
+      job.release()
+    }
+  })
 })
 
 describe('the maintenances of a contract (#294)', () => {

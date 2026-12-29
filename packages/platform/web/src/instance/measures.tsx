@@ -16,31 +16,15 @@ import { Button } from '../components/button.js'
 import { Field, TextArea } from '../components/field.js'
 import { Panel } from '../components/panel.js'
 import { date } from '../format.js'
+import { AsRead } from '../office/from-before.js'
 import { Saved, SettingsText } from '../office/settings.js'
+import { useFollowingDraft } from '../session/following-draft.js'
 import { instanceMeasures, saveInstanceMeasures } from '../session/instance.js'
 import { RequestRefused } from '../sync/transport.js'
 import { InstancePage } from './frame.js'
 
 function saidWhy(error: unknown, fallback: string): string {
   return error instanceof RequestRefused ? error.message : fallback
-}
-
-/** A row of annex 2 as the screen holds it, with a key of its own for React. */
-interface Row extends Subprocessor {
-  readonly key: number
-}
-
-let rowKeys = 0
-
-function rowsOf(subprocessors: readonly Subprocessor[]): Row[] {
-  return subprocessors.map((entry) => ({ ...entry, key: (rowKeys += 1) }))
-}
-
-function kept(measures: InstanceMeasures, rows: readonly Row[]) {
-  return {
-    measures,
-    subprocessors: rows.map(({ name, service, place }) => ({ name, service, place })),
-  }
 }
 
 /** Whether what the screen would keep is what is kept, whatever order the keys of part B came in. */
@@ -77,13 +61,9 @@ export function InstanceMeasuresScreen() {
 
   return (
     <InstancePage title="Maßnahmen" sub={sentences.sub}>
-      {view.isPending ? (
-        <SettingsText muted>Wird geladen.</SettingsText>
-      ) : view.isError ? (
-        <SettingsText muted>{saidWhy(view.error, 'Die Maßnahmen kamen nicht an.')}</SettingsText>
-      ) : (
-        <MeasuresForm view={view.data} />
-      )}
+      <AsRead asked={view} otherwise="Die Maßnahmen kamen nicht an.">
+        {(read) => <MeasuresForm view={read} />}
+      </AsRead>
     </InstancePage>
   )
 }
@@ -102,36 +82,47 @@ function changedLine(view: InstanceMeasuresView): string {
 function MeasuresForm({ view }: { readonly view: InstanceMeasuresView }) {
   const sentences = useInstanceSentences().measures
   const queries = useQueryClient()
-  const [measures, setMeasures] = useState<InstanceMeasures>(view.measures)
-  const [rows, setRows] = useState<Row[]>(() => rowsOf(view.subprocessors))
-  const [saved, setSaved] = useState(false)
-  const [tried, setTried] = useState(false)
-  const [trouble, setTrouble] = useState<string | null>(null)
-  const checked = checkedInstanceMeasures(kept(measures, rows))
-  const problem = 'problem' in checked ? checked.problem : null
-  // Ticking a box and taking the tick back again is no change.
-  const changed = 'problem' in checked || !same(checked, view)
   const save = useMutation({
     mutationFn: saveInstanceMeasures,
-    onSuccess: (answer) => {
+    onSuccess: async (answer) => {
+      // A reading from before the save would put the old values back.
+      await queries.cancelQueries({ queryKey: ['instance-measures'] })
       queries.setQueryData(['instance-measures'], answer)
     },
   })
-
+  // What nobody changed here shows what stands by now, also where somebody else has
+  // saved it: it all goes out together, and would be taken back otherwise.
+  const [measures, setMeasures, keptMeasures, savedMeasures, lostMeasures] = useFollowingDraft(
+    view.measures,
+    save.isPending,
+  )
+  const [{ rows }, setRows, keptRows, savedRows, lostRows] = useFollowingDraft(
+    { rows: view.subprocessors },
+    save.isPending,
+  )
+  const [tried, setTried] = useState(false)
+  const [trouble, setTrouble] = useState<string | null>(null)
+  const checked = checkedInstanceMeasures({ measures, subprocessors: rows })
+  const problem = 'problem' in checked ? checked.problem : null
+  // Ticking a box and taking the tick back again is no change.
+  const changed = 'problem' in checked || !same(checked, view)
   function set(key: string, value: string | boolean) {
-    setSaved(false)
-    setMeasures((before) => ({ ...before, [key]: value }))
+    setMeasures((before) => {
+      const { [key]: _, ...others } = before
+      const none = value === '' || value === false
+
+      // The server keeps no empty box: left empty again, it is untouched and follows.
+      return none && !(key in view.measures) ? others : { ...before, [key]: value }
+    })
   }
 
-  function setRow(key: number, part: keyof Subprocessor, value: string) {
-    setSaved(false)
-    setRows((before) => before.map((row) => (row.key === key ? { ...row, [part]: value } : row)))
+  function setRow(at: number, part: keyof Subprocessor, value: string) {
+    setRows({ rows: rows.map((row, index) => (index === at ? { ...row, [part]: value } : row)) })
   }
 
   function submit(event: FormEvent) {
     event.preventDefault()
     setTried(true)
-    setSaved(false)
     setTrouble(null)
 
     if ('problem' in checked) {
@@ -141,12 +132,13 @@ function MeasuresForm({ view }: { readonly view: InstanceMeasuresView }) {
     save.mutate(checked, {
       onSuccess: (answer) => {
         // What was kept, without the spaces around a text and the boxes left empty.
-        setMeasures(answer.measures)
-        setRows(rowsOf(answer.subprocessors))
-        setSaved(true)
+        keptMeasures(measures, answer.measures)
+        keptRows({ rows }, { rows: answer.subprocessors })
         setTried(false)
       },
       onError: (error) => {
+        lostMeasures(error, measures)
+        lostRows(error, { rows })
         setTrouble(saidWhy(error, 'Die Maßnahmen ließen sich nicht speichern.'))
       },
     })
@@ -187,11 +179,7 @@ function MeasuresForm({ view }: { readonly view: InstanceMeasuresView }) {
             icon={Plus}
             disabled={rows.length >= measureLimits.subprocessors}
             onClick={() => {
-              setSaved(false)
-              setRows((before) => [
-                ...before,
-                { name: '', service: '', place: '', key: (rowKeys += 1) },
-              ])
+              setRows({ rows: [...rows, { name: '', service: '', place: '' }] })
             }}
           >
             Hinzufügen
@@ -202,7 +190,8 @@ function MeasuresForm({ view }: { readonly view: InstanceMeasuresView }) {
           {rows.length === 0 ? <SettingsText muted>Noch keine eingetragen.</SettingsText> : null}
           {rows.map((row, index) => (
             <fieldset
-              key={row.key}
+              // By its place: every field shows what the row says.
+              key={index}
               className="grid gap-2.5 border-0 p-0 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)_auto] lg:items-end"
             >
               <legend className="sr-only">{`${index + 1}. Unterauftragsverarbeiter`}</legend>
@@ -210,21 +199,21 @@ function MeasuresForm({ view }: { readonly view: InstanceMeasuresView }) {
                 label="Name und Anschrift"
                 value={row.name}
                 onChange={(event) => {
-                  setRow(row.key, 'name', event.target.value)
+                  setRow(index, 'name', event.target.value)
                 }}
               />
               <Field
                 label="Leistung"
                 value={row.service}
                 onChange={(event) => {
-                  setRow(row.key, 'service', event.target.value)
+                  setRow(index, 'service', event.target.value)
                 }}
               />
               <Field
                 label="Ort der Verarbeitung"
                 value={row.place}
                 onChange={(event) => {
-                  setRow(row.key, 'place', event.target.value)
+                  setRow(index, 'place', event.target.value)
                 }}
               />
               <Button
@@ -232,8 +221,7 @@ function MeasuresForm({ view }: { readonly view: InstanceMeasuresView }) {
                 tone="danger"
                 aria-label={`${index + 1}. Unterauftragsverarbeiter entfernen`}
                 onClick={() => {
-                  setSaved(false)
-                  setRows((before) => before.filter((other) => other.key !== row.key))
+                  setRows({ rows: rows.filter((_, other) => other !== index) })
                 }}
               >
                 Entfernen
@@ -256,7 +244,7 @@ function MeasuresForm({ view }: { readonly view: InstanceMeasuresView }) {
         </p>
       ) : null}
       <div className="flex flex-wrap items-center gap-2">
-        {saved ? (
+        {savedMeasures && savedRows && trouble === null ? (
           <Saved />
         ) : (
           <SettingsText small muted>
