@@ -667,7 +667,8 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   schweren Kabel das Metall gespeichert hat, sollte das Gewicht am Artikel nachsehen, denn bestehende Werte ändert
   OpenGewerk nicht von selbst. Ein Punkt vor genau drei Ziffern ist jetzt auch beim Aufschlag und bei Kapazität und
   Leistung eines Speichers ein Tausenderpunkt. Steht eine Null davor, ist er überall ein Komma: „0.250“ sind auch bei
-  einer Menge 0,25 und nicht mehr 250.
+  einer Menge 0,25 und nicht mehr 250. Punkte, die keine Tausender trennen, etwa in „1.2.3“ oder „12.34,5“, lehnt jedes
+  Zahlenfeld ab; bisher las es daraus eine Zahl.
 - Ein Feld lässt sich nach einem Verbindungsabbruch wieder zurücksetzen (#1431). War die Änderung schon gespeichert und
   nur die Antwort verloren, blieb der verworfene Wert stehen, obwohl das Formular ohne Fehler schloss.
 - Wird ein Wartungsvertrag gekündigt, während jemand seine Laufzeit ändert, stimmt das Vertragsende (#1432). Bisher

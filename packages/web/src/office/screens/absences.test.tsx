@@ -253,6 +253,7 @@ describe('the year of one person', () => {
     serverSays('GET', year, { message: 'Nicht da.' }, 404)
     await client.invalidateQueries()
     expect(await screen.findByText('Diese Person gibt es nicht oder nicht mehr.')).toBeTruthy()
+    expect(screen.queryByRole('alertdialog')).toBeNull()
   })
 })
 

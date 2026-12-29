@@ -594,9 +594,15 @@ describe('the details of a person', () => {
       'Freitag',
       '4',
       '/people/anna/working-times/t-later',
-      null,
+      { fridayMinutes: 0 },
     ],
-    ['Führerschein ändern', 'Notiz', 'Klasse C', '/people/anna/qualifications/q-licence', null],
+    [
+      'Führerschein ändern',
+      'Notiz',
+      'Klasse C',
+      '/people/anna/qualifications/q-licence',
+      { note: 'Klasse BE' },
+    ],
   ])(
     'send a field set back after a lost answer (%s, opengewerk#1431)',
     async (button, label, typed, address, body) => {
@@ -631,10 +637,7 @@ describe('the details of a person', () => {
 
       expect(Object.keys(second ?? {})).toEqual(Object.keys(first ?? {}))
       expect(second).not.toEqual(first)
-
-      if (body !== null) {
-        expect(second).toEqual(body)
-      }
+      expect(second).toEqual(body)
     },
   )
 

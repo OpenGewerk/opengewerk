@@ -8,6 +8,7 @@ describe('a number as somebody types it', () => {
     ['2.5', 2500],
     ['1.234', 1_234_000],
     ['1.234,5', 1_234_500],
+    ['1.234.567', 1_234_567_000],
     // No thousand begins with a zero: a comma typed as a dot.
     ['0.096', 96],
     ['.250', 250],
@@ -16,7 +17,20 @@ describe('a number as somebody types it', () => {
     expect(scaledNumber(typed, 3)).toBe(read)
   })
 
-  it.each(['', 'zwölf', '1,2,3', '0,0961'])('is none where it cannot be read: "%s"', (typed) => {
+  it.each([
+    '',
+    '.',
+    'zwölf',
+    '1,2,3',
+    '0,0961',
+    // Dots that part no thousands.
+    '1.2.3',
+    '1,2.3',
+    '1,2.',
+    '12.34,5',
+    '1234.567',
+    '0.250,5',
+  ])('is none where it cannot be read: "%s"', (typed) => {
     expect(scaledNumber(typed, 3)).toBeNull()
   })
 })

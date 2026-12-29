@@ -1865,6 +1865,7 @@ it.each([
       )
     })
     expect(screen.getByText(second.says)).toBeTruthy()
+    expect(screen.queryByText(/RE-2026-0020/)).toBeNull()
 
     // Its own row is another matter.
     says('GET', '/settings/number-ranges', [
