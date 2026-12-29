@@ -937,6 +937,8 @@ jobs:
     needs: widths-pass
     if: always()
     runs-on: ubuntu-latest
+    # Compares two results and reads nothing.
+    permissions: {}
     steps:
       - name: Beide Durchgänge sind grün
         env:
