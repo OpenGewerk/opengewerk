@@ -546,6 +546,9 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 - Trägt jemand während einer Übernahme einen Preis für denselben Artikel und denselben Tag ein, nennt der abgebrochene
   Import den Grund (#1444). Nimmt jemand dem Artikel die EAN, über die der Import ihn gefunden hat, merkt die Übernahme
   auch das. Warum: Im Büro stand nur, dass die Übernahme abgebrochen ist.
+- Eine erfasste oder geänderte Eingangsrechnung steht mit ihren Positionen ganz in der Transaktion der Anfrage (#1448).
+  Warum: Eine verschachtelte Transaktion schloss sie vorzeitig ab, und ein Fehler danach hätte die Rechnung nicht mehr
+  zurückgenommen.
 - Die Vorschläge zu den Prüfpflichten der Länder sagen genauer, was gemeint ist (#1410). Baden-Württemberg, Bayern,
   das Saarland und Thüringen schlagen die maschinelle Rauchfreihaltung von Rettungswegen jetzt eigens vor, Bayern dazu
   die trockenen Steigleitungen, die Sachkundige prüfen, und Hamburg die Sicherheitsbeleuchtung, auch in Schulen. In
@@ -561,9 +564,6 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   keine Pflicht, zu der es jetzt einen anderen Hinweis gibt. Warum: Beim Abgleich
   mit den Verordnungen fielen falsche und zu knappe Angaben auf, und nach ihnen richtet sich, was der Betrieb seinem
   Kunden zur Prüfung anbietet.
-- Eine erfasste oder geänderte Eingangsrechnung steht mit ihren Positionen ganz in der Transaktion der Anfrage (#1448).
-  Warum: Eine verschachtelte Transaktion schloss sie vorzeitig ab, und ein Fehler danach hätte die Rechnung nicht mehr
-  zurückgenommen.
 - Eine Datei, die hochgeladen und nie abgelegt wurde, geht nach 30 Tagen (#1388). Schloss jemand das Formular nach dem
   Hochladen, brach die Verbindung ab oder lehnte der Server den Datensatz ab, blieb die Datei für immer im Speicher,
   auch ein Foto mit Personen, und niemand sah sie noch, um sie zu löschen. Gezählt wird ab dem letzten Hochladen.
