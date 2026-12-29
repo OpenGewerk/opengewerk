@@ -334,6 +334,25 @@ describe('the page of the record', () => {
     expect(screen.queryByRole('dialog')).toBeNull()
   })
 
+  it('opens no activity by itself once the server allows the page again (#1460)', async () => {
+    serverSays('GET', '/privacy/record', aRecord(true))
+    render(inQueries(<ProcessingRecordScreen />))
+
+    const user = userEvent.setup()
+    const edit = { name: 'E-Mails an Kunden und Beschäftigte bearbeiten' }
+
+    await user.click(await screen.findByRole('button', edit))
+    serverSays('GET', '/privacy/record', { message: 'Das darfst du nicht.' }, 403)
+    await act(() => queries.invalidateQueries())
+    expect(await screen.findByText('Das darfst du nicht.')).toBeTruthy()
+    expect(screen.queryByRole('dialog')).toBeNull()
+
+    serverSays('GET', '/privacy/record', aRecord(true))
+    await act(() => queries.invalidateQueries())
+    expect(await screen.findByRole('button', edit)).toBeTruthy()
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
   it('confirms an activity with its recipients, and takes it back to the proposal', async () => {
     serverSays('GET', '/privacy/record', aRecord(true))
     serverSays('PUT', '/privacy/record/activities/mail', aRecord(true))

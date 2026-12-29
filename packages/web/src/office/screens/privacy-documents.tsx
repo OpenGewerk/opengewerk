@@ -256,6 +256,11 @@ export function ProcessingRecordScreen() {
   const record = useQuery({ queryKey: processingRecordKey, queryFn: processingRecord })
   const [editing, setEditing] = useState<ProcessingActivityView | null>(null)
 
+  // It goes with the page below it, and does not come back by itself with that.
+  if (editing !== null && missing(record)) {
+    setEditing(null)
+  }
+
   return (
     <SettingsPage
       active="datenschutz"
@@ -272,7 +277,7 @@ export function ProcessingRecordScreen() {
         {(read) => <RecordPage record={read} onEdit={setEditing} />}
       </AsRead>
       {/* Beside what is held, not in it: a browser would lock its way out as well. */}
-      {editing && !missing(record) ? (
+      {editing ? (
         <ActivityDialog
           key={editing.key}
           asked={record}
