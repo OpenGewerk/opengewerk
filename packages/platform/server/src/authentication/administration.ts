@@ -525,28 +525,36 @@ export async function setBlocked(
   // What the person had left before, and is still to be closed, ended then.
   const noted = blocked ? await sessionsNotedIn(database, identity.tenantId) : []
 
-  await database.forTenant(identity, async (tx) => {
-    // Asked again, now that nothing comes between the answer and the block.
-    await refuse(tx)
-    await tx
-      .update(memberships)
-      .set({ blockedAt: blocked ? new Date() : null, updatedAt: new Date() })
-      .where(and(eq(memberships.tenantId, identity.tenantId), eq(memberships.userId, userId)))
-
-    if (blocked) {
+  try {
+    await database.forTenant(identity, async (tx) => {
+      // Asked again, now that nothing comes between the answer and the block.
+      await refuse(tx)
       await tx
-        .update(tenantSessions)
-        .set({ endedAt: new Date() })
-        .where(
-          and(
-            eq(tenantSessions.tenantId, identity.tenantId),
-            eq(tenantSessions.userId, userId),
-            isNull(tenantSessions.endedAt),
-            notLeftToANote(noted),
-          ),
-        )
-    }
-  })
+        .update(memberships)
+        .set({ blockedAt: blocked ? new Date() : null, updatedAt: new Date() })
+        .where(and(eq(memberships.tenantId, identity.tenantId), eq(memberships.userId, userId)))
+
+      if (blocked) {
+        await tx
+          .update(tenantSessions)
+          .set({ endedAt: new Date() })
+          .where(
+            and(
+              eq(tenantSessions.tenantId, identity.tenantId),
+              eq(tenantSessions.userId, userId),
+              isNull(tenantSessions.endedAt),
+              notLeftToANote(noted),
+            ),
+          )
+      }
+    })
+  } catch (error) {
+    // The person is signed out all the same, and their work has ended. Nobody
+    // waits for that: the log may be what the block has just waited for.
+    void closeNoted(database, closing)
+
+    throw error
+  }
 
   if (blocked) {
     // Whoever signed in again before the block counted.

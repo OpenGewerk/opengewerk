@@ -3631,6 +3631,29 @@ describe('work that cannot be closed when its session ends', () => {
     expect(rows).toEqual([{ inTime: true, reason: 'membership.write', blocked: true }])
   }, 20_000)
 
+  it('ends the work of somebody signed out by a block that then fails, without the hourly pass (#1441)', async () => {
+    const email = 'sperre-scheitert@example.de'
+    const userId = await joinedNorth(email)
+    const working = await atWork(email)
+
+    await whileRefusing(admin, 'update', 'memberships', async () => {
+      await expect(
+        setBlocked(
+          probeAccess,
+          instance.database,
+          { tenantId: north.id, userId, reason: 'membership.write' },
+          userId,
+          true,
+        ),
+      ).rejects.toThrow()
+    })
+
+    expect(await sessionsOf(email)).not.toContain(working.id)
+    await vi.waitFor(async () => {
+      expect(await endOfWork(working.id)).not.toBeNull()
+    })
+  })
+
   /**
    * Whoever takes several sessions of an account waits at one that chooses a
    * tenant with the others in hand, and so would a second one (the review).
