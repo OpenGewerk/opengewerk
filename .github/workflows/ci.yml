@@ -21,7 +21,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Repository auschecken
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Textdateien auf UTF-8 ohne BOM und LF prüfen
         run: |
@@ -73,7 +73,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Repository auschecken
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Auf Gedankenstriche prüfen
         run: |
@@ -242,6 +242,85 @@ jobs:
               sys.exit(1)
 
           print("Keine umgeschriebenen Umlaute gefunden.")
+          PYTHON
+
+  actions:
+    name: Actions an den Commit geheftet
+    runs-on: ubuntu-latest
+    steps:
+      - name: Repository auschecken
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Aufrufe ohne Commit suchen
+        run: |
+          python3 - <<'PYTHON'
+          import re
+          import subprocess
+          import sys
+
+          import yaml
+
+          # A tag is whatever its owner points it at next, a commit is these
+          # bytes (#1467). The version stands behind it as a comment, where
+          # Dependabot reads it and moves it along with the commit. Read as
+          # YAML, so that a call counts in whatever way it is written, and one
+          # inside a script or a comment does not.
+          PINNED = re.compile(r"[\w./-]+@[0-9a-f]{40}")
+          IMAGE = re.compile(r"docker://\S+@sha256:[0-9a-f]{64}")
+          VERSION = r"[\"']?[ \t]+#[ \t]*(v?\d[\w.-]*|main)[ \t]*$"
+
+
+          def calls_in(node):
+              """Every action and every workflow a file calls, at any depth."""
+              if isinstance(node, dict):
+                  for key, value in node.items():
+                      if key == "uses":
+                          yield str(value)
+                      else:
+                          yield from calls_in(value)
+              elif isinstance(node, list):
+                  for value in node:
+                      yield from calls_in(value)
+
+
+          raw = subprocess.run(
+              ["git", "ls-files", "-z", ".github", "*action.yml", "*action.yaml"],
+              capture_output=True, check=True,
+          ).stdout
+          problems = []
+          calls = 0
+
+          for entry in raw.split(b"\0"):
+              path = entry.decode("utf-8")
+              if not path.endswith((".yml", ".yaml")):
+                  continue
+              with open(path, encoding="utf-8") as handle:
+                  text = handle.read()
+              found = list(calls_in(yaml.safe_load(text)))
+              calls += len(found)
+              for call in sorted(set(found)):
+                  # Of this repository, so of the same commit as the workflow.
+                  if call.startswith("./"):
+                      continue
+                  if not (PINNED.fullmatch(call) or IMAGE.fullmatch(call)):
+                      problems.append(f"{path}: {call}")
+                  elif len(re.findall(re.escape(call) + VERSION, text, re.MULTILINE)) < found.count(call):
+                      problems.append(f"{path}: {call} (ohne Fassung als Kommentar)")
+
+          # Without a single call the search looked in the wrong place.
+          if calls == 0:
+              print("Kein Aufruf einer Action gefunden, die Suche geht also ins Leere.")
+              sys.exit(1)
+
+          if problems:
+              print("Diese Aufrufe sind nicht angeheftet. Statt des Tags gehört der ganze")
+              print("Commit hinter das @, mit der Fassung als Kommentar dahinter:")
+              print("  actions/checkout@<40 Stellen> # v7.0.1")
+              for line in problems:
+                  print(f"  {line}")
+              sys.exit(1)
+
+          print(f"Alle {calls} Aufrufe sind an einen Commit geheftet.")
           PYTHON
 
   # What needs no database and no test: types, lint, format and the size of
@@ -663,7 +742,7 @@ jobs:
 
     steps:
       - name: Repository auschecken
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Renderer wie im Betrieb
         run: |
@@ -695,13 +774,13 @@ jobs:
         run: corepack enable
 
       - name: Node einrichten
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           cache: pnpm
 
       - name: Java einrichten
-        uses: actions/setup-java@v6
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: 25
@@ -793,7 +872,7 @@ jobs:
 
       - name: Berichte bei einem Fehlschlag
         if: failure()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: e-rechnung-berichte
           path: |
@@ -843,7 +922,7 @@ jobs:
 
     steps:
       - name: Repository auschecken
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Browser wie im Betrieb starten
         run: |
@@ -872,7 +951,7 @@ jobs:
         run: corepack enable
 
       - name: Node einrichten
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           cache: pnpm
@@ -922,7 +1001,7 @@ jobs:
       # nothing and is the only trace of a page that did not start.
       - name: Aufnahmen bei einem Befund
         if: failure() || hashFiles('packages/web/widths-report/**') != ''
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: widths-report-${{ matrix.theme }}
           path: |
@@ -959,7 +1038,7 @@ jobs:
 
     steps:
       - name: Repository auschecken
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Einrichtungsskript prüfen
         working-directory: docker
@@ -1155,7 +1234,7 @@ jobs:
 
     steps:
       - name: Repository auschecken
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Zugangsdaten und Schlüsselpaar erzeugen
         working-directory: docker
@@ -1236,7 +1315,7 @@ jobs:
 
     steps:
       - name: Repository auschecken
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Zugangsdaten für den Lauf erzeugen
         working-directory: docker

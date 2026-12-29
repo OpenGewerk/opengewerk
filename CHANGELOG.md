@@ -9,6 +9,9 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Hinzugefügt
 
+- Zu jedem Paket einer Fassung gehört jetzt ein Herkunftsnachweis nach SLSA, `opengewerk-<fassung>.tar.gz.intoto.jsonl`
+  auf der Release-Seite (#1467). Er nennt den Commit und den Lauf, aus denen das Paket stammt, und lässt sich mit `cosign`
+  prüfen. Warum: Die Signatur sagte bisher, wer das Paket gepackt hat, und nicht, woraus.
 - Wer seine Sicherungen noch an einen Schlüssel aus einer früheren Fassung schickt, erfährt es jetzt (#1404): im Bereich
   der Instanz unter „Einstellungen“ mit dem Weg zum neuen Schlüssel, im Büro unter „Einstellungen“, „Sicherung“, und
   beim Start mit `sh docker/start.sh`. So ein Schlüssel gilt weiter, aber ein künftiger Quantencomputer könnte lesen,
@@ -418,6 +421,9 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Geändert
 
+- Alle Actions in den Workflows sind an einen Commit geheftet, auch die von GitHub selbst, und die CI lehnt einen Aufruf
+  mit einem bloßen Tag ab (#1467). Warum: Ein Tag lässt sich nachträglich verschieben, und dann liefe beim Bauen Code,
+  den hier niemand gesehen hat.
 - Das Fundament legt die Identität einer Anfrage unter neutralen Namen ab, `platformIdentity` und `platformUser`, und die
   Anwendung übernimmt sie von dort (#1426). Warum: Beide trugen den Produktnamen, und das Fundament soll keine Anwendung
   kennen. Am Verhalten ändert sich nichts.

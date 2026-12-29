@@ -32,9 +32,9 @@ on:
 permissions:
   contents: read
 
-# Every action from outside GitHub is pinned to a commit, with its version in a
-# comment, as in release.yml: this job holds the token that writes to Docker
-# Hub. Dependabot moves the pins and the comments along.
+# Every action is pinned to a commit, with its version in a comment, as in
+# release.yml: this job holds the token that writes to Docker Hub. Dependabot
+# moves the pins and the comments along.
 
 jobs:
   mirror:
@@ -91,7 +91,7 @@ jobs:
 
       - name: Repository auschecken
         if: steps.setup.outputs.enabled == 'true'
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 

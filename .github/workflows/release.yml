@@ -17,10 +17,10 @@ on:
 permissions:
   contents: read
 
-# Every action from outside GitHub is pinned to a commit, with its version in a
-# comment: this job may push images and holds the identity they are signed
-# with, and a tag is whatever its owner points it at next. Dependabot moves the
-# pins and the comments along.
+# Every action is pinned to a commit, with its version in a comment: this job
+# may push images and holds the identity they are signed with, and a tag is
+# whatever its owner points it at next. The CI refuses a call without a commit
+# (#1467), and Dependabot moves the pins and the comments along.
 
 jobs:
   release:
@@ -33,12 +33,14 @@ jobs:
       packages: write
       # The identity Sigstore signs with, instead of a key someone keeps.
       id-token: write
+      # Where the kit came from, kept by GitHub beside the file on the page.
+      attestations: write
     outputs:
       version: ${{ steps.version.outputs.version }}
 
     steps:
       - name: Repository auschecken
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           # Nothing below talks to the remote with git: merge-base and archive
@@ -228,8 +230,19 @@ jobs:
           # for `cosign verify-blob`.
           cosign sign-blob --yes --bundle "$kit.sigstore.json" "$kit"
 
+      # The provenance of the kit (#1467): a signed statement in the format of
+      # SLSA that names the commit, the workflow and the run it was packed in.
+      # The signature above says who packed it, this says out of what. The
+      # Scorecard of the OpenSSF finds it by the ending of its name.
+      - name: Herkunft des Pakets nachweisen
+        id: provenance
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: opengewerk-${{ steps.version.outputs.version }}.tar.gz
+
       - name: Release schreiben
         env:
+          PROVENANCE: ${{ steps.provenance.outputs.bundle-path }}
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.version.outputs.version }}
           APP_DIGEST: ${{ steps.app.outputs.digest }}
@@ -305,7 +318,7 @@ jobs:
           # first release carries everything since the start: 96000 on
           # 24.09.2026, more with every day. Past the limit the page points at
           # the changelog of the tag instead of failing. The hint, the mirror
-          # and the part about installing below add less than 2500, so the
+          # and the part about installing below add less than 3500, so the
           # changelog may take 120000; 0.6.0 had 110000 with its introduction.
           if len(body) > 120_000:
               body = (
@@ -358,9 +371,21 @@ jobs:
             --certificate-identity https://github.com/OpenGewerk/opengewerk/.github/workflows/release.yml@refs/tags/v{version} \\
             --certificate-oidc-issuer https://token.actions.githubusercontent.com
           ```
+
+          Aus welchem Commit und welchem Lauf das Paket stammt, belegt `opengewerk-{version}.tar.gz.intoto.jsonl`, ein Herkunftsnachweis nach [SLSA](https://slsa.dev/). Er lässt sich genauso prüfen:
+
+          ```bash
+          cosign verify-blob-attestation opengewerk-{version}.tar.gz \\
+            --bundle opengewerk-{version}.tar.gz.intoto.jsonl \\
+            --type slsaprovenance1 \\
+            --certificate-identity https://github.com/OpenGewerk/opengewerk/.github/workflows/release.yml@refs/tags/v{version} \\
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com
+          ```
           """
           open("notes.md", "w", encoding="utf-8").write(notes)
           PYTHON
+
+          cp "$PROVENANCE" "opengewerk-$VERSION.tar.gz.intoto.jsonl"
 
           gh release create "v$VERSION" \
             --verify-tag \
@@ -368,7 +393,8 @@ jobs:
             --notes-file notes.md \
             "opengewerk-$VERSION.tar.gz" \
             "opengewerk-$VERSION.tar.gz.sha256" \
-            "opengewerk-$VERSION.tar.gz.sigstore.json"
+            "opengewerk-$VERSION.tar.gz.sigstore.json" \
+            "opengewerk-$VERSION.tar.gz.intoto.jsonl"
 
   # A real update from the release before to this one, through the updater
   # of an installation, with a request written the way the application writes
@@ -391,7 +417,7 @@ jobs:
       contents: read
     steps:
       - name: Repository auschecken
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 

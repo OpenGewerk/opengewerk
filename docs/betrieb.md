@@ -42,6 +42,22 @@ Befehl aus den Hinweisen jedes Releases bestätigt, dass das Paket aus dem
 Workflow "Release" genau dieses Tags stammt. Die Prüfsumme daneben sagt nur,
 dass beides zusammen hochgeladen wurde.
 
+**Woraus ein Paket entstanden ist, belegt sein Herkunftsnachweis** (#1467), ab
+0.12.0. `opengewerk-<fassung>.tar.gz.intoto.jsonl` liegt neben dem Paket und nennt
+den Commit, den Workflow und den Lauf, signiert wie das Paket selbst. Geprüft
+wird er mit `cosign`:
+
+```bash
+cosign verify-blob-attestation opengewerk-<fassung>.tar.gz \
+  --bundle opengewerk-<fassung>.tar.gz.intoto.jsonl \
+  --type slsaprovenance1 \
+  --certificate-identity https://github.com/OpenGewerk/opengewerk/.github/workflows/release.yml@refs/tags/v<fassung> \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+```
+
+Zum Installieren braucht ihn niemand, dafür genügt die Signatur. Er ist für alle
+gedacht, die den Weg vom Quelltext zum Paket selbst nachvollziehen wollen.
+
 **Beim ersten Start füllt er die `.env` selbst aus.** Er legt `docker/.env` aus
 der Vorlage an und erzeugt jedes Passwort und jeden Schlüssel darin, 32
 Zufallsbytes als Hex, jeden für sich, dazu den Einrichtungscode für die erste
@@ -1355,8 +1371,8 @@ Sicherung und den Dienst für Aktualisierungen für x86_64 und ARM64, legt sie u
 dieser Fassung in `ghcr.io/opengewerk/opengewerk`, `ghcr.io/opengewerk/backup` und
 `ghcr.io/opengewerk/updater` ab, signiert sie ohne Schlüssel über Sigstore und
 schreibt die Release-Seite aus dem Abschnitt des CHANGELOG, mit dem Paket,
-seiner Prüfsumme und seiner Signatur (`.sigstore.json`, ebenfalls ohne
-Schlüssel). Im Paket steht die Fassung in `docker/compose.yaml` an der
+seiner Prüfsumme, seiner Signatur (`.sigstore.json`, ebenfalls ohne
+Schlüssel) und seinem Herkunftsnachweis (`.intoto.jsonl`). Im Paket steht die Fassung in `docker/compose.yaml` an der
 Stelle von `source`; ist der Abschnitt länger, als eine Release-Seite fasst,
 verweist sie auf den CHANGELOG des Tags. Ohne einen Abschnitt `## [0.x.y]` im
 CHANGELOG oder für einen Tag, der nicht auf einem Stand von `main` steht,
