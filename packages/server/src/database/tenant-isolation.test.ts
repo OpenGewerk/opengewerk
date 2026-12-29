@@ -163,6 +163,10 @@ describe('the tables', () => {
         'an article writes its row of the search, which the application has no right on (#461)',
       'article_search_of_supplier_articles()':
         "a supplier's number writes its row of the search, which the application has no right on (#461)",
+      'supplier_deletion_begins()':
+        'only the deletion of a supplier itself says that it is under way, the application has no right to (#1443)',
+      'supplier_deletion_ends()':
+        'takes back what supplier_deletion_begins() said, at the end of the same statement (#1443)',
       'calendar_feed_for(hash text)':
         'a calendar asks without a session, and only the token in its address names the tenant (#291)',
       'document_file_takes_its_file()':
