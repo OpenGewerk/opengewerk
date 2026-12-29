@@ -278,8 +278,12 @@ export interface LocalStore {
    * Kept with the list, so that it goes on counting after the page is loaded
    * again. `listedSince` as with `fileRefused`: put on the list anew, by this
    * person, it counts from the beginning.
+   *
+   * The time that makes it `most` is its last: it is taken off the list and
+   * noted as refused together with that count. A page closed between the two
+   * would have sent it once more.
    */
-  fileCameInDamaged(sha256: string, listedSince: number): Promise<number>
+  fileCameInDamaged(sha256: string, listedSince: number, most: number): Promise<number>
   /**
    * Of the named files, those this device sent before the time given, back on
    * the list of uploads (opengewerk#1388): the server lets go of a file nothing
@@ -1284,6 +1288,18 @@ export async function openLocalStore(
    */
   async function offTheList(sha256: string, note: FileNote, listedSince?: number): Promise<void> {
     const transaction = transact([fileStore, uploadStore, metaStore], 'readwrite')
+
+    takeOffTheList(transaction, sha256, note, listedSince)
+    await finished(transaction)
+  }
+
+  /** The same within a transaction over files, uploads and meta that does more. */
+  function takeOffTheList(
+    transaction: IDBTransaction,
+    sha256: string,
+    note: FileNote,
+    listedSince?: number,
+  ): void {
     const uploads = transaction.objectStore(uploadStore)
     const meta = transaction.objectStore(metaStore)
     const here = transaction.objectStore(fileStore).count(sha256)
@@ -1320,8 +1336,6 @@ export async function openLocalStore(
         uploads.delete(sha256)
       }
     }
-
-    await finished(transaction)
   }
 
   /** The places are counted in the transaction that keeps the operations. */
@@ -1936,8 +1950,8 @@ export async function openLocalStore(
       return offTheList(sha256, refusedForGood, listedSince)
     },
 
-    async fileCameInDamaged(sha256, listedSince) {
-      const transaction = transact([uploadStore], 'readwrite')
+    async fileCameInDamaged(sha256, listedSince, most) {
+      const transaction = transact([fileStore, uploadStore, metaStore], 'readwrite')
       const uploads = transaction.objectStore(uploadStore)
       const listed = uploads.get(sha256) as IDBRequest<UploadRow | undefined>
       let times = 0
@@ -1954,6 +1968,13 @@ export async function openLocalStore(
         const before = row.damaged?.[owner ?? nobody]
 
         times = (before?.since === listedSince ? before.times : 0) + 1
+
+        if (times >= most) {
+          takeOffTheList(transaction, sha256, refusedForGood, listedSince)
+
+          return
+        }
+
         uploads.put({
           ...row,
           damaged: { ...row.damaged, [owner ?? nobody]: { since: listedSince, times } },

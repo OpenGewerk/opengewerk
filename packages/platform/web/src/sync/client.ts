@@ -2330,7 +2330,9 @@ export class SyncClient {
       return false
     }
 
-    return (await this.store.fileCameInDamaged(sha256, since)) < mostDamagedUploads
+    const times = await this.store.fileCameInDamaged(sha256, since, mostDamagedUploads)
+
+    return times < mostDamagedUploads
   }
 
   /**

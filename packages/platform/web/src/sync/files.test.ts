@@ -2269,20 +2269,20 @@ describe('a file made on the device', () => {
         let store = await openLocalStore(name, 'mia')
 
         await store.keepFile(file, true)
-        expect(await store.fileCameInDamaged(sha256, 1_000)).toBe(1)
-        expect(await store.fileCameInDamaged(sha256, 1_000)).toBe(2)
+        expect(await store.fileCameInDamaged(sha256, 1_000, 4)).toBe(1)
+        expect(await store.fileCameInDamaged(sha256, 1_000, 4)).toBe(2)
         store.close()
 
         // Nina has the same file, since the same moment, and begins at one.
         store = await openLocalStore(name, 'nina')
         await store.keepFile(file, true)
-        expect(await store.fileCameInDamaged(sha256, await since(store))).toBe(1)
+        expect(await store.fileCameInDamaged(sha256, await since(store), 4)).toBe(1)
         await store.fileSent(sha256)
         store.close()
 
         // Done for her, and mia's count is still there.
         store = await openLocalStore(name, 'mia')
-        expect(await store.fileCameInDamaged(sha256, await since(store))).toBe(3)
+        expect(await store.fileCameInDamaged(sha256, await since(store), 4)).toBe(3)
 
         // Picked anew within the same millisecond, and twice after the clock
         // was set back: no answer for a time before is ever taken for this one.
@@ -2292,20 +2292,48 @@ describe('a file made on the device', () => {
           clock.mockReturnValue(before - back)
           await store.keepFile(file, true)
           expect(await since(store)).toBeGreaterThan(before)
-          expect(await store.fileCameInDamaged(sha256, before)).toBe(0)
+          expect(await store.fileCameInDamaged(sha256, before, 4)).toBe(0)
           await store.fileRefused(sha256, before)
-          expect(await store.fileCameInDamaged(sha256, await since(store))).toBe(1)
+          expect(await store.fileCameInDamaged(sha256, await since(store), 4)).toBe(1)
         }
 
         // Picked anew: an answer for the time before counts no longer.
         clock.mockReturnValue(3_000)
         await store.keepFile(file, true)
-        expect(await store.fileCameInDamaged(sha256, 1_000)).toBe(0)
-        expect(await store.fileCameInDamaged(sha256, await since(store))).toBe(1)
+        expect(await store.fileCameInDamaged(sha256, 1_000, 4)).toBe(0)
+        expect(await store.fileCameInDamaged(sha256, await since(store), 4)).toBe(1)
         store.close()
       } finally {
         clock.mockRestore()
       }
+    })
+
+    it('leaves the list with the count that was its last, for that person alone', async () => {
+      const name = `files${String((counter += 1))}`
+      const sha256 = hashOf(photo)
+      const file = { sha256, bytes: photo, mediaType: 'image/jpeg' }
+      const since = async (store: LocalStore) => (await store.waitingFiles())[0]?.since ?? 0
+      let store = await openLocalStore(name, 'nina')
+
+      await store.keepFile(file, true)
+      store.close()
+      store = await openLocalStore(name, 'mia')
+      await store.keepFile(file, true)
+
+      const listed = await since(store)
+
+      expect(await store.fileCameInDamaged(sha256, listed, 2)).toBe(1)
+      expect(await store.waitingFiles()).toHaveLength(1)
+      expect(await store.fileCameInDamaged(sha256, listed, 2)).toBe(2)
+
+      // Nothing after it is needed, which a page that is closed now would not do.
+      expect(await store.waitingFiles()).toEqual([])
+      expect(await store.sendAgain([sha256], Date.now() + 1_000)).toBe(0)
+      store.close()
+
+      store = await openLocalStore(name, 'nina')
+      expect(await store.waitingFiles()).toHaveLength(1)
+      store.close()
     })
 
     it('counts from the beginning once it came through', async () => {
