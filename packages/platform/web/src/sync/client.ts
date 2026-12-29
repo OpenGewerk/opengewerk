@@ -2256,6 +2256,7 @@ export class SyncClient {
     for (const file of waiting) {
       const sentAt = Date.now()
       let refusedForGood = false
+      let givenUp = false
 
       try {
         await this.transport.upload(file.sha256, file.bytes, file.mediaType, this.store.owner)
@@ -2268,7 +2269,8 @@ export class SyncClient {
         // "Not now" for the whole server: the others would get the same
         // answer, so the round of uploads ends here, and the push and the
         // pull go on. One about this file alone lets the next one go.
-        const onceMore = isFileDamaged(error) && (await this.goesOnceMore(file))
+        const damaged = isFileDamaged(error) ? await this.cameInDamaged(file) : null
+        const onceMore = damaged === 'once more'
 
         if (error instanceof RequestRefused && (onceMore || !isRefusedForGood(error))) {
           notNow = error
@@ -2303,13 +2305,18 @@ export class SyncClient {
         }
 
         refusedForGood = true
+        givenUp = damaged === 'given up'
       }
 
       // A refusal is no sending: noted as one, the server would seem to have
-      // the file, and since when (opengewerk#1388).
-      await (refusedForGood
-        ? this.store.fileRefused(file.sha256, file.since)
-        : this.store.fileSent(file.sha256, sentAt))
+      // the file, and since when (opengewerk#1388). One given up is off the
+      // list already, with its last count.
+      if (!givenUp) {
+        await (refusedForGood
+          ? this.store.fileRefused(file.sha256, file.since)
+          : this.store.fileSent(file.sha256, sentAt))
+      }
+
       this.notCheckedFiles.delete(file.sha256)
     }
 
@@ -2321,18 +2328,24 @@ export class SyncClient {
   }
 
   /**
-   * Whether a file that came in damaged is whole here and has a try left
-   * (opengewerk#1435). Something on the way that damages it every time would
-   * otherwise hold back for ever what comes after it.
+   * What becomes of a file that came in damaged (opengewerk#1435). Whole here,
+   * it goes once more while it has a try left: something on the way that
+   * damages it every time would otherwise hold back for ever what comes after
+   * it. Given up, the store has taken it off the list already. Broken here as
+   * well, it is refused like any other.
    */
-  private async goesOnceMore({ sha256, bytes, since }: FileToSend): Promise<boolean> {
+  private async cameInDamaged({
+    sha256,
+    bytes,
+    since,
+  }: FileToSend): Promise<'once more' | 'given up' | 'broken here'> {
     if ((await sha256Of(bytes)) !== sha256) {
-      return false
+      return 'broken here'
     }
 
     const times = await this.store.fileCameInDamaged(sha256, since, mostDamagedUploads)
 
-    return times < mostDamagedUploads
+    return times < mostDamagedUploads ? 'once more' : 'given up'
   }
 
   /**

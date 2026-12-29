@@ -30,8 +30,12 @@ let server: TestServer
 let counter = 0
 
 async function start(name = `files${String((counter += 1))}`) {
+  return await startWith(await openLocalStore(name))
+}
+
+async function startWith(store: LocalStore) {
   return await SyncClient.start({
-    store: await openLocalStore(name),
+    store,
     transport: server,
     writer: server,
     rules,
@@ -2230,6 +2234,23 @@ describe('a file made on the device', () => {
       expect(tried).toHaveLength(3)
     })
 
+    it('is not refused a second time once it was given up, whoever has it waiting by then', async () => {
+      triedWhile(() => true)
+
+      const store = await openLocalStore(`files${String((counter += 1))}`)
+      const refused = vi.spyOn(store, 'fileRefused')
+      const client = await startWith(store)
+
+      await withoutConnection(client, () => client.keepFile(photo, 'image/jpeg'))
+      await client.synchronise()
+      await client.synchronise()
+      expect(await store.waitingFiles()).toHaveLength(1)
+      await client.synchronise()
+
+      expect(await store.waitingFiles()).toEqual([])
+      expect(refused).not.toHaveBeenCalled()
+    })
+
     it('is given up after the third time as well when the page is loaded anew each time', async () => {
       const name = `files${String((counter += 1))}`
       const tried = triedWhile(() => true)
@@ -2333,6 +2354,38 @@ describe('a file made on the device', () => {
 
       store = await openLocalStore(name, 'nina')
       expect(await store.waitingFiles()).toHaveLength(1)
+      store.close()
+    })
+
+    it('keeps its count as well when taking it off the list fails', async () => {
+      const sha256 = hashOf(photo)
+      const store = await openLocalStore(`files${String((counter += 1))}`, 'mia')
+
+      await store.keepFile({ sha256, bytes: photo, mediaType: 'image/jpeg' }, true)
+
+      const listed = (await store.waitingFiles())[0]?.since ?? 0
+
+      expect(await store.fileCameInDamaged(sha256, listed, 2)).toBe(1)
+
+      // As when the page is closed right then: written, and never committed.
+      const remove = vi.spyOn(IDBObjectStore.prototype, 'delete').mockImplementation(function (
+        this: IDBObjectStore,
+      ) {
+        this.transaction.abort()
+
+        throw new Error('The page is closed.')
+      })
+
+      try {
+        await expect(store.fileCameInDamaged(sha256, listed, 2)).rejects.toThrow()
+        expect(remove).toHaveBeenCalled()
+      } finally {
+        remove.mockRestore()
+      }
+
+      expect(await store.waitingFiles()).toHaveLength(1)
+      // Counted once and not twice: the count went with the rest.
+      expect(await store.fileCameInDamaged(sha256, listed, 4)).toBe(2)
       store.close()
     })
 
