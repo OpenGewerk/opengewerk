@@ -300,11 +300,15 @@ describe('changing the own account', () => {
 
     await reconfirm(cookies)
     await whileHeld(admin, 'insert', 'account_corrections', async () => {
+      const since = Date.now()
+
       expect((await change(cookies, { name: 'Anna Wartet' })).status).toBe(503)
+      // Five are promised, and the rest is the way there and back.
+      expect(Date.now() - since).toBeLessThan(8_000)
     })
 
     expect(await accountOf(idOf(other))).toEqual(before)
-  }, 10_000)
+  }, 15_000)
 
   it('ends no link to a new password with a name', async () => {
     await http()

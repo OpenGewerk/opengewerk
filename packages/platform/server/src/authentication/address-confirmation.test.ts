@@ -464,6 +464,7 @@ describe('a new address of one’s own', () => {
 
     // A log that is busy for longer than an answer waits.
     await whileHeld(admin, 'insert', 'account_corrections', async () => {
+      const since = Date.now()
       const answers = await Promise.all([
         patch('/auth/account', own, { name: 'Bea Wartet', email: 'bea.dritte@nord.example.de' }),
         patch(`/staff/${idOf(nina)}/account`, asLea, {
@@ -471,6 +472,17 @@ describe('a new address of one’s own', () => {
           email: 'nina.neu@nord.example.de',
         }),
       ])
+
+      // Five seconds are promised, and the rest is the way there and back.
+      expect(Date.now() - since).toBeLessThan(8_000)
+
+      // What the answer says of the mails is so.
+      for (const address of ['bea.dritte@nord.example.de', 'nina.neu@nord.example.de']) {
+        expect(lastMailTo(address)).toEqual({
+          subject: 'Neue Adresse zum Klick',
+          token: expect.any(String) as string,
+        })
+      }
 
       for (const answer of answers) {
         expect(answer.status).toBe(503)
