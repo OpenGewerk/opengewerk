@@ -758,16 +758,17 @@ describe('work that cannot be closed when the app is set up', () => {
       expect(took).toBeLessThan(8_000)
       await vi.waitFor(async () => {
         expect(await inTheLog()).toEqual({ open: 1, changes: 1 })
+
+        // The one that is open is of the session the answer signed in. Until
+        // it is, that may be the one of the session before.
+        const { rows } = await admin.query(
+          `select 1 from tenant_sessions t join auth_sessions s on s.id = t.session_id
+          where t.user_id = $1 and t.ended_at is null and s.token = $2`,
+          [userId, goesOn],
+        )
+
+        expect(rows).toHaveLength(1)
       })
-
-      // The one that is open is of the session the answer signed in.
-      const { rows } = await admin.query(
-        `select 1 from tenant_sessions t join auth_sessions s on s.id = t.session_id
-        where t.user_id = $1 and t.ended_at is null and s.token = $2`,
-        [userId, goesOn],
-      )
-
-      expect(rows).toHaveLength(1)
     },
     30_000,
   )

@@ -72,6 +72,8 @@ export async function noteChange(
 ): Promise<NotedChange> {
   const key = `${change}:${randomUUID()}`
 
+  // The value is what `notedChanges` finds those of an account by, word for
+  // word: with another field in it, it would pass over the ones left before.
   await leaveNote(tx, { key, value: { userId }, at })
 
   return { key, change, userId, at }
