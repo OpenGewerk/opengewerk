@@ -415,6 +415,8 @@ describe('a maintenance contract out of a quote (#294)', () => {
     const other = await admin.connect()
 
     try {
+      const { rows: own } = await other.query<{ pid: number }>('select pg_backend_pid() as pid')
+
       await other.query('begin')
       await other.query('update maintenance_contracts set term_months = 12 where id = $1', [
         made.id,
@@ -430,7 +432,8 @@ describe('a maintenance contract out of a quote (#294)', () => {
         .poll(async () => {
           const { rows } = await admin.query<{ n: number }>(
             `select count(*)::int as n from pg_stat_activity
-              where datname = current_database() and cardinality(pg_blocking_pids(pid)) > 0`,
+              where datname = current_database() and $1::int = any(pg_blocking_pids(pid))`,
+            [own[0]?.pid],
           )
 
           return rows[0]?.n

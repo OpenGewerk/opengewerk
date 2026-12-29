@@ -90,4 +90,26 @@ describe('a button that takes no focus', () => {
     document.body.append(locked, set, open)
     expect([locked, around, title, open].map(isLocked)).toEqual([true, true, false, false])
   })
+
+  it('is one in the title of a locked form too, where another locked form is around that', () => {
+    const inTitle = (button: HTMLButtonElement) => {
+      const [set, legend] = [document.createElement('fieldset'), document.createElement('legend')]
+
+      set.disabled = true
+      legend.append(button)
+      set.append(legend)
+
+      return { set, legend }
+    }
+    const [held, open] = [document.createElement('button'), document.createElement('button')]
+    const outer = [
+      inTitle(document.createElement('button')),
+      inTitle(document.createElement('button')),
+    ]
+
+    outer[0]?.set.append(inTitle(held).set)
+    outer[1]?.legend.append(inTitle(open).set)
+    document.body.append(...outer.map(({ set }) => set))
+    expect([held, open].map(isLocked)).toEqual([true, false])
+  })
 })
