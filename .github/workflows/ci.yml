@@ -400,7 +400,9 @@ jobs:
           name: test-reports-${{ matrix.key }}
           path: test-reports/
           if-no-files-found: error
-          retention-days: 1
+          # Long enough to run a red part again days later, when the check still
+          # needs the reports of the green ones.
+          retention-days: 14
           # A part that is run once more has a report from before.
           overwrite: true
 
