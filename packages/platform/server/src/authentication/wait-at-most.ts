@@ -30,11 +30,14 @@ export function waitedInVain(error: unknown): boolean {
   return error instanceof TimeUp || ranOut.has(databaseCode(error) ?? '')
 }
 
-/** Says so to whoever asked where such a transaction gave up, and passes on the rest. */
-export function sayBusy(error: unknown): never {
+/**
+ * Says so to whoever asked where such a transaction gave up, and passes on the
+ * rest. `changed` is for a request that did something before it: what stands.
+ */
+export function sayBusy(error: unknown, changed = 'Geändert ist nichts'): never {
   if (waitedInVain(error)) {
     throw new ServiceUnavailableException(
-      'Hier wird gerade etwas Größeres gespeichert. Geändert ist nichts, bitte gleich noch einmal versuchen.',
+      `Hier wird gerade etwas Größeres gespeichert. ${changed}, bitte gleich noch einmal versuchen.`,
     )
   }
 

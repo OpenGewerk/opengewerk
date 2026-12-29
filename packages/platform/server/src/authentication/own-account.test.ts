@@ -12,8 +12,9 @@ import {
   type ProbeInstance,
   probeInstance,
   probeOrigin as origin,
-  refusedAfter,
   waitingForALock,
+  whileHeld,
+  whileRefusing,
 } from './probe-application.js'
 import { addStaffMember } from './staff.js'
 
@@ -238,39 +239,76 @@ describe('changing the own account', () => {
     }
   })
 
-  it('takes back no name somebody else wrote since, when the log refuses it', async () => {
+  it('leaves the same name standing that somebody else wrote while the log refused it', async () => {
     const cookies = await signIn(other.email)
 
     await reconfirm(cookies)
 
-    const failed = await refusedAfter(
-      admin,
-      'account_corrections',
-      () => change(cookies, { name: 'Anna Ohneprotokoll' }),
-      () =>
-        admin.query('update auth_users set name = $1 where id = $2', ['Seither Neu', idOf(other)]),
-    )
+    const answers: Promise<unknown>[] = []
 
-    expect(failed.status).toBe(403)
-    expect((await accountOf(idOf(other))).name).toBe('Seither Neu')
+    await whileRefusing(admin, 'insert', 'account_corrections', () =>
+      whileHeld(admin, 'insert', 'account_corrections', async (release) => {
+        const refused = change(cookies, { name: 'Anna Zugleich' }).then((answer) => answer)
+
+        await waitingForALock(admin, 1)
+
+        const theirs = admin.query('update auth_users set name = $1 where id = $2', [
+          'Anna Zugleich',
+          idOf(other),
+        ])
+
+        answers.push(refused, theirs)
+        await waitingForALock(admin, 2)
+        await release()
+        expect((await refused).status).toBe(500)
+        await theirs
+      }),
+    )
+    await Promise.allSettled(answers)
+
+    expect((await accountOf(idOf(other))).name).toBe('Anna Zugleich')
   })
 
-  it('is taken back when it cannot be written into the log', async () => {
+  it('is written nowhere when the log of one of several tenants refuses it', async () => {
+    const cookies = await signIn(both.email)
+    const before = await accountOf(idOf(both))
+    const written = [await logged(north.id, 'name_after'), await logged(south.id, 'name_after')]
+
+    // The one that comes last, so that the other has its entry by then.
+    const [, last] = [north.id, south.id].sort()
+
+    await reconfirm(cookies)
+    await whileRefusing(
+      admin,
+      'insert',
+      'account_corrections',
+      async () => {
+        expect((await change(cookies, { name: 'Bea Halb' })).status).toBe(500)
+      },
+      last,
+    )
+
+    expect(await accountOf(idOf(both))).toEqual(before)
+    expect([await logged(north.id, 'name_after'), await logged(south.id, 'name_after')]).toEqual(
+      written,
+    )
+  })
+
+  it('gives up on a busy log within seconds, and changes nothing', async () => {
     const cookies = await signIn(other.email)
     const before = await accountOf(idOf(other))
 
     await reconfirm(cookies)
+    await whileHeld(admin, 'insert', 'account_corrections', async () => {
+      const since = Date.now()
 
-    const failed = await refusedAfter(
-      admin,
-      'account_corrections',
-      () => change(cookies, { name: 'Anna Ohneprotokoll' }),
-      () => Promise.resolve(),
-    )
+      expect((await change(cookies, { name: 'Anna Wartet' })).status).toBe(503)
+      // Five are promised, and the rest is the way there and back.
+      expect(Date.now() - since).toBeLessThan(8_000)
+    })
 
-    expect(failed.status).toBe(403)
     expect(await accountOf(idOf(other))).toEqual(before)
-  })
+  }, 15_000)
 
   it('ends no link to a new password with a name', async () => {
     await http()
