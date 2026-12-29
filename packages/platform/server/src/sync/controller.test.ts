@@ -1,6 +1,6 @@
 import 'reflect-metadata'
 
-import type { Server } from 'node:http'
+import { Agent, request as httpRequest, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 
 import { ConflictException, type INestApplication } from '@nestjs/common'
@@ -420,10 +420,56 @@ describe('asking whether something changed', () => {
       headers: { [testIdentityHeader]: gustav() },
       signal: hangUp.signal,
     })
-    const said = await line.body?.pipeThrough(new TextDecoderStream()).getReader().read()
+    const reader = line.body?.pipeThrough(new TextDecoderStream()).getReader()
+    let said = ''
+
+    while (!said.includes('\n\n')) {
+      const read = await reader?.read()
+
+      if (!read || read.done) {
+        break
+      }
+
+      said += read.value
+    }
 
     hangUp.abort()
-    expect(said).toEqual({ done: false, value: `data: ${await mark(gustav())}\n\n` })
+    expect(said).toBe(`data: ${await mark(gustav())}\n\n`)
+  })
+
+  // A proxy takes an answer to HEAD for complete and hands the connection on.
+  it('keeps no connection where only the head of a line is asked for', async () => {
+    const server = app.getHttpServer() as Server
+
+    if (!server.listening) {
+      await app.listen(0, '127.0.0.1')
+    }
+
+    const { port } = server.address() as AddressInfo
+    const agent = new Agent({ keepAlive: true, maxSockets: 1 })
+    const ask = (method: string, path: string, who: string) =>
+      new Promise<number | undefined>((resolve, reject) => {
+        const asked = httpRequest(
+          { agent, headers: { [testIdentityHeader]: who }, host: '127.0.0.1', method, path, port },
+          (answer) => {
+            answer.resume()
+            answer.once('end', () => {
+              resolve(answer.statusCode)
+            })
+          },
+        )
+
+        asked.setTimeout(3_000, () => asked.destroy(new Error(`${method} ${path} hangs`)))
+        asked.once('error', reject)
+        asked.end()
+      })
+
+    try {
+      expect(await ask('HEAD', '/sync/changes', as(north.id, 'peter', 'notes.write'))).toBe(200)
+      expect(await ask('GET', '/sync/mark', gustav())).toBe(200)
+    } finally {
+      agent.destroy()
+    }
   })
 })
 

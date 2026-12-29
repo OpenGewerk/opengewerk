@@ -594,7 +594,71 @@ describe('the levels of the Mahnwesen in the settings', () => {
     await waitFor(() => {
       expect(screen.getAllByLabelText('Neue Frist in Tagen')).toHaveLength(1)
     })
+    expect(screen.getByRole('status').textContent).toContain('Diese Änderung ist weg.')
   })
+
+  it('puts nothing typed for a level at another of the same name (#1460)', async () => {
+    const twin = { ...reminder, name: 'Mahnung', position: 1, afterDays: 5 }
+
+    signedInAs(['owner'])
+    serverSays('GET', '/dunning/levels', [twin, { ...twin, position: 2, afterDays: 14 }])
+    render(inQueries(<DunningLevelsScreen />))
+
+    const user = userEvent.setup()
+    const days = await screen.findByLabelText('Tage nach Fälligkeit')
+
+    await user.clear(days)
+    await user.type(days, '9')
+    serverSays('GET', '/dunning/levels', [{ ...twin, afterDays: 14 }])
+    await act(() => queries.invalidateQueries())
+    await waitFor(() => {
+      expect(screen.getAllByLabelText('Neue Frist in Tagen')).toHaveLength(1)
+    })
+    expect(screen.getByLabelText<HTMLInputElement>('Tage nach Fälligkeit').value).toBe('14')
+  })
+
+  it.each([
+    ['stored', true],
+    ['not stored', false],
+  ])(
+    'sends a new and a renamed level once after an answer got lost: %s (#1460)',
+    async (_, stored) => {
+      signedInAs(['owner'])
+      serverSays('GET', '/dunning/levels', [reminder])
+      serverSays('PUT', '/dunning/levels', null, 502)
+      render(inQueries(<DunningLevelsScreen />))
+
+      const user = userEvent.setup()
+      const name = await screen.findByLabelText('Stufe')
+
+      // The new one takes the name the first one had.
+      await user.clear(name)
+      await user.type(name, 'Erinnerung')
+      await user.click(screen.getByRole('button', { name: 'Stufe hinzufügen' }))
+      await user.type(screen.getByLabelText('Stufe 2'), reminder.name)
+      await user.click(screen.getByRole('button', { name: 'Speichern' }))
+      await screen.findByRole('alert')
+
+      const wanted = [
+        { ...reminder, name: 'Erinnerung' },
+        { ...reminder, position: 2, afterDays: 14 },
+      ]
+
+      serverSays('GET', '/dunning/levels', stored ? wanted : [{ ...reminder, termDays: 8 }])
+      await act(() => queries.invalidateQueries())
+      expect(screen.getAllByLabelText('Neue Frist in Tagen')).toHaveLength(2)
+
+      calls.length = 0
+      serverSays('PUT', '/dunning/levels', wanted)
+      await user.click(screen.getByRole('button', { name: 'Speichern' }))
+      await waitFor(() => {
+        const sent = calls.find((call) => call.method === 'PUT')?.body as
+          { readonly levels: readonly DunningLevel[] } | undefined
+
+        expect(sent?.levels.map((level) => level.name)).toEqual(['Erinnerung', reminder.name])
+      })
+    },
+  )
 
   it('refuses a level without a name before anything is sent', async () => {
     signedInAs(['owner'])

@@ -20,6 +20,7 @@ import {
 } from '@opengewerk/platform-web'
 import { date } from '@opengewerk/platform-web/format'
 import { FactList, SettingsPage, SettingsText } from '@opengewerk/platform-web/office'
+import { useFollowingDraft } from '@opengewerk/platform-web/session'
 import { RequestRefused } from '@opengewerk/platform-web/sync'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
@@ -276,10 +277,7 @@ function RecordPage({ record }: { readonly record: ProcessingRecordView }) {
 
   return (
     <>
-      <ControllerPanel
-        key={`${record.controller ?? ''}|${record.officer ?? ''}|${record.outside ?? ''}`}
-        record={record}
-      />
+      <ControllerPanel record={record} />
       <ActivitiesTable
         activities={used}
         leads={record.leads}
@@ -311,13 +309,18 @@ function changedSentence(record: ProcessingRecordView): string | null {
     : `Zuletzt geändert am ${date(record.changed.on)} von ${record.changed.by}.`
 }
 
+/** What the panel holds of the record: a field nobody filled in yet is empty, or what is proposed. */
+const responsibleOf = (record: ProcessingRecordView) => ({
+  controller: record.controller ?? record.proposedController,
+  officer: record.officer ?? '',
+  outside: record.outside ?? '',
+})
+
 function ControllerPanel({ record }: { readonly record: ProcessingRecordView }) {
   const queries = useQueryClient()
-  const [controller, setController] = useState(record.controller ?? record.proposedController)
-  const [officer, setOfficer] = useState(record.officer ?? '')
-  const [outside, setOutside] = useState(record.outside ?? '')
   const [busy, setBusy] = useState(false)
   const [problem, setProblem] = useState<string | null>(null)
+  const [draft, setDraft, keep, , lost] = useFollowingDraft(responsibleOf(record), busy)
   const changed = changedSentence(record)
 
   return (
@@ -328,12 +331,14 @@ function ControllerPanel({ record }: { readonly record: ProcessingRecordView }) 
           event.preventDefault()
           setBusy(true)
           setProblem(null)
-          keepProcessingRecord({ controller, officer, outside })
+          keepProcessingRecord(draft)
             .then((kept) => {
+              keep(draft, responsibleOf(kept))
               queries.setQueryData(processingRecordKey, kept)
               void queries.invalidateQueries({ queryKey: privacyDocumentsKey })
             })
             .catch((error: unknown) => {
+              lost(error, draft)
               setProblem(saidWhy(error, 'Das Verzeichnis wurde nicht gespeichert.'))
             })
             .finally(() => {
@@ -345,34 +350,34 @@ function ControllerPanel({ record }: { readonly record: ProcessingRecordView }) 
           label="Verantwortlicher"
           rows={3}
           readOnly={!record.leads}
-          value={controller}
+          value={draft.controller}
           hint={
             record.controller === null
               ? 'Name, Anschrift, Kontakt und wer den Betrieb vertritt. Vorgegeben aus dem Briefkopf, mit dem Speichern bestätigt.'
               : 'Name, Anschrift, Kontakt und wer den Betrieb vertritt.'
           }
           onChange={(event) => {
-            setController(event.target.value)
+            setDraft((before) => ({ ...before, controller: event.target.value }))
           }}
         />
         <TextArea
           label="Datenschutzbeauftragter"
           rows={2}
           readOnly={!record.leads}
-          value={officer}
+          value={draft.officer}
           hint="Leer, wenn der Betrieb keinen hat."
           onChange={(event) => {
-            setOfficer(event.target.value)
+            setDraft((before) => ({ ...before, officer: event.target.value }))
           }}
         />
         <TextArea
           label="Verarbeitungen außerhalb von OpenGewerk"
           rows={3}
           readOnly={!record.leads}
-          value={outside}
+          value={draft.outside}
           hint="Was der Betrieb mit anderen Programmen oder Dienstleistern verarbeitet, eine Zeile je Verarbeitung. Steht am Ende des Verzeichnisses."
           onChange={(event) => {
-            setOutside(event.target.value)
+            setDraft((before) => ({ ...before, outside: event.target.value }))
           }}
         />
         {problem ? (

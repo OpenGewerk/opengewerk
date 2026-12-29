@@ -121,6 +121,15 @@ export class ChangeLines implements OnModuleDestroy {
       'X-Accel-Buffering': 'no',
     })
 
+    // Asked for the head alone, as every route of a `GET` answers a `HEAD` too:
+    // to a proxy the answer is complete, and it would hand the connection to the
+    // next question, which would wait behind a line that nobody reads.
+    if (request.method === 'HEAD') {
+      response.end()
+
+      return
+    }
+
     const line: Line = { identity, request, response, spokenAt: 0 }
     const listening = this.tenants.get(identity.tenantId) ?? {
       lines: new Set<Line>(),

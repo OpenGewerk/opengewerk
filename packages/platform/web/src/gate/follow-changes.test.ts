@@ -2,7 +2,7 @@ import { QueryClient, QueryObserver, type QueryObserverOptions } from '@tanstack
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { attendedFor, watchAttendance } from '../sync/attended.js'
-import type { SyncSnapshot } from '../sync/client.js'
+import type { FilesToSend, SyncSnapshot } from '../sync/client.js'
 import { RequestRefused } from '../sync/transport.js'
 import { accountQuery } from '../session/queries.js'
 import {
@@ -28,6 +28,8 @@ function standIn() {
     exchanges: true,
     asked: 0,
     synchronised: 0,
+    /** Which files each exchange was to send. */
+    files: [] as (FilesToSend | undefined)[],
   }
   let status = {
     lastSyncedAt: new Date(),
@@ -51,8 +53,9 @@ function standIn() {
         return server.failsWith ? Promise.reject(server.failsWith) : Promise.resolve(server.mark)
       },
       status: () => status,
-      synchronise: () => {
+      synchronise: ({ files }: { readonly files?: FilesToSend } = {}) => {
         server.synchronised += 1
+        server.files.push(files)
 
         if (server.exchanges) {
           status = {
@@ -321,6 +324,52 @@ describe('a page that stands open', () => {
     await vi.advanceTimersByTimeAsync(4 * asksAgainAfter)
     expect(server.synchronised).toBeGreaterThanOrEqual(through + 3)
     failing.mockRestore()
+  })
+
+  it('sends a file the server did not take again only after a while, and not with every change', async () => {
+    const { client, server, says } = standIn()
+    const exchange = client.synchronise.bind(client)
+
+    vi.spyOn(client, 'synchronise').mockImplementation(async (options) => {
+      await exchange(options)
+      says({ trouble: 'Der Scanner startet.', troubleKind: 'exchange_refused', passes: true })
+    })
+    stop = followChanges(client, queries)
+
+    // Somebody changes something before every question.
+    for (let change = 1; change <= 8; change += 1) {
+      server.mark = `${String(change)}.1`
+      await pause()
+    }
+
+    // The first round, then after ten seconds, twenty more and forty more.
+    expect(server.files).toEqual(['new', 'again', 'new', 'again', 'new', 'new', 'new', 'again'])
+  })
+
+  it('waits longer and longer for a server that answers the question and takes no exchange', async () => {
+    const { client, server, says } = standIn()
+
+    server.exchanges = false
+    vi.spyOn(client, 'synchronise').mockImplementation(() => {
+      server.synchronised += 1
+      says({ trouble: 'Keine Verbindung.', troubleKind: 'unreachable', passes: true })
+
+      return Promise.resolve()
+    })
+    stop = followChanges(client, queries)
+
+    for (let change = 1; change <= 8; change += 1) {
+      server.mark = `${String(change)}.1`
+      await pause()
+    }
+
+    expect(server.synchronised).toBe(4)
+
+    // An exchange of the person's own gets through: the page follows at once again.
+    says({ lastSyncedAt: new Date(), trouble: null, troubleKind: null, passes: false })
+    server.mark = '9.1'
+    await pause()
+    expect(server.synchronised).toBe(5)
   })
 
   it('does not ask who is signed in for every change: the server counts that by the address', async () => {

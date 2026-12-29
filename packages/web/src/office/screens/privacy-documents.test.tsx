@@ -1,6 +1,6 @@
 import type { ProcessingActivityView, ProcessingRecordView } from '@opengewerk/domain'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
 import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -30,8 +30,12 @@ function serverSays(method: string, path: string, body: unknown, status = 200, t
   answers.set(`${method} ${path}`, { status, body, ...(type ? { type } : {}) })
 }
 
+let queries: QueryClient
+
 function inQueries(node: ReactNode) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+
+  queries = client
 
   return (
     <QueryClientProvider client={client}>
@@ -218,6 +222,40 @@ describe('the page of the record', () => {
         controller: 'Elektro Kohm GmbH\nHauptstraße 103, 68535 Edingen-Neckarhausen',
         officer: 'Dr. Datenschutz',
         outside: 'Lohnbüro Weber',
+      })
+    })
+  })
+
+  it('leaves what is typed where somebody else saves meanwhile, and follows the rest (#1460)', async () => {
+    serverSays('GET', '/privacy/record', aRecord(true))
+    render(inQueries(<ProcessingRecordScreen />))
+
+    const user = userEvent.setup()
+    const outside = await screen.findByLabelText<HTMLTextAreaElement>(
+      'Verarbeitungen außerhalb von OpenGewerk',
+    )
+
+    await user.type(outside, 'Lohnabrechnung beim Steuerbüro')
+
+    const theirs = { ...aRecord(true), officer: 'Dora Schutz' }
+
+    serverSays('GET', '/privacy/record', theirs)
+    await act(() => queries.invalidateQueries())
+    await waitFor(() => {
+      expect(screen.getByLabelText<HTMLTextAreaElement>('Datenschutzbeauftragter').value).toBe(
+        'Dora Schutz',
+      )
+    })
+    expect(
+      screen.getByLabelText<HTMLTextAreaElement>('Verarbeitungen außerhalb von OpenGewerk').value,
+    ).toBe('Lohnabrechnung beim Steuerbüro')
+
+    serverSays('PUT', '/privacy/record', { ...theirs, outside: 'Lohnabrechnung beim Steuerbüro' })
+    await user.click(screen.getByRole('button', { name: 'Speichern' }))
+    await waitFor(() => {
+      expect(calls.find((call) => call.method === 'PUT')?.body).toMatchObject({
+        officer: 'Dora Schutz',
+        outside: 'Lohnabrechnung beim Steuerbüro',
       })
     })
   })

@@ -80,10 +80,15 @@ async function open(userId: string) {
 
   void (async () => {
     const reader = answer.body?.pipeThrough(new TextDecoderStream()).getReader()
+    // A word ends with an empty line, wherever the connection cuts it.
+    let rest = ''
 
     try {
       for (let read = await reader?.read(); read && !read.done; read = await reader?.read()) {
-        heard.push(...read.value.split('\n\n').filter((word) => word !== ''))
+        const words = (rest + read.value).split('\n\n')
+
+        rest = words.pop() ?? ''
+        heard.push(...words)
       }
     } catch {
       // Hung up here.

@@ -8,7 +8,7 @@ import {
   useSaidOf,
   useStill,
 } from '@opengewerk/platform-web/session'
-import { RequestRefused } from '@opengewerk/platform-web/sync'
+import { isRefusedForGood, RequestRefused } from '@opengewerk/platform-web/sync'
 import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Check, Plus } from 'lucide-react'
 
@@ -36,18 +36,30 @@ type Typed = Readonly<Record<LevelField, string>> & { readonly row: string }
  *
  * A row is known by the name its level is stored under, and not by its place:
  * a level taken off by somebody else moves the ones after it up, and what was
- * typed for one of them would otherwise stand at the next.
+ * typed for one of them would otherwise stand at the next. Two of one name are
+ * told apart by what else they say.
  */
 type Draft = Readonly<Record<string, string>>
 
 const fieldOf = (row: string, field: LevelField | 'place') => `${field}:${row}`
 const rowOf = (key: string) => key.slice(key.indexOf(':') + 1)
 
-function draftOf(levels: readonly DunningLevel[]): Draft {
+function draftOf(levels: readonly Omit<DunningLevel, 'position'>[]): Draft {
+  const saidBy = ({
+    name,
+    afterDays,
+    termDays,
+    feeConsumerCents,
+  }: Omit<DunningLevel, 'position'>) =>
+    levels.filter((level) => level.name === name).length > 1
+      ? [name, afterDays, termDays, feeConsumerCents].join('|')
+      : name
+
   return Object.fromEntries(
     levels.flatMap((level, index) => {
-      const alike = levels.slice(0, index).filter(({ name }) => name === level.name).length
-      const row = `${String(alike)} ${level.name}`
+      const said = saidBy(level)
+      const alike = levels.slice(0, index).filter((before) => saidBy(before) === said).length
+      const row = `${String(alike)} ${said}`
 
       return [
         [fieldOf(row, 'place'), String(index)],
@@ -107,6 +119,11 @@ function isSame(
       )
     })
   )
+}
+
+/** Whether something typed here belongs to a level that somebody else has taken off or renamed. */
+function isSomethingGone(draft: Draft, rows: readonly Typed[]): boolean {
+  return Object.keys(draft).some((key) => !rows.some(({ row }) => row === rowOf(key)))
 }
 
 /** The levels to save, or the sentence why they cannot be. */
@@ -235,8 +252,15 @@ function LevelsForm({
       // Beside what somebody else has set since, it would be said of theirs.
       settled(isSame(sent, queries.getQueryData<readonly DunningLevel[]>(levelsKey) ?? levels))
     },
-    onError: (error) => {
+    onError: (error, sent) => {
       lost(error, draft)
+
+      // Without an answer they may be stored all the same. Each row goes by the
+      // name it would be read under then, and does not stand there twice.
+      if (!isRefusedForGood(error)) {
+        setDraft(draftOf(sent))
+      }
+
       say({ trouble: saidWhy(error, 'Die Mahnstufen ließen sich nicht speichern.') })
     },
   })
@@ -295,6 +319,14 @@ function LevelsForm({
         {/* Held while a save runs: the answer draws the levels anew, and what
             was typed meanwhile would be gone. */}
         <fieldset disabled={saving} className="m-0 flex min-w-0 flex-col gap-4 border-0 p-0">
+          {isSomethingGone(draft, typed) ? (
+            <div role="status">
+              <SettingsText muted>
+                Jemand anderes hat eine Stufe umbenannt oder entfernt, an der hier etwas geändert
+                war. Diese Änderung ist weg.
+              </SettingsText>
+            </div>
+          ) : null}
           {typed.map((each, index) => (
             <fieldset
               key={each.row}

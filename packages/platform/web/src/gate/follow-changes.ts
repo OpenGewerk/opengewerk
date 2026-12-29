@@ -96,6 +96,8 @@ export function followChanges(
   /** From when on an exchange whose trouble passes by itself is tried again, and how long after the next one. */
   let triesFrom = 0
   let triesAfter = asksAgainAfter
+  /** The last exchange brought nothing in, over a trouble that passes. */
+  let stuck = false
   /** One mark after the other, whichever way it came. */
   let taking: Promise<unknown> = Promise.resolve()
 
@@ -141,17 +143,22 @@ export function followChanges(
     if (!before.passes) {
       triesFrom = 0
       triesAfter = asksAgainAfter
+      stuck = false
     }
+
+    const due = before.passes && Date.now() >= triesFrom
 
     // Answered again after nobody did, or the server could not just then: the
     // browser does not always say that the network is back, and never that the
     // server is.
-    if (changed || (before.passes && Date.now() >= triesFrom) || (cameBack && old)) {
-      await client.synchronise()
+    if ((changed && !stuck) || due || (cameBack && old)) {
+      // A file the server did not take goes again after a while, and not with
+      // every change somebody else makes meanwhile.
+      await client.synchronise({ files: due ? 'again' : 'new' })
 
       // Less and less often, where the trouble stays: a file the scanner cannot
       // check would otherwise go out from a phone every few seconds.
-      if (client.status().passes) {
+      if (client.status().passes && (due || !before.passes)) {
         triesFrom = Date.now() + triesAfter
         triesAfter = Math.min(triesAfter * 2, triesWithin)
       }
@@ -171,6 +178,8 @@ export function followChanges(
     if (changed && through) {
       seen = mark
     }
+
+    stuck = after.passes && !through && (stuck || changed || due)
 
     await readAnew(changed && through)
   }

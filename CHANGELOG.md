@@ -545,8 +545,10 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   Proxy sie nicht durch, fragt die Seite alle zehn Sekunden nach. Hinter den Vorlagen für Apache und nginx ist nichts
   einzustellen; was eine eigene Konfiguration braucht, steht in der Betriebsdoku unter „Änderungen sofort
   anzeigen“. Eine Seite im Hintergrund holt alles nach, sobald sie wieder zu
-  sehen ist. Begonnene Eingaben bleiben stehen, auch im Briefkopf, bei den Mahnstufen, in einer Mahnung und beim
-  Mailserver, wo eine fremde Änderung sie bisher leerte. Wer die Rolle eines Zugangs ändert, nimmt dabei nicht mehr den
+  sehen ist. Begonnene Eingaben bleiben stehen, auch im Briefkopf, bei den Mahnstufen, in einer Mahnung, beim
+  Mailserver und im Verzeichnis der Verarbeitungstätigkeiten, wo eine fremde Änderung sie bisher leerte. Nimmt der
+  Server eine Datei gerade nicht an, etwa weil der Virenscanner startet, schickt die Seite sie nach einer Weile von
+  selbst noch einmal. Wer die Rolle eines Zugangs ändert, nimmt dabei nicht mehr den
   letzten Tag zurück, den jemand anderes inzwischen gesetzt hat. Antwortet der Server nach
   einer Störung wieder, verschwindet auch „Keine Verbindung“ von selbst. Warum: Bisher holte eine offene Seite Neues nur
   nach einer eigenen Eingabe, und auch der Wechsel des Menüs half nicht. Die Nachfrage allein hält niemanden angemeldet:

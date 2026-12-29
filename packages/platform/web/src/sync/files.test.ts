@@ -2216,6 +2216,71 @@ describe('a file made on the device', () => {
       expect(sent()).toEqual(['notes', 'parcels'])
     })
 
+    it('spends no try on an exchange nobody asked for, however much others change (#1460)', async () => {
+      const tried = triedWhile(() => true)
+      const client = await start()
+
+      await withoutConnection(client, () => client.keepFile(photo, 'image/jpeg'))
+      await client.synchronise()
+      expect(tried).toHaveLength(1)
+
+      for (const files of ['new', 'again', 'new', 'again'] as const) {
+        await client.synchronise({ files })
+      }
+
+      expect(tried).toHaveLength(1)
+      expect(client.status()).toMatchObject({
+        trouble: 'Der Inhalt passt nicht zu seiner Prüfsumme.',
+        passes: false,
+      })
+
+      await client.synchronise()
+      expect(tried).toHaveLength(2)
+    })
+
+    it('stays behind where the page sends another one again that the scanner could not take (#1460)', async () => {
+      const other = new TextEncoder().encode('Plan').buffer as ArrayBuffer
+      const tried = triedWhile(() => true)
+      const upload = server.upload.bind(server)
+      let starting = true
+
+      server.upload = async (...args: Parameters<typeof upload>) => {
+        if (starting && !server.offline && args[0] === hashOf(other)) {
+          throw new RequestRefused(503, 'Der Virenscanner startet noch.', {})
+        }
+
+        await upload(...args)
+      }
+
+      const client = await start()
+
+      await withoutConnection(client, async () => {
+        await client.keepFile(photo, 'image/jpeg')
+        await client.keepFile(other, 'text/plain')
+      })
+      // Whichever went first: both are tried by the second round.
+      await client.synchronise()
+      await client.synchronise()
+      expect(client.status()).toMatchObject({
+        trouble: 'Der Virenscanner startet noch.',
+        passes: true,
+      })
+
+      const before = tried.filter((sha256) => sha256 === hashOf(photo)).length
+
+      starting = false
+      await client.synchronise({ files: 'new' })
+      expect(server.uploaded.has(hashOf(other))).toBe(false)
+
+      await client.synchronise({ files: 'again' })
+      expect(server.uploaded.has(hashOf(other))).toBe(true)
+      expect(tried.filter((sha256) => sha256 === hashOf(photo))).toHaveLength(before)
+      expect(client.status()).toMatchObject({
+        trouble: 'Der Inhalt passt nicht zu seiner Prüfsumme.',
+        passes: false,
+      })
+    })
+
     it('is given up after the third time, so that nothing waits behind it for ever', async () => {
       const tried = triedWhile(() => true)
       const client = await start()
