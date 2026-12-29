@@ -19,7 +19,7 @@ import {
 } from '@opengewerk/platform-domain'
 import type { Pool } from 'pg'
 import request from 'supertest'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import { AUTHORIZATION, AuthorizationGuard } from '../api/authorization.js'
 import { databaseErrors } from '../api/database-errors.js'
@@ -1336,7 +1336,7 @@ describe('a large body being read', () => {
 
   /** A body on its way that is slow in some way, until it is stopped. */
   interface SlowBody {
-    /** Whether the server let go of it. */
+    /** Whether its connection is closed, which before `stop` only the server does. */
     readonly over: () => boolean
     readonly stop: () => Promise<void> | void
   }
@@ -1365,6 +1365,13 @@ describe('a large body being read', () => {
 
           if (seen) {
             expect(await until(200, small, 'nina')).toBe(200)
+            // Its place is free, and its connection does not stay open either.
+            await vi.waitFor(
+              () => {
+                expect(slow.over()).toBe(true)
+              },
+              { timeout: 5_000 },
+            )
           }
         } finally {
           await slow.stop()
@@ -1381,11 +1388,13 @@ describe('a large body being read', () => {
 
   /** `held`, with a byte of its body every so often, if it says so. */
   function slowly(length: number, firstBytes: number, everyMs?: number): SlowBody {
-    const { sent, answered } = held('mia', length)
+    const { sent } = held('mia', length)
     let over = false
 
-    void answered.then(() => {
-      over = true
+    sent.on('socket', (socket) => {
+      socket.on('close', () => {
+        over = true
+      })
     })
     sent.write(Buffer.alloc(firstBytes, 0x43))
 
