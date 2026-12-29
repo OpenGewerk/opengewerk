@@ -77,12 +77,17 @@ export async function noteChange(
   return { key, change, userId, at }
 }
 
-/** The changes of one kind whose tenants are still to be told. */
+/** The changes of one kind whose tenants are still to be told, of one account where it is named. */
 export async function notedChanges(
   database: Database,
   change: ToldChange,
+  userId?: string,
 ): Promise<readonly NotedChange[]> {
-  const notes = await notesOf<{ readonly userId: string }>(database, `${change}:`)
+  const notes = await notesOf<{ readonly userId: string }>(
+    database,
+    `${change}:`,
+    userId === undefined ? undefined : { userId },
+  )
 
   return notes.map(({ key, value, at }) => ({ key, change, userId: value.userId, at }))
 }

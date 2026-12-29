@@ -1,4 +1,4 @@
-import { eq, inArray, like, sql } from 'drizzle-orm'
+import { and, eq, inArray, like, sql } from 'drizzle-orm'
 
 import type { Database, TenantTransaction } from '../database/database.js'
 import { authVerifications } from '../schema.js'
@@ -59,23 +59,46 @@ export async function noteUnder<Value>(
   return note ? { ...note, value: JSON.parse(note.value) as Value } : null
 }
 
-/** Every note whose key begins like this, for the hourly pass. */
+/** Which of these keys still have a note. */
+export async function keysNoted(
+  database: Database,
+  keys: readonly string[],
+): Promise<ReadonlySet<string>> {
+  // As one value: a pass may ask for more keys than a statement takes.
+  const left = await database.forInstance((tx) =>
+    tx
+      .select({ key: authVerifications.id })
+      .from(authVerifications)
+      .where(sql`${authVerifications.id} = any(${sql.param([...keys])}::text[])`),
+  )
+
+  return new Set(left.map(({ key }) => key))
+}
+
+/** Every note whose key begins like this, for the hourly pass, or those that say just this. */
 export async function notesOf<Value>(
   database: Database,
   prefix: string,
+  value?: Value,
 ): Promise<readonly Note<Value>[]> {
-  return database.forInstance((tx) => notesIn<Value>(tx, prefix))
+  return database.forInstance((tx) => notesIn<Value>(tx, prefix, value))
 }
 
 /** `notesOf` in a transaction under way, while it is outside of any tenant. */
 export async function notesIn<Value>(
   tx: TenantTransaction,
   prefix: string,
+  value?: Value,
 ): Promise<readonly Note<Value>[]> {
   const notes = await tx
     .select(noted)
     .from(authVerifications)
-    .where(like(authVerifications.id, `${prefix}%`))
+    .where(
+      and(
+        like(authVerifications.id, `${prefix}%`),
+        ...(value === undefined ? [] : [eq(authVerifications.value, JSON.stringify(value))]),
+      ),
+    )
 
   return notes.map((note) => ({ ...note, value: JSON.parse(note.value) as Value }))
 }

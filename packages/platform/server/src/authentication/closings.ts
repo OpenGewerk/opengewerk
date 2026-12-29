@@ -201,14 +201,14 @@ async function mayStillOpen(
   at: Date,
 ): Promise<boolean> {
   const ids = [...new Set(sessions.map((session) => session.id))]
-  const toOpen = await sessionsToOpen(database)
+  const toOpen = await sessionsToOpen(database, ids)
 
   return database.forTenant({ tenantId }, async (tx) => {
     const { rows } = await tx.execute<{ over: boolean }>(
       sql`select clock_timestamp() >= ${at.toISOString()}::timestamptz + interval '10 minutes' as over`,
     )
 
-    if (rows[0]?.over !== false && !ids.some((id) => toOpen.has(id))) {
+    if (rows[0]?.over !== false && toOpen.size === 0) {
       return false
     }
 

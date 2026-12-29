@@ -264,6 +264,7 @@ describe('a new password in the log of every tenant', () => {
   it('does not keep the person waiting for a busy log, and still blocks a second factor (#1424)', async () => {
     const email = 'belegt@nord.example.de'
     const busy = await person(email)
+    const uninvolved = await person('unbeteiligt@nord.example.de')
 
     // Three devices at work there, whose sessions the new password ends.
     for (let device = 0; device < 3; device += 1) {
@@ -279,6 +280,7 @@ describe('a new password in the log of every tenant', () => {
       // No tenant knows of it yet, and the day has begun all the same.
       expect(await resetsOf(busy)).toEqual({})
       expect(await waitsAfterReset(instance.database, busy)).toBe(true)
+      expect(await waitsAfterReset(instance.database, uninvolved)).toBe(false)
       expect(await instance.signIn(email, second)).not.toBe('')
     })
 

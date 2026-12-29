@@ -385,7 +385,10 @@ async function closeTaken(
 
   // One whose session is still to open its stretch stays for that, as in
   // `closings.ts`: the log was busy or refused for as long as the session ran.
-  const toOpen = await sessionsToOpen(database)
+  const toOpen = await sessionsToOpen(
+    database,
+    notes.flatMap(({ closing }) => closing.sessions.map(({ id }) => id)),
+  )
   const done = notes.filter(({ closing }) => !closing.sessions.some(({ id }) => toOpen.has(id)))
 
   // A round's together, not a transaction for every account.

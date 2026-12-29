@@ -45,8 +45,8 @@ export const waitingAfterReset =
 export async function lastPasswordReset(database: Database, userId: string): Promise<Date | null> {
   let newest: Date | null = null
 
-  for (const { userId: whose, at } of await notedChanges(database, 'password-reset')) {
-    if (whose === userId && (newest === null || at > newest)) {
+  for (const { at } of await notedChanges(database, 'password-reset', userId)) {
+    if (newest === null || at > newest) {
       newest = at
     }
   }

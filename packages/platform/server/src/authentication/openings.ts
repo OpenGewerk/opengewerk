@@ -2,7 +2,7 @@ import type { TenantId } from '@opengewerk/platform-domain'
 
 import type { Database } from '../database/database.js'
 import { eachInTurn } from './each-in-turn.js'
-import { databaseClock, leaveNote, notesOf, takeNoteAway } from './notes.js'
+import { databaseClock, keysNoted, leaveNote, notesOf, takeNoteAway } from './notes.js'
 import { type CarriedSession, carryStretch } from './session-sweep.js'
 import { waitedInVain } from './wait-at-most.js'
 
@@ -80,11 +80,17 @@ export async function openNoted(database: Database, noted: NotedOpening | null):
   })
 }
 
-/** The sessions that are still to open their stretch. */
-export async function sessionsToOpen(database: Database): Promise<ReadonlySet<string>> {
-  const notes = await notesOf<Opening>(database, openingNotes)
+/** Which of these sessions are still to open their stretch. */
+export async function sessionsToOpen(
+  database: Database,
+  sessions: readonly string[],
+): Promise<ReadonlySet<string>> {
+  const left = await keysNoted(
+    database,
+    sessions.map((id) => `${openingNotes}${id}`),
+  )
 
-  return new Set(notes.map(({ value }) => value.session.id))
+  return new Set(sessions.filter((id) => left.has(`${openingNotes}${id}`)))
 }
 
 /**
