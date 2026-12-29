@@ -164,6 +164,14 @@ function cameThrough({ sent }: Unsure, before: Rows, stands: readonly Level[]): 
   )
 }
 
+/** How many levels stand on one side alone. */
+function apart({ sent }: Unsure, stands: readonly Level[]): number {
+  const without = (some: readonly Level[], others: readonly Level[]) =>
+    some.filter((one) => !others.some((other) => isLevel(one, other))).length
+
+  return without(sent.levels, stands) + without(stands, sent.levels)
+}
+
 /** Whether something typed here belongs to a level that somebody else has taken off or renamed. */
 function isSomethingGone(draft: Draft, rows: readonly Typed[]): boolean {
   return Object.keys(draft).some((key) => !rows.some(({ row }) => row === rowOf(key)))
@@ -286,13 +294,16 @@ function LevelsForm({
     turn: 0,
   }))
   // Whether a save without an answer came through is only seen in what is read next,
-  // and with several of them any may have, the last one first.
+  // and with several of them any may have: a later one holds what the earlier changed
+  // as well, so it is the one closest to what stands there, or else the last.
   const [unsure, setUnsure] = useState<readonly Unsure[]>([])
   const [draft, setDraft, keep, , lost] = useFollowingDraft(draftOf(known))
 
   // What is read goes into the draft with the next render, once its rows are known.
   if (JSON.stringify(known.levels) !== JSON.stringify(levels)) {
-    const stored = unsure.find((each) => cameThrough(each, known, levels))
+    const [stored] = unsure
+      .filter((each) => cameThrough(each, known, levels))
+      .toSorted((one, other) => apart(one, levels) - apart(other, levels))
     const turn = known.turn + 1
 
     // What was sent is what stood there before this, then: the rest is somebody else's.

@@ -712,6 +712,61 @@ describe('the levels of the Mahnwesen in the settings', () => {
     },
   )
 
+  it.each([
+    ['typed', ['20', null], [null, '25'], [20, 7], [20, 25]],
+    ['set back', ['20', '25'], [null, '7'], [20, 25], [20, 7]],
+  ] as const)(
+    'keeps what was %s for the second of two saves without an answer, where only the first came through (#1460)',
+    async (_, first, second, stored, wanted) => {
+      const levels = [reminder, { ...reminder, name: 'Mahnung', position: 2, afterDays: 14 }].map(
+        (level) => ({ ...level, termDays: 7 }),
+      )
+
+      signedInAs(['owner'])
+      serverSays('GET', '/dunning/levels', levels)
+      serverSays('PUT', '/dunning/levels', null, 502)
+      render(inQueries(<DunningLevelsScreen />))
+
+      const user = userEvent.setup()
+      const sent = () => calls.filter((call) => call.method === 'PUT')
+      const save = async (times: number) => {
+        await user.click(screen.getByRole('button', { name: 'Speichern' }))
+        await waitFor(() => {
+          expect(sent()).toHaveLength(times)
+        })
+      }
+      const type = async (terms: readonly (string | null)[]) => {
+        for (const [index, term] of terms.entries()) {
+          if (term !== null) {
+            const field = screen.getAllByLabelText('Neue Frist in Tagen')[index] as HTMLElement
+
+            await user.clear(field)
+            await user.type(field, term)
+          }
+        }
+      }
+
+      await screen.findByLabelText('Stufe')
+      await type(first)
+      await save(1)
+      await screen.findByRole('alert')
+      await type(second)
+      await save(2)
+      await screen.findByRole('alert')
+
+      serverSays(
+        'GET',
+        '/dunning/levels',
+        levels.map((level, index) => ({ ...level, termDays: stored[index] })),
+      )
+      await act(() => queries.invalidateQueries())
+      await save(3)
+      expect((sent().at(-1)?.body as { readonly levels: unknown }).levels).toMatchObject(
+        wanted.map((termDays) => ({ termDays })),
+      )
+    },
+  )
+
   it('takes a level somebody else gave the same name for no sign that the own save came through (#1460)', async () => {
     const other = { ...reminder, name: 'Mahnung', position: 2, afterDays: 14 }
 
