@@ -188,6 +188,39 @@ describe('the statement of a year', () => {
     expect(await statement(of, 2026)).toEqual({ profit: 0 })
   })
 
+  it('counts no tax a small business owes itself before it is paid, whatever day it arose on (#1349)', async () => {
+    const of = await business('Elektro Klein GmbH')
+
+    await call('post', '/settings/parameters', of.owner, 201, {
+      key: 'small_business.claimed',
+      from: '2026-01-01',
+      value: 1,
+    })
+
+    const { id: supplier } = await call('post', '/suppliers', of.owner, 201, {
+      country: 'IE',
+      name: 'Software',
+    })
+    const { id } = await call('post', '/incoming-invoices', of.owner, 201, {
+      supplierId: String(supplier),
+      number: 'EU-1',
+      creditNote: false,
+      suppliedOn: '2026-08-20',
+      issuedOn: '2026-09-10',
+      receivedOn: '2026-10-02',
+      dueOn: null,
+      discounts: [],
+      particulars: [...invoiceParticulars],
+      positions: [
+        { account: '3123', tax: 'eu_service', netCents: 10_000, taxCents: 0, jobId: null },
+        { account: '3425', tax: 'eu_standard', netCents: 10_000, taxCents: 0, jobId: null },
+      ],
+    })
+
+    await call('post', `/incoming-invoices/${String(id)}/approval`, of.owner, 200, { version: 1 })
+    expect(await statement(of, 2026)).toEqual({ profit: 0 })
+  })
+
   it('counts a supplier by what was paid, and bookings by hand by their accounts', async () => {
     const of = await business('Elektro Abfluss GmbH')
     const supplier = String(

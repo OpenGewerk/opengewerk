@@ -38,9 +38,10 @@ const oneOf = (values: readonly string[]) => sql.raw(values.map((value) => `'${v
  * or from a paper somebody typed in, with the scan as a file.
  *
  * It may be changed while it waits. Approved, it is booked in the same
- * transaction (`journal_entry_id`, and `own_tax_entry_id` where the tax under
- * section 13b arises on another day), and from then on nothing of it changes but
- * that it is cancelled, which reverses the bookings; turned down, it stays as a
+ * transaction (`journal_entry_id`, and `own_tax_entry_id` and
+ * `service_tax_entry_id` where a tax it owes itself arises on another day), and
+ * from then on nothing of it changes but that it is cancelled, which reverses
+ * the bookings; turned down, it stays as a
  * record of that. A trigger holds this for whoever owns the table as well, and
  * nothing is ever removed: an invoice is kept for eight years (section 14b
  * UStG).
@@ -73,8 +74,13 @@ export const incomingInvoices = pgTable(
     /** Why it was turned down or cancelled. */
     reason: text('reason'),
     journalEntryId: uuid('journal_entry_id'),
-    /** The booking of the tax under section 13b, where its day is not the one of the invoice. */
+    /**
+     * The booking of the tax the business owes itself for goods from the EU and
+     * for building work, where its day is not the one of the invoice.
+     */
     ownTaxEntryId: uuid('own_tax_entry_id'),
+    /** The same for a service from the EU, whose day is told by another rule (#1349). */
+    serviceTaxEntryId: uuid('service_tax_entry_id'),
     /** Counted up with every change, so that a form open for long is found out. */
     version: integer('version').notNull().default(1),
     createdBy: text('created_by'),
@@ -110,8 +116,14 @@ export const incomingInvoices = pgTable(
       foreignColumns: [journalEntries.tenantId, journalEntries.id],
       name: 'incoming_invoices_own_tax_in_tenant',
     }).onDelete('restrict'),
+    foreignKey({
+      columns: [table.tenantId, table.serviceTaxEntryId],
+      foreignColumns: [journalEntries.tenantId, journalEntries.id],
+      name: 'incoming_invoices_service_tax_in_tenant',
+    }).onDelete('restrict'),
     unique('incoming_invoices_booking').on(table.tenantId, table.journalEntryId),
     unique('incoming_invoices_own_tax_booking').on(table.tenantId, table.ownTaxEntryId),
+    unique('incoming_invoices_service_tax_booking').on(table.tenantId, table.serviceTaxEntryId),
     // The same invoice once, as long as it counts: turned down or cancelled, it
     // may come again.
     uniqueIndex('incoming_invoices_once')
@@ -147,6 +159,10 @@ export const incomingInvoices = pgTable(
     check(
       'incoming_invoices_own_tax_beside_booking',
       sql`${table.ownTaxEntryId} is null or ${table.journalEntryId} is not null`,
+    ),
+    check(
+      'incoming_invoices_service_tax_beside_booking',
+      sql`${table.serviceTaxEntryId} is null or ${table.journalEntryId} is not null`,
     ),
     check(
       'incoming_invoices_reason_given',

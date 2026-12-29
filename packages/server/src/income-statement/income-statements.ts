@@ -183,7 +183,7 @@ async function bookedIn(
        and e.day between ${`${String(year)}-01-01`} and ${`${String(year + 1)}-01-10`}
        and not exists (
          select 1 from incoming_invoices i
-          where i.tenant_id = e.tenant_id and e.origin in (i.journal_entry_id, i.own_tax_entry_id))
+          where i.tenant_id = e.tenant_id and e.origin in (i.journal_entry_id, i.own_tax_entry_id, i.service_tax_entry_id))
        and not exists (
          select 1 from incoming_payments y where y.tenant_id = e.tenant_id and e.origin = y.journal_entry_id)`)
 

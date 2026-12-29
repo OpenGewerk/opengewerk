@@ -10,6 +10,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 import { closePeriod } from '../database/journal.js'
 import { applicationDatabaseUrl, connect, resetToMigrated } from '../database/test-database.js'
+import { untilWaiting } from '../database/test-locks.js'
 import { refundCredit } from '../payments/payments.js'
 import { splitsPending } from '../payments/pending.js'
 import { untaxedPaymentsOf } from '../vat-return/due.js'
@@ -60,6 +61,46 @@ const said = (body: Body) => String(body['message'])
 async function set(of: Business, key: string, value: number, from = '2026-01-01') {
   await call('post', '/settings/parameters', of.owner, 201, { key, from, value })
 }
+
+/** What enters an invoice of a supplier, and approves it unless it is told not to. */
+async function billsOf(of: Business) {
+  const supplier = String(
+    (
+      await admin.query<{ id: string }>(
+        "insert into suppliers (tenant_id, name) values ($1, 'Grossiste') returning id",
+        [of.id],
+      )
+    ).rows[0]?.id,
+  )
+  const bill = async (number: string, body: Body, { approved = true } = {}) => {
+    const { id } = await call('post', '/incoming-invoices', of.office, 201, {
+      supplierId: supplier,
+      number,
+      creditNote: false,
+      dueOn: null,
+      discounts: [],
+      particulars: [...invoiceParticulars],
+      ...body,
+    })
+
+    if (approved) {
+      await call('post', `/incoming-invoices/${String(id)}/approval`, of.owner, 200, { version: 1 })
+    }
+
+    return String(id)
+  }
+
+  return bill
+}
+
+/** What stands on an invoice of a supplier. */
+const bought = (account: string, tax: string, netCents: number) => ({
+  account,
+  tax,
+  netCents,
+  taxCents: 0,
+  jobId: null,
+})
 
 /** The days from which something was entered for the extension, the oldest first. */
 async function begun(of: Business): Promise<string[]> {
@@ -336,6 +377,287 @@ describe('the fields of a VAT return', () => {
       67: -190,
       83: -18_620,
     })
+  })
+
+  it('take each tax the business owes itself in its own month, and goods without one as well (#1349)', async () => {
+    const of = await business('Elektro Grenznah GmbH')
+    const bill = await billsOf(of)
+    const close = (month: number) =>
+      admin.query('insert into journal_periods (tenant_id, year, month) values ($1, 2026, $2)', [
+        of.id,
+        month,
+      ])
+
+    // A service of March, goods and building work billed in April, all of it there in May.
+    await bill('EU-1', {
+      suppliedOn: '2026-03-20',
+      issuedOn: '2026-04-10',
+      receivedOn: '2026-05-04',
+      positions: [
+        bought('3123', 'eu_service', 10_000),
+        bought('3425', 'eu_standard', 20_000),
+        bought('3120', 'reverse_charge', 30_000),
+        bought('3100', 'eu_zero', 40_000),
+      ],
+    })
+    expect(await fields(of, '2026-03')).toEqual({ 46: 100, 47: 1_900, 67: 1_900, 83: 0 })
+    expect(await fields(of, '2026-04')).toEqual({
+      84: 300,
+      85: 5_700,
+      89: 200,
+      90: 400,
+      61: 3_800,
+      67: 5_700,
+      83: 0,
+    })
+    expect(await fields(of, '2026-05')).toEqual({ 83: 0 })
+
+    // The day of both taxes is the same one here: each has a booking, and each its fields.
+    await bill('EU-2', {
+      suppliedOn: '2026-06-10',
+      issuedOn: '2026-06-10',
+      receivedOn: '2026-07-01',
+      positions: [bought('3123', 'eu_service', 10_000), bought('3120', 'reverse_charge', 30_000)],
+    })
+    expect(await fields(of, '2026-06')).toEqual({
+      46: 100,
+      47: 1_900,
+      84: 300,
+      85: 5_700,
+      67: 7_600,
+      83: 0,
+    })
+    expect(await fields(of, '2026-07')).toEqual({ 83: 0 })
+
+    // Only goods without a tax: no booking says their month, neither where the invoice is cancelled.
+    const modules = {
+      suppliedOn: '2026-01-10',
+      issuedOn: '2026-01-15',
+      receivedOn: '2026-02-03',
+      discounts: [{ until: '2026-02-20', hundredths: 200 }],
+      positions: [bought('3100', 'eu_zero', 50_000)],
+    }
+    const first = await bill('PV-1', modules)
+
+    expect(await fields(of, '2026-01')).toEqual({ 90: 500, 83: 0 })
+    expect(await fields(of, '2026-02')).toEqual({ 83: 0 })
+    await call('post', `/incoming-invoices/${first}/cancellation`, of.owner, 200, {
+      version: 2,
+      reason: 'Doppelt',
+    })
+    expect(await fields(of, '2026-01')).toEqual({ 83: 0 })
+    expect(await fields(of, '2026-02')).toEqual({ 83: 0 })
+
+    const second = await bill('PV-2', modules)
+
+    await close(1)
+    // January keeps what stood in it when it was closed, and so does the cancellation in February.
+    await call('post', `/incoming-invoices/${second}/cancellation`, of.owner, 200, {
+      version: 2,
+      reason: 'Doppelt',
+    })
+    expect(await fields(of, '2026-01')).toEqual({ 90: 500, 83: 0 })
+    expect(await fields(of, '2026-02')).toEqual({ 90: -500, 83: 0 })
+
+    // Approved now, it stands in the first month that is open, and the discount where it was taken.
+    const third = await bill('PV-3', modules)
+
+    expect(await fields(of, '2026-01')).toEqual({ 90: 500, 83: 0 })
+    expect(await fields(of, '2026-02')).toEqual({ 83: 0 })
+    await call('post', `/incoming-invoices/${third}/payments`, of.owner, 201, {
+      version: 2,
+      paidOn: '2026-02-18',
+      amountCents: 49_000,
+      discountCents: 1_000,
+    })
+    expect(await fields(of, '2026-02')).toEqual({ 90: -10, 83: 0 })
+
+    // A credit note lessens the base in the month it is there.
+    await bill('PV-4', {
+      ...modules,
+      creditNote: true,
+      discounts: [],
+      issuedOn: '2026-08-31',
+      receivedOn: '2026-09-02',
+      positions: [bought('3100', 'eu_zero', 5_000)],
+    })
+    expect(await fields(of, '2026-08')).toEqual({ 83: 0 })
+    expect(await fields(of, '2026-09')).toEqual({ 90: -50, 83: 0 })
+  })
+
+  it('take goods without a tax where they would stand with one, however late they are billed (#1349)', async () => {
+    // Supplied, billed and there: the month after the supply is the last one the tax can wait for.
+    for (const [suppliedOn, issuedOn, receivedOn, month] of [
+      ['2026-01-10', '2026-03-05', '2026-03-06', 2],
+      ['2026-04-20', '2026-04-22', '2026-06-01', 4],
+      [null, '2026-07-05', '2026-08-01', 7],
+    ] as const) {
+      const placed = async (account: string, tax: string, baseField: number) => {
+        const of = await business(`Solar ${tax} ${issuedOn}`)
+        const bill = await billsOf(of)
+
+        await bill('S-1', {
+          suppliedOn,
+          issuedOn,
+          receivedOn,
+          positions: [bought(account, tax, 50_000)],
+        })
+
+        const { periods } = (await call('get', '/vat-returns?year=2026', of.owner, 200)) as {
+          periods: { state: string }[]
+        }
+        const bases: (number | undefined)[] = []
+
+        for (let month = 1; month <= 8; month += 1) {
+          bases.push((await fields(of, `2026-0${String(month)}`))[baseField])
+        }
+
+        return { bases, states: periods.map(({ state }) => state) }
+      }
+      const zero = await placed('3100', 'eu_zero', 90)
+      const standard = await placed('3425', 'eu_standard', 89)
+
+      expect(zero).toEqual(standard)
+      expect(zero.bases.flatMap((base, at) => (base === 500 ? [at + 1] : []))).toEqual([month])
+    }
+  })
+
+  it('read the tax of a service where it was booked before it had a column of its own (#1349)', async () => {
+    const of = await business('Elektro Altbestand GmbH')
+    const bill = await billsOf(of)
+    const before = async (id: string) => {
+      const client = await admin.connect()
+
+      await client.query('begin; set local session_replication_role = replica')
+      await client.query(
+        `update incoming_invoices set own_tax_entry_id = service_tax_entry_id, service_tax_entry_id = null
+          where id = $1`,
+        [id],
+      )
+      await client.query('commit')
+      client.release()
+    }
+    const service = {
+      suppliedOn: '2026-03-20',
+      issuedOn: '2026-04-10',
+      receivedOn: '2026-05-04',
+      positions: [bought('3123', 'eu_service', 10_000)],
+    }
+
+    await before(await bill('EU-1', service))
+    expect(await fields(of, '2026-03')).toEqual({ 46: 100, 47: 1_900, 67: 1_900, 83: 0 })
+    expect(await fields(of, '2026-05')).toEqual({ 83: 0 })
+
+    // Beside one of now, whose goods have a booking of their own.
+    await bill('EU-2', {
+      ...service,
+      positions: [...service.positions, bought('3425', 'eu_standard', 20_000)],
+    })
+    expect(await fields(of, '2026-03')).toEqual({ 46: 200, 47: 3_800, 67: 3_800, 83: 0 })
+    expect(await fields(of, '2026-04')).toEqual({ 89: 200, 61: 3_800, 83: 0 })
+  })
+
+  it('keep a service too small for a tax with its invoice, beside goods booked apart (#1349)', async () => {
+    const of = await business('Elektro Cent GmbH')
+    const bill = await billsOf(of)
+
+    // A cent short of the euro the form asks for, all of it in March.
+    await bill('EU-1', {
+      suppliedOn: '2026-03-20',
+      issuedOn: '2026-03-20',
+      receivedOn: '2026-03-20',
+      positions: [bought('3123', 'eu_service', 9_999)],
+    })
+    expect(await fields(of, '2026-03')).toEqual({ 46: 99, 47: 1_900, 67: 1_900, 83: 0 })
+    await bill('EU-2', {
+      suppliedOn: '2026-01-15',
+      issuedOn: '2026-02-10',
+      receivedOn: '2026-03-02',
+      positions: [bought('3123', 'eu_service', 1), bought('3425', 'eu_standard', 20_000)],
+    })
+    expect(await fields(of, '2026-02')).toEqual({ 89: 200, 61: 3_800, 83: 0 })
+    expect(await fields(of, '2026-03')).toEqual({ 46: 100, 47: 1_900, 67: 1_900, 83: 0 })
+  })
+
+  it('leave goods without a tax in the month whose closing waited for them (#1349)', async () => {
+    const of = await business('Elektro Abschluss GmbH')
+    const bill = await billsOf(of)
+    const closing = await admin.connect()
+
+    try {
+      // Begun before the approval, and closed after it.
+      await closing.query('begin')
+      await closing.query('select now()')
+      await bill('PV-1', {
+        suppliedOn: '2026-01-10',
+        issuedOn: '2026-01-15',
+        receivedOn: '2026-03-02',
+        positions: [bought('3100', 'eu_zero', 50_000)],
+      })
+      await closing.query(
+        'insert into journal_periods (tenant_id, year, month) values ($1, 2026, 1)',
+        [of.id],
+      )
+      await closing.query('commit')
+    } finally {
+      await closing.query('rollback')
+      closing.release()
+    }
+
+    expect(await fields(of, '2026-01')).toEqual({ 90: 500, 83: 0 })
+    expect(await fields(of, '2026-02')).toEqual({ 83: 0 })
+  })
+
+  it('refuse goods without a tax where their month is closed just then, for no booking does (#1349)', async () => {
+    const of = await business('Elektro Gleichzeitig GmbH')
+    const bill = await billsOf(of)
+    const goods = {
+      suppliedOn: '2026-01-10',
+      issuedOn: '2026-01-15',
+      receivedOn: '2026-03-02',
+      positions: [bought('3100', 'eu_zero', 50_000)],
+    }
+    /** Closes a month while somebody approves or cancels, begun before and not written yet. */
+    const meanwhile = async (
+      month: number,
+      id: string,
+      act: string,
+      status: number,
+      body: Body,
+    ) => {
+      const holding = await admin.connect()
+
+      await holding.query('begin')
+      await holding.query('select 1 from incoming_invoices where id = $1 for update', [id])
+
+      const answer = call('post', `/incoming-invoices/${id}/${act}`, of.owner, status, body)
+
+      await untilWaiting(admin, answer)
+      await admin.query(
+        'insert into journal_periods (tenant_id, year, month) values ($1, 2026, $2)',
+        [of.id, month],
+      )
+      await holding.query('commit')
+      holding.release()
+
+      return said(await answer)
+    }
+    const id = await bill('PV-1', goods, { approved: false })
+
+    expect(await meanwhile(1, id, 'approval', 409, { version: 1 })).toBe(
+      'Gerade wurde ein Monat festgeschrieben, in den diese Rechnung gehört. Bitte noch einmal versuchen.',
+    )
+    expect(await fields(of, '2026-01')).toEqual({ 83: 0 })
+    await call('post', `/incoming-invoices/${id}/approval`, of.owner, 200, { version: 1 })
+    expect(await fields(of, '2026-02')).toEqual({ 90: 500, 83: 0 })
+
+    const cancelled = { version: 2, reason: 'Doppelt' }
+
+    expect(await meanwhile(2, id, 'cancellation', 409, cancelled)).toMatch(/^Gerade wurde/)
+    expect(await fields(of, '2026-02')).toEqual({ 90: 500, 83: 0 })
+    await call('post', `/incoming-invoices/${id}/cancellation`, of.owner, 200, cancelled)
+    expect(await fields(of, '2026-02')).toEqual({ 90: 500, 83: 0 })
+    expect(await fields(of, '2026-03')).toEqual({ 90: -500, 83: 0 })
   })
 
   it('go by what came in, where the tax office permitted that', async () => {
