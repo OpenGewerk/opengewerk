@@ -186,7 +186,7 @@ export function enterAbsence(
   return request<AbsenceView>('/absences', { method: 'POST', ...json({ personId, kind, ...days }) })
 }
 
-export function changeAbsence(id: string, days: AbsenceDays): Promise<AbsenceView> {
+export function changeAbsence(id: string, days: Partial<AbsenceDays>): Promise<AbsenceView> {
   return request<AbsenceView>(`/absences/${encodeURIComponent(id)}`, {
     method: 'PATCH',
     ...json(days),

@@ -510,9 +510,27 @@ function UnusedPanel({ activities }: { readonly activities: readonly ProcessingA
   )
 }
 
+/**
+ * What the dialog has of an activity. A text the business has not confirmed is
+ * the proposal, and is another than the same words once somebody wrote them.
+ */
+function wordsOf(activity: ProcessingActivityView) {
+  return {
+    purpose: {
+      text: activity.purpose ?? activity.proposedPurpose,
+      proposed: activity.purpose === null,
+    },
+    legalBasis: {
+      text: activity.legalBasis ?? activity.proposedLegalBasis,
+      proposed: activity.legalBasis === null,
+    },
+    recipients: activity.recipients ?? '',
+  }
+}
+
 function ActivityDialog({
   asked,
-  activity,
+  activity: opened,
   onClose,
 }: {
   readonly asked: UseQueryResult<ProcessingRecordView>
@@ -520,21 +538,20 @@ function ActivityDialog({
   readonly onClose: () => void
 }) {
   const queries = useQueryClient()
-  const [purpose, setPurpose] = useState(activity.purpose ?? activity.proposedPurpose)
-  const [legalBasis, setLegalBasis] = useState(activity.legalBasis ?? activity.proposedLegalBasis)
-  const [recipients, setRecipients] = useState(activity.recipients ?? '')
-  // Restoring the proposal saves purpose and legal basis as none again.
-  const [restored, setRestored] = useState(false)
   const [busy, setBusy] = useState(false)
   const [problem, setProblem] = useState<string | null>(null)
-  // Which of the two is a proposal that nobody has written over here.
-  const [proposed, setProposed] = useState({
-    purpose: activity.purpose === null,
-    legalBasis: activity.legalBasis === null,
-  })
+  // As it stands by now: all three are saved together, and what somebody else has
+  // set since it was opened would be set back with them.
+  const activity = asked.data?.activities.find(({ key }) => key === opened.key) ?? opened
+  const [draft, setDraft, , , lost] = useFollowingDraft(wordsOf(activity), busy)
+  const { purpose, legalBasis, recipients } = draft
+  const [restoring, setRestoring] = useState(false)
+  // Restoring the proposal saves purpose and legal basis as none again, as long as
+  // nobody writes over one of them, here or elsewhere.
+  const restored = restoring && purpose.proposed && legalBasis.proposed
   // Said once: below the last one.
   const hintOf = (field: 'purpose' | 'legalBasis') =>
-    proposed[field] && (field === 'legalBasis' || !proposed.legalBasis)
+    draft[field].proposed && (field === 'legalBasis' || !legalBasis.proposed)
       ? {
           hint: restored
             ? 'Vorschlag der Anwendung. Mit dem Speichern steht er wieder als Vorschlag im Verzeichnis.'
@@ -551,8 +568,8 @@ function ActivityDialog({
           setBusy(true)
           setProblem(null)
           keepProcessingActivity(activity.key, {
-            purpose: restored ? '' : purpose,
-            legalBasis: restored ? '' : legalBasis,
+            purpose: restored ? '' : purpose.text,
+            legalBasis: restored ? '' : legalBasis.text,
             recipients,
           })
             .then((kept) => {
@@ -561,6 +578,7 @@ function ActivityDialog({
               onClose()
             })
             .catch((error: unknown) => {
+              lost(error, draft)
               setProblem(saidWhy(error, 'Die Tätigkeit wurde nicht gespeichert.'))
               setBusy(false)
             })
@@ -580,12 +598,13 @@ function ActivityDialog({
             rows={3}
             required
             starred
-            value={purpose}
+            value={purpose.text}
             {...hintOf('purpose')}
             onChange={(event) => {
-              setPurpose(event.target.value)
-              setProposed((now) => ({ ...now, purpose: false }))
-              setRestored(false)
+              const words = { text: event.target.value, proposed: false }
+
+              setDraft((before) => ({ ...before, purpose: words }))
+              setRestoring(false)
             }}
           />
           <TextArea
@@ -593,12 +612,13 @@ function ActivityDialog({
             rows={3}
             required
             starred
-            value={legalBasis}
+            value={legalBasis.text}
             {...hintOf('legalBasis')}
             onChange={(event) => {
-              setLegalBasis(event.target.value)
-              setProposed((now) => ({ ...now, legalBasis: false }))
-              setRestored(false)
+              const words = { text: event.target.value, proposed: false }
+
+              setDraft((before) => ({ ...before, legalBasis: words }))
+              setRestoring(false)
             }}
           />
           <TextArea
@@ -607,7 +627,7 @@ function ActivityDialog({
             value={recipients}
             hint="Leer heißt: keine Empfänger außerhalb des Betriebs. Die Empfänger stehen auch in jeder Auskunft an eine betroffene Person."
             onChange={(event) => {
-              setRecipients(event.target.value)
+              setDraft((before) => ({ ...before, recipients: event.target.value }))
             }}
           />
         </UntilRead>
@@ -622,10 +642,14 @@ function ActivityDialog({
             className="mr-auto"
             disabled={asked.isError}
             onClick={() => {
-              setPurpose(activity.proposedPurpose)
-              setLegalBasis(activity.proposedLegalBasis)
-              setProposed({ purpose: true, legalBasis: true })
-              setRestored(true)
+              const { purpose, legalBasis } = wordsOf({
+                ...activity,
+                purpose: null,
+                legalBasis: null,
+              })
+
+              setDraft((before) => ({ ...before, purpose, legalBasis }))
+              setRestoring(true)
             }}
           >
             Vorschlag wiederherstellen

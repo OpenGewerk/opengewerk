@@ -2683,6 +2683,46 @@ describe('the text snippets', () => {
     })
   })
 
+  it('keep what is typed and follow the rest where somebody else changes one meanwhile (#1460)', async () => {
+    await mount('/textbausteine')
+    const person = userEvent.setup()
+
+    await person.click(
+      await screen.findByRole('button', { name: 'Zählerschrank setzen bearbeiten' }),
+    )
+    await person.type(screen.getByLabelText('Name'), ' TN-C-S')
+    serverSays('GET', '/documents/text-snippets', () => ({
+      status: 200,
+      body: [
+        {
+          id: 's-2',
+          purpose: 'closing',
+          title: 'Zählerschrank setzen',
+          text: 'Mit Überspannungsschutz.',
+        },
+      ],
+    }))
+    window.dispatchEvent(new Event('visibilitychange'))
+
+    // It is in another list by now, and its form stays where it was opened.
+    expect(await screen.findByDisplayValue('Mit Überspannungsschutz.')).toBeDefined()
+    await person.click(screen.getByRole('button', { name: 'Speichern' }))
+    await waitFor(() => {
+      expect(calls.find((call) => call.method === 'PATCH')?.body).toEqual({
+        purpose: 'closing',
+        title: 'Zählerschrank setzen TN-C-S',
+        text: 'Mit Überspannungsschutz.',
+        mailOccasion: null,
+      })
+    })
+    expect(
+      await within(screen.getByRole('region', { name: 'Texte unter den Positionen' })).findByRole(
+        'button',
+        { name: 'Zählerschrank setzen bearbeiten' },
+      ),
+    ).toBeDefined()
+  })
+
   it('take a text for a mail with its occasion, start from the shipped one and show it filled in (#315)', async () => {
     serverSays('POST', '/documents/text-snippets', (body) => ({
       status: 201,

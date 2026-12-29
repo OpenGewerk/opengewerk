@@ -353,6 +353,63 @@ describe('the page of the record', () => {
     expect(screen.queryByRole('dialog')).toBeNull()
   })
 
+  it('follows in an open activity what somebody else saves of it, beside what is typed (#1460)', async () => {
+    const record = aRecord(true)
+    const mails = (values: Partial<ProcessingActivityView>) => ({
+      ...record,
+      activities: record.activities.map((each) =>
+        each.key === 'mail' ? { ...each, ...values } : each,
+      ),
+    })
+
+    serverSays('GET', '/privacy/record', record)
+    serverSays('PUT', '/privacy/record/activities/mail', null, 502)
+    render(inQueries(<ProcessingRecordScreen />))
+
+    const user = userEvent.setup()
+
+    await user.click(
+      await screen.findByRole('button', { name: 'E-Mails an Kunden und Beschäftigte bearbeiten' }),
+    )
+
+    const dialog = within(await screen.findByRole('dialog'))
+    const valueOf = (label: RegExp) => dialog.getByLabelText<HTMLTextAreaElement>(label).value
+    const save = async (times: number) => {
+      await user.click(dialog.getByRole('button', { name: 'Speichern' }))
+      await waitFor(() => {
+        expect(calls.filter((call) => call.method === 'PUT')).toHaveLength(times)
+      })
+
+      return calls.filter((call) => call.method === 'PUT').at(-1)?.body
+    }
+
+    await user.type(dialog.getByLabelText('Empfänger'), 'Mailo GmbH')
+    serverSays('GET', '/privacy/record', mails({ purpose: 'Termine zusagen' }))
+    await act(() => queries.invalidateQueries())
+    await waitFor(() => {
+      expect(valueOf(/^Zweck/)).toBe('Termine zusagen')
+    })
+    expect(valueOf(/^Empfänger/)).toBe('Mailo GmbH')
+    expect(await save(1)).toEqual({
+      purpose: 'Termine zusagen',
+      legalBasis: 'Art. 6 Abs. 1 Buchst. b DSGVO',
+      recipients: 'Mailo GmbH',
+    })
+    await dialog.findByRole('alert')
+
+    // Of a proposal taken back, what somebody confirms since is not taken off again.
+    await user.click(dialog.getByRole('button', { name: 'Vorschlag wiederherstellen' }))
+    serverSays('GET', '/privacy/record', mails({ deletion: 'nach zehn Jahren' }))
+    await act(() => queries.invalidateQueries())
+    expect(await dialog.findByText('nach zehn Jahren')).toBeTruthy()
+    serverSays('GET', '/privacy/record', mails({ purpose: 'Termine absagen' }))
+    await act(() => queries.invalidateQueries())
+    await waitFor(() => {
+      expect(valueOf(/^Zweck/)).toBe('Termine absagen')
+    })
+    expect(await save(2)).toMatchObject({ purpose: 'Termine absagen' })
+  })
+
   it('confirms an activity with its recipients, and takes it back to the proposal', async () => {
     serverSays('GET', '/privacy/record', aRecord(true))
     serverSays('PUT', '/privacy/record/activities/mail', aRecord(true))

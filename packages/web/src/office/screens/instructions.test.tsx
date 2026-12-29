@@ -233,6 +233,44 @@ describe('the instructions, as the owner keeps them', () => {
     expect(screen.getByDisplayValue('Hinweise zur Wartung am Zähler')).toBeTruthy()
   })
 
+  it('sends nothing back that somebody else changed while its form is open (#1460)', async () => {
+    signedInAs('owner')
+    listed(withdrawal, own)
+    serverSays('PATCH', '/settings/instructions/i-4', null, 502)
+    render(inQueries(<InstructionsScreen />))
+
+    const user = userEvent.setup()
+    const entry = within(await screen.findByRole('region', { name: 'Hinweise zur Wartung' }))
+    const sent = () => calls.filter((call) => call.method === 'PATCH').map((call) => call.body)
+    const save = async (times: number) => {
+      await user.click(entry.getByRole('button', { name: 'Speichern' }))
+      await waitFor(() => {
+        expect(sent()).toHaveLength(times)
+      })
+      await entry.findByRole('alert')
+    }
+
+    await user.click(entry.getByRole('button', { name: 'Bearbeiten' }))
+    await user.type(entry.getByLabelText('Überschrift'), ' am Zähler')
+    listed(withdrawal, { ...own, body: 'Alle zwei Jahre prüfen lassen.', consumersOnly: true })
+    window.dispatchEvent(new Event('visibilitychange'))
+    expect(await entry.findByDisplayValue('Alle zwei Jahre prüfen lassen.')).toBeTruthy()
+    await save(1)
+    expect(sent()[0]).toEqual({
+      title: 'Hinweise zur Wartung am Zähler',
+      kinds: ['final_invoice'],
+      consumersOnly: true,
+      withDocument: true,
+    })
+
+    // Words set back after an answer got lost go out again: the server may have them.
+    await user.type(entry.getByLabelText('Wortlaut'), '!')
+    await save(2)
+    await user.type(entry.getByLabelText('Wortlaut'), '{Backspace}')
+    await save(3)
+    expect(sent()[2]).toMatchObject({ body: 'Alle zwei Jahre prüfen lassen.' })
+  })
+
   it('says what a changed model costs as soon as the words leave it, and saves them marked', async () => {
     signedInAs('owner')
     serverSays('PATCH', '/settings/instructions/i-1', { ...withdrawal, changed: true })

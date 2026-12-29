@@ -7,7 +7,14 @@ import {
 } from '@opengewerk/domain'
 import { Button, Confirm, Field, Panel, TextArea } from '@opengewerk/platform-web'
 import { date } from '@opengewerk/platform-web/format'
-import { AsRead, NoteBox, SettingsPage, SettingsText } from '@opengewerk/platform-web/office'
+import {
+  AsRead,
+  NoteBox,
+  SettingsPage,
+  SettingsText,
+  useChanges,
+} from '@opengewerk/platform-web/office'
+import { useFollowingDraft } from '@opengewerk/platform-web/session'
 import { RequestRefused } from '@opengewerk/platform-web/sync'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Check as Tick, Pencil, Plus, RotateCcw } from 'lucide-react'
@@ -185,6 +192,14 @@ function Check({
   )
 }
 
+interface Draft {
+  readonly title: string
+  readonly body: string
+  readonly kinds: readonly DocumentKind[]
+  readonly consumersOnly: boolean
+  readonly withDocument: boolean
+}
+
 /**
  * Writing an instruction or changing one. For a shipped one the words may
  * change and the heading may not, and the moment the words leave the model
@@ -199,12 +214,20 @@ function InstructionForm({
 }) {
   const queries = useQueryClient()
   const template = instruction?.template ?? null
-  const [title, setTitle] = useState(instruction?.title ?? '')
-  const [body, setBody] = useState(instruction?.body ?? '')
-  const [kinds, setKinds] = useState<readonly DocumentKind[]>(instruction?.kinds ?? [])
-  const [consumersOnly, setConsumersOnly] = useState(instruction?.consumersOnly ?? false)
-  const [withDocument, setWithDocument] = useState(instruction?.withDocument ?? true)
   const [working, setWorking] = useState(false)
+  // The list is read again while this is open, and all of it is saved together.
+  const [draft, setDraft, , , lost] = useFollowingDraft<Draft>(
+    {
+      title: instruction?.title ?? '',
+      body: instruction?.body ?? '',
+      kinds: instruction?.kinds ?? [],
+      consumersOnly: instruction?.consumersOnly ?? false,
+      withDocument: instruction?.withDocument ?? true,
+    },
+    working,
+  )
+  const { title, body, kinds, consumersOnly, withDocument } = draft
+  const words = useChanges<Pick<Draft, 'body'>>({ body: instruction?.body })
   const [trouble, setTrouble] = useState<string | null>(null)
 
   const model = instruction?.model ?? null
@@ -224,6 +247,8 @@ function InstructionForm({
       withDocument: withDocument || required.length > 0,
     }
 
+    const edited = words.of({ body })
+
     try {
       if (instruction) {
         // The words only when they were edited. Sent again unchanged, a changed
@@ -231,7 +256,7 @@ function InstructionForm({
         // the law would go away because somebody ticked a kind of document.
         await updateInstruction(instruction.id, {
           ...settings,
-          ...(body === instruction.body ? {} : { body }),
+          ...edited,
           ...(template === null ? { title } : {}),
         })
       } else {
@@ -241,6 +266,8 @@ function InstructionForm({
       await queries.invalidateQueries({ queryKey })
       onDone()
     } catch (error) {
+      lost(error, draft)
+      words.failed(error, edited)
       setTrouble(saidWhy(error, 'Keine Verbindung. Belehrungen werden mit Verbindung gespeichert.'))
     } finally {
       setWorking(false)
@@ -260,7 +287,7 @@ function InstructionForm({
           required
           value={title}
           onChange={(event) => {
-            setTitle(event.target.value)
+            setDraft((before) => ({ ...before, title: event.target.value }))
           }}
         />
       ) : null}
@@ -273,7 +300,7 @@ function InstructionForm({
             rows={16}
             value={body}
             onChange={(event) => {
-              setBody(event.target.value)
+              setDraft((before) => ({ ...before, body: event.target.value }))
             }}
           />
           <Placeholders />
@@ -297,11 +324,12 @@ function InstructionForm({
               checked={kinds.includes(kind) || required.includes(kind)}
               disabled={required.includes(kind)}
               onChange={(checked) => {
-                setKinds(
-                  checked
-                    ? documentKinds.filter((each) => each === kind || kinds.includes(each))
-                    : kinds.filter((each) => each !== kind),
-                )
+                setDraft((before) => ({
+                  ...before,
+                  kinds: checked
+                    ? documentKinds.filter((each) => each === kind || before.kinds.includes(each))
+                    : before.kinds.filter((each) => each !== kind),
+                }))
               }}
             />
           ))}
@@ -317,14 +345,18 @@ function InstructionForm({
       <Check
         label="Nur für Kunden, die kein Unternehmen sind"
         checked={consumersOnly}
-        onChange={setConsumersOnly}
+        onChange={(checked) => {
+          setDraft((before) => ({ ...before, consumersOnly: checked }))
+        }}
       />
       <div className="flex flex-col gap-1">
         <Check
           label="Geht mit dem Beleg hinaus"
           checked={withDocument || required.length > 0}
           disabled={required.length > 0}
-          onChange={setWithDocument}
+          onChange={(checked) => {
+            setDraft((before) => ({ ...before, withDocument: checked }))
+          }}
         />
         <p className="text-table text-ink-muted">
           Dann steht die Belehrung im PDF nach dem Beleg, auf Papier wie in der E-Mail. Sonst liegt

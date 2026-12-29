@@ -804,6 +804,36 @@ describe('the levels of the Mahnwesen in the settings', () => {
     ])
   })
 
+  it('knows a second level just like the first again after an answer got lost (#1460)', async () => {
+    signedInAs(['owner'])
+    serverSays('GET', '/dunning/levels', [{ ...reminder, afterDays: 14 }])
+    serverSays('PUT', '/dunning/levels', null, 502)
+    render(inQueries(<DunningLevelsScreen />))
+
+    const user = userEvent.setup()
+    const sent = () =>
+      calls
+        .filter((call) => call.method === 'PUT')
+        .map((call) => (call.body as { readonly levels: readonly unknown[] }).levels)
+
+    // A new one starts with 14 days, and has the rest of it as well.
+    await screen.findByLabelText('Stufe')
+    await user.click(screen.getByRole('button', { name: 'Stufe hinzufügen' }))
+    await user.type(screen.getByLabelText('Stufe 2'), reminder.name)
+    await user.click(screen.getByRole('button', { name: 'Speichern' }))
+    await screen.findByRole('alert')
+    expect(sent()[0]).toHaveLength(2)
+    expect(sent()[0]?.[1]).toEqual(sent()[0]?.[0])
+
+    serverSays('GET', '/dunning/levels', sent()[0])
+    await act(() => queries.invalidateQueries())
+    await user.click(screen.getByRole('button', { name: 'Speichern' }))
+    await waitFor(() => {
+      expect(sent()).toHaveLength(2)
+    })
+    expect(sent()[1]).toEqual(sent()[0])
+  })
+
   it('takes a level somebody else gave the same name for no sign that the own save came through (#1460)', async () => {
     const other = { ...reminder, name: 'Mahnung', position: 2, afterDays: 14 }
 
