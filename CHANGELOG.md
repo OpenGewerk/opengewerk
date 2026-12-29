@@ -153,10 +153,11 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   schlägt OpenGewerk vor, denn auf der Rechnung steht er nicht. Die Migration 0201 bringt die drei neuen Arten, ihre
   Rücknahme hält an, solange eine Rechnung eine davon hat. Stehen Ware, Bauleistung und EU-Leistung auf einer Rechnung,
   zählt jede Steuer in dem Monat, in dem sie entsteht (#1349): bei der EU-Leistung mit der Leistung, bei Ware und
-  Bauleistung mit der Rechnung, spätestens am Ende des Monats nach der Lieferung. Fällt das
-  auf einen anderen Tag als die Buchung der Rechnung, bekommt die Steuer eine eigene; die Migration 0209 bringt die
-  Spalte für die der EU-Leistung, und ihre Rücknahme hält an, solange eine Rechnung eine solche Buchung hat. Ware zum Nullsteuersatz, etwa für die eigene Photovoltaikanlage, hat eine eigene Auswahl ohne Steuer; ihr Wert
-  steht in Kennzahl 90 der Voranmeldung (#1347), auch er in dem Monat, in dem die Steuer entstünde.
+  Bauleistung mit der Rechnung, spätestens am Ende des Monats nach der Lieferung. Fällt das auf einen anderen Tag als
+  die Buchung der Rechnung, bekommt die Steuer eine eigene; die Migration 0209 bringt die Spalte für die der
+  EU-Leistung, und ihre Rücknahme hält an, solange eine Rechnung eine solche Buchung hat. Ware zum Nullsteuersatz, etwa
+  für die eigene Photovoltaikanlage, hat eine eigene Auswahl ohne Steuer; ihr Wert steht in Kennzahl 90 der
+  Voranmeldung (#1347), auch er in dem Monat, in dem die Steuer entstünde.
 - Eingangsrechnungen bar aus der Kasse bezahlen (#1324). Wer im Baumarkt Schrauben bar bezahlt, konnte die Rechnung
   bisher erfassen, aber nicht aus der Kasse bezahlen, und das Kassenbuch stimmte nicht mit der Kasse überein. Jetzt
   fragt die Zahlung, ob über die Bank oder bar bezahlt wurde, und das Kassenbuch bekommt die Zeile mit Lieferant und
@@ -545,9 +546,6 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 - Trägt jemand während einer Übernahme einen Preis für denselben Artikel und denselben Tag ein, nennt der abgebrochene
   Import den Grund (#1444). Nimmt jemand dem Artikel die EAN, über die der Import ihn gefunden hat, merkt die Übernahme
   auch das. Warum: Im Büro stand nur, dass die Übernahme abgebrochen ist.
-- Eine erfasste oder geänderte Eingangsrechnung steht mit ihren Positionen ganz in der Transaktion der Anfrage (#1448).
-  Warum: Eine verschachtelte Transaktion schloss sie vorzeitig ab, und ein Fehler danach hätte die Rechnung nicht mehr
-  zurückgenommen.
 - Die Vorschläge zu den Prüfpflichten der Länder sagen genauer, was gemeint ist (#1410). Baden-Württemberg, Bayern,
   das Saarland und Thüringen schlagen die maschinelle Rauchfreihaltung von Rettungswegen jetzt eigens vor, Bayern dazu
   die trockenen Steigleitungen, die Sachkundige prüfen, und Hamburg die Sicherheitsbeleuchtung, auch in Schulen. In
