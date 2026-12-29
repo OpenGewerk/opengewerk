@@ -279,7 +279,7 @@ describe('a new password in the log of every tenant', () => {
       // No tenant knows of it yet, and the day has begun all the same.
       expect(await resetsOf(busy)).toEqual({})
       expect(await waitsAfterReset(instance.database, busy)).toBe(true)
-      await instance.signIn(email, second)
+      expect(await instance.signIn(email, second)).not.toBe('')
     })
 
     await vi.waitFor(async () => {
