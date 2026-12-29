@@ -418,6 +418,9 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Geändert
 
+- Das Fundament legt die Identität einer Anfrage unter neutralen Namen ab, `platformIdentity` und `platformUser`, und die
+  Anwendung übernimmt sie von dort (#1426). Warum: Beide trugen den Produktnamen, und das Fundament soll keine Anwendung
+  kennen. Am Verhalten ändert sich nichts.
 - better-auth und sein Passkey-Baustein stehen auf 1.7.32 statt 1.7.29 (#1415). Warum: Es ist die neueste Fassung, und sie
   verlangt von sich aus ein zod mit der Korrektur zu GHSA-mrhx-c7xc-m3w5. Der eigene Eintrag dafür in
   `pnpm-workspace.yaml` entfällt damit.

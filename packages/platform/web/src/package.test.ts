@@ -153,8 +153,9 @@ const outsideComments = Object.entries(shipped).flatMap(([file, text]) =>
  * The name of an application of the organisation, the way a person reads it.
  * In small letters it is the organisation, and stands in the name of this
  * package; that is not what this looks for.
+ * At the start of a name in the code it is the application again (#1426).
  */
-const productName = /OpenGewerk/
+const productName = /OpenGewerk|opengewerk[A-Z]/
 
 /**
  * What an application calls a tenant, whoever leads one and whoever runs an
@@ -264,6 +265,7 @@ describe('what the interface of the foundation knows of an application', () => {
     // The patterns against lines of the kind that stand in an application, so
     // that a pattern that matches nothing is not mistaken for a clean package.
     expect(productName.test('<title>OpenGewerk</title>')).toBe(true)
+    expect(productName.test("export const identityProperty = 'opengewerkIdentity'")).toBe(true)
     expect(productName.test("import { Button } from '@opengewerk/platform-web'")).toBe(false)
 
     expect(tenantWord.test("'Dieser Zugang ist im Betrieb gesperrt.'")).toBe(true)

@@ -107,9 +107,10 @@ function found(lines: readonly Line[]): string[] {
 /**
  * The name of an application of the organisation, the way a person reads it.
  * In small letters it is the organisation, and stands in the name of this
- * package and of the database roles; that is not what this looks for.
+ * package and of the database roles; that is not what this looks for. At the
+ * start of a name in the code it is the application again (#1426).
  */
-const productName = /OpenGewerk/
+const productName = /OpenGewerk|opengewerk[A-Z]/
 
 /**
  * The roles of the trades application, the one whose roles have stood in this
@@ -201,6 +202,7 @@ describe('what the foundation knows of an application', () => {
     // The patterns against lines of the kind that used to be here, so that a
     // pattern that matches nothing is not mistaken for a clean package.
     expect(productName.test("    appName: 'OpenGewerk',")).toBe(true)
+    expect(productName.test("export const identityProperty = 'opengewerkIdentity'")).toBe(true)
     expect(productName.test("const applicationRoleName = 'opengewerk_app'")).toBe(false)
 
     expect(roleLiteral.test("const firstRoles: readonly RoleKey[] = ['owner']")).toBe(true)
