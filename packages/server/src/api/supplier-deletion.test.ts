@@ -105,22 +105,27 @@ async function listening(): Promise<void> {
   }
 }
 
-/** Somebody at the last link the deletion of `going` locks: it stands there, its rows not gone yet. */
-async function atTheLastLink() {
+/**
+ * Somebody at an imported list price of `going`: its deletion locks every link
+ * and then waits there, in the middle of the catalogue. The route itself holds
+ * the links only, and has gone on to the deletion by then.
+ */
+async function atAnImportedPrice() {
   const client = await admin.connect()
-  const { rows } = await client.query<{ id: string; article_id: string }>(
-    'select id, article_id from supplier_articles where supplier_id = $1 order by id',
-    [going],
-  )
 
   await client.query('begin')
-  await client.query('select 1 from supplier_articles where id = $1 for update', [rows.at(-1)?.id])
+  await client.query(
+    `select 1 from list_prices
+      where supplier_article_id in (select id from supplier_articles where supplier_id = $1)
+      limit 1 for update`,
+    [going],
+  )
   onTestFinished(async () => {
     await client.query('rollback')
     client.release()
   })
 
-  return { client, first: rows[0]?.article_id as string, leave: () => client.query('commit') }
+  return { client, leave: () => client.query('commit') }
 }
 
 function removing(supplier: string) {
@@ -380,13 +385,24 @@ describe('deleting a supplier (#1443)', () => {
   it('lets everybody else go on saving while a catalogue goes', async () => {
     await listening()
 
-    const { client, leave } = await atTheLastLink()
+    const { client, leave } = await atAnImportedPrice()
     const deletion = removing(going)
 
     await waitingFor(admin, client, deletion)
-    await post('/suppliers', { name: 'Kommt dazu' })
+
+    // A change of its own that takes the counter of the sync and the chain of the log.
+    const saved = post('/suppliers', { name: 'Kommt dazu' }).then(() => 'saved')
+    const first = await Promise.race([
+      saved,
+      new Promise<string>((resolve) => {
+        setTimeout(resolve, 3000, 'still waiting')
+      }),
+    ])
+
     await leave()
-    await deletion
+    await Promise.all([deletion, saved])
+
+    expect(first).toBe('saved')
 
     expect(await linkOf(articles[0] as string, going)).toBeUndefined()
   })
@@ -422,7 +438,7 @@ describe('deleting a supplier (#1443)', () => {
   it('deletes an article of the catalogue at the same time', async () => {
     await listening()
 
-    const { client, first, leave } = await atTheLastLink()
+    const { client, leave } = await atAnImportedPrice()
     const deletion = removing(going)
 
     await waitingFor(admin, client, deletion)
@@ -430,9 +446,9 @@ describe('deleting a supplier (#1443)', () => {
     const { rows } = await admin.query<{ pid: number }>(
       'select pid from pg_stat_activity where cardinality(pg_blocking_pids(pid)) > 0',
     )
-    // Held up by the first link, which the deletion of the supplier has locked.
+    // Held up by its link, which the deletion of the supplier has locked.
     const article = http()
-      .delete(`/articles/${first}`)
+      .delete(`/articles/${String(articles[0])}`)
       .set('x-test-identity', office)
       .expect(200)
       .then(() => undefined)
@@ -440,6 +456,14 @@ describe('deleting a supplier (#1443)', () => {
     await waitingForProcess(admin, rows[0]?.pid ?? 0, article)
     await leave()
     await Promise.all([deletion, article])
+
+    const { rows: gone } = await admin.query(
+      'select id from articles where id = $1 and deleted_at is not null',
+      [articles[0]],
+    )
+
+    expect(gone).toHaveLength(1)
+    expect(await linkOf(articles[0] as string, going)).toBeUndefined()
   })
 
   it('finds a second supplier that came after the catalogue was gone (#1446)', async () => {
