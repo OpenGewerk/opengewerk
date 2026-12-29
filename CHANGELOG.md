@@ -535,6 +535,9 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   die neueste. Der Test wäre rot geworden, obwohl nichts fehlt.
 - Ein Test zu abgelehnten Änderungen wartet, bis der Knopf zum Verwerfen wieder frei ist (#1436). Warum: Er klickte
   manchmal zu früh, und die CI wurde rot, obwohl nichts kaputt war.
+- Die Tests der Oberfläche warten bis zu vier Sekunden auf das, was sie erwarten, statt nur eine (#1451). Warum: Auf
+  einer ausgelasteten Maschine der CI reichte die eine Sekunde nicht immer, und ein Test wurde rot, obwohl nichts kaputt
+  war.
 - Wer den Betrieb nicht als erste Tätigkeitsstätte hat, bekommt auch für einen Tag nur im Betrieb die Pauschale für
   Verpflegung genannt, wenn er länger als acht Stunden dauert (#1360). Solche Tage fehlten in der Lohnvorbereitung,
   obwohl 14 € steuerfrei möglich sind (§ 9 Abs. 4a EStG). Dasselbe gilt für einen Tag nur mit Fahrten, bei allen. Eine

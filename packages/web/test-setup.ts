@@ -1,4 +1,4 @@
-import { cleanup } from '@testing-library/react'
+import { cleanup, configure } from '@testing-library/react'
 import { afterEach } from 'vitest'
 
 // Testing Library only tears the document down by itself when vitest runs with
@@ -6,6 +6,13 @@ import { afterEach } from 'vitest'
 // in a file lands next to the first, and a query finds two buttons where the
 // test meant one. The failure reads like a bug in the component.
 afterEach(cleanup)
+
+// Testing Library gives up after a second. A busy machine of the CI may need
+// longer for what a test waits for, and the test turned red with nothing broken
+// (#1451). One that passes gets no slower: it waits only until its condition
+// holds. Below the five seconds a whole test has, so that what is missing is
+// what the failure says.
+configure({ asyncUtilTimeout: 4_000 })
 
 // A request no test answers goes nowhere (#440). The tests stub `fetch` with
 // `vi.stubGlobal`, and `vi.unstubAllGlobals()` hands back what was there
