@@ -6,7 +6,7 @@ import {
   type TenantId,
   type TenantIdentity,
 } from '@opengewerk/platform-domain'
-import { and, count, eq, inArray, isNull, like, max, ne, type SQL, sql } from 'drizzle-orm'
+import { and, count, eq, inArray, isNull, max, ne, type SQL, sql } from 'drizzle-orm'
 
 import type { Actor, Database, TenantTransaction } from '../database/database.js'
 import { holdToTimeLeft } from '../database/time-left.js'
@@ -20,7 +20,6 @@ import {
   authSessions,
   authTwoFactors,
   authUsers,
-  authVerifications,
   instanceOperators,
   invitations,
   memberPasskeys,
@@ -34,6 +33,7 @@ import type { InvitationMail, InvitationMailing } from './invitation-mailing.js'
 import { holdAccount } from './hold-account.js'
 import { beforeItsEnd, hasEnded, refuseWithoutLastDay, stillWorks } from './last-day.js'
 import type { AddressMail } from './notices.js'
+import { tenantsIn } from './passkeys.js'
 import { holdRoles, leadsItsTenant, rolesOfTenant } from './roles.js'
 import { removeSecondFactor, type ResetAccount } from './second-factor.js'
 import {
@@ -46,7 +46,7 @@ import {
 } from './closings.js'
 import { revokeCredentials } from './credentials.js'
 import { endPastLastDayOrLeaveIt } from './session-sweep.js'
-import { longEnough, waitAtMost } from './wait-at-most.js'
+import { longEnough, sayBusy, waitAtMost } from './wait-at-most.js'
 
 /**
  * Who works in one tenant, and everything whoever leads it can do about it.
@@ -563,9 +563,6 @@ export interface CorrectedAccount {
 /** The key that keeps an address to one account, as the schema names it. */
 export const oneAccountPerAddress = 'auth_users_email_unique'
 
-/** How better-auth names a link to a new password that is still open. */
-export const openPasswordResets = 'reset-password:%'
-
 /**
  * Corrects the name or the address of somebody's account: the name that was
  * misspelt when they were invited, the address that has changed.
@@ -580,10 +577,8 @@ export const openPasswordResets = 'reset-password:%'
  * account is corrected by the person and by nobody else.
  *
  * What was changed into what goes into the log of this tenant, through
- * `account_corrections`. The account is written first and the record second,
- * each where it is in reach, and a record that cannot be written takes the
- * change back: a change the log does not show is the one thing the log is
- * there to prevent.
+ * `account_corrections`, in one transaction with the name (`writeName`): a
+ * change the log does not show is the one thing the log is there to prevent.
  *
  * A link to a new password that is still open ends with a change of the
  * address, since it was sent to the old one. The sessions of the person stay;
@@ -592,7 +587,7 @@ export const openPasswordResets = 'reset-password:%'
 export async function correctAccount(
   access: Pick<AccessRules, 'sentences'>,
   database: Database,
-  identity: TenantIdentity,
+  identity: TenantIdentity & Pick<Actor, 'reason'>,
   userId: string,
   wanted: { readonly name?: string; readonly email?: string },
   mail: AddressMail | null,
@@ -648,36 +643,20 @@ export async function correctAccount(
       )
     : null
 
-  if (!nameChanged) {
-    return { ...after, pending }
-  }
-
-  await writeAccount(database, identity.userId, userId, after, false)
-
-  try {
-    await database.forTenant(identity, (tx) =>
-      tx.insert(accountCorrections).values({
-        tenantId: identity.tenantId,
+  const now = nameChanged
+    ? await writeName(database, {
         userId,
-        nameBefore: before.name,
-        nameAfter: after.name,
-        emailBefore: null,
-        emailAfter: null,
-      }),
-    )
-  } catch (error) {
-    await writeAccount(
-      database,
-      identity.userId,
-      userId,
-      { name: before.name, email: before.email },
-      false,
-    )
+        actor: identity.userId,
+        reason: identity.reason ?? '',
+        name: after.name,
+        tenants: [identity.tenantId],
+        addressMailed: pending !== null,
+      })
+    : after
 
-    throw error
-  }
-
-  return { ...after, pending }
+  return pending === null
+    ? { ...now, pending }
+    : standingOf(database, identity.userId, userId, { ...now, pending })
 }
 
 /**
@@ -792,31 +771,127 @@ export async function resetSecondFactorOf(
   })
 }
 
-/** Writes the name and the address of an account, outside any tenant, where accounts are. */
-export async function writeAccount(
+/**
+ * How an account stands once an answer goes out that waited for a mail: name,
+ * address and what still waits for its link, read at one moment. A link
+ * opened meanwhile has set the address, and nothing waits any more.
+ */
+export async function standingOf(
   database: Database,
   asUser: string,
   userId: string,
-  account: CorrectedAccount,
-  endsOpenResets: boolean,
-): Promise<void> {
-  await database.forInstance(async (tx) => {
-    await tx
-      .update(authUsers)
-      .set({ name: account.name, email: account.email, updatedAt: new Date() })
-      .where(eq(authUsers.id, userId))
+  before: CorrectedAccount & { readonly pending: PendingAddress | null },
+): Promise<CorrectedAccount & { readonly pending: PendingAddress | null }> {
+  const now = (await accountsOf(database, [userId], asUser)).get(userId)
 
-    if (endsOpenResets) {
-      await tx
-        .delete(authVerifications)
-        .where(
-          and(
-            eq(authVerifications.value, userId),
-            like(authVerifications.identifier, openPasswordResets),
-          ),
-        )
-    }
-  }, asUser)
+  if (!now) {
+    return before
+  }
+
+  return {
+    name: now.name,
+    email: now.email,
+    pending:
+      now.pendingEmail !== null && now.pendingUntil !== null
+        ? { email: now.pendingEmail, expiresAt: new Date(now.pendingUntil).toISOString() }
+        : null,
+  }
+}
+
+/**
+ * Writes the name of an account and what it was into the log of these tenants,
+ * or of every one the account works in, and answers how the account stands.
+ *
+ * One transaction: a name the log cannot hold is not written, and whoever
+ * writes one at the same moment comes after, with nothing taken back over it.
+ * Never the address with it: the link in the mail sets that one
+ * (`confirmAddress`), and one confirmed since the account was read would go
+ * back to the old one (#1447).
+ */
+export async function writeName(
+  database: Database,
+  {
+    userId,
+    actor,
+    reason,
+    name,
+    tenants,
+    addressMailed,
+  }: {
+    readonly userId: string
+    readonly actor: string
+    readonly reason: string
+    readonly name: string
+    /** Left out by the account itself: nobody else sees from outside where it works. */
+    readonly tenants?: readonly TenantId[]
+    /**
+     * Whether a mail went to a new address before it. Said where the name could
+     * not be written, and only that: its link may have been opened since.
+     */
+    readonly addressMailed: boolean
+  },
+): Promise<CorrectedAccount> {
+  if (tenants === undefined && actor !== userId) {
+    // It would see none of them, and write a name no log knows of.
+    throw new Error('Whoever is not the account itself has to name the tenants.')
+  }
+
+  // For the account and all the logs together: whoever is behind another
+  // change of the name does not wait for the same log a second time.
+  const until = longEnough()
+
+  return database
+    .forInstanceAndTenant(
+      reason,
+      async ({ tx, enter }) => {
+        await holdToTimeLeft(tx, until)
+
+        const [before] = await tx
+          .select({ name: authUsers.name, email: authUsers.email })
+          .from(authUsers)
+          .where(eq(authUsers.id, userId))
+          .for('no key update')
+
+        if (!before) {
+          // The account went since it was read.
+          throw new NotFoundException()
+        }
+
+        if (before.name === name) {
+          // Somebody else wrote it since, and it stands in the log as theirs.
+          return before
+        }
+
+        await tx
+          .update(authUsers)
+          .set({ name, updatedAt: new Date() })
+          .where(eq(authUsers.id, userId))
+
+        // By their key, since each holds the lock of its log until the end.
+        const told = [...(tenants ?? (await tenantsIn(tx, userId)))].sort()
+
+        for (const tenantId of told) {
+          await enter(tenantId, actor)
+          await holdToTimeLeft(tx, until)
+          await tx.insert(accountCorrections).values({
+            tenantId,
+            userId,
+            nameBefore: before.name,
+            nameAfter: name,
+            emailBefore: null,
+            emailAfter: null,
+          })
+        }
+
+        return { name, email: before.email }
+      },
+      actor,
+    )
+    .catch((error: unknown) =>
+      addressMailed
+        ? sayBusy(error, 'Die Mail an die neue Adresse ist verschickt, der Name ist noch der alte')
+        : sayBusy(error),
+    )
 }
 
 /**

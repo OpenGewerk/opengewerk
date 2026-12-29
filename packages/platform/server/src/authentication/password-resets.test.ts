@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { newId } from '../database/identifier.js'
 import { authenticationPath } from './authentication.js'
 import type { ResetRequester } from './notices.js'
+import { hashToken } from './invitation.js'
 import { waitingAfterReset } from './password-resets.js'
 import {
   type ProbeFoundation,
@@ -11,6 +12,8 @@ import {
   type ProbeInstance,
   probeInstance,
   probeOrigin as origin,
+  waitingForALock,
+  whileHeld,
 } from './probe-application.js'
 import { addStaffMember, replacePassword } from './staff.js'
 
@@ -299,5 +302,195 @@ describe('a second factor after a new password', () => {
     const cookies = await instance.signIn('wim@nord.example.de', second)
 
     await post('/two-factor/enable', cookies).send({ password: second, method: 'totp' }).expect(200)
+  })
+})
+
+describe('an open link to a new password (#1415)', () => {
+  /** Asks for a link, and answers its value and the names better-auth keeps it by. */
+  async function askedFor(email: string) {
+    const userId = await person(email)
+
+    await http()
+      .post(`${authenticationPath}/request-password-reset`)
+      .set('origin', origin)
+      .send({ email })
+      .expect(200)
+    await vi.waitFor(() => {
+      expect(links.at(-1)?.requester.email).toBe(email)
+    })
+
+    const { rows } = await admin.query<{ row: string; identifier: string }>(
+      'select v::text as row, identifier from auth_verifications v where value = $1',
+      [userId],
+    )
+
+    return { userId, token: links.at(-1)?.token ?? '', rows }
+  }
+
+  function reset(token: string, newPassword = second) {
+    return http()
+      .post(`${authenticationPath}/reset-password`)
+      .set('origin', origin)
+      .send({ token, newPassword })
+  }
+
+  it.each([
+    ['of today', 'paula@nord.example.de', false],
+    ['from before the hash', 'paul@nord.example.de', true],
+  ])(
+    '%s works for one of two at the same moment, whose password counts',
+    async (_, email, before) => {
+      const { userId, token } = await askedFor(email)
+
+      if (before) {
+        await admin.query('update auth_verifications set identifier = $1 where value = $2', [
+          `reset-password:${token}`,
+          userId,
+        ])
+      }
+
+      // Through two servers on one database: better-auth lets one after the
+      // other within a server. Both hold the link and are about to take it.
+      const beside = await probeInstance(foundation.kit.applicationDatabaseUrl(), {
+        secret: 'r'.repeat(64),
+      })
+      const chosen = ['eins', 'zwei'].map((each) => `ein-langes-passwort-${each}`)
+      let answers: { status: number }[] = []
+
+      try {
+        await whileHeld(admin, 'delete', 'auth_verifications', async (release) => {
+          const sent = Promise.all(
+            [instance, beside].map((each, index) =>
+              each
+                .http()
+                .post(`${authenticationPath}/reset-password`)
+                .set('origin', origin)
+                .send({ token, newPassword: chosen[index] }),
+            ),
+          )
+
+          await waitingForALock(admin, 2)
+          await release()
+          answers = await sent
+        })
+      } finally {
+        await beside.close()
+      }
+
+      const signedIn = await Promise.all(
+        chosen.map((each) =>
+          http()
+            .post(`${authenticationPath}/sign-in/email`)
+            .set('origin', origin)
+            .send({ email, password: each }),
+        ),
+      )
+
+      expect(answers.map(({ status }) => status).toSorted()).toEqual([200, 400])
+      expect(signedIn.map(({ status }) => status === 200)).toEqual(
+        answers.map(({ status }) => status === 200),
+      )
+    },
+  )
+
+  it('is kept by its hash, as an invitation is, and works once', async () => {
+    const { token, rows } = await askedFor('lena@nord.example.de')
+
+    expect(token).not.toBe('')
+    expect(rows).toHaveLength(1)
+
+    for (const { row, identifier } of rows) {
+      expect(row).not.toContain(token)
+      expect(identifier).toBe(`reset-password-hash:${hashToken(token)}`)
+
+      // What follows a colon, and the whole of it.
+      for (const found of [identifier, ...identifier.split(':')]) {
+        expect((await reset(found).expect(400)).body).toMatchObject({ code: 'INVALID_TOKEN' })
+      }
+    }
+
+    // The link itself works, and once.
+    await reset(token).expect(200)
+    await reset(token).expect(400)
+  })
+
+  it('goes nowhere once the account has another address than the one it was asked for', async () => {
+    const email = 'moira@nord.example.de'
+    const moved = 'moira.neu@nord.example.de'
+    const userId = await person(email)
+    const open = async () => {
+      const { rows } = await admin.query<{ id: string }>(
+        `select id from auth_verifications where value = $1 and identifier like 'reset-password%'`,
+        [userId],
+      )
+
+      return rows.length
+    }
+
+    // Something else kept for the account, which is none of the link's business.
+    await admin.query(
+      `insert into auth_verifications (id, identifier, value, expires_at)
+       values ('beside-the-link', 'beside-the-link', $1, now() + interval '1 hour')`,
+      [userId],
+    )
+
+    // The new address, as `confirmAddress` sets it: written, not committed.
+    const confirming = await admin.connect()
+
+    try {
+      await confirming.query('begin')
+      await confirming.query('update auth_users set email = $1 where id = $2', [moved, userId])
+      await http()
+        .post(`${authenticationPath}/request-password-reset`)
+        .set('origin', origin)
+        .send({ email })
+        .expect(200)
+      expect(await open()).toBe(1)
+      await confirming.query('commit')
+    } finally {
+      confirming.release(true)
+    }
+
+    await vi.waitFor(async () => {
+      expect(await open()).toBe(0)
+    })
+
+    const { rowCount } = await admin.query(
+      `select 1 from auth_verifications where id = 'beside-the-link'`,
+    )
+
+    expect(rowCount).toBe(1)
+
+    // The new address gets its link, and by then the old one had its chance.
+    await resetThroughTheLink(moved)
+    expect(links.map(({ requester }) => requester.email)).not.toContain(email)
+  })
+
+  it('works for its hour and not after', async () => {
+    const { userId, token } = await askedFor('petra@nord.example.de')
+    const { rowCount } = await admin.query(
+      `update auth_verifications set expires_at = expires_at - interval '1 hour'
+        where value = $1 and expires_at between now() + interval '59 minutes' and now() + interval '1 hour'`,
+      [userId],
+    )
+
+    expect(rowCount).toBe(1)
+    await reset(token).expect(400)
+  })
+
+  it('from before the hash goes on working for the hour it has', async () => {
+    const userId = await person('olaf@nord.example.de')
+
+    await admin.query(
+      `insert into auth_verifications (id, identifier, value, expires_at)
+       values ('from-before', 'reset-password:from-before', $1, now() + interval '1 hour'),
+              ('run-out', 'reset-password:run-out', $1, now() - interval '1 minute')`,
+      [userId],
+    )
+
+    // The one that ran out first: the other takes every link of the account.
+    await reset('run-out').expect(400)
+    await reset('from-before').expect(200)
+    await reset('from-before').expect(400)
   })
 })

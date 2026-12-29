@@ -3,11 +3,10 @@ import { eq } from 'drizzle-orm'
 
 import type { SignedInUser } from '../api/identity.js'
 import type { Database } from '../database/database.js'
-import { accountCorrections, authUsers } from '../schema.js'
+import { authUsers } from '../schema.js'
 import { type PendingAddress, requestAddress } from './address-confirmation.js'
-import { type CorrectedAccount, normalise, writeAccount } from './administration.js'
+import { type CorrectedAccount, normalise, standingOf, writeName } from './administration.js'
 import type { AddressMail } from './notices.js'
-import { tenantsOf } from './passkeys.js'
 import { claimReconfirmation } from './reconfirmation.js'
 
 /**
@@ -27,10 +26,8 @@ import { claimReconfirmation } from './reconfirmation.js'
  * so a refused change needs the password again, which is the side to err on.
  *
  * What was changed into what goes into the log of every tenant the account
- * works in, through `account_corrections`, written as the person: one
- * transaction per tenant, as for a passkey. A record that cannot be written
- * takes the change of the account back; one already written in another
- * tenant stays and says too much rather than too little.
+ * works in, through `account_corrections`, written as the person, in one
+ * transaction with the name: where one of them cannot be written, nothing is.
  *
  * A new address does not hold yet (N28 of the security audit,
  * opengewerk#754): it waits for the link in a mail to it, and the link sets
@@ -106,30 +103,17 @@ export async function changeOwnAccount(
       )
     : null
 
-  if (!nameChanged) {
-    return { ...after, pending }
-  }
+  const now = nameChanged
+    ? await writeName(database, {
+        userId: user.userId,
+        actor: user.userId,
+        reason: 'account.own',
+        name: after.name,
+        addressMailed: pending !== null,
+      })
+    : after
 
-  await writeAccount(database, user.userId, user.userId, after, false)
-
-  try {
-    for (const tenantId of await tenantsOf(database, user.userId)) {
-      await database.forTenant({ tenantId, userId: user.userId, reason: 'account.own' }, (tx) =>
-        tx.insert(accountCorrections).values({
-          tenantId,
-          userId: user.userId,
-          nameBefore: before.name,
-          nameAfter: after.name,
-          emailBefore: null,
-          emailAfter: null,
-        }),
-      )
-    }
-  } catch (error) {
-    await writeAccount(database, user.userId, user.userId, before, false)
-
-    throw error
-  }
-
-  return { ...after, pending }
+  return pending === null
+    ? { ...now, pending }
+    : standingOf(database, user.userId, user.userId, { ...now, pending })
 }

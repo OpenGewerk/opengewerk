@@ -10,9 +10,13 @@ import type { MailContext } from '../mail/context.js'
 import { type FakeSmtpServer, fakeSmtpServer } from '../mail/test-smtp.js'
 import { smtpTransport } from '../mail/transport.js'
 import { SecretKey } from '../secrets/key.js'
-import { addressNeedsMail, addressUnconfirmed } from './address-confirmation.js'
+import { addressNeedsMail, addressUnconfirmed, confirmAddress } from './address-confirmation.js'
 import { sweepExpiredAddresses } from './address-sweep.js'
+import { correctAccount } from './administration.js'
+import type { AddressMail } from './notices.js'
+import { changeOwnAccount } from './own-account.js'
 import {
+  probeAccess,
   type ProbeFoundation,
   probeFoundation,
   type ProbeInstance,
@@ -20,6 +24,8 @@ import {
   probeOrigin as origin,
   type ProbeVisitors,
   probeVisitors,
+  waitingForALock,
+  whileHeld,
 } from './probe-application.js'
 import { addStaffMember } from './staff.js'
 
@@ -268,11 +274,15 @@ describe('a new address of one’s own', () => {
 
     expect(offer.body).toEqual({ state: 'open', name: bea.name, email: 'bea.neu@nord.example.de' })
 
-    // A link to a new password that went to the old address.
+    // Two links to a new password that went to the old address, one of them
+    // kept as before #1415. And the same two of somebody else.
     await admin.query(
       `insert into auth_verifications (id, identifier, value, expires_at)
-       values ('reset-bea', 'reset-password:bea', $1, now() + interval '1 hour')`,
-      [idOf(bea)],
+       values ('reset-bea', 'reset-password-hash:bea', $1, now() + interval '1 hour'),
+              ('reset-bea-plain', 'reset-password:bea', $1, now() + interval '1 hour'),
+              ('reset-nina', 'reset-password-hash:nina', $2, now() + interval '1 hour'),
+              ('reset-nina-plain', 'reset-password:nina', $2, now() + interval '1 hour')`,
+      [idOf(bea), idOf(nina)],
     )
 
     const confirmed = await instance
@@ -283,8 +293,10 @@ describe('a new address of one’s own', () => {
 
     expect(confirmed.body).toEqual({ email: 'bea.neu@nord.example.de', changed: true })
     expect(
-      (await admin.query(`select 1 from auth_verifications where id = 'reset-bea'`)).rowCount,
-    ).toBe(0)
+      (await admin.query(`select id from auth_verifications where id like 'reset-%' order by id`))
+        .rows,
+    ).toEqual([{ id: 'reset-nina' }, { id: 'reset-nina-plain' }])
+    await admin.query(`delete from auth_verifications where id like 'reset-nina%'`)
     expect(await accountOf(idOf(bea))).toEqual({ email: 'bea.neu@nord.example.de', verified: true })
 
     for (const tenantId of [north, south.id]) {
@@ -352,6 +364,145 @@ describe('a new address of one’s own', () => {
     expect(message(refused)).toBe('Diese E-Mail-Adresse gehört schon zu einem anderen Konto.')
     expect(smtp.received.length).toBe(before)
   })
+
+  it.each(['one’s own', 'corrected'])(
+    'comes back with the address that holds by then: %s',
+    async (whose) => {
+      const wanted = { email: 'nina.wunsch@nord.example.de' }
+      const moved = 'nina.bestaetigt@nord.example.de'
+      const cookies = await visitors.signIn(nina.email)
+      const asLea = await visitors.workIn(lea.email, north)
+
+      await visitors.reconfirm(nina.email, cookies)
+
+      try {
+        await whileHeld(admin, 'insert', 'auth_address_confirmations', async (release) => {
+          const asking = (
+            whose === 'corrected'
+              ? patch(`/staff/${idOf(nina)}/account`, asLea, wanted)
+              : patch('/auth/account', cookies, wanted)
+          ).then((answer) => answer)
+
+          await waitingForALock(admin, 1)
+          // Another address, whose link was opened a moment before.
+          await admin.query('update auth_users set email = $1 where id = $2', [moved, idOf(nina)])
+          await release()
+
+          expect((await asking).body).toMatchObject({ email: moved, pending: wanted })
+        })
+      } finally {
+        await admin.query('update auth_users set email = $1 where id = $2', [
+          nina.email,
+          idOf(nina),
+        ])
+        await admin.query('delete from auth_address_confirmations where user_id = $1', [idOf(nina)])
+      }
+    },
+  )
+
+  it.each([
+    { whose: 'one’s own', name: undefined },
+    { whose: 'one’s own', name: 'Olga Neu' },
+    { whose: 'corrected', name: undefined },
+    { whose: 'corrected', name: 'Olga Neu' },
+  ])(
+    'waits no more in the answer once its link was opened: $whose, name $name',
+    async ({ whose, name }) => {
+      const person = { name: 'Olga Offen', email: `olga-${newId()}@nord.example.de` }
+      const email = `neu-${person.email}`
+      const { userId } = await addStaffMember(instance.authentication, instance.database, {
+        ...person,
+        password,
+        tenantId: north,
+        roles: ['member'],
+      })
+      // Whoever gets this mail opens the link before the answer is out.
+      const mail: AddressMail = {
+        ready: () => Promise.resolve(true),
+        confirmation: async (_to, { token }) => {
+          await confirmAddress(database, null, token)
+        },
+        changed: () => Promise.resolve(),
+      }
+      const wanted = { email, ...(name === undefined ? {} : { name }) }
+      let answer: unknown
+
+      if (whose === 'corrected') {
+        answer = await correctAccount(
+          probeAccess,
+          database,
+          { tenantId: north, userId: idOf(lea) },
+          userId,
+          wanted,
+          mail,
+        )
+      } else {
+        await visitors.reconfirm(person.email, await visitors.signIn(person.email))
+
+        const { rows } = await admin.query<{ id: string }>(
+          'select id from auth_sessions where user_id = $1',
+          [userId],
+        )
+
+        answer = await changeOwnAccount(
+          database,
+          { userId, sessionId: rows[0]?.id ?? '' },
+          wanted,
+          mail,
+        )
+      }
+
+      expect(answer).toEqual({ name: name ?? person.name, email, pending: null })
+    },
+  )
+
+  it('waits although the name that came with it could not be written, and the answer says both', async () => {
+    const own = await visitors.signIn(bea.email.replace('bea@', 'bea.neu@'))
+    const asLea = await visitors.workIn(lea.email, north)
+
+    await visitors.reconfirm('bea.neu@nord.example.de', own)
+
+    // A log that is busy for longer than an answer waits.
+    await whileHeld(admin, 'insert', 'account_corrections', async () => {
+      const since = Date.now()
+      const answers = await Promise.all([
+        patch('/auth/account', own, { name: 'Bea Wartet', email: 'bea.dritte@nord.example.de' }),
+        patch(`/staff/${idOf(nina)}/account`, asLea, {
+          name: 'Nina Wartet',
+          email: 'nina.neu@nord.example.de',
+        }),
+      ])
+
+      // Five seconds are promised, and the rest is the way there and back.
+      expect(Date.now() - since).toBeLessThan(8_000)
+
+      // What the answer says of the mails is so.
+      for (const address of ['bea.dritte@nord.example.de', 'nina.neu@nord.example.de']) {
+        expect(lastMailTo(address)).toEqual({
+          subject: 'Neue Adresse zum Klick',
+          token: expect.any(String) as string,
+        })
+      }
+
+      for (const answer of answers) {
+        expect(answer.status).toBe(503)
+        expect(message(answer)).toContain(
+          'Die Mail an die neue Adresse ist verschickt, der Name ist noch der alte',
+        )
+      }
+    })
+
+    const { rows } = await admin.query<{ name: string; email: string }>(
+      `select u.name, a.email from auth_address_confirmations a
+         join auth_users u on u.id = a.user_id order by a.email`,
+    )
+
+    expect(rows).toEqual([
+      { name: bea.name, email: 'bea.dritte@nord.example.de' },
+      { name: nina.name, email: 'nina.neu@nord.example.de' },
+    ])
+    await admin.query('delete from auth_address_confirmations')
+  }, 15_000)
 })
 
 describe('an address corrected by whoever leads a tenant', () => {
