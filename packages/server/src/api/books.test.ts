@@ -219,6 +219,17 @@ describe('the tax adviser', () => {
     await call('get', '/payments/open-items', 200, adviser)
   })
 
+  // Their page asks every few seconds: written down, that would bury what they were shown (#1460).
+  it('hears that something changed without a line in the log, and is shown nothing by it', async () => {
+    const lines = async () => (await log()).filter((entry) => entry.path.startsWith('/sync'))
+    const before = await lines()
+
+    expect(await call('get', '/sync/mark', 200, adviser)).toEqual({
+      mark: expect.stringMatching(/^\d+\.\d+$/) as string,
+    })
+    expect(await lines()).toEqual(before)
+  })
+
   it('asks about an invoice, and the office answers at it', async () => {
     const { id } = await call('post', '/inquiries', 201, adviser, {
       subject: 'document',

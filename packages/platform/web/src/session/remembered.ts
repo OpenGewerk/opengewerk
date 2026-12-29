@@ -1,7 +1,8 @@
 import { isSignInMethod, type TenantId } from '@opengewerk/platform-domain'
 
-import { RequestRefused } from '../sync/transport.js'
 import type { Account, TenantChoice } from './session.js'
+
+export { unreachable } from '../sync/transport.js'
 
 /**
  * Who was last signed in on this device, and in which tenant.
@@ -280,19 +281,4 @@ export function forgetSignIn(): void {
   } catch {
     // Nothing kept, nothing to forget.
   }
-}
-
-/**
- * Whether a failed question to the server means "nobody answered" rather than
- * an answer. A lost connection throws before any status exists; a proxy in
- * front of a server that is down answers 502, 503 or 504. Anything else is
- * the server speaking, and a device must not open on a guess when it could
- * have been told.
- */
-export function unreachable(error: unknown): boolean {
-  if (error instanceof RequestRefused) {
-    return error.status === 502 || error.status === 503 || error.status === 504
-  }
-
-  return error instanceof TypeError
 }

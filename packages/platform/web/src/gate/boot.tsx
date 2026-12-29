@@ -9,7 +9,7 @@ import { Button } from '../components/button.js'
 import type { Entry } from '../components/surface.js'
 import { deviceIdentity } from '../session/device.js'
 import { passkeys } from '../session/passkeys.js'
-import { accountQuery, legalTextsQuery } from '../session/queries.js'
+import { accountQuery, legalTextsQuery, useExchanges } from '../session/queries.js'
 import { unreachable } from '../session/remembered.js'
 import {
   addressToken,
@@ -40,6 +40,20 @@ import { SecondFactorScreen, SignInScreen, TenantScreen } from './sign-in.js'
 const registersAgainAfter = 10_000
 
 type Step = 'second-factor' | 'asking' | 'working'
+
+/**
+ * Has what others change reach the page while it stands open
+ * (`followChanges`). A part of its own behind the gate, since it asks what the
+ * person may do, and nobody is asked that before they are signed in.
+ */
+function FollowsChanges({ client }: { readonly client: SyncClient }) {
+  const queries = useQueryClient()
+  const exchanges = useExchanges()
+
+  useEffect(() => followChanges(client, queries, { exchanges }), [client, queries, exchanges])
+
+  return null
+}
 
 /**
  * Everything between opening the application and being able to work.
@@ -280,10 +294,9 @@ function BootSteps({ entry, children }: { readonly entry: Entry; readonly childr
     }
   }, [tenantId, userId, deviceId, signedOut, round, entry, startSync])
 
-  // What others change reaches this page while it stands open, and none of
-  // that keeps the session alive (opengewerk#1460).
+  // Watched from the start, so that what the page asks by itself later does
+  // not keep the session alive (opengewerk#1460).
   useEffect(() => watchAttendance(), [])
-  useEffect(() => (client ? followChanges(client, queries) : undefined), [client, queries])
 
   // The device of the session as the server names it, and not known without
   // a network. On the site it has to be this one: the sync sends under this
@@ -463,7 +476,12 @@ function BootSteps({ entry, children }: { readonly entry: Entry; readonly childr
     return <GateWaiting>Die Daten dieses Geräts werden geöffnet.</GateWaiting>
   }
 
-  return <SyncProvider client={client}>{children}</SyncProvider>
+  return (
+    <SyncProvider client={client}>
+      <FollowsChanges client={client} />
+      {children}
+    </SyncProvider>
+  )
 }
 
 function ChooseTenant({

@@ -259,6 +259,23 @@ describe('the mail server of a tenant, for whoever may see it', () => {
     ).toBe(true)
   })
 
+  it('keeps what is typed while somebody else sets another field, and shows theirs (opengewerk#1460)', async () => {
+    serverSays('GET', '/settings/mail/server', { server: kept })
+    render(inQueries(<MailServerSection mayWrite words={words} />))
+
+    const user = userEvent.setup()
+    const password = () => within(document.body).getByLabelText<HTMLInputElement>(/^Passwort/)
+
+    await theForm()
+    await user.type(password(), 'geheim')
+    serverSays('GET', '/settings/mail/server', { server: { ...kept, port: 2525 } })
+    act(() => {
+      window.dispatchEvent(new Event('visibilitychange'))
+    })
+    expect(await screen.findByDisplayValue('2525')).toBeTruthy()
+    expect(password().value).toBe('geheim')
+  })
+
   it('does not leave the word of a check beside a server somebody else has set since', async () => {
     serverSays('GET', '/settings/mail/server', { server: kept })
     serverSays('POST', '/settings/mail/server/check', {

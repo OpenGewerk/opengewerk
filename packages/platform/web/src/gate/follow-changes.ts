@@ -1,15 +1,28 @@
 import type { Query, QueryClient } from '@tanstack/react-query'
 
+import { accountQuery } from '../session/queries.js'
+import { isAttended } from '../sync/attended.js'
 import type { SyncClient } from '../sync/client.js'
 import { isOtherAccount, isRefusedForGood, isUnauthenticated } from '../sync/transport.js'
 
 /** How long a page in view waits before it asks again whether something changed, in milliseconds. */
 export const asksAgainAfter = 10_000
 
+/** How long a line may stay silent before the page takes it for dead. The server speaks far more often. */
+export const silentFor = 60_000
+
+/** How long a page rests after a change it heard of, so that a long import does not keep it busy. */
+export const restsFor = 3_000
+
+/** The longest a page waits before it tries a line that did not stand once more. */
+const triesLineWithin = 5 * 60_000
+
 /**
  * Whether what a query read may be read anew under whoever looks at it. Not a
  * form that holds what it read, which does not read anew when the window comes
- * back either, and not a text that is read once and kept.
+ * back either, and not a text that is read once and kept. Nor who is signed
+ * in: the server counts how often an address asks that, whatever the page
+ * wants it for, and the exchange notices a session that has ended.
  */
 function mayFollow(query: Query): boolean {
   const asked =
@@ -17,9 +30,37 @@ function mayFollow(query: Query): boolean {
       ? query.observers.map((observer) => observer.options)
       : [query.options as { refetchOnWindowFocus?: unknown; staleTime?: unknown }]
 
-  return asked.every(
-    (options) => options.refetchOnWindowFocus !== false && options.staleTime !== Infinity,
+  return (
+    query.queryKey[0] !== accountQuery.queryKey[0] &&
+    asked.every(
+      (options) => options.refetchOnWindowFocus !== false && options.staleTime !== Infinity,
+    )
   )
+}
+
+/** Whether the last reading of a query failed in a way another one may not. */
+function failed(query: Query): boolean {
+  return query.state.status === 'error' && !isRefusedForGood(query.state.error)
+}
+
+/** Waits, and no longer than the page is in view. */
+function pause(milliseconds: number, view: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    if (view.aborted) {
+      resolve()
+
+      return
+    }
+
+    const over = () => {
+      clearTimeout(timer)
+      view.removeEventListener('abort', over)
+      resolve()
+    }
+    const timer = setTimeout(over, milliseconds)
+
+    view.addEventListener('abort', over)
+  })
 }
 
 /**
@@ -27,31 +68,116 @@ function mayFollow(query: Query): boolean {
  *
  * An exchange ran at the start, after a change made here and when the network
  * came back, and nothing asked for one while a page simply stood open: the
- * photos of a phone reached the desk when somebody loaded the page again. Now a
- * page in view asks every few seconds how far the tenant has got, which costs
- * the server two rows, and only another answer than the last starts an
- * exchange and has the lists that come straight from the server read anew. A
- * page nobody sees asks nothing, and catches up when it comes back into view.
+ * photos of a phone reached the desk when somebody loaded the page again.
  *
- * Asking and not being told: a held connection would need every proxy in front
- * of an instance to leave it open. Returns the way to stop.
+ * Now a page in view holds a line to the server, which says at once how far
+ * the tenant has got (`SyncClient.listen`). Where none stands, because a proxy
+ * in front of the instance does not let it through or the server is starting
+ * again, the page asks for the same every few seconds (`SyncClient.mark`), and
+ * tries the line once more after a while. Only another answer than the last
+ * starts an exchange and has the lists that come straight from the server read
+ * anew. A page nobody sees does neither, and catches up when it comes back into
+ * view.
+ *
+ * Whoever may not exchange holds nothing on the device, and reads each list from
+ * the server, which may write down every answer it gives them. For them the
+ * lists alone are read anew, and only while somebody is at the page: what is
+ * written down is what somebody was shown.
+ *
+ * Returns the way to stop.
  */
 export function followChanges(
-  client: Pick<SyncClient, 'mark' | 'status' | 'synchronise'>,
+  client: Pick<SyncClient, 'listen' | 'mark' | 'status' | 'synchronise'>,
   queries: QueryClient,
+  { exchanges = true }: { readonly exchanges?: boolean } = {},
 ): () => void {
   let seen: string | null = null
-  let timer: ReturnType<typeof setTimeout> | undefined
-  let turn = 0
+  let view: AbortController | null = null
+  /** One mark after the other, whichever way it came. */
+  let taking: Promise<unknown> = Promise.resolve()
 
-  /** One look; false where asking again would get the same refusal. */
-  const look = async (cameBack: boolean): Promise<boolean> => {
-    const mine = turn
+  /**
+   * Has the lists read anew that come straight from the server. Waited for, so
+   * that one slower than the pause is not begun again before it is through.
+   * Without a change only those whose reading failed: the screen would go on
+   * showing what it read before.
+   */
+  const readAnew = async (changed: boolean): Promise<void> => {
+    if (changed) {
+      await queries.invalidateQueries({ predicate: mayFollow })
+    } else {
+      await queries.refetchQueries(
+        { type: 'active', predicate: (query) => mayFollow(query) && failed(query) },
+        { cancelRefetch: false },
+      )
+    }
+  }
+
+  /** What another mark than the last asks for. */
+  const take = async (mark: string, cameBack: boolean, inView: AbortSignal): Promise<void> => {
+    if (inView.aborted) {
+      return
+    }
+
+    const changed = mark !== seen
+
+    if (!exchanges) {
+      if (isAttended()) {
+        seen = mark
+        await readAnew(changed)
+      }
+
+      return
+    }
+
+    const before = client.status()
+    const old =
+      before.lastSyncedAt === null || Date.now() - before.lastSyncedAt.getTime() >= asksAgainAfter
+
+    // Answered again after nobody did, or the server could not just then: the
+    // browser does not always say that the network is back, and never that the
+    // server is.
+    if (changed || before.passes || (cameBack && old)) {
+      await client.synchronise()
+    }
+
+    // Out of view by now, or stopped: the look that comes next does the rest.
+    if (inView.aborted) {
+      return
+    }
+
+    // The mark is from before the exchange, so that what changes while it runs
+    // makes another. One that brought nothing in is tried again at the next word;
+    // a page of an older build never gets further, and only a reload helps it.
+    const after = client.status()
+    const through = after.lastSyncedAt !== before.lastSyncedAt || after.troubleKind === 'outdated'
+
+    if (changed && through) {
+      seen = mark
+    }
+
+    await readAnew(changed && through)
+  }
+
+  const takeInTurn = (mark: string, cameBack: boolean, inView: AbortSignal): Promise<void> => {
+    const taken = taking.then(() => take(mark, cameBack, inView))
+
+    taking = taken.catch(() => undefined)
+
+    return taken
+  }
+
+  /** One question; false where asking again would get the same refusal. */
+  const ask = async (cameBack: boolean, inView: AbortSignal): Promise<boolean> => {
     let mark: string | null
 
     try {
       mark = await client.mark()
     } catch (error) {
+      if (inView.aborted) {
+        return false
+      }
+
       if (isUnauthenticated(error) || isOtherAccount(error)) {
         // The exchange meets the same refusal, and knows the way out of it.
         await client.synchronise()
@@ -62,73 +188,125 @@ export function followChanges(
       return !isRefusedForGood(error)
     }
 
-    if (mark === null || mine !== turn) {
-      return mark !== null
+    if (mark === null) {
+      return false
     }
 
-    const before = client.status()
-    const changed = mark !== seen
-    const old =
-      before.lastSyncedAt === null || Date.now() - before.lastSyncedAt.getTime() >= asksAgainAfter
-
-    // Answered again after nobody did: the browser does not always say that
-    // the network is back, and never that the server is.
-    if (changed || before.troubleKind === 'unreachable' || (cameBack && old)) {
-      await client.synchronise()
-    }
-
-    // Asked before the exchange, so that what changes while it runs makes
-    // another mark. One that brought nothing in is tried again at the next look;
-    // a page of an older build never gets further, and only a reload helps it.
-    const after = client.status()
-
-    if (
-      changed &&
-      (after.lastSyncedAt !== before.lastSyncedAt || after.troubleKind === 'outdated')
-    ) {
-      seen = mark
-      // Waited for, so that a list slower than the pause is not begun again
-      // before it is through.
-      await queries.invalidateQueries({ predicate: mayFollow })
-    }
+    await takeInTurn(mark, cameBack, inView).catch(() => undefined)
 
     return true
   }
 
-  const start = (cameBack: boolean) => {
-    clearTimeout(timer)
+  /** Holds a line as long as the page is in view, and says through `stands` whether one does. */
+  const holdLine = async (
+    inView: AbortSignal,
+    stands: (standing: boolean) => void,
+  ): Promise<void> => {
+    let latest: string | null = null
+    let working = false
+    let wait = asksAgainAfter
 
-    if (document.visibilityState === 'hidden') {
-      return
+    // The last word counts: what was said while the page worked is in it.
+    const work = async () => {
+      working = true
+
+      while (latest !== null && !inView.aborted) {
+        const mark = latest
+
+        latest = null
+        await takeInTurn(mark, false, inView).catch(() => undefined)
+        await pause(restsFor, inView)
+      }
+
+      working = false
     }
 
-    const mine = (turn += 1)
+    while (!inView.aborted) {
+      const line = new AbortController()
+      const drop = () => {
+        line.abort()
+      }
+      let silence = setTimeout(drop, silentFor)
 
-    void look(cameBack)
-      .catch(() => true)
-      .then((again) => {
-        if (again && mine === turn) {
-          next()
+      inView.addEventListener('abort', drop)
+
+      try {
+        const listened = await client.listen((mark) => {
+          clearTimeout(silence)
+          silence = setTimeout(drop, silentFor)
+          wait = asksAgainAfter
+          stands(true)
+          latest = mark
+
+          if (!working) {
+            void work()
+          }
+        }, line.signal)
+
+        if (!listened) {
+          return
         }
-      })
+      } catch (error) {
+        // The question every few seconds meets the same refusal, and answers it.
+        if (isRefusedForGood(error)) {
+          return
+        }
+      } finally {
+        clearTimeout(silence)
+        inView.removeEventListener('abort', drop)
+        stands(false)
+      }
+
+      await pause(wait, inView)
+      wait = Math.min(wait * 2, triesLineWithin)
+    }
   }
 
-  const next = () => {
-    timer = setTimeout(() => {
-      start(false)
-    }, asksAgainAfter)
+  const follow = async (cameBack: boolean, inView: AbortSignal): Promise<void> => {
+    let standing = false
+    let back = cameBack
+
+    // A page that just opened has read everything; there is no hurry.
+    if (!cameBack) {
+      await pause(asksAgainAfter, inView)
+    }
+
+    void holdLine(inView, (stands) => {
+      standing = stands
+    })
+
+    while (!inView.aborted) {
+      if (!standing || back) {
+        if (!(await ask(back, inView))) {
+          return
+        }
+
+        back = false
+      }
+
+      await pause(asksAgainAfter, inView)
+    }
+  }
+
+  const begin = (cameBack: boolean) => {
+    view?.abort()
+    view = null
+
+    if (document.visibilityState !== 'hidden') {
+      view = new AbortController()
+      void follow(cameBack, view.signal)
+    }
   }
 
   const viewed = () => {
-    start(true)
+    begin(true)
   }
 
   document.addEventListener('visibilitychange', viewed)
-  next()
+  begin(false)
 
   return () => {
-    turn += 1
-    clearTimeout(timer)
+    view?.abort()
     document.removeEventListener('visibilitychange', viewed)
   }
 }

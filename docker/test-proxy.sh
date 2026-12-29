@@ -82,6 +82,19 @@ if [ $# -eq 0 ]; then
   check 'beide Vorlagen lassen eine Datei eines Imports bis 200 MB und die übrigen bis 50 MB durch'
 fi
 
+# The line over which the server says at once that something changed (#1460):
+# each template hands its words on without collecting them, and in Apache before
+# the line for everything else, which would otherwise take it.
+if [ $# -eq 0 ]; then
+  grep -A1 -F 'location = /sync/changes {' "$templates/nginx.conf" |
+    grep -qF 'proxy_buffering off;' ||
+    fail 'nginx.conf reicht die offene Leitung nicht ungepuffert weiter'
+  first=$(grep -E '^[[:space:]]*ProxyPass[[:space:]]' "$templates/apache.conf" | head -n 1)
+  printf '%s\n' "$first" | grep -qE '/sync/changes http://.*/sync/changes flushpackets=on$' ||
+    fail 'apache.conf reicht die offene Leitung nicht als Erstes und ungepuffert weiter'
+  check 'beide Vorlagen reichen die offene Leitung ungepuffert weiter'
+fi
+
 mkdir -p "$work/letsencrypt/live/$name"
 openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj "/CN=$name" \
   -keyout "$work/letsencrypt/live/$name/privkey.pem" \

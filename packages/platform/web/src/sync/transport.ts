@@ -40,6 +40,11 @@ export interface SyncTransport {
    * Optional, because most of what a test stands in for never asks.
    */
   mark?(account?: string): Promise<string>
+  /**
+   * The same, said by the server at once: calls `heard` with every mark until
+   * the line ends or `signal` drops it. Optional, as `mark` is.
+   */
+  listen?(heard: (mark: string) => void, signal: AbortSignal, account?: string): Promise<void>
   conflicts(): Promise<readonly SyncConflict[]>
   resolve(id: string): Promise<void>
   /**
@@ -92,6 +97,21 @@ export class RequestRefused extends Error {
     super(message)
     this.name = 'RequestRefused'
   }
+}
+
+/**
+ * Whether a failed question to the server means "nobody answered" rather than
+ * an answer. A lost connection throws before any status exists; a proxy in
+ * front of a server that is down answers 502, 503 or 504. Anything else is
+ * the server speaking, and a device must not open on a guess when it could
+ * have been told.
+ */
+export function unreachable(error: unknown): boolean {
+  if (error instanceof RequestRefused) {
+    return error.status === 502 || error.status === 503 || error.status === 504
+  }
+
+  return error instanceof TypeError
 }
 
 /**
@@ -571,6 +591,9 @@ export const directWrite = {
 /** How long a page waits for the answer how far the tenant has got, in milliseconds. */
 const markWaitedFor = 20_000
 
+/** What stands in front of a mark on the line (`SyncTransport.listen`). */
+const markOnTheLine = 'data: '
+
 export const httpTransport: SyncTransport = {
   /** The operations at `POST /sync`, with the person they wait for in the body and the header. */
   async push(deviceId, operations, account) {
@@ -600,6 +623,45 @@ export const httpTransport: SyncTransport = {
     })
 
     return answer.mark
+  },
+
+  /**
+   * The line at `GET /sync/changes`. Read by hand and not with `EventSource`,
+   * which sends none of the headers a page names itself with.
+   */
+  async listen(heard, signal, account) {
+    const response = await fetch('/sync/changes', {
+      credentials: 'include',
+      cache: 'no-store',
+      signal,
+      headers: { Accept: 'text/event-stream', ...workingInHeaders(), ...accountHeader(account) },
+    })
+
+    if (!response.ok) {
+      throw await refusal(response)
+    }
+
+    const reader = response.body?.getReader()
+    const decoder = new TextDecoder()
+    let rest = ''
+
+    for (;;) {
+      const read = await reader?.read()
+
+      if (read === undefined || read.done) {
+        return
+      }
+
+      const lines = (rest + decoder.decode(read.value, { stream: true })).split('\n')
+
+      rest = lines.pop() ?? ''
+
+      for (const line of lines) {
+        if (line.startsWith(markOnTheLine)) {
+          heard(line.slice(markOnTheLine.length))
+        }
+      }
+    }
   },
 
   /** The open conflicts of this device. */

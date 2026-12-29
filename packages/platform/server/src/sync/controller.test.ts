@@ -1,5 +1,8 @@
 import 'reflect-metadata'
 
+import type { Server } from 'node:http'
+import type { AddressInfo } from 'node:net'
+
 import { ConflictException, type INestApplication } from '@nestjs/common'
 import { APP_FILTER, APP_GUARD } from '@nestjs/core'
 import type { NestExpressApplication } from '@nestjs/platform-express'
@@ -388,11 +391,39 @@ describe('asking whether something changed', () => {
     expect(await mark(gustav())).toMatch(/^\d+\.\d+$/)
   })
 
-  it('is refused without the right to exchange', async () => {
+  // It says that something changed and nothing of what: a tax adviser reads
+  // their lists from the server anew by it, and still pulls nothing.
+  it('answers somebody without the right to exchange, who still gets no records', async () => {
+    const peter = as(north.id, 'peter', 'notes.write')
+
+    expect(await mark(peter)).toBe(await mark(gustav()))
     await request(app.getHttpServer())
-      .get('/sync/mark')
-      .set(testIdentityHeader, as(north.id, 'peter', 'notes.write'))
+      .get('/sync?since=0')
+      .set(testIdentityHeader, peter)
       .expect(403)
+  })
+
+  it.each(['/sync/mark', '/sync/changes'])('is refused to nobody signed in: %s', async (path) => {
+    await request(app.getHttpServer()).get(path).expect(401)
+  })
+
+  it('says the same on a line that stays open', async () => {
+    const server = app.getHttpServer() as Server
+
+    if (!server.listening) {
+      await app.listen(0, '127.0.0.1')
+    }
+
+    const { port } = server.address() as AddressInfo
+    const hangUp = new AbortController()
+    const line = await fetch(`http://127.0.0.1:${String(port)}/sync/changes`, {
+      headers: { [testIdentityHeader]: gustav() },
+      signal: hangUp.signal,
+    })
+    const said = await line.body?.pipeThrough(new TextDecoderStream()).getReader().read()
+
+    hangUp.abort()
+    expect(said).toEqual({ done: false, value: `data: ${await mark(gustav())}\n\n` })
   })
 })
 

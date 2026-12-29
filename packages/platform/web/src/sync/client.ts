@@ -49,6 +49,7 @@ import {
   isUnauthenticated,
   RequestRefused,
   type SyncTransport,
+  unreachable,
 } from './transport.js'
 
 /**
@@ -306,6 +307,12 @@ export interface SyncSnapshot {
   readonly trouble: string | null
   /** What kind of thing that was. Null exactly while `trouble` is. */
   readonly troubleKind: SyncTroubleKind | null
+  /**
+   * Whether the trouble is one that passes by itself: nobody answered, or the
+   * server said that it could not just now. An open page tries again after a
+   * while then (`followChanges`); a missing right it does not ask about twice.
+   */
+  readonly passes: boolean
   /** The operation the outbox is stuck on, until somebody lets it go. */
   readonly refused: RefusedOperation | null
   /**
@@ -322,11 +329,11 @@ const nothingUnowned: UnownedChanges = { operations: [], files: [] }
 
 /** A reason and its kind, which are only ever published together. */
 function troubled(troubleKind: SyncTroubleKind, trouble: string) {
-  return { trouble, troubleKind } as const
+  return { trouble, troubleKind, passes: troubleKind === 'unreachable' } as const
 }
 
 /** Nothing went wrong, or it is being tried again. */
-const untroubled = { trouble: null, troubleKind: null } as const
+const untroubled = { trouble: null, troubleKind: null, passes: false } as const
 
 /** A tab of a newer build pulls for the store (opengewerk#899). */
 const outdatedTrouble = troubled(
@@ -1473,6 +1480,20 @@ export class SyncClient {
   }
 
   /**
+   * The same, said by the server at once and until `signal` drops the line. Ends
+   * with false where there is nobody to listen to, and otherwise with the line.
+   */
+  async listen(heard: (mark: string) => void, signal: AbortSignal): Promise<boolean> {
+    if (!this.transport.listen) {
+      return false
+    }
+
+    await this.transport.listen(heard, signal, this.store.owner)
+
+    return true
+  }
+
+  /**
    * Push, then pull, then fetch the conflicts.
    *
    * The order is not a preference. Pushing first means the server has seen
@@ -1602,6 +1623,11 @@ export class SyncClient {
         return
       }
 
+      // A proxy that answers for a server that is starting again says nothing of
+      // its own: that is a missing connection. The server's own sentence to a
+      // 503 stays (opengewerk#1460).
+      const silent = error instanceof RequestRefused && unreachable(error) && error.body === null
+
       // A 403 lands here, with the session still good: the strip shows the
       // server's sentence, a missing right or an address the instance does not
       // trust, and the device stays open (#254). That is an answer and not a
@@ -1610,8 +1636,9 @@ export class SyncClient {
       // answer as well, with a sentence of its own (opengewerk#1267).
       this.publish({
         exchanging: false,
-        ...(error instanceof RequestRefused || error instanceof AnsweredForAnotherAccount
-          ? troubled('exchange_refused', error.message)
+        ...((error instanceof RequestRefused && !silent) ||
+        error instanceof AnsweredForAnotherAccount
+          ? { ...troubled('exchange_refused', error.message), passes: unreachable(error) }
           : troubled('unreachable', 'Keine Verbindung. Die Änderungen bleiben auf dem Gerät.')),
       })
 

@@ -484,6 +484,67 @@ describe('the levels of the Mahnwesen in the settings', () => {
     ).toBe('3,00')
   })
 
+  it('keeps what is typed while somebody else changes the levels, and sends theirs along (#1460)', async () => {
+    signedInAs(['owner'])
+    render(inQueries(<DunningLevelsScreen />))
+
+    const user = userEvent.setup()
+    const [firstDays] = await screen.findAllByLabelText('Tage nach Fälligkeit')
+    const second = { ...reminder, position: 2, name: '1. Mahnung', afterDays: 21 }
+
+    if (!firstDays) {
+      throw new Error('the first level is missing')
+    }
+
+    await user.clear(firstDays)
+    await user.type(firstDays, '9')
+    serverSays('GET', '/dunning/levels', [
+      reminder,
+      second,
+      { ...reminder, position: 3, name: 'Letzte Mahnung', afterDays: 30 },
+    ])
+    await act(() => queries.invalidateQueries())
+    expect(await screen.findByDisplayValue('Letzte Mahnung')).toBeTruthy()
+
+    await user.click(screen.getByRole('button', { name: 'Speichern' }))
+    await waitFor(() => {
+      expect(calls.find((call) => call.method === 'PUT')?.body).toMatchObject({
+        levels: [
+          { name: 'Zahlungserinnerung', afterDays: 9 },
+          { name: '1. Mahnung', afterDays: 21 },
+          { name: 'Letzte Mahnung', afterDays: 30 },
+        ],
+      })
+    })
+  })
+
+  it('takes a level off and adds one, also while somebody else changes another (#1460)', async () => {
+    signedInAs(['owner'])
+    render(inQueries(<DunningLevelsScreen />))
+
+    const user = userEvent.setup()
+
+    await user.click(await screen.findByRole('button', { name: 'Stufe 1 entfernen' }))
+    serverSays('GET', '/dunning/levels', [
+      reminder,
+      { ...reminder, position: 2, name: '1. Mahnung', afterDays: 21 },
+    ])
+    await act(() => queries.invalidateQueries())
+    expect(await screen.findByDisplayValue('21')).toBeTruthy()
+
+    await user.click(screen.getByRole('button', { name: 'Stufe hinzufügen' }))
+    await user.type(screen.getByLabelText('Stufe 2'), 'Neu')
+    await user.click(screen.getByRole('button', { name: 'Speichern' }))
+    await waitFor(() => {
+      expect(calls.find((call) => call.method === 'PUT')?.body).toMatchObject({
+        levels: [
+          { name: '1. Mahnung', afterDays: 21 },
+          { name: 'Neu', afterDays: 14, termDays: 7, feeConsumerCents: 0 },
+        ],
+      })
+    })
+  })
+
   it('refuses a level without a name before anything is sent', async () => {
     signedInAs(['owner'])
     render(inQueries(<DunningLevelsScreen />))
@@ -636,6 +697,28 @@ describe('a reminder in its document', () => {
       expect(words().closest('fieldset[disabled]')).toBeNull()
     })
     expect(words().value).toBe('Bitte zahlen. Danke.')
+  })
+
+  it('keeps the words typed while somebody else moves the day, and sends theirs along (#1460)', async () => {
+    const draft = { ...cancellation, cancels: null, figures: null, text: 'Bitte zahlen.' }
+
+    signedInAs(['office'])
+    serverSays('GET', '/dunning/notices/d-7', draft)
+    render(inQueries(<ReminderCard documentId="d-7" editable issued={false} />))
+
+    const user = userEvent.setup()
+
+    await user.type(await screen.findByLabelText(/^Text/), ' Danke.')
+    serverSays('GET', '/dunning/notices/d-7', { ...draft, payUntil: '2027-03-31' })
+    await act(() => queries.invalidateQueries())
+    expect(await screen.findByDisplayValue('2027-03-31')).toBeTruthy()
+
+    await user.click(screen.getByRole('button', { name: 'Speichern' }))
+    await waitFor(() => {
+      expect(
+        calls.find((call) => call.path === '/dunning/notices/d-7' && call.method !== 'GET')?.body,
+      ).toMatchObject({ text: 'Bitte zahlen. Danke.', payUntil: '2027-03-31' })
+    })
   })
 
   it('says a reminder is gone rather than out of reach (#1262)', async () => {

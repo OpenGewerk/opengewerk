@@ -1,9 +1,11 @@
 import { QueryClient, QueryObserver, type QueryObserverOptions } from '@tanstack/react-query'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { attendedFor, watchAttendance } from '../sync/attended.js'
 import type { SyncSnapshot } from '../sync/client.js'
 import { RequestRefused } from '../sync/transport.js'
-import { asksAgainAfter, followChanges } from './follow-changes.js'
+import { accountQuery } from '../session/queries.js'
+import { asksAgainAfter, followChanges, restsFor, silentFor } from './follow-changes.js'
 
 /**
  * A page that stands open shows what others change (opengewerk#1460): photos
@@ -25,6 +27,7 @@ function standIn() {
     lastSyncedAt: new Date(),
     trouble: null,
     troubleKind: null,
+    passes: false,
   } as unknown as SyncSnapshot
 
   return {
@@ -33,6 +36,9 @@ function standIn() {
       status = { ...status, ...over }
     },
     client: {
+      /** No line, as behind a proxy that lets none through, until a test gives one. */
+      listen: (_heard: (mark: string) => void, _signal: AbortSignal): Promise<boolean> =>
+        Promise.resolve(false),
       mark: () => {
         server.asked += 1
 
@@ -43,7 +49,13 @@ function standIn() {
         server.synchronised += 1
 
         if (server.exchanges) {
-          status = { ...status, lastSyncedAt: new Date(), trouble: null, troubleKind: null }
+          status = {
+            ...status,
+            lastSyncedAt: new Date(),
+            trouble: null,
+            troubleKind: null,
+            passes: false,
+          }
         }
 
         return Promise.resolve()
@@ -163,6 +175,73 @@ describe('a page that stands open', () => {
     expect(server.synchronised).toBe(2)
   })
 
+  it('starts nothing more for a question that was on its way when it went out of view', async () => {
+    const { client, server } = standIn()
+    let answer: (mark: string) => void = () => undefined
+
+    stop = followChanges(client, queries)
+    await pause()
+    vi.spyOn(client, 'mark').mockReturnValueOnce(
+      new Promise((resolve) => {
+        answer = resolve
+      }),
+    )
+    await pause()
+    show(false)
+    answer('2.2')
+    await vi.advanceTimersByTimeAsync(0)
+
+    expect(server.synchronised).toBe(1)
+  })
+
+  it('reads no list anew once it went out of view during the exchange, and does when it is back', async () => {
+    const { client, server } = standIn()
+    const list = shown('list')
+
+    stop = followChanges(client, queries)
+    await pause()
+
+    const before = list.mock.calls.length
+    const synchronise = client.synchronise
+
+    vi.spyOn(client, 'synchronise').mockImplementationOnce(() => {
+      show(false)
+
+      return synchronise()
+    })
+    server.mark = '2.2'
+    await pause()
+    expect(server.synchronised).toBe(2)
+    expect(list).toHaveBeenCalledTimes(before)
+
+    show(true)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(list).toHaveBeenCalledTimes(before + 1)
+  })
+
+  it('asks again for a list whose reading failed, also without another change, but not after a refusal', async () => {
+    const { client, server } = standIn()
+    const list = shown('list')
+    const refused = shown('refused')
+
+    stop = followChanges(client, queries)
+    await pause()
+
+    const before = [list, refused].map((read) => read.mock.calls.length)
+
+    list.mockRejectedValueOnce(new TypeError('Failed to fetch'))
+    refused.mockRejectedValueOnce(new RequestRefused(404, 'Das gibt es hier nicht mehr.'))
+    server.mark = '1.2'
+    await pause()
+    expect(queries.getQueryState(['list'])?.status).toBe('error')
+
+    await pause()
+    await pause()
+    expect(queries.getQueryState(['list'])?.status).toBe('success')
+    expect(list).toHaveBeenCalledTimes((before[0] ?? 0) + 2)
+    expect(refused).toHaveBeenCalledTimes((before[1] ?? 0) + 1)
+  })
+
   it('exchanges when it comes back after a while, also without a change: the rights may be others', async () => {
     const { client, server } = standIn()
 
@@ -186,7 +265,7 @@ describe('a page that stands open', () => {
     stop = followChanges(client, queries)
     await pause()
     server.failsWith = new TypeError('Failed to fetch')
-    says({ trouble: 'Keine Verbindung.', troubleKind: 'unreachable' })
+    says({ trouble: 'Keine Verbindung.', troubleKind: 'unreachable', passes: true })
     await pause()
     await pause()
     expect(server.asked).toBe(3)
@@ -195,6 +274,27 @@ describe('a page that stands open', () => {
     server.failsWith = null
     await pause()
     expect(server.synchronised).toBe(2)
+  })
+
+  it('does not ask who is signed in for every change: the server counts that by the address', async () => {
+    const { client, server } = standIn()
+    const account = vi.fn(() => Promise.resolve(null))
+    const observer = new QueryObserver(queries, {
+      ...accountQuery,
+      queryFn: account,
+    })
+    const leave = observer.subscribe(() => undefined)
+
+    stop = followChanges(client, queries)
+    await pause()
+    server.mark = '2.2'
+    await pause()
+    server.mark = '3.3'
+    await pause()
+
+    expect(server.synchronised).toBe(3)
+    expect(account).toHaveBeenCalledTimes(1)
+    leave()
   })
 
   it('tries a change again whose exchange did not get through', async () => {
@@ -238,6 +338,40 @@ describe('a page that stands open', () => {
     expect(server.asked).toBe(1)
   })
 
+  /** The tax adviser of a tenant: every answer to them is written down. */
+  it('reads the lists of somebody who may not exchange anew, and only while they are at the page', async () => {
+    const stopWatching = watchAttendance()
+
+    try {
+      const { client, server } = standIn()
+      const list = shown('list')
+
+      stop = followChanges(client, queries, { exchanges: false })
+      await pause()
+
+      const before = list.mock.calls.length
+
+      await pause()
+      expect(list).toHaveBeenCalledTimes(before)
+
+      server.mark = '1.2'
+      await pause()
+      expect(list).toHaveBeenCalledTimes(before + 1)
+
+      await vi.advanceTimersByTimeAsync(attendedFor)
+      server.mark = '1.3'
+      await pause()
+      expect(list).toHaveBeenCalledTimes(before + 1)
+
+      document.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+      await pause()
+      expect(list).toHaveBeenCalledTimes(before + 2)
+      expect(server.synchronised).toBe(0)
+    } finally {
+      stopWatching()
+    }
+  })
+
   it('stops when its client does', async () => {
     const { client, server } = standIn()
 
@@ -248,5 +382,172 @@ describe('a page that stands open', () => {
     await pause()
 
     expect(server.asked).toBe(0)
+  })
+})
+
+/** The line over which the server says at once that something changed. */
+describe('a page that holds a line', () => {
+  /** A client whose lines a test speaks on and ends. */
+  function onTheLine() {
+    const standing = standIn()
+    const lines: {
+      readonly say: (mark: string) => void
+      readonly end: (error?: Error) => void
+      readonly signal: AbortSignal
+    }[] = []
+
+    return {
+      ...standing,
+      lines,
+      client: {
+        ...standing.client,
+        listen: (heard: (mark: string) => void, signal: AbortSignal) =>
+          new Promise<boolean>((resolve, reject) => {
+            signal.addEventListener('abort', () => {
+              reject(new DOMException('dropped', 'AbortError'))
+            })
+            lines.push({
+              say: heard,
+              signal,
+              end: (error) => {
+                if (error) {
+                  reject(error)
+                } else {
+                  resolve(true)
+                }
+              },
+            })
+          }),
+      },
+    }
+  }
+
+  const settle = () => vi.advanceTimersByTimeAsync(0)
+
+  it('brings a change in at once, and does not ask as well', async () => {
+    const { client, server, lines } = onTheLine()
+
+    stop = followChanges(client, queries)
+    await pause()
+    lines[0]?.say('1.1')
+    await vi.advanceTimersByTimeAsync(restsFor)
+    expect(server.asked).toBe(1)
+    expect(server.synchronised).toBe(1)
+
+    lines[0]?.say('2.2')
+    await settle()
+    expect(server.synchronised).toBe(2)
+
+    await pause()
+    await pause()
+    expect(server.asked).toBe(1)
+  })
+
+  it('asks again as before once the line ends, and tries another', async () => {
+    const { client, server, lines } = onTheLine()
+
+    stop = followChanges(client, queries)
+    await pause()
+    lines[0]?.say('1.1')
+    await settle()
+    lines[0]?.end()
+    server.mark = '2.2'
+    await pause()
+
+    expect(server.asked).toBe(2)
+    expect(server.synchronised).toBe(2)
+    expect(lines).toHaveLength(2)
+  })
+
+  it('goes on asking where a line stands and nothing comes through it, and drops it', async () => {
+    const { client, server, lines } = onTheLine()
+
+    stop = followChanges(client, queries)
+    await pause()
+    server.mark = '2.2'
+    await pause()
+    expect(server.synchronised).toBe(2)
+    expect(lines[0]?.signal.aborted).toBe(false)
+
+    await vi.advanceTimersByTimeAsync(silentFor)
+    expect(lines[0]?.signal.aborted).toBe(true)
+  })
+
+  it('keeps a line the server speaks on, also when nothing changes', async () => {
+    const { client, lines } = onTheLine()
+
+    stop = followChanges(client, queries)
+    await pause()
+
+    for (let word = 0; word < 6; word += 1) {
+      lines[0]?.say('1.1')
+      await vi.advanceTimersByTimeAsync(silentFor / 2)
+    }
+
+    expect(lines[0]?.signal.aborted).toBe(false)
+    expect(lines).toHaveLength(1)
+  })
+
+  it('waits longer each time before it tries a line that never stands', async () => {
+    const { client, lines } = onTheLine()
+
+    stop = followChanges(client, queries)
+    await pause()
+    lines[0]?.end(new TypeError('Failed to fetch'))
+    await pause()
+    expect(lines).toHaveLength(2)
+
+    lines[1]?.end(new TypeError('Failed to fetch'))
+    await pause()
+    expect(lines).toHaveLength(2)
+    await pause()
+    expect(lines).toHaveLength(3)
+  })
+
+  it('does not try again where the server refuses a line for good', async () => {
+    const { client, lines, server } = onTheLine()
+
+    stop = followChanges(client, queries)
+    await pause()
+    lines[0]?.end(new RequestRefused(404, 'Das gibt es hier nicht mehr.'))
+    await vi.advanceTimersByTimeAsync(10 * asksAgainAfter)
+
+    expect(lines).toHaveLength(1)
+    expect(server.asked).toBeGreaterThan(5)
+  })
+
+  it('rests between two changes, and takes what was said meanwhile together', async () => {
+    const { client, server, lines } = onTheLine()
+
+    stop = followChanges(client, queries)
+    await pause()
+    lines[0]?.say('2.2')
+    await settle()
+    expect(server.synchronised).toBe(2)
+
+    for (const mark of ['3.3', '4.4', '5.5']) {
+      lines[0]?.say(mark)
+      await settle()
+    }
+
+    expect(server.synchronised).toBe(2)
+    await vi.advanceTimersByTimeAsync(2 * restsFor)
+    expect(server.synchronised).toBe(3)
+  })
+
+  it('lets go of the line when nobody sees the page, and when it stops', async () => {
+    const { client, lines } = onTheLine()
+
+    stop = followChanges(client, queries)
+    await pause()
+    show(false)
+    expect(lines[0]?.signal.aborted).toBe(true)
+
+    show(true)
+    await settle()
+    expect(lines).toHaveLength(2)
+
+    stop()
+    expect(lines[1]?.signal.aborted).toBe(true)
   })
 })

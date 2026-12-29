@@ -1,6 +1,6 @@
 import type { RoleDefinition } from '@opengewerk/platform-domain'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
 import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -111,7 +111,12 @@ function shelves(over: Partial<StaffAdditions<string>> = {}): StaffAdditions<str
     known: true,
     ofMember: (person) => (person.userId === 'u-2' ? 'A3' : 'alle'),
     ofInvitation: () => 'B1',
-    startWith: (person) => (person === null ? 'A1' : person.userId === 'u-2' ? 'A3' : 'alle'),
+    startWith: (person) =>
+      person === null
+        ? 'A1'
+        : person.userId === 'u-2'
+          ? ((person as { shelf?: string }).shelf ?? 'A3')
+          : 'alle',
     fields: ({ value, role, onChange }) => (
       <Field
         label="Regalname"
@@ -754,6 +759,31 @@ describe('the last day of an access (for opengewerk-haustechnik#339)', () => {
         additions: { shelf: 'A1', for: 'guest' },
         lastDay: '2026-11-30',
       },
+    ])
+  })
+
+  it('stays where a colleague set it while the dialog was open and only the role is changed (opengewerk#1460)', async () => {
+    server.answer('PATCH', '/staff/u-2', {})
+    staffScreen()
+
+    const person = userEvent.setup()
+    const dialog = await accessOfMax(person)
+
+    server.answer('GET', '/staff', [lea, { ...max, lastDay: '2999-11-30', shelf: 'B7' }])
+    act(() => {
+      window.dispatchEvent(new Event('visibilitychange'))
+    })
+    await waitFor(() => {
+      expect((within(dialog).getByLabelText(/^Letzter Tag/) as HTMLInputElement).value).toBe(
+        '2999-11-30',
+      )
+    })
+    await person.click(within(dialog).getByRole('radio', { name: 'Leitung' }))
+    await save(person, dialog)
+    await untilClosed()
+
+    expect(sent('PATCH', '/staff/u-2')).toEqual([
+      { roles: ['lead'], additions: { shelf: 'B7', for: 'lead' } },
     ])
   })
 

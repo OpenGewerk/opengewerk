@@ -19,6 +19,7 @@ import {
   type SavedMailServer,
   saveMailServer,
 } from '../session/mail.js'
+import { useFollowingDraft } from '../session/following-draft.js'
 import { readAnew } from '../session/read-anew.js'
 import { type SaidOf, useSaidOf, useStill } from '../session/said-of.js'
 import { RequestRefused } from '../sync/transport.js'
@@ -187,7 +188,7 @@ export function MailServerSection({
         >
           {() => (
             <MailServerForm
-              key={`${keyOf(server)}|${String(round)}`}
+              key={round}
               stored={server}
               mayWrite={mayWrite}
               words={words}
@@ -228,15 +229,19 @@ function MailServerForm({
 }) {
   const queries = useQueryClient()
 
-  const [host, setHost] = useState(stored?.host ?? '')
-  const [security, setSecurity] = useState<SmtpSecurity>(stored?.security ?? 'starttls')
-  const [port, setPort] = useState(
-    stored && stored.port !== defaultSmtpPorts[stored.security] ? String(stored.port) : '',
-  )
-  const [username, setUsername] = useState(stored?.username ?? '')
+  const [draft, setDraft, , , lost] = useFollowingDraft({
+    host: stored?.host ?? '',
+    security: stored?.security ?? ('starttls' as SmtpSecurity),
+    port: stored && stored.port !== defaultSmtpPorts[stored.security] ? String(stored.port) : '',
+    username: stored?.username ?? '',
+    fromAddress: stored?.fromAddress ?? '',
+    signature: stored?.signature ?? '',
+  })
+  const { host, security, port, username, fromAddress, signature } = draft
+  const change = (fields: Partial<typeof draft>) => {
+    setDraft((before) => ({ ...before, ...fields }))
+  }
   const [password, setPassword] = useState('')
-  const [fromAddress, setFromAddress] = useState(stored?.fromAddress ?? '')
-  const [signature, setSignature] = useState(stored?.signature ?? '')
 
   const template = signature.trim() === '' ? null : signature
   const signatureProblem = words.signature.problem(signature)
@@ -273,6 +278,7 @@ function MailServerForm({
       return refresh(saved.server)
     },
     onError: (error) => {
+      lost(error, draft)
       onSaid({ tone: 'alert', text: saidWhy(error, 'Die Angaben ließen sich nicht speichern.') })
     },
   })
@@ -335,7 +341,7 @@ function MailServerForm({
               required
               value={host}
               onChange={(event) => {
-                setHost(event.target.value)
+                change({ host: event.target.value })
               }}
               hint="Etwa smtp.ionos.de, ohne smtp:// davor und ohne Port."
             />
@@ -349,10 +355,10 @@ function MailServerForm({
               // A port that was only the one that went with the old choice
               // follows the new one, instead of staying 587 under TLS.
               if (port === String(defaultSmtpPorts[security])) {
-                setPort('')
+                change({ port: '' })
               }
 
-              setSecurity(value as SmtpSecurity)
+              change({ security: value as SmtpSecurity })
             }}
           />
           <Field
@@ -364,7 +370,7 @@ function MailServerForm({
             value={port}
             placeholder={String(defaultSmtpPorts[security])}
             onChange={(event) => {
-              setPort(event.target.value)
+              change({ port: event.target.value })
             }}
             hint="Leer lassen für den Port, der zur Verschlüsselung gehört."
           />
@@ -377,7 +383,7 @@ function MailServerForm({
             autoComplete="off"
             value={username}
             onChange={(event) => {
-              setUsername(event.target.value)
+              change({ username: event.target.value })
             }}
             hint="Meist die E-Mail-Adresse des Postfachs. Leer für einen Mailserver ohne Anmeldung."
           />
@@ -414,7 +420,7 @@ function MailServerForm({
               required
               value={fromAddress}
               onChange={(event) => {
-                setFromAddress(event.target.value)
+                change({ fromAddress: event.target.value })
               }}
               hint={`Von dieser Adresse gehen die E-Mails hinaus. ${words.senderName}`}
             />
@@ -429,7 +435,7 @@ function MailServerForm({
             value={signature}
             placeholder={words.signature.placeholder}
             onChange={(event) => {
-              setSignature(event.target.value)
+              change({ signature: event.target.value })
             }}
             problem={signatureProblem}
             hint={words.signature.hint}

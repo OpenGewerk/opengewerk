@@ -12,7 +12,8 @@ export const attendedFor = 5 * 60_000
 /** When somebody last touched the page, or null where nobody watches for it. */
 let touchedAt: number | null = null
 
-const touches = ['pointerdown', 'keydown', 'wheel', 'touchstart'] as const
+// A click as well: what helps somebody use a page may press a button without either.
+const touches = ['pointerdown', 'keydown', 'click', 'wheel', 'touchstart'] as const
 
 /** Whether somebody touched the page a short while ago. A page nobody watches counts as attended. */
 export function isAttended(): boolean {

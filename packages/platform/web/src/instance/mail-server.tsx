@@ -26,6 +26,7 @@ import {
   removeInstanceMailServer,
   saveInstanceMailServer,
 } from '../session/instance.js'
+import { useFollowingDraft } from '../session/following-draft.js'
 import { readAnew } from '../session/read-anew.js'
 import { type SaidOf, useSaidOf, useStill } from '../session/said-of.js'
 import { RequestRefused } from '../sync/transport.js'
@@ -156,8 +157,8 @@ export function InstanceMailServer() {
             ) : null}
             <UntilRead asked={state}>
               <MailServerForm
-                // A form reads once what it begins with: a server saved, changed or removed is another form.
-                key={`${keyOf(server)}|${String(round)}`}
+                // Drawn anew after a change made here. What somebody else sets meanwhile, the form follows.
+                key={round}
                 stored={server}
                 saving={saving}
                 confirming={confirming}
@@ -221,14 +222,18 @@ function MailServerForm({
   readonly onSettled: (own: boolean) => void
 }) {
   const queries = useQueryClient()
-  const [host, setHost] = useState(stored?.host ?? '')
-  const [security, setSecurity] = useState<SmtpSecurity>(stored?.security ?? 'starttls')
-  const [port, setPort] = useState(
-    stored && stored.port !== defaultSmtpPorts[stored.security] ? String(stored.port) : '',
-  )
-  const [username, setUsername] = useState(stored?.username ?? '')
+  const [draft, setDraft, , , lost] = useFollowingDraft({
+    host: stored?.host ?? '',
+    security: stored?.security ?? ('starttls' as SmtpSecurity),
+    port: stored && stored.port !== defaultSmtpPorts[stored.security] ? String(stored.port) : '',
+    username: stored?.username ?? '',
+    fromAddress: stored?.fromAddress ?? '',
+  })
+  const { host, security, port, username, fromAddress } = draft
+  const change = (fields: Partial<typeof draft>) => {
+    setDraft((before) => ({ ...before, ...fields }))
+  }
   const [password, setPassword] = useState('')
-  const [fromAddress, setFromAddress] = useState(stored?.fromAddress ?? '')
   const [asking, setAsking] = useState(false)
 
   function input(): InstanceMailServerInput {
@@ -263,6 +268,7 @@ function MailServerForm({
       return refresh(saved.server)
     },
     onError: (error) => {
+      lost(error, draft)
       onSaid({ tone: 'alert', text: saidWhy(error, 'Die Angaben ließen sich nicht speichern.') })
     },
   })
@@ -313,7 +319,7 @@ function MailServerForm({
               autoComplete="off"
               value={host}
               onChange={(event) => {
-                setHost(event.target.value)
+                change({ host: event.target.value })
               }}
             />
           </div>
@@ -326,10 +332,10 @@ function MailServerForm({
               // A port that was only the one that went with the old choice
               // follows the new one, instead of staying 587 under TLS.
               if (port === String(defaultSmtpPorts[security])) {
-                setPort('')
+                change({ port: '' })
               }
 
-              setSecurity(value as SmtpSecurity)
+              change({ security: value as SmtpSecurity })
             }}
           />
           <Field
@@ -341,7 +347,7 @@ function MailServerForm({
             value={port}
             placeholder={String(defaultSmtpPorts[security])}
             onChange={(event) => {
-              setPort(event.target.value)
+              change({ port: event.target.value })
             }}
             hint="Leer für den Port der Verschlüsselung."
           />
@@ -354,7 +360,7 @@ function MailServerForm({
             autoComplete="off"
             value={username}
             onChange={(event) => {
-              setUsername(event.target.value)
+              change({ username: event.target.value })
             }}
           />
           <Field
@@ -386,7 +392,7 @@ function MailServerForm({
             autoComplete="off"
             value={fromAddress}
             onChange={(event) => {
-              setFromAddress(event.target.value)
+              change({ fromAddress: event.target.value })
             }}
             hint="Davor steht der Name der Anwendung."
           />

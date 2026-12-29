@@ -11,6 +11,7 @@ import {
   type Provider,
   Query,
   Req,
+  Res,
   type Type,
 } from '@nestjs/common'
 import {
@@ -24,17 +25,26 @@ import {
   syncRights,
 } from '@opengewerk/platform-domain'
 import type { SQL } from 'drizzle-orm'
-import type { Request } from 'express'
+import type { Request, Response } from 'express'
 
 import { heldForTheSession } from '../api/account-of-tab.js'
-import { AUTHORIZATION, type Authorization, RequiresPermission } from '../api/authorization.js'
+import {
+  AUTHORIZATION,
+  type Authorization,
+  RequiresMembership,
+  RequiresPermission,
+} from '../api/authorization.js'
 import { bodyReads } from '../api/body-reads.js'
-import { CurrentIdentity, type FoundIdentity, type RequestIdentity } from '../api/identity.js'
+import {
+  CurrentIdentity,
+  type FoundIdentity,
+  IDENTITY_SOURCE,
+  type IdentitySource,
+  type RequestIdentity,
+} from '../api/identity.js'
 import { largestTransmissionBytes, mostOperationsPerTransmission } from '../api/origin.js'
 import type { AccessRules } from '../authentication/access.js'
 import { Database, type TenantTransaction } from '../database/database.js'
-import { auditChains } from '../database/schema/audit.js'
-import { syncSequences } from '../database/schema/sync.js'
 import {
   type ChangedRows,
   type Changes,
@@ -46,6 +56,7 @@ import {
   type SyncConflictRow,
   UnknownFieldError,
 } from './apply.js'
+import { ChangeLines, markOf } from './change-lines.js'
 
 /** The token the routes of the sync are handed under. */
 export const SYNC_ROUTES = Symbol('SyncRoutes')
@@ -425,6 +436,7 @@ export class SyncController {
     private readonly database: Database,
     @Inject(SYNC_ROUTES) private readonly routes: SyncRoutes,
     @Inject(AUTHORIZATION) private readonly authorization: Authorization,
+    private readonly lines: ChangeLines,
   ) {}
 
   /**
@@ -571,23 +583,31 @@ export class SyncController {
   }
 
   /**
-   * How far the tenant has got, for a page that wants to know whether anything
-   * has changed since it last looked (opengewerk#1460): the last numbers of
-   * the sync and of the log, which between them every change of a record moves
-   * on: one that does not travel is in the log alone, and one an application
-   * keeps out of its log travels all the same. Two rows by their key, where a pull asks every table, so that a page
-   * may ask every few seconds. Compared and never read: another mark says that
-   * something changed, and neither what nor whether the person may see it.
+   * How far the tenant has got (`markOf`), for a page that asks every few
+   * seconds whether anything changed since it last looked (opengewerk#1460).
+   *
+   * For whoever works for the tenant, with no right asked: it says that
+   * something changed and nothing else, and somebody without the right to
+   * exchange reads their lists from the server anew by it.
    */
   @Get('mark')
-  @RequiresPermission(syncRights.read)
+  @RequiresMembership()
   async mark(@CurrentIdentity() identity: RequestIdentity): Promise<{ mark: string }> {
-    return this.database.forTenant(identity, async (tx) => {
-      const [synced] = await tx.select({ at: syncSequences.nextValue }).from(syncSequences)
-      const [logged] = await tx.select({ at: auditChains.nextSequence }).from(auditChains)
+    return { mark: await markOf(this.database, identity.tenantId) }
+  }
 
-      return { mark: `${String(synced?.at ?? 0)}.${String(logged?.at ?? 0)}` }
-    })
+  /**
+   * The same, said at once and for as long as the page listens (`ChangeLines`):
+   * an answer that stays open and carries the mark again whenever it moves on.
+   */
+  @Get('changes')
+  @RequiresMembership()
+  async changes(
+    @CurrentIdentity() identity: RequestIdentity,
+    @Req() request: Request,
+    @Res() response: Response,
+  ): Promise<void> {
+    await this.lines.listen(identity, request, response)
   }
 
   /**
@@ -697,6 +717,14 @@ export function syncParts<
 
   return {
     controllers: [SyncController],
-    providers: [{ provide: SYNC_ROUTES, useValue: parts.routes }],
+    providers: [
+      { provide: SYNC_ROUTES, useValue: parts.routes },
+      {
+        provide: ChangeLines,
+        useFactory: (database: Database, identities: IdentitySource) =>
+          new ChangeLines(database, identities),
+        inject: [Database, IDENTITY_SOURCE],
+      },
+    ],
   }
 }

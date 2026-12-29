@@ -1,11 +1,16 @@
 import { Button, Field, Panel } from '@opengewerk/platform-web'
 import { centsAsInput, parseEuros } from '@opengewerk/platform-web/format'
 import { AsRead, SettingsPage, SettingsText } from '@opengewerk/platform-web/office'
-import { readAnew, type SaidOf, useSaidOf, useStill } from '@opengewerk/platform-web/session'
+import {
+  readAnew,
+  type SaidOf,
+  useFollowingDraft,
+  useSaidOf,
+  useStill,
+} from '@opengewerk/platform-web/session'
 import { RequestRefused } from '@opengewerk/platform-web/sync'
 import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Check, Plus } from 'lucide-react'
-import { useState } from 'react'
 
 import { useMay } from '../../app/queries.js'
 import { type DunningLevel, dunningLevels, saveDunningLevels } from '../../session/dunning.js'
@@ -21,23 +26,42 @@ function saidWhy(error: unknown, otherwise: string): string {
   return error instanceof RequestRefused && error.message ? error.message : otherwise
 }
 
-/** A level as the form holds it: text as typed. */
-interface Typed {
-  readonly key: string
-  readonly name: string
-  readonly afterDays: string
-  readonly termDays: string
-  readonly feeConsumer: string
+/** The fields of a level as the form holds them: text as typed. */
+type LevelField = 'name' | 'afterDays' | 'termDays' | 'feeConsumer'
+type Typed = Readonly<Record<LevelField, string>> & { readonly row: number }
+
+/**
+ * The levels as a draft of single fields, each named by its row, so that one
+ * that somebody else changes meanwhile is followed beside another typed in here.
+ */
+type Draft = Readonly<Record<string, string>>
+
+const fieldOf = (row: number, field: LevelField) => `${String(row)}.${field}`
+
+function draftOf(levels: readonly DunningLevel[]): Draft {
+  return Object.fromEntries(
+    levels.flatMap((level, row) => [
+      [fieldOf(row, 'name'), level.name],
+      [fieldOf(row, 'afterDays'), String(level.afterDays)],
+      [fieldOf(row, 'termDays'), String(level.termDays)],
+      [fieldOf(row, 'feeConsumer'), centsAsInput(level.feeConsumerCents)],
+    ]),
+  )
 }
 
-function typedOf(level: DunningLevel): Typed {
-  return {
-    key: String(level.position),
-    name: level.name,
-    afterDays: String(level.afterDays),
-    termDays: String(level.termDays),
-    feeConsumer: centsAsInput(level.feeConsumerCents),
-  }
+/** The rows of a draft in their order. One taken off leaves its number out. */
+function rowsOf(draft: Draft): readonly Typed[] {
+  const rows = [...new Set(Object.keys(draft).map((key) => Number.parseInt(key, 10)))]
+
+  return rows
+    .toSorted((one, other) => one - other)
+    .map((row) => ({
+      row,
+      name: draft[fieldOf(row, 'name')] ?? '',
+      afterDays: draft[fieldOf(row, 'afterDays')] ?? '',
+      termDays: draft[fieldOf(row, 'termDays')] ?? '',
+      feeConsumer: draft[fieldOf(row, 'feeConsumer')] ?? '',
+    }))
 }
 
 function wholeDays(text: string): number | null {
@@ -123,8 +147,8 @@ export function DunningLevelsScreen() {
       <AsRead asked={levels} otherwise="Die Mahnstufen kamen nicht an." locked={mayWrite}>
         {(read) => (
           <LevelsForm
-            // Drawn anew from what the server answers after a save.
-            key={`${JSON.stringify(shown ?? read)}|${String(round)}`}
+            // Drawn anew after a save. What somebody else sets meanwhile, the form follows.
+            key={round}
             levels={shown ?? read}
             mayWrite={mayWrite}
             saving={saving}
@@ -179,7 +203,8 @@ function LevelsForm({
   readonly settled: (own: boolean) => void
 }) {
   const queries = useQueryClient()
-  const [typed, setTyped] = useState<readonly Typed[]>(() => levels.map(typedOf))
+  const [draft, setDraft, , , lost] = useFollowingDraft(draftOf(levels))
+  const typed = rowsOf(draft)
   const trouble = said?.trouble
   const save = useMutation({
     mutationKey: levelsKey,
@@ -193,15 +218,14 @@ function LevelsForm({
       settled(isSame(sent, queries.getQueryData<readonly DunningLevel[]>(levelsKey) ?? levels))
     },
     onError: (error) => {
+      lost(error, draft)
       say({ trouble: saidWhy(error, 'Die Mahnstufen ließen sich nicht speichern.') })
     },
   })
 
-  function change(index: number, field: keyof Omit<Typed, 'key'>, value: string) {
+  function change(row: number, field: LevelField, value: string) {
     say(null)
-    setTyped((before) =>
-      before.map((each, at) => (at === index ? { ...each, [field]: value } : each)),
-    )
+    setDraft((before) => ({ ...before, [fieldOf(row, field)]: value }))
   }
 
   return (
@@ -216,16 +240,17 @@ function LevelsForm({
             disabled={saving}
             onClick={() => {
               say(null)
-              setTyped((before) => [
-                ...before,
-                {
-                  key: `neu-${String(Date.now())}`,
-                  name: '',
-                  afterDays: '14',
-                  termDays: '7',
-                  feeConsumer: '',
-                },
-              ])
+              setDraft((before) => {
+                const row = Math.max(-1, ...rowsOf(before).map((each) => each.row)) + 1
+
+                return {
+                  ...before,
+                  [fieldOf(row, 'name')]: '',
+                  [fieldOf(row, 'afterDays')]: '14',
+                  [fieldOf(row, 'termDays')]: '7',
+                  [fieldOf(row, 'feeConsumer')]: '',
+                }
+              })
             }}
           >
             Stufe hinzufügen
@@ -253,7 +278,7 @@ function LevelsForm({
         <fieldset disabled={saving} className="m-0 flex min-w-0 flex-col gap-4 border-0 p-0">
           {typed.map((each, index) => (
             <fieldset
-              key={each.key}
+              key={each.row}
               className="grid gap-3 border-b border-line pb-4 sm:grid-cols-[1fr_120px_110px_130px_auto]"
             >
               <legend className="sr-only">{`Stufe ${String(index + 1)}`}</legend>
@@ -264,7 +289,7 @@ function LevelsForm({
                 maxLength={60}
                 disabled={!mayWrite}
                 onChange={(event) => {
-                  change(index, 'name', event.target.value)
+                  change(each.row, 'name', event.target.value)
                 }}
               />
               <Field
@@ -274,7 +299,7 @@ function LevelsForm({
                 value={each.afterDays}
                 disabled={!mayWrite}
                 onChange={(event) => {
-                  change(index, 'afterDays', event.target.value)
+                  change(each.row, 'afterDays', event.target.value)
                 }}
               />
               <Field
@@ -284,7 +309,7 @@ function LevelsForm({
                 value={each.termDays}
                 disabled={!mayWrite}
                 onChange={(event) => {
-                  change(index, 'termDays', event.target.value)
+                  change(each.row, 'termDays', event.target.value)
                 }}
               />
               <Field
@@ -295,7 +320,7 @@ function LevelsForm({
                 placeholder="0,00"
                 disabled={!mayWrite}
                 onChange={(event) => {
-                  change(index, 'feeConsumer', event.target.value)
+                  change(each.row, 'feeConsumer', event.target.value)
                 }}
               />
               {mayWrite && typed.length > 1 ? (
@@ -305,7 +330,13 @@ function LevelsForm({
                     aria-label={`Stufe ${String(index + 1)} entfernen`}
                     onClick={() => {
                       say(null)
-                      setTyped((before) => before.filter((_, at) => at !== index))
+                      setDraft((before) =>
+                        Object.fromEntries(
+                          Object.entries(before).filter(
+                            ([key]) => Number.parseInt(key, 10) !== each.row,
+                          ),
+                        ),
+                      )
                     }}
                   >
                     Entfernen

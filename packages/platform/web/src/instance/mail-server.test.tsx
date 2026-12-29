@@ -288,6 +288,21 @@ describe('the mail server of the instance among its settings', () => {
     expect(sent('PUT', '/instance/mail-server')).toEqual([])
   })
 
+  it('keeps what is typed while somebody else sets another field, and shows theirs (opengewerk#1460)', async () => {
+    server.answer('GET', '/instance/mail-server', { sends: true, server: kept })
+
+    const user = await settings()
+    const password = async () => within(await form()).getByLabelText<HTMLInputElement>(/^Passwort/)
+
+    await user.type(await password(), 'geheim')
+    server.answer('GET', '/instance/mail-server', { sends: true, server: { ...kept, port: 2525 } })
+    act(() => {
+      window.dispatchEvent(new Event('visibilitychange'))
+    })
+    expect(await screen.findByDisplayValue('2525')).toBeTruthy()
+    expect((await password()).value).toBe('geheim')
+  })
+
   it('does not leave the word of a check beside a server somebody else has set since', async () => {
     server.answer('GET', '/instance/mail-server', { sends: true, server: kept })
     server.answer('POST', '/instance/mail-server/check', {
