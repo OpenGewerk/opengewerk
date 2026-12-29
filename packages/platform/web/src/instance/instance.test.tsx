@@ -7,7 +7,8 @@ import type {
   InstanceTenantView,
   OperatorView,
 } from '@opengewerk/platform-domain'
-import { screen, waitFor, within } from '@testing-library/react'
+import { notifyManager } from '@tanstack/react-query'
+import { act, screen, waitFor, within } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
 import { House, Settings, Shield } from 'lucide-react'
 import type { ReactNode } from 'react'
@@ -37,6 +38,14 @@ import { InstanceTenantsScreen } from './tenants.js'
  */
 
 let server: StandIn
+
+/** Waits until what has been read so far is drawn: in line behind whoever looks. */
+const drawn = () =>
+  act(async () => {
+    await new Promise<void>((resolve) => {
+      notifyManager.schedule(resolve)
+    })
+  })
 
 /** The screens of the area as the application that belongs to nobody lists them. */
 const navigation: readonly InstanceEntry[] = [
@@ -692,10 +701,10 @@ describe('the settings of the instance', () => {
     expect(await form.findByText('Gespeichert.')).toBeTruthy()
     release()
     await reading
-    // What was read is drawn a moment later.
-    await new Promise((resolve) => {
-      setTimeout(resolve, 20)
+    await waitFor(() => {
+      expect(queries.isFetching()).toBe(0)
     })
+    await drawn()
     expect(time.value).toBe('03:15')
     expect(form.queryByText('Gespeichert.')).not.toBeNull()
   })
@@ -787,10 +796,9 @@ describe('the settings of the instance', () => {
     // Asked for once more by itself, which fails as well.
     await waitFor(() => {
       expect(sent('GET', '/instance/settings').length).toBeGreaterThan(read)
+      expect(queries.isFetching()).toBe(0)
     })
-    await new Promise((resolve) => {
-      setTimeout(resolve, 20)
-    })
+    await drawn()
     expect(budget.closest('fieldset[disabled]')).not.toBeNull()
 
     server.answer('GET', '/instance/settings', {
