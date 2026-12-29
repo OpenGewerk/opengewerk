@@ -19,20 +19,26 @@ import {
 import {
   discountShares,
   type IncomingPosition,
+  incomingRates,
+  incomingTaxDay,
   isOwnTax,
+  type OwnTax,
+  ownTaxCents,
+  ownTaxDay,
+  ownTaxesByRule,
 } from '@opengewerk/domain/incoming-invoice'
 import type { TenantTransaction } from '@opengewerk/platform-server'
 import { auditEntries } from '@opengewerk/platform-server/schema'
 import { and, asc, eq, gte, isNotNull, isNull, lte, or, type SQL, sql } from 'drizzle-orm'
 import { alias, type PgColumn } from 'drizzle-orm/pg-core'
 
+import { journalDays } from '../database/document-bookings.js'
 import { parameterAt } from '../database/parameters.js'
 import {
   documents,
   documentSnapshots,
   journalEntries,
   journalLines,
-  journalPeriods,
   paymentAllocations,
   payments,
 } from '../database/schema/index.js'
@@ -382,7 +388,12 @@ export async function givenBackOf(
   return found
 }
 
-/** What the business owes the tax for itself in the bookings of incoming invoices, by booking. */
+/**
+ * What the business owes the tax for itself in the bookings of incoming
+ * invoices, by booking. Goods at the zero rate book no tax: those of an
+ * invoice are read off it (`zeroGoodsOf`), what a discount takes back of them
+ * goes with the payment.
+ */
 async function ownPartsOf(
   tx: TenantTransaction,
   entryIds: Ids,
@@ -399,12 +410,16 @@ async function ownPartsOf(
       creditNote: incomingInvoices.creditNote,
       journalEntryId: incomingInvoices.journalEntryId,
       ownTaxEntryId: incomingInvoices.ownTaxEntryId,
+      serviceTaxEntryId: incomingInvoices.serviceTaxEntryId,
+      issuedOn: incomingInvoices.issuedOn,
+      suppliedOn: incomingInvoices.suppliedOn,
     })
     .from(incomingInvoices)
     .where(
       or(
         among(incomingInvoices.journalEntryId, entryIds),
         among(incomingInvoices.ownTaxEntryId, entryIds),
+        among(incomingInvoices.serviceTaxEntryId, entryIds),
       ),
     )
   const paid = await tx
@@ -445,14 +460,37 @@ async function ownPartsOf(
 
   for (const invoice of invoices) {
     const owed = owedOn(positions.get(invoice.id) ?? [], invoice.creditNote ? -1 : 1)
+    const withInvoice: OwnPart[] = []
+    const rates = incomingRates(
+      incomingTaxDay({
+        issuedOn: invoice.issuedOn as IsoDate,
+        suppliedOn: invoice.suppliedOn as IsoDate | null,
+      }),
+    )
+    const taxed = (taxes: readonly OwnTax[]) =>
+      owed.some((part) => taxes.some((tax) => tax === part.tax) && ownTaxCents(part, rates) !== 0)
 
     // The base goes with the tax, where that has a booking of its own.
-    if (invoice.journalEntryId !== null) {
-      found.set(invoice.journalEntryId, invoice.ownTaxEntryId === null ? owed : [])
+    for (const [entryId, taxes] of [
+      // Approved before 0209, the tax of a service stands in the one booking there was. One
+      // of a cent or two has no tax to book, and its base stays with the invoice.
+      [
+        invoice.serviceTaxEntryId ?? (taxed(ownTaxesByRule.service) ? invoice.ownTaxEntryId : null),
+        ownTaxesByRule.service,
+      ],
+      [invoice.ownTaxEntryId, ownTaxesByRule.others],
+    ] as const) {
+      const parts = owed.filter((part) => taxes.some((tax) => tax === part.tax))
+
+      if (entryId === null) {
+        withInvoice.push(...parts)
+      } else {
+        found.set(entryId, [...(found.get(entryId) ?? []), ...parts])
+      }
     }
 
-    if (invoice.ownTaxEntryId !== null) {
-      found.set(invoice.ownTaxEntryId, owed)
+    if (invoice.journalEntryId !== null) {
+      found.set(invoice.journalEntryId, withInvoice)
     }
   }
 
@@ -634,12 +672,97 @@ export async function vatBookingsOf(
     }
   }
 
-  return read.map(({ entry, original }) => ({
-    bookedOn: entry.bookedOn as IsoDate,
-    lines: lines.get(entry.id) ?? [],
-    source: sourceOf(original),
-    reversal: entry.reversesId !== null,
-  }))
+  return [
+    ...read.map(({ entry, original }) => ({
+      bookedOn: entry.bookedOn as IsoDate,
+      lines: lines.get(entry.id) ?? [],
+      source: sourceOf(original),
+      reversal: entry.reversesId !== null,
+    })),
+    ...(await zeroGoodsOf(tx, chart, from, until)),
+  ]
+}
+
+/**
+ * Goods from the EU at the zero rate on the invoices of suppliers (#1349), on
+ * the day their tax would arise. No tax, no booking, and the one of the
+ * invoice may stand in another month: so they are read off the invoices, as a
+ * booking of nothing on the day it would stand, and one more where the invoice
+ * was cancelled. A credit note takes them back when it is booked, like a tax.
+ */
+async function zeroGoodsOf(
+  tx: TenantTransaction,
+  chart: Chart,
+  from: IsoDate,
+  until: IsoDate,
+): Promise<readonly VatBooking[]> {
+  const booking = alias(journalEntries, 'booking')
+  const reversal = alias(journalEntries, 'reversal')
+  const rows = await tx
+    .select({
+      creditNote: incomingInvoices.creditNote,
+      issuedOn: incomingInvoices.issuedOn,
+      suppliedOn: incomingInvoices.suppliedOn,
+      netCents: incomingInvoicePositions.netCents,
+      bookedOn: booking.bookedOn,
+      bookedAt: booking.createdAt,
+      reversedOn: reversal.bookedOn,
+      reversedAt: reversal.createdAt,
+    })
+    .from(incomingInvoicePositions)
+    .innerJoin(incomingInvoices, eq(incomingInvoices.id, incomingInvoicePositions.invoiceId))
+    .innerJoin(booking, eq(booking.id, incomingInvoices.journalEntryId))
+    .leftJoin(reversal, eq(reversal.reversesId, booking.id))
+    .where(
+      and(
+        eq(incomingInvoicePositions.tax, 'eu_zero'),
+        // Not the day of the invoice: billed late, the tax arises before it.
+        lte(sql`coalesce(${incomingInvoices.suppliedOn}, ${incomingInvoices.issuedOn})`, until),
+      ),
+    )
+
+  if (rows.length === 0) {
+    return []
+  }
+
+  const dayOf = await journalDays(tx, chart)
+
+  return rows.flatMap((row): readonly VatBooking[] => {
+    const arises = ownTaxDay(
+      { issuedOn: row.issuedOn as IsoDate, suppliedOn: row.suppliedOn as IsoDate | null },
+      'eu_zero',
+    )
+    const day = row.creditNote ? (row.bookedOn as IsoDate) : dayOf(arises, row.bookedAt)
+    const back =
+      row.reversedAt === null
+        ? null
+        : row.creditNote
+          ? (row.reversedOn as IsoDate)
+          : dayOf(day, row.reversedAt)
+    const of = (bookedOn: IsoDate | null, reverses: boolean): readonly VatBooking[] =>
+      bookedOn === null || bookedOn < from || until < bookedOn
+        ? []
+        : [
+            {
+              bookedOn,
+              lines: [],
+              source: {
+                kind: 'purchase',
+                own: [{ tax: 'eu_zero', netCents: (row.creditNote ? -1 : 1) * row.netCents }],
+              },
+              reversal: reverses,
+            },
+          ]
+
+    return [...of(day, false), ...of(back, true)]
+  })
+}
+
+/** The first day goods at the zero rate stand on, or null without any: no booking says it. */
+export async function zeroGoodsSince(tx: TenantTransaction, chart: Chart): Promise<IsoDate | null> {
+  const goods = await zeroGoodsOf(tx, chart, chartStart(chart), '9999-12-31' as IsoDate)
+
+  return goods.map(({ bookedOn }) => bookedOn).sort()[0] ?? null
 }
 
 /**
@@ -676,43 +799,6 @@ async function lateOf(
   }
 
   return found
-}
-
-/** The day the journal takes something from that day on, written at that moment. */
-type JournalDay = (day: IsoDate, at: Date) => IsoDate
-
-/**
- * As `firstOpenDayFrom` answered then: a month closed by now may have been open
- * when a payment was recorded, and what booked nothing left no day behind.
- */
-async function journalDays(tx: TenantTransaction, chart: Chart): Promise<JournalDay> {
-  const closed = new Map(
-    (
-      await tx
-        .select({
-          year: journalPeriods.year,
-          month: journalPeriods.month,
-          lockedAt: journalPeriods.lockedAt,
-        })
-        .from(journalPeriods)
-    ).map((row) => [`${String(row.year)}-${String(row.month).padStart(2, '0')}`, row.lockedAt]),
-  )
-
-  return (day, at) => {
-    let open = day < chartStart(chart) ? chartStart(chart) : day
-
-    for (;;) {
-      const lockedAt = closed.get(open.slice(0, 7))
-
-      if (lockedAt === undefined || lockedAt > at) {
-        return open
-      }
-
-      const [year = 0, month = 1] = open.split('-').map(Number)
-
-      open = new Date(Date.UTC(year, month, 1)).toISOString().slice(0, 10) as IsoDate
-    }
-  }
 }
 
 /**

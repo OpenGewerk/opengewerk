@@ -10,11 +10,8 @@ import {
   SettingsState,
   SettingsText,
 } from '@opengewerk/platform-web/office'
-import { readAnew } from '@opengewerk/platform-web/session'
-import { RequestRefused } from '@opengewerk/platform-web/sync'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
-import { useState } from 'react'
 
 import { useMay } from '../../app/queries.js'
 import { useToday } from '../../app/today.js'
@@ -23,10 +20,9 @@ import {
   overSeen,
   parameterHistory,
   type ParameterPeriod,
-  readWhereChanged,
-  setParameter,
 } from '../../session/parameters.js'
 import { mailServerWords, mailStatusWords } from './mail-words.js'
+import { useSettingSave } from './setting-save.js'
 import { History, proposedFrom } from './taxes.js'
 
 /**
@@ -109,10 +105,6 @@ const reminderWords: SignedWords = {
   fromSnippets: true,
 }
 
-function saidWhy(error: unknown, fallback: string): string {
-  return error instanceof RequestRefused ? error.message : fallback
-}
-
 /**
  * How this business sends mail, and what it decides about it.
  *
@@ -184,35 +176,16 @@ function SignedSection({
   readonly periods: readonly ParameterPeriod[]
   readonly mayWrite: boolean
 }) {
-  const queries = useQueryClient()
-  const [trouble, setTrouble] = useState<string | null>(null)
-  const [saved, setSaved] = useState(false)
-
   const standing = latestPeriod(periods)
   const on = standing?.value === 1
   const from = proposedFrom(periods, useToday())
 
-  const isSaved = () => {
-    setTrouble(null)
-    setSaved(true)
-  }
-
-  const change = useMutation({
-    mutationFn: setParameter,
-    onSuccess: () => {
-      isSaved()
-
-      return readAnew(queries, ['parameters'])
-    },
-    onError: async (error, sent) => {
-      setSaved(false)
-      setTrouble(saidWhy(error, 'Die Einstellung ließ sich nicht speichern.'))
-
-      if (await readWhereChanged(queries, error, sent)) {
-        isSaved()
-      }
-    },
-  })
+  const {
+    save: change,
+    saved,
+    trouble,
+    unsay,
+  } = useSettingSave(periods, 'Die Einstellung ließ sich nicht speichern.')
 
   return (
     <Panel title={words.title} roomy>
@@ -234,7 +207,7 @@ function SignedSection({
             <Button
               disabled={change.isPending}
               onClick={() => {
-                setSaved(false)
+                unsay()
                 change.mutate(
                   overSeen(periods, {
                     key: words.setting,

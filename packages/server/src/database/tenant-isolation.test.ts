@@ -863,6 +863,13 @@ const crossings: readonly {
             values (${own.tenant}, ${own.supplier}, 'F-5', 'F-5', false, '2026-09-01', '2026-09-01', '[]'::jsonb, '{}', 100, 0, 100, 'approved', ${own.freeEntry}, ${other.journalEntry})`,
   },
   {
+    // And that of a service from the EU.
+    key: 'incoming_invoices_service_tax_in_tenant',
+    write: (own, other) =>
+      sql`insert into incoming_invoices (tenant_id, supplier_id, number, number_key, credit_note, issued_on, received_on, discounts, particulars, net_cents, tax_cents, gross_cents, state, journal_entry_id, service_tax_entry_id)
+            values (${own.tenant}, ${own.supplier}, 'F-6', 'F-6', false, '2026-09-01', '2026-09-01', '[]'::jsonb, '{}', 100, 0, 100, 'approved', ${own.freeEntry}, ${other.journalEntry})`,
+  },
+  {
     key: 'incoming_invoice_positions_invoice_in_tenant',
     write: (own, other) =>
       sql`insert into incoming_invoice_positions (tenant_id, invoice_id, position, account, tax, net_cents, tax_cents)

@@ -32,7 +32,6 @@ import {
   overSeen,
   parameterHistory,
   type ParameterPeriod,
-  readWhereChanged,
   type SeenSetting,
   setParameter,
   setParametersTogether,
@@ -43,6 +42,7 @@ import {
   vatReturnsKey,
   vatReturnsOf,
 } from '../../session/vat-returns.js'
+import { useSettingSave } from './setting-save.js'
 
 /** The claim of section 27 (38) number 2 UStG, the transition of 2027. */
 const transitionKey = 'e_invoice.transition_claimed'
@@ -1057,13 +1057,10 @@ function PeriodForm({
   readonly noteHint: string
   readonly button: string
 }) {
-  const queries = useQueryClient()
   // Empty until somebody picks a day, so that the proposal follows the
   // periods: after a statement is saved, the next proposal is a different day.
   const [picked, setPicked] = useState<string | null>(null)
   const [note, setNote] = useState('')
-  const [saved, setSaved] = useState(false)
-  const [trouble, setTrouble] = useState<string | null>(null)
 
   const from = picked ?? proposed
   const earliest = earliestFrom(periods)
@@ -1073,28 +1070,14 @@ function PeriodForm({
       ? `Frühestens ab dem ${date(earliest)}, davor gilt, was zuletzt erklärt wurde.`
       : null
 
-  const isSaved = () => {
-    setTrouble(null)
+  const {
+    save: change,
+    saved,
+    trouble,
+    unsay,
+  } = useSettingSave(periods, 'Die Erklärung ließ sich nicht speichern.', () => {
     setNote('')
     setPicked(null)
-    setSaved(true)
-  }
-
-  const change = useMutation({
-    mutationFn: setParameter,
-    onSuccess: () => {
-      isSaved()
-
-      return readAnew(queries, ['parameters'])
-    },
-    onError: async (error, sent) => {
-      setSaved(false)
-      setTrouble(saidWhy(error, 'Die Erklärung ließ sich nicht speichern.'))
-
-      if (await readWhereChanged(queries, error, sent)) {
-        isSaved()
-      }
-    },
   })
 
   return (
@@ -1126,7 +1109,7 @@ function PeriodForm({
           // Changed while it is being saved, it would be gone with what was sent.
           disabled={change.isPending}
           onChange={(event) => {
-            setSaved(false)
+            unsay()
             setPicked(event.target.value)
           }}
         />
@@ -1137,7 +1120,7 @@ function PeriodForm({
             value={note}
             readOnly={change.isPending}
             onChange={(event) => {
-              setSaved(false)
+              unsay()
               setNote(event.target.value)
             }}
           />
@@ -1338,10 +1321,7 @@ function TransitionSection({
   readonly periods: readonly ParameterPeriod[]
   readonly mayWrite: boolean
 }) {
-  const queries = useQueryClient()
   const [note, setNote] = useState('')
-  const [saved, setSaved] = useState(false)
-  const [trouble, setTrouble] = useState<string | null>(null)
 
   const now = useToday()
   const year = transition.from.slice(0, 4)
@@ -1355,27 +1335,13 @@ function TransitionSection({
   const claimed = standing?.value === 1
   const start = nextStart(periods, transition, now)
 
-  const isSaved = () => {
-    setTrouble(null)
+  const {
+    save: change,
+    saved,
+    trouble,
+    unsay,
+  } = useSettingSave(periods, 'Die Erklärung ließ sich nicht speichern.', () => {
     setNote('')
-    setSaved(true)
-  }
-
-  const change = useMutation({
-    mutationFn: setParameter,
-    onSuccess: () => {
-      isSaved()
-
-      return readAnew(queries, ['parameters'])
-    },
-    onError: async (error, sent) => {
-      setSaved(false)
-      setTrouble(saidWhy(error, 'Die Erklärung ließ sich nicht speichern.'))
-
-      if (await readWhereChanged(queries, error, sent)) {
-        isSaved()
-      }
-    },
   })
 
   return (
@@ -1437,7 +1403,7 @@ function TransitionSection({
                   // Typed while it is being saved, it would be gone with what was sent.
                   readOnly={change.isPending}
                   onChange={(event) => {
-                    setSaved(false)
+                    unsay()
                     setNote(event.target.value)
                   }}
                 />

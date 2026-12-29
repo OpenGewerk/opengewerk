@@ -99,7 +99,8 @@ export function rowsOf(plan: ImportPlan): number {
  *
  * The articles of the business that get this supplier as a new one are held
  * as well, and first, as a route that deletes an article does: one deleted
- * meanwhile would be left with a link that nothing removes any more.
+ * meanwhile would be left with a link that nothing removes any more. They
+ * were found by their EAN, so one that lost it is not the article any more.
  */
 export async function holdLinks(
   tx: TenantTransaction,
@@ -111,13 +112,17 @@ export async function holdLinks(
 
   if (joined.length > 0) {
     const there = await tx.execute(sql`
-      select id from articles
+      select id, ean from articles
        where id = any(${sql.param(joined.map((link) => link.articleId))}::uuid[])
          and deleted_at is null
        order by id
          for share`)
-    const left = new Set(there.rows.map((row) => row['id']))
-    const gone = joined.find((link) => !left.has(link.articleId))
+    const left = new Map(there.rows.map((row) => [row['id'], row['ean']]))
+    const gone = joined.find(
+      (link) =>
+        !left.has(link.articleId) ||
+        left.get(link.articleId) !== holdings.articles.get(link.articleId)?.ean,
+    )
 
     if (gone) {
       throw changedMeanwhile(gone.supplierNumber)
@@ -163,6 +168,58 @@ export async function holdLinks(
 
   if (changed) {
     throw changedMeanwhile(changed.supplierNumber)
+  }
+}
+
+/**
+ * Refuses the takeover where the main supplier of an article is not what the
+ * plan took it for: gone with a supplier or a link deleted meanwhile, which
+ * neither side saw of the other (#1446). The selling price follows the main
+ * one, so that the plan would have made another. Asked as the last thing, once
+ * the log has the entry of the import and nobody else can change it before the
+ * takeover commits.
+ */
+export async function requireMainSuppliers(
+  tx: TenantTransaction,
+  plan: ImportPlan,
+  holdings: Holdings,
+): Promise<void> {
+  const made = new Set(plan.articles.map((article) => article.id))
+  const joined = new Map(
+    plan.links
+      .filter((link) => !made.has(link.articleId))
+      .map((link) => [link.id, holdings.articles.get(link.articleId)?.supplied !== true]),
+  )
+  const removed = new Set(plan.removedLinks)
+  const touched = [
+    ...plan.links.filter((link) => joined.has(link.id)),
+    // One that had no main supplier before is not what changed meanwhile.
+    ...[...holdings.links.values()].filter(
+      (link) => removed.has(link.id) && holdings.articles.get(link.articleId)?.supplied === true,
+    ),
+  ].map((link) => link.articleId)
+
+  if (touched.length === 0) {
+    return
+  }
+
+  const { rows } = await tx.execute(sql`
+    select l.id, l.main, a.number,
+           bool_or(l.main) over (partition by l.article_id) as supplied
+      from supplier_articles l
+      join articles a on a.id = l.article_id
+     where l.article_id = any(${sql.param(touched)}::uuid[])`)
+  const other = rows.find(
+    (row) =>
+      row['supplied'] !== true ||
+      (joined.has(row['id'] as string) && row['main'] !== joined.get(row['id'] as string)),
+  )
+
+  if (other) {
+    throw new ImportRefused(
+      `Während der Übernahme hat sich der Hauptlieferant des Artikels ${String(other['number'])} ` +
+        'geändert. Übernommen wurde nichts; wird der Import neu eingelesen, gilt der neue Stand.',
+    )
   }
 }
 

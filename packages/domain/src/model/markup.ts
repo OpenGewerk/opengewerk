@@ -1,4 +1,4 @@
-import type { Id, IsoDate, TenantOwned } from '@opengewerk/platform-domain'
+import { type Id, type IsoDate, scaledNumber, type TenantOwned } from '@opengewerk/platform-domain'
 
 import { type ArticleId, type ArticlePriceId, priceCentsMax } from './article.js'
 import type { PriceBase } from './document-line.js'
@@ -109,11 +109,7 @@ export function basisPointsFrom(
   // with the square of a run of spaces (CodeQL js/polynomial-redos).
   const trimmed = input.trim()
   const typed = trimmed.endsWith('%') ? trimmed.slice(0, -1).trim() : trimmed
-  const shaped = /^(\d{1,4})(?:[,.](\d{1,2}))?$/.exec(typed)
-  const basisPoints =
-    shaped === null
-      ? Number.NaN
-      : Number(shaped[1]) * 100 + Number((shaped[2] ?? '').padEnd(2, '0'))
+  const basisPoints = scaledNumber(typed, 2) ?? Number.NaN
   const problem = markupProblem(basisPoints)
 
   return problem === null ? { basisPoints } : { problem }

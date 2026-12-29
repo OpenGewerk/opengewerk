@@ -151,12 +151,13 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   fehlte die Erwerbsteuer in den Büchern, und eine Leistung aus der EU ließ sich nur wie eine Bauleistung eintragen und
   stand dann in der falschen Zeile. Eine E-Rechnung mit der Kategorie K lässt sich ohne Tippen erfassen; den Satz
   schlägt OpenGewerk vor, denn auf der Rechnung steht er nicht. Die Migration 0201 bringt die drei neuen Arten, ihre
-  Rücknahme hält an, solange eine Rechnung eine davon hat. Einschränkung: Stehen Ware und Leistung auf einer Rechnung,
-  zählt die Steuer für beide am Tag der Leistung, bei der Ware also höchstens einen Monat zu früh. Ware zum
-  Nullsteuersatz, etwa für die eigene Photovoltaikanlage, hat eine eigene Auswahl ohne Steuer; ihr Wert steht in
-  Kennzahl 90 der Voranmeldung (#1347). Steht auf einer Rechnung nur solche Ware, zählt sie im Monat des Eingangs
-  statt im Monat, in dem die Steuer entsteht; die Grundlage kann so einen Monat zu spät stehen, Steuer fällt keine an
-  (#1349).
+  Rücknahme hält an, solange eine Rechnung eine davon hat. Stehen Ware, Bauleistung und EU-Leistung auf einer Rechnung,
+  zählt jede Steuer in dem Monat, in dem sie entsteht (#1349): bei der EU-Leistung mit der Leistung, bei Ware und
+  Bauleistung mit der Rechnung, spätestens am Ende des Monats nach der Lieferung. Fällt das auf einen anderen Tag als
+  die Buchung der Rechnung, bekommt die Steuer eine eigene; die Migration 0209 bringt die Spalte für die der
+  EU-Leistung, und ihre Rücknahme hält an, solange eine Rechnung eine solche Buchung hat. Ware zum Nullsteuersatz, etwa
+  für die eigene Photovoltaikanlage, hat eine eigene Auswahl ohne Steuer; ihr Wert steht in Kennzahl 90 der
+  Voranmeldung (#1347), auch er in dem Monat, in dem die Steuer entstünde.
 - Eingangsrechnungen bar aus der Kasse bezahlen (#1324). Wer im Baumarkt Schrauben bar bezahlt, konnte die Rechnung
   bisher erfassen, aber nicht aus der Kasse bezahlen, und das Kassenbuch stimmte nicht mit der Kasse überein. Jetzt
   fragt die Zahlung, ob über die Bank oder bar bezahlt wurde, und das Kassenbuch bekommt die Zeile mit Lieferant und
@@ -534,6 +535,31 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   jeder dieser Tage wurde schon geprüft, nur in einem Paket, in das CodeQL nicht hineinsieht. Kalender, Abwesenheiten,
   Zeitkonto und die Frist zur Abnahme prüfen jetzt an einer gemeinsamen Stelle. Warum: Solange sechs falsche Meldungen
   der höchsten Stufe offen stehen, fällt eine echte daneben kaum auf.
+- Ein Lieferant mit einem großen Katalog lässt sich wieder löschen (#1443): 100.000 importierte Artikel mit ihren Preisen
+  gehen in 25 Sekunden mit, vorher brauchten 20.000 schon 72, und so lange konnte im Betrieb niemand sonst speichern. Das
+  Änderungsprotokoll hält das Löschen als einen Eintrag fest und nennt die Zahl der Artikel, der Preise und der Artikel
+  mit neuem Hauptlieferanten; von Hand Eingetragenes steht weiter einzeln darin. Warum: Es bekam für jeden importierten
+  Artikel vier Einträge, obwohl der Import selbst als einer darin steht.
+- Löscht jemand einen Lieferanten, während ein DATANORM-Import für ihn läuft, bricht die Übernahme ab und sagt es (#1443).
+  Ebenso bekommt ein Artikel keinen Lieferanten mehr, den jemand im selben Moment löscht. Warum: Die Artikel blieben an
+  einem Lieferanten hängen, den es nicht mehr gab.
+- Ein Artikel mit Lieferanten behält immer einen Hauptlieferanten, auch wenn jemand den bisherigen löscht und im selben
+  Moment jemand anderes oder ein Import einen neuen einträgt (#1446). Zwei erste Lieferanten zugleich gehen nacheinander
+  durch. Warum: Der Artikel blieb sonst ohne Hauptlieferanten, und sein Verkaufspreis folgte keinem Einkaufspreis mehr.
+  Fehlt er einem Artikel schon, wählt man ihn dort unter Lieferanten.
+- Trägt jemand während einer Übernahme einen Preis für denselben Artikel und denselben Tag ein, nennt der abgebrochene
+  Import den Grund (#1444). Nimmt jemand dem Artikel die EAN, über die der Import ihn gefunden hat, merkt die Übernahme
+  auch das. Warum: Im Büro stand nur, dass die Übernahme abgebrochen ist.
+- Eine erfasste oder geänderte Eingangsrechnung steht mit ihren Positionen ganz in der Transaktion der Anfrage (#1448).
+  Warum: Eine verschachtelte Transaktion schloss sie vorzeitig ab, und ein Fehler danach hätte die Rechnung nicht mehr
+  zurückgenommen.
+- Wer den Betrieb nicht als erste Tätigkeitsstätte hat, bekommt auch für einen Tag nur im Betrieb die Pauschale für
+  Verpflegung genannt, wenn er länger als acht Stunden dauert (#1360). Solche Tage fehlten in der Lohnvorbereitung,
+  obwohl 14 € steuerfrei möglich sind (§ 9 Abs. 4a EStG). Dasselbe gilt für einen Tag nur mit Fahrten, bei allen. Eine
+  Auslöse gibt es dafür nicht, und an die Lohnabrechnung geht nichts. Für den Betrieb gilt bei diesen Personen jetzt
+  auch die Grenze von drei Monaten: Wer dort drei Tage in der Woche oder öfter arbeitet, dessen Zeit im Betrieb zählt
+  danach nicht mehr mit, bis er vier Wochen nicht dort war. Bisher blieb an Tagen mit Laden und einem kurzen Auftrag zu
+  viel steuerfrei.
 - Die Vorschläge zu den Prüfpflichten der Länder sagen genauer, was gemeint ist (#1410). Baden-Württemberg, Bayern,
   das Saarland und Thüringen schlagen die maschinelle Rauchfreihaltung von Rettungswegen jetzt eigens vor, Bayern dazu
   die trockenen Steigleitungen, die Sachkundige prüfen, und Hamburg die Sicherheitsbeleuchtung, auch in Schulen. In
@@ -595,6 +621,11 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   wenn die Sitzung blieb. Wer sich abmeldet, wartet außerdem höchstens fünf Sekunden auf ein belegtes Protokoll.
   Erfährt ein Betrieb von einem Passkey erst, wenn er gelöscht ist, haben Beginn und Ende bei ihm jetzt dieselbe Zeit.
   Bisher lag das Ende vor dem Beginn.
+- Wer sein Passwort über den Link aus der Mail neu setzt oder die App als zweiten Faktor einrichtet, wartet höchstens
+  fünf Sekunden auf ein belegtes Änderungsprotokoll (#1424). Was dann noch fehlt, trägt der Server nach, mit der Uhrzeit
+  von damals, und der Tag, in dem sich nach einem neuen Passwort kein zweiter Faktor einrichten lässt, beginnt trotzdem
+  sofort. Warum: Speicherte im Betrieb gerade jemand etwas Großes, dauerte es bis zu zwei Minuten, und dann meldete die
+  Seite einen Fehler, obwohl das neue Passwort schon galt.
 - Wer unter „Eingangsrechnungen“ mehrere E-Rechnungen auf einmal aufnimmt und dabei den Betrieb wechselt, nimmt die
   übrigen nicht mehr in den neuen Betrieb auf (#1380). Sie lagen dort sonst für dessen Leute sichtbar, und im richtigen
   Betrieb fehlten sie. Eine veröffentlichte Fassung war nicht betroffen.
@@ -655,6 +686,34 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 - Ein Notdienstzuschlag gilt ab dem Tag, an dem er gespeichert wird (#1378). Blieb die Seite über Mitternacht offen, galt
   er rückwirkend ab dem Tag davor, und zu sehen war das erst in der Meldung nach dem Speichern. Dasselbe gilt jetzt für
   Zahlungsziel, Aufschlag, Metallzuschlag, den Versand per E-Mail und die Erklärung zur Übergangsfrist.
+- „Gespeichert“ verschwindet, sobald etwas anderes gilt (#1417). Änderte jemand anderes den Wert später, stand der neue
+  Wert neben der alten Meldung, als hätte man ihn selbst gespeichert. Das betraf die Mails an Kunden, Metallzuschlag und
+  Lohnzuschläge, die Erklärungen in den Steuern, Kontenrahmen, Lohnprogramm und Personalnummern, das Metall am Artikel,
+  die Nummernkreise und den Bereich der Instanz. Bei den Nummernkreisen nannte der Satz unter Umständen eine nächste
+  Nummer, die schon vergeben war. Einstellungen und Maßnahmen der Instanz und das Metall am Artikel übernehmen jetzt
+  auch, was jemand anderes gespeichert hat, solange im Feld niemand tippt. „Artikel bearbeiten“ schickt nur noch das
+  Geänderte und nimmt damit nichts mehr zurück, was inzwischen jemand berichtigt hat. Lässt sich ein geöffneter Artikel
+  einmal nicht neu laden, bleibt er stehen und heißt nicht mehr „Nicht gefunden“.
+- Nach dem Speichern bleibt der Fokus, wo er war (#1422). Briefkopf, Mahnstufen, Mahnung, Nummernkreise und die beiden
+  Seiten für den Mailserver ließen ihn los, und wer mit der Tastatur arbeitet, fing wieder oben auf der Seite an.
+- Ein Metallgewicht ab 1.000 kg bleibt beim Speichern, wie es ist (#1430). Im Formular „Metall“ stand zum Beispiel
+  „1.200“, und beim Speichern wurden daraus 1,2 kg, auch wenn jemand nur die Basis änderte. Der Metallzuschlag auf
+  Angeboten und Rechnungen war danach viel zu niedrig. Das betrifft die Fassungen seit 0.10.0: Wer dort bei einem
+  schweren Kabel das Metall gespeichert hat, sollte das Gewicht am Artikel nachsehen, denn bestehende Werte ändert
+  OpenGewerk nicht von selbst. Ein Punkt vor genau drei Ziffern ist jetzt auch beim Aufschlag und bei Kapazität und
+  Leistung eines Speichers ein Tausenderpunkt. Steht eine Null davor, ist er überall ein Komma: „0.250“ sind auch bei
+  einer Menge 0,25 und nicht mehr 250. Punkte, die keine Tausender trennen, etwa in „1.2.3“ oder „12.34,5“, lehnt jedes
+  Zahlenfeld ab; bisher las es daraus eine Zahl.
+- Ein Feld lässt sich nach einem Verbindungsabbruch wieder zurücksetzen (#1431). War die Änderung schon gespeichert und
+  nur die Antwort verloren, blieb der verworfene Wert stehen, obwohl das Formular ohne Fehler schloss. In den
+  Einstellungen sprang das Feld beim nächsten Lesen von selbst auf den verworfenen Wert zurück.
+- Wird ein Wartungsvertrag gekündigt, während jemand seine Laufzeit ändert, stimmt das Vertragsende (#1432). Bisher
+  konnte es noch nach der alten Laufzeit gerechnet sein.
+- Ein Lead und ein Wartungsvertrag behalten, was getippt ist, wenn kurz die Verbindung oder der Server ausfällt (#1429).
+  Bisher ersetzte eine Meldung das ganze Formular, und bei einem Aussetzer des Servers hieß es „Nicht gefunden“, obwohl
+  es den Lead noch gab. Gespeichert wird nur noch, was geändert ist.
+- Scheitert das Entfernen einer Abwesenheit, steht der Grund im Dialog, und er lässt sich wieder schließen (#1428).
+  Bisher blieben beide Knöpfe gesperrt, bis jemand die Seite neu lud.
 - Ein DATANORM-Import übernimmt keine Metallangaben mehr, wenn der Betrieb den Artikel in einer anderen Einheit zählt
   als der Großhändler (#1371). Das Kupfer eines Rings stand sonst am Artikel in Metern, und eine Position rechnete
   den Zuschlag eines Rings auf jeden Meter. Die Vorschau sagt, dass Preise und Metallangaben bleiben, wie sie sind.

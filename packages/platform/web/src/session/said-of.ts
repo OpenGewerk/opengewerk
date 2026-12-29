@@ -1,4 +1,6 @@
-import { useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+
+import { giveBack, wayTo } from '../components/focus.js'
 
 /**
  * What a word is said of:
@@ -80,6 +82,9 @@ export function useSaidOf<Said>(
   ]
 }
 
+/** What takes the focus itself, or goes with its question once that is answered. */
+const takesTheClick = 'button, a, input, select, textarea, [role="alertdialog"], [role="dialog"]'
+
 /**
  * What a form shows, standing still while `saving`. A form that is drawn anew
  * for whatever is read would otherwise be another one in the middle of its own
@@ -92,17 +97,74 @@ export function useSaidOf<Said>(
  *
  * `now` has to be the same object as long as it says the same, as what comes
  * from the cache is. `rounds`, as `useSaidOf` counts them, stands still with it.
+ *
+ * Drawn anew, the form lets go of the focus, and whoever goes by the keyboard
+ * would start at the top of the page: it goes back to where it was at the save,
+ * unless somebody went anywhere else meanwhile, also by a click on what takes no focus.
  */
 export function useStill<Read>(
   now: Read,
   saving: boolean,
   rounds: number,
 ): readonly [Read, number] {
-  const [shown, setShown] = useState<readonly [Read, number]>([now, rounds])
+  const [shown, setShown] = useState<{
+    readonly now: Read
+    readonly rounds: number
+    readonly saving: boolean
+    /** The way back to what had the focus as the save began, before the form was locked. */
+    readonly back: (() => HTMLElement | null) | null
+  }>({ now, rounds, saving, back: null })
+  const { back } = shown
+  // What was clicked or got the focus since the save began, and whether that was a
+  // click on what takes none.
+  const went = useRef<{ readonly to: Element; readonly past: boolean } | null>(null)
 
-  if (!saving && (shown[0] !== now || shown[1] !== rounds)) {
-    setShown([now, rounds])
+  if (saving && !shown.saving) {
+    const from = document.activeElement
+
+    setShown({
+      ...shown,
+      saving,
+      back: from instanceof HTMLElement && from !== document.body ? wayTo(from) : null,
+    })
+  } else if (!saving && (shown.saving || shown.now !== now || shown.rounds !== rounds)) {
+    setShown({ now, rounds, saving, back })
   }
 
-  return shown
+  useEffect(() => {
+    if (!saving) {
+      return
+    }
+
+    const goes = (event: Event) => {
+      const to = event.target instanceof Element ? event.target : null
+
+      went.current = to && {
+        to,
+        past: event.type === 'click' && to.closest(takesTheClick) === null,
+      }
+    }
+
+    went.current = null
+    document.addEventListener('click', goes)
+    document.addEventListener('focusin', goes)
+
+    return () => {
+      document.removeEventListener('click', goes)
+      document.removeEventListener('focusin', goes)
+    }
+  }, [saving])
+
+  useLayoutEffect(() => {
+    const at = document.activeElement
+    // Not where that is gone by now, as the question for the password is. A text
+    // that went with the form was clicked all the same.
+    const left = went.current?.past === true || went.current?.to.isConnected === true
+
+    if (!saving && back !== null && !left && (at === null || at === document.body)) {
+      return giveBack(back)
+    }
+  }, [saving, back])
+
+  return [shown.now, shown.rounds]
 }

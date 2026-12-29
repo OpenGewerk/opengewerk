@@ -1075,6 +1075,10 @@ describe('the numbers of the payroll program', () => {
       ).toBe(true)
     })
     expect(number.value).toBe('')
+    answers.set('/payroll/settings', {
+      ...setup,
+      people: [{ ...person, personnelNumber: null, salaried: true, version: 4 }],
+    })
     await user.click(row.getByRole('button', { name: 'Speichern' }))
     await row.findByRole('status')
     expect(sent().map((call) => call.body)).toEqual([
@@ -1282,8 +1286,10 @@ describe('the numbers of the payroll program', () => {
     await waitFor(() => {
       expect(screen.getByLabelText<HTMLInputElement>('Mandantennummer').value).toBe('17')
       expect(row.getByLabelText<HTMLInputElement>('Personalnummer').value).toBe('99')
+      expect(row.getByLabelText<HTMLInputElement>('Personalnummer').disabled).toBe(false)
     })
-    await row.findByRole('status')
+    // Beside what somebody else has set, nothing is called saved.
+    expect(screen.queryByRole('status')).toBeNull()
     await save()
     await waitFor(() => {
       expect(sent()[2]?.body).toMatchObject({ clientNumber: 17, seen: 5 })
@@ -1383,6 +1389,14 @@ describe('the numbers of the payroll program', () => {
   })
 
   it('that a table does not show keep no table from being saved', async () => {
+    const stands = (settingsVersion: number, now: object) => {
+      answers.set('/payroll/settings', {
+        ...setup,
+        settingsVersion,
+        settings: { ...(setup.settings as object), ...now },
+      })
+    }
+
     shown(<PayrollSettingsScreen />)
 
     const user = userEvent.setup()
@@ -1390,6 +1404,7 @@ describe('the numbers of the payroll program', () => {
     await user.clear(await screen.findByLabelText('Beraternummer'))
     await user.type(screen.getByLabelText('Beraternummer'), '12')
     await user.selectOptions(screen.getByLabelText('Programm'), 'csv')
+    stands(5, { program: 'csv' })
     await user.click(screen.getAllByRole('button', { name: 'Speichern' })[0] as HTMLElement)
     expect((await screen.findByRole('status')).textContent).toBe('Gespeichert.')
     expect(sent().at(-1)?.body).toMatchObject({ program: 'csv', adviserNumber: 28_547 })
@@ -1397,6 +1412,7 @@ describe('the numbers of the payroll program', () => {
     await user.selectOptions(screen.getByLabelText('Programm'), 'lodas')
     await user.clear(screen.getByLabelText('Beraternummer'))
     await user.type(screen.getByLabelText('Beraternummer'), '4711')
+    stands(6, { program: 'lodas', adviserNumber: 4_711 })
     await user.click(screen.getAllByRole('button', { name: 'Speichern' })[0] as HTMLElement)
     await waitFor(() => {
       expect(sent().at(-1)?.body).toMatchObject({ program: 'lodas', adviserNumber: 4_711 })

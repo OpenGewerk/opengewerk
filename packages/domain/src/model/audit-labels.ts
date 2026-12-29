@@ -199,6 +199,7 @@ export const auditTables: Readonly<Record<string, AuditTableWords>> = {
       reason: 'Grund',
       journal_entry_id: 'Buchung',
       own_tax_entry_id: 'Buchung der Steuer nach § 13b UStG',
+      service_tax_entry_id: 'Buchung der Steuer auf die EU-Leistung',
       decided_by: 'Entschieden von',
       decided_at: 'Entschieden am',
     },
@@ -1099,7 +1100,13 @@ export const auditTables: Readonly<Record<string, AuditTableWords>> = {
   },
   suppliers: {
     label: 'Lieferant',
-    fields: { customer_number: 'Kundennummer', short_code: 'Kürzel' },
+    fields: {
+      customer_number: 'Kundennummer',
+      short_code: 'Kürzel',
+      removed_articles: 'Entfernte Artikel des Lieferanten',
+      removed_prices: 'Entfernte Einkaufs- und Listenpreise',
+      passed_on_articles: 'Artikel mit neuem Hauptlieferanten',
+    },
   },
   tags: { label: 'Tag' },
   tasks: {

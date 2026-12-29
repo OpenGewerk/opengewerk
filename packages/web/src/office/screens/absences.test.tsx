@@ -1,5 +1,12 @@
 import type { RoleKey } from '@opengewerk/domain'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRoute,
+  createRouter,
+  RouterProvider,
+} from '@tanstack/react-router'
 import { render, screen, waitFor, within } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
 import type { ReactNode } from 'react'
@@ -7,7 +14,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { InRouter } from '../../app/in-router.js'
 import { aTenantChoice } from '../../session/test-tenants.js'
-import { AbsencesScreen, halvesFrom } from './absences.js'
+import { AbsencePersonScreen, AbsencesScreen, halvesFrom } from './absences.js'
 import { HolidaysScreen } from './holidays.js'
 
 /**
@@ -180,6 +187,73 @@ describe('the absences of the business', () => {
       halvesFrom('2,3'),
       halvesFrom(''),
     ]).toEqual([60, 55, 5, null, null])
+  })
+})
+
+describe('the year of one person', () => {
+  const year = '/absences/people/p-anna?year=2026'
+  const taken = { ...overview.requests[0], state: 'approved', terms: null }
+
+  /** Opened over one approved vacation. */
+  const opened = async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const root = createRootRoute()
+
+    signedInAs('office')
+    serverSays('GET', year, {
+      person: { id: 'p-anna', name: 'Anna Weber', joinedOn: null, leftOn: null },
+      year: 2026,
+      state: 'DE-BW',
+      leave: leave(40, 0, 26),
+      restBefore: 0,
+      absences: [taken],
+    })
+    render(
+      <QueryClientProvider client={client}>
+        <RouterProvider
+          router={createRouter({
+            routeTree: root.addChildren([
+              createRoute({
+                getParentRoute: () => root,
+                path: '/abwesenheiten/$personId',
+                component: AbsencePersonScreen,
+              }),
+            ]),
+            history: createMemoryHistory({ initialEntries: ['/abwesenheiten/p-anna'] }),
+          })}
+        />
+      </QueryClientProvider>,
+    )
+
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Urlaub ab 02.12.2026 entfernen' }),
+    )
+
+    return { client, question: within(await screen.findByRole('alertdialog')) }
+  }
+
+  it('says why an absence could not be removed, and lets go of the question (#1428)', async () => {
+    const { question } = await opened()
+
+    serverSays('DELETE', '/absences/a-1', { message: 'Der Monat ist abgerechnet.' }, 409)
+    await userEvent.click(question.getByRole('button', { name: 'Entfernen' }))
+    expect(await question.findByText('Der Monat ist abgerechnet.')).toBeTruthy()
+    await userEvent.click(question.getByRole('button', { name: 'Abbrechen' }))
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+  })
+
+  it('stays with an open question where reading it anew failed (#1428)', async () => {
+    const { client, question } = await opened()
+
+    serverSays('GET', year, { message: 'Gerade nicht.' }, 503)
+    await client.invalidateQueries()
+    expect(await screen.findByText(/ließ sich nicht laden/)).toBeTruthy()
+    expect(question.getByRole('button', { name: 'Entfernen' }).isConnected).toBe(true)
+    // Gone for good, it is not shown any more.
+    serverSays('GET', year, { message: 'Nicht da.' }, 404)
+    await client.invalidateQueries()
+    expect(await screen.findByText('Diese Person gibt es nicht oder nicht mehr.')).toBeTruthy()
+    expect(screen.queryByRole('alertdialog')).toBeNull()
   })
 })
 

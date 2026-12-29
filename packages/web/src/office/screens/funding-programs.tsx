@@ -270,7 +270,7 @@ function FundingProgramForm({
   const navigate = useNavigate()
   const queries = useQueryClient()
   const [working, setWorking] = useState(false)
-  const [draft, setDraft, kept] = useFollowingDraft(draftOf(entry), working)
+  const [draft, setDraft, kept, , lost] = useFollowingDraft(draftOf(entry), working)
   const [problems, setProblems] = useState<Readonly<Record<string, string>>>({})
   const [trouble, setTrouble] = useState<string | null>(null)
   const [asking, setAsking] = useState(false)
@@ -327,6 +327,7 @@ function FundingProgramForm({
         await navigate({ to: `/foerderprogramme/${saved.id}` })
       }
     } catch (error) {
+      lost(error, draft)
       setTrouble(
         error instanceof RequestRefused
           ? error.message

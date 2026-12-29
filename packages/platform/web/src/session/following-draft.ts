@@ -1,6 +1,8 @@
 import { useState } from 'react'
 import type { Dispatch, SetStateAction } from 'react'
 
+import { isRefusedForGood } from '../sync/transport.js'
+
 /** A value as text to compare, with the fields of an object in one order whoever wrote them. */
 const text = (value: unknown): string =>
   JSON.stringify(value, (_, each: unknown) =>
@@ -37,8 +39,13 @@ interface Followed<Draft> {
   readonly answered: boolean
   /** Something else was read since. It is gone through after the save. */
   readonly waited: boolean
-  /** Set back during a save that failed: not to be told from untouched, and typed all the same. */
+  /**
+   * Set back during a save that failed, or sent in one whose answer got lost: not
+   * to be told from untouched, and typed all the same.
+   */
   readonly back: readonly (keyof Draft)[]
+  /** Typed in, and nothing of it read since that says the same. */
+  readonly typed: readonly (keyof Draft)[]
 }
 
 /**
@@ -65,9 +72,14 @@ interface Followed<Draft> {
  * back to what stood there from one that was never touched. Once the save is
  * over, what stands is gone through, so its answer has to be in the cache by then.
  *
- * The last says whether the form shows what was saved here: from that answer
- * on, until something else is typed or read. Beside a value that somebody
+ * The one but last says whether the form shows what was saved here: from that
+ * answer on, until something else is typed or read. Beside a value that somebody
  * else has set since, "saved" would be said of theirs.
+ *
+ * The last is for a save that failed, with the draft that was sent, and like
+ * `kept` from the render it was sent in. Without an answer it may have come
+ * through all the same: a field that was in it stays as typed until something
+ * else is read of it, also where somebody sets it back to what stood there before.
  */
 export function useFollowingDraft<Draft extends object>(
   stands: Draft,
@@ -77,6 +89,7 @@ export function useFollowingDraft<Draft extends object>(
   Dispatch<SetStateAction<Draft>>,
   (sent: Draft, saved: Draft) => () => void,
   boolean,
+  (error: unknown, sent: Draft) => void,
 ] {
   const [state, setState] = useState<Followed<Draft>>(() => ({
     draft: stands,
@@ -87,6 +100,7 @@ export function useFollowingDraft<Draft extends object>(
     answered: false,
     waited: false,
     back: [],
+    typed: [],
   }))
   const { draft, base, own, sent, answered, waited, back } = state
   const moved = text(state.read) !== text(stands)
@@ -105,8 +119,11 @@ export function useFollowingDraft<Draft extends object>(
       setState({ ...state, sent: sent ?? draft, waited: waited || moved })
     }
   } else if (moved || waited) {
+    const now = followed(draft, stands, (field) => untouched(field) && !setBack.includes(field))
+    const same = (field: keyof Draft) => text(base[field]) === text(stands[field])
+
     setState({
-      draft: followed(draft, stands, (field) => untouched(field) && !setBack.includes(field)),
+      draft: now,
       read: stands,
       base: stands,
       own: own && text(base) === text(stands),
@@ -115,9 +132,8 @@ export function useFollowingDraft<Draft extends object>(
       waited: false,
       // Where this still says what stood there, the next one may not: the save may
       // have come through all the same.
-      back: setBack.filter(
-        (field) => untouched(field) && text(draft[field]) === text(stands[field]),
-      ),
+      back: setBack.filter(same),
+      typed: state.typed.filter((field) => same(field) || text(now[field]) !== text(stands[field])),
     })
   } else if (sent !== null || answered) {
     setState({ ...state, sent: null, answered: false, back: setBack })
@@ -126,10 +142,14 @@ export function useFollowingDraft<Draft extends object>(
   return [
     draft,
     (next) => {
-      setState((current) => ({
-        ...current,
-        draft: typeof next === 'function' ? next(current.draft) : next,
-      }))
+      setState((current) => {
+        const now = typeof next === 'function' ? next(current.draft) : next
+        const changed = (Object.keys({ ...current.draft, ...now }) as (keyof Draft)[]).filter(
+          (field) => text(current.draft[field]) !== text(now[field]),
+        )
+
+        return { ...current, draft: now, typed: [...new Set([...current.typed, ...changed])] }
+      })
     },
     (sentDraft, saved) => {
       setState((current) => ({
@@ -155,5 +175,17 @@ export function useFollowingDraft<Draft extends object>(
       }
     },
     own && text(draft) === text(base),
+    (error, sentDraft) => {
+      if (isRefusedForGood(error)) {
+        return
+      }
+
+      setState((current) => {
+        // Not what was read as sent since then: that is known to have come through.
+        const unsure = current.typed.filter((field) => text(sentDraft[field]) !== text(base[field]))
+
+        return { ...current, back: [...new Set([...current.back, ...unsure])] }
+      })
+    },
   ]
 }

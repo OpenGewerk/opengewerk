@@ -148,7 +148,7 @@ function FieldsSection({
   readonly mayWrite: boolean
 }) {
   const queries = useQueryClient()
-  const [draft, setDraft, kept, saved] = useFollowingDraft({ typed: typedOf(definition) })
+  const [draft, setDraft, kept, saved, lost] = useFollowingDraft({ typed: typedOf(definition) })
   const { fields, options } = draft.typed
   const [trouble, setTrouble] = useState<string | null>(null)
   // The version the last save here wrote.
@@ -172,7 +172,10 @@ function FieldsSection({
   const save = useMutation({
     // Kept at once, so that it is said to be saved also where reading it anew fails.
     mutationFn: async () => {
-      const definition = await saveReportFields(wanted)
+      const definition = await saveReportFields(wanted).catch((error: unknown) => {
+        lost(error, draft)
+        throw error
+      })
 
       setWritten(definition.version)
 

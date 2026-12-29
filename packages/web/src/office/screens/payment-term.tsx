@@ -112,7 +112,7 @@ function PaymentTermSection({
   const standing = latestPeriod(periods)
   const current = standing?.value ?? defaultPaymentTermDays
   // Untouched it shows what applies by now, also where somebody else set it meanwhile.
-  const [{ typed }, setDraft, kept, saved] = useFollowingDraft({ typed: String(current) })
+  const [{ typed }, setDraft, kept, saved, lost] = useFollowingDraft({ typed: String(current) })
   const [trouble, setTrouble] = useState<string | null>(null)
 
   const from = proposedFrom(periods, useToday())
@@ -123,7 +123,10 @@ function PaymentTermSection({
   const save = useMutation({
     // Kept at once, so that it is said to be saved also where reading it anew fails.
     mutationFn: async (change: Parameters<typeof setParameter>[0]) => {
-      await setParameter(change)
+      await setParameter(change).catch((error: unknown) => {
+        lost(error, { typed })
+        throw error
+      })
 
       return kept({ typed }, { typed: String(change.value) })
     },

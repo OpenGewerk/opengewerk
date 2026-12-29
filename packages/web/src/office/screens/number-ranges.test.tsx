@@ -169,6 +169,11 @@ describe('the number ranges', () => {
     const invoiceRow = await screen.findByRole('row', { name: 'Rechnungen' })
     const pattern = await within(invoiceRow).findByLabelText('Muster der Rechnungen')
 
+    serverSays('GET', '/settings/number-ranges', [
+      { ...invoices, pattern: 'RE-{year}-{number:5}', next: 'RE-2026-00014' },
+      quotes,
+      jobs,
+    ])
     // Nothing changed, nothing to save: the button waits (#223).
     expect(
       (
@@ -220,6 +225,7 @@ describe('a sequence around the reading after a save (#1365)', () => {
     await person.clear(fields()[0])
     await person.type(fields()[0], 'R-{{number:5}')
     serverSays('GET', '/settings/number-ranges', { message: 'Gerade nicht.' }, 503)
+    serverSays('PUT', '/settings/number-ranges/invoice', { ...invoices, pattern: 'R-{number:5}' })
     await person.click(within(row('Rechnungen')).getByRole('button', { name: /speichern/ }))
     expect(await screen.findByText(/ließ sich nicht laden/)).toBeTruthy()
     expect(calls.filter((call) => call.method === 'PUT')).toHaveLength(1)

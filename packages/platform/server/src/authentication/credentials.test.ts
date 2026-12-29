@@ -475,9 +475,9 @@ describe('the count of the credentials of an account', () => {
     )
 
     try {
-      const answer = await post('/reset-password').send({ token, newPassword: second })
-
-      expect(answer.status).toBeGreaterThanOrEqual(500)
+      // The password is set, and that is the answer: the log learns of it with
+      // the hourly pass (opengewerk#1424).
+      await post('/reset-password').send({ token, newPassword: second }).expect(200)
     } finally {
       await admin.query('drop trigger if exists fail_reset_log on password_resets')
       await admin.query('drop function if exists fail_reset_log()')

@@ -25,6 +25,7 @@ import {
   readWhereChanged,
   setParameter,
 } from '../../session/parameters.js'
+import { useSettingSave } from './setting-save.js'
 import { History, proposedFrom } from './taxes.js'
 
 /** The setting this screen changes: the markup on material of the whole business (#463). */
@@ -101,7 +102,7 @@ function MarkupSection({
   const queries = useQueryClient()
   const standing = latestPeriod(periods)
   // Untouched it shows what applies by now, also where somebody else set it meanwhile.
-  const [{ typed }, setDraft, kept, saved] = useFollowingDraft({
+  const [{ typed }, setDraft, kept, saved, lost] = useFollowingDraft({
     typed: standing === null ? '' : asTyped(standing.value),
   })
   const [trouble, setTrouble] = useState<string | null>(null)
@@ -114,7 +115,10 @@ function MarkupSection({
   const save = useMutation({
     // Kept at once, so that it is said to be saved also where reading it anew fails.
     mutationFn: async (change: Parameters<typeof setParameter>[0]) => {
-      await setParameter(change)
+      await setParameter(change).catch((error: unknown) => {
+        lost(error, { typed })
+        throw error
+      })
 
       return kept({ typed }, { typed: asTyped(change.value) })
     },
@@ -239,35 +243,16 @@ function MetalSection({
   readonly periods: readonly ParameterPeriod[]
   readonly mayWrite: boolean
 }) {
-  const queries = useQueryClient()
-  const [trouble, setTrouble] = useState<string | null>(null)
-  const [saved, setSaved] = useState(false)
-
   const standing = latestPeriod(periods)
   const on = standing?.value === 1
   const from = proposedFrom(periods, useToday())
 
-  const isSaved = () => {
-    setTrouble(null)
-    setSaved(true)
-  }
-
-  const change = useMutation({
-    mutationFn: setParameter,
-    onSuccess: () => {
-      isSaved()
-
-      return readAnew(queries, ['parameters'])
-    },
-    onError: async (error, sent) => {
-      setSaved(false)
-      setTrouble(saidWhy(error, 'Die Einstellung ließ sich nicht speichern.'))
-
-      if (await readWhereChanged(queries, error, sent)) {
-        isSaved()
-      }
-    },
-  })
+  const {
+    save: change,
+    saved,
+    trouble,
+    unsay,
+  } = useSettingSave(periods, 'Die Einstellung ließ sich nicht speichern.')
 
   return (
     <Panel title="Metallzuschlag" roomy>
@@ -291,7 +276,7 @@ function MetalSection({
             <Button
               disabled={change.isPending}
               onClick={() => {
-                setSaved(false)
+                unsay()
                 change.mutate(
                   overSeen(periods, {
                     key: metalSetting,

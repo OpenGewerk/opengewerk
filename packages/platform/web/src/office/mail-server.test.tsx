@@ -213,6 +213,10 @@ describe('the mail server of a tenant, for whoever may see it', () => {
         'Gespeichert. Die Verbindung zum Mailserver funktioniert, die Anmeldung wurde angenommen.',
       ),
     ).toBeTruthy()
+    // Drawn anew, it has the focus where it was (opengewerk#1422).
+    await waitFor(() => {
+      expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Speichern' }))
+    })
   })
 
   it('keeps the password there is where the field stays empty', async () => {

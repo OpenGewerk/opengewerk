@@ -7,6 +7,7 @@ import { Settings } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { holdAnswer } from '../hold-answer.js'
 import { aTenant, inFrame, signedIn, standInServer } from '../in-frame.js'
 import type { StandIn } from '../in-frame.js'
 import { InstanceFrame } from './frame.js'
@@ -33,6 +34,8 @@ const certificate: InstanceCertificateView = {
   earlier: 0,
 }
 
+let queries: Awaited<ReturnType<typeof inFrame>>['queries']
+
 async function settings() {
   const frame = (): ReactNode => (
     <InstanceFrame
@@ -40,10 +43,10 @@ async function settings() {
     />
   )
 
-  await inFrame(frame, {
+  ;({ queries } = await inFrame(frame, {
     at: '/instanz/einstellungen',
     screens: { '/instanz/einstellungen': () => <InstanceSettingsScreen /> },
-  })
+  }))
 
   return userEvent.setup()
 }
@@ -120,6 +123,36 @@ describe('the signature of the PDFs among the settings of the instance', () => {
 
     expect(await within(shown).findByText('AA:BB')).toBeTruthy()
     expect(sent('POST', '/instance/signing')).toHaveLength(1)
+  })
+
+  it('keeps the new key where a reading from before it comes late', async () => {
+    server.answer('GET', '/instance/signing', { signs: true, certificate })
+    server.answer('POST', '/instance/signing', {
+      signs: true,
+      certificate: { ...certificate, fingerprint: 'AA:BB', earlier: 1 },
+    })
+
+    const user = await settings()
+    const shown = await card()
+    const release = holdAnswer('GET', '/instance/signing')
+
+    const reading = queries.invalidateQueries({ queryKey: ['instance-signing'] })
+
+    await waitFor(() => {
+      expect(sent('GET', '/instance/signing')).toHaveLength(2)
+    })
+    await user.click(within(shown).getByRole('button', { name: 'Neuen Schlüssel erzeugen' }))
+    await user.click(
+      within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Erzeugen' }),
+    )
+    expect(await within(shown).findByText('AA:BB')).toBeTruthy()
+    release()
+    await reading
+    // What was read is drawn a moment later.
+    await new Promise((resolve) => {
+      setTimeout(resolve, 20)
+    })
+    expect(within(shown).queryByText('AA:BB')).not.toBeNull()
   })
 
   it('offers to make the first key while there is none', async () => {

@@ -84,7 +84,7 @@ function LegalText({
   const sentences = useInstanceSentences().legal
   const queries = useQueryClient()
   const view = texts[kind]
-  const [{ text }, setDraft, kept, saved] = useFollowingDraft({ text: view.text ?? '' })
+  const [{ text }, setDraft, kept, saved, lost] = useFollowingDraft({ text: view.text ?? '' })
   const [preview, setPreview] = useState(false)
   const [trouble, setTrouble] = useState<string | null>(null)
   const problem = legalTextProblem(text.trim()) ?? undefined
@@ -94,7 +94,10 @@ function LegalText({
     mutationFn: async () => {
       const answer = await saveInstanceLegalTexts(
         kind === 'imprint' ? { imprint: text } : { privacy: text },
-      )
+      ).catch((error: unknown) => {
+        lost(error, { text })
+        throw error
+      })
 
       return kept({ text }, { text: answer[kind].text ?? '' })
     },
