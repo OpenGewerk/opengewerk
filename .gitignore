@@ -53,3 +53,7 @@ widths-report/
 coverage/
 coverage-blobs/
 .vitest/
+
+# What each part of the tests in CI says it ran
+test-report.json
+test-reports/

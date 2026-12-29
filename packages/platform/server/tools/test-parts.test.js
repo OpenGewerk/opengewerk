@@ -19,10 +19,9 @@ const specification = (/** @type {string} */ file) => ({
 
 const shardOf = async (/** @type {{ index: number, count: number } | undefined} */ shard) => {
   const Sequencer = inPartsByTime(seconds)
-  // @ts-expect-error Only what the sequencer reads of Vitest.
+  // Only what the sequencer reads of Vitest, and of a file.
   const sequencer = new Sequencer({ config: { root: '/repository/packages/server', shard } })
 
-  // @ts-expect-error And of a file.
   return (await sequencer.shard(files.map(specification))).map((one) => one.moduleId)
 }
 
