@@ -718,13 +718,22 @@ function waitsFor(row: UploadRow, person: string | undefined): boolean {
   return sendableBy(row, person) || (person !== undefined && (row.others ?? []).includes(person))
 }
 
+/** The row with the count of this person begun anew (`fileCameInDamaged`), whatever the clock says. */
+function countedAnew(row: UploadRow, person: string | undefined): UploadRow {
+  const { damaged, ...rest } = row
+  const left = Object.entries(damaged ?? {}).filter(([each]) => each !== (person ?? nobody))
+
+  return left.length === 0 ? rest : { ...rest, damaged: Object.fromEntries(left) }
+}
+
 /** The row of a file that waits for this person now, beside whoever it waited for already. */
 function withPerson(
-  row: UploadRow | undefined,
+  listed: UploadRow | undefined,
   sha256: string,
   person: string | undefined,
 ): UploadRow {
   const since = Date.now()
+  const row = listed && countedAnew(listed, person)
 
   if (row?.owner === undefined || person === undefined) {
     return { ...row, sha256, since, ...(person === undefined ? {} : { owner: person }) }
