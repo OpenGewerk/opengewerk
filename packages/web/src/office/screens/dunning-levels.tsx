@@ -28,40 +28,58 @@ function saidWhy(error: unknown, otherwise: string): string {
 
 /** The fields of a level as the form holds them: text as typed. */
 type LevelField = 'name' | 'afterDays' | 'termDays' | 'feeConsumer'
-type Typed = Readonly<Record<LevelField, string>> & { readonly row: number }
+type Typed = Readonly<Record<LevelField, string>> & { readonly row: string }
 
 /**
  * The levels as a draft of single fields, each named by its row, so that one
  * that somebody else changes meanwhile is followed beside another typed in here.
+ *
+ * A row is known by the name its level is stored under, and not by its place:
+ * a level taken off by somebody else moves the ones after it up, and what was
+ * typed for one of them would otherwise stand at the next.
  */
 type Draft = Readonly<Record<string, string>>
 
-const fieldOf = (row: number, field: LevelField) => `${String(row)}.${field}`
+const fieldOf = (row: string, field: LevelField | 'place') => `${field}:${row}`
+const rowOf = (key: string) => key.slice(key.indexOf(':') + 1)
 
 function draftOf(levels: readonly DunningLevel[]): Draft {
   return Object.fromEntries(
-    levels.flatMap((level, row) => [
-      [fieldOf(row, 'name'), level.name],
-      [fieldOf(row, 'afterDays'), String(level.afterDays)],
-      [fieldOf(row, 'termDays'), String(level.termDays)],
-      [fieldOf(row, 'feeConsumer'), centsAsInput(level.feeConsumerCents)],
-    ]),
+    levels.flatMap((level, index) => {
+      const alike = levels.slice(0, index).filter(({ name }) => name === level.name).length
+      const row = `${String(alike)} ${level.name}`
+
+      return [
+        [fieldOf(row, 'place'), String(index)],
+        [fieldOf(row, 'name'), level.name],
+        [fieldOf(row, 'afterDays'), String(level.afterDays)],
+        [fieldOf(row, 'termDays'), String(level.termDays)],
+        [fieldOf(row, 'feeConsumer'), centsAsInput(level.feeConsumerCents)],
+      ]
+    }),
   )
 }
 
-/** The rows of a draft in their order. One taken off leaves its number out. */
+/**
+ * The rows of a draft in their order. One that somebody else has taken off or
+ * renamed is gone, also where something was typed in it: a field alone is no level.
+ */
 function rowsOf(draft: Draft): readonly Typed[] {
-  const rows = [...new Set(Object.keys(draft).map((key) => Number.parseInt(key, 10)))]
+  return [...new Set(Object.keys(draft).map(rowOf))]
+    .flatMap((row) => {
+      const [place, name, afterDays, termDays, feeConsumer] = (
+        ['place', 'name', 'afterDays', 'termDays', 'feeConsumer'] as const
+      ).map((field) => draft[fieldOf(row, field)])
 
-  return rows
-    .toSorted((one, other) => one - other)
-    .map((row) => ({
-      row,
-      name: draft[fieldOf(row, 'name')] ?? '',
-      afterDays: draft[fieldOf(row, 'afterDays')] ?? '',
-      termDays: draft[fieldOf(row, 'termDays')] ?? '',
-      feeConsumer: draft[fieldOf(row, 'feeConsumer')] ?? '',
-    }))
+      return place === undefined ||
+        name === undefined ||
+        afterDays === undefined ||
+        termDays === undefined ||
+        feeConsumer === undefined
+        ? []
+        : [{ place: Number(place), row, name, afterDays, termDays, feeConsumer }]
+    })
+    .toSorted((one, other) => one.place - other.place)
 }
 
 function wholeDays(text: string): number | null {
@@ -223,7 +241,7 @@ function LevelsForm({
     },
   })
 
-  function change(row: number, field: LevelField, value: string) {
+  function change(row: string, field: LevelField, value: string) {
     say(null)
     setDraft((before) => ({ ...before, [fieldOf(row, field)]: value }))
   }
@@ -240,17 +258,18 @@ function LevelsForm({
             disabled={saving}
             onClick={() => {
               say(null)
-              setDraft((before) => {
-                const row = Math.max(-1, ...rowsOf(before).map((each) => each.row)) + 1
+              // Behind all the others, also behind one that somebody else adds.
+              const now = String(Date.now())
+              const row = `new ${now}`
 
-                return {
-                  ...before,
-                  [fieldOf(row, 'name')]: '',
-                  [fieldOf(row, 'afterDays')]: '14',
-                  [fieldOf(row, 'termDays')]: '7',
-                  [fieldOf(row, 'feeConsumer')]: '',
-                }
-              })
+              setDraft((before) => ({
+                ...before,
+                [fieldOf(row, 'place')]: now,
+                [fieldOf(row, 'name')]: '',
+                [fieldOf(row, 'afterDays')]: '14',
+                [fieldOf(row, 'termDays')]: '7',
+                [fieldOf(row, 'feeConsumer')]: '',
+              }))
             }}
           >
             Stufe hinzufügen
@@ -332,9 +351,7 @@ function LevelsForm({
                       say(null)
                       setDraft((before) =>
                         Object.fromEntries(
-                          Object.entries(before).filter(
-                            ([key]) => Number.parseInt(key, 10) !== each.row,
-                          ),
+                          Object.entries(before).filter(([key]) => rowOf(key) !== each.row),
                         ),
                       )
                     }}

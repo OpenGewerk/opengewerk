@@ -5,7 +5,13 @@ import { attendedFor, watchAttendance } from '../sync/attended.js'
 import type { SyncSnapshot } from '../sync/client.js'
 import { RequestRefused } from '../sync/transport.js'
 import { accountQuery } from '../session/queries.js'
-import { asksAgainAfter, followChanges, restsFor, silentFor } from './follow-changes.js'
+import {
+  asksAgainAfter,
+  followChanges,
+  restsFor,
+  silentFor,
+  triesWithin,
+} from './follow-changes.js'
 
 /**
  * A page that stands open shows what others change (opengewerk#1460): photos
@@ -274,6 +280,47 @@ describe('a page that stands open', () => {
     server.failsWith = null
     await pause()
     expect(server.synchronised).toBe(2)
+  })
+
+  it('tries less and less often what fails again and again, and starts anew once it got through', async () => {
+    const { client, server, says } = standIn()
+    const fails = () =>
+      vi.spyOn(client, 'synchronise').mockImplementation(() => {
+        server.synchronised += 1
+        says({
+          lastSyncedAt: new Date(),
+          trouble: 'Der Scanner startet.',
+          troubleKind: 'exchange_refused',
+          passes: true,
+        })
+
+        return Promise.resolve()
+      })
+    let failing = fails()
+
+    stop = followChanges(client, queries)
+    await pause()
+    expect(server.synchronised).toBe(1)
+
+    // After ten seconds, twenty more and forty more, and not every ten.
+    await vi.advanceTimersByTimeAsync(8 * asksAgainAfter)
+    expect(server.synchronised).toBe(4)
+
+    failing.mockRestore()
+    await vi.advanceTimersByTimeAsync(triesWithin)
+    expect(client.status().passes).toBe(false)
+
+    const through = server.synchronised
+
+    await vi.advanceTimersByTimeAsync(triesWithin)
+    expect(server.synchronised).toBe(through)
+
+    // Another trouble, met by an exchange of the person's own.
+    failing = fails()
+    await client.synchronise()
+    await vi.advanceTimersByTimeAsync(4 * asksAgainAfter)
+    expect(server.synchronised).toBeGreaterThanOrEqual(through + 3)
+    failing.mockRestore()
   })
 
   it('does not ask who is signed in for every change: the server counts that by the address', async () => {

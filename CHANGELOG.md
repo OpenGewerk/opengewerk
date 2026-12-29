@@ -543,7 +543,7 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   nach wenigen Sekunden, ohne die Seite neu zu laden. Dasselbe gilt für Kunden, Termine, Belege, Zeiten und die Listen
   der Buchhaltung. Der Server sagt einer sichtbaren Seite über eine offene Leitung sofort Bescheid. Lässt ein Reverse
   Proxy sie nicht durch, fragt die Seite alle zehn Sekunden nach. Hinter den Vorlagen für Apache und nginx ist nichts
-  einzustellen; für eine eigene Konfiguration steht die Anleitung in der Betriebsdoku unter „Änderungen sofort
+  einzustellen; was eine eigene Konfiguration braucht, steht in der Betriebsdoku unter „Änderungen sofort
   anzeigen“. Eine Seite im Hintergrund holt alles nach, sobald sie wieder zu
   sehen ist. Begonnene Eingaben bleiben stehen, auch im Briefkopf, bei den Mahnstufen, in einer Mahnung und beim
   Mailserver, wo eine fremde Änderung sie bisher leerte. Wer die Rolle eines Zugangs ändert, nimmt dabei nicht mehr den

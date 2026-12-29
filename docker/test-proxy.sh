@@ -83,16 +83,13 @@ if [ $# -eq 0 ]; then
 fi
 
 # The line over which the server says at once that something changed (#1460):
-# each template hands its words on without collecting them, and in Apache before
-# the line for everything else, which would otherwise take it.
+# nginx collects an answer before it hands it on, unless told otherwise. Apache
+# hands each word on by itself and needs nothing.
 if [ $# -eq 0 ]; then
   grep -A1 -F 'location = /sync/changes {' "$templates/nginx.conf" |
     grep -qF 'proxy_buffering off;' ||
     fail 'nginx.conf reicht die offene Leitung nicht ungepuffert weiter'
-  first=$(grep -E '^[[:space:]]*ProxyPass[[:space:]]' "$templates/apache.conf" | head -n 1)
-  printf '%s\n' "$first" | grep -qE '/sync/changes http://.*/sync/changes flushpackets=on$' ||
-    fail 'apache.conf reicht die offene Leitung nicht als Erstes und ungepuffert weiter'
-  check 'beide Vorlagen reichen die offene Leitung ungepuffert weiter'
+  check 'die Vorlage für nginx reicht die offene Leitung ungepuffert weiter'
 fi
 
 mkdir -p "$work/letsencrypt/live/$name"

@@ -545,6 +545,57 @@ describe('the levels of the Mahnwesen in the settings', () => {
     })
   })
 
+  it('leaves what is typed at its level where somebody else takes the one before it off (#1460)', async () => {
+    const second = { ...reminder, position: 2, name: '1. Mahnung', afterDays: 14 }
+    const third = { ...reminder, position: 3, name: '2. Mahnung', afterDays: 21 }
+
+    signedInAs(['owner'])
+    serverSays('GET', '/dunning/levels', [reminder, second, third])
+    render(inQueries(<DunningLevelsScreen />))
+
+    const user = userEvent.setup()
+    const [days] = await screen.findAllByLabelText('Tage nach der vorigen')
+
+    if (!days) {
+      throw new Error('the second level is missing')
+    }
+
+    await user.clear(days)
+    await user.type(days, '16')
+    serverSays('GET', '/dunning/levels', [
+      { ...second, position: 1 },
+      { ...third, position: 2 },
+    ])
+    await act(() => queries.invalidateQueries())
+    await waitFor(() => {
+      expect(screen.queryByDisplayValue('Zahlungserinnerung')).toBeNull()
+    })
+    await user.click(screen.getByRole('button', { name: 'Speichern' }))
+    await waitFor(() => {
+      expect(calls.find((call) => call.method === 'PUT')?.body).toMatchObject({
+        levels: [
+          { name: '1. Mahnung', afterDays: 16 },
+          { name: '2. Mahnung', afterDays: 21 },
+        ],
+      })
+    })
+  })
+
+  it('drops what is typed in a level that somebody else takes off (#1460)', async () => {
+    signedInAs(['owner'])
+    render(inQueries(<DunningLevelsScreen />))
+
+    const user = userEvent.setup()
+    const terms = await screen.findAllByLabelText('Neue Frist in Tagen')
+
+    await user.type(terms[1] as HTMLElement, '0')
+    serverSays('GET', '/dunning/levels', [reminder])
+    await act(() => queries.invalidateQueries())
+    await waitFor(() => {
+      expect(screen.getAllByLabelText('Neue Frist in Tagen')).toHaveLength(1)
+    })
+  })
+
   it('refuses a level without a name before anything is sent', async () => {
     signedInAs(['owner'])
     render(inQueries(<DunningLevelsScreen />))

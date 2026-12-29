@@ -14,8 +14,8 @@ export const silentFor = 60_000
 /** How long a page rests after a change it heard of, so that a long import does not keep it busy. */
 export const restsFor = 3_000
 
-/** The longest a page waits before it tries a line that did not stand once more. */
-const triesLineWithin = 5 * 60_000
+/** The longest a page waits before it tries once more what failed again and again, in milliseconds. */
+export const triesWithin = 5 * 60_000
 
 /**
  * Whether what a query read may be read anew under whoever looks at it. Not a
@@ -93,6 +93,9 @@ export function followChanges(
 ): () => void {
   let seen: string | null = null
   let view: AbortController | null = null
+  /** From when on an exchange whose trouble passes by itself is tried again, and how long after the next one. */
+  let triesFrom = 0
+  let triesAfter = asksAgainAfter
   /** One mark after the other, whichever way it came. */
   let taking: Promise<unknown> = Promise.resolve()
 
@@ -134,11 +137,24 @@ export function followChanges(
     const old =
       before.lastSyncedAt === null || Date.now() - before.lastSyncedAt.getTime() >= asksAgainAfter
 
+    // Over, whichever exchange got through: the next trouble starts anew.
+    if (!before.passes) {
+      triesFrom = 0
+      triesAfter = asksAgainAfter
+    }
+
     // Answered again after nobody did, or the server could not just then: the
     // browser does not always say that the network is back, and never that the
     // server is.
-    if (changed || before.passes || (cameBack && old)) {
+    if (changed || (before.passes && Date.now() >= triesFrom) || (cameBack && old)) {
       await client.synchronise()
+
+      // Less and less often, where the trouble stays: a file the scanner cannot
+      // check would otherwise go out from a phone every few seconds.
+      if (client.status().passes) {
+        triesFrom = Date.now() + triesAfter
+        triesAfter = Math.min(triesAfter * 2, triesWithin)
+      }
     }
 
     // Out of view by now, or stopped: the look that comes next does the rest.
@@ -258,7 +274,7 @@ export function followChanges(
       }
 
       await pause(wait, inView)
-      wait = Math.min(wait * 2, triesLineWithin)
+      wait = Math.min(wait * 2, triesWithin)
     }
   }
 

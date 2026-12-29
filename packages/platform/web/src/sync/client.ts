@@ -1590,7 +1590,14 @@ export class SyncClient {
           ? outdatedTrouble
           : {
               lastSyncedAt: new Date(),
-              ...(filesNotNow ? troubled('exchange_refused', filesNotNow.message) : untroubled),
+              // Not one that came in damaged: it has a few tries, and none is
+              // spent on a page that merely stands open.
+              ...(filesNotNow
+                ? {
+                    ...troubled('exchange_refused', filesNotNow.message),
+                    passes: !isFileDamaged(filesNotNow),
+                  }
+                : untroubled),
             }),
         exchanging: false,
         refused,

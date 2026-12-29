@@ -1959,11 +1959,14 @@ describe('a file made on the device', () => {
 
     expect(tried).toBe(1)
     expect(client.status().trouble).toBe('Der Virenscanner startet noch.')
+    // An open page sends it again by itself (#1460).
+    expect(client.status().passes).toBe(true)
 
     server.refuseUploads = null
     await client.synchronise()
 
     expect(server.uploaded.size).toBe(3)
+    expect(client.status().passes).toBe(false)
   })
 
   it('goes on with the next file when the scanner could not check one, and sends that one last (#1285)', async () => {
@@ -2202,6 +2205,8 @@ describe('a file made on the device', () => {
       expect(tried.toSorted()).toEqual([sha256, hashOf(other)].toSorted())
       expect([...server.uploaded.keys()]).toEqual([hashOf(other)])
       expect(sent()).toEqual(['notes'])
+      // Its few tries are not spent on a page that merely stands open (#1460).
+      expect(client.status()).toMatchObject({ troubleKind: 'exchange_refused', passes: false })
 
       fails = false
       await client.synchronise()
