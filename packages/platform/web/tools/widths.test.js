@@ -349,10 +349,28 @@ describe('the pages that measure at once', () => {
 
   it('take the next kind as soon as one is free, rather than wait for a slow one', async () => {
     const taken = { eins: [], zwei: [] }
+    const quick = new Set(['b', 'c', 'd'])
+    let release
+    const quickOnesDone = new Promise((resolve) => {
+      release = resolve
+    })
 
-    await inLanes(['a', 'b', 'c', 'd'], ['eins', 'zwei'], async (kind, lane) => {
+    // The slow kind lasts until the others are through, not for a fixed time: a
+    // busy machine took longer over the three than the slow one was given (#1451).
+    await inLanes(['a', ...quick], ['eins', 'zwei'], async (kind, lane) => {
       taken[lane].push(kind)
-      await pause(kind === 'a' ? 60 : 5)
+
+      if (kind === 'a') {
+        await quickOnesDone
+        return
+      }
+
+      await pause(5)
+      quick.delete(kind)
+
+      if (quick.size === 0) {
+        release()
+      }
     })
 
     expect(taken).toEqual({ eins: ['a'], zwei: ['b', 'c', 'd'] })

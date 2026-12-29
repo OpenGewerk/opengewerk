@@ -538,7 +538,8 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   manchmal zu früh, und die CI wurde rot, obwohl nichts kaputt war.
 - Die Tests der Oberfläche warten bis zu vier Sekunden auf das, was sie erwarten, statt nur eine (#1451). Warum: Auf
   einer ausgelasteten Maschine der CI reichte die eine Sekunde nicht immer, und ein Test wurde rot, obwohl nichts kaputt
-  war.
+  war. Ein Test zur Messung der Seitenbreiten wartet aus demselben Grund auf die anderen Messungen statt auf eine feste
+  Zeit.
 - Eine erfasste oder geänderte Eingangsrechnung steht mit ihren Positionen ganz in der Transaktion der Anfrage (#1448).
   Warum: Eine verschachtelte Transaktion schloss sie vorzeitig ab, und ein Fehler danach hätte die Rechnung nicht mehr
   zurückgenommen.
