@@ -522,10 +522,10 @@ export async function setBlocked(
     closing = await signOutOfTenant(database, identity, userId)
   }
 
-  // What the person had left before, and is still to be closed, ended then.
-  const noted = blocked ? await sessionsNotedIn(database, identity.tenantId) : []
-
   try {
+    // What the person had left before, and is still to be closed, ended then.
+    const noted = blocked ? await sessionsNotedIn(database, identity.tenantId) : []
+
     await database.forTenant(identity, async (tx) => {
       // Asked again, now that nothing comes between the answer and the block.
       await refuse(tx)
@@ -548,6 +548,14 @@ export async function setBlocked(
           )
       }
     })
+
+    if (blocked) {
+      // Whoever signed in again before the block counted.
+      await database.forInstance(
+        (tx) => takeSessionsIn(tx, identity.tenantId, userId),
+        identity.userId,
+      )
+    }
   } catch (error) {
     // The person is signed out all the same, and their work has ended. Nobody
     // waits for that: the log may be what the block has just waited for.
@@ -557,11 +565,6 @@ export async function setBlocked(
   }
 
   if (blocked) {
-    // Whoever signed in again before the block counted.
-    await database.forInstance(
-      (tx) => takeSessionsIn(tx, identity.tenantId, userId),
-      identity.userId,
-    )
     await waitAtMost(closeNoted(database, closing), longEnough())
   }
 }
