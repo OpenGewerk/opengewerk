@@ -11,6 +11,7 @@ import {
 import { isRefusedForGood, RequestRefused } from '@opengewerk/platform-web/sync'
 import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Check, Plus } from 'lucide-react'
+import { useState } from 'react'
 
 import { useMay } from '../../app/queries.js'
 import { type DunningLevel, dunningLevels, saveDunningLevels } from '../../session/dunning.js'
@@ -118,6 +119,44 @@ function isSame(
         there.feeConsumerCents === each.feeConsumerCents
       )
     })
+  )
+}
+
+/** A save whose answer got lost: what was sent, and from which levels and rows. */
+interface Unsure {
+  readonly before: readonly DunningLevel[]
+  readonly sent: readonly Omit<DunningLevel, 'position'>[]
+  readonly draft: Draft
+}
+
+/**
+ * Whether what stands there now shows that the save came through: a name that
+ * only it brought in is there, or, where it brought none, the names in its order.
+ */
+function cameThrough({ before, sent }: Unsure, stands: readonly DunningLevel[]): boolean {
+  const added = sent.filter(({ name }) => !before.some((level) => level.name === name))
+
+  return added.length > 0
+    ? added.some(({ name }) => stands.some((level) => level.name === name))
+    : sent.map(({ name }) => name).join('|') === stands.map(({ name }) => name).join('|')
+}
+
+/**
+ * The draft with each row going by the name its level was stored under. What was
+ * typed since it was sent stays, and the rest reads as it is stored.
+ */
+function asStored(draft: Draft, { sent, draft: before }: Unsure): Draft {
+  const stored = draftOf(sent)
+  const names = rowsOf(stored).map(({ row }) => row)
+  const now = new Map(rowsOf(before).map(({ row }, index) => [row, names[index] ?? row]))
+
+  return Object.fromEntries(
+    Object.entries(draft).map(([key, value]) => {
+      const row = rowOf(key)
+      const next = `${key.slice(0, key.indexOf(':'))}:${now.get(row) ?? row}`
+
+      return [next, value === before[key] ? (stored[next] ?? value) : value]
+    }),
   )
 }
 
@@ -238,7 +277,20 @@ function LevelsForm({
   readonly settled: (own: boolean) => void
 }) {
   const queries = useQueryClient()
-  const [draft, setDraft, , , lost] = useFollowingDraft(draftOf(levels))
+  // Whether a save without an answer came through is only seen in what is read next.
+  // Until then its rows go by the names they had, and stand still for that one render.
+  const [unsure, setUnsure] = useState<Unsure | null>(null)
+  const isRead = unsure !== null && JSON.stringify(unsure.before) !== JSON.stringify(levels)
+  const [draft, setDraft, , , lost] = useFollowingDraft(draftOf(isRead ? unsure.before : levels))
+
+  if (isRead) {
+    setUnsure(null)
+
+    if (cameThrough(unsure, levels)) {
+      setDraft((before) => asStored(before, unsure))
+    }
+  }
+
   const typed = rowsOf(draft)
   const trouble = said?.trouble
   const save = useMutation({
@@ -255,10 +307,8 @@ function LevelsForm({
     onError: (error, sent) => {
       lost(error, draft)
 
-      // Without an answer they may be stored all the same. Each row goes by the
-      // name it would be read under then, and does not stand there twice.
       if (!isRefusedForGood(error)) {
-        setDraft(draftOf(sent))
+        setUnsure({ before: levels, sent, draft })
       }
 
       say({ trouble: saidWhy(error, 'Die Mahnstufen ließen sich nicht speichern.') })

@@ -656,6 +656,11 @@ describe('the levels of the Mahnwesen in the settings', () => {
           { readonly levels: readonly DunningLevel[] } | undefined
 
         expect(sent?.levels.map((level) => level.name)).toEqual(['Erinnerung', reminder.name])
+        // The term somebody else set is that of the level renamed here, not of the new one.
+        expect(sent?.levels.map((level) => level.termDays)).toEqual([
+          stored ? reminder.termDays : 8,
+          7,
+        ])
       })
     },
   )
