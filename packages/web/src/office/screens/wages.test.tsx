@@ -38,6 +38,7 @@ const november: WageMonth = {
           allowanceCents: 1_400,
           limited: false,
           abroad: false,
+          withoutJob: false,
           paidCents: 2_000,
           taxFreeCents: 1_400,
         },
@@ -48,7 +49,19 @@ const november: WageMonth = {
           allowanceCents: 0,
           limited: true,
           abroad: false,
+          withoutJob: false,
           paidCents: 2_000,
+          taxFreeCents: 0,
+        },
+        {
+          on: '2026-11-05' as never,
+          minutes: 540,
+          stay: 'none',
+          allowanceCents: 1_400,
+          limited: false,
+          abroad: false,
+          withoutJob: true,
+          paidCents: 0,
           taxFreeCents: 0,
         },
       ],
@@ -174,6 +187,7 @@ describe('the wages of a month', () => {
     expect(table.getByRole('row', { name: /^Notdienst 1:00 Std\. 20 % 0 %$/ })).toBeTruthy()
     expect(person.getByText(/Auslöse 40,00\s€, davon steuerfrei 14,00\s€/)).toBeTruthy()
     expect(person.getByText('Länger als drei Monate am selben Ort')).toBeTruthy()
+    expect(person.getByText('Zu wenig Stunden mit Auftrag, deshalb keine Auslöse')).toBeTruthy()
     expect(screen.getByText('Ohne Einträge in diesem Monat: Lena Planung.')).toBeTruthy()
   })
 
