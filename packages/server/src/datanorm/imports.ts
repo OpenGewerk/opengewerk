@@ -24,6 +24,7 @@ import {
   Database,
   everyTenant,
   FILE_STORE,
+  databaseCode,
   type FilePlace,
   type FileStorage,
   isUniqueViolation,
@@ -42,7 +43,7 @@ import { holdingsOf } from './holdings.js'
 import { ImportRefused } from './plan.js'
 import { type PlanningSession, startPlanning } from './planner.js'
 import type { DeliveredFile } from '@opengewerk/platform-server'
-import { holdLinks, rowsOf, takeOver } from './take-over.js'
+import { holdLinks, requireMainSuppliers, rowsOf, takeOver } from './take-over.js'
 import { deliveryTooLarge, largestUnpackedBytes, ZipRefused } from '@opengewerk/platform-server'
 
 /**
@@ -137,6 +138,9 @@ function filesFrom(value: unknown): readonly { readonly name: string; readonly s
   return named
 }
 
+const supplierGone =
+  'Während der Übernahme hat jemand diesen Lieferanten gelöscht. Übernommen wurde nichts.'
+
 /** What went wrong while reading or taking over, in words for the office. */
 function problemOf(error: unknown, taking: boolean): string {
   if (
@@ -148,6 +152,11 @@ function problemOf(error: unknown, taking: boolean): string {
     return error.message
   }
 
+  // Deleted before the files were read, or before the takeover asked for it.
+  if (error instanceof NotFoundException) {
+    return taking ? supplierGone : error.message
+  }
+
   if (isUniqueViolation(error, 'articles_number_once')) {
     return (
       'Während der Übernahme ist ein Artikel mit einer der neuen Nummern angelegt worden. ' +
@@ -155,10 +164,32 @@ function problemOf(error: unknown, taking: boolean): string {
     )
   }
 
+  // Kept for the operator as well: what follows is the likely reason, and the
+  // same would come of a mistake in the plan.
   console.error(
     `Ein Import aus DATANORM ist ${taking ? 'bei der Übernahme' : 'beim Lesen'} gescheitert.`,
     error,
   )
+
+  // Somebody changed a price or a markup for the very day of the import, or gave
+  // one of its articles a supplier, before it wrote there or while both were at
+  // it (#1444).
+  if (
+    taking &&
+    ([
+      'article_prices_one_a_day',
+      'purchase_prices_one_a_day',
+      'list_prices_one_a_day',
+      'supplier_articles_once',
+      'supplier_articles_one_main',
+    ].some((index) => isUniqueViolation(error, index)) ||
+      databaseCode(error) === '40P01')
+  ) {
+    return (
+      'Während der Übernahme hat jemand an denselben Artikeln Preise, Aufschläge oder Lieferanten ' +
+      'geändert. Übernommen wurde nichts; wird der Import neu eingelesen, gilt der neue Stand.'
+    )
+  }
 
   return taking
     ? 'Die Übernahme ist abgebrochen. Übernommen wurde nichts, die Artikel sind, wie sie waren.'
@@ -691,6 +722,21 @@ export class ArticleImports {
             updatedAt: new Date(),
           })
           .where(eq(articleImports.id, row.id))
+
+        // Asked once the log has taken that entry, which it does for one
+        // change after the other: a supplier deleted meanwhile has taken its
+        // articles along already, and these would stay behind (#1443). One
+        // deleted from here on waits for this takeover and takes them along.
+        const [left] = await tx
+          .select({ id: suppliers.id })
+          .from(suppliers)
+          .where(and(eq(suppliers.id, row.supplierId), isNull(suppliers.deletedAt)))
+
+        if (!left) {
+          throw new ImportRefused(supplierGone)
+        }
+
+        await requireMainSuppliers(tx, plan, holdings)
       })
     } catch (error) {
       await this.fail(importer, row.id, 'applying', problemOf(error, true))

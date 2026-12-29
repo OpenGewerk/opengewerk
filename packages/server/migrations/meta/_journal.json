@@ -1471,6 +1471,13 @@
       "when": 1798450002122,
       "tag": "0209_service_tax_day",
       "breakpoints": true
+    },
+    {
+      "idx": 210,
+      "version": "7",
+      "when": 1798487071456,
+      "tag": "0210_supplier_deletion",
+      "breakpoints": true
     }
   ]
 }

@@ -1,4 +1,9 @@
-import { type SignInMethod, signInMethods, type TenantId } from '@opengewerk/platform-domain'
+import {
+  type Id,
+  type SignInMethod,
+  signInMethods,
+  type TenantId,
+} from '@opengewerk/platform-domain'
 import { and, asc, eq, inArray, isNull, lte, notInArray, or, sql } from 'drizzle-orm'
 
 import type { Database } from '../database/database.js'
@@ -21,6 +26,8 @@ import { holdAccount } from './hold-account.js'
 import { takeNotesAway } from './notes.js'
 import { finishRemovals } from './passkeys.js'
 import { beforeItsEnd, pastItsEnd } from './last-day.js'
+import { finishOpenings, sessionsToOpen } from './openings.js'
+import { finishTelling } from './told-tenants.js'
 import { type RepeatingJob, startRepeating } from '../start/repeat.js'
 
 /**
@@ -67,15 +74,19 @@ export async function endStretchesOf(
      * within that millisecond before the switch.
      */
     readonly startedBefore?: string
+    /** Only this one of the stretches a session has in the tenant. */
+    readonly stretch?: Id<'tenant-session'>
   } = {},
 ): Promise<number> {
   let closed = 0
   const now = how.now ?? new Date()
-  const { reason, actor, startedBefore } = how
-  const begunBefore =
-    startedBefore === undefined
+  const { reason, actor, startedBefore, stretch } = how
+  const these = [
+    ...(startedBefore === undefined
       ? []
-      : [sql`${tenantSessions.startedAt} < ${startedBefore}::timestamptz`]
+      : [sql`${tenantSessions.startedAt} < ${startedBefore}::timestamptz`]),
+    ...(stretch === undefined ? [] : [eq(tenantSessions.id, stretch)]),
+  ]
   const byTenant = new Map<TenantId, EndedSession[]>()
 
   for (const session of sessions) {
@@ -144,7 +155,7 @@ export async function endStretchesOf(
                 eq(tenantSessions.sessionId, session.id),
                 eq(tenantSessions.userId, session.userId),
                 isNull(tenantSessions.endedAt),
-                ...begunBefore,
+                ...these,
               ),
             )
             .returning({ id: tenantSessions.id })
@@ -189,7 +200,7 @@ export async function endStretchesOf(
                 eq(tenantSessions.sessionId, session.id),
                 eq(tenantSessions.userId, session.userId),
                 isNull(tenantSessions.endedAt),
-                ...begunBefore,
+                ...these,
               ),
             )
             .returning({ id: tenantSessions.id })
@@ -223,6 +234,15 @@ export function firstOf(removed: readonly { readonly at: Date | string }[]): Dat
   )
 }
 
+/** What a session is written with that opens its stretch of work by itself. */
+export interface CarriedSession {
+  readonly id: string
+  readonly userId: string
+  readonly activeTenantId?: string | null | undefined
+  readonly deviceId?: string | null | undefined
+  readonly signInMethod?: string | null | undefined
+}
+
 /**
  * A session better-auth writes in the place of another, when the app is set
  * up or the second factor changes, takes over the tenant the old one had
@@ -240,17 +260,22 @@ export function firstOf(removed: readonly { readonly at: Date | string }[]): Dat
  * (`closeAsNoted`). No lock on the session row, which the
  * tenant's half of the transaction could not reach, and which a block, holding
  * the membership first, would wait on in the other order.
+ *
+ * The answer does not wait for this longer than a person may (opengewerk#1424),
+ * so the session may have moved on by the time the log is free: a stretch
+ * written after it left for another tenant closes here too, and one of a
+ * session that has chosen this tenant itself meanwhile is left out, since that
+ * choice opened its own. Where even the log came free too late, the hourly pass
+ * is what gets here (`finishOpenings`): the stretch then begins at `at`, when
+ * the session did, and ends when what ended it says it did.
  */
 export async function carryStretch(
   database: Database,
-  session: { readonly id: string; readonly userId: string },
+  session: CarriedSession,
   appSetUp: boolean,
+  at: Date,
 ): Promise<void> {
-  const { activeTenantId, deviceId, signInMethod } = session as {
-    activeTenantId?: string | null
-    deviceId?: string | null
-    signInMethod?: string | null
-  }
+  const { activeTenantId, deviceId, signInMethod } = session
 
   if (!activeTenantId) {
     return
@@ -262,8 +287,28 @@ export async function carryStretch(
   const opened = await database.forTenant(
     { tenantId, userId: session.userId, reason, deviceId: deviceId ?? undefined },
     async (tx) => {
-      // Shared, so that a block that comes in at the same moment waits and
-      // closes this stretch along with the others.
+      // Before the membership and the stretch, as everybody who closes one
+      // takes it (opengewerk#1400): what the choices before this one opened is
+      // seen, and those after it see this one.
+      await holdTenantWrites(tx)
+
+      const [begun] = await tx
+        .select({ id: tenantSessions.id })
+        .from(tenantSessions)
+        .where(and(eq(tenantSessions.tenantId, tenantId), eq(tenantSessions.sessionId, session.id)))
+        .orderBy(asc(tenantSessions.startedAt))
+        .limit(1)
+
+      // From a choice of the session itself, or from a try before this one that
+      // went no further: the look at the session below is right for both.
+      if (begun) {
+        return begun
+      }
+
+      // Read under the log of the tenant, which a block takes as well: one that
+      // came first is seen here, and one that comes after finds this stretch and
+      // closes it. No lock on the membership: a block holds it before the log,
+      // and the two would wait for each other.
       const [member] = await tx
         .select({ userId: memberships.userId })
         .from(memberships)
@@ -275,23 +320,26 @@ export async function carryStretch(
             beforeItsEnd(),
           ),
         )
-        .for('share')
 
       if (!member) {
-        return false
+        return null
       }
 
-      await tx.insert(tenantSessions).values({
-        tenantId,
-        userId: session.userId,
-        sessionId: session.id,
-        deviceId: deviceId ?? null,
-        signInMethod: signInMethods.includes(signInMethod as SignInMethod)
-          ? (signInMethod as SignInMethod)
-          : 'password',
-      })
+      const [written] = await tx
+        .insert(tenantSessions)
+        .values({
+          tenantId,
+          userId: session.userId,
+          sessionId: session.id,
+          deviceId: deviceId ?? null,
+          signInMethod: signInMethods.includes(signInMethod as SignInMethod)
+            ? (signInMethod as SignInMethod)
+            : 'password',
+          startedAt: at,
+        })
+        .returning({ id: tenantSessions.id })
 
-      return true
+      return written ?? null
     },
   )
 
@@ -300,14 +348,27 @@ export async function carryStretch(
   }
 
   const [alive] = await database.forInstance((tx) =>
-    tx.select({ id: authSessions.id }).from(authSessions).where(eq(authSessions.id, session.id)),
+    tx
+      .select({ tenantId: authSessions.activeTenantId })
+      .from(authSessions)
+      .where(eq(authSessions.id, session.id)),
   )
 
-  if (!alive && !(await closeAsNoted(database, session.id, tenantId))) {
-    await endStretchesOf(database, [{ id: session.id, userId: session.userId, tenantId }], {
-      reason: 'session.revoke',
-    })
+  if (alive?.tenantId === tenantId) {
+    return
   }
+
+  if (await closeAsNoted(database, session.id, tenantId)) {
+    return
+  }
+
+  await endStretchesOf(database, [{ id: session.id, userId: session.userId, tenantId }], {
+    // Without a note: the person moved the session on; who ended one that is
+    // gone is not known.
+    ...(alive ? { reason: 'session.switch', actor: session.userId } : { reason: 'session.revoke' }),
+    // Not one the session opened itself since, back in this tenant.
+    stretch: opened.id,
+  })
 }
 
 /** Sessions a round took out, and the notes of what is to be closed for them. */
@@ -325,13 +386,19 @@ async function closeTaken(
   // All of them together, a tenant whose log is busy is waited for once.
   await endStretchesOf(database, sessions, { now })
 
-  // A round's together, not a transaction for every account. None of them waits
-  // for a stretch still to be opened, as in `closings.ts`: that happens right
-  // after the session is written, and this one has run out hours later.
-  for (let from = 0; from < notes.length; from += sweepBatch) {
+  // One whose session is still to open its stretch stays for that, as in
+  // `closings.ts`: the log was busy or refused for as long as the session ran.
+  const toOpen = await sessionsToOpen(
+    database,
+    notes.flatMap(({ closing }) => closing.sessions.map(({ id }) => id)),
+  )
+  const done = notes.filter(({ closing }) => !closing.sessions.some(({ id }) => toOpen.has(id)))
+
+  // A round's together, not a transaction for every account.
+  for (let from = 0; from < done.length; from += sweepBatch) {
     await takeNotesAway(
       database,
-      notes.slice(from, from + sweepBatch).map(({ key }) => key),
+      done.slice(from, from + sweepBatch).map(({ key }) => key),
     )
   }
 }
@@ -1192,15 +1259,19 @@ async function closeOrphans(
 
 /**
  * One pass of the job below: the sessions, and with them the passkeys whose end
- * did not reach the log of a tenant (opengewerk#1377). First the stretches with
- * a note of when they ended and why; the sweep of the sessions leaves those it
- * could not close to that note (`notLeftToANote`). Of the passkeys first those
- * with a note of who deleted them, then those a tenant still has on record
- * although they are gone, under the reason of a passkey removed, since who it
- * was, and how, is not known any more.
+ * did not reach the log of a tenant (opengewerk#1377), and the changes of an
+ * account a tenant has not heard of yet (opengewerk#1424). After those the
+ * stretches still to be opened, which a note of their end waits for, and the ones
+ * with such a note, of when they ended and why; the sweep of the sessions
+ * leaves those it could not close to that note (`notLeftToANote`). Of the
+ * passkeys first those with a note of who deleted them, then those a tenant
+ * still has on record although they are gone, under the reason of a passkey
+ * removed, since who it was, and how, is not known any more.
  */
 export async function sweepSignIns(database: Database): Promise<void> {
   await eachInTurn([
+    () => finishTelling(database),
+    () => finishOpenings(database),
     () => finishClosings(database),
     () => sweepExpiredSessions(database),
     () => finishRemovals(database),

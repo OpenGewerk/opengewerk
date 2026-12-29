@@ -3,9 +3,9 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import { newId } from '../database/identifier.js'
 import { authenticationPath } from './authentication.js'
-import type { ResetRequester } from './notices.js'
 import { hashToken } from './invitation.js'
-import { waitingAfterReset } from './password-resets.js'
+import type { ResetRequester } from './notices.js'
+import { waitingAfterReset, waitsAfterReset } from './password-resets.js'
 import {
   type ProbeFoundation,
   probeFoundation,
@@ -14,8 +14,10 @@ import {
   probeOrigin as origin,
   waitingForALock,
   whileHeld,
+  whileRefusing,
 } from './probe-application.js'
 import { addStaffMember, replacePassword } from './staff.js'
+import { finishTelling, noteChange } from './told-tenants.js'
 
 /**
  * Every new password stands in the log of every tenant the account works in,
@@ -96,6 +98,16 @@ async function resetsOf(userId: string): Promise<Record<string, number>> {
   )
 
   return Object.fromEntries(rows.map((row) => [row.tenant_id, Number(row.count)]))
+}
+
+/** How many changes are still to be told to a tenant. */
+async function notesLeft(): Promise<number> {
+  const { rows } = await admin.query<{ count: number }>(
+    `select count(*)::int as count from auth_verifications
+      where id like 'password-reset:%' or id like 'second-factor-app:%'`,
+  )
+
+  return rows[0]?.count ?? 0
 }
 
 function post(path: string, cookies: string) {
@@ -223,6 +235,137 @@ describe('a new password in the log of every tenant', () => {
       }),
     ).toBe(true)
     expect(await resetsOf(otto)).toEqual({ [north.id]: 1, [south.id]: 1 })
+  })
+
+  it('stands there for the first password of an account as well', async () => {
+    const paul = await person('paul@nord.example.de')
+
+    await admin.query(`delete from auth_accounts where user_id = $1`, [paul])
+    await resetThroughTheLink('paul@nord.example.de')
+
+    expect(await resetsOf(paul)).toEqual({ [north.id]: 1, [south.id]: 1 })
+    expect(await notesLeft()).toBe(0)
+  })
+
+  /** Runs this with the log of a tenant held by somebody who saves something large there. */
+  async function whileBusy(tenantId: string, run: () => Promise<void>): Promise<void> {
+    const blocking = await admin.connect()
+
+    try {
+      await blocking.query('begin')
+      await blocking.query('select 1 from audit_chains where tenant_id = $1 for update', [tenantId])
+      await run()
+    } finally {
+      await blocking.query('rollback')
+      blocking.release()
+    }
+  }
+
+  it('does not keep the person waiting for a busy log, and still blocks a second factor (#1424)', async () => {
+    const email = 'belegt@nord.example.de'
+    const busy = await person(email)
+    const uninvolved = await person('unbeteiligt@nord.example.de')
+
+    // Three devices at work there, whose sessions the new password ends.
+    for (let device = 0; device < 3; device += 1) {
+      await instance.chooseTenant(await instance.signIn(email, first), north.id)
+    }
+
+    await whileBusy(north.id, async () => {
+      const began = Date.now()
+
+      await resetThroughTheLink(email)
+
+      expect(Date.now() - began).toBeLessThan(8_000)
+      // No tenant knows of it yet, and the day has begun all the same.
+      expect(await resetsOf(busy)).toEqual({})
+      expect(await waitsAfterReset(instance.database, busy)).toBe(true)
+      expect(await waitsAfterReset(instance.database, uninvolved)).toBe(false)
+      expect(await instance.signIn(email, second)).not.toBe('')
+    })
+
+    await vi.waitFor(async () => {
+      expect(await resetsOf(busy)).toEqual({ [north.id]: 1, [south.id]: 1 })
+    })
+    await vi.waitFor(async () => {
+      expect(await notesLeft()).toBe(0)
+    })
+  }, 30_000)
+
+  it.each(['link', 'command line'])(
+    'is made up for by the pass where a log refused it, once in each tenant: %s (#1424)',
+    async (way) => {
+      const email = `nachgeholt-${way === 'link' ? 'link' : 'befehl'}@nord.example.de`
+      const late = await person(email)
+      const said = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+
+      try {
+        await whileRefusing(
+          admin,
+          'insert',
+          'password_resets',
+          async () => {
+            if (way === 'link') {
+              await resetThroughTheLink(email)
+            } else {
+              expect(
+                await replacePassword(instance.authentication, instance.database, {
+                  email,
+                  password: second,
+                }),
+              ).toBe(true)
+            }
+
+            await expect(finishTelling(instance.database)).rejects.toThrow()
+          },
+          north.id,
+        )
+        expect(said).toHaveBeenCalled()
+      } finally {
+        said.mockRestore()
+      }
+
+      // The other tenant has it, once, although the pass came by there again.
+      expect(await resetsOf(late)).toEqual({ [south.id]: 1 })
+
+      const joined = newId<'tenant'>()
+
+      await foundation.tenants(admin, [{ id: joined, name: `Mandant ${way}` }])
+      await addStaffMember(instance.authentication, instance.database, {
+        email,
+        name: 'Paula Passwort',
+        password: first,
+        tenantId: joined,
+        roles: ['member'],
+      })
+      await finishTelling(instance.database)
+
+      // Not the tenant joined after it, which it never concerned.
+      expect(await resetsOf(late)).toEqual({ [north.id]: 1, [south.id]: 1 })
+      expect(await notesLeft()).toBe(0)
+
+      const { rows } = await admin.query<{ times: number }>(
+        'select count(distinct reset_at)::int as times from password_resets where user_id = $1',
+        [late],
+      )
+
+      expect(rows).toEqual([{ times: 1 }])
+    },
+  )
+
+  it('stands there where the work began within the same millisecond before it (#1424)', async () => {
+    const just = await person('eben@nord.example.de')
+    const at = new Date()
+
+    await admin.query(
+      `update memberships set created_at = $2::timestamptz + interval '400 microseconds'
+        where user_id = $1`,
+      [just, at.toISOString()],
+    )
+    await instance.database.forInstance((tx) => noteChange(tx, 'password-reset', just, at), just)
+    await finishTelling(instance.database)
+
+    expect(await resetsOf(just)).toEqual({ [north.id]: 1, [south.id]: 1 })
   })
 
   it('does not stand there for a password changed with the old one', async () => {
