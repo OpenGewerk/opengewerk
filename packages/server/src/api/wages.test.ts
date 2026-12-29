@@ -69,6 +69,7 @@ async function recorded(
     readonly jobId?: string | null
     readonly kind?: string
     readonly corrects?: string
+    readonly withdrawn?: boolean
   } = {},
 ): Promise<string> {
   const client = await admin.connect()
@@ -78,8 +79,8 @@ async function recorded(
     await client.query("select set_config('app.user_id', $1, true)", [userId])
 
     const { rows } = await client.query<{ id: string }>(
-      `insert into time_entries (tenant_id, user_id, kind, job_id, started_at, ended_at, corrects_entry_id)
-         values ($1, $2, $3, $4, $5::timestamp at time zone 'Europe/Berlin', $6::timestamp at time zone 'Europe/Berlin', $7)
+      `insert into time_entries (tenant_id, user_id, kind, job_id, started_at, ended_at, corrects_entry_id, withdrawn)
+         values ($1, $2, $3, $4, $5::timestamp at time zone 'Europe/Berlin', $6::timestamp at time zone 'Europe/Berlin', $7, $8)
        returning id`,
       [
         north.id,
@@ -89,6 +90,7 @@ async function recorded(
         from,
         until,
         change.corrects ?? null,
+        change.withdrawn ?? false,
       ],
     )
 
@@ -117,6 +119,7 @@ async function month(of: string, who = owner) {
         minutes: number
         allowanceCents: number
         paidCents: number
+        withoutJob: boolean
       }[]
       nights: string[]
     }[]
@@ -630,6 +633,175 @@ describe('a holiday', () => {
     expect(await april()).toEqual(['2026-04-14'])
     await call('put', `/payroll/people/${jonas}`, 204, { businessIsFirstWorkplace: true })
     expect(await april()).toEqual([])
+  })
+
+  it('begin no three months at the business with journeys, which are not there', async () => {
+    await call('put', `/payroll/people/${jonas}`, 204, { businessIsFirstWorkplace: false })
+
+    for (let week = 0; week < 15; week += 1) {
+      for (const offset of [0, 1, 2]) {
+        const on = new Date(Date.UTC(2026, 0, 5 + week * 7 + offset)).toISOString().slice(0, 10)
+
+        await recorded('jonas', `${on} 07:00`, `${on} 09:00`, { jobId: null, kind: 'travel' })
+      }
+    }
+
+    await recorded('jonas', '2026-04-15 09:00', '2026-04-15 18:00', { jobId: null })
+    expect((await month('2026-04')).person?.daysAway).toMatchObject([
+      { on: '2026-04-15', limited: false, allowanceCents: 1_400 },
+    ])
+  })
+
+  it.each([
+    // The job has all of the time that is written down for the business.
+    { until: '18:00', limited: false },
+    // An hour is left there, and the three months begin.
+    { until: '16:00', limited: true },
+  ])(
+    'begin three months at the business only where time is left beside a job, until $until',
+    async ({ until, limited }) => {
+      await call('put', `/payroll/people/${jonas}`, 204, { businessIsFirstWorkplace: false })
+
+      for (let week = 0; week < 14; week += 1) {
+        for (const offset of [0, 1, 2]) {
+          const on = new Date(Date.UTC(2026, 0, 5 + week * 7 + offset)).toISOString().slice(0, 10)
+
+          await recorded('jonas', `${on} 07:00`, `${on} 17:00`, { jobId: null })
+          await recorded('jonas', `${on} 07:00`, `${on} 12:00`)
+          await recorded('jonas', `${on} 12:00`, `${on} ${until}`)
+        }
+      }
+
+      // Nine hours at the business: away, unless its three months are over.
+      await recorded('jonas', '2026-04-10 07:00', '2026-04-10 16:30', { jobId: null })
+
+      const april = (await month('2026-04')).person?.daysAway ?? []
+
+      expect(april.some((each) => each.on === '2026-04-10')).toBe(!limited)
+    },
+  )
+
+  it.each([
+    { what: 'withdrawn', change: { jobId: null, withdrawn: true } },
+    // It was on a job, and later.
+    { what: 'corrected', change: {} },
+  ])('begin no three months at the business with time $what since', async ({ change }) => {
+    await call('put', `/payroll/people/${jonas}`, 204, { businessIsFirstWorkplace: false })
+
+    for (let week = 0; week < 14; week += 1) {
+      for (const offset of [0, 1, 2]) {
+        const on = new Date(Date.UTC(2026, 0, 5 + week * 7 + offset)).toISOString().slice(0, 10)
+        const wrong = await recorded('jonas', `${on} 07:00`, `${on} 09:00`, { jobId: null })
+
+        await recorded('jonas', `${on} 09:00`, `${on} 11:00`, { ...change, corrects: wrong })
+      }
+    }
+
+    // Nine hours at the business: away, unless its three months are over.
+    await recorded('jonas', '2026-04-10 07:00', '2026-04-10 16:30', { jobId: null })
+
+    const april = (await month('2026-04')).person?.daysAway ?? []
+
+    expect(april.some((each) => each.on === '2026-04-10')).toBe(true)
+  })
+
+  it('keep the three months at the business of a month that went out, with the place of work it had', async () => {
+    await call('put', `/payroll/people/${jonas}`, 204, { businessIsFirstWorkplace: false })
+
+    for (let week = 0; week < 14; week += 1) {
+      for (const offset of [0, 1, 2]) {
+        const on = new Date(Date.UTC(2026, 0, 5 + week * 7 + offset)).toISOString().slice(0, 10)
+
+        await recorded('jonas', `${on} 07:00`, `${on} 17:00`, { jobId: null })
+      }
+    }
+
+    await recorded('jonas', '2026-04-10 07:00', '2026-04-10 16:30', { jobId: null })
+    await call('put', `/payroll/people/${jonas}`, 204, { businessIsFirstWorkplace: true })
+
+    // April went out while it was not: its line says so, whatever holds now.
+    const client = await admin.connect()
+
+    try {
+      await client.query('begin')
+      await client.query('set local session_replication_role = replica')
+      await client.query(
+        `insert into payroll_lines (tenant_id, export_id, person_id, for_month, kind, count, salaried, business_is_first_workplace)
+         values ($1, $2, $3, '2026-04-01', 'person', 1, false, false)`,
+        [north.id, newId(), jonas],
+      )
+      await client.query('commit')
+    } finally {
+      // Without effect once it is committed.
+      await client.query('rollback')
+      client.release()
+    }
+
+    const april = (await month('2026-04')).person
+
+    expect(april).toMatchObject({ businessIsFirstWorkplace: false })
+    expect((april?.daysAway ?? []).some((each) => each.on === '2026-04-10')).toBe(false)
+  })
+
+  // Nothing limits how many somebody records, and every later month reads them all. Asked by
+  // what overlaps what, this many took the better part of a minute.
+  it('are counted in time by the number of the entries, not by its square', async () => {
+    await call('put', `/payroll/people/${jonas}`, 204, { businessIsFirstWorkplace: false })
+
+    const client = await admin.connect()
+
+    // Past the log, which takes entries one by one.
+    try {
+      await client.query('begin')
+      await client.query('set local session_replication_role = replica')
+      await client.query(
+        `insert into time_entries (tenant_id, user_id, kind, chain_year, started_at, ended_at)
+         select $1, 'jonas', k::time_entry_kind, 2026, '2026-01-05 07:00+01'::timestamptz + n * interval '1 second',
+                '2026-01-05 17:00+01'::timestamptz
+           from generate_series(1, 8000) n, unnest(array['work', 'travel']) k`,
+        [north.id],
+      )
+      await client.query('commit')
+    } finally {
+      // Without effect once it is committed.
+      await client.query('rollback')
+      client.release()
+    }
+
+    // `Date` stands still in these tests.
+    const began = performance.now()
+
+    await month('2026-04')
+    expect(performance.now() - began).toBeLessThan(10_000)
+  }, 90_000)
+
+  it('name the allowance for a day at the business alone, until its three months are over', async () => {
+    await call('put', `/payroll/people/${jonas}`, 204, { businessIsFirstWorkplace: false })
+    await set('wage.away_day_cents', 2_500)
+
+    // Three days of each week in the workshop from the 5th of January on: over from the 5th of April.
+    const dayOf = (days: number) => new Date(Date.UTC(2026, 0, 5 + days)).toISOString().slice(0, 10)
+
+    for (let week = 0; week < 15; week += 1) {
+      for (const offset of [0, 1, 2]) {
+        const on = dayOf(week * 7 + offset)
+
+        await recorded('jonas', `${on} 07:00`, `${on} 16:00`, { jobId: null })
+      }
+    }
+
+    const daysOf = async (of: string) => (await month(of)).person?.daysAway ?? []
+
+    expect((await daysOf('2026-03')).at(-1)).toMatchObject({
+      on: '2026-03-31',
+      allowanceCents: 1_400,
+      withoutJob: true,
+      paidCents: 0,
+    })
+    expect((await daysOf('2026-04')).map((each) => each.on)).toEqual(['2026-04-01'])
+    // The first place of work, and nobody is away there.
+    await call('put', `/payroll/people/${jonas}`, 204, { businessIsFirstWorkplace: true })
+    expect(await daysOf('2026-03')).toEqual([])
   })
 
   it('keep the three months at a place running from a start long ago', async () => {

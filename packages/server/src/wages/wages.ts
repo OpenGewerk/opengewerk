@@ -3,6 +3,7 @@ import {
   type AwayDay,
   awayDaysOf,
   berlinDay,
+  businessVisitsOf,
   countedOnce,
   effectiveEntries,
   type HolidaySetting,
@@ -21,7 +22,7 @@ import {
 } from '@opengewerk/domain'
 import { siteFederalState } from '@opengewerk/domain/state-duty'
 import { isUuid, type TenantTransaction } from '@opengewerk/platform-server'
-import { and, asc, eq, gte, inArray, isNotNull, isNull, lt, sql } from 'drizzle-orm'
+import { and, asc, eq, gte, inArray, isNotNull, isNull, lt, ne, or, sql } from 'drizzle-orm'
 
 import { holidaySettingOf, feastsOf } from '../absences/absences.js'
 import { parameterHistory } from '../database/parameters.js'
@@ -134,7 +135,11 @@ async function policiesOf(tx: TenantTransaction): Promise<(on: IsoDate) => WageP
   }
 }
 
-/** The days each account was at each site, out of the entries that count. */
+/**
+ * The days each account was at each site, out of the entries that count, and
+ * those at the business: work without a job, for whoever has no first place of
+ * work and is away there, too.
+ */
 async function visitsOf(
   tx: TenantTransaction,
   userIds: readonly string[],
@@ -185,6 +190,70 @@ async function visitsOf(
 
     visits.push({ siteId: row.site_id, on: row.on, abroad: row.abroad, until: row.until })
     found.set(row.user_id, visits)
+  }
+
+  for (const [userId, entries] of await entriesWithoutFirstWorkplace(tx, userIds, until)) {
+    found.set(userId, [...(found.get(userId) ?? []), ...businessVisitsOf(entries)])
+  }
+
+  return found
+}
+
+/**
+ * The entries that count of those of these accounts whose first place of work
+ * is not the business, now or in a month that went out: only they need the
+ * days there. Read as they are and counted in `domain`, with the same rule as
+ * the month itself, instead of asking the database for what overlaps what: that
+ * grew with the square of the entries.
+ */
+async function entriesWithoutFirstWorkplace(
+  tx: TenantTransaction,
+  userIds: readonly string[],
+  until: IsoDate,
+) {
+  const found = new Map<string, Parameters<typeof businessVisitsOf>[0][number][]>()
+
+  for (const { userId, ...entry } of await tx
+    .select({
+      userId: timeEntries.userId,
+      id: timeEntries.id,
+      kind: timeEntries.kind,
+      jobId: timeEntries.jobId,
+      startedAt: timeEntries.startedAt,
+      endedAt: timeEntries.endedAt,
+    })
+    .from(timeEntries)
+    .where(
+      and(
+        inArray(
+          timeEntries.userId,
+          tx
+            .select({ userId: sql<string>`${people.userId}` })
+            .from(people)
+            .leftJoin(payrollPeople, eq(payrollPeople.personId, people.id))
+            .where(
+              and(
+                inArray(people.userId, [...userIds]),
+                or(
+                  eq(payrollPeople.businessIsFirstWorkplace, false),
+                  sql`exists (select 1 from payroll_lines l where l.tenant_id = ${people.tenantId}
+                                 and l.person_id = ${people.id} and not l.business_is_first_workplace)`,
+                ),
+              ),
+            ),
+        ),
+        ne(timeEntries.kind, 'break'),
+        eq(timeEntries.withdrawn, false),
+        isNull(timeEntries.deletedAt),
+        lt(timeEntries.startedAt, sql`${until}::date + 8`),
+        sql`not exists (select 1 from time_entries c
+                         where c.tenant_id = ${timeEntries.tenantId} and c.corrects_entry_id = ${timeEntries.id})`,
+      ),
+    )) {
+    const own = found.get(userId) ?? []
+
+    own.push(entry)
+    found.set(userId, own)
   }
 
   return found

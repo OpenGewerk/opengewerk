@@ -549,6 +549,13 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 - Eine erfasste oder geänderte Eingangsrechnung steht mit ihren Positionen ganz in der Transaktion der Anfrage (#1448).
   Warum: Eine verschachtelte Transaktion schloss sie vorzeitig ab, und ein Fehler danach hätte die Rechnung nicht mehr
   zurückgenommen.
+- Wer den Betrieb nicht als erste Tätigkeitsstätte hat, bekommt auch für einen Tag nur im Betrieb die Pauschale für
+  Verpflegung genannt, wenn er länger als acht Stunden dauert (#1360). Solche Tage fehlten in der Lohnvorbereitung,
+  obwohl 14 € steuerfrei möglich sind (§ 9 Abs. 4a EStG). Dasselbe gilt für einen Tag nur mit Fahrten, bei allen. Eine
+  Auslöse gibt es dafür nicht, und an die Lohnabrechnung geht nichts. Für den Betrieb gilt bei diesen Personen jetzt
+  auch die Grenze von drei Monaten: Wer dort drei Tage in der Woche oder öfter arbeitet, dessen Zeit im Betrieb zählt
+  danach nicht mehr mit, bis er vier Wochen nicht dort war. Bisher blieb an Tagen mit Laden und einem kurzen Auftrag zu
+  viel steuerfrei.
 - Die Vorschläge zu den Prüfpflichten der Länder sagen genauer, was gemeint ist (#1410). Baden-Württemberg, Bayern,
   das Saarland und Thüringen schlagen die maschinelle Rauchfreihaltung von Rettungswegen jetzt eigens vor, Bayern dazu
   die trockenen Steigleitungen, die Sachkundige prüfen, und Hamburg die Sicherheitsbeleuchtung, auch in Schulen. In
