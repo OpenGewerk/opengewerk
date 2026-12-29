@@ -1,0 +1,25 @@
+{
+  "files": {
+    "src/database/update.test.ts": 453,
+    "src/api/article-imports.test.ts": 152,
+    "src/api/customer-erasure.test.ts": 62,
+    "src/api/staff-erasure.test.ts": 57,
+    "src/database/article-search.test.ts": 57,
+    "src/api/on-call.test.ts": 45,
+    "src/api/site-erasure.test.ts": 40,
+    "src/api/vat-returns.test.ts": 23,
+    "src/api/payroll-changes.test.ts": 22,
+    "src/preview/preview.test.ts": 21,
+    "src/api/bank.test.ts": 19,
+    "src/database/migration.test.ts": 19,
+    "src/api/cash-book.test.ts": 17,
+    "src/api/open-items.test.ts": 17,
+    "src/api/virus-scan.test.ts": 17,
+    "src/api/corrections.test.ts": 15,
+    "src/api/recurring-invoices.test.ts": 15,
+    "src/api/sync.test.ts": 15,
+    "src/deadlines/engine.test.ts": 13,
+    "src/api/device-scope.test.ts": 12
+  },
+  "otherwise": 4.2
+}

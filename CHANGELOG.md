@@ -418,6 +418,11 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Geändert
 
+- Die Tests laufen in der CI in sieben Teilen nebeneinander, jeder mit eigener Datenbank, und „Breiten und Auflösungen“
+  misst hell und dunkel in zwei Jobs (#1454). Warum: Ein Durchlauf dauerte bis zu 45 Minuten, und 43 davon liefen zwei
+  Testreihen nacheinander, weil sie sich eine Datenbank teilten. Welche Datei in welchen Teil kommt, richtet sich nach
+  ihrer Dauer, und eine Prüfung stellt sicher, dass jede genau einmal lief. Ein neuer Push beendet den Lauf davor, und die
+  Codeabdeckung beginnt erst nach den Tests.
 - better-auth und sein Passkey-Baustein stehen auf 1.7.32 statt 1.7.29 (#1415). Warum: Es ist die neueste Fassung, und sie
   verlangt von sich aus ein zod mit der Korrektur zu GHSA-mrhx-c7xc-m3w5. Der eigene Eintrag dafür in
   `pnpm-workspace.yaml` entfällt damit.

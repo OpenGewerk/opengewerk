@@ -23,7 +23,8 @@
     "./testing": {
       "types": "./dist/testing.d.ts",
       "default": "./dist/testing.js"
-    }
+    },
+    "./tools/test-parts": "./tools/test-parts.js"
   },
   "scripts": {
     "build": "tsc -p tsconfig.build.json",

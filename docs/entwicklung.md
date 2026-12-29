@@ -12,7 +12,7 @@ pnpm run format:check
 pnpm run test
 ```
 
-Typprüfung, Lint und Tests laufen über Turborepo und damit über alle Pakete, die Formatierung prüft Prettier über das ganze Repository; `pnpm run format` bringt sie in Ordnung. Dieselben Schritte laufen in der CI. Warum die Werkzeuge so gewählt sind, steht in [ADR 0009](adr/0009-werkzeuge-und-repo-struktur.md).
+Typprüfung, Lint und Tests laufen über Turborepo und damit über alle Pakete, die Formatierung prüft Prettier über das ganze Repository; `pnpm run format` bringt sie in Ordnung. Dieselben Schritte laufen in der CI, die Tests dort auf mehrere Jobs verteilt, jeder mit eigener Datenbank. Welche Datei in welchen Teil kommt, richtet sich nach ihrer Dauer: Was lange läuft, steht in `test-seconds.json` im Paket, eine neue Datei verteilt sich von selbst. "Typprüfung, Lint und Tests" ist nur grün, wenn alle Teile grün sind und jede Testdatei genau einmal lief. Ein neues Paket mit Tests gehört dafür in den Schritt der übrigen Pakete, sonst nennt die Prüfung seine Dateien. Warum die Werkzeuge so gewählt sind, steht in [ADR 0009](adr/0009-werkzeuge-und-repo-struktur.md).
 
 Wie viel des Codes die Tests durchlaufen, misst Vitest mit `--coverage`, hier für ein Paket:
 
@@ -20,7 +20,7 @@ Wie viel des Codes die Tests durchlaufen, misst Vitest mit `--coverage`, hier f�
 pnpm run test --filter=@opengewerk/domain --force -- --coverage
 ```
 
-Die Tabelle steht danach im Terminal, der Bericht unter `coverage/` im Paket. Bei einem roten Test entsteht beides nicht. Ohne `--force` wiederholt Turborepo nach einem unveränderten Lauf nur dessen Ausgabe. In der CI misst der Job "Codeabdeckung" alle Pakete, führt ihre Teilberichte zu einem zusammen und meldet ihn an GitHub, das ihn am Pull Request mit `main` vergleicht. Eine Mindestzahl gibt es nicht. Pull Requests aus Forks und von Dependabot werden nicht gemessen, weil ihr Token das Ergebnis nicht melden darf. Ein roter Test hält diesen Job nicht auf; ob die Tests bestehen, entscheidet "Typprüfung, Lint und Tests". Ein neues Paket mit Tests gehört in die Matrix des Jobs, sonst wird "Codeabdeckung zusammenführen" rot und nennt es.
+Die Tabelle steht danach im Terminal, der Bericht unter `coverage/` im Paket. Bei einem roten Test entsteht beides nicht. Ohne `--force` wiederholt Turborepo nach einem unveränderten Lauf nur dessen Ausgabe. In der CI misst der Job "Codeabdeckung" alle Pakete, führt ihre Teilberichte zu einem zusammen und meldet ihn an GitHub, das ihn am Pull Request mit `main` vergleicht. Eine Mindestzahl gibt es nicht. Pull Requests aus Forks und von Dependabot werden nicht gemessen, weil ihr Token das Ergebnis nicht melden darf. Der Job beginnt erst, wenn "Typprüfung, Lint und Tests" grün ist. Wird unter der Messung doch ein Test rot, hält ihn das nicht auf. Ein neues Paket mit Tests gehört in die Matrix des Jobs, sonst wird "Codeabdeckung zusammenführen" rot und nennt es.
 
 Derselbe Stand ergibt beim Bauen dieselben Dateien, Byte für Byte, auch in einem anderen Ordner. Nachprüfen lässt es sich mit zwei Klonen desselben Commits: in beiden `pnpm install --frozen-lockfile` und `pnpm run build --force`, dann in beiden dieser Befehl, und beide Ausgaben sind gleich (zuletzt geprüft am 27.12.2026 mit `7dc7fe27a`):
 

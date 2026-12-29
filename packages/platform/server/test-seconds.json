@@ -1,0 +1,14 @@
+{
+  "files": {
+    "src/authentication/authentication.test.ts": 198,
+    "src/authentication/passkeys.test.ts": 84,
+    "src/audit/counters.test.ts": 55,
+    "src/sync/apply.test.ts": 26,
+    "src/authentication/second-factor.test.ts": 19,
+    "src/sync/controller.test.ts": 18,
+    "src/deadlines/deadlines.controller.test.ts": 15,
+    "src/authentication/administration.test.ts": 14,
+    "src/authentication/setup.test.ts": 13
+  },
+  "otherwise": 3.0
+}
