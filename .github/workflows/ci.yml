@@ -8,6 +8,13 @@ on:
 permissions:
   contents: read
 
+# A push to a pull request ends the run of the commit before it: nobody waits
+# for that one any more, and its jobs hold places the new ones need. On main
+# every commit has a group of its own, and runs to the end.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   encoding:
     name: Kodierung und Zeilenenden
@@ -237,9 +244,93 @@ jobs:
           print("Keine umgeschriebenen Umlaute gefunden.")
           PYTHON
 
-  code:
-    name: Typprüfung, Lint und Tests
+  # What needs no database and no test: types, lint, format and the size of
+  # the entries. Beside the tests rather than before them, so that a red test
+  # and a wrong type are both seen in one run.
+  checks:
+    name: Typen, Lint und Format
     runs-on: ubuntu-latest
+    steps:
+      - name: Repository auschecken
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: pnpm über Corepack bereitstellen
+        run: corepack enable
+
+      - name: Node einrichten
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Abhängigkeiten installieren
+        run: pnpm install --frozen-lockfile
+
+      - name: Bauen
+        run: pnpm run build
+
+      - name: Typprüfung
+        run: pnpm run typecheck
+
+      - name: Lint
+        run: pnpm run lint
+
+      - name: Formatierung
+        run: pnpm run format:check
+
+      # ADR 0004 asks for a bundle budget per entry and names a number: under
+      # 300 kB gzip on the first load on site. What is measured is what the
+      # browser fetches before the application runs, taken from the built HTML
+      # files and not from a list somebody would have to maintain.
+      - name: Bündelbudget je Einstieg
+        run: pnpm --filter @opengewerk/web run budget
+
+  # The tests in parts beside each other (#1454). The two packages with a
+  # database empty it before they start, so their files run one after the other;
+  # in one job that took 43 minutes. Each part has a database of its own, and
+  # which file goes where is decided by how long it takes (`test-parts.js` in
+  # the foundation, the times in `test-seconds.json` of the package).
+  #
+  # `--only` leaves out what `turbo.json` runs before the tests: the build has
+  # run, and the order that keeps two packages off one database is not needed
+  # where each has its own.
+  tests:
+    name: Tests (${{ matrix.part }})
+    runs-on: ubuntu-latest
+    strategy:
+      # Every red test in one run, and not only those of the part that was
+      # through first.
+      fail-fast: false
+      matrix:
+        include:
+          - part: Server, Teil 1 von 4
+            key: server-1
+            packages: server
+            shard: 1/4
+          - part: Server, Teil 2 von 4
+            key: server-2
+            packages: server
+            shard: 2/4
+          - part: Server, Teil 3 von 4
+            key: server-3
+            packages: server
+            shard: 3/4
+          - part: Server, Teil 4 von 4
+            key: server-4
+            packages: server
+            shard: 4/4
+          - part: Server des Fundaments, Teil 1 von 2
+            key: platform-server-1
+            packages: platform/server
+            shard: 1/2
+          - part: Server des Fundaments, Teil 2 von 2
+            key: platform-server-2
+            packages: platform/server
+            shard: 2/2
+          - part: übrige Pakete
+            key: rest
+            packages: domain gewerke/elektro platform/domain platform/web web
+            shard: 1/1
 
     # The tests of the data model run against a real PostgreSQL, not an
     # imitation: what they check are foreign keys, check constraints and
@@ -262,13 +353,13 @@ jobs:
 
     steps:
       - name: Repository auschecken
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: pnpm über Corepack bereitstellen
         run: corepack enable
 
       - name: Node einrichten
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           cache: pnpm
@@ -279,40 +370,89 @@ jobs:
       - name: Bauen
         run: pnpm run build
 
-      - name: Typprüfung
-        run: pnpm run typecheck
-
-      - name: Lint
-        run: pnpm run lint
-
-      - name: Formatierung
-        run: pnpm run format:check
-
       - name: Tests
-        run: pnpm run test
         env:
           DATABASE_URL: postgres://opengewerk:opengewerk@127.0.0.1:5433/opengewerk_test
+          PACKAGES: ${{ matrix.packages }}
+          SHARD: ${{ matrix.shard }}
+        run: |
+          filters=()
+          for package in $PACKAGES; do
+            filters+=("--filter=./packages/$package")
+          done
+          pnpm exec turbo run test --only --continue "${filters[@]}" -- \
+            --shard="$SHARD" --reporter=default --reporter=json --outputFile.json=test-report.json
 
-      # ADR 0004 asks for a bundle budget per entry and names a number: under
-      # 300 kB gzip on the first load on site. What is measured is what the
-      # browser fetches before the application runs, taken from the built HTML
-      # files and not from a list somebody would have to maintain.
-      - name: Bündelbudget je Einstieg
-        run: pnpm --filter @opengewerk/web run budget
+      - name: Berichte einsammeln
+        env:
+          KEY: ${{ matrix.key }}
+          PACKAGES: ${{ matrix.packages }}
+        run: |
+          mkdir test-reports
+          for package in $PACKAGES; do
+            if [ "$KEY" = rest ]; then name=${package//\//-}; else name=$KEY; fi
+            cp "packages/$package/test-report.json" "test-reports/$name.json"
+          done
+
+      - name: Berichte ablegen
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-reports-${{ matrix.key }}
+          path: test-reports/
+          if-no-files-found: error
+          # Long enough to run a red part again days later, when the check still
+          # needs the reports of the green ones.
+          retention-days: 14
+          # A part that is run once more has a report from before.
+          overwrite: true
+
+  # The check a merge waits for, under the name it always had. It runs in any
+  # case, also after a red or a cancelled part: GitHub takes a required check
+  # that was skipped for one that passed.
+  code:
+    name: Typprüfung, Lint und Tests
+    needs: [checks, tests]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Jeder Teil ist grün
+        env:
+          CHECKS: ${{ needs.checks.result }}
+          TESTS: ${{ needs.tests.result }}
+        run: |
+          echo "Typen, Lint und Format: $CHECKS"
+          echo "Tests: $TESTS"
+          [ "$CHECKS" = success ] && [ "$TESTS" = success ]
+
+      - name: Repository auschecken
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Berichte holen
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: test-reports-*
+          path: test-reports
+          merge-multiple: true
+
+      - name: Jede Testdatei lief genau einmal
+        run: node packages/platform/server/tools/test-parts-check.js test-reports packages
 
   # How much of the code the tests run through, for the comparison GitHub
   # shows at a pull request. Jobs of their own and not a flag on the tests of
-  # the job above: measuring slows the code down, some tests hold a time limit
-  # that is only true without it, and that job is the one a merge waits for.
+  # the jobs above: measuring slows the code down, some tests hold a time limit
+  # that is only true without it, and those jobs are the ones a merge waits for.
+  #
+  # After them, and only where they are green: no merge waits for the number,
+  # and until then these jobs would hold places the others need.
   #
   # Split into parts because the two packages with a database take most of
-  # the time and empty that database before they start. Each part has its own,
-  # so they run side by side and are done when the job above is.
+  # the time and empty that database before they start.
   #
   # A pull request from a fork or of Dependabot gets a token that may not
   # write, so there would be nowhere to send the result.
   coverage:
     name: Codeabdeckung (${{ matrix.part }})
+    needs: code
     if: >-
       github.event_name != 'pull_request' ||
       (github.event.pull_request.head.repo.full_name == github.repository &&
@@ -371,7 +511,7 @@ jobs:
       - name: Bauen
         run: pnpm run build
 
-      # Whether the tests pass is what "Typprüfung, Lint und Tests" decides. A
+      # Whether the tests pass is what "Typprüfung, Lint und Tests" decided. A
       # red one here still counts for what it ran through, and a package whose
       # run broke off has no file for the next step to find.
       - name: Tests mit Codeabdeckung
@@ -661,9 +801,17 @@ jobs:
             ${{ env.SAMPLES }}
           if-no-files-found: ignore
 
-  widths:
-    name: Breiten und Auflösungen
+  widths-pass:
+    name: Breiten (${{ matrix.part }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - part: hell
+            theme: light
+          - part: dunkel
+            theme: dark
 
     # Every screen of both entries at the widths of the board "Breiten und
     # Auflösungen", from 320 to 3840 pixels, light and dark, and the job fails
@@ -671,6 +819,9 @@ jobs:
     # by following the links of the preview, so a new one is checked without
     # anybody adding it here. A finding counts when a second measurement of
     # the page finds it again (opengewerk-haustechnik#231).
+    #
+    # Light and dark in a job each (#1454): side by side on one runner they
+    # shared its processors, and the job took up to 16 minutes.
     #
     # The browser is the image of the renderer in docker/compose.yaml, on the
     # network of the runner: the preview listens on 127.0.0.1 and nowhere
@@ -751,8 +902,9 @@ jobs:
       # Both entries with their script cut off, the way a connection that
       # breaks or a browser that drops a request leaves them: the page loads
       # itself anew once, and says so where that does not help
-      # (opengewerk-haustechnik#279).
+      # (opengewerk-haustechnik#279). Once is enough, it has no theme.
       - name: Einstieg, dessen Skript nicht ankommt
+        if: matrix.theme == 'light'
         run: pnpm --filter @opengewerk/web run entries
         env:
           WIDTHS_BROWSER: ws://127.0.0.1:3000?token=probe&timeout=1800000
@@ -761,6 +913,7 @@ jobs:
       - name: Jede Seite bei jeder Breite
         run: pnpm --filter @opengewerk/web run widths
         env:
+          WIDTHS_THEME: ${{ matrix.theme }}
           WIDTHS_BROWSER: ws://127.0.0.1:3000?token=probe&timeout=1800000
           WIDTHS_ADDRESS: http://127.0.0.1:23700
 
@@ -771,11 +924,28 @@ jobs:
         if: failure() || hashFiles('packages/web/widths-report/**') != ''
         uses: actions/upload-artifact@v7
         with:
-          name: widths-report
+          name: widths-report-${{ matrix.theme }}
           path: |
             packages/web/widths-report
             ${{ runner.temp }}/preview.log
           if-no-files-found: ignore
+
+  # As with the tests: the name a merge waits for, red unless both passes are
+  # green.
+  widths:
+    name: Breiten und Auflösungen
+    needs: widths-pass
+    if: always()
+    runs-on: ubuntu-latest
+    # Compares two results and reads nothing.
+    permissions: {}
+    steps:
+      - name: Beide Durchgänge sind grün
+        env:
+          PASSES: ${{ needs.widths-pass.result }}
+        run: |
+          echo "Hell und dunkel: $PASSES"
+          [ "$PASSES" = success ]
 
   # The three runs on a whole stack call their steps from docker/test-stack.sh,
   # which belongs to the foundation and stands there with the reason for each

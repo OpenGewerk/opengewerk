@@ -29,6 +29,8 @@ import { chromium } from 'playwright-core'
  * - `WIDTHS_ADDRESS`, the preview as the browser reaches it,
  *   `http://host.docker.internal:23700` unless set, which is how a container
  *   on Docker Desktop sees the host.
+ * - `WIDTHS_THEME`: `light` or `dark`, where only one of them is to be
+ *   measured; both unless set.
  *
  * Whatever is too wide is photographed into the folder of the report, next
  * to a line that names the element sticking out furthest. What an application
@@ -150,9 +152,31 @@ const mostKindsUnlessSaid = 120
 /**
  * How many pages measure one theme at once unless an application says. Both
  * themes run side by side, so twice as many are open: four, as many as the
- * runner of the CI has processors.
+ * runner of the CI has processors. A theme that runs alone takes those of the
+ * other as well (`passesOf`).
  */
 const lanesUnlessSaid = 2
+
+/**
+ * The passes of a run: which themes, and on how many pages each. Both, unless
+ * `WIDTHS_THEME` names one, so that the CI measures them in two jobs beside
+ * each other (opengewerk#1454). Any other word stops the check: a pass that
+ * measured nothing for a typing error would be as green as one that found
+ * nothing.
+ */
+export function passesOf(named, lanes) {
+  const themes = ['light', 'dark']
+
+  if (named === undefined || named === '') {
+    return themes.map((theme) => ({ theme, lanes }))
+  }
+
+  if (!themes.includes(named)) {
+    throw new Error(`WIDTHS_THEME ist „${named}“. Bekannt sind light und dark, leer sind es beide.`)
+  }
+
+  return [{ theme: named, lanes: lanes * themes.length }]
+}
 
 const identifier = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
@@ -1242,7 +1266,7 @@ export async function measuredTwice(measure) {
  * @param {number} [options.mostKinds] How many kinds of page the walk may
  *   find before it stops and fails, 120 unless said.
  * @param {number} [options.lanes] How many pages measure one theme at once,
- *   two unless said.
+ *   two unless said, and twice as many where only one theme is measured.
  * @param {boolean} [options.accessibility] Whether every kind of page is
  *   held to the rules of accessibility as well, light and dark, at
  *   `accessibilityWidths`; off unless said.
@@ -1257,6 +1281,7 @@ export async function checkWidths({
   lanes = lanesUnlessSaid,
   accessibility = false,
 }) {
+  const passes = passesOf(process.env.WIDTHS_THEME, lanes)
   const browserAddress = process.env.WIDTHS_BROWSER ?? 'ws://127.0.0.1:3999?token=probe'
   const address = (process.env.WIDTHS_ADDRESS ?? 'http://host.docker.internal:23700').replace(
     /\/$/,
@@ -1283,7 +1308,7 @@ export async function checkWidths({
       mostKinds,
     })
     console.log(
-      `${String(kinds.size)} Arten von Seiten gefunden, geprüft bei ${String(widths.length)} Breiten, hell und dunkel, auf ${String(lanes)} Seiten je Farbwahl zugleich:`,
+      `${String(kinds.size)} Arten von Seiten gefunden, geprüft bei ${String(widths.length)} Breiten, ${passes.map(({ theme }) => shadeOf(theme)).join(' und ')}, auf ${String(passes[0].lanes)} Seiten je Farbwahl zugleich:`,
     )
 
     for (const kind of kinds.keys()) {
@@ -1291,10 +1316,10 @@ export async function checkWidths({
     }
 
     const asked = [...kinds].map(([kind, { path, press }]) => ({ kind, path, press }))
-    const passes = await Promise.all(
-      ['light', 'dark'].map(async (theme) => {
+    const found = await Promise.all(
+      passes.map(async ({ theme, lanes: open }) => {
         const opened = await Promise.all(
-          Array.from({ length: lanes }, () => laneIn(browser, theme, themeKey)),
+          Array.from({ length: open }, () => laneIn(browser, theme, themeKey)),
         )
 
         try {
@@ -1307,7 +1332,7 @@ export async function checkWidths({
       }),
     )
 
-    for (const { stood, once } of passes.flat()) {
+    for (const { stood, once } of found.flat()) {
       failures.push(...stood)
       seenOnce.push(...once)
     }

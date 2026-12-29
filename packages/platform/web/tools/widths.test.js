@@ -27,6 +27,7 @@ import {
   themeProblem,
   troubleNote,
   openerLabel,
+  passesOf,
   walkThrough,
   widths,
   worthFollowing,
@@ -573,6 +574,27 @@ describe('a button that opens a form (#565)', () => {
 
   it('is still out of reach when the band never draws it, once the time is up', async () => {
     expect(await appears(pageWith(null), 'Bereich Nord umbenennen', 400)).toBe(false)
+  })
+})
+
+describe('the passes of a run (opengewerk#1454)', () => {
+  it('are both themes unless one is named', () => {
+    const both = [
+      { theme: 'light', lanes: 2 },
+      { theme: 'dark', lanes: 2 },
+    ]
+
+    expect(passesOf(undefined, 2)).toEqual(both)
+    expect(passesOf('', 2)).toEqual(both)
+  })
+
+  it('are the one that is named, on the pages of both', () => {
+    expect(passesOf('light', 2)).toEqual([{ theme: 'light', lanes: 4 }])
+    expect(passesOf('dark', 3)).toEqual([{ theme: 'dark', lanes: 6 }])
+  })
+
+  it('are none for a word that names no theme, which stops the check', () => {
+    expect(() => passesOf('hell', 2)).toThrow('WIDTHS_THEME ist „hell“')
   })
 })
 
