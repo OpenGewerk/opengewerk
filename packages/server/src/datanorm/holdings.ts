@@ -65,12 +65,30 @@ export async function holdingsOf(
   // One parameter, whatever the count: a price file of a whole catalogue
   // names 700,000 numbers, ten times what a statement takes as parameters.
   const named = numbers === null ? null : sql`${sql.param([...numbers])}::text[]`
-  const ofLinks = named === null ? sql`` : sql`and s.supplier_number = any(${named})`
-  const ofArticles = (column: SQL) =>
+  const underThem = named === null ? sql`` : sql`and s.supplier_number = any(${named})`
+
+  // A link without the supplier's number cannot be found by one; the oldest
+  // where a number stands twice.
+  const linkRows = await tx.execute(sql`
+    select s.id, s.article_id, s.supplier_number, s.discount_group, s.main
+      from supplier_articles s
+     where s.supplier_id = ${supplierId}
+       and s.supplier_number is not null ${underThem}
+     order by s.created_at desc, s.id desc`)
+
+  // By their ids and not by a join: right after an import the database knows
+  // nothing of the rows it wrote, and went through every link anew for every
+  // article, until the time limit ended the next file with prices (#1372).
+  // And by the ids of the links and not by their numbers again: a link that
+  // somebody gave another number meanwhile was left without its metals.
+  const idsOf = (key: 'id' | 'article_id') =>
+    sql`any(${sql.param(linkRows.rows.map((row) => row[key]))}::uuid[])`
+  const ofLinks = (column: SQL) =>
     named === null
-      ? sql``
-      : sql`and ${column} in (select article_id from supplier_articles
-              where supplier_id = ${supplierId} and supplier_number = any(${named}))`
+      ? sql`${column} in (select s.id from supplier_articles s where s.supplier_id = ${supplierId})`
+      : sql`${column} = ${idsOf('id')}`
+  const ofArticles = (column: SQL) =>
+    named === null ? sql`` : sql`and ${column} = ${idsOf('article_id')}`
 
   // Whether an article has a main supplier already (#463): a link added to
   // one that has none becomes the main one, by the trigger of 0099.
@@ -95,30 +113,38 @@ export async function holdingsOf(
     ]),
   )
 
-  // A link without the supplier's number cannot be found by one; the oldest
-  // where a number stands twice.
-  // The metals of a link stand beside it since #462, each in a row of its
-  // own, and so do the lines of a table (#798); gathered once per link, so
-  // that a link with four metals is one row.
-  const linkRows = await tx.execute(sql`
-    select s.id, s.article_id, s.supplier_number, s.discount_group, s.main, m.metals, c.lines
-      from supplier_articles s
-      left join (
-        select supplier_article_id,
-               json_agg(json_build_array(metal, base_euros, grams_per_thousand)) as metals
-          from supplier_article_metals
-         group by supplier_article_id
-      ) m on m.supplier_article_id = s.id
-      left join (
-        select supplier_article_id,
-               json_agg(json_build_array(metal, kilograms, per, from_euros, to_euros, cents)
-                        order by metal, from_euros) as lines
-          from supplier_article_metal_scales
-         group by supplier_article_id
-      ) c on c.supplier_article_id = s.id
-     where s.supplier_id = ${supplierId}
-       and s.supplier_number is not null ${ofLinks}
-     order by s.created_at desc, s.id desc`)
+  // The metals of the links stand beside them since #462, each in a row of its
+  // own, and so do the lines of a table (#798). Read by themselves and put
+  // together here for the same reason: gathered in the statement of the links
+  // they were gone through anew for every link. Both in one statement, which
+  // sees one moment: somebody who turned a table into a base and a weight
+  // between two of them left the metal out of both.
+  const metalRows = await tx.execute(sql`
+    select m.supplier_article_id as link, false as scaled, m.metal, m.base_euros, m.grams_per_thousand,
+           null as kilograms, null as per, null as from_euros, null as to_euros, null as cents
+      from supplier_article_metals m
+     where ${ofLinks(sql`m.supplier_article_id`)}
+     union all
+    select c.supplier_article_id, true, c.metal, null, null,
+           c.kilograms, c.per, c.from_euros, c.to_euros, c.cents
+      from supplier_article_metal_scales c
+     where ${ofLinks(sql`c.supplier_article_id`)}
+     order by metal, from_euros`)
+  const weighed = metalRows.rows.filter((row) => row['scaled'] !== true)
+  const scaleLines = metalRows.rows.filter((row) => row['scaled'] === true)
+  const weighedOf = byLink(weighed, (row): WeighedMetal => [
+    row['metal'] as Metal,
+    row['base_euros'] as number,
+    row['grams_per_thousand'] as number,
+  ])
+  const linesOf = byLink(scaleLines, (row): ScaleLine => [
+    row['metal'] as Metal,
+    row['kilograms'] as 1 | 100,
+    row['per'] as PriceBase,
+    row['from_euros'] as number,
+    row['to_euros'] as number,
+    row['cents'] as number,
+  ])
 
   const links = new Map<string, HeldLink>(
     linkRows.rows.map((row) => [
@@ -129,8 +155,8 @@ export async function holdingsOf(
         supplierNumber: row['supplier_number'] as string,
         discountGroup: (row['discount_group'] as string | null) ?? null,
         metals: metalsOfLink(
-          (row['metals'] as [Metal, number, number][] | null) ?? [],
-          (row['lines'] as [Metal, 1 | 100, PriceBase, number, number, number][] | null) ?? [],
+          weighedOf.get(row['id'] as string) ?? [],
+          linesOf.get(row['id'] as string) ?? [],
         ),
         main: row['main'] === true,
       },
@@ -142,9 +168,8 @@ export async function holdingsOf(
            p.id, p.supplier_article_id as owner, p.valid_from::text as valid_from,
            p.unit_price_cents as cents, p.price_base, p.import_id is not null as from_import
       from list_prices p
-      join supplier_articles s on s.id = p.supplier_article_id
-     where s.supplier_id = ${supplierId}
-       and p.valid_from <= ${validFrom} ${ofLinks}
+     where ${ofLinks(sql`p.supplier_article_id`)}
+       and p.valid_from <= ${validFrom}
      order by p.supplier_article_id, p.valid_from desc`)
 
   const purchasePrices = await tx.execute(sql`
@@ -152,9 +177,8 @@ export async function holdingsOf(
            p.id, p.supplier_article_id as owner, p.valid_from::text as valid_from,
            p.unit_price_cents as cents, p.price_base, p.import_id is not null as from_import
       from purchase_prices p
-      join supplier_articles s on s.id = p.supplier_article_id
-     where s.supplier_id = ${supplierId}
-       and p.valid_from <= ${validFrom} ${ofLinks}
+     where ${ofLinks(sql`p.supplier_article_id`)}
+       and p.valid_from <= ${validFrom}
      order by p.supplier_article_id, p.valid_from desc`)
 
   const sellingPrices = await tx.execute(sql`
@@ -192,13 +216,40 @@ export async function holdingsOf(
   }
 }
 
+/** A metal of a link by base and weight, as its row holds it. */
+type WeighedMetal = readonly [Metal, number, number]
+
+/** A line of the table of a metal, as its row holds it. */
+type ScaleLine = readonly [Metal, 1 | 100, PriceBase, number, number, number]
+
+/** The rows of the links, by the link they belong to, in the order they came. */
+function byLink<Held>(
+  rows: readonly Record<string, unknown>[],
+  held: (row: Record<string, unknown>) => Held,
+): Map<string, Held[]> {
+  const found = new Map<string, Held[]>()
+
+  for (const row of rows) {
+    const link = row['link'] as string
+    const ofIt = found.get(link)
+
+    if (ofIt) {
+      ofIt.push(held(row))
+    } else {
+      found.set(link, [held(row)])
+    }
+  }
+
+  return found
+}
+
 /**
  * The metals of a link: base and weight, and the table of a metal without
  * them (#798), whose lines come from the lowest bound on.
  */
 function metalsOfLink(
-  weighed: readonly (readonly [Metal, number, number])[],
-  lines: readonly (readonly [Metal, 1 | 100, PriceBase, number, number, number])[],
+  weighed: readonly WeighedMetal[],
+  lines: readonly ScaleLine[],
 ): Map<Metal, MetalContent> {
   const metals = new Map<Metal, MetalContent>(
     weighed.map(([metal, baseEuros, gramsPerThousand]) => [

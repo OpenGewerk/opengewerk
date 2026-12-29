@@ -417,6 +417,9 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Geändert
 
+- better-auth und sein Passkey-Baustein stehen auf 1.7.32 statt 1.7.29 (#1415). Warum: Es ist die neueste Fassung, und sie
+  verlangt von sich aus ein zod mit der Korrektur zu GHSA-mrhx-c7xc-m3w5. Der eigene Eintrag dafür in
+  `pnpm-workspace.yaml` entfällt damit.
 - Dependabot hebt die Schritte von `github/codeql-action` jetzt zusammen in einem Pull Request an. Warum: `init` und
   `analyze` müssen dieselbe Fassung haben, sonst bricht die Analyse ab. In OpenGewerk/.github hatte Dependabot für jeden
   der beiden Schritte einen eigenen Pull Request geöffnet, und beide blieben rot (OpenGewerk/.github#79,
@@ -609,6 +612,16 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 - Ein halber Tag Urlaub und ein halber Tag Krankheit am selben Tag nehmen im Zeitkonto jetzt den ganzen Tag vom Soll, wenn
   der eine den Vormittag und der andere den Nachmittag betrifft (#348). Bisher zählte nur einer der beiden, und der
   Person fehlte die Hälfte ihres Tagessolls. Betreffen beide dieselbe Hälfte, bleibt die andere wie bisher im Soll.
+- Ein großer DATANORM-Import gelingt auch direkt nach einem anderen (#1372), und ebenso eine Datei nur mit Preisen
+  gleich nach dem ersten großen Katalog. Die Vorschau stand bei der letzten Messung mit 20.000 Artikeln nach
+  3,5 Sekunden und mit 100.000 nach 8,4 Sekunden da. Warum: Die Datenbank hatte die gerade geschriebenen Zeilen noch
+  nicht gezählt und ging für jeden Artikel alle Metalle von vorn durch, sodass die Vorschau schon bei 20.000 Artikeln
+  nach zwei Minuten mit „Die Dateien ließen sich nicht lesen.“ endete.
+- Ändert jemand die Nummer oder den Hauptlieferanten eines Artikels, während ein Import ihn gerade übernimmt, bricht der
+  Import mit einem Satz dazu ab und übernimmt nichts (#1372). Warum: Er hätte einen Preis sonst an einen Artikel
+  schreiben können, der diese Nummer nicht mehr hat.
+- Wer einen Artikel, einen Lieferanten oder den Lieferanten eines Artikels löscht, während ein Import an diesen Artikel
+  schreibt, wartet auf den Import (#1372). Warum: Beide konnten aufeinander warten, und dann brach der ganze Import ab.
 - Berichte gehören zum Mandanten der Seite, von der sie geöffnet werden (#1350). Wechselte jemand in einem anderen Tab
   den Mandanten und drückte danach auf der noch offenen Seite auf „Als PDF“, kam ohne Hinweis der Bericht aus dem
   anderen. Der Browser lädt einen Link selbst, und dabei fehlte, für welchen Mandanten die Seite steht. Jetzt steht er
@@ -882,6 +895,14 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   Anliegen und Kontaktdaten ohne Frist im Änderungsprotokoll, denn geschwärzt wurde nur ein Lead, den das Löschkonzept
   gelöscht hat. Das Büro darf Leads löschen, schwärzen darf nur, wer den Betrieb führt; deshalb geschieht es nicht von
   selbst. Auch früher von Hand gelöschte Leads stehen dort.
+- Offene Links zu einem neuen Passwort speichert OpenGewerk jetzt so wie Einladungen und die Links zum Kalender
+  (#1415). Links, die beim Update offen sind, gelten bis zum Ende ihrer Stunde weiter. Bekommt das Konto eine
+  neue Adresse, gelten offene Links nicht mehr, auch keiner, der gerade erst unterwegs ist. Warum: Alle Links, die per Mail kommen, sollen gleich
+  behandelt werden, und keiner soll über eine Adresse weiterhelfen, die nicht mehr zum Konto gehört.
+- Ein neuer Name lässt die E-Mail-Adresse des Kontos jetzt in Ruhe (#1447). Warum: Wer den Namen änderte, während eine
+  neue Adresse bestätigt wurde, setzte damit die alte wieder ein, obwohl das Protokoll die neue nannte. Name und Eintrag
+  ins Protokoll kommen außerdem zusammen oder gar nicht. Ist das Protokoll länger belegt, sagt es die Seite nach wenigen
+  Sekunden.
 - Ein Passkey, der genau in dem Moment angelegt wird, in dem jemand den zweiten Faktor des Kontos zurücksetzt oder das
   Passwort ersetzt, bleibt nicht mehr stehen (#1399, GHSA-3q6p-mr5w-c76h). Die Anfrage kam noch mit der alten
   Anmeldung durch, gespeichert wurde der Passkey erst danach, und er meldete weiter an. Jetzt wird nach dem Speichern
