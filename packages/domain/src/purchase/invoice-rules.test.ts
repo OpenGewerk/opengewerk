@@ -351,6 +351,37 @@ describe('the rules of EN 16931', () => {
     ])
   })
 
+  it.each([
+    ['ubl', 'S', '19', 1_999, []],
+    ['ubl', 'S', '19', 2_000, ['BR-CO-17']],
+    ['cii', 'S', '19', 1_999, []],
+    // Allowed by the rule for every rate, and not by the one for this.
+    ['cii', 'S', '19', 2_000, ['BR-S-09']],
+    ['cii', 'S', '19', 1_800, ['BR-S-09']],
+    ['cii', 'S', '19', 2_001, ['BR-CO-17']],
+    ['cii', 'L', '7', 800, []],
+    ['cii', 'L', '7', 801, ['BR-CO-17']],
+    ['cii', 'L', '0', 49, []],
+    ['cii', 'L', '0', 100, ['BR-CO-17']],
+    ['ubl', 'L', '0', 50, ['BR-CO-17']],
+  ] as const)(
+    'stop at a whole euro as the standard does: %s, %s at %s percent, %s cents',
+    (syntax, category, rate, taxCents, expected) => {
+      expect(
+        rules({
+          syntax,
+          lines: [{ ...line, category, rate }],
+          taxes: [{ ...tax, category, rate, taxCents }],
+          totals: totals({
+            taxCents,
+            grossCents: 10_000 + taxCents,
+            payableCents: 10_000 + taxCents,
+          }),
+        }),
+      ).toEqual(expected)
+    },
+  )
+
   it('hold the sum of each rate against the lines taxed at it', () => {
     const reduced = { ...line, number: '2', rate: '7', netCents: 5_000 }
 

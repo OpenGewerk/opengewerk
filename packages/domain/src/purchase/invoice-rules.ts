@@ -218,7 +218,11 @@ export function invoiceFindings(invoice: ReceivedInvoice): readonly InvoiceFindi
     )
   }
 
-  if (totals.taxGiven !== undefined) {
+  // In CII the standard does not count them where the tax adds nothing.
+  if (
+    totals.taxGiven !== undefined &&
+    !(invoice.syntax === 'cii' && totals.netCents !== null && totals.netCents === totals.grossCents)
+  ) {
     found(
       'BR-CO-15',
       `Die Umsatzsteuer der ganzen Rechnung steht ${String(totals.taxGiven)}-mal in der Datei, erlaubt ist sie einmal.`,
@@ -440,10 +444,14 @@ function taxFindings(
       const off = Math.abs(tax.taxCents - due)
 
       // The standard leaves a whole unit of the currency for the way it was
-      // rounded, in CII that unit itself as well.
-      if (invoice.syntax === 'cii' ? off > 100 : off >= 100) {
+      // rounded, in CII that unit itself as well. The standard rate has a rule of
+      // its own beside it, which stops short of the unit in both; and a rate of
+      // nothing leaves only what rounds to nothing.
+      const wholeUnit = invoice.syntax === 'cii' && rate !== 0
+
+      if (off >= (rate === 0 ? 50 : 100) && (!wholeUnit || category === 'S' || off > 100)) {
         found(
-          'BR-CO-17',
+          wholeUnit && off === 100 ? 'BR-S-09' : 'BR-CO-17',
           `${name} ergibt auf ${money(tax.taxableCents)} eine Steuer von ${money(due)}, angegeben sind ${money(tax.taxCents)}.`,
         )
       }

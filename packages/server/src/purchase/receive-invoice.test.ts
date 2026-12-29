@@ -493,6 +493,30 @@ describe('what a file writes that is no value', () => {
     ).toBe(read(cii).totals.taxCents)
   })
 
+  it('is counted in CII as the standard does: by its currency, and where it adds something', () => {
+    const cii = ciiInvoice(finalInvoice, 'en16931')
+    const [own = ''] =
+      /<ram:TaxTotalAmount currencyID="EUR">.*?<\/ram:TaxTotalAmount>/.exec(cii) ?? []
+    const beside = (more: string) => cii.replace(own, `${more}${own}`)
+    const unnamed = beside('<ram:TaxTotalAmount>0.01</ram:TaxTotalAmount>')
+    const found = (text: string) =>
+      invoiceFindings(read(text)).filter((finding) => finding.text.includes('-mal in der Datei'))
+
+    expect(own).not.toBe('')
+    expect(found(beside(own))).toHaveLength(1)
+    expect(found(unnamed)).toEqual([])
+    expect(read(unnamed).totals.taxCents).toBe(read(cii).totals.taxCents)
+
+    const { totals } = read(beside(own))
+
+    expect(
+      invoiceFindings({
+        ...read(beside(own)),
+        totals: { ...totals, taxCents: 0, grossCents: totals.netCents },
+      }).filter((finding) => finding.text.includes('-mal in der Datei')),
+    ).toEqual([])
+  })
+
   it('is not counted twice where the invoice does not say its currency', () => {
     // The sample says its tax in the currency of the accounts as well.
     const silent = ublInvoice.replace(
