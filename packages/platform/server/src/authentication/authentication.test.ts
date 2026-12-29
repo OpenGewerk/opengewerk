@@ -4091,6 +4091,15 @@ describe('work that cannot be closed when its session ends', () => {
     }
 
     expect(await sessionsOf(email)).toContain(again)
+
+    const { rows } = await admin.query(
+      `select blocked_at is not null as blocked from memberships
+        where tenant_id = $1 and user_id = $2`,
+      [north.id, userId],
+    )
+
+    // The session that is left opens nothing: the block counts.
+    expect(rows).toEqual([{ blocked: true }])
     await vi.waitFor(async () => {
       expect(await endOfWork(working.id)).toBeInstanceOf(Date)
     })
