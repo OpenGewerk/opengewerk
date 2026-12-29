@@ -73,9 +73,9 @@ export type RequestIdentity<
 > = FoundIdentity<Who> & { readonly reason: Right }
 
 /** Where the guard puts the identity it resolved. */
-export const identityProperty = 'opengewerkIdentity'
+export const identityProperty = 'platformIdentity'
 /** Where the guard puts a user it resolved without a tenant. */
-export const userProperty = 'opengewerkUser'
+export const userProperty = 'platformUser'
 
 export interface RequestWithIdentity {
   [identityProperty]?: RequestIdentity

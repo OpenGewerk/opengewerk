@@ -1,5 +1,6 @@
 import type { Identity, Permission } from '@opengewerk/domain'
 import type * as platform from '@opengewerk/platform-server'
+import type { identityProperty, userProperty } from '@opengewerk/platform-server'
 
 // The identity of a request is the foundation's (ADR 0010): where it comes
 // from, where the guard puts it and how a handler reads it. Bound here to what
@@ -40,7 +41,8 @@ export type IdentitySource = platform.IdentitySource<Identity>
  */
 export type RequestIdentity = platform.RequestIdentity<Identity, Permission>
 
+/** The request as the guard leaves it, under the names the foundation gives. */
 export interface RequestWithIdentity {
-  opengewerkIdentity?: RequestIdentity
-  opengewerkUser?: platform.SignedInUser
+  [identityProperty]?: RequestIdentity
+  [userProperty]?: platform.SignedInUser
 }
