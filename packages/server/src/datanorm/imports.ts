@@ -42,7 +42,7 @@ import { holdingsOf } from './holdings.js'
 import { ImportRefused } from './plan.js'
 import { type PlanningSession, startPlanning } from './planner.js'
 import type { DeliveredFile } from '@opengewerk/platform-server'
-import { rowsOf, takeOver } from './take-over.js'
+import { holdLinks, rowsOf, takeOver } from './take-over.js'
 import { deliveryTooLarge, largestUnpackedBytes, ZipRefused } from '@opengewerk/platform-server'
 
 /**
@@ -670,6 +670,7 @@ export class ArticleImports {
 
         this.progress.set(row.id, { done: 0, total: rowsOf(plan) })
 
+        await holdLinks(tx, plan, holdings)
         await takeOver(tx, plan, {
           tenantId: importer.tenantId,
           importId: row.id,

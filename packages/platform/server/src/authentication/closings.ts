@@ -1,14 +1,15 @@
 import { randomUUID } from 'node:crypto'
 
 import type { TenantId } from '@opengewerk/platform-domain'
-import { sql, type SQL } from 'drizzle-orm'
+import { and, eq, inArray, sql, type SQL } from 'drizzle-orm'
 
 import type { Database, TenantTransaction } from '../database/database.js'
-import { tenantSessions } from '../schema.js'
+import { authSessions, tenantSessions } from '../schema.js'
 import type { revokeCredentials } from './credentials.js'
 import { eachInTurn } from './each-in-turn.js'
 import { leaveNote, notesIn, notesOf, takeNoteAway } from './notes.js'
 import { endStretchesOf } from './session-sweep.js'
+import { waitedInVain } from './wait-at-most.js'
 
 /**
  * Stretches of work that ended with a change whose answer does not wait for
@@ -27,7 +28,8 @@ interface Closing {
   }[]
   readonly at: string
   readonly reason: string
-  readonly actor: string
+  /** Nobody where no person ended it: a session that ran out, a command. */
+  readonly actor?: string
   /** Only stretches begun before this moment, to the microsecond (`endStretchesOf`). */
   readonly startedBefore?: string
 }
@@ -59,7 +61,45 @@ export async function noteClosing(
   return { key, closing }
 }
 
-/** `noteClosing` for the sessions a count of the credentials took out. */
+/** A session that went, with the tenant it was at work in, if in one. */
+export interface GoneSession {
+  readonly id: string
+  readonly userId: string
+  readonly tenantId: string | null
+  readonly expiresAt: Date
+}
+
+/** What a delete of sessions returns for `noteClosingOf`. */
+export const goneSession = {
+  id: authSessions.id,
+  userId: authSessions.userId,
+  tenantId: authSessions.activeTenantId,
+  expiresAt: authSessions.expiresAt,
+}
+
+/**
+ * `noteClosing` for sessions the same transaction took out at `at`, the moment
+ * the database did (`clock_timestamp()` of the delete), the first of them where
+ * there are several, so that no stretch ends after its session went
+ * (opengewerk#1030). Reason and name are of those still to run by then; one that
+ * had run out ends when it did, as run out (`close`).
+ */
+export async function noteClosingOf(
+  tx: TenantTransaction,
+  gone: readonly GoneSession[],
+  at: Date,
+  how: { readonly reason: string; readonly actor?: string },
+): Promise<NotedClosing | null> {
+  return noteClosing(tx, {
+    sessions: gone.flatMap(({ id, userId, tenantId, expiresAt }) =>
+      tenantId === null ? [] : [{ id, userId, tenantId, expiresAt: expiresAt.toISOString() }],
+    ),
+    at: at.toISOString(),
+    ...how,
+  })
+}
+
+/** `noteClosingOf` for the sessions a count of the credentials took out. */
 export async function noteClosingOfRevoked(
   tx: TenantTransaction,
   userId: string,
@@ -68,22 +108,31 @@ export async function noteClosingOfRevoked(
   // Who closes them, the person unless somebody else acts (opengewerk#1048).
   actor: string = userId,
 ): Promise<NotedClosing | null> {
-  return noteClosing(tx, {
-    sessions: ended.flatMap(({ id, tenantId, expiresAt }) =>
-      tenantId === null ? [] : [{ id, userId, tenantId, expiresAt: expiresAt.toISOString() }],
-    ),
-    at: at.toISOString(),
-    reason,
-    actor,
-  })
+  return noteClosingOf(
+    tx,
+    ended.map((session) => ({ ...session, userId })),
+    at,
+    { reason, actor },
+  )
 }
 
 /**
  * Closes what a note says, tenant by tenant, and takes the note away. Those
  * that had run out by then end when they did, as run out and in no name. One
- * tenant that fails does not keep the others from it, and the note stays.
+ * tenant that fails does not keep the others from it, and the note stays. One
+ * in `busy` is not asked again: a statement waits for its log for minutes, and
+ * a note for each account would hold the pass for hours. One that refuses at
+ * once is asked for every note, since it may be about that stretch alone.
+ *
+ * The note also stays while one of the sessions has no stretch yet: one written
+ * in the place of another opens it a moment later (`carryStretch`), and closes
+ * it with what the note says (`closeAsNoted`).
  */
-async function close(database: Database, { key, closing }: NotedClosing): Promise<void> {
+async function close(
+  database: Database,
+  { key, closing }: NotedClosing,
+  busy = new Map<TenantId, unknown>(),
+): Promise<void> {
   const { reason, actor, startedBefore } = closing
   const now = new Date(closing.at)
   const sessions = closing.sessions.map(({ expiresAt, ...session }) => ({
@@ -92,20 +141,103 @@ async function close(database: Database, { key, closing }: NotedClosing): Promis
   }))
   const ranOut = (session: { readonly expiresAt?: Date }) =>
     session.expiresAt !== undefined && session.expiresAt <= now
+  let toOpen = false
 
   await eachInTurn(
-    [...new Set(sessions.map((session) => session.tenantId))].map((tenantId) => async () => {
-      const here = sessions.filter((session) => session.tenantId === tenantId)
+    [...new Set(sessions.map((session) => session.tenantId as TenantId))].map(
+      (tenantId) => async () => {
+        if (busy.has(tenantId)) {
+          throw busy.get(tenantId)
+        }
 
-      await endStretchesOf(
-        database,
-        here.filter((session) => !ranOut(session)),
-        { now, reason, actor, ...(startedBefore === undefined ? {} : { startedBefore }) },
-      )
-      await endStretchesOf(database, here.filter(ranOut), { now })
-    }),
+        const here = sessions.filter((session) => session.tenantId === tenantId)
+
+        try {
+          // Before they are closed: one that opens in between is closed here,
+          // and after it nobody could tell it from one that was there all along.
+          if (await mayStillOpen(database, tenantId, here, now)) {
+            toOpen = true
+          }
+
+          await endStretchesOf(
+            database,
+            here.filter((session) => !ranOut(session)),
+            {
+              now,
+              reason,
+              ...(actor === undefined ? {} : { actor }),
+              ...(startedBefore === undefined ? {} : { startedBefore }),
+            },
+          )
+          await endStretchesOf(database, here.filter(ranOut), { now })
+        } catch (error) {
+          if (waitedInVain(error)) {
+            busy.set(tenantId, error)
+          }
+
+          throw error
+        }
+      },
+    ),
   )
-  await takeNoteAway(database, key)
+
+  if (!toOpen) {
+    await takeNoteAway(database, key)
+  }
+}
+
+/**
+ * Whether one of these sessions, gone since `at`, may still open its stretch in
+ * the tenant: it has begun none so far, closed or not, and ten minutes are not
+ * over, longer than a statement waits for a busy log. By the clock of the
+ * database, which says when they went as well.
+ */
+async function mayStillOpen(
+  database: Database,
+  tenantId: TenantId,
+  sessions: readonly { readonly id: string }[],
+  at: Date,
+): Promise<boolean> {
+  const ids = [...new Set(sessions.map((session) => session.id))]
+
+  return database.forTenant({ tenantId }, async (tx) => {
+    const { rows } = await tx.execute<{ over: boolean }>(
+      sql`select clock_timestamp() >= ${at.toISOString()}::timestamptz + interval '10 minutes' as over`,
+    )
+
+    if (rows[0]?.over !== false) {
+      return false
+    }
+
+    const opened = await tx
+      .selectDistinct({ id: tenantSessions.sessionId })
+      .from(tenantSessions)
+      .where(and(eq(tenantSessions.tenantId, tenantId), inArray(tenantSessions.sessionId, ids)))
+
+    return opened.length < ids.length
+  })
+}
+
+/**
+ * Closes the stretch a session has just opened in a tenant although it was gone
+ * by then, as the note of what took it out says, and says whether there was one.
+ */
+export async function closeAsNoted(
+  database: Database,
+  sessionId: string,
+  tenantId: TenantId,
+): Promise<boolean> {
+  const notes = (await notesOf<Closing>(database, closingNotes)).filter(
+    ({ value }) =>
+      value.startedBefore === undefined &&
+      value.sessions.some((session) => session.id === sessionId && session.tenantId === tenantId),
+  )
+
+  for (const { key, value } of notes) {
+    await closeNoted(database, { key, closing: value })
+  }
+
+  return notes.length > 0
 }
 
 /**
@@ -186,12 +318,13 @@ export async function leftAt(
 /** Closes what a change left to be closed and nobody closed since, for the hourly pass. */
 export async function finishClosings(database: Database): Promise<void> {
   const notes = await notesOf<Closing>(database, closingNotes)
+  const busy = new Map<TenantId, unknown>()
 
   await eachInTurn(
     notes.map(
       ({ key, value }) =>
         () =>
-          close(database, { key, closing: value }),
+          close(database, { key, closing: value }, busy),
     ),
   )
 }

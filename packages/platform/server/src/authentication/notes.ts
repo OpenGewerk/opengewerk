@@ -1,4 +1,4 @@
-import { eq, like, sql } from 'drizzle-orm'
+import { eq, inArray, like, sql } from 'drizzle-orm'
 
 import type { Database, TenantTransaction } from '../database/database.js'
 import { authVerifications } from '../schema.js'
@@ -70,6 +70,13 @@ export async function notesIn<Value>(
     .where(like(authVerifications.id, `${prefix}%`))
 
   return notes.map((note) => ({ ...note, value: JSON.parse(note.value) as Value }))
+}
+
+/** Takes several notes away at once, for a pass that is done with all of them. */
+export async function takeNotesAway(database: Database, keys: readonly string[]): Promise<void> {
+  await database.forInstance((tx) =>
+    tx.delete(authVerifications).where(inArray(authVerifications.id, [...keys])),
+  )
 }
 
 /** Takes a note away, once what it says is done. */

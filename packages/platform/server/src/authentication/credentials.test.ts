@@ -17,8 +17,10 @@ import {
   probeOrigin as origin,
   waitingForALock,
 } from './probe-application.js'
+import { sweepSignIns } from './session-sweep.js'
 import { addStaffMember, replacePassword } from './staff.js'
 import { currentCode } from './test-authenticator.js'
+import { databaseTime } from './test-time.js'
 
 /**
  * The count of an account's credentials (`credentials.ts`), against a
@@ -920,13 +922,67 @@ describe('work that cannot be closed when a revoked session ends', () => {
     )
 
     let asked: Response | undefined
+    const before = await databaseTime(admin)
     const logged = await whileClosingFails('session.revoke', async () => {
       asked = await http().get(`${authenticationPath}/get-session`).set('cookie', browser)
     })
+
+    const done = await databaseTime(admin)
 
     expect(asked?.status).toBe(200)
     expect(asked?.body).toBeNull()
     expect(logged).not.toHaveLength(0)
     expect(await sessionsOf(userId)).toBe(0)
+
+    // The pass closes it as what ended it, at the time it did (opengewerk#1403).
+    await sweepSignIns(instance.database)
+
+    const { rows } = await admin.query(
+      `select a.reason, a.user_id as by, t.ended_at between date_trunc('milliseconds', $2::timestamptz) and $3 as "whenItEnded"
+         from tenant_sessions t
+         join audit_entries a
+           on a.table_name = 'tenant_sessions' and a.record_id = t.id and a.field = 'ended_at'
+        where t.user_id = $1`,
+      [userId, before, done],
+    )
+
+    expect(rows).toEqual([{ reason: 'session.revoke', by: null, whenItEnded: true }])
+  })
+
+  it('leaves to the pass when a session ran out whose cookie came back after it (#1403)', async () => {
+    const email = 'zaehler-abgelaufen@nord.example.de'
+    const userId = await person(email)
+    const browser = await instance.signIn(email, first)
+
+    await instance.chooseTenant(browser, north.id)
+    await admin.query(
+      `update tenant_sessions set started_at = now() - interval '2 hours' where user_id = $1`,
+      [userId],
+    )
+
+    const { rows: ran } = await admin.query<{ at: Date }>(
+      `update auth_sessions set expires_at = now() - interval '1 hour'
+        where user_id = $1 returning expires_at as at`,
+      [userId],
+    )
+    const logged = await whileClosingFails('session.expire', () =>
+      http().get(`${authenticationPath}/get-session`).set('cookie', browser).expect(200),
+    )
+
+    expect(logged).not.toHaveLength(0)
+    expect(await sessionsOf(userId)).toBe(0)
+
+    await sweepSignIns(instance.database)
+
+    const { rows } = await admin.query(
+      `select a.reason, a.user_id as by, t.ended_at as at
+         from tenant_sessions t
+         join audit_entries a
+           on a.table_name = 'tenant_sessions' and a.record_id = t.id and a.field = 'ended_at'
+        where t.user_id = $1`,
+      [userId],
+    )
+
+    expect(rows).toEqual([{ reason: 'session.expire', by: null, at: ran[0]?.at }])
   })
 })
