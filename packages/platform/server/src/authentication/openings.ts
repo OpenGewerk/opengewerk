@@ -62,7 +62,9 @@ async function open(
 /**
  * Opens it as far as that works now. The session is written either way, and
  * nobody is told otherwise because of a log that cannot be written: the note
- * stays, and the hourly pass opens it, with the time of then.
+ * stays, and the hourly pass opens it, with the time of then. Not where the
+ * person has no access to the tenant any more by that time, or where the session
+ * left and came back meanwhile, which opened a stretch of its own.
  */
 export async function openNoted(database: Database, noted: NotedOpening | null): Promise<void> {
   if (noted === null) {

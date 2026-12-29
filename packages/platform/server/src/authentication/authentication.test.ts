@@ -2141,6 +2141,35 @@ describe('a session that ran out', () => {
     },
   )
 
+  it('ends the stretch when the session ran out, where the log refused it all that time (#1424)', async () => {
+    const template = await atWork(member.email)
+    const carried = await carriedOver(template.id, userIds.get(member.email) ?? '')
+    const noted = await noteOpening(instance.database, carried, true)
+    const ranOut = new Date(Date.now() - 30 * 60 * 1000)
+    const began = new Date(ranOut.getTime() - 12 * 60 * 60 * 1000)
+
+    await admin.query('update auth_verifications set created_at = $2 where id = $1', [
+      noted?.key,
+      began.toISOString(),
+    ])
+    await admin.query('update auth_sessions set expires_at = $2 where id = $1', [
+      carried.id,
+      ranOut.toISOString(),
+    ])
+    await whileRefusing(admin, 'insert', 'tenant_sessions', async () => {
+      await expect(sweepSignIns(instance.database)).rejects.toThrow()
+    })
+
+    expect(await sessionsOf(member.email)).not.toContain(carried.id)
+    expect(await stretchesOf(carried.id, began)).toEqual([])
+
+    await sweepSignIns(instance.database)
+
+    expect(await stretchesOf(carried.id, began, ranOut)).toEqual([
+      { beganThen: true, endedThen: true, reason: 'session.expire' },
+    ])
+  })
+
   it('opens no stretch behind a block that has the log first (#1424)', async () => {
     const email = 'sperre-zuerst@example.de'
     const { userId } = await addStaffMember(instance.authentication, instance.database, {

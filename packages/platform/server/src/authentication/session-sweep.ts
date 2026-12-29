@@ -26,7 +26,7 @@ import { holdAccount } from './hold-account.js'
 import { takeNotesAway } from './notes.js'
 import { finishRemovals } from './passkeys.js'
 import { beforeItsEnd, pastItsEnd } from './last-day.js'
-import { finishOpenings } from './openings.js'
+import { finishOpenings, sessionsToOpen } from './openings.js'
 import { finishTelling } from './told-tenants.js'
 import { type RepeatingJob, startRepeating } from '../start/repeat.js'
 
@@ -383,13 +383,16 @@ async function closeTaken(
   // All of them together, a tenant whose log is busy is waited for once.
   await endStretchesOf(database, sessions, { now })
 
-  // A round's together, not a transaction for every account. None of them waits
-  // for a stretch still to be opened, as in `closings.ts`: that happens right
-  // after the session is written, and this one has run out hours later.
-  for (let from = 0; from < notes.length; from += sweepBatch) {
+  // One whose session is still to open its stretch stays for that, as in
+  // `closings.ts`: the log was busy or refused for as long as the session ran.
+  const toOpen = await sessionsToOpen(database)
+  const done = notes.filter(({ closing }) => !closing.sessions.some(({ id }) => toOpen.has(id)))
+
+  // A round's together, not a transaction for every account.
+  for (let from = 0; from < done.length; from += sweepBatch) {
     await takeNotesAway(
       database,
-      notes.slice(from, from + sweepBatch).map(({ key }) => key),
+      done.slice(from, from + sweepBatch).map(({ key }) => key),
     )
   }
 }
