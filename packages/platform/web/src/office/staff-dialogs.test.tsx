@@ -814,6 +814,41 @@ describe('the last day of an access (for opengewerk-haustechnik#339)', () => {
     expect(lastDay().value).toBe('')
   })
 
+  it('stays as it was set back here while the save is on its way, whatever is read before its answer (opengewerk#1460)', async () => {
+    staffScreen()
+
+    const person = userEvent.setup()
+    const dialog = await accessOfMax(person)
+    const name = () => within(dialog).getByLabelText<HTMLInputElement>('Name')
+    const answering = globalThis.fetch
+    let lose: (() => void) | undefined
+
+    vi.stubGlobal('fetch', (path: string, init?: RequestInit) =>
+      init?.method === 'PATCH'
+        ? new Promise<Response>((resolve) => {
+            lose = () => {
+              resolve(new Response('', { status: 502 }))
+            }
+          })
+        : answering(path, init),
+    )
+
+    await person.type(name(), ' Neu')
+    await save(person, dialog)
+    await person.clear(name())
+    await person.type(name(), max.name)
+
+    // The save has come through by now, and is read before its answer is lost.
+    server.answer('GET', '/staff', [lea, { ...max, name: 'Max Mitglied Neu', shelf: 'B7' }])
+    act(() => {
+      window.dispatchEvent(new Event('visibilitychange'))
+    })
+    await screen.findByText('Max Mitglied Neu')
+    lose?.()
+    await within(dialog).findByRole('alert')
+    expect(name().value).toBe(max.name)
+  })
+
   it('is changed and taken away with the role, and the list says until when', async () => {
     server.answer('GET', '/staff', [lea, { ...max, lastDay: '2999-11-30' }])
     server.answer('PATCH', '/staff/u-2', {})

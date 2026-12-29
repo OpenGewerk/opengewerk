@@ -2278,6 +2278,23 @@ describe('a file made on the device', () => {
       },
     )
 
+    it('is not read again by an open page as long as nothing else waits (#1460)', async () => {
+      const tried = triedWhile(() => true)
+      const store = await openLocalStore('unread')
+      const client = await startWith(store)
+
+      await withoutConnection(client, () => client.keepFile(photo, 'image/jpeg'))
+      await client.synchronise()
+
+      const read = vi.spyOn(store, 'waitingFiles')
+
+      await client.synchronise({ files: 'new' })
+      await client.synchronise({ files: 'new' })
+      expect(read).not.toHaveBeenCalled()
+      expect(tried).toEqual([hashOf(photo)])
+      expect(client.status().trouble).not.toBeNull()
+    })
+
     it('does not keep an open page from sending one that another tab took on since (#1460)', async () => {
       const other = new TextEncoder().encode('Plan').buffer as ArrayBuffer
       const tried = triedWhile(() => true)

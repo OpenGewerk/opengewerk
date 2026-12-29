@@ -958,11 +958,15 @@ function EditAccess<Value>({
   const held = person.roles.filter((key) => roles.some((role) => role.key === key))
   // Followed where nobody typed: the last day a colleague sets while this is
   // open would otherwise be taken back by a save that changes the role alone.
-  const [draft, setDraft, , , lost] = useFollowingDraft({
-    name: person.name,
-    email: person.email,
-    lastDay: person.lastDay ?? '',
-  })
+  const [working, setWorking] = useState(false)
+  const [draft, setDraft, , , lost] = useFollowingDraft(
+    {
+      name: person.name,
+      email: person.email,
+      lastDay: person.lastDay ?? '',
+    },
+    working,
+  )
   const { name, email, lastDay } = draft
   // The role somebody picked here. Until then the dialog shows the one held.
   // Several are none of the cards: the row names them, they stay until one is
@@ -973,7 +977,6 @@ function EditAccess<Value>({
   const beside = useAdditions(additions, person)
   const [lastDayProblem, setLastDayProblem] = useState<string | null>(null)
   const [trouble, setTrouble] = useState<string | null>(null)
-  const [working, setWorking] = useState(false)
 
   const nameChanged = name.trim() !== person.name
   const emailChanged = email.trim() !== person.email

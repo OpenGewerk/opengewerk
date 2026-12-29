@@ -284,6 +284,56 @@ describe('the page of the record', () => {
     expect(outside().value).toBe('Lohnabrechnung')
   })
 
+  it('can be left and loaded again out of an open activity while it is held (#1460)', async () => {
+    serverSays('GET', '/privacy/record', aRecord(true))
+    render(inQueries(<ProcessingRecordScreen />))
+
+    const user = userEvent.setup()
+
+    await user.click(
+      await screen.findByRole('button', { name: 'E-Mails an Kunden und Beschäftigte bearbeiten' }),
+    )
+
+    const dialog = within(
+      await screen.findByRole('dialog', { name: 'E-Mails an Kunden und Beschäftigte' }),
+    )
+    const recipients = () => dialog.getByLabelText<HTMLTextAreaElement>('Empfänger')
+    const held = () =>
+      [
+        recipients(),
+        dialog.getByRole<HTMLButtonElement>('button', { name: 'Speichern' }),
+        dialog.getByRole<HTMLButtonElement>('button', { name: 'Vorschlag wiederherstellen' }),
+      ].map((each) => each.disabled || each.closest('fieldset[disabled]') !== null)
+
+    await user.type(recipients(), 'Mailo GmbH')
+    serverSays('GET', '/privacy/record', null, 502)
+    await act(() => queries.invalidateQueries())
+
+    const again = await dialog.findByRole('button', { name: 'Noch einmal laden' })
+
+    expect(held()).toEqual([true, true, true])
+    expect(again.closest('fieldset[disabled]')).toBeNull()
+    // The focus waits in the dialog and not on the page behind it.
+    expect(again.closest('[role="status"]')).toBe(document.activeElement)
+
+    serverSays('GET', '/privacy/record', aRecord(true))
+    await user.click(again)
+    await waitFor(() => {
+      expect(held()).toEqual([false, false, false])
+    })
+    expect(recipients().value).toBe('Mailo GmbH')
+
+    serverSays('GET', '/privacy/record', null, 502)
+    await act(() => queries.invalidateQueries())
+    await dialog.findByRole('button', { name: 'Noch einmal laden' })
+
+    const out = dialog.getByRole('button', { name: 'Abbrechen' })
+
+    expect(out.closest('fieldset[disabled]')).toBeNull()
+    await user.click(out)
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
   it('confirms an activity with its recipients, and takes it back to the proposal', async () => {
     serverSays('GET', '/privacy/record', aRecord(true))
     serverSays('PUT', '/privacy/record/activities/mail', aRecord(true))

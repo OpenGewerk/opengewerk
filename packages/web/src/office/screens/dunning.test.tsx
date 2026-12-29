@@ -767,6 +767,43 @@ describe('the levels of the Mahnwesen in the settings', () => {
     },
   )
 
+  it('keeps the second of two new levels alike where only the save with the first came through (#1460)', async () => {
+    signedInAs(['owner'])
+    serverSays('GET', '/dunning/levels', [reminder])
+    serverSays('PUT', '/dunning/levels', null, 502)
+    render(inQueries(<DunningLevelsScreen />))
+
+    const user = userEvent.setup()
+    const sent = () =>
+      calls
+        .filter((call) => call.method === 'PUT')
+        .map((call) => (call.body as { readonly levels: readonly unknown[] }).levels)
+    const save = async (times: number) => {
+      await user.click(screen.getByRole('button', { name: 'Speichern' }))
+      await waitFor(() => {
+        expect(sent()).toHaveLength(times)
+      })
+    }
+
+    await screen.findByLabelText('Stufe')
+
+    for (const count of [2, 3]) {
+      await user.click(screen.getByRole('button', { name: 'Stufe hinzufügen' }))
+      await user.type(screen.getByLabelText(`Stufe ${String(count)}`), 'Mahnung')
+      await save(count - 1)
+      await screen.findByRole('alert')
+    }
+
+    serverSays('GET', '/dunning/levels', sent()[0])
+    await act(() => queries.invalidateQueries())
+    await save(3)
+    expect(sent()[2]).toMatchObject([
+      { name: reminder.name },
+      { name: 'Mahnung' },
+      { name: 'Mahnung' },
+    ])
+  })
+
   it('takes a level somebody else gave the same name for no sign that the own save came through (#1460)', async () => {
     const other = { ...reminder, name: 'Mahnung', position: 2, afterDays: 14 }
 

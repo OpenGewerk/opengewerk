@@ -166,10 +166,19 @@ function cameThrough({ sent }: Unsure, before: Rows, stands: readonly Level[]): 
 
 /** How many levels stand on one side alone. */
 function apart({ sent }: Unsure, stands: readonly Level[]): number {
-  const without = (some: readonly Level[], others: readonly Level[]) =>
-    some.filter((one) => !others.some((other) => isLevel(one, other))).length
+  // Each of them answers for one of the other side: two alike are two.
+  const left = [...stands]
+  const alone = sent.levels.filter((level) => {
+    const at = left.findIndex((there) => isLevel(there, level))
 
-  return without(sent.levels, stands) + without(stands, sent.levels)
+    if (at !== -1) {
+      left.splice(at, 1)
+    }
+
+    return at === -1
+  })
+
+  return alone.length + left.length
 }
 
 /** Whether something typed here belongs to a level that somebody else has taken off or renamed. */

@@ -1580,7 +1580,11 @@ export class SyncClient {
       try {
         if (this.filesWaiting === 0) {
           this.filesRefused = null
-        } else if (files !== 'new' || this.filesRefused?.passes !== true) {
+        } else if (
+          files !== 'new' ||
+          this.filesRefused === null ||
+          (!this.filesRefused.passes && (await this.otherFilesWait()))
+        ) {
           // Those that came in damaged stay behind in it, and one never tried goes.
           this.filesRefused = await this.uploadFiles(files === 'all')
         } else if ((await this.store.countWaitingFiles()) === 0) {
@@ -2272,6 +2276,20 @@ export class SyncClient {
     // Those another tab put back on the list count as well, and what was kept
     // meanwhile stays counted: at least so many wait.
     this.filesWaiting = Math.max(this.filesWaiting, waiting)
+  }
+
+  /**
+   * Whether others wait than those that came in damaged, or one of these no longer
+   * does. Asked before `uploadFiles`, which reads the bytes of all that wait: an open
+   * page does this round each time somebody else changes something (opengewerk#1460).
+   */
+  private async otherFilesWait(): Promise<boolean> {
+    const waiting = await this.store.waitingHashes()
+
+    return (
+      waiting.size !== this.damagedFiles.size ||
+      [...waiting].some((sha256) => !this.damagedFiles.has(sha256))
+    )
   }
 
   /**

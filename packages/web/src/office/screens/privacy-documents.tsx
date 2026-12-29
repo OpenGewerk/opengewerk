@@ -19,10 +19,18 @@ import {
   useButtonLook,
 } from '@opengewerk/platform-web'
 import { date } from '@opengewerk/platform-web/format'
-import { AsRead, FactList, SettingsPage, SettingsText } from '@opengewerk/platform-web/office'
+import {
+  AsRead,
+  FactList,
+  FromBefore,
+  missing,
+  SettingsPage,
+  SettingsText,
+  UntilRead,
+} from '@opengewerk/platform-web/office'
 import { useFollowingDraft } from '@opengewerk/platform-web/session'
 import { RequestRefused } from '@opengewerk/platform-web/sync'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { ArrowLeft, Check, Download, Pencil, RotateCcw } from 'lucide-react'
 import { useState } from 'react'
@@ -246,6 +254,7 @@ function DeletionCard({ summary }: { readonly summary: PrivacyDocumentsSummary }
 export function ProcessingRecordScreen() {
   const look = useButtonLook()
   const record = useQuery({ queryKey: processingRecordKey, queryFn: processingRecord })
+  const [editing, setEditing] = useState<ProcessingActivityView | null>(null)
 
   return (
     <SettingsPage
@@ -260,37 +269,38 @@ export function ProcessingRecordScreen() {
       }
     >
       <AsRead asked={record} otherwise="Das Verzeichnis kam nicht an.">
-        {(read) => <RecordPage record={read} />}
+        {(read) => <RecordPage record={read} onEdit={setEditing} />}
       </AsRead>
-    </SettingsPage>
-  )
-}
-
-function RecordPage({ record }: { readonly record: ProcessingRecordView }) {
-  const [editing, setEditing] = useState<ProcessingActivityView | null>(null)
-  const used = record.activities.filter((activity) => activity.unused === null)
-  const unused = record.activities.filter((activity) => activity.unused !== null)
-
-  return (
-    <>
-      <ControllerPanel record={record} />
-      <ActivitiesTable
-        activities={used}
-        leads={record.leads}
-        onEdit={(activity) => {
-          setEditing(activity)
-        }}
-      />
-      {unused.length > 0 ? <UnusedPanel activities={unused} /> : null}
-      {editing ? (
+      {/* Beside what is held, not in it: a browser would lock its way out as well. */}
+      {editing && !missing(record) ? (
         <ActivityDialog
           key={editing.key}
+          asked={record}
           activity={editing}
           onClose={() => {
             setEditing(null)
           }}
         />
       ) : null}
+    </SettingsPage>
+  )
+}
+
+function RecordPage({
+  record,
+  onEdit,
+}: {
+  readonly record: ProcessingRecordView
+  readonly onEdit: (activity: ProcessingActivityView) => void
+}) {
+  const used = record.activities.filter((activity) => activity.unused === null)
+  const unused = record.activities.filter((activity) => activity.unused !== null)
+
+  return (
+    <>
+      <ControllerPanel record={record} />
+      <ActivitiesTable activities={used} leads={record.leads} onEdit={onEdit} />
+      {unused.length > 0 ? <UnusedPanel activities={unused} /> : null}
     </>
   )
 }
@@ -496,9 +506,11 @@ function UnusedPanel({ activities }: { readonly activities: readonly ProcessingA
 }
 
 function ActivityDialog({
+  asked,
   activity,
   onClose,
 }: {
+  readonly asked: UseQueryResult<ProcessingRecordView>
   readonly activity: ProcessingActivityView
   readonly onClose: () => void
 }) {
@@ -549,48 +561,51 @@ function ActivityDialog({
             })
         }}
       >
-        <FactList
-          facts={[
-            { label: 'Betroffen', value: activity.subjects },
-            { label: 'Daten', value: activity.data },
-            { label: 'Löschung', value: activity.deletion },
-          ]}
-        />
-        <TextArea
-          label="Zweck"
-          rows={3}
-          required
-          starred
-          value={purpose}
-          {...hintOf('purpose')}
-          onChange={(event) => {
-            setPurpose(event.target.value)
-            setProposed((now) => ({ ...now, purpose: false }))
-            setRestored(false)
-          }}
-        />
-        <TextArea
-          label="Rechtsgrundlage"
-          rows={3}
-          required
-          starred
-          value={legalBasis}
-          {...hintOf('legalBasis')}
-          onChange={(event) => {
-            setLegalBasis(event.target.value)
-            setProposed((now) => ({ ...now, legalBasis: false }))
-            setRestored(false)
-          }}
-        />
-        <TextArea
-          label="Empfänger"
-          rows={3}
-          value={recipients}
-          hint="Leer heißt: keine Empfänger außerhalb des Betriebs. Die Empfänger stehen auch in jeder Auskunft an eine betroffene Person."
-          onChange={(event) => {
-            setRecipients(event.target.value)
-          }}
-        />
+        <FromBefore asked={asked} locked />
+        <UntilRead asked={asked}>
+          <FactList
+            facts={[
+              { label: 'Betroffen', value: activity.subjects },
+              { label: 'Daten', value: activity.data },
+              { label: 'Löschung', value: activity.deletion },
+            ]}
+          />
+          <TextArea
+            label="Zweck"
+            rows={3}
+            required
+            starred
+            value={purpose}
+            {...hintOf('purpose')}
+            onChange={(event) => {
+              setPurpose(event.target.value)
+              setProposed((now) => ({ ...now, purpose: false }))
+              setRestored(false)
+            }}
+          />
+          <TextArea
+            label="Rechtsgrundlage"
+            rows={3}
+            required
+            starred
+            value={legalBasis}
+            {...hintOf('legalBasis')}
+            onChange={(event) => {
+              setLegalBasis(event.target.value)
+              setProposed((now) => ({ ...now, legalBasis: false }))
+              setRestored(false)
+            }}
+          />
+          <TextArea
+            label="Empfänger"
+            rows={3}
+            value={recipients}
+            hint="Leer heißt: keine Empfänger außerhalb des Betriebs. Die Empfänger stehen auch in jeder Auskunft an eine betroffene Person."
+            onChange={(event) => {
+              setRecipients(event.target.value)
+            }}
+          />
+        </UntilRead>
         {problem ? (
           <p role="alert" className="m-0 text-[13px] text-conflict">
             {problem}
@@ -600,6 +615,7 @@ function ActivityDialog({
           <Button
             icon={RotateCcw}
             className="mr-auto"
+            disabled={asked.isError}
             onClick={() => {
               setPurpose(activity.proposedPurpose)
               setLegalBasis(activity.proposedLegalBasis)
@@ -610,7 +626,7 @@ function ActivityDialog({
             Vorschlag wiederherstellen
           </Button>
           <Button onClick={onClose}>Abbrechen</Button>
-          <Button type="submit" tone="primary" icon={Check} disabled={busy}>
+          <Button type="submit" tone="primary" icon={Check} disabled={busy || asked.isError}>
             Speichern
           </Button>
         </DialogActions>
