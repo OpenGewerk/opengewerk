@@ -68,6 +68,7 @@ import {
   recordSecondFactorChange,
   secondFactorSessionRequired,
 } from './second-factor.js'
+import { keptResetLinks, mayGoTo } from './reset-links.js'
 import { renewSession, sessionLifetimes } from './session-lifetime.js'
 import { carryStretch, firstOf } from './session-sweep.js'
 import { clearCodesAtSignIn, reserveCodeAtSignIn } from './sign-in-codes.js'
@@ -485,6 +486,9 @@ export function createAuthentication({
         },
       }),
     ),
+    // Nothing else in that table is a link: the rest goes with a signed cookie
+    // or is a note of ours (`notes.ts`).
+    verification: { storeIdentifier: { default: 'plain', overrides: keptResetLinks } },
     emailAndPassword: {
       enabled: true,
       // Nobody signs themselves up. A tenant adds its staff, and an instance
@@ -504,13 +508,17 @@ export function createAuthentication({
       resetPasswordTokenExpiresIn: passwordResetLifetime,
       revokeSessionsOnPasswordReset: true,
       sendResetPassword: async ({ user, token }) => {
+        const send = async () => {
+          if (passwordResetMail && (await mayGoTo(database, user, token))) {
+            await passwordResetMail({ id: user.id, email: user.email, name: user.name }, token)
+          }
+        }
+
         // Not awaited, see `passwordResetMails`: an address with an account
         // would answer as slowly as a mail server, one without at once.
-        void passwordResetMail?.({ id: user.id, email: user.email, name: user.name }, token).catch(
-          (error: unknown) => {
-            console.error('Die Mail zum Zurücksetzen des Passworts ging nicht hinaus.', error)
-          },
-        )
+        void send().catch((error: unknown) => {
+          console.error('Die Mail zum Zurücksetzen des Passworts ging nicht hinaus.', error)
+        })
       },
       // Into the log of every tenant of the account, once the new password is
       // set (opengewerk-haustechnik#360). Whoever runs the instance sets up the
