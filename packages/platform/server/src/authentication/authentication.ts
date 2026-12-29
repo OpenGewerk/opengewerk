@@ -67,7 +67,7 @@ import {
 } from './reconfirmation.js'
 import { lacksSecondFactor, secondFactorSessionRequired } from './second-factor.js'
 import { keptResetLinks, mayGoTo } from './reset-links.js'
-import { renewSession, sessionLifetimes } from './session-lifetime.js'
+import { renewSession, sessionLifetimes, usesSession } from './session-lifetime.js'
 import { firstOf } from './session-sweep.js'
 import { clearCodesAtSignIn, reserveCodeAtSignIn } from './sign-in-codes.js'
 import { noteChange, tellNoted, type ToldChange } from './told-tenants.js'
@@ -1109,7 +1109,10 @@ export function createAuthentication({
           return
         }
 
-        await renewSession(database, found.session, found.user.id)
+        if (usesSession(ctx.headers)) {
+          await renewSession(database, found.session, found.user.id)
+        }
+
         await ctx.setSignedCookie(
           ctx.context.authCookies.sessionToken.name,
           found.session.token,

@@ -4,6 +4,7 @@ import {
   type Operation,
   type OperationReceipt,
   type TenantId,
+  unattendedHeader,
   workingAsHeader,
 } from '@opengewerk/platform-domain'
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query'
@@ -15,6 +16,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { DeviceStart, InterfaceApplication } from '../application.js'
 import type { Entry } from '../components/surface.js'
 import { InProbe, probeApplication, probeRules } from '../probe-application.js'
+import { attendedFor } from '../sync/attended.js'
 import { deviceIdentity } from '../session/device.js'
 import { useRight } from '../session/queries.js'
 import {
@@ -721,6 +723,37 @@ describe('the legal texts of the instance (opengewerk-haustechnik#129)', () => {
 })
 
 describe('the sync client behind the gate', () => {
+  /** A page that stands open shows what others change (opengewerk#1460). */
+  it('is followed while its screens stand, and says when nobody is at the page', async () => {
+    const asked = vi.spyOn(SyncClient.prototype, 'mark').mockResolvedValue('1.1')
+
+    try {
+      const tenantId = await tenantOnTheDevice()
+
+      rememberAccount({ ...account, tenantId })
+      noNetwork()
+
+      const { unmount } = start()
+
+      expect(await screen.findByText('Leiter im Flur vergessen')).toBeTruthy()
+      document.dispatchEvent(new Event('visibilitychange'))
+      expect(asked).toHaveBeenCalledTimes(1)
+      expect(workingInHeaders()[unattendedHeader]).toBeUndefined()
+
+      const later = Date.now() + attendedFor
+      const clock = vi.spyOn(Date, 'now').mockReturnValue(later)
+
+      expect(workingInHeaders()[unattendedHeader]).toBe('1')
+      clock.mockRestore()
+
+      unmount()
+      document.dispatchEvent(new Event('visibilitychange'))
+      expect(asked).toHaveBeenCalledTimes(1)
+    } finally {
+      asked.mockRestore()
+    }
+  })
+
   /**
    * The store is the foundation's to open and the client the application's
    * to start (ADR 0010): only it knows by which rules its records travel and

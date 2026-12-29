@@ -33,6 +33,8 @@ import { CurrentIdentity, type FoundIdentity, type RequestIdentity } from '../ap
 import { largestTransmissionBytes, mostOperationsPerTransmission } from '../api/origin.js'
 import type { AccessRules } from '../authentication/access.js'
 import { Database, type TenantTransaction } from '../database/database.js'
+import { auditChains } from '../database/schema/audit.js'
+import { syncSequences } from '../database/schema/sync.js'
 import {
   type ChangedRows,
   type Changes,
@@ -565,6 +567,26 @@ export class SyncController {
       const changes = scope.answer ? await scope.answer(found.changes) : found.changes
 
       return { ...found, changes, narrowed: scope.narrowed ?? {} }
+    })
+  }
+
+  /**
+   * How far the tenant has got, for a page that wants to know whether anything
+   * has changed since it last looked (opengewerk#1460): the last numbers of
+   * the sync and of the log, which between them every change of a record moves
+   * on: one that does not travel is in the log alone, and one an application
+   * keeps out of its log travels all the same. Two rows by their key, where a pull asks every table, so that a page
+   * may ask every few seconds. Compared and never read: another mark says that
+   * something changed, and neither what nor whether the person may see it.
+   */
+  @Get('mark')
+  @RequiresPermission(syncRights.read)
+  async mark(@CurrentIdentity() identity: RequestIdentity): Promise<{ mark: string }> {
+    return this.database.forTenant(identity, async (tx) => {
+      const [synced] = await tx.select({ at: syncSequences.nextValue }).from(syncSequences)
+      const [logged] = await tx.select({ at: auditChains.nextSequence }).from(auditChains)
+
+      return { mark: `${String(synced?.at ?? 0)}.${String(logged?.at ?? 0)}` }
     })
   }
 

@@ -24,10 +24,12 @@ import {
 import type { Account } from '../session/session.js'
 import type { SyncClient } from '../sync/client.js'
 import { SyncProvider } from '../sync/provider.js'
+import { watchAttendance } from '../sync/attended.js'
 import { type LocalStore, openLocalStore, StoreTakenOver } from '../sync/store.js'
 import { RequestRefused, workAs, workIn } from '../sync/transport.js'
 import { Gate, GateText, GateWaiting, InstanceLegalTexts, InstanceVersion } from './frame.js'
 import { AddressScreen } from './address.js'
+import { followChanges } from './follow-changes.js'
 import { InvitationScreen } from './invitation.js'
 import { LegalScreen } from './legal.js'
 import { PasswordResetScreen } from './password-reset.js'
@@ -277,6 +279,11 @@ function BootSteps({ entry, children }: { readonly entry: Entry; readonly childr
       setStalled(false)
     }
   }, [tenantId, userId, deviceId, signedOut, round, entry, startSync])
+
+  // What others change reaches this page while it stands open, and none of
+  // that keeps the session alive (opengewerk#1460).
+  useEffect(() => watchAttendance(), [])
+  useEffect(() => (client ? followChanges(client, queries) : undefined), [client, queries])
 
   // The device of the session as the server names it, and not known without
   // a network. On the site it has to be this one: the sync sends under this

@@ -536,6 +536,15 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Behoben
 
+- Was andere eintragen, erscheint jetzt von selbst (#1460). Wer am Handy ein Bild an einen Auftrag hängt, sieht es am PC
+  nach wenigen Sekunden, ohne die Seite neu zu laden. Dasselbe gilt für Kunden, Termine, Belege, Zeiten und die Listen
+  der Buchhaltung. Eine sichtbare Seite fragt dafür alle zehn Sekunden nach, ob sich etwas geändert hat; eine im
+  Hintergrund holt es nach, sobald sie wieder zu sehen ist. Begonnene Eingaben bleiben stehen. Antwortet der Server nach
+  einer Störung wieder, verschwindet auch „Keine Verbindung“ von selbst. Warum: Bisher holte eine offene Seite Neues nur
+  nach einer eigenen Eingabe, und auch der Wechsel des Menüs half nicht. Die Nachfrage allein hält niemanden angemeldet:
+  Nach zwölf Stunden ohne Bedienung läuft die Sitzung im Büro weiter ab. Einschränkung: Wer die Bücher als
+  Steuerberatung liest, bekommt Neues wie bisher beim Zurückkommen zum Fenster, denn dort steht jede Antwort im
+  Zugriffsprotokoll.
 - CodeQL meldet sechs Tage aus der Adresse einer Anfrage nicht mehr als Typverwechslung (#1412). Eine Lücke war es nicht,
   jeder dieser Tage wurde schon geprüft, nur in einem Paket, in das CodeQL nicht hineinsieht. Kalender, Abwesenheiten,
   Zeitkonto und die Frist zur Abnahme prüfen jetzt an einer gemeinsamen Stelle. Warum: Solange sechs falsche Meldungen

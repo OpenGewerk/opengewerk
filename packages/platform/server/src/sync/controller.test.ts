@@ -312,6 +312,90 @@ afterAll(async () => {
   foundation.remove()
 })
 
+/** How far a tenant has got, as an open page asks (opengewerk#1460). */
+describe('asking whether something changed', () => {
+  const mark = async (who: string) => {
+    const answer = await request(app.getHttpServer())
+      .get('/sync/mark')
+      .set(testIdentityHeader, who)
+      .expect(200)
+
+    return (answer.body as { mark: string }).mark
+  }
+
+  it('answers alike until something does, and otherwise after a change on a device', async () => {
+    const { shelfId } = await shelfWithNote('Regal', 'Leiter')
+    const before = await mark(gustav())
+
+    expect(await mark(gustav())).toBe(before)
+
+    await push(olga(), [
+      operation({
+        entity: 'notes',
+        patches: [
+          { field: 'text', to: 'Bohrer' },
+          { field: 'shelfId', to: shelfId },
+        ],
+      }),
+    ]).expect(201)
+
+    expect(await mark(gustav())).not.toBe(before)
+  })
+
+  it('answers otherwise after a change of what is logged and not synced', async () => {
+    await shelfWithNote('Regal', 'Leiter')
+
+    const before = await mark(gustav())
+
+    // The membership of somebody: no device holds it, the log does.
+    await admin.query(
+      "insert into auth_users (id, name, email) values ('neu', 'Nora Neu', 'neu@example.de')",
+    )
+    await admin.query(
+      "insert into memberships (tenant_id, user_id, roles) values ($1, 'neu', '{member}')",
+      [north.id],
+    )
+
+    expect(await mark(gustav())).not.toBe(before)
+  })
+
+  it('answers otherwise after a change that travels and stays out of the log', async () => {
+    const { shelfId } = await shelfWithNote('Regal', 'Leiter')
+    const before = await mark(gustav())
+
+    // What an application keeps out of its log on purpose still reaches the devices.
+    await admin.query('alter table shelves disable trigger audit_changes')
+
+    try {
+      await close(shelfId)
+    } finally {
+      await admin.query('alter table shelves enable trigger audit_changes')
+    }
+
+    expect(await mark(gustav())).not.toBe(before)
+  })
+
+  it('says nothing about another tenant', async () => {
+    await shelfWithNote('Regal', 'Leiter')
+
+    const before = await mark(gustav())
+
+    await shelfWithNote('Regal', 'Leiter', south.id)
+    expect(await mark(gustav())).toBe(before)
+  })
+
+  it('answers a tenant in which nothing happened yet', async () => {
+    expect(await mark(gustav())).toMatch(/^\d+\.\d+$/)
+  })
+
+  it('is refused without the right to exchange', async () => {
+    await request(app.getHttpServer())
+      .get('/sync/mark')
+      .set(testIdentityHeader, as(north.id, 'peter', 'notes.write'))
+      .expect(403)
+  })
+})
+
 describe('sending an outbox', () => {
   it('applies what a device queued up, with the person of the session as the sender', async () => {
     const noteId = newId<'note'>()

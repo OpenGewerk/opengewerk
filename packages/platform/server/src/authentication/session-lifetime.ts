@@ -1,4 +1,4 @@
-import type { TenantId } from '@opengewerk/platform-domain'
+import { type TenantId, unattendedHeader } from '@opengewerk/platform-domain'
 import { and, eq, gt, sql } from 'drizzle-orm'
 
 import type { Database } from '../database/database.js'
@@ -36,6 +36,16 @@ const renewalAfter = {
   ordinary: 60 * 60,
   registeredDevice: 60 * 60 * 24,
 } as const
+
+/**
+ * Whether a request uses the session it comes with. One the page sent by
+ * itself, with nobody at it (`unattendedHeader`), does not renew it: a page
+ * that is open asks every few seconds what others have changed, and the
+ * session of a screen left unlocked would never run out (opengewerk#1460).
+ */
+export function usesSession(headers: Headers | undefined): boolean {
+  return headers?.get(unattendedHeader) !== '1'
+}
 
 /** What `renewSession` reads off a session row. */
 export interface RenewableSession {

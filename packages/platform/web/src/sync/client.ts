@@ -1464,6 +1464,15 @@ export class SyncClient {
   // Exchanging
 
   /**
+   * How far the tenant has got, as the server says, or null where nobody can
+   * be asked. Another answer than the last says that something changed and an
+   * exchange is worth its while (`followChanges`).
+   */
+  async mark(): Promise<string | null> {
+    return (await this.transport.mark?.(this.store.owner)) ?? null
+  }
+
+  /**
    * Push, then pull, then fetch the conflicts.
    *
    * The order is not a preference. Pushing first means the server has seen
