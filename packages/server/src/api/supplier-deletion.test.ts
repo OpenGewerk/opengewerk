@@ -333,6 +333,37 @@ describe('deleting a supplier (#1443)', () => {
     expect(lines).toContain('supplier_articles delete main -')
   })
 
+  it('finds the next main supplier for each of several deleted at once', async () => {
+    const other = (await post('/suppliers', { name: 'Schließt mit' })).id
+
+    await admin.query('update supplier_articles set supplier_id = $1 where article_id = $2', [
+      other,
+      articles[1],
+    ])
+
+    for (const article of articles) {
+      await post(`/articles/${article}/suppliers`, { supplierId: staying })
+    }
+
+    await database.forTenant({ tenantId: north }, (tx) =>
+      tx.execute(sql`update suppliers set deleted_at = now() where id in (${going}, ${other})`),
+    )
+
+    for (const article of articles) {
+      expect(await linkOf(article, staying)).toMatchObject({ main: true })
+    }
+
+    const { rows } = await admin.query(
+      'select removed_articles, removed_prices, passed_on_articles from suppliers where id = any($1) order by name',
+      [[going, other]],
+    )
+
+    expect(rows).toEqual([
+      { removed_articles: 2, removed_prices: 4, passed_on_articles: 2 },
+      { removed_articles: 1, removed_prices: 2, passed_on_articles: 1 },
+    ])
+  })
+
   it('gives nobody but the deletion itself the right to say that one is under way', async () => {
     await expect(
       database.forTenant({ tenantId: north }, (tx) =>

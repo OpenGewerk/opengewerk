@@ -124,11 +124,16 @@ DECLARE
 BEGIN
 	new.removed_prices := 0;
 
+	-- With the other links of the same articles, of which one may become the
+	-- main one, and in the order of the routes (`holdLinksOf`): two suppliers
+	-- of an article deleted at once wait here, with nothing the other needs.
 	-- Until no more come: an import that was waited for brought its own.
 	LOOP
-		SELECT coalesce(array_agg(l.id), '{}') INTO links
-		  FROM (SELECT id FROM public.supplier_articles
-		         WHERE tenant_id = old.tenant_id AND supplier_id = old.id
+		SELECT coalesce(array_agg(l.id) FILTER (WHERE l.supplier_id = old.id), '{}') INTO links
+		  FROM (SELECT id, supplier_id FROM public.supplier_articles
+		         WHERE tenant_id = old.tenant_id AND article_id IN (
+		               SELECT article_id FROM public.supplier_articles
+		                WHERE tenant_id = old.tenant_id AND supplier_id = old.id)
 		         ORDER BY id FOR UPDATE) l;
 		EXIT WHEN cardinality(links) = held;
 		held := cardinality(links);
@@ -179,8 +184,9 @@ BEGIN
 	                    WHERE a.tenant_id = old.tenant_id AND a.table_name = 'supplier_articles' AND a.record_id = l.id);
 
 	PERFORM set_config('app.supplier_deletion', '', true);
-	-- For the two triggers below, which look at these articles again.
-	PERFORM set_config('app.articles_passed_on', array_to_string(lost, ','), true);
+	-- For the two triggers below, which look at these articles again. By the
+	-- supplier, since one statement may delete several.
+	PERFORM set_config('app.passed_on_' || replace(old.id::text, '-', ''), array_to_string(lost, ','), true);
 
 	RETURN new;
 END;
@@ -215,7 +221,7 @@ BEGIN
 		RETURN new;
 	END IF;
 
-	SELECT string_to_array(nullif(current_setting('app.articles_passed_on', true), ''), ',')::uuid[]
+	SELECT string_to_array(nullif(current_setting('app.passed_on_' || replace(new.id::text, '-', ''), true), ''), ',')::uuid[]
 	       || coalesce(array_agg(l.article_id) FILTER (WHERE l.main), '{}'),
 	       new.removed_articles + count(*)
 	  INTO lost, new.removed_articles
@@ -385,7 +391,7 @@ BEGIN
 
 	-- And the other links, on which nothing hangs any more, with the next main
 	-- supplier of their articles in one step instead of one by one.
-	SELECT string_to_array(nullif(current_setting('app.articles_passed_on', true), ''), ',')::uuid[]
+	SELECT string_to_array(nullif(current_setting('app.passed_on_' || replace(new.id::text, '-', ''), true), ''), ',')::uuid[]
 	       || coalesce(array_agg(article_id), '{}') INTO lost
 	  FROM public.supplier_articles
 	 WHERE tenant_id = new.tenant_id AND supplier_id = new.id AND main;
@@ -422,7 +428,7 @@ BEGIN
 	  FROM next
 	 WHERE l.id = next.id AND NOT l.main;
 
-	PERFORM set_config('app.articles_passed_on', '', true);
+	PERFORM set_config('app.passed_on_' || replace(new.id::text, '-', ''), '', true);
 
 	UPDATE public.contacts SET deleted_at = new.deleted_at
 	 WHERE tenant_id = new.tenant_id AND supplier_id = new.id AND deleted_at IS NULL;
