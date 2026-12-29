@@ -23,8 +23,8 @@ export function readCii(root: XmlElement): ReceivedInvoice {
   // The tax may stand there twice, the second time in the currency of the
   // accounts (BT-111); the one of the invoice is the one that adds up.
   const taxTotals = sums.all('TaxTotalAmount')
-  const taxTotal =
-    taxTotals.find((each) => isIn(each.attribute('currencyID'), currency)) ?? new Part(null)
+  const ownTotals = taxTotals.filter((each) => isIn(each.attribute('currencyID'), currency))
+  const taxTotal = ownTotals[0] ?? new Part(null)
 
   return {
     syntax: 'cii',
@@ -119,6 +119,8 @@ export function readCii(root: XmlElement): ReceivedInvoice {
       chargesCents: values.amount('BT-108', sums.at('ChargeTotalAmount')),
       netCents: values.amount('BT-109', sums.at('TaxBasisTotalAmount')),
       taxCents: values.amount('BT-110', taxTotal),
+      // Without its currency, the one of the accounts cannot be told from it.
+      ...(currency !== null && ownTotals.length > 1 ? { taxGiven: ownTotals.length } : {}),
       grossCents: values.amount('BT-112', sums.at('GrandTotalAmount')),
       prepaidCents: values.amount('BT-113', sums.at('TotalPrepaidAmount')),
       roundingCents: values.amount('BT-114', sums.at('RoundingAmount')),

@@ -85,7 +85,8 @@ jobs:
           # included: those take a plain hyphen (25-75, Z1-Z3). The reason is
           # written down in the CLAUDE.md of the project folder.
           DASHES = {chr(0x2013): "Halbgeviertstrich", chr(0x2014): "Geviertstrich"}
-          EXEMPT = {"LICENSE"}
+          # Two licences, kept as their authors wrote them.
+          EXEMPT = {"LICENSE", "packages/server/src/purchase/en16931/LICENSE"}
           BINARY_EXTENSIONS = (
               ".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico",
               ".pdf", ".zip", ".gz", ".woff", ".woff2", ".ttf", ".otf",

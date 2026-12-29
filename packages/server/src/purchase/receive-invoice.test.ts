@@ -493,6 +493,25 @@ describe('what a file writes that is no value', () => {
     ).toBe(read(cii).totals.taxCents)
   })
 
+  it('is not counted twice where the invoice does not say its currency', () => {
+    // The sample says its tax in the currency of the accounts as well.
+    const silent = ublInvoice.replace(
+      /<cbc:DocumentCurrencyCode>.*?<\/cbc:DocumentCurrencyCode>/,
+      '',
+    )
+    const doubled = ublInvoice.replace(
+      '</cac:TaxTotal>',
+      '</cac:TaxTotal><cac:TaxTotal><cbc:TaxAmount currencyID="EUR">20.00</cbc:TaxAmount></cac:TaxTotal>',
+    )
+    const named = (text: string) => invoiceFindings(read(text)).map((finding) => finding.text)
+    const several = expect.stringContaining('-mal in der Datei')
+
+    expect(read(silent).currency).toBeNull()
+    expect(named(ublInvoice)).not.toContainEqual(several)
+    expect(named(silent)).not.toContainEqual(several)
+    expect(named(doubled)).toContainEqual(several)
+  })
+
   it('is known by its place, so that nothing else of its kind passes for it', () => {
     const line = /<cac:InvoiceLine>[\s\S]*?<\/cac:InvoiceLine>/g
     const [first = '', second = ''] = ublInvoice.match(line) ?? []

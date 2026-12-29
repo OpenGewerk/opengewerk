@@ -105,6 +105,8 @@ export interface InvoiceTotals {
   readonly chargesCents: number | null
   readonly netCents: number | null
   readonly taxCents: number | null
+  /** How often the file says the tax in the currency of the invoice, where it is more than once. */
+  readonly taxGiven?: number
   readonly grossCents: number | null
   readonly prepaidCents: number | null
   readonly roundingCents: number | null

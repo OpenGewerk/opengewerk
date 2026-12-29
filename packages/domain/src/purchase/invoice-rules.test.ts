@@ -459,7 +459,10 @@ describe('the rules of EN 16931', () => {
         taxes: [{ ...tax, rate: '-19', taxCents: -1_900 }],
         totals: totals({ taxCents: -1_900, grossCents: 8_100, payableCents: 8_100 }),
       }),
-    ).toEqual(['Der Steuersatz -19 % ist kleiner als 0 %.'])
+    ).toEqual([
+      'Position 1 hat den normalen Steuersatz und nennt dafür keinen über 0 %.',
+      'Der Steuersatz -19 % ist kleiner als 0 %.',
+    ])
 
     for (const [category, family] of [
       ['L', 'IG'],
@@ -570,6 +573,12 @@ describe('the rules of XRechnung', () => {
     ).toEqual(['BT-92'])
   })
 
+  it('ask a line at the standard rate for its rate', () => {
+    expect(texts({ lines: [{ ...line, rate: null }] })).toContain(
+      'Position 1 hat den normalen Steuersatz und nennt dafür keinen über 0 %.',
+    )
+  })
+
   it('name an illegible rate, quantity and price once, and not as missing', () => {
     expect(
       texts({
@@ -619,7 +628,8 @@ describe('the rules of XRechnung', () => {
         lines: [{ ...line, category: 'constructor' }],
         taxes: [{ ...tax, category: 'constructor' }],
       }),
-    ).toEqual(['BR-CL-18'])
+      // Once at the position and once in the breakdown.
+    ).toEqual(['BR-CL-18', 'BR-CL-18'])
   })
 
   it('keep a sentence short, whatever the file writes into it', () => {
