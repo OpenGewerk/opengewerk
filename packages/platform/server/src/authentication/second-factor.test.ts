@@ -733,6 +733,7 @@ describe('work that cannot be closed when the app is set up', () => {
         ).rows[0]
       const blocking = await admin.connect()
       let took: number
+      let goesOn: string
 
       try {
         await blocking.query('begin')
@@ -742,8 +743,10 @@ describe('work that cannot be closed when the app is set up', () => {
 
         const began = Date.now()
 
-        await post('/two-factor/verify-totp', signedIn).send({ code }).expect(200)
+        const answer = await post('/two-factor/verify-totp', signedIn).send({ code }).expect(200)
+
         took = Date.now() - began
+        goesOn = /session_token=([^.;]+)/.exec(cookiesOf(answer))?.[1] ?? ''
         // The stretch of the old session, and nothing of the new one yet.
         expect(await inTheLog()).toEqual({ open: 1, changes: 0 })
       } finally {
@@ -757,11 +760,11 @@ describe('work that cannot be closed when the app is set up', () => {
         expect(await inTheLog()).toEqual({ open: 1, changes: 1 })
       })
 
-      // The one that is open is of the session that goes on.
+      // The one that is open is of the session the answer signed in.
       const { rows } = await admin.query(
         `select 1 from tenant_sessions t join auth_sessions s on s.id = t.session_id
-        where t.user_id = $1 and t.ended_at is null`,
-        [userId],
+        where t.user_id = $1 and t.ended_at is null and s.token = $2`,
+        [userId, goesOn],
       )
 
       expect(rows).toHaveLength(1)

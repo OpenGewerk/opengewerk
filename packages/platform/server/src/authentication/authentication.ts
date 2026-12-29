@@ -739,11 +739,11 @@ export function createAuthentication({
         },
         update: {
           // A new password through a link goes into the log of every tenant of
-          // the account (opengewerk-haustechnik#360). Whoever runs the instance
-          // sets up the mail server the link went out through; whoever leads a
-          // tenant sees there that a link was used, when and for whom, and
-          // never the link. It is noted with the password: no reset goes by the
-          // log, however long that is busy (opengewerk#1424).
+          // the account. Whoever runs the instance sets up the mail server the
+          // link went out through; whoever leads a tenant sees there that a
+          // link was used, when and for whom, and never the link. It is noted
+          // with the password: no reset goes by the log, however long that is
+          // busy (opengewerk#1424).
           //
           // A new password, at a change or through a link, is written here and
           // not by better-auth: with the count, under the lock of the account,
