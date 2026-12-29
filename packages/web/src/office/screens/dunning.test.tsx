@@ -665,6 +665,53 @@ describe('the levels of the Mahnwesen in the settings', () => {
     },
   )
 
+  it.each([
+    ['term', 'Neue Frist in Tagen', '20', { name: 'Mahnung', termDays: 20 }],
+    ['name', 'Stufe 2', 'Zweite Mahnung', { name: 'Zweite Mahnung', termDays: 7 }],
+  ])(
+    'sends a new level once where the first of two answers that got lost was to a save that came through: another %s (#1460)',
+    async (_, label, value, wanted) => {
+      signedInAs(['owner'])
+      serverSays('GET', '/dunning/levels', [reminder])
+      serverSays('PUT', '/dunning/levels', null, 502)
+      render(inQueries(<DunningLevelsScreen />))
+
+      const user = userEvent.setup()
+      const save = () => user.click(screen.getByRole('button', { name: 'Speichern' }))
+      const sent = () => calls.filter((call) => call.method === 'PUT')
+
+      await screen.findByLabelText('Stufe')
+      await user.click(screen.getByRole('button', { name: 'Stufe hinzufügen' }))
+      await user.type(screen.getByLabelText('Stufe 2'), 'Mahnung')
+      await save()
+      await screen.findByRole('alert')
+
+      const field = screen.getAllByLabelText(label).at(-1) as HTMLElement
+
+      await user.clear(field)
+      await user.type(field, value)
+      await save()
+      await waitFor(() => {
+        expect(sent()).toHaveLength(2)
+      })
+      await screen.findByRole('alert')
+
+      serverSays('GET', '/dunning/levels', [
+        reminder,
+        { ...reminder, name: 'Mahnung', position: 2, afterDays: 14, termDays: 7 },
+      ])
+      await act(() => queries.invalidateQueries())
+      await save()
+      await waitFor(() => {
+        expect(sent()).toHaveLength(3)
+      })
+      expect((sent().at(-1)?.body as { readonly levels: unknown }).levels).toMatchObject([
+        { name: reminder.name },
+        wanted,
+      ])
+    },
+  )
+
   it('takes a level somebody else gave the same name for no sign that the own save came through (#1460)', async () => {
     const other = { ...reminder, name: 'Mahnung', position: 2, afterDays: 14 }
 

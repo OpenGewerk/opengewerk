@@ -291,17 +291,21 @@ function LevelsForm({
   readonly settled: (own: boolean) => void
 }) {
   const queries = useQueryClient()
-  // Whether a save without an answer came through is only seen in what is read next.
-  // Until then its rows go by the names they had, and stand still for that one render.
-  const [unsure, setUnsure] = useState<Unsure | null>(null)
-  const isRead = unsure !== null && JSON.stringify(unsure.before) !== JSON.stringify(levels)
-  const [draft, setDraft, , , lost] = useFollowingDraft(draftOf(isRead ? unsure.before : levels))
+  // Whether a save without an answer came through is only seen in what is read next,
+  // and with several of them any may have, the last one first. Until then their rows
+  // go by the names they had, and stand still for that one render.
+  const [unsure, setUnsure] = useState<readonly Unsure[]>([])
+  const [last] = unsure
+  const isRead = last !== undefined && JSON.stringify(last.before) !== JSON.stringify(levels)
+  const [draft, setDraft, , , lost] = useFollowingDraft(draftOf(isRead ? last.before : levels))
 
   if (isRead) {
-    setUnsure(null)
+    setUnsure([])
 
-    if (cameThrough(unsure, levels)) {
-      setDraft((before) => asStored(before, unsure))
+    const stored = unsure.find((each) => cameThrough(each, levels))
+
+    if (stored !== undefined) {
+      setDraft((before) => asStored(before, stored))
     }
   }
 
@@ -322,7 +326,7 @@ function LevelsForm({
       lost(error, draft)
 
       if (!isRefusedForGood(error)) {
-        setUnsure({ before: levels, sent, draft })
+        setUnsure((earlier) => [{ before: levels, sent, draft }, ...earlier])
       }
 
       say({ trouble: saidWhy(error, 'Die Mahnstufen ließen sich nicht speichern.') })
