@@ -12,7 +12,8 @@ import {
   authUsers,
   authVerifications,
 } from '../schema.js'
-import { endStretchesOfTakenOut, endStretchesOrLeaveThem } from './session-sweep.js'
+import { closeNoted, goneSession, noteClosingOf, noteClosingOfRevoked } from './closings.js'
+import { longEnough, waitAtMost } from './wait-at-most.js'
 
 /**
  * The count of an account's credentials, against a session written after
@@ -112,6 +113,8 @@ export async function revokeCredentials(
  * (opengewerk#1029), as the hook does for those better-auth takes out itself:
  * a change that keeps the other devices signed in leaves them to this, the
  * one that asks included. A session that had run out already ends as run out.
+ * That they are to be closed, and as what, is noted with the password
+ * (opengewerk#1403).
  */
 export async function writePassword(
   database: Database,
@@ -119,6 +122,7 @@ export async function writePassword(
   hash: string,
   asking: unknown,
 ): Promise<number | null> {
+  const until = longEnough()
   const revoked = await database.forInstance(async (tx) => {
     // Not `for update`, since no key of the account changes: that one would
     // also wait for whoever only points at the account. Somebody choosing a
@@ -171,45 +175,19 @@ export async function writePassword(
         )
     }
 
-    return revokeCredentials(tx, userId)
+    const { generation, ...gone } = await revokeCredentials(tx, userId)
+    const reason = asking === undefined ? 'password.reset' : 'password.change'
+
+    return { generation, closing: await noteClosingOfRevoked(tx, userId, gone, reason) }
   }, userId)
 
   if (revoked === null) {
     return null
   }
 
-  await endStretchesOfRevoked(
-    database,
-    userId,
-    revoked,
-    asking === undefined ? 'password.reset' : 'password.change',
-  )
+  await waitAtMost(closeNoted(database, revoked.closing), until)
 
   return revoked.generation
-}
-
-/**
- * Closes the stretches of work of the sessions a count of the credentials
- * took out, measured at the moment they went (`at`): those at work under the
- * reason of what took them out and in the person's name, those that had run
- * out already as run out. An access past its end ends its stretch with
- * itself (`endStretchesOf`), and a close that fails is left to the pass
- * (`endStretchesOrLeaveThem`).
- */
-export async function endStretchesOfRevoked(
-  database: Database,
-  userId: string,
-  revoked: Pick<Awaited<ReturnType<typeof revokeCredentials>>, 'ended' | 'at'>,
-  reason: string,
-  // Who closes them, the person unless somebody else acts (opengewerk#1048).
-  actor: string = userId,
-): Promise<void> {
-  await endStretchesOfTakenOut(
-    database,
-    revoked.ended.map((session) => ({ ...session, userId })),
-    revoked.at,
-    { reason, actor },
-  )
 }
 
 /** The session that is named, as what `keep` takes. */
@@ -421,11 +399,13 @@ export async function hasConfirmedApp(database: Database, userId: string): Promi
  * says whether it went. Asked again as it is deleted: better-auth reads a
  * session and its account in two queries, and a revocation that keeps the
  * session and gives it the new count can come in between. Such a session
- * fits its account at the time it would go, and stays.
+ * fits its account at the time it would go, and stays. What it had open in a
+ * tenant ends with it (opengewerk#1029).
  */
 export async function endRevokedSession(database: Database, sessionId: string): Promise<boolean> {
-  const ended = await database.forInstance((tx) =>
-    tx
+  const until = longEnough()
+  const ended = await database.forInstance(async (tx) => {
+    const [gone] = await tx
       .delete(authSessions)
       .where(
         and(
@@ -433,18 +413,18 @@ export async function endRevokedSession(database: Database, sessionId: string): 
           sql`${authSessions.credentialGeneration} is distinct from (select ${authUsers.credentialGeneration} from ${authUsers} where ${authUsers.id} = ${authSessions.userId})`,
         ),
       )
-      .returning({
-        id: authSessions.id,
-        userId: authSessions.userId,
-        tenantId: authSessions.activeTenantId,
-        expiresAt: authSessions.expiresAt,
-      }),
-  )
+      .returning({ ...goneSession, at: sql<Date | string>`clock_timestamp()` })
 
-  // What it had open in a tenant ends with it (opengewerk#1029).
-  await endStretchesOrLeaveThem(database, ended, { reason: 'session.revoke' })
+    return gone
+      ? {
+          closing: await noteClosingOf(tx, [gone], new Date(gone.at), { reason: 'session.revoke' }),
+        }
+      : null
+  })
 
-  return ended.length > 0
+  await waitAtMost(closeNoted(database, ended?.closing ?? null), until)
+
+  return ended !== null
 }
 
 /** What somebody is told whose session ended with a change of the credentials. */

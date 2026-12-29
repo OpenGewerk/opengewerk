@@ -25,10 +25,11 @@ import {
 } from '@opengewerk/platform-web/office'
 import type { ListColumn } from '@opengewerk/platform-web/office'
 import {
+  asTextOrNull,
+  linkTo,
+  maybeText,
   RecordForm,
   RequestRefused,
-  asTextOrNull,
-  maybeText,
   text,
   useRecord,
   useRecords,
@@ -251,7 +252,7 @@ export function installationCheck(values: Readonly<Record<string, string>>): str
  * appliances, with their protocols behind it.
  */
 export function inspectionReportAddress(siteId: string): string {
-  return `/sites/${encodeURIComponent(siteId)}/inspection-report`
+  return linkTo(`/sites/${encodeURIComponent(siteId)}/inspection-report`)
 }
 
 export function asInstallation(values: Record<string, string>) {

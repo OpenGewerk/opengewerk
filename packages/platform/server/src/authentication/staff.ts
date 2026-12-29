@@ -8,8 +8,8 @@ import { authAccounts, authUsers, memberships } from '../schema.js'
 import { addressUnconfirmed } from './address-confirmation.js'
 import type { Authentication } from './authentication.js'
 import { recordPasswordReset } from './password-resets.js'
+import { closeNoted, noteClosingOf } from './closings.js'
 import { revokeCredentials } from './credentials.js'
-import { endStretchesOfTakenOut } from './session-sweep.js'
 
 /** What better-auth hands out once it has read its own configuration. */
 export type AuthenticationContext = Awaited<Authentication['$context']>
@@ -257,8 +257,17 @@ export async function replacePassword(
     // that a sign in with the old one written a moment later is refused
     // (`credentials.ts`).
     const { ended, at } = await revokeCredentials(tx, user.id)
+    // What the ended sessions had open in a tenant ends now, under the reason
+    // of the new password (opengewerk#1029). The command acts for no person. A
+    // session that had run out already ends when it did (opengewerk#1030).
+    const closing = await noteClosingOf(
+      tx,
+      ended.map((session) => ({ ...session, userId: user.id })),
+      at,
+      { reason: 'password.reset' },
+    )
 
-    return { userId: user.id, ended, at }
+    return { userId: user.id, closing }
   })
 
   if (replaced === null) {
@@ -266,17 +275,9 @@ export async function replacePassword(
   }
 
   await recordPasswordReset(database, replaced.userId)
-  // What the ended sessions had open in a tenant ends now, under the reason
-  // of the new password (opengewerk#1029), after the reset is recorded: a close
-  // that fails leaves an orphan the sweep of sessions closes, and must not
-  // cost the record. The command acts for no person. A session that had run
-  // out already ends when it did (opengewerk#1030).
-  await endStretchesOfTakenOut(
-    database,
-    replaced.ended.map((session) => ({ ...session, userId: replaced.userId })),
-    replaced.at,
-    { reason: 'password.reset' },
-  )
+  // After the reset is recorded: a close that fails must not cost the record.
+  // To the end, since the command ends with its answer.
+  await closeNoted(database, replaced.closing)
 
   return true
 }

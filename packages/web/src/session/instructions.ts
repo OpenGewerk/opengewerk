@@ -4,7 +4,7 @@ import type {
   IsoDate,
   WithdrawalVariant,
 } from '@opengewerk/domain'
-import { request } from '@opengewerk/platform-web/sync'
+import { linkTo, request } from '@opengewerk/platform-web/sync'
 
 /**
  * The instructions of the business, as the server keeps them.
@@ -74,7 +74,7 @@ function one(id: string): string {
  * of the server's own origin, because the screen shows no `data:` pictures.
  */
 export function legalGraphicAddress(name: string): string {
-  return `${path}/graphics/${encodeURIComponent(name)}`
+  return linkTo(`${path}/graphics/${encodeURIComponent(name)}`)
 }
 
 export function instructions(): Promise<readonly InstructionView[]> {
@@ -167,5 +167,5 @@ export function chooseInstructions(
 
 /** Where one instruction of a document can be opened as a sheet of its own. */
 export function instructionSheetAddress(documentId: string, index: number): string {
-  return `${ofDocument(documentId)}/${String(index)}/pdf`
+  return linkTo(`${ofDocument(documentId)}/${String(index)}/pdf`)
 }

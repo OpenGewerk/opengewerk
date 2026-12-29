@@ -8,7 +8,7 @@ import {
   UnauthorizedException,
 } from '@nestjs/common'
 import { Reflector } from '@nestjs/core'
-import { workingAsHeader, workingInHeader } from '@opengewerk/platform-domain'
+import { workingAsHeader, workingInHeader, workingInParameter } from '@opengewerk/platform-domain'
 
 import { Database } from '../database/database.js'
 import { operatorAccess } from '../instance/access.js'
@@ -28,6 +28,19 @@ function headerOf(request: unknown, name: string): string | undefined {
   ]
 
   return typeof value === 'string' ? value : undefined
+}
+
+/**
+ * The tenants a request names as the one its page works in: the header of
+ * every request a page makes, and the parameter of a link the browser follows
+ * by itself (opengewerk#1350). Named more than once, every one counts.
+ */
+function workingInOf(request: unknown): readonly unknown[] {
+  const named = (request as { query?: Record<string, unknown> }).query?.[workingInParameter]
+
+  return [headerOf(request, workingInHeader), ...(Array.isArray(named) ? named : [named])].filter(
+    (tenant) => tenant !== undefined,
+  )
 }
 
 export const PERMISSION_METADATA = 'opengewerk:permission'
@@ -269,10 +282,9 @@ export class AuthorizationGuard implements CanActivate {
     // session and not this page, which would otherwise send its outbox into a
     // tenant it does not show and take that tenant's records into its own
     // store. Refused as not signed in to this tenant, which is what it is; the
-    // page asks again and starts in the other one.
-    const workingIn = headerOf(request, workingInHeader)
-
-    if (workingIn !== undefined && workingIn !== identity.tenantId) {
+    // page asks again and starts in the other one. A report opened from a link
+    // names it in its address: the browser fetches that without the page.
+    if (workingInOf(request).some((tenant) => tenant !== identity.tenantId)) {
       throw new UnauthorizedException(this.authorization.sentences.workingInAnotherTenant)
     }
 

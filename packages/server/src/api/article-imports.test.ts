@@ -10,20 +10,23 @@ import type { INestApplication } from '@nestjs/common'
 import { Test } from '@nestjs/testing'
 import type { ArticleImport, IsoDate, SupplierId } from '@opengewerk/domain'
 import { Database, FileStore, newId } from '@opengewerk/platform-server'
+import { sql } from 'drizzle-orm'
 import type { Pool } from 'pg'
 import request from 'supertest'
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest'
 
 import { applicationDatabaseUrl, connect, resetToMigrated } from '../database/test-database.js'
 import { holdingsOf } from '../datanorm/holdings.js'
 import { ArticleImports, endInterruptedImports } from '../datanorm/imports.js'
+import type { ImportPlan } from '../datanorm/plan.js'
 import { startPlanning } from '../datanorm/planner.js'
+import { holdLinks } from '../datanorm/take-over.js'
 import { cp850, header, zipOf } from '@opengewerk/platform-server/testing'
 import { deliveryTooLarge, largestUnpackedBytes } from '@opengewerk/platform-server'
 import { ApiModule } from './api.module.js'
 import { ArticleImportsController } from './article-imports.controller.js'
 import { as, testIdentities as identities } from './test-identity.js'
-import { waitingFor } from './test-hold.js'
+import { holdQuery, waitingFor, waitingForProcess } from './test-hold.js'
 
 /**
  * Imports from DATANORM through the routes (#297): the preview that writes
@@ -184,6 +187,25 @@ async function preview(files: readonly { name: string; bytes: Uint8Array }[]) {
   await imports.settled()
 
   return (await get(`/suppliers/${hansa}/imports/${started.id}`)) as ArticleImport
+}
+
+/**
+ * Keeps the server open until the test ends, for one that sends a request
+ * while another is under way. Supertest opens it for each request and closes
+ * it again, and took the connection of the second one with the first (#1372).
+ */
+async function keepListening(): Promise<void> {
+  const server = app.getHttpServer() as Server
+
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+  onTestFinished(
+    () =>
+      new Promise<void>((resolve) => {
+        server.close(() => {
+          resolve()
+        })
+      }),
+  )
 }
 
 async function takeOver(id: string) {
@@ -2174,5 +2196,470 @@ describe('a large delivery', () => {
     expect(delay.max / 1_000_000).toBeLessThan(750)
 
     await send('post', `/suppliers/${hansa}/imports/${read.id}/discard`, {}, 200)
+  })
+
+  it('is compared in time with one just taken over, of which the database has no figures yet (#1372)', async () => {
+    // Written and read at once, as with a second delivery right after the
+    // first: nothing has counted the rows yet, and the plan the database takes
+    // for a handful of them went through every metal anew for every link, and
+    // through every link for every article a file with prices names.
+    const wholesaler = newId()
+    const count = 20_000
+    const writing = await admin.connect()
+
+    try {
+      // Without the change log and the other triggers, which take most of the time.
+      await writing.query('begin')
+      await writing.query('set local session_replication_role = replica')
+      await writing.query('insert into suppliers (id, tenant_id, name) values ($1, $2, $3)', [
+        wholesaler,
+        north.id,
+        'Elektro-Großhandel Weser',
+      ])
+      await writing.query(
+        `insert into articles (tenant_id, number, designation, unit)
+           select $1, 'weser-' || n, 'Artikel ' || n, 'piece' from generate_series(1, $2::int) n`,
+        [north.id, count],
+      )
+      await writing.query(
+        `insert into supplier_articles (tenant_id, article_id, supplier_id, supplier_number)
+           select tenant_id, id, $2, number from articles
+            where tenant_id = $1 and number like 'weser-%'`,
+        [north.id, wholesaler],
+      )
+      await writing.query(
+        `insert into supplier_article_metals
+           (tenant_id, supplier_article_id, metal, base_euros, grams_per_thousand)
+           select tenant_id, id, 'copper', 150, 9600 from supplier_articles where supplier_id = $1`,
+        [wholesaler],
+      )
+      await writing.query(
+        `insert into supplier_article_metal_scales
+           (tenant_id, supplier_article_id, metal, kilograms, per, from_euros, to_euros, cents)
+           select tenant_id, id, 'silver', 1, 1, 100 * n, 100 * n + 100, n
+             from supplier_articles, generate_series(2, 1, -1) n where supplier_id = $1`,
+        [wholesaler],
+      )
+      await writing.query(
+        `insert into article_prices (tenant_id, article_id, valid_from, unit_price_cents)
+           select tenant_id, id, $2, 1500 from articles where tenant_id = $1 and number like 'weser-%'`,
+        [north.id, today],
+      )
+
+      for (const prices of ['list_prices', 'purchase_prices']) {
+        await writing.query(
+          `insert into ${prices} (tenant_id, supplier_article_id, valid_from, unit_price_cents)
+             select tenant_id, id, $2, 900 from supplier_articles where supplier_id = $1`,
+          [wholesaler, today],
+        )
+      }
+
+      await writing.query('commit')
+    } finally {
+      // Closed and not kept: one that failed has its transaction open still.
+      writing.release(true)
+    }
+
+    // A whole catalogue, and a file with prices alone, which names its numbers.
+    const read = (numbers: readonly string[] | null) =>
+      database.forTenant({ tenantId: north.id }, async (tx) => {
+        await tx.execute(sql`set local statement_timeout = '5s'`)
+
+        return holdingsOf(tx, wholesaler as SupplierId, today, numbers)
+      })
+    const named = Array.from({ length: count }, (_, at) => `weser-${String(at + 1)}`)
+
+    // Each statement takes a few tenths of a second, and those before took minutes.
+    const { links } = await read(null)
+    const priced = await read(named)
+
+    expect(links.size).toBe(count)
+    expect(priced.links).toEqual(links)
+    expect(priced.articles.size).toBe(count)
+    expect(priced.sellingPrices.size).toBe(count)
+    expect(priced.listPrices.size).toBe(count)
+    expect(priced.purchasePrices.size).toBe(count)
+    expect([...(links.get('weser-1')?.metals ?? [])]).toEqual([
+      ['copper', { baseEuros: 150, gramsPerThousand: 9600 }],
+      [
+        'silver',
+        {
+          kilograms: 1,
+          per: 1,
+          steps: [
+            { fromEuros: 100, toEuros: 200, cents: 1 },
+            { fromEuros: 200, toEuros: 300, cents: 2 },
+          ],
+        },
+      ],
+    ])
+  })
+
+  /** A cable with a table for its copper, a list and a purchase price, at a supplier of its own. */
+  async function cableWithTable(number: string) {
+    const wholesaler = newId()
+    const article = newId()
+    const link = newId()
+
+    await admin.query('insert into suppliers (id, tenant_id, name) values ($1, $2, $3)', [
+      wholesaler,
+      north.id,
+      `Großhandel ${number}`,
+    ])
+    await admin.query(
+      `insert into articles (id, tenant_id, number, designation, unit)
+         values ($1, $2, $3, 'Mantelleitung', 'metre')`,
+      [article, north.id, number],
+    )
+    await admin.query(
+      `insert into supplier_articles (id, tenant_id, article_id, supplier_id, supplier_number)
+         values ($1, $2, $3, $4, $5)`,
+      [link, north.id, article, wholesaler, number],
+    )
+    await admin.query(
+      `insert into supplier_article_metal_scales
+         (tenant_id, supplier_article_id, metal, kilograms, per, from_euros, to_euros, cents)
+         values ($1, $2, 'copper', 100, 100, 0, 1000, 5)`,
+      [north.id, link],
+    )
+    await admin.query(
+      `insert into list_prices (tenant_id, supplier_article_id, valid_from, unit_price_cents)
+         values ($1, $2, $3, 900)`,
+      [north.id, link, today],
+    )
+    await admin.query(
+      `insert into purchase_prices (tenant_id, supplier_article_id, valid_from, unit_price_cents)
+         values ($1, $2, $3, 700)`,
+      [north.id, link, today],
+    )
+
+    return { wholesaler: wholesaler as SupplierId, link }
+  }
+
+  it('keeps metals and prices of a link that somebody gives another number meanwhile (#1372)', async () => {
+    const { wholesaler, link } = await cableWithTable('ems-2')
+    const metals = holdQuery((text) => text.includes('from supplier_article_metals m'))
+    const reading = database.forTenant({ tenantId: north.id }, (tx) =>
+      holdingsOf(tx, wholesaler, today, ['ems-2']),
+    )
+
+    await metals.reached
+    await admin.query(`update supplier_articles set supplier_number = 'ems-3' where id = $1`, [
+      link,
+    ])
+    metals.release()
+
+    const { links, listPrices, purchasePrices } = await reading
+
+    expect([...(links.get('ems-2')?.metals.keys() ?? [])]).toEqual(['copper'])
+    expect(listPrices.get(link)?.cents).toBe(900)
+    expect(purchasePrices.get(link)?.cents).toBe(700)
+  })
+
+  it('compares the numbers of more links than a statement takes parameters (#1372)', async () => {
+    // None of these links is there, so that all of them count as removed; what
+    // matters is that the statement gets as far as that answer.
+    const links = Array.from({ length: 70_000 }, (_, at) => ({
+      id: newId(),
+      articleId: newId(),
+      supplierNumber: `viele-${String(at)}`,
+      discountGroup: null,
+      metals: new Map(),
+      main: true,
+    }))
+    const plan = {
+      articles: [],
+      links: [],
+      discountGroups: [],
+      metals: [],
+      removedLinks: links.map((link) => link.id),
+      listPrices: [],
+      purchasePrices: [],
+      sellingPrices: [],
+    } as unknown as ImportPlan
+
+    await expect(
+      database.forTenant({ tenantId: north.id }, (tx) =>
+        holdLinks(tx, plan, {
+          articles: new Map(),
+          links: new Map(links.map((link) => [link.supplierNumber, link])),
+          articleMarkups: new Map(),
+          listPrices: new Map(),
+          purchasePrices: new Map(),
+          sellingPrices: new Map(),
+        }),
+      ),
+    ).rejects.toThrow('Während der Übernahme hat jemand den Artikel mit der Nummer viele-0')
+  })
+
+  it.each([
+    ['the main supplier of an article is taken from it', '7800001'],
+    ['the main supplier of an article is deleted', '7800002'],
+    ['an article is deleted', '7800003'],
+  ] as const)('is taken over while %s, which waits for it (#1372)', async (what, number) => {
+    const article = (
+      await send(
+        'post',
+        '/articles',
+        { number: `leine-${number}`, designation: 'Mantelleitung', unit: 'metre' },
+        201,
+      )
+    ).id
+    const wholesaler = (await send('post', '/suppliers', { name: `Großhandel ${number}` }, 201)).id
+    // The first supplier is the main one; the import's takes its place when it goes.
+    const main = (
+      await send('post', `/articles/${article}/suppliers`, { supplierId: wholesaler }, 201)
+    ).id
+    const link = (
+      await send(
+        'post',
+        `/articles/${article}/suppliers`,
+        { supplierId: hansa, supplierNumber: number },
+        201,
+      )
+    ).id
+    const prices = await preview([
+      { name: 'DATPREIS.001', bytes: cp850([header('011026'), `P;A;${number};1;99500;0;;;;;;`]) },
+    ])
+    const path = {
+      'the main supplier of an article is taken from it': `/articles/${article}/suppliers/${main}`,
+      'the main supplier of an article is deleted': `/suppliers/${wholesaler}`,
+      'an article is deleted': `/articles/${article}`,
+    }[what]
+
+    await keepListening()
+
+    // All is written, and the entry in the change log is what is left.
+    const last = holdQuery(
+      (text, values) => text.startsWith('update "article_imports"') && values.includes('applied'),
+    )
+    const taking = takeOver(prices.id)
+
+    await last.reached
+
+    const removing = http()
+      .delete(path)
+      .set('x-test-identity', office)
+      .then((answer) => answer.status)
+
+    await waitingForProcess(admin, last.holder(), removing)
+    last.release()
+
+    expect(await taking).toMatchObject({ status: 'applied', problem: null })
+    expect(await removing).toBe(200)
+    expect(
+      await count('select count(*) from supplier_articles where article_id = $1 and main', [
+        article,
+      ]),
+    ).toBe(what === 'an article is deleted' ? 0 : 1)
+    expect(
+      await count('select count(*) from list_prices where supplier_article_id = $1', [link]),
+    ).toBe(what === 'an article is deleted' ? 0 : 1)
+  })
+
+  it('takes the main supplier from an article while somebody takes the other one (#1372)', async () => {
+    const article = (
+      await send(
+        'post',
+        '/articles',
+        { number: 'leine-7800004', designation: 'Mantelleitung', unit: 'metre' },
+        201,
+      )
+    ).id
+    const wholesaler = (await send('post', '/suppliers', { name: 'Großhandel 7800004' }, 201)).id
+    // The other link is the older one, which a route holds first.
+    const second = (
+      await send('post', `/articles/${article}/suppliers`, { supplierId: wholesaler }, 201)
+    ).id
+    const main = (
+      await send(
+        'post',
+        `/articles/${article}/suppliers`,
+        { supplierId: hansa, supplierNumber: '7800004' },
+        201,
+      )
+    ).id
+
+    await send('put', `/articles/${article}/suppliers/${main}/main`, {}, 200)
+
+    const deleted = await preview([
+      {
+        name: 'DATANORM.002',
+        bytes: cp850([header('011026'), 'A;L;7800004;00;Mantelleitung;;1;0;m;145;;;;']),
+      },
+    ])
+
+    expect(deleted.summary).toMatchObject({ removed: 1 })
+
+    await keepListening()
+
+    const removal = holdQuery((text) => text.startsWith('delete from "supplier_articles"'))
+    const taking = takeOver(deleted.id)
+
+    await removal.reached
+
+    const removing = http()
+      .delete(`/articles/${article}/suppliers/${second}`)
+      .set('x-test-identity', office)
+      .then((answer) => answer.status)
+
+    await waitingForProcess(admin, removal.holder(), removing)
+    removal.release()
+
+    expect(await taking).toMatchObject({ status: 'applied', problem: null })
+    expect(await removing).toBe(200)
+    expect(
+      await count('select count(*) from supplier_articles where article_id = $1', [article]),
+    ).toBe(0)
+  })
+
+  it('gives no supplier to an article that somebody deletes meanwhile (#1372)', async () => {
+    const article = (
+      await send(
+        'post',
+        '/articles',
+        {
+          number: 'leine-7800005',
+          designation: 'Mantelleitung',
+          unit: 'metre',
+          ean: '4006381334006',
+        },
+        201,
+      )
+    ).id
+    // Found by its EAN, so that the import adds the supplier to it.
+    const read = await preview([
+      {
+        name: 'DATANORM.001',
+        bytes: cp850([
+          header('011026'),
+          'A;N;7800005;00;Mantelleitung;;1;0;m;500;RG30;051;;',
+          'B;N;7800005; ; ; ;;;;4006381334006; ;0510;0;0; ; ;',
+        ]),
+      },
+    ])
+
+    expect(read.summary).toMatchObject({ linked: 1 })
+    await keepListening()
+
+    const metals = holdQuery((text) => text.includes('from supplier_article_metals m'))
+    const taking = takeOver(read.id)
+
+    await metals.reached
+    await http().delete(`/articles/${article}`).set('x-test-identity', office).expect(200)
+    metals.release()
+
+    expect(await taking).toMatchObject({
+      status: 'failed',
+      problem: expect.stringContaining('den Artikel mit der Nummer 7800005') as string,
+    })
+    expect(
+      await count('select count(*) from supplier_articles where article_id = $1', [article]),
+    ).toBe(0)
+  })
+
+  it.each([
+    ['gives another number', '7700001', `supplier_number = '7700002'`],
+    ['takes the main supplier from', '7700003', 'main = false'],
+  ])(
+    'writes no price to an article that somebody %s meanwhile (#1372)',
+    async (_, number, change) => {
+      const article = (
+        await send(
+          'post',
+          '/articles',
+          { number: `ems-${number}`, designation: 'Mantelleitung', unit: 'metre' },
+          201,
+        )
+      ).id
+      const link = (
+        await send(
+          'post',
+          `/articles/${article}/suppliers`,
+          { supplierId: hansa, supplierNumber: number },
+          201,
+        )
+      ).id
+      const prices = await preview([
+        { name: 'DATPREIS.001', bytes: cp850([header('011026'), `P;A;${number};1;99500;0;;;;;;`]) },
+      ])
+
+      expect(prices.summary).toMatchObject({ articles: 1, updated: 1 })
+      await admin.query(
+        `insert into list_prices (tenant_id, supplier_article_id, valid_from, unit_price_cents)
+         values ($1, $2, $3, 900)`,
+        [north.id, link, prices.validFrom],
+      )
+
+      const editing = await admin.connect()
+
+      try {
+        // Not committed yet when the takeover reads the link, which is as it was
+        // for it, and has to wait for what comes of it before it writes.
+        // Without the change log, at which the start of the takeover would wait.
+        await editing.query('begin')
+        await editing.query('set local session_replication_role = replica')
+        await editing.query(`update supplier_articles set ${change} where id = $1`, [link])
+
+        const taking = takeOver(prices.id)
+
+        await waitingFor(admin, editing, taking)
+        await editing.query('commit')
+
+        expect(await taking).toMatchObject({
+          status: 'failed',
+          problem:
+            `Während der Übernahme hat jemand den Artikel mit der Nummer ${number} bei diesem ` +
+            'Lieferanten geändert oder entfernt. Übernommen wurde nichts; wird der Import neu ' +
+            'eingelesen, gilt der neue Stand.',
+        })
+      } finally {
+        await editing.query('rollback').catch(() => undefined)
+        editing.release()
+      }
+
+      expect(
+        await count(
+          'select unit_price_cents as count from list_prices where supplier_article_id = $1',
+          [link],
+        ),
+      ).toBe(900)
+    },
+  )
+
+  it('sees a metal that somebody turns from a table into a base and a weight meanwhile (#1372)', async () => {
+    const { wholesaler, link } = await cableWithTable('ems-1')
+    const editing = await admin.connect()
+
+    try {
+      // The lock stops the reader at the tables; the base and the weight are
+      // there once it goes on, and whatever it read before that was too early.
+      await editing.query('begin')
+      await editing.query('lock table supplier_article_metal_scales in access exclusive mode')
+
+      const reading = database.forTenant({ tenantId: north.id }, (tx) =>
+        holdingsOf(tx, wholesaler, today),
+      )
+
+      await waitingFor(admin, editing, reading)
+      await editing.query(
+        'delete from supplier_article_metal_scales where supplier_article_id = $1',
+        [link],
+      )
+      await editing.query(
+        `insert into supplier_article_metals
+           (tenant_id, supplier_article_id, metal, base_euros, grams_per_thousand)
+           values ($1, $2, 'copper', 150, 43000)`,
+        [north.id, link],
+      )
+      await editing.query('commit')
+
+      expect([...((await reading).links.get('ems-1')?.metals ?? [])]).toEqual([
+        ['copper', { baseEuros: 150, gramsPerThousand: 43000 }],
+      ])
+    } finally {
+      await editing.query('rollback').catch(() => undefined)
+      editing.release()
+    }
   })
 })

@@ -2,13 +2,18 @@ import 'fake-indexeddb/auto'
 
 import { createHash } from 'node:crypto'
 
-import { fileNotChecked, syncRules } from '@opengewerk/platform-domain'
-import type { OperationId, RecordState } from '@opengewerk/platform-domain'
+import {
+  fileNotChecked,
+  fileSentAgainAfterDays,
+  syncRules,
+  unfiledFileDays,
+} from '@opengewerk/platform-domain'
+import type { Operation, OperationId, RecordState } from '@opengewerk/platform-domain'
 import { probePolicies } from '@opengewerk/platform-domain/testing'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { mostTransmittedOperations, SyncClient } from './client.js'
-import { openLocalStore } from './store.js'
+import { largestTransmission, mostTransmittedOperations, SyncClient } from './client.js'
+import { type LocalStore, openLocalStore } from './store.js'
 import { TestServer } from './test-server.js'
 import { RequestRefused } from './transport.js'
 
@@ -56,6 +61,13 @@ async function attach(client: SyncClient, sha256: string, sizeBytes: number) {
     mediaType: 'image/jpeg',
     sizeBytes,
   })
+}
+
+/** What the device noted of a file, for each person; null where it noted nothing. */
+async function notedFor(store: LocalStore, sha256: string): Promise<unknown> {
+  const noted = await store.readMeta(`sent:${sha256}`)
+
+  return noted === null ? null : JSON.parse(String(noted))
 }
 
 beforeEach(() => {
@@ -887,6 +899,921 @@ describe('a file made on the device', () => {
     expect(server.log.filter((entry) => entry.startsWith('upload'))).toHaveLength(1)
   })
 
+  describe('that was sent long ago and is named only now (opengewerk#1388)', () => {
+    const day = 24 * 60 * 60 * 1000
+    const start0 = Date.UTC(2026, 11, 1)
+
+    afterEach(() => {
+      vi.restoreAllMocks()
+    })
+
+    /** How often the photo went up. */
+    const uploads = () => server.log.filter((entry) => entry.startsWith('upload')).length
+
+    /** Sends a photo with nothing that names it, and names it after so many days. */
+    async function namedAfter(days: number) {
+      const clock = vi.spyOn(Date, 'now').mockReturnValue(start0)
+      const client = await start()
+      const { sha256, sizeBytes } = await client.keepFile(photo, 'image/jpeg')
+
+      await client.synchronise()
+      expect(uploads()).toBe(1)
+
+      clock.mockReturnValue(start0 + days * day)
+      await attach(client, sha256, sizeBytes)
+      await client.synchronise()
+      expect(client.status().pending).toBe(0)
+
+      return { client, clock, sha256, sizeBytes }
+    }
+
+    it('goes up again ahead of the record, before the server lets go of it', async () => {
+      expect(fileSentAgainAfterDays).toBeLessThan(unfiledFileDays)
+
+      const { client, sha256, sizeBytes } = await namedAfter(fileSentAgainAfterDays + 1)
+      const parcel = server.log.findIndex((entry) => entry.includes('parcels'))
+
+      expect(uploads()).toBe(2)
+      expect(server.log.lastIndexOf(`upload ${sha256.slice(0, 8)}`)).toBeLessThan(parcel)
+
+      // It counts as sent just now: naming it once more sends nothing.
+      await attach(client, sha256, sizeBytes)
+      await client.synchronise()
+      expect(uploads()).toBe(2)
+    })
+
+    it('goes up again when the tab slept between the answer of the server and the note of it', async () => {
+      const clock = vi.spyOn(Date, 'now').mockReturnValue(start0)
+      const client = await start()
+      const { sha256, sizeBytes } = await client.keepFile(photo, 'image/jpeg')
+      const upload = server.upload.bind(server)
+
+      server.upload = async (...sent) => {
+        await upload(...sent)
+        clock.mockReturnValue(start0 + (unfiledFileDays + 1) * day)
+      }
+      await client.synchronise()
+      server.upload = upload
+      expect(uploads()).toBe(1)
+
+      await attach(client, sha256, sizeBytes)
+      await client.synchronise()
+      expect(uploads()).toBe(2)
+      expect(client.status().pending).toBe(0)
+    })
+
+    it('goes up again ahead of a record made while another file was going up', async () => {
+      const clock = vi.spyOn(Date, 'now').mockReturnValue(start0)
+      const client = await start()
+      const old = await client.keepFile(photo, 'image/jpeg')
+
+      await client.synchronise()
+      clock.mockReturnValue(start0 + (fileSentAgainAfterDays + 1) * day)
+
+      const other = new TextEncoder().encode('another photo').buffer as ArrayBuffer
+      const upload = server.upload.bind(server)
+      let made = false
+
+      await client.keepFile(other, 'image/jpeg')
+      server.upload = async (sha256, bytes, mediaType) => {
+        await upload(sha256, bytes, mediaType)
+
+        // While it was going up: a record that names the file of long ago.
+        if (!made) {
+          made = true
+          await attach(client, old.sha256, old.sizeBytes)
+        }
+      }
+      await client.synchronise()
+
+      const parcel = server.log.findIndex((entry) => entry.includes('parcels'))
+
+      expect(client.status().pending).toBe(0)
+      expect(uploads()).toBe(3)
+      expect(server.log.lastIndexOf(`upload ${old.sha256.slice(0, 8)}`)).toBeLessThan(parcel)
+    })
+
+    it.each([
+      ['the tab slept for days', unfiledFileDays + 1],
+      ['the clock was turned back', -1],
+    ])('goes up again when %s between two parts of the push', async (_what, then) => {
+      const clock = vi.spyOn(Date, 'now').mockReturnValue(start0)
+      const client = await start()
+      const { sha256, sizeBytes } = await client.keepFile(photo, 'image/jpeg')
+
+      await client.synchronise()
+      expect(uploads()).toBe(1)
+
+      // Named a day before it would go up again, behind a note that fills the
+      // first part alone.
+      clock.mockReturnValue(start0 + (fileSentAgainAfterDays - 1) * day)
+      server.offline = true
+      await client.create('notes', { title: 'x'.repeat(largestTransmission) })
+      await attach(client, sha256, sizeBytes)
+      // The rounds the changes asked for end here, so that nothing but the
+      // one below is left to ask for the next.
+      await client.synchronise()
+      server.offline = false
+
+      const push = server.push.bind(server)
+      let slept = false
+
+      server.push = async (deviceId, operations) => {
+        const receipts = await push(deviceId, operations)
+
+        if (!slept) {
+          slept = true
+          clock.mockReturnValue(start0 + then * day)
+        }
+
+        return receipts
+      }
+      await client.synchronise()
+
+      expect(uploads()).toBe(2)
+      expect(server.log.lastIndexOf(`upload ${sha256.slice(0, 8)}`)).toBeLessThan(
+        server.log.findIndex((entry) => entry.includes('parcels')),
+      )
+      expect(client.status().pending).toBe(0)
+      // The first part went once: what the server answered is not sent again.
+      expect(server.operations()).toHaveLength(3)
+    })
+
+    it('counts a refusal as no sending, and sends the file once somebody picks it anew', async () => {
+      const clock = vi.spyOn(Date, 'now').mockReturnValue(start0)
+      const store = await openLocalStore(`files${String((counter += 1))}`)
+      const client = await SyncClient.start({
+        store,
+        transport: server,
+        writer: server,
+        rules,
+        deviceId: 'phone',
+        entities: ['notes', 'parcels'],
+        onSignedOut: () => {},
+      })
+
+      server.refuseUploads = new RequestRefused(413, 'Die Datei ist größer als 25 MB.', {})
+
+      const { sha256, sizeBytes } = await client.keepFile(photo, 'image/jpeg')
+
+      await client.synchronise()
+      server.refuseUploads = null
+
+      // Not sent, however long ago the refusal was.
+      clock.mockReturnValue(start0 + (fileSentAgainAfterDays + 1) * day)
+      expect(await store.sendAgain([sha256], Date.now())).toBe(0)
+      await attach(client, sha256, sizeBytes)
+      await client.synchronise()
+      expect(uploads()).toBe(0)
+      expect(client.status().pending).toBe(0)
+
+      await client.keepFile(photo, 'image/jpeg')
+      await client.synchronise()
+      expect(uploads()).toBe(1)
+    })
+
+    it('goes once more when somebody picks it anew while the refusal is on its way', async () => {
+      const clock = vi.spyOn(Date, 'now').mockReturnValue(start0)
+      const client = await start()
+      const upload = server.upload.bind(server)
+      let asked = 0
+
+      await client.keepFile(photo, 'image/jpeg')
+      server.upload = async (...sent) => {
+        asked += 1
+
+        if (asked === 1) {
+          clock.mockReturnValue(start0 + 1000)
+          await client.keepFile(photo, 'image/jpeg')
+
+          throw new RequestRefused(422, 'In der Datei steckt ein Virus.', {})
+        }
+
+        await upload(...sent)
+      }
+      await client.synchronise()
+      await client.synchronise()
+
+      expect(asked).toBe(2)
+      expect(uploads()).toBe(1)
+
+      await client.synchronise()
+      expect(asked).toBe(2)
+    })
+
+    /**
+     * A round with a file and its record made just now, stopped between the
+     * look for files sent long ago and the push, where `then` happens.
+     */
+    async function beforeThePush(
+      then: (
+        client: SyncClient,
+        old: { sha256: string; sizeBytes: number },
+        store: LocalStore,
+      ) => Promise<void>,
+    ) {
+      const clock = vi.spyOn(Date, 'now').mockReturnValue(start0)
+      const store = await openLocalStore(`files${String((counter += 1))}`)
+      const client = await SyncClient.start({
+        store,
+        transport: server,
+        writer: server,
+        rules,
+        deviceId: 'phone',
+        entities: ['notes', 'parcels'],
+        onSignedOut: () => {},
+      })
+      const old = await client.keepFile(photo, 'image/jpeg')
+
+      await client.synchronise()
+      clock.mockReturnValue(start0 + (fileSentAgainAfterDays + 1) * day)
+      server.offline = true
+
+      const other = new TextEncoder().encode('another photo').buffer as ArrayBuffer
+      const made = await client.keepFile(other, 'image/jpeg')
+
+      await attach(client, made.sha256, made.sizeBytes)
+      await client.synchronise()
+      server.offline = false
+
+      const sendAgain = store.sendAgain.bind(store)
+      let done = false
+
+      store.sendAgain = async (hashes, sentBefore) => {
+        const waiting = await sendAgain(hashes, sentBefore)
+
+        if (!done && server.uploaded.has(made.sha256)) {
+          done = true
+          await then(client, old, store)
+        }
+
+        return waiting
+      }
+      await client.synchronise()
+      expect(done).toBe(true)
+      expect(client.status().pending).toBe(0)
+
+      return { old }
+    }
+
+    it('goes up again ahead of a record made just before the push', async () => {
+      const { old } = await beforeThePush((client, { sha256, sizeBytes }) =>
+        attach(client, sha256, sizeBytes),
+      )
+      const naming = server
+        .operations()
+        .filter((operation) => operation.patches.some((patch) => patch.to === old.sha256))
+
+      expect(naming).toHaveLength(1)
+      expect(uploads()).toBe(3)
+      expect(server.log.lastIndexOf(`upload ${old.sha256.slice(0, 8)}`)).toBeLessThan(
+        server.log.findLastIndex((entry) => entry.includes('parcels')),
+      )
+    })
+
+    it('sends nothing that was let go of just before the push', async () => {
+      await beforeThePush(async (client, _old, store) => {
+        const parcel = (await store.readOutbox()).find(
+          (operation) => operation.entity === 'parcels',
+        )
+
+        if (parcel === undefined) {
+          throw new Error('No parcel waits.')
+        }
+
+        // Not awaited: it ends with a round of its own, after this one.
+        void client.discard(parcel.id)
+        await vi.waitFor(async () => {
+          expect(await store.readOutbox()).toHaveLength(1)
+          expect(client.status().pending).toBe(1)
+        })
+      })
+
+      expect(server.operations().map((operation) => operation.entity)).toEqual(['notes'])
+    })
+
+    it('goes up again when the clock was turned back past the time it was sent', async () => {
+      const clock = vi.spyOn(Date, 'now').mockReturnValue(start0)
+      const client = await start()
+      const kept = await client.keepFile(photo, 'image/jpeg')
+
+      await client.synchronise()
+      clock.mockReturnValue(start0 - day)
+      await attach(client, kept.sha256, kept.sizeBytes)
+      await client.synchronise()
+
+      expect(uploads()).toBe(2)
+    })
+
+    it('leaves nothing behind of when it was sent once it is dropped', async () => {
+      const store = await openLocalStore(`files${String((counter += 1))}`)
+      const sha256 = hashOf(photo)
+      const file = { sha256, bytes: photo, mediaType: 'image/jpeg' }
+
+      // From the server first, which never goes up, then dropped and made here.
+      await store.keepFile(file, false)
+      expect(await store.sendAgain([sha256], Date.now() + day)).toBe(0)
+      expect(await store.dropFile(sha256)).toBe(true)
+      expect(await store.readMeta(`sent:${sha256}`)).toBeNull()
+
+      await store.keepFile(file, true)
+      await store.fileSent(sha256)
+      expect(await notedFor(store, sha256)).toEqual({ '': expect.any(Number) as number })
+      store.close()
+    })
+
+    it('keeps when another tab sent it over a refusal that comes later', async () => {
+      const store = await openLocalStore(`files${String((counter += 1))}`, 'anna')
+      const sha256 = hashOf(photo)
+
+      await store.keepFile({ sha256, bytes: photo, mediaType: 'image/jpeg' }, true)
+
+      const [listed] = await store.waitingFiles()
+
+      // The other tab sent it, and has the answer.
+      await store.fileSent(sha256)
+      await store.fileRefused(sha256, listed?.since ?? 0)
+
+      expect(await notedFor(store, sha256)).toEqual({ anna: expect.any(Number) as number })
+      expect(await store.sendAgain([sha256], Date.now() + day)).toBe(1)
+      store.close()
+    })
+
+    it('keeps when another tab sent it over a later refusal, also while it waits for somebody else', async () => {
+      const name = `files${String((counter += 1))}`
+      const sha256 = hashOf(photo)
+      const file = { sha256, bytes: photo, mediaType: 'image/jpeg' }
+      const berts = await openLocalStore(name, 'bert')
+
+      await berts.keepFile(file, true)
+      berts.close()
+
+      const annas = await openLocalStore(name, 'anna')
+
+      await annas.keepFile(file, true)
+
+      const [listed] = await annas.waitingFiles()
+
+      // The row stays for Bert, with the same time.
+      await annas.fileSent(sha256)
+      await annas.fileRefused(sha256, listed?.since ?? 0)
+
+      expect(await notedFor(annas, sha256)).toEqual({ anna: expect.any(Number) as number })
+      annas.close()
+    })
+
+    it('counts a refusal although somebody else picked the same file meanwhile', async () => {
+      const clock = vi.spyOn(Date, 'now').mockReturnValue(start0)
+      const name = `files${String((counter += 1))}`
+      const sha256 = hashOf(photo)
+      const file = { sha256, bytes: photo, mediaType: 'image/jpeg' }
+      const annas = await openLocalStore(name, 'anna')
+
+      await annas.keepFile(file, true)
+
+      const [annasFile] = await annas.waitingFiles()
+      const berts = await openLocalStore(name, 'bert')
+
+      clock.mockReturnValue(start0 + 1000)
+      await berts.keepFile(file, true)
+      clock.mockReturnValue(start0 + 2000)
+      await annas.fileRefused(sha256, annasFile?.since ?? 0)
+
+      expect(await annas.waitingFiles()).toEqual([])
+      expect(await notedFor(berts, sha256)).toEqual({ anna: 'refused' })
+
+      // His still goes, and an answer for it from before he picked it again
+      // does not count.
+      const [bertsFile] = await berts.waitingFiles()
+
+      await berts.keepFile(file, true)
+      await berts.fileRefused(sha256, bertsFile?.since ?? 0)
+
+      expect((await berts.waitingFiles()).map((each) => each.since)).toEqual([start0 + 2000])
+      expect(await notedFor(berts, sha256)).toEqual({ anna: 'refused' })
+      annas.close()
+      berts.close()
+    })
+
+    it('waits for whoever is left since they picked it, not since the other did', async () => {
+      const clock = vi.spyOn(Date, 'now').mockReturnValue(start0)
+      const name = `files${String((counter += 1))}`
+      const sha256 = hashOf(photo)
+      const file = { sha256, bytes: photo, mediaType: 'image/jpeg' }
+      const berts = await openLocalStore(name, 'bert')
+
+      await berts.keepFile(file, true)
+
+      const [listed] = await berts.waitingFiles()
+      const annas = await openLocalStore(name, 'anna')
+
+      clock.mockReturnValue(start0 + 1000)
+      await annas.keepFile(file, true)
+
+      const carlas = await openLocalStore(name, 'carla')
+      const since = async (store: LocalStore) =>
+        (await store.waitingFiles()).map((each) => each.since)
+
+      clock.mockReturnValue(start0 + 2000)
+      await carlas.keepFile(file, true)
+
+      // One of three done, then one of two.
+      await annas.fileSent(sha256)
+      expect([await since(berts), await since(carlas)]).toEqual([[start0], [start0 + 2000]])
+      await carlas.fileSent(sha256)
+      expect(await since(berts)).toEqual([start0])
+
+      // The answer Bert's tab waited for all the while is the one for this row.
+      await berts.fileRefused(sha256, listed?.since ?? 0)
+
+      expect(await berts.waitingFiles()).toEqual([])
+      expect(await notedFor(carlas, sha256)).toEqual({
+        anna: start0 + 2000,
+        bert: 'refused',
+        carla: start0 + 2000,
+      })
+      annas.close()
+      berts.close()
+      carlas.close()
+    })
+
+    it('keeps apart for each account what became of the same file', async () => {
+      const name = `files${String((counter += 1))}`
+      const sha256 = hashOf(photo)
+      const file = { sha256, bytes: photo, mediaType: 'image/jpeg' }
+      const refusedFor = async (person: string) => {
+        const store = await openLocalStore(name, person)
+
+        await store.keepFile(file, true)
+        await store.queue({
+          id: person as Operation['id'],
+          deviceId: 'phone',
+          entity: 'parcels',
+          recordId: `parcel-${person}`,
+          kind: 'create',
+          baseVersion: null,
+          recordedAt: new Date(start0),
+          patches: [{ field: 'sha256', from: null, to: sha256 }],
+        })
+
+        const [listed] = await store.waitingFiles()
+
+        await store.fileRefused(sha256, listed?.since ?? 0)
+        store.close()
+      }
+
+      await refusedFor('anna')
+      await refusedFor('bert')
+
+      // Refused for both: what came for Bert does not have Anna's sent again.
+      const back = await openLocalStore(name, 'anna')
+
+      expect(await back.sendAgain([sha256], Date.now() + day)).toBe(0)
+
+      // Picked anew by her, it goes for her, and stays refused for Bert.
+      await back.keepFile(file, true)
+      expect((await back.waitingFiles()).map((each) => each.sha256)).toEqual([sha256])
+      await back.fileSent(sha256)
+      back.close()
+
+      const berts = await openLocalStore(name, 'bert')
+
+      expect(await berts.sendAgain([sha256], Date.now() + day)).toBe(0)
+      berts.close()
+    })
+
+    it('goes up for an account of which nothing is noted, whatever is noted of another', async () => {
+      const name = `files${String((counter += 1))}`
+      const sha256 = hashOf(photo)
+      const annas = await openLocalStore(name, 'anna')
+
+      await annas.keepFile({ sha256, bytes: photo, mediaType: 'image/jpeg' }, true)
+      await annas.queue({
+        id: 'annas' as Operation['id'],
+        deviceId: 'phone',
+        entity: 'parcels',
+        recordId: 'parcel-anna',
+        kind: 'create',
+        baseVersion: null,
+        recordedAt: new Date(start0),
+        patches: [{ field: 'sha256', from: null, to: sha256 }],
+      })
+      await annas.fileSent(sha256)
+      expect(await annas.sendAgain([sha256], Date.now() - day)).toBe(0)
+      annas.close()
+
+      // Bert's was sent by a build of before, which noted nothing.
+      const berts = await openLocalStore(name, 'bert')
+
+      expect(await berts.sendAgain([sha256], Date.now() - day)).toBe(1)
+      berts.close()
+    })
+
+    it('takes the time it was sent along when another account takes the store over or leaves', async () => {
+      const name = `files${String((counter += 1))}`
+      const sha256 = hashOf(photo)
+      const file = { sha256, bytes: photo, mediaType: 'image/jpeg' }
+      const annas = await openLocalStore(name, 'anna')
+
+      await annas.keepFile(file, true)
+      await annas.fileSent(sha256)
+      annas.close()
+
+      const berts = await openLocalStore(name, 'bert')
+
+      expect(await berts.readFile(sha256)).toBeNull()
+      expect(await berts.readMeta(`sent:${sha256}`)).toBeNull()
+
+      // Sent, back on the list for a change of theirs, and gone with them.
+      await berts.keepFile(file, true)
+      await berts.fileSent(sha256)
+      expect(await berts.sendAgain([sha256], Date.now() + day)).toBe(1)
+      berts.close()
+
+      // A tab of the account signed in since, which `leave` asks for by name.
+      const carlas = await openLocalStore(name, 'carla')
+
+      expect(await notedFor(carlas, sha256)).toEqual({ bert: expect.any(Number) as number })
+      expect(await carlas.leave('bert', 'carla')).toBe(true)
+      expect(await carlas.readMeta(`sent:${sha256}`)).toBeNull()
+      carlas.close()
+    })
+
+    /**
+     * Sent, but the change that names it did not go before the next account
+     * signed in on the device: taken off here as well, it was gone on both
+     * sides once the server had let go of it.
+     */
+    it('stays for the change that names it while another account uses the store, and goes with it', async () => {
+      const name = `files${String((counter += 1))}`
+      const sha256 = hashOf(photo)
+      const naming = (id: string): Operation => ({
+        deviceId: 'phone',
+        id: id as Operation['id'],
+        entity: 'parcels',
+        recordId: `parcel-${id}`,
+        kind: 'create',
+        baseVersion: null,
+        recordedAt: new Date(start0),
+        patches: [{ field: 'sha256', from: null, to: sha256 }],
+      })
+      const annas = await openLocalStore(name, 'anna')
+
+      await annas.keepFile({ sha256, bytes: photo, mediaType: 'image/jpeg' }, true)
+      await annas.fileSent(sha256)
+      await annas.queue(naming('annas'))
+      annas.close()
+
+      const berts = await openLocalStore(name, 'bert')
+
+      await berts.queue(naming('berts'))
+      berts.close()
+
+      // Back again: the bytes are here, and go up again ahead of the change.
+      const back = await openLocalStore(name, 'anna')
+
+      expect((await back.readFile(sha256))?.bytes.byteLength).toBe(photo.byteLength)
+      expect(await back.sendAgain([sha256], Date.now() + day)).toBe(1)
+      await back.fileSent(sha256)
+      back.close()
+
+      // Anna signs out for good, and later Bert: it goes with the last who needs it.
+      const carlas = await openLocalStore(name, 'carla')
+
+      expect(await carlas.leave('anna', 'carla')).toBe(true)
+      expect(await carlas.readFile(sha256)).not.toBeNull()
+      // What was noted for Anna went with her.
+      expect(await carlas.readMeta(`sent:${sha256}`)).toBeNull()
+      expect(await carlas.leave('bert', 'carla')).toBe(true)
+      expect(await carlas.readFile(sha256)).toBeNull()
+      expect(await carlas.readMeta(`sent:${sha256}`)).toBeNull()
+      carlas.close()
+    })
+
+    /**
+     * The same bytes, wanted by both: Anna's change names them, and Bert
+     * looked at them. Taken with Anna's sign out, Bert's tab in the cellar had
+     * nothing to show.
+     */
+    it('stays for the account that fetched it when the one whose change names it signs out', async () => {
+      const sha256 = hashOf(photo)
+      const file = { sha256, bytes: photo, mediaType: 'image/jpeg' }
+      const left = async (name: string) => {
+        const annas = await openLocalStore(name, 'anna')
+
+        await annas.keepFile(file, true)
+        await annas.fileSent(sha256)
+        await annas.queue({
+          id: 'annas' as Operation['id'],
+          deviceId: 'phone',
+          entity: 'parcels',
+          recordId: 'parcel-anna',
+          kind: 'create',
+          baseVersion: null,
+          recordedAt: new Date(start0),
+          patches: [{ field: 'sha256', from: null, to: sha256 }],
+        })
+        annas.close()
+
+        const berts = await openLocalStore(name, 'bert')
+
+        await berts.keepFile(file, false)
+
+        return berts
+      }
+
+      const berts = await left(`files${String((counter += 1))}`)
+
+      expect(await berts.leave('anna', 'bert')).toBe(true)
+      expect(await berts.readFile(sha256)).not.toBeNull()
+      // Still as one from the server, which does not go up again.
+      expect(await berts.sendAgain([sha256], Date.now() + day)).toBe(0)
+      berts.close()
+
+      // With Bert gone from the device it is nobody's but Anna's again.
+      const name = `files${String((counter += 1))}`
+
+      ;(await left(name)).close()
+
+      const carlas = await openLocalStore(name, 'carla')
+
+      expect(await carlas.leave('anna', 'carla')).toBe(true)
+      expect(await carlas.readFile(sha256)).toBeNull()
+      carlas.close()
+    })
+
+    it('stays for the account that fetched it when the answer to an upload of the one before comes late', async () => {
+      const name = `files${String((counter += 1))}`
+      const sha256 = hashOf(photo)
+      const file = { sha256, bytes: photo, mediaType: 'image/jpeg' }
+      const annas = await openLocalStore(name, 'anna')
+
+      await annas.keepFile(file, true)
+      await annas.queue({
+        id: 'annas' as Operation['id'],
+        deviceId: 'phone',
+        entity: 'parcels',
+        recordId: 'parcel-anna',
+        kind: 'create',
+        baseVersion: null,
+        recordedAt: new Date(start0),
+        patches: [{ field: 'sha256', from: null, to: sha256 }],
+      })
+
+      // Bert signs in in another tab while the photo is on its way.
+      const berts = await openLocalStore(name, 'bert')
+
+      await berts.keepFile(file, false)
+      await annas.fileSent(sha256)
+      expect(await annas.countWaitingFiles()).toBe(0)
+      annas.close()
+
+      expect(await berts.leave('anna', 'bert')).toBe(true)
+      expect(await berts.readFile(sha256)).not.toBeNull()
+      expect(await berts.sendAgain([sha256], Date.now() + day)).toBe(0)
+      berts.close()
+    })
+
+    it('goes with the one who sent it when the answer to their change comes late as well', async () => {
+      const name = `files${String((counter += 1))}`
+      const sha256 = hashOf(photo)
+      const annas = await openLocalStore(name, 'anna')
+      const id = 'annas' as Operation['id']
+
+      await annas.keepFile({ sha256, bytes: photo, mediaType: 'image/jpeg' }, true)
+      await annas.queue({
+        id,
+        deviceId: 'phone',
+        entity: 'parcels',
+        recordId: 'parcel-anna',
+        kind: 'create',
+        baseVersion: null,
+        recordedAt: new Date(start0),
+        patches: [{ field: 'sha256', from: null, to: sha256 }],
+      })
+
+      // Bert signs in in another tab while both are on their way.
+      const berts = await openLocalStore(name, 'bert')
+
+      await annas.fileSent(sha256)
+      await annas.dequeue([id])
+      annas.close()
+
+      expect(await berts.readFile(sha256)).not.toBeNull()
+      expect(await berts.leave('anna', 'bert')).toBe(true)
+      expect(await berts.readFile(sha256)).toBeNull()
+      berts.close()
+    })
+
+    it('stays for the account that has yet to send it when the one who sent the same signs out', async () => {
+      const name = `files${String((counter += 1))}`
+      const sha256 = hashOf(photo)
+      const file = { sha256, bytes: photo, mediaType: 'image/jpeg' }
+      const annas = await openLocalStore(name, 'anna')
+
+      await annas.keepFile(file, true)
+
+      // Bert picks the same photo while hers is on its way.
+      const berts = await openLocalStore(name, 'bert')
+
+      await berts.keepFile(file, true)
+      await annas.fileSent(sha256)
+      annas.close()
+
+      expect(await berts.leave('anna', 'bert')).toBe(true)
+      expect((await berts.waitingFiles()).map((each) => each.sha256)).toEqual([sha256])
+      berts.close()
+    })
+
+    /**
+     * Only who stored a file may name it, and once the server let go of
+     * Anna's nothing says any more that she did. What Bert did with the same
+     * bytes on this device does not send hers.
+     */
+    it.each([
+      ['sent it', true, true],
+      ['fetched it', false, false],
+      ['has it waiting', true, false],
+    ])('goes up again for its person when somebody else %s a moment ago', async (_, made, sent) => {
+      const name = `files${String((counter += 1))}`
+      const sha256 = hashOf(photo)
+      const file = { sha256, bytes: photo, mediaType: 'image/jpeg' }
+      const clock = vi.spyOn(Date, 'now').mockReturnValue(start0)
+      const annas = await openLocalStore(name, 'anna')
+
+      await annas.keepFile(file, true)
+      await annas.fileSent(sha256)
+      await annas.queue({
+        id: 'annas' as Operation['id'],
+        deviceId: 'phone',
+        entity: 'parcels',
+        recordId: 'parcel-anna',
+        kind: 'create',
+        baseVersion: null,
+        recordedAt: new Date(start0),
+        patches: [{ field: 'sha256', from: null, to: sha256 }],
+      })
+      annas.close()
+      clock.mockReturnValue(start0 + (unfiledFileDays + 1) * day)
+
+      const berts = await openLocalStore(name, 'bert')
+
+      await berts.keepFile(file, made)
+
+      if (sent) {
+        await berts.fileSent(sha256)
+      }
+
+      berts.close()
+
+      const back = await openLocalStore(name, 'anna')
+
+      expect(await back.waitingHashes()).toEqual(new Set())
+      expect(await back.sendAgain([sha256], start0 + day)).toBe(1)
+      expect(await back.waitingHashes()).toEqual(new Set([sha256]))
+      expect((await back.waitingFiles()).map((each) => each.sha256)).toEqual([sha256])
+      await back.fileSent(sha256)
+      expect(await back.countWaitingFiles()).toBe(0)
+      // Noted as hers, over what Bert noted, so not once more in every round.
+      expect(await back.sendAgain([sha256], start0 + day)).toBe(0)
+      back.close()
+
+      // Hers went up, and one of Bert's that waited still does.
+      const again = await openLocalStore(name, 'bert')
+
+      expect(await again.countWaitingFiles()).toBe(made && !sent ? 1 : 0)
+      again.close()
+    })
+
+    it('waits for each of two people who made the same one, until each sent or left it', async () => {
+      const sha256 = hashOf(photo)
+      const file = { sha256, bytes: photo, mediaType: 'image/jpeg' }
+      const made = async (name: string) => {
+        for (const person of ['anna', 'bert', 'anna']) {
+          const store = await openLocalStore(name, person)
+
+          await store.keepFile(file, true)
+          expect(await store.countWaitingFiles()).toBe(1)
+          store.close()
+        }
+
+        const store = await openLocalStore(name, 'carla')
+
+        expect([await store.waitingOf('anna'), await store.waitingOf('bert')]).toEqual([1, 1])
+        expect(await store.countWaitingFiles()).toBe(0)
+
+        return store
+      }
+
+      for (const [first, second] of [
+        ['anna', 'bert'],
+        ['bert', 'anna'],
+      ] as const) {
+        const carlas = await made(`files${String((counter += 1))}`)
+
+        expect(await carlas.leave(first, 'carla')).toBe(true)
+        expect([await carlas.waitingOf(first), await carlas.waitingOf(second)]).toEqual([0, 1])
+        expect(await carlas.readFile(sha256)).not.toBeNull()
+        expect(await carlas.leave(second, 'carla')).toBe(true)
+        expect(await carlas.waitingOf(second)).toBe(0)
+        expect(await carlas.readFile(sha256)).toBeNull()
+        carlas.close()
+      }
+    })
+
+    it('is waited for as well when another tab put it back on the list', async () => {
+      const clock = vi.spyOn(Date, 'now').mockReturnValue(start0)
+      const name = `files${String((counter += 1))}`
+      const store = await openLocalStore(name)
+      const otherTab = await openLocalStore(name)
+      const sha256 = hashOf(photo)
+
+      await store.keepFile({ sha256, bytes: photo, mediaType: 'image/jpeg' }, true)
+      await store.fileSent(sha256)
+      clock.mockReturnValue(start0 + 2 * day)
+
+      expect(await otherTab.sendAgain([sha256], start0 + day)).toBe(1)
+      expect(await store.sendAgain([sha256, hashOf(new ArrayBuffer(1))], start0 + day)).toBe(1)
+      expect(await store.countWaitingFiles()).toBe(1)
+      store.close()
+      otherTab.close()
+    })
+
+    it('does not go up again while the server still has it for certain', async () => {
+      await namedAfter(fileSentAgainAfterDays - 1)
+
+      expect(uploads()).toBe(1)
+    })
+
+    it('does not go up when it came from the server', async () => {
+      const clock = vi.spyOn(Date, 'now').mockReturnValue(start0)
+      const client = await start()
+
+      await client.rememberFile(hashOf(photo), photo, 'image/jpeg')
+      clock.mockReturnValue(start0 + 2 * unfiledFileDays * day)
+      await attach(client, hashOf(photo), photo.byteLength)
+      await client.synchronise()
+
+      expect(uploads()).toBe(0)
+      expect(client.status().pending).toBe(0)
+    })
+
+    it('goes up again when its person sent it once and opened it since', async () => {
+      const name = `files${String((counter += 1))}`
+      const sha256 = hashOf(photo)
+      const file = { sha256, bytes: photo, mediaType: 'image/jpeg' }
+      const annas = await openLocalStore(name, 'anna')
+
+      vi.spyOn(Date, 'now').mockReturnValue(start0)
+      await annas.keepFile(file, true)
+      await annas.fileSent(sha256)
+      await annas.keepFile(file, false)
+      expect(await annas.sendAgain([sha256], start0 + day)).toBe(1)
+      annas.close()
+    })
+
+    it('goes up again when an earlier build sent it and kept no time', async () => {
+      const name = `files${String((counter += 1))}`
+      const store = await openLocalStore(name)
+
+      await store.keepFile({ sha256: hashOf(photo), bytes: photo, mediaType: 'image/jpeg' }, true)
+      // What a build before did when the server had it: off the list and nothing else.
+      await new Promise<void>((resolve, reject) => {
+        const opening = indexedDB.open(`opengewerk.${name}`)
+
+        opening.onerror = () => {
+          reject(new Error('The store did not open.'))
+        }
+        opening.onsuccess = () => {
+          const transaction = opening.result.transaction(['uploads'], 'readwrite')
+
+          transaction.objectStore('uploads').clear()
+          transaction.oncomplete = () => {
+            opening.result.close()
+            resolve()
+          }
+        }
+      })
+
+      const client = await SyncClient.start({
+        store,
+        transport: server,
+        writer: server,
+        rules,
+        deviceId: 'phone',
+        entities: ['notes', 'parcels'],
+        onSignedOut: () => {},
+      })
+
+      await client.synchronise()
+      expect(uploads()).toBe(0)
+
+      await attach(client, hashOf(photo), photo.byteLength)
+      await client.synchronise()
+      expect(uploads()).toBe(1)
+    })
+  })
+
   it('is let go when the server refuses it, and the rest of the outbox still goes', async () => {
     const client = await start()
 
@@ -1288,10 +2215,21 @@ describe('a file fetched to stay on the device (opengewerk-haustechnik#348)', ()
     expect(await client.forgetFile(sha256)).toBe(false)
     expect(await client.readFile(sha256)).not.toBeNull()
 
-    // Up on the server, it may go like any other.
-    await attach(client, sha256, photo.byteLength)
+    // Up on the server, but not the change that names it: it stays as well,
+    // since the server may let go of it before that gets there (opengewerk#1388).
     await client.synchronise()
     expect(server.uploaded.has(sha256)).toBe(true)
+    server.offline = true
+    await attach(client, sha256, photo.byteLength)
+    await client.synchronise()
+    expect(client.status().pending).toBeGreaterThan(0)
+    expect(await client.forgetFile(sha256)).toBe(false)
+    expect(await client.readFile(sha256)).not.toBeNull()
+
+    // Once that is through, it may go like any other.
+    server.offline = false
+    await client.synchronise()
+    expect(client.status().pending).toBe(0)
     expect(await client.forgetFile(sha256)).toBe(true)
     expect(await client.readFile(sha256)).toBeNull()
   })
@@ -1426,5 +2364,173 @@ describe('a photo and its record that waited for nobody', () => {
     )
     expect(server.all('parcels').map((parcel) => parcel['sha256'])).toEqual([sha256])
     expect(client.status().pending).toBe(0)
+  })
+
+  it('keeps what stands behind an older change taken on during a round behind it (opengewerk#1388)', async () => {
+    const tenant = `files${String((counter += 1))}`
+    const before = await openLocalStore(tenant)
+
+    await before.queue({
+      deviceId: 'phone',
+      id: '01a1c10c-0000-7000-8000-000000000011' as OperationId,
+      entity: 'notes',
+      recordId: '01a1c10c-0000-7000-8000-0000000000c1',
+      kind: 'create',
+      baseVersion: null,
+      recordedAt: new Date('2026-10-12T08:14:00Z'),
+      patches: [{ field: 'title', from: null, to: 'Older' }],
+    })
+    before.close()
+
+    const store = await openLocalStore(tenant, 'anna')
+    const client = await SyncClient.start({
+      store,
+      transport: server,
+      writer: server,
+      rules,
+      deviceId: 'phone',
+      entities: ['notes', 'parcels'],
+      onSignedOut: () => {},
+    })
+    const push = server.push.bind(server)
+    const arrived: unknown[] = []
+
+    server.offline = true
+    await client.create('notes', { title: 'Newer' })
+    await client.synchronise()
+    // A file that waits, so that the round asks the store before it pushes.
+    await client.keepFile(photo, 'image/jpeg')
+    await client.synchronise()
+    server.offline = false
+    server.push = (deviceId, operations) => {
+      arrived.push(...operations.flatMap((each) => each.patches.map((patch) => patch.to)))
+
+      return push(deviceId, operations)
+    }
+
+    const waitingHashes = store.waitingHashes.bind(store)
+    const readUnowned = store.readUnowned.bind(store)
+    let adopting: Promise<void> | undefined
+
+    server.upload = () =>
+      Promise.reject(new RequestRefused(503, 'Der Server ist gerade ausgelastet.', {}))
+    store.waitingHashes = async () => {
+      if (adopting === undefined) {
+        adopting = client.adoptUnowned()
+        adopting.catch(() => undefined)
+        await vi.waitFor(() => {
+          expect(client.status().pending).toBe(2)
+        })
+      }
+
+      return waitingHashes()
+    }
+    // The list cannot be read again: the next round comes all the same.
+    store.readUnowned = () => {
+      store.readUnowned = readUnowned
+
+      return Promise.reject(new Error('not read'))
+    }
+    await client.synchronise()
+    expect(adopting).toBeDefined()
+    await expect(adopting).rejects.toThrow('not read')
+
+    expect(arrived).toEqual(['Older', 'Newer'])
+    expect(client.status().pending).toBe(0)
+  })
+
+  it('keeps the next part of a push behind an older change taken on during the first (opengewerk#1388)', async () => {
+    const tenant = `files${String((counter += 1))}`
+    const before = await openLocalStore(tenant)
+
+    await before.queue({
+      deviceId: 'phone',
+      id: '01a1c10c-0000-7000-8000-000000000021' as OperationId,
+      entity: 'notes',
+      recordId: '01a1c10c-0000-7000-8000-0000000000d1',
+      kind: 'create',
+      baseVersion: null,
+      recordedAt: new Date('2026-10-12T08:14:00Z'),
+      patches: [{ field: 'title', from: null, to: 'Older' }],
+    })
+    before.close()
+
+    const client = await SyncClient.start({
+      store: await openLocalStore(tenant, 'anna'),
+      transport: server,
+      writer: server,
+      rules,
+      deviceId: 'phone',
+      entities: ['notes', 'parcels'],
+      onSignedOut: () => {},
+    })
+
+    server.offline = true
+    // Fills the first part alone.
+    await client.create('notes', { title: 'x'.repeat(largestTransmission) })
+    await client.create('notes', { title: 'Newer' })
+    await client.synchronise()
+    server.offline = false
+
+    const push = server.push.bind(server)
+    let adopting: Promise<void> | undefined
+
+    server.push = async (deviceId, operations) => {
+      if (adopting === undefined) {
+        adopting = client.adoptUnowned()
+        await vi.waitFor(() => {
+          expect(client.status().pending).toBe(3)
+        })
+      }
+
+      return push(deviceId, operations)
+    }
+    await client.synchronise()
+    await adopting
+
+    const titles = server.operations().map((each) => each.patches[0]?.to)
+
+    expect(titles.slice(1)).toEqual(['Older', 'Newer'])
+    expect(client.status().pending).toBe(0)
+  })
+
+  it('stays when let go of while a change of somebody still names it (opengewerk#1388)', async () => {
+    const sha256 = hashOf(photo)
+    const naming = (id: string): Operation => ({
+      deviceId: 'phone',
+      id: id as OperationId,
+      entity: 'parcels',
+      recordId: `parcel-${id}`,
+      kind: 'create',
+      baseVersion: null,
+      recordedAt: new Date('2026-10-12T08:14:00Z'),
+      patches: [{ field: 'sha256', from: null, to: sha256 }],
+    })
+    const dropped = async (annas: boolean) => {
+      const name = `files${String((counter += 1))}`
+      const before = await openLocalStore(name)
+
+      await before.keepFile({ sha256, bytes: photo, mediaType: 'image/jpeg' }, true)
+      await before.queue(naming('nobodys'))
+      before.close()
+
+      const store = await openLocalStore(name, 'anna')
+
+      if (annas) {
+        await store.queue(naming('annas'))
+      }
+
+      await store.dropUnowned(['nobodys' as OperationId], [sha256])
+      expect(await store.readUnowned()).toEqual({ operations: [], files: [] })
+
+      const kept = await store.readFile(sha256)
+
+      store.close()
+
+      return kept !== null
+    }
+
+    expect(await dropped(true)).toBe(true)
+    expect(await dropped(false)).toBe(false)
   })
 })

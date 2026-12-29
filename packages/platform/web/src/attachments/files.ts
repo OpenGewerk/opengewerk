@@ -19,7 +19,7 @@ import { fileSize, moment } from '../format.js'
 import { type Draft, refusalFor, type SyncClient } from '../sync/client.js'
 import { count, maybeText, text } from '../sync/fields.js'
 import { useRecords, useSync } from '../sync/provider.js'
-import { workingInHeaders } from '../sync/transport.js'
+import { linkTo, workingInHeaders } from '../sync/transport.js'
 import { shrinkPicture } from './pictures.js'
 
 /** How a picture is made smaller: as a JPEG, or null when it cannot be decoded. */
@@ -326,7 +326,7 @@ export async function openVersion(client: SyncClient, version: RecordState): Pro
   const local = await client.readFile(text(version, 'sha256'))
 
   if (!local) {
-    window.open(versionPath(String(version['id']), 'content'), '_blank', 'noopener')
+    window.open(linkTo(versionPath(String(version['id']), 'content')), '_blank', 'noopener')
 
     return
   }

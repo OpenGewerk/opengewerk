@@ -1,8 +1,11 @@
 import { createHash } from 'node:crypto'
 import {
+  existsSync,
+  mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   statSync,
   utimesSync,
@@ -183,15 +186,13 @@ describe('the sweep of the file store', () => {
     expect(everything()).toEqual([`${sha256.slice(0, 2)}/${sha256.slice(2, 4)}/${sha256}`])
   })
 
-  it('takes out what an unfinished write or sweep left behind once it is old', async () => {
+  it('takes out what an unfinished write left behind once it is old', async () => {
     const sha256 = await oldFile('Daneben')
     const folder = join(root, sha256.slice(0, 2), sha256.slice(2, 4))
     const week = new Date(Date.now() - 7 * day)
 
-    for (const stray of [`${sha256}.1234.part`, `${sha256}.5678.gone`]) {
-      writeFileSync(join(folder, stray), 'halb')
-      utimesSync(join(folder, stray), week, week)
-    }
+    writeFileSync(join(folder, `${sha256}.1234.part`), 'halb')
+    utimesSync(join(folder, `${sha256}.1234.part`), week, week)
     writeFileSync(join(folder, `${sha256}.9999.part`), 'gerade')
 
     await store.sweep(holding(sha256), before())
@@ -201,5 +202,81 @@ describe('the sweep of the file store', () => {
         (name) => `${sha256.slice(0, 2)}/${sha256.slice(2, 4)}/${name}`,
       ),
     )
+  })
+
+  /** What a sweep leaves that is cut off between moving a file aside and the end. */
+  function cutOff(sha256: string): string {
+    const path = join(root, sha256.slice(0, 2), sha256.slice(2, 4), sha256)
+
+    renameSync(path, `${path}.5678.gone`)
+
+    return path
+  }
+
+  it('puts back a file a sweep was cut off over, since a tenant may hold it by now (opengewerk#1388)', async () => {
+    const sha256 = await oldFile('Unterbrochen')
+
+    cutOff(sha256)
+    await expect(store.get(sha256)).rejects.toThrow(StoredFileMissingError)
+
+    expect(await store.sweep(holding(sha256), before())).toBe(0)
+    expect(new TextDecoder().decode(await store.get(sha256))).toBe('Unterbrochen')
+    expect(everything()).toHaveLength(1)
+  })
+
+  it('lets the row of a file it puts back come, and takes the file later where none does', async () => {
+    const sha256 = await oldFile('Niemandes')
+    const path = cutOff(sha256)
+
+    expect(await store.sweep(holding(), before())).toBe(0)
+    expect(statSync(path).mtime.getTime()).toBeGreaterThan(before().getTime())
+
+    // A day and more later.
+    expect(await store.sweep(holding(), new Date(Date.now() + 1000))).toBe(1)
+    expect(everything()).toEqual([])
+  })
+
+  it('puts nothing back that is damaged, so that the bytes can be stored again', async () => {
+    const sha256 = await oldFile('Beschädigt')
+
+    writeFileSync(`${cutOff(sha256)}.5678.gone`, 'halb')
+    await store.sweep(holding(sha256), before())
+    expect(everything()).toEqual([])
+
+    await store.put(new TextEncoder().encode('Beschädigt'))
+    expect(new TextDecoder().decode(await store.get(sha256))).toBe('Beschädigt')
+  })
+
+  it('goes on to its end past one that cannot be read, and says so then', async () => {
+    const [unreadable = '', aside = '', orphan = ''] = (
+      await Promise.all(['Erste', 'Zweite', 'Dritte'].map(oldFile))
+    ).sort()
+    const path = cutOff(unreadable)
+
+    // A folder under that name: reading it fails for everybody, root as well.
+    rmSync(`${path}.5678.gone`)
+    mkdirSync(`${path}.5678.gone`)
+    cutOff(aside)
+
+    await expect(store.sweep(holding(unreadable, aside), before())).rejects.toThrow(/EISDIR/)
+
+    // The one behind it is back, what nobody holds is gone, itself it stays.
+    expect((await store.get(aside)).length).toBeGreaterThan(0)
+    await expect(store.get(orphan)).rejects.toThrow(StoredFileMissingError)
+    expect(existsSync(`${path}.5678.gone`)).toBe(true)
+  })
+
+  it('lets go of what lies aside where the same bytes were stored again', async () => {
+    const sha256 = await oldFile('Neu gekommen')
+
+    const path = cutOff(sha256)
+
+    // Damaged, so that it shows which of the two stays.
+    writeFileSync(`${path}.5678.gone`, 'halb')
+    await store.put(new TextEncoder().encode('Neu gekommen'))
+
+    expect(await store.sweep(holding(sha256), before())).toBe(0)
+    expect(new TextDecoder().decode(await store.get(sha256))).toBe('Neu gekommen')
+    expect(everything()).toHaveLength(1)
   })
 })

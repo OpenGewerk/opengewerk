@@ -417,6 +417,9 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Geändert
 
+- better-auth und sein Passkey-Baustein stehen auf 1.7.32 statt 1.7.29 (#1415). Warum: Es ist die neueste Fassung, und sie
+  verlangt von sich aus ein zod mit der Korrektur zu GHSA-mrhx-c7xc-m3w5. Der eigene Eintrag dafür in
+  `pnpm-workspace.yaml` entfällt damit.
 - Dependabot hebt die Schritte von `github/codeql-action` jetzt zusammen in einem Pull Request an. Warum: `init` und
   `analyze` müssen dieselbe Fassung haben, sonst bricht die Analyse ab. In OpenGewerk/.github hatte Dependabot für jeden
   der beiden Schritte einen eigenen Pull Request geöffnet, und beide blieben rot (OpenGewerk/.github#79,
@@ -527,6 +530,31 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Behoben
 
+- Die Vorschläge zu den Prüfpflichten der Länder sagen genauer, was gemeint ist (#1410). Baden-Württemberg, Bayern,
+  das Saarland und Thüringen schlagen die maschinelle Rauchfreihaltung von Rettungswegen jetzt eigens vor, Bayern dazu
+  die trockenen Steigleitungen, die Sachkundige prüfen, und Hamburg die Sicherheitsbeleuchtung, auch in Schulen. In
+  Schleswig-Holstein nennt der Vorschlag zum Rauchabzug die Rauchfreihaltung mit, wie die Verordnung. An
+  der Anlage steht, welche gemeint ist, etwa bei Lüftungsanlagen und Steigleitungen, und in Sachsen-Anhalt, wann ein
+  natürlicher Rauchabzug einen Prüfsachverständigen braucht. „Maschinelle Rauchabzugsanlagen“ heißt eine Pflicht nur
+  noch, wo die Verordnung allein diese meint; sonst gehören auch natürliche dazu. Berichtigt sind auch Fundstellen: Die
+  Rauchwarnmelder in Hamburg standen bis Ende 2025 in § 45 Abs. 6 HBauO, in Nordrhein-Westfalen bis Ende 2023 in § 47
+  Abs. 3 BauO NRW.
+  Eine Pflicht, die das Büro schon übernommen hat, behält Frist, Prüfer, Hinweis und Fundstelle. In Bayern steht neben
+  einer schon übernommenen Pflicht für nichtselbsttätige Feuerlöschanlagen wieder je ein Vorschlag für nasse und
+  trockene Steigleitungen, weil sie nicht sagt, welche gemeint ist. Ein Dialog, der vor dem Update offen war, übernimmt
+  keine Pflicht, zu der es jetzt einen anderen Hinweis gibt. Warum: Beim Abgleich
+  mit den Verordnungen fielen falsche und zu knappe Angaben auf, und nach ihnen richtet sich, was der Betrieb seinem
+  Kunden zur Prüfung anbietet.
+- Eine Datei, die hochgeladen und nie abgelegt wurde, geht nach 30 Tagen (#1388). Schloss jemand das Formular nach dem
+  Hochladen, brach die Verbindung ab oder lehnte der Server den Datensatz ab, blieb die Datei für immer im Speicher,
+  auch ein Foto mit Personen, und niemand sah sie noch, um sie zu löschen. Gezählt wird ab dem letzten Hochladen.
+  Ebenso geht eine Datei, deren Datensatz es nicht mehr gibt, etwa ein ersetztes Logo, das in keinem Beleg steht. Ein
+  Gerät, das lange offline war, schickt eine Datei nach 20 Tagen von selbst noch einmal, bevor es den Datensatz dazu
+  überträgt. Für alles, was vor dem Update hochgeladen wurde, beginnen die 30 Tage mit dem Update, außer bei Dateien
+  ohne vermerkte Person, etwa einem Dokument, das der Server von sich aus gedruckt hat. Jedes Gerät sollte in den 30
+  Tagen nach dem Update einmal abgleichen, und Tabs, die beim Update offen sind, sollten danach neu geladen werden.
+  Das Änderungsprotokoll nennt jede Datei, die geht. Die Migration 0208 bringt zwei Funktionen und stellt den
+  Zeitpunkt der vorhandenen Uploads auf das Update.
 - Eine Akte bleibt stehen, wenn nach dem eingetragenen letzten Tag noch gearbeitet wurde (#1381). Hatte jemand
   versehentlich einen Tag eingetragen, der Jahre zurückliegt, war die Akte sofort zum Löschen fällig, und mit
   eingeschaltetem automatischen Löschen nahm der nächste Lauf sie mit. Jetzt halten sie Arbeitszeiten und Lohnzeilen aus
@@ -553,6 +581,16 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   löschen.
   Auf der Baustelle versucht es ein Gerät nach zehn Sekunden selbst noch einmal, wenn der Server bei seiner Anmeldung
   belegt war, und ein zweiter Tab holt die Sitzung nicht mehr in den Betrieb zurück, den sie verlassen hat.
+- Das Änderungsprotokoll hält auch dann fest, wann, warum und durch wen ein Arbeitsabschnitt endete, wenn er erst
+  später schließt (#1403): beim Abmelden, beim Abmelden eines Geräts durch die Person oder das Büro, bei einem neuen
+  Passwort, beim Einrichten der App als zweiter Faktor, bei der Anmeldung mit ihrem Code, beim Entfernen der
+  Kontodaten und bei Sitzungen, die abgelaufen oder durch neue Zugangsdaten ungültig sind. Später schließt er, wenn
+  der Server genau dazwischen anhält oder das Protokoll des Betriebs belegt ist. Bisher trug der stündliche Lauf dann
+  seine eigene Zeit ein und niemanden, der es war. Das Abmelden über die eingebaute Route der Anmeldebibliothek
+  (`/api/auth/sign-out`), die unsere Oberfläche nicht benutzt, ist abgeschaltet, weil sie auch dann Erfolg meldete,
+  wenn die Sitzung blieb. Wer sich abmeldet, wartet außerdem höchstens fünf Sekunden auf ein belegtes Protokoll.
+  Erfährt ein Betrieb von einem Passkey erst, wenn er gelöscht ist, haben Beginn und Ende bei ihm jetzt dieselbe Zeit.
+  Bisher lag das Ende vor dem Beginn.
 - Wer unter „Eingangsrechnungen“ mehrere E-Rechnungen auf einmal aufnimmt und dabei den Betrieb wechselt, nimmt die
   übrigen nicht mehr in den neuen Betrieb auf (#1380). Sie lagen dort sonst für dessen Leute sichtbar, und im richtigen
   Betrieb fehlten sie. Eine veröffentlichte Fassung war nicht betroffen.
@@ -569,6 +607,20 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 - Ein halber Tag Urlaub und ein halber Tag Krankheit am selben Tag nehmen im Zeitkonto jetzt den ganzen Tag vom Soll, wenn
   der eine den Vormittag und der andere den Nachmittag betrifft (#348). Bisher zählte nur einer der beiden, und der
   Person fehlte die Hälfte ihres Tagessolls. Betreffen beide dieselbe Hälfte, bleibt die andere wie bisher im Soll.
+- Ein großer DATANORM-Import gelingt auch direkt nach einem anderen (#1372), und ebenso eine Datei nur mit Preisen
+  gleich nach dem ersten großen Katalog. Die Vorschau stand bei der letzten Messung mit 20.000 Artikeln nach
+  3,5 Sekunden und mit 100.000 nach 8,4 Sekunden da. Warum: Die Datenbank hatte die gerade geschriebenen Zeilen noch
+  nicht gezählt und ging für jeden Artikel alle Metalle von vorn durch, sodass die Vorschau schon bei 20.000 Artikeln
+  nach zwei Minuten mit „Die Dateien ließen sich nicht lesen.“ endete.
+- Ändert jemand die Nummer oder den Hauptlieferanten eines Artikels, während ein Import ihn gerade übernimmt, bricht der
+  Import mit einem Satz dazu ab und übernimmt nichts (#1372). Warum: Er hätte einen Preis sonst an einen Artikel
+  schreiben können, der diese Nummer nicht mehr hat.
+- Wer einen Artikel, einen Lieferanten oder den Lieferanten eines Artikels löscht, während ein Import an diesen Artikel
+  schreibt, wartet auf den Import (#1372). Warum: Beide konnten aufeinander warten, und dann brach der ganze Import ab.
+- Berichte gehören zum Mandanten der Seite, von der sie geöffnet werden (#1350). Wechselte jemand in einem anderen Tab
+  den Mandanten und drückte danach auf der noch offenen Seite auf „Als PDF“, kam ohne Hinweis der Bericht aus dem
+  anderen. Der Browser lädt einen Link selbst, und dabei fehlte, für welchen Mandanten die Seite steht. Jetzt steht er
+  in der Adresse, bei allen Berichten, Dateien und Anhängen, und der Server weist einen Link ab, der nicht passt.
 - Formulare in den Einstellungen gehen nach dem Speichern erst wieder auf, wenn der neue Stand da ist (#1365). Riss die
   Verbindung in dem Moment ab, stand dort der alte Stand, und ein zweiter Klick konnte ihn zurückschreiben oder dasselbe
   noch einmal eintragen. Lässt sich der neue Stand nicht laden, sagt es die Seite und bietet „Noch einmal laden“ an. Was
@@ -864,6 +916,14 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   Anliegen und Kontaktdaten ohne Frist im Änderungsprotokoll, denn geschwärzt wurde nur ein Lead, den das Löschkonzept
   gelöscht hat. Das Büro darf Leads löschen, schwärzen darf nur, wer den Betrieb führt; deshalb geschieht es nicht von
   selbst. Auch früher von Hand gelöschte Leads stehen dort.
+- Offene Links zu einem neuen Passwort speichert OpenGewerk jetzt so wie Einladungen und die Links zum Kalender
+  (#1415). Links, die beim Update offen sind, gelten bis zum Ende ihrer Stunde weiter. Bekommt das Konto eine
+  neue Adresse, gelten offene Links nicht mehr, auch keiner, der gerade erst unterwegs ist. Warum: Alle Links, die per Mail kommen, sollen gleich
+  behandelt werden, und keiner soll über eine Adresse weiterhelfen, die nicht mehr zum Konto gehört.
+- Ein neuer Name lässt die E-Mail-Adresse des Kontos jetzt in Ruhe (#1447). Warum: Wer den Namen änderte, während eine
+  neue Adresse bestätigt wurde, setzte damit die alte wieder ein, obwohl das Protokoll die neue nannte. Name und Eintrag
+  ins Protokoll kommen außerdem zusammen oder gar nicht. Ist das Protokoll länger belegt, sagt es die Seite nach wenigen
+  Sekunden.
 - Ein Passkey, der genau in dem Moment angelegt wird, in dem jemand den zweiten Faktor des Kontos zurücksetzt oder das
   Passwort ersetzt, bleibt nicht mehr stehen (#1399, GHSA-3q6p-mr5w-c76h). Die Anfrage kam noch mit der alten
   Anmeldung durch, gespeichert wurde der Passkey erst danach, und er meldete weiter an. Jetzt wird nach dem Speichern

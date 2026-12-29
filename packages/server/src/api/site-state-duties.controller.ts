@@ -320,7 +320,13 @@ export class SiteStateDutiesController {
           throw new UnprocessableEntityException(judged.problem)
         }
 
-        if (shown.some((field) => sent[field] !== judged.duty[field])) {
+        // The note too: it says which installations are meant, and the package
+        // may say so more closely without the law having another version. One
+        // that names none showed none, as every dialog from before this did.
+        if (
+          shown.some((field) => sent[field] !== judged.duty[field]) ||
+          (sent['systemNote'] ?? null) !== judged.duty.systemNote
+        ) {
           throw new ConflictException(changedSince)
         }
 

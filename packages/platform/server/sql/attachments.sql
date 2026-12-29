@@ -84,8 +84,9 @@ $$;--> statement-breakpoint
 
 -- A file of a tenant goes only with a version of a document that goes for
 -- good (#658), taken by `version_takes_its_files` and named by it while it
--- does; whether anything else still names it, the keys onto `files` decide,
--- also in areas the person who asks does not see. The application role has
+-- does, or because nothing names it at all (`take_unfiled_files`,
+-- opengewerk#1388); whether anything still names it, the keys onto `files`
+-- decide, also in areas the person who asks does not see. The application role has
 -- no DELETE here, and the owner of the table is held to the same: a setting
 -- that names the document is not enough, the file has to be the one the
 -- version is taking.
@@ -264,6 +265,107 @@ BEGIN
 	RETURN cardinality(named) - left_over;
 END;
 $$;--> statement-breakpoint
+-- The files of the tenant stored before a time that no key names
+-- (opengewerk#1388), by hash and in its order, those after the one given: what
+-- the run that takes them looks through, part by part. Which columns name a file the keys onto `files` say
+-- themselves, so a table that comes later is asked without a word here. A key
+-- that goes with its file, who stored it, holds none.
+--
+-- It runs as whoever asks and only finds: a row the policies hide is missed,
+-- and its file is found here though something names it. Taking it is refused
+-- by the key then.
+CREATE FUNCTION "unfiled_files"(p_stored_before timestamp with time zone, p_after text, p_most integer) RETURNS SETOF text
+	LANGUAGE plpgsql
+	STABLE
+	SET search_path = pg_catalog, public, pg_temp
+AS $$
+DECLARE
+	unnamed text;
+BEGIN
+	SELECT string_agg(
+	         format(' AND NOT EXISTS (SELECT 1 FROM %I.%I AS n WHERE %s)', keys.schema_name, keys.table_name, keys.pairs),
+	         '' ORDER BY keys.name)
+	  INTO unnamed
+	  FROM (
+		SELECT k.conname AS name, s.nspname AS schema_name, t.relname AS table_name,
+		       (SELECT string_agg(format('n.%I = f.%I', own.attname, file.attname), ' AND ' ORDER BY pair.place)
+		          FROM unnest(k.conkey, k.confkey) WITH ORDINALITY AS pair(own, file, place)
+		          JOIN pg_attribute own ON own.attrelid = k.conrelid AND own.attnum = pair.own
+		          JOIN pg_attribute file ON file.attrelid = k.confrelid AND file.attnum = pair.file) AS pairs
+		  FROM pg_constraint k
+		  JOIN pg_class t ON t.oid = k.conrelid
+		  JOIN pg_namespace s ON s.oid = t.relnamespace
+		 WHERE k.contype = 'f' AND k.confrelid = 'public.files'::regclass AND k.confdeltype <> 'c'
+	  ) AS keys;
+
+	RETURN QUERY EXECUTE
+		'SELECT f.sha256 FROM public.files AS f WHERE f.created_at < $1 AND f.sha256 > $2'
+		|| coalesce(unnamed, '') || ' ORDER BY f.sha256 LIMIT $3'
+		USING p_stored_before, p_after, p_most;
+END;
+$$;--> statement-breakpoint
+
+-- Takes the given files of the tenant out of `files`, those of them that were
+-- stored and never filed, or that nothing names any more (opengewerk#1388):
+-- nobody has stored one for thirty days, no value names it and no key. Says
+-- how many went. The bytes the sweep of the store takes after that.
+--
+-- Thirty days, because a device stores a file first and names it later: after
+-- holidays without a network. When it
+-- was stored last counts, whoever did it. Somebody who stores the same bytes
+-- again has them for as long as the first. A file nobody was written down for,
+-- one sent from outside, counts from its row.
+--
+-- It decides everything itself, whatever it is given, under the lock a file is
+-- stored and named under (`file_naming_lock`): so nobody names one while it
+-- goes, and one that was just stored again stays. SECURITY DEFINER because the
+-- application role may not delete in `files`, and only for the tenant of the
+-- transaction, which the lock asks. The log of `files` writes what went.
+CREATE FUNCTION "take_unfiled_files"(p_tenant uuid, p_hashes text[]) RETURNS integer
+	LANGUAGE plpgsql
+	SECURITY DEFINER
+	SET search_path = pg_catalog, public, pg_temp
+AS $$
+DECLARE
+	stored_before timestamp with time zone := now() - interval '30 days';
+	hash text;
+	taken integer := 0;
+BEGIN
+	PERFORM public.file_naming_lock(p_tenant);
+
+	FOR hash IN
+		SELECT f.sha256
+		  FROM public.files f
+		 WHERE f.tenant_id = p_tenant
+		   AND f.sha256 = ANY (p_hashes)
+		   AND f.created_at < stored_before
+		   AND NOT EXISTS (
+				SELECT 1 FROM public.file_uploads u
+				 WHERE u.tenant_id = f.tenant_id AND u.sha256 = f.sha256 AND u.updated_at >= stored_before)
+		 ORDER BY f.sha256
+	LOOP
+		CONTINUE WHEN public.file_named_by_a_value(p_tenant, hash);
+
+		PERFORM set_config('app.taking_file', p_tenant::text || '/' || hash, true);
+
+		BEGIN
+			DELETE FROM public.files WHERE tenant_id = p_tenant AND sha256 = hash;
+			taken := taken + 1;
+		EXCEPTION WHEN foreign_key_violation OR restrict_violation THEN
+			-- A record names the file, and it stays.
+			NULL;
+		END;
+	END LOOP;
+
+	PERFORM set_config('app.taking_file', '', true);
+
+	RETURN taken;
+END;
+$$;--> statement-breakpoint
 REVOKE EXECUTE ON FUNCTION "file_named_by_a_value"(uuid, text) FROM PUBLIC;--> statement-breakpoint
 REVOKE EXECUTE ON FUNCTION "file_naming_lock"(uuid) FROM PUBLIC;--> statement-breakpoint
-GRANT EXECUTE ON FUNCTION "file_naming_lock"(uuid) TO "opengewerk_app";
+GRANT EXECUTE ON FUNCTION "file_naming_lock"(uuid) TO "opengewerk_app";--> statement-breakpoint
+REVOKE EXECUTE ON FUNCTION "unfiled_files"(timestamp with time zone, text, integer) FROM PUBLIC;--> statement-breakpoint
+GRANT EXECUTE ON FUNCTION "unfiled_files"(timestamp with time zone, text, integer) TO "opengewerk_app";--> statement-breakpoint
+REVOKE EXECUTE ON FUNCTION "take_unfiled_files"(uuid, text[]) FROM PUBLIC;--> statement-breakpoint
+GRANT EXECUTE ON FUNCTION "take_unfiled_files"(uuid, text[]) TO "opengewerk_app";
