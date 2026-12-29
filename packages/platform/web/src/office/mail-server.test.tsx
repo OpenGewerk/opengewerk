@@ -300,6 +300,35 @@ describe('the mail server of a tenant, for whoever may see it', () => {
     expect(screen.queryByDisplayValue('2525')).toBeNull()
   })
 
+  it('takes the own server for no other one after an answer got lost (opengewerk#1460)', async () => {
+    serverSays('GET', '/settings/mail/server', { server: kept })
+    serverSays('PUT', '/settings/mail/server', null, 502)
+    render(inQueries(<MailServerSection mayWrite words={words} />))
+
+    const user = userEvent.setup()
+    const host = within(await theForm()).getByLabelText('Server')
+
+    await user.clear(host)
+    await user.type(host, 'smtp.neu.example')
+    await user.type(within(document.body).getByLabelText(/^Passwort/), 'geheim')
+    await user.click(screen.getByRole('button', { name: 'Speichern' }))
+    await screen.findByRole('alert')
+
+    // Stored all the same.
+    const read = calls.filter((call) => call.method === 'GET').length
+
+    serverSays('GET', '/settings/mail/server', { server: { ...kept, host: 'smtp.neu.example' } })
+    act(() => {
+      window.dispatchEvent(new Event('visibilitychange'))
+    })
+    await waitFor(() => {
+      expect(calls.filter((call) => call.method === 'GET').length).toBeGreaterThan(read)
+    })
+    await act(() => Promise.resolve())
+    expect(screen.getByDisplayValue('smtp.neu.example')).toBeTruthy()
+    expect(screen.queryByText(/inzwischen geändert/)).toBeNull()
+  })
+
   it('does not leave the word of a check beside a server somebody else has set since', async () => {
     serverSays('GET', '/settings/mail/server', { server: kept })
     serverSays('POST', '/settings/mail/server/check', {

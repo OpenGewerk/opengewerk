@@ -61,7 +61,11 @@ export function SetMeanwhile({
     setBefore(now)
   }
 
-  return untouched || before === now ? null : (
+  // Theirs is not told from one's own that was stored and whose answer got lost:
+  // the password alone is no other server, as nobody ever reads it back.
+  const same = JSON.stringify({ ...typed, password: '' }) === now
+
+  return same || before === now ? null : (
     <div role="status">
       <SettingsText muted>
         Jemand anderes hat den Mailserver inzwischen geändert. Hier stehen noch die eigenen Angaben,
