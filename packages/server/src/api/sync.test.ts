@@ -448,6 +448,8 @@ describe('the tables', () => {
       name === 'cash_entries' ||
       // The e-invoices that came in (#337), taken in and read at the desk.
       name === 'received_invoices' ||
+      // The proof that a supplier is being deleted (#1443), empty again once it is.
+      name === 'supplier_deletions' ||
       // The invoices of suppliers and what was paid on them (#338), kept at the desk.
       name === 'incoming_invoices' ||
       name === 'incoming_invoice_positions' ||
