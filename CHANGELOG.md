@@ -532,10 +532,10 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 ### Behoben
 
 - Ein Lieferant mit einem großen Katalog lässt sich wieder löschen (#1443): 100.000 importierte Artikel mit ihren Preisen
-  gehen in 25 Sekunden mit, vorher brauchten 20.000 schon 72, und so lange konnte im Betrieb niemand sonst speichern. Das
-  Änderungsprotokoll hält das Löschen als einen Eintrag fest und nennt die Zahl der Artikel, der Preise und der Artikel
-  mit neuem Hauptlieferanten; von Hand Eingetragenes steht weiter einzeln darin. Warum: Es bekam für jeden importierten
-  Artikel vier Einträge, obwohl der Import selbst als einer darin steht.
+  gehen in knapp 20 Sekunden mit, vorher brauchten 20.000 schon 72. Der Rest des Betriebs speichert währenddessen weiter, bisher
+  wartete er so lange. Das Änderungsprotokoll hält das Löschen als einen Eintrag fest und nennt die Zahl der Artikel, der
+  Preise und der Artikel mit neuem Hauptlieferanten; von Hand Eingetragenes steht weiter einzeln darin. Warum: Es bekam für
+  jeden importierten Artikel vier Einträge, obwohl der Import selbst als einer darin steht.
 - Löscht jemand einen Lieferanten, während ein DATANORM-Import für ihn läuft, bricht die Übernahme ab und sagt es (#1443).
   Ebenso bekommt ein Artikel keinen Lieferanten mehr, den jemand im selben Moment löscht. Warum: Die Artikel blieben an
   einem Lieferanten hängen, den es nicht mehr gab.

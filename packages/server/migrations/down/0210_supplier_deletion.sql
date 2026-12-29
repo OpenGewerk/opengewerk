@@ -84,9 +84,16 @@ BEGIN
 	RETURN NULL;
 END;
 $$;--> statement-breakpoint
+DROP TRIGGER "begins_supplier_deletion" ON "suppliers";--> statement-breakpoint
+DROP TRIGGER "imported_material_goes" ON "suppliers";--> statement-breakpoint
+DROP TRIGGER "supplier_deletion_ends" ON "suppliers";--> statement-breakpoint
+DROP FUNCTION "supplier_deletion_begins"();--> statement-breakpoint
+DROP FUNCTION "imported_material_goes"();--> statement-breakpoint
+DROP FUNCTION "supplier_deletion_ends"();--> statement-breakpoint
 DROP TRIGGER "supplier_material_counted" ON "suppliers";--> statement-breakpoint
 DROP FUNCTION "supplier_material_counted"();--> statement-breakpoint
 DROP FUNCTION "supplier_deletion_writing"();--> statement-breakpoint
+DROP TABLE "supplier_deletions";--> statement-breakpoint
 ALTER TABLE "suppliers" DROP COLUMN "passed_on_articles";--> statement-breakpoint
 ALTER TABLE "suppliers" DROP COLUMN "removed_prices";--> statement-breakpoint
 ALTER TABLE "suppliers" DROP COLUMN "removed_articles";
