@@ -32,6 +32,14 @@ export interface StoredFile extends TenantOwned {
  */
 export const fileNotChecked = 'file_not_checked'
 
+/**
+ * The code of a 422 that says the bytes of an upload do not make up the
+ * SHA-256 it is named by. The device looks at its own: whole there, they were
+ * damaged on their way and go once more; damaged there, sending them again
+ * changes nothing (opengewerk#1435).
+ */
+export const fileDamaged = 'file_damaged'
+
 /** What a SHA-256 in hex looks like, and the only shape the store accepts. */
 export const sha256Pattern = /^[0-9a-f]{64}$/
 

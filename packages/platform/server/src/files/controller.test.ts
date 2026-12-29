@@ -11,6 +11,7 @@ import { type DynamicModule, type INestApplication, Module } from '@nestjs/commo
 import { APP_FILTER, APP_GUARD } from '@nestjs/core'
 import { Test } from '@nestjs/testing'
 import {
+  fileDamaged,
   fileNotChecked,
   largestFileBytes,
   type MemberIdentity,
@@ -18,7 +19,7 @@ import {
 } from '@opengewerk/platform-domain'
 import type { Pool } from 'pg'
 import request from 'supertest'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import { AUTHORIZATION, AuthorizationGuard } from '../api/authorization.js'
 import { databaseErrors } from '../api/database-errors.js'
@@ -306,6 +307,8 @@ describe('the bytes of a file', () => {
       .expect(422)
 
     expect((answer.body as { message: string }).message).toMatch(/Prüfsumme/)
+    // By which the device knows it from a file refused for good (opengewerk#1435).
+    expect(answer.body).toMatchObject({ statusCode: 422, code: fileDamaged })
   })
 
   it('are refused when they wait for another account than the one signed in, and nothing is kept', async () => {
@@ -1301,15 +1304,21 @@ describe('a large body being read', () => {
   }
 
   /**
-   * The status of uploading these bytes, tried until it is `wanted` or a
-   * second has passed. A refusal while the bytes are still going up may come
-   * as a cut connection instead of its answer; that is a try that did not get
-   * through as well.
+   * The status of uploading these bytes, tried until it is `wanted`, it is
+   * `over`, or long enough for the slowest machine has passed. A refusal while
+   * the bytes are still going up may come as a cut connection instead of its
+   * answer; that is a try that did not get through as well.
    */
-  async function until(wanted: number, bytes: Buffer, person: Person): Promise<number> {
+  async function until(
+    wanted: number,
+    bytes: Buffer,
+    person: Person,
+    over: () => boolean = () => false,
+  ): Promise<number> {
+    const last = performance.now() + 15_000
     let status = 0
 
-    for (let attempt = 0; attempt < 50 && status !== wanted; attempt += 1) {
+    while (status !== wanted && !over() && performance.now() < last) {
       await new Promise((resolve) => setTimeout(resolve, 20))
       status = await request(app.getHttpServer())
         .put(`/files/${hashOf(bytes)}`)
@@ -1323,6 +1332,86 @@ describe('a large body being read', () => {
     }
 
     return status
+  }
+
+  /** A body on its way that is slow in some way, until it is stopped. */
+  interface SlowBody {
+    /** Whether its connection is closed, which before `stop` only the server does. */
+    readonly over: () => boolean
+    readonly stop: () => Promise<void> | void
+  }
+
+  /**
+   * Has the server read mia's slow body with these limits, sees nina kept out
+   * by it, and then sees her let in again, which only the cut can bring about.
+   *
+   * On a busy machine the time of the body may be over before nina's first try
+   * comes through, and nothing was seen (opengewerk#1437). Then once more
+   * with more time: `times` as much.
+   */
+  async function seesItCutOff(
+    limitsFor: (times: number) => Partial<typeof bodyReads.limits>,
+    small: Buffer,
+    begin: () => SlowBody,
+  ): Promise<void> {
+    for (const times of [1, 4, 16]) {
+      let seen = false
+
+      await within(limitsFor(times), async () => {
+        const slow = begin()
+
+        try {
+          seen = (await until(429, small, 'nina', slow.over)) === 429
+
+          if (seen) {
+            expect(await until(200, small, 'nina')).toBe(200)
+            // Its place is free, and its connection does not stay open either.
+            await vi.waitFor(
+              () => {
+                expect(slow.over()).toBe(true)
+              },
+              { timeout: 5_000 },
+            )
+          }
+        } finally {
+          await slow.stop()
+        }
+      })
+
+      if (seen) {
+        return
+      }
+    }
+
+    throw new Error('The slow body never kept anybody out.')
+  }
+
+  /** `held`, with a byte of its body every so often, if it says so. */
+  function slowly(length: number, firstBytes: number, everyMs?: number): SlowBody {
+    const { sent } = held('mia', length)
+    let over = false
+
+    sent.on('socket', (socket) => {
+      socket.on('close', () => {
+        over = true
+      })
+    })
+    sent.write(Buffer.alloc(firstBytes, 0x43))
+
+    const drip =
+      everyMs === undefined
+        ? undefined
+        : setInterval(() => {
+            sent.write(Buffer.alloc(1, 0x43))
+          }, everyMs)
+
+    return {
+      over: () => over,
+      stop: () => {
+        clearInterval(drip)
+        sent.destroy()
+      },
+    }
   }
 
   /** Runs `work` with these limits of `bodyReads`, and sets them back after. */
@@ -1400,22 +1489,12 @@ describe('a large body being read', () => {
 
     // With a whole time this long and a thousand bytes sent the pace asks
     // nothing for minutes: only the silence cuts it off.
-    await within({ tenantBytes: 1_000_000, quietMs: 300, wholeMs: 1_000_000_000 }, async () => {
-      const stalled = held('mia', 900_000)
-
-      stalled.sent.write(Buffer.alloc(1000, 0x43))
-
-      try {
-        // While it is held, nina is kept out; cut off after 300 ms without a
-        // byte, it gives its room back by itself.
-        expect(await until(429, small, 'nina')).toBe(429)
-        expect(await stalled.answered).toBeDefined()
-        expect(await until(200, small, 'nina')).toBe(200)
-      } finally {
-        stalled.sent.destroy()
-      }
-    })
-  })
+    await seesItCutOff(
+      (times) => ({ tenantBytes: 1_000_000, quietMs: 300 * times, wholeMs: 1_000_000_000 }),
+      small,
+      () => slowly(900_000, 1000),
+    )
+  }, 60_000)
 
   /**
    * Silence was measured on the socket: a chunked body whose extension never
@@ -1425,13 +1504,19 @@ describe('a large body being read', () => {
   it('is cut off when only the framing of a chunked body keeps coming', async () => {
     const small = Buffer.alloc(200_000, 0x4c)
     // A chunked body counts with the most a file may be.
-    const limits = { tenantBytes: largestFileBytes + 100_000, quietMs: 300, wholeMs: 1_000_000_000 }
+    const limitsFor = (times: number) => ({
+      tenantBytes: largestFileBytes + 100_000,
+      quietMs: 300 * times,
+      wholeMs: 1_000_000_000,
+    })
 
-    await within(limits, async () => {
+    await seesItCutOff(limitsFor, small, () => {
       const { port } = app.getHttpServer().address() as AddressInfo
       const socket = connect(port, '127.0.0.1')
+      let over = false
       const ended = new Promise<void>((resolve) => {
         socket.on('close', () => {
+          over = true
           resolve()
         })
         socket.on('error', () => undefined)
@@ -1450,36 +1535,27 @@ describe('a large body being read', () => {
         socket.write('a')
       }, 100)
 
-      try {
-        expect(await until(429, small, 'nina')).toBe(429)
-        expect(await until(200, small, 'nina')).toBe(200)
-      } finally {
-        clearInterval(framing)
-        socket.destroy()
-        await ended
+      return {
+        over: () => over,
+        stop: () => {
+          clearInterval(framing)
+          socket.destroy()
+
+          return ended
+        },
       }
     })
-  })
+  }, 60_000)
 
   it('is cut off when it keeps coming but takes longer than it is given', async () => {
     const small = Buffer.alloc(200_000, 0x48)
 
-    await within({ tenantBytes: 1_000_000, quietMs: 60_000, wholeMs: 600 }, async () => {
-      const slow = held('mia', 900_000)
-      const drip = setInterval(() => {
-        slow.sent.write(Buffer.alloc(1, 0x43))
-      }, 100)
-
-      try {
-        expect(await until(429, small, 'nina')).toBe(429)
-        expect(await slow.answered).toBeDefined()
-        expect(await until(200, small, 'nina')).toBe(200)
-      } finally {
-        clearInterval(drip)
-        slow.sent.destroy()
-      }
-    })
-  })
+    await seesItCutOff(
+      (times) => ({ tenantBytes: 1_000_000, quietMs: 60_000, wholeMs: 600 * times }),
+      small,
+      () => slowly(900_000, 1, 100),
+    )
+  }, 60_000)
 
   /**
    * A byte every half minute kept a place for four minutes, and two accounts
@@ -1488,23 +1564,14 @@ describe('a large body being read', () => {
   it('is cut off once it falls behind the pace at which what it announced comes in time', async () => {
     const small = Buffer.alloc(200_000, 0x4a)
 
-    await within({ tenantBytes: 1_000_000, quietMs: 300, wholeMs: 3_000 }, async () => {
-      const drip = held('mia', 900_000)
-      const bytes = setInterval(() => {
-        drip.sent.write(Buffer.alloc(1, 0x43))
-      }, 100)
-
-      try {
-        expect(await until(429, small, 'nina')).toBe(429)
-        // Never 300 ms without a byte, and far from three seconds: only the
-        // pace cuts it off.
-        expect(await until(200, small, 'nina')).toBe(200)
-      } finally {
-        clearInterval(bytes)
-        drip.sent.destroy()
-      }
-    })
-  })
+    // Never so long without a byte, and the whole time is longer than nina
+    // tries: only the pace cuts it off.
+    await seesItCutOff(
+      (times) => ({ tenantBytes: 1_000_000, quietMs: 300 * times, wholeMs: 60_000 }),
+      small,
+      () => slowly(900_000, 1, 100),
+    )
+  }, 60_000)
 
   it('makes an account wait whose sender broke off, and not its colleagues', async () => {
     const small = Buffer.alloc(200_000, 0x4b)
@@ -1514,10 +1581,11 @@ describe('a large body being read', () => {
       expect(await until(200, small, 'nina')).toBe(200)
     })
 
-    await within({ waitAfterCutMs: 60_000 }, async () => {
+    await within({ tenantBytes: 1_000_000, waitAfterCutMs: 60_000 }, async () => {
       const first = held('mia', 900_000)
 
-      await new Promise((resolve) => setTimeout(resolve, 100))
+      // Being read, before its sender breaks off.
+      expect(await until(429, small, 'nina')).toBe(429)
       first.sent.destroy()
       await first.answered
 

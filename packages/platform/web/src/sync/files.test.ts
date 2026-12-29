@@ -3,6 +3,7 @@ import 'fake-indexeddb/auto'
 import { createHash } from 'node:crypto'
 
 import {
+  fileDamaged,
   fileNotChecked,
   fileSentAgainAfterDays,
   syncRules,
@@ -28,9 +29,13 @@ const rules = syncRules(probePolicies)
 let server: TestServer
 let counter = 0
 
-async function start() {
+async function start(name = `files${String((counter += 1))}`) {
+  return await startWith(await openLocalStore(name))
+}
+
+async function startWith(store: LocalStore) {
   return await SyncClient.start({
-    store: await openLocalStore(`files${String((counter += 1))}`),
+    store,
     transport: server,
     writer: server,
     rules,
@@ -2135,6 +2140,297 @@ describe('a file made on the device', () => {
     await client.synchronise()
     expect(tried).toEqual([second, third, first])
     expect([...server.uploaded.keys()]).toEqual([third])
+  })
+
+  describe('that comes in damaged at the server (opengewerk#1435)', () => {
+    const damaged = () =>
+      Promise.reject(
+        new RequestRefused(422, 'Der Inhalt passt nicht zu seiner Prüfsumme.', {
+          statusCode: 422,
+          code: fileDamaged,
+        }),
+      )
+
+    /** What the server got of the changes, by their kind of record. */
+    const sent = () => server.operations().map((operation) => operation.entity)
+
+    /** The uploads the server was asked for; as long as `fails` says so, a photo comes in damaged. */
+    function triedWhile(fails: () => boolean): string[] {
+      const upload = server.upload.bind(server)
+      const tried: string[] = []
+
+      server.upload = (...args: Parameters<typeof upload>) => {
+        if (server.offline) {
+          return upload(...args)
+        }
+
+        tried.push(args[0])
+
+        return args[0] === hashOf(photo) && fails() ? damaged() : upload(...args)
+      }
+
+      return tried
+    }
+
+    /** Does this without a connection, so that every exchange after it is one the test asks for. */
+    async function withoutConnection(
+      client: SyncClient,
+      work: () => Promise<unknown>,
+    ): Promise<void> {
+      server.offline = true
+      await work()
+      // The exchange the work asked for has ended before the connection is back.
+      await client.synchronise()
+      server.offline = false
+    }
+
+    it('goes once more with the next exchange, ahead of what names it, and the others go meanwhile', async () => {
+      let fails = true
+      const tried = triedWhile(() => fails)
+      const client = await start()
+      const sha256 = hashOf(photo)
+      const other = new TextEncoder().encode('Plan').buffer as ArrayBuffer
+
+      await withoutConnection(client, async () => {
+        const { sizeBytes } = await client.keepFile(photo, 'image/jpeg')
+
+        await client.keepFile(other, 'text/plain')
+        await attach(client, sha256, sizeBytes)
+      })
+      await client.synchronise()
+
+      expect(tried.toSorted()).toEqual([sha256, hashOf(other)].toSorted())
+      expect([...server.uploaded.keys()]).toEqual([hashOf(other)])
+      expect(sent()).toEqual(['notes'])
+
+      fails = false
+      await client.synchronise()
+
+      expect(tried).toHaveLength(3)
+      expect(server.uploaded.has(sha256)).toBe(true)
+      expect(sent()).toEqual(['notes', 'parcels'])
+    })
+
+    it('is given up after the third time, so that nothing waits behind it for ever', async () => {
+      const tried = triedWhile(() => true)
+      const client = await start()
+
+      await withoutConnection(client, async () => {
+        const { sha256, sizeBytes } = await client.keepFile(photo, 'image/jpeg')
+
+        await attach(client, sha256, sizeBytes)
+      })
+
+      await client.synchronise()
+      await client.synchronise()
+      expect(tried).toHaveLength(2)
+      expect(sent()).toEqual(['notes'])
+
+      await client.synchronise()
+      expect(tried).toHaveLength(3)
+      expect(sent()).toEqual(['notes', 'parcels'])
+
+      await client.synchronise()
+      expect(tried).toHaveLength(3)
+    })
+
+    it('is not refused a second time once it was given up, whoever has it waiting by then', async () => {
+      triedWhile(() => true)
+
+      const store = await openLocalStore(`files${String((counter += 1))}`)
+      const refused = vi.spyOn(store, 'fileRefused')
+      const client = await startWith(store)
+
+      await withoutConnection(client, () => client.keepFile(photo, 'image/jpeg'))
+      await client.synchronise()
+      await client.synchronise()
+      expect(await store.waitingFiles()).toHaveLength(1)
+      await client.synchronise()
+
+      expect(await store.waitingFiles()).toEqual([])
+      expect(refused).not.toHaveBeenCalled()
+    })
+
+    it('is given up after the third time as well when the page is loaded anew each time', async () => {
+      const name = `files${String((counter += 1))}`
+      const tried = triedWhile(() => true)
+      const first = await start(name)
+
+      await withoutConnection(first, async () => {
+        const { sha256, sizeBytes } = await first.keepFile(photo, 'image/jpeg')
+
+        await attach(first, sha256, sizeBytes)
+      })
+
+      for (const times of [1, 2]) {
+        const client = await start(name)
+
+        await client.synchronise()
+        expect(tried).toHaveLength(times)
+        expect(sent()).toEqual(['notes'])
+      }
+
+      const last = await start(name)
+
+      await last.synchronise()
+      await last.synchronise()
+      expect(tried).toHaveLength(3)
+      expect(sent()).toEqual(['notes', 'parcels'])
+    })
+
+    it('counts for each person apart, and anew once somebody picks it anew', async () => {
+      const name = `files${String((counter += 1))}`
+      const sha256 = hashOf(photo)
+      const file = { sha256, bytes: photo, mediaType: 'image/jpeg' }
+      const clock = vi.spyOn(Date, 'now')
+      const since = async (store: LocalStore) => (await store.waitingFiles())[0]?.since ?? 0
+
+      try {
+        clock.mockReturnValue(1_000)
+        let store = await openLocalStore(name, 'mia')
+
+        await store.keepFile(file, true)
+        expect(await store.fileCameInDamaged(sha256, 1_000, 4)).toBe(1)
+        expect(await store.fileCameInDamaged(sha256, 1_000, 4)).toBe(2)
+        store.close()
+
+        // Nina has the same file, since the same moment, and begins at one.
+        store = await openLocalStore(name, 'nina')
+        await store.keepFile(file, true)
+        expect(await store.fileCameInDamaged(sha256, await since(store), 4)).toBe(1)
+        await store.fileSent(sha256)
+        store.close()
+
+        // Done for her, and mia's count is still there.
+        store = await openLocalStore(name, 'mia')
+        expect(await store.fileCameInDamaged(sha256, await since(store), 4)).toBe(3)
+
+        // Picked anew within the same millisecond, and twice after the clock
+        // was set back: no answer for a time before is ever taken for this one.
+        for (const back of [0, 1, 1]) {
+          const before = await since(store)
+
+          clock.mockReturnValue(before - back)
+          await store.keepFile(file, true)
+          expect(await since(store)).toBeGreaterThan(before)
+          expect(await store.fileCameInDamaged(sha256, before, 4)).toBe(0)
+          await store.fileRefused(sha256, before)
+          expect(await store.fileCameInDamaged(sha256, await since(store), 4)).toBe(1)
+        }
+
+        // Picked anew: an answer for the time before counts no longer.
+        clock.mockReturnValue(3_000)
+        await store.keepFile(file, true)
+        expect(await store.fileCameInDamaged(sha256, 1_000, 4)).toBe(0)
+        expect(await store.fileCameInDamaged(sha256, await since(store), 4)).toBe(1)
+        store.close()
+      } finally {
+        clock.mockRestore()
+      }
+    })
+
+    it('leaves the list with the count that was its last, for that person alone', async () => {
+      const name = `files${String((counter += 1))}`
+      const sha256 = hashOf(photo)
+      const file = { sha256, bytes: photo, mediaType: 'image/jpeg' }
+      const since = async (store: LocalStore) => (await store.waitingFiles())[0]?.since ?? 0
+      let store = await openLocalStore(name, 'nina')
+
+      await store.keepFile(file, true)
+      store.close()
+      store = await openLocalStore(name, 'mia')
+      await store.keepFile(file, true)
+
+      const listed = await since(store)
+
+      expect(await store.fileCameInDamaged(sha256, listed, 2)).toBe(1)
+      expect(await store.waitingFiles()).toHaveLength(1)
+      expect(await store.fileCameInDamaged(sha256, listed, 2)).toBe(2)
+
+      // Nothing after it is needed, which a page that is closed now would not do.
+      expect(await store.waitingFiles()).toEqual([])
+      expect(await store.sendAgain([sha256], Date.now() + 1_000)).toBe(0)
+      store.close()
+
+      store = await openLocalStore(name, 'nina')
+      expect(await store.waitingFiles()).toHaveLength(1)
+      store.close()
+    })
+
+    it('keeps its count as well when taking it off the list fails', async () => {
+      const sha256 = hashOf(photo)
+      const store = await openLocalStore(`files${String((counter += 1))}`, 'mia')
+
+      await store.keepFile({ sha256, bytes: photo, mediaType: 'image/jpeg' }, true)
+
+      const listed = (await store.waitingFiles())[0]?.since ?? 0
+
+      expect(await store.fileCameInDamaged(sha256, listed, 2)).toBe(1)
+
+      // As when the page is closed right then: written, and never committed.
+      const remove = vi.spyOn(IDBObjectStore.prototype, 'delete').mockImplementation(function (
+        this: IDBObjectStore,
+      ) {
+        this.transaction.abort()
+
+        throw new Error('The page is closed.')
+      })
+
+      try {
+        await expect(store.fileCameInDamaged(sha256, listed, 2)).rejects.toThrow()
+        expect(remove).toHaveBeenCalled()
+      } finally {
+        remove.mockRestore()
+      }
+
+      expect(await store.waitingFiles()).toHaveLength(1)
+      // Counted once and not twice: the count went with the rest.
+      expect(await store.fileCameInDamaged(sha256, listed, 4)).toBe(2)
+      store.close()
+    })
+
+    it('counts from the beginning once it came through', async () => {
+      const answers = [true, true, false, true, true]
+      const tried = triedWhile(() => answers.shift() ?? false)
+      const client = await start()
+
+      await withoutConnection(client, () => client.keepFile(photo, 'image/jpeg'))
+      await client.synchronise()
+      await client.synchronise()
+      await client.synchronise()
+      expect(server.uploaded.size).toBe(1)
+
+      // Picked anew, and damaged twice again: it still goes once more.
+      await withoutConnection(client, () => client.keepFile(photo, 'image/jpeg'))
+      await client.synchronise()
+      await client.synchronise()
+      expect(tried).toHaveLength(5)
+      await client.synchronise()
+      expect(tried).toHaveLength(6)
+    })
+
+    it('is given up at once where it lies damaged on the device', async () => {
+      const name = `files${String((counter += 1))}`
+      const sha256 = hashOf(photo)
+      const store = await openLocalStore(name)
+      const tried = triedWhile(() => true)
+
+      await store.keepFile(
+        {
+          sha256,
+          bytes: new TextEncoder().encode('halb').buffer as ArrayBuffer,
+          mediaType: 'image/jpeg',
+        },
+        true,
+      )
+      store.close()
+
+      const client = await start(name)
+
+      await client.synchronise()
+      await client.synchronise()
+      expect(tried).toEqual([sha256])
+    })
   })
 
   it('stays on the device over a 401 as well, and the session is asked for again', async () => {

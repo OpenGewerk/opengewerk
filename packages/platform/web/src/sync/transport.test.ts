@@ -1,5 +1,6 @@
 import {
   type DeviceId,
+  fileDamaged,
   fileNotChecked,
   type Operation,
   type OperationId,
@@ -13,6 +14,7 @@ import {
   AnsweredForAnotherAccount,
   directWrite,
   httpTransport,
+  isFileDamaged,
   isFileNotChecked,
   isOtherAccount,
   onOtherAccount,
@@ -312,6 +314,15 @@ describe('the account a request names', () => {
     expect(isFileNotChecked(await refusedBy(503, { statusCode: 503, message }))).toBe(false)
     expect(
       isFileNotChecked(await refusedBy(429, { statusCode: 429, code: fileNotChecked, message })),
+    ).toBe(false)
+
+    // Bytes that came in damaged, and not every 422 of an upload (opengewerk#1435).
+    expect(
+      isFileDamaged(await refusedBy(422, { statusCode: 422, code: fileDamaged, message })),
+    ).toBe(true)
+    expect(isFileDamaged(await refusedBy(422, { statusCode: 422, message }))).toBe(false)
+    expect(
+      isFileDamaged(await refusedBy(400, { statusCode: 400, code: fileDamaged, message })),
     ).toBe(false)
   })
 

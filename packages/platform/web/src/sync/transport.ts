@@ -1,4 +1,5 @@
 import {
+  fileDamaged,
   fileNotChecked,
   type Operation,
   type OperationReceipt,
@@ -378,6 +379,19 @@ export function isFileNotChecked(error: unknown): boolean {
     error instanceof RequestRefused &&
     error.status === 503 &&
     (error.body as { code?: unknown } | null)?.code === fileNotChecked
+  )
+}
+
+/**
+ * A 422 that says the bytes that came in are not the ones the file is named by
+ * (opengewerk#1435). Whether they were damaged on their way or lie damaged on
+ * the device, only the device can tell.
+ */
+export function isFileDamaged(error: unknown): boolean {
+  return (
+    error instanceof RequestRefused &&
+    error.status === 422 &&
+    (error.body as { code?: unknown } | null)?.code === fileDamaged
   )
 }
 

@@ -39,13 +39,14 @@ import { removeSecondFactor, type ResetAccount } from './second-factor.js'
 import {
   closeNoted,
   goneSession,
+  type NotedClosing,
   noteClosingOf,
   noteClosingOfRevoked,
   notLeftToANote,
   sessionsNotedIn,
 } from './closings.js'
 import { revokeCredentials } from './credentials.js'
-import { endPastLastDayOrLeaveIt } from './session-sweep.js'
+import { endPastLastDayOrLeaveIt, firstOf } from './session-sweep.js'
 import { longEnough, sayBusy, waitAtMost } from './wait-at-most.js'
 
 /**
@@ -486,6 +487,10 @@ export async function changeRoles(
  * still at work, and would say it forever, because the row it points at is
  * gone.
  *
+ * The person is signed out first and then blocked, so that a busy log keeps
+ * nobody in who is to be out (`signOutOfTenant`). Whoever signs in again until
+ * the block counts is signed out with it.
+ *
  * Sessions of the same person in another tenant are not touched. That is the
  * same rule as everywhere else here, and it is why the delete names the
  * tenant as well as the person.
@@ -493,52 +498,115 @@ export async function changeRoles(
 export async function setBlocked(
   access: Pick<AccessRules, 'sentences'>,
   database: Database,
-  identity: TenantIdentity,
+  identity: Actor,
   userId: string,
   blocked: boolean,
 ): Promise<void> {
-  // A block closes the stretches now; where the access ended before, the
-  // work ended with it (opengewerk#1030).
-  if (blocked) {
-    await endPastLastDayOrLeaveIt(database, identity.tenantId, userId)
-  }
-
-  // What the person had left before, and is still to be closed, ended then.
-  const noted = blocked ? await sessionsNotedIn(database, identity.tenantId) : []
-
-  await database.forTenant(identity, async (tx) => {
+  /** Refuses where this may not be done. */
+  const refuse = async (tx: TenantTransaction): Promise<void> => {
     const leading = leadingKeys(await rolesOfTenant(tx, identity.tenantId))
     const current = await membershipOf(access, tx, identity.tenantId, userId)
 
     if (blocked && leadsWith(current.roles, leading)) {
       await refuseIfLastLead(access, tx, identity.tenantId, userId)
     }
+  }
 
-    await tx
-      .update(memberships)
-      .set({ blockedAt: blocked ? new Date() : null, updatedAt: new Date() })
-      .where(and(eq(memberships.tenantId, identity.tenantId), eq(memberships.userId, userId)))
+  let closing: NotedClosing | null = null
+
+  // A block closes the stretches now; where the access ended before, the
+  // work ended with it (opengewerk#1030).
+  if (blocked) {
+    await endPastLastDayOrLeaveIt(database, identity.tenantId, userId)
+    await database.forTenant(identity, refuse)
+    closing = await signOutOfTenant(database, identity, userId)
+  }
+
+  try {
+    // What the person had left before, and is still to be closed, ended then.
+    const noted = blocked ? await sessionsNotedIn(database, identity.tenantId) : []
+
+    await database.forTenant(identity, async (tx) => {
+      // Asked again, now that nothing comes between the answer and the block.
+      await refuse(tx)
+      await tx
+        .update(memberships)
+        .set({ blockedAt: blocked ? new Date() : null, updatedAt: new Date() })
+        .where(and(eq(memberships.tenantId, identity.tenantId), eq(memberships.userId, userId)))
+
+      if (blocked) {
+        await tx
+          .update(tenantSessions)
+          .set({ endedAt: new Date() })
+          .where(
+            and(
+              eq(tenantSessions.tenantId, identity.tenantId),
+              eq(tenantSessions.userId, userId),
+              isNull(tenantSessions.endedAt),
+              notLeftToANote(noted),
+            ),
+          )
+      }
+    })
 
     if (blocked) {
-      await tx
-        .update(tenantSessions)
-        .set({ endedAt: new Date() })
-        .where(
-          and(
-            eq(tenantSessions.tenantId, identity.tenantId),
-            eq(tenantSessions.userId, userId),
-            isNull(tenantSessions.endedAt),
-            notLeftToANote(noted),
-          ),
-        )
+      // Whoever signed in again before the block counted.
+      await database.forInstance(
+        (tx) => takeSessionsIn(tx, identity.tenantId, userId),
+        identity.userId,
+      )
     }
-  })
+  } catch (error) {
+    // The person is signed out all the same, and their work has ended. Nobody
+    // waits for that: the log may be what the block has just waited for.
+    void closeNoted(database, closing)
+
+    throw error
+  }
 
   if (blocked) {
-    await database.forInstance(
-      (tx) => takeSessionsIn(tx, identity.tenantId, userId),
-      identity.userId,
+    await waitAtMost(closeNoted(database, closing), longEnough())
+  }
+}
+
+/**
+ * Ends the sessions of a person at work in a tenant, before a block that may
+ * have to wait for its log (opengewerk#1441). Somebody who signed out in that
+ * wait left a note the block had not seen, and it closed their work itself, at
+ * its own time. From here on nobody is left to sign out: each stretch has a
+ * note that says when it ended, of the person or of the block.
+ *
+ * A block goes through also where this fails, and closes what it finds open.
+ */
+async function signOutOfTenant(
+  database: Database,
+  identity: Actor,
+  userId: string,
+): Promise<NotedClosing | null> {
+  try {
+    return await database.forInstance(async (tx) => {
+      await holdAccount(tx, userId)
+
+      const gone = await tx
+        .delete(authSessions)
+        .where(
+          and(eq(authSessions.userId, userId), eq(authSessions.activeTenantId, identity.tenantId)),
+        )
+        .returning({ ...goneSession, at: sql<Date | string>`clock_timestamp()` })
+
+      return noteClosingOf(tx, gone, firstOf(gone), {
+        reason: identity.reason ?? 'session.end',
+        ...(identity.userId === undefined ? {} : { actor: identity.userId }),
+      })
+    }, identity.userId)
+  } catch (error) {
+    console.error(
+      'Die Sitzungen eines gesperrten Zugangs ließen sich nicht vor der Sperre beenden; ' +
+        'sie enden mit ihr.',
+      error,
     )
+
+    return null
   }
 }
 
