@@ -474,7 +474,9 @@ describe('a new address of one’s own', () => {
 
       for (const answer of answers) {
         expect(answer.status).toBe(503)
-        expect(message(answer)).toContain('wartet auf ihre Bestätigung, der Name ist noch der alte')
+        expect(message(answer)).toContain(
+          'Die Mail an die neue Adresse ist verschickt, der Name ist noch der alte',
+        )
       }
     })
 

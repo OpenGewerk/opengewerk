@@ -650,7 +650,7 @@ export async function correctAccount(
         reason: identity.reason ?? '',
         name: after.name,
         tenants: [identity.tenantId],
-        addressWaits: pending !== null,
+        addressMailed: pending !== null,
       })
     : after
 
@@ -816,7 +816,7 @@ export async function writeName(
     reason,
     name,
     tenants,
-    addressWaits,
+    addressMailed,
   }: {
     readonly userId: string
     readonly actor: string
@@ -824,8 +824,11 @@ export async function writeName(
     readonly name: string
     /** Left out by the account itself: nobody else sees from outside where it works. */
     readonly tenants?: readonly TenantId[]
-    /** Whether a new address was asked for with it, whose mail is on its way. */
-    readonly addressWaits: boolean
+    /**
+     * Whether a mail went to a new address before it. Said where the name could
+     * not be written, and only that: its link may have been opened since.
+     */
+    readonly addressMailed: boolean
   },
 ): Promise<CorrectedAccount> {
   if (tenants === undefined && actor !== userId) {
@@ -885,8 +888,8 @@ export async function writeName(
       actor,
     )
     .catch((error: unknown) =>
-      addressWaits
-        ? sayBusy(error, 'Die neue Adresse wartet auf ihre Bestätigung, der Name ist noch der alte')
+      addressMailed
+        ? sayBusy(error, 'Die Mail an die neue Adresse ist verschickt, der Name ist noch der alte')
         : sayBusy(error),
     )
 }

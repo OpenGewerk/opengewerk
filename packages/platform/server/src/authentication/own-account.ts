@@ -109,7 +109,7 @@ export async function changeOwnAccount(
         actor: user.userId,
         reason: 'account.own',
         name: after.name,
-        addressWaits: pending !== null,
+        addressMailed: pending !== null,
       })
     : after
 

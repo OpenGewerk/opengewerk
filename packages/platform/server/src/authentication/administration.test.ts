@@ -1649,7 +1649,7 @@ describe('correcting the name and the address of somebody', () => {
         actor: idOf(lea),
         reason: '',
         name: 'Nora Ohnemandant',
-        addressWaits: false,
+        addressMailed: false,
       }),
     ).rejects.toThrow('has to name the tenants')
     expect(await accountOf(idOf(nora))).toEqual(before)
