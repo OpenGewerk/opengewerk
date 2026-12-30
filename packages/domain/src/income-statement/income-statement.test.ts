@@ -426,7 +426,32 @@ describe('the statement', () => {
         [18, 9_000],
         [59, 25_000],
       ])
-      // Money that has nothing to do with the tax beside it: the owner puts some in.
+      // On two accounts of the tax office, with the money for each.
+      expect(
+        linesOf(
+          chart,
+          line(vat, 'debit', 25_000),
+          line(bank, 'credit', 25_000),
+          line(bank, 'debit', 9_000),
+          line(moved, 'credit', 9_000),
+        ),
+        chart,
+      ).toEqual([
+        [18, 9_000],
+        [59, 25_000],
+      ])
+      // Money that has nothing to do with the tax beside it, though as much: the owner puts some in.
+      expect(
+        linesOf(
+          chart,
+          line(moved, 'debit', 9_000),
+          line(vat, 'credit', 9_000),
+          line(bank, 'debit', 9_000),
+          line(chart === 'skr03' ? '1890' : '2180', 'credit', 9_000),
+        ).filter(([number]) => number === 18 || number === 59),
+        chart,
+      ).toEqual([])
+      // And with another amount.
       expect(
         linesOf(
           chart,

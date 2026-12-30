@@ -223,6 +223,18 @@ const contributions: Readonly<Record<Chart, readonly (readonly [string, string])
   skr04: [['2180', '2199']],
 }
 
+/** Where the money of the business lies or passes through, cheques among it. */
+const money: Readonly<Record<Chart, readonly (readonly [string, string])[]>> = {
+  skr03: [
+    ['1000', '1349'],
+    ['1360', '1369'],
+  ],
+  skr04: [
+    ['1460', '1469'],
+    ['1550', '1895'],
+  ],
+}
+
 interface SignedLine {
   readonly account: string
   readonly debitCents: number
@@ -235,9 +247,27 @@ interface SignedLine {
  * another, a debt still stands as a debt and a claim as a claim, so only what
  * is left of the booking counts, and that is nothing without money. On one
  * account alone nothing moves: there both sides are a payment and a refund,
- * whether the money went both ways or only the difference.
+ * whether the money went both ways or only the difference. So they are on more
+ * than one where money stands against the whole of either side.
  */
-function settledVat(chart: Chart, lines: readonly SignedLine[]): readonly SignedLine[] {
+function settledVat(
+  chart: Chart,
+  lines: readonly SignedLine[],
+  others: readonly SignedLine[],
+): readonly SignedLine[] {
+  const debited = (group: readonly SignedLine[]) =>
+    group.reduce((cents, { debitCents }) => cents + Math.max(debitCents, 0), 0)
+  const credited = (group: readonly SignedLine[]) =>
+    group.reduce((cents, { debitCents }) => cents + Math.max(-debitCents, 0), 0)
+
+  if (
+    others.every(({ account }) => isWithin(money[chart], account)) &&
+    credited(others) === debited(lines) &&
+    debited(others) === credited(lines)
+  ) {
+    return lines
+  }
+
   const claims = lines.filter(({ account }) => rangeOf(chart, account).kind === 'asset')
   const debts = lines.filter((line) => !claims.includes(line))
   const sum = (group: readonly SignedLine[]) =>
@@ -270,11 +300,13 @@ export function bookedMovements(
     debitCents: side === 'debit' ? amountCents : -amountCents,
   }))
   const isVat = (account: string) => placementOf(chart, account, day).euer === 'vat_paid'
+  const others = signed.filter(({ account }) => !isVat(account))
   const counted = [
-    ...signed.filter(({ account }) => !isVat(account)),
+    ...others,
     ...settledVat(
       chart,
       signed.filter(({ account }) => isVat(account)),
+      others,
     ),
   ]
 
