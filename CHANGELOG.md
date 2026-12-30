@@ -12,9 +12,9 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 - „Codeabdeckung an GitHub melden“ wird nicht mehr rot, wenn der Pull Request schon geschlossen ist (#1479). Warum: Auf
   die Abdeckung wartet beim Merge niemand. Kam ihr Bericht danach, war der Zweig gelöscht, und GitHub lehnte ihn ab;
   fast jeder gemergte Pull Request sah deshalb gescheitert aus. Den Bericht zu diesem Stand liefert der Lauf auf `main`.
-- Kästchen sind überall kupfern, auch bei Abwesenheiten, Feiertagen, offenen Posten und auf der Plantafel (#1482). Warum:
-  Jedes Kästchen setzte seine Farbe selbst, und an neun Bildschirmen fehlte sie; dort zeigte der Browser sein Blau. Jetzt
-  steht die Farbe einmal im gemeinsamen Stylesheet.
+- Kästchen sind überall kupfern, auch bei Abwesenheiten, Feiertagen, Wartungsverträgen und auf der Plantafel (#1482).
+  Warum: Jedes Kästchen brauchte dafür eine eigene Klasse, und an neun Bildschirmen fehlte sie; dort zeigte der Browser
+  sein Blau. Jetzt gilt die Farbe im gemeinsamen Stylesheet für alle.
 
 ## [0.12.0] - 2026-12-30
 
