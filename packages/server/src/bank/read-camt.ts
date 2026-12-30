@@ -129,7 +129,10 @@ function dayIn(text: string | null, kind: 'day' | 'moment'): IsoDate | null {
   // In ISO 20022 24:00 is the end of its day, and not the beginning of the next as in XML Schema.
   const at = new Date(zone === undefined ? `${all}Z` : all).getTime() - (/^T24/.test(time) ? 1 : 0)
 
-  return Number.isNaN(at) ? null : zone === undefined ? (day as IsoDate) : berlinDay(new Date(at))
+  const on = Number.isNaN(at) ? null : zone === undefined ? day : berlinDay(new Date(at))
+
+  // The last evening of the year 9999 is in Germany in a year of five digits, which sorts before all.
+  return on !== null && isCalendarDay(on) ? (on as IsoDate) : null
 }
 
 /** The signed cents of an amount, with the side it stands on. The side is its sign: one with its own says nothing sure. */

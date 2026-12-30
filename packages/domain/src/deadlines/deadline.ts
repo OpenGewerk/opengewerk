@@ -140,6 +140,8 @@ export type DeadlineAction = (typeof deadlineActions)[number]
  *   signed protocol or its last job closed, whichever came later (#848,
  *   `siteErasureDueOn`). A maintenance contract there that has not ended
  *   lets it drop.
+ * - `bank_statement`: a statement read in, eight years after the end of the
+ *   year the bank made it in (#1331, `retentionOf`). Deleting it lets it drop.
  * - `receivable`: an issued invoice with a due day on which something is
  *   still open (#327), due the day after that due day, when it is overdue.
  *   Paid, cancelled, or taken off by a final invoice, it drops.
@@ -151,9 +153,9 @@ export type DeadlineAction = (typeof deadlineActions)[number]
  *   to pay (#338), due on the last day with a cash discount while there is
  *   one, and on its due day after that. Paid or cancelled, it drops.
  *
- * The three of the staff and the sites come only once they are due: a
- * deadline years ahead for every sickness, every year and every site would
- * fill the list and say nothing.
+ * The three of the staff, the sites and the statements come only once they
+ * are due: a deadline years ahead for every sickness, every year, every site
+ * and every statement would fill the list and say nothing.
  */
 export const deadlineSources = [
   'quote',
