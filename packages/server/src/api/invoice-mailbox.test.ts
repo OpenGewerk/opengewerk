@@ -480,14 +480,20 @@ describe('a pass over the mailbox', () => {
       .expect(200)
 
     expect(answer.headers['content-type']).toBe('application/pdf')
-    expect((answer.body as Buffer).byteLength).toBe(pdf.byteLength)
+    expect(Buffer.from(pdf).equals(answer.body as Buffer)).toBe(true)
   })
 
   it('keeps nothing of a file the scanner refuses, and says so', async () => {
     await save().expect(204)
     scan = () => ({ state: 'infected', signature: 'Eicar-Test' })
     mails = [{ uid: 10, source: mailWith([paper()]) }]
+
+    const put = vi.spyOn(FileStore.prototype, 'put')
+
     await pass()
+    // Nor on the disk, where no row would tell of it.
+    expect(put).not.toHaveBeenCalled()
+    put.mockRestore()
     expect((await waiting()).files).toMatchObject([
       { fileName: 'Rechnung 4711.pdf', problem: expect.stringContaining('Eicar-Test') },
     ])
@@ -812,18 +818,40 @@ describe('a pass over the mailbox', () => {
       { uid: 10, source: packed('application/pkcs7-mime; smime-type=enveloped-data', 'smime.p7m') },
       { uid: 11, source: packed('application/ms-tnef', 'winmail.dat') },
       { uid: 12, source: packed('application/pkcs7-signature', 'smime.p7s') },
-      // Beside a file that can be read as well.
       {
         uid: 13,
+        source: [
+          'From: gh@example.de',
+          'Subject: Rechnung',
+          'MIME-Version: 1.0',
+          'Content-Type: multipart/encrypted; protocol="application/pgp-encrypted"; boundary="pgp"',
+          '',
+          '--pgp',
+          'Content-Type: application/pgp-encrypted',
+          '',
+          'Version: 1',
+          '',
+          '--pgp',
+          'Content-Type: application/octet-stream; name="encrypted.asc"',
+          '',
+          '-----BEGIN PGP MESSAGE-----',
+          '--pgp--',
+          '',
+        ].join('\r\n'),
+      },
+      // Beside a file that can be read as well.
+      {
+        uid: 14,
         source: mailWith([
           paper(),
           { name: 'smime.p7m', type: 'application/pkcs7-mime', bytes: Buffer.from('x') },
         ]),
       },
     ]
-    expect(await pass()).toEqual({ state: 'read', invoices: 0, files: 4 })
+    expect(await pass()).toEqual({ state: 'read', invoices: 0, files: 5 })
     expect((await waiting()).files.map((file) => file.fileName).sort()).toEqual([
       'Rechnung 4711.pdf',
+      'Verpackter Anhang',
       'Verpackter Anhang',
       'Verpackter Anhang',
       'Verpackter Anhang',

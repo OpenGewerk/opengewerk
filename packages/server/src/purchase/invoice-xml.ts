@@ -29,9 +29,9 @@ export class OversizedInvoice extends UnreadableInvoice {}
 export const largestInvoiceXmlBytes = 10_000_000
 
 /**
- * How many tags may still be read. A tree takes time with every element, in
- * which nobody else is answered, and ten megabytes of empty ones have many
- * times as many as any invoice of that size. Whoever reads several files in
+ * How many tags and attributes may still be read. A tree takes time with every
+ * one of them, in which nobody else is answered, and ten megabytes of empty
+ * ones have many times as many as any invoice of that size. Whoever reads several files in
  * one go hands in one budget for all of them: packed, fifty fit into a mail.
  */
 export interface TagBudget {
@@ -43,12 +43,14 @@ export interface TagBudget {
 /** Enough for an invoice with thousands of lines. */
 export const invoiceTags = 500_000
 
-/** The tags of a file, counted no further than to one more than `most`. */
+/** The tags and attributes of a file by their `<` and `=`, counted no further than to one more than `most`. */
 function tagsIn(bytes: Uint8Array, most: number): number {
   let tags = 0
 
-  for (let at = bytes.indexOf(60); at >= 0 && tags <= most; at = bytes.indexOf(60, at + 1)) {
-    tags += 1
+  for (const sign of [60, 61]) {
+    for (let at = bytes.indexOf(sign); at >= 0 && tags <= most; at = bytes.indexOf(sign, at + 1)) {
+      tags += 1
+    }
   }
 
   return tags

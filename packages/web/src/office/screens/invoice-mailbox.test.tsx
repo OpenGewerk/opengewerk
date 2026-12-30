@@ -5,6 +5,7 @@ import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { InRouter } from '../../app/in-router.js'
+import { useMay } from '../../app/queries.js'
 import { saveFile } from '../../app/save-file.js'
 import {
   invoiceMailboxKey,
@@ -51,6 +52,9 @@ let broken: boolean
 let failing: number | null
 let queries: QueryClient
 let calls: { readonly method: string; readonly path: string; readonly body: unknown }[]
+
+/** Something the bookkeeping may, so that it stands there once the role is loaded. */
+const RightsAreThere = () => (useMay('journal.read') ? <p>Rechte geladen</p> : null)
 
 const open = (page: ReactNode) => {
   queries = new QueryClient({ defaultOptions: { queries: { retry: false } } })
@@ -135,6 +139,16 @@ describe('the settings of the mailbox', () => {
   it('are sent as typed, with the port of the encryption, and without a password nobody typed', async () => {
     open(<InvoiceMailboxScreen />)
     await userEvent.selectOptions(await screen.findByLabelText('Verschlüsselung'), 'starttls')
+
+    for (const [label, typed] of [
+      ['Server', 'mail.nord.example.de'],
+      ['Benutzername', 'eingang@nord.example.de'],
+      ['Ordner', 'Rechnungen'],
+    ] as const) {
+      await userEvent.clear(screen.getByLabelText(label))
+      await userEvent.type(screen.getByLabelText(label), typed)
+    }
+
     await userEvent.click(screen.getByRole('button', { name: 'Prüfen und speichern' }))
     await waitFor(() => {
       expect(sent()).toEqual([
@@ -142,11 +156,11 @@ describe('the settings of the mailbox', () => {
           'PUT',
           '/settings/invoice-mailbox',
           {
-            host: 'imap.example.de',
+            host: 'mail.nord.example.de',
             port: 143,
             security: 'starttls',
-            username: 'rechnung@nord.example.de',
-            folder: 'INBOX',
+            username: 'eingang@nord.example.de',
+            folder: 'Rechnungen',
             password: null,
           },
         ],
@@ -204,8 +218,15 @@ describe('the settings of the mailbox', () => {
 
   it('are not asked for where somebody may not read them', async () => {
     role = 'bookkeeping'
-    open(<InvoiceMailboxScreen />)
-    expect(await screen.findByText('Das Rechnungspostfach richtet der Inhaber ein.')).toBeTruthy()
+    open(
+      <>
+        <InvoiceMailboxScreen />
+        <RightsAreThere />
+      </>,
+    )
+    // Before the role is there nobody may, and the screen says the same.
+    expect(await screen.findByText('Rechte geladen')).toBeTruthy()
+    expect(screen.getByText('Das Rechnungspostfach richtet der Inhaber ein.')).toBeTruthy()
     expect(calls.map((each) => each.path)).not.toContain('/settings/invoice-mailbox')
   })
 })

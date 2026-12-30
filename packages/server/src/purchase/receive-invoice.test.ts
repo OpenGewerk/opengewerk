@@ -25,7 +25,7 @@ import {
   samples,
 } from '../documents/test-samples.js'
 import { zugferdPdf } from '../documents/zugferd.js'
-import { largestInvoiceXmlBytes } from './invoice-xml.js'
+import { invoiceTags, largestInvoiceXmlBytes } from './invoice-xml.js'
 import { embeddedInvoice, mostUnpackedBytes } from './embedded-invoice.js'
 import { invoiceInPdf } from './pdf-invoice.js'
 import {
@@ -926,6 +926,32 @@ describe('a file', () => {
       })(),
     ).rejects.toThrow(/ausgepackt viel größer/)
     expect(read).toBeGreaterThan(0)
+  })
+
+  it('counts what the invoices themselves unpack to, for all PDFs together', async () => {
+    // Eight megabytes in a few kilobytes, and an invoice all the same.
+    const large = ublInvoice.replace(/>\s*$/, `>${' '.repeat(8_000_000)}`)
+    const file = await rawPdf([packedInvoice({ content: deflateSync(large) })])
+    const budget = { tags: invoiceTags, pdfs: { left: mostUnpackedBytes, ms: 60_000 } }
+    let read = 0
+
+    expect(file.byteLength).toBeLessThan(100_000)
+    await expect(
+      (async () => {
+        for (; read < 20; read += 1) {
+          await readInvoiceFile(file, budget)
+        }
+      })(),
+    ).rejects.toThrow(/ausgepackt viel größer/)
+    expect(read).toBe(7)
+  })
+
+  it('counts attributes as well, which take their time like elements', () => {
+    const many = Array.from({ length: invoiceTags }, (_, n) => `a${String(n)}="" `)
+    const file = `<Invoice ${many.join('')}/>`
+
+    expect(file.length).toBeLessThan(largestInvoiceXmlBytes)
+    expect(() => read(file)).toThrow(/mehr Elemente/)
   })
 
   it('is refused with a document type, before anything it names is read', () => {

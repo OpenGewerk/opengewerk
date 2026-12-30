@@ -108,7 +108,7 @@ export async function invoiceInPdf(pdf: Uint8Array, held: Budget): Promise<Uint8
     const found = looked.papers.find((each) => each.names.includes(name))
 
     if (found) {
-      return unpacked(found.paper)
+      return unpacked(found.paper, held)
     }
   }
 
@@ -202,12 +202,16 @@ function namesOf(key: unknown, paper: PDFDict): readonly string[] {
   })
 }
 
-/** The bytes of a paper: as they lie there, or inflated, up to what an invoice may weigh. */
-function unpacked(paper: PDFDict): Uint8Array {
-  const held = paper.lookup(PDFName.of('EF'))
+/**
+ * The bytes of a paper: as they lie there, or inflated, up to what an invoice
+ * may weigh and to what is left of the budget. They count as well: whoever
+ * takes in several files keeps the invoices of all of them until the end.
+ */
+function unpacked(paper: PDFDict, budget: Budget): Uint8Array {
+  const file = paper.lookup(PDFName.of('EF'))
   const stream =
-    held instanceof PDFDict
-      ? [held.lookup(PDFName.of('F')), held.lookup(PDFName.of('UF'))].find(
+    file instanceof PDFDict
+      ? [file.lookup(PDFName.of('F')), file.lookup(PDFName.of('UF'))].find(
           (each) => each instanceof PDFRawStream,
         )
       : undefined
@@ -227,7 +231,12 @@ function unpacked(paper: PDFDict): Uint8Array {
   }
 
   try {
-    const bytes = inflateSync(stream.contents, { maxOutputLength: largestInvoiceXmlBytes })
+    const bytes = inflateSync(stream.contents, {
+      // At least one byte: the library takes no zero.
+      maxOutputLength: Math.max(1, Math.min(largestInvoiceXmlBytes, budget.left)),
+    })
+
+    budget.left -= bytes.byteLength
 
     return new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength)
   } catch (error) {

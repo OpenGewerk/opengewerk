@@ -58,6 +58,7 @@ const deepest = 2
 const envelopes = new Set([
   'application/pkcs7-mime',
   'application/x-pkcs7-mime',
+  'application/pgp-encrypted',
   'application/ms-tnef',
   'application/vnd.ms-tnef',
 ])
