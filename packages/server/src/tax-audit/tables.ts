@@ -30,10 +30,11 @@ import { openPayables } from '../purchase/incoming-invoices.js'
  * was cancelled, and a customer restricted on a request for deletion as well:
  * the law asks for the data access, and Art. 18 (2) DSGVO leaves it.
  *
- * A booking counts by the day it is booked on, a payment by the day the
- * money moved. A document is in it by its own date and by its booking: work of
- * December invoiced in January is booked in December, and the booking names
- * an invoice that has to be there as well. Money can be for an invoice of an
+ * A booking counts by the day it is booked on. A document is in it by its own
+ * date and by its booking: work of December invoiced in January is booked in
+ * December, and the booking names an invoice that has to be there as well. A
+ * payment is in it by the day the money moved, by its bookings and by the day
+ * it was cancelled, which can be in the year after. Money can be for an invoice of an
  * earlier year, which is in no table here: its row says number and day itself.
  */
 
@@ -73,6 +74,22 @@ const incomingOf = ({ from, until }: AuditPeriod) => sql`(
               where e.tenant_id = i.tenant_id and e.booked_on between ${from} and ${until}
                 and (e.id in (i.journal_entry_id, i.own_tax_entry_id, i.service_tax_entry_id)
                      or e.reverses_id in (i.journal_entry_id, i.own_tax_entry_id, i.service_tax_entry_id))))`
+
+/** Whether the payment `p` of a customer is, by its day, one of its bookings or its reversal. */
+const paymentOf = ({ from, until }: AuditPeriod) => sql`(
+  p.received_on between ${from} and ${until}
+  or p.reversed_on between ${from} and ${until}
+  or exists (select 1 from journal_entries e
+              where e.tenant_id = p.tenant_id and e.payment_id = p.id
+                and e.booked_on between ${from} and ${until}))`
+
+/** Whether the payment `p` to a supplier is. */
+const incomingPaymentOf = ({ from, until }: AuditPeriod) => sql`(
+  p.paid_on between ${from} and ${until}
+  or ${writtenOn(sql`p.cancelled_at`)} between ${from} and ${until}
+  or exists (select 1 from journal_entries e
+              where e.tenant_id = p.tenant_id and e.booked_on between ${from} and ${until}
+                and (e.id = p.journal_entry_id or e.reverses_id = p.journal_entry_id)))`
 
 const street = (of: string) =>
   sql.raw(`nullif(concat_ws(' ', ${of}.street, ${of}.house_number), '')`)
@@ -128,7 +145,7 @@ const readers: Readonly<
     const booked = sql`e.booked_on between ${from} and ${until}`
     const rows = await read(
       tx,
-      sql`select l.account, e.chart, max(o.name) as own,
+      sql`select l.account, e.chart, max(o.name) as own, ${day(sql`max(e.booked_on)`)} as "lastOn",
                  coalesce(sum(l.amount_cents) filter (where l.side = 'debit' and ${booked}), 0) as debit,
                  coalesce(sum(l.amount_cents) filter (where l.side = 'credit' and ${booked}), 0) as credit
             from journal_entries e
@@ -140,9 +157,11 @@ const readers: Readonly<
            order by l.account`,
     )
 
-    return inCents(rows, 'debit', 'credit').map(({ own, ...row }) => ({
+    return inCents(rows, 'debit', 'credit').map(({ own, lastOn, ...row }) => ({
       ...row,
+      // An account can be gone at the end of the audit and not yet there at its beginning.
       name:
+        shippedAccountOn(row['chart'] as Chart, String(row['account']), lastOn as IsoDate)?.name ??
         shippedAccountOn(row['chart'] as Chart, String(row['account']), until)?.name ??
         shippedAccountOn(row['chart'] as Chart, String(row['account']), from)?.name ??
         own ??
@@ -233,7 +252,7 @@ const readers: Readonly<
     }))
   },
 
-  payments: (tx, { from, until }) =>
+  payments: (tx, period) =>
     read(
       tx,
       sql`select p.id, ${day(sql`p.received_on`)} as "receivedOn", p.customer_id as customer,
@@ -242,11 +261,11 @@ const readers: Readonly<
                  ${day(sql`p.reversed_on`)} as "reversedOn"
             from payments p
             join customers c on c.tenant_id = p.tenant_id and c.id = p.customer_id
-           where p.received_on between ${from} and ${until}
+           where ${paymentOf(period)}
            order by p.received_on, p.created_at, p.id`,
     ),
 
-  allocations: (tx, { from, until }) =>
+  allocations: (tx, period) =>
     read(
       tx,
       sql`select a.id, a.payment_id as payment, ${day(sql`p.received_on`)} as "receivedOn",
@@ -256,16 +275,19 @@ const readers: Readonly<
                              else 'Geändert durch eine Rechnungskorrektur' end as kind,
                  d.number as document, ${day(sql`d.document_date`)} as "documentDate",
                  case when a.kind = 'release' then -a.amount_cents else a.amount_cents end as amount,
-                 a.discount_cents as discount, ${day(sql`p.reversed_on`)} as "reversedOn"
+                 a.discount_cents as discount,
+                 case when a.kind = 'refund' and p.refunds_kept then null
+                      else ${day(sql`p.reversed_on`)} end as "reversedOn"
             from payment_allocations a
             join payments p on p.tenant_id = a.tenant_id and p.id = a.payment_id
             join customers c on c.tenant_id = p.tenant_id and c.id = p.customer_id
             left join documents d on d.tenant_id = a.tenant_id and d.id = a.document_id
-           where p.received_on between ${from} and ${until} or a.allocated_on between ${from} and ${until}
+           where ${paymentOf(period)}
+              or a.allocated_on between ${period.from} and ${period.until}
            order by a.allocated_on, a.created_at, a.id`,
     ),
 
-  async incoming_payments(tx, { from, until }) {
+  async incoming_payments(tx, period) {
     const rows = await read(
       tx,
       sql`select p.id, ${day(sql`p.paid_on`)} as "paidOn", p.invoice_id as invoice,
@@ -277,7 +299,7 @@ const readers: Readonly<
             from incoming_payments p
             join incoming_invoices i on i.tenant_id = p.tenant_id and i.id = p.invoice_id
             join suppliers s on s.tenant_id = i.tenant_id and s.id = i.supplier_id
-           where p.paid_on between ${from} and ${until}
+           where ${incomingPaymentOf(period)}
            order by p.paid_on, p.created_at, p.id`,
     )
 
@@ -347,9 +369,7 @@ const readers: Readonly<
                  c.vat_id as "vatId"
             from customers c
            where exists (select 1 from documents d where d.customer_id = c.id and ${documentOf(period)})
-              or exists (select 1 from payments p
-                          where p.customer_id = c.id
-                            and p.received_on between ${period.from} and ${period.until})
+              or exists (select 1 from payments p where p.customer_id = c.id and ${paymentOf(period)})
            order by c.name, c.id`,
     ),
 

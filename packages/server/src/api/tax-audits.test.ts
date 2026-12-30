@@ -207,6 +207,17 @@ beforeAll(async () => {
          from entry, (values (1, '4210', 'debit'), (2, '1200', 'credit')) as lines (position, account, side);
      commit;`,
   )
+
+  // A journal longer than a page of the screen.
+  await admin.query(
+    `begin; set local app.user_id = 'moritz'; set local session_replication_role = replica;
+     with entry as (
+       insert into journal_entries (tenant_id, year, number, kind, booked_on, document_date, text, chart, created_by)
+         values ('${north}', 2021, 1, 'manual', '2021-05-02', '2021-05-02', 'Sammelbuchung', 'skr03', 'moritz') returning id)
+     insert into journal_lines (tenant_id, entry_id, position, account, side, amount_cents)
+       select '${north}', id, position, '4210', 'debit', 1000 - position from entry, generate_series(1, 120) as position;
+     commit;`,
+  )
 }, 120_000)
 
 beforeEach(async () => {
@@ -383,16 +394,6 @@ describe('the auditor', () => {
   })
 
   it('finds and sorts past the first page as well', async () => {
-    await admin.query(
-      `begin; set local app.user_id = 'moritz'; set local session_replication_role = replica;
-       with entry as (
-         insert into journal_entries (tenant_id, year, number, kind, booked_on, document_date, text, chart, created_by)
-           values ('${north}', 2021, 1, 'manual', '2021-05-02', '2021-05-02', 'Sammelbuchung', 'skr03', 'moritz') returning id)
-       insert into journal_lines (tenant_id, entry_id, position, account, side, amount_cents)
-         select '${north}', id, position, '4210', 'debit', 1000 - position from entry, generate_series(1, 120) as position;
-       commit;`,
-    )
-
     const id = await audit('2021-01-01', '2021-12-31')
 
     expect(await table(id, 'journal', '?find=8%2C80')).toMatchObject({
@@ -455,6 +456,11 @@ describe('what lessens something', () => {
                 'id', gen_random_uuid(), 'document_id', (select id from reminder),
                 'content', s.content || '{"kind": "dunning_notice"}'::jsonb))).*
          from document_snapshots s join documents d on d.id = s.document_id where d.number = '${invoice}';
+       with entry as (
+         insert into journal_entries (tenant_id, year, number, kind, booked_on, document_date, text, chart, created_by)
+           values ('${north}', 2023, 93, 'manual', '2023-06-01', '2023-06-01', 'Wechselgeld', 'skr03', 'moritz') returning id)
+       insert into journal_lines (tenant_id, entry_id, position, account, side, amount_cents)
+         select '${north}', id, 1, '1000', 'debit', 5000 from entry;
        insert into cash_entries (tenant_id, number, kind, "on", amount_cents, text)
          values ('${north}', 1, 'contribution', '2023-06-01', 5000, 'Wechselgeld');
        with old as (
@@ -528,6 +534,69 @@ describe('what lessens something', () => {
       `begin; set local session_replication_role = replica;
        update payments set reversed_on = null, reversed_at = null where id = '${payment}'; commit;`,
     )
+  })
+
+  it('holds a payment of the year before that was booked or cancelled in these days', async () => {
+    const [cancelled, late, other] = [newId<'payment'>(), newId<'payment'>(), newId<'payment'>()]
+    const [paid, lateToo, taken, apart] = [1, 2, 3, 4].map(() => newId<'incoming-payment'>())
+    const customer = newId<'customer'>()
+    const booking = newId<'journal-entry'>()
+
+    await admin.query(
+      `begin; set local session_replication_role = replica; set local app.user_id = 'moritz';
+       insert into customers (id, tenant_id, kind, name) values ('${customer}', '${north}', 'private', 'Altkunde');
+       insert into payments (id, tenant_id, customer_id, amount_cents, received_on, journal, reversed_on, reversed_at, refunds_kept) values
+         ('${cancelled}', '${north}', '${customer}', 5000, '2014-12-20', 'outside', '2015-01-10', now(), true),
+         ('${late}', '${north}', '${customer}', 6000, '2014-12-30', 'booked', null, null, false),
+         ('${other}', '${north}', '${customer}', 7000, '2014-12-31', 'outside', null, null, false);
+       insert into payment_allocations (tenant_id, payment_id, kind, document_id, amount_cents, allocated_on)
+         select '${north}', '${cancelled}', 'invoice', id, 4000, '2014-12-20' from documents where number = '${invoice}';
+       insert into payment_allocations (tenant_id, payment_id, kind, amount_cents, allocated_on)
+         values ('${north}', '${cancelled}', 'refund', 1000, '2014-12-22');
+       insert into incoming_payments (id, tenant_id, invoice_id, paid_on, amount_cents, discount_cents, journal_entry_id, cancelled_at) values
+         ('${paid ?? ''}', '${north}', '${credit}', '2014-12-10', 100, 0, gen_random_uuid(), '2015-02-01'),
+         ('${lateToo ?? ''}', '${north}', '${credit}', '2014-12-11', 200, 0, '${booking}', null),
+         ('${taken ?? ''}', '${north}', '${credit}', '2014-12-12', 300, 0, '${customer}', '2016-01-01'),
+         ('${apart ?? ''}', '${north}', '${credit}', '2014-12-13', 400, 0, gen_random_uuid(), null);
+       insert into journal_entries (id, tenant_id, year, number, kind, booked_on, document_date, text, chart, created_by, payment_id, reverses_id) values
+         (gen_random_uuid(), '${north}', 2015, 91, 'regular', '2015-01-02', '2014-12-30', 'Zahlung', 'skr03', 'moritz', '${late}', null),
+         ('${booking}', '${north}', 2015, 92, 'regular', '2015-01-02', '2014-12-11', 'Zahlung', 'skr03', 'moritz', null, null),
+         (gen_random_uuid(), '${north}', 2015, 93, 'reversal', '2015-01-05', '2014-12-12', 'Storno', 'skr03', 'moritz', null, '${customer}');
+       commit;`,
+    )
+
+    const id = await audit('2015-01-01', '2015-12-31')
+
+    expect((await table(id, 'payments')).rows.map((row) => row['id'])).toEqual([cancelled, late])
+    expect((await table(id, 'customers')).rows.map((row) => row['id'])).toEqual([customer])
+    expect((await table(id, 'incoming_payments')).rows.map((row) => row['id'])).toEqual([
+      paid,
+      lateToo,
+      taken,
+    ])
+    // What was paid back stays paid back, whatever became of the payment.
+    expect((await table(id, 'allocations')).rows).toMatchObject([
+      { kind: 'Auf eine Rechnung', reversedOn: '2015-01-10' },
+      { kind: 'Zurückgezahlt', reversedOn: null },
+    ])
+  })
+
+  it('names an account by the days it was booked on, though it is gone at the end of the audit', async () => {
+    await admin.query(
+      `begin; set local app.user_id = 'moritz'; set local session_replication_role = replica;
+       with entry as (
+         insert into journal_entries (tenant_id, year, number, kind, booked_on, document_date, text, chart, created_by)
+           values ('${north}', 2024, 92, 'regular', '2024-06-03', '2024-06-03', 'Erlös', 'skr03', 'moritz') returning id)
+       insert into journal_lines (tenant_id, entry_id, position, account, side, amount_cents)
+         select '${north}', id, 1, '8195', 'credit', 100 from entry;
+       commit;`,
+    )
+
+    const { rows } = await table(await audit('2023-01-01', '2025-12-31'), 'accounts')
+
+    expect(rows.find((row) => row['account'] === '8195')).toMatchObject({
+      name: 'Erlöse als Kleinunternehmer nach § 19 Abs. 1 UStG',
+    })
   })
 
   it('names the invoice of a tax the business owes itself, booked in the month of the service', async () => {
@@ -626,42 +695,8 @@ describe('what lessens something', () => {
       `begin; set local session_replication_role = replica; delete from erasure_requests; commit;`,
     )
   })
-})
 
-describe('the files handed over', () => {
-  it('hold the rows of the tables, and describe every file with its columns', async () => {
-    const id = await audit(today, today, today, bookkeeping)
-    const files = await filesOf(id, bookkeeping)
-    const index = files.get('index.xml') ?? ''
-
-    expect([...files.keys()].sort()).toEqual(
-      ['index.xml', auditDtdFile, ...auditTables.map((each) => `${each.key}.csv`)].sort(),
-    )
-
-    for (const each of auditTables) {
-      const text = files.get(`${each.key}.csv`) ?? ''
-      const described = index
-        .slice(index.indexOf(`<URL>${each.key}.csv</URL>`))
-        .split('</Table>')[0]
-      const names = [
-        ...(described ?? '').matchAll(/<Variable(?:PrimaryKey|Column)><Name>([^<]*)<\/Name>/g),
-      ].map((match) => match[1])
-
-      expect([each.key, text.split('\r\n')[0]]).toEqual([
-        each.key,
-        names.map((name) => `"${name ?? ''}"`).join(';'),
-      ])
-    }
-
-    expect(files.get('invoices.csv')?.split('\r\n')[1]).toBe(
-      `"${invoice}";"Rechnung";${today.split('-').reverse().join('.')};"${String((await table(id, 'invoices')).rows[0]?.['customer'])}";"Familie ""Berg""; Süd";1000,00;190,00;1190,00;1000,00;190,00;1190,00;`,
-    )
-    expect(await call('get', '/tax-audits', 200, owner)).toMatchObject([
-      { id, exportedAt: expect.any(String) },
-    ])
-  })
-
-  it('hold every row the screen shows, of every table', async () => {
+  it('is in the files as on the screen, every row of every table', async () => {
     const id = await audit('2023-01-01', '2023-12-31')
     const files = await filesOf(id)
     const filled: string[] = []
@@ -696,6 +731,40 @@ describe('the files handed over', () => {
     expect((await filesOf(long)).get('journal.csv')).toBe(
       auditCsv(journal, pages.flatMap((page) => page.rows) as unknown as AuditRow[]),
     )
+  })
+})
+
+describe('the files handed over', () => {
+  it('hold the rows of the tables, and describe every file with its columns', async () => {
+    const id = await audit(today, today, today, bookkeeping)
+    const files = await filesOf(id, bookkeeping)
+    const index = files.get('index.xml') ?? ''
+
+    expect([...files.keys()].sort()).toEqual(
+      ['index.xml', auditDtdFile, ...auditTables.map((each) => `${each.key}.csv`)].sort(),
+    )
+
+    for (const each of auditTables) {
+      const text = files.get(`${each.key}.csv`) ?? ''
+      const described = index
+        .slice(index.indexOf(`<URL>${each.key}.csv</URL>`))
+        .split('</Table>')[0]
+      const names = [
+        ...(described ?? '').matchAll(/<Variable(?:PrimaryKey|Column)><Name>([^<]*)<\/Name>/g),
+      ].map((match) => match[1])
+
+      expect([each.key, text.split('\r\n')[0]]).toEqual([
+        each.key,
+        names.map((name) => `"${name ?? ''}"`).join(';'),
+      ])
+    }
+
+    expect(files.get('invoices.csv')?.split('\r\n')[1]).toBe(
+      `"${invoice}";"Rechnung";${today.split('-').reverse().join('.')};"${String((await table(id, 'invoices')).rows[0]?.['customer'])}";"Familie ""Berg""; Süd";1000,00;190,00;1190,00;1000,00;190,00;1190,00;`,
+    )
+    expect(await call('get', '/tax-audits', 200, owner)).toMatchObject([
+      { id, exportedAt: expect.any(String) },
+    ])
   })
 
   it('bring the document type of the standard as it is, and the description keeps to it', async () => {
@@ -777,6 +846,27 @@ describe('who may', () => {
     }
 
     expect(await call('get', '/tax-audits', 200, bookkeeping)).toEqual([])
+  })
+
+  it('ends an audit, takes its files and reads its tables, each with a right of its own', async () => {
+    const id = await audit(today, today)
+
+    for (const who of [office, adviser, auditor]) {
+      await call('put', `/tax-audits/${id}/closed`, 403, who)
+      await call('post', `/tax-audits/${id}/files`, 403, who)
+    }
+
+    for (const who of [office, adviser, bookkeeping]) {
+      await call('get', '/tax-audit-data', 403, who)
+      await call('get', `/tax-audit-data/${id}/journal`, 403, who)
+    }
+
+    // Nothing of it happened: the audit is open and was handed over to nobody.
+    expect(await call('get', '/tax-audits', 200, bookkeeping)).toMatchObject([
+      { id, closedAt: null, exportedAt: null },
+    ])
+    await call('get', `/tax-audit-data/${id}/journal`, 200, auditor)
+    await call('put', `/tax-audits/${id}/closed`, 204, bookkeeping)
   })
 
   it('sees nothing of the audit of another business', async () => {

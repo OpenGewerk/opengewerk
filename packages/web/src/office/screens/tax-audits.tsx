@@ -465,65 +465,68 @@ function Tables({ audit }: { readonly audit: OpenAudit }) {
         ) : null}
       </div>
       <p className="m-0 text-[13px] text-ink-muted">{table.about}</p>
-      {asked.isError ? (
+      {missing(asked) ? (
         <Empty>{sentenceOf(asked.error)}</Empty>
       ) : (
-        <TablePanel
-          caption={table.title}
-          cards={rows.map((row, index) => ({
-            key: String(index),
-            title: shown(row[table.columns[0]?.key ?? ''], table.columns[0] as AuditColumn),
-            sub: table.columns
-              .slice(1)
-              .filter((column) => shown(row[column.key], column) !== '')
-              .map((column) => `${column.label}: ${shown(row[column.key], column)}`)
-              .join(' · '),
-          }))}
-        >
-          <thead>
-            <tr>
-              {table.columns.map((column) => (
-                <Column
-                  key={column.key}
-                  numeric={column.kind === 'amount'}
-                  {...(sort === column.key
-                    ? { 'aria-sort': down ? 'descending' : 'ascending' }
-                    : {})}
-                >
-                  <button
-                    type="button"
-                    className="inline-flex items-center gap-1"
-                    aria-label={`Nach ${column.label} sortieren`}
-                    onClick={() => {
-                      sortBy(column.key)
-                    }}
-                  >
-                    {column.label}
-                    {sort !== column.key ? null : down ? (
-                      <ArrowDown size={12} aria-hidden />
-                    ) : (
-                      <ArrowUp size={12} aria-hidden />
-                    )}
-                  </button>
-                </Column>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((row, index) => (
-              <tr key={index}>
+        <>
+          <FromBefore asked={asked} />
+          <TablePanel
+            caption={table.title}
+            cards={rows.map((row, index) => ({
+              key: String(index),
+              title: shown(row[table.columns[0]?.key ?? ''], table.columns[0] as AuditColumn),
+              sub: table.columns
+                .slice(1)
+                .filter((column) => shown(row[column.key], column) !== '')
+                .map((column) => `${column.label}: ${shown(row[column.key], column)}`)
+                .join(' · '),
+            }))}
+          >
+            <thead>
+              <tr>
                 {table.columns.map((column) => (
-                  <Cell key={column.key} numeric={column.kind === 'amount'}>
-                    {shown(row[column.key], column)}
-                  </Cell>
+                  <Column
+                    key={column.key}
+                    numeric={column.kind === 'amount'}
+                    {...(sort === column.key
+                      ? { 'aria-sort': down ? 'descending' : 'ascending' }
+                      : {})}
+                  >
+                    <button
+                      type="button"
+                      className="inline-flex items-center gap-1"
+                      aria-label={`Nach ${column.label} sortieren`}
+                      onClick={() => {
+                        sortBy(column.key)
+                      }}
+                    >
+                      {column.label}
+                      {sort !== column.key ? null : down ? (
+                        <ArrowDown size={12} aria-hidden />
+                      ) : (
+                        <ArrowUp size={12} aria-hidden />
+                      )}
+                    </button>
+                  </Column>
                 ))}
               </tr>
-            ))}
-          </tbody>
-        </TablePanel>
+            </thead>
+            <tbody>
+              {rows.map((row, index) => (
+                <tr key={index}>
+                  {table.columns.map((column) => (
+                    <Cell key={column.key} numeric={column.kind === 'amount'}>
+                      {shown(row[column.key], column)}
+                    </Cell>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </TablePanel>
+        </>
       )}
       {/* The page before stays within reach of one that failed. */}
-      {asked.isError && page === 0 ? null : (
+      {missing(asked) && page === 0 ? null : (
         <div className="flex flex-wrap items-center gap-2.5 text-[13px] text-ink-muted">
           <Button
             size="small"
@@ -535,7 +538,7 @@ function Tables({ audit }: { readonly audit: OpenAudit }) {
             Zurück
           </Button>
           <span aria-live="polite">
-            {asked.isError
+            {missing(asked)
               ? null
               : asked.isPending
                 ? 'Wird geladen.'

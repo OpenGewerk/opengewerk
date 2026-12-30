@@ -6,6 +6,7 @@ import {
   changedSections,
   describeProcedures,
   type ProcedureFacts,
+  type ProcedureUse,
   procedureUses,
 } from './procedure-documentation.js'
 
@@ -69,12 +70,31 @@ describe('the documentation of the procedures', () => {
     ])
     expect(little).not.toContain('Kassenbuch erledigt')
     expect(little).not.toContain('entsteht ihre Buchung im Journal')
-    // A chart that was chosen books nothing yet.
     expect(all).toContain('entsteht ihre Buchung im Journal')
-    expect(
-      describeProcedures({ ...facts, uses: new Set(['invoices', 'payments'] as const) }),
-    ).not.toContain('entsteht ihre Buchung im Journal')
     expect(little).not.toContain('MA-')
+  })
+
+  it.each([
+    ['offers', 'Angebot und Auftragsbestätigung'],
+    ['reports', 'Regieberichte'],
+    ['deliveries', 'Lieferscheine'],
+    ['invoices', 'Ausgangsrechnungen'],
+    ['incoming', 'Eingangsrechnungen'],
+    ['payments', 'Zahlungen und offene Posten'],
+    ['bank', 'Bankkonto'],
+    ['cash', 'Kassenbuch'],
+    ['dunning', 'Mahnwesen'],
+    ['journal', 'Journal, Voranmeldung und Auswertungen'],
+    ['time', 'Arbeitszeiten'],
+    ['payroll', 'Lohnvorbereitung'],
+  ] as const)('describes the way of %s where that alone is used', (use, way) => {
+    const none = titles(describeProcedures({ ...facts, uses: new Set() }))
+
+    expect(
+      titles(describeProcedures({ ...facts, uses: new Set([use]) })).filter(
+        (title) => !none.includes(title),
+      ),
+    ).toEqual([way])
   })
 
   it('says that a text is missing, also where only blanks were typed', () => {
@@ -98,8 +118,30 @@ describe('the documentation of the procedures', () => {
       '| Entstehung der Umsatzsteuer | nach vereinnahmten Entgelten (§ 20 UStG) | 01.01.2026 |',
     )
     expect(text).toContain('| Zahlungsziel | 14 Tage | 01.06.2025 |')
-    expect(text).toContain('Stornorechnungen | RE-JJJJ-0001 |')
+    expect(text).toContain('Stornorechnungen | RE-{Jahr}-{Nummer, 4-stellig} |')
     expect(text).toContain('| Buchungsbelege und Rechnungen | 8 Jahre')
+  })
+
+  it('tells a digit that counts from one that stands there for good', () => {
+    const range = (invoice: string) =>
+      /Stornorechnungen \| (.*) \|/.exec(
+        describeProcedures({ ...facts, patterns: { ...facts.patterns, invoice } }),
+      )?.[1]
+
+    // Both begin with RE-0001, and the tenth is RE-0010 or RE-00010.
+    expect(range('RE-{number:4}')).toBe('RE-{Nummer, 4-stellig}')
+    expect(range('RE-000{number}')).toBe('RE-000{Nummer}')
+  })
+
+  it('says how long the papers of the wages stay, also where nobody writes down hours', () => {
+    const kept = (...uses: ProcedureUse[]) =>
+      ['Lohnunterlagen, die Arbeitszeiten eingeschlossen', 'nach dem Arbeitszeitgesetz'].map(
+        (label) => describeProcedures({ ...facts, uses: new Set(uses) }).includes(label),
+      )
+
+    expect(kept('invoices')).toEqual([false, false])
+    expect(kept('payroll')).toEqual([true, false])
+    expect(kept('time')).toEqual([true, true])
   })
 
   it('names who reads the statements of the bank by the right it takes', () => {

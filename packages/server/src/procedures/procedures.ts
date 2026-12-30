@@ -19,14 +19,14 @@ import {
   readInstanceSettings,
   type TenantTransaction,
 } from '@opengewerk/platform-server'
-import { desc, eq, sql } from 'drizzle-orm'
+import { and, desc, eq, inArray, isNull, lte, or, sql } from 'drizzle-orm'
 
-import { parameterAt } from '../database/parameters.js'
 import {
   chartChoices,
   numberRanges,
   procedureNotes,
   procedureVersions,
+  tenantParameters,
 } from '../database/schema/index.js'
 import { keeperOf } from '../privacy/documents.js'
 
@@ -70,9 +70,11 @@ async function usesOf(tx: TenantTransaction): Promise<ReadonlySet<ProcedureUse>>
     select
       exists (select 1 from documents where number is not null
                and kind in ('cost_estimate', 'quote', 'order_confirmation')) as offers,
-      exists (select 1 from documents where number is not null
+      -- Signed on site, these two hold without a number until the office gives them one.
+      exists (select 1 from documents where (number is not null or status = 'signed')
                and kind = 'time_and_material_report') as reports,
-      exists (select 1 from documents where number is not null and kind = 'delivery_note') as deliveries,
+      exists (select 1 from documents where (number is not null or status = 'signed')
+               and kind = 'delivery_note') as deliveries,
       exists (select 1 from documents where number is not null
                and kind in ('progress_invoice', 'partial_invoice', 'final_invoice', 'credit_note',
                             'cancellation_invoice', 'recurring_invoice')) as invoices,
@@ -114,6 +116,48 @@ async function byItselfOf(tx: TenantTransaction, on: IsoDate): Promise<Procedure
   return rows[0] ?? { invoices: false, dunning: false }
 }
 
+/**
+ * The settings of the day, all in one statement: some are saved together, and
+ * a version that names one from before and one from after would stay for good.
+ */
+async function settingsOf(tx: TenantTransaction, on: IsoDate): Promise<ProcedureFacts['settings']> {
+  const keys = {
+    smallBusiness: 'small_business.claimed',
+    cashAccounting: 'cash_accounting.permitted',
+    vatReturn: 'vat_return.months',
+    extension: 'vat_return.extension',
+    paymentTerm: 'invoice.payment_term_days',
+  } as const satisfies Record<keyof ProcedureFacts['settings'], TenantParameterKey>
+  const rows = await tx
+    .select({
+      key: tenantParameters.key,
+      value: tenantParameters.value,
+      from: tenantParameters.validFrom,
+    })
+    .from(tenantParameters)
+    .where(
+      and(
+        inArray(tenantParameters.key, Object.values(keys)),
+        lte(tenantParameters.validFrom, on),
+        or(isNull(tenantParameters.validUntil), sql`${tenantParameters.validUntil} >= ${on}`),
+      ),
+    )
+    .orderBy(desc(tenantParameters.validFrom))
+  const setting = (key: TenantParameterKey): ProcedureSetting | null => {
+    const row = rows.find((each) => each.key === key)
+
+    return row === undefined ? null : { value: row.value, from: row.from as IsoDate }
+  }
+
+  return {
+    smallBusiness: setting(keys.smallBusiness),
+    cashAccounting: setting(keys.cashAccounting),
+    vatReturn: setting(keys.vatReturn),
+    extension: setting(keys.extension),
+    paymentTerm: setting(keys.paymentTerm),
+  }
+}
+
 async function factsOf(
   tx: TenantTransaction,
   instance: ProcedureInstance,
@@ -134,11 +178,6 @@ async function factsOf(
                       and m.blocked_at is null and (m.last_day is null or m.last_day >= ${on})
                       and r.key = any (m.roles))
      order by r.leads desc, r.label`)
-  const setting = async (key: TenantParameterKey): Promise<ProcedureSetting | null> => {
-    const row = await parameterAt(tx, key, on)
-
-    return row === null ? null : { value: row.value, from: row.validFrom as IsoDate }
-  }
 
   return {
     business: keeper.name,
@@ -147,13 +186,7 @@ async function factsOf(
     uses: await usesOf(tx),
     byItself: await byItselfOf(tx, on),
     chart: choice?.chart.toUpperCase() ?? null,
-    settings: {
-      smallBusiness: await setting('small_business.claimed'),
-      cashAccounting: await setting('cash_accounting.permitted'),
-      vatReturn: await setting('vat_return.months'),
-      extension: await setting('vat_return.extension'),
-      paymentTerm: await setting('invoice.payment_term_days'),
-    },
+    settings: await settingsOf(tx, on),
     patterns: {
       ...defaultPatterns,
       ...(Object.fromEntries(ranges.map(({ key, pattern }) => [key, pattern])) as Partial<
