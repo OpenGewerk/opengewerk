@@ -9,9 +9,12 @@
 -- (0.12.0) does not say it any more, and counts from the day it was read: it
 -- was there by then, so it is kept too long rather than too short. The day is
 -- filled in by rewriting the column: that asks neither the policies, under
--- which the owner finds no row (0029), nor the trigger of the change log. The same
--- day is the default from then on: 0.12.0, which runs on until the update has
--- ended, does not name the column.
+-- which the owner finds no row (0029), nor the trigger of the change log. A
+-- transaction booked for a later day, up to 31 days ahead, counts with its
+-- own, as it does when a statement is read (`madeOnOf`); that takes an update,
+-- so force and the triggers rest for it. The day of reading is the default from
+-- then on: 0.12.0, which runs on until the update has ended, does not name
+-- the column.
 --
 -- **The way in**: `bank_statement_erasing(statement)` is true only in the
 -- transaction that wrote the line of the protocol for this statement, which
@@ -32,6 +35,22 @@ ALTER TYPE "public"."erasure_kind" ADD VALUE 'bank_statement';--> statement-brea
 ALTER TABLE "bank_statements" ADD COLUMN "made_on" date DEFAULT '2026-12-30' NOT NULL;--> statement-breakpoint
 ALTER TABLE "bank_statements" ALTER COLUMN "made_on" DROP DEFAULT;--> statement-breakpoint
 ALTER TABLE "bank_statements" ALTER COLUMN "made_on" SET DATA TYPE date USING (created_at AT TIME ZONE 'Europe/Berlin')::date;--> statement-breakpoint
+ALTER TABLE "bank_statements" NO FORCE ROW LEVEL SECURITY;--> statement-breakpoint
+ALTER TABLE "bank_transactions" NO FORCE ROW LEVEL SECURITY;--> statement-breakpoint
+ALTER TABLE "bank_statements" DISABLE TRIGGER USER;--> statement-breakpoint
+UPDATE "bank_statements" s
+   SET "made_on" = later.last
+  FROM (
+	SELECT t.tenant_id, t.statement_id, max(t.booked_on) AS last
+	  FROM "bank_transactions" t
+	  JOIN "bank_statements" r ON r.tenant_id = t.tenant_id AND r.id = t.statement_id
+	 WHERE t.booked_on > r.made_on AND t.booked_on <= r.made_on + 31
+	 GROUP BY t.tenant_id, t.statement_id
+  ) later
+ WHERE s.tenant_id = later.tenant_id AND s.id = later.statement_id;--> statement-breakpoint
+ALTER TABLE "bank_statements" ENABLE TRIGGER USER;--> statement-breakpoint
+ALTER TABLE "bank_transactions" FORCE ROW LEVEL SECURITY;--> statement-breakpoint
+ALTER TABLE "bank_statements" FORCE ROW LEVEL SECURITY;--> statement-breakpoint
 ALTER TABLE "bank_statements" ALTER COLUMN "made_on" SET DEFAULT (now() at time zone 'Europe/Berlin')::date;--> statement-breakpoint
 CREATE FUNCTION "bank_statement_erasing"(p_statement uuid) RETURNS boolean
 	LANGUAGE sql

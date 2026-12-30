@@ -186,6 +186,10 @@ export function personErasureLabel(leftOn: IsoDate): string {
   return `Akte, Austritt ${germanDay(leftOn)}`
 }
 
+/** From which day a statement of the bank counts where that is not the day the bank made it (#1331). */
+export const statementDayWords =
+  'ist der Tag nicht bekannt, zählt der Tag des Einlesens, bei einer späteren Buchung darin deren Tag'
+
 /** What a bank statement is called in the deadline and the protocol: no account and no file name. */
 export function bankStatementErasureLabel(madeOn: IsoDate): string {
   return `Kontoauszug vom ${germanDay(madeOn)}`

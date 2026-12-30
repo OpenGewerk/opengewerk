@@ -1,6 +1,6 @@
 import { type IsoDate, plainInMarkdown } from '@opengewerk/platform-domain'
 
-import type { ErasureKind } from './erasure.js'
+import { type ErasureKind, statementDayWords } from './erasure.js'
 import type { PersonalSubject } from './personal-data.js'
 
 /**
@@ -121,8 +121,7 @@ export const processingActivities = [
     subjects:
       'Kunden; Beschäftigte, die einen Beleg festschreiben oder unterschreiben lassen; wer auf ein Konto des Betriebs zahlt oder Geld von ihm bekommt',
     data: 'Belege mit Positionen, Unterschriften, E-Rechnungen, Zahlungen, Aufträge und ihre Notizen, Umsätze der Kontoauszüge mit Name, IBAN und Verwendungszweck',
-    deletion:
-      'Rechnungen, Rechnungskorrekturen, Stornos und Regieberichte acht Jahre, andere festgeschriebene Belege sechs Jahre nach dem Ende des Jahres, danach mit dem Kunden; Kontoauszüge acht Jahre nach dem Ende des Jahres, in dem die Bank sie erstellt hat',
+    deletion: `Rechnungen, Rechnungskorrekturen, Stornos und Regieberichte acht Jahre, andere festgeschriebene Belege sechs Jahre nach dem Ende des Jahres, danach mit dem Kunden; Kontoauszüge acht Jahre nach dem Ende des Jahres, in dem die Bank sie erstellt hat; ${statementDayWords}`,
     purpose: 'Aufträge ausführen und abrechnen und die Belege aufbewahren',
     legalBasis: 'Art. 6 Abs. 1 Buchst. b und c DSGVO mit § 147 AO, § 14 UStG und § 257 HGB',
     uses: 'always',
