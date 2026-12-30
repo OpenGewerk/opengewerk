@@ -30,8 +30,15 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   eine neue an. Alte Fassungen bleiben als PDF abrufbar und lassen sich nicht ändern. Einschränkung: Eine Steuerberatung
   hat den Text noch nicht geprüft. Migration 0216.
 
+  einem Auszug, der schon vor dem Update eingelesen war, zählt der Tag des Einlesens. Im Änderungsprotokoll steht ein
+  neuer Auszug als ein Eintrag und nicht mehr mit jedem Wert seiner Umsätze: Die zeigt seine Datei, und Löschen hielt
+  sonst bei tausenden Umsätzen minutenlang alle anderen auf. Migration 0213.
+
 ### Behoben
 
+- „Codeabdeckung an GitHub melden“ wird nicht mehr rot, wenn der Pull Request schon geschlossen ist (#1479). Warum: Auf
+  die Abdeckung wartet beim Merge niemand. Kam ihr Bericht danach, war der Zweig gelöscht, und GitHub lehnte ihn ab;
+  fast jeder gemergte Pull Request sah deshalb gescheitert aus. Den Bericht zu diesem Stand liefert der Lauf auf `main`.
 - Ein Storno im Kassenbuch geht jetzt auch, wenn aus der Zahlung schon Guthaben einer Rechnungskorrektur zurückgezahlt ist
   und die Rückzahlung dabei Umsatzsteuer oder Erlös gebucht hat (#1319). Ihre Buchung geht mit zurück, und der überwiesene
   Betrag wird am selben Tag als „Forderung aus Rückzahlung“ neu gebucht. Warum: Bisher lehnte OpenGewerk das Storno ab, und

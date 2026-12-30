@@ -9,7 +9,9 @@
 -- (0.12.0) does not say it any more, and counts from the day it was read: it
 -- was there by then, so it is kept too long rather than too short. The day is
 -- filled in by rewriting the column: that asks neither the policies, under
--- which the owner finds no row (0029), nor the trigger of the change log.
+-- which the owner finds no row (0029), nor the trigger of the change log. The same
+-- day is the default from then on: 0.12.0, which runs on until the update has
+-- ended, does not name the column.
 --
 -- **The way in**: `bank_statement_erasing(statement)` is true only in the
 -- transaction that wrote the line of the protocol for this statement, which
@@ -18,10 +20,19 @@
 --
 -- **The file** goes as that of a document does (0140): a trigger takes it as
 -- the owner of the tables, unless another record still names it.
+--
+-- **The change log** tells a statement as an import from DATANORM (0062) and
+-- the deletion of a supplier (0210): in one entry, of the statement. Its file
+-- shows every value of its transactions. Field by field, reading in and
+-- deleting 7,500 of them were 180,000 values to black out, and for two
+-- minutes nobody else in the business could write. `told_by_its_statement`
+-- is true only in the transaction that wrote the statement or deletes it;
+-- whatever else is written of a transaction or a link is logged by itself.
 ALTER TYPE "public"."erasure_kind" ADD VALUE 'bank_statement';--> statement-breakpoint
 ALTER TABLE "bank_statements" ADD COLUMN "made_on" date DEFAULT '2026-12-30' NOT NULL;--> statement-breakpoint
 ALTER TABLE "bank_statements" ALTER COLUMN "made_on" DROP DEFAULT;--> statement-breakpoint
 ALTER TABLE "bank_statements" ALTER COLUMN "made_on" SET DATA TYPE date USING (created_at AT TIME ZONE 'Europe/Berlin')::date;--> statement-breakpoint
+ALTER TABLE "bank_statements" ALTER COLUMN "made_on" SET DEFAULT (now() at time zone 'Europe/Berlin')::date;--> statement-breakpoint
 CREATE FUNCTION "bank_statement_erasing"(p_statement uuid) RETURNS boolean
 	LANGUAGE sql
 	STABLE
@@ -32,6 +43,26 @@ AS $$
 		 WHERE e.record_id = p_statement
 		   AND e.kind::text = 'bank_statement'
 		   AND e.xmin = pg_current_xact_id()::xid)
+$$;--> statement-breakpoint
+CREATE FUNCTION "told_by_its_statement"(p_statement uuid) RETURNS boolean
+	LANGUAGE sql
+	STABLE
+	SET search_path = pg_catalog, public, pg_temp
+AS $$
+	SELECT public.bank_statement_erasing(p_statement) OR EXISTS (
+		SELECT 1 FROM public.bank_statements s
+		 WHERE s.id = p_statement
+		   AND s.xmin = pg_current_xact_id()::xid)
+$$;--> statement-breakpoint
+CREATE FUNCTION "link_goes_with_its_statement"(p_transaction uuid) RETURNS boolean
+	LANGUAGE sql
+	STABLE
+	SET search_path = pg_catalog, public, pg_temp
+AS $$
+	SELECT EXISTS (
+		SELECT 1 FROM public.bank_transactions t
+		 WHERE t.id = p_transaction
+		   AND public.bank_statement_erasing(t.statement_id))
 $$;--> statement-breakpoint
 CREATE FUNCTION "goes_only_with_its_statement"() RETURNS trigger
 	LANGUAGE plpgsql
@@ -79,4 +110,16 @@ CREATE TRIGGER "bank_statements_go_by_the_concept" BEFORE DELETE ON "bank_statem
 CREATE TRIGGER "bank_transactions_go_by_the_concept" BEFORE DELETE ON "bank_transactions"
 	FOR EACH ROW EXECUTE FUNCTION "goes_only_with_its_statement"();--> statement-breakpoint
 CREATE TRIGGER "bank_statements_take_their_file" AFTER DELETE ON "bank_statements"
-	FOR EACH ROW EXECUTE FUNCTION "bank_statement_takes_its_file"();
+	FOR EACH ROW EXECUTE FUNCTION "bank_statement_takes_its_file"();--> statement-breakpoint
+DROP TRIGGER "audit_changes" ON "bank_transactions";--> statement-breakpoint
+CREATE TRIGGER "audit_changes" AFTER UPDATE ON "bank_transactions"
+	FOR EACH ROW EXECUTE FUNCTION "record_change"();--> statement-breakpoint
+CREATE TRIGGER "audit_changes_new" AFTER INSERT ON "bank_transactions"
+	FOR EACH ROW WHEN (NOT public.told_by_its_statement(new.statement_id)) EXECUTE FUNCTION "record_change"();--> statement-breakpoint
+CREATE TRIGGER "audit_changes_gone" AFTER DELETE ON "bank_transactions"
+	FOR EACH ROW WHEN (NOT public.told_by_its_statement(old.statement_id)) EXECUTE FUNCTION "record_change"();--> statement-breakpoint
+DROP TRIGGER "audit_changes" ON "bank_links";--> statement-breakpoint
+CREATE TRIGGER "audit_changes" AFTER INSERT OR UPDATE ON "bank_links"
+	FOR EACH ROW EXECUTE FUNCTION "record_change"();--> statement-breakpoint
+CREATE TRIGGER "audit_changes_gone" AFTER DELETE ON "bank_links"
+	FOR EACH ROW WHEN (NOT public.link_goes_with_its_statement(old.transaction_id)) EXECUTE FUNCTION "record_change"();

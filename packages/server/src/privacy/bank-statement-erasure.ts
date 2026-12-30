@@ -42,7 +42,8 @@ export async function dueStatements(
 /**
  * Takes a statement with its transactions, what they were booked as and, by
  * a trigger, its file. The line of the protocol that opens the locks for it
- * is written before. The bookings stay: none of them names the bank.
+ * is written before. The bookings stay: none of them names the bank. Says
+ * whose values the change log is to lose.
  */
 export async function takeStatement(
   tx: TenantTransaction,
@@ -53,12 +54,12 @@ export async function takeStatement(
     ids: (await tx.execute<{ id: string }>(statement)).rows.map((row) => row.id),
   })
 
+  await tx.execute(
+    sql`delete from bank_links l using bank_transactions t
+         where t.id = l.transaction_id and t.statement_id = ${statementId}`,
+  )
+
   return [
-    await gone(
-      'bank_links',
-      sql`delete from bank_links l using bank_transactions t
-           where t.id = l.transaction_id and t.statement_id = ${statementId} returning l.id`,
-    ),
     await gone(
       'bank_transactions',
       sql`delete from bank_transactions where statement_id = ${statementId} returning id`,

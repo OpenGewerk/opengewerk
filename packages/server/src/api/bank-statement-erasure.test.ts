@@ -40,7 +40,7 @@ const erase = (ids: readonly string[], who = owner) =>
   http().post('/privacy/erasures').set('x-test-identity', who).send({ kind: 'bank_statement', ids })
 const pass = () => runDeadlinesOf({ database }, north, inTheMorningOf(today))
 const count = async (query: string, values: readonly unknown[] = []) =>
-  (await admin.query(query, [...values])).rowCount
+  (await admin.query(query, [...values])).rowCount ?? 0
 
 async function proposed(who = owner) {
   const { body } = await http().get('/privacy').set('x-test-identity', who).expect(200)
@@ -196,26 +196,109 @@ describe('a bank statement', () => {
     ).toEqual([young.file])
     expect(await booked()).toEqual(before)
 
-    // No value is left of any column, amounts and days included.
-    const { rows } = await admin.query<{ table_name: string; entries: number; open: number }>(
+    // No value of the statement is left, and its transactions never had an entry of their own.
+    // What it was booked as keeps amount and keys, as the books do, and says once that it came.
+    const { rows } = await admin.query<{
+      table_name: string
+      entries: number
+      open: number
+      gone: number
+    }>(
       `select a.table_name, count(*)::int as entries,
-              count(*) filter (where a.old_value is not null or a.new_value is not null)::int as open
+              count(*) filter (where a.old_value is not null or a.new_value is not null)::int as open,
+              count(*) filter (where a.operation = 'delete')::int as gone
          from audit_entries a
         where a.record_id = any($1::uuid[])
         group by a.table_name order by a.table_name`,
       [[old.id, ...old.transactions, ...links]],
     )
 
-    expect(rows.map((row) => [row.table_name, row.entries > 0, row.open])).toEqual([
-      ['bank_links', true, 0],
-      ['bank_statements', true, 0],
-      ['bank_transactions', true, 0],
+    expect(
+      rows.map((row) => [row.table_name, row.entries > 0, row.open > 0, row.gone > 0]),
+    ).toEqual([
+      ['bank_links', true, true, false],
+      ['bank_statements', true, false, true],
     ])
     expect(
       (await admin.query<{ label: string }>('select label from erasures')).rows.map(
         (row) => row.label,
       ),
     ).toEqual([`Kontoauszug vom 30.12.${oldYear}`])
+  })
+
+  it('takes the values of a transaction the log knows by itself, as those from before 0213', async () => {
+    const old = await statement(account, [`${oldYear}-11-02`])
+
+    // Written into a statement that is there already: an entry for each value.
+    const later = newId<'bank-transaction'>()
+
+    await admin.query(
+      `begin; set local app.user_id = 'lena';
+       insert into bank_transactions (id, tenant_id, account_id, statement_id, key, booked_on, amount_cents, partner_name, purpose)
+         values ('${later}', '${north}', '${account}', '${old.id}', 'later', '${oldYear}-11-03', 100, 'Vera Vermieterin', 'Miete');
+       update bank_transactions set ignored = true where id = '${old.transactions[0] ?? ''}';
+       commit;`,
+    )
+
+    const open = () =>
+      count(
+        `select 1 from audit_entries where record_id = any('{${[later, ...old.transactions].join(',')}}'::uuid[])
+          and (old_value is not null or new_value is not null)`,
+      )
+
+    expect(await open()).toBeGreaterThan(5)
+    await pass()
+    await erase([old.id]).expect(201)
+    expect(await open()).toBe(0)
+  })
+
+  it('keeps an entry of a link somebody loosens by hand', async () => {
+    const young = await statement(account, [`${nextYear}-03-01`])
+    const loosened = () =>
+      count("select 1 from audit_entries where table_name = 'bank_links' and operation = 'delete'")
+    const before = await loosened()
+
+    await database.forTenant({ tenantId: north, userId: 'lena' }, (tx) =>
+      tx.execute(
+        sql`delete from bank_links where transaction_id = ${young.transactions[0] ?? ''}::uuid`,
+      ),
+    )
+    expect((await loosened()) - before).toBeGreaterThan(2)
+  })
+
+  it('goes once when two confirm it at the same moment, and the later one is told', async () => {
+    const old = await statement(account, [`${oldYear}-11-02`])
+
+    await pass()
+
+    const answers = await Promise.all([erase([old.id]), erase([old.id])])
+    const refused = answers.find((answer) => answer.status !== 201)
+
+    expect(answers.map((answer) => answer.status).sort()).toEqual([201, 409])
+    expect((refused?.body as { message?: string }).message).toMatch(
+      /gerade schon gelöscht worden|nicht mehr da/,
+    )
+    expect(await count('select 1 from erasures')).toBe(1)
+  })
+
+  it('holds the business up no longer for a year of transactions than for a few', async () => {
+    const old = await statement(account, [`${oldYear}-11-02`])
+
+    await admin.query(
+      `begin; set local app.user_id = 'lena'; set local session_replication_role = replica;
+       insert into bank_transactions (tenant_id, account_id, statement_id, key, booked_on, amount_cents, partner_name, purpose)
+         select '${north}', '${account}', '${old.id}', 'n' || n, '${oldYear}-11-02', n, 'Vera Vermieterin', 'Miete ' || n
+           from generate_series(1, 7500) n;
+       commit;`,
+    )
+    await pass()
+
+    const before = await count('select 1 from audit_entries')
+
+    await erase([old.id]).expect(201)
+    expect(await count('select 1 from bank_transactions')).toBe(0)
+    // One value after the other of each, this were 90,000 entries.
+    expect((await count('select 1 from audit_entries')) - before).toBeLessThan(1_000)
   })
 
   it('stays where it is not due, and where somebody does not lead the business', async () => {
