@@ -658,7 +658,8 @@ const neededOnSmall: ReadonlySet<InvoiceParticular> = new Set([
  * The particulars an invoice lacks. Where the business owes the tax itself the
  * relief for a small invoice does not hold (section 33 sentence 3 UStDV). A
  * notice of the customs office is no invoice: its tax is deducted with it alone
- * (section 15 (1) no. 2 UStG).
+ * (section 15 (1) no. 2 UStG). What stands beside it without tax, mostly the
+ * duty, has none to lose.
  */
 export function missingParticulars(
   shown: ReadonlySet<InvoiceParticular>,

@@ -1064,8 +1064,8 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 - Vite 8.4.4 statt 8.3.3. Bis 8.3.6 konnte eine Anfrage an den Entwicklungsserver fremden Code ausführen
   (GHSA-p4f5-76q4-ffq7), wenn jemand ihn mit `--host` oder `server.host` ins Netz gestellt hat. OpenGewerk selbst
   startet ihn nie so, und das Abbild enthält Vite nicht. Betroffen sein konnte nur, wer am Code arbeitet. Dazu `semver`
-  7.8.6 und 6.3.2 (GHSA-rfgr-cjwv-66j6), weil ein präparierter Versionsbereich die alten Fassungen lange rechnen ließ;
-  auch das steckt nur in Werkzeugen zum Bauen und Prüfen.
+  7.8.6 und 6.3.2 (GHSA-rfgr-cjwv-66j6) und `minimatch` 11.0.30 (GHSA-p9q2-3w37-w9wr), weil präparierte Eingaben die
+  alten Fassungen lange rechnen ließen; auch das steckt nur in Werkzeugen zum Bauen und Prüfen.
 - pnpm 12.30.1 statt 12.4.2 (#1376). Vor 12.10.0 konnte ein präpariertes Paket beim Installieren Dateien außerhalb
   des globalen virtuellen Stores schreiben (GHSA-jg5c-8mvg-5wph). OpenGewerk schaltet diesen Store nirgends ein, und
   das Abbild enthält pnpm nicht. Warum trotzdem: Wer ihn auf dem eigenen Rechner eingeschaltet hat, war beim Arbeiten

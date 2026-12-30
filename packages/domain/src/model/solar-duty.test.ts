@@ -114,9 +114,20 @@ describe('solarDutyFacts', () => {
     ])
   })
 
+  it('leaves no state without an occasion, since the federal duties hold in all of them', () => {
+    for (const state of ['DE-TH', 'DE-MV', 'DE-SN', 'DE-ST', 'DE-BB'] as const) {
+      expect(solarOccasions(solarDutiesOf(state, '2026-12-30')), state).not.toEqual([])
+    }
+  })
+
   it('keeps the day a duty began where a version only changed its extent, and not where a step brings more buildings in', () => {
-    const since = (state: 'DE-BW' | 'DE-NW', key: string, day: string) =>
-      solarDutiesOf(state, day).find((duty) => duty.key === key)?.dutySince
+    const since = (state: 'DE-BW' | 'DE-NW', key: string, day: string) => {
+      const duty = solarDutiesOf(state, day).find((each) => each.key === key)
+
+      expect(duty, key).toBeDefined()
+
+      return duty?.dutySince
+    }
 
     expect(since('DE-BW', 'roof_renovation', '2026-12-16')).toBe('2023-01-01')
     expect(since('DE-NW', 'new_non_residential', '2026-12-16')).toBe('2024-01-02')

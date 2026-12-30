@@ -37,9 +37,10 @@ export function quoteIsForPv(
 
 /**
  * The duties that a building in a state, planned on a day, can fall under, the
- * state's own and after them the federal ones: those in force, and those that hold from a later day, since a quote is
- * written before the building application and the work. One that ended
- * before the day is left out.
+ * state's own and after them the federal ones: those in force, and those that
+ * hold from a later day, since a quote is written before the building
+ * application and the work. One that ended before the day is left out. The
+ * federal ones have no end, so no state is without any.
  */
 export function solarDutiesOf(state: FederalState, on: IsoDate): readonly StateLawSolar[] {
   const open = shippedStateLaw.solar.filter(

@@ -29,7 +29,7 @@
       "note": "In Wohnungen Schlafräume und Kinderzimmer sowie Flure, die zu Aufenthaltsräumen führen. Dazu in Beherbergungsstätten, die keine Sonderbauten sind, jeder Schlafraum, aber kein Flur; nach den Fragen und Antworten des Ministeriums gilt das seit dem 01.01.2025 für neue, der Bestand ist nicht nachzurüsten. Die Frist für die Nachrüstung betrifft nur Wohnungen. Die Pflicht galt in der Regel schon vorher; ältere Fassungen stehen nicht im Paket, gültig ist der Eintrag ab der gelesenen Fassung.",
       "rooms": "dwelling_sleeping",
       "beyondDwellings": true,
-      "beyondWhere": "Schlafräume in Beherbergungsstätten, die keine Sonderbauten sind (bis 30 Gastbetten)",
+      "beyondWhere": "Schlafräume in neuen Beherbergungsstätten (seit dem 01.01.2025), die keine Sonderbauten sind (bis 30 Gastbetten); der unveränderte Bestand ist nicht nachzurüsten",
       "readiness": "occupant_unless_owner",
       "readinessBeyondDwellings": "unregulated",
       "retrofitUntil": "2017-12-31"
