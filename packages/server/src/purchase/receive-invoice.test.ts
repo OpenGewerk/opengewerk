@@ -1,3 +1,4 @@
+import type { Worker } from 'node:worker_threads'
 import { constants, deflateRawSync, deflateSync } from 'node:zlib'
 
 import {
@@ -868,6 +869,8 @@ describe('a file', () => {
 
     await expect(embeddedInvoice(endless, budget)).rejects.toThrow(/dauert zu lange/)
     clearInterval(beat)
+    // The beat that would have told is the one that did not come.
+    longest = Math.max(longest, performance.now() - last)
     expect(longest).toBeLessThan(700)
     // The time of those that come together is one, too: nothing is left for the next.
     expect(budget.ms).toBeLessThanOrEqual(0)
@@ -879,6 +882,17 @@ describe('a file', () => {
   it('reads a few at once, and lets the others wait for a place', async () => {
     const file = await rawPdf([packedInvoice()])
     const order: string[] = []
+    let [alive, most] = [0, 0]
+    const started = (worker: Worker) => {
+      alive += 1
+      most = Math.max(most, alive)
+      worker.once('exit', () => {
+        alive -= 1
+      })
+    }
+
+    process.on('worker', started)
+
     const slow = Array.from({ length: 3 }, () =>
       embeddedInvoice(endless, { left: mostUnpackedBytes, ms: 1_500 }).catch(() => {
         order.push('slow')
@@ -890,6 +904,8 @@ describe('a file', () => {
     })
 
     await Promise.all([...slow, ...others])
+    process.off('worker', started)
+    expect([alive, most]).toEqual([0, 3])
     // None of them before a place was free, and each of them in the end.
     expect(order[0]).toBe('slow')
     expect(order.filter((each) => each === 'read')).toHaveLength(4)

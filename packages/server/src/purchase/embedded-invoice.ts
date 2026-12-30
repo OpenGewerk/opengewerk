@@ -93,28 +93,39 @@ function answered(pdf: Uint8Array, left: number, ms: number): Promise<PdfAnswer>
       transferList: [own.buffer],
       resourceLimits: { maxOldGenerationSizeMb: limits.heapMb },
     })
+    // Told once the thread is gone, and with it its memory: before, the next
+    // one would start beside it.
+    let tell = () => {
+      reject(new Error('The thread that reads a PDF ended without an answer.'))
+    }
     const late = setTimeout(() => {
-      reject(tooLong())
+      tell = () => {
+        reject(tooLong())
+      }
       void worker.terminate()
     }, ms)
 
     worker.once('message', (answer: PdfAnswer) => {
-      resolve(answer)
+      clearTimeout(late)
+      tell = () => {
+        resolve(answer)
+      }
       void worker.terminate()
     })
     worker.once('error', (error: Error & { code?: string }) => {
-      reject(
-        error.code === 'ERR_WORKER_OUT_OF_MEMORY'
-          ? new UnreadableInvoice(
-              'Das PDF braucht zu viel Speicher und wird nicht gelesen. Bitte die XML-Datei der E-Rechnung anfordern.',
-            )
-          : error,
-      )
+      tell = () => {
+        reject(
+          error.code === 'ERR_WORKER_OUT_OF_MEMORY'
+            ? new UnreadableInvoice(
+                'Das PDF braucht zu viel Speicher und wird nicht gelesen. Bitte die XML-Datei der E-Rechnung anfordern.',
+              )
+            : error,
+        )
+      }
     })
     worker.once('exit', () => {
       clearTimeout(late)
-      // Without an answer before it: whoever waits is told, and not left waiting.
-      reject(new Error('The thread that reads a PDF ended without an answer.'))
+      tell()
     })
   })
 }

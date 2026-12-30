@@ -234,7 +234,8 @@ export async function keepMailbox(
 ): Promise<void> {
   await settingsLock(tx, tenantId)
 
-  const row = await mailboxRow(tx)
+  // Held, so that no pass that runs meanwhile moves on the number kept here.
+  const [row = null] = await tx.select().from(invoiceMailboxes).for('update')
 
   if (stateOf(row) !== before) {
     throw new MailboxSavedMeanwhile(

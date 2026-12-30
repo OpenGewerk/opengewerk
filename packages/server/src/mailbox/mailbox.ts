@@ -422,12 +422,12 @@ export class InvoiceMailboxes {
       })
     }
 
-    if (read?.sealed === true && found.length === 0) {
+    if (read?.sealed === true) {
       taken.push({
         kind: 'refused',
-        name: 'Verpackte E-Mail',
+        name: 'Verpackter Anhang',
         problem:
-          'Die E-Mail ist verschlüsselt oder so verpackt, dass OpenGewerk ihre Anhänge nicht sieht. Sie liegt im Postfach.',
+          'Ein Teil der E-Mail ist verschlüsselt oder so verpackt, dass OpenGewerk ihn nicht öffnet. Er liegt im Postfach.',
       })
     }
 

@@ -296,6 +296,16 @@ describe('the settings of the mailbox', () => {
 
       expect([table, rows.some((row) => row.said.includes(password))]).toEqual([table, false])
     }
+
+    // Nor as it is sealed: the log is kept for good, whatever becomes of the key.
+    const { rows } = await admin.query<{ sealed: string }>('select sealed from secrets')
+
+    expect(rows).toHaveLength(1)
+    expect(
+      await count(
+        `select 1 from audit_entries t where position('${rows[0]?.sealed ?? ''}' in row_to_json(t)::text) > 0`,
+      ),
+    ).toBe(0)
   })
 
   it('are not kept where the server refuses them or a value makes no sense', async () => {
@@ -802,11 +812,21 @@ describe('a pass over the mailbox', () => {
       { uid: 10, source: packed('application/pkcs7-mime; smime-type=enveloped-data', 'smime.p7m') },
       { uid: 11, source: packed('application/ms-tnef', 'winmail.dat') },
       { uid: 12, source: packed('application/pkcs7-signature', 'smime.p7s') },
+      // Beside a file that can be read as well.
+      {
+        uid: 13,
+        source: mailWith([
+          paper(),
+          { name: 'smime.p7m', type: 'application/pkcs7-mime', bytes: Buffer.from('x') },
+        ]),
+      },
     ]
-    expect(await pass()).toEqual({ state: 'read', invoices: 0, files: 2 })
-    expect((await waiting()).files).toMatchObject([
-      { fileName: 'Verpackte E-Mail' },
-      { fileName: 'Verpackte E-Mail' },
+    expect(await pass()).toEqual({ state: 'read', invoices: 0, files: 4 })
+    expect((await waiting()).files.map((file) => file.fileName).sort()).toEqual([
+      'Rechnung 4711.pdf',
+      'Verpackter Anhang',
+      'Verpackter Anhang',
+      'Verpackter Anhang',
     ])
   })
 
