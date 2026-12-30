@@ -112,6 +112,7 @@ describe('the days of an audit', () => {
     expect(taxAuditProblem(days, today)).toBeNull()
     expect(taxAuditProblem({ ...days, until: '2024-12-31' }, today)).toContain('vor seinem Anfang')
     expect(taxAuditProblem({ ...days, from: '2025-02-30' }, today)).toContain('ersten')
+    expect(taxAuditProblem({ ...days, from: '0000-01-01' }, today)).toContain('ersten')
     expect(taxAuditProblem({ ...days, openUntil: '2026-12-19' }, today)).toContain('schon vorbei')
     expect(taxAuditProblem({ ...days, openUntil: '' }, today)).toContain('Zugang')
   })

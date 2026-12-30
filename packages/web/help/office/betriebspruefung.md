@@ -12,7 +12,7 @@ Kündigt das Finanzamt eine Außenprüfung an, darf es die steuerlichen Daten de
 ## Gut zu wissen
 
 - In den Daten stehen Journal, Konten, Ausgangs- und Eingangsrechnungen, Zahlungen, Kassenbuch, offene Posten, Kunden und Lieferanten. Angebote, Aufträge, Arbeitszeiten und Löhne stehen nicht darin.
-- Eine Rechnung steht darin, wenn sie im Zeitraum datiert oder gebucht ist. Arbeit vom Dezember, berechnet im Januar, gehört also zu beiden Jahren.
+- Eine Rechnung steht darin, wenn sie im Zeitraum datiert oder gebucht ist. Arbeit vom Dezember, die im Januar berechnet wird, bucht OpenGewerk im Dezember; die Rechnung steht also in beiden Jahren.
 - Eine Zahlung steht darin, wenn das Geld im Zeitraum floss. Ist ihre Rechnung älter, stehen deren Nummer und Datum an der Zahlung.
 - Die offenen Posten zeigen, was von den Rechnungen des Zeitraums am Tag des Abrufs noch offen ist.
 - Die CSV-Dateien sind für Prüfprogramme. Ein Doppelklick öffnet sie in Excel, das Nummern und Texte dabei verändern kann.

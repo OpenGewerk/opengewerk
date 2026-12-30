@@ -109,7 +109,7 @@ describe('the record of the processing', () => {
     expect(made).toContain('- **Verantwortlicher:** \\# Elektro \\*\\*Nord\\*\\*')
     expect(made).toContain('- **Datenschutzbeauftragter:** Datenschutz \\| Nord')
     expect(made).toContain('- Lohn bei \\[DATEV\\](https://datev.example)')
-    expect(made).toContain('- - Steuerberatung')
+    expect(made).toContain('- \\- Steuerberatung')
     expect(made).toContain('- **Zweck:** \\*Kunden\\*')
     expect(made).toContain('- **Rechtsgrundlage:** Art. 6 \\<b\\>')
     expect(made).toContain('- **Empfänger:** Mailo, Post')

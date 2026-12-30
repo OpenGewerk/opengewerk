@@ -1,5 +1,7 @@
 import type { IsoDate } from '@opengewerk/platform-domain'
 
+import { calendarYears } from './holiday.js'
+
 /**
  * The data access of a tax audit (#345, section 147 (6) AO, GoBD section 11):
  * what an auditor gets to see, as tables. One list for both ways in, the
@@ -288,6 +290,8 @@ function isDay(value: unknown): value is IsoDate {
   return (
     typeof value === 'string' &&
     /^\d{4}-\d{2}-\d{2}$/.test(value) &&
+    // The database has no year 0, and nobody audits one before the calendar here.
+    Number(value.slice(0, 4)) >= calendarYears.first &&
     !Number.isNaN(Date.parse(`${value}T00:00:00Z`)) &&
     new Date(`${value}T00:00:00Z`).toISOString().slice(0, 10) === value
   )
