@@ -7,7 +7,9 @@ import type { INestApplication } from '@nestjs/common'
 import { Test } from '@nestjs/testing'
 import {
   addDays,
+  auditCsv,
   auditDtdFile,
+  type AuditRow,
   auditTables,
   berlinClock,
   type RoleKey,
@@ -74,11 +76,20 @@ async function call(
 const audit = async (from: string, until: string, openUntil = today, who = owner) =>
   String((await call('post', '/tax-audits', 201, who, { from, until, openUntil }))['id'])
 
-const table = async (id: string, key: string, query = '', who = auditor) =>
-  (await call('get', `/tax-audit-data/${id}/${key}${query}`, 200, who)) as unknown as {
+async function table(id: string, key: string, query = '', who = auditor) {
+  const page = (await call('get', `/tax-audit-data/${id}/${key}${query}`, 200, who)) as unknown as {
     rows: Body[]
     total: number
   }
+  const columns = auditTables.find((each) => each.key === key)?.columns ?? []
+
+  // Whatever is asked: a row has the columns of its table and nothing else.
+  for (const row of page.rows) {
+    expect([key, Object.keys(row).sort()]).toEqual([key, columns.map((each) => each.key).sort()])
+  }
+
+  return page
+}
 
 /** The entries of an archive by their name, stored or deflated. */
 async function filesOf(id: string, who = owner): Promise<Map<string, string>> {
@@ -299,18 +310,23 @@ describe('the auditor', () => {
   it('reads every table there is', async () => {
     const id = await audit('2024-01-01', today)
 
-    for (const { key, columns } of auditTables) {
-      const { rows } = await table(id, key)
-
-      for (const row of rows) {
-        expect([key, Object.keys(row).sort()]).toEqual([
-          key,
-          columns.map((column) => column.key).sort(),
-        ])
-      }
+    for (const { key } of auditTables) {
+      await table(id, key)
     }
 
     await call('get', `/tax-audit-data/${id}/memberships`, 404, auditor)
+  })
+
+  it('is told why a page or a search is refused', async () => {
+    const id = await audit('2024-01-01', today)
+    const refused = async (query: string) =>
+      (await call('get', `/tax-audit-data/${id}/journal?${query}`, 400, auditor))['message']
+
+    expect(await refused('page=-1')).toBe('Diese Seite der Tabelle gibt es nicht.')
+    expect(await refused(`find=${'x'.repeat(201)}`)).toBe(
+      'Gesucht wird nach einem Text mit höchstens 200 Zeichen.',
+    )
+    expect((await table(id, 'journal', `?find=${'x'.repeat(200)}`)).total).toBe(0)
   })
 
   it('has no way to anything else, and writes nothing', async () => {
@@ -496,8 +512,22 @@ describe('what lessens something', () => {
         customerName: 'Familie "Berg"; Süd',
         document: invoice,
         documentDate: today,
+        reversedOn: null,
       },
     ])
+    // A payment that was cancelled later is in no table of these days, and
+    // what it was for holds no more.
+    await admin.query(
+      `begin; set local session_replication_role = replica;
+       update payments set reversed_on = '2023-04-20', reversed_at = now() where id = '${payment}'; commit;`,
+    )
+    expect((await table(allocated, 'allocations')).rows).toMatchObject([
+      { payment, reversedOn: '2023-04-20' },
+    ])
+    await admin.query(
+      `begin; set local session_replication_role = replica;
+       update payments set reversed_on = null, reversed_at = null where id = '${payment}'; commit;`,
+    )
   })
 
   it('names the invoice of a tax the business owes itself, booked in the month of the service', async () => {
@@ -629,6 +659,43 @@ describe('the files handed over', () => {
     expect(await call('get', '/tax-audits', 200, owner)).toMatchObject([
       { id, exportedAt: expect.any(String) },
     ])
+  })
+
+  it('hold every row the screen shows, of every table', async () => {
+    const id = await audit('2023-01-01', '2023-12-31')
+    const files = await filesOf(id)
+    const filled: string[] = []
+
+    for (const each of auditTables) {
+      const { rows } = await table(id, each.key)
+
+      expect([each.key, files.get(`${each.key}.csv`)]).toEqual([
+        each.key,
+        auditCsv(each, rows as unknown as AuditRow[]),
+      ])
+
+      if (rows.length > 0) {
+        filled.push(each.key)
+      }
+    }
+
+    // None is compared empty.
+    expect(filled).toEqual(auditTables.map((each) => each.key))
+    expect(files.get('allocations.csv')).toContain(';-238,00;')
+
+    // More than the screen shows at once.
+    const long = await audit('2021-01-01', '2021-12-31')
+    const pages = [await table(long, 'journal'), await table(long, 'journal', '?page=1')]
+    const journal = auditTables.find((each) => each.key === 'journal')
+
+    if (journal === undefined) {
+      throw new Error('There is no journal among the tables.')
+    }
+
+    expect(pages.map((page) => page.rows.length)).toEqual([100, 20])
+    expect((await filesOf(long)).get('journal.csv')).toBe(
+      auditCsv(journal, pages.flatMap((page) => page.rows) as unknown as AuditRow[]),
+    )
   })
 
   it('bring the document type of the standard as it is, and the description keeps to it', async () => {

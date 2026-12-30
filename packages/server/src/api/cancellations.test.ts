@@ -71,6 +71,7 @@ interface DocumentRow {
   readonly kind: string
   readonly status: string
   readonly number: string | null
+  readonly issuedAt: string | null
   readonly predecessorDocumentId: string | null
   readonly documentDate: string
   readonly issuedTotals?: unknown
@@ -266,7 +267,9 @@ describe('cancelling an invoice', () => {
       issuedBy: 'test',
     })
     // The same sequence as the invoices, section 14 UStG wants no second one.
-    expect(storno.number).toMatch(/^RE-2026-\d{4}$/)
+    const year = todayInGermany(new Date(storno.issuedAt ?? '')).slice(0, 4)
+
+    expect(storno.number).toMatch(new RegExp(`^RE-${year}-\\d{4}$`))
     expect(storno.number).not.toBe(invoice.number)
 
     expect((await documentRow(invoice.id)).status).toBe('cancelled')

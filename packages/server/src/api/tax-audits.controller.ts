@@ -15,7 +15,7 @@ import {
   StreamableFile,
   UnprocessableEntityException,
 } from '@nestjs/common'
-import { auditTable, berlinClock } from '@opengewerk/domain'
+import { auditTable, berlinClock, taxAuditFindLength } from '@opengewerk/domain'
 import { Database, encodedFileName } from '@opengewerk/platform-server'
 import type { Response } from 'express'
 
@@ -151,8 +151,14 @@ export class TaxAuditDataController {
       throw new NotFoundException('Diese Tabelle gibt es nicht.')
     }
 
-    if (!/^\d{1,5}$/.test(page) || typeof find !== 'string' || find.length > 200) {
+    if (!/^\d{1,5}$/.test(page)) {
       throw new BadRequestException('Diese Seite der Tabelle gibt es nicht.')
+    }
+
+    if (typeof find !== 'string' || find.length > taxAuditFindLength) {
+      throw new BadRequestException(
+        `Gesucht wird nach einem Text mit höchstens ${String(taxAuditFindLength)} Zeichen.`,
+      )
     }
 
     return this.database.readingTenant(identity, async (tx) => {

@@ -163,7 +163,12 @@ function Versions({ versions }: { readonly versions: readonly ProcedureVersion[]
           cards={versions.map((version) => ({
             key: version.id,
             title: `Fassung ${String(version.number)}, ${berlinMoment(version.createdAt)}`,
-            sub: changedWords(version),
+            sub: [
+              changedWords(version),
+              version.program === null ? '' : `OpenGewerk ${version.program}`,
+            ]
+              .filter((part) => part !== '')
+              .join(' · '),
             actions: pdf(version),
           }))}
         >

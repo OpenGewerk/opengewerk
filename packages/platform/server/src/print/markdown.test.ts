@@ -62,6 +62,13 @@ describe('a document made as Markdown', () => {
       'A - B',
     ])
     expect(['+ x', '12) x'].map(plainInMarkdown)).toEqual(['\\+ x', '12\\) x'])
+    // Set in, or with nothing after it, a mark is one as well.
+    expect(['  - x', '   1. x', '+', '1.'].map(plainInMarkdown)).toEqual([
+      ' \\- x',
+      ' 1\\. x',
+      '\\+',
+      '1\\.',
+    ])
   })
 
   it('reads headings, paragraphs, lists and tables, with an escaped bar inside a cell', () => {

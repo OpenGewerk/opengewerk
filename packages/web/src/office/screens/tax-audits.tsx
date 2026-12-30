@@ -4,6 +4,8 @@ import {
   auditTables,
   type AuditValue,
   type IsoDate,
+  taxAuditFindLength,
+  taxAuditPageSize,
   taxAuditProblem,
 } from '@opengewerk/domain'
 import {
@@ -18,6 +20,7 @@ import {
   SelectField,
   Status,
   TablePanel,
+  useBand,
 } from '@opengewerk/platform-web'
 import { date, euros, today } from '@opengewerk/platform-web/format'
 import {
@@ -39,7 +42,6 @@ import { sentenceOf } from '../../app/sentence-of.js'
 import {
   auditData,
   auditDataKey,
-  auditPageSize,
   closeTaxAudit,
   type OpenAudit,
   openAudits,
@@ -140,8 +142,8 @@ export function TaxAuditsScreen() {
                   {standOf(audit)}
                   <span className="text-[13px] text-ink-muted">
                     {audit.exportedAt === null
-                      ? 'Daten noch nicht heruntergeladen'
-                      : `Daten zuletzt heruntergeladen: ${berlinMoment(audit.exportedAt)}`}
+                      ? 'Daten noch nicht abgerufen'
+                      : `Daten zuletzt abgerufen: ${berlinMoment(audit.exportedAt)}`}
                   </span>
                   <span className="grow" />
                   <Button
@@ -375,6 +377,8 @@ function Tables({ audit }: { readonly audit: OpenAudit }) {
   const [sort, setSort] = useState<string | null>(null)
   const [down, setDown] = useState(false)
   const [page, setPage] = useState(0)
+  // On a phone the rows are cards, which have no heads to click on.
+  const asCards = useBand() === 'S'
   const question = { table: table.key, find, sort, down, page }
   const asked = useQuery({
     queryKey: [...auditDataKey, audit.id, question],
@@ -422,6 +426,7 @@ function Tables({ audit }: { readonly audit: OpenAudit }) {
         >
           <Field
             label="Suchen nach"
+            maxLength={taxAuditFindLength}
             value={typed}
             onChange={(event) => {
               setTyped(event.target.value)
@@ -429,87 +434,125 @@ function Tables({ audit }: { readonly audit: OpenAudit }) {
           />
           <Button type="submit">Suchen</Button>
         </form>
+        {asCards ? (
+          <div className="flex w-full items-end gap-2">
+            <div className="min-w-0 grow">
+              <SelectField
+                label="Sortieren nach"
+                value={sort ?? ''}
+                options={[
+                  { value: '', label: 'Reihenfolge der Tabelle' },
+                  ...table.columns.map((column) => ({ value: column.key, label: column.label })),
+                ]}
+                onChange={(key) => {
+                  setSort(key === '' ? null : key)
+                  setDown(false)
+                  setPage(0)
+                }}
+              />
+            </div>
+            {sort === null ? null : (
+              <Button
+                icon={down ? ArrowDown : ArrowUp}
+                onClick={() => {
+                  sortBy(sort)
+                }}
+              >
+                {down ? 'Absteigend' : 'Aufsteigend'}
+              </Button>
+            )}
+          </div>
+        ) : null}
       </div>
       <p className="m-0 text-[13px] text-ink-muted">{table.about}</p>
       {asked.isError ? (
         <Empty>{sentenceOf(asked.error)}</Empty>
       ) : (
-        <>
-          <TablePanel
-            caption={table.title}
-            cards={rows.map((row, index) => ({
-              key: String(index),
-              title: shown(row[table.columns[0]?.key ?? ''], table.columns[0] as AuditColumn),
-              sub: table.columns
-                .slice(1)
-                .filter((column) => shown(row[column.key], column) !== '')
-                .map((column) => `${column.label}: ${shown(row[column.key], column)}`)
-                .join(' · '),
-            }))}
-          >
-            <thead>
-              <tr>
+        <TablePanel
+          caption={table.title}
+          cards={rows.map((row, index) => ({
+            key: String(index),
+            title: shown(row[table.columns[0]?.key ?? ''], table.columns[0] as AuditColumn),
+            sub: table.columns
+              .slice(1)
+              .filter((column) => shown(row[column.key], column) !== '')
+              .map((column) => `${column.label}: ${shown(row[column.key], column)}`)
+              .join(' · '),
+          }))}
+        >
+          <thead>
+            <tr>
+              {table.columns.map((column) => (
+                <Column
+                  key={column.key}
+                  numeric={column.kind === 'amount'}
+                  {...(sort === column.key
+                    ? { 'aria-sort': down ? 'descending' : 'ascending' }
+                    : {})}
+                >
+                  <button
+                    type="button"
+                    className="inline-flex items-center gap-1"
+                    aria-label={`Nach ${column.label} sortieren`}
+                    onClick={() => {
+                      sortBy(column.key)
+                    }}
+                  >
+                    {column.label}
+                    {sort !== column.key ? null : down ? (
+                      <ArrowDown size={12} aria-hidden />
+                    ) : (
+                      <ArrowUp size={12} aria-hidden />
+                    )}
+                  </button>
+                </Column>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((row, index) => (
+              <tr key={index}>
                 {table.columns.map((column) => (
-                  <Column key={column.key} numeric={column.kind === 'amount'}>
-                    <button
-                      type="button"
-                      className="inline-flex items-center gap-1"
-                      aria-label={`Nach ${column.label} sortieren`}
-                      onClick={() => {
-                        sortBy(column.key)
-                      }}
-                    >
-                      {column.label}
-                      {sort !== column.key ? null : down ? (
-                        <ArrowDown size={12} aria-label="absteigend" />
-                      ) : (
-                        <ArrowUp size={12} aria-label="aufsteigend" />
-                      )}
-                    </button>
-                  </Column>
+                  <Cell key={column.key} numeric={column.kind === 'amount'}>
+                    {shown(row[column.key], column)}
+                  </Cell>
                 ))}
               </tr>
-            </thead>
-            <tbody>
-              {rows.map((row, index) => (
-                <tr key={index}>
-                  {table.columns.map((column) => (
-                    <Cell key={column.key} numeric={column.kind === 'amount'}>
-                      {shown(row[column.key], column)}
-                    </Cell>
-                  ))}
-                </tr>
-              ))}
-            </tbody>
-          </TablePanel>
-          <div className="flex flex-wrap items-center gap-2.5 text-[13px] text-ink-muted">
-            <Button
-              size="small"
-              disabled={page === 0}
-              onClick={() => {
-                setPage(page - 1)
-              }}
-            >
-              Zurück
-            </Button>
-            <span aria-live="polite">
-              {asked.isPending
+            ))}
+          </tbody>
+        </TablePanel>
+      )}
+      {/* The page before stays within reach of one that failed. */}
+      {asked.isError && page === 0 ? null : (
+        <div className="flex flex-wrap items-center gap-2.5 text-[13px] text-ink-muted">
+          <Button
+            size="small"
+            disabled={page === 0}
+            onClick={() => {
+              setPage(page - 1)
+            }}
+          >
+            Zurück
+          </Button>
+          <span aria-live="polite">
+            {asked.isError
+              ? null
+              : asked.isPending
                 ? 'Wird geladen.'
                 : total === 0
                   ? 'Keine Zeile'
-                  : `${String(page * auditPageSize + 1)} bis ${String(Math.min(total, (page + 1) * auditPageSize))} von ${String(total)}`}
-            </span>
-            <Button
-              size="small"
-              disabled={(page + 1) * auditPageSize >= total}
-              onClick={() => {
-                setPage(page + 1)
-              }}
-            >
-              Weiter
-            </Button>
-          </div>
-        </>
+                  : `${String(page * taxAuditPageSize + 1)} bis ${String(Math.min(total, (page + 1) * taxAuditPageSize))} von ${String(total)}`}
+          </span>
+          <Button
+            size="small"
+            disabled={(page + 1) * taxAuditPageSize >= total}
+            onClick={() => {
+              setPage(page + 1)
+            }}
+          >
+            Weiter
+          </Button>
+        </div>
       )}
     </>
   )
