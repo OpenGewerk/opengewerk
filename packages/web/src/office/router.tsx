@@ -55,6 +55,7 @@ const screens = {
   payrollSettings: () => import('./screens/payroll-settings.js'),
   bank: () => import('./screens/bank.js'),
   books: () => import('./screens/books.js'),
+  taxAudits: () => import('./screens/tax-audits.js'),
   inquiries: () => import('./screens/inquiries.js'),
   wages: () => import('./screens/wages.js'),
   onCall: () => import('./screens/on-call.js'),
@@ -183,6 +184,8 @@ const WageSupplementsScreen = lazyRouteComponent(screens.wageSupplements, 'WageS
 const WagesScreen = lazyRouteComponent(screens.wages, 'WagesScreen')
 const BankScreen = lazyRouteComponent(screens.bank, 'BankScreen')
 const InquiriesScreen = lazyRouteComponent(screens.inquiries, 'InquiriesScreen')
+const TaxAuditsScreen = lazyRouteComponent(screens.taxAudits, 'TaxAuditsScreen')
+const AuditDataScreen = lazyRouteComponent(screens.taxAudits, 'AuditDataScreen')
 const AccessLogScreen = lazyRouteComponent(screens.books, 'AccessLogScreen')
 const PayrollSettingsScreen = lazyRouteComponent(screens.payrollSettings, 'PayrollSettingsScreen')
 const MonthlyAnalysisScreen = lazyRouteComponent(screens.monthlyAnalysis, 'MonthlyAnalysisScreen')
@@ -443,6 +446,18 @@ const routes = [
   // The questions about documents (#326), and for the owner what was shown to
   // the tax adviser; the server's paths are /inquiries and /access-log.
   createRoute({ getParentRoute: () => office, path: '/rueckfragen', component: InquiriesScreen }),
+  // The audit of the tax office (#345): set up, and read by the auditor; the
+  // server's paths are /tax-audits and /tax-audit-data.
+  createRoute({
+    getParentRoute: () => office,
+    path: '/betriebspruefung',
+    component: TaxAuditsScreen,
+  }),
+  createRoute({
+    getParentRoute: () => office,
+    path: '/pruefungsdaten',
+    component: AuditDataScreen,
+  }),
   createRoute({
     getParentRoute: () => office,
     path: '/einstellungen/zugriffe',

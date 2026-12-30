@@ -195,6 +195,7 @@ describe('the tables', () => {
       'time_account_carries',
       'inquiries',
       'inquiry_answers',
+      'tax_audits',
       'payroll_exports',
       'payroll_lines',
       'bank_accounts',
@@ -400,6 +401,8 @@ describe('the tables', () => {
       name === 'inquiries' ||
       name === 'inquiry_answers' ||
       name === 'access_log' ||
+      // The audits of the tax office (#345).
+      name === 'tax_audits' ||
       name === 'payroll_exports' ||
       name === 'payroll_lines' ||
       // The bank (#333), read and booked online by the bookkeeping.

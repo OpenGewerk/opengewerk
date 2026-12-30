@@ -1010,6 +1010,18 @@ export const auditTables: Readonly<Record<string, AuditTableWords>> = {
     label: 'Antwort auf eine Rückfrage',
     fields: { inquiry_id: 'Rückfrage', body: 'Text', created_by: 'Geschrieben von' },
   },
+  tax_audits: {
+    label: 'Betriebsprüfung',
+    fields: {
+      from_day: 'Von',
+      until_day: 'Bis',
+      open_until: 'Zugang bis',
+      closed_at: 'Beendet am',
+      exported_at: 'Daten übergeben am',
+      exported_by: 'Daten übergeben von',
+      created_by: 'Angelegt von',
+    },
+  },
   nights_away: {
     label: 'Übernachtung auswärts',
     fields: {

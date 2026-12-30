@@ -154,6 +154,7 @@ describe('"Zugänge" in the office', () => {
       ['Monteur', true],
       ['Buchhaltung', false],
       ['Steuerberater', false],
+      ['Betriebsprüfung', false],
     ])
   })
 

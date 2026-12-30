@@ -208,7 +208,7 @@ const settings = [
     key: 'zugriffe',
     to: '/einstellungen/zugriffe',
     title: 'Zugriffsprotokoll',
-    about: 'Was die Steuerkanzlei in der Buchhaltung angesehen hat, wann und welcher Beleg.',
+    about: 'Was Steuerkanzlei und Betriebsprüfung angesehen haben, wann und welcher Beleg.',
     icon: Eye,
     right: 'audit.read',
   },

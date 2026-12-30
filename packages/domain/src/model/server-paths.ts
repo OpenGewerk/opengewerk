@@ -55,6 +55,8 @@ export const serverPaths = [
   'books',
   'inquiries',
   'access-log',
+  'tax-audits',
+  'tax-audit-data',
   // Leave and sickness, and the public holidays they count with (#288).
   'absences',
   'holidays',

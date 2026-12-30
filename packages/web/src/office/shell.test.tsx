@@ -200,6 +200,7 @@ describe('the navigation of the office', () => {
       'Umsatzsteuer',
       'EÜR',
       'BWA',
+      'Betriebsprüfung',
       'Rückfragen',
       ...foot,
       'Einstellungen',
@@ -304,6 +305,26 @@ describe('the navigation of the office', () => {
       'BWA',
       'Rückfragen',
     ])
+  })
+
+  it('leaves the auditor the tables of the audit, and nothing else (#345)', async () => {
+    signedInAs('tax_auditor')
+    await mount('/auftraege')
+
+    const nav = screen.getByRole('navigation', { name: 'Hauptbereiche' })
+
+    await within(nav).findByRole('link', { name: 'Prüfungsdaten' })
+    expect(listed(nav)).toEqual(['Buchhaltung', 'Prüfungsdaten'])
+  })
+
+  it('takes nothing from somebody who has the role of the auditor beside another one', async () => {
+    signedInAs('technician', 'tax_auditor')
+    await mount()
+
+    const nav = screen.getByRole('navigation', { name: 'Hauptbereiche' })
+
+    await within(nav).findByRole('link', { name: 'Prüfungsdaten' })
+    expect(listed(nav)).toContain('Aufträge')
   })
 
   it('counts the questions that wait for an answer beside "Rückfragen" (#326)', async () => {

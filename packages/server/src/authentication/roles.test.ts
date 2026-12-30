@@ -68,6 +68,11 @@ const people = {
     name: 'Karla Kanzlei',
     roles: ['tax_adviser'],
   },
+  tax_auditor: {
+    email: 'pruefer@finanzamt.example',
+    name: 'Paul Prüfer',
+    roles: ['tax_auditor'],
+  },
   both: { email: 'beides@nord.example.de', name: 'Bodo Beides', roles: ['office', 'technician'] },
 } as const satisfies Record<string, { email: string; name: string; roles: readonly RoleKey[] }>
 
@@ -196,6 +201,7 @@ beforeAll(async () => {
   await setUpSecondFactor(people.owner.email)
   await setUpSecondFactor(people.bookkeeping.email)
   await setUpSecondFactor(people.tax_adviser.email)
+  await setUpSecondFactor(people.tax_auditor.email)
 })
 
 afterAll(async () => {
@@ -244,9 +250,9 @@ describe('what the shipped roles may do', () => {
   })
 
   /**
-   * The owner is the role that leads a business, and with bookkeeping and the
-   * tax adviser one of the three that work only with a second factor (ADR
-   * 0006, #325, #326); office and technician are neither. These are the two things about a role that are
+   * The owner is the role that leads a business, and with bookkeeping, the
+   * tax adviser and the auditor one of the four that work only with a second
+   * factor (ADR 0006, #325, #326, #345); office and technician are neither. These are the two things about a role that are
    * not rights, and they are in the rows as well.
    */
   it('names the owner as the role that leads, and those of the books with a second factor', async () => {
@@ -262,6 +268,7 @@ describe('what the shipped roles may do', () => {
       { key: 'technician', leads: false, secondFactor: false },
       { key: 'bookkeeping', leads: false, secondFactor: true },
       { key: 'tax_adviser', leads: false, secondFactor: true },
+      { key: 'tax_auditor', leads: false, secondFactor: true },
     ])
   })
 })

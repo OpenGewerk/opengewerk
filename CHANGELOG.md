@@ -15,6 +15,13 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   es nicht. Mit dem Auszug gehen seine Datei und seine Umsätze, im Änderungsprotokoll wird er geschwärzt, und die
   Buchungen im Journal bleiben. Löschkonzept und Verzeichnis der Verarbeitungstätigkeiten nennen Kontoauszüge jetzt. Bei
   einem Auszug, der schon vor dem Update eingelesen war, zählt der Tag des Einlesens. Migration 0213.
+- Datenzugriff für die Betriebsprüfung (#345). Unter „Buchhaltung“, „Betriebsprüfung“ legen Inhaber oder Buchhaltung den
+  Prüfungszeitraum an und laden die steuerlichen Daten dieser Tage als ZIP-Datei herunter: Journal, Konten, Rechnungen,
+  Mahnungen, Zahlungen, Kassenbuch, offene Posten, Kunden und Lieferanten, mit einer Beschreibung nach dem Standard der
+  Finanzverwaltung. Will der Prüfer selbst lesen, bekommt er einen Zugang mit der neuen Rolle „Betriebsprüfung“. Er sieht
+  dieselben Tabellen, nur diesen Zeitraum und nur bis zu einem festen Tag, und jede Abfrage wird protokolliert. Warum: Das
+  Finanzamt darf diesen Zugriff verlangen (§ 147 Abs. 6 AO), und bisher ließ er sich nicht geben. Einschränkung:
+  Eingelesen hat die Dateien noch kein Prüfprogramm. Migration 0215.
 
 ### Behoben
 

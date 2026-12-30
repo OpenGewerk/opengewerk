@@ -2823,9 +2823,14 @@ async function allocatedByInvoice(
 /**
  * Every issued invoice on which less came in than it asks for (#219): what
  * "Offen" means in the list of documents. A progress invoice that a final
- * invoice takes off is not open any more (#327).
+ * invoice takes off is not open any more (#327). Those of a customer
+ * restricted on a request for deletion are left out, but for a tax audit,
+ * which is shown what has to be kept (#345).
  */
-export async function openAmounts(tx: TenantTransaction): Promise<readonly OpenAmount[]> {
+export async function openAmounts(
+  tx: TenantTransaction,
+  { withRestricted = false }: { readonly withRestricted?: boolean } = {},
+): Promise<readonly OpenAmount[]> {
   const issued = await tx
     .select({
       id: documents.id,
@@ -2839,7 +2844,7 @@ export async function openAmounts(tx: TenantTransaction): Promise<readonly OpenA
       and(
         eq(documents.status, 'issued'),
         isNull(documents.deletedAt),
-        notRestricted(sql`${documents.customerId}`),
+        withRestricted ? undefined : notRestricted(sql`${documents.customerId}`),
       ),
     )
   const cameIn = await allocatedByInvoice(tx)

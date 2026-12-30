@@ -8,6 +8,7 @@ import {
   CalendarClock,
   CalendarMinus,
   CalendarRange,
+  ClipboardCheck,
   Clock,
   Download,
   Euro,
@@ -35,7 +36,7 @@ import { useOpenInquiries } from './open-inquiries.js'
 import { absenceOverview, absencesKey } from '../session/absences.js'
 
 import { documentStatusOf, taskStatusOf } from '../app/labels.js'
-import { useBooksOnly, useMay } from '../app/queries.js'
+import { useAuditOnly, useBooksOnly, useMay } from '../app/queries.js'
 
 /**
  * What the office offers, in the groups of the canvas: the records a business
@@ -63,6 +64,10 @@ export function useNavigation(): readonly NavigationGroup[] {
   const keepsAbsences = useMay('absence.write')
   const readsJournal = useMay('journal.read')
   const booksOnly = useBooksOnly()
+  const auditOnly = useAuditOnly()
+  const outside = booksOnly || auditOnly
+  const audits = useMay('tax_audit.manage')
+  const readsAudit = useMay('tax_audit.read')
   const asks = useMay('inquiry.write')
   const questions = useOpenInquiries(asks)
   const readsIncoming = useMay('incoming_invoice.read')
@@ -80,7 +85,7 @@ export function useNavigation(): readonly NavigationGroup[] {
     {
       title: 'Stammdaten',
       entries: [
-        ...(booksOnly ? [] : [{ to: '/', label: 'Kunden', icon: Users, also: ['/kunden'] }]),
+        ...(outside ? [] : [{ to: '/', label: 'Kunden', icon: Users, also: ['/kunden'] }]),
         // The register of appliances of a site and an appliance in it (#303).
         ...(readsSites
           ? [{ to: '/objekte', label: 'Objekte', icon: House, also: ['/geraete'] }]
@@ -121,7 +126,7 @@ export function useNavigation(): readonly NavigationGroup[] {
         ...(readsProspects
           ? [{ to: '/vertrieb', label: 'Vertrieb', icon: Funnel, also: ['/leads'] }]
           : []),
-        ...(booksOnly ? [] : [{ to: '/auftraege', label: 'Aufträge', icon: Calendar }]),
+        ...(outside ? [] : [{ to: '/auftraege', label: 'Aufträge', icon: Calendar }]),
         // Who goes where when (#290), for whoever plans the jobs.
         ...(plans ? [{ to: '/plantafel', label: 'Plantafel', icon: CalendarRange }] : []),
         ...(readsDocuments
@@ -239,6 +244,13 @@ export function useNavigation(): readonly NavigationGroup[] {
         ...(readsJournal ? [{ to: '/euer', label: 'EÜR', icon: Euro }] : []),
         // The monthly business analysis (#343).
         ...(readsJournal ? [{ to: '/bwa', label: 'BWA', icon: Euro }] : []),
+        // The audit of the tax office (#345): for whoever sets one up, and for the auditor.
+        ...(audits
+          ? [{ to: '/betriebspruefung', label: 'Betriebsprüfung', icon: ClipboardCheck }]
+          : []),
+        ...(readsAudit && !audits
+          ? [{ to: '/pruefungsdaten', label: 'Prüfungsdaten', icon: ClipboardCheck }]
+          : []),
         // The questions about documents (#326), with those that wait for an answer.
         ...(asks
           ? [
