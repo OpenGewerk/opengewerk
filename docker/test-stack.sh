@@ -264,6 +264,7 @@ counted_tables=''
 migrations=''
 older_migrations=''
 update_adds='nichts'
+running_adds=''
 
 records_for_backup() { :; }
 # Waits until the application has done what its own jobs do on the records,
@@ -1260,7 +1261,9 @@ after-update)
 
   # The head from before is still the entry it was, and nothing came in after
   # it but what the application says the update adds, written by a
-  # migration. That the chain goes on unbroken is the check below. Read
+  # migration. The application runs by now, and what it says it writes by
+  # itself after a start is left out: that may be there already or not yet
+  # (opengewerk#1493). That the chain goes on unbroken is the check below. Read
   # through a descriptor of its own: a command in the loop would otherwise
   # take the rest of the file as its input.
   while IFS=: read -r tenant next head <&3; do
@@ -1268,7 +1271,7 @@ after-update)
     echo "Der Kopf der Kette von ${tenant} vor dem Update steht noch: ${kept}"
     test "${kept}" = 1
 
-    added=$(value "select coalesce(string_agg(distinct table_name || ' (' || coalesce(reason, 'ohne Grund') || ')', ', ' order by table_name || ' (' || coalesce(reason, 'ohne Grund') || ')'), 'nichts') from audit_entries where tenant_id = '${tenant}' and sequence >= ${next}")
+    added=$(value "select coalesce(string_agg(distinct table_name || ' (' || coalesce(reason, 'ohne Grund') || ')', ', ' order by table_name || ' (' || coalesce(reason, 'ohne Grund') || ')'), 'nichts') from audit_entries where tenant_id = '${tenant}' and sequence >= ${next} and table_name || ' (' || coalesce(reason, 'ohne Grund') || ')' <> all(string_to_array('${running_adds}', ', '))")
     echo "Seitdem dazugekommen: ${added}"
     test "${added}" = "${update_adds}"
   done 3< "$temp/chains-before.txt"

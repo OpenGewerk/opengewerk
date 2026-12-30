@@ -23,6 +23,12 @@ older_migrations=4
 # roles as rows, and those are changes like any other.
 update_adds='tenant_roles (migration)'
 
+# What the application adds to the log by itself soon after a start, in the
+# same words: the documentation of the procedures of a business, compared
+# once a day and after every start (#346). Whether it is there already when
+# the log is read depends on how long the application has been running.
+running_adds='procedure_versions (procedures.compared)'
+
 # A customer for each business, and a file in the records (#77) with the rows
 # that make it one: the file of the business, an attachment at its customer
 # and the version that names the file.
@@ -41,6 +47,37 @@ records_for_backup() {
         from customers where name = 'Bauherr Nord';
     insert into attachment_versions (tenant_id, attachment_id, sha256, file_name, media_type, size_bytes) values
       ('$first_tenant', '01931c00-0000-7000-8000-0000000000a1', '$hash', 'Aufmass.txt', 'text/plain', 14);"
+}
+
+# The jobs of the application write a version of the documentation of the
+# procedures for a business that has none, the first time ten seconds after a
+# start, and a new one whenever its text changes. The text says whether the
+# backup is encrypted, which the application knows from the record of the last
+# one. So a version from before the first backup is followed by another after
+# the restore, in the middle of the comparison (#1493). A backup by hand
+# first, then a start, and the newest version of every business says that it
+# is encrypted: what is counted from here on, the application leaves as it is.
+# Asked for the sentence and not for a version newer than the backup: had the
+# schedule made one before, the text would be right already and no other
+# version would come.
+before_snapshot() {
+  compose stop app
+  compose --profile backup run --rm backup backup.sh
+  tenants=$(value 'select count(*) from tenants') && [ -n "$tenants" ] || exit 1
+  compose start app
+  until_app_answers
+
+  for attempt in $(seq 1 60); do
+    settled=$(value "select count(*) from (select distinct on (tenant_id) content from procedure_versions order by tenant_id, number desc) newest where content like '%Die Sicherung ist verschlüsselt.%'") &&
+      [ -n "$settled" ] || exit 1
+    if [ "$settled" = "$tenants" ]; then
+      echo 'Jeder Betrieb hat seine Verfahrensdokumentation, mit dem Stand der Sicherung.'
+      return 0
+    fi
+    sleep 2
+  done
+
+  fail 'Die Anwendung hat in zwei Minuten nicht für jeden Betrieb eine Verfahrensdokumentation abgelegt, in der die verschlüsselte Sicherung steht.'
 }
 
 # Two customers of one business, on the older state, which has no files yet.

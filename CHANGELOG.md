@@ -69,6 +69,10 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   breiter als das Telefon. „Stopp“ ragte über den Rand, und die ganze Seite ließ sich seitlich schieben. Die Knöpfe
   stehen jetzt in zwei Zeilen, wenn sie nicht nebeneinander passen. Die automatische Prüfung der Breiten sieht die
   Leiste seitdem mit laufender Uhr, vorher lief dort nie eine (#1491).
+- **Prüfung der Sicherung in der CI:** Sie verglich den Bestand nach dem Zurückspielen, während die Anwendung im
+  Hintergrund die Verfahrensdokumentation ablegte, und wurde je nach Zeitpunkt rot. Jetzt wartet sie vor der
+  Momentaufnahme, bis jeder Betrieb seine Fassung hat. Die Prüfung des Updates lässt diese Einträge ebenfalls zu. Warum:
+  Eine Prüfung, die ohne Grund rot wird, verdeckt einen echten Fehler an der Sicherung (#1493).
 
 ## [0.12.0] - 2026-12-30
 
