@@ -7,6 +7,43 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-30
+
+Mit der zwölften Fassung führt der Betrieb seine Bücher in OpenGewerk. E-Rechnungen von Lieferanten kommen unter
+„Eingangsrechnungen“ herein, werden geprüft, freigegeben und bezahlt (#337, #338). Das Kassenbuch hält jede Bewegung von
+Bargeld fest (#336), und unter „Bank“ liest das Büro den Kontoauszug ein und bucht jeden Umsatz auf Vorschlag (#333).
+Daraus rechnen die Umsatzsteuer-Voranmeldung (#342), die EÜR (#341) und die BWA (#343). Voranmeldung und EÜR sind eine
+Vorschau: Abgegeben wird in ELSTER, OpenGewerk schickt nichts an das Finanzamt. Die Steuerkanzlei bekommt einen
+eigenen Zugang, der nur liest und am Beleg nachfragt (#326).
+
+Unter „Lohnvorbereitung“ stehen Zuschläge, Auslöse und Verpflegung aus der Zeiterfassung (#347), und der Monat geht als
+Datei an DATEV LODAS, DATEV Lohn und Gehalt oder als Tabelle hinaus (#348). Ein Objekt kennt die Prüfpflichten
+seines Bundeslands (#1293), und Bildungsurlaub ist eine eigene Art der Abwesenheit (#1294). Der Basiszinssatz ab dem
+1. Januar 2027 ist eingetragen (#1219); ohne dieses Update lässt sich ab dann keine Mahnung mit Verzugszinsen
+festschreiben.
+
+Wer ein eigenes Briefpapier hat, druckt seine Belege jetzt darauf (#1411). Und was jemand anderes einträgt, etwa ein Foto
+vom Handy, erscheint auf einer offenen Seite von selbst (#1460).
+
+Für das Update:
+
+- Ein Virenscanner prüft jetzt jede Datei, bevor sie gespeichert wird (#340). Er startet mit, braucht rund 1 GB
+  Arbeitsspeicher und holt seine Signaturen aus dem Internet. Wer das nicht hat, setzt vor dem Start `SCANNER_REPLICAS=0` in
+  `docker/.env`. In den ersten Minuten lehnt OpenGewerk Dateien ab, bis er bereit ist; ein Gerät schickt sie von selbst noch einmal.
+- Wer seinen Proxy nach einer unserer Vorlagen eingerichtet hat, übernimmt eine Änderung von Hand, sonst weist er
+  Kontoauszüge und E-Rechnungen über 2 MB ab (#1385). Sie steht unter „Geändert“.
+- Wer die verschlüsselte Sicherung vor längerer Zeit eingerichtet hat, tauscht am besten den Schlüssel (#1404). Der alte
+  gilt weiter, hält aber einem künftigen Quantencomputer nicht stand. `start.sh` und die Einstellungen der Instanz sagen,
+  ob es dich betrifft, der Weg steht in `docs/betrieb.md`.
+- Wer seit 0.10.0 bei einem schweren Kabel das Formular „Metall“ gespeichert hat, sieht am Artikel nach, ob das Gewicht
+  noch stimmt (#1430). Ab 1.000 kg wurde daraus ein Tausendstel, und der Metallzuschlag war viel zu niedrig. Bestehende
+  Werte ändert das Update nicht.
+- Jeder Betrieb bekommt die Rollen „Buchhaltung“ und „Steuerberater“. Zugang dazu hat erst, wem der Inhaber sie gibt.
+- Die Migrationen 0186 bis 0211 laufen beim Start.
+
+Der Abschnitt „Sicherheit“ schließt Lücken beim Löschen von Kunden und Leads, beim Sperren eines Zugangs und bei der
+Sicherung. Welche Fassungen betroffen waren, steht in den Advisories.
+
 ### Hinzugefügt
 
 - Eigenes Briefpapier (#1411). Der Inhaber lädt unter „Einstellungen“, „Briefkopf“ eine A4-Seite als PNG oder JPEG hoch,
@@ -371,7 +408,7 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   und gegengelesen ist an der amtlichen Quelle des Landes. Ob jemand eine Angabe fachlich abgenommen hat, sagt sie selbst. Ein falscher Eintrag fällt beim Laden auf, nicht erst bei einer Frage, und dreißig Tage bevor eine Vorschrift
   mit festem Ende ausläuft, legt der Workflow „Regelpakete erneuern“ ein Issue an. Die Feiertage liest die
   Handwerkersoftware jetzt von dort; das übrige Recht hat einen eigenen Einstieg
-  (`@opengewerk/platform-domain/state-law`), und was sie daraus macht, kommt mit #1293 bis #1295 in Phase 3.
+  (`@opengewerk/platform-domain/state-law`), und was sie daraus macht, steht unter #1293, #1294 und #1295.
 - Ein Kassenbuch ohne Kassenfunktion unter „Buchhaltung“ (#336). Jede Bewegung von Bargeld steht auf einer eigenen
   Zeile mit fortlaufender Nummer, Tag, Betrag und dem Bestand danach; am Ende jedes Tages steht der Bestand der Kasse.
   Eingetragen werden eine Rechnung, die bar bezahlt wurde (eine Zahlung auf die Kasse, wie unter „Offene Posten“), eine
@@ -384,8 +421,8 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   selbst als Guthaben des Kunden neu (eine Neubuchung und ein Storno im Kassenbuch), denn ein Storno bewegt kein
   Bargeld. Bargeld beim Monteur hält die Löschung des Kunden auf. Warum: Im Handwerk wird auch bar bezahlt, etwa bei
   der Abrechnung vor Ort, und das musste bisher außerhalb von OpenGewerk aufgezeichnet werden. Eine Registrierkasse ist
-  das Kassenbuch nicht: Es druckt keinen Bon und kassiert nicht. Einschränkungen: Barausgaben für Material kommen mit
-  den Eingangsrechnungen. Einlage und Entnahme buchen auf die Privatkonten, auch in einer GmbH. Skonto bietet das
+  das Kassenbuch nicht: Es druckt keinen Bon und kassiert nicht. Eine Barausgabe für Material ist eine
+  Eingangsrechnung, die aus der Kasse bezahlt wird (#1324). Einschränkungen: Einlage und Entnahme buchen auf die Privatkonten, auch in einer GmbH. Skonto bietet das
   Kassenbuch nicht an; zieht ein Kunde bei Barzahlung Skonto ab, bleibt der Rest der Rechnung offen. Bargeld beim
   Monteur nimmt das Büro auch für einen Kunden entgegen, der inzwischen gelöscht oder nach einer Löschanfrage gesperrt
   ist, dann als Guthaben, das ihm nur zurückgezahlt wird; die Rechnungen eines gesperrten Kunden stehen dabei noch
@@ -1018,10 +1055,11 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   Anliegen und Kontaktdaten ohne Frist im Änderungsprotokoll, denn geschwärzt wurde nur ein Lead, den das Löschkonzept
   gelöscht hat. Das Büro darf Leads löschen, schwärzen darf nur, wer den Betrieb führt; deshalb geschieht es nicht von
   selbst. Auch früher von Hand gelöschte Leads stehen dort.
-- Offene Links zu einem neuen Passwort speichert OpenGewerk jetzt so wie Einladungen und die Links zum Kalender
-  (#1415). Links, die beim Update offen sind, gelten bis zum Ende ihrer Stunde weiter. Bekommt das Konto eine
-  neue Adresse, gelten offene Links nicht mehr, auch keiner, der gerade erst unterwegs ist. Warum: Alle Links, die per Mail kommen, sollen gleich
-  behandelt werden, und keiner soll über eine Adresse weiterhelfen, die nicht mehr zum Konto gehört.
+- Offene Links zu einem neuen Passwort speichert OpenGewerk jetzt nur als Hash, so wie Einladungen und die Links zum
+  Kalender (#1415, GHSA-pcc8-qfr5-gg86, GHSA-89mm-6h27-927p). Links, die beim Update offen sind, gelten bis zum Ende ihrer Stunde weiter. Bekommt das Konto eine
+  neue Adresse, gelten offene Links nicht mehr, auch keiner, der gerade erst unterwegs ist. Warum: Bisher stand der Wert
+  aus dem Link lesbar in der Datenbank, solange er galt. Wer sie oder eine frische Kopie davon lesen konnte, hätte damit
+  ein neues Passwort setzen können. Und ein Link, der genau beim Wechsel der Adresse entstand, ging noch an die alte.
 - Ein neuer Name lässt die E-Mail-Adresse des Kontos jetzt in Ruhe (#1447). Warum: Wer den Namen änderte, während eine
   neue Adresse bestätigt wurde, setzte damit die alte wieder ein, obwohl das Protokoll die neue nannte. Name und Eintrag
   ins Protokoll kommen außerdem zusammen oder gar nicht. Ist das Protokoll länger belegt, sagt es die Seite nach wenigen
