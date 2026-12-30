@@ -4521,6 +4521,21 @@ describe('the bank statements from before 0213', () => {
 
     expect(rows).toEqual([{ made_on: '2027-01-01', forced: true }])
     expect(await chain()).toEqual(before)
+
+    // 0.12.0 runs on until the update has ended, and reads one in without the day.
+    await admin.query(
+      "insert into files (tenant_id, sha256, size_bytes, media_type) values ($1, $2, 3, 'application/xml')",
+      [tenant.id, 'ce'.repeat(32)],
+    )
+    expect(
+      (
+        await admin.query<{ today: boolean }>(
+          `insert into bank_statements (tenant_id, file_sha256, file_name) values ($1, $2, 'neu.xml')
+           returning made_on = (now() at time zone 'Europe/Berlin')::date as today`,
+          [tenant.id, 'ce'.repeat(32)],
+        )
+      ).rows,
+    ).toEqual([{ today: true }])
   })
 })
 

@@ -24,6 +24,17 @@ BEGIN
 END
 $$;
 
+DROP TRIGGER "audit_changes_gone" ON "bank_links";
+DROP TRIGGER "audit_changes" ON "bank_links";
+CREATE TRIGGER "audit_changes" AFTER INSERT OR UPDATE OR DELETE ON "bank_links"
+	FOR EACH ROW EXECUTE FUNCTION "record_change"();
+DROP TRIGGER "audit_changes_gone" ON "bank_transactions";
+DROP TRIGGER "audit_changes_new" ON "bank_transactions";
+DROP TRIGGER "audit_changes" ON "bank_transactions";
+CREATE TRIGGER "audit_changes" AFTER INSERT OR UPDATE OR DELETE ON "bank_transactions"
+	FOR EACH ROW EXECUTE FUNCTION "record_change"();
+DROP FUNCTION "link_goes_with_its_statement"(uuid);
+DROP FUNCTION "told_by_its_statement"(uuid);
 DROP TRIGGER "bank_statements_take_their_file" ON "bank_statements";
 DROP TRIGGER "bank_transactions_go_by_the_concept" ON "bank_transactions";
 DROP TRIGGER "bank_statements_go_by_the_concept" ON "bank_statements";
