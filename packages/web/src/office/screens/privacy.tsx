@@ -144,7 +144,7 @@ export const withSite =
 
 /** What goes with a bank statement (#1331), and what stays. */
 export const withStatement =
-  'Mit einem Kontoauszug gehen seine Datei und seine Umsätze mit Name, IBAN und Verwendungszweck; die Buchungen im Journal bleiben. Kann das Finanzamt die Steuer dieses Jahres noch festsetzen, muss er bleiben (§ 147 Abs. 3 Satz 5 AO).'
+  'Mit einem Kontoauszug gehen seine Datei und seine Umsätze mit Name, IBAN und Verwendungszweck; die Buchungen im Journal bleiben. Kann das Finanzamt eine Steuer noch festsetzen, für die er wichtig ist, muss er bleiben (§ 147 Abs. 3 Satz 5 AO), etwa als Nachweis für eine Anschaffung, die noch abgeschrieben wird.'
 
 /** What stays of whatever went: a line without a name. */
 const protocolSentence =
@@ -578,7 +578,7 @@ const automaticWords: Readonly<Record<ErasureKind, string>> = {
     'Eingeschaltet löscht der Lauf die Akte einer ausgetretenen Person von selbst, mit ihrer Arbeitszeit, ihren Qualifikationen und ihrem Zugang.',
   site: 'Eingeschaltet löscht der Lauf das Objekt eines gelöschten Kunden dreißig Jahre nach dem letzten unterschriebenen Protokoll oder abgeschlossenen Auftrag dort, je nachdem, was später kam, von selbst, mit seinen Anlagen, Geräten, Protokollen, Mängeln und Dateien.',
   bank_statement:
-    'Eingeschaltet löscht der Lauf jeden Kontoauszug mit seinen Umsätzen acht Jahre nach dem Ende des Jahres, in dem ihn die Bank erstellt hat, von selbst. Ob das Finanzamt die Steuer dieses Jahres noch festsetzen kann (§ 147 Abs. 3 Satz 5 AO), weiß der Lauf nicht.',
+    'Eingeschaltet löscht der Lauf jeden Kontoauszug mit seinen Umsätzen acht Jahre nach dem Ende des Jahres, in dem ihn die Bank erstellt hat, von selbst. Ob das Finanzamt eine Steuer noch festsetzen kann, für die er wichtig ist (§ 147 Abs. 3 Satz 5 AO), weiß der Lauf nicht.',
 }
 
 /**
