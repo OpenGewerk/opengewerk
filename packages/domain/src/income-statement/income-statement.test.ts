@@ -338,7 +338,7 @@ describe('the statement', () => {
     ).toEqual([])
   })
 
-  it('counts tax moved between two accounts of the tax office only when the money moves', () => {
+  it('counts tax moved between two accounts of the tax office not at all, and tax set off in both lines', () => {
     const claim = [line('1545', 'debit', 9_000), line('1789', 'credit', 9_000)]
     const refund = [line('1200', 'debit', 9_000), line('1545', 'credit', 9_000)]
     const linesOf = (...entries: (readonly JournalLine[])[]) =>
@@ -349,14 +349,22 @@ describe('the statement', () => {
 
     expect(linesOf(claim)).toEqual([])
     expect(linesOf(claim, refund)).toEqual([[18, 9_000]])
-    // Two returns paid at once are one payment, and a part set off lessens it.
+    expect(linesOf([line('1789', 'debit', 9_000), line('1797', 'credit', 9_000)])).toEqual([])
+    // A claim that pays a debt, wholly or with money beside it.
+    expect(linesOf([line('1780', 'debit', 9_000), line('1545', 'credit', 9_000)])).toEqual([
+      [18, 9_000],
+      [59, 9_000],
+    ])
     expect(
       linesOf([
         line('1780', 'debit', 25_000),
         line('1545', 'credit', 9_000),
         line('1200', 'credit', 16_000),
       ]),
-    ).toEqual([[59, 16_000]])
+    ).toEqual([
+      [18, 9_000],
+      [59, 25_000],
+    ])
   })
 
   it('counts tax given back in its own line, whatever account it waited on', () => {

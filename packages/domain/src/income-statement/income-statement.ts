@@ -220,13 +220,35 @@ const contributions: Readonly<Record<Chart, readonly (readonly [string, string])
   skr04: [['2180', '2199']],
 }
 
+interface SignedLine {
+  readonly account: string
+  readonly debitCents: number
+}
+
+/**
+ * What one booking settles with the tax office. A debt paid out of a claim
+ * counts in both lines of the form, which name the tax set off beside the tax
+ * paid and given back (lines 18 and 59). Moved from one of these accounts to
+ * another, a debt still stands as a debt and a claim as a claim, so only what
+ * is left of the booking counts, and that is nothing without money.
+ */
+function settledVat(chart: Chart, lines: readonly SignedLine[]): readonly SignedLine[] {
+  const claims = lines.filter(({ account }) => rangeOf(chart, account).kind === 'asset')
+  const debts = lines.filter((line) => !claims.includes(line))
+  const sum = (group: readonly SignedLine[]) =>
+    group.reduce((cents, { debitCents }) => cents + debitCents, 0)
+  const setOff = sum(debts) > 0 && sum(claims) < 0
+
+  return (setOff ? [debts, claims] : [lines]).flatMap((group) =>
+    group.slice(0, 1).map(({ account }) => ({ account, debitCents: sum(group) })),
+  )
+}
+
 /**
  * What a booking without an invoice brings, off its accounts: a line of the
  * cash book or one entered by hand. The money itself has no place, what it was
  * for has. A small business has one line for all it takes in, interest and
- * damages among it (guide to the form, lines 13 and 18). Tax moved from one
- * account of the tax office to another in one booking is no money, so only what
- * is left of it says whether it was paid or came back.
+ * damages among it (guide to the form, lines 13 and 18).
  */
 export function bookedMovements(
   chart: Chart,
@@ -234,23 +256,18 @@ export function bookedMovements(
   day: IsoDate,
   smallBusiness = false,
 ): readonly IncomeMovement[] {
-  const isVat = (account: string) => placementOf(chart, account, day).euer === 'vat_paid'
   const signed = lines.map(({ account, side, amountCents }) => ({
     account,
     debitCents: side === 'debit' ? amountCents : -amountCents,
   }))
-  const vatCents = signed.reduce(
-    (sum, { account, debitCents }) => (isVat(account) ? sum + debitCents : sum),
-    0,
-  )
-  const firstVat = signed.find(({ account }) => isVat(account))
-  const counted = signed.flatMap((each) =>
-    !isVat(each.account)
-      ? [each]
-      : each === firstVat && vatCents !== 0
-        ? [{ account: each.account, debitCents: vatCents }]
-        : [],
-  )
+  const isVat = (account: string) => placementOf(chart, account, day).euer === 'vat_paid'
+  const counted = [
+    ...signed.filter(({ account }) => !isVat(account)),
+    ...settledVat(
+      chart,
+      signed.filter(({ account }) => isVat(account)),
+    ),
+  ]
 
   return counted.flatMap(({ account, debitCents }): IncomeMovement[] => {
     if (rangeOf(chart, account).kind !== 'private') {
