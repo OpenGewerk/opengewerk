@@ -45,22 +45,23 @@ dass beides zusammen hochgeladen wurde.
 **Woraus ein Paket entstanden ist, belegt sein Herkunftsnachweis** (#1467), ab
 0.12.0. `opengewerk-<fassung>.tar.gz.intoto.jsonl` liegt neben dem Paket und nennt
 den Commit, den Workflow und den Lauf, signiert wie das Paket selbst. Geprüft
-wird er mit `cosign`:
+wird er mit `cosign`, in der ersten Zeile steht die Fassung des Pakets:
 
 ```bash
-cosign verify-blob-attestation opengewerk-<fassung>.tar.gz \
-  --bundle opengewerk-<fassung>.tar.gz.intoto.jsonl \
+VERSION=0.12.0
+cosign verify-blob-attestation "opengewerk-$VERSION.tar.gz" \
+  --bundle "opengewerk-$VERSION.tar.gz.intoto.jsonl" \
   --type slsaprovenance1 \
-  --certificate-identity https://github.com/OpenGewerk/opengewerk/.github/workflows/release.yml@refs/tags/v<fassung> \
+  --certificate-identity "https://github.com/OpenGewerk/opengewerk/.github/workflows/release.yml@refs/tags/v$VERSION" \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
 
-Den Commit selbst nennt der Befehl nicht, er steht im Nachweis:
+Den Commit selbst nennt der Befehl nicht, er steht im Nachweis. In derselben Konsole:
 
 ```bash
 jq -r '.dsseEnvelope.payload | @base64d | fromjson
   | .predicate.buildDefinition.resolvedDependencies[0].digest.gitCommit' \
-  opengewerk-<fassung>.tar.gz.intoto.jsonl
+  "opengewerk-$VERSION.tar.gz.intoto.jsonl"
 ```
 
 Zum Installieren braucht ihn niemand, dafür genügt die Signatur. Er ist für alle
