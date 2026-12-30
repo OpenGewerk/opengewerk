@@ -625,13 +625,21 @@ function readerOf(page, address) {
  */
 export async function walkThrough(
   reader,
-  { entries, scannedOnly = [], keys = [], openers = [], mostKinds = mostKindsUnlessSaid },
+  {
+    entries,
+    scannedOnly = [],
+    keys = [],
+    openers = [],
+    leftRunning = [],
+    mostKinds = mostKindsUnlessSaid,
+  },
 ) {
   const kindOfPath = (path) => kindOf(path, keys)
   const kinds = new Map()
   const queued = new Set(entries)
   const looked = new Map(entries.map((path) => [kindOfPath(path), 1]))
   const queue = [...entries]
+  const found = new Set()
 
   while (queue.length > 0 && kinds.size < mostKinds) {
     const path = queue.shift()
@@ -650,6 +658,16 @@ export async function walkThrough(
       }
     }
 
+    for (const running of leftRunning) {
+      const { press, hoursAgo, shows } = running
+      const kind = `${kindOfPath(path)} (${openerLabel(press)}, vor ${String(hoursAgo)} Stunden, mit ${openerLabel(shows)})`
+
+      if (!kinds.has(kind) && (await reader.has(press))) {
+        kinds.set(kind, { path, press, hoursAgo, shows })
+        found.add(running)
+      }
+    }
+
     const fresh = worthFollowing(await reader.paths(), queued, looked, scannedOnly, keys)
 
     for (const link of await reader.pages(fresh)) {
@@ -662,6 +680,14 @@ export async function walkThrough(
   if (queue.length > 0) {
     throw new Error(
       `Der Gang durch die Seiten hat an der Grenze von ${String(mostKinds)} Arten angehalten, ${String(queue.length)} Adressen blieben ungeprüft. Eine Anwendung mit mehr Arten von Seiten nennt checkWidths eine höhere Grenze (mostKinds).`,
+    )
+  }
+
+  const nowhere = leftRunning.filter((running) => !found.has(running))
+
+  if (nowhere.length > 0) {
+    throw new Error(
+      `Auf keiner Seite steht ${nowhere.map(({ press }) => `"${openerLabel(press)}"`).join(', ')}, was danach läuft, blieb ungeprüft. Heißt der Knopf anders, gehört der neue Name in leftRunning.`,
     )
   }
 
@@ -1204,6 +1230,54 @@ async function checkKind(lane, { kind, path, press }, { address, report, steps, 
 }
 
 /**
+ * A page as it stands on a device somebody left running: the button is pressed
+ * with the clock set back, and the page opened anew at the time it is. On a
+ * lane of its own, for what the device keeps would stand on every page the
+ * lane measures after it. Whatever is there only while it runs has to be seen
+ * first: a start that failed would leave a page without it, which is narrow
+ * enough (opengewerk#1491).
+ */
+async function checkLeftRunning(lane, { kind, path, press, hoursAgo, shows }, asked) {
+  const { page, theme } = lane
+
+  const missing = async (name) => {
+    await openInTheme(lane, asked.address, path)
+    await resize(page, widths[0])
+
+    if (await appears(page, name)) {
+      return null
+    }
+
+    await photograph(page, fileFor(asked.report, kind, widths[0], theme), widths[0])
+
+    return [
+      {
+        kind,
+        theme,
+        width: widths[0],
+        what: 'unreachable',
+        line: `bei ${String(widths[0])} px ist "${openerLabel(name)}" nicht zu sehen${troubleNote(lane.troubles, { errors: lane.errors })}`,
+        culprits: [],
+      },
+    ]
+  }
+
+  const notStarted = await missing(press)
+
+  if (notStarted !== null) {
+    return notStarted
+  }
+
+  // The clock the page reads and no timer of it, which go on as they were.
+  await page.clock.setFixedTime(Date.now() - hoursAgo * 3_600_000)
+  await opener(page, press).click()
+  await settle(page, 400)
+  await page.clock.setFixedTime(Date.now())
+
+  return (await missing(shows)) ?? checkKind(lane, { kind, path, press: null }, asked)
+}
+
+/**
  * Measures a kind of page, and a second time when the first measurement
  * found something: what stood both times, and what only one of them found.
  *
@@ -1263,6 +1337,11 @@ export async function measuredTwice(measure) {
  *   buttons that open a form without an address of its own, or patterns: the
  *   first button whose name matches is pressed, so that "Maria Weber
  *   bearbeiten" is found without a list of names (opengewerk#448).
+ * @param {readonly { press: string | RegExp, hoursAgo: number, shows: string | RegExp }[]} [options.leftRunning]
+ *   The buttons that start something a device goes on showing, how long ago
+ *   each was pressed, and a button that is there only while it runs: the page
+ *   that has the first is checked with it running. One that is on no page
+ *   fails the check.
  * @param {number} [options.mostKinds] How many kinds of page the walk may
  *   find before it stops and fails, 120 unless said.
  * @param {number} [options.lanes] How many pages measure one theme at once,
@@ -1277,6 +1356,7 @@ export async function checkWidths({
   scannedOnly = [],
   keys = [],
   openers = [],
+  leftRunning = [],
   mostKinds,
   lanes = lanesUnlessSaid,
   accessibility = false,
@@ -1305,6 +1385,7 @@ export async function checkWidths({
       scannedOnly,
       keys,
       openers,
+      leftRunning,
       mostKinds,
     })
     console.log(
@@ -1315,7 +1396,7 @@ export async function checkWidths({
       console.log(`  ${kind}`)
     }
 
-    const asked = [...kinds].map(([kind, { path, press }]) => ({ kind, path, press }))
+    const asked = [...kinds].map(([kind, how]) => ({ kind, ...how }))
     const found = await Promise.all(
       passes.map(async ({ theme, lanes: open }) => {
         const opened = await Promise.all(
@@ -1324,7 +1405,21 @@ export async function checkWidths({
 
         try {
           return await inLanes(asked, opened, (kind, lane) =>
-            measuredTwice(() => checkKind(lane, kind, { address, report, steps, accessibility })),
+            measuredTwice(async () => {
+              const options = { address, report, steps, accessibility }
+
+              if (kind.hoursAgo === undefined) {
+                return checkKind(lane, kind, options)
+              }
+
+              const own = await laneIn(browser, theme, themeKey)
+
+              try {
+                return await checkLeftRunning(own, kind, options)
+              } finally {
+                await own.context.close()
+              }
+            }),
           )
         } finally {
           await Promise.all(opened.map((lane) => lane.context.close()))

@@ -159,7 +159,9 @@ function useTiming() {
  * Drawn as on the board "Leisten auf der Baustelle", with one correction: the
  * board pressed "Fahrt" into a column one letter wide beside "Angekommen,
  * Arbeit beginnen". Here the sentence keeps a width of its own, and the
- * buttons move under it when both do not fit.
+ * buttons move under it when both do not fit. Three of them, after a day of
+ * travel, are wider than a phone, and go on two lines, the two
+ * that end the time together (#1491).
  */
 export function StopwatchBar() {
   const running = useStopwatch()
@@ -194,7 +196,7 @@ export function StopwatchBar() {
         <div className="text-[15px] font-semibold [overflow-wrap:anywhere]">{name}</div>
         <div className="text-[14px] text-ink-muted numeric">{`seit ${since}, ${hoursText(elapsed)}`}</div>
       </div>
-      <div className="ml-auto flex shrink-0 gap-1.5">
+      <div className="ml-auto flex min-w-0 flex-wrap justify-end gap-1.5">
         {running.kind === 'work' ? (
           <StopwatchButton
             disabled={timing.busy}
@@ -223,18 +225,20 @@ export function StopwatchBar() {
             Weiter arbeiten
           </StopwatchButton>
         ) : null}
-        {forgotten ? (
-          <StopwatchButton
-            tone="danger"
-            disabled={timing.busy}
-            onClick={() => void timing.discard()}
-          >
-            Verwerfen
+        <div className="flex flex-wrap justify-end gap-1.5">
+          {forgotten ? (
+            <StopwatchButton
+              tone="danger"
+              disabled={timing.busy}
+              onClick={() => void timing.discard()}
+            >
+              Verwerfen
+            </StopwatchButton>
+          ) : null}
+          <StopwatchButton tone="primary" disabled={timing.busy} onClick={() => void timing.stop()}>
+            Stopp
           </StopwatchButton>
-        ) : null}
-        <StopwatchButton tone="primary" disabled={timing.busy} onClick={() => void timing.stop()}>
-          Stopp
-        </StopwatchButton>
+        </div>
       </div>
       {timing.trouble ? (
         <p role="alert" className="basis-full text-body font-semibold text-conflict">

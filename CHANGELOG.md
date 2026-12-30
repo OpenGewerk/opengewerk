@@ -65,6 +65,10 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 - Neun Tests laufen auch nach dem Jahreswechsel (#1487). Sechs erwarteten Belegnummern aus 2026, drei zum Ende der
   Übergangsfrist bei der E-Rechnung stellten die Uhr zurück, die Datenbank aber nicht. Warum: Ab dem 1. Januar 2027 wäre
   jede Prüfung rot gewesen, ohne dass sich am Programm etwas geändert hat.
+- **Leiste der laufenden Zeit am Telefon:** Lief eine Fahrt länger als 24 Stunden, waren ihre drei Knöpfe zusammen
+  breiter als das Telefon. „Stopp“ ragte über den Rand, und die ganze Seite ließ sich seitlich schieben. Die Knöpfe
+  stehen jetzt in zwei Zeilen, wenn sie nicht nebeneinander passen. Die automatische Prüfung der Breiten sieht die
+  Leiste seitdem mit laufender Uhr, vorher lief dort nie eine (#1491).
 
 ## [0.12.0] - 2026-12-30
 
