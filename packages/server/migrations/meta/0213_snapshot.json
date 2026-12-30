@@ -18276,7 +18276,8 @@
           "name": "made_on",
           "type": "date",
           "primaryKey": false,
-          "notNull": true
+          "notNull": true,
+          "default": "(now() at time zone 'Europe/Berlin')::date"
         },
         "created_at": {
           "name": "created_at",

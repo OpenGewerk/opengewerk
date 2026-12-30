@@ -56,8 +56,10 @@ export const bankStatements = pgTable(
     ...tenantColumn,
     fileSha256: text('file_sha256').notNull(),
     fileName: text('file_name').notNull(),
-    /** The day the bank made it, which the years it is kept count from (#1331). */
-    madeOn: date('made_on').notNull(),
+    /** The day the bank made it, which the years it is kept count from (#1331); without one the day it is read. */
+    madeOn: date('made_on')
+      .default(sql`(now() at time zone 'Europe/Berlin')::date`)
+      .notNull(),
     ...timestamps,
     ...syncColumns,
   },

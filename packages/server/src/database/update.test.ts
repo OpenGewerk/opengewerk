@@ -4528,6 +4528,25 @@ describe('the bank statements from before 0213', () => {
 
     expect(rows).toEqual([{ made_on: '2027-01-01', forced: true }])
     expect(await chain()).toEqual(before)
+
+    // 0.12.0 runs on until the update has ended, and reads one in without the day. Of these two
+    // zones one is at any moment on another day than Germany.
+    for (const [zone, sha] of [
+      ['Etc/GMT+12', 'ce'],
+      ['Etc/GMT-14', 'cf'],
+    ] as const) {
+      const [, , , inserted] = (await admin.query(
+        `begin; set local time zone '${zone}';
+         insert into files (tenant_id, sha256, size_bytes, media_type)
+           values ('${tenant.id}', '${sha.repeat(32)}', 3, 'application/xml');
+         insert into bank_statements (tenant_id, file_sha256, file_name)
+           values ('${tenant.id}', '${sha.repeat(32)}', 'neu.xml')
+           returning made_on = (now() at time zone 'Europe/Berlin')::date as today;
+         commit;`,
+      )) as unknown as readonly { readonly rows: readonly unknown[] }[]
+
+      expect(inserted?.rows, zone).toEqual([{ today: true }])
+    }
   })
 })
 
