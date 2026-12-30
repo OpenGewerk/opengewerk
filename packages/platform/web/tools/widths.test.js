@@ -247,7 +247,7 @@ describe('the walk through the pages', () => {
     expect(Object.fromEntries(kinds)).toEqual({
       '/': { path: '/', press: null },
       '/kunden/:id': { path: `/kunden/${id(1)}`, press: null },
-      '/kunden/:id (Losfahren, vor 25 Stunden)': {
+      '/kunden/:id (Losfahren, vor 25 Stunden, mit Anhalten)': {
         path: `/kunden/${id(2)}`,
         press: 'Losfahren',
         hoursAgo: 25,

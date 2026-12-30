@@ -660,7 +660,7 @@ export async function walkThrough(
 
     for (const running of leftRunning) {
       const { press, hoursAgo, shows } = running
-      const kind = `${kindOfPath(path)} (${openerLabel(press)}, vor ${String(hoursAgo)} Stunden)`
+      const kind = `${kindOfPath(path)} (${openerLabel(press)}, vor ${String(hoursAgo)} Stunden, mit ${openerLabel(shows)})`
 
       if (!kinds.has(kind) && (await reader.has(press))) {
         kinds.set(kind, { path, press, hoursAgo, shows })
