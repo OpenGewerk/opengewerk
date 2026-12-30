@@ -227,8 +227,9 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   Kontenrahmen eingegangen sind, stehen nicht im Journal, zählen hier aber mit; den Teil der Rechnung, den sie bezahlt
   haben, trägt der erste Start nach dem Update nach, und bis dahin sagt es ein Hinweis. Material auf Lager und Anzahlungen
   an Lieferanten zählen mit ihrer Zahlung, und eine Zahlung ohne passende Zeile steht unter „Ohne Zeile“, statt zu
-  fehlen; Gewinnabführung und Verlustübernahme erscheinen auch in der BWA (#1472). Die Zuordnung der
-  Konten ist damit gegen Kontenrahmen und Anleitung geprüft (#1146).
+  fehlen; Gewinnabführung und Verlustübernahme erscheinen auch in der BWA (#1472). Umsatzsteuer, die in einer
+  Buchung gezahlt und erstattet wird, steht womöglich nur mit dem Unterschied da. Die Zuordnung der Konten ist damit gegen
+  Kontenrahmen und Anleitung geprüft (#1146).
 - Umsatzsteuer-Voranmeldung aus dem Journal (#342). Bisher rechnete der Betrieb sie außerhalb von OpenGewerk, obwohl
   jede Steuer schon gebucht war. Unter „Umsatzsteuer“ stehen jetzt die Voranmeldungen eines Jahres mit dem Tag, bis zu
   dem sie abzugeben sind, und jede zeigt ihre Beträge so, wie der Vordruck des Finanzamts sie ordnet: Zeile, Kennzahl,
