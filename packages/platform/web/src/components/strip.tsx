@@ -73,7 +73,11 @@ export function Strip({ tone, icon: Icon, children, detail, actions, urgent = fa
           {detail ? <> {detail}</> : null}
         </div>
       )}
-      {actions ? <div className="ml-auto flex shrink-0 items-center gap-2">{actions}</div> : null}
+      {actions ? (
+        <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-2">
+          {actions}
+        </div>
+      ) : null}
     </div>
   )
 }
