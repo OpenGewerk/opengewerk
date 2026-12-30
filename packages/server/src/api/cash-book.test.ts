@@ -4,7 +4,7 @@ import { join } from 'node:path'
 
 import type { INestApplication } from '@nestjs/common'
 import { Test } from '@nestjs/testing'
-import { addDays, type TenantId } from '@opengewerk/domain'
+import { addDays, type TenantId, type VatPeriodAmounts } from '@opengewerk/domain'
 import { Database, FileStore, newId, type Renderer } from '@opengewerk/platform-server'
 import { sql } from 'drizzle-orm'
 import type { Pool } from 'pg'
@@ -15,6 +15,7 @@ import { type CamtEntry, camtStatement } from '../bank/test-camt.js'
 import { applicationDatabaseUrl, connect, resetToMigrated } from '../database/test-database.js'
 import { heldOpen, untilWaiting } from '../database/test-locks.js'
 import { todayInGermany } from '../today.js'
+import { amountsIn } from '../vat-return/vat-returns.js'
 import { ApiModule } from './api.module.js'
 import { as, testIdentities as identities } from './test-identity.js'
 import { invoiceable, readyToInvoice } from './test-invoice.js'
@@ -1780,25 +1781,30 @@ describe('cash noted at a job', () => {
       if (way === 'cash') {
         const months = [...new Set([twoDaysAgo, yesterday, today].map((day) => day.slice(0, 7)))]
         // Nothing due of what came and went, neither a tax nor what it is on.
-        const due = await Promise.all(
-          months.map(async (month) => {
-            const answer = await http()
-              .get(`/vat-returns/${month}`)
-              .set('x-test-identity', as(of.id, 'owner'))
-              .expect(200)
-            const { figures } = answer.body as {
-              figures: { payableCents: number; lines: { baseEuros: number | null }[] }
+        // Read before it goes into a form: that of a new year comes only later.
+        const due = await database.forTenant(
+          { tenantId: of.id, userId: 'olga', roles: [], rights: [] } as never,
+          async (tx) => {
+            const found: VatPeriodAmounts[] = []
+
+            for (const month of months) {
+              const [year, number] = month.split('-').map(Number)
+
+              found.push(
+                await amountsIn(tx, 'skr03', { year: year ?? 0, month: number ?? 0, months: 1 }),
+              )
             }
 
-            return [
-              figures.payableCents,
-              figures.lines.reduce((sum, each) => sum + (each.baseEuros ?? 0), 0),
-            ] as const
-          }),
+            return found
+          },
         )
 
-        expect(due.reduce((sum, [payable]) => sum + payable, 0)).toBe(0)
-        expect(due.reduce((sum, [, base]) => sum + base, 0)).toBe(0)
+        expect(due.reduce((sum, each) => sum + each.outputTaxCents, 0)).toBe(0)
+        expect(
+          due
+            .flatMap((each) => Object.values(each.turnover))
+            .reduce((sum, cents) => sum + cents, 0),
+        ).toBe(0)
       }
     },
   )

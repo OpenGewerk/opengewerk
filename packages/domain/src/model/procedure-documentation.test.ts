@@ -46,13 +46,28 @@ describe('the documentation of the procedures', () => {
       chart: null,
     })
 
-    expect(titles(all)).toEqual(
-      expect.arrayContaining(['Kassenbuch', 'Bankkonto', 'Eingangsrechnungen', 'Mahnwesen']),
-    )
-    expect(titles(little)).toContain('Ausgangsrechnungen')
-    expect(little).not.toMatch(
-      /Kassenbuch erledigt|### Kassenbuch|### Bankkonto|### Mahnwesen|### Eingangsrechnungen/,
-    )
+    // Of the ways through the business just the two that are used.
+    const ways = [
+      'Angebot und Auftragsbestätigung',
+      'Regieberichte',
+      'Lieferscheine',
+      'Ausgangsrechnungen',
+      'Eingangsrechnungen',
+      'Zahlungen und offene Posten',
+      'Bankkonto',
+      'Kassenbuch',
+      'Mahnwesen',
+      'Journal, Voranmeldung und Auswertungen',
+      'Arbeitszeiten',
+      'Lohnvorbereitung',
+    ]
+
+    expect(titles(all).filter((title) => ways.includes(title))).toEqual(ways)
+    expect(titles(little).filter((title) => ways.includes(title))).toEqual([
+      'Ausgangsrechnungen',
+      'Zahlungen und offene Posten',
+    ])
+    expect(little).not.toContain('Kassenbuch erledigt')
     expect(little).not.toContain('entsteht ihre Buchung im Journal')
     expect(little).not.toContain('MA-')
   })

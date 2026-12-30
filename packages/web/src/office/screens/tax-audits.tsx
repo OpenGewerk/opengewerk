@@ -372,7 +372,7 @@ function Tables({ audit }: { readonly audit: OpenAudit }) {
   const [sort, setSort] = useState<string | null>(null)
   const [down, setDown] = useState(false)
   const [page, setPage] = useState(0)
-  const question = { table: table.key, find: find.trim(), sort, down, page }
+  const question = { table: table.key, find, sort, down, page }
   const asked = useQuery({
     queryKey: [...auditDataKey, audit.id, question],
     queryFn: () => auditData(audit.id, question),
@@ -406,12 +406,14 @@ function Tables({ audit }: { readonly audit: OpenAudit }) {
           onSubmit={(event) => {
             event.preventDefault()
 
+            const wanted = typed.trim()
+
             // The same search once more, after one that failed.
-            if (typed === find && page === 0) {
+            if (wanted === find && page === 0) {
               void asked.refetch()
             }
 
-            setFind(typed)
+            setFind(wanted)
             setPage(0)
           }}
         >

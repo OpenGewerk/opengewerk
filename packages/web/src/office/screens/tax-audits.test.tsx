@@ -187,6 +187,18 @@ describe('the tables of the auditor', () => {
     failing = false
     await userEvent.click(screen.getByRole('button', { name: 'Suchen' }))
     expect(await screen.findByText('1 bis 100 von 250')).toBeTruthy()
+
+    // Blanks around it make no other search, and none that is never sent.
+    failing = true
+    await userEvent.type(screen.getByLabelText('Suchen nach'), 'Miete')
+    await userEvent.click(screen.getByRole('button', { name: 'Suchen' }))
+    await waitFor(() => {
+      expect(screen.queryByText('1 bis 100 von 250')).toBeNull()
+    })
+    failing = false
+    await userEvent.type(screen.getByLabelText('Suchen nach'), ' ')
+    await userEvent.click(screen.getByRole('button', { name: 'Suchen' }))
+    expect(await screen.findByText('1 bis 100 von 250')).toBeTruthy()
   })
 
   it('say that nothing is open', async () => {
@@ -226,10 +238,12 @@ describe('audits read anew and not answered', () => {
     signedInAs('tax_auditor')
     open(<AuditDataScreen />)
     await userEvent.type(await screen.findByLabelText('Suchen nach'), 'Miete')
+    expect((await screen.findAllByText('2024-1')).length).toBeGreaterThan(0)
     refusing = 500
     await auditors()
     expect(await screen.findByRole('button', { name: again })).toBeTruthy()
     expect(screen.getByLabelText<HTMLInputElement>('Suchen nach').value).toBe('Miete')
+    expect(screen.getAllByText('2024-1').length).toBeGreaterThan(0)
   })
 
   it('say above that none is open as well that this is from before', async () => {
