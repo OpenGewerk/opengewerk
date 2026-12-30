@@ -1,5 +1,8 @@
+import { readFileSync } from 'node:fs'
+
 import {
   auditCsv,
+  auditDtdFile,
   auditFileOf,
   auditIndex,
   type AuditPeriod,
@@ -121,6 +124,21 @@ export async function noteExport(tx: TenantTransaction, userId: string, id: stri
 }
 
 /**
+ * The document type `index.xml` names. The standard wants it handed over with
+ * every set of files, and as it is: the repository keeps its lines with a
+ * line feed, like every text of its own, and they go out as they came.
+ */
+let dtd: string | null = null
+
+function auditDtd(): string {
+  dtd ??= readFileSync(new URL(`../../schemas/gdpdu/${auditDtdFile}`, import.meta.url), 'utf8')
+    .split('\n')
+    .join('\r\n')
+
+  return dtd
+}
+
+/**
  * The files of an audit: each table and the description of them all. The
  * caller reads them as they stood at one moment (`readingTenant`): a booking
  * made meanwhile is in every file or in none.
@@ -158,6 +176,7 @@ export async function auditFiles(
         madeOn,
       }),
     },
+    { name: auditDtdFile, text: auditDtd() },
   ]
 
   for (const table of auditTables) {

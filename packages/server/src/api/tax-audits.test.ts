@@ -1,11 +1,20 @@
+import { createHash } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import type { INestApplication } from '@nestjs/common'
 import { Test } from '@nestjs/testing'
-import { addDays, auditTables, berlinClock, type RoleKey, type TenantId } from '@opengewerk/domain'
+import {
+  addDays,
+  auditDtdFile,
+  auditTables,
+  berlinClock,
+  type RoleKey,
+  type TenantId,
+} from '@opengewerk/domain'
 import { Database, FileStore, newId, type Renderer } from '@opengewerk/platform-server'
+import { DtdValidator, XmlDocument, XmlDtd, type XmlValidateError } from 'libxml2-wasm'
 import type { Pool } from 'pg'
 import request from 'supertest'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
@@ -482,7 +491,7 @@ describe('the files handed over', () => {
     const index = files.get('index.xml') ?? ''
 
     expect([...files.keys()].sort()).toEqual(
-      ['index.xml', ...auditTables.map((each) => `${each.key}.csv`)].sort(),
+      ['index.xml', auditDtdFile, ...auditTables.map((each) => `${each.key}.csv`)].sort(),
     )
 
     for (const each of auditTables) {
@@ -506,6 +515,39 @@ describe('the files handed over', () => {
     expect(await call('get', '/tax-audits', 200, owner)).toMatchObject([
       { id, exportedAt: expect.any(String) },
     ])
+  })
+
+  it('bring the document type of the standard as it is, and the description keeps to it', async () => {
+    const files = await filesOf(await audit(today, today, today, bookkeeping), bookkeeping)
+    const type = files.get(auditDtdFile) ?? ''
+
+    // The file as it is published; nobody may change it.
+    expect(createHash('sha256').update(type).digest('hex')).toBe(
+      'af3d4c5a19e991f2d8c53995bc708680bbd7ff9326fde539c55b7e2c63f848a2',
+    )
+
+    const text = files.get('index.xml') ?? ''
+    const dtd = XmlDtd.fromString(type)
+    const index = XmlDocument.fromString(text)
+    let faults: string[] = []
+
+    try {
+      new DtdValidator(dtd).validate(index)
+    } catch (error) {
+      faults = (error as XmlValidateError).details.map((each) => each.message.trim())
+    } finally {
+      index.dispose()
+      dtd.dispose()
+    }
+
+    // The type is ambiguous about `Media` itself, which is all there is to say,
+    // and leaves what stands in it unchecked: its name, and then the tables.
+    expect(faults).toEqual([
+      'Content model of Media is not deterministic: (Name , Command* , Table* , Command* , AcceptNoTables?)',
+    ])
+    expect(text.replaceAll(/<Table>.*?<\/Table>/gs, '<Table/>')).toMatch(
+      /<Media>\s*<Name>[^<]+<\/Name>\s*(<Table\/>\s*)+<\/Media>/,
+    )
   })
 
   it('fit each other, though a booking is made while they are read', async () => {

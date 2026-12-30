@@ -18,7 +18,7 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 - Datenzugriff für die Betriebsprüfung (#345). Unter „Buchhaltung“, „Betriebsprüfung“ legen Inhaber oder Buchhaltung den
   Prüfungszeitraum an und laden die steuerlichen Daten dieser Tage als ZIP-Datei herunter: Journal, Konten, Rechnungen,
   Mahnungen, Zahlungen, Kassenbuch, offene Posten, Kunden und Lieferanten, mit einer Beschreibung nach dem Standard der
-  Finanzverwaltung. Will der Prüfer selbst lesen, bekommt er einen Zugang mit der neuen Rolle „Betriebsprüfung“. Er sieht
+  Finanzverwaltung und deren amtlichem Dokumenttyp (#1339). Will der Prüfer selbst lesen, bekommt er einen Zugang mit der neuen Rolle „Betriebsprüfung“. Er sieht
   dieselben Tabellen, nur diesen Zeitraum und nur bis zu einem festen Tag, und jede Abfrage wird protokolliert. Warum: Das
   Finanzamt darf diesen Zugriff verlangen (§ 147 Abs. 6 AO), und bisher ließ er sich nicht geben. Einschränkung:
   Eingelesen hat die Dateien noch kein Prüfprogramm. Migration 0215.

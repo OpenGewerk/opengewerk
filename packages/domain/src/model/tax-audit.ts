@@ -340,6 +340,9 @@ function inFile(value: AuditValue | undefined, kind: AuditColumnKind): string {
 
 export const auditFileOf = (key: AuditTableKey) => `${key}.csv`
 
+/** The document type of the standard `index.xml` is written after, handed over beside it. */
+export const auditDtdFile = 'gdpdu-01-09-2004.dtd'
+
 const grouped = new Intl.NumberFormat('de-DE', {
   minimumFractionDigits: 2,
   maximumFractionDigits: 2,
@@ -401,7 +404,7 @@ export function auditIndex(about: {
   const { from, until } = about.period
   const lines = [
     '<?xml version="1.0" encoding="UTF-8"?>',
-    '<!DOCTYPE DataSet SYSTEM "gdpdu-01-09-2004.dtd">',
+    `<!DOCTYPE DataSet SYSTEM "${auditDtdFile}">`,
     '<DataSet>',
     '<Version>1.0</Version>',
     '<DataSupplier>',
