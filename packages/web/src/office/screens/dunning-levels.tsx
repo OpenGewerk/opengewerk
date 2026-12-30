@@ -70,12 +70,17 @@ const isLevel = (one: Level, other: Level) =>
   one.termDays === other.termDays &&
   one.feeConsumerCents === other.feeConsumerCents
 
+/** How many of the levels are just the same as this one. */
+const timesIn = (levels: readonly Level[], level: Level) =>
+  levels.filter((each) => isLevel(each, level)).length
+
 /**
  * The rows of what is read now. The server gives a level no mark of its own, so
  * it goes on in the row of the one it was before: the one that is just the same,
  * or else the only one left of its name. Its place says nothing: a level taken
  * off by somebody else moves the ones after it up, and what was typed for one of
- * them would otherwise stand at the next. Any other is new, in a row named by `turn`.
+ * them would otherwise stand at the next. Of several just the same it says nothing
+ * which one is gone. Any other is new, in a row named by `turn`.
  */
 function rowsAfter(before: Rows, levels: readonly Level[], turn: number): Rows {
   const rows: (string | undefined)[] = levels.map(() => undefined)
@@ -88,7 +93,9 @@ function rowsAfter(before: Rows, levels: readonly Level[], turn: number): Rows {
   }
 
   for (const [index, level] of levels.entries()) {
-    goOn(index, [...left].find(([, was]) => was !== undefined && isLevel(was, level))?.[0])
+    if (timesIn(before.levels, level) <= timesIn(levels, level)) {
+      goOn(index, [...left].find(([, was]) => was !== undefined && isLevel(was, level))?.[0])
+    }
   }
 
   for (const [index, level] of levels.entries()) {
@@ -157,13 +164,10 @@ interface Unsure {
  * be somebody else's, who had the same idea.
  */
 function cameThrough({ sent }: Unsure, before: Rows, stands: readonly Level[]): boolean {
-  const times = (levels: readonly Level[], level: Level) =>
-    levels.filter((each) => isLevel(each, level)).length
-
   return sent.levels.some((level) => {
-    const were = times(before.levels, level)
+    const were = timesIn(before.levels, level)
 
-    return times(sent.levels, level) > were && times(stands, level) > were
+    return timesIn(sent.levels, level) > were && timesIn(stands, level) > were
   })
 }
 

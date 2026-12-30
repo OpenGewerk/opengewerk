@@ -549,8 +549,8 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   Mailserver und im Verzeichnis der Verarbeitungstätigkeiten, wo eine fremde Änderung sie bisher leerte. Nimmt der
   Server eine Datei gerade nicht an, etwa weil der Virenscanner startet, schickt die Seite sie nach einer Weile von
   selbst noch einmal. Wer die Rolle eines Zugangs ändert, nimmt dabei nicht mehr den
-  letzten Tag zurück, den jemand anderes inzwischen gesetzt hat. Auch bei Belehrungen, Textbausteinen und Abwesenheiten
-  schreibt das Speichern nicht mehr den Stand vom Öffnen des Formulars zurück. Antwortet der Server nach
+  letzten Tag zurück, den jemand anderes inzwischen gesetzt hat. Auch bei Belehrungen, Textbausteinen, Abwesenheiten,
+  Bereitschaften, der Preisbildung am Artikel und den Zugängen einer Baustelle schreibt das Speichern nicht mehr den Stand vom Öffnen des Formulars zurück. Antwortet der Server nach
   einer Störung wieder, verschwindet auch „Keine Verbindung“ von selbst. Warum: Bisher holte eine offene Seite Neues nur
   nach einer eigenen Eingabe, und auch der Wechsel des Menüs half nicht. Die Nachfrage allein hält niemanden angemeldet:
   Nach zwölf Stunden ohne Bedienung läuft die Sitzung im Büro weiter ab. Auch die Steuerberatung sieht Neues von selbst,

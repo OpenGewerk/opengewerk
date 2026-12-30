@@ -597,6 +597,32 @@ describe('the levels of the Mahnwesen in the settings', () => {
     expect(screen.getByRole('status').textContent).toContain('Diese Änderung ist weg.')
   })
 
+  it('does not guess which of two levels just the same somebody else took off (#1460)', async () => {
+    const twin = { ...reminder, name: '1. Mahnung', afterDays: 14 }
+
+    signedInAs(['owner'])
+    serverSays('GET', '/dunning/levels', [
+      reminder,
+      { ...twin, position: 2 },
+      { ...twin, position: 3 },
+    ])
+    render(inQueries(<DunningLevelsScreen />))
+
+    const user = userEvent.setup()
+    const terms = await screen.findAllByLabelText('Neue Frist in Tagen')
+
+    await user.type(terms[1] as HTMLElement, '0')
+    serverSays('GET', '/dunning/levels', [reminder, { ...twin, position: 2 }])
+    await act(() => queries.invalidateQueries())
+    await waitFor(() => {
+      expect(screen.getAllByLabelText('Neue Frist in Tagen')).toHaveLength(2)
+    })
+    expect(
+      screen.getAllByLabelText<HTMLInputElement>('Neue Frist in Tagen').map(({ value }) => value),
+    ).toEqual(['7', '7'])
+    expect(screen.getByRole('status').textContent).toContain('Diese Änderung ist weg.')
+  })
+
   it('puts nothing typed for a level at another of the same name (#1460)', async () => {
     const twin = { ...reminder, name: 'Mahnung', position: 1, afterDays: 5 }
 

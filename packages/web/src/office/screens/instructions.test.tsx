@@ -269,6 +269,25 @@ describe('the instructions, as the owner keeps them', () => {
     await user.type(entry.getByLabelText('Wortlaut'), '{Backspace}')
     await save(3)
     expect(sent()[2]).toMatchObject({ body: 'Alle zwei Jahre prüfen lassen.' })
+
+    // And not once they are read: sent again they would count as looked at.
+    await user.type(entry.getByLabelText('Wortlaut'), '!')
+    await save(4)
+    listed(withdrawal, {
+      ...own,
+      body: 'Alle zwei Jahre prüfen lassen.!',
+      consumersOnly: true,
+      withDocument: false,
+    })
+    window.dispatchEvent(new Event('visibilitychange'))
+    await waitFor(() => {
+      expect(entry.getByLabelText<HTMLInputElement>('Geht mit dem Beleg hinaus').checked).toBe(
+        false,
+      )
+    })
+    await save(5)
+    expect(sent()[3]).toMatchObject({ body: 'Alle zwei Jahre prüfen lassen.!' })
+    expect(sent()[4]).not.toHaveProperty('body')
   })
 
   it('says what a changed model costs as soon as the words leave it, and saves them marked', async () => {

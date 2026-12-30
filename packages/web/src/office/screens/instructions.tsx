@@ -7,15 +7,9 @@ import {
 } from '@opengewerk/domain'
 import { Button, Confirm, Field, Panel, TextArea } from '@opengewerk/platform-web'
 import { date } from '@opengewerk/platform-web/format'
-import {
-  AsRead,
-  NoteBox,
-  SettingsPage,
-  SettingsText,
-  useChanges,
-} from '@opengewerk/platform-web/office'
+import { AsRead, NoteBox, SettingsPage, SettingsText } from '@opengewerk/platform-web/office'
 import { useFollowingDraft } from '@opengewerk/platform-web/session'
-import { RequestRefused } from '@opengewerk/platform-web/sync'
+import { isRefusedForGood, RequestRefused } from '@opengewerk/platform-web/sync'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Check as Tick, Pencil, Plus, RotateCcw } from 'lucide-react'
 import { useId, useState } from 'react'
@@ -227,7 +221,9 @@ function InstructionForm({
     working,
   )
   const { title, body, kinds, consumersOnly, withDocument } = draft
-  const words = useChanges<Pick<Draft, 'body'>>({ body: instruction?.body })
+  // The words that stood there when a save with others got no answer. As long as
+  // they are what was read last, nobody knows which of the two the server has.
+  const [unsureOver, setUnsureOver] = useState<string | null>(null)
   const [trouble, setTrouble] = useState<string | null>(null)
 
   const model = instruction?.model ?? null
@@ -247,7 +243,7 @@ function InstructionForm({
       withDocument: withDocument || required.length > 0,
     }
 
-    const edited = words.of({ body })
+    const edited = instruction && (body !== instruction.body || body === unsureOver)
 
     try {
       if (instruction) {
@@ -256,7 +252,7 @@ function InstructionForm({
         // the law would go away because somebody ticked a kind of document.
         await updateInstruction(instruction.id, {
           ...settings,
-          ...edited,
+          ...(edited ? { body } : {}),
           ...(template === null ? { title } : {}),
         })
       } else {
@@ -267,7 +263,11 @@ function InstructionForm({
       onDone()
     } catch (error) {
       lost(error, draft)
-      words.failed(error, edited)
+
+      if (edited && !isRefusedForGood(error)) {
+        setUnsureOver(instruction.body)
+      }
+
       setTrouble(saidWhy(error, 'Keine Verbindung. Belehrungen werden mit Verbindung gespeichert.'))
     } finally {
       setWorking(false)

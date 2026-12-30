@@ -199,34 +199,37 @@ export function followChanges(
     return taken
   }
 
-  /** One question; false where asking again would get the same refusal. */
-  const ask = async (cameBack: boolean, inView: AbortSignal): Promise<boolean> => {
+  /** One question: whether it was answered, and if not, whether asking again may help. */
+  const ask = async (
+    cameBack: boolean,
+    inView: AbortSignal,
+  ): Promise<'answered' | 'later' | 'never'> => {
     let mark: string | null
 
     try {
       mark = await client.mark()
     } catch (error) {
       if (inView.aborted) {
-        return false
+        return 'never'
       }
 
       if (isUnauthenticated(error) || isOtherAccount(error)) {
         // The exchange meets the same refusal, and knows the way out of it.
         await client.synchronise()
 
-        return false
+        return 'never'
       }
 
-      return !isRefusedForGood(error)
+      return isRefusedForGood(error) ? 'never' : 'later'
     }
 
     if (mark === null) {
-      return false
+      return 'never'
     }
 
     await takeInTurn(mark, cameBack, inView).catch(() => undefined)
 
-    return true
+    return 'answered'
   }
 
   /** Holds a line as long as the page is in view, and says through `stands` whether one does. */
@@ -309,11 +312,14 @@ export function followChanges(
 
     while (!inView.aborted) {
       if (!standing || back) {
-        if (!(await ask(back, inView))) {
+        const asked = await ask(back, inView)
+
+        if (asked === 'never') {
           return
         }
 
-        back = false
+        // Without an answer it is still on its way back.
+        back &&= asked === 'later'
       }
 
       await pause(asksAgainAfter, inView)

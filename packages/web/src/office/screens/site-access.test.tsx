@@ -347,6 +347,31 @@ describe('keeping the ways into a site', () => {
     })
   })
 
+  it('sends no older name back that somebody else changed while the form is open (#1460)', async () => {
+    const client = await mount()
+    const card = await accessCard()
+    const user = userEvent.setup()
+
+    await user.click(within(card).getByRole('button', { name: 'Schlüsseltresor Hof bearbeiten' }))
+    await user.clear(within(card).getByLabelText('Hinweis'))
+    await user.type(within(card).getByLabelText('Hinweis'), 'Rechts neben dem Hoftor.')
+    server.put('site_accesses', { ...safe, designation: 'Schlüsseltresor Tor' })
+    await client.synchronise()
+    await waitFor(() => {
+      expect(within(card).getByLabelText<HTMLInputElement>(/^Bezeichnung/).value).toBe(
+        'Schlüsseltresor Tor',
+      )
+    })
+    await user.click(within(card).getByRole('button', { name: 'Speichern' }))
+    await waitFor(() => {
+      expect(sent('PATCH')[0]?.body).toEqual({
+        designation: 'Schlüsseltresor Tor',
+        hint: 'Rechts neben dem Hoftor.',
+        value: '',
+      })
+    })
+  })
+
   it('deletes one only after asking', async () => {
     await mount()
     const card = await accessCard()

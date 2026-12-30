@@ -2,6 +2,7 @@ import { addDays, berlinInstant, type IsoDate } from '@opengewerk/domain'
 import { Button, Field, Panel, SelectField } from '@opengewerk/platform-web'
 import { today } from '@opengewerk/platform-web/format'
 import { FromBefore, missing, NoteBox, PageHead, Screen } from '@opengewerk/platform-web/office'
+import { useFollowingDraft } from '@opengewerk/platform-web/session'
 import { RequestRefused } from '@opengewerk/platform-web/sync'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Check, Pencil, Plus, Repeat, Trash2 } from 'lucide-react'
@@ -73,7 +74,9 @@ function ShiftForm({
   const queries = useQueryClient()
   const { people } = usePeople()
   const now = today() as IsoDate
-  const [draft, setDraft] = useState<Draft>(
+  const [working, setWorking] = useState(false)
+  // The plan is read again while this is open, and all of a time is saved together.
+  const [draft, setDraft, , , lost] = useFollowingDraft<Draft>(
     shift
       ? {
           userId: shift.userId,
@@ -91,9 +94,9 @@ function ShiftForm({
           untilClock: '07:00',
           note: '',
         },
+    working,
   )
   const [trouble, setTrouble] = useState<string | null>(null)
-  const [working, setWorking] = useState(false)
 
   async function save(event: FormEvent) {
     event.preventDefault()
@@ -119,6 +122,7 @@ function ShiftForm({
       await queries.invalidateQueries({ queryKey: onCallKey })
       onDone()
     } catch (error) {
+      lost(error, draft)
       setTrouble(problemOf(error, 'Die Bereitschaft ließ sich nicht speichern.'))
     } finally {
       setWorking(false)
@@ -126,7 +130,7 @@ function ShiftForm({
   }
 
   const set = (field: keyof Draft) => (value: string) => {
-    setDraft({ ...draft, [field]: value })
+    setDraft((before) => ({ ...before, [field]: value }))
   }
 
   return (

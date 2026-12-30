@@ -275,6 +275,25 @@ describe('a page that stands open', () => {
     expect(server.synchronised).toBe(2)
   })
 
+  it('exchanges after it came back also where the first question then gets no answer', async () => {
+    const { client, server } = standIn()
+
+    stop = followChanges(client, queries)
+    await pause()
+    show(false)
+    await pause()
+    server.failsWith = new TypeError('Failed to fetch')
+    show(true)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(server.synchronised).toBe(1)
+
+    server.failsWith = null
+    await pause()
+    expect(server.synchronised).toBe(2)
+    await pause()
+    expect(server.synchronised).toBe(2)
+  })
+
   it('goes on after a missing connection, and exchanges once the server answers again', async () => {
     const { client, server, says } = standIn()
 

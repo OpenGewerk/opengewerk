@@ -32,6 +32,7 @@ let calls: { path: string; method: string; body: unknown }[]
 let answers: Map<string, unknown>
 let counter = 0
 let failing = false
+let listed: typeof shifts
 
 const inAWeek = new Date(Date.now() + 7 * 86_400_000)
 const shifts = [
@@ -114,6 +115,7 @@ beforeEach(() => {
   answers = new Map()
   calls = []
   failing = false
+  listed = shifts
 
   vi.stubGlobal('fetch', (path: string, init?: RequestInit) => {
     const method = init?.method ?? 'GET'
@@ -130,7 +132,7 @@ beforeEach(() => {
       )
 
     if (path.startsWith('/on-call-shifts') && method === 'GET') {
-      return failing ? json(null, 502) : json(shifts)
+      return failing ? json(null, 502) : json(listed)
     }
 
     if (
@@ -205,6 +207,29 @@ describe('the on-call plan in the office (#293)', () => {
     window.dispatchEvent(new Event('visibilitychange'))
     expect(await screen.findByText(/^Der neue Stand ließ sich nicht laden/)).toBeTruthy()
     expect(screen.getByDisplayValue('Woche 45 und 46')).toBeTruthy()
+  })
+
+  it('leaves the person somebody else puts in while its form is open (#1460)', async () => {
+    await mount('/plantafel/bereitschaft')
+
+    const user = userEvent.setup()
+
+    await user.click(
+      (await screen.findAllByRole('button', { name: 'Bearbeiten' }))[0] as HTMLElement,
+    )
+    await user.type(screen.getByDisplayValue('Woche 45'), ' und 46')
+    listed = shifts.map((shift) => (shift.id === 'sh-1' ? { ...shift, userId: 'u-3' } : shift))
+    window.dispatchEvent(new Event('visibilitychange'))
+    await waitFor(() => {
+      expect(screen.getByLabelText<HTMLSelectElement>('Person', { exact: false }).value).toBe('u-3')
+    })
+    await user.click(screen.getByRole('button', { name: 'Speichern' }))
+    await waitFor(() => {
+      expect(calls.find((call) => call.path === '/on-call-shifts/sh-1')?.body).toMatchObject({
+        userId: 'u-3',
+        note: 'Woche 45 und 46',
+      })
+    })
   })
 
   it('swaps the people of two times', async () => {
