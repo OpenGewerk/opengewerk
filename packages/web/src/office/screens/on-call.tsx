@@ -73,7 +73,8 @@ function ShiftForm({
 }) {
   const queries = useQueryClient()
   const { people } = usePeople()
-  const now = today() as IsoDate
+  // The day the form was opened: a new time does not move on at midnight.
+  const [now] = useState(() => today() as IsoDate)
   const [working, setWorking] = useState(false)
   // The plan is read again while this is open, and all of a time is saved together.
   const [draft, setDraft, , , lost] = useFollowingDraft<Draft>(

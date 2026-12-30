@@ -161,9 +161,14 @@ interface Unsure {
  * Whether what stands there now shows that the save came through: it is written
  * as a whole, so one level that only it brought in or changed is enough, where it
  * stands there just as it was sent, and be it a second one alike. A name alone may
- * be somebody else's, who had the same idea.
+ * be somebody else's, who had the same idea. One that only took a level off shows
+ * where all of it stands there as it was sent.
  */
 function cameThrough({ sent }: Unsure, before: Rows, stands: readonly Level[]): boolean {
+  if (isSame(sent.levels, stands) && !isSame(sent.levels, before.levels)) {
+    return true
+  }
+
   return sent.levels.some((level) => {
     const were = timesIn(before.levels, level)
 

@@ -224,6 +224,10 @@ function InstructionForm({
   // The words that stood there when a save with others got no answer. As long as
   // they are what was read last, nobody knows which of the two the server has.
   const [unsureOver, setUnsureOver] = useState<string | null>(null)
+
+  if (unsureOver !== null && instruction?.body !== unsureOver) {
+    setUnsureOver(null)
+  }
   const [trouble, setTrouble] = useState<string | null>(null)
 
   const model = instruction?.model ?? null

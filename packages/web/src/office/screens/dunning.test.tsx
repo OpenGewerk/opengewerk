@@ -623,6 +623,39 @@ describe('the levels of the Mahnwesen in the settings', () => {
     expect(screen.getByRole('status').textContent).toContain('Diese Änderung ist weg.')
   })
 
+  it('keeps what is typed at the one left of two just the same after an answer got lost (#1460)', async () => {
+    const twin = { ...reminder, name: '1. Mahnung', afterDays: 14 }
+
+    signedInAs(['owner'])
+    serverSays('GET', '/dunning/levels', [
+      { ...twin, position: 1 },
+      { ...twin, position: 2 },
+    ])
+    serverSays('PUT', '/dunning/levels', null, 502)
+    render(inQueries(<DunningLevelsScreen />))
+
+    const user = userEvent.setup()
+
+    await user.click(await screen.findByRole('button', { name: 'Stufe 2 entfernen' }))
+    await user.click(screen.getByRole('button', { name: 'Speichern' }))
+    await screen.findByRole('alert')
+
+    const term = () => screen.getByLabelText<HTMLInputElement>('Neue Frist in Tagen')
+
+    await user.clear(term())
+    await user.type(term(), '20')
+    serverSays('GET', '/dunning/levels', [{ ...twin, position: 1 }])
+    await act(() => queries.invalidateQueries())
+    await user.click(screen.getByRole('button', { name: 'Speichern' }))
+    await waitFor(() => {
+      expect(calls.filter((call) => call.method === 'PUT')).toHaveLength(2)
+    })
+    expect(calls.filter((call) => call.method === 'PUT')[1]?.body).toMatchObject({
+      levels: [{ name: '1. Mahnung', termDays: 20 }],
+    })
+    expect(screen.queryByText(/Diese Änderung ist weg/)).toBeNull()
+  })
+
   it('puts nothing typed for a level at another of the same name (#1460)', async () => {
     const twin = { ...reminder, name: 'Mahnung', position: 1, afterDays: 5 }
 

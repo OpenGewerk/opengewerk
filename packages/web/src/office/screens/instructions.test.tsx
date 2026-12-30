@@ -288,6 +288,13 @@ describe('the instructions, as the owner keeps them', () => {
     await save(5)
     expect(sent()[3]).toMatchObject({ body: 'Alle zwei Jahre prüfen lassen.!' })
     expect(sent()[4]).not.toHaveProperty('body')
+
+    // Nor where somebody else then puts back what stood there before.
+    listed(withdrawal, { ...own, body: 'Alle zwei Jahre prüfen lassen.', consumersOnly: true })
+    window.dispatchEvent(new Event('visibilitychange'))
+    expect(await entry.findByDisplayValue('Alle zwei Jahre prüfen lassen.')).toBeTruthy()
+    await save(6)
+    expect(sent()[5]).not.toHaveProperty('body')
   })
 
   it('says what a changed model costs as soon as the words leave it, and saves them marked', async () => {

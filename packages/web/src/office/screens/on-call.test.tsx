@@ -209,6 +209,29 @@ describe('the on-call plan in the office (#293)', () => {
     expect(screen.getByDisplayValue('Woche 45 und 46')).toBeTruthy()
   })
 
+  it('keeps the days of a new time where its form stands open over midnight (#1460)', async () => {
+    await mount('/plantafel/bereitschaft')
+
+    const user = userEvent.setup()
+
+    await user.click(await screen.findByRole('button', { name: 'Bereitschaft eintragen' }))
+
+    const days = () => [
+      screen.getByLabelText<HTMLInputElement>('Beginn am').value,
+      screen.getByLabelText<HTMLInputElement>('Ende am').value,
+    ]
+    const before = days()
+
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 86_400_000 })
+
+    try {
+      await user.type(screen.getByLabelText('Notiz'), 'Woche 47')
+      expect(days()).toEqual(before)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('leaves the person somebody else puts in while its form is open (#1460)', async () => {
     await mount('/plantafel/bereitschaft')
 
