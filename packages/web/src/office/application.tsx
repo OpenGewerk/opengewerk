@@ -23,6 +23,7 @@ import {
   Mail,
   Percent,
   BellRing,
+  BookText,
   Server,
   Shield,
   ShieldCheck,
@@ -194,6 +195,14 @@ const settings = [
     about:
       'Was nach dem Löschkonzept fällig ist, was gelöscht wurde und wie lange Unterlagen bleiben.',
     icon: ShieldCheck,
+    right: 'settings.read',
+  },
+  {
+    key: 'verfahrensdokumentation',
+    to: '/einstellungen/verfahrensdokumentation',
+    title: 'Verfahrensdokumentation',
+    about: 'Wie der Betrieb Belege und Buchungen macht, in Fassungen und als PDF fürs Finanzamt.',
+    icon: BookText,
     right: 'settings.read',
   },
   {

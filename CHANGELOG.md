@@ -22,6 +22,13 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   dieselben Tabellen, nur diesen Zeitraum und nur bis zu einem festen Tag, und jede Abfrage wird protokolliert. Warum: Das
   Finanzamt darf diesen Zugriff verlangen (§ 147 Abs. 6 AO), und bisher ließ er sich nicht geben. Einschränkung:
   Eingelesen hat die Dateien noch kein Prüfprogramm. Migration 0215.
+- Verfahrensdokumentation (#346). Unter „Einstellungen“, „Verfahrensdokumentation“ beschreibt OpenGewerk, wie der Betrieb
+  Belege und Buchungen macht, wer was darf, welche Einstellungen gelten und wie lange alles aufbewahrt wird. Warum: Die
+  GoBD verlangen so eine Beschreibung, und in kleinen Betrieben fehlt sie oft. Sie entsteht aus den Einstellungen und
+  nennt nur, was der Betrieb nutzt. Vier Texte schreibt er selbst: Belege auf Papier, Kontrollen, andere Programme und
+  der Betrieb des Servers. Jeden Tag vergleicht OpenGewerk den Text mit der letzten Fassung und legt bei einer Änderung
+  eine neue an. Alte Fassungen bleiben als PDF abrufbar und lassen sich nicht ändern. Einschränkung: Eine Steuerberatung
+  hat den Text noch nicht geprüft. Migration 0216.
 
 ### Behoben
 

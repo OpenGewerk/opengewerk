@@ -403,6 +403,8 @@ describe('the tables', () => {
       name === 'access_log' ||
       // The audits of the tax office (#345).
       name === 'tax_audits' ||
+      // The documentation of the procedures (#346), read at its route.
+      name.startsWith('procedure_') ||
       name === 'payroll_exports' ||
       name === 'payroll_lines' ||
       // The bank (#333), read and booked online by the bookkeeping.

@@ -57,6 +57,8 @@ export const serverPaths = [
   'access-log',
   'tax-audits',
   'tax-audit-data',
+  // The documentation of the procedures (#346); its screen is under /einstellungen.
+  'procedure-documentation',
   // Leave and sickness, and the public holidays they count with (#288).
   'absences',
   'holidays',

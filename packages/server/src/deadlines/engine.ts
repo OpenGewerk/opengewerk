@@ -37,6 +37,7 @@ import { deadlines, jobs, maintenanceContracts, sites, tasks } from '../database
 import { remindCustomer } from '../notifications/customer-reminder.js'
 import { carryWithTheMonth, eraseByItself, lockErasureTarget } from '../privacy/erasure.js'
 import { finishErasedAccounts } from '../privacy/staff-erasure.js'
+import { compareProceduresOfTheDay, type ProcedureInstance } from '../procedures/procedures.js'
 import { grantDeemedEducationLeave } from '../absences/education-leave.js'
 import { forgetEarlierMarks } from '../notifications/infected-file.js'
 import { notifyPush } from '../notifications/occasions.js'
@@ -132,6 +133,8 @@ export interface DeadlineJob {
   readonly sources?: Readonly<Record<string, SourceQuery<DeadlineValues>>>
   readonly statusHandlers?: Readonly<Record<string, StatusHandler>>
   readonly now?: () => Date
+  /** What the instance says of itself, for the documentation of the procedures (#346); left out, it is not compared. */
+  readonly instance?: () => Promise<ProcedureInstance>
 }
 
 /** The sentence of the engine that names a business. */
@@ -621,6 +624,22 @@ export async function runDeadlineCycle(job: DeadlineJob): Promise<DeadlineReport
         `Die automatischen Mahnungen des Betriebs ${tenantId} sind nicht geschrieben.`,
         error,
       )
+    }
+
+    if (job.instance !== undefined) {
+      try {
+        await compareProceduresOfTheDay(
+          job.database,
+          tenantId,
+          job.instance,
+          job.now ? job.now() : new Date(),
+        )
+      } catch (error) {
+        console.error(
+          `Die Verfahrensdokumentation des Betriebs ${tenantId} ist nicht abgeglichen.`,
+          error,
+        )
+      }
     }
   }
 

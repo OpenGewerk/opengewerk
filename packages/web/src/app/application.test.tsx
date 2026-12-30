@@ -364,6 +364,7 @@ describe('what each entry hands to the foundation', () => {
       'sicherung',
       'zugaenge',
       'datenschutz',
+      'verfahrensdokumentation',
       'protokoll',
       'zugriffe',
     ])

@@ -413,6 +413,9 @@ export const personalDataCatalogue: Readonly<Record<string, PersonalData>> = {
   person_work_states: ofPerson('person_id', 'state'),
   // What the record of the processing says (#319): the business, its data
   // protection officer and its own words on the activities, no subject.
+  // The procedures of the business (#346), told by roles and not by names.
+  procedure_notes: none,
+  procedure_versions: none,
   processing_record_activities: none,
   processing_record_settings: none,
   prospects: {

@@ -265,7 +265,7 @@ export async function madePrivacyDocument(
 }
 
 /** How the text of a document prints under the head of a sheet. */
-const documentStyle = `
+export const documentStyle = `
 .document h2 { font-size: 10pt; margin: 3.5mm 0 1mm; }
 .document h3 { font-size: 9.5pt; font-weight: 600; margin: 2.5mm 0 0.8mm; break-after: avoid; }
 .document p { margin: 0 0 1.3mm; }

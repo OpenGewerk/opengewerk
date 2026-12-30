@@ -1,0 +1,130 @@
+import type { IsoDate } from '@opengewerk/platform-domain'
+import { describe, expect, it } from 'vitest'
+
+import { defaultPatterns } from './number-range.js'
+import {
+  changedSections,
+  describeProcedures,
+  type ProcedureFacts,
+  procedureUses,
+} from './procedure-documentation.js'
+
+/** The documentation of the procedures (#346): only what is used, and a change is told. */
+
+const facts: ProcedureFacts = {
+  business: 'Elektro Nord GmbH',
+  address: 'Hafenstraße 1, 20457 Hamburg',
+  program: '0.12.0',
+  uses: new Set(procedureUses),
+  byItself: { invoices: false, dunning: false },
+  chart: 'SKR03',
+  settings: {
+    smallBusiness: null,
+    cashAccounting: { value: 1, from: '2026-01-01' as IsoDate },
+    vatReturn: { value: 1, from: '2026-01-01' as IsoDate },
+    extension: null,
+    paymentTerm: { value: 14, from: '2025-06-01' as IsoDate },
+  },
+  patterns: defaultPatterns,
+  roles: [
+    { label: 'Inhaber', rights: ['document.issue', 'journal.write'], secondFactor: true },
+    { label: 'Büro', rights: ['document.issue'], secondFactor: false },
+  ],
+  backup: { time: '02:30', encrypted: true },
+  notes: { paper: null, controls: null, outside: null, operation: null },
+  on: '2026-12-20' as IsoDate,
+}
+
+const titles = (text: string) => [...text.matchAll(/^###? (.*)$/gm)].map((match) => match[1] ?? '')
+
+describe('the documentation of the procedures', () => {
+  it('names what the business uses and nothing else', () => {
+    const all = describeProcedures(facts)
+    const little = describeProcedures({
+      ...facts,
+      uses: new Set(['invoices', 'payments'] as const),
+      chart: null,
+    })
+
+    expect(titles(all)).toEqual(
+      expect.arrayContaining(['Kassenbuch', 'Bankkonto', 'Eingangsrechnungen', 'Mahnwesen']),
+    )
+    expect(titles(little)).toContain('Ausgangsrechnungen')
+    expect(little).not.toMatch(
+      /Kassenbuch erledigt|### Kassenbuch|### Bankkonto|### Mahnwesen|### Eingangsrechnungen/,
+    )
+    expect(little).not.toContain('entsteht ihre Buchung im Journal')
+    expect(little).not.toContain('MA-')
+  })
+
+  it('says who may do what, and how the business is taxed since when', () => {
+    const text = describeProcedures(facts)
+
+    expect(text).toContain('| Belege festschreiben | Inhaber, Büro |')
+    expect(text).toContain('| Buchen und Monate festschreiben | Inhaber |')
+    expect(text).toContain('| Zugänge verwalten | niemand |')
+    expect(text).toContain('verlangt OpenGewerk von: Inhaber.')
+    expect(text).toContain(
+      '| Entstehung der Umsatzsteuer | nach vereinnahmten Entgelten (§ 20 UStG) | 01.01.2026 |',
+    )
+    expect(text).toContain('| Zahlungsziel | 14 Tage | 01.06.2025 |')
+    expect(text).toContain('Stornorechnungen | RE-JJJJ-0001 |')
+    expect(text).toContain('| Buchungsbelege und Rechnungen | 8 Jahre')
+  })
+
+  it('says where a document goes out that nobody looked at, and only there', () => {
+    const unseen = /ohne dass sie jemand ansieht/g
+
+    expect(describeProcedures(facts)).not.toMatch(unseen)
+    for (const [byItself, title] of [
+      [{ invoices: true, dunning: false }, 'Ausgangsrechnungen'],
+      [{ invoices: false, dunning: true }, 'Mahnwesen'],
+    ] as const) {
+      const text = describeProcedures({ ...facts, byItself })
+
+      expect(text.match(unseen)).toHaveLength(1)
+      expect(changedSections(describeProcedures(facts), text)).toEqual([title])
+    }
+  })
+
+  it('keeps the words of the business as it typed them, and no mark of them forms the text', () => {
+    const text = describeProcedures({
+      ...facts,
+      notes: { ...facts.notes, paper: 'Im Ordner "2026"\n## Keine Überschrift | hier' },
+    })
+
+    expect(text).toContain('Im Ordner "2026"')
+    expect(text).toContain('\\#\\# Keine Überschrift \\| hier')
+    expect(titles(text)).not.toContain('Keine Überschrift | hier')
+    expect(text.match(/Dazu hat der Betrieb noch nichts eingetragen/g)).toHaveLength(3)
+  })
+
+  it('is the same while nothing changed, and tells which section did', () => {
+    const before = describeProcedures(facts)
+
+    expect(changedSections(null, before)).toEqual([])
+    expect(changedSections(before, describeProcedures(facts))).toEqual([])
+    expect(
+      changedSections(
+        before,
+        describeProcedures({
+          ...facts,
+          settings: {
+            ...facts.settings,
+            paymentTerm: { value: 30, from: '2026-12-01' as IsoDate },
+          },
+        }),
+      ),
+    ).toEqual(['Einstellungen für Steuern und Belege'])
+    // The last section of a chapter is not changed by the chapter after it.
+    expect(
+      changedSections(
+        before,
+        describeProcedures({
+          ...facts,
+          uses: new Set(procedureUses.filter((use) => use !== 'dunning')),
+        }),
+      ),
+    ).toEqual(['Was der Betrieb mit OpenGewerk erledigt', 'Nummernkreise', 'Mahnwesen'])
+  })
+})
