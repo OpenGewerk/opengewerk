@@ -8,6 +8,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 import { auditEntries } from '../database/schema/index.js'
 import { applicationDatabaseUrl, connect, resetToMigrated } from '../database/test-database.js'
+import { todayInGermany } from '../today.js'
 import { ApiModule } from './api.module.js'
 import { as, testIdentities as identities } from './test-identity.js'
 import { invoiceable, issuableDraft, readyToInvoice } from './test-invoice.js'
@@ -431,7 +432,9 @@ describe('the number a document gets', () => {
       .set('x-test-identity', as(south.id, 'office'))
       .expect(201)
 
-    expect(issued.body.number).toBe('RE-2026-0001')
+    const year = todayInGermany(new Date(issued.body.issuedAt)).slice(0, 4)
+
+    expect(issued.body.number).toBe(`RE-${year}-0001`)
   })
 
   it('refuses a document kind it does not know', async () => {
