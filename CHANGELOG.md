@@ -33,6 +33,12 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   jedem Wert seiner Umsätze: Die stehen unter „Bank“, und Löschen hielt sonst bei tausenden Umsätzen minutenlang alle
   anderen auf. Migration 0213.
 
+### Geändert
+
+- CodeRabbit prüft Pull Requests von Dependabot nicht mehr von selbst (`.coderabbit.yaml`). Warum: Ein Versionssprung
+  bringt ihm nichts zu prüfen und belegt nur sein Kontingent; bisher hat es Bots von sich aus ausgelassen, seit Ende
+  Dezember nicht mehr. Die CI und das Security-Review vor dem Merge bleiben.
+
 ### Behoben
 
 - In den Dokumenten zum Datenschutz bleibt ein eingetragener Text, der mit einem Strich oder einer Nummer beginnt, Text
