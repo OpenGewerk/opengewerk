@@ -1,9 +1,9 @@
 import {
   accountFor,
-  allocationBookingOf,
-  amountTooLarge,
   type AllocationBooking,
+  allocationBookingOf,
   allocationPosting,
+  amountTooLarge,
   type BilledAmount,
   bookedTaxationOf,
   cashDiscountCents,
@@ -11,10 +11,11 @@ import {
   cashDiscountPosting,
   cashDiscountRefusal,
   type Chart,
+  claimPosting,
   combinedPosting,
   creditDayProblem,
-  type CustomerId,
   currentContent,
+  type CustomerId,
   type DocumentContent,
   type DocumentId,
   type IsoDate,
@@ -2311,27 +2312,32 @@ export async function reversePayment(
 
   // What was paid back stays (#1318, decided by Moritz on 17.12.2026): the
   // money left the bank, so its booking stays as well, and the receivables
-  // show what the customer owes from then on. A refund that gave back a part
-  // of releases took tax with it that the reversal of the releases would take
-  // back without it; that one is not reversed here.
+  // show what the customer owes from then on.
   const refunds = keepRefunds
     ? await tx
-        .select({ id: paymentAllocations.id, returnedSplit: paymentAllocations.returnedSplit })
+        .select({
+          id: paymentAllocations.id,
+          amountCents: paymentAllocations.amountCents,
+          returnedSplit: paymentAllocations.returnedSplit,
+        })
         .from(paymentAllocations)
         .where(
           and(eq(paymentAllocations.paymentId, found.id), eq(paymentAllocations.kind, 'refund')),
         )
     : []
 
-  // A refund that stays books receivables against the bank and nothing else.
-  // One that gave back a part of releases may book tax or revenue with it,
-  // which the reversal of the releases would take back without it (#1319).
+  // A refund books receivables against the bank. One that gave back a part of
+  // releases may book tax or revenue with it, which goes back with the
+  // releases: its booking is reversed like any other, and what the customer
+  // owes is booked anew on the same day (#1319, decided by Moritz on
+  // 20.12.2026).
   const taxed = refunds.filter((refund) => refund.returnedSplit !== null)
   const lines =
     taxed.length === 0
       ? []
       : await tx
           .select({
+            allocationId: journalEntries.allocationId,
             chart: journalEntries.chart,
             bookedOn: journalEntries.bookedOn,
             account: journalLines.account,
@@ -2344,21 +2350,17 @@ export async function reversePayment(
               eq(journalEntries.kind, 'regular'),
             ),
           )
-  const beyond = lines.some((line) => {
-    const chart = line.chart as Chart
-    const day = line.bookedOn as IsoDate
+  const anew = new Set(
+    lines.flatMap((line) => {
+      const chart = line.chart as Chart
+      const day = line.bookedOn as IsoDate
 
-    return (
-      line.account !== accountFor(chart, 'receivables', day).number &&
-      line.account !== accountFor(chart, 'bank', day).number
-    )
-  })
-
-  if (beyond) {
-    throw new PaymentRefused(
-      'Aus dieser Zahlung ist Guthaben aus einer Rechnungskorrektur zurückgezahlt worden, und die Rückzahlung hat dabei Erlös oder Umsatzsteuer gebucht. Ein Storno ließe diese Buchung stehen, während die Korrektur zurückgeht; deshalb wird nicht storniert (#1319).',
-    )
-  }
+      return line.account === accountFor(chart, 'receivables', day).number ||
+        line.account === accountFor(chart, 'bank', day).number
+        ? []
+        : [line.allocationId as string]
+    }),
+  )
 
   const staying = new Set(refunds.map((refund) => refund.id as string))
 
@@ -2381,7 +2383,12 @@ export async function reversePayment(
     .orderBy(asc(journalEntries.year), asc(journalEntries.number))
 
   for (const entry of entries) {
-    if (entry.allocationId !== null && staying.has(entry.allocationId as string)) {
+    const refund =
+      entry.allocationId === null
+        ? undefined
+        : refunds.find((each) => each.id === entry.allocationId)
+
+    if (refund !== undefined && !anew.has(refund.id)) {
       continue
     }
 
@@ -2394,11 +2401,28 @@ export async function reversePayment(
     const chart = entry.chart as Chart
     const from = today < original.bookedOn ? original.bookedOn : today
 
-    await reverse(tx, tenantId, original, chart, await firstOpenDayFrom(tx, chart, from), {
+    const bookedOn = await firstOpenDayFrom(tx, chart, from)
+
+    await reverse(tx, tenantId, original, chart, bookedOn, {
       documentDate: today,
       paymentId: found.id,
       ...(entry.allocationId === null ? {} : { allocationId: entry.allocationId }),
     })
+
+    if (refund !== undefined) {
+      await book(tx, {
+        tenantId,
+        chart,
+        draft: claimPosting(chart, {
+          bookedOn,
+          documentDate: today,
+          text: 'Forderung aus Rückzahlung Guthaben',
+          amountCents: refund.amountCents,
+        }),
+        paymentId: found.id,
+        allocationId: refund.id,
+      })
+    }
   }
 
   const [reversed] = await tx

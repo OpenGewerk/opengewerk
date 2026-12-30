@@ -16,6 +16,15 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   Buchungen im Journal bleiben. Löschkonzept und Verzeichnis der Verarbeitungstätigkeiten nennen Kontoauszüge jetzt. Bei
   einem Auszug, der schon vor dem Update eingelesen war, zählt der Tag des Einlesens. Migration 0213.
 
+### Behoben
+
+- Ein Storno im Kassenbuch geht jetzt auch, wenn aus der Zahlung schon Guthaben einer Rechnungskorrektur zurückgezahlt ist
+  und die Rückzahlung dabei Umsatzsteuer oder Erlös gebucht hat (#1319). Ihre Buchung geht mit zurück, und der überwiesene
+  Betrag wird am selben Tag als „Forderung aus Rückzahlung“ neu gebucht. Warum: Bisher lehnte OpenGewerk das Storno ab, und
+  eine falsch erfasste Zeile ließ sich nicht mehr korrigieren. Eine Rückzahlung, die so stehen blieb, zählt außerdem als
+  letzter Kontakt, ab dem die Löschfrist des Kunden läuft. Die Migration 0214 bringt die neue Art von Buchung; ihre
+  Rücknahme hält an, solange es eine gibt.
+
 ## [0.12.0] - 2026-12-30
 
 Mit der zwölften Fassung führt der Betrieb seine Bücher in OpenGewerk. E-Rechnungen von Lieferanten kommen unter

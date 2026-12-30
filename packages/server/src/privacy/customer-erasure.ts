@@ -256,7 +256,7 @@ export async function customerStandings(
       (select max(p.received_on) from payments p
         where p.customer_id = c.id and p.reversed_at is null),
       (select max(a.allocated_on) from payment_allocations a join payments p on p.id = a.payment_id
-        where p.customer_id = c.id and p.reversed_at is null and a.kind = 'refund'),
+        where p.customer_id = c.id and (p.reversed_at is null or p.refunds_kept) and a.kind = 'refund'),
       (select max(e."on") from cash_entries e
         where e.customer_id = c.id
           and not exists (select 1 from cash_entries r where r.reverses_id = e.id))

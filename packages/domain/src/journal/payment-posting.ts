@@ -241,6 +241,18 @@ export function refundPosting(
 }
 
 /**
+ * A refund that stays after its payment was reversed and its own booking with
+ * it, for the tax or the revenue in that one (#1319): the money is gone from
+ * the bank all the same, and the customer owes it.
+ */
+export function claimPosting(
+  chart: Chart,
+  booked: Booked & { readonly amountCents: number },
+): JournalEntryDraft {
+  return { ...refundPosting(chart, booked), kind: 'claim' }
+}
+
+/**
  * What an allocation to an invoice books, by `allocationBookingOf`, or null
  * when it books nothing.
  */

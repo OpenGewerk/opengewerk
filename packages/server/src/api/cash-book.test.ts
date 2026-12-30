@@ -1651,7 +1651,7 @@ describe('cash noted at a job', () => {
     ['under accrual accounting, which booked no tax with it', 'accrual'],
     ['issued before the chart, which booked revenue with it', 'unbooked'],
   ] as const)(
-    'keeps a refund out of an invoice correction %s, or refuses (#1318)',
+    'keeps a refund out of an invoice correction %s, as a claim (#1318, #1319)',
     async (_, way) => {
       const of = await business(`Elektro Siebenundzwanzig ${way} GmbH`)
       const cash = way !== 'accrual'
@@ -1661,6 +1661,11 @@ describe('cash noted at a job', () => {
           .post('/settings/parameters')
           .set('x-test-identity', as(of.id, 'owner'))
           .send({ key: 'cash_accounting.permitted', from: '2026-01-01', value: 1 })
+          .expect(201)
+        await http()
+          .post('/settings/parameters')
+          .set('x-test-identity', as(of.id, 'owner'))
+          .send({ key: 'vat_return.months', from: '2026-01-01', value: 1 })
           .expect(201)
       }
 
@@ -1729,27 +1734,71 @@ describe('cash noted at a job', () => {
         .expect(201)
 
       const [line] = (await book(of)).lines
-      const reversal = await http()
+
+      await http()
         .post(`/cash-book/${line?.id ?? ''}/reversal`)
         .set('x-test-identity', of.office)
-        .expect(cash ? 422 : 201)
+        .expect(201)
 
-      if (cash) {
-        expect((reversal.body as { message: string }).message).toContain('Rechnungskorrektur')
-        expect((await book(of)).lines).toHaveLength(1)
-      } else {
-        expect(
-          (
-            (
-              await http()
-                .get(`/payments/open-items?customerId=${of.customerId}`)
-                .set('x-test-identity', of.office)
-                .expect(200)
-            ).body as { claims: { openCents: number }[] }
-          ).claims,
-        ).toEqual([expect.objectContaining({ openCents: 1_000 })])
-        // The money that left the bank stays gone from it.
-        expect(await balanceOf(of, '1200')).toBe(-1_000)
+      const items = await http()
+        .get(`/payments/open-items?customerId=${of.customerId}`)
+        .set('x-test-identity', of.office)
+        .expect(200)
+
+      expect((items.body as { claims: { openCents: number }[] }).claims).toEqual([
+        expect.objectContaining({ openCents: 1_000 }),
+      ])
+
+      // Of the money nothing is left but what left the bank and is owed for it:
+      // no tax and no revenue, which the reversal took back with the rest.
+      const { rows: left } = await admin.query<{ account: string; cents: string }>(
+        `select l.account, sum(case l.side when 'debit' then l.amount_cents else -l.amount_cents end) as cents
+           from journal_lines l join journal_entries e on e.id = l.entry_id
+          where e.tenant_id = $1 and e.payment_id is not null
+          group by l.account
+         having sum(case l.side when 'debit' then l.amount_cents else -l.amount_cents end) <> 0
+          order by l.account`,
+        [of.id],
+      )
+
+      expect(left.map((each) => [each.account, Number(each.cents)])).toEqual([
+        ['1200', -1_000],
+        ['1400', 1_000],
+      ])
+
+      // Booked anew only where the refund had booked more than itself.
+      const { rows: claims } = await admin.query<{ booked: boolean }>(
+        `select e.booked_on = (select r.booked_on from journal_entries r
+                                join journal_entries o on o.id = r.reverses_id
+                               where o.allocation_id = e.allocation_id) as booked
+           from journal_entries e where e.tenant_id = $1 and e.kind = 'claim'`,
+        [of.id],
+      )
+
+      expect(claims).toEqual(cash ? [{ booked: true }] : [])
+
+      if (way === 'cash') {
+        const months = [...new Set([twoDaysAgo, yesterday, today].map((day) => day.slice(0, 7)))]
+        // Nothing due of what came and went, neither a tax nor what it is on.
+        const due = await Promise.all(
+          months.map(async (month) => {
+            const answer = await http()
+              .get(`/vat-returns/${month}`)
+              .set('x-test-identity', as(of.id, 'owner'))
+              .expect(200)
+            const { figures } = answer.body as {
+              figures: { payableCents: number; lines: { baseEuros: number | null }[] }
+            }
+
+            return [
+              figures.payableCents,
+              figures.lines.reduce((sum, each) => sum + (each.baseEuros ?? 0), 0),
+            ] as const
+          }),
+        )
+
+        expect(due.reduce((sum, [payable]) => sum + payable, 0)).toBe(0)
+        expect(due.reduce((sum, [, base]) => sum + base, 0)).toBe(0)
       }
     },
   )

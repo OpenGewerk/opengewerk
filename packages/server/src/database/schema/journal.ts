@@ -118,6 +118,11 @@ export const journalEntries = pgTable(
       .where(
         sql`${table.documentId} is not null and ${table.allocationId} is not null and ${table.kind} = 'regular'`,
       ),
+    // What a customer owes of a refund that stayed (#1319): once per refund, whose
+    // own booking is reversed.
+    uniqueIndex('journal_entries_claim')
+      .on(table.tenantId, table.allocationId)
+      .where(sql`${table.kind} = 'claim'`),
     index('journal_entries_booked_idx').on(table.tenantId, table.bookedOn),
     index('journal_entries_payment_idx').on(table.tenantId, table.paymentId),
     index('journal_entries_customer_idx').on(table.tenantId, table.customerId),
@@ -162,7 +167,11 @@ export const journalEntries = pgTable(
     check('journal_entries_chart_known', sql`${table.chart} in ('skr03', 'skr04')`),
     check(
       'journal_entries_kind_known',
-      sql`${table.kind} in ('regular', 'opening', 'manual', 'reversal')`,
+      sql`${table.kind} in ('regular', 'opening', 'manual', 'claim', 'reversal')`,
+    ),
+    check(
+      'journal_entries_claim_of_refund',
+      sql`${table.kind} <> 'claim' or ${table.allocationId} is not null`,
     ),
     check(
       'journal_entries_reversal_names_its_entry',

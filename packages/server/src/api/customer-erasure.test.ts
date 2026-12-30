@@ -984,6 +984,31 @@ describe('what is due (#845)', () => {
     )
 
     expect(still).toEqual([{ source_label: 'Privatkunde, letzter Kontakt 01.04.2021' }])
+
+    // What was paid back of one and stayed when it was reversed is money he
+    // got (#1319); covered since, it holds nothing up.
+    const kept = newId<'payment'>()
+    const covering = newId<'payment'>()
+
+    await admin.query(
+      `begin; set local session_replication_role = replica;
+       insert into payments (id, tenant_id, customer_id, amount_cents, received_on, journal, reversed_on, reversed_at, refunds_kept)
+         values ('${kept}', '${north}', '${customer}', 2000, '2021-05-01', 'outside', '2021-07-02', now(), true),
+                ('${covering}', '${north}', '${customer}', 1000, '2021-05-01', 'outside', null, null, false);
+       insert into payment_allocations (tenant_id, payment_id, kind, amount_cents, allocated_on)
+         values ('${north}', '${kept}', 'refund', 1000, '2021-07-01');
+       insert into payment_allocations (tenant_id, payment_id, kind, claim_payment_id, amount_cents, allocated_on)
+         values ('${north}', '${covering}', 'claim', '${kept}', 1000, '2021-07-02');
+       commit;`,
+    )
+    await runDeadlinesOf({ database }, north, inTheMorningOf(today))
+
+    const { rows: later } = await admin.query<{ source_label: string }>(
+      "select source_label from deadlines where kind = 'privacy.customer_erasure' and source_id = $1",
+      [customer],
+    )
+
+    expect(later).toEqual([{ source_label: 'Privatkunde, letzter Kontakt 01.07.2021' }])
   })
 
   it('counts a line of the cash book that names the customer as contact, unless it was reversed (#1291)', async () => {

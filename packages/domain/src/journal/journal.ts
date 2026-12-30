@@ -50,10 +50,11 @@ export const journalSideLabels: Readonly<Record<JournalSide, string>> = {
 /**
  * What a booking is. A regular one books a document or a payment (#322 and
  * after), an opening one the balances a business starts its books with, a
- * manual one what no document and no payment books (#341), a reversal cancels
- * a booking.
+ * manual one what no document and no payment books (#341), a claim what a
+ * customer owes of a refund that stayed when its payment was reversed and the
+ * booking of the refund went with it (#1319), a reversal cancels a booking.
  */
-export const journalEntryKinds = ['regular', 'opening', 'manual', 'reversal'] as const
+export const journalEntryKinds = ['regular', 'opening', 'manual', 'claim', 'reversal'] as const
 
 export type JournalEntryKind = (typeof journalEntryKinds)[number]
 
@@ -61,6 +62,7 @@ export const journalEntryKindLabels: Readonly<Record<JournalEntryKind, string>> 
   regular: 'Buchung',
   opening: 'Eröffnungsbuchung',
   manual: 'Buchung von Hand',
+  claim: 'Forderung aus Rückzahlung',
   reversal: 'Storno',
 }
 
@@ -76,7 +78,7 @@ export interface JournalLine {
 
 /** A booking as somebody asks for it, before the journal gives it a number. */
 export interface JournalEntryDraft {
-  readonly kind: 'regular' | 'opening' | 'manual'
+  readonly kind: 'regular' | 'opening' | 'manual' | 'claim'
   /** The day the booking counts for, which also decides its month and year. */
   readonly bookedOn: IsoDate
   /** The day of the document it books. */

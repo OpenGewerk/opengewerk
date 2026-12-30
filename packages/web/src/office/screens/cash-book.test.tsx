@@ -272,6 +272,9 @@ describe('the cash book', () => {
 
     const asking = await screen.findByRole('alertdialog', { name: 'Eintrag stornieren' })
 
+    // A refund stays and becomes a claim, whatever it booked (#1319).
+    expect(asking.textContent).toContain('wird eine Forderung an den Kunden.')
+    expect(asking.textContent).not.toContain('Rechnungskorrektur')
     await person.click(within(asking).getByRole('button', { name: 'Stornieren' }))
 
     await waitFor(() => {
