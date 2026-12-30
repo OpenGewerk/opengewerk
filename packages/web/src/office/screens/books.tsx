@@ -261,6 +261,7 @@ const places: Readonly<Record<string, string>> = {
   'incoming-invoices': 'Eingangsrechnungen',
   inquiries: 'Rückfragen',
   journal: 'Journal',
+  'mailbox-files': 'Dateien aus dem Rechnungspostfach',
   'monthly-analyses': 'BWA',
   payments: 'Zahlungen und offene Posten',
   'tax-audit-data': 'Prüfungsdaten',

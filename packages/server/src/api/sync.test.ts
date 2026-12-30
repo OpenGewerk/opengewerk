@@ -403,6 +403,9 @@ describe('the tables', () => {
       name === 'access_log' ||
       // The audits of the tax office (#345).
       name === 'tax_audits' ||
+      // The mailbox for invoices and what came with a mail (#339), read at its routes.
+      name === 'invoice_mailboxes' ||
+      name === 'mailbox_files' ||
       // The documentation of the procedures (#346), read at its route.
       name.startsWith('procedure_') ||
       name === 'payroll_exports' ||

@@ -20,6 +20,7 @@ import {
   takeInvoiceIn,
 } from '../../session/received-invoices.js'
 import { InvoiceViews } from './invoice-views.js'
+import { MailboxFiles } from './mailbox-files.js'
 
 /**
  * The e-invoices a business received (#337): the list, with the way to take
@@ -194,6 +195,7 @@ export function ReceivedInvoiceList() {
           ),
         )}
       </div>
+      {mayRead ? <MailboxFiles /> : null}
       {mayRead && list.isPending ? (
         <p className="m-0 text-[13px] text-ink-muted">Wird geladen.</p>
       ) : null}

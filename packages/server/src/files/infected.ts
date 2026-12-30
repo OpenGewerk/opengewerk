@@ -116,7 +116,7 @@ export function infectedFileTasks(database: Database, origin: string): InfectedF
     // task, read behind the lock (security review of #1302), so that a
     // finding told past midnight is the next day's in all three.
     let toldOn = todayInGermany()
-    const line = findingLine(sender?.name, file)
+    const line = findingLine(file.sender ?? sender?.name, file)
 
     // Written by the server, not by the sender: the task has no author
     // (`createdBy` stays empty, as for a deadline), which tells it from one

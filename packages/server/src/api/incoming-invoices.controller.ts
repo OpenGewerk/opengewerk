@@ -42,6 +42,7 @@ import {
   incomingInvoice,
   IncomingInvoiceChanged,
   incomingInvoiceForm,
+  mailboxFileOf,
   IncomingInvoiceRefused,
   incomingInvoicesOf,
   payIncomingInvoice,
@@ -72,6 +73,7 @@ const gone = 'Diese Eingangsrechnung gibt es nicht.'
 const invoiceFields = [
   'supplierId',
   'receivedInvoiceId',
+  'mailboxFileId',
   'number',
   'creditNote',
   'issuedOn',
@@ -159,7 +161,11 @@ export class IncomingInvoicesController {
    */
   @Get('form')
   @RequiresPermission('incoming_invoice.write')
-  async form(@CurrentIdentity() identity: RequestIdentity, @Query('received') received?: string) {
+  async form(
+    @CurrentIdentity() identity: RequestIdentity,
+    @Query('received') received?: string,
+    @Query('mailed') mailed?: string,
+  ) {
     const today = todayInGermany()
     const found = await this.database.readingTenant(identity, async (tx) => ({
       form: await incomingInvoiceForm(tx, today),
@@ -168,7 +174,21 @@ export class IncomingInvoicesController {
     }))
 
     if (received === undefined) {
-      return { ...found.form, suggestion: null }
+      const file =
+        mailed === undefined
+          ? null
+          : await this.database.readingTenant(identity, (tx) => mailboxFileOf(tx, mailed))
+
+      if (mailed !== undefined && file === null) {
+        throw new NotFoundException('Diese Datei ist schon erfasst oder weggelegt.')
+      }
+
+      return {
+        ...found.form,
+        suggestion: null,
+        mailed:
+          file === null ? null : { id: file.id, name: file.name, receivedOn: file.receivedOn },
+      }
     }
 
     if (found.received === null) {
@@ -185,6 +205,7 @@ export class IncomingInvoicesController {
 
     return {
       ...found.form,
+      mailed: null,
       suggestion: {
         ...values,
         particulars: [...shown],

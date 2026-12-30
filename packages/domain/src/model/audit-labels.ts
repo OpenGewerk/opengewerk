@@ -153,6 +153,35 @@ export const auditTables: Readonly<Record<string, AuditTableWords>> = {
       created_by: 'Vermerkt von',
     },
   },
+  // The mailbox for invoices and what came with a mail (#339).
+  invoice_mailboxes: {
+    label: 'Rechnungspostfach',
+    fields: {
+      host: 'Server',
+      port: 'Port',
+      security: 'Verschlüsselung',
+      username: 'Benutzername',
+      folder: 'Ordner',
+      password_set_at: 'Passwort gesetzt am',
+      uid_validity: 'Zählung des Servers',
+      last_uid: 'Zuletzt gelesene E-Mail',
+      problem: 'Störung',
+      stopped: 'Angehalten',
+      revision: 'Stand der Angaben',
+    },
+  },
+  mailbox_files: {
+    label: 'Datei aus dem Rechnungspostfach',
+    fields: {
+      file_name: 'Dateiname',
+      file_sha256: 'Prüfsumme der Datei',
+      problem: 'Warum nicht gespeichert',
+      sender: 'Absender',
+      subject: 'Betreff',
+      received_on: 'Eingegangen am',
+      received_invoice_id: 'E-Rechnung',
+    },
+  },
   // An e-invoice received (#337), written once.
   received_invoices: {
     label: 'Empfangene E-Rechnung',

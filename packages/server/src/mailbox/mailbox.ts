@@ -1,0 +1,626 @@
+import { HttpException, Inject, Injectable } from '@nestjs/common'
+import { fileNotChecked, largestFileBytes, type TenantId } from '@opengewerk/domain'
+import {
+  Database,
+  everyTenant,
+  fileRowFor,
+  type RepeatingJob,
+  type SecretKey,
+  startRepeating,
+  type TenantTransaction,
+} from '@opengewerk/platform-server'
+import { and, eq } from 'drizzle-orm'
+
+import type { RequestIdentity } from '../api/identity.js'
+import { IncomingFiles } from '../api/incoming-file.js'
+import { incomingInvoices, invoiceMailboxes, mailboxFiles } from '../database/schema/index.js'
+import { invoiceTags, type TagBudget, UnreadableInvoice } from '../purchase/invoice-xml.js'
+import { acceptInvoice, type ReadFile } from '../purchase/receive-invoice.js'
+import { keepReceivedInvoice } from '../purchase/received-invoices.js'
+import { todayInGermany } from '../today.js'
+import {
+  type FoundMail,
+  MailboxRefused,
+  type MailboxSession,
+  MailboxUnreachable,
+  type OpenMailbox,
+} from './client.js'
+import { type MailFile, readMail, UnreadableMail } from './read-mail.js'
+import { keptConnection, type MailboxRow } from './settings.js'
+
+/** What the mailboxes need from the instance: the key their login is sealed with, and a way in. */
+export interface InvoiceMailboxContext {
+  readonly key: SecretKey
+  readonly open: OpenMailbox
+}
+
+/** The context under which a module hands it in, null on an instance that fetches nothing. */
+export const INVOICE_MAILBOX = Symbol('InvoiceMailbox')
+
+/** The largest mail that is fetched: a file of the largest size, as a mail writes it, and its text. */
+export const largestMailBytes = Math.ceil(largestFileBytes * 1.4) + 1_000_000
+
+/** How many mails one pass reads, so that a full mailbox holds up no other business. */
+export const mostMailsPerPass = 20
+
+/** How many files of one mail are taken in; a delivery of invoices has a handful. */
+export const mostFilesPerMail = 50
+
+/** How long a pass goes on to the next mail: the other businesses wait behind it. */
+const passMs = 180_000
+
+/** How often a mail is tried that fails by itself, an hour's worth of passes, before the next ones go on. */
+export const triesPerMail = 12
+
+/** How long a mailbox that stopped is left alone after somebody asked for a pass. */
+const askedAgainMs = 300_000
+
+/** How far back a folder is read whose mails the server numbered anew. */
+const daysReadAgain = 14
+
+/** What somebody who asked for a pass is told. */
+export type MailboxPass =
+  | { readonly state: 'read'; readonly invoices: number; readonly files: number }
+  | { readonly state: 'none' | 'busy' | 'stopped' }
+  | { readonly state: 'failed'; readonly problem: string }
+
+type KeptFile = Awaited<ReturnType<IncomingFiles['fromMail']>>
+
+/** A file of a mail, after the scanner and a look at it. */
+type Taken =
+  | {
+      readonly kind: 'kept'
+      readonly name: string
+      readonly mediaType: string
+      readonly sha256: string
+      readonly blob: KeptFile['blob']
+      /** The e-invoice in it, or null for a PDF somebody enters by hand. */
+      readonly read: ReadFile | null
+    }
+  | { readonly kind: 'refused'; readonly name: string; readonly problem: string }
+
+/** The server listed the mail and does not hand it over, which may lie at this one mail. */
+class MailNotHandedOver extends MailboxUnreachable {}
+
+/** The settings were changed while the mailbox was read: what was read so far stays, the rest waits. */
+class MailboxChanged extends Error {}
+
+/**
+ * Fetches the invoices of the businesses out of their mailboxes (#339). An
+ * e-invoice goes where one somebody takes in by hand goes, a PDF without one
+ * waits to be entered, and a mail without either is left alone, unread.
+ *
+ * The mail itself is not kept: one that only carries a file is the envelope
+ * of it (GoBD). Nothing is ever deleted or moved in the mailbox; a mail
+ * something was taken from is marked as read.
+ */
+@Injectable()
+export class InvoiceMailboxes {
+  private readonly busy = new Set<TenantId>()
+  private readonly looked = new Map<TenantId, Date>()
+  private readonly failures = new Map<string, number>()
+  private readonly retried = new Map<TenantId, number>()
+
+  constructor(
+    private readonly database: Database,
+    private readonly files: IncomingFiles,
+    @Inject(INVOICE_MAILBOX) private readonly context: InvoiceMailboxContext | null,
+  ) {}
+
+  /** When this process last got through the mailbox of a business. */
+  lastLookedAt(tenantId: TenantId): Date | null {
+    return this.looked.get(tenantId) ?? null
+  }
+
+  /** One pass over every business; one whose mailbox fails holds up no other. */
+  async passOverAll(): Promise<void> {
+    for (const tenantId of await everyTenant(this.database)) {
+      try {
+        await this.pass(tenantId, false)
+      } catch (error) {
+        console.error(`Das Rechnungspostfach des Betriebs ${tenantId} ist nicht gelesen.`, error)
+      }
+    }
+  }
+
+  /** Reads what came since the last pass. `asked` by a person, also where it stopped by itself. */
+  async pass(tenantId: TenantId, asked: boolean): Promise<MailboxPass> {
+    const { context } = this
+
+    if (context === null) {
+      return { state: 'none' }
+    }
+
+    if (this.busy.has(tenantId)) {
+      return { state: 'busy' }
+    }
+
+    this.busy.add(tenantId)
+
+    try {
+      const kept = await this.inTenant(tenantId, (tx) => keptConnection(tx, tenantId, context.key))
+
+      if (kept === null) {
+        return { state: 'none' }
+      }
+
+      if (kept.row.stopped && !(asked && this.mayRetry(tenantId))) {
+        return { state: 'stopped' }
+      }
+
+      if (kept.connection === null) {
+        return await this.failed(
+          tenantId,
+          kept.row,
+          'Das Passwort lässt sich nicht mehr öffnen, weil sich der Schlüssel der Instanz geändert hat. Bitte neu eingeben.',
+          true,
+        )
+      }
+
+      let session: MailboxSession
+
+      try {
+        session = await context.open(kept.connection)
+      } catch (error) {
+        return await this.gaveUp(tenantId, kept.row, error)
+      }
+
+      try {
+        const found = await this.read(tenantId, kept.row, session)
+
+        this.looked.set(tenantId, new Date())
+
+        return { state: 'read', ...found }
+      } catch (error) {
+        return await this.gaveUp(tenantId, kept.row, error)
+      } finally {
+        await session.close()
+      }
+    } finally {
+      this.busy.delete(tenantId)
+    }
+  }
+
+  /** Whether a refused login is tried once more: too often, and the provider locks the mailbox. */
+  private mayRetry(tenantId: TenantId): boolean {
+    const now = Date.now()
+
+    if (now - (this.retried.get(tenantId) ?? 0) < askedAgainMs) {
+      return false
+    }
+
+    this.retried.set(tenantId, now)
+
+    return true
+  }
+
+  private async read(
+    tenantId: TenantId,
+    row: MailboxRow,
+    session: MailboxSession,
+  ): Promise<{ readonly invoices: number; readonly files: number }> {
+    const last =
+      row.uidValidity === session.uidValidity
+        ? row.lastUid
+        : await this.beginAnew(tenantId, row, session)
+    let [invoices, files] = [0, 0]
+    const until = performance.now() + passMs
+
+    for (const mail of (await session.after(last)).slice(0, mostMailsPerPass)) {
+      if (performance.now() > until) {
+        break
+      }
+
+      const taken = await this.takeInTime(tenantId, row, session, mail)
+
+      invoices += taken.invoices
+      files += taken.files
+    }
+
+    if (row.problem !== null) {
+      await this.inTenant(tenantId, (tx) =>
+        tx
+          .update(invoiceMailboxes)
+          .set({ problem: null, stopped: false, updatedAt: new Date() })
+          .where(stillThe(row)),
+      )
+    }
+
+    return { invoices, files }
+  }
+
+  /**
+   * Where to go on once the server numbered the mails anew, as after a move
+   * to another one: the numbers kept say nothing any more. The mails of the
+   * last two weeks are read again, and a file that is there already is not
+   * taken twice.
+   */
+  private async beginAnew(
+    tenantId: TenantId,
+    row: MailboxRow,
+    session: MailboxSession,
+  ): Promise<number> {
+    const day = new Date()
+
+    day.setUTCDate(day.getUTCDate() - daysReadAgain)
+
+    const [first] = await session.since(day)
+    const last = (first?.uid ?? session.uidNext) - 1
+
+    const marked = await this.inTenant(tenantId, (tx) =>
+      tx
+        .update(invoiceMailboxes)
+        .set({ uidValidity: session.uidValidity, lastUid: last, updatedAt: new Date() })
+        .where(stillThe(row))
+        .returning({ id: invoiceMailboxes.id }),
+    )
+
+    if (marked.length === 0) {
+      throw new MailboxChanged()
+    }
+
+    return last
+  }
+
+  /**
+   * Takes one mail in. One that fails by itself, and not because the server,
+   * the scanner or the room is away, is tried a while and then told instead:
+   * no mail holds up the invoices behind it for good.
+   */
+  private async takeInTime(
+    tenantId: TenantId,
+    row: MailboxRow,
+    session: MailboxSession,
+    mail: FoundMail,
+  ): Promise<{ readonly invoices: number; readonly files: number }> {
+    const key = `${row.id}:${String(row.revision)}:${session.uidValidity}:${String(mail.uid)}`
+
+    try {
+      const taken = await this.takeMail(tenantId, row, session, mail, null)
+
+      this.failures.delete(key)
+
+      return taken
+    } catch (error) {
+      if (!mayBeTheMail(error)) {
+        throw error
+      }
+
+      const times = (this.failures.get(key) ?? 0) + 1
+
+      if (times < triesPerMail) {
+        this.failures.set(key, times)
+
+        throw error
+      }
+
+      const told = await this.takeMail(
+        tenantId,
+        row,
+        session,
+        mail,
+        'Die E-Mail ließ sich auch nach mehreren Versuchen nicht übernehmen. Sie liegt im Postfach.',
+      )
+
+      this.failures.delete(key)
+
+      return told
+    }
+  }
+
+  /**
+   * Takes the files of one mail in, in one transaction with the mark that it
+   * was read, or only says `givenUp` about it.
+   */
+  private async takeMail(
+    tenantId: TenantId,
+    row: MailboxRow,
+    session: MailboxSession,
+    mail: FoundMail,
+    givenUp: string | null,
+  ): Promise<{ readonly invoices: number; readonly files: number }> {
+    const taken: Taken[] = []
+    let problem =
+      givenUp ??
+      (mail.size > largestMailBytes
+        ? 'Die E-Mail ist zu groß und wurde nicht geholt. Sie liegt ungelesen im Postfach.'
+        : null)
+    const source =
+      problem === null
+        ? await session.source(mail.uid).catch((error: unknown) => {
+            throw error instanceof MailboxUnreachable ? new MailNotHandedOver(error.message) : error
+          })
+        : null
+    const read =
+      source === null
+        ? null
+        : await readMail(source).catch((error: unknown) => {
+            if (!(error instanceof UnreadableMail)) {
+              throw error
+            }
+
+            problem = 'Die E-Mail ließ sich nicht lesen. Sie liegt ungelesen im Postfach.'
+
+            return null
+          })
+    const found = read?.files ?? []
+    // For all of its files together: packed, fifty of the largest fit into a small mail.
+    const budget: TagBudget = { tags: invoiceTags }
+
+    for (const file of found.slice(0, mostFilesPerMail)) {
+      taken.push(await this.takeFile(tenantId, file, read?.sender ?? 'unbekannt', budget))
+    }
+
+    if (found.length > mostFilesPerMail) {
+      taken.push({
+        kind: 'refused',
+        name: 'Weitere Anhänge',
+        problem: `Aus einer E-Mail kommen höchstens ${String(mostFilesPerMail)} Dateien. Die übrigen liegen im Postfach.`,
+      })
+    }
+
+    if (problem !== null) {
+      taken.push({ kind: 'refused', name: 'E-Mail', problem })
+    }
+
+    const said = {
+      sender: read?.sender ?? null,
+      subject: read?.subject ?? null,
+      receivedOn: todayInGermany(mail.arrivedAt),
+    }
+    const counts = await this.inTenant(tenantId, async (tx) => {
+      let invoiceId: string | null = null
+      let [invoices, files] = [0, 0]
+
+      for (const each of taken) {
+        if (each.kind === 'kept' && each.read !== null) {
+          await fileRowFor(tx, tenantId, each.blob, each.mediaType)
+
+          const kept = await keepReceivedInvoice(tx, tenantId, each, each.read)
+
+          invoiceId ??= kept.id
+          invoices += kept.already ? 0 : 1
+        }
+      }
+
+      for (const each of taken) {
+        files += await this.keepForSomebody(tx, tenantId, each, invoiceId, said)
+      }
+
+      // Only while the mailbox is the one that was opened: saved anew
+      // meanwhile, its numbers are of another folder.
+      const marked = await tx
+        .update(invoiceMailboxes)
+        .set({ lastUid: mail.uid, updatedAt: new Date() })
+        .where(and(stillThe(row), eq(invoiceMailboxes.uidValidity, session.uidValidity)))
+        .returning({ id: invoiceMailboxes.id })
+
+      if (marked.length === 0) {
+        throw new MailboxChanged()
+      }
+
+      return { invoices, files }
+    })
+
+    if (taken.some((each) => each.kind === 'kept')) {
+      // Where the server does not let it, the mail is taken in all the same.
+      await session.markRead(mail.uid).catch(() => undefined)
+    }
+
+    return counts
+  }
+
+  /** Writes what somebody has to look at: a PDF to enter, or why a file was not kept. */
+  private async keepForSomebody(
+    tx: TenantTransaction,
+    tenantId: TenantId,
+    taken: Taken,
+    receivedInvoiceId: string | null,
+    said: {
+      readonly sender: string | null
+      readonly subject: string | null
+      readonly receivedOn: string
+    },
+  ): Promise<number> {
+    if (taken.kind === 'refused') {
+      await tx
+        .insert(mailboxFiles)
+        .values({ tenantId, fileName: taken.name, problem: taken.problem, ...said })
+
+      return 1
+    }
+
+    if (taken.read !== null || (await enteredAlready(tx, taken.sha256))) {
+      return 0
+    }
+
+    await fileRowFor(tx, tenantId, taken.blob, taken.mediaType)
+
+    const written = await tx
+      .insert(mailboxFiles)
+      .values({
+        tenantId,
+        fileName: taken.name,
+        fileSha256: taken.sha256,
+        receivedInvoiceId: receivedInvoiceId as never,
+        ...said,
+      })
+      .onConflictDoNothing({ target: [mailboxFiles.tenantId, mailboxFiles.fileSha256] })
+      .returning({ id: mailboxFiles.id })
+
+    return written.length
+  }
+
+  /**
+   * One file of a mail. Refused for good is told beside the others; refused
+   * for now, because the scanner does not answer or the room is full, ends
+   * the pass before the mail counts as read, and the next one tries again.
+   */
+  private async takeFile(
+    tenantId: TenantId,
+    file: MailFile,
+    sender: string,
+    budget: TagBudget,
+  ): Promise<Taken> {
+    const { name } = file
+
+    if (file.bytes.byteLength > largestFileBytes) {
+      return { kind: 'refused', name, problem: 'Die Datei ist zu groß und nicht gespeichert.' }
+    }
+
+    try {
+      const kept = await this.files.fromMail(
+        mailIdentity(tenantId),
+        {
+          bytes: file.bytes,
+          name,
+          mediaType: file.kind === 'pdf' ? 'application/pdf' : 'application/xml',
+          sender: `E-Mail von ${sender}`,
+        },
+        async ({ bytes }, scanToo): Promise<ReadFile | null> => {
+          try {
+            return await acceptInvoice(bytes, scanToo, budget)
+          } catch (error) {
+            // A PDF without an invoice inside is one to enter by hand.
+            if (error instanceof UnreadableInvoice && file.kind === 'pdf') {
+              return null
+            }
+
+            throw error
+          }
+        },
+      )
+
+      return {
+        kind: 'kept',
+        name: kept.file.name,
+        mediaType: kept.file.mediaType,
+        sha256: kept.file.sha256,
+        blob: kept.blob,
+        read: kept.accepted,
+      }
+    } catch (error) {
+      if (
+        error instanceof UnreadableInvoice ||
+        (error instanceof HttpException && error.getStatus() === 422)
+      ) {
+        return { kind: 'refused', name, problem: error.message }
+      }
+
+      throw error
+    }
+  }
+
+  /** Says at the mailbox what went wrong, and stops where only new settings help. */
+  private async gaveUp(tenantId: TenantId, row: MailboxRow, error: unknown): Promise<MailboxPass> {
+    if (error instanceof MailboxChanged) {
+      return { state: 'busy' }
+    }
+
+    if (error instanceof MailboxRefused || error instanceof MailboxUnreachable) {
+      return this.failed(tenantId, row, error.message, error instanceof MailboxRefused)
+    }
+
+    // The scanner or the room for files: said as whoever uploads one reads it.
+    if (error instanceof HttpException) {
+      return this.failed(tenantId, row, error.message, false)
+    }
+
+    console.error(`Das Rechnungspostfach des Betriebs ${tenantId} ist nicht gelesen.`, error)
+
+    return this.failed(
+      tenantId,
+      row,
+      'Beim Übernehmen einer E-Mail ist auf dieser Instanz ein Fehler aufgetreten.',
+      false,
+    )
+  }
+
+  private async failed(
+    tenantId: TenantId,
+    row: MailboxRow,
+    problem: string,
+    stopped: boolean,
+  ): Promise<MailboxPass> {
+    // Written once and not with every pass: each change is a line in the log.
+    if (row.problem !== problem || row.stopped !== stopped) {
+      await this.inTenant(tenantId, (tx) =>
+        tx
+          .update(invoiceMailboxes)
+          .set({ problem, stopped, updatedAt: new Date() })
+          .where(stillThe(row)),
+      )
+    }
+
+    return { state: 'failed', problem }
+  }
+
+  private inTenant<Result>(
+    tenantId: TenantId,
+    work: (tx: TenantTransaction) => Promise<Result>,
+  ): Promise<Result> {
+    return this.database.forTenant({ tenantId, reason: 'invoice-mailbox' }, work)
+  }
+}
+
+/** The settings a pass began with: what it writes back is of them and of no later ones. */
+function stillThe(row: MailboxRow) {
+  return and(eq(invoiceMailboxes.id, row.id), eq(invoiceMailboxes.revision, row.revision))
+}
+
+/** Whether a failure may lie at the mail itself: the next one is then no better off waiting. */
+function mayBeTheMail(error: unknown): boolean {
+  if (error instanceof HttpException) {
+    const said = error.getResponse()
+
+    // The scanner answered, and not for this file. One that is away, or a
+    // full store, is the same for every mail.
+    return typeof said === 'object' && 'code' in said && said.code === fileNotChecked
+  }
+
+  return (
+    error instanceof MailNotHandedOver ||
+    !(
+      error instanceof MailboxChanged ||
+      error instanceof MailboxRefused ||
+      error instanceof MailboxUnreachable
+    )
+  )
+}
+
+/**
+ * Nobody's account: what came by mail was sent by somebody outside. One for
+ * each business, as how much an account may bring in an hour is counted by it.
+ */
+function mailIdentity(tenantId: TenantId): RequestIdentity {
+  return {
+    userId: `invoice-mailbox:${tenantId}`,
+    tenantId,
+    roles: [],
+    rights: [],
+    reason: 'incoming_invoice.write',
+  } as unknown as RequestIdentity
+}
+
+/** Whether a file hangs on an incoming invoice already, and so came before. */
+async function enteredAlready(tx: TenantTransaction, sha256: string): Promise<boolean> {
+  const [there] = await tx
+    .select({ id: incomingInvoices.id })
+    .from(incomingInvoices)
+    .where(eq(incomingInvoices.fileSha256, sha256))
+    .limit(1)
+
+  return there !== undefined
+}
+
+export function startInvoiceMailboxWorker(
+  mailboxes: InvoiceMailboxes,
+  intervalMs = 300_000,
+): RepeatingJob {
+  return startRepeating({
+    run: () => mailboxes.passOverAll(),
+    intervalMs,
+    firstAfterMs: 30_000,
+    failure: 'Die Rechnungspostfächer ließen sich nicht lesen.',
+  })
+}

@@ -84,7 +84,8 @@ async function usesOf(tx: TenantTransaction): Promise<ReadonlySet<ProcedureUse>>
       exists (select 1 from chart_choices) as journal,
       exists (select 1 from time_entries) as time,
       exists (select 1 from payroll_exports) as payroll,
-      exists (select 1 from mail_settings) as mail`)
+      exists (select 1 from mail_settings) as mail,
+      exists (select 1 from invoice_mailboxes) as mailbox`)
   const found = rows[0] ?? ({} as Record<ProcedureUse, boolean>)
 
   return new Set((Object.keys(found) as ProcedureUse[]).filter((use) => found[use]))

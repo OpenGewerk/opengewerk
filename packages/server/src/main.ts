@@ -46,6 +46,8 @@ import { SellingPrices } from './pricing/selling-prices.js'
 import { bookPendingPaymentsEverywhere } from './payments/pending.js'
 import { startDeadlineWorker } from './deadlines/engine.js'
 import { startMailWorker } from './mail/worker.js'
+import { imapMailbox } from './mailbox/client.js'
+import { InvoiceMailboxes, startInvoiceMailboxWorker } from './mailbox/mailbox.js'
 import { procedureInstance } from './procedures/procedures.js'
 import { startPushWorker } from './push/worker.js'
 
@@ -180,6 +182,14 @@ async function start(): Promise<void> {
     scanner: fileScannerFrom(),
     trustedOrigins: configuration.trustedOrigins,
     backupStatus: configuration.backupStatusPath,
+    // The mailboxes for invoices (#339) reach what the mail servers reach.
+    invoiceMailbox: configuration.closed
+      ? null
+      : imapMailbox({
+          get internalHosts() {
+            return instanceSettings.current().mailInternalHosts
+          },
+        }),
     version: configuration.version,
   }
 
@@ -221,6 +231,7 @@ async function start(): Promise<void> {
   // its task; and push, whose pass writes down what became of each message.
   let mailWorker: { readonly stop: () => Promise<void> } | null = null
   let deadlineWorker: { readonly stop: () => Promise<void> } | null = null
+  let mailboxWorker: { readonly stop: () => Promise<void> } | null = null
   let pushWorker: { readonly stop: () => Promise<void> } | null = null
   let fileSweep: { readonly stop: () => Promise<void> } | null = null
   let addressSweep: { readonly stop: () => Promise<void> } | null = null
@@ -231,6 +242,7 @@ async function start(): Promise<void> {
   stopOnSignals(opengewerk.name, [
     () => mailWorker?.stop(),
     () => deadlineWorker?.stop(),
+    () => mailboxWorker?.stop(),
     () => pushWorker?.stop(),
     () => fileSweep?.stop(),
     () => addressSweep?.stop(),
@@ -313,6 +325,7 @@ async function start(): Promise<void> {
       instance: () =>
         procedureInstance(database, configuration.version, configuration.backupStatusPath),
     })
+    mailboxWorker = startInvoiceMailboxWorker(application.get(InvoiceMailboxes))
     // The bytes of a file no business holds any more go out of the store,
     // once a day (#657). Not on a closed instance, which writes nothing.
     fileSweep = startFileSweep(database, output.files)

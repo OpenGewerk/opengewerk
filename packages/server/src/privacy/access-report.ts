@@ -124,6 +124,8 @@ export const accessLeftOut: Readonly<Record<PersonalSubject, Readonly<Record<str
   contact: {
     grid_operators:
       'the contact person of a grid operator is a field of the operator, tied to no contact of the business',
+    mailbox_files:
+      'the sender of a file that came by mail is what the mail says, tied to no contact, and goes once somebody entered the file or put it away',
   },
   prospect: {},
   person: {

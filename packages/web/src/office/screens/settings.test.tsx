@@ -94,6 +94,7 @@ describe('the settings', () => {
       '/einstellungen/belehrungen',
       '/einstellungen/regiebericht',
       '/einstellungen/e-mail',
+      '/einstellungen/rechnungspostfach',
       '/einstellungen/sicherung',
       '/einstellungen/zugaenge',
       '/einstellungen/datenschutz',

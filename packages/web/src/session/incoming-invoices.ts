@@ -94,6 +94,12 @@ export interface IncomingInvoiceForm {
   readonly suppliers: readonly { readonly id: string; readonly name: string }[]
   readonly accounts: readonly IncomingAccount[]
   readonly proposed: Readonly<Record<IncomingTax, string>> | null
+  /** The file of a mail the invoice is entered from (#339). */
+  readonly mailed: {
+    readonly id: string
+    readonly name: string
+    readonly receivedOn: IsoDate
+  } | null
   readonly suggestion: {
     readonly receivedInvoiceId: string
     readonly supplierId: string | null
@@ -116,6 +122,7 @@ export interface IncomingInvoiceForm {
 export interface IncomingInvoiceInput {
   readonly supplierId: string
   readonly receivedInvoiceId: string | null
+  readonly mailboxFileId?: string
   readonly number: string
   readonly creditNote: boolean
   readonly issuedOn: string
@@ -143,9 +150,19 @@ export function paymentProposal(): Promise<readonly ProposedPayment[]> {
   return request(`${path}/proposal`)
 }
 
-export function incomingInvoiceForm(received: string | null): Promise<IncomingInvoiceForm> {
+/** What the form starts from; `received` an e-invoice, `mailed` a file that came by mail (#339). */
+export function incomingInvoiceForm(
+  received: string | null,
+  mailed: string | null = null,
+): Promise<IncomingInvoiceForm> {
   return request(
-    `${path}/form${received === null ? '' : `?received=${encodeURIComponent(received)}`}`,
+    `${path}/form${
+      received !== null
+        ? `?received=${encodeURIComponent(received)}`
+        : mailed !== null
+          ? `?mailed=${encodeURIComponent(mailed)}`
+          : ''
+    }`,
   )
 }
 

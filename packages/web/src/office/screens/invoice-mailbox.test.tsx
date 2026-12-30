@@ -1,0 +1,348 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import type { ReactNode } from 'react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { InRouter } from '../../app/in-router.js'
+import { saveFile } from '../../app/save-file.js'
+import {
+  invoiceMailboxKey,
+  type MailboxFile,
+  type MailboxView,
+} from '../../session/invoice-mailbox.js'
+import { aTenantChoice } from '../../session/test-tenants.js'
+import { InvoiceMailboxScreen } from './invoice-mailbox.js'
+import { MailboxFiles } from './mailbox-files.js'
+
+/** The mailbox for invoices (#339), on the screen: its settings, and what came and waits. */
+
+vi.mock('../../app/save-file.js', () => ({ saveFile: vi.fn() }))
+
+const kept: MailboxView = {
+  host: 'imap.example.de',
+  port: 993,
+  security: 'tls',
+  username: 'rechnung@nord.example.de',
+  folder: 'INBOX',
+  password: 'set',
+  problem: null,
+  stopped: false,
+}
+const waiting: MailboxFile = {
+  id: 'f-1',
+  fileName: 'Rechnung 4711.pdf',
+  problem: null,
+  sender: 'Großhandel <rechnung@gh.example>',
+  subject: 'Ihre Rechnung',
+  receivedOn: '2026-12-19' as never,
+  receivedInvoiceId: null,
+  invoiceNumber: null,
+}
+
+let role: string
+let mailbox: MailboxView | null
+let files: readonly MailboxFile[]
+let pass: unknown
+let refused: string | null
+let broken: boolean
+/** With what the server answers a question for the settings instead of its content. */
+let failing: number | null
+let queries: QueryClient
+let calls: { readonly method: string; readonly path: string; readonly body: unknown }[]
+
+const open = (page: ReactNode) => {
+  queries = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+
+  return render(
+    <QueryClientProvider client={queries}>
+      <InRouter>{page}</InRouter>
+    </QueryClientProvider>,
+  )
+}
+const sent = () =>
+  calls.filter((each) => each.method !== 'GET').map((each) => [each.method, each.path, each.body])
+
+beforeEach(() => {
+  vi.mocked(saveFile).mockClear()
+  role = 'owner'
+  mailbox = kept
+  files = [waiting]
+  pass = { state: 'read', invoices: 0, files: 0 }
+  refused = null
+  broken = false
+  failing = null
+  calls = []
+  vi.stubGlobal('fetch', (path: string, init?: RequestInit) => {
+    const method = init?.method ?? 'GET'
+
+    calls.push({
+      method,
+      path,
+      body: typeof init?.body === 'string' ? (JSON.parse(init.body) as unknown) : null,
+    })
+
+    if (failing !== null && method === 'GET' && path === '/settings/invoice-mailbox') {
+      return Promise.resolve(
+        new Response(JSON.stringify({ message: 'Das geht gerade nicht.' }), { status: failing }),
+      )
+    }
+
+    if (broken && path === '/mailbox-files') {
+      return Promise.resolve(new Response('{}', { status: 500 }))
+    }
+
+    if (path.endsWith('/file')) {
+      return Promise.resolve(
+        new Response('%PDF-1.7', { headers: { 'content-type': 'application/pdf' } }),
+      )
+    }
+
+    if (method === 'PUT' && refused !== null) {
+      return Promise.resolve(new Response(JSON.stringify({ message: refused }), { status: 422 }))
+    }
+
+    if (method === 'PUT' || method === 'DELETE') {
+      return Promise.resolve(new Response(null, { status: 204 }))
+    }
+
+    const answers: Readonly<Record<string, unknown>> = {
+      '/api/auth/get-session': {
+        user: { id: 'u-1', email: 'moritz@nord.example.de', name: 'Moritz Meister' },
+        session: { activeTenantId: 't-1' },
+      },
+      '/auth/tenants': [aTenantChoice([role])],
+      '/settings/invoice-mailbox': { mailbox, lookedAt: '2026-12-20T05:00:00Z' },
+      '/settings/invoice-mailbox/pass': pass,
+      '/mailbox-files': {
+        mailbox: mailbox === null ? null : { problem: mailbox.problem, stopped: mailbox.stopped },
+        files,
+        more: files.length > 1,
+      },
+    }
+
+    return Promise.resolve(new Response(JSON.stringify(answers[path] ?? {}), { status: 200 }))
+  })
+})
+
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+})
+
+describe('the settings of the mailbox', () => {
+  it('are sent as typed, with the port of the encryption, and without a password nobody typed', async () => {
+    open(<InvoiceMailboxScreen />)
+    await userEvent.selectOptions(await screen.findByLabelText('Verschlüsselung'), 'starttls')
+    await userEvent.click(screen.getByRole('button', { name: 'Prüfen und speichern' }))
+    await waitFor(() => {
+      expect(sent()).toEqual([
+        [
+          'PUT',
+          '/settings/invoice-mailbox',
+          {
+            host: 'imap.example.de',
+            port: 143,
+            security: 'starttls',
+            username: 'rechnung@nord.example.de',
+            folder: 'INBOX',
+            password: null,
+          },
+        ],
+      ])
+    })
+  })
+
+  it('say why the mail server refused them, and keep what was typed', async () => {
+    mailbox = null
+    refused = 'Nicht gespeichert. Der Mailserver lehnt die Anmeldung ab.'
+    open(<InvoiceMailboxScreen />)
+    await userEvent.type(await screen.findByLabelText('Server'), 'imap.example.de')
+    await userEvent.type(screen.getByLabelText('Benutzername'), 'rechnung@nord.example.de')
+    await userEvent.type(screen.getByLabelText('Passwort'), 'falsch')
+    await userEvent.click(screen.getByRole('button', { name: 'Prüfen und speichern' }))
+    expect(await screen.findByText(refused)).toBeTruthy()
+    expect(sent()).toMatchObject([['PUT', expect.any(String), { password: 'falsch' }]])
+    expect((screen.getByLabelText('Passwort') as HTMLInputElement).value).toBe('falsch')
+  })
+
+  it('keep what somebody types when only the last pass changed, and no password once saved', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+
+    render(
+      <QueryClientProvider client={client}>
+        <InRouter>
+          <InvoiceMailboxScreen />
+        </InRouter>
+      </QueryClientProvider>,
+    )
+    await userEvent.type(await screen.findByLabelText('Passwort'), 'neu')
+    mailbox = { ...kept, problem: 'Der Mailserver antwortet gerade nicht.' }
+    await client.invalidateQueries()
+    expect(await screen.findByText(/alle fünf Minuten wieder/)).toBeTruthy()
+    expect((screen.getByLabelText('Passwort') as HTMLInputElement).value).toBe('neu')
+    await userEvent.click(screen.getByRole('button', { name: 'Prüfen und speichern' }))
+    await waitFor(() => {
+      expect((screen.getByLabelText('Passwort') as HTMLInputElement).value).toBe('')
+    })
+  })
+
+  it('say that it stopped and what helps, and are taken away only after a question', async () => {
+    mailbox = { ...kept, problem: 'Die Anmeldung stimmt nicht.', stopped: true }
+    open(<InvoiceMailboxScreen />)
+    expect(await screen.findByText(/Von selbst versucht es OpenGewerk nicht wieder/)).toBeTruthy()
+    await userEvent.click(screen.getByRole('button', { name: 'Entfernen' }))
+    expect(sent()).toEqual([])
+    await userEvent.click(
+      within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Entfernen' }),
+    )
+    await waitFor(() => {
+      expect(sent()).toEqual([['DELETE', '/settings/invoice-mailbox', null]])
+    })
+  })
+
+  it('are not asked for where somebody may not read them', async () => {
+    role = 'bookkeeping'
+    open(<InvoiceMailboxScreen />)
+    expect(await screen.findByText('Das Rechnungspostfach richtet der Inhaber ein.')).toBeTruthy()
+    expect(calls.map((each) => each.path)).not.toContain('/settings/invoice-mailbox')
+  })
+})
+
+describe('the settings read anew and not answered', () => {
+  const again = 'Noch einmal laden'
+  const server = () => screen.getByLabelText<HTMLInputElement>(/^Server/)
+  /** Whether nothing can be changed or sent, by the browser and not by a look of the fields. */
+  const held = () => server().closest('fieldset')?.disabled
+
+  it('leave what is typed, and take no change until they are read anew', async () => {
+    open(<InvoiceMailboxScreen />)
+    await screen.findByLabelText(/^Server/)
+    await userEvent.type(server(), '.neu')
+    expect(held()).toBe(false)
+    failing = 500
+    await act(() => queries.invalidateQueries({ queryKey: invoiceMailboxKey }))
+    expect(await screen.findByText(/Ändern lässt es sich erst wieder/)).toBeTruthy()
+    expect(held()).toBe(true)
+    failing = null
+    await userEvent.click(screen.getByRole('button', { name: again }))
+    await waitFor(() => {
+      expect(held()).toBe(false)
+    })
+    expect(server().value).toBe('imap.example.de.neu')
+  })
+
+  it('stay locked once saved until they show what was saved', async () => {
+    open(<InvoiceMailboxScreen />)
+    await screen.findByLabelText(/^Server/)
+    await userEvent.type(server(), '.neu')
+    failing = 500
+    await userEvent.click(screen.getByRole('button', { name: 'Prüfen und speichern' }))
+    await userEvent.click(await screen.findByRole('button', { name: again }))
+    expect(server().readOnly).toBe(true)
+    failing = null
+    mailbox = { ...kept, host: 'imap.example.de.neu' }
+    await userEvent.click(await screen.findByRole('button', { name: again }))
+    await waitFor(() => {
+      expect(server().readOnly).toBe(false)
+    })
+    expect(server().value).toBe('imap.example.de.neu')
+  })
+
+  it('leave no question open in front of it once taken away', async () => {
+    open(<InvoiceMailboxScreen />)
+    await userEvent.click(await screen.findByRole('button', { name: 'Entfernen' }))
+    failing = 500
+    await userEvent.click(
+      within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Entfernen' }),
+    )
+    expect(await screen.findByRole('button', { name: again })).toBeTruthy()
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+  })
+
+  it('are gone where the server says no to them now', async () => {
+    open(<InvoiceMailboxScreen />)
+    await screen.findByLabelText(/^Server/)
+    failing = 403
+    await act(() => queries.invalidateQueries({ queryKey: invoiceMailboxKey }))
+    expect(await screen.findByText('Das geht gerade nicht.')).toBeTruthy()
+    expect(screen.queryByLabelText(/^Server/)).toBeNull()
+  })
+})
+
+describe('what came by mail', () => {
+  it('is opened, entered or put away, the last only after a question', async () => {
+    open(<MailboxFiles />)
+    expect(
+      (
+        await screen.findByRole('link', {
+          name: 'Rechnung 4711.pdf als Eingangsrechnung erfassen',
+        })
+      ).getAttribute('href'),
+    ).toBe('/eingangsrechnungen/neu?postfach=f-1')
+    await userEvent.click(screen.getByRole('button', { name: 'Rechnung 4711.pdf öffnen' }))
+    await waitFor(() => {
+      expect(saveFile).toHaveBeenCalledWith(expect.anything(), 'Rechnung 4711.pdf')
+    })
+    expect(calls.map((each) => `${each.method} ${each.path}`)).toContain(
+      'GET /mailbox-files/f-1/file',
+    )
+    await userEvent.click(screen.getByRole('button', { name: 'Rechnung 4711.pdf weglegen' }))
+    expect(sent()).toEqual([])
+    await userEvent.click(
+      within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Weglegen' }),
+    )
+    await waitFor(() => {
+      expect(sent()).toEqual([['DELETE', '/mailbox-files/f-1', null]])
+    })
+  })
+
+  it('says that more wait than it lists', async () => {
+    files = [waiting, { ...waiting, id: 'f-2' }]
+    open(<MailboxFiles />)
+    expect(await screen.findByText(/Gezeigt sind die neuesten 2, weitere warten/)).toBeTruthy()
+  })
+
+  it('says why a file was not kept, and offers nothing to open of it', async () => {
+    files = [{ ...waiting, problem: 'Der Virenscanner hat Schadsoftware gefunden.' }]
+    open(<MailboxFiles />)
+    expect(await screen.findByText(/Schadsoftware/)).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /öffnen/ })).toBeNull()
+    expect(screen.queryByRole('link', { name: /erfassen/ })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Rechnung 4711.pdf weglegen' })).toBeTruthy()
+  })
+
+  it('is fetched at once where somebody asks, and says what came of it', async () => {
+    pass = { state: 'read', invoices: 1, files: 2 }
+    open(<MailboxFiles />)
+    await userEvent.click(await screen.findByRole('button', { name: 'Jetzt abholen' }))
+    expect(await screen.findByText('Übernommen: eine E-Rechnung und 2 Dateien.')).toBeTruthy()
+    expect(sent().map(([method, path]) => [method, path])).toEqual([
+      ['POST', '/settings/invoice-mailbox/pass'],
+    ])
+  })
+
+  it('says that the list did not load, and loads it again', async () => {
+    broken = true
+    open(<MailboxFiles />)
+    expect(await screen.findByText(/ließ sich nicht laden/)).toBeTruthy()
+    broken = false
+    await userEvent.click(screen.getByRole('button', { name: 'Noch einmal laden' }))
+    expect(await screen.findByRole('button', { name: 'Rechnung 4711.pdf weglegen' })).toBeTruthy()
+  })
+
+  it('says that nothing comes any more, and shows nothing at all without a mailbox', async () => {
+    mailbox = { ...kept, problem: 'Der Mailserver antwortet nicht.' }
+    open(<MailboxFiles />)
+    expect(await screen.findByText(/Aus dem Rechnungspostfach kommt gerade nichts/)).toBeTruthy()
+    cleanup()
+    mailbox = null
+    files = []
+    calls = []
+    open(<MailboxFiles />)
+    await waitFor(() => {
+      expect(calls.map((each) => each.path)).toContain('/mailbox-files')
+    })
+    expect(screen.queryByText('Aus dem Postfach')).toBeNull()
+  })
+})

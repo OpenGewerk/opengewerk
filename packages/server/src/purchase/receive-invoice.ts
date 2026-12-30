@@ -39,6 +39,25 @@ export async function readInvoiceFile(bytes: Uint8Array, budget?: TagBudget): Pr
   return { container: 'xml', xml: bytes, invoice: readInvoiceXml(bytes, budget) }
 }
 
+/**
+ * Reads the invoice out of a file that is being taken in, and sends the papers
+ * inside it through the virus scanner: it saw them as text only, and somebody
+ * will open them as files.
+ */
+export async function acceptInvoice(
+  bytes: Uint8Array,
+  scanToo: (bytes: Uint8Array) => Promise<void>,
+  budget?: TagBudget,
+): Promise<ReadFile> {
+  const read = await readInvoiceFile(bytes, budget)
+
+  for (const paper of readInvoiceAttachments(read.xml)) {
+    await scanToo(paper)
+  }
+
+  return read
+}
+
 export function readInvoiceXml(xml: Uint8Array, budget?: TagBudget): ReceivedInvoice {
   const invoice = withInvoiceXml(
     xml,
@@ -119,7 +138,7 @@ export function readInvoiceAttachment(xml: Uint8Array, place: number): Uint8Arra
 const taken = (content: string) => new Uint8Array(Buffer.from(content, 'base64'))
 
 /** Whether the file is a PDF, whose mark may stand behind a few other bytes. */
-function isPdf(bytes: Uint8Array): boolean {
+export function isPdf(bytes: Uint8Array): boolean {
   const beginning = new TextDecoder('latin1').decode(bytes.subarray(0, 1024))
 
   // An XML may speak of a PDF at its beginning and is none.

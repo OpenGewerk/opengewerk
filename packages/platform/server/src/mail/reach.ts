@@ -12,6 +12,19 @@ import { MailDeliveryError, type MailTransport } from './transport.js'
  */
 export const mailPorts: readonly number[] = [25, 465, 587, 2465, 2525, 2587]
 
+/** The ports a connection may go to where nobody vouched for the server, and what is said of any other. */
+export interface PortRule {
+  readonly allowed: readonly number[]
+  readonly refused: string
+}
+
+const sendingPorts: PortRule = {
+  allowed: mailPorts,
+  refused:
+    'Ein Mailserver nimmt Nachrichten auf 587 mit STARTTLS, auf 465 mit TLS oder auf 25 an, ' +
+    'manche Anbieter auch auf 2465, 2525 oder 2587.',
+}
+
 /** Where the mail server of a tenant may be, beyond the internet. */
 export interface MailReach {
   /**
@@ -79,11 +92,14 @@ function withinResolvingTime<T>(resolving: Promise<T>): Promise<T> {
  * Every address the name stands for has to be on the internet, not only the
  * first: which one a connection takes is up to the resolver.
  */
-export async function destinationOf(
-  configuration: MailConfiguration,
+export async function destinationOf<
+  Connection extends Pick<MailConfiguration, 'host' | 'port'> = MailConfiguration,
+>(
+  configuration: Connection,
   reach: MailReach,
   resolve: (host: string) => Promise<readonly string[]> = addressesOf,
-): Promise<MailConfiguration> {
+  ports: PortRule = sendingPorts,
+): Promise<Connection & { readonly servername: string | undefined }> {
   const host = configuration.host.replace(/^\[(.*)\]$/, '$1')
   const listed = (entry: string) =>
     reach.internalHosts.some((allowed) => allowed.toLowerCase() === entry.toLowerCase())
@@ -127,11 +143,9 @@ export async function destinationOf(
       )
     }
 
-    if (!mailPorts.includes(configuration.port)) {
+    if (!ports.allowed.includes(configuration.port)) {
       throw new MailDeliveryError(
-        `Port ${String(configuration.port)} ist kein Port für E-Mail. Ein Mailserver nimmt ` +
-          'Nachrichten auf 587 mit STARTTLS, auf 465 mit TLS oder auf 25 an, manche Anbieter ' +
-          'auch auf 2465, 2525 oder 2587.',
+        `Port ${String(configuration.port)} ist kein Port für E-Mail. ${ports.refused}`,
         'EDESTINATION',
         null,
       )

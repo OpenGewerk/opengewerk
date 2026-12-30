@@ -16,3 +16,4 @@ Hier liegen die E-Rechnungen, die andere dem Betrieb schreiben: Lieferanten, Die
 - Dieselbe Datei ein zweites Mal aufzunehmen schadet nicht: OpenGewerk erkennt sie und zeigt die vorhandene. Kommt dieselbe Rechnung als andere Datei, einmal als XML und einmal als PDF, steht an beiden ein Hinweis auf die andere.
 - Geprüft werden die Pflichtangaben, die Summen und die Steuern nach EN 16931, bei einer XRechnung dazu die deutschen Regeln. Ob die Ware kam und der Preis stimmt, prüft das Büro.
 - Was der Rechnungssteller in die Datei gelegt hat, zum Beispiel einen Lieferschein, steht unter „Anhänge“.
+- Mit einem [Rechnungspostfach](/einstellungen/rechnungspostfach) kommen E-Rechnungen von selbst hierher. Ein einfaches PDF aus dem Postfach steht über der Liste und wartet auf „Erfassen“ oder „Weglegen“.

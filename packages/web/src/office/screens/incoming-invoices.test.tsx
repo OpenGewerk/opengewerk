@@ -147,6 +147,7 @@ const form: IncomingInvoiceForm = {
     import: '4940',
     none: '4940',
   },
+  mailed: null,
   suggestion: null,
 }
 
@@ -327,6 +328,33 @@ describe('entering an invoice', () => {
     const tax = await screen.findByLabelText<HTMLInputElement>('Steuer')
 
     expect([tax.value, tax.disabled]).toEqual(['0,00', true])
+  })
+
+  it('hands over the file of a mail it is entered from, with the day it came (#339)', async () => {
+    address.search = { postfach: 'f-1' }
+    serverSays('GET', '/incoming-invoices/form?mailed=f-1', {
+      ...form,
+      mailed: { id: 'f-1', name: 'Rechnung 4711.pdf', receivedOn: '2026-10-07' },
+    })
+    serverSays('POST', '/incoming-invoices', { id: 'i-9' }, 201)
+    shown(<NewIncomingInvoiceScreen />)
+
+    const person = userEvent.setup()
+
+    expect(await screen.findByText(/„Rechnung 4711.pdf“ aus dem Postfach/)).toBeTruthy()
+    await person.selectOptions(screen.getByLabelText('Lieferant'), 's-1')
+    await person.type(screen.getByRole('textbox', { name: 'Rechnungsnummer' }), 'GH-4711')
+    await person.type(
+      screen.getByLabelText('Rechnungsdatum', { selector: 'input[type="date"]' }),
+      '2026-10-06',
+    )
+    await person.type(screen.getByRole('textbox', { name: 'Netto' }), '100')
+    await person.click(screen.getByRole('button', { name: 'Erfassen' }))
+    await waitFor(() => {
+      expect(sent('POST', '/incoming-invoices')).toMatchObject([
+        { mailboxFileId: 'f-1', receivedInvoiceId: null, receivedOn: '2026-10-07' },
+      ])
+    })
   })
 
   it('takes the values of the e-invoice, and an account for each tax', async () => {

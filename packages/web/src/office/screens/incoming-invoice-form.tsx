@@ -39,6 +39,7 @@ import {
   incomingInvoicesKey,
   type IncomingInvoiceView,
 } from '../../session/incoming-invoices.js'
+import { mailboxFilesKey } from '../../session/invoice-mailbox.js'
 import { incomingChanged } from './incoming-invoices.js'
 
 /**
@@ -54,25 +55,29 @@ const lead =
   'nachreicht (§ 14 Abs. 4 UStG).'
 
 export function NewIncomingInvoiceScreen() {
-  const { 'e-rechnung': received } = useSearch({ strict: false }) as {
+  const { 'e-rechnung': received, postfach: mailed } = useSearch({ strict: false }) as {
     readonly 'e-rechnung'?: string
+    readonly postfach?: string
   }
 
-  return <Opening received={received ?? null} invoiceId={null} />
+  return <Opening received={received ?? null} mailed={mailed ?? null} invoiceId={null} />
 }
 
 export function EditIncomingInvoiceScreen() {
   const { invoiceId = '' } = useParams({ strict: false }) as { readonly invoiceId?: string }
 
-  return <Opening received={null} invoiceId={invoiceId} />
+  return <Opening received={null} mailed={null} invoiceId={invoiceId} />
 }
 
 /** Reads what the form needs, once: a list read again behind it would change it under the hands. */
 function Opening({
   received,
+  mailed,
   invoiceId,
 }: {
   readonly received: string | null
+  /** A file that came by mail and is entered with this (#339). */
+  readonly mailed: string | null
   readonly invoiceId: string | null
 }) {
   const mayWrite = useMay('incoming_invoice.write')
@@ -83,8 +88,8 @@ function Opening({
     refetchOnReconnect: false,
   } as const
   const form = useQuery({
-    queryKey: [...incomingInvoicesKey, 'form', received],
-    queryFn: () => incomingInvoiceForm(received),
+    queryKey: [...incomingInvoicesKey, 'form', received, mailed],
+    queryFn: () => incomingInvoiceForm(received, mailed),
     ...once,
   })
   const before = useQuery({
@@ -199,7 +204,7 @@ function InvoiceForm({
   const navigate = useNavigate()
   const queries = useQueryClient()
   const jobs = useRecords('jobs')
-  const { suggestion } = start
+  const { suggestion, mailed } = start
   // The count the values of the form belong to, whatever is loaded meanwhile.
   const [version] = useState(before?.version ?? 1)
   const [supplierId, setSupplierId] = useState(before?.supplierId ?? suggestion?.supplierId ?? '')
@@ -212,7 +217,7 @@ function InvoiceForm({
     before?.suppliedOn ?? suggestion?.suppliedOn ?? '',
   )
   const [receivedOn, setReceivedOn] = useState<string>(
-    () => before?.receivedOn ?? suggestion?.receivedOn ?? today(),
+    () => before?.receivedOn ?? suggestion?.receivedOn ?? mailed?.receivedOn ?? today(),
   )
   const [dueOn, setDueOn] = useState<string>(before?.dueOn ?? suggestion?.dueOn ?? '')
   const [parts, setParts] = useState(() => partsOf(start, before))
@@ -336,6 +341,7 @@ function InvoiceForm({
     const input = {
       ...values,
       receivedInvoiceId: before?.receivedInvoiceId ?? suggestion?.receivedInvoiceId ?? null,
+      ...(mailed === null ? {} : { mailboxFileId: mailed.id }),
       particulars: invoiceParticulars.filter((each) => shown.has(each)),
     }
 
@@ -348,6 +354,11 @@ function InvoiceForm({
           : await changeIncomingInvoice(before.id, version, input)
 
       incomingChanged(queries)
+
+      if (mailed !== null) {
+        void queries.invalidateQueries({ queryKey: mailboxFilesKey })
+      }
+
       void navigate({ to: `/eingangsrechnungen/${id}` })
     } catch (error) {
       setBusy(false)
@@ -362,7 +373,11 @@ function InvoiceForm({
           title={before === null ? 'Rechnung erfassen' : `Rechnung ${before.number} ändern`}
           crumbs={[back]}
           phoneBack={back}
-          {...(suggestion === null ? {} : { sub: 'mit den Werten der E-Rechnung' })}
+          {...(suggestion !== null
+            ? { sub: 'mit den Werten der E-Rechnung' }
+            : mailed !== null
+              ? { sub: `„${mailed.name}“ aus dem Postfach hängt danach an der Rechnung` }
+              : {})}
           actions={
             <>
               <Button

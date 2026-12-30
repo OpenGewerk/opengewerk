@@ -33,6 +33,7 @@ export const procedureUses = [
   'time',
   'payroll',
   'mail',
+  'mailbox',
 ] as const
 
 export type ProcedureUse = (typeof procedureUses)[number]
@@ -51,6 +52,7 @@ const useWords: Readonly<Record<ProcedureUse, string>> = {
   time: 'Arbeitszeiten',
   payroll: 'Lohnvorbereitung für die Lohnabrechnung',
   mail: 'Versand von Belegen per E-Mail',
+  mailbox: 'Rechnungspostfach für Eingangsrechnungen per E-Mail',
 }
 
 /** What only the business knows, one text each, and what to write into it. */
@@ -208,6 +210,8 @@ function flows({ uses, chart, byItself }: ProcedureFacts): string[] {
         'Verschickt wird sie per E-Mail aus OpenGewerk. Am Beleg steht, wann sie an wen ging.',
     ]),
     ...part('incoming', 'Eingangsrechnungen', [
+      uses.has('mailbox') &&
+        'Aus dem Rechnungspostfach holt OpenGewerk die Anhänge neuer E-Mails von selbst. Ein PDF ohne E-Rechnung wartet, bis es jemand erfasst oder als keine Rechnung weglegt. Die E-Mail selbst bleibt im Postfach.',
       'Eine E-Rechnung wird eingelesen und im Original aufbewahrt. Lieferant, Nummer, Tage und Beträge kommen aus der Datei.',
       'Eine Rechnung auf Papier wird von Hand erfasst. Ein PDF oder Foto davon lässt sich anhängen; wie der Betrieb mit dem Papier umgeht, steht unter „Belege auf Papier“.',
       'Danach wartet sie auf die Freigabe. Wer sie freigibt, prüft Leistung, Beträge und Pflichtangaben; wer ablehnt, nennt den Grund.',

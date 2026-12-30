@@ -20,6 +20,7 @@ import {
   vapidKeysFrom,
 } from '@opengewerk/platform-server'
 
+import { imapMailbox } from '../mailbox/client.js'
 import { ApiModule } from '../api/api.module.js'
 import { previewPort, previewUser } from './preview-database.js'
 import { PreviewIdentitySource, previewSession } from './preview-identity.js'
@@ -94,6 +95,9 @@ export async function openPreview(
           internalHosts: mailInternalHosts(process.env),
         }),
       },
+      // A mailbox for invoices (#339) can be set up and read by hand, held to
+      // the same rule; nothing reads it every five minutes here.
+      invoiceMailbox: imapMailbox({ internalHosts: mailInternalHosts(process.env) }),
       // Push can be switched on and tried (#284), with a key made for this
       // start: a preview has no .env, and a device switched on here is
       // switched off by the next start anyway, with the database it lived in.

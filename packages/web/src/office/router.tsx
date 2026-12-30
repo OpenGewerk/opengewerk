@@ -97,6 +97,7 @@ const screens = {
   privacy: () => import('./screens/privacy.js'),
   privacyDocuments: () => import('./screens/privacy-documents.js'),
   mailSettings: () => import('./screens/mail-settings.js'),
+  invoiceMailbox: () => import('./screens/invoice-mailbox.js'),
   taxes: () => import('./screens/taxes.js'),
   textSnippets: () => import('./screens/text-snippets.js'),
   gridOperators: () => import('./screens/grid-operators.js'),
@@ -177,6 +178,7 @@ const ProcessingRecordScreen = lazyRouteComponent(
   'ProcessingRecordScreen',
 )
 const MailSettingsScreen = lazyRouteComponent(screens.mailSettings, 'MailSettingsScreen')
+const InvoiceMailboxScreen = lazyRouteComponent(screens.invoiceMailbox, 'InvoiceMailboxScreen')
 const TaxScreen = lazyRouteComponent(screens.taxes, 'TaxScreen')
 const ChartScreen = lazyRouteComponent(screens.chart, 'ChartScreen')
 const JournalScreen = lazyRouteComponent(screens.journal, 'JournalScreen')
@@ -462,6 +464,11 @@ const routes = [
     getParentRoute: () => office,
     path: '/pruefungsdaten',
     component: AuditDataScreen,
+  }),
+  createRoute({
+    getParentRoute: () => office,
+    path: '/einstellungen/rechnungspostfach',
+    component: InvoiceMailboxScreen,
   }),
   createRoute({
     getParentRoute: () => office,

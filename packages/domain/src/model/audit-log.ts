@@ -40,6 +40,8 @@ const reasonWords: Readonly<Record<string, string>> = {
   'privacy.record': 'Verzeichnis der Verarbeitungstätigkeiten geändert',
   // A new version of the documentation of the procedures, written by the pass (#346).
   'procedures.compared': 'Verfahrensdokumentation abgeglichen',
+  // What came by mail, taken in by itself (#339).
+  'invoice-mailbox': 'Rechnungspostfach gelesen',
 }
 
 /**
@@ -326,6 +328,9 @@ const titleFieldsByTable: Readonly<Record<string, readonly string[]>> = {
   cash_entries: ['number'],
   // An invoice somebody else wrote (#337), by who and its number.
   received_invoices: ['seller_name', 'number'],
+  // The mailbox invoices come to (#339) by its login, a file of a mail by its name.
+  invoice_mailboxes: ['username'],
+  mailbox_files: ['file_name'],
   // What the business owes (#338): the invoice by its number, a part by its
   // account, a payment by its day.
   incoming_invoices: ['number'],

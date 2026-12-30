@@ -1,0 +1,846 @@
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+import { PDFDocument } from '@cantoo/pdf-lib'
+import type { INestApplication } from '@nestjs/common'
+import { Test } from '@nestjs/testing'
+import { berlinClock, type TenantId } from '@opengewerk/domain'
+import {
+  Database,
+  type FileScanner,
+  FileStore,
+  newId,
+  type ScanResult,
+  SecretKey,
+  UploadLimits,
+} from '@opengewerk/platform-server'
+import type { Pool } from 'pg'
+import request from 'supertest'
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { migrationsFolder } from '../database/migrations.js'
+import { applicationDatabaseUrl, connect, resetToMigrated } from '../database/test-database.js'
+import {
+  type MailboxConnection,
+  MailboxRefused,
+  MailboxUnreachable,
+  type OpenMailbox,
+} from '../mailbox/client.js'
+import {
+  InvoiceMailboxes,
+  largestMailBytes,
+  mostFilesPerMail,
+  triesPerMail,
+} from '../mailbox/mailbox.js'
+import { ublInvoice } from '../purchase/test-received.js'
+import { ApiModule } from './api.module.js'
+import { InvoiceMailboxController } from './invoice-mailbox.controller.js'
+import { as, testIdentities as identities } from './test-identity.js'
+
+/**
+ * The mailbox for invoices (#339), through HTTP and the pass: what a mail
+ * brings is taken in, waits to be entered or is told, and the login stays
+ * sealed.
+ */
+
+const north = newId<'tenant'>() as TenantId
+const south = newId<'tenant'>() as TenantId
+const owner = as(north, 'owner')
+const office = as(north, 'office')
+const technician = as(north, 'technician')
+const today = berlinClock(new Date()).day
+const password = 'ganz-geheimes-Passwort'
+
+interface Mail {
+  readonly uid: number
+  readonly source: string
+  readonly size?: number
+  readonly arrivedAt?: Date
+}
+
+/** The mailbox on the other side, in memory. */
+let mails: Mail[]
+let uidValidity: string
+let uidNext: number
+let failing: Error | null
+let opened: MailboxConnection[]
+let read: number[]
+let fetched: number[]
+let withheld: number | null
+/** Runs once while the server is being opened. */
+let meanwhile: (() => Promise<unknown>) | null
+let scan: (bytes: Uint8Array) => ScanResult | Promise<ScanResult>
+
+const open: OpenMailbox = async (connection) => {
+  const work = meanwhile
+
+  opened.push(connection)
+  meanwhile = null
+  await work?.()
+
+  if (failing !== null) {
+    throw failing
+  }
+
+  const found = () =>
+    mails.map((mail) => ({
+      uid: mail.uid,
+      size: mail.size ?? mail.source.length,
+      arrivedAt: mail.arrivedAt ?? new Date(),
+    }))
+
+  return {
+    uidValidity,
+    uidNext,
+    after: (uid) => Promise.resolve(found().filter((mail) => mail.uid > uid)),
+    since: (day) => Promise.resolve(found().filter((mail) => mail.arrivedAt >= day)),
+    source: (uid) => {
+      fetched.push(uid)
+
+      if (uid === withheld) {
+        return Promise.reject(new MailboxUnreachable('Der Server antwortet nicht.'))
+      }
+
+      const mail = mails.find((each) => each.uid === uid)
+
+      return Promise.resolve(mail === undefined ? null : new TextEncoder().encode(mail.source))
+    },
+    markRead: (uid) => {
+      read.push(uid)
+
+      return Promise.resolve()
+    },
+    close: () => Promise.resolve(),
+  }
+}
+
+const scanner: FileScanner = {
+  available: () => Promise.resolve(true),
+  switchedOn: true,
+  scan: async (bytes) => scan(bytes),
+}
+
+let admin: Pool
+let database: Database
+let app: INestApplication
+let storageRoot: string
+let pdf: Uint8Array
+
+/** A mail with files, as a mail program writes it. */
+function mailWith(
+  files: readonly { readonly name: string; readonly type: string; readonly bytes: Uint8Array }[],
+  from = 'Elektro-Großhandel <rechnung@gh.example>',
+): string {
+  const parts = files.map(
+    ({ name, type, bytes }) =>
+      `--grenze\r\nContent-Type: ${type}; name="${name}"\r\nContent-Transfer-Encoding: base64\r\n` +
+      `Content-Disposition: attachment; filename="${name}"\r\n\r\n${Buffer.from(bytes).toString('base64')}\r\n`,
+  )
+
+  return (
+    `From: =?utf-8?B?${Buffer.from(from.split(' <')[0] ?? '').toString('base64')}?= <${from.split('<')[1] ?? ''}\r\n` +
+    'Subject: Ihre Rechnung\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary="grenze"\r\n\r\n' +
+    `--grenze\r\nContent-Type: text/plain\r\n\r\nAnbei die Rechnung.\r\n${parts.join('')}--grenze--\r\n`
+  )
+}
+
+const xml = (text = ublInvoice) => ({
+  name: 'xrechnung.xml',
+  type: 'application/xml',
+  bytes: new TextEncoder().encode(text),
+})
+const paper = (name = 'Rechnung 4711.pdf') => ({
+  name,
+  type: 'application/octet-stream',
+  bytes: pdf,
+})
+
+const http = () => request(app.getHttpServer())
+const settings = {
+  host: 'imap.example.de',
+  security: 'tls',
+  username: 'rechnung@nord.example.de',
+  password,
+}
+const save = (body: object = settings, who = owner) =>
+  http().put('/settings/invoice-mailbox').set('x-test-identity', who).send(body)
+const view = async () =>
+  (await http().get('/settings/invoice-mailbox').set('x-test-identity', owner).expect(200))
+    .body as { mailbox: Record<string, unknown> | null; lookedAt: string | null }
+const pass = async (who = office) =>
+  (await http().post('/settings/invoice-mailbox/pass').set('x-test-identity', who).expect(200))
+    .body as Record<string, unknown>
+const waiting = async () =>
+  (await http().get('/mailbox-files').set('x-test-identity', office).expect(200)).body as {
+    mailbox: { problem: string | null; stopped: boolean } | null
+    files: { id: string; fileName: string; problem: string | null; sender: string | null }[]
+  }
+const received = async () =>
+  (
+    (await http().get('/received-invoices').set('x-test-identity', office).expect(200)).body as {
+      invoices: { id: string; number: string }[]
+    }
+  ).invoices
+const count = async (statement: string) => (await admin.query(statement)).rowCount
+
+beforeAll(async () => {
+  admin = await connect()
+  await resetToMigrated()
+  storageRoot = mkdtempSync(join(tmpdir(), 'opengewerk-mailbox-'))
+  database = Database.connect(applicationDatabaseUrl())
+
+  const paperless = await PDFDocument.create()
+
+  paperless.addPage()
+  pdf = await paperless.save()
+
+  const built = await Test.createTestingModule({
+    imports: [
+      ApiModule.create(database, identities, {
+        files: new FileStore(storageRoot),
+        scanner,
+        mail: {
+          origin: 'https://nord.example.de',
+          key: SecretKey.from('t'.repeat(64)),
+          connect: () => {
+            throw new Error('Nothing is sent here')
+          },
+        },
+        invoiceMailbox: open,
+      }),
+    ],
+  }).compile()
+
+  app = built.createNestApplication()
+  await app.init()
+  await admin.query('insert into tenants (id, name) values ($1, $2), ($3, $4)', [
+    north,
+    'Elektro Nord GmbH',
+    south,
+    'Elektro Süd GmbH',
+  ])
+  await admin.query("insert into chart_choices (tenant_id, chart) values ($1, 'skr03')", [north])
+})
+
+beforeEach(async () => {
+  await admin.query(
+    `begin; set local session_replication_role = replica;
+     delete from mailbox_files; delete from incoming_invoice_positions; delete from incoming_invoices;
+     delete from received_invoices; delete from invoice_mailboxes; delete from secrets; delete from files;
+     commit;`,
+  )
+  // Thirty tries within ten minutes are for one person and not for all of these.
+  ;(app.get(InvoiceMailboxController) as unknown as { tries: Map<string, number[]> }).tries.clear()
+  mails = []
+  uidValidity = '7'
+  uidNext = 10
+  failing = null
+  opened = []
+  read = []
+  fetched = []
+  withheld = null
+  meanwhile = null
+  scan = () => ({ state: 'clean' })
+})
+
+afterAll(async () => {
+  await app.close()
+  await database.close()
+  await admin.end()
+  rmSync(storageRoot, { recursive: true, force: true })
+})
+
+describe('the settings of the mailbox', () => {
+  it('are kept once the server took them, with the password sealed and in no log', async () => {
+    await save().expect(204)
+    expect(opened).toMatchObject([{ port: 993, folder: 'INBOX', password }])
+    expect((await view()).mailbox).toEqual({
+      host: 'imap.example.de',
+      port: 993,
+      security: 'tls',
+      username: 'rechnung@nord.example.de',
+      folder: 'INBOX',
+      password: 'set',
+      problem: null,
+      stopped: false,
+    })
+
+    for (const table of ['audit_entries', 'secrets', 'invoice_mailboxes']) {
+      const { rows } = await admin.query<{ said: string }>(
+        `select row_to_json(t)::text as said from ${table} t`,
+      )
+
+      expect([table, rows.some((row) => row.said.includes(password))]).toEqual([table, false])
+    }
+  })
+
+  it('are not kept where the server refuses them or a value makes no sense', async () => {
+    failing = new MailboxRefused('Die Anmeldung stimmt nicht.')
+    expect((await save().expect(422)).body).toMatchObject({
+      message: 'Nicht gespeichert. Die Anmeldung stimmt nicht.',
+    })
+    failing = null
+
+    for (const wrong of [
+      { host: 'imap://example.de' },
+      { port: 0 },
+      { security: 'none' },
+      { username: '' },
+    ]) {
+      await save({ ...settings, ...wrong }).expect(400)
+    }
+
+    expect((await view()).mailbox).toBeNull()
+  })
+
+  it('send the kept password to the server and login it was typed in for, and to no other', async () => {
+    const { password: _, ...without } = settings
+
+    await save(without).expect(400)
+    await save().expect(204)
+    await save({ ...without, folder: 'Rechnungen' }).expect(204)
+    expect(opened.at(-1)).toMatchObject({ folder: 'Rechnungen', password })
+    opened = []
+    await save({ ...without, host: 'mein-server.example' }).expect(400)
+    await save({ ...without, username: 'anderer@nord.example.de' }).expect(400)
+    await save({ ...without, security: 'starttls' }).expect(400)
+    expect(opened).toEqual([])
+  })
+
+  it('are not kept where the mailbox was changed or removed while they were tried', async () => {
+    const { password: _, ...without } = settings
+    const remove = () =>
+      http().delete('/settings/invoice-mailbox').set('x-test-identity', owner).expect(204)
+
+    await save().expect(204)
+    // The password the server took is not the one kept by now.
+    meanwhile = () => save({ ...settings, password: 'ein-neues' }).expect(204)
+    await save({ ...without, folder: 'Rechnungen' }).expect(409)
+    expect((await view()).mailbox).toMatchObject({ folder: 'INBOX' })
+    meanwhile = remove
+    await save({ ...without, folder: 'Rechnungen' }).expect(409)
+    expect((await view()).mailbox).toBeNull()
+  })
+
+  it('go on where reading was in the same folder, and begin anew where the numbers do not fit', async () => {
+    await save().expect(204)
+    mails = [{ uid: 10, source: mailWith([paper()]) }]
+    await pass()
+    uidNext = 20
+    await save({ ...settings, port: 143, security: 'starttls' }).expect(204)
+    mails.push({ uid: 15, source: mailWith([xml()]) })
+    expect(await pass()).toEqual({ state: 'read', invoices: 1, files: 0 })
+    uidNext = 5
+    await save().expect(204)
+    mails = [{ uid: 5, source: mailWith([paper('neu.pdf')]) }]
+    await pass()
+    expect(fetched).toEqual([10, 15, 5])
+  })
+
+  it('are for whoever keeps the mail settings, in the own business', async () => {
+    await save(settings, office).expect(403)
+    await save(settings, technician).expect(403)
+    await save().expect(204)
+    expect(
+      (
+        await http()
+          .get('/settings/invoice-mailbox')
+          .set('x-test-identity', as(south, 'owner'))
+          .expect(200)
+      ).body,
+    ).toMatchObject({ mailbox: null })
+    await http()
+      .delete('/settings/invoice-mailbox')
+      .set('x-test-identity', as(south, 'owner'))
+      .expect(404)
+    await http().delete('/settings/invoice-mailbox').set('x-test-identity', owner).expect(204)
+    expect(await count('select 1 from secrets')).toBe(0)
+    expect((await view()).mailbox).toBeNull()
+  })
+})
+
+describe('trying settings', () => {
+  it('is held to thirty within ten minutes, so that nobody guesses a password with it', async () => {
+    const guess = () =>
+      http()
+        .put('/settings/invoice-mailbox')
+        .set('x-test-identity', as(south, 'owner'))
+        .send(settings)
+
+    failing = new MailboxRefused('Falsches Passwort.')
+
+    for (let tries = 0; tries < 30; tries += 1) {
+      await guess().expect(422)
+    }
+
+    await guess().expect(429)
+    expect(opened).toHaveLength(30)
+  })
+})
+
+describe('a pass over the mailbox', () => {
+  it('takes an e-invoice in, and reads no mail that was there before', async () => {
+    mails = [{ uid: 9, source: mailWith([paper('alt.pdf')]) }]
+    await save().expect(204)
+    mails.push({ uid: 10, source: mailWith([xml()]) })
+    expect(await pass()).toEqual({ state: 'read', invoices: 1, files: 0 })
+    expect(await received()).toHaveLength(1)
+    expect((await waiting()).files).toEqual([])
+    expect(read).toEqual([10])
+    // Once and not again.
+    expect(await pass()).toEqual({ state: 'read', invoices: 0, files: 0 })
+    expect(await received()).toHaveLength(1)
+    expect((await view()).lookedAt).not.toBeNull()
+  })
+
+  it('lets a PDF wait with who sent it, and leaves a mail without an invoice unread', async () => {
+    await save().expect(204)
+    mails = [
+      { uid: 10, source: mailWith([paper()]) },
+      {
+        uid: 11,
+        source: mailWith([{ name: 'logo.png', type: 'image/png', bytes: pdf.slice(40) }]),
+      },
+    ]
+    expect(await pass()).toEqual({ state: 'read', invoices: 0, files: 1 })
+    expect((await waiting()).files).toMatchObject([
+      {
+        fileName: 'Rechnung 4711.pdf',
+        sender: 'Elektro-Großhandel <rechnung@gh.example>',
+        subject: 'Ihre Rechnung',
+        receivedOn: today,
+        problem: null,
+      },
+    ])
+    expect(read).toEqual([10])
+
+    const [file] = (await waiting()).files
+    const answer = await http()
+      .get(`/mailbox-files/${file?.id ?? ''}/file`)
+      .set('x-test-identity', office)
+      .expect(200)
+
+    expect(answer.headers['content-type']).toBe('application/pdf')
+    expect((answer.body as Buffer).byteLength).toBe(pdf.byteLength)
+  })
+
+  it('keeps nothing of a file the scanner refuses, and says so', async () => {
+    await save().expect(204)
+    scan = () => ({ state: 'infected', signature: 'Eicar-Test' })
+    mails = [{ uid: 10, source: mailWith([paper()]) }]
+    await pass()
+    expect((await waiting()).files).toMatchObject([
+      { fileName: 'Rechnung 4711.pdf', problem: expect.stringContaining('Eicar-Test') },
+    ])
+    expect(await count('select 1 from files')).toBe(0)
+    expect(read).toEqual([])
+  })
+
+  it('tries a mail again while the scanner does not answer, and goes on after it', async () => {
+    await save().expect(204)
+    mails = [{ uid: 10, source: mailWith([paper()]) }]
+    scan = () => ({ state: 'failed', reason: 'Keine Verbindung.', reached: false })
+    expect(await pass()).toMatchObject({ state: 'failed' })
+    expect((await waiting()).mailbox?.problem).toContain('Virenscanner')
+    scan = () => ({ state: 'clean' })
+    expect(await pass()).toEqual({ state: 'read', invoices: 0, files: 1 })
+    expect((await waiting()).mailbox).toEqual({ problem: null, stopped: false })
+  })
+
+  it('fetches no mail that is too large, and says where it is', async () => {
+    await save().expect(204)
+    mails = [
+      { uid: 10, source: '', size: largestMailBytes + 1 },
+      { uid: 11, source: mailWith([]), size: largestMailBytes },
+    ]
+    await pass()
+    expect(fetched).toEqual([11])
+    expect((await waiting()).files).toMatchObject([
+      { problem: expect.stringContaining('liegt ungelesen im Postfach') },
+    ])
+  })
+
+  it.each([
+    [
+      'nested without end',
+      () => {
+        const levels = Array.from({ length: 300 }, (_, level) => `b${String(level)}`)
+
+        return `Subject: x\r\nMIME-Version: 1.0\r\n${levels
+          .map((name) => `Content-Type: multipart/mixed; boundary="${name}"\r\n\r\n--${name}\r\n`)
+          .join('')}\r\nx\r\n`
+      },
+      'ließ sich nicht lesen',
+    ],
+    [
+      'with a name no database takes',
+      () =>
+        mailWith([xml('<anderes/>')]).replace(
+          'filename="xrechnung.xml"',
+          "filename*=utf-8''a%00b.xml",
+        ),
+      'keine Rechnung',
+    ],
+  ])('goes on behind a mail %s, and says so', async (_, crafted, problem) => {
+    await save().expect(204)
+    mails = [
+      { uid: 10, source: crafted() },
+      { uid: 11, source: mailWith([xml()]) },
+    ]
+    expect(await pass()).toEqual({ state: 'read', invoices: 1, files: 1 })
+    expect((await waiting()).files).toMatchObject([{ problem: expect.stringContaining(problem) }])
+  })
+
+  it('goes on behind a mail that keeps failing, after an hour of tries', async () => {
+    const mailboxes = app.get(InvoiceMailboxes)
+
+    await save().expect(204)
+    mails = [
+      { uid: 10, source: mailWith([paper('kaputt.pdf')]) },
+      { uid: 11, source: mailWith([xml()]) },
+    ]
+    scan = (bytes) =>
+      bytes.byteLength === pdf.byteLength
+        ? { state: 'failed', reason: 'Zeit abgelaufen.', reached: true }
+        : { state: 'clean' }
+
+    for (let tries = 1; tries < triesPerMail; tries += 1) {
+      expect(await mailboxes.pass(north, false)).toMatchObject({ state: 'failed' })
+    }
+
+    expect(await received()).toEqual([])
+    expect(await mailboxes.pass(north, false)).toEqual({ state: 'read', invoices: 1, files: 1 })
+    expect((await waiting()).files).toMatchObject([
+      { fileName: 'E-Mail', problem: expect.stringContaining('nach mehreren Versuchen') },
+    ])
+  })
+
+  it('goes on behind a mail the server lists and never hands over', async () => {
+    const mailboxes = app.get(InvoiceMailboxes)
+
+    await save().expect(204)
+    withheld = 10
+    mails = [
+      { uid: 10, source: mailWith([paper()]) },
+      { uid: 11, source: mailWith([xml()]) },
+    ]
+
+    for (let tries = 1; tries < triesPerMail; tries += 1) {
+      expect(await mailboxes.pass(north, false)).toMatchObject({ state: 'failed' })
+    }
+
+    expect(await mailboxes.pass(north, false)).toEqual({ state: 'read', invoices: 1, files: 1 })
+    expect((await waiting()).files).toMatchObject([{ fileName: 'E-Mail' }])
+  })
+
+  it('holds nobody up while it reads a mail of nothing but signs, however it is written', async () => {
+    const signs = Buffer.from('<'.repeat(12_000_000)).toString('base64').replace(/.{76}/g, '$&\r\n')
+
+    await save().expect(204)
+    mails = [
+      {
+        uid: 10,
+        source:
+          'Subject: x\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary="b"\r\n\r\n' +
+          `--b\r\nContent-Type: text/plain\r\nContent-Transfer-Encoding: base64\r\n\r\n${signs}\r\n` +
+          '--b\r\nContent-Type: text/html\r\n\r\n<p>x</p>\r\n--b--\r\n',
+      },
+    ]
+
+    let longest = 0
+    let last = performance.now()
+    const beat = setInterval(() => {
+      longest = Math.max(longest, performance.now() - last)
+      last = performance.now()
+    }, 10)
+
+    expect(await pass()).toMatchObject({ state: 'read' })
+    clearInterval(beat)
+    // It takes the parser a second and more, and this thread none of it.
+    expect(longest).toBeLessThan(700)
+  })
+
+  it('reads the invoices of one mail with one measure for all of them', async () => {
+    const filled = (index: number) =>
+      ublInvoice.replace(
+        /(<\/(?:\w+:)?Invoice>)\s*$/,
+        `<!-- ${String(index)} -->${'<x/>'.repeat(300_000)}$1`,
+      )
+
+    await save().expect(204)
+    mails = [{ uid: 10, source: mailWith([xml(filled(1)), xml(filled(2))]) }]
+    expect(await pass()).toEqual({ state: 'read', invoices: 1, files: 1 })
+    expect((await waiting()).files).toMatchObject([
+      { problem: expect.stringContaining('mehr Elemente') },
+    ])
+  })
+
+  it('takes a handful of files from one mail, counted at its own business', async () => {
+    const admitted = vi.spyOn(app.get(UploadLimits), 'admit')
+
+    await save().expect(204)
+    mails = [
+      {
+        uid: 10,
+        source: mailWith(
+          Array.from({ length: mostFilesPerMail + 5 }, (_, n) => ({
+            ...xml(`<anderes nummer="${String(n)}"/>`),
+            name: `${String(n)}.xml`,
+          })),
+        ),
+      },
+    ]
+    await pass()
+    expect((await waiting()).files).toHaveLength(mostFilesPerMail + 1)
+    expect((await waiting()).files).toContainEqual(
+      expect.objectContaining({ fileName: 'Weitere Anhänge' }),
+    )
+    expect(
+      new Set(admitted.mock.calls.map(([who]) => `${who.tenantId} ${who.userId ?? ''}`)),
+    ).toEqual(new Set([`${north} invoice-mailbox:${north}`]))
+    admitted.mockRestore()
+  })
+
+  it('takes a PDF whose mark stands behind a few other bytes, as from a hand', async () => {
+    await save().expect(204)
+    mails = [
+      {
+        uid: 10,
+        source: mailWith([{ ...paper(), bytes: Buffer.concat([Buffer.from('\r\n'), pdf]) }]),
+      },
+    ]
+    expect(await pass()).toEqual({ state: 'read', invoices: 0, files: 1 })
+    expect((await waiting()).files).toMatchObject([{ problem: null }])
+    expect((await admin.query('select media_type from files')).rows).toEqual([
+      // No PDF by its first bytes: handed out as a download, never shown in place.
+      { media_type: 'application/octet-stream' },
+    ])
+  })
+
+  it('says why an XML is no invoice, and takes the PDF beside an e-invoice as its paper', async () => {
+    await save().expect(204)
+    mails = [
+      { uid: 10, source: mailWith([xml('<anderes/>')]) },
+      { uid: 11, source: mailWith([xml(), paper('Zeitnachweis.pdf')]) },
+    ]
+    await pass()
+
+    const [invoice] = await received()
+
+    expect((await waiting()).files).toMatchObject([
+      { fileName: 'Zeitnachweis.pdf', receivedInvoiceId: invoice?.id },
+      { fileName: 'xrechnung.xml', problem: expect.stringContaining('keine Rechnung') },
+    ])
+  })
+
+  it('stops after a refused login until somebody looks, and goes on after a server that was away', async () => {
+    const mailboxes = app.get(InvoiceMailboxes)
+
+    await save().expect(204)
+    failing = new MailboxUnreachable('Der Server ist weg.')
+    expect(await mailboxes.pass(north, false)).toEqual({
+      state: 'failed',
+      problem: 'Der Server ist weg.',
+    })
+    opened = []
+    await mailboxes.pass(north, false)
+    expect(opened).toHaveLength(1)
+
+    failing = new MailboxRefused('Falsches Passwort.')
+    await mailboxes.pass(north, false)
+    expect((await waiting()).mailbox).toEqual({ problem: 'Falsches Passwort.', stopped: true })
+    opened = []
+    expect(await mailboxes.pass(north, false)).toEqual({ state: 'stopped' })
+    expect(opened).toEqual([])
+    // Somebody asks: once, and not over and over with a login that is refused.
+    expect(await pass()).toMatchObject({ state: 'failed' })
+    expect(await pass()).toEqual({ state: 'stopped' })
+    expect(opened).toHaveLength(1)
+    failing = null
+    await save().expect(204)
+    expect(await pass()).toEqual({ state: 'read', invoices: 0, files: 0 })
+    expect((await waiting()).mailbox).toEqual({ problem: null, stopped: false })
+  })
+
+  it('reads the last two weeks again where the server numbers the mails anew, and nothing twice', async () => {
+    const old = new Date()
+
+    old.setUTCDate(old.getUTCDate() - 20)
+    await save().expect(204)
+    mails = [{ uid: 10, source: mailWith([xml()]) }]
+    await pass()
+    uidValidity = '8'
+    uidNext = 4
+    mails = [
+      { uid: 1, source: mailWith([paper('zu alt.pdf')]), arrivedAt: old },
+      { uid: 2, source: mailWith([xml()]) },
+      { uid: 3, source: mailWith([paper()]) },
+    ]
+    expect(await pass()).toEqual({ state: 'read', invoices: 0, files: 1 })
+    expect(await received()).toHaveLength(1)
+    expect((await waiting()).files.map((file) => file.fileName)).toEqual(['Rechnung 4711.pdf'])
+  })
+
+  it('leaves nothing out when the password is saved after the server numbered anew', async () => {
+    await save().expect(204)
+    uidValidity = '8'
+    uidNext = 4
+    mails = [{ uid: 3, source: mailWith([paper()]) }]
+    await save({ ...settings, password: 'ein-neues' }).expect(204)
+    expect(await pass()).toEqual({ state: 'read', invoices: 0, files: 1 })
+  })
+
+  // Another server with the same folder and the same numbering: the numbers of
+  // the one would be taken for those of the other.
+  const elsewhere = async () => {
+    uidNext = 5
+    await save({ ...settings, host: 'imap.anderswo.example' }).expect(204)
+  }
+  const lastUid = async () =>
+    (await admin.query<{ last_uid: string }>('select last_uid from invoice_mailboxes')).rows[0]
+      ?.last_uid
+
+  it('takes nothing for a mailbox that was set up anew meanwhile', async () => {
+    await save().expect(204)
+    mails = [{ uid: 10, source: mailWith([paper()]) }]
+    scan = async () => {
+      await elsewhere()
+
+      return { state: 'clean' }
+    }
+    expect(await pass()).toEqual({ state: 'busy' })
+    expect((await waiting()).files).toEqual([])
+    expect(read).toEqual([])
+    expect(await lastUid()).toBe('4')
+  })
+
+  it('says nothing about a mailbox that was set up anew meanwhile', async () => {
+    await save().expect(204)
+    meanwhile = async () => {
+      await elsewhere()
+      failing = new MailboxRefused('Falsches Passwort.')
+    }
+    await pass()
+    expect((await waiting()).mailbox).toEqual({ problem: null, stopped: false })
+    failing = null
+    uidValidity = '8'
+    meanwhile = elsewhere
+    expect(await pass()).toEqual({ state: 'busy' })
+  })
+
+  it('keeps a name with a percent sign as the mail wrote it', async () => {
+    await save().expect(204)
+    mails = [{ uid: 10, source: mailWith([paper('Rechnung%2F2026.pdf')]) }]
+    await pass()
+    expect((await waiting()).files).toMatchObject([{ fileName: 'Rechnung%2F2026.pdf' }])
+  })
+})
+
+describe('a file that waits', () => {
+  const supplier = newId<'supplier'>()
+  const invoiceFrom = (mailboxFileId: string, number = 'GH-4711') => ({
+    supplierId: supplier,
+    mailboxFileId,
+    number,
+    creditNote: false,
+    issuedOn: today,
+    suppliedOn: today,
+    receivedOn: today,
+    dueOn: today,
+    discounts: [],
+    particulars: [],
+    positions: [{ account: '3400', tax: 'standard', netCents: 10_000, taxCents: 1_900 }],
+  })
+  const enter = (body: object) =>
+    http().post('/incoming-invoices').set('x-test-identity', office).send(body)
+
+  beforeAll(async () => {
+    await admin.query('insert into suppliers (id, tenant_id, name) values ($1, $2, $3)', [
+      supplier,
+      north,
+      'Elektro-Großhandel',
+    ])
+  })
+
+  it('hangs on the invoice it is entered as, once', async () => {
+    await save().expect(204)
+    mails = [{ uid: 10, source: mailWith([paper()]) }]
+    await pass()
+
+    const [file] = (await waiting()).files
+    const form = await http()
+      .get(`/incoming-invoices/form?mailed=${file?.id ?? ''}`)
+      .set('x-test-identity', office)
+      .expect(200)
+
+    expect((form.body as { mailed: unknown }).mailed).toEqual({
+      id: file?.id,
+      name: 'Rechnung 4711.pdf',
+      receivedOn: today,
+    })
+
+    const { id } = (await enter(invoiceFrom(file?.id ?? '')).expect(201)).body as { id: string }
+
+    expect((await waiting()).files).toEqual([])
+    await http().get(`/incoming-invoices/${id}/file`).set('x-test-identity', office).expect(200)
+    await enter(invoiceFrom(file?.id ?? '', 'GH-4712')).expect(422)
+    // The same file once more, from another mail: it is entered already.
+    mails.push({ uid: 11, source: mailWith([paper()]) })
+    expect(await pass()).toEqual({ state: 'read', invoices: 0, files: 0 })
+  })
+
+  it('goes for good once it is put away, and only from whoever takes invoices in', async () => {
+    await save().expect(204)
+    mails = [{ uid: 10, source: mailWith([paper()]) }]
+    await pass()
+
+    const [file] = (await waiting()).files
+    const putAway = (who: string) =>
+      http()
+        .delete(`/mailbox-files/${file?.id ?? ''}`)
+        .set('x-test-identity', who)
+
+    await putAway(technician).expect(403)
+    await putAway(as(south, 'office')).expect(409)
+    expect(await count('select 1 from files')).toBe(1)
+    await putAway(office).expect(204)
+    expect(await count('select 1 from files')).toBe(0)
+    await putAway(office).expect(409)
+  })
+})
+
+describe('the rollback of 0217', () => {
+  const rollback = readFileSync(join(migrationsFolder, 'down', '0217_invoice_mailbox.sql'), 'utf8')
+  const forward = readFileSync(join(migrationsFolder, '0217_invoice_mailbox.sql'), 'utf8')
+  const gone = async () => {
+    const client = await admin.connect()
+
+    try {
+      await client.query('begin; set local role opengewerk_owner')
+      await client.query(rollback)
+
+      const { rowCount } = await client.query(
+        "select 1 from information_schema.tables where table_name in ('invoice_mailboxes', 'mailbox_files')",
+      )
+
+      // And can be applied once more, with the kind of secret it adds.
+      for (const statement of forward.split('--> statement-breakpoint')) {
+        await client.query(statement)
+      }
+
+      return rowCount === 0
+    } finally {
+      await client.query('rollback')
+      client.release()
+    }
+  }
+
+  it('takes the mailbox with its login, and stops while a file waits', async () => {
+    await save().expect(204)
+    expect(await gone()).toBe(true)
+    mails = [{ uid: 10, source: mailWith([paper()]) }]
+    await pass()
+    await expect(gone()).rejects.toThrow(/die Rücknahme von 0217 bricht ab/)
+  })
+})

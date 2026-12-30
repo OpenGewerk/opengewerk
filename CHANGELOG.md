@@ -29,6 +29,13 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   der Betrieb des Servers. Jeden Tag vergleicht OpenGewerk den Text mit der letzten Fassung und legt bei einer Änderung
   eine neue an. Alte Fassungen bleiben als PDF abrufbar und lassen sich nicht ändern. Einschränkung: Eine Steuerberatung
   hat den Text noch nicht geprüft. Migration 0216.
+- Rechnungspostfach (#339). Unter „Einstellungen“, „Rechnungspostfach“ trägt der Inhaber ein Postfach wie
+  rechnung@betrieb.de ein, und OpenGewerk sieht alle fünf Minuten nach. Eine E-Rechnung kommt zu den E-Rechnungen, ein
+  einfaches PDF wartet dort, bis es jemand erfasst oder weglegt. Warum: Viele Lieferanten schicken ihre Rechnung per
+  E-Mail, und bisher musste jemand jeden Anhang herunterladen und wieder hochladen. Läuft der Virenscanner, prüft er jede
+  Datei vorher. Im Postfach wird nichts gelöscht oder verschoben. Das Passwort liegt versiegelt in der Datenbank.
+  Einschränkung: Angemeldet wird mit Benutzername und Passwort; Microsoft 365 lässt das nicht mehr zu, dort hilft eine
+  Weiterleitung in ein anderes Postfach. Neu dazu kommen die Pakete `imapflow` und `postal-mime`. Migration 0217.
 
 ### Behoben
 

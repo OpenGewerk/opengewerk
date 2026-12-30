@@ -271,6 +271,10 @@ export const personalDataCatalogue: Readonly<Record<string, PersonalData>> = {
     about: ['customer', 'person'],
     columns: ['text', 'payment_id', 'customer_id', 'created_by'],
   },
+  // The login of the business to its own mailbox, and who sent a file there
+  // (#339): a supplier, named until the file is entered or put away.
+  invoice_mailboxes: none,
+  mailbox_files: { about: ['contact'], columns: ['sender', 'subject', 'file_name'] },
   // An invoice a supplier wrote (#337) and who took it in. The seller is kept
   // as a business; a person at it stands in the file, which is kept as it came.
   received_invoices: {

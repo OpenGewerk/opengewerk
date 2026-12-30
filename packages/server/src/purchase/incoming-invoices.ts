@@ -61,6 +61,7 @@ import {
   jobs,
   journalEntries,
   journalLines,
+  mailboxFiles,
   ownAccounts,
   receivedInvoices,
   suppliers,
@@ -463,6 +464,20 @@ async function writePositions(
   )
 }
 
+/** A file that came by mail and waits (#339), or null where it is gone or was never kept. */
+export async function mailboxFileOf(tx: TenantTransaction, id: unknown) {
+  const [row] = isUuid(id)
+    ? await tx
+        .select()
+        .from(mailboxFiles)
+        .where(eq(mailboxFiles.id, id as never))
+    : []
+
+  return row === undefined || row.fileSha256 === null
+    ? null
+    : { id: row.id, sha256: row.fileSha256, name: row.fileName, receivedOn: row.receivedOn }
+}
+
 export async function enterIncomingInvoice(
   tx: TenantTransaction,
   tenantId: TenantId,
@@ -488,6 +503,13 @@ export async function enterIncomingInvoice(
     }
   }
 
+  const mailed = input['mailboxFileId'] ?? null
+  const paper = mailed === null ? null : await mailboxFileOf(tx, mailed)
+
+  if (mailed !== null && (paper === null || from !== null)) {
+    throw new IncomingInvoiceRefused('Diese Datei ist schon erfasst oder weggelegt.')
+  }
+
   try {
     // In the transaction of the caller: a nested one of drizzle would commit
     // it, for that of a tenant is a connection with its own BEGIN (#1448).
@@ -497,6 +519,7 @@ export async function enterIncomingInvoice(
         tenantId,
         ...columnsOf(values, particularsIn(input['particulars'])),
         receivedInvoiceId: from as never,
+        ...(paper === null ? {} : { fileSha256: paper.sha256, fileName: paper.name }),
       })
       .returning({ id: incomingInvoices.id })
 
@@ -505,6 +528,18 @@ export async function enterIncomingInvoice(
     }
 
     await writePositions(tx, tenantId, written.id as IncomingInvoiceId, values.positions)
+
+    // After the invoice names the file: before, the file would go with it.
+    if (paper !== null) {
+      const taken = await tx
+        .delete(mailboxFiles)
+        .where(eq(mailboxFiles.id, paper.id))
+        .returning({ id: mailboxFiles.id })
+
+      if (taken.length === 0) {
+        throw new IncomingInvoiceRefused('Diese Datei ist schon erfasst oder weggelegt.')
+      }
+    }
 
     return written
   } catch (error) {

@@ -70,6 +70,8 @@ export interface InfectedFile {
   readonly mediaType: string
   /** The name of what the scanner found, as it names it. */
   readonly signature: string
+  /** Who sent it, where no account did: the sender of a mail. */
+  readonly sender?: string | undefined
 }
 
 /**

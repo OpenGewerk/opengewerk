@@ -19,6 +19,7 @@ import {
   FileOutput,
   HandCoins,
   History,
+  Inbox,
   List,
   Mail,
   Percent,
@@ -171,6 +172,14 @@ const settings = [
     about: 'Der Mailserver des Betriebs, die Signatur und was von selbst verschickt wird.',
     icon: Mail,
     right: 'settings.read',
+  },
+  {
+    key: 'rechnungspostfach',
+    to: '/einstellungen/rechnungspostfach',
+    title: 'Rechnungspostfach',
+    about: 'Das Postfach, aus dem OpenGewerk Rechnungen von Lieferanten von selbst holt.',
+    icon: Inbox,
+    right: 'mail.read',
   },
   {
     key: 'sicherung',

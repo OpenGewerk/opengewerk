@@ -45,6 +45,8 @@ export const serverPaths = [
   'cash-notes',
   // The e-invoices the business received (#337).
   'received-invoices',
+  // What came by mail and waits to be entered (#339).
+  'mailbox-files',
   'incoming-invoices',
   'income-statements',
   'monthly-analyses',

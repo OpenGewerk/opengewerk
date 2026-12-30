@@ -44,6 +44,11 @@ export function receivedFileName(header: string | undefined): string {
     // Kept as it came: a name nobody encoded is still a name.
   }
 
+  return plainFileName(name)
+}
+
+/** The name of a file without a way in front of it and without control characters. */
+export function plainFileName(name: string): string {
   const last = name.split(/[\\/]/).at(-1) ?? ''
   const plain = [...last.replace(/\p{C}/gu, '').trim()].slice(0, 255).join('')
 
@@ -111,34 +116,8 @@ export class IncomingFiles {
         }
 
         const bytes = new Uint8Array(body.buffer, body.byteOffset, body.byteLength)
-        // The time of the scan starts before the first look at the room (#340).
-        const since = performance.now()
-        const counted = await this.limits.admit(identity, bytes.byteLength)
-        const scan = async (part: Uint8Array, mediaType: string) => {
-          const sha256 = createHash('sha256').update(part).digest('hex')
 
-          await scanBeforeStoring(
-            this.scanner,
-            identity,
-            { sha256, sizeBytes: part.byteLength, mediaType },
-            part,
-            this.infected.handle,
-            counted,
-            since,
-          )
-
-          return sha256
-        }
-        const mediaType = storedMediaType(bytes, declared)
-        const sha256 = await scan(bytes, mediaType)
-        const taken = { bytes, sha256, mediaType }
-
-        return {
-          ...taken,
-          accepted: await accept(taken, async (part) => {
-            await scan(part, storedMediaType(part, 'application/octet-stream'))
-          }),
-        }
+        return this.examined(identity, bytes, declared, accept)
       },
     )
 
@@ -147,6 +126,77 @@ export class IncomingFiles {
       // Into the store first, then the rows, as with every file.
       blob: await this.store.put(file.bytes),
       accepted,
+    }
+  }
+
+  /**
+   * The same for a file that came with a mail (#339), and no request brought:
+   * scanned, looked at by `accept`, and stored only once it was accepted.
+   * `sender` is named where the scanner finds something.
+   */
+  async fromMail<Accepted>(
+    identity: RequestIdentity,
+    mailed: {
+      readonly bytes: Uint8Array
+      readonly name: string
+      readonly mediaType: string
+      readonly sender: string
+    },
+    accept: (file: Omit<IncomingFile, 'name'>, scanToo: ScanToo) => Promise<Accepted> | Accepted,
+  ): Promise<{
+    readonly file: IncomingFile
+    readonly blob: Awaited<ReturnType<FileStorage['put']>>
+    readonly accepted: Accepted
+  }> {
+    const { accepted, ...file } = await this.examined(
+      identity,
+      mailed.bytes,
+      mailed.mediaType,
+      accept,
+      mailed.sender,
+    )
+
+    return {
+      file: { ...file, name: plainFileName(mailed.name) },
+      blob: await this.store.put(file.bytes),
+      accepted,
+    }
+  }
+
+  /** Counts a file, sends it through the scanner and has it looked at. */
+  private async examined<Accepted>(
+    identity: RequestIdentity,
+    bytes: Uint8Array,
+    declared: string,
+    accept: (file: Omit<IncomingFile, 'name'>, scanToo: ScanToo) => Promise<Accepted> | Accepted,
+    sender?: string,
+  ): Promise<Omit<IncomingFile, 'name'> & { readonly accepted: Accepted }> {
+    // The time of the scan starts before the first look at the room (#340).
+    const since = performance.now()
+    const counted = await this.limits.admit(identity, bytes.byteLength)
+    const scan = async (part: Uint8Array, mediaType: string) => {
+      const sha256 = createHash('sha256').update(part).digest('hex')
+
+      await scanBeforeStoring(
+        this.scanner,
+        identity,
+        { sha256, sizeBytes: part.byteLength, mediaType, sender },
+        part,
+        this.infected.handle,
+        counted,
+        since,
+      )
+
+      return sha256
+    }
+    const mediaType = storedMediaType(bytes, declared)
+    const taken = { bytes, sha256: await scan(bytes, mediaType), mediaType }
+
+    return {
+      ...taken,
+      accepted: await accept(taken, async (part) => {
+        await scan(part, storedMediaType(part, 'application/octet-stream'))
+      }),
     }
   }
 

@@ -20,9 +20,9 @@ import type { Request } from 'express'
 
 import { UnreadableInvoice } from '../purchase/invoice-xml.js'
 import {
+  acceptInvoice,
   type ReadFile,
   readInvoiceAttachment,
-  readInvoiceAttachments,
   readInvoiceFile,
 } from '../purchase/receive-invoice.js'
 import {
@@ -32,14 +32,14 @@ import {
 } from '../purchase/received-invoices.js'
 import { RequiresPermission } from './authorization.js'
 import { CurrentIdentity, type RequestIdentity } from './identity.js'
-import { IncomingFiles, receivedFileName, served } from './incoming-file.js'
+import { IncomingFiles, receivedFileName, type ScanToo, served } from './incoming-file.js'
 
 const gone = 'Diese E-Rechnung gibt es nicht.'
 
 /** Reads the invoice out of a file, or says why it holds none. */
-async function readOrRefuse(bytes: Uint8Array): Promise<ReadFile> {
+async function readOrRefuse(bytes: Uint8Array, scanToo: ScanToo): Promise<ReadFile> {
   try {
-    return await readInvoiceFile(bytes)
+    return await acceptInvoice(bytes, scanToo)
   } catch (error) {
     if (error instanceof UnreadableInvoice) {
       throw new UnprocessableEntityException(error.message)
@@ -93,17 +93,7 @@ export class ReceivedInvoicesController {
       identity,
       request,
       'application/xml',
-      async ({ bytes }, scanToo) => {
-        const read = await readOrRefuse(bytes)
-
-        // And the papers inside it, which the scanner saw as text and somebody
-        // will open as files.
-        for (const paper of readInvoiceAttachments(read.xml)) {
-          await scanToo(paper)
-        }
-
-        return read
-      },
+      ({ bytes }, scanToo) => readOrRefuse(bytes, scanToo),
     )
 
     return this.database.forTenant(identity, async (tx) => {

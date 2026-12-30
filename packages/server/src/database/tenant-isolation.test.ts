@@ -173,6 +173,8 @@ describe('the tables', () => {
         'the file of a document goes with its customer, and the application may not delete files (#845)',
       'bank_statement_takes_its_file()':
         'the file of a bank statement goes with it, and the application may not delete files (#1331)',
+      'mailbox_file_takes_its_file()':
+        'the file of a mail goes with its row, and the application may not delete files (#339)',
       'qualification_takes_its_certificate()':
         'the certificate of a qualification goes with the file of its person, and the application may not delete files (#846)',
       'replaced_certificate_takes_its_file()':
@@ -1538,6 +1540,16 @@ const crossings: readonly {
     key: 'nights_away_of_somebody_here',
     write: (own, other) =>
       sql`insert into nights_away (tenant_id, person_id, night_of) values (${own.tenant}, ${other.person}, '2026-09-01')`,
+  },
+  {
+    key: 'mailbox_files_file_in_tenant',
+    write: (own, other) =>
+      sql`insert into mailbox_files (tenant_id, file_sha256, file_name, received_on) values (${own.tenant}, ${other.fileHash}, 'rechnung.pdf', '2026-12-20')`,
+  },
+  {
+    key: 'mailbox_files_invoice_in_tenant',
+    write: (own, other) =>
+      sql`insert into mailbox_files (tenant_id, file_name, problem, received_on, received_invoice_id) values (${own.tenant}, 'rechnung.pdf', 'zu groß', '2026-12-20', ${other.receivedInvoice})`,
   },
   {
     key: 'bank_statements_file_in_tenant',
