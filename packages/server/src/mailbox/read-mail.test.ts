@@ -1,0 +1,58 @@
+import type { Worker } from 'node:worker_threads'
+
+import { describe, expect, it } from 'vitest'
+
+import type { FoundMail, MailboxSession } from './client.js'
+import { handsOverAny } from './mailbox.js'
+import { readMail } from './read-mail.js'
+
+const mail = new TextEncoder().encode('From: gh@example.de\r\nSubject: Rechnung\r\n\r\nAnbei.\r\n')
+const found: FoundMail = { uid: 11, size: 10, arrivedAt: new Date() }
+
+describe('the mails of several businesses at once (#339)', () => {
+  it('are read a few at a time, as each may take a gigabyte', async () => {
+    let [alive, most] = [0, 0]
+    const started = (worker: Worker) => {
+      alive += 1
+      most = Math.max(most, alive)
+      worker.once('exit', () => {
+        alive -= 1
+      })
+    }
+
+    process.on('worker', started)
+
+    const read = await Promise.all(Array.from({ length: 8 }, () => readMail(mail)))
+
+    process.off('worker', started)
+    expect(read.map((each) => each.subject)).toEqual(Array.from({ length: 8 }, () => 'Rechnung'))
+    expect([alive, most]).toEqual([0, 3])
+  })
+
+  it('do not wait for a server that lets one ask for its mails and gives none', async () => {
+    const never = new Promise<never>(() => undefined)
+    let opened = 0
+
+    expect(
+      await handsOverAny(
+        () => {
+          opened += 1
+
+          return never
+        },
+        [found, found],
+        50,
+      ),
+    ).toBe(false)
+    expect(opened).toBe(1)
+  })
+
+  it('go on where the server hands over another one', async () => {
+    const session = {
+      source: () => Promise.resolve(mail),
+      close: () => Promise.resolve(),
+    } as unknown as MailboxSession
+
+    expect(await handsOverAny(() => Promise.resolve(session), [found], 1_000)).toBe(true)
+  })
+})

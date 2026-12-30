@@ -9,8 +9,6 @@ import {
   XmlParseError,
 } from 'libxml2-wasm'
 
-import type { PdfBudget } from './embedded-invoice.js'
-
 /**
  * The XML of an invoice somebody else wrote (#337): read without trusting it.
  *
@@ -36,8 +34,6 @@ export const largestInvoiceXmlBytes = 10_000_000
  */
 export interface TagBudget {
   tags: number
-  /** What is left for the PDFs among them; each has its own where none is said. */
-  pdfs?: PdfBudget
 }
 
 /** Enough for an invoice with thousands of lines. */
@@ -198,10 +194,19 @@ export class Part {
     return node instanceof XmlElement && this.namespaces.has(node.namespaceUri)
   }
 
+  /**
+   * What it holds, gone through once and kept: a value asked for with every one
+   * of thousands of entries would have all of its elements gone through as often.
+   */
+  private written: string | undefined
+
   /** The text along a way of names, trimmed, or null where there is none. */
   text(...names: readonly string[]): string | null {
-    const { element } = names.length === 0 ? this : this.at(...names)
-    const content = element === null ? '' : counted(element.content).trim()
+    const part = names.length === 0 ? this : this.at(...names)
+
+    part.written ??= part.element?.content ?? ''
+
+    const content = counted(part.written).trim()
 
     return content === '' ? null : content
   }

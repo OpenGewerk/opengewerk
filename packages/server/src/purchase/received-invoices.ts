@@ -1,16 +1,11 @@
-import {
-  invoiceFindings,
-  type InvoiceFinding,
-  numberKeyOf,
-  sellerKeyOf,
-} from '@opengewerk/domain/received-invoice'
+import { type InvoiceFinding, numberKeyOf, sellerKeyOf } from '@opengewerk/domain/received-invoice'
 import { isUuid, type TenantTransaction } from '@opengewerk/platform-server'
 import type { TenantId } from '@opengewerk/domain'
 import { and, desc, eq, inArray, ne, sql } from 'drizzle-orm'
 
 import { incomingInvoices } from '../database/schema/incoming-invoices.js'
 import { receivedInvoices } from '../database/schema/received-invoices.js'
-import { type ReadFile, schemaFindings } from './receive-invoice.js'
+import type { ReadFile } from './read-received.js'
 
 type Row = typeof receivedInvoices.$inferSelect
 
@@ -100,10 +95,7 @@ export async function keepReceivedInvoice(
       currency: within(invoice.currency, 20),
       grossCents: invoice.totals.grossCents,
       payableCents: invoice.totals.payableCents,
-      findings: findingsToKeep([
-        ...schemaFindings(read.xml, invoice.specification),
-        ...invoiceFindings(invoice),
-      ]),
+      findings: read.findings,
     })
     .onConflictDoNothing({ target: [receivedInvoices.tenantId, receivedInvoices.fileSha256] })
     .returning({ id: receivedInvoices.id })
@@ -122,22 +114,6 @@ export async function keepReceivedInvoice(
   }
 
   return { id: there.id, already: true }
-}
-
-/** The most findings an invoice keeps: one with ten thousand bad lines says the same ten thousand times. */
-export const mostFindings = 100
-
-function findingsToKeep(findings: readonly InvoiceFinding[]): readonly InvoiceFinding[] {
-  return findings.length <= mostFindings
-    ? findings
-    : [
-        ...findings.slice(0, mostFindings),
-        {
-          rule: '',
-          text: `Dazu ${String(findings.length - mostFindings)} weitere.`,
-          more: findings.length - mostFindings,
-        },
-      ]
 }
 
 /** A page of what came in, the newest first, and whether there is more. */

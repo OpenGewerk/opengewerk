@@ -7,7 +7,6 @@ import {
   Post,
   Query,
   Req,
-  UnprocessableEntityException,
 } from '@nestjs/common'
 import {
   AcceptsBody,
@@ -18,13 +17,6 @@ import {
 } from '@opengewerk/platform-server'
 import type { Request } from 'express'
 
-import { UnreadableInvoice } from '../purchase/invoice-xml.js'
-import {
-  acceptInvoice,
-  type ReadFile,
-  readInvoiceAttachment,
-  readInvoiceFile,
-} from '../purchase/receive-invoice.js'
 import {
   keepReceivedInvoice,
   receivedInvoice,
@@ -32,22 +24,10 @@ import {
 } from '../purchase/received-invoices.js'
 import { RequiresPermission } from './authorization.js'
 import { CurrentIdentity, type RequestIdentity } from './identity.js'
-import { IncomingFiles, receivedFileName, type ScanToo, served } from './incoming-file.js'
+import { IncomingFiles, receivedFileName, served } from './incoming-file.js'
+import { acceptOrRefuse, readOrRefuse } from './read-or-refuse.js'
 
 const gone = 'Diese E-Rechnung gibt es nicht.'
-
-/** Reads the invoice out of a file, or says why it holds none. */
-async function readOrRefuse(bytes: Uint8Array, scanToo: ScanToo): Promise<ReadFile> {
-  try {
-    return await acceptInvoice(bytes, scanToo)
-  } catch (error) {
-    if (error instanceof UnreadableInvoice) {
-      throw new UnprocessableEntityException(error.message)
-    }
-
-    throw error
-  }
-}
 
 /**
  * The e-invoices a business received (#337): an XRechnung or a ZUGFeRD PDF is
@@ -93,7 +73,7 @@ export class ReceivedInvoicesController {
       identity,
       request,
       'application/xml',
-      ({ bytes }, scanToo) => readOrRefuse(bytes, scanToo),
+      ({ bytes }, scanToo) => acceptOrRefuse(bytes, scanToo),
     )
 
     return this.database.forTenant(identity, async (tx) => {
@@ -108,7 +88,7 @@ export class ReceivedInvoicesController {
   @RequiresPermission('incoming_invoice.read')
   async one(@CurrentIdentity() identity: RequestIdentity, @Param('invoiceId') invoiceId: string) {
     const row = await this.rowOf(identity, invoiceId)
-    const { invoice } = await readInvoiceFile(await this.files.original(row.fileSha256))
+    const { invoice } = await readOrRefuse(await this.files.original(row.fileSha256))
 
     return { ...row, invoice }
   }
@@ -135,11 +115,12 @@ export class ReceivedInvoicesController {
     @Param('place') place: string,
   ) {
     const row = await this.rowOf(identity, invoiceId)
-    const { xml, invoice } = await readInvoiceFile(await this.files.original(row.fileSha256))
-    const named = /^\d{1,4}$/.test(place) ? invoice.attachments[Number(place)] : undefined
-    const bytes = named === undefined ? null : readInvoiceAttachment(xml, Number(place))
+    const at = /^\d{1,4}$/.test(place) ? Number(place) : null
+    const { invoice, papers } = await readOrRefuse(await this.files.original(row.fileSha256), at)
+    const named = at === null ? undefined : invoice.attachments[at]
+    const [bytes] = papers
 
-    if (named === undefined || bytes === null) {
+    if (named === undefined || bytes === undefined) {
       throw new NotFoundException('Diesen Anhang gibt es nicht.')
     }
 

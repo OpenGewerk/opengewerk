@@ -1,14 +1,25 @@
-import type { InvoiceFinding, ReceivedInvoice } from '@opengewerk/domain/received-invoice'
+import {
+  invoiceFindings,
+  type InvoiceFinding,
+  type ReceivedInvoice,
+} from '@opengewerk/domain/received-invoice'
 
 import { ciiSchemaFaults } from '../documents/cii-schema.js'
 import { papersOf } from './invoice-papers.js'
-import { UnreadableInvoice, withInvoiceXml, type TagBudget } from './invoice-xml.js'
-import { embeddedInvoice } from './embedded-invoice.js'
+import { type TagBudget, UnreadableInvoice, withInvoiceXml } from './invoice-xml.js'
+import { isPdf } from './is-pdf.js'
+import { invoiceInPdf } from './pdf-invoice.js'
 import { readCii } from './read-cii.js'
 import { readUbl } from './read-ubl.js'
 
+/**
+ * Reading the e-invoice somebody else made. How long that takes is up to the
+ * file, so all of this runs in a thread that can be ended, and only there:
+ * whoever wants to read one asks `readReceived` (`read-received.ts`).
+ */
+
 /** What came out of a file: the invoice, and the XML that is the invoice. */
-export interface ReadFile {
+export interface InvoiceOfFile {
   readonly container: 'xml' | 'pdf'
   /** The XML itself: the file, or what the PDF carried. */
   readonly xml: Uint8Array
@@ -29,33 +40,17 @@ export const mostInvoiceAttachments = 50
  * of ZUGFeRD from 2.0 and Factur-X with the XML inside. Throws
  * `UnreadableInvoice` with the sentence for the office where it holds none.
  */
-export async function readInvoiceFile(bytes: Uint8Array, budget?: TagBudget): Promise<ReadFile> {
+export async function readInvoiceFile(
+  bytes: Uint8Array,
+  budget: TagBudget & { left: number },
+): Promise<InvoiceOfFile> {
   if (isPdf(bytes)) {
-    const xml = await embeddedInvoice(bytes, budget?.pdfs)
+    const xml = await invoiceInPdf(bytes, budget)
 
     return { container: 'pdf', xml, invoice: readInvoiceXml(xml, budget) }
   }
 
   return { container: 'xml', xml: bytes, invoice: readInvoiceXml(bytes, budget) }
-}
-
-/**
- * Reads the invoice out of a file that is being taken in, and sends the papers
- * inside it through the virus scanner: it saw them as text only, and somebody
- * will open them as files.
- */
-export async function acceptInvoice(
-  bytes: Uint8Array,
-  scanToo: (bytes: Uint8Array) => Promise<void>,
-  budget?: TagBudget,
-): Promise<ReadFile> {
-  const read = await readInvoiceFile(bytes, budget)
-
-  for (const paper of readInvoiceAttachments(read.xml)) {
-    await scanToo(paper)
-  }
-
-  return read
 }
 
 export function readInvoiceXml(xml: Uint8Array, budget?: TagBudget): ReceivedInvoice {
@@ -114,12 +109,31 @@ export function schemaFindings(
   )
 }
 
+/** The most findings an invoice keeps: one with ten thousand bad lines says the same ten thousand times. */
+export const mostFindings = 100
+
+/** What the schema and the rules say against an invoice, as many of it as anybody reads. */
+export function findingsOf(xml: Uint8Array, invoice: ReceivedInvoice): readonly InvoiceFinding[] {
+  const findings = [...schemaFindings(xml, invoice.specification), ...invoiceFindings(invoice)]
+
+  return findings.length <= mostFindings
+    ? findings
+    : [
+        ...findings.slice(0, mostFindings),
+        {
+          rule: '',
+          text: `Dazu ${String(findings.length - mostFindings)} weitere.`,
+          more: findings.length - mostFindings,
+        },
+      ]
+}
+
 /**
  * The papers that came inside the invoice (BG-24), in the order of
  * `attachments`, taken out of their Base64 for the virus scanner: it sees the
  * file as it came and not what is written in it as text.
  */
-export function readInvoiceAttachments(xml: Uint8Array): readonly Uint8Array[] {
+export function readInvoiceAttachments(xml: Uint8Array): readonly Uint8Array<ArrayBuffer>[] {
   return withInvoiceXml(xml, (root) => papersOf(root).map(taken))
 }
 
@@ -127,7 +141,10 @@ export function readInvoiceAttachments(xml: Uint8Array): readonly Uint8Array[] {
  * One of them by its place, or null where there is none. Read out only when
  * somebody opens it: a delivery note can weigh more than everything around it.
  */
-export function readInvoiceAttachment(xml: Uint8Array, place: number): Uint8Array | null {
+export function readInvoiceAttachment(
+  xml: Uint8Array,
+  place: number,
+): Uint8Array<ArrayBuffer> | null {
   return withInvoiceXml(xml, (root) => {
     const content = papersOf(root)[place]
 
@@ -136,11 +153,3 @@ export function readInvoiceAttachment(xml: Uint8Array, place: number): Uint8Arra
 }
 
 const taken = (content: string) => new Uint8Array(Buffer.from(content, 'base64'))
-
-/** Whether the file is a PDF, whose mark may stand behind a few other bytes. */
-export function isPdf(bytes: Uint8Array): boolean {
-  const beginning = new TextDecoder('latin1').decode(bytes.subarray(0, 1024))
-
-  // An XML may speak of a PDF at its beginning and is none.
-  return beginning.includes('%PDF-') && !/^(?:\u00ef\u00bb\u00bf)?\s*</.test(beginning)
-}

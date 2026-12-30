@@ -22,7 +22,7 @@ import { largestInvoiceXmlBytes, UnreadableInvoice } from './invoice-xml.js'
  * Half a megabyte of PDF can hold half a gigabyte of nothing: what is packed
  * in it is unpacked within a budget, and of the papers attached only the one
  * that is the invoice. How long that takes is up to the file, so it is done
- * in a thread that can be ended (`embedded-invoice.ts`), and only there.
+ * in a thread that can be ended (`read-received.ts`), and only there.
  */
 
 /**
@@ -226,10 +226,7 @@ function unpacked(paper: PDFDict, budget: Budget): Uint8Array {
     throw damaged()
   }
 
-  const bytes =
-    packed === 'none'
-      ? stream.contents
-      : inflated(stream.contents, Math.min(largestInvoiceXmlBytes, budget.left))
+  const bytes = packed === 'none' ? stream.contents : inflated(stream.contents, budget)
 
   if (bytes.byteLength > budget.left) {
     throw tooLarge()
@@ -240,14 +237,23 @@ function unpacked(paper: PDFDict, budget: Budget): Uint8Array {
   return bytes
 }
 
-function inflated(packed: Uint8Array, most: number): Uint8Array {
+function inflated(packed: Uint8Array, budget: Budget): Uint8Array {
+  const most = Math.min(largestInvoiceXmlBytes, budget.left)
+
   try {
     // At least one byte: the library takes no zero.
     const bytes = inflateSync(packed, { maxOutputLength: Math.max(1, most) })
 
     return new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength)
   } catch (error) {
-    throw error instanceof RangeError ? tooLarge() : damaged()
+    if (error instanceof RangeError) {
+      // Unpacked up to there all the same, which the next file pays as well.
+      budget.left -= most
+
+      throw tooLarge()
+    }
+
+    throw damaged()
   }
 }
 

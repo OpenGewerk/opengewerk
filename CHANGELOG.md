@@ -84,15 +84,12 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Sicherheit
 
-- Ein PDF hält die Instanz nicht mehr an (#339). Die E-Rechnung in einem hochgeladenen PDF wird jetzt neben der Anwendung
-  gelesen, höchstens zehn Sekunden lang und mit begrenztem Speicher. Warum: Ein eigens dafür gebautes PDF von wenigen
-  Kilobyte beschäftigte den Server lange, und solange bekam niemand eine Antwort, auch kein anderer Betrieb. Es brauchte
-  dazu einen Zugang mit dem Recht, Eingangsrechnungen zu erfassen. Betroffen ist 0.12.0. Ein PDF, das länger braucht,
-  lehnt OpenGewerk ab; aus dem Rechnungspostfach wartet es als einfaches PDF.
-- Eine E-Rechnung füllt den Arbeitsspeicher nicht mehr (#339). OpenGewerk liest aus einer XML-Datei höchstens 40 Millionen
-  Zeichen aus und lehnt sie sonst ab. Warum: Eine eigens dafür gebaute Datei mit einer sehr langen Zahlungsreferenz und
-  tausenden Zahlungswegen brauchte mehrere Gigabyte, weil jeder Zahlungsweg die Referenz noch einmal bekam. Auch dazu
-  brauchte es das Recht, Eingangsrechnungen zu erfassen, und auch hier ist 0.12.0 betroffen.
+- Eine präparierte E-Rechnung hält die Instanz nicht mehr an (#339). Jede E-Rechnung, ob PDF oder XML, wird jetzt neben
+  der Anwendung gelesen, höchstens zehn Sekunden lang und mit begrenztem Speicher; aus einer XML-Datei liest OpenGewerk
+  höchstens 40 Millionen Zeichen aus. Warum: Eine eigens dafür gebaute Datei von wenigen Kilobyte beschäftigte den Server
+  lange oder brauchte mehrere Gigabyte, und solange bekam niemand eine Antwort, auch kein anderer Betrieb. Es brauchte
+  dazu einen Zugang mit dem Recht, Eingangsrechnungen zu erfassen. Betroffen ist 0.12.0. Eine Datei, die länger braucht,
+  lehnt OpenGewerk ab; ein PDF aus dem Rechnungspostfach wartet dann als einfaches PDF.
 
 ## [0.12.0] - 2026-12-30
 

@@ -1,7 +1,8 @@
 import { Worker } from 'node:worker_threads'
 
 import { plainFileName } from '../api/incoming-file.js'
-import { isPdf } from '../purchase/receive-invoice.js'
+import { isPdf } from '../purchase/is-pdf.js'
+import { answerOf, turns } from '../threads.js'
 
 /** A file a mail brought along. */
 export interface MailFile {
@@ -119,31 +120,22 @@ void import(workerData.parser).then(async ({ default: PostalMime }) => {
 })
 `
 
-function parsed(source: Uint8Array): Promise<ParsedMail> {
-  return new Promise((resolve, reject) => {
-    const worker = new Worker(parser, {
-      eval: true,
-      execArgv: [],
-      workerData: { source, parser: import.meta.resolve('postal-mime') },
-      resourceLimits: { maxOldGenerationSizeMb: limits.heapMb },
-    })
-    const late = setTimeout(() => {
-      reject(new UnreadableMail('Reading it took too long'))
-      void worker.terminate()
-    }, limits.ms)
+/** A few at once: each may take a gigabyte, and every business may ask for its mails. */
+const inTurn = turns(3)
 
-    worker.once('message', (mail: ParsedMail) => {
-      resolve(mail)
-      void worker.terminate()
-    })
-    worker.once('error', (error) => {
-      reject(new UnreadableMail('The parser gave up', { cause: error }))
-    })
-    worker.once('exit', () => {
-      clearTimeout(late)
-      // Without an answer before it: whoever waits is told, and not left waiting.
-      reject(new UnreadableMail('The parser ended without an answer'))
-    })
+function parsed(source: Uint8Array): Promise<ParsedMail> {
+  return inTurn(() =>
+    answerOf<ParsedMail>(
+      new Worker(parser, {
+        eval: true,
+        execArgv: [],
+        workerData: { source, parser: import.meta.resolve('postal-mime') },
+        resourceLimits: { maxOldGenerationSizeMb: limits.heapMb },
+      }),
+      limits.ms,
+    ),
+  ).catch((error: unknown) => {
+    throw new UnreadableMail('The mail could not be read.', { cause: error })
   })
 }
 

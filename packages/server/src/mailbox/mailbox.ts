@@ -14,10 +14,10 @@ import { and, eq, inArray } from 'drizzle-orm'
 
 import type { RequestIdentity } from '../api/identity.js'
 import { IncomingFiles } from '../api/incoming-file.js'
+import { acceptInvoice } from '../api/read-or-refuse.js'
 import { incomingInvoices, invoiceMailboxes, mailboxFiles } from '../database/schema/index.js'
-import { mostUnpackedBytes } from '../purchase/embedded-invoice.js'
-import { invoiceTags, type TagBudget, UnreadableInvoice } from '../purchase/invoice-xml.js'
-import { acceptInvoice, type ReadFile } from '../purchase/receive-invoice.js'
+import { UnreadableInvoice } from '../purchase/invoice-xml.js'
+import { type ReadFile, type ReadingBudget, readingBudget } from '../purchase/read-received.js'
 import { keepReceivedInvoice } from '../purchase/received-invoices.js'
 import { todayInGermany } from '../today.js'
 import {
@@ -61,8 +61,11 @@ export const triesPerSlowMail = 3
 /** How many of the mails behind one are asked for before the server is taken for the one that fails. */
 const mostAskedInstead = 3
 
-/** How long the PDFs of one mail are searched for an invoice; the rest of them wait as plain ones. */
-const mailPdfMs = 30_000
+/** How long the files of one mail are read: fifty honest ones take a while on a small server. */
+const mailReadMs = 120_000
+
+/** How long the mails behind one are asked for before that is no answer. */
+const askedInsteadMs = 60_000
 
 /** How many files of one mail are named that were not kept; the others are counted. */
 const mostRefusalsNamed = 5
@@ -392,10 +395,7 @@ export class InvoiceMailboxes {
           })
     const found = read?.files ?? []
     // For all of its files together: packed, fifty of the largest fit into a small mail.
-    const budget: TagBudget = {
-      tags: invoiceTags,
-      pdfs: { left: mostUnpackedBytes, ms: mailPdfMs },
-    }
+    const budget = readingBudget(mailReadMs)
     const begun = performance.now()
 
     for (const file of found.slice(0, mostFilesPerMail)) {
@@ -414,7 +414,10 @@ export class InvoiceMailboxes {
       taken.splice(0, taken.length, ...taken.filter((each) => !unnamed.has(each)), {
         kind: 'refused',
         name: 'Weitere Dateien',
-        problem: `Aus derselben E-Mail wurden ${String(unnamed.size)} weitere Dateien nicht gespeichert. Sie liegen im Postfach.`,
+        problem:
+          unnamed.size === 1
+            ? 'Aus derselben E-Mail wurde eine weitere Datei nicht gespeichert. Sie liegt im Postfach.'
+            : `Aus derselben E-Mail wurden ${String(unnamed.size)} weitere Dateien nicht gespeichert. Sie liegen im Postfach.`,
       })
     }
 
@@ -545,7 +548,7 @@ export class InvoiceMailboxes {
     tenantId: TenantId,
     file: MailFile,
     sender: string,
-    budget: TagBudget,
+    budget: ReadingBudget,
   ): Promise<Taken> {
     const { name } = file
 
@@ -669,12 +672,45 @@ function stillThe(row: MailboxRow) {
   return and(eq(invoiceMailboxes.id, row.id), eq(invoiceMailboxes.revision, row.revision))
 }
 
-/** Whether the server hands over any of these mails, on a line of its own: the one before may be broken. */
-async function handsOverAny(
+/**
+ * Whether the server hands over any of these mails, on a line of its own: the
+ * one before may be broken. One that lets everybody wait does not: the
+ * businesses behind this one wait as well, and the line ends by itself.
+ */
+export async function handsOverAny(
   open: () => Promise<MailboxSession>,
   mails: readonly FoundMail[],
+  ms = askedInsteadMs,
+): Promise<boolean> {
+  const late = new AbortController()
+  const timer = setTimeout(() => {
+    late.abort()
+  }, ms)
+
+  try {
+    return await Promise.race([
+      askedForAny(open, mails, late.signal),
+      new Promise<boolean>((resolve) => {
+        late.signal.addEventListener('abort', () => {
+          resolve(false)
+        })
+      }),
+    ])
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+async function askedForAny(
+  open: () => Promise<MailboxSession>,
+  mails: readonly FoundMail[],
+  late: AbortSignal,
 ): Promise<boolean> {
   for (const mail of mails) {
+    if (late.aborted) {
+      return false
+    }
+
     let session: MailboxSession | null = null
 
     try {
