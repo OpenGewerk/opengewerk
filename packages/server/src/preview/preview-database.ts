@@ -80,6 +80,11 @@ export function previewPort(environment: NodeJS.ProcessEnv = process.env): numbe
   return port
 }
 
+/** The version the preview says it runs, from `PREVIEW_VERSION`, or none. */
+export function previewVersion(environment: NodeJS.ProcessEnv = process.env): string | null {
+  return environment['PREVIEW_VERSION']?.trim() || null
+}
+
 /**
  * Makes sure the database exists, then empties and migrates it the way the
  * tests do, and hands back a superuser pool on it.

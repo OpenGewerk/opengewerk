@@ -592,11 +592,29 @@ describe('what lessens something', () => {
        commit;`,
     )
 
+    const name = 'Erlöse als Kleinunternehmer nach § 19 Abs. 1 UStG'
     const { rows } = await table(await audit('2023-01-01', '2025-12-31'), 'accounts')
 
-    expect(rows.find((row) => row['account'] === '8195')).toMatchObject({
-      name: 'Erlöse als Kleinunternehmer nach § 19 Abs. 1 UStG',
-    })
+    expect(rows.find((row) => row['account'] === '8195')).toMatchObject({ name })
+
+    // Taken back when the account was gone, it is still the account of that day.
+    await admin.query(
+      `begin; set local app.user_id = 'moritz'; set local session_replication_role = replica;
+       with entry as (
+         insert into journal_entries (tenant_id, year, number, kind, booked_on, document_date, text, chart, created_by, reverses_id)
+           select '${north}', 2025, 92, 'reversal', '2025-02-03', '2024-06-03', 'Storno', 'skr03', 'moritz', id
+             from journal_entries where tenant_id = '${north}' and year = 2024 and number = 92 returning id)
+       insert into journal_lines (tenant_id, entry_id, position, account, side, amount_cents)
+         select '${north}', id, 1, '8195', 'debit', 100 from entry;
+       commit;`,
+    )
+
+    const id = await audit('2025-01-01', '2025-12-31')
+
+    expect(
+      (await table(id, 'accounts')).rows.find((row) => row['account'] === '8195'),
+    ).toMatchObject({ name, debit: 100, credit: 0 })
+    expect((await filesOf(id)).get('accounts.csv')).toContain(name)
   })
 
   it('names the invoice of a tax the business owes itself, booked in the month of the service', async () => {

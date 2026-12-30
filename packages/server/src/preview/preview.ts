@@ -16,6 +16,7 @@ import {
   previewIdentity,
   previewPort,
   PreviewRefused,
+  previewVersion,
   refuseProduction,
 } from './preview-database.js'
 import { openPreview } from './preview-server.js'
@@ -80,9 +81,9 @@ async function start(): Promise<void> {
   // The deadlines follow what was just planted, once at once and then every
   // minute like on an installation, so that the list "Fristen" has its open
   // quote and a change made in the preview shows there too (#283).
-  // The documentation of the procedures is compared with it (#346). The preview
-  // has no version and no backup, as at its route.
-  const job = { database, instance: () => procedureInstance(database, null, null) }
+  // The documentation of the procedures is compared with it (#346), with the
+  // version its route names and no backup, or the two would take turns.
+  const job = { database, instance: () => procedureInstance(database, previewVersion(), null) }
 
   await runDeadlineCycle(job)
   const deadlines = startDeadlineWorker(job)

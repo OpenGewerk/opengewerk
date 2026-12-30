@@ -145,11 +145,13 @@ const readers: Readonly<
     const booked = sql`e.booked_on between ${from} and ${until}`
     const rows = await read(
       tx,
-      sql`select l.account, e.chart, max(o.name) as own, ${day(sql`max(e.booked_on)`)} as "lastOn",
+      sql`select l.account, e.chart, max(o.name) as own, ${day(sql`max(coalesce(r.booked_on, e.booked_on))`)} as "lastOn",
                  coalesce(sum(l.amount_cents) filter (where l.side = 'debit' and ${booked}), 0) as debit,
                  coalesce(sum(l.amount_cents) filter (where l.side = 'credit' and ${booked}), 0) as credit
             from journal_entries e
             join journal_lines l on l.tenant_id = e.tenant_id and l.entry_id = e.id
+            -- A reversal takes the accounts of the day it takes back, also where they are gone.
+            left join journal_entries r on r.tenant_id = e.tenant_id and r.id = e.reverses_id
             left join own_accounts o
               on o.tenant_id = e.tenant_id and o.chart = e.chart and o.number = l.account
            where ${entryOf(period)}

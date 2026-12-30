@@ -452,8 +452,8 @@ export interface Role {
   /**
    * Whether somebody with this role works only with a second factor. ADR 0006
    * puts it on the role and not on a setting, and that is the point: a switch
-   * somebody can turn off is not a requirement. The owner, the bookkeeping
-   * and the tax adviser have it, as ADR 0006 names the finance roles (#325).
+   * somebody can turn off is not a requirement. The owner and the
+   * finance roles have it (#325), the auditor of the tax office among them (#345).
    */
   readonly secondFactor: boolean
   /**
