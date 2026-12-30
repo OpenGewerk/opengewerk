@@ -1164,17 +1164,21 @@ async function checkKind(
 
     // On the very page that is measured, and not on one opened before it: a
     // start that failed, or something that comes late, would leave a page
-    // without it, which is narrow enough (opengewerk#1491).
-    if (shows !== null && !(await appears(page, shows))) {
+    // without it, which is narrow enough (opengewerk#1491). At the narrowest
+    // width, where it is hardest to fit.
+    if (shows !== null) {
       await resize(page, widths[0])
-      await photographed(widths[0])
-      found(
-        widths[0],
-        'unreachable',
-        `bei ${String(widths[0])} px ist "${openerLabel(shows)}" nicht zu sehen${noted()}`,
-      )
 
-      return failures
+      if (!(await appears(page, shows))) {
+        await photographed(widths[0])
+        found(
+          widths[0],
+          'unreachable',
+          `bei ${String(widths[0])} px ist "${openerLabel(shows)}" nicht zu sehen${noted()}`,
+        )
+
+        return failures
+      }
     }
 
     const bare = await bareColumns(page)

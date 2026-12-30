@@ -55,27 +55,29 @@ records_for_backup() {
 # backup is encrypted, which the application knows from the record of the last
 # one. So a version from before the first backup is followed by another after
 # the restore, in the middle of the comparison (#1493). A backup by hand
-# first, then a start and a version of every business written after it: what
-# is counted from here on, the application leaves as it is.
+# first, then a start, and the newest version of every business says that it
+# is encrypted: what is counted from here on, the application leaves as it is.
+# Asked for the sentence and not for a version newer than the backup: had the
+# schedule made one before, the text would be right already and no other
+# version would come.
 before_snapshot() {
   compose stop app
   compose --profile backup run --rm backup backup.sh
   tenants=$(value 'select count(*) from tenants') && [ -n "$tenants" ] || exit 1
-  since=$(value 'select now()') && [ -n "$since" ] || exit 1
   compose start app
   until_app_answers
 
   for attempt in $(seq 1 60); do
-    written=$(value "select count(distinct tenant_id) from procedure_versions where created_at >= '$since'") &&
-      [ -n "$written" ] || exit 1
-    if [ "$written" = "$tenants" ]; then
+    settled=$(value "select count(*) from (select distinct on (tenant_id) content from procedure_versions order by tenant_id, number desc) newest where content like '%Die Sicherung ist verschlüsselt.%'") &&
+      [ -n "$settled" ] || exit 1
+    if [ "$settled" = "$tenants" ]; then
       echo 'Jeder Betrieb hat seine Verfahrensdokumentation, mit dem Stand der Sicherung.'
       return 0
     fi
     sleep 2
   done
 
-  fail 'Die Anwendung hat in zwei Minuten nicht für jeden Betrieb eine Verfahrensdokumentation abgelegt.'
+  fail 'Die Anwendung hat in zwei Minuten nicht für jeden Betrieb eine Verfahrensdokumentation abgelegt, in der die verschlüsselte Sicherung steht.'
 }
 
 # Two customers of one business, on the older state, which has no files yet.
