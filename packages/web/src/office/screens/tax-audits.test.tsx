@@ -233,6 +233,23 @@ describe('the tables of the auditor', () => {
     expect(await screen.findByText('1 bis 100 von 250')).toBeTruthy()
   })
 
+  it('go back from a page that failed to the one before it', async () => {
+    open(<AuditDataScreen />)
+    expect(await screen.findByText('4210')).toBeTruthy()
+    failing = true
+    await userEvent.click(screen.getByRole('button', { name: 'Weiter' }))
+    await waitFor(() => {
+      expect(screen.queryByRole('table')).toBeNull()
+    })
+    expect(screen.getByRole('button', { name: 'Weiter' }).getAttribute('aria-disabled')).toBe(
+      'true',
+    )
+    failing = false
+    await userEvent.click(screen.getByRole('button', { name: 'Zurück' }))
+    expect(await screen.findByText('1 bis 100 von 250')).toBeTruthy()
+    expect(screen.getByText('4210')).toBeTruthy()
+  })
+
   it('say that nothing is open', async () => {
     answers.set('/tax-audit-data', [])
     open(<AuditDataScreen />)

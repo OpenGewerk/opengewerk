@@ -97,6 +97,14 @@ describe('the documentation of the procedures', () => {
     expect(text).toContain('| Buchungsbelege und Rechnungen | 8 Jahre')
   })
 
+  it('names who reads the statements of the bank by the right it takes', () => {
+    const bank = describeProcedures(facts).split('### Bankkonto')[1]?.split('###')[0]
+
+    // The office may not: it neither reads nor keeps the books.
+    expect(bank).toContain('Wer buchen darf, siehe „Zugänge und Rechte“, lädt Kontoauszüge')
+    expect(bank).not.toContain('Das Büro')
+  })
+
   it('gives the extension of the returns its own day', () => {
     const extended = describeProcedures({
       ...facts,

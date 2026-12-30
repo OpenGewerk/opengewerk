@@ -219,7 +219,8 @@ function flows({ uses, chart, byItself }: ProcedureFacts): string[] {
       'Eine falsche Zahlung wird storniert. Zahlung und Storno bleiben beide stehen.',
     ]),
     ...part('bank', 'Bankkonto', [
-      'Das Büro lädt Kontoauszüge im Format CAMT bei der Bank herunter und liest sie ein. Die Datei bleibt im Original erhalten, und kein Umsatz kommt zweimal hinein.',
+      'Wer buchen darf, siehe „Zugänge und Rechte“, lädt Kontoauszüge im Format CAMT bei der Bank herunter und liest sie ein. Die Datei bleibt im Original erhalten.',
+      'Überschneiden sich zwei Auszüge, erkennt OpenGewerk einen Umsatz an der Nummer der Bank. Fehlt sie, zählen Tag, Betrag, Name und Verwendungszweck.',
       'OpenGewerk schlägt je Umsatz vor, wozu er gehört, und nennt den Grund. Gebucht wird erst, wenn eine Person zustimmt.',
     ]),
     ...part('cash', 'Kassenbuch', [
@@ -408,7 +409,7 @@ export function describeProcedures(facts: ProcedureFacts): string {
     '',
     '### Änderungsprotokoll',
     '',
-    'Die Datenbank schreibt jede Änderung an den Daten des Betriebs mit: welches Feld, der Wert davor und danach, wer, wann und von welchem Gerät. Passwörter und andere Zugangsdaten stehen nicht darin. Jeder Eintrag enthält die Prüfsumme des vorigen. Wird nachträglich einer verändert oder entfernt, zeigt das die Prüfung unter „Einstellungen“, „Änderungsprotokoll“.',
+    'Die Datenbank schreibt jede Änderung an den Daten des Betriebs mit: welches Feld, der Wert davor und danach, wer, wann und von welchem Gerät. Ein eingelesener Kontoauszug steht dort als ein Eintrag, seine Umsätze stehen unter „Bank“. Passwörter und andere Zugangsdaten stehen nicht darin. Jeder Eintrag enthält die Prüfsumme des vorigen. Wird nachträglich einer verändert oder entfernt, zeigt das die Prüfung unter „Einstellungen“, „Änderungsprotokoll“.',
     '',
     '### Nummernkreise',
     '',

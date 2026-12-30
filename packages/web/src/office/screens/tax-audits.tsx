@@ -434,82 +434,85 @@ function Tables({ audit }: { readonly audit: OpenAudit }) {
       {asked.isError ? (
         <Empty>{sentenceOf(asked.error)}</Empty>
       ) : (
-        <>
-          <TablePanel
-            caption={table.title}
-            cards={rows.map((row, index) => ({
-              key: String(index),
-              title: shown(row[table.columns[0]?.key ?? ''], table.columns[0] as AuditColumn),
-              sub: table.columns
-                .slice(1)
-                .filter((column) => shown(row[column.key], column) !== '')
-                .map((column) => `${column.label}: ${shown(row[column.key], column)}`)
-                .join(' · '),
-            }))}
-          >
-            <thead>
-              <tr>
+        <TablePanel
+          caption={table.title}
+          cards={rows.map((row, index) => ({
+            key: String(index),
+            title: shown(row[table.columns[0]?.key ?? ''], table.columns[0] as AuditColumn),
+            sub: table.columns
+              .slice(1)
+              .filter((column) => shown(row[column.key], column) !== '')
+              .map((column) => `${column.label}: ${shown(row[column.key], column)}`)
+              .join(' · '),
+          }))}
+        >
+          <thead>
+            <tr>
+              {table.columns.map((column) => (
+                <Column key={column.key} numeric={column.kind === 'amount'}>
+                  <button
+                    type="button"
+                    className="inline-flex items-center gap-1"
+                    aria-label={`Nach ${column.label} sortieren`}
+                    onClick={() => {
+                      sortBy(column.key)
+                    }}
+                  >
+                    {column.label}
+                    {sort !== column.key ? null : down ? (
+                      <ArrowDown size={12} aria-label="absteigend" />
+                    ) : (
+                      <ArrowUp size={12} aria-label="aufsteigend" />
+                    )}
+                  </button>
+                </Column>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((row, index) => (
+              <tr key={index}>
                 {table.columns.map((column) => (
-                  <Column key={column.key} numeric={column.kind === 'amount'}>
-                    <button
-                      type="button"
-                      className="inline-flex items-center gap-1"
-                      aria-label={`Nach ${column.label} sortieren`}
-                      onClick={() => {
-                        sortBy(column.key)
-                      }}
-                    >
-                      {column.label}
-                      {sort !== column.key ? null : down ? (
-                        <ArrowDown size={12} aria-label="absteigend" />
-                      ) : (
-                        <ArrowUp size={12} aria-label="aufsteigend" />
-                      )}
-                    </button>
-                  </Column>
+                  <Cell key={column.key} numeric={column.kind === 'amount'}>
+                    {shown(row[column.key], column)}
+                  </Cell>
                 ))}
               </tr>
-            </thead>
-            <tbody>
-              {rows.map((row, index) => (
-                <tr key={index}>
-                  {table.columns.map((column) => (
-                    <Cell key={column.key} numeric={column.kind === 'amount'}>
-                      {shown(row[column.key], column)}
-                    </Cell>
-                  ))}
-                </tr>
-              ))}
-            </tbody>
-          </TablePanel>
-          <div className="flex flex-wrap items-center gap-2.5 text-[13px] text-ink-muted">
-            <Button
-              size="small"
-              disabled={page === 0}
-              onClick={() => {
-                setPage(page - 1)
-              }}
-            >
-              Zurück
-            </Button>
-            <span aria-live="polite">
-              {asked.isPending
+            ))}
+          </tbody>
+        </TablePanel>
+      )}
+      {/* The page before stays within reach of one that failed. */}
+      {asked.isError && page === 0 ? null : (
+        <div className="flex flex-wrap items-center gap-2.5 text-[13px] text-ink-muted">
+          <Button
+            size="small"
+            disabled={page === 0}
+            onClick={() => {
+              setPage(page - 1)
+            }}
+          >
+            Zurück
+          </Button>
+          <span aria-live="polite">
+            {asked.isError
+              ? null
+              : asked.isPending
                 ? 'Wird geladen.'
                 : total === 0
                   ? 'Keine Zeile'
                   : `${String(page * auditPageSize + 1)} bis ${String(Math.min(total, (page + 1) * auditPageSize))} von ${String(total)}`}
-            </span>
-            <Button
-              size="small"
-              disabled={(page + 1) * auditPageSize >= total}
-              onClick={() => {
-                setPage(page + 1)
-              }}
-            >
-              Weiter
-            </Button>
-          </div>
-        </>
+          </span>
+          <Button
+            size="small"
+            disabled={(page + 1) * auditPageSize >= total}
+            onClick={() => {
+              setPage(page + 1)
+            }}
+          >
+            Weiter
+          </Button>
+        </div>
       )}
     </>
   )

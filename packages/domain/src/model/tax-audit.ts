@@ -186,7 +186,7 @@ export const auditTables: readonly AuditTable[] = [
     key: 'allocations',
     title: 'Zuordnung der Zahlungen',
     about:
-      'Wohin eine Zahlung ging: auf eine Rechnung, zurück an den Kunden oder als Guthaben weiter. Was eine Rechnungskorrektur von einer Rechnung wieder löst, trägt ein Minus. Kunde und Tage stehen dabei, weil Zahlung oder Rechnung von vor dem Zeitraum sein können.',
+      'Wohin eine Zahlung ging: auf eine Rechnung, zurück an den Kunden oder als Guthaben weiter. Was eine Rechnungskorrektur von einer Rechnung wieder löst, trägt ein Minus. Ist die Zahlung storniert, gilt ihre Zuordnung nicht mehr. Kunde und Tage stehen dabei, weil Zahlung oder Rechnung von vor dem Zeitraum sein können.',
     primaryKey: ['id'],
     columns: [
       text('id', 'Zuordnung Nr.'),
@@ -199,6 +199,7 @@ export const auditTables: readonly AuditTable[] = [
       date('documentDate', 'Rechnungsdatum'),
       amount('amount', 'Betrag'),
       amount('discount', 'Skonto'),
+      date('reversedOn', 'Zahlung storniert am'),
     ],
     references: [],
   },

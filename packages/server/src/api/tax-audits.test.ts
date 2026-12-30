@@ -74,11 +74,20 @@ async function call(
 const audit = async (from: string, until: string, openUntil = today, who = owner) =>
   String((await call('post', '/tax-audits', 201, who, { from, until, openUntil }))['id'])
 
-const table = async (id: string, key: string, query = '', who = auditor) =>
-  (await call('get', `/tax-audit-data/${id}/${key}${query}`, 200, who)) as unknown as {
+async function table(id: string, key: string, query = '', who = auditor) {
+  const page = (await call('get', `/tax-audit-data/${id}/${key}${query}`, 200, who)) as unknown as {
     rows: Body[]
     total: number
   }
+  const columns = auditTables.find((each) => each.key === key)?.columns ?? []
+
+  // Whatever is asked: a row has the columns of its table and nothing else.
+  for (const row of page.rows) {
+    expect([key, Object.keys(row).sort()]).toEqual([key, columns.map((each) => each.key).sort()])
+  }
+
+  return page
+}
 
 /** The entries of an archive by their name, stored or deflated. */
 async function filesOf(id: string, who = owner): Promise<Map<string, string>> {
@@ -299,15 +308,8 @@ describe('the auditor', () => {
   it('reads every table there is', async () => {
     const id = await audit('2024-01-01', today)
 
-    for (const { key, columns } of auditTables) {
-      const { rows } = await table(id, key)
-
-      for (const row of rows) {
-        expect([key, Object.keys(row).sort()]).toEqual([
-          key,
-          columns.map((column) => column.key).sort(),
-        ])
-      }
+    for (const { key } of auditTables) {
+      await table(id, key)
     }
 
     await call('get', `/tax-audit-data/${id}/memberships`, 404, auditor)
@@ -496,8 +498,22 @@ describe('what lessens something', () => {
         customerName: 'Familie "Berg"; Süd',
         document: invoice,
         documentDate: today,
+        reversedOn: null,
       },
     ])
+    // A payment that was cancelled later is in no table of these days, and
+    // what it was for holds no more.
+    await admin.query(
+      `begin; set local session_replication_role = replica;
+       update payments set reversed_on = '2023-04-20', reversed_at = now() where id = '${payment}'; commit;`,
+    )
+    expect((await table(allocated, 'allocations')).rows).toMatchObject([
+      { payment, reversedOn: '2023-04-20' },
+    ])
+    await admin.query(
+      `begin; set local session_replication_role = replica;
+       update payments set reversed_on = null, reversed_at = null where id = '${payment}'; commit;`,
+    )
   })
 
   it('names the invoice of a tax the business owes itself, booked in the month of the service', async () => {
