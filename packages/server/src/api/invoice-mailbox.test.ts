@@ -68,6 +68,8 @@ let opened: MailboxConnection[]
 let read: number[]
 let fetched: number[]
 let withheld: number | null
+/** What goes wrong the next time a mailbox is closed, once. */
+let closing: Error | null
 /** Runs once while the server is being opened. */
 let meanwhile: (() => Promise<unknown>) | null
 let scan: (bytes: Uint8Array) => ScanResult | Promise<ScanResult>
@@ -111,7 +113,13 @@ const open: OpenMailbox = async (connection) => {
 
       return Promise.resolve()
     },
-    close: () => Promise.resolve(),
+    close: () => {
+      const error = closing
+
+      closing = null
+
+      return error === null ? Promise.resolve() : Promise.reject(error)
+    },
   }
 }
 
@@ -240,6 +248,7 @@ beforeEach(async () => {
   read = []
   fetched = []
   withheld = null
+  closing = null
   meanwhile = null
   scan = () => ({ state: 'clean' })
 })
@@ -392,6 +401,29 @@ describe('a pass over the mailbox', () => {
     expect(await pass()).toEqual({ state: 'read', invoices: 0, files: 0 })
     expect(await received()).toHaveLength(1)
     expect((await view()).lookedAt).not.toBeNull()
+  })
+
+  it('is made by itself for every business, and one that fails holds up no other', async () => {
+    const elsewhere = as(south, 'owner')
+    const lookedAt = async (who: string) =>
+      (
+        (await http().get('/settings/invoice-mailbox').set('x-test-identity', who).expect(200))
+          .body as { lookedAt: string | null }
+      ).lookedAt
+    const told = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+
+    await save().expect(204)
+    await save(settings, elsewhere).expect(204)
+    mails.push({ uid: 10, source: mailWith([xml()]) })
+    closing = new Error('Die Verbindung ist weg.')
+    await app.get(InvoiceMailboxes).passOverAll()
+    expect(told).toHaveBeenCalledTimes(1)
+    expect(await count('select distinct tenant_id from received_invoices')).toBe(2)
+    mails.push({ uid: 11, source: mailWith([paper()]) })
+    await app.get(InvoiceMailboxes).passOverAll()
+    expect(await count('select distinct tenant_id from mailbox_files')).toBe(2)
+    expect([await lookedAt(owner), await lookedAt(elsewhere)]).not.toContain(null)
+    told.mockRestore()
   })
 
   it('lets a PDF wait with who sent it, and leaves a mail without an invoice unread', async () => {
@@ -788,6 +820,41 @@ describe('a file that waits', () => {
     // The same file once more, from another mail: it is entered already.
     mails.push({ uid: 11, source: mailWith([paper()]) })
     expect(await pass()).toEqual({ state: 'read', invoices: 0, files: 0 })
+  })
+
+  it('is seen by whoever sees the invoices, and the mailbox by whoever has a right for it', async () => {
+    await save().expect(204)
+    mails = [{ uid: 10, source: mailWith([paper()]) }]
+    await pass()
+
+    const [file] = (await waiting()).files
+    const get = (path: string, who: string) => http().get(path).set('x-test-identity', who)
+    const adviser = as(north, 'tax_adviser')
+    const auditor = as(north, 'tax_auditor')
+    const itself = `/mailbox-files/${file?.id ?? ''}/file`
+
+    for (const who of [adviser, office]) {
+      await get('/mailbox-files', who).expect(200)
+      await get(itself, who).expect(200)
+      await get('/settings/invoice-mailbox', who).expect(403)
+    }
+
+    for (const who of [technician, auditor]) {
+      await get('/mailbox-files', who).expect(403)
+      await get(itself, who).expect(403)
+    }
+
+    await get(itself, as(south, 'office')).expect(404)
+
+    // The adviser reads and takes nothing in.
+    const does = (method: 'post' | 'delete', path: string, who: string) =>
+      http()[method](path).set('x-test-identity', who)
+
+    await does('post', '/settings/invoice-mailbox/pass', adviser).expect(403)
+    await does('delete', `/mailbox-files/${file?.id ?? ''}`, adviser).expect(403)
+    await does('delete', '/settings/invoice-mailbox', office).expect(403)
+    expect((await waiting()).files).toHaveLength(1)
+    expect((await view()).mailbox).not.toBeNull()
   })
 
   it('goes for good once it is put away, and only from whoever takes invoices in', async () => {
