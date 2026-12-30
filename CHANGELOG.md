@@ -58,6 +58,10 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 - Neun Tests laufen auch nach dem Jahreswechsel (#1487). Sechs erwarteten Belegnummern aus 2026, drei zum Ende der
   Übergangsfrist bei der E-Rechnung stellten die Uhr zurück, die Datenbank aber nicht. Warum: Ab dem 1. Januar 2027 wäre
   jede Prüfung rot gewesen, ohne dass sich am Programm etwas geändert hat.
+- **Prüfung der Sicherung in der CI:** Sie verglich den Bestand nach dem Zurückspielen, während die Anwendung im
+  Hintergrund die Verfahrensdokumentation ablegte, und wurde je nach Zeitpunkt rot. Jetzt wartet sie vor der
+  Momentaufnahme, bis jeder Betrieb seine Fassung hat. Die Prüfung des Updates lässt diese Einträge ebenfalls zu. Warum:
+  Eine Prüfung, die ohne Grund rot wird, verdeckt einen echten Fehler an der Sicherung (#1493).
 
 ## [0.12.0] - 2026-12-30
 
