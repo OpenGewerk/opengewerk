@@ -4,7 +4,7 @@ import { join } from 'node:path'
 
 import type { INestApplication } from '@nestjs/common'
 import { Test } from '@nestjs/testing'
-import { addDays, type TenantId } from '@opengewerk/domain'
+import { addDays, type TenantId, vatFormOf } from '@opengewerk/domain'
 import { Database, FileStore, newId, type Renderer } from '@opengewerk/platform-server'
 import { sql } from 'drizzle-orm'
 import type { Pool } from 'pg'
@@ -1777,8 +1777,11 @@ describe('cash noted at a job', () => {
 
       expect(claims).toEqual(cash ? [{ booked: true }] : [])
 
-      if (way === 'cash') {
-        const months = [...new Set([twoDaysAgo, yesterday, today].map((day) => day.slice(0, 7)))]
+      const months = [...new Set([twoDaysAgo, yesterday, today].map((day) => day.slice(0, 7)))]
+
+      // The form of a new year is out only in its first days, and without one
+      // there are no figures. The journal above says the same of every year.
+      if (way === 'cash' && months.every((month) => vatFormOf(Number(month.slice(0, 4))))) {
         // Nothing due of what came and went, neither a tax nor what it is on.
         const due = await Promise.all(
           months.map(async (month) => {
