@@ -31,9 +31,9 @@ updates:
       - dependency-name: postgres
         update-types: ['version-update:semver-major']
 
-  # The actions in the workflows. Those from outside GitHub are pinned to a
-  # commit in release.yml (#155); a pin that nobody moves keeps its version
-  # forever, and Dependabot moves the commit and the comment with the version.
+  # The actions in the workflows, all of them pinned to a commit (#155, #1467).
+  # A pin that nobody moves keeps its version forever, and Dependabot moves the
+  # commit and the comment with the version.
   - package-ecosystem: github-actions
     directory: /
     schedule:

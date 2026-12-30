@@ -268,13 +268,17 @@ jobs:
           PINNED = re.compile(r"[\w./-]+@[0-9a-f]{40}")
           IMAGE = re.compile(r"docker://\S+@sha256:[0-9a-f]{64}")
           VERSION = r"[\"']?[ \t]+#[ \t]*(v?\d[\w.-]*|main)[ \t]*$"
+          # Not on a line that is a comment itself: a call that is switched off
+          # does not speak for one that runs.
+          CALLED = r"^(?![ \t]*#).*"
 
 
           def calls_in(node):
-              """Every action and every workflow a file calls, at any depth."""
+              """Every action, workflow and image a file calls, at any depth."""
               if isinstance(node, dict):
                   for key, value in node.items():
-                      if key == "uses":
+                      # An action of our own may run in an image from elsewhere.
+                      if key == "uses" or (key == "image" and str(value).startswith("docker://")):
                           yield str(value)
                       else:
                           yield from calls_in(value)
@@ -287,6 +291,9 @@ jobs:
               ["git", "ls-files", "-z", ".github", "*action.yml", "*action.yaml"],
               capture_output=True, check=True,
           ).stdout
+          tracked = subprocess.run(
+              ["git", "ls-files", "-z"], capture_output=True, check=True,
+          ).stdout.decode("utf-8").split("\0")
           problems = []
           calls = 0
 
@@ -300,11 +307,15 @@ jobs:
               calls += len(found)
               for call in sorted(set(found)):
                   # Of this repository, so of the same commit as the workflow.
+                  # What is not tracked here comes from somewhere else.
                   if call.startswith("./"):
+                      own = call[2:].rstrip("/")
+                      if not any(f == own or f.startswith(f"{own}/") for f in tracked):
+                          problems.append(f"{path}: {call} (liegt nicht in diesem Repository)")
                       continue
                   if not (PINNED.fullmatch(call) or IMAGE.fullmatch(call)):
                       problems.append(f"{path}: {call}")
-                  elif len(re.findall(re.escape(call) + VERSION, text, re.MULTILINE)) < found.count(call):
+                  elif len(re.findall(CALLED + re.escape(call) + VERSION, text, re.MULTILINE)) < found.count(call):
                       problems.append(f"{path}: {call} (ohne Fassung als Kommentar)")
 
           # Without a single call the search looked in the wrong place.

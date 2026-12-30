@@ -55,6 +55,14 @@ cosign verify-blob-attestation opengewerk-<fassung>.tar.gz \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
 
+Den Commit selbst nennt der Befehl nicht, er steht im Nachweis:
+
+```bash
+jq -r '.dsseEnvelope.payload | @base64d | fromjson
+  | .predicate.buildDefinition.resolvedDependencies[0].digest.gitCommit' \
+  opengewerk-<fassung>.tar.gz.intoto.jsonl
+```
+
 Zum Installieren braucht ihn niemand, dafür genügt die Signatur. Er ist für alle
 gedacht, die den Weg vom Quelltext zum Paket selbst nachvollziehen wollen.
 
