@@ -349,7 +349,7 @@ Ausbau in dieser Reihenfolge: **Belege → Journal → EÜR/USt-VA → Bank → 
 - Buchung von Hand im Journal für alles ohne Beleg in OpenGewerk: Löhne, Versicherungen, die Umsatzsteuer an das Finanzamt, bis zur Anlagenbuchhaltung die Abschreibungen. Nicht auf Konten mit Umsatzsteuer, Kasse, Forderungen und Verbindlichkeiten, die aus Rechnungen, Eingangsrechnungen und Kassenbuch kommen
 - Jahresabschluss-Unterstützung (Abgrenzungen, Rückstellungen, Saldovortrag)
 - Datenzugriff für Betriebsprüfung ⚖: Z1/Z2/Z3, GDPdU/IDEA-Export
-  - Eine Prüfung nennt ihren Zeitraum und den Tag, bis zu dem der Prüfer Zugang hat. Eine Liste von Tabellen gilt für beide Wege: Journal, Konten, Ausgangs- und Eingangsrechnungen, Zahlungen und ihre Zuordnung, Kassenbuch, offene Posten, Kunden, Lieferanten
+  - Eine Prüfung nennt ihren Zeitraum und den Tag, bis zu dem der Prüfer Zugang hat. Eine Liste von Tabellen gilt für beide Wege: Journal, Konten, Ausgangsrechnungen mit Mahnungen, Eingangsrechnungen, Zahlungen und ihre Zuordnung, Kassenbuch, offene Posten, Kunden, Lieferanten
   - Z1: die Rolle Betriebsprüfung liest die Tabellen einer offenen Prüfung, mit Suche und Sortierung, und sonst nichts. Zweiter Faktor Pflicht, jede Abfrage im Zugriffsprotokoll
   - Z2: der Betrieb wertet selbst aus, mit seinen Listen und Exporten
   - Z3: dieselben Tabellen als CSV mit `index.xml` und ihrem Dokumenttyp nach dem Beschreibungsstandard für die Datenüberlassung. Eine einheitliche Schnittstelle nach § 147b AO gilt noch nicht; die Verordnung ist ein Entwurf

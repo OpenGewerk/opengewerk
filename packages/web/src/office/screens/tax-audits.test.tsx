@@ -298,6 +298,10 @@ describe('the tables of the auditor', () => {
     await userEvent.type(screen.getByLabelText('Suchen nach'), ' ')
     await userEvent.click(screen.getByRole('button', { name: 'Suchen' }))
     expect(await screen.findByText('1 bis 100 von 250')).toBeTruthy()
+    expect(asked().slice(2)).toEqual([
+      '/tax-audit-data/a-1/journal?page=0&find=Miete',
+      '/tax-audit-data/a-1/journal?page=0&find=Miete',
+    ])
   })
 
   it('go back from a page that failed to the one before it', async () => {

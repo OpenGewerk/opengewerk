@@ -7,7 +7,9 @@ import type { INestApplication } from '@nestjs/common'
 import { Test } from '@nestjs/testing'
 import {
   addDays,
+  auditCsv,
   auditDtdFile,
+  type AuditRow,
   auditTables,
   berlinClock,
   type RoleKey,
@@ -657,6 +659,29 @@ describe('the files handed over', () => {
     expect(await call('get', '/tax-audits', 200, owner)).toMatchObject([
       { id, exportedAt: expect.any(String) },
     ])
+  })
+
+  it('hold every row the screen shows, of every table', async () => {
+    const id = await audit('2023-01-01', '2023-12-31')
+    const files = await filesOf(id)
+    const filled: string[] = []
+
+    for (const each of auditTables) {
+      const { rows } = await table(id, each.key)
+
+      expect([each.key, files.get(`${each.key}.csv`)]).toEqual([
+        each.key,
+        auditCsv(each, rows as unknown as AuditRow[]),
+      ])
+
+      if (rows.length > 0) {
+        filled.push(each.key)
+      }
+    }
+
+    // None is compared empty.
+    expect(filled).toEqual(auditTables.map((each) => each.key))
+    expect(files.get('allocations.csv')).toContain(';-238,00;')
   })
 
   it('bring the document type of the standard as it is, and the description keeps to it', async () => {
