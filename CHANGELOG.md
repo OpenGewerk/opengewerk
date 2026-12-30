@@ -33,6 +33,15 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   einem Auszug, der schon vor dem Update eingelesen war, zählt der Tag des Einlesens. Im Änderungsprotokoll steht ein
   neuer Auszug als ein Eintrag und nicht mehr mit jedem Wert seiner Umsätze: Die stehen unter „Bank“, und Löschen hielt
   sonst bei tausenden Umsätzen minutenlang alle anderen auf. Migration 0213.
+- Kontoauszüge löschen, sobald sie nicht mehr aufzubewahren sind (#1331). Acht Jahre nach dem Ende des Jahres, in dem
+  die Bank sie erstellt hat, stehen sie unter „Einstellungen“, „Datenschutz“ zum Löschen, auf Wunsch gehen sie von
+  selbst. Warum: Auf einem Kontoauszug stehen Namen, Kontonummern, Löhne und Privates, und einen Weg, das wieder
+  loszuwerden, gab es nicht. Mit dem Auszug gehen seine Datei und seine Umsätze, im Änderungsprotokoll wird er
+  geschwärzt, und die Buchungen im Journal bleiben. Löschkonzept und Verzeichnis der Verarbeitungstätigkeiten nennen
+  Kontoauszüge jetzt. Bei einem Auszug, der schon vor dem Update eingelesen war, zählt der Tag des Einlesens, bei einer
+  späteren Buchung darin deren Tag. Im Änderungsprotokoll steht ein neuer Auszug als ein Eintrag und nicht mehr mit
+  jedem Wert seiner Umsätze: Die stehen unter „Bank“, und Löschen hielt sonst bei tausenden Umsätzen minutenlang alle
+  anderen auf. Migration 0213.
 
 ### Behoben
 
@@ -48,6 +57,12 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 - Kästchen sind überall kupfern, auch bei Abwesenheiten, Feiertagen, Wartungsverträgen und auf der Plantafel (#1482).
   Warum: Jedes Kästchen brauchte dafür eine eigene Klasse, und an elf Bildschirmen fehlte sie; dort zeigte der Browser
   sein Blau. Jetzt gilt die Farbe im gemeinsamen Stylesheet für alle.
+- Das Änderungsprotokoll nennt einen Artikel aus einem DATANORM-Import beim Namen, wenn ihn später jemand ändert
+  (#1485). Warum: Ein Import steht dort als ein Eintrag, und bei der Änderung von Hand hieß es deshalb nur „Artikel ohne
+  Bezeichnung“. Fehlt der Name im Protokoll, kommt er jetzt aus dem Datensatz, ebenso bei Bankumsätzen.
+- Unter „Einstellungen“, „Datenschutz“ lassen sich mehr als 200 fällige Einträge auf einmal löschen (#1331). Warum: Der
+  Server nimmt höchstens 200 je Anfrage und lehnte sonst die ganze Auswahl ab. Jetzt gehen sie in mehreren Anfragen
+  hinaus.
 
 ## [0.12.0] - 2026-12-30
 

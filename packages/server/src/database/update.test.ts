@@ -4517,16 +4517,57 @@ describe('the bank statements from before 0213', () => {
       [tenant.id, sha256],
     )
 
+    // Around the turn of the year: a booking of the next one counts, more than a month ahead does not.
+    for (const [name, sha, days] of [
+      ['mit-folgetag.xml', 'da', ['2026-12-30', '2027-01-02']],
+      ['einen-monat.xml', 'db', ['2027-01-31']],
+      ['zu-weit.xml', 'dc', ['2027-02-01', '2072-01-02']],
+    ] as const) {
+      const statement = newId<'bank-statement'>()
+
+      await admin.query(
+        `begin;
+         insert into files (tenant_id, sha256, size_bytes, media_type)
+           values ('${tenant.id}', '${sha.repeat(32)}', 3, 'application/xml');
+         insert into bank_accounts (tenant_id, iban, name)
+           values ('${tenant.id}', 'DE02120300000000202051', 'Girokonto') on conflict do nothing;
+         insert into bank_statements (id, tenant_id, file_sha256, file_name, created_at)
+           values ('${statement}', '${tenant.id}', '${sha.repeat(32)}', '${name}', '2026-12-31 18:00:00+01');
+         ${days
+           .map(
+             (
+               day,
+             ) => `insert into bank_transactions (tenant_id, account_id, statement_id, key, booked_on, amount_cents, purpose)
+               select '${tenant.id}', id, '${statement}', '${name} ${day}', '${day}', 100, '' from bank_accounts;`,
+           )
+           .join('\n')}
+         commit;`,
+      )
+    }
+
     const before = await chain()
 
     await runMigrations(ownerDatabaseUrl(), migrationsFolder)
 
-    const { rows } = await admin.query<{ made_on: string; forced: boolean }>(
-      `select s.made_on::text as made_on, c.relforcerowsecurity as forced
-         from bank_statements s, pg_class c where c.oid = 'public.bank_statements'::regclass`,
+    const { rows } = await admin.query<{ file_name: string; made_on: string }>(
+      'select file_name, made_on::text as made_on from bank_statements order by file_name',
     )
 
-    expect(rows).toEqual([{ made_on: '2027-01-01', forced: true }])
+    expect(rows).toEqual([
+      { file_name: 'auszug.xml', made_on: '2027-01-01' },
+      { file_name: 'einen-monat.xml', made_on: '2027-01-31' },
+      { file_name: 'mit-folgetag.xml', made_on: '2027-01-02' },
+      { file_name: 'zu-weit.xml', made_on: '2026-12-31' },
+    ])
+    expect(
+      (
+        await admin.query(
+          `select 1 from pg_class where relname in ('bank_statements', 'bank_transactions') and relforcerowsecurity
+           union all
+           select 1 from pg_trigger where tgrelid = 'public.bank_statements'::regclass and tgname = 'audit_changes' and tgenabled = 'O'`,
+        )
+      ).rowCount,
+    ).toBe(3)
     expect(await chain()).toEqual(before)
 
     // 0.12.0 runs on until the update has ended, and reads one in without the day. Of these two

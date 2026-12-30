@@ -1,7 +1,7 @@
 import { type IsoDate, plainInMarkdown, type RuleRecord } from '@opengewerk/platform-domain'
 
 import { shippedRules } from '../rules/shipped.js'
-import { type ErasureKind, erasureKinds, erasureKindWords } from './erasure.js'
+import { type ErasureKind, erasureKinds, erasureKindWords, statementDayWords } from './erasure.js'
 import { retentionKinds, retentionKindWords } from './retention.js'
 
 /**
@@ -81,8 +81,8 @@ export function erasureWhen(kind: ErasureKind, settings: DeletionSettings): stri
     case 'bank_statement':
       // As at a year of the staff: the engine does not know what the tax office may still assess.
       return settings.automatic.includes('bank_statement')
-        ? 'ein Kontoauszug mit seiner Datei und seinen Umsätzen acht Jahre nach dem Ende des Jahres, in dem ihn die Bank erstellt hat; die Buchungen im Journal bleiben. Ob das Finanzamt eine Steuer noch festsetzen kann, für die er wichtig ist (§ 147 Abs. 3 Satz 5 AO), weiß der Lauf nicht; er löscht ihn trotzdem'
-        : 'ein Kontoauszug mit seiner Datei und seinen Umsätzen acht Jahre nach dem Ende des Jahres, in dem ihn die Bank erstellt hat; die Buchungen im Journal bleiben. Kann das Finanzamt eine Steuer noch festsetzen, für die er wichtig ist, bleibt er (§ 147 Abs. 3 Satz 5 AO); das prüft der Betrieb, bevor er das Löschen bestätigt'
+        ? `ein Kontoauszug mit seiner Datei und seinen Umsätzen acht Jahre nach dem Ende des Jahres, in dem ihn die Bank erstellt hat (${statementDayWords}); die Buchungen im Journal bleiben, im Änderungsprotokoll auch die Beträge der Zuordnungen. Ob das Finanzamt eine Steuer noch festsetzen kann, für die er wichtig ist (§ 147 Abs. 3 Satz 5 AO), weiß der Lauf nicht; er löscht ihn trotzdem`
+        : `ein Kontoauszug mit seiner Datei und seinen Umsätzen acht Jahre nach dem Ende des Jahres, in dem ihn die Bank erstellt hat (${statementDayWords}); die Buchungen im Journal bleiben, im Änderungsprotokoll auch die Beträge der Zuordnungen. Kann das Finanzamt eine Steuer noch festsetzen, für die er wichtig ist, bleibt er (§ 147 Abs. 3 Satz 5 AO); das prüft der Betrieb, bevor er das Löschen bestätigt`
   }
 }
 
