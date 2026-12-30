@@ -263,6 +263,61 @@ describe('the documentation of the procedures', () => {
     expect(rows).toEqual([{ user_id: null, reason: 'procedures.compared' }])
   })
 
+  it('names a report and a delivery note that were signed on site and have no number yet', async () => {
+    const ways = async () => {
+      await compare()
+
+      const text = await textOf((await read()).versions[0]?.id ?? '')
+
+      return ['Regieberichte', 'Lieferscheine'].filter((way) => text.includes(`<h3>${way}</h3>`))
+    }
+    const papers = async (status: string, ...kinds: string[]) => {
+      await admin.query(
+        `begin; set local app.user_id = 'moritz'; set local session_replication_role = replica;
+         delete from documents;
+         insert into documents (tenant_id, customer_id, kind, status, document_date, created_by)
+           select '${north}', gen_random_uuid(), kind::document_kind, '${status}', '${today}', 'moritz'
+             from unnest('{${kinds.join(',')}}'::text[]) as kind;
+         commit;`,
+      )
+    }
+
+    await papers('draft', 'time_and_material_report', 'delivery_note')
+    expect(await ways()).toEqual([])
+    await papers('signed', 'time_and_material_report')
+    expect(await ways()).toEqual(['Regieberichte'])
+    await papers('signed', 'delivery_note')
+    expect(await ways()).toEqual(['Lieferscheine'])
+    await papers('draft')
+  })
+
+  it('takes settings that are saved together from one moment', async () => {
+    const set = (months: number, extension: number) =>
+      admin.query(
+        `begin; set local app.user_id = 'moritz'; set local session_replication_role = replica;
+         delete from tenant_parameters;
+         insert into tenant_parameters (tenant_id, key, value, unit, valid_from) values
+           ('${north}', 'vat_return.months', ${String(months)}, 'months', '2026-01-01'),
+           ('${north}', 'vat_return.extension', ${String(extension)}, 'flag', '2026-01-01');
+         commit;`,
+      )
+
+    await set(3, 1)
+
+    const reading = holdQuery((_, values) => values.includes('vat_return.extension'))
+    const comparing = compare()
+
+    await reading.reached
+    await set(1, 0)
+    reading.release()
+    await comparing
+
+    const text = await textOf((await read()).versions[0]?.id ?? '')
+
+    expect(text).toContain('Jeden Monat')
+    expect(text).not.toContain('Dauerfristverlängerung')
+  })
+
   it('writes one version where two compare at once', async () => {
     const insert = holdQuery((text) => text.startsWith('insert into "procedure_versions"'))
     const first = compare()

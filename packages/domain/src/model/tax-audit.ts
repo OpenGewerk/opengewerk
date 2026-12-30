@@ -169,7 +169,8 @@ export const auditTables: readonly AuditTable[] = [
   {
     key: 'payments',
     title: 'Zahlungen von Kunden',
-    about: 'Jede Zahlung, auch stornierte. Welche Rechnung sie begleicht, steht in der Zuordnung.',
+    about:
+      'Jede Zahlung, die im Zeitraum einging, gebucht oder storniert wurde. Welche Rechnung sie begleicht, steht in der Zuordnung.',
     primaryKey: ['id'],
     columns: [
       text('id', 'Zahlung Nr.'),
@@ -186,7 +187,7 @@ export const auditTables: readonly AuditTable[] = [
     key: 'allocations',
     title: 'Zuordnung der Zahlungen',
     about:
-      'Wohin eine Zahlung ging: auf eine Rechnung, zurück an den Kunden oder als Guthaben weiter. Was eine Rechnungskorrektur von einer Rechnung wieder löst, trägt ein Minus. Ist die Zahlung storniert, gilt ihre Zuordnung nicht mehr. Kunde und Tage stehen dabei, weil Zahlung oder Rechnung von vor dem Zeitraum sein können.',
+      'Wohin eine Zahlung ging: auf eine Rechnung, zurück an den Kunden oder als Guthaben weiter. Was eine Rechnungskorrektur von einer Rechnung wieder löst, trägt ein Minus. Mit dem Storno einer Zahlung ist auch ihre Zuordnung aufgehoben. Eine Rückzahlung an den Kunden, die dabei stehen blieb, gilt weiter und trägt keinen Tag. Kunde und Tage stehen dabei, weil Zahlung oder Rechnung von vor dem Zeitraum sein können.',
     primaryKey: ['id'],
     columns: [
       text('id', 'Zuordnung Nr.'),
@@ -199,7 +200,7 @@ export const auditTables: readonly AuditTable[] = [
       date('documentDate', 'Rechnungsdatum'),
       amount('amount', 'Betrag'),
       amount('discount', 'Skonto'),
-      date('reversedOn', 'Zahlung storniert am'),
+      date('reversedOn', 'Aufgehoben am'),
     ],
     references: [],
   },
@@ -207,7 +208,7 @@ export const auditTables: readonly AuditTable[] = [
     key: 'incoming_payments',
     title: 'Zahlungen an Lieferanten',
     about:
-      'Jede Zahlung auf eine Eingangsrechnung, auch stornierte. Geld, das auf eine Gutschrift hereinkam, trägt ein Minus. Nummer und Datum der Rechnung stehen dabei, weil sie von vor dem Zeitraum sein kann.',
+      'Jede Zahlung auf eine Eingangsrechnung, die im Zeitraum floss, gebucht oder storniert wurde. Geld, das auf eine Gutschrift hereinkam, trägt ein Minus. Nummer und Datum der Rechnung stehen dabei, weil sie von vor dem Zeitraum sein kann.',
     primaryKey: ['id'],
     columns: [
       text('id', 'Zahlung Nr.'),

@@ -530,6 +530,69 @@ describe('what lessens something', () => {
     )
   })
 
+  it('holds a payment of the year before that was booked or cancelled in these days', async () => {
+    const [cancelled, late, other] = [newId<'payment'>(), newId<'payment'>(), newId<'payment'>()]
+    const [paid, lateToo, taken, apart] = [1, 2, 3, 4].map(() => newId<'incoming-payment'>())
+    const customer = newId<'customer'>()
+    const booking = newId<'journal-entry'>()
+
+    await admin.query(
+      `begin; set local session_replication_role = replica; set local app.user_id = 'moritz';
+       insert into customers (id, tenant_id, kind, name) values ('${customer}', '${north}', 'private', 'Altkunde');
+       insert into payments (id, tenant_id, customer_id, amount_cents, received_on, journal, reversed_on, reversed_at, refunds_kept) values
+         ('${cancelled}', '${north}', '${customer}', 5000, '2014-12-20', 'outside', '2015-01-10', now(), true),
+         ('${late}', '${north}', '${customer}', 6000, '2014-12-30', 'booked', null, null, false),
+         ('${other}', '${north}', '${customer}', 7000, '2014-12-31', 'outside', null, null, false);
+       insert into payment_allocations (tenant_id, payment_id, kind, document_id, amount_cents, allocated_on)
+         select '${north}', '${cancelled}', 'invoice', id, 4000, '2014-12-20' from documents where number = '${invoice}';
+       insert into payment_allocations (tenant_id, payment_id, kind, amount_cents, allocated_on)
+         values ('${north}', '${cancelled}', 'refund', 1000, '2014-12-22');
+       insert into incoming_payments (id, tenant_id, invoice_id, paid_on, amount_cents, discount_cents, journal_entry_id, cancelled_at) values
+         ('${paid ?? ''}', '${north}', '${credit}', '2014-12-10', 100, 0, gen_random_uuid(), '2015-02-01'),
+         ('${lateToo ?? ''}', '${north}', '${credit}', '2014-12-11', 200, 0, '${booking}', null),
+         ('${taken ?? ''}', '${north}', '${credit}', '2014-12-12', 300, 0, '${customer}', '2016-01-01'),
+         ('${apart ?? ''}', '${north}', '${credit}', '2014-12-13', 400, 0, gen_random_uuid(), null);
+       insert into journal_entries (id, tenant_id, year, number, kind, booked_on, document_date, text, chart, created_by, payment_id, reverses_id) values
+         (gen_random_uuid(), '${north}', 2015, 91, 'regular', '2015-01-02', '2014-12-30', 'Zahlung', 'skr03', 'moritz', '${late}', null),
+         ('${booking}', '${north}', 2015, 92, 'regular', '2015-01-02', '2014-12-11', 'Zahlung', 'skr03', 'moritz', null, null),
+         (gen_random_uuid(), '${north}', 2015, 93, 'reversal', '2015-01-05', '2014-12-12', 'Storno', 'skr03', 'moritz', null, '${customer}');
+       commit;`,
+    )
+
+    const id = await audit('2015-01-01', '2015-12-31')
+
+    expect((await table(id, 'payments')).rows.map((row) => row['id'])).toEqual([cancelled, late])
+    expect((await table(id, 'customers')).rows.map((row) => row['id'])).toEqual([customer])
+    expect((await table(id, 'incoming_payments')).rows.map((row) => row['id'])).toEqual([
+      paid,
+      lateToo,
+      taken,
+    ])
+    // What was paid back stays paid back, whatever became of the payment.
+    expect((await table(id, 'allocations')).rows).toMatchObject([
+      { kind: 'Auf eine Rechnung', reversedOn: '2015-01-10' },
+      { kind: 'Zurückgezahlt', reversedOn: null },
+    ])
+  })
+
+  it('names an account by the days it was booked on, though it is gone at the end of the audit', async () => {
+    await admin.query(
+      `begin; set local app.user_id = 'moritz'; set local session_replication_role = replica;
+       with entry as (
+         insert into journal_entries (tenant_id, year, number, kind, booked_on, document_date, text, chart, created_by)
+           values ('${north}', 2024, 92, 'regular', '2024-06-03', '2024-06-03', 'Erlös', 'skr03', 'moritz') returning id)
+       insert into journal_lines (tenant_id, entry_id, position, account, side, amount_cents)
+         select '${north}', id, 1, '8195', 'credit', 100 from entry;
+       commit;`,
+    )
+
+    const { rows } = await table(await audit('2023-01-01', '2025-12-31'), 'accounts')
+
+    expect(rows.find((row) => row['account'] === '8195')).toMatchObject({
+      name: 'Erlöse als Kleinunternehmer nach § 19 Abs. 1 UStG',
+    })
+  })
+
   it('names the invoice of a tax the business owes itself, booked in the month of the service', async () => {
     await admin.query(
       `begin; set local session_replication_role = replica; set local app.user_id = 'moritz';

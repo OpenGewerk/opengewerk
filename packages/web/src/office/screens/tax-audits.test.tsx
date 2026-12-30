@@ -206,7 +206,12 @@ describe('an audit in the office', () => {
   it('is nothing for an office that does not keep the books', async () => {
     signedInAs('office')
     open(<TaxAuditsScreen />)
-    expect(await screen.findByText('Betriebsprüfungen sehen Inhaber und Buchhaltung.')).toBeTruthy()
+    // Until it knows who is there, the screen says so to everybody.
+    await waitFor(() => {
+      expect(queries.isFetching()).toBe(0)
+      expect(calls.map((each) => each.path)).toContain('/auth/tenants')
+    })
+    expect(screen.getByText('Betriebsprüfungen sehen Inhaber und Buchhaltung.')).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Prüfung anlegen' })).toBeNull()
   })
 })
@@ -302,6 +307,24 @@ describe('the tables of the auditor', () => {
       '/tax-audit-data/a-1/journal?page=0&find=Miete',
       '/tax-audit-data/a-1/journal?page=0&find=Miete',
     ])
+  })
+
+  it('stay where they are read anew and it fails, with a way to ask again', async () => {
+    open(<AuditDataScreen />)
+    expect(await screen.findByText('1 bis 100 von 250')).toBeTruthy()
+    failing = true
+    await act(() => queries.refetchQueries({ queryKey: auditDataKey }))
+
+    const again = await screen.findByRole('button', { name: 'Noch einmal laden' })
+
+    expect(screen.getByRole('cell', { name: '02.05.2024' })).toBeTruthy()
+    expect(screen.getByText('1 bis 100 von 250')).toBeTruthy()
+    failing = false
+    await userEvent.click(again)
+    await waitFor(() => {
+      expect(screen.queryByRole('button', { name: 'Noch einmal laden' })).toBeNull()
+    })
+    expect(screen.getByRole('cell', { name: '02.05.2024' })).toBeTruthy()
   })
 
   it('go back from a page that failed to the one before it', async () => {
