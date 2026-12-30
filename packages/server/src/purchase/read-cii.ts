@@ -1,4 +1,8 @@
-import type { InvoiceParty, ReceivedInvoice } from '@opengewerk/domain/received-invoice'
+import {
+  centsOfAmount,
+  type InvoiceParty,
+  type ReceivedInvoice,
+} from '@opengewerk/domain/received-invoice'
 import type { XmlElement } from 'libxml2-wasm'
 
 import { attachmentsOf } from './invoice-papers.js'
@@ -23,8 +27,18 @@ export function readCii(root: XmlElement): ReceivedInvoice {
   // The tax may stand there twice, the second time in the currency of the
   // accounts (BT-111); the one of the invoice is the one that adds up.
   const taxTotals = sums.all('TaxTotalAmount')
-  const taxTotal =
-    taxTotals.find((each) => isIn(each.attribute('currencyID'), currency)) ?? new Part(null)
+  // Beside one that names its currency, one without says nothing of its own.
+  const namedTotals = taxTotals.filter(
+    (each) => currency !== null && each.attribute('currencyID') === currency,
+  )
+  const ownTotals =
+    namedTotals.length > 0
+      ? namedTotals
+      : taxTotals.filter((each) => isIn(each.attribute('currencyID'), currency))
+  // The standard does not count them where the tax adds nothing, but holds each
+  // against the breakdown: nothing twice is fine, nothing beside something is not.
+  const isNothing = ownTotals.every((each) => centsOfAmount(each.text() ?? '') === 0)
+  const taxTotal = ownTotals[0] ?? new Part(null)
 
   return {
     syntax: 'cii',
@@ -119,6 +133,10 @@ export function readCii(root: XmlElement): ReceivedInvoice {
       chargesCents: values.amount('BT-108', sums.at('ChargeTotalAmount')),
       netCents: values.amount('BT-109', sums.at('TaxBasisTotalAmount')),
       taxCents: values.amount('BT-110', taxTotal),
+      // Without its currency, the one of the accounts cannot be told from it.
+      ...(currency !== null && ownTotals.length > 1 && !isNothing
+        ? { taxGiven: ownTotals.length }
+        : {}),
       grossCents: values.amount('BT-112', sums.at('GrandTotalAmount')),
       prepaidCents: values.amount('BT-113', sums.at('TotalPrepaidAmount')),
       roundingCents: values.amount('BT-114', sums.at('RoundingAmount')),

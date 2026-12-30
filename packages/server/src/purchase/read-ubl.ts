@@ -19,9 +19,10 @@ export function readUbl(root: XmlElement): ReceivedInvoice {
   // Twice where the accounts are kept in another currency (BT-111), then only
   // the one of the invoice has the breakdown.
   const taxTotals = invoice.all('TaxTotal')
-  const taxTotal =
-    taxTotals.find((each) => isIn(each.at('TaxAmount').attribute('currencyID'), currency)) ??
-    new Part(null)
+  const ownTotals = taxTotals.filter((each) =>
+    isIn(each.at('TaxAmount').attribute('currencyID'), currency),
+  )
+  const taxTotal = ownTotals[0] ?? new Part(null)
 
   return {
     syntax: 'ubl',
@@ -109,6 +110,8 @@ export function readUbl(root: XmlElement): ReceivedInvoice {
       chargesCents: values.amount('BT-108', totals.at('ChargeTotalAmount')),
       netCents: values.amount('BT-109', totals.at('TaxExclusiveAmount')),
       taxCents: values.amount('BT-110', taxTotal.at('TaxAmount')),
+      // Without its currency, the one of the accounts cannot be told from it.
+      ...(currency !== null && ownTotals.length > 1 ? { taxGiven: ownTotals.length } : {}),
       grossCents: values.amount('BT-112', totals.at('TaxInclusiveAmount')),
       prepaidCents: values.amount('BT-113', totals.at('PrepaidAmount')),
       roundingCents: values.amount('BT-114', totals.at('PayableRoundingAmount')),

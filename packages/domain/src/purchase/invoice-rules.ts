@@ -218,6 +218,13 @@ export function invoiceFindings(invoice: ReceivedInvoice): readonly InvoiceFindi
     )
   }
 
+  if (totals.taxGiven !== undefined) {
+    found(
+      'BR-CO-15',
+      `Die Umsatzsteuer der ganzen Rechnung steht ${String(totals.taxGiven)}-mal in der Datei, erlaubt ist sie einmal.`,
+    )
+  }
+
   if (legible('BT-110', 'BT-117')) {
     const due = sum(invoice.taxes.map((tax) => tax.taxCents))
 
@@ -395,6 +402,13 @@ function lineFindings(
 
   if (line.category === null) {
     found('BR-CO-04', `${name} sagt nicht, wie sie besteuert wird.`)
+  } else if (labelOf(line.category) === undefined) {
+    found(
+      'BR-CL-18',
+      `${name} nennt eine Art der Umsatzsteuer, die es nicht gibt: „${said(line.category, 20)}“.`,
+    )
+  } else if (line.category === 'S' && !isUnread('BT-152', index) && (rateOf(line.rate) ?? 0) <= 0) {
+    found('BR-S-05', `${name} hat den normalen Steuersatz und nennt dafür keinen über 0 %.`)
   }
 }
 
@@ -410,8 +424,44 @@ function taxFindings(
   const category = tax.category
   const rate = rateOf(tax.rate)
 
+  const amounts = (name: string) => {
+    if (tax.taxableCents === null && !isUnread('BT-116')) {
+      found('BR-45', `${name} nennt keinen Betrag, auf den die Steuer anfällt.`)
+    }
+
+    if (tax.taxCents === null && !isUnread('BT-117')) {
+      found('BR-46', `${name} nennt keine Steuer.`)
+    }
+
+    if (tax.taxableCents !== null && tax.taxCents !== null && rate !== null) {
+      // Rounded without its sign: half a cent given back goes the way of one asked for.
+      const due =
+        Math.sign(tax.taxableCents) * Math.round((Math.abs(tax.taxableCents) * rate) / 100)
+      const off = Math.abs(tax.taxCents - due)
+
+      // The standard leaves a whole unit of the currency for the way it was
+      // rounded, in CII that unit itself as well. The standard rate has a rule of
+      // its own beside it, which stops short of the unit in both; and a rate of
+      // nothing leaves only what rounds to nothing, half a unit given back as well.
+      const wholeUnit = invoice.syntax === 'cii' && rate !== 0
+
+      const wrong =
+        rate === 0
+          ? Math.round(tax.taxCents / 100) !== 0
+          : off >= 100 && (!wholeUnit || category === 'S' || off > 100)
+
+      if (wrong) {
+        found(
+          wholeUnit && off === 100 ? 'BR-S-09' : 'BR-CO-17',
+          `${name} ergibt auf ${money(tax.taxableCents)} eine Steuer von ${money(due)}, angegeben sind ${money(tax.taxCents)}.`,
+        )
+      }
+    }
+  }
+
   if (category === null) {
     found('BR-47', 'Eine Zeile der Umsatzsteuer sagt nicht, welche Art von Steuer sie ist.')
+    amounts('Eine Zeile der Umsatzsteuer')
 
     return
   }
@@ -420,6 +470,7 @@ function taxFindings(
 
   if (label === undefined) {
     found('BR-CL-18', `Eine Art der Umsatzsteuer gibt es nicht: „${said(category, 20)}“.`)
+    amounts(`Die Zeile „${said(category, 20)}“`)
 
     return
   }
@@ -433,25 +484,7 @@ function taxFindings(
     found('BR-48', `${name} der Umsatzsteuer nennt keinen Satz.`)
   }
 
-  if (tax.taxableCents === null && !isUnread('BT-116')) {
-    found('BR-45', `${name} nennt keinen Betrag, auf den die Steuer anfällt.`)
-  }
-
-  if (tax.taxCents === null && !isUnread('BT-117')) {
-    found('BR-46', `${name} nennt keine Steuer.`)
-  }
-
-  if (tax.taxableCents !== null && tax.taxCents !== null && rate !== null) {
-    const due = Math.round((tax.taxableCents * rate) / 100)
-
-    // The standard leaves a whole unit of the currency for the way it was rounded.
-    if (Math.abs(tax.taxCents - due) >= 100) {
-      found(
-        'BR-CO-17',
-        `${name} ergibt auf ${money(tax.taxableCents)} eine Steuer von ${money(due)}, angegeben sind ${money(tax.taxCents)}.`,
-      )
-    }
-  }
+  amounts(name)
 
   if (category === 'S' && rate !== null && rate <= 0) {
     found(
