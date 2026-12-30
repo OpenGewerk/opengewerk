@@ -1,7 +1,7 @@
 import type { RoleKey } from '@opengewerk/domain'
 import { holdAnswer, isLocked } from '@opengewerk/platform-web/testing'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { act, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
 import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -810,6 +810,59 @@ describe('the requests for deletion (#845)', () => {
         ids: ['c-r-3'],
       })
     })
+  })
+})
+
+describe('more due than go at once (#1331)', () => {
+  const statements = Array.from({ length: 250 }, (_, n) => ({
+    deadlineId: `d-${String(n)}`,
+    kind: 'bank_statement',
+    recordId: `s-${String(n)}`,
+    name: `auszug-${String(n)}.xml`,
+    detail: 'Kontoauszug vom 30.12.2018',
+    dueOn: '2027-01-01',
+  }))
+  const sent = () =>
+    calls
+      .filter((call) => call.method === 'POST')
+      .map((call) => (call.body as { ids: readonly string[] }).ids)
+
+  const confirmed = async () => {
+    signedInAs('owner')
+    overview(true, [], [], [], statements)
+    render(inQueries(<PrivacyScreen />))
+    fireEvent.click(await screen.findByRole('button', { name: 'Ausgewählte löschen' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Endgültig löschen' }))
+  }
+
+  it('go in as many requests as it takes, each of them once', async () => {
+    serverSays('POST', '/privacy/erasures', [])
+    await confirmed()
+    await waitFor(() => {
+      expect(sent().map((ids) => ids.length)).toEqual([200, 50])
+    })
+    expect(sent().flat()).toEqual(statements.map(({ recordId }) => recordId))
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('says how many of them went where a later request is refused', async () => {
+    const asked = globalThis.fetch
+
+    serverSays('POST', '/privacy/erasures', [])
+    vi.stubGlobal('fetch', async (path: string, init?: RequestInit) => {
+      const answer = await asked(path, init)
+
+      if (init?.method === 'POST') {
+        serverSays('POST', '/privacy/erasures', { message: 'Gerade wird darin gebucht.' }, 409)
+      }
+
+      return answer
+    })
+    await confirmed()
+
+    expect((await screen.findByRole('alert')).textContent).toContain(
+      'Gerade wird darin gebucht. Davor gelöscht: Kontoauszüge nach acht Jahren (200 von 250).',
+    )
   })
 })
 

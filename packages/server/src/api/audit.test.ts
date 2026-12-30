@@ -165,6 +165,29 @@ afterAll(async () => {
   await admin.end()
 })
 
+describe('a record that came in bulk', () => {
+  it('is named after its row where the log knows only what somebody changed later', async () => {
+    const article = newId<'article'>()
+
+    // As an import from DATANORM writes it (0062): no entry of its own.
+    await admin.query(
+      `begin; set local session_replication_role = replica;
+       insert into articles (id, tenant_id, number, designation, unit) values ('${article}', '${north}', 'NYM-3', 'Mantelleitung NYM-J 3x1,5', 'metre');
+       commit;
+       begin; set local app.user_id = 'olga'; select set_config('app.tenant_id', '${north}', true);
+       update articles set ean = '4012345678901' where id = '${article}'; commit;`,
+    )
+
+    const { changes, titles } = await page('olga', '?table=articles')
+
+    expect(changes.some((change) => change.recordId === article)).toBe(true)
+    expect(titles[article]).toMatchObject({
+      field: 'designation',
+      title: 'Mantelleitung NYM-J 3x1,5',
+    })
+  })
+})
+
 describe('who reads the log', () => {
   it.each(['britta', 'max'] as const)('refuses %s, who is not the owner', async (person) => {
     await get(person, '/audit/changes').expect(403)
