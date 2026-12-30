@@ -250,6 +250,8 @@ describe('a statement', () => {
     expect(madeOn(file('gestern'))).toBeNull()
     // Its own is unreadable, which the day of the message does not make up for.
     expect(madeOn(file('2027-01-02T06:15:00', 'gestern'))).toBeNull()
+    // In Germany already in the year 10000, which is no day to count from.
+    expect(madeOn(file('9999-12-31T23:59:59Z'))).toBeNull()
     expect(
       madeOn(
         await zip(

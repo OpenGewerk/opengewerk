@@ -1263,7 +1263,7 @@ function ContractForm({
                       <label key={id} className="flex items-start gap-2 text-[14px]">
                         <input
                           type="checkbox"
-                          className="mt-[3px] size-4 accent-ink"
+                          className="mt-[3px] size-4"
                           checked={draft.installationIds.includes(id)}
                           onChange={(event) => {
                             const checked = event.target.checked
@@ -1462,7 +1462,7 @@ function ContractForm({
                 <label className="flex items-start gap-2 text-[14px]">
                   <input
                     type="checkbox"
-                    className="mt-[3px] size-4 accent-ink"
+                    className="mt-[3px] size-4"
                     checked={draft.issueByItself}
                     onChange={(event) => {
                       set('issueByItself', event.target.checked)

@@ -250,5 +250,10 @@ describe('the deletion concept', () => {
 
     expect(erasureWhen('staff_year', automatic)).toContain('weiß der Lauf nicht')
     expect(erasureWhen('staff_year', automatic)).not.toContain('bevor er das Löschen bestätigt')
+    // The same with a statement of the bank and what the tax office may still assess (#1331).
+    expect(erasureWhen('bank_statement', automatic)).toContain('bevor er das Löschen bestätigt')
+    expect(
+      erasureWhen('bank_statement', { ...settings, automatic: ['bank_statement' as const] }),
+    ).toContain('weiß der Lauf nicht')
   })
 })
