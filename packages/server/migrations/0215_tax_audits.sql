@@ -1,7 +1,7 @@
 -- The data access of a tax audit (#345, section 147 (6) AO).
 --
 -- An audit names the days it looks at and how long the auditor has access.
--- The role Betriebsprüfung reads an open audit and nothing else: the routes
+-- The role of the tax audit reads an open one and nothing else: the routes
 -- it has take the days from this table and not from the request.
 --
 -- **The businesses that are there** get the role, the owner both rights and
