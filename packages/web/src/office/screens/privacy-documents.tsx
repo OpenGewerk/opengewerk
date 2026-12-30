@@ -19,9 +19,18 @@ import {
   useButtonLook,
 } from '@opengewerk/platform-web'
 import { date } from '@opengewerk/platform-web/format'
-import { FactList, SettingsPage, SettingsText } from '@opengewerk/platform-web/office'
+import {
+  AsRead,
+  FactList,
+  FromBefore,
+  missing,
+  SettingsPage,
+  SettingsText,
+  UntilRead,
+} from '@opengewerk/platform-web/office'
+import { useFollowingDraft } from '@opengewerk/platform-web/session'
 import { RequestRefused } from '@opengewerk/platform-web/sync'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { ArrowLeft, Check, Download, Pencil, RotateCcw } from 'lucide-react'
 import { useState } from 'react'
@@ -245,6 +254,12 @@ function DeletionCard({ summary }: { readonly summary: PrivacyDocumentsSummary }
 export function ProcessingRecordScreen() {
   const look = useButtonLook()
   const record = useQuery({ queryKey: processingRecordKey, queryFn: processingRecord })
+  const [editing, setEditing] = useState<ProcessingActivityView | null>(null)
+
+  // It goes with the page below it, and does not come back by itself with that.
+  if (editing !== null && missing(record)) {
+    setEditing(null)
+  }
 
   return (
     <SettingsPage
@@ -258,45 +273,39 @@ export function ProcessingRecordScreen() {
         </Link>
       }
     >
-      {record.isPending ? (
-        <SettingsText muted>Wird geladen.</SettingsText>
-      ) : record.isError ? (
-        <SettingsText muted>{saidWhy(record.error, 'Das Verzeichnis kam nicht an.')}</SettingsText>
-      ) : (
-        <RecordPage record={record.data} />
-      )}
-    </SettingsPage>
-  )
-}
-
-function RecordPage({ record }: { readonly record: ProcessingRecordView }) {
-  const [editing, setEditing] = useState<ProcessingActivityView | null>(null)
-  const used = record.activities.filter((activity) => activity.unused === null)
-  const unused = record.activities.filter((activity) => activity.unused !== null)
-
-  return (
-    <>
-      <ControllerPanel
-        key={`${record.controller ?? ''}|${record.officer ?? ''}|${record.outside ?? ''}`}
-        record={record}
-      />
-      <ActivitiesTable
-        activities={used}
-        leads={record.leads}
-        onEdit={(activity) => {
-          setEditing(activity)
-        }}
-      />
-      {unused.length > 0 ? <UnusedPanel activities={unused} /> : null}
+      <AsRead asked={record} otherwise="Das Verzeichnis kam nicht an.">
+        {(read) => <RecordPage record={read} onEdit={setEditing} />}
+      </AsRead>
+      {/* Beside what is held, not in it: a browser would lock its way out as well. */}
       {editing ? (
         <ActivityDialog
           key={editing.key}
+          asked={record}
           activity={editing}
           onClose={() => {
             setEditing(null)
           }}
         />
       ) : null}
+    </SettingsPage>
+  )
+}
+
+function RecordPage({
+  record,
+  onEdit,
+}: {
+  readonly record: ProcessingRecordView
+  readonly onEdit: (activity: ProcessingActivityView) => void
+}) {
+  const used = record.activities.filter((activity) => activity.unused === null)
+  const unused = record.activities.filter((activity) => activity.unused !== null)
+
+  return (
+    <>
+      <ControllerPanel record={record} />
+      <ActivitiesTable activities={used} leads={record.leads} onEdit={onEdit} />
+      {unused.length > 0 ? <UnusedPanel activities={unused} /> : null}
     </>
   )
 }
@@ -311,13 +320,18 @@ function changedSentence(record: ProcessingRecordView): string | null {
     : `Zuletzt geändert am ${date(record.changed.on)} von ${record.changed.by}.`
 }
 
+/** What the panel holds of the record: a field nobody filled in yet is empty, or what is proposed. */
+const responsibleOf = (record: ProcessingRecordView) => ({
+  controller: record.controller ?? record.proposedController,
+  officer: record.officer ?? '',
+  outside: record.outside ?? '',
+})
+
 function ControllerPanel({ record }: { readonly record: ProcessingRecordView }) {
   const queries = useQueryClient()
-  const [controller, setController] = useState(record.controller ?? record.proposedController)
-  const [officer, setOfficer] = useState(record.officer ?? '')
-  const [outside, setOutside] = useState(record.outside ?? '')
   const [busy, setBusy] = useState(false)
   const [problem, setProblem] = useState<string | null>(null)
+  const [draft, setDraft, keep, , lost] = useFollowingDraft(responsibleOf(record), busy)
   const changed = changedSentence(record)
 
   return (
@@ -328,12 +342,14 @@ function ControllerPanel({ record }: { readonly record: ProcessingRecordView }) 
           event.preventDefault()
           setBusy(true)
           setProblem(null)
-          keepProcessingRecord({ controller, officer, outside })
+          keepProcessingRecord(draft)
             .then((kept) => {
+              keep(draft, responsibleOf(kept))
               queries.setQueryData(processingRecordKey, kept)
               void queries.invalidateQueries({ queryKey: privacyDocumentsKey })
             })
             .catch((error: unknown) => {
+              lost(error, draft)
               setProblem(saidWhy(error, 'Das Verzeichnis wurde nicht gespeichert.'))
             })
             .finally(() => {
@@ -345,34 +361,34 @@ function ControllerPanel({ record }: { readonly record: ProcessingRecordView }) 
           label="Verantwortlicher"
           rows={3}
           readOnly={!record.leads}
-          value={controller}
+          value={draft.controller}
           hint={
             record.controller === null
               ? 'Name, Anschrift, Kontakt und wer den Betrieb vertritt. Vorgegeben aus dem Briefkopf, mit dem Speichern bestätigt.'
               : 'Name, Anschrift, Kontakt und wer den Betrieb vertritt.'
           }
           onChange={(event) => {
-            setController(event.target.value)
+            setDraft((before) => ({ ...before, controller: event.target.value }))
           }}
         />
         <TextArea
           label="Datenschutzbeauftragter"
           rows={2}
           readOnly={!record.leads}
-          value={officer}
+          value={draft.officer}
           hint="Leer, wenn der Betrieb keinen hat."
           onChange={(event) => {
-            setOfficer(event.target.value)
+            setDraft((before) => ({ ...before, officer: event.target.value }))
           }}
         />
         <TextArea
           label="Verarbeitungen außerhalb von OpenGewerk"
           rows={3}
           readOnly={!record.leads}
-          value={outside}
+          value={draft.outside}
           hint="Was der Betrieb mit anderen Programmen oder Dienstleistern verarbeitet, eine Zeile je Verarbeitung. Steht am Ende des Verzeichnisses."
           onChange={(event) => {
-            setOutside(event.target.value)
+            setDraft((before) => ({ ...before, outside: event.target.value }))
           }}
         />
         {problem ? (
@@ -494,29 +510,48 @@ function UnusedPanel({ activities }: { readonly activities: readonly ProcessingA
   )
 }
 
+/**
+ * What the dialog has of an activity. A text the business has not confirmed is
+ * the proposal, and is another than the same words once somebody wrote them.
+ */
+function wordsOf(activity: ProcessingActivityView) {
+  return {
+    purpose: {
+      text: activity.purpose ?? activity.proposedPurpose,
+      proposed: activity.purpose === null,
+    },
+    legalBasis: {
+      text: activity.legalBasis ?? activity.proposedLegalBasis,
+      proposed: activity.legalBasis === null,
+    },
+    recipients: activity.recipients ?? '',
+  }
+}
+
 function ActivityDialog({
-  activity,
+  asked,
+  activity: opened,
   onClose,
 }: {
+  readonly asked: UseQueryResult<ProcessingRecordView>
   readonly activity: ProcessingActivityView
   readonly onClose: () => void
 }) {
   const queries = useQueryClient()
-  const [purpose, setPurpose] = useState(activity.purpose ?? activity.proposedPurpose)
-  const [legalBasis, setLegalBasis] = useState(activity.legalBasis ?? activity.proposedLegalBasis)
-  const [recipients, setRecipients] = useState(activity.recipients ?? '')
-  // Restoring the proposal saves purpose and legal basis as none again.
-  const [restored, setRestored] = useState(false)
   const [busy, setBusy] = useState(false)
   const [problem, setProblem] = useState<string | null>(null)
-  // Which of the two is a proposal that nobody has written over here.
-  const [proposed, setProposed] = useState({
-    purpose: activity.purpose === null,
-    legalBasis: activity.legalBasis === null,
-  })
+  // As it stands by now: all three are saved together, and what somebody else has
+  // set since it was opened would be set back with them.
+  const activity = asked.data?.activities.find(({ key }) => key === opened.key) ?? opened
+  const [draft, setDraft, , , lost] = useFollowingDraft(wordsOf(activity), busy)
+  const { purpose, legalBasis, recipients } = draft
+  const [restoring, setRestoring] = useState(false)
+  // Restoring the proposal saves purpose and legal basis as none again, as long as
+  // nobody writes over one of them, here or elsewhere.
+  const restored = restoring && purpose.proposed && legalBasis.proposed
   // Said once: below the last one.
   const hintOf = (field: 'purpose' | 'legalBasis') =>
-    proposed[field] && (field === 'legalBasis' || !proposed.legalBasis)
+    draft[field].proposed && (field === 'legalBasis' || !legalBasis.proposed)
       ? {
           hint: restored
             ? 'Vorschlag der Anwendung. Mit dem Speichern steht er wieder als Vorschlag im Verzeichnis.'
@@ -533,8 +568,8 @@ function ActivityDialog({
           setBusy(true)
           setProblem(null)
           keepProcessingActivity(activity.key, {
-            purpose: restored ? '' : purpose,
-            legalBasis: restored ? '' : legalBasis,
+            purpose: restored ? '' : purpose.text,
+            legalBasis: restored ? '' : legalBasis.text,
             recipients,
           })
             .then((kept) => {
@@ -543,53 +578,59 @@ function ActivityDialog({
               onClose()
             })
             .catch((error: unknown) => {
+              lost(error, draft)
               setProblem(saidWhy(error, 'Die Tätigkeit wurde nicht gespeichert.'))
               setBusy(false)
             })
         }}
       >
-        <FactList
-          facts={[
-            { label: 'Betroffen', value: activity.subjects },
-            { label: 'Daten', value: activity.data },
-            { label: 'Löschung', value: activity.deletion },
-          ]}
-        />
-        <TextArea
-          label="Zweck"
-          rows={3}
-          required
-          starred
-          value={purpose}
-          {...hintOf('purpose')}
-          onChange={(event) => {
-            setPurpose(event.target.value)
-            setProposed((now) => ({ ...now, purpose: false }))
-            setRestored(false)
-          }}
-        />
-        <TextArea
-          label="Rechtsgrundlage"
-          rows={3}
-          required
-          starred
-          value={legalBasis}
-          {...hintOf('legalBasis')}
-          onChange={(event) => {
-            setLegalBasis(event.target.value)
-            setProposed((now) => ({ ...now, legalBasis: false }))
-            setRestored(false)
-          }}
-        />
-        <TextArea
-          label="Empfänger"
-          rows={3}
-          value={recipients}
-          hint="Leer heißt: keine Empfänger außerhalb des Betriebs. Die Empfänger stehen auch in jeder Auskunft an eine betroffene Person."
-          onChange={(event) => {
-            setRecipients(event.target.value)
-          }}
-        />
+        <FromBefore asked={asked} locked />
+        <UntilRead asked={asked}>
+          <FactList
+            facts={[
+              { label: 'Betroffen', value: activity.subjects },
+              { label: 'Daten', value: activity.data },
+              { label: 'Löschung', value: activity.deletion },
+            ]}
+          />
+          <TextArea
+            label="Zweck"
+            rows={3}
+            required
+            starred
+            value={purpose.text}
+            {...hintOf('purpose')}
+            onChange={(event) => {
+              const words = { text: event.target.value, proposed: false }
+
+              setDraft((before) => ({ ...before, purpose: words }))
+              setRestoring(false)
+            }}
+          />
+          <TextArea
+            label="Rechtsgrundlage"
+            rows={3}
+            required
+            starred
+            value={legalBasis.text}
+            {...hintOf('legalBasis')}
+            onChange={(event) => {
+              const words = { text: event.target.value, proposed: false }
+
+              setDraft((before) => ({ ...before, legalBasis: words }))
+              setRestoring(false)
+            }}
+          />
+          <TextArea
+            label="Empfänger"
+            rows={3}
+            value={recipients}
+            hint="Leer heißt: keine Empfänger außerhalb des Betriebs. Die Empfänger stehen auch in jeder Auskunft an eine betroffene Person."
+            onChange={(event) => {
+              setDraft((before) => ({ ...before, recipients: event.target.value }))
+            }}
+          />
+        </UntilRead>
         {problem ? (
           <p role="alert" className="m-0 text-[13px] text-conflict">
             {problem}
@@ -599,17 +640,22 @@ function ActivityDialog({
           <Button
             icon={RotateCcw}
             className="mr-auto"
+            disabled={asked.isError}
             onClick={() => {
-              setPurpose(activity.proposedPurpose)
-              setLegalBasis(activity.proposedLegalBasis)
-              setProposed({ purpose: true, legalBasis: true })
-              setRestored(true)
+              const { purpose, legalBasis } = wordsOf({
+                ...activity,
+                purpose: null,
+                legalBasis: null,
+              })
+
+              setDraft((before) => ({ ...before, purpose, legalBasis }))
+              setRestoring(true)
             }}
           >
             Vorschlag wiederherstellen
           </Button>
           <Button onClick={onClose}>Abbrechen</Button>
-          <Button type="submit" tone="primary" icon={Check} disabled={busy}>
+          <Button type="submit" tone="primary" icon={Check} disabled={busy || asked.isError}>
             Speichern
           </Button>
         </DialogActions>

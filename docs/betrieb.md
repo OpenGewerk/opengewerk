@@ -1562,6 +1562,56 @@ Was darüber hinaus zu wissen ist, auch für einen anderen Proxy wie Caddy:
   ersetzt `Cache-Control` nicht. Prüfen lässt es sich mit
   `curl -sI https://<adresse>/health`, das `cache-control: no-store` zeigen muss.
 
+### Änderungen sofort anzeigen: die offene Leitung
+
+Trägt jemand etwas ein, erscheint es bei allen anderen von selbst. Dafür hält jede
+sichtbare Seite eine Verbindung zu `GET /sync/changes` offen, über die der Server
+sofort Bescheid sagt. Kommt sie nicht zustande oder bleibt sie stumm, fragt die
+Seite stattdessen alle zehn Sekunden nach. Das geht hinter jedem Proxy und braucht
+keine Einrichtung; Änderungen erscheinen dann nur etwas später.
+
+**Hinter den Vorlagen unter `docker/proxy/` ist nichts zu tun**, auch nicht hinter
+ihrem Stand vor 0.12.0.
+
+**Apache 2.4** braucht keine eigene Zeile. `mod_proxy_http` reicht jedes Wort weiter,
+sobald es da ist, auch wenn `mod_deflate` alle Antworten komprimiert. Nachgemessen ist
+das mit 2.4.52 und 2.4.69. `flushpackets` hilft hier nicht, die Option wirkt nur bei
+AJP und FastCGI.
+
+**nginx** sammelt Antworten von Haus aus, lässt es bei dieser aber, weil der Server
+darum bittet (`X-Accel-Buffering: no`). Nur wenn die eigene Konfiguration diese Bitte mit
+`proxy_ignore_headers X-Accel-Buffering` übergeht, bleibt die Leitung stumm. Dann kommt
+dieser Block, den die Vorlage seit 0.12.0 mitbringt, in den `server`-Block für Port 443
+neben die anderen `location`-Blöcke:
+
+```nginx
+location = /sync/changes {
+    proxy_buffering off;
+    proxy_pass http://opengewerk;
+}
+```
+
+`opengewerk` ist der Name des `upstream`-Blocks aus der Vorlage; ohne ihn steht dort
+`http://127.0.0.1:23700`. Danach prüfen und neu laden:
+
+```sh
+nginx -t && systemctl reload nginx
+```
+
+Was die Leitung sonst braucht:
+
+- **Eine Zeitgrenze über 30 Sekunden.** Der Server sagt spätestens alle 25 Sekunden
+  etwas, damit kein Proxy die Leitung für tot hält. `ProxyTimeout` und
+  `proxy_read_timeout` stehen von Haus aus auf 60 Sekunden, in den Vorlagen auf 300.
+- **Einen freien Platz je sichtbarer Seite.** Eine Seite im Hintergrund legt ihre Leitung
+  auf. Bei Apache belegt jede offene einen der `MaxRequestWorkers`, von Haus aus 150.
+
+**Ob es klappt**, zeigt der Browser: angemeldet die Entwicklerwerkzeuge mit F12 öffnen,
+unter „Netzwerk“ nach `/sync/` filtern und die Seite neu laden. Nach etwa zehn Sekunden
+steht dort ein Eintrag `changes`, der offen bleibt, und in seiner Antwort kommt mit jeder
+Änderung eine Zeile dazu. Kommt stattdessen alle zehn Sekunden ein neuer Eintrag `mark`,
+läuft der Ersatz: Dann hält der Proxy die Leitung zurück oder trennt sie.
+
 ## Was beim Aufsetzen sonst noch Zeit kostet
 
 - **Das Volume gehört auf `/var/lib/postgresql`, nicht auf `.../data`.** Die

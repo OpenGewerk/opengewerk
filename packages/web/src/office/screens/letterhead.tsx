@@ -8,7 +8,14 @@ import {
 } from '@opengewerk/domain'
 import { Button, Confirm, Field, Panel, SelectField } from '@opengewerk/platform-web'
 import { AsRead, SettingsPage, SettingsText } from '@opengewerk/platform-web/office'
-import { readAnew, type SaidOf, useSaidOf, useStill } from '@opengewerk/platform-web/session'
+import {
+  readAnew,
+  type SaidOf,
+  useAskedAbout,
+  useFollowingDraft,
+  useSaidOf,
+  useStill,
+} from '@opengewerk/platform-web/session'
 import { RequestRefused } from '@opengewerk/platform-web/sync'
 import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Check, Upload } from 'lucide-react'
@@ -183,7 +190,8 @@ export function LetterheadScreen() {
             )}
             <LogoSection view={view} mayWrite={mayWrite} />
             <LetterheadForm
-              key={`${keyOf(shown ?? view)}|${String(round)}`}
+              // Drawn anew after a save. What somebody else sets meanwhile, the form follows.
+              key={round}
               view={shown ?? view}
               mayWrite={mayWrite}
               saving={saving}
@@ -196,6 +204,21 @@ export function LetterheadScreen() {
       </AsRead>
     </SettingsPage>
   )
+}
+
+type Draft = Record<LetterheadField, string> & { readonly businessName: string }
+
+/** What the form begins with, and follows where nobody has typed. */
+function draftOf(view: LetterheadView): Draft {
+  const fields = groups.flatMap((group) => group.fields.map(({ field }) => field))
+
+  return {
+    ...(Object.fromEntries(fields.map((field) => [field, view[field] ?? ''])) as Record<
+      LetterheadField,
+      string
+    >),
+    businessName: view.businessName,
+  }
 }
 
 function LetterheadForm({
@@ -215,18 +238,8 @@ function LetterheadForm({
   readonly settled: (own: boolean) => void
 }) {
   const queries = useQueryClient()
-  const [values, setValues] = useState<Record<LetterheadField, string>>(() => {
-    const initial = {} as Record<LetterheadField, string>
-
-    for (const group of groups) {
-      for (const { field } of group.fields) {
-        initial[field] = view[field] ?? ''
-      }
-    }
-
-    return initial
-  })
-  const [businessName, setBusinessName] = useState(view.businessName)
+  const [draft, setDraft, , , lost] = useFollowingDraft(draftOf(view))
+  const { businessName, ...values } = draft
   const trouble = said?.trouble
   // Said at the field as soon as it is empty; too long it cannot get, the
   // field stops there.
@@ -250,6 +263,7 @@ function LetterheadForm({
       settled(keyOf(stands) === keyOf(saved))
     },
     onError: (error) => {
+      lost(error, draft)
       say({ trouble: saidWhy(error, 'Der Briefkopf ließ sich nicht speichern.') })
     },
   })
@@ -271,7 +285,7 @@ function LetterheadForm({
         disabled={!mayWrite || saving}
         onChange={(value) => {
           say(null)
-          setValues({ ...values, [field]: value })
+          setDraft((before) => ({ ...before, [field]: value }))
         }}
       />
     ) : (
@@ -287,7 +301,9 @@ function LetterheadForm({
         hint={hint}
         onChange={(event) => {
           say(null)
-          setValues({ ...values, [field]: event.target.value })
+          const { value } = event.target
+
+          setDraft((before) => ({ ...before, [field]: value }))
         }}
       />
     )
@@ -310,7 +326,9 @@ function LetterheadForm({
         problem={nameProblem ?? undefined}
         onChange={(event) => {
           say(null)
-          setBusinessName(event.target.value)
+          const { value } = event.target
+
+          setDraft((before) => ({ ...before, businessName: value }))
         }}
       />
     )
@@ -430,7 +448,7 @@ function LogoSection({
       done.onError(error)
     },
   })
-  const [asking, setAsking] = useState(false)
+  const [asking, setAsking] = useAskedAbout(JSON.stringify(view.logo))
   const picker = useRef<HTMLInputElement>(null)
 
   return (

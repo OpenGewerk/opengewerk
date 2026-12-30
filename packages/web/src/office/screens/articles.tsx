@@ -1020,6 +1020,17 @@ function metalLine(link: SupplierLinkView, unit: LineUnit): string | null {
         .join('; ')
 }
 
+interface PricingDraft {
+  readonly mode: 'follow' | 'fixed'
+  readonly typed: string
+  readonly metalWord: string
+}
+
+interface PricingSave {
+  readonly values: Parameters<typeof setArticlePricing>[1]
+  readonly failed: (error: unknown) => void
+}
+
 /**
  * "Preisbildung", opened over the selling prices (#463): from the purchase
  * price and a markup, its own or with an empty field the one it inherits, or
@@ -1034,44 +1045,40 @@ function PricingForm({
 }) {
   const client = useQueryClient()
   const pricing = article.pricing
-  const [mode, setMode] = useState<'follow' | 'fixed'>(pricing?.fixed ? 'fixed' : 'follow')
-  const [typed, setTyped] = useState(
-    pricing?.basisPoints == null ? '' : String(pricing.basisPoints / 100).replace('.', ','),
-  )
   const [trouble, setTrouble] = useState<string | null>(null)
+  const save = useMutation({
+    mutationFn: ({ values }: PricingSave) => setArticlePricing(article.id, values),
+    onSuccess: async () => {
+      setTrouble(null)
+      await client.invalidateQueries({ queryKey: ['articles'] })
+      onClose()
+    },
+    onError: (error, { failed }) => {
+      failed(error)
+      setTrouble(saidWhy(error, 'Die Preisbildung ließ sich nicht speichern. Keine Verbindung.'))
+    },
+  })
+  // The article is read again while this is open, and all of it is saved together.
+  const [draft, setDraft, , , lost] = useFollowingDraft<PricingDraft>(
+    {
+      mode: pricing?.fixed ? 'fixed' : 'follow',
+      typed:
+        pricing?.basisPoints == null ? '' : String(pricing.basisPoints / 100).replace('.', ','),
+      // The word on the markup on the metal surcharge (#462): '' for the inherited one.
+      metalWord: pricing?.markupOnMetal == null ? '' : pricing.markupOnMetal ? 'on' : 'off',
+    },
+    save.isPending,
+  )
+  const { mode, typed, metalWord } = draft
   const main = article.suppliers.find((link) => link.main)
   const read =
     mode === 'fixed' || typed.trim() === '' ? { basisPoints: null } : basisPointsFrom(typed)
   const problem = 'problem' in read ? read.problem : null
   const inherited = pricing?.inherited ?? null
   const whose = main?.markup != null ? 'des Lieferanten' : 'des Betriebs'
-  // The word on the markup on the metal surcharge (#462): '' for the inherited one.
-  const [metalWord, setMetalWord] = useState(
-    pricing?.markupOnMetal == null ? '' : pricing.markupOnMetal ? 'on' : 'off',
-  )
   const inheritedWord =
     `${pricing?.metalInheritedFrom === 'supplier' ? 'Wie beim Lieferanten' : 'Wie im Betrieb'}: ` +
     `${pricing?.metalInherited === true ? 'mit' : 'ohne'} Aufschlag`
-
-  const save = useMutation({
-    mutationFn: (basisPoints: number | null) =>
-      setArticlePricing(article.id, {
-        fixed: mode === 'fixed',
-        basisPoints,
-        // A fixed price takes no markup, so it says nothing new about the metal.
-        ...(mode === 'fixed'
-          ? {}
-          : { markupOnMetal: metalWord === '' ? null : metalWord === 'on' }),
-      }),
-    onSuccess: async () => {
-      setTrouble(null)
-      await client.invalidateQueries({ queryKey: ['articles'] })
-      onClose()
-    },
-    onError: (error) => {
-      setTrouble(saidWhy(error, 'Die Preisbildung ließ sich nicht speichern. Keine Verbindung.'))
-    },
-  })
 
   return (
     <form
@@ -1080,14 +1087,28 @@ function PricingForm({
         event.preventDefault()
 
         if ('basisPoints' in read) {
-          save.mutate(read.basisPoints)
+          save.mutate({
+            values: {
+              fixed: mode === 'fixed',
+              basisPoints: read.basisPoints,
+              // A fixed price takes no markup, so it says nothing new about the metal.
+              ...(mode === 'fixed'
+                ? {}
+                : { markupOnMetal: metalWord === '' ? null : metalWord === 'on' }),
+            },
+            failed: (error) => {
+              lost(error, draft)
+            },
+          })
         }
       }}
     >
       <Choice
         label="Preisbildung"
         value={mode}
-        onChange={setMode}
+        onChange={(chosen) => {
+          setDraft((before) => ({ ...before, mode: chosen }))
+        }}
         options={[
           {
             value: 'follow',
@@ -1112,7 +1133,9 @@ function PricingForm({
             unit="%"
             value={typed}
             onChange={(event) => {
-              setTyped(event.target.value)
+              const { value } = event.target
+
+              setDraft((before) => ({ ...before, typed: value }))
             }}
             {...(problem === null ? {} : { problem })}
             hint={
@@ -1133,7 +1156,9 @@ function PricingForm({
               { value: 'on', label: 'Mit Aufschlag' },
               { value: 'off', label: 'Ohne Aufschlag' },
             ]}
-            onChange={setMetalWord}
+            onChange={(chosen) => {
+              setDraft((before) => ({ ...before, metalWord: chosen }))
+            }}
             hint="Gilt für den Metallzuschlag an jeder neuen Position mit diesem Artikel."
           />
         </div>

@@ -1,6 +1,7 @@
 import { accessProblem, type RecordState } from '@opengewerk/domain'
 import { Button, Confirm, Field, Panel } from '@opengewerk/platform-web'
 import { clockTime } from '@opengewerk/platform-web/format'
+import { useFollowingDraft } from '@opengewerk/platform-web/session'
 import { RequestRefused, maybeText, text, useRelated, useSync } from '@opengewerk/platform-web/sync'
 import { Check, Eye, EyeOff, KeyRound, Pencil, Plus, Trash2 } from 'lucide-react'
 import { useRef, useState } from 'react'
@@ -133,7 +134,7 @@ export function AccessPanel({ siteId }: { readonly siteId: string }) {
 
                 return null
               } catch (error) {
-                return saidWhy(error, 'Der Zugang ließ sich nicht speichern.')
+                return { error, said: saidWhy(error, 'Der Zugang ließ sich nicht speichern.') }
               } finally {
                 setBusy(false)
               }
@@ -158,7 +159,7 @@ export function AccessPanel({ siteId }: { readonly siteId: string }) {
 
                 return null
               } catch (error) {
-                return saidWhy(error, 'Der Zugang ließ sich nicht speichern.')
+                return { error, said: saidWhy(error, 'Der Zugang ließ sich nicht speichern.') }
               } finally {
                 setBusy(false)
               }
@@ -306,13 +307,20 @@ function AccessForm({
     designation: string
     hint: string | null
     value: string
-  }) => Promise<string | null>
+  }) => Promise<{ readonly error: unknown; readonly said: string } | null>
   readonly onCancel: () => void
   readonly onRemove?: () => void
 }) {
-  const [designation, setDesignation] = useState(access ? text(access, 'designation') : '')
+  // Somebody else may change the access while this is open, and both are saved together.
+  const [draft, setDraft, , , lost] = useFollowingDraft(
+    {
+      designation: access ? text(access, 'designation') : '',
+      hint: access ? (maybeText(access, 'hint') ?? '') : '',
+    },
+    busy,
+  )
+  const { designation, hint } = draft
   const [value, setValue] = useState('')
-  const [hint, setHint] = useState(access ? (maybeText(access, 'hint') ?? '') : '')
   const [problem, setProblem] = useState<string | null>(null)
   const changing = access !== undefined
 
@@ -327,13 +335,17 @@ function AccessForm({
       return
     }
 
-    setProblem(
-      await onSave({
-        designation: designation.trim(),
-        hint: hint.trim() === '' ? null : hint.trim(),
-        value,
-      }),
-    )
+    const failed = await onSave({
+      designation: designation.trim(),
+      hint: hint.trim() === '' ? null : hint.trim(),
+      value,
+    })
+
+    if (failed) {
+      lost(failed.error, draft)
+    }
+
+    setProblem(failed?.said ?? null)
   }
 
   return (
@@ -341,7 +353,7 @@ function AccessForm({
       <Field
         label="Bezeichnung"
         value={designation}
-        onChange={(event) => setDesignation(event.target.value)}
+        onChange={(event) => setDraft((before) => ({ ...before, designation: event.target.value }))}
         required
       />
       <Field
@@ -356,7 +368,11 @@ function AccessForm({
         }
         onChange={(event) => setValue(event.target.value)}
       />
-      <Field label="Hinweis" value={hint} onChange={(event) => setHint(event.target.value)} />
+      <Field
+        label="Hinweis"
+        value={hint}
+        onChange={(event) => setDraft((before) => ({ ...before, hint: event.target.value }))}
+      />
       {problem ? (
         <p role="alert" className="text-[13px] font-semibold text-conflict">
           {problem}

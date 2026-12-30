@@ -49,6 +49,7 @@ import {
   isUnauthenticated,
   RequestRefused,
   type SyncTransport,
+  unreachable,
 } from './transport.js'
 
 /**
@@ -306,6 +307,12 @@ export interface SyncSnapshot {
   readonly trouble: string | null
   /** What kind of thing that was. Null exactly while `trouble` is. */
   readonly troubleKind: SyncTroubleKind | null
+  /**
+   * Whether the trouble is one that passes by itself: nobody answered, or the
+   * server said that it could not just now. An open page tries again after a
+   * while then (`followChanges`); a missing right it does not ask about twice.
+   */
+  readonly passes: boolean
   /** The operation the outbox is stuck on, until somebody lets it go. */
   readonly refused: RefusedOperation | null
   /**
@@ -317,16 +324,26 @@ export interface SyncSnapshot {
   readonly unowned: UnownedChanges
 }
 
+/**
+ * Which of the waiting files a round sends, the fewest first. `new` is for a
+ * round over a change of somebody else, which tries none the server did not
+ * take the last time; `again` for one after a while, which leaves out only those
+ * that came in damaged; and `all` for one that somebody asked for.
+ */
+const filesToSend = ['new', 'again', 'all'] as const
+
+export type FilesToSend = (typeof filesToSend)[number]
+
 /** Nothing waits for nobody. */
 const nothingUnowned: UnownedChanges = { operations: [], files: [] }
 
 /** A reason and its kind, which are only ever published together. */
 function troubled(troubleKind: SyncTroubleKind, trouble: string) {
-  return { trouble, troubleKind } as const
+  return { trouble, troubleKind, passes: troubleKind === 'unreachable' } as const
 }
 
 /** Nothing went wrong, or it is being tried again. */
-const untroubled = { trouble: null, troubleKind: null } as const
+const untroubled = { trouble: null, troubleKind: null, passes: false } as const
 
 /** A tab of a newer build pulls for the store (opengewerk#899). */
 const outdatedTrouble = troubled(
@@ -642,8 +659,18 @@ export class SyncClient {
   private generation = 0
   private running: Promise<void> | null = null
   private wanted = false
-  /** Whether the server said "not now" to a file in the round under way. */
-  private filesDeferred = false
+  /** Which of the waiting files the next round sends. */
+  private files: FilesToSend = 'new'
+  /**
+   * What the server last said to a file it did not take, as long as one waits
+   * for that, and whether a later try may go by itself (`passes`).
+   */
+  private filesRefused: { readonly error: RequestRefused; readonly passes: boolean } | null = null
+  /**
+   * The files that came in damaged and have a try left (opengewerk#1435), by
+   * hash, with what the server said. Their few tries are for somebody who asks.
+   */
+  private readonly damagedFiles = new Map<string, RequestRefused>()
   /**
    * The files the virus scanner had and could not check (#1285), by hash:
    * sent after the others in the rounds that follow, so that a file that is
@@ -746,7 +773,8 @@ export class SyncClient {
   private watchTheNetwork(): void {
     const online = () => {
       this.publish({ online: true })
-      void this.synchronise()
+      // Said by the browser and by nobody at the page.
+      void this.synchronise({ files: 'again' })
     }
     const offline = () => {
       // The state itself is worked out from the outbox and nowhere else. The
@@ -1464,20 +1492,47 @@ export class SyncClient {
   // Exchanging
 
   /**
+   * How far the tenant has got, as the server says, or null where nobody can
+   * be asked. Another answer than the last says that something changed and an
+   * exchange is worth its while (`followChanges`).
+   */
+  async mark(): Promise<string | null> {
+    return (await this.transport.mark?.(this.store.owner)) ?? null
+  }
+
+  /**
+   * The same, said by the server at once and until `signal` drops the line. Ends
+   * with false where there is nobody to listen to, and otherwise with the line.
+   */
+  async listen(heard: (mark: string) => void, signal: AbortSignal): Promise<boolean> {
+    if (!this.transport.listen) {
+      return false
+    }
+
+    await this.transport.listen(heard, signal, this.store.owner)
+
+    return true
+  }
+
+  /**
    * Push, then pull, then fetch the conflicts.
    *
    * The order is not a preference. Pushing first means the server has seen
    * this device's changes before it answers what has changed, so the delta
    * that comes back already contains them and the local copy converges in one
    * round instead of two. Conflicts last, because pushing is what makes them.
+   *
+   * `files` is for a page that exchanges by itself (opengewerk#1460): without
+   * it somebody asked, and every waiting file goes.
    */
-  async synchronise(): Promise<void> {
+  async synchronise({ files = 'all' }: { readonly files?: FilesToSend } = {}): Promise<void> {
     // Asked for, whether or not one is running. A request that arrived while
     // an exchange was in flight used to be dropped, and the operation it was
     // made for then sat in the outbox until something else happened to
     // trigger a round. On a device that is mostly idle that is a long time,
     // and nothing on the screen says so.
     this.wanted = true
+    this.files = filesToSend.indexOf(files) > filesToSend.indexOf(this.files) ? files : this.files
 
     if (this.running) {
       return this.running
@@ -1503,6 +1558,10 @@ export class SyncClient {
     // load it again would otherwise stand only between two rounds.
     this.publish({ exchanging: true, ...(this.outdated ? outdatedTrouble : untroubled) })
 
+    const files = this.files
+
+    this.files = 'new'
+
     try {
       // A push refused over one operation does not stop the pull. What comes
       // down only overwrites rows by their id, and the outbox is laid over it
@@ -1517,14 +1576,22 @@ export class SyncClient {
       // halfway up a weak connection would begin again.
       const sending = holdUpdates()
       let refused: RefusedOperation | null
-      let filesNotNow: RequestRefused | null = null
 
       try {
-        if (this.filesWaiting > 0) {
-          filesNotNow = await this.uploadFiles()
+        if (this.filesWaiting === 0) {
+          this.filesRefused = null
+        } else if (
+          files !== 'new' ||
+          this.filesRefused === null ||
+          (!this.filesRefused.passes && (await this.otherFilesWait()))
+        ) {
+          // Those that came in damaged stay behind in it, and one never tried goes.
+          this.filesRefused = await this.uploadFiles(files === 'all')
+        } else if ((await this.store.countWaitingFiles()) === 0) {
+          // Another tab has sent them, and what this one was told is over.
+          this.filesWaiting = 0
+          this.filesRefused = null
         }
-
-        this.filesDeferred = filesNotNow !== null
 
         refused = await this.pushOutbox()
       } finally {
@@ -1560,7 +1627,12 @@ export class SyncClient {
           ? outdatedTrouble
           : {
               lastSyncedAt: new Date(),
-              ...(filesNotNow ? troubled('exchange_refused', filesNotNow.message) : untroubled),
+              ...(this.filesRefused
+                ? {
+                    ...troubled('exchange_refused', this.filesRefused.error.message),
+                    passes: this.filesRefused.passes,
+                  }
+                : untroubled),
             }),
         exchanging: false,
         refused,
@@ -1593,6 +1665,11 @@ export class SyncClient {
         return
       }
 
+      // A proxy that answers for a server that is starting again says nothing of
+      // its own: that is a missing connection. The server's own sentence to a
+      // 503 stays (opengewerk#1460).
+      const silent = error instanceof RequestRefused && unreachable(error) && error.body === null
+
       // A 403 lands here, with the session still good: the strip shows the
       // server's sentence, a missing right or an address the instance does not
       // trust, and the device stays open (#254). That is an answer and not a
@@ -1601,8 +1678,12 @@ export class SyncClient {
       // answer as well, with a sentence of its own (opengewerk#1267).
       this.publish({
         exchanging: false,
-        ...(error instanceof RequestRefused || error instanceof AnsweredForAnotherAccount
-          ? troubled('exchange_refused', error.message)
+        ...((error instanceof RequestRefused && !silent) ||
+        error instanceof AnsweredForAnotherAccount
+          ? {
+              ...troubled('exchange_refused', error.message),
+              passes: error instanceof RequestRefused && !isRefusedForGood(error),
+            }
           : troubled('unreachable', 'Keine Verbindung. Die Änderungen bleiben auf dem Gerät.')),
       })
 
@@ -1795,8 +1876,8 @@ export class SyncClient {
    * a signature of a protocol that shows the photo, would otherwise reach the
    * server ahead of it. What came before it names no waiting file and goes.
    * What waits goes with the next round, which this one asks for, after the
-   * file; unless the server said "not now" to a file in this round
-   * (`filesDeferred`), when asking at once would only be told the same again.
+   * file; unless the server said "not now" to a file (`filesRefused`), when
+   * asking at once would only be told the same again.
    */
   private async ready(looked: ReadonlySet<OperationId>): Promise<readonly Operation[]> {
     const waiting = await this.store.waitingHashes()
@@ -1816,7 +1897,7 @@ export class SyncClient {
 
     this.filesWaiting = Math.max(this.filesWaiting, waiting.size)
 
-    if (!this.filesDeferred) {
+    if (this.filesRefused === null) {
       this.wanted = true
     }
 
@@ -2198,6 +2279,20 @@ export class SyncClient {
   }
 
   /**
+   * Whether others wait than those that came in damaged, or one of these no longer
+   * does. Asked before `uploadFiles`, which reads the bytes of all that wait: an open
+   * page does this round each time somebody else changes something (opengewerk#1460).
+   */
+  private async otherFilesWait(): Promise<boolean> {
+    const waiting = await this.store.waitingHashes()
+
+    return (
+      waiting.size !== this.damagedFiles.size ||
+      [...waiting].some((sha256) => !this.damagedFiles.has(sha256))
+    )
+  }
+
+  /**
    * Sends the files made here that the server does not have yet, oldest
    * first.
    *
@@ -2227,8 +2322,9 @@ export class SyncClient {
    * are on the server when it goes. Before
    * opengewerk#340 it stopped the whole exchange, and a device went without
    * the work of the next day for as long as one file waited (#120).
+   * Those that came in damaged go only `withDamaged`, and are said to wait.
    */
-  private async uploadFiles(): Promise<RequestRefused | null> {
+  private async uploadFiles(withDamaged: boolean): Promise<typeof this.filesRefused> {
     const listed = await this.store.waitingFiles()
     // In their order, and those the scanner could not check behind the rest,
     // the one refused longest ago first.
@@ -2236,10 +2332,17 @@ export class SyncClient {
     const waiting = [
       ...listed.filter((file) => !this.notCheckedFiles.has(file.sha256)),
       ...[...this.notCheckedFiles].flatMap((sha256) => byHash.get(sha256) ?? []),
-    ]
+    ].filter((file) => withDamaged || !this.damagedFiles.has(file.sha256))
     let notNow: RequestRefused | null = null
 
-    if (waiting.length === 0) {
+    // Sent by another tab, or let go of.
+    for (const sha256 of [...this.damagedFiles.keys()]) {
+      if (!byHash.has(sha256)) {
+        this.damagedFiles.delete(sha256)
+      }
+    }
+
+    if (listed.length === 0) {
       this.filesWaiting = 0
 
       return null
@@ -2273,7 +2376,11 @@ export class SyncClient {
         const onceMore = damaged === 'once more'
 
         if (error instanceof RequestRefused && (onceMore || !isRefusedForGood(error))) {
-          notNow = error
+          if (onceMore) {
+            this.damagedFiles.set(file.sha256, error)
+          } else {
+            notNow = error
+          }
 
           // About this file alone: it waits, and the next one is sent; once
           // in a round, as a scanner that fails on every file says so for
@@ -2318,13 +2425,22 @@ export class SyncClient {
       }
 
       this.notCheckedFiles.delete(file.sha256)
+      this.damagedFiles.delete(file.sha256)
     }
 
     // Counted again rather than set to nothing: a photo taken while this ran
     // is on the list and was not in the batch.
     this.filesWaiting = await this.store.countWaitingFiles()
 
+    const damaged = [...this.damagedFiles.values()].at(-1)
+
     return notNow
+      ? { error: notNow, passes: true }
+      : damaged
+        ? // Behind two that came in damaged one may wait that was never sent: an
+          // open page sends that one by itself, and leaves the others (opengewerk#1460).
+          { error: damaged, passes: this.filesWaiting > this.damagedFiles.size }
+        : null
   }
 
   /**

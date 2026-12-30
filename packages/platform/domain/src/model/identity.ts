@@ -52,3 +52,12 @@ export const workingInParameter = 'workingIn'
  * was. In small letters for the reason given at `workingInHeader`.
  */
 export const workingAsHeader = 'x-account'
+
+/**
+ * The header of a request nobody asked for: the page looked by itself for
+ * what others have changed while nobody was at it (opengewerk#1460). The server
+ * answers it as any other and does not count it as a use of the session, which
+ * would otherwise never run out on a screen left open. A page can only shorten
+ * its own session with it.
+ */
+export const unattendedHeader = 'x-unattended'

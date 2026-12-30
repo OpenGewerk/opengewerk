@@ -35,6 +35,7 @@ import {
   PageHead,
   RecordColumns,
   Screen,
+  useChanges,
 } from '@opengewerk/platform-web/office'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useParams } from '@tanstack/react-router'
@@ -42,6 +43,7 @@ import { Check, Copy, Info, Pencil, Plus, Trash2, X } from 'lucide-react'
 import { type FormEvent, type ReactNode, useState } from 'react'
 
 import {
+  type AbsenceDays,
   type AbsenceOverview,
   absenceOverview,
   absencesKey,
@@ -1055,6 +1057,7 @@ function AbsenceDialog({
   readonly onClose: () => void
 }) {
   const queries = useQueryClient()
+  const changes = useChanges<AbsenceDays>(absence ?? {})
   const [person, setPerson] = useState(personId ?? people[0]?.id ?? '')
   const [kind, setKind] = useState<AbsenceKind>(absence?.kind ?? 'vacation')
   const [firstDay, setFirstDay] = useState<IsoDate>(absence?.firstDay ?? today())
@@ -1077,11 +1080,21 @@ function AbsenceDialog({
 
     const days = { ...span, note: kind !== 'sickness' && note.trim() !== '' ? note.trim() : null }
 
+    // Only what is another than when it was opened, so that nothing somebody else
+    // changed since then is set back.
+    const changed = changes.of(days)
+
     try {
-      await (absence === null ? enterAbsence(person, kind, days) : changeAbsence(absence.id, days))
+      if (absence === null) {
+        await enterAbsence(person, kind, days)
+      } else if (changed !== null) {
+        await changeAbsence(absence.id, changed)
+      }
+
       await queries.invalidateQueries({ queryKey: absencesKey })
       onClose()
     } catch (error) {
+      changes.failed(error, changed)
       setProblem(problemOf(error))
     }
   }

@@ -1,7 +1,7 @@
 import { defaultSmtpPorts, smtpSecurities, type SmtpSecurity } from '@opengewerk/platform-domain'
 import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Check, RefreshCw } from 'lucide-react'
-import { type ComponentType, useState } from 'react'
+import type { ComponentType } from 'react'
 
 import { Button } from '../components/button.js'
 import { Confirm } from '../components/confirm.js'
@@ -19,10 +19,13 @@ import {
   type SavedMailServer,
   saveMailServer,
 } from '../session/mail.js'
+import { useAskedAbout } from '../session/asked-about.js'
+import { useFollowingDraft } from '../session/following-draft.js'
 import { readAnew } from '../session/read-anew.js'
 import { type SaidOf, useSaidOf, useStill } from '../session/said-of.js'
 import { RequestRefused } from '../sync/transport.js'
 import { AsRead } from './from-before.js'
+import { connectionOf, type MailConnection, SetMeanwhile } from './mail-connection.js'
 import { Saved, SettingsText } from './settings.js'
 
 const mailServerKey = ['mail-server'] as const
@@ -187,7 +190,7 @@ export function MailServerSection({
         >
           {() => (
             <MailServerForm
-              key={`${keyOf(server)}|${String(round)}`}
+              key={round}
               stored={server}
               mayWrite={mayWrite}
               words={words}
@@ -228,15 +231,16 @@ function MailServerForm({
 }) {
   const queries = useQueryClient()
 
-  const [host, setHost] = useState(stored?.host ?? '')
-  const [security, setSecurity] = useState<SmtpSecurity>(stored?.security ?? 'starttls')
-  const [port, setPort] = useState(
-    stored && stored.port !== defaultSmtpPorts[stored.security] ? String(stored.port) : '',
-  )
-  const [username, setUsername] = useState(stored?.username ?? '')
-  const [password, setPassword] = useState('')
-  const [fromAddress, setFromAddress] = useState(stored?.fromAddress ?? '')
-  const [signature, setSignature] = useState(stored?.signature ?? '')
+  const stands = connectionOf(stored)
+  const [draft, setDraft, , , lost] = useFollowingDraft({
+    connection: stands,
+    signature: stored?.signature ?? '',
+  })
+  const { connection, signature } = draft
+  const { host, security, port, username, password, fromAddress } = connection
+  const change = (fields: Partial<MailConnection>) => {
+    setDraft((before) => ({ ...before, connection: { ...before.connection, ...fields } }))
+  }
 
   const template = signature.trim() === '' ? null : signature
   const signatureProblem = words.signature.problem(signature)
@@ -273,6 +277,7 @@ function MailServerForm({
       return refresh(saved.server)
     },
     onError: (error) => {
+      lost(error, draft)
       onSaid({ tone: 'alert', text: saidWhy(error, 'Die Angaben ließen sich nicht speichern.') })
     },
   })
@@ -289,7 +294,7 @@ function MailServerForm({
     },
   })
 
-  const [asking, setAsking] = useState(false)
+  const [asking, setAsking] = useAskedAbout(keyOf(stored))
   const remove = useMutation({
     mutationKey: mailServerKey,
     mutationFn: removeMailServer,
@@ -325,6 +330,7 @@ function MailServerForm({
       }}
     >
       <fieldset disabled={!mayWrite} className="flex min-w-0 flex-col gap-3">
+        <SetMeanwhile typed={connection} stands={stands} />
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1.3fr)_minmax(0,0.8fr)]">
           <div className="min-w-0 sm:col-span-2 lg:col-span-1">
             <Field
@@ -335,7 +341,7 @@ function MailServerForm({
               required
               value={host}
               onChange={(event) => {
-                setHost(event.target.value)
+                change({ host: event.target.value })
               }}
               hint="Etwa smtp.ionos.de, ohne smtp:// davor und ohne Port."
             />
@@ -349,10 +355,10 @@ function MailServerForm({
               // A port that was only the one that went with the old choice
               // follows the new one, instead of staying 587 under TLS.
               if (port === String(defaultSmtpPorts[security])) {
-                setPort('')
+                change({ port: '' })
               }
 
-              setSecurity(value as SmtpSecurity)
+              change({ security: value as SmtpSecurity })
             }}
           />
           <Field
@@ -364,7 +370,7 @@ function MailServerForm({
             value={port}
             placeholder={String(defaultSmtpPorts[security])}
             onChange={(event) => {
-              setPort(event.target.value)
+              change({ port: event.target.value })
             }}
             hint="Leer lassen für den Port, der zur Verschlüsselung gehört."
           />
@@ -377,7 +383,7 @@ function MailServerForm({
             autoComplete="off"
             value={username}
             onChange={(event) => {
-              setUsername(event.target.value)
+              change({ username: event.target.value })
             }}
             hint="Meist die E-Mail-Adresse des Postfachs. Leer für einen Mailserver ohne Anmeldung."
           />
@@ -389,7 +395,7 @@ function MailServerForm({
             value={password}
             disabled={username.trim() === '' || working}
             onChange={(event) => {
-              setPassword(event.target.value)
+              change({ password: event.target.value })
             }}
             problem={
               stored?.password === 'unreadable'
@@ -414,7 +420,7 @@ function MailServerForm({
               required
               value={fromAddress}
               onChange={(event) => {
-                setFromAddress(event.target.value)
+                change({ fromAddress: event.target.value })
               }}
               hint={`Von dieser Adresse gehen die E-Mails hinaus. ${words.senderName}`}
             />
@@ -429,7 +435,9 @@ function MailServerForm({
             value={signature}
             placeholder={words.signature.placeholder}
             onChange={(event) => {
-              setSignature(event.target.value)
+              const typed = event.target.value
+
+              setDraft((before) => ({ ...before, signature: typed }))
             }}
             problem={signatureProblem}
             hint={words.signature.hint}

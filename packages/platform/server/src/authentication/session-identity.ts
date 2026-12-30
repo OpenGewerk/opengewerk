@@ -9,7 +9,7 @@ import type { AccessRules } from './access.js'
 import type { Authentication } from './authentication.js'
 import { hasEnded } from './last-day.js'
 import { rolesHeld } from './roles.js'
-import { renewSession } from './session-lifetime.js'
+import { renewSession, usesSession } from './session-lifetime.js'
 
 /** What a request has to carry for a session to be found in it. */
 export interface RequestWithHeaders {
@@ -55,7 +55,8 @@ export class SessionIdentitySource<Right extends string = string> implements Ide
   }
 
   /**
-   * The session on a request, renewed when it is due. Only the row: the
+   * The session on a request, renewed when it is due and somebody is at the
+   * page (`usesSession`). Only the row: the
    * cookie is renewed when the interface asks after the session, which it
    * does at every start and whenever it comes back into view, and until then
    * it lives a month anyway (`session-lifetime.ts`).
@@ -64,7 +65,7 @@ export class SessionIdentitySource<Right extends string = string> implements Ide
     const headers = toHeaders((request as RequestWithHeaders).headers)
     const found = await this.authentication.api.getSession({ headers })
 
-    if (found) {
+    if (found && usesSession(headers)) {
       await renewSession(this.database, found.session, found.user.id)
     }
 

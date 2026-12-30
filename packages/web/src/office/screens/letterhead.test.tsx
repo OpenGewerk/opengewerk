@@ -247,6 +247,51 @@ describe('the letterhead screen for the owner', () => {
     expect(screen.queryByRole('alertdialog')).toBeNull()
   })
 
+  it('takes the question about the logo back where somebody else sets another one (#1460)', async () => {
+    const logo = { mediaType: 'image/png', sizeBytes: 100 }
+
+    signedInAs('owner')
+    serverSays('GET', '/settings/letterhead', { ...stored, logo })
+    render(inQueries(<LetterheadScreen />))
+
+    const user = userEvent.setup()
+
+    await user.click(await screen.findByRole('button', { name: /Logo entfernen|^Entfernen/ }))
+    expect(await screen.findByRole('alertdialog')).toBeTruthy()
+    serverSays('GET', '/settings/letterhead', { ...stored, logo: { ...logo, sizeBytes: 200 } })
+    await act(async () => {
+      window.dispatchEvent(new Event('visibilitychange'))
+      await Promise.resolve()
+    })
+    await waitFor(() => {
+      expect(screen.queryByRole('alertdialog')).toBeNull()
+    })
+    expect(calls.filter((call) => call.method === 'DELETE')).toEqual([])
+  })
+
+  it('keeps what is typed while somebody else saves another field, and sends theirs along (#1460)', async () => {
+    signedInAs('owner')
+    render(inQueries(<LetterheadScreen />))
+
+    const user = userEvent.setup()
+
+    await user.type(await screen.findByLabelText('IBAN'), 'DE02')
+    serverSays('GET', '/settings/letterhead', { ...stored, phone: '040 1234' })
+    act(() => {
+      window.dispatchEvent(new Event('visibilitychange'))
+    })
+    expect(await screen.findByDisplayValue('040 1234')).toBeTruthy()
+    expect(screen.getByLabelText<HTMLInputElement>('IBAN').value).toBe('DE02')
+
+    await user.click(screen.getByRole('button', { name: 'Briefkopf speichern' }))
+    await waitFor(() => {
+      expect(calls.find(({ method }) => method === 'PUT')?.body).toMatchObject({
+        iban: 'DE02',
+        phone: '040 1234',
+      })
+    })
+  })
+
   it('says at the field that the name is missing, and sends nothing without one', async () => {
     signedInAs('owner')
     render(inQueries(<LetterheadScreen />))

@@ -1,6 +1,6 @@
 import type { ProcessingActivityView, ProcessingRecordView } from '@opengewerk/domain'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
 import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -30,8 +30,12 @@ function serverSays(method: string, path: string, body: unknown, status = 200, t
   answers.set(`${method} ${path}`, { status, body, ...(type ? { type } : {}) })
 }
 
+let queries: QueryClient
+
 function inQueries(node: ReactNode) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+
+  queries = client
 
   return (
     <QueryClientProvider client={client}>
@@ -220,6 +224,190 @@ describe('the page of the record', () => {
         outside: 'Lohnbüro Weber',
       })
     })
+  })
+
+  it('leaves what is typed where somebody else saves meanwhile, and follows the rest (#1460)', async () => {
+    serverSays('GET', '/privacy/record', aRecord(true))
+    render(inQueries(<ProcessingRecordScreen />))
+
+    const user = userEvent.setup()
+    const outside = await screen.findByLabelText<HTMLTextAreaElement>(
+      'Verarbeitungen außerhalb von OpenGewerk',
+    )
+
+    await user.type(outside, 'Lohnabrechnung beim Steuerbüro')
+
+    const theirs = { ...aRecord(true), officer: 'Dora Schutz' }
+
+    serverSays('GET', '/privacy/record', theirs)
+    await act(() => queries.invalidateQueries())
+    await waitFor(() => {
+      expect(screen.getByLabelText<HTMLTextAreaElement>('Datenschutzbeauftragter').value).toBe(
+        'Dora Schutz',
+      )
+    })
+    expect(
+      screen.getByLabelText<HTMLTextAreaElement>('Verarbeitungen außerhalb von OpenGewerk').value,
+    ).toBe('Lohnabrechnung beim Steuerbüro')
+
+    serverSays('PUT', '/privacy/record', { ...theirs, outside: 'Lohnabrechnung beim Steuerbüro' })
+    await user.click(screen.getByRole('button', { name: 'Speichern' }))
+    await waitFor(() => {
+      expect(calls.find((call) => call.method === 'PUT')?.body).toMatchObject({
+        officer: 'Dora Schutz',
+        outside: 'Lohnabrechnung beim Steuerbüro',
+      })
+    })
+  })
+
+  it('keeps what is typed where reading it anew fails once, and is held until it works (#1460)', async () => {
+    serverSays('GET', '/privacy/record', aRecord(true))
+    render(inQueries(<ProcessingRecordScreen />))
+
+    const user = userEvent.setup()
+    const outside = () =>
+      screen.getByLabelText<HTMLTextAreaElement>('Verarbeitungen außerhalb von OpenGewerk')
+
+    await screen.findByLabelText('Verarbeitungen außerhalb von OpenGewerk')
+    await user.type(outside(), 'Lohnabrechnung')
+    serverSays('GET', '/privacy/record', null, 502)
+    await act(() => queries.invalidateQueries())
+    expect(await screen.findByText(/^Der neue Stand ließ sich nicht laden/)).toBeTruthy()
+    expect(outside().value).toBe('Lohnabrechnung')
+    expect(outside().closest('fieldset[disabled]') !== null).toBe(true)
+
+    serverSays('GET', '/privacy/record', aRecord(true))
+    await act(() => queries.invalidateQueries())
+    await waitFor(() => {
+      expect(outside().closest('fieldset[disabled]') !== null).toBe(false)
+    })
+    expect(outside().value).toBe('Lohnabrechnung')
+  })
+
+  it('can be left and loaded again out of an open activity while it is held (#1460)', async () => {
+    serverSays('GET', '/privacy/record', aRecord(true))
+    render(inQueries(<ProcessingRecordScreen />))
+
+    const user = userEvent.setup()
+
+    await user.click(
+      await screen.findByRole('button', { name: 'E-Mails an Kunden und Beschäftigte bearbeiten' }),
+    )
+
+    const dialog = within(
+      await screen.findByRole('dialog', { name: 'E-Mails an Kunden und Beschäftigte' }),
+    )
+    const recipients = () => dialog.getByLabelText<HTMLTextAreaElement>('Empfänger')
+    const held = () =>
+      [
+        recipients(),
+        dialog.getByRole<HTMLButtonElement>('button', { name: 'Speichern' }),
+        dialog.getByRole<HTMLButtonElement>('button', { name: 'Vorschlag wiederherstellen' }),
+      ].map((each) => each.disabled || each.closest('fieldset[disabled]') !== null)
+
+    await user.type(recipients(), 'Mailo GmbH')
+    serverSays('GET', '/privacy/record', null, 502)
+    await act(() => queries.invalidateQueries())
+
+    const again = await dialog.findByRole('button', { name: 'Noch einmal laden' })
+
+    expect(held()).toEqual([true, true, true])
+    expect(again.closest('fieldset[disabled]')).toBeNull()
+    // The focus waits in the dialog and not on the page behind it.
+    expect(again.closest('[role="status"]')).toBe(document.activeElement)
+
+    serverSays('GET', '/privacy/record', aRecord(true))
+    await user.click(again)
+    await waitFor(() => {
+      expect(held()).toEqual([false, false, false])
+    })
+    expect(recipients().value).toBe('Mailo GmbH')
+
+    serverSays('GET', '/privacy/record', null, 502)
+    await act(() => queries.invalidateQueries())
+    await dialog.findByRole('button', { name: 'Noch einmal laden' })
+
+    const out = dialog.getByRole('button', { name: 'Abbrechen' })
+
+    expect(out.closest('fieldset[disabled]')).toBeNull()
+    await user.click(out)
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('opens no activity by itself once the server allows the page again (#1460)', async () => {
+    serverSays('GET', '/privacy/record', aRecord(true))
+    render(inQueries(<ProcessingRecordScreen />))
+
+    const user = userEvent.setup()
+    const edit = { name: 'E-Mails an Kunden und Beschäftigte bearbeiten' }
+
+    await user.click(await screen.findByRole('button', edit))
+    serverSays('GET', '/privacy/record', { message: 'Das darfst du nicht.' }, 403)
+    await act(() => queries.invalidateQueries())
+    expect(await screen.findByText('Das darfst du nicht.')).toBeTruthy()
+    expect(screen.queryByRole('dialog')).toBeNull()
+
+    serverSays('GET', '/privacy/record', aRecord(true))
+    await act(() => queries.invalidateQueries())
+    expect(await screen.findByRole('button', edit)).toBeTruthy()
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('follows in an open activity what somebody else saves of it, beside what is typed (#1460)', async () => {
+    const record = aRecord(true)
+    const mails = (values: Partial<ProcessingActivityView>) => ({
+      ...record,
+      activities: record.activities.map((each) =>
+        each.key === 'mail' ? { ...each, ...values } : each,
+      ),
+    })
+
+    serverSays('GET', '/privacy/record', record)
+    serverSays('PUT', '/privacy/record/activities/mail', null, 502)
+    render(inQueries(<ProcessingRecordScreen />))
+
+    const user = userEvent.setup()
+
+    await user.click(
+      await screen.findByRole('button', { name: 'E-Mails an Kunden und Beschäftigte bearbeiten' }),
+    )
+
+    const dialog = within(await screen.findByRole('dialog'))
+    const valueOf = (label: RegExp) => dialog.getByLabelText<HTMLTextAreaElement>(label).value
+    const save = async (times: number) => {
+      await user.click(dialog.getByRole('button', { name: 'Speichern' }))
+      await waitFor(() => {
+        expect(calls.filter((call) => call.method === 'PUT')).toHaveLength(times)
+      })
+
+      return calls.filter((call) => call.method === 'PUT').at(-1)?.body
+    }
+
+    await user.type(dialog.getByLabelText('Empfänger'), 'Mailo GmbH')
+    serverSays('GET', '/privacy/record', mails({ purpose: 'Termine zusagen' }))
+    await act(() => queries.invalidateQueries())
+    await waitFor(() => {
+      expect(valueOf(/^Zweck/)).toBe('Termine zusagen')
+    })
+    expect(valueOf(/^Empfänger/)).toBe('Mailo GmbH')
+    expect(await save(1)).toEqual({
+      purpose: 'Termine zusagen',
+      legalBasis: 'Art. 6 Abs. 1 Buchst. b DSGVO',
+      recipients: 'Mailo GmbH',
+    })
+    await dialog.findByRole('alert')
+
+    // Of a proposal taken back, what somebody confirms since is not taken off again.
+    await user.click(dialog.getByRole('button', { name: 'Vorschlag wiederherstellen' }))
+    serverSays('GET', '/privacy/record', mails({ deletion: 'nach zehn Jahren' }))
+    await act(() => queries.invalidateQueries())
+    expect(await dialog.findByText('nach zehn Jahren')).toBeTruthy()
+    serverSays('GET', '/privacy/record', mails({ purpose: 'Termine absagen' }))
+    await act(() => queries.invalidateQueries())
+    await waitFor(() => {
+      expect(valueOf(/^Zweck/)).toBe('Termine absagen')
+    })
+    expect(await save(2)).toMatchObject({ purpose: 'Termine absagen' })
   })
 
   it('confirms an activity with its recipients, and takes it back to the proposal', async () => {

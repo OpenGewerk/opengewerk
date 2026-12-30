@@ -1,5 +1,8 @@
 import 'reflect-metadata'
 
+import { Agent, request as httpRequest, type Server } from 'node:http'
+import type { AddressInfo } from 'node:net'
+
 import { ConflictException, type INestApplication } from '@nestjs/common'
 import { APP_FILTER, APP_GUARD } from '@nestjs/core'
 import type { NestExpressApplication } from '@nestjs/platform-express'
@@ -310,6 +313,164 @@ afterAll(async () => {
   await database.close()
   await admin.end()
   foundation.remove()
+})
+
+/** How far a tenant has got, as an open page asks (opengewerk#1460). */
+describe('asking whether something changed', () => {
+  const mark = async (who: string) => {
+    const answer = await request(app.getHttpServer())
+      .get('/sync/mark')
+      .set(testIdentityHeader, who)
+      .expect(200)
+
+    return (answer.body as { mark: string }).mark
+  }
+
+  it('answers alike until something does, and otherwise after a change on a device', async () => {
+    const { shelfId } = await shelfWithNote('Regal', 'Leiter')
+    const before = await mark(gustav())
+
+    expect(await mark(gustav())).toBe(before)
+
+    await push(olga(), [
+      operation({
+        entity: 'notes',
+        patches: [
+          { field: 'text', to: 'Bohrer' },
+          { field: 'shelfId', to: shelfId },
+        ],
+      }),
+    ]).expect(201)
+
+    expect(await mark(gustav())).not.toBe(before)
+  })
+
+  it('answers otherwise after a change of what is logged and not synced', async () => {
+    await shelfWithNote('Regal', 'Leiter')
+
+    const before = await mark(gustav())
+
+    // The membership of somebody: no device holds it, the log does.
+    await admin.query(
+      "insert into auth_users (id, name, email) values ('neu', 'Nora Neu', 'neu@example.de')",
+    )
+    await admin.query(
+      "insert into memberships (tenant_id, user_id, roles) values ($1, 'neu', '{member}')",
+      [north.id],
+    )
+
+    expect(await mark(gustav())).not.toBe(before)
+  })
+
+  it('answers otherwise after a change that travels and stays out of the log', async () => {
+    const { shelfId } = await shelfWithNote('Regal', 'Leiter')
+    const before = await mark(gustav())
+
+    // What an application keeps out of its log on purpose still reaches the devices.
+    await admin.query('alter table shelves disable trigger audit_changes')
+
+    try {
+      await close(shelfId)
+    } finally {
+      await admin.query('alter table shelves enable trigger audit_changes')
+    }
+
+    expect(await mark(gustav())).not.toBe(before)
+  })
+
+  it('says nothing about another tenant', async () => {
+    await shelfWithNote('Regal', 'Leiter')
+
+    const before = await mark(gustav())
+
+    await shelfWithNote('Regal', 'Leiter', south.id)
+    expect(await mark(gustav())).toBe(before)
+  })
+
+  it('answers a tenant in which nothing happened yet', async () => {
+    expect(await mark(gustav())).toMatch(/^\d+\.\d+$/)
+  })
+
+  // It says that something changed and nothing of what: a tax adviser reads
+  // their lists from the server anew by it, and still pulls nothing.
+  it('answers somebody without the right to exchange, who still gets no records', async () => {
+    const peter = as(north.id, 'peter', 'notes.write')
+
+    expect(await mark(peter)).toBe(await mark(gustav()))
+    await request(app.getHttpServer())
+      .get('/sync?since=0')
+      .set(testIdentityHeader, peter)
+      .expect(403)
+  })
+
+  it.each(['/sync/mark', '/sync/changes'])('is refused to nobody signed in: %s', async (path) => {
+    await request(app.getHttpServer()).get(path).expect(401)
+  })
+
+  it('says the same on a line that stays open', async () => {
+    const server = app.getHttpServer() as Server
+
+    if (!server.listening) {
+      await app.listen(0, '127.0.0.1')
+    }
+
+    const { port } = server.address() as AddressInfo
+    const hangUp = new AbortController()
+    const line = await fetch(`http://127.0.0.1:${String(port)}/sync/changes`, {
+      headers: { [testIdentityHeader]: gustav() },
+      signal: hangUp.signal,
+    })
+    const reader = line.body?.pipeThrough(new TextDecoderStream()).getReader()
+    let said = ''
+
+    while (!said.includes('\n\n')) {
+      const read = await reader?.read()
+
+      if (!read || read.done) {
+        break
+      }
+
+      said += read.value
+    }
+
+    hangUp.abort()
+    expect(said).toBe(`data: ${await mark(gustav())}\n\n`)
+  })
+
+  // A proxy takes an answer to HEAD for complete and hands the connection on.
+  it('keeps no connection where only the head of a line is asked for', async () => {
+    const server = app.getHttpServer() as Server
+
+    if (!server.listening) {
+      await app.listen(0, '127.0.0.1')
+    }
+
+    const { port } = server.address() as AddressInfo
+    const agent = new Agent({ keepAlive: true, maxSockets: 1 })
+    const ask = (method: string, path: string, who: string) =>
+      new Promise<number | undefined>((resolve, reject) => {
+        const asked = httpRequest(
+          { agent, headers: { [testIdentityHeader]: who }, host: '127.0.0.1', method, path, port },
+          (answer) => {
+            answer.resume()
+            answer.once('end', () => {
+              resolve(answer.statusCode)
+            })
+          },
+        )
+
+        asked.setTimeout(3_000, () => asked.destroy(new Error(`${method} ${path} hangs`)))
+        asked.once('error', reject)
+        asked.end()
+      })
+
+    try {
+      expect(await ask('HEAD', '/sync/changes', as(north.id, 'peter', 'notes.write'))).toBe(200)
+      expect(await ask('GET', '/sync/mark', gustav())).toBe(200)
+    } finally {
+      agent.destroy()
+    }
+  })
 })
 
 describe('sending an outbox', () => {

@@ -16,6 +16,7 @@ import type { TableCard } from '../components/panel.js'
 import { Cell, Column } from '../components/table.js'
 import { date, moment } from '../format.js'
 import { deviceName } from '../session/device-name.js'
+import { useFollowingDraft } from '../session/following-draft.js'
 import { accountQuery, useRight } from '../session/queries.js'
 import {
   correctAccount,
@@ -656,15 +657,14 @@ function useAdditions<Value>(
   additions: StaffAdditions<Value> | undefined,
   person: StaffEntry | null,
 ) {
-  // Read once, as a form reads what it starts with. In a box of its own,
-  // because what an application keeps may be nothing at all.
-  const [held, setHeld] = useState(() =>
-    additions ? { value: additions.startWith(person) } : null,
-  )
-  const [touched, setTouched] = useState(false)
+  // What is kept by now, until somebody changes it here: it goes out with a new
+  // role, and would otherwise take back what a colleague has set since. In a
+  // box of its own, because what an application keeps may be nothing at all.
+  const [changed, setChanged] = useState<{ readonly value: Value } | null>(null)
+  const held = changed ?? (additions ? { value: additions.startWith(person) } : null)
 
   return {
-    touched,
+    touched: changed !== null,
     fields(role: string | null): ReactNode {
       if (!additions || !held) {
         return null
@@ -677,8 +677,7 @@ function useAdditions<Value>(
             value: held.value,
             role,
             onChange: (next) => {
-              setHeld({ value: next })
-              setTouched(true)
+              setChanged({ value: next })
             },
           })}
         </div>
@@ -957,8 +956,18 @@ function EditAccess<Value>({
   // without one names nothing, and the server would refuse a change that
   // carried it along.
   const held = person.roles.filter((key) => roles.some((role) => role.key === key))
-  const [name, setName] = useState(person.name)
-  const [email, setEmail] = useState(person.email)
+  // Followed where nobody typed: the last day a colleague sets while this is
+  // open would otherwise be taken back by a save that changes the role alone.
+  const [working, setWorking] = useState(false)
+  const [draft, setDraft, , , lost] = useFollowingDraft(
+    {
+      name: person.name,
+      email: person.email,
+      lastDay: person.lastDay ?? '',
+    },
+    working,
+  )
+  const { name, email, lastDay } = draft
   // The role somebody picked here. Until then the dialog shows the one held.
   // Several are none of the cards: the row names them, they stay until one is
   // picked, and the application's part stands beside the first of them.
@@ -966,10 +975,8 @@ function EditAccess<Value>({
   const shownRole = picked ?? (held.length === 1 ? (held[0] ?? null) : null)
   const role = picked ?? held[0] ?? null
   const beside = useAdditions(additions, person)
-  const [lastDay, setLastDay] = useState(person.lastDay ?? '')
   const [lastDayProblem, setLastDayProblem] = useState<string | null>(null)
   const [trouble, setTrouble] = useState<string | null>(null)
-  const [working, setWorking] = useState(false)
 
   const nameChanged = name.trim() !== person.name
   const emailChanged = email.trim() !== person.email
@@ -1013,6 +1020,7 @@ function EditAccess<Value>({
 
       onClose()
     } catch (error) {
+      lost(error, draft)
       setTrouble(saidWhy(error, 'Der Zugang ließ sich nicht ändern.'))
       setWorking(false)
     }
@@ -1036,7 +1044,9 @@ function EditAccess<Value>({
             required
             value={name}
             onChange={(event) => {
-              setName(event.target.value)
+              const { value } = event.target
+
+              setDraft((before) => ({ ...before, name: value }))
             }}
           />
           <Field
@@ -1047,7 +1057,9 @@ function EditAccess<Value>({
             required
             value={email}
             onChange={(event) => {
-              setEmail(event.target.value)
+              const { value } = event.target
+
+              setDraft((before) => ({ ...before, email: value }))
             }}
             hint="Damit meldet sich die Person an. Eine neue gilt erst, wenn sie den Link in der Mail an sie öffnet."
           />
@@ -1094,7 +1106,9 @@ function EditAccess<Value>({
           value={lastDay}
           needed={needsLastDay}
           problem={lastDayProblem}
-          onChange={setLastDay}
+          onChange={(value) => {
+            setDraft((before) => ({ ...before, lastDay: value }))
+          }}
         />
         {afterLastDay !== undefined && /^\d{4}-\d{2}-\d{2}$/.test(lastDay)
           ? afterLastDay(person, lastDay)

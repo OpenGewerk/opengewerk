@@ -1959,11 +1959,14 @@ describe('a file made on the device', () => {
 
     expect(tried).toBe(1)
     expect(client.status().trouble).toBe('Der Virenscanner startet noch.')
+    // An open page sends it again by itself (#1460).
+    expect(client.status().passes).toBe(true)
 
     server.refuseUploads = null
     await client.synchronise()
 
     expect(server.uploaded.size).toBe(3)
+    expect(client.status().passes).toBe(false)
   })
 
   it('goes on with the next file when the scanner could not check one, and sends that one last (#1285)', async () => {
@@ -2155,7 +2158,7 @@ describe('a file made on the device', () => {
     const sent = () => server.operations().map((operation) => operation.entity)
 
     /** The uploads the server was asked for; as long as `fails` says so, a photo comes in damaged. */
-    function triedWhile(fails: () => boolean): string[] {
+    function triedWhile(fails: () => boolean, which: readonly ArrayBuffer[] = [photo]): string[] {
       const upload = server.upload.bind(server)
       const tried: string[] = []
 
@@ -2166,7 +2169,9 @@ describe('a file made on the device', () => {
 
         tried.push(args[0])
 
-        return args[0] === hashOf(photo) && fails() ? damaged() : upload(...args)
+        return which.some((bytes) => hashOf(bytes) === args[0]) && fails()
+          ? damaged()
+          : upload(...args)
       }
 
       return tried
@@ -2202,6 +2207,8 @@ describe('a file made on the device', () => {
       expect(tried.toSorted()).toEqual([sha256, hashOf(other)].toSorted())
       expect([...server.uploaded.keys()]).toEqual([hashOf(other)])
       expect(sent()).toEqual(['notes'])
+      // Its few tries are not spent on a page that merely stands open (#1460).
+      expect(client.status()).toMatchObject({ troubleKind: 'exchange_refused', passes: false })
 
       fails = false
       await client.synchronise()
@@ -2209,6 +2216,169 @@ describe('a file made on the device', () => {
       expect(tried).toHaveLength(3)
       expect(server.uploaded.has(sha256)).toBe(true)
       expect(sent()).toEqual(['notes', 'parcels'])
+    })
+
+    it('spends no try on an exchange nobody asked for, however much others change (#1460)', async () => {
+      const tried = triedWhile(() => true)
+      const client = await start()
+
+      await withoutConnection(client, () => client.keepFile(photo, 'image/jpeg'))
+      await client.synchronise()
+      expect(tried).toHaveLength(1)
+
+      for (const files of ['new', 'again', 'new', 'again'] as const) {
+        await client.synchronise({ files })
+      }
+
+      // Nor on the network coming back, which the browser says by itself.
+      globalThis.dispatchEvent(new Event('online'))
+      await client.synchronise({ files: 'new' })
+      expect(tried).toHaveLength(1)
+      expect(client.status()).toMatchObject({
+        trouble: 'Der Inhalt passt nicht zu seiner Prüfsumme.',
+        passes: false,
+      })
+
+      await client.synchronise()
+      expect(tried).toHaveLength(2)
+    })
+
+    it.each([
+      ['came in damaged', 422],
+      ['could not be taken just then', 503],
+    ])(
+      'is no trouble any more once another tab has sent one that %s (#1460)',
+      async (_, status) => {
+        const name = `tabs${String(status)}`
+        let fails = true
+        const upload = server.upload.bind(server)
+
+        server.upload = (...args: Parameters<typeof upload>) => {
+          if (!fails || server.offline) {
+            return upload(...args)
+          }
+
+          return status === 422
+            ? damaged()
+            : Promise.reject(new RequestRefused(503, 'Der Virenscanner startet noch.', {}))
+        }
+
+        const client = await start(name)
+
+        await withoutConnection(client, () => client.keepFile(photo, 'image/jpeg'))
+        await client.synchronise()
+        expect(client.status().troubleKind).toBe('exchange_refused')
+
+        fails = false
+        await (await start(name)).synchronise()
+        expect(server.uploaded.has(hashOf(photo))).toBe(true)
+
+        await client.synchronise({ files: 'new' })
+        expect(client.status()).toMatchObject({ trouble: null, troubleKind: null })
+      },
+    )
+
+    it('is not read again by an open page as long as nothing else waits (#1460)', async () => {
+      const tried = triedWhile(() => true)
+      const store = await openLocalStore('unread')
+      const client = await startWith(store)
+
+      await withoutConnection(client, () => client.keepFile(photo, 'image/jpeg'))
+      await client.synchronise()
+
+      const read = vi.spyOn(store, 'waitingFiles')
+
+      await client.synchronise({ files: 'new' })
+      await client.synchronise({ files: 'new' })
+      expect(read).not.toHaveBeenCalled()
+      expect(tried).toEqual([hashOf(photo)])
+      expect(client.status().trouble).not.toBeNull()
+    })
+
+    it('does not keep an open page from sending one that another tab took on since (#1460)', async () => {
+      const other = new TextEncoder().encode('Plan').buffer as ArrayBuffer
+      const tried = triedWhile(() => true)
+      const client = await start('since')
+
+      await withoutConnection(client, () => client.keepFile(photo, 'image/jpeg'))
+      await client.synchronise()
+
+      const tab = await start('since')
+
+      await withoutConnection(tab, () => tab.keepFile(other, 'text/plain'))
+      await client.synchronise({ files: 'new' })
+      expect(tried).toEqual([hashOf(photo), hashOf(other)])
+      expect(server.uploaded.has(hashOf(other))).toBe(true)
+    })
+
+    it('does not keep an open page from sending one that was never tried behind two of them (#1460)', async () => {
+      const contents = ['Plan', 'Skizze', 'Aufmaß'].map(
+        (text) => new TextEncoder().encode(text).buffer as ArrayBuffer,
+      )
+      let damages = true
+      const tried = triedWhile(() => damages, contents)
+      const client = await start()
+
+      await withoutConnection(client, async () => {
+        for (const content of contents) {
+          await client.keepFile(content, 'text/plain')
+        }
+      })
+      await client.synchronise()
+      expect(tried).toHaveLength(2)
+      expect(client.status()).toMatchObject({ troubleKind: 'exchange_refused', passes: true })
+
+      const damaged = [...tried]
+
+      damages = false
+      await client.synchronise({ files: 'again' })
+      expect(tried).toHaveLength(3)
+      expect(damaged).not.toContain(tried[2])
+      expect([...server.uploaded.keys()]).toEqual([tried[2]])
+      expect(client.status()).toMatchObject({ troubleKind: 'exchange_refused', passes: false })
+    })
+
+    it('stays behind where the page sends another one again that the scanner could not take (#1460)', async () => {
+      const other = new TextEncoder().encode('Plan').buffer as ArrayBuffer
+      const tried = triedWhile(() => true)
+      const upload = server.upload.bind(server)
+      let starting = true
+
+      server.upload = async (...args: Parameters<typeof upload>) => {
+        if (starting && !server.offline && args[0] === hashOf(other)) {
+          throw new RequestRefused(503, 'Der Virenscanner startet noch.', {})
+        }
+
+        await upload(...args)
+      }
+
+      const client = await start()
+
+      await withoutConnection(client, async () => {
+        await client.keepFile(photo, 'image/jpeg')
+        await client.keepFile(other, 'text/plain')
+      })
+      // Whichever went first: both are tried by the second round.
+      await client.synchronise()
+      await client.synchronise()
+      expect(client.status()).toMatchObject({
+        trouble: 'Der Virenscanner startet noch.',
+        passes: true,
+      })
+
+      const before = tried.filter((sha256) => sha256 === hashOf(photo)).length
+
+      starting = false
+      await client.synchronise({ files: 'new' })
+      expect(server.uploaded.has(hashOf(other))).toBe(false)
+
+      await client.synchronise({ files: 'again' })
+      expect(server.uploaded.has(hashOf(other))).toBe(true)
+      expect(tried.filter((sha256) => sha256 === hashOf(photo))).toHaveLength(before)
+      expect(client.status()).toMatchObject({
+        trouble: 'Der Inhalt passt nicht zu seiner Prüfsumme.',
+        passes: false,
+      })
     })
 
     it('is given up after the third time, so that nothing waits behind it for ever', async () => {

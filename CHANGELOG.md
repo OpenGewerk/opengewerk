@@ -540,6 +540,22 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Behoben
 
+- Was andere eintragen, erscheint jetzt von selbst (#1460). Wer am Handy ein Bild an einen Auftrag hängt, sieht es am PC
+  nach wenigen Sekunden, ohne die Seite neu zu laden. Dasselbe gilt für Kunden, Termine, Belege, Zeiten und die Listen
+  der Buchhaltung. Der Server sagt einer sichtbaren Seite über eine offene Leitung sofort Bescheid. Lässt ein Reverse
+  Proxy sie nicht durch, fragt die Seite alle zehn Sekunden nach. Hinter den Vorlagen für Apache und nginx ist nichts
+  einzustellen; was eine eigene Konfiguration braucht, steht in der Betriebsdoku unter „Änderungen sofort
+  anzeigen“. Eine Seite im Hintergrund holt alles nach, sobald sie wieder zu
+  sehen ist. Begonnene Eingaben bleiben stehen, auch im Briefkopf, bei den Mahnstufen, in einer Mahnung, beim
+  Mailserver und im Verzeichnis der Verarbeitungstätigkeiten, wo eine fremde Änderung sie bisher leerte. Nimmt der
+  Server eine Datei gerade nicht an, etwa weil der Virenscanner startet, schickt die Seite sie nach einer Weile von
+  selbst noch einmal. Wer die Rolle eines Zugangs ändert, nimmt dabei nicht mehr den
+  letzten Tag zurück, den jemand anderes inzwischen gesetzt hat. Auch bei Belehrungen, Textbausteinen, Abwesenheiten,
+  Bereitschaften, der Preisbildung am Artikel und den Zugängen einer Baustelle schreibt das Speichern nicht mehr den Stand vom Öffnen des Formulars zurück. Antwortet der Server nach
+  einer Störung wieder, verschwindet auch „Keine Verbindung“ von selbst. Warum: Bisher holte eine offene Seite Neues nur
+  nach einer eigenen Eingabe, und auch der Wechsel des Menüs half nicht. Die Nachfrage allein hält niemanden angemeldet:
+  Nach zwölf Stunden ohne Bedienung läuft die Sitzung im Büro weiter ab. Auch die Steuerberatung sieht Neues von selbst,
+  solange jemand an der Seite ist. Auf ihrem Gerät liegt weiterhin nichts, und jede Antwort steht im Zugriffsprotokoll.
 - CodeQL meldet sechs Tage aus der Adresse einer Anfrage nicht mehr als Typverwechslung (#1412). Eine Lücke war es nicht,
   jeder dieser Tage wurde schon geprüft, nur in einem Paket, in das CodeQL nicht hineinsieht. Kalender, Abwesenheiten,
   Zeitkonto und die Frist zur Abnahme prüfen jetzt an einer gemeinsamen Stelle. Warum: Solange sechs falsche Meldungen

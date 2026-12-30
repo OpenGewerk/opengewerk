@@ -11,7 +11,13 @@ import {
 } from '@opengewerk/platform-web'
 import { date, euros } from '@opengewerk/platform-web/format'
 import { FromBefore, missing, NoteBox, UntilRead } from '@opengewerk/platform-web/office'
-import { readAnew, type SaidOf, useSaidOf, useStill } from '@opengewerk/platform-web/session'
+import {
+  readAnew,
+  type SaidOf,
+  useFollowingDraft,
+  useSaidOf,
+  useStill,
+} from '@opengewerk/platform-web/session'
 import { RequestRefused } from '@opengewerk/platform-web/sync'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
@@ -130,8 +136,8 @@ export function ReminderCard({
       {editable ? (
         <UntilRead asked={notice}>
           <ReminderForm
-            // Drawn anew from what the server answers after a save.
-            key={`${documentId}|${keyOf(shown ?? notice.data)}|${String(round)}`}
+            // Drawn anew after a save. What somebody else sets meanwhile, the form follows.
+            key={`${documentId}|${String(round)}`}
             documentId={documentId}
             notice={shown ?? notice.data}
             busy={busy}
@@ -186,9 +192,12 @@ function ReminderForm({
     queryFn: () => dunningLevels(),
     enabled: mayReadSettings,
   })
-  const [level, setLevel] = useState(String(notice.levelPosition))
-  const [payUntil, setPayUntil] = useState<string>(notice.payUntil)
-  const [text, setText] = useState(notice.text)
+  const [draft, setDraft, , , lost] = useFollowingDraft({
+    level: String(notice.levelPosition),
+    payUntil: notice.payUntil as string,
+    text: notice.text,
+  })
+  const { level, payUntil, text } = draft
   const problem = said?.problem
 
   const choices = levels.data ?? [{ position: notice.levelPosition, name: notice.levelName }]
@@ -225,6 +234,7 @@ function ReminderForm({
           stands.text === (saved.text ?? text),
       )
     } catch (error) {
+      lost(error, draft)
       say({
         problem:
           error instanceof RequestRefused && error.message
@@ -252,7 +262,7 @@ function ReminderForm({
               }))}
               onChange={(value) => {
                 say(null)
-                setLevel(value)
+                setDraft((before) => ({ ...before, level: value }))
               }}
             />
             <Field
@@ -262,7 +272,9 @@ function ReminderForm({
               value={payUntil}
               onChange={(event) => {
                 say(null)
-                setPayUntil(event.target.value)
+                const { value } = event.target
+
+                setDraft((before) => ({ ...before, payUntil: value }))
               }}
             />
           </div>
@@ -273,7 +285,9 @@ function ReminderForm({
             maxLength={2000}
             onChange={(event) => {
               say(null)
-              setText(event.target.value)
+              const { value } = event.target
+
+              setDraft((before) => ({ ...before, text: value }))
             }}
             hint="Steht über den gemahnten Rechnungen."
           />

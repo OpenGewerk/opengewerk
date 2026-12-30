@@ -15,6 +15,7 @@ import { Confirm } from '../components/confirm.js'
 import { Field, SelectField } from '../components/field.js'
 import { Panel } from '../components/panel.js'
 import { date } from '../format.js'
+import { connectionOf, type MailConnection, SetMeanwhile } from '../office/mail-connection.js'
 import { FromBefore, missing, UntilRead } from '../office/from-before.js'
 import { Reconfirmation } from '../office/passkeys.js'
 import { SettingsText } from '../office/settings.js'
@@ -26,6 +27,8 @@ import {
   removeInstanceMailServer,
   saveInstanceMailServer,
 } from '../session/instance.js'
+import { useAskedAbout } from '../session/asked-about.js'
+import { useFollowingDraft } from '../session/following-draft.js'
 import { readAnew } from '../session/read-anew.js'
 import { type SaidOf, useSaidOf, useStill } from '../session/said-of.js'
 import { RequestRefused } from '../sync/transport.js'
@@ -156,8 +159,8 @@ export function InstanceMailServer() {
             ) : null}
             <UntilRead asked={state}>
               <MailServerForm
-                // A form reads once what it begins with: a server saved, changed or removed is another form.
-                key={`${keyOf(server)}|${String(round)}`}
+                // Drawn anew after a change made here. What somebody else sets meanwhile, the form follows.
+                key={round}
                 stored={server}
                 saving={saving}
                 confirming={confirming}
@@ -221,15 +224,16 @@ function MailServerForm({
   readonly onSettled: (own: boolean) => void
 }) {
   const queries = useQueryClient()
-  const [host, setHost] = useState(stored?.host ?? '')
-  const [security, setSecurity] = useState<SmtpSecurity>(stored?.security ?? 'starttls')
-  const [port, setPort] = useState(
-    stored && stored.port !== defaultSmtpPorts[stored.security] ? String(stored.port) : '',
-  )
-  const [username, setUsername] = useState(stored?.username ?? '')
-  const [password, setPassword] = useState('')
-  const [fromAddress, setFromAddress] = useState(stored?.fromAddress ?? '')
-  const [asking, setAsking] = useState(false)
+  const stands = connectionOf(stored)
+  const [draft, setDraft, , , lost] = useFollowingDraft({
+    connection: stands,
+  })
+  const { connection } = draft
+  const { host, security, port, username, password, fromAddress } = connection
+  const change = (fields: Partial<MailConnection>) => {
+    setDraft((before) => ({ ...before, connection: { ...before.connection, ...fields } }))
+  }
+  const [asking, setAsking] = useAskedAbout(keyOf(stored))
 
   function input(): InstanceMailServerInput {
     return {
@@ -258,11 +262,12 @@ function MailServerForm({
     mutationFn: () => saveInstanceMailServer(input()),
     onSuccess: (saved) => {
       onSaid(saidOfSaving(saved), 'change')
-      setPassword('')
+      change({ password: '' })
 
       return refresh(saved.server)
     },
     onError: (error) => {
+      lost(error, draft)
       onSaid({ tone: 'alert', text: saidWhy(error, 'Die Angaben ließen sich nicht speichern.') })
     },
   })
@@ -304,6 +309,7 @@ function MailServerForm({
           onConfirming('save')
         }}
       >
+        <SetMeanwhile typed={connection} stands={stands} />
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1.3fr)_minmax(0,0.8fr)]">
           <div className="min-w-0 sm:col-span-2 lg:col-span-1">
             <Field
@@ -313,7 +319,7 @@ function MailServerForm({
               autoComplete="off"
               value={host}
               onChange={(event) => {
-                setHost(event.target.value)
+                change({ host: event.target.value })
               }}
             />
           </div>
@@ -326,10 +332,10 @@ function MailServerForm({
               // A port that was only the one that went with the old choice
               // follows the new one, instead of staying 587 under TLS.
               if (port === String(defaultSmtpPorts[security])) {
-                setPort('')
+                change({ port: '' })
               }
 
-              setSecurity(value as SmtpSecurity)
+              change({ security: value as SmtpSecurity })
             }}
           />
           <Field
@@ -341,7 +347,7 @@ function MailServerForm({
             value={port}
             placeholder={String(defaultSmtpPorts[security])}
             onChange={(event) => {
-              setPort(event.target.value)
+              change({ port: event.target.value })
             }}
             hint="Leer für den Port der Verschlüsselung."
           />
@@ -354,7 +360,7 @@ function MailServerForm({
             autoComplete="off"
             value={username}
             onChange={(event) => {
-              setUsername(event.target.value)
+              change({ username: event.target.value })
             }}
           />
           <Field
@@ -365,7 +371,7 @@ function MailServerForm({
             autoComplete="new-password"
             value={password}
             onChange={(event) => {
-              setPassword(event.target.value)
+              change({ password: event.target.value })
             }}
             {...(stored?.password === 'unreadable'
               ? {
@@ -386,7 +392,7 @@ function MailServerForm({
             autoComplete="off"
             value={fromAddress}
             onChange={(event) => {
-              setFromAddress(event.target.value)
+              change({ fromAddress: event.target.value })
             }}
             hint="Davor steht der Name der Anwendung."
           />
