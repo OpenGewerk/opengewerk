@@ -59,6 +59,8 @@ type ToldTransaction = Omit<ReadTransaction, 'occurrence' | 'entry' | 'statement
 export interface ReadStatement {
   readonly iban: string
   readonly bank: string | null
+  /** The last day the bank made one of them on. Null where one does not say. */
+  readonly madeOn: IsoDate | null
   readonly transactions: readonly ReadTransaction[]
 }
 
@@ -109,9 +111,14 @@ const written =
 /** The day of a date, or of a moment: in Germany, where it says of which place its hours are. */
 function dayOf(part: Part): IsoDate | null {
   const date = part.text('Dt')
-  const [all, day = '', time, zone] = written.exec((date ?? part.text('DtTm') ?? '').trim()) ?? []
 
-  if (all === undefined || !isCalendarDay(day) || (time === undefined) !== (date !== null)) {
+  return dayIn(date ?? part.text('DtTm'), date === null ? 'moment' : 'day')
+}
+
+function dayIn(text: string | null, kind: 'day' | 'moment'): IsoDate | null {
+  const [all, day = '', time, zone] = written.exec((text ?? '').trim()) ?? []
+
+  if (all === undefined || !isCalendarDay(day) || (time === undefined) !== (kind === 'day')) {
     return null
   }
 
@@ -380,20 +387,27 @@ function entryOf(entry: Part, room: Room, own: string): ToldEntry {
 interface ToldStatement {
   readonly iban: string
   readonly bank: string | null
+  readonly madeOn: IsoDate | null
   readonly transactions: readonly Omit<ReadTransaction, 'statement'>[]
 }
 
 function statementsOf(root: Part, room: Room): ToldStatement[] {
+  const within = (message: Part, name: string) => {
+    // Read once, and not for each statement of the message.
+    const sentAt = message.text('GrpHdr', 'CreDtTm')
+
+    return message.all(name).map((report) => ({ report, madeAt: report.text('CreDtTm') ?? sentAt }))
+  }
   const reports = [
-    ...root.all('BkToCstmrStmt').flatMap((each) => each.all('Stmt')),
-    ...root.all('BkToCstmrAcctRpt').flatMap((each) => each.all('Rpt')),
+    ...root.all('BkToCstmrStmt').flatMap((each) => within(each, 'Stmt')),
+    ...root.all('BkToCstmrAcctRpt').flatMap((each) => within(each, 'Rpt')),
   ]
 
   if (reports.length === 0) {
     throw new UnreadableStatement(noStatement)
   }
 
-  return reports.map((report) => {
+  return reports.map(({ report, madeAt }) => {
     const iban = plainIban(report.text('Acct', 'Id', 'IBAN'))
 
     if (!ibanIsValid(iban)) {
@@ -403,6 +417,7 @@ function statementsOf(root: Part, room: Room): ToldStatement[] {
     return {
       iban,
       bank: lineOrNull(report.text('Acct', 'Svcr', 'FinInstnId', 'Nm'), 80),
+      madeOn: dayIn(madeAt, 'moment'),
       transactions: counted(report.all('Ntry').map((entry) => entryOf(entry, room, iban))),
     }
   })
@@ -464,22 +479,30 @@ export function readStatements(bytes: Uint8Array): readonly ReadStatement[] {
     )
   }
 
-  const byAccount = new Map<string, { bank: string | null; transactions: ReadTransaction[] }>()
+  const byAccount = new Map<
+    string,
+    { bank: string | null; madeOn: IsoDate | null; transactions: ReadTransaction[] }
+  >()
   const budget: TagBudget = { tags: mostTags }
   const room: Room = { transactions: mostTransactions }
   let read = 0
 
   for (const document of documents) {
     for (const statement of readXml(document, budget, room)) {
-      const account = byAccount.get(statement.iban) ?? { bank: statement.bank, transactions: [] }
+      const { iban, bank, madeOn } = statement
+      const account = byAccount.get(iban) ?? { bank, madeOn, transactions: [] }
 
       read += 1
+
+      if (madeOn === null || (account.madeOn !== null && madeOn > account.madeOn)) {
+        account.madeOn = madeOn
+      }
 
       for (const each of statement.transactions) {
         account.transactions.push({ ...each, statement: read })
       }
 
-      byAccount.set(statement.iban, account)
+      byAccount.set(iban, account)
     }
   }
 

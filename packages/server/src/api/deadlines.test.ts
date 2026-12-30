@@ -560,6 +560,8 @@ describe('the settings of each kind', () => {
         'privacy.staff_year_erasure',
         'privacy.person_erasure',
         'privacy.site_erasure',
+        // A bank statement whose years are over (#1331).
+        'privacy.bank_statement_erasure',
       ].map((key) =>
         expect.objectContaining({
           key,

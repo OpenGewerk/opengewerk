@@ -36,7 +36,7 @@ async function tablesAfter(read: 'nothing' | 'empty statement' | 'transaction'):
       await client.query(
         `with account as (insert into bank_accounts (tenant_id, name, iban) values ($1, 'Konto', 'DE02120300000000202051') returning id),
               file as (insert into files (tenant_id, sha256, size_bytes, media_type) values ($1, repeat('a', 64), 1, 'application/xml') returning sha256),
-              statement as (insert into bank_statements (tenant_id, file_sha256, file_name) select $1, sha256, 'auszug.xml' from file returning id)
+              statement as (insert into bank_statements (tenant_id, file_sha256, file_name, made_on) select $1, sha256, 'auszug.xml', current_date from file returning id)
          select account.id as account, statement.id as statement from account, statement`,
         [tenant],
       )

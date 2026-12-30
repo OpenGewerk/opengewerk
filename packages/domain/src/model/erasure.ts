@@ -20,7 +20,8 @@ import type { SiteErasureAnchor } from './site-erasure.js'
  * the payroll no longer needs them, and the file of somebody who left three
  * years after the end of that year, decided on 04.11.2026. The last is the
  * site of a deleted customer with all that hangs on it, thirty years after its
- * last protocol (#848).
+ * last protocol (#848). Then a bank statement with its transactions, once it
+ * need not be kept as a voucher any more (#1331).
  */
 export const erasureKinds = [
   'prospect',
@@ -29,6 +30,7 @@ export const erasureKinds = [
   'staff_year',
   'person',
   'site',
+  'bank_statement',
 ] as const
 
 export type ErasureKind = (typeof erasureKinds)[number]
@@ -105,6 +107,15 @@ export const erasureKindWords: Readonly<Record<ErasureKind, ErasureKindWords>> =
     reason:
       'Gelöscht nach dem Löschkonzept: ein Objekt eines gelöschten Kunden mit seinen Anlagen, dreißig Jahre nach dem letzten Protokoll oder Auftrag dort.',
   },
+  // Wages and private things stand on it: for whoever reads the bank.
+  bank_statement: {
+    deadline: 'privacy.bank_statement_erasure',
+    read: 'journal.read',
+    one: 'Kontoauszug',
+    title: 'Kontoauszüge nach acht Jahren',
+    reason:
+      'Gelöscht nach dem Löschkonzept: ein Kontoauszug mit seinen Umsätzen, nachdem er als Buchungsbeleg nicht mehr aufzubewahren war.',
+  },
 }
 
 /** The kind of erasure a kind of deadline proposes, or null for every other kind. */
@@ -173,6 +184,11 @@ export function staffYearErasureLabel(year: number): string {
 /** What the file of somebody who left is called where the name must not go. */
 export function personErasureLabel(leftOn: IsoDate): string {
   return `Akte, Austritt ${germanDay(leftOn)}`
+}
+
+/** What a bank statement is called in the deadline and the protocol: no account and no file name. */
+export function bankStatementErasureLabel(madeOn: IsoDate): string {
+  return `Kontoauszug vom ${germanDay(madeOn)}`
 }
 
 /**

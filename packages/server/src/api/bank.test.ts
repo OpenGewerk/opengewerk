@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -25,6 +26,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { type CamtEntry, camtStatement } from '../bank/test-camt.js'
 import { applicationDatabaseUrl, connect, resetToMigrated } from '../database/test-database.js'
 import { zipBytes } from '../privacy/zip.js'
+import { todayInGermany } from '../today.js'
 import { ApiModule } from './api.module.js'
 import { waitingFor } from './test-hold.js'
 import { as, testIdentities as identities } from './test-identity.js'
@@ -355,9 +357,50 @@ describe('a statement', () => {
       )
     } finally {
       scans = false
+      // Past the lock that lets a transaction go only after the deletion concept (#1331).
       await admin.query(
-        "delete from bank_transactions where tenant_id = $1 and purpose = 'Geprüft'",
-        [north.id],
+        `begin; set local session_replication_role = replica;
+         delete from bank_transactions where tenant_id = '${north.id}' and purpose = 'Geprüft';
+         commit;`,
+      )
+    }
+  })
+
+  it('is of the day the bank made it, and never of one before what it tells or to come', async () => {
+    const today = todayInGermany()
+    const old: CamtEntry = { on: '2017-12-29', cents: -100, purpose: 'Tag des Auszugs' }
+    const read = async (entries: readonly CamtEntry[], madeAt?: string) => {
+      const file = Buffer.from(camtStatement(iban, entries, { madeAt }))
+
+      await request(app.getHttpServer())
+        .post('/bank/statements')
+        .set('x-test-identity', bookkeeping)
+        .set('content-type', 'application/octet-stream')
+        .set('x-file-name', 'tag.xml')
+        .send(file)
+        .expect(201)
+
+      const { rows } = await admin.query<{ made_on: string }>(
+        'select made_on::text from bank_statements where file_sha256 = $1',
+        [createHash('sha256').update(file).digest('hex')],
+      )
+
+      return rows[0]?.made_on
+    }
+
+    try {
+      expect(await read([old], '2018-01-02T06:00:00')).toBe('2018-01-02')
+      // The later one was told already: the file says it all the same.
+      expect(await read([{ ...old, on: '2017-12-28' }, old], '2017-12-28T06:00:00')).toBe(
+        '2017-12-29',
+      )
+      expect(await read([{ ...old, on: '2017-12-27' }])).toBe(today)
+      expect(await read([{ ...old, on: '2017-12-26' }], '2999-01-01T06:00:00')).toBe(today)
+    } finally {
+      await admin.query(
+        `begin; set local session_replication_role = replica;
+         delete from bank_transactions where tenant_id = '${north.id}' and purpose = 'Tag des Auszugs';
+         commit;`,
       )
     }
   })

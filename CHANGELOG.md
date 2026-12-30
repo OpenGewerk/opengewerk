@@ -7,6 +7,15 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ## [Unreleased]
 
+### Hinzugefügt
+
+- Kontoauszüge löschen, sobald sie nicht mehr aufzubewahren sind (#1331). Acht Jahre nach dem Ende des Jahres, in dem die
+  Bank sie erstellt hat, stehen sie unter „Einstellungen“, „Datenschutz“ zum Löschen, auf Wunsch gehen sie von selbst.
+  Warum: Auf einem Kontoauszug stehen Namen, Kontonummern, Löhne und Privates, und einen Weg, das wieder loszuwerden, gab
+  es nicht. Mit dem Auszug gehen seine Datei und seine Umsätze, im Änderungsprotokoll wird er geschwärzt, und die
+  Buchungen im Journal bleiben. Löschkonzept und Verzeichnis der Verarbeitungstätigkeiten nennen Kontoauszüge jetzt. Bei
+  einem Auszug, der schon vor dem Update eingelesen war, zählt der Tag des Einlesens. Migration 0213.
+
 ## [0.12.0] - 2026-12-30
 
 Mit der zwölften Fassung führt der Betrieb seine Bücher in OpenGewerk. E-Rechnungen von Lieferanten kommen unter

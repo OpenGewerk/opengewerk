@@ -175,6 +175,7 @@ export const deadlineSources = [
   'staff_year',
   'person',
   'site',
+  'bank_statement',
   'receivable',
   'state_inspection',
   'payable',
@@ -531,6 +532,15 @@ export const sourceWords: Readonly<Record<DeadlineSource, SourceWords>> = {
       hint: 'Fällig dreißig Jahre nach dem letzten unterschriebenen Protokoll oder abgeschlossenen Auftrag am Objekt, je nachdem, was später kam.',
     },
     anchor: 'dem letzten Protokoll',
+  },
+  // Due from the rule package, eight years after the end of the year (#1331).
+  bank_statement: {
+    person: 'Der Inhaber',
+    interval: {
+      label: 'Fällig nach',
+      hint: 'Fällig acht Jahre nach dem Ende des Jahres, in dem die Bank den Kontoauszug erstellt hat.',
+    },
+    anchor: 'dem Tag des Kontoauszugs',
   },
   // Due the day after the due day of the invoice, without an interval (#327).
   receivable: {

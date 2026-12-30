@@ -1,0 +1,41 @@
+-- Takes back 0213 (#1331). A line of the protocol says which statement the
+-- deletion concept deleted, and this rollback deletes none of them. While
+-- there is one, it stops. Which they are, this shows:
+--
+--   select label, created_at from erasures where kind::text = 'bank_statement';
+--
+-- What a deletion already took stays gone. `erasure_kind` is made again
+-- without `bank_statement`, as 0132 does for the sites.
+
+DO $$
+BEGIN
+	ALTER TABLE "erasures" NO FORCE ROW LEVEL SECURITY;
+
+	IF EXISTS (SELECT 1 FROM "erasures" WHERE kind::text = 'bank_statement') THEN
+		RAISE EXCEPTION 'Es gibt schon gelöschte Kontoauszüge im Protokoll des Löschkonzepts. Die Rücknahme von 0213 löscht sie nicht und bricht deshalb ab.';
+	END IF;
+
+	ALTER TABLE "erasures" FORCE ROW LEVEL SECURITY;
+
+	-- The statements going by themselves is a setting, and it goes with the kind.
+	ALTER TABLE "erasure_automations" NO FORCE ROW LEVEL SECURITY;
+	DELETE FROM "erasure_automations" WHERE kind::text = 'bank_statement';
+	ALTER TABLE "erasure_automations" FORCE ROW LEVEL SECURITY;
+END
+$$;
+
+DROP TRIGGER "bank_statements_take_their_file" ON "bank_statements";
+DROP TRIGGER "bank_transactions_go_by_the_concept" ON "bank_transactions";
+DROP TRIGGER "bank_statements_go_by_the_concept" ON "bank_statements";
+REVOKE DELETE ON "bank_transactions" FROM "opengewerk_app";
+REVOKE DELETE ON "bank_statements" FROM "opengewerk_app";
+DROP FUNCTION "bank_statement_takes_its_file"();
+DROP FUNCTION "goes_only_with_its_statement"();
+DROP FUNCTION "bank_statement_erasing"(uuid);
+ALTER TABLE "bank_statements" DROP COLUMN "made_on";
+
+ALTER TYPE "public"."erasure_kind" RENAME TO "erasure_kind_with_statements";
+CREATE TYPE "public"."erasure_kind" AS ENUM('prospect', 'customer', 'sickness', 'staff_year', 'person', 'site');
+ALTER TABLE "erasures" ALTER COLUMN "kind" TYPE "public"."erasure_kind" USING "kind"::text::"public"."erasure_kind";
+ALTER TABLE "erasure_automations" ALTER COLUMN "kind" TYPE "public"."erasure_kind" USING "kind"::text::"public"."erasure_kind";
+DROP TYPE "public"."erasure_kind_with_statements";

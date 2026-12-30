@@ -1492,6 +1492,13 @@
       "when": 1798600514201,
       "tag": "0212_import_vat",
       "breakpoints": true
+    },
+    {
+      "idx": 213,
+      "version": "7",
+      "when": 1798632012685,
+      "tag": "0213_bank_statement_erasure",
+      "breakpoints": true
     }
   ]
 }

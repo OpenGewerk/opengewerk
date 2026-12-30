@@ -618,8 +618,8 @@ describe('the answer to a customer', () => {
          values ('${account}', '${north}', 'DE02120300000000202051', 'Girokonto');
        insert into files (tenant_id, sha256, size_bytes, media_type)
          values ('${north}', '${file}', 10, 'application/xml');
-       insert into bank_statements (id, tenant_id, file_sha256, file_name)
-         values ('${statement}', '${north}', '${file}', 'auszug.xml');
+       insert into bank_statements (id, tenant_id, file_sha256, file_name, made_on)
+         values ('${statement}', '${north}', '${file}', 'auszug.xml', current_date);
        insert into bank_transactions (id, tenant_id, account_id, statement_id, key, booked_on, amount_cents, partner_name, partner_iban, purpose) values
          ('${his}', '${north}', '${account}', '${statement}', '${'1'.repeat(64)}', '2026-11-20', 7000, 'Martina ${family}', 'DE75512108001245126199', 'Anzahlung Seidel'),
          ('${theirs}', '${north}', '${account}', '${statement}', '${'2'.repeat(64)}', '2026-11-20', 5000, 'Boris Anders', 'DE02100500000054540402', 'Anzahlung Boris');
@@ -686,8 +686,8 @@ describe('the answer to a customer', () => {
          values ('${account}', '${north}', 'DE27100777770209299700', 'Zweitkonto');
        insert into files (tenant_id, sha256, size_bytes, media_type)
          values ('${north}', '${file}', 10, 'application/xml');
-       insert into bank_statements (id, tenant_id, file_sha256, file_name)
-         values ('${statement}', '${north}', '${file}', 'zwei.xml');
+       insert into bank_statements (id, tenant_id, file_sha256, file_name, made_on)
+         values ('${statement}', '${north}', '${file}', 'zwei.xml', current_date);
        commit;`,
     )
 

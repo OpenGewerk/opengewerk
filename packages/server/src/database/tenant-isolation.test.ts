@@ -171,6 +171,8 @@ describe('the tables', () => {
         'a calendar asks without a session, and only the token in its address names the tenant (#291)',
       'document_file_takes_its_file()':
         'the file of a document goes with its customer, and the application may not delete files (#845)',
+      'bank_statement_takes_its_file()':
+        'the file of a bank statement goes with it, and the application may not delete files (#1331)',
       'qualification_takes_its_certificate()':
         'the certificate of a qualification goes with the file of its person, and the application may not delete files (#846)',
       'replaced_certificate_takes_its_file()':
@@ -1540,7 +1542,7 @@ const crossings: readonly {
   {
     key: 'bank_statements_file_in_tenant',
     write: (own, other) =>
-      sql`insert into bank_statements (tenant_id, file_sha256, file_name) values (${own.tenant}, ${other.fileHash}, 'auszug.xml')`,
+      sql`insert into bank_statements (tenant_id, file_sha256, file_name, made_on) values (${own.tenant}, ${other.fileHash}, 'auszug.xml', current_date)`,
   },
   {
     key: 'bank_transactions_on_an_account_here',
@@ -2344,7 +2346,7 @@ async function plant(tenant: TenantId, slug: string): Promise<Planted> {
     [tenant],
   )
   const bankStatement = await one(
-    "insert into bank_statements (tenant_id, file_sha256, file_name) values ($1, $2, 'auszug.xml')",
+    "insert into bank_statements (tenant_id, file_sha256, file_name, made_on) values ($1, $2, 'auszug.xml', current_date)",
     [tenant, fileHash],
   )
   const approvedInvoice = await entered('E-2', 'approved', journalEntry)

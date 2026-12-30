@@ -25,6 +25,7 @@ import {
   prospectErasureLabel,
   sicknessErasureLabel,
   staffYearErasureLabel,
+  bankStatementErasureLabel,
   customerErasureDueOn,
   customerErasureLabel,
   readFormValues,
@@ -58,6 +59,7 @@ import {
   sites,
 } from '../database/schema/index.js'
 import { contactMonthsOf, customerStandings } from '../privacy/customer-erasure.js'
+import { dueStatements } from '../privacy/bank-statement-erasure.js'
 import { dueSites } from '../privacy/site-erasure.js'
 import { duePeople, dueSicknesses, dueStaffYears } from '../privacy/staff-erasure.js'
 import { tradeForms } from '../forms/registry.js'
@@ -1052,6 +1054,22 @@ export const erasablePeople: SourceQuery<DeadlineValues> = async (tx) => {
     }))
 }
 
+/** The bank statements that need not be kept any more (#1331), once they are due, named by the day they were made. */
+export const erasableStatements: SourceQuery<DeadlineValues> = async (tx, only) => {
+  const today = berlinClock(new Date()).day
+
+  return (await dueStatements(tx, today, only === undefined ? undefined : [only])).map(
+    (statement) => ({
+      sourceId: statement.statementId,
+      sourceLabel: bankStatementErasureLabel(statement.madeOn),
+      anchorOn: statement.madeOn,
+      namedDueOn: statement.dueOn,
+      naturalUserId: null,
+      values: aboutNoCustomer,
+    }),
+  )
+}
+
 /**
  * The sites of deleted customers (#848), once they are due and no maintenance
  * contract there holds them: thirty years after the youngest signed protocol at
@@ -1232,6 +1250,7 @@ export const deadlineSourceQueries: Readonly<Record<DeadlineSource, SourceQuery<
     staff_year: erasableStaffYears,
     person: erasablePeople,
     site: erasableSites,
+    bank_statement: erasableStatements,
     receivable: openReceivables,
     state_inspection: stateInspectionsDue,
     payable: openPayables,

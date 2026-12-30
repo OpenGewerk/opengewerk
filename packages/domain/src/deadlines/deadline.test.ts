@@ -271,6 +271,7 @@ describe('the erasure kinds of the deletion concept', () => {
     ['privacy.site_erasure', 'site', 'retention.site_records'],
     ['privacy.staff_year_erasure', 'staff_year', 'retention.payroll_records'],
     ['privacy.person_erasure', 'person', 'retention.personnel_files'],
+    ['privacy.bank_statement_erasure', 'bank_statement', 'retention.booking_vouchers'],
   ] as const)('name the years of the rule package (%s)', (key, source, rule) => {
     const years = shippedRules.at(rule, '2026-11-20' as IsoDate)?.value
     const words = typeof years === 'number' ? yearWords[years] : undefined

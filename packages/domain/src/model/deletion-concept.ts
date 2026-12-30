@@ -78,6 +78,8 @@ export function erasureWhen(kind: ErasureKind, settings: DeletionSettings): stri
       return 'die Akte einer ausgetretenen Person drei Jahre nach dem Ende ihres Austrittsjahres, sobald ihr Zugang geendet hat und keine Auszahlung von Überstunden mehr auf die Übergabe an die Lohnabrechnung wartet; stehen nach dem eingetragenen letzten Tag noch Arbeitszeiten oder Lohnzeilen, bleibt sie, bis der Tag stimmt. Der Tag direkt danach zählt dabei nicht, weil eine Schicht über Mitternacht gehen kann, und eine Auszahlung von Überstunden auch nicht'
     case 'site':
       return 'das Objekt eines gelöschten Kunden dreißig Jahre nach dem letzten unterschriebenen Protokoll oder abgeschlossenen Auftrag dort, je nachdem, was später kam'
+    case 'bank_statement':
+      return 'ein Kontoauszug mit seiner Datei und seinen Umsätzen acht Jahre nach dem Ende des Jahres, in dem ihn die Bank erstellt hat; die Buchungen im Journal bleiben'
   }
 }
 

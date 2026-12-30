@@ -315,7 +315,7 @@ export async function customerStandings(
 }
 
 /** The keys of a table a deletion touched, for the change log to black out. */
-interface Touched {
+export interface Touched {
   readonly table: string
   readonly ids: readonly string[]
 }

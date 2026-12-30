@@ -433,7 +433,7 @@ describe('the documents on data protection', () => {
         unused: 7,
       },
       measures: { changedOn: null, subprocessors: 0 },
-      deletion: { kinds: 6, automatic: [], prospectMonths: 12, customerMonths: 36 },
+      deletion: { kinds: 7, automatic: [], prospectMonths: 12, customerMonths: 36 },
     })
 
     await http()

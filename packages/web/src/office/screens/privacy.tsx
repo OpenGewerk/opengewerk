@@ -90,6 +90,7 @@ const kindCounted: Readonly<Record<ErasureKind, readonly [string, string]>> = {
   staff_year: ['ein Jahr', 'Jahre'],
   person: ['eine Akte', 'Akten'],
   site: ['ein Objekt', 'Objekte'],
+  bank_statement: ['einen Kontoauszug', 'Kontoauszüge'],
 }
 
 /**
@@ -140,6 +141,10 @@ export const withPerson =
 /** What goes with the site of a deleted customer (#848), and what stays of it. */
 export const withSite =
   'Mit einem Objekt gehen seine Anlagen samt Struktur, die Geräte, Protokolle, Etiketten, Mängel, Zugänge, Dateien und Fristen; Aufträge und Belege dort bleiben als leere Hülle.'
+
+/** What goes with a bank statement (#1331), and what stays. */
+export const withStatement =
+  'Mit einem Kontoauszug gehen seine Datei und seine Umsätze mit Name, IBAN und Verwendungszweck; die Buchungen im Journal bleiben. Kann das Finanzamt die Steuer dieses Jahres noch festsetzen, muss er bleiben (§ 147 Abs. 3 Satz 5 AO).'
 
 /** What stays of whatever went: a line without a name. */
 const protocolSentence =
@@ -550,6 +555,7 @@ function DueTable({
           counts.staff_year > 0 ? withYear : null,
           counts.person > 0 ? withPerson : null,
           counts.site > 0 ? withSite : null,
+          counts.bank_statement > 0 ? withStatement : null,
           protocolSentence,
         ]
           .filter((part) => part !== null)
@@ -571,6 +577,8 @@ const automaticWords: Readonly<Record<ErasureKind, string>> = {
   person:
     'Eingeschaltet löscht der Lauf die Akte einer ausgetretenen Person von selbst, mit ihrer Arbeitszeit, ihren Qualifikationen und ihrem Zugang.',
   site: 'Eingeschaltet löscht der Lauf das Objekt eines gelöschten Kunden dreißig Jahre nach dem letzten unterschriebenen Protokoll oder abgeschlossenen Auftrag dort, je nachdem, was später kam, von selbst, mit seinen Anlagen, Geräten, Protokollen, Mängeln und Dateien.',
+  bank_statement:
+    'Eingeschaltet löscht der Lauf jeden Kontoauszug mit seinen Umsätzen acht Jahre nach dem Ende des Jahres, in dem ihn die Bank erstellt hat, von selbst. Ob das Finanzamt die Steuer dieses Jahres noch festsetzen kann (§ 147 Abs. 3 Satz 5 AO), weiß der Lauf nicht.',
 }
 
 /**

@@ -1322,8 +1322,8 @@ describe('deleting a customer (#845)', () => {
          values ('${account}', '${north}', 'DE02120300000000202051', 'Girokonto');
        insert into files (tenant_id, sha256, size_bytes, media_type)
          values ('${north}', '${'b'.repeat(64)}', 10, 'application/xml') on conflict do nothing;
-       insert into bank_statements (id, tenant_id, file_sha256, file_name)
-         values ('${statement}', '${north}', '${'b'.repeat(64)}', 'auszug.xml');
+       insert into bank_statements (id, tenant_id, file_sha256, file_name, made_on)
+         values ('${statement}', '${north}', '${'b'.repeat(64)}', 'auszug.xml', current_date);
        insert into bank_transactions (id, tenant_id, account_id, statement_id, key, booked_on, amount_cents, partner_name, partner_iban, purpose)
          values ('${transaction}', '${north}', '${account}', '${statement}', '${'c'.repeat(64)}', '2019-03-01', 5000, 'Karla Vossberg', 'DE89370400440532013000', 'Anzahlung Vossberg');
        insert into bank_links (tenant_id, transaction_id, amount_cents, made, payment_id)
@@ -1504,8 +1504,8 @@ describe('deleting a customer (#845)', () => {
          values ('${account}', '${north}', 'DE27100777770209299700', 'Zweitkonto');
        insert into files (tenant_id, sha256, size_bytes, media_type)
          values ('${north}', '${'e'.repeat(64)}', 10, 'application/xml') on conflict do nothing;
-       insert into bank_statements (id, tenant_id, file_sha256, file_name)
-         values ('${statement}', '${north}', '${'e'.repeat(64)}', 'zwei.xml');
+       insert into bank_statements (id, tenant_id, file_sha256, file_name, made_on)
+         values ('${statement}', '${north}', '${'e'.repeat(64)}', 'zwei.xml', current_date);
        commit;`,
     )
 

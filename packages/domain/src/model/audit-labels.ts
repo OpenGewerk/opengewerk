@@ -898,7 +898,7 @@ export const auditTables: Readonly<Record<string, AuditTableWords>> = {
   },
   bank_statements: {
     label: 'Kontoauszug',
-    fields: { file_sha256: 'Datei', file_name: 'Dateiname' },
+    fields: { file_sha256: 'Datei', file_name: 'Dateiname', made_on: 'Erstellt am' },
   },
   bank_transactions: {
     label: 'Bankumsatz',

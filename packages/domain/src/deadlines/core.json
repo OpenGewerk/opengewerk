@@ -197,6 +197,18 @@
       "taskTitle": "Objekt löschen: {quelle}"
     },
     {
+      "key": "privacy.bank_statement_erasure",
+      "trade": null,
+      "title": "Kontoauszug löschen",
+      "about": "Ein Kontoauszug ist acht Jahre nach dem Ende des Jahres zum Löschen fällig, in dem ihn die Bank erstellt hat (Löschkonzept), mit seiner Datei und seinen Umsätzen. Die Buchungen im Journal bleiben. Er steht dann unter Einstellungen, Datenschutz, wo das Löschen bestätigt wird; steht die Art dort auf automatisch, löscht der Lauf ihn von selbst. Die Frist sieht nur, wer das Journal ansehen darf.",
+      "source": "bank_statement",
+      "intervalDays": null,
+      "leadDays": 0,
+      "responsible": "lead",
+      "actions": ["erasure"],
+      "taskTitle": "Kontoauszug löschen: {quelle}"
+    },
+    {
       "key": "invoice.overdue",
       "trade": null,
       "title": "Rechnung überfällig",

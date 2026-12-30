@@ -1,0 +1,82 @@
+-- The bank statements in the deletion concept (#1331). Read once, a
+-- transaction was kept for good: the application could neither change nor
+-- delete it (0204), and names, accounts and purposes would have stayed past
+-- the eight years a voucher is kept.
+--
+-- **From when on**: a voucher is kept from the end of the year it was made in
+-- (section 147 (4) AO), which for a statement is the day the bank made it and
+-- not that of its last transaction. A statement read before this migration
+-- (0.12.0) does not say it any more, and counts from the day it was read: it
+-- was there by then, so it is kept too long rather than too short. The day is
+-- filled in by rewriting the column: that asks neither the policies, under
+-- which the owner finds no row (0029), nor the trigger of the change log.
+--
+-- **The way in**: `bank_statement_erasing(statement)` is true only in the
+-- transaction that wrote the line of the protocol for this statement, which
+-- only whoever leads the business may write. `goes_only_with_its_statement`
+-- asks it before every deletion, of the statement and of its transactions.
+--
+-- **The file** goes as that of a document does (0140): a trigger takes it as
+-- the owner of the tables, unless another record still names it.
+ALTER TYPE "public"."erasure_kind" ADD VALUE 'bank_statement';--> statement-breakpoint
+ALTER TABLE "bank_statements" ADD COLUMN "made_on" date DEFAULT '2026-12-30' NOT NULL;--> statement-breakpoint
+ALTER TABLE "bank_statements" ALTER COLUMN "made_on" DROP DEFAULT;--> statement-breakpoint
+ALTER TABLE "bank_statements" ALTER COLUMN "made_on" SET DATA TYPE date USING (created_at AT TIME ZONE 'Europe/Berlin')::date;--> statement-breakpoint
+CREATE FUNCTION "bank_statement_erasing"(p_statement uuid) RETURNS boolean
+	LANGUAGE sql
+	STABLE
+	SET search_path = pg_catalog, public, pg_temp
+AS $$
+	SELECT p_statement IS NOT NULL AND EXISTS (
+		SELECT 1 FROM public.erasures e
+		 WHERE e.record_id = p_statement
+		   AND e.kind::text = 'bank_statement'
+		   AND e.xmin = pg_current_xact_id()::xid)
+$$;--> statement-breakpoint
+CREATE FUNCTION "goes_only_with_its_statement"() RETURNS trigger
+	LANGUAGE plpgsql
+	SET search_path = pg_catalog, public, pg_temp
+AS $$
+BEGIN
+	IF public.bank_statement_erasing(coalesce((to_jsonb(old)->>'statement_id')::uuid, old.id)) THEN
+		RETURN old;
+	END IF;
+
+	RAISE EXCEPTION 'Ein Kontoauszug und seine Umsätze gehen nur nach dem Löschkonzept.'
+		USING ERRCODE = 'OG001';
+END;
+$$;--> statement-breakpoint
+CREATE FUNCTION "bank_statement_takes_its_file"() RETURNS trigger
+	LANGUAGE plpgsql
+	SECURITY DEFINER
+	SET search_path = pg_catalog, public, pg_temp
+AS $$
+BEGIN
+	-- Named by a value, which no key holds: it stays (0140).
+	IF public.file_named_by_a_value(old.tenant_id, old.file_sha256) THEN
+		RETURN NULL;
+	END IF;
+
+	PERFORM set_config('app.taking_file', old.tenant_id::text || '/' || old.file_sha256, true);
+
+	BEGIN
+		DELETE FROM public.files WHERE tenant_id = old.tenant_id AND sha256 = old.file_sha256;
+	EXCEPTION WHEN foreign_key_violation OR restrict_violation THEN
+		-- Another record still names the file, and it stays.
+		NULL;
+	END;
+
+	PERFORM set_config('app.taking_file', '', true);
+
+	RETURN NULL;
+END;
+$$;--> statement-breakpoint
+REVOKE EXECUTE ON FUNCTION "bank_statement_takes_its_file"() FROM PUBLIC;--> statement-breakpoint
+GRANT DELETE ON "bank_statements" TO "opengewerk_app";--> statement-breakpoint
+GRANT DELETE ON "bank_transactions" TO "opengewerk_app";--> statement-breakpoint
+CREATE TRIGGER "bank_statements_go_by_the_concept" BEFORE DELETE ON "bank_statements"
+	FOR EACH ROW EXECUTE FUNCTION "goes_only_with_its_statement"();--> statement-breakpoint
+CREATE TRIGGER "bank_transactions_go_by_the_concept" BEFORE DELETE ON "bank_transactions"
+	FOR EACH ROW EXECUTE FUNCTION "goes_only_with_its_statement"();--> statement-breakpoint
+CREATE TRIGGER "bank_statements_take_their_file" AFTER DELETE ON "bank_statements"
+	FOR EACH ROW EXECUTE FUNCTION "bank_statement_takes_its_file"();

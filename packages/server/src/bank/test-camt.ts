@@ -78,12 +78,20 @@ function details(
 export function camtStatement(
   iban: string,
   entries: readonly CamtEntry[],
-  change: { readonly version?: 2 | 8; readonly bank?: string; readonly report?: boolean } = {},
+  change: {
+    readonly version?: 2 | 8
+    readonly bank?: string
+    readonly report?: boolean
+    /** When the bank made the file, and the statement in it. */
+    readonly madeAt?: string
+    readonly statementMadeAt?: string
+  } = {},
 ): string {
   const version = change.version ?? 8
   const kind = change.report === true ? '052' : '053'
   const [outer, inner] =
     change.report === true ? ['BkToCstmrAcctRpt', 'Rpt'] : ['BkToCstmrStmt', 'Stmt']
+  const made = (at?: string) => (at === undefined ? '' : `<CreDtTm>${at}</CreDtTm>`)
   const rows = entries.map((entry) => {
     const status = entry.status ?? 'BOOK'
 
@@ -107,7 +115,8 @@ export function camtStatement(
   return (
     '<?xml version="1.0" encoding="UTF-8"?>' +
     `<Document xmlns="urn:iso:std:iso:20022:tech:xsd:camt.${kind}.001.0${String(version)}">` +
-    `<${outer}><GrpHdr><MsgId>M-1</MsgId></GrpHdr><${inner}><Id>A-1</Id>` +
+    `<${outer}><GrpHdr><MsgId>M-1</MsgId>${made(change.madeAt)}</GrpHdr>` +
+    `<${inner}><Id>A-1</Id>${made(change.statementMadeAt)}` +
     `<Acct><Id><IBAN>${iban}</IBAN></Id><Ccy>EUR</Ccy>` +
     `<Svcr><FinInstnId><Nm>${escaped(change.bank ?? 'Volksbank Musterstadt')}</Nm></FinInstnId></Svcr></Acct>` +
     `${rows.join('')}</${inner}></${outer}></Document>`

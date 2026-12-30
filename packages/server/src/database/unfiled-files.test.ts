@@ -458,7 +458,7 @@ describe('the columns that name a file', () => {
 /** A bank statement that came from the file, the shortest record that names one by its hash. */
 async function naming(sha256: string, of: TenantId = tenant): Promise<void> {
   await admin.query(
-    "insert into bank_statements (tenant_id, file_sha256, file_name) values ($1, $2, 'auszug.xml')",
+    "insert into bank_statements (tenant_id, file_sha256, file_name, made_on) values ($1, $2, 'auszug.xml', current_date)",
     [of, sha256],
   )
 }

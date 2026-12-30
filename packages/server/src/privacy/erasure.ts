@@ -18,6 +18,7 @@ import {
   sicknessErasureLabel,
   siteHoldSentence,
   staffYearErasureLabel,
+  bankStatementErasureLabel,
   type TenantId,
 } from '@opengewerk/domain'
 import {
@@ -50,6 +51,7 @@ import {
 import { holdExports } from '../payroll/payroll.js'
 import { accountsToCarry, carryAccounts } from '../time-account/time-account.js'
 import { todayInGermany } from '../today.js'
+import { dueStatements, takeStatement } from './bank-statement-erasure.js'
 import { dueSites, emptySite } from './site-erasure.js'
 import {
   duePeople,
@@ -921,6 +923,88 @@ async function emptyMails(
   return counted
 }
 
+/**
+ * Deletes bank statements whose years are over (#1331), as `eraseSites` does
+ * sites: the line of the protocol first, which opens the locks of 0213 for
+ * this one in this transaction alone, then the rows, then every value the
+ * change log holds of them.
+ */
+async function eraseStatements(
+  tx: TenantTransaction,
+  input: {
+    readonly tenantId: TenantId
+    readonly userId: string
+    readonly ids: readonly string[]
+    readonly automatic: boolean
+    readonly today: IsoDate
+  },
+): Promise<Erasure[]> {
+  const keys = input.ids.map((id) => id.toLowerCase())
+  const due = await dueDeadlinesOf(tx, 'bank_statement', input.today)
+
+  const standings = new Map(
+    (await dueStatements(tx, input.today, keys)).map((statement) => [
+      statement.statementId.toLowerCase(),
+      statement,
+    ]),
+  )
+  const written: Erasure[] = []
+
+  for (const key of keys) {
+    const statement = standings.get(key)
+    const deadline = due.get(key)
+
+    if (statement === undefined || deadline === undefined) {
+      throw new ErasureGone(
+        'Ein ausgewählter Kontoauszug ist nicht mehr da oder nicht zum Löschen fällig.',
+      )
+    }
+
+    const [line] = await tx
+      .insert(erasures)
+      .values({
+        tenantId: input.tenantId,
+        kind: 'bank_statement',
+        recordId: statement.statementId,
+        label: bankStatementErasureLabel(statement.madeOn),
+        dueOn: statement.dueOn,
+        automatic: input.automatic,
+        redactions: 0,
+        // Set by `record_note_author` from the person of the transaction.
+        createdBy: input.userId,
+      })
+      .returning()
+
+    if (line === undefined) {
+      throw new Error('The protocol of the deletion concept took no line')
+    }
+
+    const touched = await takeStatement(tx, statement.statementId)
+
+    // The application may not change a statement, and so cannot hold one: of
+    // two who delete the same one, the later finds nothing left to take.
+    if (!touched.some(({ table, ids }) => table === 'bank_statements' && ids.length === 1)) {
+      throw new ErasureRefused('Ein ausgewählter Kontoauszug ist gerade schon gelöscht worden.')
+    }
+
+    const redactions = await redactRecords(tx, {
+      tenantId: input.tenantId,
+      userId: input.userId,
+      touched,
+      reason: erasureKindWords.bank_statement.reason,
+    })
+    const [counted] = await tx
+      .update(erasures)
+      .set({ redactions })
+      .where(eq(erasures.id, line.id))
+      .returning()
+
+    written.push(erasureOf(counted ?? line))
+  }
+
+  return written
+}
+
 /** Deletes records of a kind under the deletion concept, as `eraseProspects` says for leads. */
 export function eraseRecords(
   tx: TenantTransaction,
@@ -964,6 +1048,8 @@ export function eraseRecords(
       return eraseStaff(tx, input.kind, input).catch(busy)
     case 'site':
       return eraseSites(tx, input).catch(busy)
+    case 'bank_statement':
+      return eraseStatements(tx, input).catch(busy)
   }
 }
 
@@ -1142,6 +1228,28 @@ async function dueSitesOf(tx: TenantTransaction, today: IsoDate): Promise<DueEra
     )
 }
 
+/** The bank statements whose years are over (#1331), each by the name of its file. */
+async function dueStatementsOf(tx: TenantTransaction, today: IsoDate): Promise<DueErasure[]> {
+  const due = await dueDeadlinesOf(tx, 'bank_statement', today)
+
+  return (await dueStatements(tx, today)).flatMap((statement) => {
+    const deadline = due.get(statement.statementId.toLowerCase())
+
+    return deadline === undefined
+      ? []
+      : [
+          {
+            deadlineId: deadline.id,
+            kind: 'bank_statement' as const,
+            recordId: statement.statementId,
+            name: statement.fileName,
+            detail: bankStatementErasureLabel(statement.madeOn),
+            dueOn: statement.dueOn,
+          },
+        ]
+  })
+}
+
 /**
  * What is due, with who each record is, for the office before it confirms:
  * of each kind whose records the person may read (`read` of the kind).
@@ -1156,6 +1264,7 @@ export async function dueErasuresOf(
     ...(readable.includes('customer') ? await dueCustomersOf(tx, today) : []),
     ...(await staffDueOf(tx, today, readable)),
     ...(readable.includes('site') ? await dueSitesOf(tx, today) : []),
+    ...(readable.includes('bank_statement') ? await dueStatementsOf(tx, today) : []),
   ]
 }
 

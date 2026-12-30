@@ -4484,6 +4484,79 @@ describe('the rollback of deleting customers', () => {
 })
 
 /**
+ * The day of a statement read before 0213 (#1331): 0.12.0 did not keep it, so
+ * the years it is kept count from the day it was read, in Germany. Under
+ * FORCE, as an installation migrates, and without a line in the change log.
+ */
+describe('the bank statements from before 0213', () => {
+  it('count as made on the day they were read, and the change log says nothing of it (#1331)', async () => {
+    const at = readMigrationIndex().findIndex(
+      (entry) => entry.tag === '0213_bank_statement_erasure',
+    )
+    const sha256 = 'cd'.repeat(32)
+
+    expect(at).toBeGreaterThan(0)
+    await resetSchema(admin)
+    await runMigrations(ownerDatabaseUrl(), releaseFolder(at))
+    await admin.query('insert into tenants (id, name) values ($1, $2)', [tenant.id, tenant.name])
+    await admin.query(
+      "insert into files (tenant_id, sha256, size_bytes, media_type) values ($1, $2, 3, 'application/xml')",
+      [tenant.id, sha256],
+    )
+    // Read at half past midnight in Germany, which is still the day before in UTC.
+    await admin.query(
+      `insert into bank_statements (tenant_id, file_sha256, file_name, created_at)
+       values ($1, $2, 'auszug.xml', '2027-01-01 00:30:00+01')`,
+      [tenant.id, sha256],
+    )
+
+    const before = await chain()
+
+    await runMigrations(ownerDatabaseUrl(), migrationsFolder)
+
+    const { rows } = await admin.query<{ made_on: string; forced: boolean }>(
+      `select s.made_on::text as made_on, c.relforcerowsecurity as forced
+         from bank_statements s, pg_class c where c.oid = 'public.bank_statements'::regclass`,
+    )
+
+    expect(rows).toEqual([{ made_on: '2027-01-01', forced: true }])
+    expect(await chain()).toEqual(before)
+  })
+})
+
+/** The rollback of 0213 (#1331): the protocol of what was deleted stays. */
+describe('the rollback of the bank statements in the deletion concept', () => {
+  it('deletes no line of a statement, and stops while there is one (0213)', async () => {
+    await resetSchema(admin)
+    await runMigrations(ownerDatabaseUrl(), migrationsFolder)
+    await admin.query('insert into tenants (id, name) values ($1, $2)', [tenant.id, tenant.name])
+    await admin.query(
+      `begin; set local app.user_id = 'lena';
+       insert into erasures (tenant_id, kind, record_id, label, automatic, redactions, created_by)
+       values ('${tenant.id}', 'bank_statement', '${newId<'bank-statement'>()}', 'Kontoauszug vom 30.12.2017', false, 4, 'lena');
+       commit;`,
+    )
+    await expect(revertMigration(admin, '0213_bank_statement_erasure')).rejects.toThrow(
+      'Die Rücknahme von 0213 löscht sie nicht',
+    )
+    await admin.query(
+      'begin; set local session_replication_role = replica; delete from erasures; commit;',
+    )
+    await revertMigration(admin, '0213_bank_statement_erasure')
+
+    const labels = await admin.query(
+      "select 1 from pg_enum e join pg_type t on t.oid = e.enumtypid where t.typname = 'erasure_kind' and e.enumlabel = 'bank_statement'",
+    )
+
+    expect(labels.rowCount).toBe(0)
+    expect(
+      (await admin.query("select 1 from pg_proc where proname = 'bank_statement_erasing'"))
+        .rowCount,
+    ).toBe(0)
+  })
+})
+
+/**
  * The rollback of 0133 (#318): a request for access is a record that
  * somebody asked and was answered. The rollback deletes none; while there is
  * one, it stops and changes nothing. Taken out by hand, it goes through and
