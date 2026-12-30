@@ -463,7 +463,7 @@ export function describeProcedures(facts: ProcedureFacts): string {
     '',
     '### Fassungen dieses Dokuments',
     '',
-    'OpenGewerk vergleicht dieses Dokument jede Nacht mit den Einstellungen. Hat sich etwas geändert, entsteht eine neue Fassung mit Nummer und Tag. Die alten bleiben und lassen sich nicht ändern.',
+    'OpenGewerk vergleicht dieses Dokument jeden Tag mit den Einstellungen. Hat sich etwas geändert, entsteht eine neue Fassung mit Nummer und Tag. Die alten bleiben und lassen sich nicht ändern.',
     '',
   ].join('\n')
 }

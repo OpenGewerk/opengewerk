@@ -142,8 +142,8 @@ export function TaxAuditsScreen() {
                   {standOf(audit)}
                   <span className="text-[13px] text-ink-muted">
                     {audit.exportedAt === null
-                      ? 'Daten noch nicht heruntergeladen'
-                      : `Daten zuletzt heruntergeladen: ${berlinMoment(audit.exportedAt)}`}
+                      ? 'Daten noch nicht abgerufen'
+                      : `Daten zuletzt abgerufen: ${berlinMoment(audit.exportedAt)}`}
                   </span>
                   <span className="grow" />
                   <Button
