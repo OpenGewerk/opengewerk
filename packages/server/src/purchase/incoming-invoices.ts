@@ -470,7 +470,10 @@ async function writePositions(
  * The application may not change these rows, and so may not lock them either.
  */
 export async function holdMailboxFile(tx: TenantTransaction, id: string): Promise<void> {
-  await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`mailbox-file:${id}`}, 0))`)
+  // One file, however its id is written.
+  const key = `mailbox-file:${id.toLowerCase()}`
+
+  await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${key}, 0))`)
 }
 
 /** A file that came by mail and waits (#339), or null where it is gone or was never kept. */

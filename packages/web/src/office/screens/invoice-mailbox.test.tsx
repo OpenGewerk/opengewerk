@@ -45,6 +45,8 @@ const waiting: MailboxFile = {
 let role: string
 let mailbox: MailboxView | null
 let files: readonly MailboxFile[]
+/** Whether more wait than the server lists. */
+let more: boolean
 let pass: unknown
 let refused: string | null
 let broken: boolean
@@ -73,6 +75,7 @@ beforeEach(() => {
   role = 'owner'
   mailbox = kept
   files = [waiting]
+  more = false
   pass = { state: 'read', invoices: 0, files: 0 }
   refused = null
   broken = false
@@ -122,7 +125,7 @@ beforeEach(() => {
       '/mailbox-files': {
         mailbox: mailbox === null ? null : { problem: mailbox.problem, stopped: mailbox.stopped },
         files,
-        more: files.length > 1,
+        more,
       },
     }
 
@@ -322,6 +325,10 @@ describe('what came by mail', () => {
   it('says that more wait than it lists', async () => {
     files = [waiting, { ...waiting, id: 'f-2' }]
     open(<MailboxFiles />)
+    expect(await screen.findAllByRole('button', { name: /weglegen/ })).toHaveLength(2)
+    expect(screen.queryByText(/weitere warten/)).toBeNull()
+    more = true
+    await queries.invalidateQueries()
     expect(await screen.findByText(/Gezeigt sind die neuesten 2, weitere warten/)).toBeTruthy()
   })
 

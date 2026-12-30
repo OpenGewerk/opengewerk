@@ -17,6 +17,8 @@ export interface ReadMail {
   readonly files: readonly MailFile[]
   /** Whether a mail attached to it was not read: damaged, or too deep inside others. */
   readonly leftOut: boolean
+  /** Whether it has more parts than are looked at. */
+  readonly tooMany: boolean
   /** Whether it, or one in it, is encrypted or packed as a whole. */
   readonly sealed: boolean
 }
@@ -34,6 +36,7 @@ interface ParsedMail {
     readonly content: ArrayBuffer
   }[]
   readonly leftOut: boolean
+  readonly tooMany: boolean
   readonly sealed: boolean
 }
 
@@ -54,6 +57,10 @@ const parser = `
 const { parentPort, workerData } = require('node:worker_threads')
 
 const deepest = 2
+// More than anybody attaches. The parser counts anew in each mail inside another,
+// and all of them together would be handed over to the server at once.
+const mostParts = 1_000
+let parts = 0
 // Encrypted or signed as a whole, and the one Outlook packs its files into.
 const envelopes = new Set([
   'application/pkcs7-mime',
@@ -83,6 +90,12 @@ void import(workerData.parser).then(async ({ default: PostalMime }) => {
     let sealed = mail.attachments.some(({ mimeType }) => envelopes.has(mimeType))
 
     for (const { filename, mimeType, content } of mail.attachments) {
+      parts += 1
+
+      if (parts > mostParts) {
+        break
+      }
+
       if (mimeType !== 'message/rfc822' && !/\\.eml$/i.test(filename ?? '')) {
         attachments.push({ filename, mimeType, content })
       } else if (!bounced) {
@@ -100,7 +113,9 @@ void import(workerData.parser).then(async ({ default: PostalMime }) => {
     return { from: mail.from, subject: mail.subject, attachments, leftOut, sealed }
   }
 
-  parentPort.postMessage(await read(workerData.source, 0))
+  const mail = await read(workerData.source, 0)
+
+  parentPort.postMessage({ ...mail, tooMany: parts > mostParts })
 })
 `
 
@@ -171,6 +186,7 @@ export async function readMail(source: Uint8Array): Promise<ReadMail> {
     ),
     subject: plain(mail.subject),
     leftOut: mail.leftOut,
+    tooMany: mail.tooMany,
     sealed: mail.sealed,
     files: mail.attachments.flatMap(({ filename, mimeType, content }) => {
       const bytes = new Uint8Array(content)

@@ -43,6 +43,26 @@ export interface TagBudget {
 /** Enough for an invoice with thousands of lines. */
 export const invoiceTags = 500_000
 
+/**
+ * How much text may be read out of one file, in characters. A value of
+ * megabytes that is read again with every one of thousands of entries comes to
+ * gigabytes, however small the file is; an invoice is read through a few times.
+ */
+const mostText = 4 * largestInvoiceXmlBytes
+
+/** What is left of it for the file that is open. One is read from beginning to end before the next. */
+let textLeft = 0
+
+function counted(text: string): string {
+  textLeft -= text.length
+
+  if (textLeft < 0) {
+    throw new OversizedInvoice('Die XML-Datei ergibt mehr Text, als eine Rechnung je hat.')
+  }
+
+  return text
+}
+
 /** The tags and attributes of a file by their `<` and `=`, counted no further than to one more than `most`. */
 function tagsIn(bytes: Uint8Array, most: number): number {
   let tags = 0
@@ -96,6 +116,8 @@ export function withInvoiceXml<Result>(
         'Die Datei bringt eine Dokumenttyp-Definition mit. Eine E-Rechnung hat keine, deshalb wird sie nicht gelesen.',
       )
     }
+
+    textLeft = mostText
 
     return read(document.root)
   } finally {
@@ -178,15 +200,17 @@ export class Part {
 
   /** The text along a way of names, trimmed, or null where there is none. */
   text(...names: readonly string[]): string | null {
-    const content = (names.length === 0 ? this : this.at(...names)).element?.content.trim() ?? ''
+    const { element } = names.length === 0 ? this : this.at(...names)
+    const content = element === null ? '' : counted(element.content).trim()
 
     return content === '' ? null : content
   }
 
   attribute(name: string): string | null {
-    const value = this.element?.attrs.find((each: XmlAttribute) => each.name === name)?.value.trim()
+    const found = this.element?.attrs.find((each: XmlAttribute) => each.name === name)
+    const value = found === undefined ? '' : counted(found.value).trim()
 
-    return value === undefined || value === '' ? null : value
+    return value === '' ? null : value
   }
 }
 

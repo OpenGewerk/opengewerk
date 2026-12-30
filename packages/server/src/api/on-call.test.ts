@@ -3182,14 +3182,20 @@ describe('the tariffs of an emergency call (#1024)', () => {
       surcharges: { night: { flatCents: 4500, basisPoints: 0 } },
     })
 
-    const year = Number(today.slice(0, 4))
+    // The days themselves, and no first of January: how far that is depends on today (#1501).
+    for (const day of [addDays(today, -366), addDays(today, 366)]) {
+      await http()
+        .get(`/on-call-shifts/tariffs?from=${day}`)
+        .set('x-test-identity', office())
+        .expect(200)
+    }
 
     for (const day of [
       '2026-02-30',
       '2026-13-01',
       '28.10.2026',
-      `${String(year - 2)}-01-01`,
-      `${String(year + 2)}-01-01`,
+      addDays(today, -367),
+      addDays(today, 367),
       '0001-01-01',
       '9999-12-31',
     ]) {

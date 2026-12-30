@@ -118,6 +118,7 @@ export class InvoiceMailboxes {
   private readonly looked = new Map<TenantId, Date>()
   private readonly failures = new Map<string, number>()
   private readonly retried = new Map<TenantId, number>()
+  private ending = false
 
   constructor(
     private readonly database: Database,
@@ -130,9 +131,21 @@ export class InvoiceMailboxes {
     return this.looked.get(tenantId) ?? null
   }
 
+  /**
+   * Begins no further mail, because the server is shutting down: whoever stops
+   * it waits for the one that is being taken in, and not for every mailbox.
+   */
+  end(): void {
+    this.ending = true
+  }
+
   /** One pass over every business; one whose mailbox fails holds up no other. */
   async passOverAll(): Promise<void> {
     for (const tenantId of await everyTenant(this.database)) {
+      if (this.ending) {
+        return
+      }
+
       try {
         await this.pass(tenantId, false)
       } catch (error) {
@@ -232,7 +245,7 @@ export class InvoiceMailboxes {
     const mails = await session.after(last)
 
     for (const [place, mail] of mails.slice(0, mostMailsPerPass).entries()) {
-      if (performance.now() > until) {
+      if (this.ending || performance.now() > until) {
         break
       }
 
@@ -405,7 +418,7 @@ export class InvoiceMailboxes {
       })
     }
 
-    if (found.length > mostFilesPerMail) {
+    if (found.length > mostFilesPerMail || read?.tooMany === true) {
       taken.push({
         kind: 'refused',
         name: 'Weitere Anhänge',
@@ -763,10 +776,18 @@ export function startInvoiceMailboxWorker(
   mailboxes: InvoiceMailboxes,
   intervalMs = 300_000,
 ): RepeatingJob {
-  return startRepeating({
+  const job = startRepeating({
     run: () => mailboxes.passOverAll(),
     intervalMs,
     firstAfterMs: 30_000,
     failure: 'Die Rechnungspostfächer ließen sich nicht lesen.',
   })
+
+  return {
+    stop: () => {
+      mailboxes.end()
+
+      return job.stop()
+    },
+  }
 }

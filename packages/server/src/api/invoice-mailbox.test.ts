@@ -29,6 +29,7 @@ import {
   type OpenMailbox,
 } from '../mailbox/client.js'
 import {
+  INVOICE_MAILBOX,
   InvoiceMailboxes,
   mostFilesPerMail,
   triesPerMail,
@@ -36,6 +37,7 @@ import {
 } from '../mailbox/mailbox.js'
 import { ublInvoice } from '../purchase/test-received.js'
 import { ApiModule } from './api.module.js'
+import { IncomingFiles } from './incoming-file.js'
 import { InvoiceMailboxController } from './invoice-mailbox.controller.js'
 import { as, testIdentities as identities } from './test-identity.js'
 
@@ -450,6 +452,67 @@ describe('a pass over the mailbox', () => {
     expect(await count('select distinct tenant_id from mailbox_files')).toBe(2)
     expect([await lookedAt(owner), await lookedAt(elsewhere)]).not.toContain(null)
     told.mockRestore()
+  })
+
+  it('begins no further mail and no further mailbox once the server shuts down', async () => {
+    const mailboxes = new InvoiceMailboxes(
+      app.get(Database),
+      app.get(IncomingFiles),
+      app.get(INVOICE_MAILBOX),
+    )
+
+    await save().expect(204)
+    await save(settings, as(south, 'owner')).expect(204)
+    mails = [
+      { uid: 10, source: mailWith([paper()]) },
+      { uid: 11, source: mailWith([xml()]) },
+    ]
+    scan = () => {
+      mailboxes.end()
+
+      return { state: 'clean' }
+    }
+    await mailboxes.passOverAll()
+    // The one that was begun is taken in to the end.
+    expect(await count('select 1 from mailbox_files')).toBe(1)
+    expect(await count('select 1 from received_invoices')).toBe(0)
+    // Whichever mailbox came first, the other was not opened.
+    expect([north, south].filter((tenant) => mailboxes.lastLookedAt(tenant) !== null)).toHaveLength(
+      1,
+    )
+    await mailboxes.passOverAll()
+    expect(await count('select 1 from received_invoices')).toBe(0)
+  })
+
+  it('looks at a thousand parts of a mail and no more, also across the mails inside it', async () => {
+    const inside = mailWith([
+      ...Array.from({ length: 600 }, (_, n) => ({
+        name: `${String(n)}.txt`,
+        type: 'text/plain',
+        bytes: Buffer.from('x'),
+      })),
+    ])
+
+    await save().expect(204)
+    mails = [
+      {
+        uid: 10,
+        source: mailWith([
+          paper(),
+          ...['eins.eml', 'zwei.eml'].map((name) => ({
+            name,
+            type: 'application/octet-stream',
+            bytes: Buffer.from(inside),
+          })),
+          { ...paper('Zu spät.pdf'), bytes: Buffer.concat([pdf, Buffer.from('% 2')]) },
+        ]),
+      },
+    ]
+    expect(await pass()).toMatchObject({ files: 2 })
+    expect((await waiting()).files.map((file) => file.fileName).sort()).toEqual([
+      'Rechnung 4711.pdf',
+      'Weitere Anhänge',
+    ])
   })
 
   it('lets a PDF wait with who sent it, and leaves a mail without an invoice unread', async () => {
@@ -1240,7 +1303,7 @@ describe('a file that waits', () => {
       (await waiting()).files.flatMap((file, index) => [
         enter(invoiceFrom(file.id, `GH-${String(5_000 + index)}`)).then(({ status }) => status),
         http()
-          .delete(`/mailbox-files/${file.id}`)
+          .delete(`/mailbox-files/${file.id.toUpperCase()}`)
           .set('x-test-identity', office)
           .then(({ status }) => status),
       ]),

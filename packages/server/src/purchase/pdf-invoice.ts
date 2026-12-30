@@ -222,21 +222,28 @@ function unpacked(paper: PDFDict, budget: Budget): Uint8Array {
 
   const packed = packingOf(stream)
 
-  if (packed === 'none') {
-    return stream.contents
-  }
-
   if (packed === 'other') {
     throw damaged()
   }
 
-  try {
-    const bytes = inflateSync(stream.contents, {
-      // At least one byte: the library takes no zero.
-      maxOutputLength: Math.max(1, Math.min(largestInvoiceXmlBytes, budget.left)),
-    })
+  const bytes =
+    packed === 'none'
+      ? stream.contents
+      : inflated(stream.contents, Math.min(largestInvoiceXmlBytes, budget.left))
 
-    budget.left -= bytes.byteLength
+  if (bytes.byteLength > budget.left) {
+    throw tooLarge()
+  }
+
+  budget.left -= bytes.byteLength
+
+  return bytes
+}
+
+function inflated(packed: Uint8Array, most: number): Uint8Array {
+  try {
+    // At least one byte: the library takes no zero.
+    const bytes = inflateSync(packed, { maxOutputLength: Math.max(1, most) })
 
     return new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength)
   } catch (error) {

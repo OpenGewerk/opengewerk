@@ -946,6 +946,45 @@ describe('a file', () => {
     expect(read).toBe(7)
   })
 
+  it.each([
+    ['packed', {}],
+    ['as it is', { content: Buffer.from(ublInvoice), filter: null }],
+  ])('counts an invoice that lies there %s', async (_, change) => {
+    const file = await rawPdf([packedInvoice(change)])
+    const held = { left: mostUnpackedBytes }
+
+    await invoiceInPdf(file, held)
+
+    const taken = mostUnpackedBytes - held.left
+
+    expect(taken).toBeGreaterThanOrEqual(ublInvoice.length)
+    await expect(invoiceInPdf(file, { left: taken })).resolves.toBeDefined()
+    await expect(invoiceInPdf(file, { left: taken - 1 })).rejects.toThrow(/ausgepackt viel größer/)
+  })
+
+  it('reads no more text out of a file than an invoice has, however often one value is asked for', () => {
+    const [sample] = samples
+
+    if (sample === undefined) {
+      throw new Error('There is no sample to write an invoice from.')
+    }
+
+    const paidIn = (ways: number, reference: string) =>
+      ciiInvoice(sample.content, sample.profile).replace(
+        /<ram:ApplicableHeaderTradeSettlement>/,
+        `$&<ram:PaymentReference>${reference}</ram:PaymentReference>` +
+          '<ram:SpecifiedTradeSettlementPaymentMeans><ram:TypeCode>58</ram:TypeCode></ram:SpecifiedTradeSettlementPaymentMeans>'.repeat(
+            ways,
+          ),
+      )
+
+    expect(read(paidIn(200, 'RE-4711')).payments.at(0)?.reference).toBe('RE-4711')
+    // Three megabytes and a hundred ways to pay: a third of a gigabyte, were each to have its own.
+    expect(() => read(paidIn(100, '7'.repeat(3_000_000)))).toThrow(/mehr Text/)
+    // What one file used up is there again for the next.
+    expect(read(paidIn(1, 'RE-4712')).payments.at(0)?.reference).toBe('RE-4712')
+  })
+
   it('counts attributes as well, which take their time like elements', () => {
     const many = Array.from({ length: invoiceTags }, (_, n) => `a${String(n)}="" `)
     const file = `<Invoice ${many.join('')}/>`

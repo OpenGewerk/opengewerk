@@ -68,6 +68,8 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 - Unter „Einstellungen“, „Datenschutz“ lassen sich mehr als 200 fällige Einträge auf einmal löschen (#1331). Warum: Der
   Server nimmt höchstens 200 je Anfrage und lehnte sonst die ganze Auswahl ab. Jetzt gehen sie in mehreren Anfragen
   hinaus.
+- Der Test zu den Notdiensttarifen läuft auch am 31. Dezember (#1501). Warum: Er rechnete mit dem Kalenderjahr statt mit
+  366 Tagen, und an diesem einen Tag war jede Prüfung rot.
 - Neun Tests laufen auch nach dem Jahreswechsel (#1487). Sechs erwarteten Belegnummern aus 2026, drei zum Ende der
   Übergangsfrist bei der E-Rechnung stellten die Uhr zurück, die Datenbank aber nicht. Warum: Ab dem 1. Januar 2027 wäre
   jede Prüfung rot gewesen, ohne dass sich am Programm etwas geändert hat.
@@ -87,6 +89,10 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   Kilobyte beschäftigte den Server lange, und solange bekam niemand eine Antwort, auch kein anderer Betrieb. Es brauchte
   dazu einen Zugang mit dem Recht, Eingangsrechnungen zu erfassen. Betroffen ist 0.12.0. Ein PDF, das länger braucht,
   lehnt OpenGewerk ab; aus dem Rechnungspostfach wartet es als einfaches PDF.
+- Eine E-Rechnung füllt den Arbeitsspeicher nicht mehr (#339). OpenGewerk liest aus einer XML-Datei höchstens 40 Millionen
+  Zeichen aus und lehnt sie sonst ab. Warum: Eine eigens dafür gebaute Datei mit einer sehr langen Zahlungsreferenz und
+  tausenden Zahlungswegen brauchte mehrere Gigabyte, weil jeder Zahlungsweg die Referenz noch einmal bekam. Auch dazu
+  brauchte es das Recht, Eingangsrechnungen zu erfassen, und auch hier ist 0.12.0 betroffen.
 
 ## [0.12.0] - 2026-12-30
 
