@@ -250,10 +250,24 @@ describe('the deletion concept', () => {
 
     expect(erasureWhen('staff_year', automatic)).toContain('weiß der Lauf nicht')
     expect(erasureWhen('staff_year', automatic)).not.toContain('bevor er das Löschen bestätigt')
-    // The same with a statement of the bank and what the tax office may still assess (#1331).
-    expect(erasureWhen('bank_statement', automatic)).toContain('bevor er das Löschen bestätigt')
-    expect(
-      erasureWhen('bank_statement', { ...settings, automatic: ['bank_statement' as const] }),
-    ).toContain('weiß der Lauf nicht')
+  })
+
+  it('names what the tax office may still assess with a statement of the bank, the same two ways (#1331)', () => {
+    const proposed = erasureWhen('bank_statement', settings)
+    const byItself = erasureWhen('bank_statement', {
+      ...settings,
+      automatic: ['bank_statement' as const],
+    })
+
+    for (const words of [proposed, byItself]) {
+      expect(words).toContain('das Finanzamt')
+      expect(words).toContain('§ 147 Abs. 3 Satz 5 AO')
+      expect(words).toContain('zählt der Tag des Einlesens')
+    }
+
+    expect(proposed).toContain('das prüft der Betrieb, bevor er das Löschen bestätigt')
+    expect(proposed).not.toContain('löscht ihn trotzdem')
+    expect(byItself).toContain('weiß der Lauf nicht; er löscht ihn trotzdem')
+    expect(byItself).not.toContain('bevor er das Löschen bestätigt')
   })
 })
