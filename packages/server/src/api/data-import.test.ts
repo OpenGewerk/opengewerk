@@ -4,6 +4,7 @@ import {
   importKinds,
   type ImportKind,
   importKindWords,
+  type RoleKey,
   suggestedMapping,
   tableBodyType,
   tableColumns,
@@ -351,6 +352,57 @@ describe('who may', () => {
     await out('customers', 'csv', as(north, 'bookkeeping')).expect(200)
     await send('/data-import', one, as(north, 'bookkeeping')).expect(403)
     await out('installations', 'csv', as(north, 'bookkeeping')).expect(403)
+  })
+
+  // Written out and not read from the rights, so that a kind with the wrong
+  // right behind it is seen.
+  it.each<[RoleKey, readonly ImportKind[], readonly ImportKind[]]>([
+    ['owner', [...importKinds], [...importKinds]],
+    ['office', [...importKinds], [...importKinds]],
+    ['bookkeeping', [], ['customers', 'contacts']],
+    ['technician', [], []],
+    ['tax_adviser', [], []],
+    ['tax_auditor', [], []],
+  ])('gives each kind of list only with its right: %s', async (role, taken, given) => {
+    const who = as(north, role)
+
+    for (const kind of importKinds) {
+      const named = withColumns(kind, {
+        name: '',
+        rows: [
+          importKindWords[kind].fields.map((field) => field.label),
+          importKindWords[kind].fields.map(() => ''),
+        ],
+      })
+      const may = taken.includes(kind)
+
+      expect(
+        [
+          kind,
+          (await send('/data-import/plan', named, who)).status,
+          (await send('/data-import', named, who)).status === 403,
+          (await out(kind, 'csv', who)).status,
+          (await out(kind, 'xlsx', who)).status,
+        ],
+        role,
+      ).toEqual([
+        kind,
+        may ? 200 : 403,
+        !may,
+        given.includes(kind) ? 200 : 403,
+        given.includes(kind) ? 200 : 403,
+      ])
+    }
+  })
+
+  it('reads no file for somebody on site or an auditor', async () => {
+    const file = new TextEncoder().encode('Name\r\nAnna\r\n')
+
+    await read(file, 'kunden.csv')
+
+    for (const role of ['technician', 'tax_auditor'] as const) {
+      await read(file, 'kunden.csv', 403, as(north, role))
+    }
   })
 
   it('sees and writes only the own business', async () => {
