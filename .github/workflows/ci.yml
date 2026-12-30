@@ -707,13 +707,34 @@ jobs:
     permissions:
       contents: read
       code-quality: write
+      pull-requests: read
     steps:
+      # No merge waits for the coverage, so the pull request may be merged and
+      # its branch gone by now, and GitHub refuses the report with a 400
+      # (#1479). The run on main brings the number of that state.
+      - name: Ist der Pull Request noch offen?
+        id: target
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          state=open
+          if [ -n "$NUMBER" ]; then
+            state=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$NUMBER" --jq .state)
+          fi
+          echo "state=$state" >> "$GITHUB_OUTPUT"
+          if [ "$state" != open ]; then
+            echo "::notice::Der Pull Request ist schon geschlossen, die Codeabdeckung wird nicht mehr gemeldet."
+          fi
+
       - name: Bericht holen
+        if: steps.target.outputs.state == 'open'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: coverage-report
 
       - name: Bericht hochladen
+        if: steps.target.outputs.state == 'open'
         uses: actions/upload-code-coverage@2b21a77928be8d5168c2b9581a67f2adbebacc52 # v1.4.4
         with:
           file: cobertura-coverage.xml
