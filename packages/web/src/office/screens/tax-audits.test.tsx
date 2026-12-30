@@ -156,11 +156,19 @@ describe('an audit in the office', () => {
     const held = () => last.closest('fieldset')?.disabled
     let answer = () => {}
 
-    await userEvent.type(last, '2099-03-31')
+    const days = [/Prüfungszeitraum von/, /Prüfungszeitraum bis/, /Zugang für den Prüfer bis/]
+    const typed = ['2022-04-01', '2023-06-30', '2099-03-31']
+
+    for (const [at, label] of days.entries()) {
+      await userEvent.clear(dialog.getByLabelText(label))
+      await userEvent.type(dialog.getByLabelText(label), typed[at] ?? '')
+    }
+
     refusing = 409
     await userEvent.click(dialog.getByRole('button', { name: 'Anlegen' }))
     expect(await dialog.findByText('Das geht gerade nicht.')).toBeTruthy()
     expect(held()).toBe(false)
+    expect(days.map((label) => dialog.getByLabelText<HTMLInputElement>(label).value)).toEqual(typed)
     refusing = null
     waiting = new Promise((resolve) => {
       answer = resolve
@@ -171,6 +179,7 @@ describe('an audit in the office', () => {
     await waitFor(() => {
       expect(screen.queryByRole('dialog')).toBeNull()
     })
+    expect(sent().at(-1)?.[2]).toEqual({ from: typed[0], until: typed[1], openUntil: typed[2] })
   })
 
   it('hands over its data as one file, and says so where that fails', async () => {
