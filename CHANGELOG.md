@@ -18,6 +18,12 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   neuer Auszug als ein Eintrag und nicht mehr mit jedem Wert seiner Umsätze: Die zeigt seine Datei, und Löschen hielt
   sonst bei tausenden Umsätzen minutenlang alle anderen auf. Migration 0213.
 
+### Behoben
+
+- „Codeabdeckung an GitHub melden“ wird nicht mehr rot, wenn der Pull Request schon geschlossen ist (#1479). Warum: Auf
+  die Abdeckung wartet beim Merge niemand. Kam ihr Bericht danach, war der Zweig gelöscht, und GitHub lehnte ihn ab;
+  fast jeder gemergte Pull Request sah deshalb gescheitert aus. Den Bericht zu diesem Stand liefert der Lauf auf `main`.
+
 ## [0.12.0] - 2026-12-30
 
 Mit der zwölften Fassung führt der Betrieb seine Bücher in OpenGewerk. E-Rechnungen von Lieferanten kommen unter
