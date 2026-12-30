@@ -194,6 +194,17 @@ describe('a mailbox', () => {
     await none.close()
   })
 
+  it('takes mails that are gone meanwhile for no answer: others may stand behind them', async () => {
+    const connection = await listening({
+      forgets: true,
+      mails: [{ uid: 12, arrivedAt: new Date('2026-12-19T06:00:00Z'), source: 'x\r\n' }],
+    })
+    const session = await imapMailbox(here, inTheClear)(connection)
+
+    await expect(session.since(new Date('2026-12-01'))).rejects.toBeInstanceOf(MailboxUnreachable)
+    await session.close()
+  })
+
   it('takes a mail without a day there is as one of today', async () => {
     const connection = await listening({
       internalDate: '99-Foo-2026 99:99:99 +0000',

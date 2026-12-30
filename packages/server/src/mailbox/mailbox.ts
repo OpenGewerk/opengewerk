@@ -55,6 +55,9 @@ export const triesPerMail = 12
 /** The same for one whose files keep the scanner for minutes: nobody else of the business gets to it then. */
 export const triesPerSlowMail = 3
 
+/** How many of the mails behind one are asked for before the server is taken for the one that fails. */
+const mostAskedInstead = 3
+
 /** How long the files of one mail are looked at before the next one of them is left for another try. */
 const mailScanMs = 300_000
 
@@ -172,7 +175,8 @@ export class InvoiceMailboxes {
       }
 
       try {
-        const found = await this.read(tenantId, kept.row, session)
+        const { connection } = kept
+        const found = await this.read(tenantId, kept.row, session, () => context.open(connection))
 
         this.looked.set(tenantId, new Date())
 
@@ -204,6 +208,7 @@ export class InvoiceMailboxes {
     tenantId: TenantId,
     row: MailboxRow,
     session: MailboxSession,
+    openAnew: () => Promise<MailboxSession>,
   ): Promise<{ readonly invoices: number; readonly files: number }> {
     const last =
       row.uidValidity === session.uidValidity
@@ -212,12 +217,16 @@ export class InvoiceMailboxes {
     let [invoices, files] = [0, 0]
     const until = performance.now() + passMs
 
-    for (const mail of (await session.after(last)).slice(0, mostMailsPerPass)) {
+    const mails = await session.after(last)
+
+    for (const [place, mail] of mails.slice(0, mostMailsPerPass).entries()) {
       if (performance.now() > until) {
         break
       }
 
-      const taken = await this.takeInTime(tenantId, row, session, mail)
+      const taken = await this.takeInTime(tenantId, row, session, mail, () =>
+        handsOverAny(openAnew, mails.slice(place + 1, place + 1 + mostAskedInstead)),
+      )
 
       invoices += taken.invoices
       files += taken.files
@@ -278,6 +287,7 @@ export class InvoiceMailboxes {
     row: MailboxRow,
     session: MailboxSession,
     mail: FoundMail,
+    othersCome: () => Promise<boolean>,
   ): Promise<{ readonly invoices: number; readonly files: number }> {
     const key = `${row.id}:${String(row.revision)}:${session.uidValidity}:${String(mail.uid)}`
 
@@ -294,7 +304,12 @@ export class InvoiceMailboxes {
 
       const times = (this.failures.get(key) ?? 0) + 1
 
-      if (times < (error instanceof SlowMail ? triesPerSlowMail : triesPerMail)) {
+      if (
+        times < (error instanceof SlowMail ? triesPerSlowMail : triesPerMail) ||
+        // A server that hands over none is the one that fails, and where no
+        // other mail waits nothing is held up.
+        (error instanceof MailNotHandedOver && !(await othersCome()))
+      ) {
         this.failures.set(key, times)
 
         throw error
@@ -489,6 +504,7 @@ export class InvoiceMailboxes {
     }
 
     const begun = performance.now()
+    let scanned = false
 
     try {
       const kept = await this.files.fromMail(
@@ -500,6 +516,8 @@ export class InvoiceMailboxes {
           sender: `E-Mail von ${sender}`,
         },
         async ({ bytes }, scanToo): Promise<ReadFile | null> => {
+          scanned = true
+
           try {
             return await acceptInvoice(bytes, scanToo, budget)
           } catch (error) {
@@ -529,10 +547,15 @@ export class InvoiceMailboxes {
         return { kind: 'refused', name, problem: error.message }
       }
 
-      // The file and the papers in it share one time. Used up, it is their
-      // doing, whatever the last of them was refused with.
-      if (error instanceof ServiceUnavailableException) {
-        throw performance.now() - begun >= scannerWaitMs ? new SlowMail(error.message) : error
+      // The file and the papers in it share one time. Used up once the
+      // scanner was through with the file, it is their doing, whatever the
+      // last of them was refused with; before that it may be the scanner.
+      if (
+        scanned &&
+        error instanceof ServiceUnavailableException &&
+        performance.now() - begun >= scannerWaitMs
+      ) {
+        throw new SlowMail(error.message)
       }
 
       throw error
@@ -594,6 +617,30 @@ export class InvoiceMailboxes {
 /** The settings a pass began with: what it writes back is of them and of no later ones. */
 function stillThe(row: MailboxRow) {
   return and(eq(invoiceMailboxes.id, row.id), eq(invoiceMailboxes.revision, row.revision))
+}
+
+/** Whether the server hands over any of these mails, on a line of its own: the one before may be broken. */
+async function handsOverAny(
+  open: () => Promise<MailboxSession>,
+  mails: readonly FoundMail[],
+): Promise<boolean> {
+  for (const mail of mails) {
+    let session: MailboxSession | null = null
+
+    try {
+      session = await open()
+
+      if (mail.size <= largestMailBytes && (await session.source(mail.uid)) !== null) {
+        return true
+      }
+    } catch {
+      // Asked for the next one, which is as good a proof.
+    } finally {
+      await session?.close().catch(() => undefined)
+    }
+  }
+
+  return false
 }
 
 /** A mail whose files the scanner did not get through in the time there is. */

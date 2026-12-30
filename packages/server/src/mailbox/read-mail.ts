@@ -41,26 +41,32 @@ const limits = { ms: 20_000, heapMb: 1_024 }
  * Runs beside the server, in a thread of its own: anybody can send a mail that
  * takes the parser seconds or gigabytes, and nobody else is to wait for it.
  *
- * A forwarded mail is looked into, and one inside that; deeper ones would be
- * read once more with every level. The parser does so only where the mail
- * shows it in place. Mail programs mostly attach it as a file, and that is
- * read here. Not the mail a bounce gives back: it is one of the business
- * itself, with the invoice it sent to somebody.
+ * A forwarded mail is looked into, and one inside that, whether it stands in
+ * the mail or hangs on it as a file; deeper ones would be read once more with
+ * every level. The parser hands each of them over closed, so that they are
+ * counted in one place. Not the mail a bounce gives back: it is one of the
+ * business itself, with the invoice it sent to somebody.
  */
 const parser = `
 const { parentPort, workerData } = require('node:worker_threads')
 
 const deepest = 2
+const reports = new Set([
+  'message/delivery-status',
+  'message/disposition-notification',
+  'message/feedback-report',
+])
 
 void import(workerData.parser).then(async ({ default: PostalMime }) => {
   const read = async (source, depth) => {
     const mail = await PostalMime.parse(source, {
       attachmentEncoding: 'arraybuffer',
-      maxRfc822NestingDepth: deepest - depth,
+      maxRfc822NestingDepth: 0,
     })
-    const bounced = mail.headers.some(
-      ({ key, value }) => key === 'content-type' && /^\\s*multipart\\/report\\b/i.test(value),
-    )
+    const bounced =
+      mail.headers.some(
+        ({ key, value }) => key === 'content-type' && /^\\s*multipart\\/report\\b/i.test(value),
+      ) || mail.attachments.some(({ mimeType }) => reports.has(mimeType))
     const attachments = []
     let leftOut = false
 

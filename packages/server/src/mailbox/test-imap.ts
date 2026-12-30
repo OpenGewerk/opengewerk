@@ -20,6 +20,8 @@ export interface FakeImapOptions {
   readonly refusesLogin?: string
   /** Sends a mail without end, whatever size it names, or goes on listing or counting mails. */
   readonly floods?: 'mail' | 'list' | 'search'
+  /** Names mails in a search that are gone when they are asked for. */
+  readonly forgets?: boolean
   /** The day every mail came, as written, instead of its own. */
   readonly internalDate?: string
   /** Hangs up as soon as anything is said to it, as in the middle of a handshake. */
@@ -173,7 +175,7 @@ export async function fakeImapServer(options: FakeImapOptions = {}): Promise<Fak
       )
 
       for (const [index, mail] of mails.entries()) {
-        if (wanted.includes(mail.uid)) {
+        if (wanted.includes(mail.uid) && options.forgets !== true) {
           const size = Buffer.byteLength(mail.source)
 
           socket.write(

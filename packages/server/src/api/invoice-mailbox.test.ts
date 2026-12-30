@@ -68,7 +68,7 @@ let failing: Error | null
 let opened: MailboxConnection[]
 let read: number[]
 let fetched: number[]
-let withheld: number | null
+let withheld: number | 'all' | null
 /** What goes wrong the next time a mailbox is closed, once. */
 let closing: Error | null
 /** Runs once while the server is being opened. */
@@ -101,7 +101,7 @@ const open: OpenMailbox = async (connection) => {
     source: (uid) => {
       fetched.push(uid)
 
-      if (uid === withheld) {
+      if (withheld === 'all' || uid === withheld) {
         return Promise.reject(new MailboxUnreachable('Der Server antwortet nicht.'))
       }
 
@@ -666,9 +666,68 @@ describe('a pass over the mailbox', () => {
       return { state: 'clean' }
     }
 
-    expect(await mailboxes.pass(north, false)).toMatchObject({ state: 'failed' })
-    expect(scanned).toBeLessThan(5)
+    mails.push({ uid: 11, source: mailWith([xml()]) })
+
+    for (let tries = 1; tries < triesPerSlowMail; tries += 1) {
+      scanned = 0
+      expect(await mailboxes.pass(north, false)).toMatchObject({ state: 'failed' })
+      expect(scanned).toBeLessThan(5)
+    }
+
+    // The hint takes no time, and the mail behind it has the pass to itself.
+    expect(await mailboxes.pass(north, false)).toMatchObject({ state: 'read', files: 1 })
     now.mockRestore()
+    await pass()
+    expect(await received()).toHaveLength(1)
+    expect((await waiting()).files).toMatchObject([
+      { fileName: 'E-Mail', problem: expect.stringContaining('nach mehreren Versuchen') },
+    ])
+  })
+
+  it('waits for a scanner that is away, however long it takes to say so', async () => {
+    const mailboxes = app.get(InvoiceMailboxes)
+    let ahead = 0
+    const clock = performance.now.bind(performance)
+    const now = vi.spyOn(performance, 'now').mockImplementation(() => clock() + ahead)
+
+    await save().expect(204)
+    mails = [{ uid: 10, source: mailWith([paper()]) }]
+    scan = () => {
+      ahead += 240_000
+
+      return { state: 'failed', reason: 'Keine Verbindung.', reached: false }
+    }
+
+    for (let tries = 0; tries <= triesPerMail; tries += 1) {
+      expect(await mailboxes.pass(north, false)).toMatchObject({ state: 'failed' })
+    }
+
+    now.mockRestore()
+    scan = () => ({ state: 'clean' })
+    expect(await pass()).toEqual({ state: 'read', invoices: 0, files: 1 })
+    expect((await waiting()).files).toMatchObject([{ problem: null }])
+  })
+
+  it.each([
+    ['any of its mails', true],
+    ['its only new mail', false],
+  ])('passes over nothing while the server does not hand over %s', async (_, several) => {
+    const mailboxes = app.get(InvoiceMailboxes)
+
+    await save().expect(204)
+    withheld = several ? 'all' : 10
+    mails = [
+      { uid: 10, source: mailWith([paper()]) },
+      ...(several ? [{ uid: 11, source: mailWith([xml()]) }] : []),
+    ]
+
+    for (let tries = 0; tries <= triesPerMail; tries += 1) {
+      expect(await mailboxes.pass(north, false)).toMatchObject({ state: 'failed' })
+    }
+
+    withheld = null
+    expect(await pass()).toEqual({ state: 'read', invoices: several ? 1 : 0, files: 1 })
+    expect((await waiting()).files).toMatchObject([{ problem: null }])
   })
 
   it('goes on behind a mail the server lists and never hands over', async () => {
@@ -783,6 +842,7 @@ describe('a pass over the mailbox', () => {
   })
 
   it('takes the invoice out of a forwarded mail, however the mail is attached', async () => {
+    const inline = (mail: string) => forwarding(mail, 'Content-Disposition: inline')
     // Each with other bytes: the same file twice would be one.
     const other = (name: string) => ({
       ...paper(name),
@@ -803,24 +863,27 @@ describe('a pass over the mailbox', () => {
       },
       { uid: 12, source: mailWith([eml]) },
       { uid: 13, source: forwarding(forwarding(mailWith([other('Zweimal.pdf')]))) },
+      { uid: 14, source: inline(inline(mailWith([other('Zweimal darin.pdf')]))) },
     ]
-    expect(await pass()).toEqual({ state: 'read', invoices: 1, files: 3 })
+    expect(await pass()).toEqual({ state: 'read', invoices: 1, files: 4 })
     expect((await waiting()).files.map((file) => [file.fileName, file.problem])).toEqual(
       expect.arrayContaining([
         ['Darin.pdf', null],
         ['Als Datei.pdf', null],
         ['Zweimal.pdf', null],
+        ['Zweimal darin.pdf', null],
       ]),
     )
   })
 
   it('says so where a mail is too deep in others, and takes what stands beside it', async () => {
+    const inline = (mail: string) => forwarding(mail, 'Content-Disposition: inline')
     const deep = forwarding(forwarding(forwarding(mailWith([paper('Tief.pdf')]))))
 
     await save().expect(204)
     mails = [
       { uid: 10, source: deep },
-      { uid: 11, source: forwarding(deep, 'Content-Disposition: inline') },
+      { uid: 11, source: inline(inline(inline(mailWith([paper('Auch tief.pdf')])))) },
       { uid: 12, source: mailWith([xml()]) },
     ]
     expect(await pass()).toEqual({ state: 'read', invoices: 1, files: 2 })
@@ -833,17 +896,19 @@ describe('a pass over the mailbox', () => {
   })
 
   it('takes nothing of the own mail a bounce gives back', async () => {
+    const bounce =
+      'From: MAILER-DAEMON@example.de\r\nSubject: Unzustellbar\r\nMIME-Version: 1.0\r\n' +
+      'Content-Type: multipart/report; report-type=delivery-status; boundary="bericht"\r\n\r\n' +
+      '--bericht\r\nContent-Type: text/plain\r\n\r\nNicht zugestellt.\r\n' +
+      '--bericht\r\nContent-Type: message/delivery-status\r\n\r\nStatus: 5.1.1\r\n' +
+      `--bericht\r\nContent-Type: message/rfc822\r\n\r\n${mailWith([xml(), paper()])}\r\n--bericht--\r\n`
+
     await save().expect(204)
     mails = [
-      {
-        uid: 10,
-        source:
-          'From: MAILER-DAEMON@example.de\r\nSubject: Unzustellbar\r\nMIME-Version: 1.0\r\n' +
-          'Content-Type: multipart/report; report-type=delivery-status; boundary="bericht"\r\n\r\n' +
-          '--bericht\r\nContent-Type: text/plain\r\n\r\nNicht zugestellt.\r\n' +
-          '--bericht\r\nContent-Type: message/delivery-status\r\n\r\nStatus: 5.1.1\r\n' +
-          `--bericht\r\nContent-Type: message/rfc822\r\n\r\n${mailWith([xml(), paper()])}\r\n--bericht--\r\n`,
-      },
+      { uid: 10, source: bounce },
+      { uid: 11, source: forwarding(bounce) },
+      // A part of another mail, whose head says nothing of a report.
+      { uid: 12, source: bounce.replace('multipart/report', 'multipart/mixed') },
     ]
     expect(await pass()).toEqual({ state: 'read', invoices: 0, files: 0 })
     expect((await waiting()).files).toEqual([])

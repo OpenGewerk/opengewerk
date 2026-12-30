@@ -283,22 +283,31 @@ function sessionOf(
         .slice(0, mostListed),
     )
 
-    return first.size === 0
-      ? []
-      : (
-          await client.fetchAll(
-            [...first].join(','),
-            { uid: true, size: true, internalDate: true },
-            { uid: true },
-          )
-        )
-          .filter((mail) => first.has(mail.uid))
-          .map(({ uid, size, internalDate }) => ({
-            uid,
-            size: size ?? 0,
-            arrivedAt: arrival(internalDate),
-          }))
-          .sort((one, other) => one.uid - other.uid)
+    if (first.size === 0) {
+      return []
+    }
+
+    const mails = (
+      await client.fetchAll(
+        [...first].join(','),
+        { uid: true, size: true, internalDate: true },
+        { uid: true },
+      )
+    ).filter((mail) => first.has(mail.uid))
+
+    // Gone between the two questions. There may be others behind them, and
+    // "none" would pass over those.
+    if (mails.length === 0) {
+      throw new Error('The mails found are not there any more')
+    }
+
+    return mails
+      .map(({ uid, size, internalDate }) => ({
+        uid,
+        size: size ?? 0,
+        arrivedAt: arrival(internalDate),
+      }))
+      .sort((one, other) => one.uid - other.uid)
   }
 
   return {
