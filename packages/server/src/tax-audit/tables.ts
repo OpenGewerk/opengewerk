@@ -71,8 +71,8 @@ const incomingOf = ({ from, until }: AuditPeriod) => sql`(
   i.issued_on between ${from} and ${until}
   or exists (select 1 from journal_entries e
               where e.tenant_id = i.tenant_id and e.booked_on between ${from} and ${until}
-                and (e.id in (i.journal_entry_id, i.own_tax_entry_id)
-                     or e.reverses_id in (i.journal_entry_id, i.own_tax_entry_id))))`
+                and (e.id in (i.journal_entry_id, i.own_tax_entry_id, i.service_tax_entry_id)
+                     or e.reverses_id in (i.journal_entry_id, i.own_tax_entry_id, i.service_tax_entry_id))))`
 
 const street = (of: string) =>
   sql.raw(`nullif(concat_ws(' ', ${of}.street, ${of}.house_number), '')`)
@@ -153,7 +153,8 @@ const readers: Readonly<
 
   async invoices(tx, period) {
     // What a final invoice is booked with: the whole work less what its
-    // progress invoices billed, paid or not. `billed` takes off what came in.
+    // progress invoices billed, paid or not. `billed` takes off what came in,
+    // and the first documents, from before deductions, ask for the whole.
     const own = (cents: 'netCents' | 'taxCents') =>
       sql`(s.content -> 'totals' ->> ${cents})::bigint - coalesce(
             (select sum((taken.deduction -> 'billed' ->> ${cents})::bigint)
@@ -166,7 +167,7 @@ const readers: Readonly<
                  (s.content -> 'totals' ->> 'taxCents')::bigint as tax,
                  (s.content -> 'totals' ->> 'grossCents')::bigint as gross,
                  ${own('netCents')} as "ownNet", ${own('taxCents')} as "ownTax",
-                 (s.content -> 'billed' ->> 'grossCents')::bigint as billed,
+                 coalesce(s.content -> 'billed', s.content -> 'totals') ->> 'grossCents' as billed,
                  p.number as follows
             from documents d
             join document_snapshots s on s.tenant_id = d.tenant_id and s.document_id = d.id
@@ -194,7 +195,11 @@ const readers: Readonly<
                  ${day(sql`i.received_on`)} as "receivedOn", ${day(sql`i.due_on`)} as "dueOn",
                  ${signed('net_cents')} as net, ${signed('tax_cents')} as tax,
                  ${signed('gross_cents')} as gross, i.state, i.reason,
-                 b.year || '-' || b.number as entry
+                 b.year || '-' || b.number as entry,
+                 (select string_agg(t.year || '-' || t.number, ', ' order by t.year, t.number)
+                    from journal_entries t
+                   where t.tenant_id = i.tenant_id
+                     and t.id in (i.own_tax_entry_id, i.service_tax_entry_id)) as "taxEntry"
             from incoming_invoices i
             join suppliers s on s.tenant_id = i.tenant_id and s.id = i.supplier_id
             left join journal_entries b on b.tenant_id = i.tenant_id and b.id = i.journal_entry_id

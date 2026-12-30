@@ -13,7 +13,7 @@ Die Verfahrensdokumentation beschreibt, wie im Betrieb Belege und Buchungen ents
 - Jeden Tag vergleicht OpenGewerk den Text mit der letzten Fassung. Hat sich eine Einstellung, eine Rolle oder die Fassung von OpenGewerk geändert, entsteht eine neue. Daneben steht, welche Abschnitte anders sind.
 - Wer nicht bis morgen warten will, drückt „Jetzt abgleichen“.
 - Eine alte Fassung bleibt und lässt sich weder ändern noch löschen. Eine Prüfung für das vorletzte Jahr fragt, wie es damals war.
-- Beschrieben wird nur, was der Betrieb nutzt. Ohne Kassenbuch steht nichts über die Kasse darin.
+- Beschrieben werden nur die Wege, die der Betrieb nutzt. Wer kein Kassenbuch führt, findet darin keinen Abschnitt dazu.
 - In die Texte gehören Rollen, keine Namen: „Das Büro zählt die Kasse jeden Freitag“ stimmt auch, wenn jemand geht.
 - Der Text ist nicht von einer Steuerberatung geprüft. Ob er für den Betrieb reicht, klärt am besten die eigene Kanzlei.
 - Ändern darf, wer Einstellungen ändern darf; lesen und herunterladen auch das Büro und die Buchhaltung.

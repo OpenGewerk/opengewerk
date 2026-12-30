@@ -26,6 +26,8 @@ let answers: Map<string, unknown>
 let failing: boolean
 /** With what the server answers a question for the audits instead of its content. */
 let refusing: number | null
+/** What a change waits for before the server answers it. */
+let waiting: Promise<void>
 let queries: QueryClient
 let calls: { readonly method: string; readonly path: string; readonly body: unknown }[]
 
@@ -52,6 +54,7 @@ const asked = () =>
 beforeEach(() => {
   failing = false
   refusing = null
+  waiting = Promise.resolve()
   queries = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   calls = []
   answers = new Map<string, unknown>([
@@ -86,7 +89,7 @@ beforeEach(() => {
                   entry: '2024-1',
                   position: 1,
                   bookedOn: '2024-05-02',
-                  account: '4210',
+                  account: path.includes('page=1') ? '4220' : '4210',
                   amount: 50_000,
                 },
               ]
@@ -98,7 +101,7 @@ beforeEach(() => {
     return Promise.resolve(
       method === 'GET'
         ? new Response(JSON.stringify(answer ?? {}), { status: answer === undefined ? 404 : 200 })
-        : new Response(null, { status: 204 }),
+        : waiting.then(() => new Response(null, { status: 204 })),
     )
   })
 })
@@ -134,6 +137,32 @@ describe('an audit in the office', () => {
     })
   })
 
+  it('keeps its days while it is sent, and lets them be changed after a refusal', async () => {
+    open(<TaxAuditsScreen />)
+    await userEvent.click(await screen.findByRole('button', { name: 'Prüfung anlegen' }))
+
+    const dialog = within(screen.getByRole('dialog'))
+    const last = dialog.getByLabelText(/Zugang für den Prüfer bis/)
+    const held = () => last.closest('fieldset')?.disabled
+    let answer = () => {}
+
+    await userEvent.type(last, '2099-03-31')
+    refusing = 409
+    await userEvent.click(dialog.getByRole('button', { name: 'Anlegen' }))
+    expect(await dialog.findByText('Das geht gerade nicht.')).toBeTruthy()
+    expect(held()).toBe(false)
+    refusing = null
+    waiting = new Promise((resolve) => {
+      answer = resolve
+    })
+    await userEvent.click(dialog.getByRole('button', { name: 'Anlegen' }))
+    expect(held()).toBe(true)
+    answer()
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).toBeNull()
+    })
+  })
+
   it('is ended only after a question', async () => {
     open(<TaxAuditsScreen />)
     await userEvent.click(await screen.findByRole('button', { name: /^Zugang beenden/ }))
@@ -162,6 +191,9 @@ describe('the tables of the auditor', () => {
     expect(await screen.findByText('1 bis 100 von 250')).toBeTruthy()
     await userEvent.click(screen.getByRole('button', { name: 'Weiter' }))
     expect(await screen.findByText('101 bis 200 von 250')).toBeTruthy()
+    // The rows are those of the page, and no part of them is cut off here.
+    expect(await screen.findByText('4220')).toBeTruthy()
+    expect(screen.queryByText('4210')).toBeNull()
     // Another order begins at its first page.
     await userEvent.click(screen.getByRole('button', { name: 'Nach Betrag sortieren' }))
     await userEvent.click(screen.getByRole('button', { name: 'Nach Betrag sortieren' }))

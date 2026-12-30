@@ -153,7 +153,7 @@ const cell = (value: string): string => plainInMarkdown(value)
 
 /** A text of the business, each line a paragraph, or that there is none. */
 function written(note: string | null): string[] {
-  return note === null
+  return note === null || note.trim() === ''
     ? ['Dazu hat der Betrieb noch nichts eingetragen.']
     : note
         .split('\n')
@@ -282,9 +282,13 @@ function settings({ settings: set, chart }: ProcedureFacts): string[] {
     set.vatReturn !== null &&
       isVatReturnRhythm(set.vatReturn.value) && [
         'Umsatzsteuer-Voranmeldung',
-        `${vatReturnRhythmLabels[set.vatReturn.value]}${set.extension?.value === 1 ? ', mit Dauerfristverlängerung' : ''}`,
+        vatReturnRhythmLabels[set.vatReturn.value],
         from(set.vatReturn),
       ],
+    // A day of its own: it is asked for later than the returns begin.
+    set.vatReturn !== null &&
+      isVatReturnRhythm(set.vatReturn.value) &&
+      set.extension?.value === 1 && ['Dauerfristverlängerung', 'ja', from(set.extension)],
     chart !== null && ['Kontenrahmen', chart, ''],
     set.paymentTerm !== null && [
       'Zahlungsziel',
