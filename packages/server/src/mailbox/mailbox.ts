@@ -359,6 +359,15 @@ export class InvoiceMailboxes {
       })
     }
 
+    if (read?.leftOut === true) {
+      taken.push({
+        kind: 'refused',
+        name: 'Weitergeleitete E-Mail',
+        problem:
+          'Eine angehängte E-Mail ließ sich nicht lesen. Sie ist beschädigt oder steckt zu tief in anderen E-Mails und liegt im Postfach.',
+      })
+    }
+
     if (problem !== null) {
       taken.push({ kind: 'refused', name: 'E-Mail', problem })
     }
@@ -583,8 +592,30 @@ function mayBeTheMail(error: unknown): boolean {
     !(
       error instanceof MailboxChanged ||
       error instanceof MailboxRefused ||
-      error instanceof MailboxUnreachable
+      error instanceof MailboxUnreachable ||
+      liesAtTheInstance(error)
     )
+  )
+}
+
+/**
+ * Whether the machine or the database failed, by the code of either: a full
+ * disk, a store that cannot be written, a database that is away. That is the
+ * same for every mail, and none may be passed over for it.
+ */
+function liesAtTheInstance(error: unknown): boolean {
+  if (!(error instanceof Error)) {
+    return false
+  }
+
+  const { code } = error as { code?: unknown }
+
+  return (
+    'syscall' in error ||
+    // Connection, resources, shutdown and system errors of PostgreSQL. A
+    // statement that took too long (57014) may well lie at the mail.
+    (typeof code === 'string' && /^(?:08...|53...|57P..|58...)$/.test(code)) ||
+    liesAtTheInstance(error.cause)
   )
 }
 

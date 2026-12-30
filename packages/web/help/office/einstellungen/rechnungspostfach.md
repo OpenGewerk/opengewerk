@@ -14,6 +14,7 @@ Viele Lieferanten schicken ihre Rechnung per E-Mail. Hat der Betrieb dafür ein 
 - Alle fünf Minuten sieht OpenGewerk nach. Wer nicht warten will, drückt unter [E-Rechnungen](/e-rechnungen) „Jetzt abholen“.
 - Geholt wird, was nach dem Einrichten ankommt. Ältere E-Mails bleiben, wie sie sind.
 - Eine XRechnung oder ein ZUGFeRD-PDF kommt zu den [E-Rechnungen](/e-rechnungen) und wird dort geprüft. Ein einfaches PDF wartet dort unter „Aus dem Postfach“, bis es jemand erfasst oder weglegt.
+- Das gilt auch für eine Rechnung in einer weitergeleiteten E-Mail. Steckt sie in mehr als zwei E-Mails ineinander, kommt sie nicht mit, und unter „Aus dem Postfach“ steht ein Hinweis.
 - Jede Datei geht durch den Virenscanner, wenn auf dieser Instanz einer läuft. Findet er etwas, wird sie nicht gespeichert, und der Inhaber erfährt es.
 - Im Postfach wird nichts gelöscht oder verschoben. Eine E-Mail, aus der etwas übernommen wurde, gilt als gelesen. Eine ohne Rechnung bleibt ungelesen.
 - Steht etwas Wichtiges in der E-Mail selbst, zum Beispiel eine Vereinbarung über den Preis, muss der Betrieb sie aufbewahren. OpenGewerk übernimmt nur den Anhang.

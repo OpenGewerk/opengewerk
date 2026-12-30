@@ -153,6 +153,19 @@ function mailWith(
   )
 }
 
+/** A mail that was forwarded with another in it, as mail programs do it. */
+function forwarding(
+  mail: string,
+  how = 'Content-Disposition: attachment; filename="Rechnung.eml"',
+) {
+  return (
+    'From: Moritz <moritz@nord.example.de>\r\nSubject: WG: Ihre Rechnung\r\nMIME-Version: 1.0\r\n' +
+    `Content-Type: multipart/mixed; boundary="weiter${String(mail.length)}"\r\n\r\n` +
+    `--weiter${String(mail.length)}\r\nContent-Type: message/rfc822\r\n${how}\r\n\r\n${mail}\r\n` +
+    `--weiter${String(mail.length)}--\r\n`
+  )
+}
+
 const xml = (text = ublInvoice) => ({
   name: 'xrechnung.xml',
   type: 'application/xml',
@@ -548,6 +561,33 @@ describe('a pass over the mailbox', () => {
     ])
   })
 
+  it.each([
+    ['a full disk', Object.assign(new Error('write'), { code: 'ENOSPC', syscall: 'write' })],
+    [
+      'a full database',
+      new Error('Failed query', {
+        cause: Object.assign(new Error('disk full'), { code: '53100' }),
+      }),
+    ],
+  ])('passes over no mail for %s, however long it lasts', async (_, error) => {
+    const mailboxes = app.get(InvoiceMailboxes)
+    const put = vi.spyOn(FileStore.prototype, 'put').mockRejectedValue(error)
+    const said = vi.spyOn(console, 'error').mockReturnValue(undefined)
+
+    await save().expect(204)
+    mails = [{ uid: 10, source: mailWith([paper()]) }]
+
+    for (let tries = 0; tries <= triesPerMail; tries += 1) {
+      expect(await mailboxes.pass(north, false)).toMatchObject({ state: 'failed' })
+    }
+
+    put.mockRestore()
+    said.mockRestore()
+    expect((await waiting()).files).toEqual([])
+    expect(await mailboxes.pass(north, false)).toEqual({ state: 'read', invoices: 0, files: 1 })
+    expect((await waiting()).files).toMatchObject([{ problem: null }])
+  })
+
   it('goes on behind a mail the server lists and never hands over', async () => {
     const mailboxes = app.get(InvoiceMailboxes)
 
@@ -648,6 +688,82 @@ describe('a pass over the mailbox', () => {
       // No PDF by its first bytes: handed out as a download, never shown in place.
       { media_type: 'application/octet-stream' },
     ])
+
+    const [file] = (await waiting()).files
+    const handedOut = await http()
+      .get(`/mailbox-files/${file?.id ?? ''}/file`)
+      .set('x-test-identity', office)
+      .expect(200)
+
+    expect(handedOut.headers['content-type']).toBe('application/octet-stream')
+    expect(handedOut.headers['content-disposition']).toMatch(/^attachment/)
+  })
+
+  it('takes the invoice out of a forwarded mail, however the mail is attached', async () => {
+    // Each with other bytes: the same file twice would be one.
+    const other = (name: string) => ({
+      ...paper(name),
+      bytes: Buffer.concat([pdf, Buffer.from(`% ${name}`)]),
+    })
+    const eml = {
+      name: 'Rechnung.eml',
+      type: 'application/octet-stream',
+      bytes: new TextEncoder().encode(mailWith([other('Als Datei.pdf')])),
+    }
+
+    await save().expect(204)
+    mails = [
+      { uid: 10, source: forwarding(mailWith([xml()])) },
+      {
+        uid: 11,
+        source: forwarding(mailWith([other('Darin.pdf')]), 'Content-Disposition: inline'),
+      },
+      { uid: 12, source: mailWith([eml]) },
+      { uid: 13, source: forwarding(forwarding(mailWith([other('Zweimal.pdf')]))) },
+    ]
+    expect(await pass()).toEqual({ state: 'read', invoices: 1, files: 3 })
+    expect((await waiting()).files.map((file) => [file.fileName, file.problem])).toEqual(
+      expect.arrayContaining([
+        ['Darin.pdf', null],
+        ['Als Datei.pdf', null],
+        ['Zweimal.pdf', null],
+      ]),
+    )
+  })
+
+  it('says so where a mail is too deep in others, and takes what stands beside it', async () => {
+    const deep = forwarding(forwarding(forwarding(mailWith([paper('Tief.pdf')]))))
+
+    await save().expect(204)
+    mails = [
+      { uid: 10, source: deep },
+      { uid: 11, source: forwarding(deep, 'Content-Disposition: inline') },
+      { uid: 12, source: mailWith([xml()]) },
+    ]
+    expect(await pass()).toEqual({ state: 'read', invoices: 1, files: 2 })
+    expect((await waiting()).files).toMatchObject(
+      Array.from({ length: 2 }, () => ({
+        fileName: 'Weitergeleitete E-Mail',
+        problem: expect.stringContaining('liegt im Postfach'),
+      })),
+    )
+  })
+
+  it('takes nothing of the own mail a bounce gives back', async () => {
+    await save().expect(204)
+    mails = [
+      {
+        uid: 10,
+        source:
+          'From: MAILER-DAEMON@example.de\r\nSubject: Unzustellbar\r\nMIME-Version: 1.0\r\n' +
+          'Content-Type: multipart/report; report-type=delivery-status; boundary="bericht"\r\n\r\n' +
+          '--bericht\r\nContent-Type: text/plain\r\n\r\nNicht zugestellt.\r\n' +
+          '--bericht\r\nContent-Type: message/delivery-status\r\n\r\nStatus: 5.1.1\r\n' +
+          `--bericht\r\nContent-Type: message/rfc822\r\n\r\n${mailWith([xml(), paper()])}\r\n--bericht--\r\n`,
+      },
+    ]
+    expect(await pass()).toEqual({ state: 'read', invoices: 0, files: 0 })
+    expect((await waiting()).files).toEqual([])
   })
 
   it('says why an XML is no invoice, and takes the PDF beside an e-invoice as its paper', async () => {

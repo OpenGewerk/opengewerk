@@ -8,6 +8,7 @@ import { InRouter } from '../../app/in-router.js'
 import { saveFile } from '../../app/save-file.js'
 import {
   invoiceMailboxKey,
+  mailboxFilesKey,
   type MailboxFile,
   type MailboxView,
 } from '../../session/invoice-mailbox.js'
@@ -341,8 +342,10 @@ describe('what came by mail', () => {
     calls = []
     open(<MailboxFiles />)
     await waitFor(() => {
-      expect(calls.map((each) => each.path)).toContain('/mailbox-files')
+      expect(queries.getQueryState(mailboxFilesKey)?.status).toBe('success')
     })
+    // The answer is told to the screen a moment after it is kept.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 0)))
     expect(screen.queryByText('Aus dem Postfach')).toBeNull()
   })
 })

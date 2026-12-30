@@ -78,7 +78,9 @@ async function usesOf(tx: TenantTransaction): Promise<ReadonlySet<ProcedureUse>>
       exists (select 1 from documents where number is not null
                and kind in ('progress_invoice', 'partial_invoice', 'final_invoice', 'credit_note',
                             'cancellation_invoice', 'recurring_invoice')) as invoices,
-      exists (select 1 from incoming_invoices) or exists (select 1 from received_invoices) as incoming,
+      -- A mailbox takes invoices in from the day it is set up, before the first has come.
+      exists (select 1 from incoming_invoices) or exists (select 1 from received_invoices)
+        or exists (select 1 from invoice_mailboxes) as incoming,
       exists (select 1 from payments) as payments,
       exists (select 1 from bank_statements) as bank,
       exists (select 1 from cash_entries) or exists (select 1 from cash_notes) as cash,

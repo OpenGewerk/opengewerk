@@ -343,6 +343,24 @@ describe('the documentation of the procedures', () => {
     await papers('draft')
   })
 
+  it('says how the mailbox works from the day it is set up, before an invoice has come', async () => {
+    await admin.query(
+      `begin; set local app.user_id = 'moritz';
+       insert into invoice_mailboxes (tenant_id, host, port, security, username, folder)
+         values ('${north}', 'imap.example.de', 993, 'tls', 'rechnung', 'INBOX');
+       commit;`,
+    )
+    await compare()
+
+    const text = await textOf((await read()).versions[0]?.id ?? '')
+
+    expect(text).toContain('<h3>Eingangsrechnungen</h3>')
+    expect(text).toContain('Aus dem Rechnungspostfach holt OpenGewerk')
+    await admin.query(
+      "begin; set local app.user_id = 'moritz'; delete from invoice_mailboxes; commit;",
+    )
+  })
+
   it('takes settings that are saved together from one moment', async () => {
     const set = (months: number, extension: number) =>
       admin.query(

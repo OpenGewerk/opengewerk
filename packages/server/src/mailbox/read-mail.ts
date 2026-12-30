@@ -15,6 +15,8 @@ export interface ReadMail {
   readonly sender: string | null
   readonly subject: string | null
   readonly files: readonly MailFile[]
+  /** Whether a mail attached to it was not read: damaged, or too deep inside others. */
+  readonly leftOut: boolean
 }
 
 /** A mail that cannot be read: damaged, or built so that reading it takes the server with it. */
@@ -29,6 +31,7 @@ interface ParsedMail {
     readonly mimeType: string
     readonly content: ArrayBuffer
   }[]
+  readonly leftOut: boolean
 }
 
 /** How long a mail is read, and with how much room; one of the largest size takes well under a second. */
@@ -37,23 +40,48 @@ const limits = { ms: 20_000, heapMb: 1_024 }
 /**
  * Runs beside the server, in a thread of its own: anybody can send a mail that
  * takes the parser seconds or gigabytes, and nobody else is to wait for it.
- * A mail forwarded as a file is looked into, and one inside that; deeper ones
- * would be read once more with every level.
+ *
+ * A forwarded mail is looked into, and one inside that; deeper ones would be
+ * read once more with every level. The parser does so only where the mail
+ * shows it in place. Mail programs mostly attach it as a file, and that is
+ * read here. Not the mail a bounce gives back: it is one of the business
+ * itself, with the invoice it sent to somebody.
  */
 const parser = `
 const { parentPort, workerData } = require('node:worker_threads')
 
-void import(workerData.parser).then(async ({ default: PostalMime }) => {
-  const { from, subject, attachments } = await PostalMime.parse(workerData.source, {
-    attachmentEncoding: 'arraybuffer',
-    maxRfc822NestingDepth: 2,
-  })
+const deepest = 2
 
-  parentPort.postMessage({
-    from,
-    subject,
-    attachments: attachments.map(({ filename, mimeType, content }) => ({ filename, mimeType, content })),
-  })
+void import(workerData.parser).then(async ({ default: PostalMime }) => {
+  const read = async (source, depth) => {
+    const mail = await PostalMime.parse(source, {
+      attachmentEncoding: 'arraybuffer',
+      maxRfc822NestingDepth: deepest - depth,
+    })
+    const bounced = mail.headers.some(
+      ({ key, value }) => key === 'content-type' && /^\\s*multipart\\/report\\b/i.test(value),
+    )
+    const attachments = []
+    let leftOut = false
+
+    for (const { filename, mimeType, content } of mail.attachments) {
+      if (mimeType !== 'message/rfc822' && !/\\.eml$/i.test(filename ?? '')) {
+        attachments.push({ filename, mimeType, content })
+      } else if (!bounced) {
+        const inside =
+          depth < deepest
+            ? await read(new Uint8Array(content), depth + 1).catch(() => null)
+            : null
+
+        attachments.push(...(inside?.attachments ?? []))
+        leftOut ||= inside === null || inside.leftOut
+      }
+    }
+
+    return { from: mail.from, subject: mail.subject, attachments, leftOut }
+  }
+
+  parentPort.postMessage(await read(workerData.source, 0))
 })
 `
 
@@ -123,6 +151,7 @@ export async function readMail(source: Uint8Array): Promise<ReadMail> {
           : `${name} <${address}>`,
     ),
     subject: plain(mail.subject),
+    leftOut: mail.leftOut,
     files: mail.attachments.flatMap(({ filename, mimeType, content }) => {
       const bytes = new Uint8Array(content)
       const kind = kindOf(filename ?? '', mimeType, bytes)
