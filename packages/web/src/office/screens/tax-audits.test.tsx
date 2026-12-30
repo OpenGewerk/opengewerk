@@ -5,6 +5,7 @@ import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { InRouter } from '../../app/in-router.js'
+import { saveFile } from '../../app/save-file.js'
 import { auditDataKey, type TaxAudit, taxAuditsKey } from '../../session/tax-audits.js'
 import { aTenantChoice } from '../../session/test-tenants.js'
 import { AuditDataScreen, TaxAuditsScreen } from './tax-audits.js'
@@ -52,6 +53,7 @@ const asked = () =>
   calls.map((each) => each.path).filter((path) => path.startsWith('/tax-audit-data/'))
 
 beforeEach(() => {
+  vi.mocked(saveFile).mockClear()
   failing = false
   refusing = null
   waiting = Promise.resolve()
@@ -79,6 +81,14 @@ beforeEach(() => {
 
     if (failing && path.startsWith('/tax-audit-data/a-1/')) {
       return Promise.resolve(new Response('{}', { status: 500 }))
+    }
+
+    if (path === '/tax-audits/a-1/files') {
+      return Promise.resolve(
+        failing
+          ? new Response(JSON.stringify({ message: 'Das geht gerade nicht.' }), { status: 500 })
+          : new Response('PK', { headers: { 'content-type': 'application/zip' } }),
+      )
     }
 
     const answer = path.startsWith('/tax-audit-data/a-1/')
@@ -163,6 +173,26 @@ describe('an audit in the office', () => {
     })
   })
 
+  it('hands over its data as one file, and says so where that fails', async () => {
+    open(<TaxAuditsScreen />)
+
+    const button = await screen.findByRole('button', { name: /^Daten herunterladen/ })
+
+    failing = true
+    await userEvent.click(button)
+    expect(await screen.findByRole('alert')).toBeTruthy()
+    expect(saveFile).not.toHaveBeenCalled()
+    failing = false
+    await userEvent.click(button)
+    await waitFor(() => {
+      expect(saveFile).toHaveBeenCalledWith(expect.anything(), 'Betriebsprüfung.zip')
+    })
+    expect(sent()).toEqual([
+      ['POST', '/tax-audits/a-1/files', null],
+      ['POST', '/tax-audits/a-1/files', null],
+    ])
+  })
+
   it('is ended only after a question', async () => {
     open(<TaxAuditsScreen />)
     await userEvent.click(await screen.findByRole('button', { name: /^Zugang beenden/ }))
@@ -187,8 +217,14 @@ describe('the tables of the auditor', () => {
   })
 
   it('are searched, sorted and turned over by the server', async () => {
+    const sorted = () =>
+      screen.getAllByRole('columnheader').flatMap((head) => head.getAttribute('aria-sort') ?? [])
+
     open(<AuditDataScreen />)
     expect(await screen.findByText('1 bis 100 von 250')).toBeTruthy()
+    // The server counts in cents and writes a day as a machine does.
+    expect(screen.getByRole('cell', { name: /^500,00/ })).toBeTruthy()
+    expect(screen.getByRole('cell', { name: '02.05.2024' })).toBeTruthy()
     await userEvent.click(screen.getByRole('button', { name: 'Weiter' }))
     expect(await screen.findByText('101 bis 200 von 250')).toBeTruthy()
     // The rows are those of the page, and no part of them is cut off here.
@@ -196,7 +232,9 @@ describe('the tables of the auditor', () => {
     expect(screen.queryByText('4210')).toBeNull()
     // Another order begins at its first page.
     await userEvent.click(screen.getByRole('button', { name: 'Nach Betrag sortieren' }))
+    expect(sorted()).toEqual(['ascending'])
     await userEvent.click(screen.getByRole('button', { name: 'Nach Betrag sortieren' }))
+    expect(sorted()).toEqual(['descending'])
     await userEvent.type(screen.getByLabelText('Suchen nach'), 'M')
     await userEvent.click(screen.getByRole('button', { name: 'Suchen' }))
     await waitFor(() => {

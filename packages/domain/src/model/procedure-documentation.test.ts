@@ -69,6 +69,11 @@ describe('the documentation of the procedures', () => {
     ])
     expect(little).not.toContain('Kassenbuch erledigt')
     expect(little).not.toContain('entsteht ihre Buchung im Journal')
+    // A chart that was chosen books nothing yet.
+    expect(all).toContain('entsteht ihre Buchung im Journal')
+    expect(
+      describeProcedures({ ...facts, uses: new Set(['invoices', 'payments'] as const) }),
+    ).not.toContain('entsteht ihre Buchung im Journal')
     expect(little).not.toContain('MA-')
   })
 

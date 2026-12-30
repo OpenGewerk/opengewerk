@@ -4,6 +4,7 @@ import {
   auditTables,
   type AuditValue,
   type IsoDate,
+  taxAuditPageSize,
   taxAuditProblem,
 } from '@opengewerk/domain'
 import {
@@ -39,7 +40,6 @@ import { sentenceOf } from '../../app/sentence-of.js'
 import {
   auditData,
   auditDataKey,
-  auditPageSize,
   closeTaxAudit,
   type OpenAudit,
   openAudits,
@@ -449,7 +449,13 @@ function Tables({ audit }: { readonly audit: OpenAudit }) {
           <thead>
             <tr>
               {table.columns.map((column) => (
-                <Column key={column.key} numeric={column.kind === 'amount'}>
+                <Column
+                  key={column.key}
+                  numeric={column.kind === 'amount'}
+                  {...(sort === column.key
+                    ? { 'aria-sort': down ? 'descending' : 'ascending' }
+                    : {})}
+                >
                   <button
                     type="button"
                     className="inline-flex items-center gap-1"
@@ -460,9 +466,9 @@ function Tables({ audit }: { readonly audit: OpenAudit }) {
                   >
                     {column.label}
                     {sort !== column.key ? null : down ? (
-                      <ArrowDown size={12} aria-label="absteigend" />
+                      <ArrowDown size={12} aria-hidden />
                     ) : (
-                      <ArrowUp size={12} aria-label="aufsteigend" />
+                      <ArrowUp size={12} aria-hidden />
                     )}
                   </button>
                 </Column>
@@ -501,11 +507,11 @@ function Tables({ audit }: { readonly audit: OpenAudit }) {
                 ? 'Wird geladen.'
                 : total === 0
                   ? 'Keine Zeile'
-                  : `${String(page * auditPageSize + 1)} bis ${String(Math.min(total, (page + 1) * auditPageSize))} von ${String(total)}`}
+                  : `${String(page * taxAuditPageSize + 1)} bis ${String(Math.min(total, (page + 1) * taxAuditPageSize))} von ${String(total)}`}
           </span>
           <Button
             size="small"
-            disabled={(page + 1) * auditPageSize >= total}
+            disabled={(page + 1) * taxAuditPageSize >= total}
             onClick={() => {
               setPage(page + 1)
             }}

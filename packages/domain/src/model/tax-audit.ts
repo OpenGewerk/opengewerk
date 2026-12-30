@@ -361,6 +361,9 @@ export const auditFileOf = (key: AuditTableKey) => `${key}.csv`
 /** The document type of the standard `index.xml` is written after, handed over beside it. */
 export const auditDtdFile = 'gdpdu-01-09-2004.dtd'
 
+/** How many rows of a table the auditor sees at once. */
+export const taxAuditPageSize = 100
+
 const grouped = new Intl.NumberFormat('de-DE', {
   minimumFractionDigits: 2,
   maximumFractionDigits: 2,
