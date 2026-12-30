@@ -713,6 +713,10 @@ export const auditTables: Readonly<Record<string, AuditTableWords>> = {
       register_number: 'Registernummer',
       managing_directors: 'Vertretung',
       logo_file_id: 'Logo',
+      paper_file_id: 'Briefpapier',
+      paper_layout: 'Aufteilung des Briefpapiers',
+      paper_draft_file_id: 'Entwurf des Briefpapiers',
+      paper_draft_layout: 'Aufteilung im Entwurf des Briefpapiers',
     },
   },
   list_prices: {

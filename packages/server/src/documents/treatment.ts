@@ -33,10 +33,19 @@ export async function proposedTreatment(
     .from(customers)
     .where(eq(customers.id, customerId))
 
+  return treatmentOn(tx, customer?.construction ?? false, on)
+}
+
+/** The same for a customer who is in no table, as the one of the sample document (#1411). */
+export async function treatmentOn(
+  tx: TenantTransaction,
+  customerIsConstructionServiceRecipient: boolean,
+  on: IsoDate,
+): Promise<TaxTreatment> {
   const claimed = await parameterAt(tx, 'small_business.claimed', on)
 
   return treatmentFor({
-    customerIsConstructionServiceRecipient: customer?.construction ?? false,
+    customerIsConstructionServiceRecipient,
     businessClaimsSmallBusiness: claimed?.value === 1,
   })
 }

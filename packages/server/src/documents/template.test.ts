@@ -2,11 +2,15 @@ import {
   cancellationOf,
   type ContentSources,
   type DeductionContent,
+  defaultLetterPaperLayout,
   type DocumentContent,
   type DeliveredContent,
   documentContent,
+  documentKinds,
+  type FileId,
   type InstructionContent,
   type IssuerContent,
+  type LetterPaperLayout,
   type LineContent,
   reminderCancellationOf,
   type SignatureContent,
@@ -15,8 +19,14 @@ import {
 import { describe, expect, it } from 'vitest'
 
 import { durabilityLabelSvg } from './durability-label.js'
-import { headingOf, instructionSheet, legalPagesOf, printJob } from './template.js'
-import { correction } from './test-samples.js'
+import {
+  callInstructionsJob,
+  headingOf,
+  instructionSheet,
+  legalPagesOf,
+  printJob,
+} from './template.js'
+import { callInstructions, correction } from './test-samples.js'
 
 /**
  * The template, without a renderer. What can be checked on the HTML is what
@@ -44,6 +54,7 @@ const issuer: IssuerContent = {
   registerNumber: 'HRB 12345',
   managingDirectors: 'Geschäftsführer: Max Nord',
   logo: null,
+  paper: null,
 }
 
 function line(position: number, netCents: number, over: Partial<LineContent> = {}): LineContent {
@@ -1033,3 +1044,191 @@ function reminder(): DocumentContent {
     billed: { netCents: 4_961, taxCents: 0, grossCents: 4_961, byRate: [] },
   } as DocumentContent
 }
+
+describe('a document on a letter paper (#1411)', () => {
+  const paper = {
+    fileId: 'papier' as FileId,
+    sha256: 'a'.repeat(64),
+    mediaType: 'image/png',
+    layout: { ...defaultLetterPaperLayout, followingPagesTopMm: 52 },
+  }
+  const logo = { mediaType: 'image/png', bytes: new Uint8Array([1, 2, 3]) }
+  const on = <Content extends { readonly issuer: IssuerContent }>(
+    content: Content,
+    layout: Partial<LetterPaperLayout> = {},
+  ): Content => ({
+    ...content,
+    issuer: { ...content.issuer, paper: { ...paper, layout: { ...paper.layout, ...layout } } },
+  })
+
+  it.each(documentKinds)('leaves name and logo to the paper, and keeps the rest: %s', (kind) => {
+    const reminds = kind === 'dunning_notice' || kind === 'dunning_cancellation'
+    const plain = {
+      // With a guarantee, so that the pages with its label are there as well.
+      ...invoice(
+        { kind, number: 'NR-1' },
+        {
+          lines: [
+            line(1, 1000, { durability: { halfYears: 7, producer: 'Muster', model: 'M 1' } }),
+          ],
+        },
+      ),
+      dunning: reminds
+        ? {
+            levelPosition: 1,
+            levelName: '1. Mahnung',
+            payUntil: '2026-10-05',
+            invoices: [],
+            feeCents: 500,
+            interestCents: 0,
+            flatSumCents: 0,
+            openCents: 500,
+          }
+        : null,
+    } as DocumentContent
+    const assets = { logo, durabilityLabel: durabilityLabelSvg }
+    const before = printJob(plain, assets)
+    const after = printJob(on(plain), assets)
+
+    expect(before.html).toContain('<header class="brand">')
+    expect(before.html).toContain('<img class="logo"')
+    // Without one there is no word of it anywhere on the page.
+    expect(before.html).not.toContain('@page')
+    expect(before.html).not.toContain('without-paper')
+    expect(before.html).not.toContain('visibility')
+    expect(before.html.match(/\.draft \{/g)).toHaveLength(1)
+    expect(before.footerHtml).toContain('padding: 3mm 20mm 0;')
+    expect(before.margin).toEqual({ top: '15mm', right: '20mm', bottom: '32mm', left: '20mm' })
+
+    expect(after.html).toContain('without-paper')
+    expect(after.html).not.toContain('<header class="brand">')
+    expect(after.html).not.toContain('<img class="logo"')
+    expect(after.html).toContain('<div class="sender">Elektro Nord GmbH')
+    expect(after.html).toContain('@page { margin: 52mm 20mm 32mm 20mm; }')
+    expect(after.html).toContain('@page :first { margin-top: 15mm; }')
+    // The details the law asks for come from the letterhead as ever.
+    expect(after.footerHtml).toBe(before.footerHtml)
+    expect(after.footerHtml).toContain('Steuernummer 22/815/08154')
+    expect(after.margin).toEqual(before.margin)
+  })
+
+  it('prints a sheet of instructions the same way', () => {
+    const quote = invoice(
+      { kind: 'quote' },
+      {
+        instructions: [
+          {
+            title: 'Widerrufsbelehrung',
+            text: 'Sie haben das Recht.',
+            withDocument: false,
+            model: null,
+            variant: 'service',
+            graphic: null,
+          },
+        ],
+      },
+    )
+    const { html } = instructionSheet(on(quote), 0, { logo, durabilityLabel: null })
+
+    expect(html).not.toContain('<header class="brand">')
+    expect(html).toContain('@page { margin: 52mm')
+  })
+
+  it('marks where the labels of the guarantees begin, once, and only then', () => {
+    const durability = { halfYears: 7, producer: 'Muster', model: 'M 1' }
+    const quote = invoice(
+      { kind: 'quote' },
+      {
+        lines: [
+          line(1, 1000, { durability }),
+          line(2, 1000, { durability: { ...durability, model: 'M 2' } }),
+        ],
+      },
+    )
+    const assets = { logo: null, durabilityLabel: durabilityLabelSvg }
+    const marks = (html: string) => html.split('id="without-paper"').length - 1
+
+    expect(marks(printJob(quote, assets).html)).toBe(0)
+    expect(marks(printJob(on(quote), assets).html)).toBe(1)
+  })
+
+  /** The three ways a page of a business is printed, on the same letter paper. */
+  const jobsOn = (layout: Partial<LetterPaperLayout>) => {
+    const assets = { logo: null, durabilityLabel: null }
+    const quote = invoice(
+      { kind: 'quote' },
+      {
+        instructions: [
+          {
+            title: 'Widerrufsbelehrung',
+            text: 'Sie haben das Recht.',
+            withDocument: true,
+            model: null,
+            variant: 'service',
+            graphic: null,
+          },
+        ],
+      },
+    )
+
+    return {
+      document: printJob(on(quote, layout), assets),
+      sheet: instructionSheet(on(quote, layout), 0, assets),
+      call: callInstructionsJob(on({ ...callInstructions, issuer }, layout), assets),
+    }
+  }
+
+  it('moves the footer up and ends the text as much earlier, on every kind of page', () => {
+    const before = jobsOn({})
+
+    for (const [raise, bottom, room] of [
+      [0, '32mm', '0'],
+      [8, '40mm', '8mm'],
+      [20, '52mm', '20mm'],
+    ] as const) {
+      for (const [kind, job] of Object.entries(jobsOn({ footerRaiseMm: raise }))) {
+        // Chromium goes by the rule for the page, the job says the same.
+        expect(job.html, kind).toContain(`@page { margin: 52mm 20mm ${bottom} 20mm; }`)
+        expect(job.margin.bottom, kind).toBe(bottom)
+        expect(job.footerHtml, kind).toContain(`padding: 3mm 20mm ${room};`)
+        // Its place changes and not one word of it.
+        expect(job.footerHtml.replace(`3mm 20mm ${room};`, '3mm 20mm 0;'), kind).toBe(
+          before[kind as keyof typeof before].footerHtml,
+        )
+      }
+    }
+  })
+
+  it('begins the following pages at the plain margin when the paper is on the first alone', () => {
+    for (const job of Object.values(jobsOn({ pages: 'first' }))) {
+      expect(job.html).toContain('@page { margin: 15mm 20mm 32mm 20mm; }')
+      expect(job.html).toContain('@page :first { margin-top: 15mm; }')
+    }
+
+    // And where it was set once it is on all of them again.
+    for (const job of Object.values(jobsOn({ pages: 'all' }))) {
+      expect(job.html).toContain('@page { margin: 52mm 20mm 32mm 20mm; }')
+    }
+  })
+
+  it('hides the line with the sender and leaves it in the page, which holds the address in place', () => {
+    for (const kind of ['document', 'sheet', 'call'] as const) {
+      const printed = jobsOn({})[kind].html
+      const hidden = jobsOn({ senderLine: false })[kind].html
+
+      expect(printed).not.toContain('visibility: hidden')
+      expect(hidden).toContain('.sender { visibility: hidden; }')
+      expect(hidden.replace('  .sender { visibility: hidden; }\n', '')).toBe(printed)
+    }
+  })
+
+  it('moves the mark of a draft up only where it would be cut off', () => {
+    const markAt = (layout: Partial<LetterPaperLayout>) =>
+      /\.draft \{ top: (\d+)mm; \}/.exec(jobsOn(layout).document.html)?.[1]
+
+    expect(markAt({ followingPagesTopMm: 45 })).toBe('120')
+    expect(markAt({ followingPagesTopMm: 80 })).toBe('120')
+    expect(markAt({ followingPagesTopMm: 80, footerRaiseMm: 20 })).toBe('104')
+    expect(markAt({ pages: 'first', followingPagesTopMm: 80, footerRaiseMm: 20 })).toBe('120')
+  })
+})

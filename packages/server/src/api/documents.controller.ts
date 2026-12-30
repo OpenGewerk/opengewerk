@@ -76,7 +76,7 @@ import {
   payments,
 } from '../database/schema/index.js'
 import { articlePricesOn, type PriceOfDay, pricedFromArticle } from '../documents/article-prices.js'
-import { contentAndGapsOf, issuerOf, withStoredLogo } from '../documents/content.js'
+import { contentAndGapsOf, issuerOf, withStoredPictures } from '../documents/content.js'
 import {
   type AfterEndLine,
   afterEndLinesFor,
@@ -2059,7 +2059,7 @@ export async function cancelInvoice(
   await tx.insert(documentSnapshots).values({
     tenantId: identity.tenantId,
     documentId: created.id,
-    content: await withStoredLogo(tx, identity.tenantId, { ...content, number }),
+    content: await withStoredPictures(tx, identity.tenantId, { ...content, number }),
   })
 
   // The status and nothing else, which is exactly what the trigger on the
@@ -2282,7 +2282,7 @@ async function cancelReminder(
   await tx.insert(documentSnapshots).values({
     tenantId: identity.tenantId,
     documentId: created.id,
-    content: await withStoredLogo(tx, identity.tenantId, { ...content, number }),
+    content: await withStoredPictures(tx, identity.tenantId, { ...content, number }),
   })
 
   // The status and nothing else; checked on `issued` again, as for an invoice.
@@ -2568,7 +2568,7 @@ export async function issueWith(
   await tx.insert(documentSnapshots).values({
     tenantId: identity.tenantId,
     documentId: issued.id,
-    content: await withStoredLogo(tx, identity.tenantId, { ...content, number }),
+    content: await withStoredPictures(tx, identity.tenantId, { ...content, number }),
   })
 
   await booked('Der Beleg lässt sich nicht verbuchen und bleibt deshalb ein Entwurf', () =>

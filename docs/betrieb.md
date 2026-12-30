@@ -288,7 +288,7 @@ der Zugang arbeitet.
 Anfrage schicken darf, die etwas ändert, und damit der Schutz davor, dass ein
 Formular auf einer fremden Seite hier etwas auslöst. Das gilt für die Anmeldung
 und für jede Route der Anwendung; dazu nimmt jede davon nur JSON an, außer dem
-Logo, das als Bild kommt. Nur Herkunft, also Schema, Host und notfalls Port: ein
+Logo und dem Briefpapier, die als Bild kommen. Nur Herkunft, also Schema, Host und notfalls Port: ein
 Pfad oder ein Schrägstrich am Ende passt nie zu dem, was ein Browser sendet, und
 die Sperre sähe konfiguriert aus, ohne etwas zu tun. Seit es eine Oberfläche
 gibt, ist das die erste Zeile, die eine Installation anfassen muss: steht dort
@@ -424,6 +424,15 @@ Protokoll der Instanz. Ohne den Haken legt einen weiteren Betrieb nur noch der
 Betreiber an. Jeder Betrieb verlängert die Durchgänge der Hintergrundläufe und
 den Start der Instanz, und gelöscht wird keiner.
 
+**Ein eigenes Briefpapier** macht die Belege größer. Das Bild steckt in jedem
+PDF, einmal je Datei: Ein Beleg wächst um die Größe des Bildes, also um
+höchstens rund 2 MB, und eine Rechnung, die auch als ZUGFeRD-PDF abgerufen
+wird, um das Doppelte. Bei 1.000 Rechnungen im Jahr sind das mit einem Bild von
+200 kB rund 0,4 GB und mit dem größten rund 4 GB, im Dateispeicher und noch
+einmal in jeder Sicherung. Beim Hochladen und Drucken entpackt die Anwendung
+Bilder nacheinander. Ein übliches Bild braucht dabei rund 30 MB Arbeitsspeicher,
+ein großes PNG mit 16 Bit und Transparenz für einen Moment rund 200 MB.
+
 **Gewechselt wird ohne neue Anmeldung** (#242), in der Kopfleiste, im Menü am
 Telefon und unter "Konto", sobald eine Person mehr als einen Betrieb hat. Der
 Wechsel schickt vorher hinaus, was im Postausgang des ersten Betriebs wartet,
@@ -530,8 +539,8 @@ Zusage aus ADR 0007.
 ### Der Virenscanner
 
 Seit #340 prüft ClamAV jede Datei, bevor sie gespeichert wird: Fotos und
-Dateien aus der Baustelle und dem Büro, das Logo des Briefkopfs, die Dateien
-eines Artikelimports, E-Rechnungen, die Belege dazu und Kontoauszüge. Findet er etwas, wird die Datei nicht
+Dateien aus der Baustelle und dem Büro, das Logo des Briefkopfs und das
+Briefpapier, die Dateien eines Artikelimports, E-Rechnungen, die Belege dazu und Kontoauszüge. Findet er etwas, wird die Datei nicht
 gespeichert, wer sie geschickt hat, bekommt den Grund genannt, und jeder
 Inhaber eine Aufgabe am Tag, die jeden Fund mit Absender und Prüfsumme nennt,
 die ersten zwanzig einzeln und den Rest als Zahl. Ist der Scanner nicht zu
@@ -584,7 +593,7 @@ kommt die Zeile so mit dem Update und schaltet den Scanner ein. Ohne Scanner
 wird jede Datei ungeprüft gespeichert. Das steht dann überall, wo Dateien
 hereinkommen, für jeden, der dort welche hinzufügen darf: auf der Karte
 „Dateien“ im Büro, auf der Baustelle bei Fotos und Dateien, Mängeln, Protokoll
-und Bericht, am Mangel im Büro, beim Logo des Briefkopfs, beim Artikelimport, bei den
+und Bericht, am Mangel im Büro, beim Logo des Briefkopfs und beim Briefpapier, beim Artikelimport, bei den
 Eingangsrechnungen, bei den Kontoauszügen und beim Nachweis einer Qualifikation in der Mitarbeiterakte. Der Wert wird als
 Zahl gelesen wie von Docker Compose, `00` schaltet den Scanner also ebenso ab.
 
@@ -697,8 +706,8 @@ abbricht oder der Server den Datensatz ablehnt. Derselbe Lauf nimmt dann zuerst
 ihre Zeile und danach die Bytes, und das Änderungsprotokoll hält es fest. Gezählt
 wird ab dem letzten Hochladen, gleich von wem. Eine Datei, die ein Datensatz nennt,
 bleibt. Ist ihr Datensatz weg, geht sie mit dem nächsten Lauf, wenn das letzte
-Hochladen 30 Tage her ist, zum Beispiel ein ersetztes Logo, das in keinem Beleg
-steht. Ein Gerät, das länger offline war, schickt eine Datei nach 20 Tagen von
+Hochladen 30 Tage her ist, zum Beispiel ein ersetztes Logo oder Briefpapier, das in
+keinem Beleg steht. Ein Gerät, das länger offline war, schickt eine Datei nach 20 Tagen von
 selbst noch einmal, bevor es den Datensatz dazu überträgt.
 
 Für alles, was vor dem Update hochgeladen wurde, beginnen die 30 Tage mit dem Update,
@@ -1526,8 +1535,8 @@ Was darüber hinaus zu wissen ist, auch für einen anderen Proxy wie Caddy:
   aus DATANORM an `PUT /suppliers/<Lieferant>/imports/files/<Prüfsumme>` darf
   200 MB haben, und der Proxy lässt sie bis dahin durch. Alle diese Pfade liest die
   Anwendung erst, wenn feststeht, wer sie schickt, und die Grenze, die für einen
-  Betrieb gilt, setzt sie selbst, mit einem Satz dazu. Überall sonst reichen 2 MB: das Größte dort ist das Logo im
-  Briefkopf mit 1 MB, die Anmeldung unter `/api/auth/` nimmt höchstens 64 kB an
+  Betrieb gilt, setzt sie selbst, mit einem Satz dazu. Überall sonst reichen 2 MB: das Größte dort ist das
+  Briefpapier im Briefkopf mit genau 2.000.000 Bytes, das Logo hat höchstens 1 MB, die Anmeldung unter `/api/auth/` nimmt höchstens 64 kB an
   und jede andere Route 100 kB. So erreicht ein großer Körper ohne Anmeldung die
   Anwendung gar nicht erst. nginx nimmt ohne Angabe nur 1 MB an, Caddy hat keine
   Grenze. Apache wendet `LimitRequestBody` auf eine Anfrage, die es mit

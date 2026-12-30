@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 
-import type { TenantId } from '@opengewerk/domain'
+import { defaultLetterPaperLayout, type TenantId } from '@opengewerk/domain'
 import { Database, newId } from '@opengewerk/platform-server'
 import { type SQL, sql } from 'drizzle-orm'
 import type { Pool, PoolClient } from 'pg'
@@ -1139,6 +1139,23 @@ const crossings: readonly {
   {
     key: 'letterheads_logo_in_tenant',
     write: (own, other) => repoint('letterheads', 'logo_file_id', own.letterhead, other.file),
+  },
+  {
+    // The letter paper and its draft (#1411), each with the layout it needs.
+    key: 'letterheads_paper_in_tenant',
+    write: (own, other) =>
+      sql`update letterheads
+             set paper_file_id = ${other.file},
+                 paper_layout = ${JSON.stringify(defaultLetterPaperLayout)}::jsonb
+           where id = ${own.letterhead}`,
+  },
+  {
+    key: 'letterheads_paper_draft_in_tenant',
+    write: (own, other) =>
+      sql`update letterheads
+             set paper_draft_file_id = ${other.file},
+                 paper_draft_layout = ${JSON.stringify(defaultLetterPaperLayout)}::jsonb
+           where id = ${own.letterhead}`,
   },
   {
     key: 'mail_outbox_task_in_tenant',

@@ -47,6 +47,7 @@ function issuerOf(view: LetterheadView): IssuerContent {
     registerNumber: view.registerNumber,
     managingDirectors: view.managingDirectors,
     logo: null,
+    paper: null,
   }
 }
 

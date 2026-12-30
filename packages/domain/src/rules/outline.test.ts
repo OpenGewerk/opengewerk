@@ -1,3 +1,4 @@
+import type { FileId } from '@opengewerk/platform-domain'
 import { describe, expect, it } from 'vitest'
 
 import {
@@ -8,6 +9,7 @@ import {
   type DocumentContentV14,
   type DocumentContentV16,
   type DocumentContentV17,
+  type DocumentContentV19,
   documentContentVersion,
   type LineContent,
 } from '../model/document-content.js'
@@ -372,6 +374,40 @@ describe('a snapshot written in the first shape', () => {
     expect(currentContent(seventeenth).deductions).toEqual([
       { ...seventeenth.deductions[0], discounted: null },
     ])
+
+    // Before version 20 no business had a letter paper (#1411): a document
+    // from then goes on with the name and the logo it was issued with.
+    const { paper: _, ...issuerOfThen } = read.issuer
+    const nineteenth = {
+      ...read,
+      version: 19 as const,
+      issuer: issuerOfThen,
+    } satisfies DocumentContentV19
+
+    expect(currentContent(nineteenth)).toEqual({
+      ...nineteenth,
+      version: documentContentVersion,
+      issuer: { ...issuerOfThen, paper: null },
+    })
+    expect(currentContent(seventeenth).issuer.paper).toBeNull()
+
+    // And one of today comes back with the paper it names.
+    const paper = {
+      fileId: 'datei' as FileId,
+      sha256: 'a'.repeat(64),
+      mediaType: 'image/png',
+      layout: {
+        version: 1 as const,
+        pages: 'first' as const,
+        followingPagesTopMm: 60,
+        senderLine: false,
+        footerRaiseMm: 8,
+      },
+    }
+
+    expect(currentContent({ ...read, issuer: { ...read.issuer, paper } }).issuer.paper).toEqual(
+      paper,
+    )
   })
 })
 

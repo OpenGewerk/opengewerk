@@ -31,6 +31,7 @@ const issuer: IssuerContent = {
   registerNumber: null,
   managingDirectors: null,
   logo: null,
+  paper: null,
 }
 
 const blocks = { fristbeginn: ' des Vertragsabschlusses.', folgen: 'Wertersatz.' }

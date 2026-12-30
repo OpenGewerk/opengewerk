@@ -9,6 +9,18 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Hinzugefügt
 
+- Eigenes Briefpapier (#1411). Der Inhaber lädt unter „Einstellungen“, „Briefkopf“ eine A4-Seite als PNG oder JPEG hoch,
+  sieht sie an einem Musterbeleg mit mehreren Seiten und aktiviert sie; danach liegt sie randlos hinter neuen Belegen,
+  auch im ZUGFeRD-PDF, und Name und Logo oben entfallen. Warum: Bisher ließ sich nur ein Logo hinterlegen, und wer ein
+  gestaltetes Briefpapier hat, konnte es für Belege nicht verwenden. Weil jedes Briefpapier anders aufgeteilt ist, sind
+  vier Dinge einstellbar: ob es auf allen Seiten liegt oder nur auf Seite 1, wie viel Raum auf Folgeseiten oben frei
+  bleibt (15 bis 80 mm), ob die kleine Absenderzeile über der Anschrift gedruckt wird, und um wie viel die Fußzeile höher
+  steht (0 bis 20 mm), damit sie keinen Balken am unteren Rand berührt. Die Vorschau zeigt die Einstellungen schon, bevor
+  sie übernommen sind. Die Pflichtangaben in der Fußzeile kommen weiter aus dem Briefkopf, die amtliche Mitteilung zur
+  Gewährleistung und die Kennzeichnung einer Haltbarkeitsgarantie bleiben ohne Briefpapier. Was schon festgeschrieben
+  ist, bleibt, wie es ist. Das Bild steckt in jedem PDF und macht es um seine Größe größer. Die Migration 0211 bringt
+  vier Spalten, einen Index und die Fassung 20 des Inhalts eines Belegs; zurück geht es danach nur, solange kein Beleg
+  mit ihr festgeschrieben und kein Briefpapier hinterlegt ist.
 - Wer seine Sicherungen noch an einen Schlüssel aus einer früheren Fassung schickt, erfährt es jetzt (#1404): im Bereich
   der Instanz unter „Einstellungen“ mit dem Weg zum neuen Schlüssel, im Büro unter „Einstellungen“, „Sicherung“, und
   beim Start mit `sh docker/start.sh`. So ein Schlüssel gilt weiter, aber ein künftiger Quantencomputer könnte lesen,

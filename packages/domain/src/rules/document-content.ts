@@ -31,6 +31,7 @@ import type {
   DocumentContentV16,
   DocumentContentV17,
   DocumentContentV18,
+  DocumentContentV19,
   DurabilityContent,
   InstructionContent,
   IssuerContent,
@@ -360,8 +361,17 @@ export function currentContent(stored: StoredDocumentContent): DocumentContent {
   switch (stored.version) {
     case documentContentVersion:
       return stored
-    case 18:
-      return { ...stored, version: documentContentVersion, dunning: null }
+    case 19:
+      return {
+        ...stored,
+        version: documentContentVersion,
+        issuer: { ...stored.issuer, paper: null },
+      }
+    case 18: {
+      const nineteenth: DocumentContentV19 = { ...stored, version: 19, dunning: null }
+
+      return currentContent(nineteenth)
+    }
     case 17: {
       const eighteenth: DocumentContentV18 = {
         ...stored,

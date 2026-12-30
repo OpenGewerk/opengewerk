@@ -27,22 +27,25 @@ import { UncheckedFiles } from '../../app/unchecked-files.js'
 import {
   type LetterheadView,
   letterhead,
+  letterheadKey,
   logoAddress,
   removeLogo,
   saveLetterhead,
   uploadLogo,
 } from '../../session/letterhead.js'
-
-const letterheadKey = ['letterhead'] as const
+import { LetterPaperSection } from './letter-paper.js'
 
 /** That it was saved, or why it was not. */
 interface Said {
   readonly trouble: string | null
 }
 
-/** One letterhead from another, without the logo: a new one does not take what is typed below it. */
+/**
+ * One letterhead from another, without the logo and the letter paper: they are no
+ * fields of the form, and a new one does not take what is typed below it.
+ */
 function keyOf(view: LetterheadView): string {
-  return JSON.stringify({ ...view, logo: null })
+  return JSON.stringify({ ...view, logo: null, paper: null })
 }
 
 function saidWhy(error: unknown, fallback: string): string {
@@ -189,6 +192,7 @@ export function LetterheadScreen() {
               </p>
             )}
             <LogoSection view={view} mayWrite={mayWrite} />
+            <LetterPaperSection paper={view.paper} mayWrite={mayWrite} />
             <LetterheadForm
               // Drawn anew after a save. What somebody else sets meanwhile, the form follows.
               key={round}

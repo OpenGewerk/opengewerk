@@ -118,6 +118,7 @@ const letterhead = {
   managingDirectors: null,
   businessName: 'Elektro Nord GmbH',
   logo: null,
+  paper: { active: null, draft: null },
 }
 const parameter = (key: string, value: number) => ({
   id: 'p-1',

@@ -24,6 +24,7 @@ import {
   infectedTellingLimits,
 } from '../files/infected.js'
 import { tasks } from '../database/schema/tasks.js'
+import { jpegPicture } from '../documents/test-pictures.js'
 import { runDeadlineCycle } from '../deadlines/engine.js'
 import { tellInfectedFile } from '../notifications/infected-file.js'
 import { removeMailServer } from '../mail/server-settings.js'
@@ -211,6 +212,22 @@ describe('a file the virus scanner refuses', () => {
 
     expect(await storedFile(logo)).toBe(false)
     expect(await tasksAbout(logo)).toHaveLength(2)
+  })
+})
+
+describe('a letter paper the virus scanner refuses (#1411)', () => {
+  it('is not kept either, and says what was found', async () => {
+    const paper = Buffer.concat([jpegPicture(), Buffer.from('VIRUS')])
+    const answer = await request(app.getHttpServer())
+      .put('/settings/letterhead/paper/draft')
+      .set('x-test-identity', as('chefin'))
+      .set('content-type', 'image/jpeg')
+      .send(paper)
+      .expect(422)
+
+    expect((answer.body as { message: string }).message).toContain('Probe-Signatur')
+    expect(await storedFile(paper)).toBe(false)
+    expect(await tasksAbout(paper)).toHaveLength(2)
   })
 })
 
