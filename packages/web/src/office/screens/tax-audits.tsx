@@ -4,6 +4,7 @@ import {
   auditTables,
   type AuditValue,
   type IsoDate,
+  taxAuditFindLength,
   taxAuditPageSize,
   taxAuditProblem,
 } from '@opengewerk/domain'
@@ -19,6 +20,7 @@ import {
   SelectField,
   Status,
   TablePanel,
+  useBand,
 } from '@opengewerk/platform-web'
 import { date, euros, today } from '@opengewerk/platform-web/format'
 import {
@@ -375,6 +377,8 @@ function Tables({ audit }: { readonly audit: OpenAudit }) {
   const [sort, setSort] = useState<string | null>(null)
   const [down, setDown] = useState(false)
   const [page, setPage] = useState(0)
+  // On a phone the rows are cards, which have no heads to click on.
+  const asCards = useBand() === 'S'
   const question = { table: table.key, find, sort, down, page }
   const asked = useQuery({
     queryKey: [...auditDataKey, audit.id, question],
@@ -422,6 +426,7 @@ function Tables({ audit }: { readonly audit: OpenAudit }) {
         >
           <Field
             label="Suchen nach"
+            maxLength={taxAuditFindLength}
             value={typed}
             onChange={(event) => {
               setTyped(event.target.value)
@@ -429,6 +434,35 @@ function Tables({ audit }: { readonly audit: OpenAudit }) {
           />
           <Button type="submit">Suchen</Button>
         </form>
+        {asCards ? (
+          <div className="flex w-full items-end gap-2">
+            <div className="min-w-0 grow">
+              <SelectField
+                label="Sortieren nach"
+                value={sort ?? ''}
+                options={[
+                  { value: '', label: 'Reihenfolge der Tabelle' },
+                  ...table.columns.map((column) => ({ value: column.key, label: column.label })),
+                ]}
+                onChange={(key) => {
+                  setSort(key === '' ? null : key)
+                  setDown(false)
+                  setPage(0)
+                }}
+              />
+            </div>
+            {sort === null ? null : (
+              <Button
+                icon={down ? ArrowDown : ArrowUp}
+                onClick={() => {
+                  sortBy(sort)
+                }}
+              >
+                {down ? 'Absteigend' : 'Aufsteigend'}
+              </Button>
+            )}
+          </div>
+        ) : null}
       </div>
       <p className="m-0 text-[13px] text-ink-muted">{table.about}</p>
       {asked.isError ? (

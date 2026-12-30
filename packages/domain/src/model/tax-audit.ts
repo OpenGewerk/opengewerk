@@ -364,6 +364,9 @@ export const auditDtdFile = 'gdpdu-01-09-2004.dtd'
 /** How many rows of a table the auditor sees at once. */
 export const taxAuditPageSize = 100
 
+/** How long a text to search for may be. */
+export const taxAuditFindLength = 200
+
 const grouped = new Intl.NumberFormat('de-DE', {
   minimumFractionDigits: 2,
   maximumFractionDigits: 2,

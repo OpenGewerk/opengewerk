@@ -248,6 +248,35 @@ describe('the tables of the auditor', () => {
     })
   })
 
+  it('are sorted on a phone as well, where the rows are cards without heads', async () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: false,
+      media: query,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }))
+    open(<AuditDataScreen />)
+    expect(await screen.findByText('1 bis 100 von 250')).toBeTruthy()
+    expect(screen.queryByRole('columnheader')).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: 'Weiter' }))
+    expect(await screen.findByText('101 bis 200 von 250')).toBeTruthy()
+    await userEvent.selectOptions(screen.getByLabelText('Sortieren nach'), 'Betrag')
+    await userEvent.click(await screen.findByRole('button', { name: 'Aufsteigend' }))
+    expect(await screen.findByRole('button', { name: 'Absteigend' })).toBeTruthy()
+    await userEvent.selectOptions(
+      screen.getByLabelText('Sortieren nach'),
+      'Reihenfolge der Tabelle',
+    )
+    expect(screen.queryByRole('button', { name: /steigend$/ })).toBeNull()
+    expect(asked()).toEqual([
+      '/tax-audit-data/a-1/journal?page=0',
+      '/tax-audit-data/a-1/journal?page=1',
+      '/tax-audit-data/a-1/journal?page=0&sort=amount&down=0',
+      '/tax-audit-data/a-1/journal?page=0&sort=amount&down=1',
+      '/tax-audit-data/a-1/journal?page=0',
+    ])
+  })
+
   it('are asked for again where the same search is sent after a failure', async () => {
     failing = true
     open(<AuditDataScreen />)

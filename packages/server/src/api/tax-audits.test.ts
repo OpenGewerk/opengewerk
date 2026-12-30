@@ -315,6 +315,18 @@ describe('the auditor', () => {
     await call('get', `/tax-audit-data/${id}/memberships`, 404, auditor)
   })
 
+  it('is told why a page or a search is refused', async () => {
+    const id = await audit('2024-01-01', today)
+    const refused = async (query: string) =>
+      (await call('get', `/tax-audit-data/${id}/journal?${query}`, 400, auditor))['message']
+
+    expect(await refused('page=-1')).toBe('Diese Seite der Tabelle gibt es nicht.')
+    expect(await refused(`find=${'x'.repeat(201)}`)).toBe(
+      'Gesucht wird nach einem Text mit höchstens 200 Zeichen.',
+    )
+    expect((await table(id, 'journal', `?find=${'x'.repeat(200)}`)).total).toBe(0)
+  })
+
   it('has no way to anything else, and writes nothing', async () => {
     for (const path of [
       '/journal',

@@ -23,6 +23,8 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   andere Programme und der Betrieb des Servers. Jeden Tag vergleicht OpenGewerk den Text mit der letzten Fassung und
   legt bei einer Änderung eine neue an. Alte Fassungen bleiben als PDF abrufbar und lassen sich nicht ändern.
   Einschränkung: Eine Steuerberatung hat den Text noch nicht geprüft. Migration 0216.
+- In den Dokumenten zum Datenschutz bleibt ein eingetragener Text, der mit einem Strich oder einer Nummer beginnt, Text
+  und wird keine Liste mehr (#346). Warum: Aus „- Büro“ wurde im PDF sonst ein Listenpunkt, aus „---“ eine Linie.
 - Kontoauszüge löschen, sobald sie nicht mehr aufzubewahren sind (#1331). Acht Jahre nach dem Ende des Jahres, in dem
   die Bank sie erstellt hat, stehen sie unter „Einstellungen“, „Datenschutz“ zum Löschen, auf Wunsch gehen sie von
   selbst. Warum: Auf einem Kontoauszug stehen Namen, Kontonummern, Löhne und Privates, und einen Weg, das wieder
