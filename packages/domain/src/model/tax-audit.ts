@@ -398,8 +398,10 @@ export function auditCsv(table: AuditTable, rows: readonly AuditRow[]): string {
     .join('')
 }
 
+/** XML 1.0 has no way to write a control character, not even escaped: a blank stands for it. */
 function escaped(value: string): string {
   return value
+    .replace(/[\p{Cc}\uFFFE\uFFFF]+/gu, ' ')
     .replaceAll('&', '&amp;')
     .replaceAll('<', '&lt;')
     .replaceAll('>', '&gt;')

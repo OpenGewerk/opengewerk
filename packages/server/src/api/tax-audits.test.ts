@@ -682,6 +682,20 @@ describe('the files handed over', () => {
     // None is compared empty.
     expect(filled).toEqual(auditTables.map((each) => each.key))
     expect(files.get('allocations.csv')).toContain(';-238,00;')
+
+    // More than the screen shows at once.
+    const long = await audit('2021-01-01', '2021-12-31')
+    const pages = [await table(long, 'journal'), await table(long, 'journal', '?page=1')]
+    const journal = auditTables.find((each) => each.key === 'journal')
+
+    if (journal === undefined) {
+      throw new Error('There is no journal among the tables.')
+    }
+
+    expect(pages.map((page) => page.rows.length)).toEqual([100, 20])
+    expect((await filesOf(long)).get('journal.csv')).toBe(
+      auditCsv(journal, pages.flatMap((page) => page.rows) as unknown as AuditRow[]),
+    )
   })
 
   it('bring the document type of the standard as it is, and the description keeps to it', async () => {

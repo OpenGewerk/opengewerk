@@ -82,6 +82,18 @@ describe('the description of the files', () => {
     madeOn: today,
   })
 
+  it('has no control character, which would keep it from being read', () => {
+    const named = auditIndex({
+      business: 'Elektro\u000b Nord\nGmbH',
+      place: 'Edingen\u0000',
+      period: { from: '2025-01-01' as IsoDate, until: '2025-12-31' as IsoDate },
+      madeOn: today,
+    })
+
+    expect(named).toContain('<Name>Elektro  Nord GmbH</Name>')
+    expect(named).toContain('<Location>Edingen </Location>')
+  })
+
   it('names every table once, with its days and what its columns are', () => {
     expect([...index.matchAll(/<URL>([^<]*)<\/URL>/g)].map((match) => match[1])).toEqual(
       auditTableKeys.map((key) => `${key}.csv`),
