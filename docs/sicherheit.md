@@ -41,7 +41,7 @@ Nicht abgewehrt wird, wer schon Zugang zum Server, zur `.env` oder zu Docker hat
 | Im Zweifel nein | Eine Route ohne Angabe eines Rechts wird abgelehnt. Eine Abfrage ohne Betrieb liefert nichts. Selbst registrieren kann sich niemand |
 | Jeder Zugriff wird geprüft | Ein Guard steht vor jeder Route, und ein Test zählt alle Routen auf und meldet jede ohne Recht |
 | So wenig Rechte wie möglich | Die Anwendung kann das Schema nicht ändern. Jeder Container gibt alle Sonderrechte von root ab (`cap_drop: ALL`, `no-new-privileges`); braucht ein Dienst einzelne davon, stehen sie mit Grund in `docker/compose.yaml` |
-| Mehr als eine Hürde | Rechte prüft der Server, die Trennung der Betriebe zusätzlich die Datenbank. Für Inhaber, Buchhaltung, Steuerberater und den Bereich der Instanz ist ein zweiter Faktor Pflicht |
+| Mehr als eine Hürde | Rechte prüft der Server, die Trennung der Betriebe zusätzlich die Datenbank. Für Inhaber, Buchhaltung, Steuerberater, Betriebsprüfung und den Bereich der Instanz ist ein zweiter Faktor Pflicht |
 | Sichere Voreinstellung | Die Anwendung lauscht nur auf `127.0.0.1`. Der erste Start erzeugt jedes Passwort und jeden Schlüssel selbst |
 | Wenig gemeinsam | Renderer und Virenscanner haben eigene Netze. Zugangsdaten sind je Betrieb versiegelt |
 | Offener Entwurf | Code, Konzept und diese Seite sind öffentlich. Geheim sind nur Passwörter und Schlüssel |

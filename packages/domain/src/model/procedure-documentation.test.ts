@@ -72,6 +72,16 @@ describe('the documentation of the procedures', () => {
     expect(little).not.toContain('MA-')
   })
 
+  it('says that a text is missing, also where only blanks were typed', () => {
+    const missing = 'Dazu hat der Betrieb noch nichts eingetragen.'
+    const paper = (text: string | null) =>
+      describeProcedures({ ...facts, notes: { ...facts.notes, paper: text } }).split(missing).length
+
+    expect(paper(null)).toBe(5)
+    expect(paper(' \n ')).toBe(5)
+    expect(paper('Im Ordner')).toBe(4)
+  })
+
   it('says who may do what, and how the business is taxed since when', () => {
     const text = describeProcedures(facts)
 
@@ -85,6 +95,17 @@ describe('the documentation of the procedures', () => {
     expect(text).toContain('| Zahlungsziel | 14 Tage | 01.06.2025 |')
     expect(text).toContain('Stornorechnungen | RE-JJJJ-0001 |')
     expect(text).toContain('| Buchungsbelege und Rechnungen | 8 Jahre')
+  })
+
+  it('gives the extension of the returns its own day', () => {
+    const extended = describeProcedures({
+      ...facts,
+      settings: { ...facts.settings, extension: { value: 1, from: '2026-12-01' as IsoDate } },
+    })
+
+    expect(extended).toContain('| Umsatzsteuer-Voranmeldung | Jeden Monat | 01.01.2026 |')
+    expect(extended).toContain('| Dauerfristverlängerung | ja | 01.12.2026 |')
+    expect(describeProcedures(facts)).not.toContain('| Dauerfristverlängerung |')
   })
 
   it('says where a document goes out that nobody looked at, and only there', () => {

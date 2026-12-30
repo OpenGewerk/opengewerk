@@ -348,7 +348,11 @@ describe('the documentation of the procedures', () => {
       .set('x-test-identity', office)
       .expect(403)
     await http().get('/procedure-documentation').set('x-test-identity', technician).expect(403)
-    expect((await read(elsewhere)).versions).toEqual([])
+    await write({ paper: 'Ordner Nord', controls: 'c', outside: 'o', operation: 'b' }).expect(204)
+    expect(await read(elsewhere)).toMatchObject({
+      notes: { paper: null, controls: null, outside: null, operation: null },
+      versions: [],
+    })
     await http()
       .get(`/procedure-documentation/versions/${versions[0]?.id ?? ''}/pdf`)
       .set('x-test-identity', elsewhere)

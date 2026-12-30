@@ -247,7 +247,10 @@ function NewAudit({ onClose }: { readonly onClose: () => void }) {
         <p className="m-0 text-[14px] leading-normal">
           Der Zeitraum steht in der Prüfungsanordnung.
         </p>
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <fieldset
+          disabled={busy}
+          className="m-0 grid min-w-0 grid-cols-1 gap-3 border-0 p-0 sm:grid-cols-2"
+        >
           <Field
             label="Prüfungszeitraum von"
             type="date"
@@ -280,7 +283,7 @@ function NewAudit({ onClose }: { readonly onClose: () => void }) {
               setProblem(null)
             }}
           />
-        </div>
+        </fieldset>
         {problem === null ? null : (
           <p role="alert" className="m-0 text-body font-semibold text-conflict">
             {problem}

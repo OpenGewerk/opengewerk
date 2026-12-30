@@ -216,8 +216,8 @@ der Zugehörigkeit und nicht am Konto.
 sich ein Betrieb aus seiner eigenen Benutzerverwaltung aus, und der Weg zurück
 führt über psql.
 
-Wer Inhaber wird oder die Rolle „Buchhaltung“ oder „Steuerberater“ bekommt,
-braucht ab dem nächsten Aufruf einen zweiten Faktor. Der Bildschirm sagt das,
+Wer Inhaber wird oder die Rolle „Buchhaltung“, „Steuerberater“ oder
+„Betriebsprüfung“ bekommt, braucht ab dem nächsten Aufruf einen zweiten Faktor. Der Bildschirm sagt das,
 bevor das Häkchen gesetzt wird, und nicht der 403 danach.
 
 Über die Kommandozeile geht es weiterhin, und dafür bleibt es auch: das ist der
