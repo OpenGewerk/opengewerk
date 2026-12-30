@@ -207,6 +207,10 @@ describe('the on-call plan in the office (#293)', () => {
     window.dispatchEvent(new Event('visibilitychange'))
     expect(await screen.findByText(/^Der neue Stand ließ sich nicht laden/)).toBeTruthy()
     expect(screen.getByDisplayValue('Woche 45 und 46')).toBeTruthy()
+    // What somebody else changed since would be set back with it.
+    expect(
+      screen.getByRole('button', { name: 'Speichern' }).closest('fieldset[disabled]'),
+    ).not.toBeNull()
   })
 
   it('keeps the days of a new time where its form stands open over midnight (#1460)', async () => {

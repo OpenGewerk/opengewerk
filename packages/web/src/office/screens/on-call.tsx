@@ -1,7 +1,14 @@
 import { addDays, berlinInstant, type IsoDate } from '@opengewerk/domain'
 import { Button, Field, Panel, SelectField } from '@opengewerk/platform-web'
 import { today } from '@opengewerk/platform-web/format'
-import { FromBefore, missing, NoteBox, PageHead, Screen } from '@opengewerk/platform-web/office'
+import {
+  FromBefore,
+  missing,
+  NoteBox,
+  PageHead,
+  Screen,
+  UntilRead,
+} from '@opengewerk/platform-web/office'
 import { useFollowingDraft } from '@opengewerk/platform-web/session'
 import { RequestRefused } from '@opengewerk/platform-web/sync'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
@@ -343,7 +350,9 @@ export function OnCallScreen() {
           ) : null
         }
       >
-        {plan.data !== undefined && !missing(plan) ? <FromBefore asked={plan} /> : null}
+        {plan.data !== undefined && !missing(plan) ? (
+          <FromBefore asked={plan} locked={writes} />
+        ) : null}
         {plan.isPending ? (
           <p className="text-[13px] text-ink-muted">Wird geladen.</p>
         ) : missing(plan) ? (
@@ -353,82 +362,84 @@ export function OnCallScreen() {
             In den nächsten acht Wochen hat niemand Bereitschaft.
           </p>
         ) : (
-          <ul className="@container flex flex-col">
-            <li
-              aria-hidden="true"
-              className="hidden pb-1.5 text-[12px] font-semibold text-ink-muted @min-[58rem]:grid @min-[58rem]:grid-cols-[160px_170px_170px_minmax(0,1fr)] @min-[58rem]:gap-x-2"
-            >
-              <span>Person</span>
-              <span>Beginn</span>
-              <span>Ende</span>
-              <span>Notiz</span>
-            </li>
-            {shifts.map((shift) => (
+          <UntilRead asked={plan}>
+            <ul className="@container flex flex-col">
               <li
-                key={shift.id}
-                className="flex flex-col gap-2 border-b border-row py-2.5 last:border-b-0"
+                aria-hidden="true"
+                className="hidden pb-1.5 text-[12px] font-semibold text-ink-muted @min-[58rem]:grid @min-[58rem]:grid-cols-[160px_170px_170px_minmax(0,1fr)] @min-[58rem]:gap-x-2"
               >
-                {editing === shift.id ? (
-                  <ShiftForm
-                    shift={shift}
-                    onDone={() => {
-                      setEditing(null)
-                    }}
-                  />
-                ) : (
-                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1 @min-[58rem]:grid @min-[58rem]:grid-cols-[160px_170px_170px_minmax(0,1fr)_auto]">
-                    <b className="w-full text-[14px] font-semibold @min-[58rem]:w-auto">
-                      {names.get(shift.userId) ?? 'Unbekannt'}
-                    </b>
-                    <span className="numeric text-[14px]">{whenOf(shift.startsAt)}</span>
-                    <span className="numeric text-[14px]">
-                      <span className="@min-[58rem]:hidden">bis </span>
-                      {whenOf(shift.endsAt)}
-                    </span>
-                    <span className="w-full text-[14px] text-ink-muted @min-[58rem]:w-auto">
-                      {shift.note ?? ''}
-                    </span>
-                    {writes ? (
-                      <span className="flex flex-wrap gap-1.5 @min-[58rem]:flex-nowrap @min-[58rem]:justify-end">
-                        <Button
-                          icon={Pencil}
-                          onClick={() => {
-                            setEditing(shift.id)
-                            setSwapping(null)
-                          }}
-                        >
-                          Bearbeiten
-                        </Button>
-                        <Button
-                          icon={Repeat}
-                          disabled={swapping === shift.id}
-                          onClick={() => {
-                            setSwapping(shift.id)
-                            setEditing(null)
-                          }}
-                        >
-                          Tauschen
-                        </Button>
-                        <Button icon={Trash2} onClick={() => void remove(shift)}>
-                          Entfernen
-                        </Button>
-                      </span>
-                    ) : null}
-                  </div>
-                )}
-                {swapping === shift.id ? (
-                  <SwapForm
-                    shift={shift}
-                    others={shifts}
-                    names={names}
-                    onDone={() => {
-                      setSwapping(null)
-                    }}
-                  />
-                ) : null}
+                <span>Person</span>
+                <span>Beginn</span>
+                <span>Ende</span>
+                <span>Notiz</span>
               </li>
-            ))}
-          </ul>
+              {shifts.map((shift) => (
+                <li
+                  key={shift.id}
+                  className="flex flex-col gap-2 border-b border-row py-2.5 last:border-b-0"
+                >
+                  {editing === shift.id ? (
+                    <ShiftForm
+                      shift={shift}
+                      onDone={() => {
+                        setEditing(null)
+                      }}
+                    />
+                  ) : (
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 @min-[58rem]:grid @min-[58rem]:grid-cols-[160px_170px_170px_minmax(0,1fr)_auto]">
+                      <b className="w-full text-[14px] font-semibold @min-[58rem]:w-auto">
+                        {names.get(shift.userId) ?? 'Unbekannt'}
+                      </b>
+                      <span className="numeric text-[14px]">{whenOf(shift.startsAt)}</span>
+                      <span className="numeric text-[14px]">
+                        <span className="@min-[58rem]:hidden">bis </span>
+                        {whenOf(shift.endsAt)}
+                      </span>
+                      <span className="w-full text-[14px] text-ink-muted @min-[58rem]:w-auto">
+                        {shift.note ?? ''}
+                      </span>
+                      {writes ? (
+                        <span className="flex flex-wrap gap-1.5 @min-[58rem]:flex-nowrap @min-[58rem]:justify-end">
+                          <Button
+                            icon={Pencil}
+                            onClick={() => {
+                              setEditing(shift.id)
+                              setSwapping(null)
+                            }}
+                          >
+                            Bearbeiten
+                          </Button>
+                          <Button
+                            icon={Repeat}
+                            disabled={swapping === shift.id}
+                            onClick={() => {
+                              setSwapping(shift.id)
+                              setEditing(null)
+                            }}
+                          >
+                            Tauschen
+                          </Button>
+                          <Button icon={Trash2} onClick={() => void remove(shift)}>
+                            Entfernen
+                          </Button>
+                        </span>
+                      ) : null}
+                    </div>
+                  )}
+                  {swapping === shift.id ? (
+                    <SwapForm
+                      shift={shift}
+                      others={shifts}
+                      names={names}
+                      onDone={() => {
+                        setSwapping(null)
+                      }}
+                    />
+                  ) : null}
+                </li>
+              ))}
+            </ul>
+          </UntilRead>
         )}
         {trouble ? (
           <p role="alert" className="mt-2 text-[13px] font-semibold text-conflict">

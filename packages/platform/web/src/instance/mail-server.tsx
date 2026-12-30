@@ -27,6 +27,7 @@ import {
   removeInstanceMailServer,
   saveInstanceMailServer,
 } from '../session/instance.js'
+import { useAskedAbout } from '../session/asked-about.js'
 import { useFollowingDraft } from '../session/following-draft.js'
 import { readAnew } from '../session/read-anew.js'
 import { type SaidOf, useSaidOf, useStill } from '../session/said-of.js'
@@ -232,7 +233,7 @@ function MailServerForm({
   const change = (fields: Partial<MailConnection>) => {
     setDraft((before) => ({ ...before, connection: { ...before.connection, ...fields } }))
   }
-  const [asking, setAsking] = useState(false)
+  const [asking, setAsking] = useAskedAbout(keyOf(stored))
 
   function input(): InstanceMailServerInput {
     return {

@@ -11,6 +11,7 @@ import { AsRead, SettingsPage, SettingsText } from '@opengewerk/platform-web/off
 import {
   readAnew,
   type SaidOf,
+  useAskedAbout,
   useFollowingDraft,
   useSaidOf,
   useStill,
@@ -447,7 +448,7 @@ function LogoSection({
       done.onError(error)
     },
   })
-  const [asking, setAsking] = useState(false)
+  const [asking, setAsking] = useAskedAbout(JSON.stringify(view.logo))
   const picker = useRef<HTMLInputElement>(null)
 
   return (

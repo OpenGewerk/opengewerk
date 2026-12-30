@@ -247,6 +247,28 @@ describe('the letterhead screen for the owner', () => {
     expect(screen.queryByRole('alertdialog')).toBeNull()
   })
 
+  it('takes the question about the logo back where somebody else sets another one (#1460)', async () => {
+    const logo = { mediaType: 'image/png', sizeBytes: 100 }
+
+    signedInAs('owner')
+    serverSays('GET', '/settings/letterhead', { ...stored, logo })
+    render(inQueries(<LetterheadScreen />))
+
+    const user = userEvent.setup()
+
+    await user.click(await screen.findByRole('button', { name: /Logo entfernen|^Entfernen/ }))
+    expect(await screen.findByRole('alertdialog')).toBeTruthy()
+    serverSays('GET', '/settings/letterhead', { ...stored, logo: { ...logo, sizeBytes: 200 } })
+    await act(async () => {
+      window.dispatchEvent(new Event('visibilitychange'))
+      await Promise.resolve()
+    })
+    await waitFor(() => {
+      expect(screen.queryByRole('alertdialog')).toBeNull()
+    })
+    expect(calls.filter((call) => call.method === 'DELETE')).toEqual([])
+  })
+
   it('keeps what is typed while somebody else saves another field, and sends theirs along (#1460)', async () => {
     signedInAs('owner')
     render(inQueries(<LetterheadScreen />))

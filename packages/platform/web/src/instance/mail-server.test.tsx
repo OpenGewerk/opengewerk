@@ -500,6 +500,20 @@ describe('the mail server of the instance among its settings', () => {
     expect(await screen.findByRole('note')).toBeTruthy()
   })
 
+  it('takes the question back where somebody else sets another one meanwhile (opengewerk#1460)', async () => {
+    server.answer('GET', '/instance/mail-server', { sends: true, server: kept })
+
+    const user = await settings()
+
+    await user.click(within(await form()).getByRole('button', { name: 'Mailserver entfernen' }))
+    expect(await screen.findByRole('alertdialog')).toBeTruthy()
+    await readsAgain({ ...kept, host: 'smtp.neu.example' })
+    await waitFor(() => {
+      expect(screen.queryByRole('alertdialog')).toBeNull()
+    })
+    expect(sent('DELETE', '/instance/mail-server')).toHaveLength(0)
+  })
+
   it('says that a kept password no longer opens, at the field it belongs in', async () => {
     server.answer('GET', '/instance/mail-server', {
       sends: true,

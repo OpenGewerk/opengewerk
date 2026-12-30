@@ -553,6 +553,21 @@ describe('the mail server of a tenant, for whoever may see it', () => {
     expect(await screen.findByText(/Der Mailserver ist entfernt, samt Anmeldung\./)).toBeTruthy()
   })
 
+  it('takes the question back where somebody else sets another one meanwhile (opengewerk#1460)', async () => {
+    serverSays('GET', '/settings/mail/server', { server: kept })
+    render(inQueries(<MailServerSection mayWrite words={words} />))
+
+    const user = userEvent.setup()
+
+    await user.click(within(await theForm()).getByRole('button', { name: 'Mailserver entfernen' }))
+    expect(await screen.findByRole('alertdialog')).toBeTruthy()
+    await readsAgain({ ...kept, host: 'smtp.neu.example' })
+    await waitFor(() => {
+      expect(screen.queryByRole('alertdialog')).toBeNull()
+    })
+    expect(sent('DELETE', '/settings/mail/server')).toHaveLength(0)
+  })
+
   it('shows whoever may only read it the settings and nothing to press', async () => {
     serverSays('GET', '/settings/mail/server', { server: kept })
     render(inQueries(<MailServerSection mayWrite={false} words={words} />))

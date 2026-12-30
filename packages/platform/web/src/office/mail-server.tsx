@@ -1,7 +1,7 @@
 import { defaultSmtpPorts, smtpSecurities, type SmtpSecurity } from '@opengewerk/platform-domain'
 import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Check, RefreshCw } from 'lucide-react'
-import { type ComponentType, useState } from 'react'
+import type { ComponentType } from 'react'
 
 import { Button } from '../components/button.js'
 import { Confirm } from '../components/confirm.js'
@@ -19,6 +19,7 @@ import {
   type SavedMailServer,
   saveMailServer,
 } from '../session/mail.js'
+import { useAskedAbout } from '../session/asked-about.js'
 import { useFollowingDraft } from '../session/following-draft.js'
 import { readAnew } from '../session/read-anew.js'
 import { type SaidOf, useSaidOf, useStill } from '../session/said-of.js'
@@ -293,7 +294,7 @@ function MailServerForm({
     },
   })
 
-  const [asking, setAsking] = useState(false)
+  const [asking, setAsking] = useAskedAbout(keyOf(stored))
   const remove = useMutation({
     mutationKey: mailServerKey,
     mutationFn: removeMailServer,
