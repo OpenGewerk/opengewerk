@@ -159,6 +159,9 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   und für die Rückreise von dort nennt OpenGewerk keine Pauschale. Den Stundenlohn kennt OpenGewerk nicht, die Grenzen dafür prüft die
   Lohnabrechnung. Stellt der Betrieb das Essen, kürzt sie auch die Pauschale. Fachlich abgenommen ist das Regelpaket
   noch nicht. Die Migration 0202 bringt die Tabelle `nights_away` und läuft nach ihrer Rücknahme auch erneut.
+- Einfuhrumsatzsteuer an der Eingangsrechnung (#1473). Bisher ließ sie sich nirgends buchen und fehlte in Kennzahl 62
+  der Voranmeldung und in der EÜR. Ein Bescheid des Zolls braucht dafür keine Pflichtangaben einer Rechnung, Skonto gibt
+  es auf diese Steuer nicht. Die Rücknahme der Migration 0212 hält an, solange eine Rechnung sie enthält.
 - Einkäufe in der EU mit der Steuer, die der Betrieb selbst schuldet (#1325). Eine Eingangsrechnung kennt jetzt
   „EU-Einkauf“ zu 19 % und 7 % für Ware und „EU-Leistung“ für Software, Werbung und Ähnliches. OpenGewerk bucht die
   Steuer auf beiden Seiten, als Schuld und als Vorsteuer, und beim Kleinunternehmer als Teil des Aufwands. In der
@@ -224,8 +227,8 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   Kontenrahmen eingegangen sind, stehen nicht im Journal, zählen hier aber mit; den Teil der Rechnung, den sie bezahlt
   haben, trägt der erste Start nach dem Update nach, und bis dahin sagt es ein Hinweis. Material auf Lager und Anzahlungen
   an Lieferanten zählen mit ihrer Zahlung, und eine Zahlung ohne passende Zeile steht unter „Ohne Zeile“, statt zu
-  fehlen; Gewinnabführung und Verlustübernahme erscheinen auch in der BWA (#1472). Einfuhrumsatzsteuer lässt sich noch
-  nicht buchen (#1473). Die Zuordnung der Konten ist damit gegen Kontenrahmen und Anleitung geprüft (#1146).
+  fehlen; Gewinnabführung und Verlustübernahme erscheinen auch in der BWA (#1472). Die Zuordnung der
+  Konten ist damit gegen Kontenrahmen und Anleitung geprüft (#1146).
 - Umsatzsteuer-Voranmeldung aus dem Journal (#342). Bisher rechnete der Betrieb sie außerhalb von OpenGewerk, obwohl
   jede Steuer schon gebucht war. Unter „Umsatzsteuer“ stehen jetzt die Voranmeldungen eines Jahres mit dem Tag, bis zu
   dem sie abzugeben sind, und jede zeigt ihre Beträge so, wie der Vordruck des Finanzamts sie ordnet: Zeile, Kennzahl,
@@ -282,7 +285,8 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   Pflichtangaben, Summen und Steuern nach EN 16931 und bei einer XRechnung die deutschen Regeln, bei CII dazu das Schema.
   Jeder Befund steht mit der Nummer der Regel und einem deutschen Satz da, den das Büro dem Rechnungssteller schicken
   kann; nur was das Schema meldet, steht auf Englisch dabei. Aufbewahrt wird die Rechnung trotzdem. Damit OpenGewerk
-  nichts beanstandet, was erlaubt ist, hält ein Test diese Regeln gegen 292 amtliche Prüffälle der EN 16931 (#1339). Die
+  nichts beanstandet, was erlaubt ist, hält ein Test diese Regeln gegen 292 amtliche Prüffälle der EN 16931 (#1339). Fehlt bei CII die
+  Währung an der Umsatzsteuer, sagt OpenGewerk das jetzt auch. Die
   Datei kommt von außen: Auch ihre Anhänge gehen durch den Virenscanner, und ein PDF wird nur so weit ausgepackt, wie
   eine Rechnung groß sein kann. Dieselbe Datei wird beim zweiten Mal erkannt, und kommt dieselbe Nummer
   vom selben Rechnungssteller in einer anderen Datei, weist die Ansicht darauf hin. Sehen und aufnehmen dürfen das

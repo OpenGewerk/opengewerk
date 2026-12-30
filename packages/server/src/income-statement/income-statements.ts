@@ -117,6 +117,7 @@ async function paidIn(
     before_cents: string
     credit_note: boolean
     deducts: boolean
+    deducts_import: boolean
     positions: IncomingPosition[]
   }>(sql`
     select paid.paid_on::text, paid.in_year, paid.amount_cents, paid.before_cents, i.credit_note,
@@ -126,6 +127,12 @@ async function paidIn(
                 and l.side = (case when i.credit_note then 'credit' else 'debit' end)
                 and l.account in (${accountFor(chart, 'input_vat_standard', until).number}, ${accountFor(chart, 'input_vat_reduced', until).number})
            ) as deducts,
+           exists (
+             select 1 from journal_lines l
+              where l.tenant_id = i.tenant_id and l.entry_id = i.journal_entry_id
+                and l.side = (case when i.credit_note then 'credit' else 'debit' end)
+                and l.account = ${accountFor(chart, 'input_vat_import', until).number}
+           ) as deducts_import,
            (select jsonb_agg(jsonb_build_object('account', q.account, 'tax', q.tax, 'netCents', q.net_cents,
                                                 'taxCents', q.tax_cents, 'jobId', null) order by q.position)
               from incoming_invoice_positions q
@@ -144,7 +151,12 @@ async function paidIn(
   return rows.flatMap((row) =>
     paidMovements(
       chart,
-      { positions: row.positions, creditNote: row.credit_note, deducts: row.deducts },
+      {
+        positions: row.positions,
+        creditNote: row.credit_note,
+        deducts: row.deducts,
+        deductsImport: row.deducts_import,
+      },
       {
         beforeCents: Number(row.before_cents),
         amountCents: Number(row.amount_cents),

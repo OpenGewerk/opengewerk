@@ -364,6 +364,8 @@ export const accountPurposes = [
   /** The tax on goods from another country of the EU, deducted from what the business owes (#1325). */
   'input_vat_acquisition_reduced',
   'input_vat_acquisition_standard',
+  /** The tax the customs office asks for goods from outside the EU (#1473). */
+  'input_vat_import',
   'output_vat_reduced',
   'output_vat_standard',
   /** The tax the business owes for a supply it got under section 13b (#338). */
@@ -411,6 +413,7 @@ export const accountPurposeLabels: Readonly<Record<AccountPurpose, string>> = {
   input_vat_reverse_charge: 'Vorsteuer nach § 13b UStG',
   input_vat_acquisition_reduced: 'Vorsteuer aus Einkauf in der EU 7 %',
   input_vat_acquisition_standard: 'Vorsteuer aus Einkauf in der EU 19 %',
+  input_vat_import: 'Einfuhrumsatzsteuer',
   output_vat_reduced: 'Umsatzsteuer 7 %',
   output_vat_standard: 'Umsatzsteuer 19 %',
   output_vat_reverse_charge: 'Umsatzsteuer nach § 13b UStG',

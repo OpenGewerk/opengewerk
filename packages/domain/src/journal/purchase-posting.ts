@@ -87,6 +87,7 @@ const inputVatOf: Readonly<Record<IncomingTax, AccountPurpose | null>> = {
   eu_reduced: 'input_vat_acquisition_reduced',
   eu_zero: null,
   eu_service: 'input_vat_reverse_charge',
+  import: 'input_vat_import',
   none: null,
 }
 
@@ -143,7 +144,7 @@ function textOf(label: string, number: string): string {
  * has nothing to set against it. `withheld` does the same to the tax the
  * invoice shows alone: that one is deducted only with an invoice that shows
  * what it has to (section 15 (1) sentence 1 no. 1 UStG), the one it owes
- * itself without any (nos. 3 and 4).
+ * itself and the one on imports without any (nos. 2 to 4).
  *
  * `asked` is whether what the supplier asks for is booked, and `owed` which of
  * the taxes the business owes itself go with it: without either, all of it.
@@ -171,8 +172,9 @@ function bookParts(
     const owed = own !== null && withOwed.includes(own) ? ownTaxCents(position, options.rates) : 0
     const tax = own !== null ? owed : withAsked ? position.taxCents : 0
     const vat = inputVatOf[position.tax]
+    const needsInvoice = own === null && position.tax !== 'import'
     const deducted =
-      options.deducts && (own !== null || !options.withheld) && vat !== null ? tax : 0
+      options.deducts && (!needsInvoice || !options.withheld) && vat !== null ? tax : 0
 
     balance.add(position.account, sign * (asked + owed - deducted))
 

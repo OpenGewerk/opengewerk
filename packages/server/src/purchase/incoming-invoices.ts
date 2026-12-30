@@ -1312,7 +1312,7 @@ export async function incomingInvoice(tx: TenantTransaction, id: string, today: 
     // Nothing is withheld from a business that deducts no tax, nor where none is shown.
     taxWithheld:
       taxWithheld(invoice, positions) &&
-      invoice.taxCents > 0 &&
+      positions.some(({ tax, taxCents }) => tax !== 'import' && taxCents > 0) &&
       (await taxationOf(tx, row.invoice)).deducts,
   }
 }

@@ -107,6 +107,8 @@ export interface InvoiceTotals {
   readonly taxCents: number | null
   /** How often the file says the tax in the currency of the invoice, where it is more than once. */
   readonly taxGiven?: number
+  /** That the file names no currency at the tax, which CII asks for (BT-110). */
+  readonly taxWithoutCurrency?: true
   readonly grossCents: number | null
   readonly prepaidCents: number | null
   readonly roundingCents: number | null

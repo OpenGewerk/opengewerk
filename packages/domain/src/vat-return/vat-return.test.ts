@@ -13,6 +13,7 @@ const nothing: VatPeriodAmounts = {
   service: { netCents: 0, taxCents: 0 },
   acquired: { standard: 0, reduced: 0, zero: 0 },
   acquiredInputTaxCents: 0,
+  importInputTaxCents: 0,
   unplaced: {},
 }
 const form = vatFormOf(2026)
@@ -100,6 +101,11 @@ describe('the VAT return of a period', () => {
         acquiredInputTaxCents: 20_410,
       }).payableCents,
     ).toBe(19_000 + 1_400 - 20_410)
+  })
+
+  it('puts the tax on imports into field 62, which lessens what is to be paid (#1473)', () => {
+    expect(fields({ importInputTaxCents: 12_345 })).toEqual({ 62: 12_345 })
+    expect(returned({ importInputTaxCents: 12_345 }).payableCents).toBe(-12_345)
   })
 
   it('works the tax out of whole euros, and takes the input tax off to the cent', () => {

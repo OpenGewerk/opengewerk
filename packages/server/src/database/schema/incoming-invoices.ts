@@ -145,7 +145,7 @@ export const incomingInvoices = pgTable(
     ),
     check(
       'incoming_invoices_amounts',
-      sql`${table.netCents} > 0 and ${table.taxCents} >= 0 and ${table.grossCents} = ${table.netCents} + ${table.taxCents}`,
+      sql`${table.netCents} >= 0 and ${table.taxCents} >= 0 and ${table.grossCents} > 0 and ${table.grossCents} = ${table.netCents} + ${table.taxCents}`,
     ),
     check('incoming_invoices_came_after', sql`${table.receivedOn} >= ${table.issuedOn}`),
     check(
@@ -203,7 +203,7 @@ export const incomingInvoicePositions = pgTable(
     check('incoming_invoice_positions_account_shaped', sql`${table.account} ~ '^[0-9]{4}$'`),
     check(
       'incoming_invoice_positions_amounts',
-      sql`${table.netCents} > 0 and ${table.taxCents} >= 0 and (${table.tax} in ('standard', 'reduced') or ${table.taxCents} = 0)`,
+      sql`(${table.tax} = 'import' and ${table.netCents} = 0 and ${table.taxCents} > 0) or (${table.tax} <> 'import' and ${table.netCents} > 0 and ${table.taxCents} >= 0 and (${table.tax} in ('standard', 'reduced') or ${table.taxCents} = 0))`,
     ),
   ],
 )

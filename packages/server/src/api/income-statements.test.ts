@@ -221,6 +221,41 @@ describe('the statement of a year', () => {
     expect(await statement(of, 2026)).toEqual({ profit: 0 })
   })
 
+  it('counts the tax on imports with its payment, deducted without the particulars of an invoice (#1473)', async () => {
+    const of = await business('Elektro Einfuhr GmbH')
+    const supplier = await call('post', '/suppliers', of.owner, 201, {
+      country: 'DE',
+      name: 'Spedition',
+    })
+    const entered = await call('post', '/incoming-invoices', of.owner, 201, {
+      supplierId: supplier['id'],
+      number: 'Z-1',
+      creditNote: false,
+      issuedOn: '2026-10-01',
+      suppliedOn: null,
+      receivedOn: '2026-10-01',
+      dueOn: null,
+      discounts: [],
+      particulars: [],
+      positions: [
+        { account: '3100', tax: 'import', netCents: 0, taxCents: 20_000, jobId: null },
+        { account: '3400', tax: 'standard', netCents: 1_000, taxCents: 190, jobId: null },
+      ],
+    })
+    const path = `/incoming-invoices/${String(entered['id'])}`
+
+    expect(await call('get', path, of.owner, 200)).toMatchObject({ taxWithheld: true })
+    await call('post', `${path}/approval`, of.owner, 200, { version: 1 })
+    expect(await statement(of, 2026)).toEqual({ profit: 0 })
+    await call('post', `${path}/payments`, of.owner, 201, {
+      version: 2,
+      paidOn: '2026-10-20',
+      amountCents: 21_190,
+    })
+    // The tax of the carrier waits for his full invoice, the one on imports does not.
+    expect(await statement(of, 2026)).toEqual({ 100: 1_190, 185: 20_000, profit: -21_190 })
+  })
+
   it('counts a supplier by what was paid, and bookings by hand by their accounts', async () => {
     const of = await business('Elektro Abfluss GmbH')
     const supplier = String(
@@ -466,7 +501,9 @@ describe('the statement of a year', () => {
       })
 
       for (const [from, claimed] of [
-        ['2026-01-01', 1],
+        // Only the day of the money lies in it, not that of the reminder nor the end of the year.
+        ['2026-01-01', 0],
+        ['2026-04-01', 1],
         ['2026-06-01', 0],
       ] as const) {
         await admin.query(

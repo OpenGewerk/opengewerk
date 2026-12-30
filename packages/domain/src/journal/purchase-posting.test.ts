@@ -207,6 +207,43 @@ describe('the booking of an incoming invoice', () => {
     ).toBe('Erwerbsteuer zu R-4711')
   })
 
+  it('books the tax on imports to deduct, also beside an invoice whose own tax is not (#1473)', () => {
+    const positions = [
+      part('none', 4_000, 0, '3850'),
+      part('import', 0, 20_000),
+      part('standard', 1_000, 190),
+    ]
+    const of = (options: { deducts?: boolean; withheld?: boolean; creditNote?: boolean }) =>
+      purchasePosting('skr03', { ...booked, ...usual, positions, ...options }).lines
+
+    expect(of({})).toEqual([
+      debit('3850', 4_000),
+      credit('1600', 25_190),
+      debit('1588', 20_000),
+      debit('3400', 1_000),
+      debit('1576', 190),
+    ])
+    expect(of({ withheld: true })).toEqual([
+      debit('3850', 4_000),
+      credit('1600', 25_190),
+      debit('1588', 20_000),
+      debit('3400', 1_190),
+    ])
+    // Given back by the customs office.
+    expect(of({ creditNote: true })).toContainEqual(credit('1588', 20_000))
+    // To a small business it is part of what the goods cost.
+    expect(of({ deducts: false })).toEqual([
+      debit('3850', 4_000),
+      credit('1600', 25_190),
+      debit('3100', 20_000),
+      debit('3400', 1_190),
+    ])
+    expect(
+      purchasePosting('skr04', { ...booked, ...usual, positions: [part('import', 0, 500, '5900')] })
+        .lines,
+    ).toEqual([debit('1433', 500), credit('3300', 500)])
+  })
+
   it('books the taxes of goods and of a service on one invoice each by itself (#1349)', () => {
     const positions = [
       part('eu_standard', 10_000, 0, '3425'),

@@ -137,6 +137,14 @@ export function readCii(root: XmlElement): ReceivedInvoice {
       ...(currency !== null && ownTotals.length > 1 && !isNothing
         ? { taxGiven: ownTotals.length }
         : {}),
+      // The one amount is taken as the tax of the invoice. The standard finds
+      // none without its currency, and asks for one where there is tax.
+      ...(currency !== null &&
+      ownTotals.length === 1 &&
+      taxTotal.attribute('currencyID') === null &&
+      !isNothing
+        ? { taxWithoutCurrency: true as const }
+        : {}),
       grossCents: values.amount('BT-112', sums.at('GrandTotalAmount')),
       prepaidCents: values.amount('BT-113', sums.at('TotalPrepaidAmount')),
       roundingCents: values.amount('BT-114', sums.at('RoundingAmount')),

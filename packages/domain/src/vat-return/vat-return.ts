@@ -97,6 +97,8 @@ export interface VatPeriodAmounts {
   readonly inputTaxCents: number
   readonly recipientInputTaxCents: number
   readonly acquiredInputTaxCents: number
+  /** The tax on goods from outside the EU (section 15 (1) no. 2 UStG, #1473). */
+  readonly importInputTaxCents: number
   /** The special prepayment set off in the last period of the year (section 48 (4) UStDV). */
   readonly specialPrepaymentCents: number
   /** Amounts on accounts the return has no place for yet, by group. */
@@ -159,6 +161,7 @@ export function vatReturnOf(form: VatForm, amounts: VatPeriodAmounts): VatReturn
   bases.set('90', amounts.acquired.zero)
   taxes.set('66', amounts.inputTaxCents)
   taxes.set('61', amounts.acquiredInputTaxCents)
+  taxes.set('62', amounts.importInputTaxCents)
   taxes.set('67', amounts.recipientInputTaxCents)
   taxes.set('39', amounts.specialPrepaymentCents)
 

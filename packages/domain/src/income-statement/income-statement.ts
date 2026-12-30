@@ -181,7 +181,8 @@ function onAccount(
  * it pays, on the account it was booked on, and the input tax in it. The parts
  * of several payments add up to the invoice, rounded once. Work under section
  * 13b has no tax in its invoice, so none here; without a deduction the tax
- * belongs to the cost (guide to the form, line 58).
+ * belongs to the cost (guide to the form, line 58). The tax on imports is
+ * deducted without an invoice, so it is asked by itself.
  */
 export function paidMovements(
   chart: Chart,
@@ -189,6 +190,7 @@ export function paidMovements(
     readonly positions: readonly IncomingPosition[]
     readonly creditNote: boolean
     readonly deducts: boolean
+    readonly deductsImport: boolean
   },
   payment: { readonly beforeCents: number; readonly amountCents: number; readonly paidOn: IsoDate },
 ): readonly IncomeMovement[] {
@@ -200,14 +202,15 @@ export function paidMovements(
     const netCents = part.netCents - (before[index]?.netCents ?? 0)
     const taxCents = part.taxCents - (before[index]?.taxCents ?? 0)
 
-    const cents = sign * (invoice.deducts ? netCents : netCents + taxCents)
+    const deducts = part.tax === 'import' ? invoice.deductsImport : invoice.deducts
+    const cents = sign * (deducts ? netCents : netCents + taxCents)
     const placed = onAccount(chart, part.account, payment.paidOn, cents)
     // Paid, and neither a cost of now nor a thing to write off: said, not dropped.
     const unsaid = placed.length === 0 && cents !== 0 && part.account > lastFixedAsset[chart]
 
     return [
       ...(unsaid ? [{ place: null, account: part.account, cents }] : placed),
-      ...(invoice.deducts && taxCents !== 0
+      ...(deducts && taxCents !== 0
         ? [{ place: 'input_tax' as const, account: null, cents: sign * taxCents }]
         : []),
     ]

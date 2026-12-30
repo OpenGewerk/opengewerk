@@ -104,6 +104,7 @@ describe('what went to a supplier', () => {
     positions: [part('3400', 100_000, 19_000), part('4930', 10_000, 1_900)],
     creditNote: false,
     deducts: true,
+    deductsImport: true,
   }
 
   it('counts by the part of the invoice it paid, so that two payments make it whole', () => {
@@ -149,6 +150,28 @@ describe('what went to a supplier', () => {
         { beforeCents: 0, amountCents: 50_000, paidOn: day },
       ),
     ).toEqual([{ place: 'external_services', account: '3120', cents: 50_000 }])
+  })
+
+  it('counts the tax on imports as input tax by itself, and as cost without a deduction (#1473)', () => {
+    const customs = {
+      ...invoice,
+      positions: [
+        part('3400', 1_000, 190),
+        { ...part('3100', 0, 20_000), tax: 'import' },
+      ] as readonly IncomingPosition[],
+    }
+    const all = { beforeCents: 0, amountCents: 21_190, paidOn: day }
+    const tax = { place: 'input_tax', account: null, cents: 20_000 }
+
+    expect(paidMovements('skr03', { ...customs, deducts: false }, all)).toEqual([
+      { place: 'goods', account: '3400', cents: 1_190 },
+      tax,
+    ])
+    expect(paidMovements('skr03', { ...customs, deductsImport: false }, all)).toEqual([
+      { place: 'goods', account: '3400', cents: 1_000 },
+      { place: 'input_tax', account: null, cents: 190 },
+      { place: 'external_services', account: '3100', cents: 20_000 },
+    ])
   })
 
   it('comes back with a credit note, and is no cost where it bought an asset', () => {

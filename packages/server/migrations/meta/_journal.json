@@ -1485,6 +1485,13 @@
       "when": 1798568442313,
       "tag": "0211_letter_paper",
       "breakpoints": true
+    },
+    {
+      "idx": 212,
+      "version": "7",
+      "when": 1798600514201,
+      "tag": "0212_import_vat",
+      "breakpoints": true
     }
   ]
 }
