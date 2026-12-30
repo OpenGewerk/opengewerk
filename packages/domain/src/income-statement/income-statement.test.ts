@@ -171,6 +171,71 @@ describe('what went to a supplier', () => {
       ),
     ).toEqual([{ place: 'input_tax', account: null, cents: 95_000 }])
   })
+
+  it('counts material for the store and what was paid ahead with the payment', () => {
+    const all = { beforeCents: 0, amountCents: 119_000, paidOn: day }
+
+    for (const [chart, account] of [
+      ['skr03', '3970'],
+      ['skr03', '3980'],
+      ['skr03', '1518'],
+      ['skr04', '1000'],
+      ['skr04', '1140'],
+      ['skr04', '1186'],
+    ] as const) {
+      expect(
+        paidMovements(chart, { ...invoice, positions: [part(account, 100_000, 19_000)] }, all),
+        `${chart} ${account}`,
+      ).toEqual([
+        { place: 'goods', account, cents: 100_000 },
+        { place: 'input_tax', account: null, cents: 19_000 },
+      ])
+    }
+
+    // The invoice that follows takes the advance off again, and only the rest counts.
+    expect(
+      incomeStatementOf(
+        form,
+        paidMovements(
+          'skr03',
+          { ...invoice, positions: [part('3400', 100_000, 19_000), part('1518', -40_000, -7_600)] },
+          { beforeCents: 0, amountCents: 71_400, paidOn: day },
+        ),
+      ).lines.map((each) => [each.line, each.cents]),
+    ).toEqual([
+      [29, 60_000],
+      [58, 11_400],
+    ])
+  })
+
+  it('says what was paid for and has no line, and is silent on what is written off', () => {
+    const paid = (chart: 'skr03' | 'skr04', account: string) =>
+      paidMovements(
+        chart,
+        { ...invoice, positions: [part(account, 100_000, 0)] },
+        { beforeCents: 0, amountCents: 100_000, paidOn: day },
+      )
+
+    for (const [chart, account] of [
+      ['skr03', '0980'],
+      ['skr03', '1519'],
+      ['skr04', '1900'],
+      ['skr04', '1040'],
+    ] as const) {
+      expect(paid(chart, account), `${chart} ${account}`).toEqual([
+        { place: null, account, cents: 100_000 },
+      ])
+    }
+
+    for (const [chart, account] of [
+      ['skr03', '0210'],
+      ['skr03', '0599'],
+      ['skr04', '0440'],
+      ['skr04', '0999'],
+    ] as const) {
+      expect(paid(chart, account), `${chart} ${account}`).toEqual([])
+    }
+  })
 })
 
 describe('the statement', () => {
@@ -216,6 +281,76 @@ describe('the statement', () => {
       contributionsCents: 4_000,
       outside: [],
     })
+  })
+
+  it('comes to the same with an inventory at the end of the year, and names what waits', () => {
+    for (const [chart, stock, change] of [
+      ['skr03', '3970', '3960'],
+      ['skr03', '3980', '3950'],
+      ['skr04', '1000', '5885'],
+      ['skr04', '1140', '5880'],
+    ] as const) {
+      const { profitCents, outside } = incomeStatementOf(
+        form,
+        bookedMovements(chart, [line(stock, 'debit', 8_000), line(change, 'credit', 8_000)], day),
+      )
+
+      expect([profitCents, outside], `${chart} ${stock}`).toEqual([0, []])
+    }
+
+    for (const [chart, account, bank] of [
+      ['skr03', '0980', '1200'],
+      ['skr04', '1900', '1800'],
+    ] as const) {
+      const booked = [line(account, 'debit', 12_000), line(bank, 'credit', 12_000)]
+
+      expect(
+        incomeStatementOf(form, bookedMovements(chart, booked, day)).outside,
+        `${chart} ${account}`,
+      ).toEqual([{ account, cents: 12_000 }])
+    }
+  })
+
+  it('counts tax given back in its own line, whatever account it waited on', () => {
+    for (const [chart, account, bank] of [
+      ['skr03', '1545', '1200'],
+      ['skr04', '1420', '1800'],
+    ] as const) {
+      expect(
+        incomeStatementOf(
+          form,
+          bookedMovements(chart, [line(bank, 'debit', 9_000), line(account, 'credit', 9_000)], day),
+        ).lines.map((each) => [each.line, each.cents]),
+        `${chart} ${account}`,
+      ).toEqual([[18, 9_000]])
+    }
+  })
+
+  it('has the reserves of the tax law in the lines the form keeps for them', () => {
+    const booked = [line('2342', 'debit', 5_000), line('2727', 'credit', 3_000)]
+
+    expect(
+      incomeStatementOf(form, bookedMovements('skr03', booked, day)).lines.map((each) => [
+        each.line,
+        each.field,
+        each.cents,
+      ]),
+    ).toEqual([
+      [22, '124', 3_000],
+      [60, '190', 5_000],
+    ])
+  })
+
+  it('holds the interest of a small business in its one line, and of others among the tax free', () => {
+    const booked = [line('1200', 'debit', 600), line('2650', 'credit', 600)]
+    const linesOf = (small: boolean) =>
+      incomeStatementOf(form, bookedMovements('skr03', booked, day, small)).lines.map((each) => [
+        each.line,
+        each.cents,
+      ])
+
+    expect(linesOf(true)).toEqual([[12, 600]])
+    expect(linesOf(false)).toEqual([[16, 600]])
   })
 
   it('counts every private account, what was put in apart from what was taken out', () => {
@@ -299,7 +434,10 @@ describe('a booking by hand', () => {
     journalEntryProblem(
       'skr03',
       { kind: 'manual', bookedOn: on, documentDate: on, text: 'Abschreibung', lines },
-      new Set(['4830', '0210', '4120', '4930', '8200', '1774', '1785', '1789', '2660']),
+      new Set([
+        ...['4830', '0210', '4120', '4930', '8200', '1774', '1785', '1789', '2660'],
+        ...['1545', '1572', '1577', '1584', '1588'],
+      ]),
     )
 
   it('takes what has no document, and stays off what is kept elsewhere or carries tax', () => {
@@ -307,6 +445,7 @@ describe('a booking by hand', () => {
     expect(problem(line('1780', 'debit', 100), line('1200', 'credit', 100))).toBeNull()
     expect(problem(line('1789', 'debit', 100), line('1200', 'credit', 100))).toBeNull()
     expect(problem(line('1200', 'debit', 100), line('2650', 'credit', 100))).toBeNull()
+    expect(problem(line('1200', 'debit', 100), line('1545', 'credit', 100))).toBeNull()
     // An own account has no answer before the edition of its chart, and says so.
     expect(
       problemOn('2025-12-31' as IsoDate, line('4120', 'debit', 100), line('1200', 'credit', 100)),
@@ -325,6 +464,11 @@ describe('a booking by hand', () => {
       ['8200', 'Umsatzsteuer'],
       ['1774', 'Umsatzsteuer'],
       ['1785', 'Umsatzsteuer'],
+      // Input tax that has no line in the statement stays off as well.
+      ['1572', 'Umsatzsteuer'],
+      ['1577', 'Umsatzsteuer'],
+      ['1584', 'Umsatzsteuer'],
+      ['1588', 'Umsatzsteuer'],
     ] as const) {
       expect(problem(line(account, 'debit', 100), line('1200', 'credit', 100)), account).toContain(
         word,

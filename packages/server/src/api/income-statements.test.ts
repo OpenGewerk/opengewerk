@@ -345,6 +345,66 @@ describe('the statement of a year', () => {
     expect(await statement(of, 2026)).toEqual(all)
   })
 
+  it('counts material for the store once it is paid, and the interest of a small business in its line (#1472)', async () => {
+    const of = await business('Elektro Lager GmbH')
+
+    await admin.query(
+      `insert into own_accounts (tenant_id, chart, number, name)
+         values ($1, 'skr03', '3970', 'Material auf Lager'), ($1, 'skr03', '3960', 'Bestandsveränderung'),
+                ($1, 'skr03', '0980', 'Rechnungsabgrenzung')`,
+      [of.id],
+    )
+
+    const { id: supplier } = await call('post', '/suppliers', of.owner, 201, { name: 'Großhandel' })
+    const { id } = await call('post', '/incoming-invoices', of.owner, 201, {
+      supplierId: String(supplier),
+      number: 'L-1',
+      creditNote: false,
+      issuedOn: '2026-10-01',
+      suppliedOn: '2026-10-01',
+      receivedOn: '2026-10-01',
+      dueOn: null,
+      discounts: [],
+      particulars: [...invoiceParticulars],
+      positions: [
+        { account: '3970', tax: 'standard', netCents: 100_000, taxCents: 19_000, jobId: null },
+      ],
+    })
+
+    await call('post', `/incoming-invoices/${String(id)}/approval`, of.owner, 200, { version: 1 })
+    expect(await statement(of, 2026)).toEqual({ profit: 0 })
+    await call('post', `/incoming-invoices/${String(id)}/payments`, of.owner, 201, {
+      version: 2,
+      paidOn: '2026-10-20',
+      amountCents: 119_000,
+    })
+
+    const paid = { 100: 100_000, 185: 19_000, profit: -119_000 }
+
+    expect(await statement(of, 2026)).toEqual(paid)
+    // Half of it is still there at the end of the year: nobody paid less for it.
+    await byHand(of, '2026-12-31', '3960', '3970', 50_000)
+    expect(await statement(of, 2026)).toEqual({ ...paid, 100: 100_000 })
+
+    await byHand(of, '2026-12-01', '0980', '1200', 12_000)
+    expect(
+      (
+        (await call('get', '/income-statements/2026', of.owner, 200)) as {
+          statement: { outside: unknown }
+        }
+      ).statement.outside,
+    ).toEqual([{ account: '0980', name: 'Rechnungsabgrenzung', cents: 12_000 }])
+
+    await byHand(of, '2026-12-01', '1200', '2650', 700)
+    expect(await statement(of, 2026)).toEqual({ ...paid, 103: 700, profit: paid.profit + 700 })
+    await admin.query(
+      `insert into tenant_parameters (tenant_id, key, valid_from, unit, value)
+       values ($1, 'small_business.claimed', '2026-01-01', 'flag', 1)`,
+      [of.id],
+    )
+    expect(await statement(of, 2026)).toEqual({ ...paid, 111: 700, profit: paid.profit + 700 })
+  })
+
   it('keeps what a correction gives back as income until the money goes', async () => {
     const of = await business('Elektro Guthaben GmbH')
     const invoice = async (cents: number, corrects?: string) => {

@@ -112,7 +112,30 @@ export function receivedMovements(
   ]
 }
 
-/** Where an amount on an account belongs, its usual side counted up. */
+/**
+ * What was paid for a later time. The money counts when it moves (section 11
+ * (2) EStG), but which line it belongs to stands on no account, so it is shown
+ * as having none.
+ */
+const deferred: Readonly<Record<Chart, readonly (readonly [string, string])[]>> = {
+  skr03: [
+    ['0980', '0986'],
+    ['0989', '0989'],
+  ],
+  skr04: [['1900', '1949']],
+}
+
+/** The last account of what the business goes on using: its price comes in with the depreciation. */
+const lastFixedAsset: Readonly<Record<Chart, string>> = { skr03: '0599', skr04: '0999' }
+
+const isWithin = (ranges: readonly (readonly [string, string])[], account: string) =>
+  ranges.some(([from, to]) => from <= account && account <= to)
+
+/**
+ * Where an amount on an account belongs, its usual side counted up. Stock and
+ * what was paid ahead on it stand with the goods, as do the changes of the
+ * stock: buying counts, and an inventory adds up to nothing.
+ */
 function onAccount(
   chart: Chart,
   account: string,
@@ -141,7 +164,9 @@ function onAccount(
     return [{ place: euer, account, cents: income ? -debitCents : debitCents }]
   }
 
-  return up[kind] === undefined ? [] : [{ place: null, account, cents: debitCents }]
+  return up[kind] === undefined && !isWithin(deferred[chart], account)
+    ? []
+    : [{ place: null, account, cents: debitCents }]
 }
 
 /**
@@ -168,13 +193,13 @@ export function paidMovements(
     const netCents = part.netCents - (before[index]?.netCents ?? 0)
     const taxCents = part.taxCents - (before[index]?.taxCents ?? 0)
 
+    const cents = sign * (invoice.deducts ? netCents : netCents + taxCents)
+    const placed = onAccount(chart, part.account, payment.paidOn, cents)
+    // Paid, and neither a cost of now nor a thing to write off: said, not dropped.
+    const unsaid = placed.length === 0 && cents !== 0 && part.account > lastFixedAsset[chart]
+
     return [
-      ...onAccount(
-        chart,
-        part.account,
-        payment.paidOn,
-        sign * (invoice.deducts ? netCents : netCents + taxCents),
-      ),
+      ...(unsaid ? [{ place: null, account: part.account, cents }] : placed),
       ...(invoice.deducts && taxCents !== 0
         ? [{ place: 'input_tax' as const, account: null, cents: sign * taxCents }]
         : []),
@@ -191,21 +216,27 @@ const contributions: Readonly<Record<Chart, readonly (readonly [string, string])
 /**
  * What a booking without an invoice brings, off its accounts: a line of the
  * cash book or one entered by hand. The money itself has no place, what it was
- * for has.
+ * for has. A small business has one line for all it takes in, interest and
+ * damages among it (guide to the form, lines 13 and 18).
  */
 export function bookedMovements(
   chart: Chart,
   lines: readonly Pick<JournalLine, 'account' | 'side' | 'amountCents'>[],
   day: IsoDate,
+  smallBusiness = false,
 ): readonly IncomeMovement[] {
   return lines.flatMap(({ account, side, amountCents }): IncomeMovement[] => {
     const debitCents = side === 'debit' ? amountCents : -amountCents
 
     if (rangeOf(chart, account).kind !== 'private') {
-      return onAccount(chart, account, day, debitCents)
+      return onAccount(chart, account, day, debitCents).map((each) =>
+        smallBusiness && each.place === 'tax_free_revenue'
+          ? { ...each, place: 'small_business_revenue' }
+          : each,
+      )
     }
 
-    return contributions[chart].some(([from, to]) => from <= account && account <= to)
+    return isWithin(contributions[chart], account)
       ? [{ place: 'contributions', account, cents: -debitCents }]
       : [{ place: 'withdrawals', account, cents: debitCents }]
   })

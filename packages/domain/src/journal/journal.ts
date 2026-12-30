@@ -346,7 +346,7 @@ function manualProblem(chart: Chart, line: JournalLine, day: IsoDate): string | 
     taxed =
       line.taxKey !== null ||
       automaticOf(chart, line.account, day) !== null ||
-      euer === 'input_tax' ||
+      isInputVatAccount(chart, line.account) ||
       // Revenue a tax key belongs to, such as 8200: booked by hand it would miss the VAT return.
       euer === 'taxable_revenue' ||
       (euer !== 'vat_paid' && isVatAccount(chart, line.account)) ||
@@ -369,6 +369,28 @@ function manualProblem(chart: Chart, line: JournalLine, day: IsoDate): string | 
 const vatAccounts: Readonly<Record<Chart, readonly [string, string]>> = {
   skr03: ['1760', '1799'],
   skr04: ['3800', '3899'],
+}
+
+/**
+ * The accounts of the input tax. Not read off the statement of profit: there
+ * the tax of an acquisition and of section 13b has no line, for no invoice holds
+ * it, and by hand it is booked as little as the rest.
+ */
+const inputVatAccounts: Readonly<Record<Chart, readonly (readonly [string, string])[]>> = {
+  skr03: [
+    ['1556', '1579'],
+    ['1584', '1584'],
+    ['1588', '1588'],
+  ],
+  skr04: [
+    ['1396', '1419'],
+    ['1432', '1433'],
+    ['1436', '1436'],
+  ],
+}
+
+function isInputVatAccount(chart: Chart, account: string): boolean {
+  return inputVatAccounts[chart].some(([from, to]) => from <= account && account <= to)
 }
 
 function isVatAccount(chart: Chart, account: string): boolean {

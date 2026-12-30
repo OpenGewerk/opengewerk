@@ -222,7 +222,9 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   buchen. Was eine Rechnungskorrektur dem Kunden gutschreibt, bleibt Einnahme, bis es zurückgezahlt ist, und Storniertes
   zählt in keinem Jahr. Wie die Voranmeldung trägt die EÜR „Vorschau, nicht abgabefertig“. Zahlungen, die vor dem
   Kontenrahmen eingegangen sind, stehen nicht im Journal, zählen hier aber mit; den Teil der Rechnung, den sie bezahlt
-  haben, trägt der erste Start nach dem Update nach, und bis dahin sagt es ein Hinweis.
+  haben, trägt der erste Start nach dem Update nach, und bis dahin sagt es ein Hinweis. Material auf Lager und Anzahlungen
+  an Lieferanten zählen mit ihrer Zahlung, und eine Zahlung ohne passende Zeile steht unter „Ohne Zeile“, statt zu
+  fehlen (#1472). Einfuhrumsatzsteuer lässt sich noch nicht buchen (#1473).
 - Umsatzsteuer-Voranmeldung aus dem Journal (#342). Bisher rechnete der Betrieb sie außerhalb von OpenGewerk, obwohl
   jede Steuer schon gebucht war. Unter „Umsatzsteuer“ stehen jetzt die Voranmeldungen eines Jahres mit dem Tag, bis zu
   dem sie abzugeben sind, und jede zeigt ihre Beträge so, wie der Vordruck des Finanzamts sie ordnet: Zeile, Kennzahl,

@@ -190,9 +190,12 @@ async function bookedIn(
   // A payment of January belongs to the year before where a return of that year was due in it.
   const before = await dueInJanuary(tx, year - 1)
   const own = await dueInJanuary(tx, year)
+  const small =
+    (await parameterAt(tx, 'small_business.claimed', `${String(year)}-12-31` as IsoDate))?.value ===
+    1
 
   return rows.flatMap(({ day, lines }) =>
-    bookedMovements(chart, lines, day).filter(
+    bookedMovements(chart, lines, day, small).filter(
       ({ place }) =>
         incomeYearOf(place, day, Number(day.slice(0, 4)) === year ? before : own) === year,
     ),

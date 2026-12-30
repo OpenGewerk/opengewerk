@@ -4,7 +4,7 @@
   "source": "BMF, Schreiben vom 01.09.2026, IV C 6 - S 2142/00024/010/001, Anlage EÜR 2026 mit Anleitung",
   "url": "https://www.bundesfinanzministerium.de/Content/DE/Downloads/BMF_Schreiben/Steuerarten/Einkommensteuer/2026-09-01-anlage-EUER-2026.html",
   "readOn": "2026-12-19",
-  "note": "Die Zeilen und Kennzahlen des Vordrucks, für die OpenGewerk Konten kennt, abgelesen am Vordruck 2026AnlEÜR801 bis 804. Die Bezeichnungen sind gekürzt. Es fehlen die Zeilen für Landwirte, bestimmte Berufsgruppen, Rücklagen und die Ermittlung des steuerpflichtigen Gewinns ab Zeile 79.",
+  "note": "Die Zeilen und Kennzahlen des Vordrucks, für die OpenGewerk Konten kennt, abgelesen am Vordruck 2026AnlEÜR801 bis 804. Die Bezeichnungen sind gekürzt. Es fehlen die Zeilen für Landwirte, bestimmte Berufsgruppen, die Zeile 13 der Kleinunternehmer, die einzelnen Rücklagen in den Zeilen 100 bis 105 und die Ermittlung des steuerpflichtigen Gewinns ab Zeile 79.",
   "incomeLine": { "line": 23, "field": "159" },
   "expenseLine": { "line": 76, "field": "199" },
   "withdrawals": { "line": 107, "field": "122" },
@@ -65,6 +65,13 @@
       "label": "Sonstige Sach-, Nutzungs- und Leistungsentnahmen",
       "field": "108",
       "positions": ["other_withdrawals"]
+    },
+    {
+      "line": 22,
+      "section": "income",
+      "label": "Auflösung von Rücklagen und Ausgleichsposten, aus Zeile 106",
+      "field": "124",
+      "positions": ["reserves_released"]
     },
     {
       "line": 29,
@@ -275,6 +282,13 @@
       "label": "An das Finanzamt gezahlte Umsatzsteuer",
       "field": "186",
       "positions": ["vat_paid"]
+    },
+    {
+      "line": 60,
+      "section": "other",
+      "label": "Rücklagen, stille Reserven und Ausgleichsposten, aus Zeile 103",
+      "field": "190",
+      "positions": ["reserves_added"]
     },
     {
       "line": 61,

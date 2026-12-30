@@ -17,8 +17,10 @@ Hier steht der Gewinn des Betriebs für ein Jahr als Einnahmenüberschussrechnun
 - Eine Buchung von Hand zählt an ihrem Buchungstag, egal gegen welches Konto sie gebucht ist. Löhne für Dezember, die erst im Januar überwiesen werden, deshalb auch erst im Januar buchen, gegen das Bankkonto.
 - Auch andere Zahlungen, die sich regelmäßig wiederholen, zählen um den Jahreswechsel so, etwa Miete. Die ordnet OpenGewerk nicht von selbst um; bitte in ELSTER berücksichtigen.
 - Der Kauf einer Maschine oder eines Fahrzeugs steht nicht in der EÜR, nur seine Vorsteuer. Der Preis kommt über die Jahre als Abschreibung. Sie wird am Jahresende von Hand gebucht, Abschreibung im Soll, das Anlagekonto im Haben.
+- Material auf Lager und Anzahlungen an Lieferanten zählen, wenn sie bezahlt sind, nicht erst beim Verbrauch. Eine Buchung der Inventur auf Bestand und Bestandsveränderung ändert den Gewinn nicht.
+- Was für das nächste Jahr vorausbezahlt und auf Rechnungsabgrenzung gebucht ist, steht unten unter „Ohne Zeile“. Als Ausgabe zählt es meist trotzdem im Jahr der Zahlung (§ 11 Abs. 2 EStG). Dann in ELSTER bei der passenden Kennzahl dazurechnen.
 - Nicht abziehbare Beträge, etwa 30 % einer Bewirtung oder die Gewerbesteuer, stehen in einer eigenen Spalte und mindern den Gewinn nicht.
-- Steuern vom Einkommen und Spenden haben keine Zeile. Sind sie gebucht, stehen sie unten unter „Ohne Zeile“.
+- Steuern vom Einkommen und Spenden haben keine Zeile. Sind sie gebucht, stehen sie unten unter „Ohne Zeile“. Dort steht auch der Anteil am Gewinn einer Personengesellschaft; er gehört in ELSTER in Zeile 92.
 - Zahlt ein Kunde zu viel oder ohne Rechnung, steht dieses Guthaben hier erst, wenn es einer Rechnung zugeordnet ist, denn erst sie nennt den Steuersatz. Dann zählt es an dem Tag, an dem das Geld kam, auch wenn das im alten Jahr war. Vor der Abgabe in ELSTER deshalb bitte nachsehen, ob unter „Offene Posten“ noch Guthaben stehen.
 - Entsteht das Guthaben durch eine Rechnungskorrektur, bleibt das Geld Einnahme, bis es zurückgezahlt wird. Wird es mit einer anderen Rechnung verrechnet, zählt es dort weiter.
 - Was storniert ist, zählt in keinem Jahr, auch wenn das Storno erst im neuen Jahr kommt. Das gilt für Zahlungen, Zeilen im Kassenbuch und Buchungen von Hand. Ein Storno ist für falsch Erfasstes da; Geld, das wirklich zurückgeht, bitte als Rückzahlung erfassen.
