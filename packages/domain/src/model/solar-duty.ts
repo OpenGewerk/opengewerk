@@ -1,4 +1,4 @@
-import type { FederalState, IsoDate } from '@opengewerk/platform-domain'
+import { type FederalState, type IsoDate, nationwide } from '@opengewerk/platform-domain'
 import {
   shippedStateLaw,
   type SolarTrigger,
@@ -13,7 +13,7 @@ import type { DocumentKind } from './document.js'
  * The solar duty of a state in a quote for a PV system (#1295, section 5.1
  * of the feature outline): information for the talk with the customer. Whether the
  * duty holds for the building, the business decides; the hint only says what
- * the law of the state asks for each occasion.
+ * the law of the state and of the federation ask for each occasion.
  */
 
 /**
@@ -36,15 +36,20 @@ export function quoteIsForPv(
 }
 
 /**
- * The duties of a state that a building planned on a day can fall under:
- * those in force, and those that hold from a later day, since a quote is
+ * The duties that a building in a state, planned on a day, can fall under, the
+ * state's own and after them the federal ones: those in force, and those that hold from a later day, since a quote is
  * written before the building application and the work. One that ended
  * before the day is left out.
  */
 export function solarDutiesOf(state: FederalState, on: IsoDate): readonly StateLawSolar[] {
-  return shippedStateLaw.solar.filter(
-    (entry) => entry.state === state && (entry.validUntil === null || on <= entry.validUntil),
+  const open = shippedStateLaw.solar.filter(
+    (entry) => entry.validUntil === null || on <= entry.validUntil,
   )
+
+  return [
+    ...open.filter((entry) => entry.state === state),
+    ...open.filter((entry) => entry.state === nationwide),
+  ]
 }
 
 /** The occasions the duties know, in the order of the law's list. */
@@ -131,7 +136,11 @@ export function solarDutyFacts(duty: StateLawSolar): readonly string[] {
   }
 
   if (duty.shareBasisPoints !== null) {
-    facts.push(`Mindestanteil der Fläche: ${percent(duty.shareBasisPoints)}.`)
+    facts.push(
+      duty.shareOf === undefined
+        ? `Mindestanteil der Fläche: ${percent(duty.shareBasisPoints)}.`
+        : `Mindestanteil: ${percent(duty.shareBasisPoints)} ${duty.shareOf}.`,
+    )
   }
 
   if (duty.proofMonths !== null) {

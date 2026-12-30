@@ -1195,7 +1195,8 @@ export function SmokeAlarmsPanel({ site }: { readonly site: RecordState }) {
             label: 'Außerhalb',
             value:
               rule.rooms === 'sleeping_anywhere' || rule.beyondDwellings
-                ? 'Auch Räume außerhalb von Wohnungen, in denen Personen schlafen'
+                ? (rule.beyondWhere ??
+                  'Auch Räume außerhalb von Wohnungen, in denen Personen schlafen')
                 : 'Keine Pflicht außerhalb von Wohnungen',
           },
           {

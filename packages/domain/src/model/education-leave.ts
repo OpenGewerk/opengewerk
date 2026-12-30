@@ -292,7 +292,7 @@ function refusalClause(refusal: EducationLeaveRefusal): string {
   const size = sizeWords(refusal)
   const partTime = refusal.partTime.map(
     (part) =>
-      `bis ${String(part.upToHours)} Stunden ${parts[part.counts] ?? `zu ${String(part.counts * 100)} %`}`,
+      `${part.below === true ? 'unter' : 'bis'} ${String(part.upToHours)} Stunden ${parts[part.counts] ?? `zu ${String(part.counts * 100)} %`}`,
   )
   const counting = [
     ...(refusal.withoutApprentices ? ['ohne Auszubildende'] : []),
