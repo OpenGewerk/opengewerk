@@ -207,6 +207,17 @@ beforeAll(async () => {
          from entry, (values (1, '4210', 'debit'), (2, '1200', 'credit')) as lines (position, account, side);
      commit;`,
   )
+
+  // A journal longer than a page of the screen.
+  await admin.query(
+    `begin; set local app.user_id = 'moritz'; set local session_replication_role = replica;
+     with entry as (
+       insert into journal_entries (tenant_id, year, number, kind, booked_on, document_date, text, chart, created_by)
+         values ('${north}', 2021, 1, 'manual', '2021-05-02', '2021-05-02', 'Sammelbuchung', 'skr03', 'moritz') returning id)
+     insert into journal_lines (tenant_id, entry_id, position, account, side, amount_cents)
+       select '${north}', id, position, '4210', 'debit', 1000 - position from entry, generate_series(1, 120) as position;
+     commit;`,
+  )
 }, 120_000)
 
 beforeEach(async () => {
@@ -383,16 +394,6 @@ describe('the auditor', () => {
   })
 
   it('finds and sorts past the first page as well', async () => {
-    await admin.query(
-      `begin; set local app.user_id = 'moritz'; set local session_replication_role = replica;
-       with entry as (
-         insert into journal_entries (tenant_id, year, number, kind, booked_on, document_date, text, chart, created_by)
-           values ('${north}', 2021, 1, 'manual', '2021-05-02', '2021-05-02', 'Sammelbuchung', 'skr03', 'moritz') returning id)
-       insert into journal_lines (tenant_id, entry_id, position, account, side, amount_cents)
-         select '${north}', id, position, '4210', 'debit', 1000 - position from entry, generate_series(1, 120) as position;
-       commit;`,
-    )
-
     const id = await audit('2021-01-01', '2021-12-31')
 
     expect(await table(id, 'journal', '?find=8%2C80')).toMatchObject({
@@ -455,6 +456,11 @@ describe('what lessens something', () => {
                 'id', gen_random_uuid(), 'document_id', (select id from reminder),
                 'content', s.content || '{"kind": "dunning_notice"}'::jsonb))).*
          from document_snapshots s join documents d on d.id = s.document_id where d.number = '${invoice}';
+       with entry as (
+         insert into journal_entries (tenant_id, year, number, kind, booked_on, document_date, text, chart, created_by)
+           values ('${north}', 2023, 93, 'manual', '2023-06-01', '2023-06-01', 'Wechselgeld', 'skr03', 'moritz') returning id)
+       insert into journal_lines (tenant_id, entry_id, position, account, side, amount_cents)
+         select '${north}', id, 1, '1000', 'debit', 5000 from entry;
        insert into cash_entries (tenant_id, number, kind, "on", amount_cents, text)
          values ('${north}', 1, 'contribution', '2023-06-01', 5000, 'Wechselgeld');
        with old as (
@@ -689,42 +695,8 @@ describe('what lessens something', () => {
       `begin; set local session_replication_role = replica; delete from erasure_requests; commit;`,
     )
   })
-})
 
-describe('the files handed over', () => {
-  it('hold the rows of the tables, and describe every file with its columns', async () => {
-    const id = await audit(today, today, today, bookkeeping)
-    const files = await filesOf(id, bookkeeping)
-    const index = files.get('index.xml') ?? ''
-
-    expect([...files.keys()].sort()).toEqual(
-      ['index.xml', auditDtdFile, ...auditTables.map((each) => `${each.key}.csv`)].sort(),
-    )
-
-    for (const each of auditTables) {
-      const text = files.get(`${each.key}.csv`) ?? ''
-      const described = index
-        .slice(index.indexOf(`<URL>${each.key}.csv</URL>`))
-        .split('</Table>')[0]
-      const names = [
-        ...(described ?? '').matchAll(/<Variable(?:PrimaryKey|Column)><Name>([^<]*)<\/Name>/g),
-      ].map((match) => match[1])
-
-      expect([each.key, text.split('\r\n')[0]]).toEqual([
-        each.key,
-        names.map((name) => `"${name ?? ''}"`).join(';'),
-      ])
-    }
-
-    expect(files.get('invoices.csv')?.split('\r\n')[1]).toBe(
-      `"${invoice}";"Rechnung";${today.split('-').reverse().join('.')};"${String((await table(id, 'invoices')).rows[0]?.['customer'])}";"Familie ""Berg""; Süd";1000,00;190,00;1190,00;1000,00;190,00;1190,00;`,
-    )
-    expect(await call('get', '/tax-audits', 200, owner)).toMatchObject([
-      { id, exportedAt: expect.any(String) },
-    ])
-  })
-
-  it('hold every row the screen shows, of every table', async () => {
+  it('is in the files as on the screen, every row of every table', async () => {
     const id = await audit('2023-01-01', '2023-12-31')
     const files = await filesOf(id)
     const filled: string[] = []
@@ -759,6 +731,40 @@ describe('the files handed over', () => {
     expect((await filesOf(long)).get('journal.csv')).toBe(
       auditCsv(journal, pages.flatMap((page) => page.rows) as unknown as AuditRow[]),
     )
+  })
+})
+
+describe('the files handed over', () => {
+  it('hold the rows of the tables, and describe every file with its columns', async () => {
+    const id = await audit(today, today, today, bookkeeping)
+    const files = await filesOf(id, bookkeeping)
+    const index = files.get('index.xml') ?? ''
+
+    expect([...files.keys()].sort()).toEqual(
+      ['index.xml', auditDtdFile, ...auditTables.map((each) => `${each.key}.csv`)].sort(),
+    )
+
+    for (const each of auditTables) {
+      const text = files.get(`${each.key}.csv`) ?? ''
+      const described = index
+        .slice(index.indexOf(`<URL>${each.key}.csv</URL>`))
+        .split('</Table>')[0]
+      const names = [
+        ...(described ?? '').matchAll(/<Variable(?:PrimaryKey|Column)><Name>([^<]*)<\/Name>/g),
+      ].map((match) => match[1])
+
+      expect([each.key, text.split('\r\n')[0]]).toEqual([
+        each.key,
+        names.map((name) => `"${name ?? ''}"`).join(';'),
+      ])
+    }
+
+    expect(files.get('invoices.csv')?.split('\r\n')[1]).toBe(
+      `"${invoice}";"Rechnung";${today.split('-').reverse().join('.')};"${String((await table(id, 'invoices')).rows[0]?.['customer'])}";"Familie ""Berg""; Süd";1000,00;190,00;1190,00;1000,00;190,00;1190,00;`,
+    )
+    expect(await call('get', '/tax-audits', 200, owner)).toMatchObject([
+      { id, exportedAt: expect.any(String) },
+    ])
   })
 
   it('bring the document type of the standard as it is, and the description keeps to it', async () => {

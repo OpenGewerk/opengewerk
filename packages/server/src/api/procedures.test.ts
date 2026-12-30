@@ -251,13 +251,21 @@ describe('the documentation of the procedures', () => {
     await compareProceduresOfTheDay(database, north, instance, at('08:00'))
     await compareProceduresOfTheDay(database, north, instance, at('09:00'))
     expect(asked).toBe(1)
+    await term(30, '2026-12-21')
     await compareProceduresOfTheDay(database, north, instance, new Date('2026-12-21T08:00:00Z'))
     expect(asked).toBe(2)
 
+    const { versions } = await read()
+
+    expect(versions).toMatchObject([
+      { number: 2, changed: ['Einstellungen für Steuern und Belege'] },
+      { number: 1 },
+    ])
+
     const { rows } = await admin.query<{ user_id: string | null; reason: string | null }>(
       `select distinct user_id, reason from audit_entries
-        where table_name = 'procedure_versions' and tenant_id = $1 and reason = 'procedures.compared'`,
-      [north],
+        where table_name = 'procedure_versions' and tenant_id = $1 and record_id::text = $2`,
+      [north, versions[0]?.id],
     )
 
     expect(rows).toEqual([{ user_id: null, reason: 'procedures.compared' }])

@@ -78,6 +78,29 @@ describe('the documentation of the procedures', () => {
     expect(little).not.toContain('MA-')
   })
 
+  it.each([
+    ['offers', 'Angebot und Auftragsbestätigung'],
+    ['reports', 'Regieberichte'],
+    ['deliveries', 'Lieferscheine'],
+    ['invoices', 'Ausgangsrechnungen'],
+    ['incoming', 'Eingangsrechnungen'],
+    ['payments', 'Zahlungen und offene Posten'],
+    ['bank', 'Bankkonto'],
+    ['cash', 'Kassenbuch'],
+    ['dunning', 'Mahnwesen'],
+    ['journal', 'Journal, Voranmeldung und Auswertungen'],
+    ['time', 'Arbeitszeiten'],
+    ['payroll', 'Lohnvorbereitung'],
+  ] as const)('describes the way of %s where that alone is used', (use, way) => {
+    const none = titles(describeProcedures({ ...facts, uses: new Set() }))
+
+    expect(
+      titles(describeProcedures({ ...facts, uses: new Set([use]) })).filter(
+        (title) => !none.includes(title),
+      ),
+    ).toEqual([way])
+  })
+
   it('says that a text is missing, also where only blanks were typed', () => {
     const missing = 'Dazu hat der Betrieb noch nichts eingetragen.'
     const paper = (text: string | null) =>
