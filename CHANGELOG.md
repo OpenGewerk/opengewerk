@@ -9,31 +9,25 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Hinzugefügt
 
-- Kontoauszüge löschen, sobald sie nicht mehr aufzubewahren sind (#1331). Acht Jahre nach dem Ende des Jahres, in dem die
-  Bank sie erstellt hat, stehen sie unter „Einstellungen“, „Datenschutz“ zum Löschen, auf Wunsch gehen sie von selbst.
-  Warum: Auf einem Kontoauszug stehen Namen, Kontonummern, Löhne und Privates, und einen Weg, das wieder loszuwerden, gab
-  es nicht. Mit dem Auszug gehen seine Datei und seine Umsätze, im Änderungsprotokoll wird er geschwärzt, und die
-  Buchungen im Journal bleiben. Löschkonzept und Verzeichnis der Verarbeitungstätigkeiten nennen Kontoauszüge jetzt. Bei
-  einem Auszug, der schon vor dem Update eingelesen war, zählt der Tag des Einlesens. Migration 0213.
 - Datenzugriff für die Betriebsprüfung (#345). Unter „Buchhaltung“, „Betriebsprüfung“ legen Inhaber oder Buchhaltung den
   Prüfungszeitraum an und laden die steuerlichen Daten dieser Tage als ZIP-Datei herunter: Journal, Konten, Rechnungen,
   Mahnungen, Zahlungen, Kassenbuch, offene Posten, Kunden und Lieferanten, mit einer Beschreibung nach dem Standard der
-  Finanzverwaltung und deren amtlichem Dokumenttyp (#1339). Will der Prüfer selbst lesen, bekommt er einen Zugang mit der neuen Rolle „Betriebsprüfung“. Er sieht
-  dieselben Tabellen, nur diesen Zeitraum und nur bis zu einem festen Tag, und jede Abfrage wird protokolliert. Warum: Das
-  Finanzamt darf diesen Zugriff verlangen (§ 147 Abs. 6 AO), und bisher ließ er sich nicht geben. Einschränkung:
-  Eingelesen hat die Dateien noch kein Prüfprogramm. Migration 0215.
-- Verfahrensdokumentation (#346). Unter „Einstellungen“, „Verfahrensdokumentation“ beschreibt OpenGewerk, wie der Betrieb
-  Belege und Buchungen macht, wer was darf, welche Einstellungen gelten und wie lange alles aufbewahrt wird. Warum: Die
-  GoBD verlangen so eine Beschreibung, und in kleinen Betrieben fehlt sie oft. Sie entsteht aus den Einstellungen und
-  nennt nur, was der Betrieb nutzt. Vier Texte schreibt er selbst: Belege auf Papier, Kontrollen, andere Programme und
-  der Betrieb des Servers. Jeden Tag vergleicht OpenGewerk den Text mit der letzten Fassung und legt bei einer Änderung
-  eine neue an. Alte Fassungen bleiben als PDF abrufbar und lassen sich nicht ändern. Einschränkung: Eine Steuerberatung
-  hat den Text noch nicht geprüft. Migration 0216.
+  Finanzverwaltung und deren amtlichem Dokumenttyp (#1339). Will der Prüfer selbst lesen, bekommt er einen Zugang mit
+  der neuen Rolle „Betriebsprüfung“. Er sieht dieselben Tabellen, nur diesen Zeitraum und nur bis zu einem festen Tag,
+  und jede Abfrage wird protokolliert. Warum: Das Finanzamt darf diesen Zugriff verlangen (§ 147 Abs. 6 AO), und bisher
+  ließ er sich nicht geben. Einschränkung: Eingelesen hat die Dateien noch kein Prüfprogramm. Migration 0215.
+- Verfahrensdokumentation (#346). Unter „Einstellungen“, „Verfahrensdokumentation“ beschreibt OpenGewerk, wie der
+  Betrieb Belege und Buchungen macht, wer was darf, welche Einstellungen gelten und wie lange alles aufbewahrt wird.
+  Warum: Die GoBD verlangen so eine Beschreibung, und in kleinen Betrieben fehlt sie oft. Sie entsteht aus den
+  Einstellungen und nennt nur, was der Betrieb nutzt. Vier Texte schreibt er selbst: Belege auf Papier, Kontrollen,
+  andere Programme und der Betrieb des Servers. Jeden Tag vergleicht OpenGewerk den Text mit der letzten Fassung und
+  legt bei einer Änderung eine neue an. Alte Fassungen bleiben als PDF abrufbar und lassen sich nicht ändern.
+  Einschränkung: Eine Steuerberatung hat den Text noch nicht geprüft. Migration 0216.
 - Rechnungspostfach (#339). Unter „Einstellungen“, „Rechnungspostfach“ trägt der Inhaber ein Postfach wie
   rechnung@betrieb.de ein, und OpenGewerk sieht alle fünf Minuten nach. Eine E-Rechnung kommt zu den E-Rechnungen, ein
   einfaches PDF wartet dort, bis es jemand erfasst oder weglegt. Warum: Viele Lieferanten schicken ihre Rechnung per
-  E-Mail, und bisher musste jemand jeden Anhang herunterladen und wieder hochladen. Läuft der Virenscanner, prüft er jede
-  Datei vorher. Im Postfach wird nichts gelöscht oder verschoben. Das Passwort liegt versiegelt in der Datenbank.
+  E-Mail, und bisher musste jemand jeden Anhang herunterladen und wieder hochladen. Läuft der Virenscanner, prüft er
+  jede Datei vorher. Im Postfach wird nichts gelöscht oder verschoben. Das Passwort liegt versiegelt in der Datenbank.
   Einschränkung: Angemeldet wird mit Benutzername und Passwort; Microsoft 365 lässt das nicht mehr zu, dort hilft eine
   Weiterleitung in ein anderes Postfach. Neu dazu kommen die Pakete `imapflow` und `postal-mime`. Migration 0217.
 - Import und Export der Stammdaten (#349). Unter „Einstellungen“, „Import und Export“ kommen Kunden, Ansprechpartner,
@@ -44,10 +38,6 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   Kunden steht jetzt ein Hinweis, wenn es ihn wohl schon gibt. Die Vorlagen für den Proxy (`docker/proxy/apache.conf`,
   `docker/proxy/nginx.conf`) lassen Tabellen über 2 MB durch; wer sie übernommen hat, zieht die geänderte Zeile nach.
   Einschränkung: Zwei vorhandene Kunden lassen sich nicht zusammenführen.
-
-  einem Auszug, der schon vor dem Update eingelesen war, zählt der Tag des Einlesens. Im Änderungsprotokoll steht ein
-  neuer Auszug als ein Eintrag und nicht mehr mit jedem Wert seiner Umsätze: Die stehen unter „Bank“, und Löschen hielt
-  sonst bei tausenden Umsätzen minutenlang alle anderen auf. Migration 0213.
 - Kontoauszüge löschen, sobald sie nicht mehr aufzubewahren sind (#1331). Acht Jahre nach dem Ende des Jahres, in dem
   die Bank sie erstellt hat, stehen sie unter „Einstellungen“, „Datenschutz“ zum Löschen, auf Wunsch gehen sie von
   selbst. Warum: Auf einem Kontoauszug stehen Namen, Kontonummern, Löhne und Privates, und einen Weg, das wieder
