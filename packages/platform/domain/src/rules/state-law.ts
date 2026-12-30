@@ -322,7 +322,6 @@ export interface StateLawSolar extends StateLawEntry<RuleScope> {
   /**
    * The parking spaces a parking duty holds above (more than this many); for
    * an extension the spaces it adds, otherwise the spaces of the car park.
-   * Federal law names no number.
    */
   readonly parkingSpacesOver: number | null
   /** The roof or usable area from which a building duty holds, where the law names one. */
@@ -777,8 +776,7 @@ export function stateLawOf(files: {
       (entry.trigger === 'new_parking' ||
         entry.trigger === 'parking_renovation' ||
         entry.trigger === 'parking_extension') ===
-        (entry.parkingSpacesOver !== null) ||
-        (entry.state === nationwide && entry.parkingSpacesOver === null),
+        (entry.parkingSpacesOver !== null),
       `Solarpflicht ${entry.key} (${entry.state}): Nur eine Pflicht für Stellplätze nennt eine Zahl von Stellplätzen, und jede nennt eine.`,
     )
   }

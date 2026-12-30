@@ -789,11 +789,8 @@ describe('a package of state law is refused when an entry is wrong', () => {
     ).toThrow(/weather ist keine Ausnahme/)
   })
 
-  it('takes a duty for the whole country with solar panels alone, and there without parking spaces', () => {
-    const uncounted = { ...parking, parkingSpacesOver: null }
-
-    expect(() => stateLawOf(withEntries('solar', [{ ...uncounted, state: 'DE' }]))).not.toThrow()
-    expect(() => stateLawOf(withEntries('solar', [uncounted]))).toThrow(/Stellplätze/)
+  it('takes a duty for the whole country with solar panels alone', () => {
+    expect(() => stateLawOf(withEntries('solar', [{ ...parking, state: 'DE' }]))).not.toThrow()
     expect(() => stateLawOf(withEntries('educationLeave', [{ ...leave, state: 'DE' }]))).toThrow(
       /DE ist kein Land/,
     )
