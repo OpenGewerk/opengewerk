@@ -1,6 +1,6 @@
 -- What a customer owes of a refund that stayed when its payment was reversed
 -- (opengewerk#1319), as a kind of booking of its own. The booking of such a
--- refund holds tax or revenue a Rechnungskorrektur gave back, so it is reversed
+-- refund holds tax or revenue an invoice correction gave back, so it is reversed
 -- with the payment, and the money gone from the bank is booked anew as a
 -- claim. A refund has one regular booking at most, which is why the claim
 -- cannot be a second one.
