@@ -639,6 +639,7 @@ export async function walkThrough(
   const queued = new Set(entries)
   const looked = new Map(entries.map((path) => [kindOfPath(path), 1]))
   const queue = [...entries]
+  const found = new Set()
 
   while (queue.length > 0 && kinds.size < mostKinds) {
     const path = queue.shift()
@@ -657,11 +658,13 @@ export async function walkThrough(
       }
     }
 
-    for (const { press, hoursAgo, shows } of leftRunning) {
+    for (const running of leftRunning) {
+      const { press, hoursAgo, shows } = running
       const kind = `${kindOfPath(path)} (${openerLabel(press)}, vor ${String(hoursAgo)} Stunden)`
 
       if (!kinds.has(kind) && (await reader.has(press))) {
         kinds.set(kind, { path, press, hoursAgo, shows })
+        found.add(running)
       }
     }
 
@@ -680,9 +683,7 @@ export async function walkThrough(
     )
   }
 
-  const nowhere = leftRunning.filter(
-    (running) => ![...kinds.values()].some((kind) => kind.shows === running.shows),
-  )
+  const nowhere = leftRunning.filter((running) => !found.has(running))
 
   if (nowhere.length > 0) {
     throw new Error(

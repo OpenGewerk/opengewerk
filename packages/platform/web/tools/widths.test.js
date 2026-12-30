@@ -258,13 +258,17 @@ describe('the walk through the pages', () => {
 
   it('fails where the button to leave running is on no page', async () => {
     const site = siteOf({ '/': { buttons: ['Aufbrechen'] } })
+    const shows = 'Anhalten'
 
     await expect(
       walkThrough(site.reader, {
         entries: ['/'],
-        leftRunning: [{ press: 'Losfahren', hoursAgo: 25, shows: 'Anhalten' }],
+        leftRunning: [
+          { press: 'Aufbrechen', hoursAgo: 25, shows },
+          { press: 'Losfahren', hoursAgo: 25, shows },
+        ],
       }),
-    ).rejects.toThrow('"Losfahren"')
+    ).rejects.toThrow('Auf keiner Seite steht "Losfahren",')
   })
 
   it('keeps two patterns of the same words apart', async () => {
