@@ -647,7 +647,11 @@ export async function runDeadlineCycle(job: DeadlineJob): Promise<DeadlineReport
 }
 
 /** Runs the engine every minute, one pass after the other and never two at once. */
-export function startDeadlineWorker(job: DeadlineJob, intervalMs = 60_000): RepeatingJob {
+export function startDeadlineWorker(
+  // Left out here, no business would get a new version of its documentation, and nobody would be told.
+  job: DeadlineJob & Required<Pick<DeadlineJob, 'instance'>>,
+  intervalMs = 60_000,
+): RepeatingJob {
   return startRepeating({
     run: () => runDeadlineCycle(job),
     intervalMs,

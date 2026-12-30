@@ -8,10 +8,11 @@ import { berlinClock, type RoleKey, type TenantId } from '@opengewerk/domain'
 import { Database, newId, type PrintJob, type Renderer } from '@opengewerk/platform-server'
 import type { Pool } from 'pg'
 import request from 'supertest'
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { migrationsFolder } from '../database/migrations.js'
 import { applicationDatabaseUrl, connect, resetToMigrated } from '../database/test-database.js'
+import { runDeadlineCycle } from '../deadlines/engine.js'
 import { compareProceduresOfTheDay } from '../procedures/procedures.js'
 import { ApiModule } from './api.module.js'
 import { holdQuery, waitingForProcess } from './test-hold.js'
@@ -285,6 +286,33 @@ describe('the documentation of the procedures', () => {
     )
 
     expect(rows).toEqual([{ user_id: null, reason: 'procedures.compared' }])
+  })
+
+  it('is compared by the cycle of the deadlines, for every business, and again where it failed', async () => {
+    let asked = 0
+    const instance = () => {
+      asked += 1
+
+      return asked === 1
+        ? Promise.reject(new Error('Die Sicherung ist gerade nicht zu lesen.'))
+        : Promise.resolve({ program: '0.12.0', backup: null })
+    }
+    const cycle = () =>
+      runDeadlineCycle({ database, now: () => new Date('2027-01-05T08:00:00Z'), instance })
+    const count = async () => [
+      (await read()).versions.length,
+      (await read(elsewhere)).versions.length,
+    ]
+    const told = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+
+    await cycle()
+    expect((await count()).sort()).toEqual([0, 1])
+    expect(told).toHaveBeenCalledTimes(1)
+    told.mockRestore()
+    await cycle()
+    await cycle()
+    expect(await count()).toEqual([1, 1])
+    expect(asked).toBe(3)
   })
 
   it('names a report and a delivery note that were signed on site and have no number yet', async () => {
