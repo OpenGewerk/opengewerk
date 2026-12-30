@@ -1,4 +1,4 @@
-import { workingInParameter } from '@opengewerk/domain'
+import { defaultLetterPaperLayout, workingInParameter } from '@opengewerk/domain'
 import { workIn } from '@opengewerk/platform-web/sync'
 import { afterEach, describe, expect, it } from 'vitest'
 
@@ -16,7 +16,7 @@ import {
 import { incomeStatementPdf } from '../session/income-statements.js'
 import { instructionSheetAddress, legalGraphicAddress } from '../session/instructions.js'
 import { analysisPdf } from '../session/monthly-analyses.js'
-import { logoAddress } from '../session/letterhead.js'
+import { logoAddress, paperAddress } from '../session/letterhead.js'
 import { payrollFileAddress } from '../session/payroll.js'
 import { callInstructionsAddress } from '../session/service-calls.js'
 import { defectReportAddress } from './defects.js'
@@ -34,6 +34,13 @@ const links: Readonly<Record<string, () => string>> = {
   'its ZUGFeRD': () => zugferdAddress('b-1'),
   'its instruction': () => instructionSheetAddress('b-1', 0),
   'the logo on the letterhead': () => logoAddress(2_048),
+  'the letter paper': () =>
+    paperAddress('draft', {
+      sha256: 'a'.repeat(64),
+      mediaType: 'image/png',
+      sizeBytes: 2_048,
+      layout: defaultLetterPaperLayout,
+    }),
   'a picture of an instruction': () => legalGraphicAddress('muster.svg'),
   'the income statement': () => incomeStatementPdf(2026),
   'the monthly analysis': () => analysisPdf('2026-11'),

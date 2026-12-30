@@ -6,13 +6,16 @@ import {
   otherAccountSignedIn,
   type RecordState,
   type SyncConflict,
+  unattendedHeader,
   workingAsHeader,
   workingInHeader,
   workingInParameter,
 } from '@opengewerk/platform-domain'
 
+import { isAttended } from './attended.js'
+
 /**
- * The four calls an exchange makes, and nothing else.
+ * The calls an exchange makes, and the one that asks whether it takes one.
  *
  * Kept behind an interface because the client is the piece that has to be
  * testable without a server: what it does with a refusal, a repeat, a lost
@@ -31,6 +34,17 @@ export interface SyncTransport {
   ): Promise<readonly OperationReceipt[]>
   /** What changed since the cursor, asked for `account`, as at `push`. */
   pull(since: number, account?: string): Promise<PullResult>
+  /**
+   * How far the tenant has got, asked for `account`, as at `push`: another
+   * answer than the last says that something changed (opengewerk#1460).
+   * Optional, because most of what a test stands in for never asks.
+   */
+  mark?(account?: string): Promise<string>
+  /**
+   * The same, said by the server at once: calls `heard` with every mark until
+   * the line ends or `signal` drops it. Optional, as `mark` is.
+   */
+  listen?(heard: (mark: string) => void, signal: AbortSignal, account?: string): Promise<void>
   conflicts(): Promise<readonly SyncConflict[]>
   resolve(id: string): Promise<void>
   /**
@@ -83,6 +97,21 @@ export class RequestRefused extends Error {
     super(message)
     this.name = 'RequestRefused'
   }
+}
+
+/**
+ * Whether a failed question to the server means "nobody answered" rather than
+ * an answer. A lost connection throws before any status exists; a proxy in
+ * front of a server that is down answers 502, 503 or 504. Anything else is
+ * the server speaking, and a device must not open on a guess when it could
+ * have been told.
+ */
+export function unreachable(error: unknown): boolean {
+  if (error instanceof RequestRefused) {
+    return error.status === 502 || error.status === 503 || error.status === 504
+  }
+
+  return error instanceof TypeError
 }
 
 /**
@@ -333,12 +362,14 @@ export function pageAccount(): string | null {
 
 /**
  * The headers that name the tenant this page works in and the account it
- * works for, for the requests that do not go through `request`.
+ * works for, for the requests that do not go through `request`, and that say
+ * so where nobody is at the page (`isAttended`).
  */
 export function workingInHeaders(): Readonly<Record<string, string>> {
   return {
     ...(workingIn === null ? {} : { [workingInHeader]: workingIn }),
     ...(workingAs === null ? {} : { [workingAsHeader]: workingAs }),
+    ...(isAttended() ? {} : { [unattendedHeader]: '1' }),
   }
 }
 
@@ -557,6 +588,12 @@ export const directWrite = {
   },
 }
 
+/** How long a page waits for the answer how far the tenant has got, in milliseconds. */
+const markWaitedFor = 20_000
+
+/** What stands in front of a mark on the line (`SyncTransport.listen`). */
+const markOnTheLine = 'data: '
+
 export const httpTransport: SyncTransport = {
   /** The operations at `POST /sync`, with the person they wait for in the body and the header. */
   async push(deviceId, operations, account) {
@@ -576,6 +613,55 @@ export const httpTransport: SyncTransport = {
   /** What changed since the cursor, asked for the person of the store. */
   pull(since, account) {
     return request<PullResult>(`/sync?since=${String(since)}`, { headers: accountHeader(account) })
+  },
+
+  /** How far the tenant has got. An answer that does not come is given up, and asked for again. */
+  async mark(account) {
+    const answer = await request<{ mark: string }>('/sync/mark', {
+      headers: accountHeader(account),
+      signal: AbortSignal.timeout(markWaitedFor),
+    })
+
+    return answer.mark
+  },
+
+  /**
+   * The line at `GET /sync/changes`. Read by hand and not with `EventSource`,
+   * which sends none of the headers a page names itself with.
+   */
+  async listen(heard, signal, account) {
+    const response = await fetch('/sync/changes', {
+      credentials: 'include',
+      cache: 'no-store',
+      signal,
+      headers: { Accept: 'text/event-stream', ...workingInHeaders(), ...accountHeader(account) },
+    })
+
+    if (!response.ok) {
+      throw await refusal(response)
+    }
+
+    const reader = response.body?.getReader()
+    const decoder = new TextDecoder()
+    let rest = ''
+
+    for (;;) {
+      const read = await reader?.read()
+
+      if (read === undefined || read.done) {
+        return
+      }
+
+      const lines = (rest + decoder.decode(read.value, { stream: true })).split('\n')
+
+      rest = lines.pop() ?? ''
+
+      for (const line of lines) {
+        if (line.startsWith(markOnTheLine)) {
+          heard(line.slice(markOnTheLine.length))
+        }
+      }
+    }
   },
 
   /** The open conflicts of this device. */

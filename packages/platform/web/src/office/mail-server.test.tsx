@@ -259,6 +259,84 @@ describe('the mail server of a tenant, for whoever may see it', () => {
     ).toBe(true)
   })
 
+  it('follows another server as a whole beside a signature typed here (opengewerk#1460)', async () => {
+    serverSays('GET', '/settings/mail/server', { server: kept })
+    render(inQueries(<MailServerSection mayWrite words={words} />))
+
+    const user = userEvent.setup()
+
+    await theForm()
+    await user.type(within(document.body).getByLabelText('Signatur'), 'Bis bald')
+    serverSays('GET', '/settings/mail/server', { server: { ...kept, port: 2525 } })
+    act(() => {
+      window.dispatchEvent(new Event('visibilitychange'))
+    })
+    expect(await screen.findByDisplayValue('2525')).toBeTruthy()
+    expect(within(document.body).getByLabelText<HTMLTextAreaElement>('Signatur').value).toContain(
+      'Bis bald',
+    )
+    expect(screen.queryByText(/inzwischen geändert/)).toBeNull()
+  })
+
+  it('puts no password typed for one server beside another that somebody else sets (opengewerk#1460)', async () => {
+    serverSays('GET', '/settings/mail/server', { server: kept })
+    render(inQueries(<MailServerSection mayWrite words={words} />))
+
+    const user = userEvent.setup()
+    const password = () => within(document.body).getByLabelText<HTMLInputElement>(/^Passwort/)
+
+    await theForm()
+    await user.type(password(), 'geheim')
+    serverSays('GET', '/settings/mail/server', {
+      server: { ...kept, host: 'smtp.fremd.example', port: 2525 },
+    })
+    act(() => {
+      window.dispatchEvent(new Event('visibilitychange'))
+    })
+    expect(await screen.findByText(/inzwischen geändert/)).toBeTruthy()
+    expect(password().value).toBe('geheim')
+    expect(screen.getByDisplayValue(kept.host)).toBeTruthy()
+    expect(screen.queryByDisplayValue('smtp.fremd.example')).toBeNull()
+    expect(screen.queryByDisplayValue('2525')).toBeNull()
+  })
+
+  it('takes the own server for no other one after an answer got lost (opengewerk#1460)', async () => {
+    serverSays('GET', '/settings/mail/server', { server: kept })
+    serverSays('PUT', '/settings/mail/server', null, 502)
+    render(inQueries(<MailServerSection mayWrite words={words} />))
+
+    const user = userEvent.setup()
+    const host = within(await theForm()).getByLabelText('Server')
+
+    await user.clear(host)
+    // As the server does not keep it: with a space, and the port that goes without saying.
+    await user.type(host, ' smtp.neu.example')
+    await user.type(screen.getByLabelText('Port'), '587')
+    await user.type(within(document.body).getByLabelText(/^Passwort/), 'geheim')
+    await user.click(screen.getByRole('button', { name: 'Speichern' }))
+    await screen.findByRole('alert')
+
+    // Stored all the same.
+    const read = calls.filter((call) => call.method === 'GET').length
+
+    serverSays('GET', '/settings/mail/server', { server: { ...kept, host: 'smtp.neu.example' } })
+    act(() => {
+      window.dispatchEvent(new Event('visibilitychange'))
+    })
+    await waitFor(() => {
+      expect(calls.filter((call) => call.method === 'GET').length).toBeGreaterThan(read)
+    })
+    await act(() => Promise.resolve())
+    expect(within(document.body).getByLabelText<HTMLInputElement>('Server').value.trim()).toBe(
+      'smtp.neu.example',
+    )
+    expect(screen.queryByText(/inzwischen geändert/)).toBeNull()
+
+    // Nor once something else is typed after it.
+    await user.type(within(document.body).getByLabelText(/^Benutzername/), 'x')
+    expect(screen.queryByText(/inzwischen geändert/)).toBeNull()
+  })
+
   it('does not leave the word of a check beside a server somebody else has set since', async () => {
     serverSays('GET', '/settings/mail/server', { server: kept })
     serverSays('POST', '/settings/mail/server/check', {
@@ -473,6 +551,21 @@ describe('the mail server of a tenant, for whoever may see it', () => {
       expect(sent('DELETE', '/settings/mail/server')).toHaveLength(1)
     })
     expect(await screen.findByText(/Der Mailserver ist entfernt, samt Anmeldung\./)).toBeTruthy()
+  })
+
+  it('takes the question back where somebody else sets another one meanwhile (opengewerk#1460)', async () => {
+    serverSays('GET', '/settings/mail/server', { server: kept })
+    render(inQueries(<MailServerSection mayWrite words={words} />))
+
+    const user = userEvent.setup()
+
+    await user.click(within(await theForm()).getByRole('button', { name: 'Mailserver entfernen' }))
+    expect(await screen.findByRole('alertdialog')).toBeTruthy()
+    await readsAgain({ ...kept, host: 'smtp.neu.example' })
+    await waitFor(() => {
+      expect(screen.queryByRole('alertdialog')).toBeNull()
+    })
+    expect(sent('DELETE', '/settings/mail/server')).toHaveLength(0)
   })
 
   it('shows whoever may only read it the settings and nothing to press', async () => {

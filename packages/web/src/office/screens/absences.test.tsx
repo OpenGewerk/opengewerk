@@ -194,8 +194,8 @@ describe('the year of one person', () => {
   const year = '/absences/people/p-anna?year=2026'
   const taken = { ...overview.requests[0], state: 'approved', terms: null }
 
-  /** Opened over one approved vacation. */
-  const opened = async () => {
+  /** Over one approved vacation. */
+  const shown = () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     const root = createRootRoute()
 
@@ -225,12 +225,40 @@ describe('the year of one person', () => {
       </QueryClientProvider>,
     )
 
+    return client
+  }
+
+  const opened = async () => {
+    const client = await shown()
+
     await userEvent.click(
       await screen.findByRole('button', { name: 'Urlaub ab 02.12.2026 entfernen' }),
     )
 
     return { client, question: within(await screen.findByRole('alertdialog')) }
   }
+
+  it('sends only the days that are changed, so that nothing newer is set back (#1460)', async () => {
+    await shown()
+
+    const user = userEvent.setup()
+
+    await user.click(await screen.findByRole('button', { name: 'Urlaub ab 02.12.2026 ändern' }))
+
+    const dialog = within(await screen.findByRole('dialog', { name: 'Urlaub ändern' }))
+    const last = dialog.getByLabelText('Letzter Tag')
+
+    await user.clear(last)
+    await user.type(last, '2026-12-07')
+    await user.click(dialog.getByRole('button', { name: 'Speichern' }))
+    await waitFor(() => {
+      expect(calls.find((call) => call.method === 'PATCH')).toMatchObject({
+        path: '/absences/a-1',
+        body: { lastDay: '2026-12-07' },
+      })
+    })
+    expect(calls.find((call) => call.method === 'PATCH')?.body).toEqual({ lastDay: '2026-12-07' })
+  })
 
   it('says why an absence could not be removed, and lets go of the question (#1428)', async () => {
     const { question } = await opened()

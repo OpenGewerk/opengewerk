@@ -71,6 +71,11 @@ export const documentSnapshots = pgTable(
       table.tenantId,
       sql`(${table.content} #>> '{issuer,logo,sha256}')`,
     ),
+    // And as its letter paper (#1411), asked in the same breath.
+    index('document_snapshots_paper').on(
+      table.tenantId,
+      sql`(${table.content} #>> '{issuer,paper,sha256}')`,
+    ),
   ],
 )
 

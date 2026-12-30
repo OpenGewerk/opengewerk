@@ -3,6 +3,7 @@ import { readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 
 import {
+  defaultLetterPaperLayout,
   documentContentVersion,
   permissions,
   type RoleKey,
@@ -2207,6 +2208,75 @@ describe('the rollback of 0195', () => {
 })
 
 /**
+ * The rollback of 0211 (#1411) stops while a business has a letter paper, in
+ * use or as a draft, and gives the question for the files named by a value
+ * its form of before. Also played statement by statement.
+ */
+describe('the rollback of 0211', () => {
+  it('keeps a letter paper, and goes through once there is none', async () => {
+    await resetSchema(admin)
+
+    const position = readMigrationIndex().findIndex((entry) => entry.tag === '0211_letter_paper')
+
+    await runMigrations(ownerDatabaseUrl(), releaseFolder(position + 1))
+    await admin.query('insert into tenants (id, name) values ($1, $2)', [tenant.id, tenant.name])
+
+    const { rows: files } = await admin.query<{ id: string }>(
+      `insert into files (tenant_id, sha256, size_bytes, media_type)
+       values ($1, $2, 10, 'image/png') returning id`,
+      [tenant.id, 'a'.repeat(64)],
+    )
+    const statements = statementsOf(
+      readFileSync(join(migrationsFolder, 'down', '0211_letter_paper.sql'), 'utf8'),
+    )
+    const columns = async () =>
+      (
+        await admin.query(
+          `select 1 from information_schema.columns
+            where table_name = 'letterheads' and column_name like 'paper%'`,
+        )
+      ).rowCount
+    const layout = JSON.stringify(defaultLetterPaperLayout)
+
+    expect(statements).toHaveLength(1)
+
+    for (const which of ['paper', 'paper_draft']) {
+      await admin.query('delete from letterheads')
+      await admin.query(
+        `insert into letterheads (tenant_id, ${which}_file_id, ${which}_layout) values ($1, $2, $3)`,
+        [tenant.id, files[0]?.id, layout],
+      )
+      await expect(admin.query(statements[0] ?? '').catch(reasonOf)).resolves.toContain(
+        'Es gibt Betriebe mit einem eigenen Briefpapier',
+      )
+      expect(await columns()).toBe(4)
+    }
+
+    await admin.query(
+      'update letterheads set paper_draft_file_id = null, paper_draft_layout = null',
+    )
+    await admin.query(statements[0] ?? '')
+
+    expect(await columns()).toBe(0)
+
+    const { rows: asked } = await admin.query<{ body: string; config: string[] }>(
+      `select prosrc as body, proconfig as config from pg_proc
+        where proname = 'application_file_named_by_a_value'`,
+    )
+
+    expect(asked).toHaveLength(1)
+    expect(asked[0]?.body).not.toContain('{issuer,paper,sha256}')
+    // The logo is asked for as before, and what 0211 creates is free again.
+    expect(asked[0]?.body).toContain("content #>> '{issuer,logo,sha256}' = p_hash")
+    expect(
+      (await admin.query(`select 1 from pg_indexes where indexname = 'document_snapshots_paper'`))
+        .rowCount,
+    ).toBe(0)
+    expect(asked[0]?.config).toEqual(['search_path=pg_catalog, public, pg_temp'])
+  })
+})
+
+/**
  * The migration that came with each version of the content of a document,
  * from the first release on. A document fixed with that version keeps it, and
  * the version before cannot read it (#1229).
@@ -2220,6 +2290,7 @@ const contentVersions: readonly { readonly version: number; readonly tag: string
   { version: 17, tag: '0179_payment_terms_of_customers' },
   { version: 18, tag: '0184_progress_cash_discount' },
   { version: 19, tag: '0185_dunning' },
+  { version: 20, tag: '0211_letter_paper' },
 ]
 
 /**

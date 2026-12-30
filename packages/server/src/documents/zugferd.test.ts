@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { crc32, deflateSync } from 'node:zlib'
@@ -11,13 +12,21 @@ import {
   PDFRawStream,
   PDFStream,
 } from '@cantoo/pdf-lib'
+import {
+  defaultLetterPaperLayout,
+  type DocumentContent,
+  type FileId,
+  type LetterPaperLayout,
+} from '@opengewerk/domain'
 import { describe, expect, it } from 'vitest'
 import { readRendererConfiguration, rendererFor } from '@opengewerk/platform-server'
 
 import { ciiInvoice } from './cii.js'
 import { checkedCii } from './cii-schema.js'
+import { finishedPrint } from './letter-paper.js'
 import { printJob } from './template.js'
-import { finalInvoice, samples } from './test-samples.js'
+import { jpegPicture, pngPicture } from './test-pictures.js'
+import { content, finalInvoice, item, samples } from './test-samples.js'
 import { zugferdPdf } from './zugferd.js'
 
 /**
@@ -180,6 +189,40 @@ function fadingLogo(): Uint8Array {
   ])
 }
 
+/**
+ * An invoice of more than one page on a letter paper (#1411), once for every
+ * way a picture goes into the PDF: a PNG as it is, a PNG with transparency,
+ * laid out anew, and a JPEG. And once with every setting of the layout away
+ * from what it starts with.
+ */
+function onLetterPaper(
+  picture: Buffer,
+  mediaType: string,
+  layout: LetterPaperLayout,
+): DocumentContent {
+  return {
+    ...longInvoice,
+    issuer: {
+      ...longInvoice.issuer,
+      paper: {
+        fileId: 'papier' as FileId,
+        sha256: createHash('sha256').update(picture).digest('hex'),
+        mediaType,
+        layout,
+      },
+    },
+  }
+}
+
+const longInvoice = content(
+  { number: 'RE-2026-1411', subject: 'Elektroinstallation Mühlenkamp 8' },
+  {
+    lines: Array.from({ length: 40 }, (_, index) =>
+      item(`Steckdose setzen, Raum ${String(index + 1)}`, 2000, 3850),
+    ),
+  },
+)
+
 describe.runIf(process.env['ZUGFERD_SAMPLES_DIR'])('the ZUGFeRD PDFs of the samples', () => {
   it('come out of the renderer with the invoice inside', { timeout: 180_000 }, async () => {
     const folder = process.env['ZUGFERD_SAMPLES_DIR'] ?? ''
@@ -198,22 +241,52 @@ describe.runIf(process.env['ZUGFERD_SAMPLES_DIR'])('the ZUGFeRD PDFs of the samp
         name: sample.name.replace(/-en16931$/, ''),
         content: sample.content,
         logo: null,
+        paper: null,
       })),
       {
         name: 'final-invoice-logo',
         content: finalInvoice,
         logo: { mediaType: 'image/png', bytes: fadingLogo() },
+        paper: null,
       },
+      ...[
+        { name: 'png', mediaType: 'image/png', paper: pngPicture() },
+        { name: 'png-transparent', mediaType: 'image/png', paper: pngPicture({ colour: 6 }) },
+        { name: 'jpeg', mediaType: 'image/jpeg', paper: jpegPicture() },
+        {
+          name: 'first-page',
+          mediaType: 'image/png',
+          paper: pngPicture(),
+          layout: {
+            ...defaultLetterPaperLayout,
+            pages: 'first' as const,
+            senderLine: false,
+            footerRaiseMm: 8,
+          },
+        },
+      ].map(({ name, mediaType, paper, layout = defaultLetterPaperLayout }) => ({
+        name: `letter-paper-${name}`,
+        content: onLetterPaper(paper, mediaType, layout),
+        logo: null,
+        paper: { picture: paper, layout },
+      })),
     ]
 
     for (const sample of printed) {
       const xml = checkedCii(ciiInvoice(sample.content, 'en16931'))
-      const pdf = await zugferdPdf(
+      // The way the application takes, letter paper and all.
+      const print = await finishedPrint(
         await render(printJob(sample.content, { logo: sample.logo, durabilityLabel: null })),
-        xml,
-        at,
+        sample.paper,
+        sample.content,
       )
-      const [attachment] = (await PDFDocument.load(pdf)).getAttachments()
+      const pdf = await zugferdPdf(print, xml, at)
+      const document = await PDFDocument.load(pdf)
+      const [attachment] = document.getAttachments()
+
+      if (sample.paper !== null) {
+        expect(document.getPageCount()).toBeGreaterThan(1)
+      }
 
       expect(new TextDecoder().decode(attachment?.data)).toBe(xml)
 

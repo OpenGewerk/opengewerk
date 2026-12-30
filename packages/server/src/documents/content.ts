@@ -14,6 +14,7 @@ import {
   type InstructionGap,
   type IsoDate,
   type IssuerContent,
+  type LetterPaperContent,
   type LogoContent,
   type RuleSet,
   type SiteContent,
@@ -91,33 +92,64 @@ async function durabilitiesOf(
 }
 
 /**
- * The content of a document as it is written, with the logo of its letterhead
- * only while the file is still stored (opengewerk#911). Written content names
+ * The content of a document as it is written, with the logo and the letter
+ * paper of its letterhead only while their files are still stored (opengewerk#911). Written content names
  * the logo by a value, which no key holds, and a deletion keeps a file only
  * for a value it finds. Called right before the content is written, after the
  * document was changed in the same transaction: that change locked the
  * tenant's chain of the log, under which a file goes for good, so the file
  * read here stays until the content naming it is written. A logo that went in
  * between the reading of the letterhead and here is left out rather than
- * named, and the document prints without it.
+ * named, and the document prints without it. A letter paper that went in
+ * between is no longer the one in use (#1411), so the one that is takes its
+ * place, or none.
  */
-export async function withStoredLogo<Content extends { readonly issuer: IssuerContent }>(
+export async function withStoredPictures<Content extends { readonly issuer: IssuerContent }>(
   tx: TenantTransaction,
   tenantId: TenantId,
   content: Content,
 ): Promise<Content> {
-  const logo = content.issuer.logo
+  const { logo, paper } = content.issuer
+  const stored = async (sha256: string) => {
+    const [file] = await tx
+      .select({ id: files.id })
+      .from(files)
+      .where(and(eq(files.tenantId, tenantId), eq(files.sha256, sha256)))
 
-  if (logo === null) {
-    return content
+    return file !== undefined
   }
+  const logoGone = logo !== null && !(await stored(logo.sha256))
+  const paperGone = paper !== null && !(await stored(paper.sha256))
 
-  const [stored] = await tx
-    .select({ id: files.id })
-    .from(files)
-    .where(and(eq(files.tenantId, tenantId), eq(files.sha256, logo.sha256)))
+  return logoGone || paperGone
+    ? {
+        ...content,
+        issuer: {
+          ...content.issuer,
+          logo: logoGone ? null : logo,
+          paper: paperGone ? await activePaper(tx, tenantId) : paper,
+        },
+      }
+    : content
+}
 
-  return stored ? content : { ...content, issuer: { ...content.issuer, logo: null } }
+/** The letter paper new documents of a business are printed on (#1411), or null. */
+export async function activePaper(
+  tx: TenantTransaction,
+  tenantId: TenantId,
+): Promise<LetterPaperContent | null> {
+  const [row] = await tx
+    .select({
+      fileId: files.id,
+      sha256: files.sha256,
+      mediaType: files.mediaType,
+      layout: letterheads.paperLayout,
+    })
+    .from(letterheads)
+    .innerJoin(files, eq(files.id, letterheads.paperFileId))
+    .where(eq(letterheads.tenantId, tenantId))
+
+  return row?.layout ? { ...row, layout: row.layout } : null
 }
 
 /**
@@ -154,6 +186,13 @@ export async function issuerOf(
     logo = file ? { fileId: file.id, sha256: file.sha256, mediaType: file.mediaType } : null
   }
 
+  let paper: LetterPaperContent | null = null
+
+  if (letterhead?.paperFileId) {
+    await beforeRead()
+    paper = await activePaper(tx, tenantId)
+  }
+
   const companyName = letterhead?.companyName?.trim()
 
   return {
@@ -175,6 +214,7 @@ export async function issuerOf(
     registerNumber: letterhead?.registerNumber ?? null,
     managingDirectors: letterhead?.managingDirectors ?? null,
     logo,
+    paper,
   }
 }
 

@@ -9,6 +9,18 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Hinzugefügt
 
+- Eigenes Briefpapier (#1411). Der Inhaber lädt unter „Einstellungen“, „Briefkopf“ eine A4-Seite als PNG oder JPEG hoch,
+  sieht sie an einem Musterbeleg mit mehreren Seiten und aktiviert sie; danach liegt sie randlos hinter neuen Belegen,
+  auch im ZUGFeRD-PDF, und Name und Logo oben entfallen. Warum: Bisher ließ sich nur ein Logo hinterlegen, und wer ein
+  gestaltetes Briefpapier hat, konnte es für Belege nicht verwenden. Weil jedes Briefpapier anders aufgeteilt ist, sind
+  vier Dinge einstellbar: ob es auf allen Seiten liegt oder nur auf Seite 1, wie viel Raum auf Folgeseiten oben frei
+  bleibt (15 bis 80 mm), ob die kleine Absenderzeile über der Anschrift gedruckt wird, und um wie viel die Fußzeile höher
+  steht (0 bis 20 mm), damit sie keinen Balken am unteren Rand berührt. Die Vorschau zeigt die Einstellungen schon, bevor
+  sie übernommen sind. Die Pflichtangaben in der Fußzeile kommen weiter aus dem Briefkopf, die amtliche Mitteilung zur
+  Gewährleistung und die Kennzeichnung einer Haltbarkeitsgarantie bleiben ohne Briefpapier. Was schon festgeschrieben
+  ist, bleibt, wie es ist. Das Bild steckt in jedem PDF und macht es um seine Größe größer. Die Migration 0211 bringt
+  vier Spalten, einen Index und die Fassung 20 des Inhalts eines Belegs; zurück geht es danach nur, solange kein Beleg
+  mit ihr festgeschrieben und kein Briefpapier hinterlegt ist.
 - Zu jedem Paket einer Fassung gehört jetzt ein Herkunftsnachweis nach SLSA, `opengewerk-<fassung>.tar.gz.intoto.jsonl`
   auf der Release-Seite (#1467). Er nennt den Commit und den Lauf, aus denen das Paket stammt, und lässt sich mit `cosign`
   prüfen. Warum: Die Signatur sagte bisher, wer das Paket gepackt hat, und nicht, woraus.
@@ -545,6 +557,22 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Behoben
 
+- Was andere eintragen, erscheint jetzt von selbst (#1460). Wer am Handy ein Bild an einen Auftrag hängt, sieht es am PC
+  nach wenigen Sekunden, ohne die Seite neu zu laden. Dasselbe gilt für Kunden, Termine, Belege, Zeiten und die Listen
+  der Buchhaltung. Der Server sagt einer sichtbaren Seite über eine offene Leitung sofort Bescheid. Lässt ein Reverse
+  Proxy sie nicht durch, fragt die Seite alle zehn Sekunden nach. Hinter den Vorlagen für Apache und nginx ist nichts
+  einzustellen; was eine eigene Konfiguration braucht, steht in der Betriebsdoku unter „Änderungen sofort
+  anzeigen“. Eine Seite im Hintergrund holt alles nach, sobald sie wieder zu
+  sehen ist. Begonnene Eingaben bleiben stehen, auch im Briefkopf, bei den Mahnstufen, in einer Mahnung, beim
+  Mailserver und im Verzeichnis der Verarbeitungstätigkeiten, wo eine fremde Änderung sie bisher leerte. Nimmt der
+  Server eine Datei gerade nicht an, etwa weil der Virenscanner startet, schickt die Seite sie nach einer Weile von
+  selbst noch einmal. Wer die Rolle eines Zugangs ändert, nimmt dabei nicht mehr den
+  letzten Tag zurück, den jemand anderes inzwischen gesetzt hat. Auch bei Belehrungen, Textbausteinen, Abwesenheiten,
+  Bereitschaften, der Preisbildung am Artikel und den Zugängen einer Baustelle schreibt das Speichern nicht mehr den Stand vom Öffnen des Formulars zurück. Antwortet der Server nach
+  einer Störung wieder, verschwindet auch „Keine Verbindung“ von selbst. Warum: Bisher holte eine offene Seite Neues nur
+  nach einer eigenen Eingabe, und auch der Wechsel des Menüs half nicht. Die Nachfrage allein hält niemanden angemeldet:
+  Nach zwölf Stunden ohne Bedienung läuft die Sitzung im Büro weiter ab. Auch die Steuerberatung sieht Neues von selbst,
+  solange jemand an der Seite ist. Auf ihrem Gerät liegt weiterhin nichts, und jede Antwort steht im Zugriffsprotokoll.
 - CodeQL meldet sechs Tage aus der Adresse einer Anfrage nicht mehr als Typverwechslung (#1412). Eine Lücke war es nicht,
   jeder dieser Tage wurde schon geprüft, nur in einem Paket, in das CodeQL nicht hineinsieht. Kalender, Abwesenheiten,
   Zeitkonto und die Frist zur Abnahme prüfen jetzt an einer gemeinsamen Stelle. Warum: Solange sechs falsche Meldungen

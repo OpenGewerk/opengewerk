@@ -16,6 +16,8 @@ import {
   type SiteContent,
 } from '@opengewerk/domain'
 
+import type { CallInstructionsPrint } from './template.js'
+
 /**
  * Invoices that between them take every branch of the e-invoice writer.
  *
@@ -48,6 +50,7 @@ export const issuer: IssuerContent = {
   registerNumber: 'HRB 12345',
   managingDirectors: 'Geschäftsführer: Max Nord',
   logo: null,
+  paper: null,
 }
 
 /** The least a business can have and still send an e-invoice under EN 16931. */
@@ -472,3 +475,20 @@ export const samples: readonly {
   { name: 'cash-discount-xrechnung', profile: 'xrechnung', content: cashDiscount },
   { name: 'cash-discount-en16931', profile: 'en16931', content: cashDiscount },
 ]
+
+/** The instructions of a service call, two sheets with nothing signed yet. */
+export const callInstructions: CallInstructionsPrint = {
+  issuer,
+  recipient,
+  call: { number: 'AU-2026-0007', designation: 'Sicherung fällt' },
+  on: '2026-09-15',
+  sheets: [
+    { template: 'withdrawal', title: 'Widerrufsbelehrung' },
+    { template: 'early_start', title: 'Verlangen auf vorzeitigen Beginn' },
+  ].map(({ template, title }) => ({
+    template: template as 'withdrawal' | 'early_start',
+    title,
+    text: 'Sie haben das Recht, diesen Vertrag zu widerrufen.',
+  })),
+  signed: null,
+}

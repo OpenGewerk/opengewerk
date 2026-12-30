@@ -820,6 +820,7 @@ jobs:
         run: >-
           pnpm --filter @opengewerk/server exec vitest run
           src/documents/cii.test.ts src/documents/zugferd.test.ts
+          src/documents/letter-paper.test.ts
         env:
           CII_SAMPLES_DIR: ${{ env.SAMPLES }}
           ZUGFERD_SAMPLES_DIR: ${{ env.SAMPLES }}/zugferd
@@ -861,8 +862,8 @@ jobs:
         run: |
           set -euo pipefail
           count=$(find "$SAMPLES/zugferd" -name '*.pdf' | wc -l)
-          if [ "$count" -lt 5 ]; then
-            echo "Erwartet waren mindestens fünf ZUGFeRD-PDFs, gefunden: $count."
+          if [ "$count" -lt 15 ]; then
+            echo "Erwartet waren mindestens fünfzehn ZUGFeRD-PDFs, gefunden: $count."
             exit 1
           fi
           mkdir -p "$RUNNER_TEMP/reports"

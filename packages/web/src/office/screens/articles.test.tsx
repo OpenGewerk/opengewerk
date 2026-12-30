@@ -786,6 +786,52 @@ describe('an article', () => {
     })
   })
 
+  it('leaves the markup somebody else sets while the pricing is open (#1460)', async () => {
+    const pricing = {
+      ...(following.pricing as NonNullable<ArticleView['pricing']>),
+      markupOnMetal: null,
+    }
+
+    signedInAs('office')
+    serverSays('GET', /^\/articles\/a-1$/, { ...following, pricing })
+    serverSays('PUT', /^\/articles\/a-1\/pricing$/, null, 502)
+    await mount('/artikel/a-1')
+
+    const user = userEvent.setup()
+    const sent = () =>
+      calls.filter((call) => call.path.endsWith('/pricing')).map(({ body }) => body)
+
+    await user.click(await screen.findByRole('button', { name: 'Preisbildung ändern' }))
+    await user.selectOptions(screen.getByLabelText('Aufschlag auf den Metallzuschlag'), 'on')
+    serverSays('GET', /^\/articles\/a-1$/, {
+      ...following,
+      pricing: { ...pricing, basisPoints: 4250 },
+    })
+    window.dispatchEvent(new Event('visibilitychange'))
+    await waitFor(() => {
+      expect(screen.getByLabelText<HTMLInputElement>('Eigener Aufschlag').value).toBe('42,5')
+    })
+    await user.click(screen.getByRole('button', { name: 'Speichern' }))
+    await waitFor(() => {
+      expect(sent()).toEqual([{ fixed: false, basisPoints: 4250, markupOnMetal: true }])
+    })
+
+    // Set back after its answer got lost it still counts as typed: it may have come through.
+    expect(await screen.findByRole('alert')).toBeTruthy()
+    await user.selectOptions(screen.getByLabelText('Aufschlag auf den Metallzuschlag'), '')
+    serverSays('GET', /^\/articles\/a-1$/, {
+      ...following,
+      pricing: { ...pricing, basisPoints: 5000, markupOnMetal: true },
+    })
+    window.dispatchEvent(new Event('visibilitychange'))
+    await waitFor(() => {
+      expect(screen.getByLabelText<HTMLInputElement>('Eigener Aufschlag').value).toBe('50')
+    })
+    expect(screen.getByLabelText<HTMLSelectElement>('Aufschlag auf den Metallzuschlag').value).toBe(
+      '',
+    )
+  })
+
   it('makes another supplier the main one (#463)', async () => {
     signedInAs('office')
     serverSays('GET', /^\/articles\/a-1$/, following)

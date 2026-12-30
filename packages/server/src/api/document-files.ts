@@ -4,6 +4,7 @@ import {
   Inject,
   Injectable,
   InternalServerErrorException,
+  Logger,
   NotFoundException,
   ServiceUnavailableException,
   UnprocessableEntityException,
@@ -17,6 +18,7 @@ import {
   type EInvoiceProfile,
   formatFor,
   isSignable,
+  type IssuerContent,
   missingDetails,
   RuleError,
   shippedRules,
@@ -42,14 +44,14 @@ import { ciiInvoice } from '../documents/cii.js'
 import { contentOf, frozenContent } from '../documents/content.js'
 import { checkedCii, CiiTooLargeError, SchemaCheckError } from '../documents/cii-schema.js'
 import { durabilityLabelSvg } from '../documents/durability-label.js'
-import { LegalGraphicError, legalPage, withLegalPages } from '../documents/legal-graphics.js'
+import { LegalGraphicError, legalPage } from '../documents/legal-graphics.js'
+import { finishedPrint } from '../documents/letter-paper.js'
 import {
   documentTitle,
   headingOf,
   callInstructionsJob,
   type CallInstructionsPrint,
   instructionSheet,
-  legalPagesOf,
   type PrintAssets,
   printJob,
 } from '../documents/template.js'
@@ -224,6 +226,8 @@ export const erasedBeforeKept =
  */
 @Injectable()
 export class DocumentFiles {
+  private readonly logger = new Logger(DocumentFiles.name)
+
   constructor(
     private readonly database: Database,
     @Inject(FILE_STORE) private readonly store: FileStorage,
@@ -338,11 +342,16 @@ export class DocumentFiles {
    * is a fault in the template and says so too, and neither is a crash.
    */
   async print(content: DocumentContent, printedFor: PrintedFor): Promise<Uint8Array> {
-    const rendered = await this.rendered(content, printedFor, (assets) => printJob(content, assets))
-
-    // The pages the law prescribes whole go in after rendering, in place of
-    // the empty pages the template left for them (#431).
-    return this.legal(() => withLegalPages(rendered, legalPagesOf(content)))
+    return this.finished(content.issuer, printedFor, content, (logo) =>
+      printJob(content, {
+        logo,
+        // The label of a guarantee of durability (#433), only for a document
+        // that prints one.
+        durabilityLabel: content.lines.some((line) => line.durability !== null)
+          ? durabilityLabelSvg
+          : null,
+      }),
+    )
   }
 
   /**
@@ -362,7 +371,9 @@ export class DocumentFiles {
       return this.legal(() => legalPage(graphic))
     }
 
-    return this.rendered(content, printedFor, (assets) => instructionSheet(content, index, assets))
+    return this.finished(content.issuer, printedFor, null, (logo) =>
+      instructionSheet(content, index, { logo, durabilityLabel: null }),
+    )
   }
 
   /**
@@ -375,22 +386,9 @@ export class DocumentFiles {
     facts: CallInstructionsPrint,
     printedFor: PrintedFor,
   ): Promise<Uint8Array> {
-    const logo = facts.issuer.logo
-      ? { mediaType: facts.issuer.logo.mediaType, bytes: await this.read(facts.issuer.logo.sha256) }
-      : null
-
-    try {
-      return await this.render(
-        callInstructionsJob(facts, { logo, durabilityLabel: null }),
-        printedFor,
-      )
-    } catch (error) {
-      if (error instanceof RendererUnavailableError) {
-        throw new ServiceUnavailableException(error.message)
-      }
-
-      throw new BadGatewayException(error instanceof Error ? error.message : String(error))
-    }
+    return this.finished(facts.issuer, printedFor, null, (logo) =>
+      callInstructionsJob(facts, { logo, durabilityLabel: null }),
+    )
   }
 
   /** A file of the Commission that is missing or changed is a fault of the installation. */
@@ -406,32 +404,62 @@ export class DocumentFiles {
     }
   }
 
-  private async rendered(
-    content: DocumentContent,
+  /**
+   * The one way from a print job to a PDF: print, lay the letter paper of the
+   * issuer under it (#1411), swap in the pages the law prescribes (#431).
+   * `content` is the record whose pages those are, or null for a sheet that
+   * has none.
+   *
+   * The pictures are read before anything is printed. A letter paper that is
+   * gone or damaged stops the print: a document that says it is on one never
+   * goes out without it.
+   */
+  private async finished(
+    issuer: IssuerContent,
     printedFor: PrintedFor,
-    job: (assets: PrintAssets) => Parameters<Renderer>[0],
+    content: DocumentContent | null,
+    job: (logo: PrintAssets['logo']) => Parameters<Renderer>[0],
   ): Promise<Uint8Array> {
-    const logo = content.issuer.logo
-      ? {
-          mediaType: content.issuer.logo.mediaType,
-          bytes: await this.read(content.issuer.logo.sha256),
-        }
-      : null
-
-    // The label of a guarantee of durability (#433), only for a document that
-    // prints one.
-    const durabilityLabel = content.lines.some((line) => line.durability !== null)
-      ? durabilityLabelSvg
-      : null
+    const paper =
+      issuer.paper === null
+        ? null
+        : { picture: await this.paper(issuer.paper.sha256), layout: issuer.paper.layout }
+    // On a letter paper the logo is part of the picture.
+    const logo =
+      issuer.logo !== null && paper === null
+        ? { mediaType: issuer.logo.mediaType, bytes: await this.read(issuer.logo.sha256) }
+        : null
+    let printed: Uint8Array
 
     try {
-      return await this.render(job({ logo, durabilityLabel }), printedFor)
+      printed = await this.render(job(logo), printedFor)
     } catch (error) {
       if (error instanceof RendererUnavailableError) {
         throw new ServiceUnavailableException(error.message)
       }
 
       throw new BadGatewayException(error instanceof Error ? error.message : String(error))
+    }
+
+    return this.legal(() => finishedPrint(printed, paper, content))
+  }
+
+  /** The picture of a letter paper out of the store, or the sentence that it is gone. */
+  private async paper(sha256: string): Promise<Uint8Array> {
+    try {
+      return await this.store.get(sha256)
+    } catch (error) {
+      if (error instanceof StoredFileMissingError || error instanceof StoredFileDamagedError) {
+        this.logger.error(`The letter paper of a document cannot be read: ${error.message}`)
+
+        throw new InternalServerErrorException(
+          'Das Briefpapier dieses Belegs fehlt im Dateispeicher oder ist beschädigt. Ohne es ' +
+            'wird der Beleg nicht gedruckt. Der Betreiber der Instanz kann die Datei aus der ' +
+            'Sicherung zurückholen.',
+        )
+      }
+
+      throw error
     }
   }
 

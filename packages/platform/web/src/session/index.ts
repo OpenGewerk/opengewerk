@@ -132,6 +132,7 @@ export {
   useRight,
   useRights,
 } from './queries.js'
+export { useAskedAbout } from './asked-about.js'
 export { useFollowingDraft } from './following-draft.js'
 export { readAnew } from './read-anew.js'
 export { type SaidOf, useSaidOf, useStill } from './said-of.js'

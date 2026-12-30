@@ -288,6 +288,27 @@ describe('the mail server of the instance among its settings', () => {
     expect(sent('PUT', '/instance/mail-server')).toEqual([])
   })
 
+  it('puts no password typed for one server beside another that somebody else sets (opengewerk#1460)', async () => {
+    server.answer('GET', '/instance/mail-server', { sends: true, server: kept })
+
+    const user = await settings()
+    const password = async () => within(await form()).getByLabelText<HTMLInputElement>(/^Passwort/)
+
+    await user.type(await password(), 'geheim')
+    server.answer('GET', '/instance/mail-server', {
+      sends: true,
+      server: { ...kept, host: 'smtp.fremd.example', port: 2525 },
+    })
+    act(() => {
+      window.dispatchEvent(new Event('visibilitychange'))
+    })
+    expect(await screen.findByText(/inzwischen geändert/)).toBeTruthy()
+    expect((await password()).value).toBe('geheim')
+    expect(screen.getByDisplayValue(kept.host)).toBeTruthy()
+    expect(screen.queryByDisplayValue('smtp.fremd.example')).toBeNull()
+    expect(screen.queryByDisplayValue('2525')).toBeNull()
+  })
+
   it('does not leave the word of a check beside a server somebody else has set since', async () => {
     server.answer('GET', '/instance/mail-server', { sends: true, server: kept })
     server.answer('POST', '/instance/mail-server/check', {
@@ -477,6 +498,20 @@ describe('the mail server of the instance among its settings', () => {
     expect(await screen.findByText('Der Mailserver ist entfernt, samt Anmeldung.')).toBeTruthy()
     expect(sent('DELETE', '/instance/mail-server')).toHaveLength(1)
     expect(await screen.findByRole('note')).toBeTruthy()
+  })
+
+  it('takes the question back where somebody else sets another one meanwhile (opengewerk#1460)', async () => {
+    server.answer('GET', '/instance/mail-server', { sends: true, server: kept })
+
+    const user = await settings()
+
+    await user.click(within(await form()).getByRole('button', { name: 'Mailserver entfernen' }))
+    expect(await screen.findByRole('alertdialog')).toBeTruthy()
+    await readsAgain({ ...kept, host: 'smtp.neu.example' })
+    await waitFor(() => {
+      expect(screen.queryByRole('alertdialog')).toBeNull()
+    })
+    expect(sent('DELETE', '/instance/mail-server')).toHaveLength(0)
   })
 
   it('says that a kept password no longer opens, at the field it belongs in', async () => {

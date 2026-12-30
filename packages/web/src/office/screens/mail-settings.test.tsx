@@ -77,6 +77,7 @@ beforeEach(() => {
     managingDirectors: 'Geschäftsführer: Max Nord',
     businessName: 'Elektro Nord GmbH',
     logo: null,
+    paper: { active: null, draft: null },
   })
 
   vi.stubGlobal('fetch', (path: string, init?: RequestInit) => {

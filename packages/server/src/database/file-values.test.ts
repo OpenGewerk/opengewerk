@@ -18,6 +18,34 @@ import { connect, resetToMigrated } from './test-database.js'
 /** Writes a row of a tenant that names a file by its hash in the column. */
 type NamingRow = (tenant: string, hash: string) => Promise<void>
 
+/** Writes a document whose content names a file as its logo or as its letter paper (#1411). */
+async function documentNaming(
+  picture: 'logo' | 'paper',
+  tenant: string,
+  hash: string,
+): Promise<void> {
+  const { rows: customers } = await admin.query<{ id: string }>(
+    "insert into customers (tenant_id, kind, name) values ($1, 'business', 'Logo GmbH') returning id",
+    [tenant],
+  )
+  const { rows: documents } = await admin.query<{ id: string }>(
+    `insert into documents (tenant_id, customer_id, kind, document_date)
+     values ($1, $2, 'quote', '2026-10-01') returning id`,
+    [tenant, customers[0]?.id],
+  )
+
+  await admin.query(
+    'insert into document_snapshots (tenant_id, document_id, content) values ($1, $2, $3)',
+    [
+      tenant,
+      documents[0]?.id,
+      JSON.stringify({
+        issuer: { [picture]: { fileId: newId(), sha256: hash, mediaType: 'image/png' } },
+      }),
+    ],
+  )
+}
+
 const jsonbColumns: Readonly<Record<string, NamingRow | null>> = {
   // The files a price list import read, by their hash.
   'article_imports.files': async (tenant, hash) => {
@@ -33,29 +61,9 @@ const jsonbColumns: Readonly<Record<string, NamingRow | null>> = {
     )
   },
   'article_imports.summary': null,
-  // The logo of the letterhead a document was written with.
-  'document_snapshots.content': async (tenant, hash) => {
-    const { rows: customers } = await admin.query<{ id: string }>(
-      "insert into customers (tenant_id, kind, name) values ($1, 'business', 'Logo GmbH') returning id",
-      [tenant],
-    )
-    const { rows: documents } = await admin.query<{ id: string }>(
-      `insert into documents (tenant_id, customer_id, kind, document_date)
-       values ($1, $2, 'quote', '2026-10-01') returning id`,
-      [tenant, customers[0]?.id],
-    )
-
-    await admin.query(
-      'insert into document_snapshots (tenant_id, document_id, content) values ($1, $2, $3)',
-      [
-        tenant,
-        documents[0]?.id,
-        JSON.stringify({
-          issuer: { logo: { fileId: newId(), sha256: hash, mediaType: 'image/png' } },
-        }),
-      ],
-    )
-  },
+  // The logo of the letterhead a document was written with; its letter paper
+  // stands beside it and has a test of its own below.
+  'document_snapshots.content': (tenant, hash) => documentNaming('logo', tenant, hash),
   // The payment term and cash discount an issued document froze (#329), figures and no file.
   'documents.issued_payment_term': null,
   // The totals an issued document froze (#1035), figures and no file.
@@ -68,6 +76,9 @@ const jsonbColumns: Readonly<Record<string, NamingRow | null>> = {
   'incoming_invoices.discounts': null,
   'instance_settings.measures': null,
   'instance_settings.subprocessors': null,
+  // How a document is laid out on the letter paper (#1411); its file has a key of its own.
+  'letterheads.paper_draft_layout': null,
+  'letterheads.paper_layout': null,
   // The part of an invoice a cash discount granted with an allocation stands for (#329).
   'payment_allocations.discount_split': null,
   // Of a refund or a setting off, the part of releases it gives back (#330), figures and no file.
@@ -133,6 +144,11 @@ describe('the values that name a file', () => {
       }
     }
 
+    // The letter paper of a document (#1411), beside the logo in the same column.
+    const paper = 'b'.repeat(64)
+
+    await documentNaming('paper', tenant, paper)
+    expect(await named(paper)).toBe(true)
     expect(await named('0'.repeat(64))).toBe(false)
   })
 

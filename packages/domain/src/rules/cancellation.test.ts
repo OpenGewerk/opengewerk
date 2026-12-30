@@ -44,6 +44,7 @@ const issuer: IssuerContent = {
   registerNumber: null,
   managingDirectors: null,
   logo: null,
+  paper: null,
 }
 
 function line(

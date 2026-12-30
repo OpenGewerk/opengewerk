@@ -13,11 +13,12 @@ import {
 } from '@opengewerk/domain'
 import { Button, Confirm, Field, Panel, SelectField, TextArea } from '@opengewerk/platform-web'
 import { PageHead, Screen } from '@opengewerk/platform-web/office'
+import { useFollowingDraft } from '@opengewerk/platform-web/session'
 import { RequestRefused } from '@opengewerk/platform-web/sync'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Check, Pencil, Plus } from 'lucide-react'
 import { useState } from 'react'
-import type { FormEvent } from 'react'
+import type { Dispatch, FormEvent, SetStateAction } from 'react'
 
 import { snippetPurposeLabel } from '../../app/labels.js'
 import { useMay } from '../../app/queries.js'
@@ -112,6 +113,13 @@ function MailPreview({
   )
 }
 
+interface Draft {
+  readonly purpose: string
+  readonly occasion: MailOccasion
+  readonly title: string
+  readonly body: string
+}
+
 function SnippetForm({
   snippet,
   submitLabel,
@@ -126,22 +134,29 @@ function SnippetForm({
   // leaves the copper to the head (#223).
   const adding = snippet === undefined
   const queries = useQueryClient()
-  const [purpose, setPurpose] = useState<string>(snippet?.purpose ?? 'line')
-  const [occasion, setOccasion] = useState<MailOccasion>(
-    snippet?.mailOccasion ?? 'appointment_arranged',
+  const [working, setWorking] = useState(false)
+  // The list is read again while this is open, and all of it is saved together.
+  const [draft, setDraft, , , lost] = useFollowingDraft<Draft>(
+    {
+      purpose: snippet?.purpose ?? 'line',
+      occasion: snippet?.mailOccasion ?? 'appointment_arranged',
+      title: snippet?.title ?? '',
+      body: snippet?.text ?? '',
+    },
+    working,
   )
-  const [title, setTitle] = useState(snippet?.title ?? '')
-  const [body, setBody] = useState(snippet?.text ?? '')
+  const { purpose, occasion, title, body } = draft
+  const change = (values: Partial<Draft>) => {
+    setDraft((before) => ({ ...before, ...values }))
+  }
   const mail = purpose === 'mail'
 
   /** A new text for mails starts from the shipped one of its occasion. */
   function startFrom(next: MailOccasion) {
     if (adding) {
-      setTitle(shippedMails[next].subject)
-      setBody(shippedMails[next].text)
+      change({ title: shippedMails[next].subject, body: shippedMails[next].text })
     }
   }
-  const [working, setWorking] = useState(false)
   const [trouble, setTrouble] = useState<string | null>(null)
 
   async function save(event: FormEvent) {
@@ -161,6 +176,7 @@ function SnippetForm({
       await queries.invalidateQueries({ queryKey: ['text-snippets'] })
       onDone()
     } catch (error) {
+      lost(error, draft)
       setTrouble(
         error instanceof RequestRefused
           ? error.message
@@ -184,7 +200,7 @@ function SnippetForm({
           value={purpose}
           options={purposeOptions}
           onChange={(next) => {
-            setPurpose(next)
+            change({ purpose: next })
 
             if (next === 'mail' && title === '' && body === '') {
               startFrom(occasion)
@@ -198,7 +214,7 @@ function SnippetForm({
             options={occasionOptions}
             hint="Je Anlass ein Text. Ohne eigenen gilt der mitgelieferte."
             onChange={(next) => {
-              setOccasion(next as MailOccasion)
+              change({ occasion: next as MailOccasion })
               startFrom(next as MailOccasion)
             }}
           />
@@ -208,7 +224,7 @@ function SnippetForm({
             required
             value={title}
             onChange={(event) => {
-              setTitle(event.target.value)
+              change({ title: event.target.value })
             }}
           />
         )}
@@ -219,7 +235,7 @@ function SnippetForm({
           required
           value={title}
           onChange={(event) => {
-            setTitle(event.target.value)
+            change({ title: event.target.value })
           }}
         />
       ) : null}
@@ -228,7 +244,7 @@ function SnippetForm({
         rows={mail ? 8 : 6}
         value={body}
         onChange={(event) => {
-          setBody(event.target.value)
+          change({ body: event.target.value })
         }}
       />
       {mail ? (
@@ -285,12 +301,15 @@ function SnippetForm({
 function SnippetEntry({
   snippet,
   editable,
+  editing,
+  setEditing,
 }: {
   readonly snippet: TextSnippet
   readonly editable: boolean
+  readonly editing: boolean
+  readonly setEditing: (editing: boolean) => void
 }) {
   const queries = useQueryClient()
-  const [editing, setEditing] = useState(false)
   const [removing, setRemoving] = useState(false)
   const [working, setWorking] = useState(false)
   const [trouble, setTrouble] = useState<string | null>(null)
@@ -391,12 +410,19 @@ function SnippetList({
   purpose,
   snippets,
   editable,
+  open,
+  setOpen,
 }: {
   readonly purpose: SnippetPurpose
   readonly snippets: readonly TextSnippet[]
   readonly editable: boolean
+  /** Where each one edited stood when its form was opened. */
+  readonly open: ReadonlyMap<string, SnippetPurpose>
+  readonly setOpen: Dispatch<SetStateAction<ReadonlyMap<string, SnippetPurpose>>>
 }) {
-  const listed = snippets.filter((snippet) => snippet.purpose === purpose)
+  // One that somebody else puts into another list stays here while its form is
+  // open: it would be drawn anew there, without what was typed.
+  const listed = snippets.filter((snippet) => (open.get(snippet.id) ?? snippet.purpose) === purpose)
 
   return (
     <Panel title={listTitle[purpose]}>
@@ -406,7 +432,21 @@ function SnippetList({
       ) : (
         <ul>
           {listed.map((snippet) => (
-            <SnippetEntry key={snippet.id} snippet={snippet} editable={editable} />
+            <SnippetEntry
+              key={snippet.id}
+              snippet={snippet}
+              editable={editable}
+              editing={open.has(snippet.id)}
+              setEditing={(editing) => {
+                setOpen(
+                  (before) =>
+                    new Map([
+                      ...[...before].filter(([id]) => id !== snippet.id),
+                      ...(editing ? [[snippet.id, purpose] as const] : []),
+                    ]),
+                )
+              }}
+            />
           ))}
         </ul>
       )}
@@ -427,7 +467,9 @@ export function TextSnippetScreen() {
   const snippets = useQuery({ queryKey: ['text-snippets'], queryFn: textSnippets })
   const editable = useMay('document.write')
   const [adding, setAdding] = useState(false)
+  const [open, setOpen] = useState<ReadonlyMap<string, SnippetPurpose>>(new Map())
   const all = snippets.data ?? []
+  const shared = { snippets: all, editable, open, setOpen }
 
   return (
     <Screen>
@@ -469,12 +511,12 @@ export function TextSnippetScreen() {
         </p>
       ) : null}
 
-      <SnippetList purpose="line" snippets={all} editable={editable} />
+      <SnippetList purpose="line" {...shared} />
       <div className="grid gap-3 lg:grid-cols-2">
-        <SnippetList purpose="intro" snippets={all} editable={editable} />
-        <SnippetList purpose="closing" snippets={all} editable={editable} />
+        <SnippetList purpose="intro" {...shared} />
+        <SnippetList purpose="closing" {...shared} />
       </div>
-      <SnippetList purpose="mail" snippets={all} editable={editable} />
+      <SnippetList purpose="mail" {...shared} />
     </Screen>
   )
 }

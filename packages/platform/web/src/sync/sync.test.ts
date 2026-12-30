@@ -3094,6 +3094,56 @@ describe('an exchange with the server', () => {
       expect(exchangeRefusal(client.status())).toBe(noRight)
     })
 
+    it.each([502, 503, 504])(
+      'is that nobody answered when a proxy says %i for a server that is starting again (opengewerk#1460)',
+      async (status) => {
+        const client = await start(transport)
+
+        transport.refuse = new RequestRefused(status, 'Der Server hat die Anfrage abgelehnt.')
+        await client.synchronise()
+
+        expect(client.status()).toMatchObject({ troubleKind: 'unreachable', passes: true })
+      },
+    )
+
+    it.each([
+      [429, true],
+      [500, true],
+      [403, false],
+      [409, false],
+    ])('may be tried again by itself after a %i: %s (opengewerk#1460)', async (status, passes) => {
+      const client = await start(transport)
+
+      transport.refuse = new RequestRefused(status, 'Das geht nicht.', {
+        message: 'Das geht nicht.',
+      })
+      await client.synchronise()
+
+      expect(client.status().passes).toBe(passes)
+    })
+
+    it('keeps the own sentence of a server that cannot just now, and that this passes', async () => {
+      const client = await start(transport)
+      const message = 'Das dauerte zu lange. Geändert ist nichts, bitte noch einmal versuchen.'
+
+      transport.refuse = new RequestRefused(503, message, { message })
+      await client.synchronise()
+
+      expect(client.status()).toMatchObject({
+        troubleKind: 'exchange_refused',
+        trouble: message,
+        passes: true,
+      })
+
+      transport.refuse = new RequestRefused(403, noRight, { message: noRight })
+      await client.synchronise()
+      expect(client.status().passes).toBe(false)
+
+      transport.refuse = null
+      await client.synchronise()
+      expect(client.status()).toMatchObject({ troubleKind: null, passes: false })
+    })
+
     it('counts a session that ran out as an answer as well', async () => {
       const client = await start(transport)
 

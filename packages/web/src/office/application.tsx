@@ -46,7 +46,7 @@ const settings = [
     key: 'briefkopf',
     to: '/einstellungen/briefkopf',
     title: 'Briefkopf',
-    about: 'Name, Anschrift, Bankverbindung und Logo, oben und unten auf jedem Beleg.',
+    about: 'Name, Anschrift, Bankverbindung, Logo und eigenes Briefpapier für jeden Beleg.',
     icon: File,
     right: 'settings.read',
   },

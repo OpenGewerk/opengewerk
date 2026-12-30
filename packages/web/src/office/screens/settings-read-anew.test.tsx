@@ -118,6 +118,7 @@ const letterhead = {
   managingDirectors: null,
   businessName: 'Elektro Nord GmbH',
   logo: null,
+  paper: { active: null, draft: null },
 }
 const parameter = (key: string, value: number) => ({
   id: 'p-1',
@@ -520,6 +521,7 @@ describe.each([
     label: 'Gebühr Verbraucher',
     typed: '3,00',
     shown: '5,00',
+    refused: '3,00',
     button: 'Speichern',
     saved: 'Gespeichert.',
   },
@@ -534,6 +536,7 @@ describe.each([
     label: 'Straße',
     typed: 'Werftweg',
     shown: 'Kaiallee',
+    refused: 'Werftweg',
     button: 'Briefkopf speichern',
     saved: 'Gespeichert.',
   },
@@ -564,6 +567,7 @@ describe.each([
     label: 'Text',
     typed: 'Bitte bald zahlen.',
     shown: 'Bitte gleich zahlen.',
+    refused: 'Bitte bald zahlen.',
     button: 'Speichern',
     saved: 'Gespeichert.',
   },

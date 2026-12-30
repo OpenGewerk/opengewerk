@@ -1,5 +1,6 @@
 import {
   otherAccountSignedIn,
+  unattendedHeader,
   workingAsHeader,
   workingInHeader,
   workingInParameter,
@@ -841,6 +842,36 @@ describe('how long a session lasts', () => {
     expect((await rowOf(desk)).left).toBeGreaterThan(12 * hour - 5 * 60_000)
     expect((await rowOf(device)).left).toBeGreaterThan(30 * day - hour)
     expect((await rowOf(device)).long_lived).toBe(true)
+  })
+
+  /**
+   * An open page asks every few seconds what others have changed
+   * (opengewerk#1460). With nobody at it, that is no use of the session.
+   */
+  it('does not renew a session for what a page asks with nobody at it', async () => {
+    const desk = await inTenant(member.email)
+
+    await expiresIn(desk, 2 * hour)
+    await http()
+      .get('/probe/members')
+      .set('cookie', withCookies(desk))
+      .set(unattendedHeader, '1')
+      .expect(200)
+    await http()
+      .get(`${authenticationPath}/get-session`)
+      .set('cookie', withCookies(desk))
+      .set(unattendedHeader, '1')
+      .expect(200)
+
+    expect((await rowOf(desk)).left).toBeLessThan(2 * hour + 1)
+
+    // The same questions of somebody at the page are one.
+    await http()
+      .get(`${authenticationPath}/get-session`)
+      .set('cookie', withCookies(desk))
+      .expect(200)
+
+    expect((await rowOf(desk)).left).toBeGreaterThan(12 * hour - 5 * 60_000)
   })
 
   it('leaves a session alone that was renewed a moment ago', async () => {

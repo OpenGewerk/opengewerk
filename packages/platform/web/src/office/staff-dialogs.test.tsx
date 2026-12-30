@@ -1,6 +1,6 @@
 import type { RoleDefinition } from '@opengewerk/platform-domain'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
 import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -111,7 +111,12 @@ function shelves(over: Partial<StaffAdditions<string>> = {}): StaffAdditions<str
     known: true,
     ofMember: (person) => (person.userId === 'u-2' ? 'A3' : 'alle'),
     ofInvitation: () => 'B1',
-    startWith: (person) => (person === null ? 'A1' : person.userId === 'u-2' ? 'A3' : 'alle'),
+    startWith: (person) =>
+      person === null
+        ? 'A1'
+        : person.userId === 'u-2'
+          ? ((person as { shelf?: string }).shelf ?? 'A3')
+          : 'alle',
     fields: ({ value, role, onChange }) => (
       <Field
         label="Regalname"
@@ -755,6 +760,93 @@ describe('the last day of an access (for opengewerk-haustechnik#339)', () => {
         lastDay: '2026-11-30',
       },
     ])
+  })
+
+  it('stays where a colleague set it while the dialog was open and only the role is changed (opengewerk#1460)', async () => {
+    server.answer('PATCH', '/staff/u-2', {})
+    staffScreen()
+
+    const person = userEvent.setup()
+    const dialog = await accessOfMax(person)
+
+    server.answer('GET', '/staff', [lea, { ...max, lastDay: '2999-11-30', shelf: 'B7' }])
+    act(() => {
+      window.dispatchEvent(new Event('visibilitychange'))
+    })
+    await waitFor(() => {
+      expect((within(dialog).getByLabelText(/^Letzter Tag/) as HTMLInputElement).value).toBe(
+        '2999-11-30',
+      )
+    })
+    await person.click(within(dialog).getByRole('radio', { name: 'Leitung' }))
+    await save(person, dialog)
+    await untilClosed()
+
+    expect(sent('PATCH', '/staff/u-2')).toEqual([
+      { roles: ['lead'], additions: { shelf: 'B7', for: 'lead' } },
+    ])
+  })
+
+  it('stays as it was set back here after an answer got lost, though that save came through (opengewerk#1460)', async () => {
+    server.answer('PATCH', '/staff/u-2', null, 502)
+    staffScreen()
+
+    const person = userEvent.setup()
+    const dialog = await accessOfMax(person)
+    const lastDay = () => within(dialog).getByLabelText<HTMLInputElement>(/^Letzter Tag/)
+
+    await person.type(lastDay(), '2999-10-31')
+    await save(person, dialog)
+    await within(dialog).findByRole('alert')
+    await person.clear(lastDay())
+
+    // Read by now, with a shelf that only shows that it was.
+    server.answer('GET', '/staff', [
+      lea,
+      { ...max, name: 'Max Neu', lastDay: '2999-10-31', shelf: 'B7' },
+    ])
+    act(() => {
+      window.dispatchEvent(new Event('visibilitychange'))
+    })
+    await waitFor(() => {
+      expect(within(dialog).getByLabelText<HTMLInputElement>('Name').value).toBe('Max Neu')
+    })
+    expect(lastDay().value).toBe('')
+  })
+
+  it('stays as it was set back here while the save is on its way, whatever is read before its answer (opengewerk#1460)', async () => {
+    staffScreen()
+
+    const person = userEvent.setup()
+    const dialog = await accessOfMax(person)
+    const name = () => within(dialog).getByLabelText<HTMLInputElement>('Name')
+    const answering = globalThis.fetch
+    let lose: (() => void) | undefined
+
+    vi.stubGlobal('fetch', (path: string, init?: RequestInit) =>
+      init?.method === 'PATCH'
+        ? new Promise<Response>((resolve) => {
+            lose = () => {
+              resolve(new Response('', { status: 502 }))
+            }
+          })
+        : answering(path, init),
+    )
+
+    await person.type(name(), ' Neu')
+    await save(person, dialog)
+    await person.clear(name())
+    await person.type(name(), max.name)
+
+    // The save has come through by now, and is read before its answer is lost.
+    server.answer('GET', '/staff', [lea, { ...max, name: 'Max Mitglied Neu', shelf: 'B7' }])
+    act(() => {
+      window.dispatchEvent(new Event('visibilitychange'))
+    })
+    await screen.findByText('Max Mitglied Neu')
+    lose?.()
+    await within(dialog).findByRole('alert')
+    expect(name().value).toBe(max.name)
   })
 
   it('is changed and taken away with the role, and the list says until when', async () => {

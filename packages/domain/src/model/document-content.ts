@@ -6,6 +6,7 @@ import type { LineKind, LineUnit, PriceBase } from './document-line.js'
 import type { FileId, IsoDate, TenantId } from '@opengewerk/platform-domain'
 import type { DocumentId, DocumentSnapshotId } from './identifier.js'
 import type { InstructionTemplate, WithdrawalVariant } from './instruction.js'
+import type { LetterPaperLayout } from './letterhead.js'
 
 /**
  * Everything a document says, in one record, as it stood when it was issued.
@@ -40,14 +41,28 @@ import type { InstructionTemplate, WithdrawalVariant } from './instruction.js'
  * version 16 the day of the supply apart from the period (#1037), version 17
  * the cash discount of the payment term (#329), version 18 the cash discount
  * granted on a progress invoice that a final invoice takes off (#1226),
- * version 19 a reminder of the Mahnwesen with what it asks for (#328).
+ * version 19 a reminder of the Mahnwesen with what it asks for (#328), version
+ * 20 the letter paper it is printed on (#1411).
  */
-export const documentContentVersion = 19
+export const documentContentVersion = 20
 
 export interface LogoContent {
   readonly fileId: FileId
   readonly sha256: string
   readonly mediaType: string
+}
+
+/**
+ * The letter paper a document is printed on (#1411): the picture behind its
+ * pages by its hash, and how the document is laid out on it. Frozen with the
+ * document, so that one printed for the first time a year later still comes
+ * out on the paper of its day.
+ */
+export interface LetterPaperContent {
+  readonly fileId: FileId
+  readonly sha256: string
+  readonly mediaType: string
+  readonly layout: LetterPaperLayout
 }
 
 /** The business a document comes from, out of its letterhead. */
@@ -65,7 +80,12 @@ export interface IssuerContent extends Address {
   readonly registerNumber: string | null
   readonly managingDirectors: string | null
   readonly logo: LogoContent | null
+  /** Null for a business without an active letter paper, and in every record before version 20. */
+  readonly paper: LetterPaperContent | null
 }
+
+/** The business as every version before 20 froze it, without a letter paper. */
+export type IssuerContentV19 = Omit<IssuerContent, 'paper'>
 
 /** Who a document is addressed to. */
 export interface RecipientContent extends Address {
@@ -431,8 +451,14 @@ export interface ReportFieldContent {
   readonly text: string
 }
 
+/** The nineteenth shape, from #328: reminders of the Mahnwesen, and no letter paper yet. */
+export interface DocumentContentV19 extends Omit<DocumentContent, 'version' | 'issuer'> {
+  readonly version: 19
+  readonly issuer: IssuerContentV19
+}
+
 /** The eighteenth shape, from #1226: no reminders of the Mahnwesen yet. */
-export interface DocumentContentV18 extends Omit<DocumentContent, 'version' | 'dunning'> {
+export interface DocumentContentV18 extends Omit<DocumentContentV19, 'version' | 'dunning'> {
   readonly version: 18
 }
 
@@ -542,6 +568,7 @@ export interface DocumentContentV1 extends Omit<
 /** Any shape a snapshot may have been written in. */
 export type StoredDocumentContent =
   | DocumentContent
+  | DocumentContentV19
   | DocumentContentV18
   | DocumentContentV17
   | DocumentContentV16
