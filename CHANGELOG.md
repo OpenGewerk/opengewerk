@@ -15,7 +15,7 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   es nicht. Mit dem Auszug gehen seine Datei und seine Umsätze, im Änderungsprotokoll wird er geschwärzt, und die
   Buchungen im Journal bleiben. Löschkonzept und Verzeichnis der Verarbeitungstätigkeiten nennen Kontoauszüge jetzt. Bei
   einem Auszug, der schon vor dem Update eingelesen war, zählt der Tag des Einlesens. Im Änderungsprotokoll steht ein
-  neuer Auszug als ein Eintrag und nicht mehr mit jedem Wert seiner Umsätze: Die zeigt seine Datei, und Löschen hielt
+  neuer Auszug als ein Eintrag und nicht mehr mit jedem Wert seiner Umsätze: Die stehen unter „Bank“, und Löschen hielt
   sonst bei tausenden Umsätzen minutenlang alle anderen auf. Migration 0213.
 
 ### Behoben
