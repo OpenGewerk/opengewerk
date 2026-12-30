@@ -21,7 +21,8 @@ import { largestInvoiceXmlBytes, UnreadableInvoice } from './invoice-xml.js'
  *
  * Half a megabyte of PDF can hold half a gigabyte of nothing: what is packed
  * in it is unpacked within a budget, and of the papers attached only the one
- * that is the invoice.
+ * that is the invoice. How long that takes is up to the file, so it is done
+ * in a thread that can be ended (`embedded-invoice.ts`), and only there.
  */
 
 /**
@@ -30,9 +31,6 @@ import { largestInvoiceXmlBytes, UnreadableInvoice } from './invoice-xml.js'
  * the first in this order is the invoice.
  */
 const embeddedNames = ['factur-x.xml', 'xrechnung.xml', 'zugferd-invoice.xml']
-
-/** The most everything packed may come to that the library unpacks while it opens the file. */
-export const mostUnpackedBytes = 64_000_000
 
 /** The most entries looked at among the attached papers: a tree may lead in a circle. */
 const mostEntries = 10_000
@@ -86,10 +84,7 @@ function countUnpacking(): void {
 countUnpacking()
 
 /** The XML of the invoice in a PDF, or `UnreadableInvoice` with the reason there is none. */
-export async function embeddedInvoice(
-  pdf: Uint8Array,
-  held: Budget = { left: mostUnpackedBytes },
-): Promise<Uint8Array> {
+export async function invoiceInPdf(pdf: Uint8Array, held: Budget): Promise<Uint8Array> {
   let looked: AttachedPapers
 
   try {

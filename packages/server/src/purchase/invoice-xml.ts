@@ -9,6 +9,8 @@ import {
   XmlParseError,
 } from 'libxml2-wasm'
 
+import type { PdfBudget } from './embedded-invoice.js'
+
 /**
  * The XML of an invoice somebody else wrote (#337): read without trusting it.
  *
@@ -34,8 +36,8 @@ export const largestInvoiceXmlBytes = 10_000_000
  */
 export interface TagBudget {
   tags: number
-  /** What is left for unpacking the PDFs among them, in bytes; each has its own where none is said. */
-  unpacking?: { left: number }
+  /** What is left for the PDFs among them; each has its own where none is said. */
+  pdfs?: PdfBudget
 }
 
 /** Enough for an invoice with thousands of lines. */

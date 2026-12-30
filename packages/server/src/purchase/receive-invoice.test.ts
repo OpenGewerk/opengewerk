@@ -25,7 +25,8 @@ import {
 } from '../documents/test-samples.js'
 import { zugferdPdf } from '../documents/zugferd.js'
 import { largestInvoiceXmlBytes } from './invoice-xml.js'
-import { mostUnpackedBytes } from './pdf-invoice.js'
+import { embeddedInvoice, mostUnpackedBytes } from './embedded-invoice.js'
+import { invoiceInPdf } from './pdf-invoice.js'
 import {
   mostInvoiceAttachments,
   readInvoiceAttachments,
@@ -680,7 +681,10 @@ describe('a file', () => {
     expect(bomb.byteLength).toBeLessThan(2_000_000)
 
     try {
-      await expect(readInvoiceFile(bomb)).rejects.toThrow(/ausgepackt viel größer/)
+      // In this thread, where the streams are counted.
+      await expect(invoiceInPdf(bomb, { left: mostUnpackedBytes })).rejects.toThrow(
+        /ausgepackt viel größer/,
+      )
     } finally {
       largest.stop()
     }
@@ -850,9 +854,50 @@ describe('a file', () => {
     await expect(readInvoiceFile(bytes(ublInvoice), budget)).rejects.toThrow(/mehr Elemente/)
   })
 
+  /** Over a line of digits the library takes four times as long for twice as many. */
+  const endless = bytes(`%PDF-1.7\n1 0 obj\n1\nendobj\nx${'1'.repeat(400_000)}`)
+
+  it('gives up a PDF nobody gets through, and holds nobody up meanwhile', async () => {
+    let longest = 0
+    let last = performance.now()
+    const beat = setInterval(() => {
+      longest = Math.max(longest, performance.now() - last)
+      last = performance.now()
+    }, 10)
+    const budget = { left: mostUnpackedBytes, ms: 1_500 }
+
+    await expect(embeddedInvoice(endless, budget)).rejects.toThrow(/dauert zu lange/)
+    clearInterval(beat)
+    expect(longest).toBeLessThan(700)
+    // The time of those that come together is one, too: nothing is left for the next.
+    expect(budget.ms).toBeLessThanOrEqual(0)
+    await expect(embeddedInvoice(await rawPdf([packedInvoice()]), budget)).rejects.toThrow(
+      /dauert zu lange/,
+    )
+  })
+
+  it('reads a few at once, and lets the others wait for a place', async () => {
+    const file = await rawPdf([packedInvoice()])
+    const order: string[] = []
+    const slow = Array.from({ length: 3 }, () =>
+      embeddedInvoice(endless, { left: mostUnpackedBytes, ms: 1_500 }).catch(() => {
+        order.push('slow')
+      }),
+    )
+    const others = Array.from({ length: 4 }, async () => {
+      await embeddedInvoice(file)
+      order.push('read')
+    })
+
+    await Promise.all([...slow, ...others])
+    // None of them before a place was free, and each of them in the end.
+    expect(order[0]).toBe('slow')
+    expect(order.filter((each) => each === 'read')).toHaveLength(4)
+  })
+
   it('shares what may be unpacked among the PDFs that come together', async () => {
     const file = await packedTo(12)
-    const budget = { tags: 500_000, unpacking: { left: mostUnpackedBytes } }
+    const budget = { tags: 500_000, pdfs: { left: mostUnpackedBytes, ms: 60_000 } }
     let read = 0
 
     // One by one each of them may be: together they are no invoices any more.

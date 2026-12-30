@@ -3,7 +3,7 @@ import type { InvoiceFinding, ReceivedInvoice } from '@opengewerk/domain/receive
 import { ciiSchemaFaults } from '../documents/cii-schema.js'
 import { papersOf } from './invoice-papers.js'
 import { UnreadableInvoice, withInvoiceXml, type TagBudget } from './invoice-xml.js'
-import { embeddedInvoice } from './pdf-invoice.js'
+import { embeddedInvoice } from './embedded-invoice.js'
 import { readCii } from './read-cii.js'
 import { readUbl } from './read-ubl.js'
 
@@ -31,7 +31,7 @@ export const mostInvoiceAttachments = 50
  */
 export async function readInvoiceFile(bytes: Uint8Array, budget?: TagBudget): Promise<ReadFile> {
   if (isPdf(bytes)) {
-    const xml = await embeddedInvoice(bytes, budget?.unpacking)
+    const xml = await embeddedInvoice(bytes, budget?.pdfs)
 
     return { container: 'pdf', xml, invoice: readInvoiceXml(xml, budget) }
   }

@@ -464,6 +464,15 @@ async function writePositions(
   )
 }
 
+/**
+ * One after the other for whoever enters a file that waits and whoever puts it
+ * away: each begins where the other ends, and they would wait for each other.
+ * The application may not change these rows, and so may not lock them either.
+ */
+export async function holdMailboxFile(tx: TenantTransaction, id: string): Promise<void> {
+  await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`mailbox-file:${id}`}, 0))`)
+}
+
 /** A file that came by mail and waits (#339), or null where it is gone or was never kept. */
 export async function mailboxFileOf(tx: TenantTransaction, id: unknown) {
   const [row] = isUuid(id)
@@ -504,6 +513,11 @@ export async function enterIncomingInvoice(
   }
 
   const mailed = input['mailboxFileId'] ?? null
+
+  if (isUuid(mailed)) {
+    await holdMailboxFile(tx, mailed)
+  }
+
   const paper = mailed === null ? null : await mailboxFileOf(tx, mailed)
 
   if (mailed !== null && (paper === null || from !== null)) {

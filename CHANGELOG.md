@@ -74,6 +74,14 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   Momentaufnahme, bis jeder Betrieb seine Fassung hat. Die Prüfung des Updates lässt diese Einträge ebenfalls zu. Warum:
   Eine Prüfung, die ohne Grund rot wird, verdeckt einen echten Fehler an der Sicherung (#1493).
 
+### Sicherheit
+
+- Ein PDF hält die Instanz nicht mehr an (#339). Die E-Rechnung in einem hochgeladenen PDF wird jetzt neben der Anwendung
+  gelesen, höchstens zehn Sekunden lang und mit begrenztem Speicher. Warum: Ein eigens dafür gebautes PDF von wenigen
+  Kilobyte beschäftigte den Server lange, und solange bekam niemand eine Antwort, auch kein anderer Betrieb. Es brauchte
+  dazu einen Zugang mit dem Recht, Eingangsrechnungen zu erfassen. Betroffen ist 0.12.0. Ein PDF, das länger braucht,
+  lehnt OpenGewerk ab; aus dem Rechnungspostfach wartet es als einfaches PDF.
+
 ## [0.12.0] - 2026-12-30
 
 Mit der zwölften Fassung führt der Betrieb seine Bücher in OpenGewerk. E-Rechnungen von Lieferanten kommen unter

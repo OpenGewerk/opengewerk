@@ -10,13 +10,13 @@ import {
   startRepeating,
   type TenantTransaction,
 } from '@opengewerk/platform-server'
-import { and, eq } from 'drizzle-orm'
+import { and, eq, inArray } from 'drizzle-orm'
 
 import type { RequestIdentity } from '../api/identity.js'
 import { IncomingFiles } from '../api/incoming-file.js'
 import { incomingInvoices, invoiceMailboxes, mailboxFiles } from '../database/schema/index.js'
+import { mostUnpackedBytes } from '../purchase/embedded-invoice.js'
 import { invoiceTags, type TagBudget, UnreadableInvoice } from '../purchase/invoice-xml.js'
-import { mostUnpackedBytes } from '../purchase/pdf-invoice.js'
 import { acceptInvoice, type ReadFile } from '../purchase/receive-invoice.js'
 import { keepReceivedInvoice } from '../purchase/received-invoices.js'
 import { todayInGermany } from '../today.js'
@@ -49,7 +49,10 @@ export const mostFilesPerMail = 50
 /** How long a pass goes on to the next mail: the other businesses wait behind it. */
 const passMs = 180_000
 
-/** How often a mail is tried that fails by itself, an hour's worth of passes, before the next ones go on. */
+/**
+ * How often a mail is tried that fails by itself before the next ones go on:
+ * an hour's worth of passes, those somebody asked for not counted.
+ */
 export const triesPerMail = 12
 
 /** The same for one whose files keep the scanner for minutes: nobody else of the business gets to it then. */
@@ -57,6 +60,12 @@ export const triesPerSlowMail = 3
 
 /** How many of the mails behind one are asked for before the server is taken for the one that fails. */
 const mostAskedInstead = 3
+
+/** How long the PDFs of one mail are searched for an invoice; the rest of them wait as plain ones. */
+const mailPdfMs = 30_000
+
+/** How many files of one mail are named that were not kept; the others are counted. */
+const mostRefusalsNamed = 5
 
 /** How long the files of one mail are looked at before the next one of them is left for another try. */
 const mailScanMs = 300_000
@@ -176,7 +185,9 @@ export class InvoiceMailboxes {
 
       try {
         const { connection } = kept
-        const found = await this.read(tenantId, kept.row, session, () => context.open(connection))
+        const found = await this.read(tenantId, kept.row, session, asked, () =>
+          context.open(connection),
+        )
 
         this.looked.set(tenantId, new Date())
 
@@ -208,6 +219,7 @@ export class InvoiceMailboxes {
     tenantId: TenantId,
     row: MailboxRow,
     session: MailboxSession,
+    asked: boolean,
     openAnew: () => Promise<MailboxSession>,
   ): Promise<{ readonly invoices: number; readonly files: number }> {
     const last =
@@ -224,7 +236,7 @@ export class InvoiceMailboxes {
         break
       }
 
-      const taken = await this.takeInTime(tenantId, row, session, mail, () =>
+      const taken = await this.takeInTime(tenantId, row, session, mail, asked, () =>
         handsOverAny(openAnew, mails.slice(place + 1, place + 1 + mostAskedInstead)),
       )
 
@@ -287,6 +299,7 @@ export class InvoiceMailboxes {
     row: MailboxRow,
     session: MailboxSession,
     mail: FoundMail,
+    asked: boolean,
     othersCome: () => Promise<boolean>,
   ): Promise<{ readonly invoices: number; readonly files: number }> {
     const key = `${row.id}:${String(row.revision)}:${session.uidValidity}:${String(mail.uid)}`
@@ -298,7 +311,7 @@ export class InvoiceMailboxes {
 
       return taken
     } catch (error) {
-      if (!mayBeTheMail(error)) {
+      if (asked || !mayBeTheMail(error)) {
         throw error
       }
 
@@ -366,7 +379,10 @@ export class InvoiceMailboxes {
           })
     const found = read?.files ?? []
     // For all of its files together: packed, fifty of the largest fit into a small mail.
-    const budget: TagBudget = { tags: invoiceTags, unpacking: { left: mostUnpackedBytes } }
+    const budget: TagBudget = {
+      tags: invoiceTags,
+      pdfs: { left: mostUnpackedBytes, ms: mailPdfMs },
+    }
     const begun = performance.now()
 
     for (const file of found.slice(0, mostFilesPerMail)) {
@@ -375,6 +391,18 @@ export class InvoiceMailboxes {
       }
 
       taken.push(await this.takeFile(tenantId, file, read?.sender ?? 'unbekannt', budget))
+    }
+
+    const refusals = taken.filter((each) => each.kind === 'refused')
+
+    if (refusals.length > mostRefusalsNamed) {
+      const unnamed = new Set<Taken>(refusals.slice(mostRefusalsNamed))
+
+      taken.splice(0, taken.length, ...taken.filter((each) => !unnamed.has(each)), {
+        kind: 'refused',
+        name: 'Weitere Dateien',
+        problem: `Aus derselben E-Mail wurden ${String(unnamed.size)} weitere Dateien nicht gespeichert. Sie liegen im Postfach.`,
+      })
     }
 
     if (found.length > mostFilesPerMail) {
@@ -391,6 +419,15 @@ export class InvoiceMailboxes {
         name: 'Weitergeleitete E-Mail',
         problem:
           'Eine angehängte E-Mail ließ sich nicht lesen. Sie ist beschädigt oder steckt zu tief in anderen E-Mails und liegt im Postfach.',
+      })
+    }
+
+    if (read?.sealed === true && found.length === 0) {
+      taken.push({
+        kind: 'refused',
+        name: 'Verpackte E-Mail',
+        problem:
+          'Die E-Mail ist verschlüsselt oder so verpackt, dass OpenGewerk ihre Anhänge nicht sieht. Sie liegt im Postfach.',
       })
     }
 
@@ -711,7 +748,12 @@ async function enteredAlready(tx: TenantTransaction, sha256: string): Promise<bo
   const [there] = await tx
     .select({ id: incomingInvoices.id })
     .from(incomingInvoices)
-    .where(eq(incomingInvoices.fileSha256, sha256))
+    .where(
+      and(
+        eq(incomingInvoices.fileSha256, sha256),
+        inArray(incomingInvoices.state, ['entered', 'approved']),
+      ),
+    )
     .limit(1)
 
   return there !== undefined

@@ -17,6 +17,8 @@ export interface ReadMail {
   readonly files: readonly MailFile[]
   /** Whether a mail attached to it was not read: damaged, or too deep inside others. */
   readonly leftOut: boolean
+  /** Whether it, or one in it, is encrypted or packed as a whole. */
+  readonly sealed: boolean
 }
 
 /** A mail that cannot be read: damaged, or built so that reading it takes the server with it. */
@@ -32,6 +34,7 @@ interface ParsedMail {
     readonly content: ArrayBuffer
   }[]
   readonly leftOut: boolean
+  readonly sealed: boolean
 }
 
 /** How long a mail is read, and with how much room; one of the largest size takes well under a second. */
@@ -51,6 +54,13 @@ const parser = `
 const { parentPort, workerData } = require('node:worker_threads')
 
 const deepest = 2
+// Encrypted or signed as a whole, and the one Outlook packs its files into.
+const envelopes = new Set([
+  'application/pkcs7-mime',
+  'application/x-pkcs7-mime',
+  'application/ms-tnef',
+  'application/vnd.ms-tnef',
+])
 const reports = new Set([
   'message/delivery-status',
   'message/disposition-notification',
@@ -69,6 +79,7 @@ void import(workerData.parser).then(async ({ default: PostalMime }) => {
       ) || mail.attachments.some(({ mimeType }) => reports.has(mimeType))
     const attachments = []
     let leftOut = false
+    let sealed = mail.attachments.some(({ mimeType }) => envelopes.has(mimeType))
 
     for (const { filename, mimeType, content } of mail.attachments) {
       if (mimeType !== 'message/rfc822' && !/\\.eml$/i.test(filename ?? '')) {
@@ -81,10 +92,11 @@ void import(workerData.parser).then(async ({ default: PostalMime }) => {
 
         attachments.push(...(inside?.attachments ?? []))
         leftOut ||= inside === null || inside.leftOut
+        sealed ||= inside?.sealed === true
       }
     }
 
-    return { from: mail.from, subject: mail.subject, attachments, leftOut }
+    return { from: mail.from, subject: mail.subject, attachments, leftOut, sealed }
   }
 
   parentPort.postMessage(await read(workerData.source, 0))
@@ -158,6 +170,7 @@ export async function readMail(source: Uint8Array): Promise<ReadMail> {
     ),
     subject: plain(mail.subject),
     leftOut: mail.leftOut,
+    sealed: mail.sealed,
     files: mail.attachments.flatMap(({ filename, mimeType, content }) => {
       const bytes = new Uint8Array(content)
       const kind = kindOf(filename ?? '', mimeType, bytes)

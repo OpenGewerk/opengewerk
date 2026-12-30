@@ -61,7 +61,8 @@ export function mailboxInput(body: unknown): MailboxInput {
     throw new MailboxInvalid('Die Verschlüsselung ist TLS oder STARTTLS.')
   }
 
-  const port = values['port'] ?? defaultMailboxPorts[security]
+  // Only where none is said: what a form could not read as a number comes as null.
+  const port = values['port'] === undefined ? defaultMailboxPorts[security] : values['port']
 
   if (!isHostName(host)) {
     throw new MailboxInvalid(

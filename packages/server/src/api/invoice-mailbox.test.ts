@@ -308,6 +308,8 @@ describe('the settings of the mailbox', () => {
     for (const wrong of [
       { host: 'imap://example.de' },
       { port: 0 },
+      // What a form sends for "99x".
+      { port: null },
       { security: 'none' },
       { username: '' },
     ]) {
@@ -775,6 +777,78 @@ describe('a pass over the mailbox', () => {
     expect(longest).toBeLessThan(700)
   })
 
+  it('keeps a PDF nobody gets through as one to enter, and goes on', async () => {
+    const endless = {
+      ...paper('Endlos.pdf'),
+      bytes: Buffer.from(`%PDF-1.7\n1 0 obj\n1\nendobj\nx${'1'.repeat(400_000)}`),
+    }
+
+    await save().expect(204)
+    mails = [
+      { uid: 10, source: mailWith([endless]) },
+      { uid: 11, source: mailWith([xml()]) },
+    ]
+    expect(await pass()).toEqual({ state: 'read', invoices: 1, files: 1 })
+    expect((await waiting()).files).toMatchObject([{ fileName: 'Endlos.pdf', problem: null }])
+  }, 30_000)
+
+  it('says of a mail that is encrypted or packed as a whole that it is, and of no other', async () => {
+    const packed = (type: string, name: string) =>
+      `From: gh@example.de\r\nSubject: Rechnung\r\nMIME-Version: 1.0\r\nContent-Type: ${type}; name="${name}"\r\n` +
+      `Content-Transfer-Encoding: base64\r\nContent-Disposition: attachment; filename="${name}"\r\n\r\nMIAGCSqGSIb3DQEHAqCA\r\n`
+
+    await save().expect(204)
+    mails = [
+      { uid: 10, source: packed('application/pkcs7-mime; smime-type=enveloped-data', 'smime.p7m') },
+      { uid: 11, source: packed('application/ms-tnef', 'winmail.dat') },
+      { uid: 12, source: packed('application/pkcs7-signature', 'smime.p7s') },
+    ]
+    expect(await pass()).toEqual({ state: 'read', invoices: 0, files: 2 })
+    expect((await waiting()).files).toMatchObject([
+      { fileName: 'Verpackte E-Mail' },
+      { fileName: 'Verpackte E-Mail' },
+    ])
+  })
+
+  it('names a few of the files it did not keep, and counts the others', async () => {
+    await save().expect(204)
+    mails = [
+      {
+        uid: 10,
+        source: mailWith(
+          Array.from({ length: 12 }, (_, index) => ({
+            ...xml('<Bestellung></Bestellung>'),
+            name: `${String(index)}.xml`,
+          })),
+        ),
+      },
+    ]
+    expect(await pass()).toMatchObject({ files: 6 })
+
+    const { files } = await waiting()
+
+    expect(files.filter((file) => file.fileName === 'Weitere Dateien')).toMatchObject([
+      { problem: expect.stringContaining('7 weitere Dateien') },
+    ])
+  })
+
+  it('counts no try somebody asked for: twelve clicks are no hour', async () => {
+    const mailboxes = app.get(InvoiceMailboxes)
+
+    await save().expect(204)
+    withheld = 10
+    mails = [
+      { uid: 10, source: mailWith([paper()]) },
+      { uid: 11, source: mailWith([xml()]) },
+    ]
+
+    for (let tries = 0; tries <= triesPerMail; tries += 1) {
+      expect(await mailboxes.pass(north, true)).toMatchObject({ state: 'failed' })
+    }
+
+    expect((await waiting()).files).toEqual([])
+  })
+
   it('reads the invoices of one mail with one measure for all of them', async () => {
     const filled = (index: number) =>
       ublInvoice.replace(
@@ -806,9 +880,15 @@ describe('a pass over the mailbox', () => {
       },
     ]
     await pass()
-    expect((await waiting()).files).toHaveLength(mostFilesPerMail + 1)
-    expect((await waiting()).files).toContainEqual(
-      expect.objectContaining({ fileName: 'Weitere Anhänge' }),
+    // Five of them by name, the others of the fifty as a number.
+    expect((await waiting()).files).toHaveLength(7)
+    expect((await waiting()).files).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ fileName: 'Weitere Anhänge' }),
+        expect.objectContaining({
+          problem: expect.stringContaining(`${String(mostFilesPerMail - 5)} weitere Dateien`),
+        }),
+      ]),
     )
     expect(
       new Set(admitted.mock.calls.map(([who]) => `${who.tenantId} ${who.userId ?? ''}`)),
@@ -1084,6 +1164,45 @@ describe('a file that waits', () => {
     // The same file once more, from another mail: it is entered already.
     mails.push({ uid: 11, source: mailWith([paper()]) })
     expect(await pass()).toEqual({ state: 'read', invoices: 0, files: 0 })
+
+    // Turned down, that invoice is over, and the file is somebody's to look at.
+    await http()
+      .post(`/incoming-invoices/${id}/rejection`)
+      .set('x-test-identity', as(north, 'owner'))
+      .send({ version: 1, reason: 'Falsch' })
+      .expect(200)
+    mails.push({ uid: 12, source: mailWith([paper()]) })
+    expect(await pass()).toEqual({ state: 'read', invoices: 0, files: 1 })
+  })
+
+  it('is entered or put away, where two do both at once', async () => {
+    await save().expect(204)
+    mails = Array.from({ length: 12 }, (_, index) => ({
+      uid: 10 + index,
+      source: mailWith([
+        {
+          ...paper(`${String(index)}.pdf`),
+          bytes: Buffer.concat([pdf, Buffer.from(`% ${String(index)}`)]),
+        },
+      ]),
+    }))
+    await pass()
+
+    const both = await Promise.all(
+      (await waiting()).files.flatMap((file, index) => [
+        enter(invoiceFrom(file.id, `GH-${String(5_000 + index)}`)).then(({ status }) => status),
+        http()
+          .delete(`/mailbox-files/${file.id}`)
+          .set('x-test-identity', office)
+          .then(({ status }) => status),
+      ]),
+    )
+
+    for (let at = 0; at < both.length; at += 2) {
+      expect(['201,409', '422,204']).toContain(both.slice(at, at + 2).join())
+    }
+
+    expect(both).toHaveLength(24)
   })
 
   it('is seen by whoever sees the invoices, and the mailbox by whoever has a right for it', async () => {
