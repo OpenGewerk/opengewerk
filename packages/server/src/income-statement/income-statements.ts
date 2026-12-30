@@ -22,7 +22,7 @@ import type { TenantTransaction } from '@opengewerk/platform-server'
 import { eq, sql } from 'drizzle-orm'
 
 import { chosenChartOf } from '../database/document-bookings.js'
-import { parameterAt } from '../database/parameters.js'
+import { parameterAt, parameterHistory } from '../database/parameters.js'
 import { ownAccounts } from '../database/schema/index.js'
 import { paymentsPending, splitsPending } from '../payments/pending.js'
 import { givenBackOf } from '../vat-return/due.js'
@@ -57,11 +57,13 @@ async function receivedIn(
     gave_back: boolean
     treatment: TaxTreatment | null
     reminder: boolean | null
+    day: IsoDate
     /** Of the invoices this payment was released from, by their id. */
     released: Readonly<Record<string, TaxTreatment>> | null
   }>(sql`
     select a.id, a.payment_id, a.split, a.returned_split is not null as gave_back,
            d.tax_treatment as treatment, d.kind = 'dunning_notice' as reminder,
+           (case when a.document_id is null then a.allocated_on else p.received_on end)::text as day,
            case when a.returned_split is not null then (
              select jsonb_object_agg(c.id, c.tax_treatment)
                from payment_allocations r
@@ -81,7 +83,7 @@ async function receivedIn(
   )
   // Interest and fees of a reminder have no rate of their own: with a small
   // business they stand among its income as everything does (guide, line 18).
-  const small = (await parameterAt(tx, 'small_business.claimed', until))?.value === 1
+  const small = await smallBusinessOn(tx)
 
   return rows.flatMap((row) => {
     const { split, treatment } = row
@@ -89,7 +91,11 @@ async function receivedIn(
     return [
       ...(split === null || treatment === null
         ? []
-        : receivedMovements(split, row.reminder && small ? 'small_business' : treatment, 1)),
+        : receivedMovements(
+            split,
+            row.reminder && small(row.day) ? 'small_business' : treatment,
+            1,
+          )),
       ...(givenBack.get(row.id) ?? []).flatMap((part) =>
         receivedMovements(part.split, row.released?.[part.documentId] ?? 'standard', -1),
       ),
@@ -190,16 +196,26 @@ async function bookedIn(
   // A payment of January belongs to the year before where a return of that year was due in it.
   const before = await dueInJanuary(tx, year - 1)
   const own = await dueInJanuary(tx, year)
-  const small =
-    (await parameterAt(tx, 'small_business.claimed', `${String(year)}-12-31` as IsoDate))?.value ===
-    1
+  const small = await smallBusinessOn(tx)
 
   return rows.flatMap(({ day, lines }) =>
-    bookedMovements(chart, lines, day, small).filter(
+    bookedMovements(chart, lines, day, small(day)).filter(
       ({ place }) =>
         incomeYearOf(place, day, Number(day.slice(0, 4)) === year ? before : own) === year,
     ),
   )
+}
+
+/**
+ * Whether the business is a small one on a day. It can stop being one within a
+ * year, and what it took in until then stays where it was (guide to the form,
+ * line 12).
+ */
+async function smallBusinessOn(tx: TenantTransaction): Promise<(day: IsoDate) => boolean> {
+  // The latest first, as the store hands them out.
+  const claims = (await parameterHistory(tx)).filter(({ key }) => key === 'small_business.claimed')
+
+  return (day) => claims.find(({ validFrom }) => validFrom <= day)?.value === 1
 }
 
 /** Whether a VAT return of a year fell due on the 10 January after it, as the business was set. */

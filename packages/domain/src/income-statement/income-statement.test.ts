@@ -289,6 +289,9 @@ describe('the statement', () => {
       ['skr03', '3980', '3950'],
       ['skr04', '1000', '5885'],
       ['skr04', '1140', '5880'],
+      // Written off, it is still what was paid for it.
+      ['skr03', '3970', '4892'],
+      ['skr04', '1140', '6278'],
     ] as const) {
       const { profitCents, outside } = incomeStatementOf(
         form,
@@ -309,6 +312,51 @@ describe('the statement', () => {
         `${chart} ${account}`,
       ).toEqual([{ account, cents: 12_000 }])
     }
+
+    for (const [chart, account, bank] of [
+      ['skr03', '0990', '1200'],
+      ['skr04', '3900', '1800'],
+    ] as const) {
+      const booked = [line(bank, 'debit', 12_000), line(account, 'credit', 12_000)]
+
+      expect(
+        incomeStatementOf(form, bookedMovements(chart, booked, day)).outside,
+        `${chart} ${account}`,
+      ).toEqual([{ account, cents: -12_000 }])
+    }
+
+    // Deferred taxes and the like are for a balance sheet and no money at all.
+    expect(
+      incomeStatementOf(
+        form,
+        bookedMovements(
+          'skr03',
+          [line('0989', 'debit', 12_000), line('0983', 'credit', 12_000)],
+          day,
+        ),
+      ).outside,
+    ).toEqual([])
+  })
+
+  it('counts tax moved between two accounts of the tax office only when the money moves', () => {
+    const claim = [line('1545', 'debit', 9_000), line('1789', 'credit', 9_000)]
+    const refund = [line('1200', 'debit', 9_000), line('1545', 'credit', 9_000)]
+    const linesOf = (...entries: (readonly JournalLine[])[]) =>
+      incomeStatementOf(
+        form,
+        entries.flatMap((lines) => bookedMovements('skr03', lines, day)),
+      ).lines.map((each) => [each.line, each.cents])
+
+    expect(linesOf(claim)).toEqual([])
+    expect(linesOf(claim, refund)).toEqual([[18, 9_000]])
+    // Two returns paid at once are one payment, and a part set off lessens it.
+    expect(
+      linesOf([
+        line('1780', 'debit', 25_000),
+        line('1545', 'credit', 9_000),
+        line('1200', 'credit', 16_000),
+      ]),
+    ).toEqual([[59, 16_000]])
   })
 
   it('counts tax given back in its own line, whatever account it waited on', () => {

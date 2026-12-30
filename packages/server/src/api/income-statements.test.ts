@@ -403,6 +403,19 @@ describe('the statement of a year', () => {
       [of.id],
     )
     expect(await statement(of, 2026)).toEqual({ ...paid, 111: 700, profit: paid.profit + 700 })
+    // No longer a small one from December on, what came in then is income like any other.
+    await admin.query(
+      `insert into tenant_parameters (tenant_id, key, valid_from, unit, value)
+       values ($1, 'small_business.claimed', '2026-12-10', 'flag', 0)`,
+      [of.id],
+    )
+    await byHand(of, '2026-12-10', '1200', '2650', 300)
+    expect(await statement(of, 2026)).toEqual({
+      ...paid,
+      103: 300,
+      111: 700,
+      profit: paid.profit + 1_000,
+    })
   })
 
   it('keeps what a correction gives back as income until the money goes', async () => {

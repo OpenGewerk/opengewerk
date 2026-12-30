@@ -113,16 +113,22 @@ export function receivedMovements(
 }
 
 /**
- * What was paid for a later time. The money counts when it moves (section 11
- * (2) EStG), but which line it belongs to stands on no account, so it is shown
- * as having none.
+ * What was paid or taken in for a later time. The money counts when it moves
+ * (section 11 EStG), but which line it belongs to stands on no account, so it
+ * is shown as having none. The accounts beside them that only a balance sheet
+ * knows, such as deferred taxes, stay out.
  */
 const deferred: Readonly<Record<Chart, readonly (readonly [string, string])[]>> = {
   skr03: [
-    ['0980', '0986'],
-    ['0989', '0989'],
+    ['0980', '0982'],
+    ['0986', '0986'],
+    ['0990', '0991'],
   ],
-  skr04: [['1900', '1949']],
+  skr04: [
+    ['1900', '1919'],
+    ['1940', '1949'],
+    ['3900', '3949'],
+  ],
 }
 
 /** The last account of what the business goes on using: its price comes in with the depreciation. */
@@ -134,7 +140,8 @@ const isWithin = (ranges: readonly (readonly [string, string])[], account: strin
 /**
  * Where an amount on an account belongs, its usual side counted up. Stock and
  * what was paid ahead on it stand with the goods, as do the changes of the
- * stock: buying counts, and an inventory adds up to nothing.
+ * stock and what is written off it: buying counts, and an inventory adds up to
+ * nothing.
  */
 function onAccount(
   chart: Chart,
@@ -217,7 +224,9 @@ const contributions: Readonly<Record<Chart, readonly (readonly [string, string])
  * What a booking without an invoice brings, off its accounts: a line of the
  * cash book or one entered by hand. The money itself has no place, what it was
  * for has. A small business has one line for all it takes in, interest and
- * damages among it (guide to the form, lines 13 and 18).
+ * damages among it (guide to the form, lines 13 and 18). Tax moved from one
+ * account of the tax office to another in one booking is no money, so only what
+ * is left of it says whether it was paid or came back.
  */
 export function bookedMovements(
   chart: Chart,
@@ -225,9 +234,25 @@ export function bookedMovements(
   day: IsoDate,
   smallBusiness = false,
 ): readonly IncomeMovement[] {
-  return lines.flatMap(({ account, side, amountCents }): IncomeMovement[] => {
-    const debitCents = side === 'debit' ? amountCents : -amountCents
+  const isVat = (account: string) => placementOf(chart, account, day).euer === 'vat_paid'
+  const signed = lines.map(({ account, side, amountCents }) => ({
+    account,
+    debitCents: side === 'debit' ? amountCents : -amountCents,
+  }))
+  const vatCents = signed.reduce(
+    (sum, { account, debitCents }) => (isVat(account) ? sum + debitCents : sum),
+    0,
+  )
+  const firstVat = signed.find(({ account }) => isVat(account))
+  const counted = signed.flatMap((each) =>
+    !isVat(each.account)
+      ? [each]
+      : each === firstVat && vatCents !== 0
+        ? [{ account: each.account, debitCents: vatCents }]
+        : [],
+  )
 
+  return counted.flatMap(({ account, debitCents }): IncomeMovement[] => {
     if (rangeOf(chart, account).kind !== 'private') {
       return onAccount(chart, account, day, debitCents).map((each) =>
         smallBusiness && each.place === 'tax_free_revenue'

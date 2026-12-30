@@ -307,6 +307,7 @@ describe('the ranges of a chart', () => {
       ['1518', '1186', 'goods'],
       ['3960', '5885', 'goods'],
       ['3990', '5860', 'goods'],
+      ['4892', '6278', 'goods'],
       ['4760', '6770', 'external_services'],
       ['4780', '6780', 'external_services'],
       ['4790', '6790', 'other_expenses'],
@@ -583,6 +584,26 @@ describe('the ranges of a chart', () => {
     }
 
     expect(checked).toBeGreaterThan(100)
+  })
+
+  it('hold a profit or loss passed on under a contract among the results, not the equity', () => {
+    const day = '2026-11-28' as IsoDate
+
+    for (const [chart, number, kind, bwa] of [
+      ['skr03', '2490', 'expense', 'neutral_expense'],
+      ['skr03', '2494', 'expense', 'neutral_expense'],
+      ['skr03', '2792', 'revenue', 'neutral_income'],
+      ['skr04', '7390', 'expense', 'neutral_expense'],
+      ['skr04', '7192', 'revenue', 'neutral_income'],
+      // The reserves and the profit carried forward beside them are none.
+      ['skr03', '2496', 'equity', null],
+      ['skr03', '2860', 'equity', null],
+      ['skr04', '7700', 'equity', null],
+    ] as const) {
+      const placement = placementOf(chart, number, day)
+
+      expect([placement.kind, placement.bwa], `${chart} ${number}`).toEqual([kind, bwa])
+    }
   })
 
   it('count import VAT as input tax in the profit statement', () => {
