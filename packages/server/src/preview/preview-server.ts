@@ -21,7 +21,7 @@ import {
 } from '@opengewerk/platform-server'
 
 import { ApiModule } from '../api/api.module.js'
-import { previewPort, previewUser } from './preview-database.js'
+import { previewPort, previewUser, previewVersion } from './preview-database.js'
 import { PreviewIdentitySource, previewSession } from './preview-identity.js'
 
 /**
@@ -109,7 +109,7 @@ export async function openPreview(
       // The page of the update with nothing from the service, or with what
       // PREVIEW_UPDATES holds; PREVIEW_VERSION is the version it runs.
       updates: previewUpdates(),
-      version: process.env['PREVIEW_VERSION']?.trim() || null,
+      version: previewVersion(),
     }),
     { authenticationHandler: previewSession(identity, previewUser), serverPaths },
   )

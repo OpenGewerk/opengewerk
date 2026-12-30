@@ -263,6 +263,7 @@ const places: Readonly<Record<string, string>> = {
   journal: 'Journal',
   'monthly-analyses': 'BWA',
   payments: 'Zahlungen und offene Posten',
+  'tax-audit-data': 'Prüfungsdaten',
   'received-invoices': 'E-Rechnungen von Lieferanten',
   'vat-returns': 'Umsatzsteuer',
 }
@@ -321,7 +322,7 @@ export function AccessLogScreen() {
         title="Zugriffsprotokoll"
         crumbs={[settings]}
         phoneBack={settings}
-        sub="Was Zugänge mit der Rolle Steuerberater angesehen haben, jede Abfrage für sich"
+        sub="Was Steuerkanzlei und Betriebsprüfung angesehen haben, jede Abfrage für sich"
       />
       {!mayRead ? (
         <Empty>Das Zugriffsprotokoll sieht nur der Inhaber.</Empty>
@@ -335,7 +336,7 @@ export function AccessLogScreen() {
       ) : asked.data.entries.length === 0 ? (
         <>
           <Empty>
-            {page === 0 ? 'Noch hat niemand mit dieser Rolle etwas angesehen.' : noneOlder}
+            {page === 0 ? 'Noch hat niemand mit einer dieser Rollen etwas angesehen.' : noneOlder}
           </Empty>
           <Pages page={page} more={false} onPage={setPage} />
         </>

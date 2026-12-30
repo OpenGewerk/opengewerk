@@ -46,6 +46,7 @@ import { SellingPrices } from './pricing/selling-prices.js'
 import { bookPendingPaymentsEverywhere } from './payments/pending.js'
 import { startDeadlineWorker } from './deadlines/engine.js'
 import { startMailWorker } from './mail/worker.js'
+import { procedureInstance } from './procedures/procedures.js'
 import { startPushWorker } from './push/worker.js'
 
 /**
@@ -307,7 +308,11 @@ async function start(): Promise<void> {
   // a mail server: a reminder is a task first, and a message only where the
   // business can send one (#283).
   if (!configuration.closed) {
-    deadlineWorker = startDeadlineWorker({ database })
+    deadlineWorker = startDeadlineWorker({
+      database,
+      instance: () =>
+        procedureInstance(database, configuration.version, configuration.backupStatusPath),
+    })
     // The bytes of a file no business holds any more go out of the store,
     // once a day (#657). Not on a closed instance, which writes nothing.
     fileSweep = startFileSweep(database, output.files)

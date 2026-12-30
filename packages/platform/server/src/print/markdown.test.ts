@@ -50,6 +50,27 @@ describe('a document made as Markdown', () => {
     }
   })
 
+  it('prints a typed line as a paragraph, though it begins like a list or a rule', () => {
+    for (const typed of ['---', '- x', '-', '+ x', '1. x', '12) x', '-5 Grad', '1.5 mm²']) {
+      expect(markdownHtml(plainInMarkdown(typed))).toBe(`<p>${text(typed)}</p>`)
+    }
+
+    // What marks nothing stays as it was typed.
+    expect(['-5 Grad', '1.5 mm²', 'A - B'].map(plainInMarkdown)).toEqual([
+      '-5 Grad',
+      '1.5 mm²',
+      'A - B',
+    ])
+    expect(['+ x', '12) x'].map(plainInMarkdown)).toEqual(['\\+ x', '12\\) x'])
+    // Set in, or with nothing after it, a mark is one as well.
+    expect(['  - x', '   1. x', '+', '1.'].map(plainInMarkdown)).toEqual([
+      ' \\- x',
+      ' 1\\. x',
+      '\\+',
+      '1\\.',
+    ])
+  })
+
   it('reads headings, paragraphs, lists and tables, with an escaped bar inside a cell', () => {
     expect(
       markdownHtml(

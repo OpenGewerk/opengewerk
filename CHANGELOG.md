@@ -9,6 +9,20 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Hinzugefügt
 
+- Datenzugriff für die Betriebsprüfung (#345). Unter „Buchhaltung“, „Betriebsprüfung“ legen Inhaber oder Buchhaltung den
+  Prüfungszeitraum an und laden die steuerlichen Daten dieser Tage als ZIP-Datei herunter: Journal, Konten, Rechnungen,
+  Mahnungen, Zahlungen, Kassenbuch, offene Posten, Kunden und Lieferanten, mit einer Beschreibung nach dem Standard der
+  Finanzverwaltung und deren amtlichem Dokumenttyp (#1339). Will der Prüfer selbst lesen, bekommt er einen Zugang mit
+  der neuen Rolle „Betriebsprüfung“. Er sieht dieselben Tabellen, nur diesen Zeitraum und nur bis zu einem festen Tag,
+  und jede Abfrage wird protokolliert. Warum: Das Finanzamt darf diesen Zugriff verlangen (§ 147 Abs. 6 AO), und bisher
+  ließ er sich nicht geben. Einschränkung: Eingelesen hat die Dateien noch kein Prüfprogramm. Migration 0215.
+- Verfahrensdokumentation (#346). Unter „Einstellungen“, „Verfahrensdokumentation“ beschreibt OpenGewerk, wie der
+  Betrieb Belege und Buchungen macht, wer was darf, welche Einstellungen gelten und wie lange alles aufbewahrt wird.
+  Warum: Die GoBD verlangen so eine Beschreibung, und in kleinen Betrieben fehlt sie oft. Sie entsteht aus den
+  Einstellungen und nennt nur, was der Betrieb nutzt. Vier Texte schreibt er selbst: Belege auf Papier, Kontrollen,
+  andere Programme und der Betrieb des Servers. Jeden Tag vergleicht OpenGewerk den Text mit der letzten Fassung und
+  legt bei einer Änderung eine neue an. Alte Fassungen bleiben als PDF abrufbar und lassen sich nicht ändern.
+  Einschränkung: Eine Steuerberatung hat den Text noch nicht geprüft. Migration 0216.
 - Kontoauszüge löschen, sobald sie nicht mehr aufzubewahren sind (#1331). Acht Jahre nach dem Ende des Jahres, in dem
   die Bank sie erstellt hat, stehen sie unter „Einstellungen“, „Datenschutz“ zum Löschen, auf Wunsch gehen sie von
   selbst. Warum: Auf einem Kontoauszug stehen Namen, Kontonummern, Löhne und Privates, und einen Weg, das wieder
@@ -21,6 +35,8 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Behoben
 
+- In den Dokumenten zum Datenschutz bleibt ein eingetragener Text, der mit einem Strich oder einer Nummer beginnt, Text
+  und wird keine Liste mehr (#346). Warum: Aus „- Büro“ wurde im PDF sonst ein Listenpunkt, aus „---“ eine Linie.
 - „Codeabdeckung an GitHub melden“ wird nicht mehr rot, wenn der Pull Request schon geschlossen ist (#1479). Warum: Auf
   die Abdeckung wartet beim Merge niemand. Kam ihr Bericht danach, war der Zweig gelöscht, und GitHub lehnte ihn ab;
   fast jeder gemergte Pull Request sah deshalb gescheitert aus. Den Bericht zu diesem Stand liefert der Lauf auf `main`.

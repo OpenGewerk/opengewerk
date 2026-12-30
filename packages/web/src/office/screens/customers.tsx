@@ -73,7 +73,7 @@ import {
   documentKindOf,
   jobStatusOf,
 } from '../../app/labels.js'
-import { useBooksOnly, useMay } from '../../app/queries.js'
+import { useAuditOnly, useBooksOnly, useMay } from '../../app/queries.js'
 import { prospects, type ProspectEntry, prospectsKey } from '../../session/prospects.js'
 import { setTags } from '../../session/tags.js'
 import {
@@ -305,8 +305,18 @@ function customerSummary(customer: RecordState, sites: number, running: number):
 }
 
 export function CustomerList() {
-  // Whoever reads the books alone (#326) has no customers, and starts at the documents.
-  return useBooksOnly() ? <Navigate to="/belege" replace /> : <Customers />
+  // Whoever is from outside has no customers: the tax adviser starts at the
+  // documents (#326), the auditor at the tables of the audit (#345).
+  const booksOnly = useBooksOnly()
+  const auditOnly = useAuditOnly()
+
+  return booksOnly ? (
+    <Navigate to="/belege" replace />
+  ) : auditOnly ? (
+    <Navigate to="/pruefungsdaten" replace />
+  ) : (
+    <Customers />
+  )
 }
 
 function Customers() {

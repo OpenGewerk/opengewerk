@@ -3,6 +3,7 @@ import {
   type Permission,
   permissionCatalogue,
   type RoleKey,
+  secondFactorRoleLabels,
   shippedRoles,
 } from '@opengewerk/domain'
 import {
@@ -28,6 +29,10 @@ import { application } from '../configuration.js'
 // what a business and its owner are called. This is where it is told, and
 // where what needs telling is bound, so that the rest of the server asks one
 // module and gets the rights and the roles of this application.
+
+const secondFactorRoles = new Intl.ListFormat('de').format(
+  secondFactorRoleLabels.map((label) => `"${label}"`),
+)
 
 /** What the authentication is told about this application. */
 export const access: AccessRules<Permission> = {
@@ -78,7 +83,7 @@ export const access: AccessRules<Permission> = {
         `${email} gab es schon auf dieser Instanz. Die Rollen im Betrieb ${tenantId} ` +
         `stehen jetzt auf: ${roles.join(', ')}. Das Passwort ist unverändert.`,
       secondFactor:
-        'Für die Rollen "Inhaber", "Buchhaltung" und "Steuerberater" ist ein zweiter Faktor Pflicht. Die Anwendung ' +
+        `Für die Rollen ${secondFactorRoles} ist ein zweiter Faktor Pflicht. Die Anwendung ` +
         'fragt bei der ersten Anmeldung danach und richtet ihn ein.',
       noSuchTenant: (tenantId) =>
         `Den Betrieb ${tenantId} gibt es auf dieser Instanz nicht. Die Kennung eines ` +
@@ -120,7 +125,7 @@ export const access: AccessRules<Permission> = {
           `Der Betrieb "${name}" ist angelegt, Kennung ${tenantId}. ` +
           `${email} ist dort Inhaber; das Konto gab es schon, das Passwort ist unverändert.`,
         secondFactor:
-          'Für die Rollen "Inhaber", "Buchhaltung" und "Steuerberater" ist ein zweiter Faktor Pflicht. Die Anwendung ' +
+          `Für die Rollen ${secondFactorRoles} ist ein zweiter Faktor Pflicht. Die Anwendung ` +
           'fragt bei der ersten Anmeldung danach und richtet ihn ein.',
         failed: 'Der Betrieb konnte nicht angelegt werden.',
       },

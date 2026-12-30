@@ -38,6 +38,8 @@ const reasonWords: Readonly<Record<string, string>> = {
   'privacy.access_answer': 'Auskunft beantwortet',
   // What whoever leads wrote for the record of the processing (#319).
   'privacy.record': 'Verzeichnis der Verarbeitungstätigkeiten geändert',
+  // A new version of the documentation of the procedures, written by the pass (#346).
+  'procedures.compared': 'Verfahrensdokumentation abgeglichen',
 }
 
 /**
@@ -277,6 +279,11 @@ const titleFieldsByTable: Readonly<Record<string, readonly string[]>> = {
   // A question about a document and what was written to it (#326), by their text.
   inquiries: ['body'],
   inquiry_answers: ['body'],
+  // A tax audit (#345), by its days.
+  tax_audits: ['from_day', 'until_day'],
+  // The documentation of the procedures (#346), each version by its number.
+  procedure_versions: ['number'],
+  procedure_notes: ['paper', 'controls', 'outside', 'operation'],
   // What goes to the payroll (#348), each by its month.
   payroll_settings: ['program'],
   payroll_people: ['personnel_number'],

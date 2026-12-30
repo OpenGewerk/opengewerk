@@ -260,6 +260,8 @@ export const personalDataCatalogue: Readonly<Record<string, PersonalData>> = {
   },
   inquiry_answers: { about: ['customer', 'person'], columns: ['inquiry_id', 'body', 'created_by'] },
   access_log: ofPerson('user_id', 'occurred_at', 'path', 'resource_id'),
+  // Who set an audit of the tax office up and handed the files over (#345).
+  tax_audits: ofPerson('created_by', 'exported_by', 'exported_at'),
   // The cash book of #336: what a customer paid in cash at a job and who
   // noted it, and who wrote a line, whose text may name a customer. The line
   // then names him in `customer_id` (#1291), by which an answer finds it. Kept
@@ -409,6 +411,9 @@ export const personalDataCatalogue: Readonly<Record<string, PersonalData>> = {
     'personnel_number',
   ),
   person_work_states: ofPerson('person_id', 'state'),
+  // The procedures of the business (#346), told by roles and not by names.
+  procedure_notes: none,
+  procedure_versions: none,
   // What the record of the processing says (#319): the business, its data
   // protection officer and its own words on the activities, no subject.
   processing_record_activities: none,

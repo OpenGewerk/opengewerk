@@ -531,6 +531,26 @@ export const auditTables: Readonly<Record<string, AuditTableWords>> = {
       outside: 'Verarbeitungen außerhalb von OpenGewerk',
     },
   },
+  // The documentation of the procedures (#346): what the business wrote, and its versions.
+  procedure_notes: {
+    label: 'Angaben zur Verfahrensdokumentation',
+    fields: {
+      paper: 'Belege auf Papier',
+      controls: 'Kontrollen',
+      outside: 'Andere Programme',
+      operation: 'Betrieb des Servers',
+    },
+  },
+  procedure_versions: {
+    label: 'Fassung der Verfahrensdokumentation',
+    fields: {
+      number: 'Nummer',
+      content: 'Text',
+      business: 'Betrieb',
+      changed: 'Geänderte Abschnitte',
+      program: 'Fassung des Programms',
+    },
+  },
   processing_record_activities: {
     label: 'Tätigkeit im Verzeichnis',
     fields: {
@@ -1009,6 +1029,18 @@ export const auditTables: Readonly<Record<string, AuditTableWords>> = {
   inquiry_answers: {
     label: 'Antwort auf eine Rückfrage',
     fields: { inquiry_id: 'Rückfrage', body: 'Text', created_by: 'Geschrieben von' },
+  },
+  tax_audits: {
+    label: 'Betriebsprüfung',
+    fields: {
+      from_day: 'Von',
+      until_day: 'Bis',
+      open_until: 'Zugang bis',
+      closed_at: 'Beendet am',
+      exported_at: 'Daten übergeben am',
+      exported_by: 'Daten übergeben von',
+      created_by: 'Angelegt von',
+    },
   },
   nights_away: {
     label: 'Übernachtung auswärts',

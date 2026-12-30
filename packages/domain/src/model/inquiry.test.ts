@@ -41,6 +41,11 @@ describe('the tax adviser', () => {
       'payment.read',
       'push.write',
     ])
-    expect(Object.values(roles).filter((role) => role.logged)).toHaveLength(1)
+    // Nobody who works here is written down, and everybody from outside is.
+    expect(
+      Object.values(roles)
+        .filter((role) => role.logged)
+        .map((role) => role.key),
+    ).toEqual(['tax_adviser', 'tax_auditor'])
   })
 })

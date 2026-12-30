@@ -363,7 +363,7 @@ Die Dateien eines Betriebs hängen dort, worum es in ihnen geht (Feature-Glieder
 
 **Der Baustein gehört dem Fundament.** Seit `opengewerk-haustechnik#97` stehen die beiden Tabellen, die Regeln, die Auslieferung, die Prüfungen des Abgleichs und das, was auf dem Gerät aus einer gewählten Datei wird, im Fundament (ADR 0010), weil auch die Haustechnik eine Ablage führt, dort an Ort, Anlage und Vorgang. Diese Anwendung sagt, woran eine Datei bei ihr hängt, mit welchem Recht sie gelesen wird und in welchen Sätzen (`tradeAttachments` in `domain`, `api/attachment-routes.ts`); die Karte "Dateien" und die Liste "Fotos und Dateien" zeichnet sie weiter selbst.
 
-Was nicht dazugehört: Volltextsuche und OCR (Phase 6) und die generierte Verfahrensdokumentation (Phase 3).
+Was nicht dazugehört: Volltextsuche und OCR (Phase 6).
 
 ## Zeiterfassung
 

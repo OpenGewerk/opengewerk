@@ -107,13 +107,14 @@ describe('the businesses from before 0187', () => {
   it('get Buchhaltung with the rights and the second factor the code gives it', async () => {
     const rows = await rolesOf(withRoles)
 
-    // The tax adviser came with 0207 (#326).
+    // The tax adviser came with 0207 (#326), the auditor with 0215 (#345).
     expect(rows.map((row) => row.key)).toEqual([
       'owner',
       'office',
       'technician',
       'bookkeeping',
       'tax_adviser',
+      'tax_auditor',
     ])
 
     const added = rows.find((row) => row.key === 'bookkeeping')
@@ -137,7 +138,14 @@ describe('the businesses from before 0187', () => {
     expect(rows.slice(0, 3).map(({ key, rights }) => ({ key, rights }))).toEqual([
       {
         key: 'owner',
-        rights: ['journal.read', ...incoming, 'incoming_invoice.approve', 'inquiry.write'],
+        rights: [
+          'journal.read',
+          ...incoming,
+          'incoming_invoice.approve',
+          'inquiry.write',
+          'tax_audit.manage',
+          'tax_audit.read',
+        ],
       },
       { key: 'office', rights: ['payment.read', ...incoming, 'inquiry.write'] },
       { key: 'technician', rights: ['job.read'] },
@@ -175,7 +183,7 @@ describe('the rollback of 0187', () => {
   it('takes the role from every business while nobody holds it', async () => {
     expect(await rolledBack('select 1')).toEqual({
       error: null,
-      keys: ['owner', 'office', 'technician', 'tax_adviser'],
+      keys: ['owner', 'office', 'technician', 'tax_adviser', 'tax_auditor'],
     })
   })
 

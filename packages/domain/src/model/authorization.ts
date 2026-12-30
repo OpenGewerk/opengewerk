@@ -285,6 +285,17 @@ export const permissions = [
    */
   'inquiry.write',
   /**
+   * The data access of a tax audit (#345, section 147 (6) AO): setting an
+   * audit up, with its days and how long its access is open, handing the
+   * files over and ending it. The owner and the bookkeeping have it.
+   */
+  'tax_audit.manage',
+  /**
+   * Reading what an open audit shows, as tables and for its days alone: the
+   * right of the auditor, who has no other.
+   */
+  'tax_audit.read',
+  /**
    * Giving somebody access to what the business holds about them (#318,
    * Art. 15 and 20 DSGVO): recording the request, drawing the ZIP with
    * everything about a customer, a contact, a lead or somebody of the staff,
@@ -385,6 +396,8 @@ export const permissionLabel: Readonly<Record<Permission, string>> = {
   'incoming_invoice.write': 'Eingangsrechnungen aufnehmen',
   'incoming_invoice.approve': 'Eingangsrechnungen freigeben und stornieren',
   'inquiry.write': 'Rückfragen zu Belegen stellen und beantworten',
+  'tax_audit.manage': 'Betriebsprüfungen anlegen und Daten übergeben',
+  'tax_audit.read': 'Die Daten einer offenen Betriebsprüfung ansehen',
   'privacy.access': 'Auskünfte über Personen geben',
   'tenant.create': 'Weitere Betriebe anlegen',
   'push.write': 'Push-Nachrichten auf eigenen Geräten einschalten',
@@ -405,7 +418,8 @@ export function missingPermission(permission: Permission): string {
 /**
  * The roles a business starts with. The full list in ADR 0006 is longer; the
  * site manager arrives with the phase that needs it. Bookkeeping came with
- * phase 3 (#325), and the tax adviser, who only reads, after it (#326).
+ * phase 3 (#325), and after it two from outside, who only read: the tax
+ * adviser (#326) and the auditor of the tax office (#345).
  *
  * Since ADR 0010 they are rows of the business, written when it comes into
  * being (`shippedRoles`), and what somebody may do is read from those rows.
@@ -413,7 +427,14 @@ export function missingPermission(permission: Permission): string {
  * existing one are held against by a test: a right added here needs a
  * migration that adds it to the rows that are there.
  */
-export const roleKeys = ['owner', 'office', 'technician', 'bookkeeping', 'tax_adviser'] as const
+export const roleKeys = [
+  'owner',
+  'office',
+  'technician',
+  'bookkeeping',
+  'tax_adviser',
+  'tax_auditor',
+] as const
 
 export type RoleKey = (typeof roleKeys)[number]
 
@@ -570,6 +591,7 @@ const bookkeepingPermissions: readonly Permission[] = [
   'incoming_invoice.write',
   'incoming_invoice.approve',
   'inquiry.write',
+  'tax_audit.manage',
   // How the business is taxed, which the books follow; not setting it.
   'settings.read',
   // The office reads documents and customers from the device (#907).
@@ -637,7 +659,21 @@ export const roles: Readonly<Record<RoleKey, Role>> = {
     secondFactor: true,
     logged: true,
   },
+  // Sees an open audit and nothing else of the business but its name.
+  tax_auditor: {
+    key: 'tax_auditor',
+    label: 'Betriebsprüfung',
+    permissions: ['tax_audit.read'],
+    leads: false,
+    secondFactor: true,
+    logged: true,
+  },
 }
+
+/** The names of the roles that need a second factor, for every sentence that says so. */
+export const secondFactorRoleLabels: readonly string[] = Object.values(roles)
+  .filter((role) => role.secondFactor)
+  .map((role) => role.label)
 
 /**
  * The shipped roles as the rows a business starts with, in the order a screen

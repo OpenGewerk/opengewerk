@@ -75,6 +75,8 @@ import { VatReturnsController } from './vat-returns.controller.js'
 import { AccessLogInterceptor } from '../books/access-log.js'
 import { BankController } from './bank.controller.js'
 import { AccessLogController, BooksController, InquiriesController } from './books.controller.js'
+import { TaxAuditDataController, TaxAuditsController } from './tax-audits.controller.js'
+import { ProceduresController } from './procedures.controller.js'
 import { PayrollController } from './payroll.controller.js'
 import { WagesController } from './wages.controller.js'
 import { ReceivedInvoicesController } from './received-invoices.controller.js'
@@ -429,6 +431,9 @@ export class ApiModule {
         BooksController,
         InquiriesController,
         AccessLogController,
+        TaxAuditsController,
+        ProceduresController,
+        TaxAuditDataController,
         ...syncing.controllers,
         SettingsController,
         ReportFieldsController,

@@ -25,3 +25,10 @@ export function useBooksOnly(): boolean {
 
   return rights.includes('journal.read') && !rights.includes('document.read')
 }
+
+/** Whether somebody sees an open tax audit and nothing else, as the auditor does (#345). */
+export function useAuditOnly(): boolean {
+  const rights = useRights()
+
+  return rights.length > 0 && rights.every((right) => right === 'tax_audit.read')
+}
