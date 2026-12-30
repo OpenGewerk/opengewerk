@@ -151,7 +151,7 @@ const cell = (value: string): string => plainInMarkdown(value)
 
 /** A text of the business, each line a paragraph, or that there is none. */
 function written(note: string | null): string[] {
-  return note === null
+  return note === null || note.trim() === ''
     ? ['Dazu hat der Betrieb noch nichts eingetragen.']
     : note
         .split('\n')

@@ -203,7 +203,9 @@ const inWords = new Intl.Collator('de', { numeric: true })
 
 /**
  * A page of a table as the auditor asks for it: the rows that hold a text in
- * any column, sorted by one of them.
+ * any column, sorted by one of them. Read as a whole and not by the database:
+ * the file and the screen come from the same rows, and a search finds what is
+ * written there, an amount or a day as well.
  */
 export function auditPage(
   table: AuditTable,

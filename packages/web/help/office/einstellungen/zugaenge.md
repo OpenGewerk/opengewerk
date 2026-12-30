@@ -6,6 +6,6 @@ Die Buchhaltung liest Kunden, Aufträge und Belege, trägt Zahlungen ein und fü
 
 Steuerberater ist die Rolle für die Kanzlei. Sie liest ausgestellte Rechnungen, Eingangsrechnungen, Journal, Kassenbuch, Bank, offene Posten, Mahnwesen und Auswertungen und stellt [Rückfragen](/rueckfragen) zu einem Beleg. Ändern kann sie nichts, Aufträge, Angebote und die Kundenakte sieht sie nicht. Auch sie braucht einen zweiten Faktor, und was sie in der Buchhaltung ansieht, steht im [Zugriffsprotokoll](/einstellungen/zugriffe). Die Kanzlei gehört als Empfänger in das Verzeichnis der Verarbeitungstätigkeiten, unter [Datenschutz](/einstellungen/datenschutz).
 
-Betriebsprüfung ist die Rolle für den Prüfer des Finanzamts. Er sieht nur, was unter [Betriebsprüfung](/betriebspruefung) gerade offen ist.
+Betriebsprüfung ist die Rolle für den Prüfer des Finanzamts. Er sieht nur, was unter [Betriebsprüfung](/betriebspruefung) gerade offen ist. Auch er braucht einen zweiten Faktor, und was er ansieht, steht im [Zugriffsprotokoll](/einstellungen/zugriffe).
 
 Eine Einladung geht per E-Mail und gilt sieben Tage.

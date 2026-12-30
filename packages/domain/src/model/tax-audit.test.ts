@@ -51,6 +51,29 @@ describe('a table as a file', () => {
   })
 })
 
+describe('a text a table program would run', () => {
+  it('stays a text in the file, and an amount stays an amount', () => {
+    const payments = auditTable('payments')
+
+    if (payments === undefined) {
+      throw new Error('There is no table of the payments')
+    }
+
+    for (const [name, written] of [
+      ['=1+1', "'=1+1"],
+      ['+49 GmbH', "'+49 GmbH"],
+      ['-Nord-', "'-Nord-"],
+      ['@Süd', "'@Süd"],
+      ['\n=1+1', "' =1+1"],
+      ['Nord-Süd', 'Nord-Süd'],
+    ]) {
+      expect(auditCsv(payments, [{ customerName: name ?? '', amount: -7 }]).split('\r\n')[1]).toBe(
+        `;;;"${written ?? ''}";-0,07;;`,
+      )
+    }
+  })
+})
+
 describe('the description of the files', () => {
   const index = auditIndex({
     business: 'Elektro & Söhne <GmbH>',

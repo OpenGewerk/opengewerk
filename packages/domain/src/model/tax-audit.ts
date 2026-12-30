@@ -146,6 +146,7 @@ export const auditTables: readonly AuditTable[] = [
       text('state', 'Stand'),
       text('reason', 'Grund'),
       text('entry', 'Buchung'),
+      text('taxEntry', 'Buchung der eigenen Steuer'),
     ],
     references: [{ column: 'supplier', table: 'suppliers' }],
   },
@@ -323,6 +324,13 @@ export function taxAuditProblem(
 
 const germanDay = (day: string) => `${day.slice(8, 10)}.${day.slice(5, 7)}.${day.slice(0, 4)}`
 
+/**
+ * A text as text: a table program runs what begins with one of these as a
+ * formula, and number and name of an incoming invoice are written by somebody
+ * else. The description of the files says what the apostrophe is.
+ */
+const asText = (value: string): string => (/^\s*[=+\-@]/.test(value) ? `'${value}` : value)
+
 function inFile(value: AuditValue | undefined, kind: AuditColumnKind): string {
   if (value === null || value === undefined) {
     return ''
@@ -341,7 +349,7 @@ function inFile(value: AuditValue | undefined, kind: AuditColumnKind): string {
       return germanDay(String(value))
     case 'text':
       // A line break would end the record for a reader that looks at no quotes.
-      return `"${String(value)
+      return `"${asText(String(value))
         .replaceAll(/[\r\n]+/g, ' ')
         .replaceAll('"', '""')}"`
   }
@@ -419,7 +427,7 @@ export function auditIndex(about: {
     '<DataSupplier>',
     `<Name>${escaped(about.business)}</Name>`,
     `<Location>${escaped(about.place)}</Location>`,
-    `<Comment>${escaped(`Erzeugt mit OpenGewerk am ${germanDay(about.madeOn)}`)}</Comment>`,
+    `<Comment>${escaped(`Erzeugt mit OpenGewerk am ${germanDay(about.madeOn)}. Beginnt ein Text mit =, +, - oder @, steht ein Apostroph davor, der nicht zum Wert gehört.`)}</Comment>`,
     '</DataSupplier>',
     '<Media>',
     `<Name>${germanDay(from)} bis ${germanDay(until)}</Name>`,

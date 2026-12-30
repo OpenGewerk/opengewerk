@@ -72,6 +72,16 @@ describe('the documentation of the procedures', () => {
     expect(little).not.toContain('MA-')
   })
 
+  it('says that a text is missing, also where only blanks were typed', () => {
+    const missing = 'Dazu hat der Betrieb noch nichts eingetragen.'
+    const paper = (text: string | null) =>
+      describeProcedures({ ...facts, notes: { ...facts.notes, paper: text } }).split(missing).length
+
+    expect(paper(null)).toBe(5)
+    expect(paper(' \n ')).toBe(5)
+    expect(paper('Im Ordner')).toBe(4)
+  })
+
   it('says who may do what, and how the business is taxed since when', () => {
     const text = describeProcedures(facts)
 

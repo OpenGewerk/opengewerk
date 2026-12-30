@@ -439,6 +439,16 @@ describe('what lessens something', () => {
                 'id', gen_random_uuid(), 'document_id', (select id from reminder),
                 'content', s.content || '{"kind": "dunning_notice"}'::jsonb))).*
          from document_snapshots s join documents d on d.id = s.document_id where d.number = '${invoice}';
+       insert into cash_entries (tenant_id, number, kind, "on", amount_cents, text)
+         values ('${north}', 1, 'contribution', '2023-06-01', 5000, 'Wechselgeld');
+       with old as (
+         insert into documents select (jsonb_populate_record(d, jsonb_build_object(
+                  'id', gen_random_uuid(), 'number', 'RE-1', 'document_date', '2017-05-02', 'change_sequence', 0))).*
+           from documents d where d.number = '${invoice}' returning id)
+       insert into document_snapshots select (jsonb_populate_record(s, jsonb_build_object(
+                'id', gen_random_uuid(), 'document_id', (select id from old),
+                'content', s.content - 'billed' - 'deductions'))).*
+         from document_snapshots s join documents d on d.id = s.document_id where d.number = '${invoice}';
        with closing as (
          insert into documents select (jsonb_populate_record(d, jsonb_build_object(
                   'id', gen_random_uuid(), 'number', 'SR-1', 'document_date', '2022-05-02', 'change_sequence', 0))).*
@@ -462,6 +472,12 @@ describe('what lessens something', () => {
     ])
     expect(await amounts('incoming_payments')).toEqual([-119_000])
     expect(await amounts('allocations')).toEqual([-23_800])
+    expect((await table(id, 'payments')).rows).toMatchObject([
+      { id: payment, receivedOn: '2023-04-01', amount: 119_000, reversedOn: null },
+    ])
+    expect((await table(id, 'cash_book')).rows).toMatchObject([
+      { number: 1, on: '2023-06-01', text: 'Wechselgeld', amount: 5_000 },
+    ])
   })
 
   it('says of money what it was for, though the invoice or the payment is of earlier days', async () => {
@@ -484,6 +500,30 @@ describe('what lessens something', () => {
     ])
   })
 
+  it('names the invoice of a tax the business owes itself, booked in the month of the service', async () => {
+    await admin.query(
+      `begin; set local session_replication_role = replica; set local app.user_id = 'moritz';
+       with tax as (
+         insert into journal_entries (tenant_id, year, number, kind, booked_on, document_date, text, chart, created_by)
+           values ('${north}', 2018, 1, 'regular', '2018-12-20', '2019-01-10', 'Steuer nach § 13b UStG', 'skr03', 'moritz') returning id)
+       insert into incoming_invoices (tenant_id, supplier_id, number, number_key, credit_note, issued_on, supplied_on, received_on,
+                                      discounts, particulars, net_cents, tax_cents, gross_cents, state,
+                                      journal_entry_id, service_tax_entry_id, decided_by, decided_at)
+         select '${north}', '${supplier}', '=1+1', '=1+1', false, '2019-01-10', '2018-12-20', '2019-01-11', '[]', '{}', 100000, 0, 100000,
+                'approved', gen_random_uuid(), id, 'bea', now() from tax;
+       commit;`,
+    )
+
+    const id = await audit('2018-01-01', '2018-12-31')
+
+    expect((await table(id, 'incoming_invoices')).rows).toMatchObject([
+      { number: '=1+1', issuedOn: '2019-01-10', taxEntry: '2018-1' },
+    ])
+    expect((await table(id, 'suppliers')).rows).toHaveLength(1)
+    // What a supplier wrote is no formula in the file.
+    expect((await filesOf(id)).get('incoming_invoices.csv')).toContain(`"'=1+1"`)
+  })
+
   it('is what a final invoice adds to its progress invoices, paid or not', async () => {
     const id = await audit('2022-01-01', '2022-12-31')
 
@@ -491,6 +531,14 @@ describe('what lessens something', () => {
 
     expect((await table(id, 'invoices')).rows).toMatchObject([
       { number: 'SR-1', net: 100_000, ownNet: 60_000, ownTax: 11_400, billed: 119_000 },
+    ])
+  })
+
+  it('is the whole of an invoice from before there were deductions', async () => {
+    const id = await audit('2017-01-01', '2017-12-31')
+
+    expect((await table(id, 'invoices')).rows).toMatchObject([
+      { number: 'RE-1', gross: 119_000, ownNet: 100_000, billed: 119_000 },
     ])
   })
 
