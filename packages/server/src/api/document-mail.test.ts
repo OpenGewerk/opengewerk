@@ -139,6 +139,17 @@ function sending(documentId: string, body: Record<string, unknown> = {}, identit
   return http().post(`/documents/${documentId}/mail`).set('x-test-identity', identity).send(body)
 }
 
+/**
+ * Makes the message due on the clock the test sets: the database wrote it by
+ * its own, and in 2027 that is later than the last days of 2026.
+ */
+async function dueNow(documentId: string): Promise<void> {
+  await admin.query('update mail_outbox set next_attempt_at = $2 where document_id = $1', [
+    documentId,
+    new Date(),
+  ])
+}
+
 async function messagesOf(documentId: string, identity = office()): Promise<DocumentMail[]> {
   const answer = await http()
     .get(`/documents/${documentId}/mail`)
@@ -621,6 +632,7 @@ describe('an invoice to a business after the transition has ended', () => {
       const asked = await issuedInvoice(await customer(lacking), north, december)
 
       expect(((await sending(asked).expect(202)).body as DocumentMail).attachment).toBe('pdf')
+      await dueNow(asked)
 
       const post = recording()
 
@@ -647,6 +659,7 @@ describe('an invoice to a business after the transition has ended', () => {
     const asked = await issuedInvoice(await customer(lacking), north, december)
 
     expect(((await sending(asked).expect(202)).body as DocumentMail).attachment).toBe('pdf')
+    await dueNow(asked)
 
     const post = recording()
     const making = documentAttachments(files)

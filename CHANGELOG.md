@@ -39,6 +39,9 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 - Unter „Einstellungen“, „Datenschutz“ lassen sich mehr als 200 fällige Einträge auf einmal löschen (#1331). Warum: Der
   Server nimmt höchstens 200 je Anfrage und lehnte sonst die ganze Auswahl ab. Jetzt gehen sie in mehreren Anfragen
   hinaus.
+- Neun Tests laufen auch nach dem Jahreswechsel (#1487). Sechs erwarteten Belegnummern aus 2026, drei zum Ende der
+  Übergangsfrist bei der E-Rechnung stellten die Uhr zurück, die Datenbank aber nicht. Warum: Ab dem 1. Januar 2027 wäre
+  jede Prüfung rot gewesen, ohne dass sich am Programm etwas geändert hat.
 
 ## [0.12.0] - 2026-12-30
 

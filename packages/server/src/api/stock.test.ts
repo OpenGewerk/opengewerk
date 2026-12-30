@@ -8,6 +8,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { articlesOnDevices } from '../database/device-scope.js'
 import { applicationDatabaseUrl, connect, resetToMigrated } from '../database/test-database.js'
 import { storesBelowMinimum } from '../deadlines/sources.js'
+import { todayInGermany } from '../today.js'
 import { ApiModule } from './api.module.js'
 import { fingerprintAsHeld } from './test-signing.js'
 import { as, testIdentities as identities } from './test-identity.js'
@@ -585,7 +586,7 @@ describe('a delivery note (#299)', () => {
 
     const issued = await send('post', `/documents/${note}/issue`, {})
 
-    expect(issued['number']).toMatch(/^LS-2026-/)
+    expect(issued['number']).toMatch(new RegExp(`^LS-${todayInGermany().slice(0, 4)}-`))
     expect(await withdrawalsOf(note)).toEqual(booked)
   })
 
@@ -613,7 +614,7 @@ describe('a delivery note (#299)', () => {
       [note, confirmation],
     )
 
-    expect(rows[0]?.number).toMatch(/^AB-2026-/)
+    expect(rows[0]?.number).toMatch(new RegExp(`^AB-${todayInGermany().slice(0, 4)}-`))
     expect(rows[0]?.content.delivers).toEqual({
       number: rows[0]?.number,
       documentDate: '2026-10-31',

@@ -18,6 +18,7 @@ import request from 'supertest'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 import { applicationDatabaseUrl, connect, resetToMigrated } from '../database/test-database.js'
+import { todayInGermany } from '../today.js'
 import { ApiModule } from './api.module.js'
 import { binary } from './test-binary.js'
 import { holdQuery } from './test-hold.js'
@@ -312,7 +313,7 @@ describe('a final invoice out of a report', () => {
 
     const issued = await issue(invoice.id)
 
-    expect(issued.number).toMatch(/^RE-2026-\d{4}$/)
+    expect(issued.number).toMatch(new RegExp(`^RE-${todayInGermany().slice(0, 4)}-\\d{4}$`))
 
     const content = await snapshotOf(invoice.id)
 

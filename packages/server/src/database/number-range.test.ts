@@ -3,6 +3,7 @@ import { Database, newId } from '@opengewerk/platform-server'
 import { and, eq } from 'drizzle-orm'
 import type { Pool } from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { todayInGermany } from '../today.js'
 
 import { assignDocumentNumber } from './number-ranges.js'
 import * as schema from './schema/index.js'
@@ -122,7 +123,7 @@ describe('numbers issued at the same moment', () => {
     }))
 
     expect(numbers.invoice).toMatch(/^RE-\d{4}-\d{4}$/)
-    expect(numbers.quote).toBe('AN-2026-0001')
+    expect(numbers.quote).toBe(`AN-${todayInGermany().slice(0, 4)}-0001`)
   })
 })
 
