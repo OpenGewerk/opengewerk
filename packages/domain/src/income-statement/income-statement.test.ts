@@ -413,6 +413,30 @@ describe('the statement', () => {
         linesOf(chart, line(moved, 'debit', 25_000), line(vat, 'credit', 25_000), ...paid),
         chart,
       ).toEqual([[59, 25_000]])
+      // The same with the difference alone paid.
+      expect(
+        linesOf(
+          chart,
+          line(vat, 'debit', 25_000),
+          line(vat, 'credit', 9_000),
+          line(bank, 'credit', 16_000),
+        ),
+        chart,
+      ).toEqual([
+        [18, 9_000],
+        [59, 25_000],
+      ])
+      // Money that has nothing to do with the tax beside it: the owner puts some in.
+      expect(
+        linesOf(
+          chart,
+          line(moved, 'debit', 25_000),
+          line(vat, 'credit', 25_000),
+          line(bank, 'debit', 9_000),
+          line(chart === 'skr03' ? '1890' : '2180', 'credit', 9_000),
+        ).filter(([number]) => number === 18 || number === 59),
+        chart,
+      ).toEqual([])
       // Other amounts on both sides are no money.
       expect(
         linesOf(
