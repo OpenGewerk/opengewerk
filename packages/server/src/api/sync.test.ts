@@ -196,6 +196,8 @@ describe('the tables', () => {
       'inquiries',
       'inquiry_answers',
       'tax_audits',
+      'procedure_notes',
+      'procedure_versions',
       'payroll_exports',
       'payroll_lines',
       'bank_accounts',

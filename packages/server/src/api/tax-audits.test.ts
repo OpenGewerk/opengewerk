@@ -848,6 +848,27 @@ describe('who may', () => {
     expect(await call('get', '/tax-audits', 200, bookkeeping)).toEqual([])
   })
 
+  it('ends an audit, takes its files and reads its tables, each with a right of its own', async () => {
+    const id = await audit(today, today)
+
+    for (const who of [office, adviser, auditor]) {
+      await call('put', `/tax-audits/${id}/closed`, 403, who)
+      await call('post', `/tax-audits/${id}/files`, 403, who)
+    }
+
+    for (const who of [office, adviser, bookkeeping]) {
+      await call('get', '/tax-audit-data', 403, who)
+      await call('get', `/tax-audit-data/${id}/journal`, 403, who)
+    }
+
+    // Nothing of it happened: the audit is open and was handed over to nobody.
+    expect(await call('get', '/tax-audits', 200, bookkeeping)).toMatchObject([
+      { id, closedAt: null, exportedAt: null },
+    ])
+    await call('get', `/tax-audit-data/${id}/journal`, 200, auditor)
+    await call('put', `/tax-audits/${id}/closed`, 204, bookkeeping)
+  })
+
   it('sees nothing of the audit of another business', async () => {
     const id = await audit(today, today)
 

@@ -216,12 +216,28 @@ describe('the documentation of the procedures', () => {
 
     expect(versions).toHaveLength(2)
     expect(await textOf(versions[0]?.id ?? '')).toContain('Ordner im Büro')
+    await write({ paper: 'Regal im Lager' }).expect(204)
+
+    const later = await read()
+    const now = await textOf(later.versions[0]?.id ?? '')
+
+    expect(later.versions).toHaveLength(3)
+    expect(now).toContain('Regal im Lager')
+    expect(now).not.toContain('Ordner im Büro')
+
+    for (const { id } of versions) {
+      const then = await textOf(id)
+
+      expect(then).toContain('Ordner im Büro')
+      expect(then).not.toContain('Regal im Lager')
+    }
+
     await write({ paper: 'x'.repeat(2_001) }).expect(400)
     // One text alone leaves the others, and what is no object takes nothing away.
     await write({ controls: 'Jeden Freitag' }).expect(204)
     await write([]).expect(400)
     expect((await read()).notes).toMatchObject({
-      paper: 'Ordner im Büro',
+      paper: 'Regal im Lager',
       controls: 'Jeden Freitag',
     })
   })
@@ -405,6 +421,11 @@ describe('the documentation of the procedures', () => {
     const { versions } = await read(office)
 
     expect(versions).toHaveLength(1)
+    expect(await textOf(versions[0]?.id ?? '', office)).toContain('Fassung 1 vom')
+    await http()
+      .get(`/procedure-documentation/versions/${versions[0]?.id ?? ''}/pdf`)
+      .set('x-test-identity', technician)
+      .expect(403)
     await write({ paper: 'Ordner' }, office).expect(403)
     await http()
       .post('/procedure-documentation/versions')
