@@ -8,10 +8,11 @@ import { berlinClock, type RoleKey, type TenantId } from '@opengewerk/domain'
 import { Database, newId, type PrintJob, type Renderer } from '@opengewerk/platform-server'
 import type { Pool } from 'pg'
 import request from 'supertest'
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { migrationsFolder } from '../database/migrations.js'
 import { applicationDatabaseUrl, connect, resetToMigrated } from '../database/test-database.js'
+import { runDeadlineCycle } from '../deadlines/engine.js'
 import { compareProceduresOfTheDay } from '../procedures/procedures.js'
 import { ApiModule } from './api.module.js'
 import { holdQuery, waitingForProcess } from './test-hold.js'
@@ -216,12 +217,28 @@ describe('the documentation of the procedures', () => {
 
     expect(versions).toHaveLength(2)
     expect(await textOf(versions[0]?.id ?? '')).toContain('Ordner im Büro')
+    await write({ paper: 'Regal im Lager' }).expect(204)
+
+    const later = await read()
+    const now = await textOf(later.versions[0]?.id ?? '')
+
+    expect(later.versions).toHaveLength(3)
+    expect(now).toContain('Regal im Lager')
+    expect(now).not.toContain('Ordner im Büro')
+
+    for (const { id } of versions) {
+      const then = await textOf(id)
+
+      expect(then).toContain('Ordner im Büro')
+      expect(then).not.toContain('Regal im Lager')
+    }
+
     await write({ paper: 'x'.repeat(2_001) }).expect(400)
     // One text alone leaves the others, and what is no object takes nothing away.
     await write({ controls: 'Jeden Freitag' }).expect(204)
     await write([]).expect(400)
     expect((await read()).notes).toMatchObject({
-      paper: 'Ordner im Büro',
+      paper: 'Regal im Lager',
       controls: 'Jeden Freitag',
     })
   })
@@ -251,16 +268,106 @@ describe('the documentation of the procedures', () => {
     await compareProceduresOfTheDay(database, north, instance, at('08:00'))
     await compareProceduresOfTheDay(database, north, instance, at('09:00'))
     expect(asked).toBe(1)
+    await term(30, '2026-12-21')
     await compareProceduresOfTheDay(database, north, instance, new Date('2026-12-21T08:00:00Z'))
     expect(asked).toBe(2)
 
+    const { versions } = await read()
+
+    expect(versions).toMatchObject([
+      { number: 2, changed: ['Einstellungen für Steuern und Belege'] },
+      { number: 1 },
+    ])
+
     const { rows } = await admin.query<{ user_id: string | null; reason: string | null }>(
       `select distinct user_id, reason from audit_entries
-        where table_name = 'procedure_versions' and tenant_id = $1 and reason = 'procedures.compared'`,
-      [north],
+        where table_name = 'procedure_versions' and tenant_id = $1 and record_id::text = $2`,
+      [north, versions[0]?.id],
     )
 
     expect(rows).toEqual([{ user_id: null, reason: 'procedures.compared' }])
+  })
+
+  it('is compared by the cycle of the deadlines, for every business, and again where it failed', async () => {
+    let asked = 0
+    const instance = () => {
+      asked += 1
+
+      return asked === 1
+        ? Promise.reject(new Error('Die Sicherung ist gerade nicht zu lesen.'))
+        : Promise.resolve({ program: '0.12.0', backup: null })
+    }
+    const cycle = () =>
+      runDeadlineCycle({ database, now: () => new Date('2027-01-05T08:00:00Z'), instance })
+    const count = async () => [
+      (await read()).versions.length,
+      (await read(elsewhere)).versions.length,
+    ]
+    const told = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+
+    await cycle()
+    expect((await count()).sort()).toEqual([0, 1])
+    expect(told).toHaveBeenCalledTimes(1)
+    told.mockRestore()
+    await cycle()
+    await cycle()
+    expect(await count()).toEqual([1, 1])
+    expect(asked).toBe(3)
+  })
+
+  it('names a report and a delivery note that were signed on site and have no number yet', async () => {
+    const ways = async () => {
+      await compare()
+
+      const text = await textOf((await read()).versions[0]?.id ?? '')
+
+      return ['Regieberichte', 'Lieferscheine'].filter((way) => text.includes(`<h3>${way}</h3>`))
+    }
+    const papers = async (status: string, ...kinds: string[]) => {
+      await admin.query(
+        `begin; set local app.user_id = 'moritz'; set local session_replication_role = replica;
+         delete from documents;
+         insert into documents (tenant_id, customer_id, kind, status, document_date, created_by)
+           select '${north}', gen_random_uuid(), kind::document_kind, '${status}', '${today}', 'moritz'
+             from unnest('{${kinds.join(',')}}'::text[]) as kind;
+         commit;`,
+      )
+    }
+
+    await papers('draft', 'time_and_material_report', 'delivery_note')
+    expect(await ways()).toEqual([])
+    await papers('signed', 'time_and_material_report')
+    expect(await ways()).toEqual(['Regieberichte'])
+    await papers('signed', 'delivery_note')
+    expect(await ways()).toEqual(['Lieferscheine'])
+    await papers('draft')
+  })
+
+  it('takes settings that are saved together from one moment', async () => {
+    const set = (months: number, extension: number) =>
+      admin.query(
+        `begin; set local app.user_id = 'moritz'; set local session_replication_role = replica;
+         delete from tenant_parameters;
+         insert into tenant_parameters (tenant_id, key, value, unit, valid_from) values
+           ('${north}', 'vat_return.months', ${String(months)}, 'months', '2026-01-01'),
+           ('${north}', 'vat_return.extension', ${String(extension)}, 'flag', '2026-01-01');
+         commit;`,
+      )
+
+    await set(3, 1)
+
+    const reading = holdQuery((_, values) => values.includes('vat_return.extension'))
+    const comparing = compare()
+
+    await reading.reached
+    await set(1, 0)
+    reading.release()
+    await comparing
+
+    const text = await textOf((await read()).versions[0]?.id ?? '')
+
+    expect(text).toContain('Jeden Monat')
+    expect(text).not.toContain('Dauerfristverlängerung')
   })
 
   it('writes one version where two compare at once', async () => {
@@ -342,6 +449,11 @@ describe('the documentation of the procedures', () => {
     const { versions } = await read(office)
 
     expect(versions).toHaveLength(1)
+    expect(await textOf(versions[0]?.id ?? '', office)).toContain('Fassung 1 vom')
+    await http()
+      .get(`/procedure-documentation/versions/${versions[0]?.id ?? ''}/pdf`)
+      .set('x-test-identity', technician)
+      .expect(403)
     await write({ paper: 'Ordner' }, office).expect(403)
     await http()
       .post('/procedure-documentation/versions')

@@ -5,6 +5,7 @@ import { Database, interfacePath, newId } from '@opengewerk/platform-server'
 
 import { runDeadlineCycle, startDeadlineWorker } from '../deadlines/engine.js'
 import { applicationDatabaseUrl } from '../database/test-database.js'
+import { procedureInstance } from '../procedures/procedures.js'
 import {
   admitPreviewUser,
   dateDunningSamples,
@@ -79,8 +80,12 @@ async function start(): Promise<void> {
   // The deadlines follow what was just planted, once at once and then every
   // minute like on an installation, so that the list "Fristen" has its open
   // quote and a change made in the preview shows there too (#283).
-  await runDeadlineCycle({ database })
-  const deadlines = startDeadlineWorker({ database })
+  // The documentation of the procedures is compared with it (#346). The preview
+  // has no version and no backup, as at its route.
+  const job = { database, instance: () => procedureInstance(database, null, null) }
+
+  await runDeadlineCycle(job)
+  const deadlines = startDeadlineWorker(job)
 
   for (const signal of ['SIGTERM', 'SIGINT'] as const) {
     process.once(signal, () => {

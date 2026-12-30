@@ -162,17 +162,22 @@ function written(note: string | null): string[] {
         .slice(0, -1)
 }
 
-/** "RE-{year}-{number:4}" as "RE-JJJJ-0001": a year in it would make a new version every January. */
+/**
+ * "RE-{year}-{number:4}" as "RE-{Jahr}-{Nummer, 4-stellig}". An example would
+ * hide which digits count and which stand there for good, and the year of
+ * today would make a new version every January.
+ */
 const patternInWords = (pattern: string): string =>
   pattern
-    .replace(/\{year\}/g, 'JJJJ')
+    .replace(/\{year\}/g, '{Jahr}')
     .replace(/\{number(?::(\d+))?\}/g, (_, digits?: string) =>
-      '1'.padStart(Number(digits ?? 1), '0'),
+      Number(digits ?? 1) > 1 ? `{Nummer, ${String(Number(digits))}-stellig}` : '{Nummer}',
     )
 
 /** The flows of documents, in the order a job takes. */
 function flows({ uses, chart, byItself }: ProcedureFacts): string[] {
-  const books = uses.has('journal') && chart !== null
+  // From the day a chart is chosen, every document is booked as it is issued.
+  const books = uses.has('journal')
   const part = (use: ProcedureUse, title: string, steps: readonly (string | false)[]): string[] =>
     uses.has(use)
       ? [
@@ -216,7 +221,7 @@ function flows({ uses, chart, byItself }: ProcedureFacts): string[] {
       'Eine Rechnung auf Papier wird von Hand erfasst. Ein PDF oder Foto davon lässt sich anhängen; wie der Betrieb mit dem Papier umgeht, steht unter „Belege auf Papier“.',
       'Danach wartet sie auf die Freigabe. Wer sie freigibt, prüft Leistung, Beträge und Pflichtangaben; wer ablehnt, nennt den Grund.',
       books && 'Mit der Freigabe entsteht die Buchung im Journal.',
-      'Nach der Entscheidung lässt sich eine Rechnung nicht mehr ändern, nur noch stornieren.',
+      'Nach der Entscheidung lässt sich eine Rechnung nicht mehr ändern. War die Freigabe ein Fehler, wird die Rechnung storniert.',
     ]),
     ...part('payments', 'Zahlungen und offene Posten', [
       'Ein Zahlungseingang wird dem Kunden und seinen Rechnungen zugeordnet. Was offen bleibt, steht unter „Offene Posten“.',
@@ -314,9 +319,9 @@ function kept({ uses, on }: ProcedureFacts): string[] {
     'booking_vouchers',
     'business_letters',
     'other_tax_documents',
-    ...(uses.has('time')
-      ? (['minimum_wage_records', 'working_time_records', 'payroll_records'] as const)
-      : []),
+    ...(uses.has('time') ? (['minimum_wage_records', 'working_time_records'] as const) : []),
+    // A month can be handed over with days of leave alone.
+    ...(uses.has('time') || uses.has('payroll') ? (['payroll_records'] as const) : []),
   ]
 
   return kinds.map((kind) => {
@@ -417,7 +422,7 @@ export function describeProcedures(facts: ProcedureFacts): string {
     '',
     '### Nummernkreise',
     '',
-    'Ein Beleg bekommt seine Nummer erst, wenn er festgeschrieben wird, ein Auftrag und ein Wartungsvertrag beim Anlegen. Keine Nummer wird zweimal vergeben, und bei den Belegen entsteht keine Lücke. In der Tabelle steht JJJJ für das Jahr; die Ziffern am Ende zählen hoch.',
+    'Ein Beleg bekommt seine Nummer erst, wenn er festgeschrieben wird, ein Auftrag und ein Wartungsvertrag beim Anlegen. Keine Nummer wird zweimal vergeben, und bei den Belegen entsteht keine Lücke. Was in der Tabelle in geschweiften Klammern steht, setzt OpenGewerk ein: das Jahr und die fortlaufende Nummer. Bei „4-stellig“ füllen Nullen eine kürzere Nummer vorne auf.',
     '',
     '| Nummernkreis | Aufbau |',
     '|---|---|',
