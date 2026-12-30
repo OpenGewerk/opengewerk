@@ -52,7 +52,7 @@ export const pushOccasionWords: Readonly<
   infected_file: {
     label: 'Abgewiesene Dateien',
     about:
-      'Wenn der Virenscanner in einer hochgeladenen Datei Schadsoftware findet; nur, wenn du den Betrieb führst.',
+      'Wenn der Virenscanner in einer Datei Schadsoftware findet; nur, wenn du den Betrieb führst.',
   },
 }
 

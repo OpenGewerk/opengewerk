@@ -25,6 +25,7 @@ import {
 } from '../documents/test-samples.js'
 import { zugferdPdf } from '../documents/zugferd.js'
 import { largestInvoiceXmlBytes } from './invoice-xml.js'
+import { mostUnpackedBytes } from './pdf-invoice.js'
 import {
   mostInvoiceAttachments,
   readInvoiceAttachments,
@@ -377,6 +378,29 @@ describe('an invoice in UBL', () => {
   })
 })
 
+/** An e-invoice as a PDF that brings objects of so many megabytes along, a kilobyte each in the file. */
+async function packedTo(megabytes: number): Promise<Buffer> {
+  const whole = Buffer.from(await rawPdf([packedInvoice()]))
+  // The same megabyte of nothing again and again.
+  const start = deflateSync(Buffer.alloc(1_000_000, 32), { finishFlush: constants.Z_FULL_FLUSH })
+  const again = deflateRawSync(Buffer.alloc(1_000_000, 32), {
+    finishFlush: constants.Z_FULL_FLUSH,
+  })
+  const objects = Buffer.concat([start, ...Array.from({ length: megabytes }, () => again)])
+  const first = whole.toString('latin1').search(/\d+ 0 obj/)
+
+  // Put in by hand: the library that writes the file here leaves such a one out.
+  return Buffer.concat([
+    whole.subarray(0, first),
+    Buffer.from(
+      `999 0 obj\n<< /Type /ObjStm /N 1 /First 4 /Filter /FlateDecode /Length ${String(objects.byteLength)} >>\nstream\n`,
+    ),
+    objects,
+    Buffer.from('\nendstream\nendobj\n\n'),
+    whole.subarray(first),
+  ])
+}
+
 /**
  * The largest buffer the PDF library unpacks into until `stop`, seen where its
  * streams grow.
@@ -650,25 +674,7 @@ describe('a file', () => {
   })
 
   it('stops a PDF whose objects unpack to far more than a file holds', async () => {
-    const whole = Buffer.from(await rawPdf([packedInvoice()]))
-    // A thousand times the same megabyte of nothing, a kilobyte each.
-    const start = deflateSync(Buffer.alloc(1_000_000, 32), { finishFlush: constants.Z_FULL_FLUSH })
-    const again = deflateRawSync(Buffer.alloc(1_000_000, 32), {
-      finishFlush: constants.Z_FULL_FLUSH,
-    })
-    const objects = Buffer.concat([start, ...Array.from({ length: 1_000 }, () => again)])
-    const first = whole.toString('latin1').search(/\d+ 0 obj/)
-    // Put in by hand: the library that writes the file here leaves such a one out.
-    const bomb = Buffer.concat([
-      whole.subarray(0, first),
-      Buffer.from(
-        `999 0 obj\n<< /Type /ObjStm /N 1 /First 4 /Filter /FlateDecode /Length ${String(objects.byteLength)} >>\nstream\n`,
-      ),
-      objects,
-      Buffer.from('\nendstream\nendobj\n\n'),
-      whole.subarray(first),
-    ])
-
+    const bomb = await packedTo(1_000)
     const largest = largestUnpacked()
 
     expect(bomb.byteLength).toBeLessThan(2_000_000)
@@ -842,6 +848,23 @@ describe('a file', () => {
     expect(budget.tags).toBe(each)
     budget.tags -= 1
     await expect(readInvoiceFile(bytes(ublInvoice), budget)).rejects.toThrow(/mehr Elemente/)
+  })
+
+  it('shares what may be unpacked among the PDFs that come together', async () => {
+    const file = await packedTo(12)
+    const budget = { tags: 500_000, unpacking: { left: mostUnpackedBytes } }
+    let read = 0
+
+    // One by one each of them may be: together they are no invoices any more.
+    await expect(readInvoiceFile(file)).resolves.toBeDefined()
+    await expect(
+      (async () => {
+        for (; read < 20; read += 1) {
+          await readInvoiceFile(file, budget)
+        }
+      })(),
+    ).rejects.toThrow(/ausgepackt viel größer/)
+    expect(read).toBeGreaterThan(0)
   })
 
   it('is refused with a document type, before anything it names is read', () => {

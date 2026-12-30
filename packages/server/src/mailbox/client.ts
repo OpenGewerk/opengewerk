@@ -4,6 +4,7 @@ import {
   type MailReach,
   type PortRule,
 } from '@opengewerk/platform-server'
+import { largestFileBytes } from '@opengewerk/domain'
 import { ImapFlow, type ImapFlowOptions } from 'imapflow'
 
 import type { MailboxSecurity } from './settings.js'
@@ -32,9 +33,9 @@ export interface MailboxSession {
   readonly uidValidity: string
   /** The number the next mail will get. */
   readonly uidNext: number
-  /** The mails after a number, the oldest first. */
+  /** The mails after a number, the oldest first, and no more than a pass needs. */
   after(uid: number): Promise<readonly FoundMail[]>
-  /** The mails since a day, the oldest first. */
+  /** The mails since a day, the oldest first, and no more than a pass needs. */
   since(day: Date): Promise<readonly FoundMail[]>
   /** A mail as it came, or null where it is gone meanwhile. Leaves it unread. */
   source(uid: number): Promise<Uint8Array | null>
@@ -50,11 +51,33 @@ export class MailboxRefused extends Error {}
 /** Nobody answered, or not in time. The next pass tries again. */
 export class MailboxUnreachable extends Error {}
 
+/** The largest mail that is fetched: a file of the largest size, as a mail writes it, and its text. */
+export const largestMailBytes = Math.ceil(largestFileBytes * 1.4) + 1_000_000
+
+/**
+ * The most a server may send in answer to one command. Whose mailbox it is
+ * chooses the server, and what it sends stands in the memory of every
+ * business: the size it names of a mail is only what it says.
+ */
+const mostBytes = { list: 4_000_000, mail: largestMailBytes + 1_000_000 }
+
+/** How many mails are listed at once; a pass reads fewer, and the next one goes on. */
+const mostListed = 100
+
 /** IMAP with TLS from the first byte, and with STARTTLS. */
 const readingPorts: PortRule = {
   allowed: [993, 143],
   refused: 'Ein Postfach wird auf 993 mit TLS oder auf 143 mit STARTTLS gelesen.',
 }
+
+/** The answers to a login that say nothing about it, but that the server cannot right now (RFC 5530). */
+const temporary = new Set(['UNAVAILABLE', 'INUSE', 'LIMIT', 'SERVERBUG'])
+
+/** The same in words, of servers that send no code for it, as Gmail does for its connections. */
+const temporaryWords = /too many (?:\w+ )?connections|temporar/i
+
+/** A line that broke, also in the middle of the handshake: Node names TLS in the sentence then. */
+const brokenLine = new Set(['ECONNRESET', 'ECONNREFUSED', 'EPIPE', 'ETIMEDOUT'])
 
 /**
  * What went wrong, in a sentence of ours. What the other side said is never
@@ -73,11 +96,27 @@ function problemOf(error: unknown, connection: MailboxConnection): Error {
       : new MailboxRefused(error.message)
   }
 
-  const { authenticationFailed, mailboxMissing, code, message } = error as {
-    readonly authenticationFailed?: boolean
-    readonly mailboxMissing?: boolean
-    readonly code?: string
-    readonly message?: string
+  const { authenticationFailed, serverResponseCode, response, mailboxMissing, code, message } =
+    error as {
+      readonly authenticationFailed?: boolean
+      readonly serverResponseCode?: string
+      readonly response?: unknown
+      readonly mailboxMissing?: boolean
+      readonly code?: string
+      readonly message?: string
+    }
+
+  if (
+    authenticationFailed === true &&
+    (temporary.has(serverResponseCode ?? '') ||
+      (serverResponseCode !== 'AUTHENTICATIONFAILED' &&
+        typeof response === 'string' &&
+        temporaryWords.test(response)))
+  ) {
+    return new MailboxUnreachable(
+      `Der Mailserver ${server} nimmt gerade keine Anmeldung an. Das liegt an ihm und nicht am ` +
+        'Passwort.',
+    )
   }
 
   if (authenticationFailed === true) {
@@ -99,7 +138,10 @@ function problemOf(error: unknown, connection: MailboxConnection): Error {
     )
   }
 
-  if (/STARTTLS|SSL|TLS|EPROTO/i.test(`${code ?? ''} ${message ?? ''}`)) {
+  if (
+    !brokenLine.has(code ?? '') &&
+    /STARTTLS|SSL|TLS|EPROTO/i.test(`${code ?? ''} ${message ?? ''}`)
+  ) {
     return new MailboxRefused(
       `Mit dem Mailserver ${server} kommt keine verschlüsselte Verbindung zustande. Passt die ` +
         'Verschlüsselung zum Port, TLS für 993, STARTTLS für 143?',
@@ -128,9 +170,15 @@ export function imapMailbox(
   return async (connection) => {
     let client: ImapFlow | undefined
     let left: NodeJS.Timeout | undefined
+    let watch: NodeJS.Timeout | undefined
+    let allowed = mostBytes.list
     const leaveAfter = (ms: number) => {
       clearTimeout(left)
       left = setTimeout(() => client?.close(), ms)
+    }
+    const release = () => {
+      clearTimeout(left)
+      clearInterval(watch)
     }
 
     try {
@@ -150,12 +198,21 @@ export function imapMailbox(
         connectionTimeout: 15_000,
         greetingTimeout: 15_000,
         socketTimeout: 60_000,
+        maxLineLength: mostBytes.list,
+        maxLiteralSize: largestMailBytes,
+        maxResponseSize: mostBytes.mail,
         ...over,
       })
       // A line that breaks between two commands is told here and nowhere else;
       // without a listener it would end the process. The next command fails.
       client.on('error', () => undefined)
       leaveAfter(limits.openingMs)
+      // Each answer has its limit in the library, and their number has none.
+      watch = setInterval(() => {
+        if ((client?.stats().received ?? 0) > allowed) {
+          client?.close()
+        }
+      }, 50)
       await client.connect()
 
       const folder = await client.mailboxOpen(connection.folder)
@@ -167,12 +224,13 @@ export function imapMailbox(
         folder.uidValidity.toString(),
         folder.uidNext,
         (error) => problemOf(error, connection),
-        () => {
-          clearTimeout(left)
+        (bytes) => {
+          allowed = (client?.stats().received ?? 0) + bytes
         },
+        release,
       )
     } catch (error) {
-      clearTimeout(left)
+      release()
       client?.close()
 
       throw problemOf(error, connection)
@@ -185,47 +243,76 @@ function sessionOf(
   uidValidity: string,
   uidNext: number,
   told: (error: unknown) => Error,
+  allow: (bytes: number) => void,
   ended: () => void,
 ): MailboxSession {
-  const asked = async <Result>(work: () => Promise<Result>): Promise<Result> => {
+  const asked = async <Result>(
+    work: () => Promise<Result>,
+    bytes = mostBytes.list,
+  ): Promise<Result> => {
+    allow(bytes)
+
     try {
       return await work()
     } catch (error) {
       throw told(error)
     }
   }
-  const found = async (range: string): Promise<readonly FoundMail[]> =>
-    (await client.fetchAll(range, { uid: true, size: true, internalDate: true }, { uid: true }))
-      .map(({ uid, size, internalDate }) => ({
-        uid,
-        size: size ?? 0,
-        arrivedAt: internalDate === undefined ? new Date() : new Date(internalDate),
-      }))
-      .sort((one, other) => one.uid - other.uid)
+  /** When a mail came, or now where the server names no day there is. */
+  const arrival = (said: Date | string | undefined): Date => {
+    const at = new Date(said ?? Date.now())
+
+    return Number.isNaN(at.getTime()) ? new Date() : at
+  }
+  /** The first mails of those a search names: their numbers alone are a short line. */
+  const found = async (
+    wanted: Parameters<ImapFlow['search']>[0],
+    behind = 0,
+  ): Promise<readonly FoundMail[]> => {
+    const uids = await client.search(wanted, { uid: true })
+
+    // No answer is not "none": taken for that, two weeks would be skipped.
+    if (uids === undefined || uids === false) {
+      throw new Error('The server refused the search')
+    }
+
+    const first = new Set(
+      uids
+        .filter((uid) => uid > behind)
+        .sort((one, other) => one - other)
+        .slice(0, mostListed),
+    )
+
+    return first.size === 0
+      ? []
+      : (
+          await client.fetchAll(
+            [...first].join(','),
+            { uid: true, size: true, internalDate: true },
+            { uid: true },
+          )
+        )
+          .filter((mail) => first.has(mail.uid))
+          .map(({ uid, size, internalDate }) => ({
+            uid,
+            size: size ?? 0,
+            arrivedAt: arrival(internalDate),
+          }))
+          .sort((one, other) => one.uid - other.uid)
+  }
 
   return {
     uidValidity,
     uidNext,
     // A range up to `*` holds the newest mail also where its number is smaller.
-    after: (uid) =>
-      asked(async () => (await found(`${String(uid + 1)}:*`)).filter((mail) => mail.uid > uid)),
-    since: (day) =>
-      asked(async () => {
-        const uids = await client.search({ since: day }, { uid: true })
-
-        // No answer is not "none": taken for that, two weeks would be skipped.
-        if (uids === undefined || uids === false) {
-          throw new Error('The server refused the search')
-        }
-
-        return uids.length === 0 ? [] : found(uids.join(','))
-      }),
+    after: (uid) => asked(() => found({ uid: `${String(uid + 1)}:*` }, uid)),
+    since: (day) => asked(() => found({ since: day })),
     source: (uid) =>
       asked(async () => {
         const mail = await client.fetchOne(String(uid), { source: true }, { uid: true })
 
         return mail === false || mail.source === undefined ? null : new Uint8Array(mail.source)
-      }),
+      }, mostBytes.mail),
     markRead: (uid) =>
       asked(async () => {
         await client.messageFlagsAdd(String(uid), ['\\Seen'], { uid: true })

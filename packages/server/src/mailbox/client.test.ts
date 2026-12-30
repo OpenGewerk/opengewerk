@@ -127,6 +127,85 @@ describe('a mailbox', () => {
     await session.close()
   })
 
+  it.each([
+    ['UNAVAILABLE', '[UNAVAILABLE] Temporary authentication failure', MailboxUnreachable],
+    ['LIMIT', '[LIMIT] slow down', MailboxUnreachable],
+    ['no code', '[ALERT] Too many simultaneous connections. (Failure)', MailboxUnreachable],
+    ['a wrong password', '[AUTHENTICATIONFAILED] Temporarily wrong', MailboxRefused],
+    ['a refusal in words', '[ALERT] Application-specific password required', MailboxRefused],
+    ['a bare refusal', 'LOGIN failed.', MailboxRefused],
+  ])('comes again where the server cannot take the login right now: %s', async (_, said, kind) => {
+    const connection = await listening({ refusesLogin: said })
+    const error = await refusal(imapMailbox(here, inTheClear)(connection))
+
+    expect(error).toBeInstanceOf(kind)
+    expect(error.message).not.toContain(said.slice(-10))
+  })
+
+  it('comes again to a server that hangs up in the middle of the handshake', async () => {
+    const connection = await listening({ hangsUp: true })
+    const error = await refusal(imapMailbox(here, { secure: true })({ ...connection }))
+
+    expect(error).toBeInstanceOf(MailboxUnreachable)
+  })
+
+  it.each([
+    ['mail', 40_000_000],
+    ['list', 12_000_000],
+    ['search', 12_000_000],
+  ] as const)('hangs up on a server that sends a %s without end', async (floods, most) => {
+    const connection = await listening({
+      floods,
+      mails: [{ uid: 12, arrivedAt: new Date('2026-12-19T06:00:00Z'), source: 'x\r\n' }],
+    })
+    const session = await imapMailbox(here, inTheClear)(connection)
+    const asked = floods === 'mail' ? session.source(12) : session.after(9)
+
+    await expect(asked).rejects.toBeInstanceOf(MailboxUnreachable)
+    // What was on its way when it was noticed comes on top of the limit.
+    expect(server?.flooded.bytes).toBeLessThan(most)
+    await session.close()
+  })
+
+  it('lists the oldest hundred of many, and nothing of an empty folder', async () => {
+    const many = await imapMailbox(
+      here,
+      inTheClear,
+    )(
+      await listening({
+        mails: Array.from({ length: 250 }, (_, index) => ({
+          uid: 250 - index,
+          arrivedAt: new Date('2026-12-19T06:00:00Z'),
+          source: 'x\r\n',
+        })),
+      }),
+    )
+
+    expect((await many.after(20)).map((mail) => mail.uid)).toEqual(
+      Array.from({ length: 100 }, (_, index) => 21 + index),
+    )
+    await many.close()
+    await server?.close()
+
+    const none = await imapMailbox(here, inTheClear)(await listening())
+
+    expect(await none.after(0)).toEqual([])
+    expect(await none.since(new Date('2026-12-01'))).toEqual([])
+    await none.close()
+  })
+
+  it('takes a mail without a day there is as one of today', async () => {
+    const connection = await listening({
+      internalDate: '99-Foo-2026 99:99:99 +0000',
+      mails: [{ uid: 12, arrivedAt: new Date('2026-12-19T06:00:00Z'), source: 'x\r\n' }],
+    })
+    const session = await imapMailbox(here, inTheClear)(connection)
+    const [mail] = await session.after(9)
+
+    expect(Math.abs((mail?.arrivedAt.getTime() ?? 0) - Date.now())).toBeLessThan(60_000)
+    await session.close()
+  })
+
   it('leaves a server that keeps talking and never answers', async () => {
     const connection = await listening({ drips: true })
     const session = await imapMailbox(here, inTheClear, { openingMs: 5_000, wholeMs: 200 })(

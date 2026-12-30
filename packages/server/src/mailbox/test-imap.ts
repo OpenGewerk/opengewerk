@@ -16,7 +16,15 @@ export interface FakeImapOptions {
   readonly silent?: boolean
   /** Answers a search with a refusal. */
   readonly refusesSearch?: boolean
-  /** Never answers a fetch, and says something else every few milliseconds. */
+  /** How a login is answered instead of taken. */
+  readonly refusesLogin?: string
+  /** Sends a mail without end, whatever size it names, or goes on listing or counting mails. */
+  readonly floods?: 'mail' | 'list' | 'search'
+  /** The day every mail came, as written, instead of its own. */
+  readonly internalDate?: string
+  /** Hangs up as soon as anything is said to it, as in the middle of a handshake. */
+  readonly hangsUp?: boolean
+  /** Never answers a search or a fetch, and says something else every few milliseconds. */
   readonly drips?: boolean
 }
 
@@ -24,6 +32,8 @@ export interface FakeImapServer {
   readonly port: number
   /** Every command as it came, without its tag; a login without its password. */
   readonly commands: string[]
+  /** How much a flood sent before the other side hung up. */
+  readonly flooded: { readonly bytes: number }
   /** The mails marked as read. */
   readonly read: Set<number>
   close(): Promise<void>
@@ -60,6 +70,26 @@ function inSet(set: string, uids: readonly number[]): number[] {
 export async function fakeImapServer(options: FakeImapOptions = {}): Promise<FakeImapServer> {
   const commands: string[] = []
   const read = new Set<number>()
+  /** Writes on and on, as fast as the other side takes it, and counts what went out. */
+  const flood = (socket: Socket, piece: (count: number) => string): void => {
+    let count = 0
+    const more = (): void => {
+      while (!socket.destroyed) {
+        const text = piece(count)
+
+        count += 1
+        flooded.bytes += text.length
+
+        if (!socket.write(text)) {
+          socket.once('drain', more)
+          return
+        }
+      }
+    }
+
+    more()
+  }
+  const flooded = { bytes: 0 }
   const sockets = new Set<Socket>()
   const mails = options.mails ?? []
 
@@ -70,7 +100,9 @@ export async function fakeImapServer(options: FakeImapOptions = {}): Promise<Fak
 
     commands.push(name.startsWith('LOGIN') ? 'LOGIN' : command)
 
-    if (name.startsWith('LOGIN')) {
+    if (name.startsWith('LOGIN') && options.refusesLogin !== undefined) {
+      say(`${tag} NO ${options.refusesLogin}`)
+    } else if (name.startsWith('LOGIN')) {
       say(
         command.includes(options.password ?? 'geheim')
           ? `${tag} OK in`
@@ -98,12 +130,31 @@ export async function fakeImapServer(options: FakeImapOptions = {}): Promise<Fak
       say(`${tag} OK [READ-WRITE] open`)
     } else if (name.startsWith('UID SEARCH') && options.refusesSearch) {
       say(`${tag} NO [UNAVAILABLE] try later`)
-    } else if (name.startsWith('UID FETCH') && options.drips) {
+    } else if (/^UID (?:FETCH|SEARCH) /.test(name) && options.drips) {
       const drip = setInterval(() => say('* OK still here'), 20)
 
       socket.on('close', () => {
         clearInterval(drip)
       })
+    } else if (options.floods === 'search' && name.startsWith('UID SEARCH')) {
+      flood(socket, () => `* SEARCH ${'123456789 '.repeat(6_000)}\r\n`)
+    } else if (options.floods === 'list' && name.startsWith('UID FETCH')) {
+      flood(socket, (piece) =>
+        `* ${String(piece + 1)} FETCH (UID ${String(piece + 1)} RFC822.SIZE 10)\r\n`.repeat(1_000),
+      )
+    } else if (options.floods === 'mail' && name.includes('BODY')) {
+      socket.write('* 1 FETCH (UID 12 RFC822.SIZE 10 BODY[] {943718400}\r\n')
+      flood(socket, () => 'x'.repeat(60_000))
+    } else if (/^UID SEARCH .*\bUID /.test(name)) {
+      const set = /\bUID ([\d:*,]+)/.exec(command.slice('UID SEARCH'.length))?.[1] ?? ''
+
+      say(
+        `* SEARCH ${inSet(
+          set,
+          mails.map((mail) => mail.uid),
+        ).join(' ')}`.trimEnd(),
+      )
+      say(`${tag} OK done`)
     } else if (name.startsWith('UID SEARCH')) {
       const [, day = '1-Jan-1970'] = /SINCE "?([\w-]+)"?/i.exec(command) ?? []
       const since = new Date(`${day.replaceAll('-', ' ')} UTC`)
@@ -127,7 +178,7 @@ export async function fakeImapServer(options: FakeImapOptions = {}): Promise<Fak
 
           socket.write(
             `* ${String(index + 1)} FETCH (UID ${String(mail.uid)} RFC822.SIZE ${String(size)} ` +
-              `INTERNALDATE "${imapDate(mail.arrivedAt)}"` +
+              `INTERNALDATE "${options.internalDate ?? imapDate(mail.arrivedAt)}"` +
               (name.includes('BODY') ? ` BODY[] {${String(size)}}\r\n${mail.source}` : '') +
               ')\r\n',
           )
@@ -158,6 +209,11 @@ export async function fakeImapServer(options: FakeImapOptions = {}): Promise<Fak
       return
     }
 
+    if (options.hangsUp) {
+      socket.once('data', () => socket.end())
+      return
+    }
+
     socket.write('* OK [CAPABILITY IMAP4rev1] ready\r\n')
     socket.on('data', (piece) => {
       waiting += piece.toString('utf8')
@@ -179,6 +235,7 @@ export async function fakeImapServer(options: FakeImapOptions = {}): Promise<Fak
     port: typeof address === 'object' && address !== null ? address.port : 0,
     commands,
     read,
+    flooded,
     async close() {
       for (const socket of sockets) {
         socket.destroy()

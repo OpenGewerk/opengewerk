@@ -31,7 +31,7 @@ export const mostInvoiceAttachments = 50
  */
 export async function readInvoiceFile(bytes: Uint8Array, budget?: TagBudget): Promise<ReadFile> {
   if (isPdf(bytes)) {
-    const xml = await embeddedInvoice(bytes)
+    const xml = await embeddedInvoice(bytes, budget?.unpacking)
 
     return { container: 'pdf', xml, invoice: readInvoiceXml(xml, budget) }
   }

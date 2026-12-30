@@ -332,6 +332,15 @@ describe('what came by mail', () => {
     expect(await screen.findByRole('button', { name: 'Rechnung 4711.pdf weglegen' })).toBeTruthy()
   })
 
+  it('keeps the list where it did not load again, and says so', async () => {
+    open(<MailboxFiles />)
+    expect(await screen.findByRole('button', { name: 'Rechnung 4711.pdf weglegen' })).toBeTruthy()
+    broken = true
+    await act(() => queries.invalidateQueries({ queryKey: mailboxFilesKey }))
+    expect(await screen.findByRole('button', { name: 'Noch einmal laden' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Rechnung 4711.pdf weglegen' })).toBeTruthy()
+  })
+
   it('says that nothing comes any more, and shows nothing at all without a mailbox', async () => {
     mailbox = { ...kept, problem: 'Der Mailserver antwortet nicht.' }
     open(<MailboxFiles />)

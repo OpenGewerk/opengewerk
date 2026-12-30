@@ -1,6 +1,6 @@
 import { Button, Cell, Column, Confirm, TablePanel, useButtonLook } from '@opengewerk/platform-web'
 import { date } from '@opengewerk/platform-web/format'
-import { NoteBox } from '@opengewerk/platform-web/office'
+import { FromBefore, missing, NoteBox } from '@opengewerk/platform-web/office'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { Download, Inbox, Pencil, Trash2, TriangleAlert } from 'lucide-react'
@@ -61,7 +61,7 @@ export function MailboxFiles() {
   const [problem, setProblem] = useState<string | null>(null)
   const [away, setAway] = useState<MailboxFile | null>(null)
 
-  if (asked.isError) {
+  if (asked.data === undefined ? asked.isError : missing(asked)) {
     return (
       <NoteBox
         tone="conflict"
@@ -170,6 +170,7 @@ export function MailboxFiles() {
 
   return (
     <>
+      <FromBefore asked={asked} />
       {mailbox?.problem == null ? null : (
         <NoteBox
           tone="conflict"

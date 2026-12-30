@@ -34,6 +34,8 @@ export const largestInvoiceXmlBytes = 10_000_000
  */
 export interface TagBudget {
   tags: number
+  /** What is left for unpacking the PDFs among them, in bytes; each has its own where none is said. */
+  unpacking?: { left: number }
 }
 
 /** Enough for an invoice with thousands of lines. */

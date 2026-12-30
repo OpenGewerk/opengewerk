@@ -1,10 +1,11 @@
-import { HttpException, Inject, Injectable } from '@nestjs/common'
+import { HttpException, Inject, Injectable, ServiceUnavailableException } from '@nestjs/common'
 import { fileNotChecked, largestFileBytes, type TenantId } from '@opengewerk/domain'
 import {
   Database,
   everyTenant,
   fileRowFor,
   type RepeatingJob,
+  scannerWaitMs,
   type SecretKey,
   startRepeating,
   type TenantTransaction,
@@ -15,6 +16,7 @@ import type { RequestIdentity } from '../api/identity.js'
 import { IncomingFiles } from '../api/incoming-file.js'
 import { incomingInvoices, invoiceMailboxes, mailboxFiles } from '../database/schema/index.js'
 import { invoiceTags, type TagBudget, UnreadableInvoice } from '../purchase/invoice-xml.js'
+import { mostUnpackedBytes } from '../purchase/pdf-invoice.js'
 import { acceptInvoice, type ReadFile } from '../purchase/receive-invoice.js'
 import { keepReceivedInvoice } from '../purchase/received-invoices.js'
 import { todayInGermany } from '../today.js'
@@ -23,6 +25,7 @@ import {
   MailboxRefused,
   type MailboxSession,
   MailboxUnreachable,
+  largestMailBytes,
   type OpenMailbox,
 } from './client.js'
 import { type MailFile, readMail, UnreadableMail } from './read-mail.js'
@@ -37,9 +40,6 @@ export interface InvoiceMailboxContext {
 /** The context under which a module hands it in, null on an instance that fetches nothing. */
 export const INVOICE_MAILBOX = Symbol('InvoiceMailbox')
 
-/** The largest mail that is fetched: a file of the largest size, as a mail writes it, and its text. */
-export const largestMailBytes = Math.ceil(largestFileBytes * 1.4) + 1_000_000
-
 /** How many mails one pass reads, so that a full mailbox holds up no other business. */
 export const mostMailsPerPass = 20
 
@@ -51,6 +51,12 @@ const passMs = 180_000
 
 /** How often a mail is tried that fails by itself, an hour's worth of passes, before the next ones go on. */
 export const triesPerMail = 12
+
+/** The same for one whose files keep the scanner for minutes: nobody else of the business gets to it then. */
+export const triesPerSlowMail = 3
+
+/** How long the files of one mail are looked at before the next one of them is left for another try. */
+const mailScanMs = 300_000
 
 /** How long a mailbox that stopped is left alone after somebody asked for a pass. */
 const askedAgainMs = 300_000
@@ -288,7 +294,7 @@ export class InvoiceMailboxes {
 
       const times = (this.failures.get(key) ?? 0) + 1
 
-      if (times < triesPerMail) {
+      if (times < (error instanceof SlowMail ? triesPerSlowMail : triesPerMail)) {
         this.failures.set(key, times)
 
         throw error
@@ -345,9 +351,14 @@ export class InvoiceMailboxes {
           })
     const found = read?.files ?? []
     // For all of its files together: packed, fifty of the largest fit into a small mail.
-    const budget: TagBudget = { tags: invoiceTags }
+    const budget: TagBudget = { tags: invoiceTags, unpacking: { left: mostUnpackedBytes } }
+    const begun = performance.now()
 
     for (const file of found.slice(0, mostFilesPerMail)) {
+      if (performance.now() - begun > mailScanMs) {
+        throw new SlowMail('Die Dateien einer E-Mail zu prüfen dauert zu lange.')
+      }
+
       taken.push(await this.takeFile(tenantId, file, read?.sender ?? 'unbekannt', budget))
     }
 
@@ -477,6 +488,8 @@ export class InvoiceMailboxes {
       return { kind: 'refused', name, problem: 'Die Datei ist zu groß und nicht gespeichert.' }
     }
 
+    const begun = performance.now()
+
     try {
       const kept = await this.files.fromMail(
         mailIdentity(tenantId),
@@ -514,6 +527,12 @@ export class InvoiceMailboxes {
         (error instanceof HttpException && error.getStatus() === 422)
       ) {
         return { kind: 'refused', name, problem: error.message }
+      }
+
+      // The file and the papers in it share one time. Used up, it is their
+      // doing, whatever the last of them was refused with.
+      if (error instanceof ServiceUnavailableException) {
+        throw performance.now() - begun >= scannerWaitMs ? new SlowMail(error.message) : error
       }
 
       throw error
@@ -577,8 +596,15 @@ function stillThe(row: MailboxRow) {
   return and(eq(invoiceMailboxes.id, row.id), eq(invoiceMailboxes.revision, row.revision))
 }
 
+/** A mail whose files the scanner did not get through in the time there is. */
+class SlowMail extends ServiceUnavailableException {}
+
 /** Whether a failure may lie at the mail itself: the next one is then no better off waiting. */
 function mayBeTheMail(error: unknown): boolean {
+  if (error instanceof SlowMail) {
+    return true
+  }
+
   if (error instanceof HttpException) {
     const said = error.getResponse()
 

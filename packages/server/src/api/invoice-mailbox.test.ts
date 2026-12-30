@@ -23,15 +23,16 @@ import { migrationsFolder } from '../database/migrations.js'
 import { applicationDatabaseUrl, connect, resetToMigrated } from '../database/test-database.js'
 import {
   type MailboxConnection,
+  largestMailBytes,
   MailboxRefused,
   MailboxUnreachable,
   type OpenMailbox,
 } from '../mailbox/client.js'
 import {
   InvoiceMailboxes,
-  largestMailBytes,
   mostFilesPerMail,
   triesPerMail,
+  triesPerSlowMail,
 } from '../mailbox/mailbox.js'
 import { ublInvoice } from '../purchase/test-received.js'
 import { ApiModule } from './api.module.js'
@@ -586,6 +587,88 @@ describe('a pass over the mailbox', () => {
     expect((await waiting()).files).toEqual([])
     expect(await mailboxes.pass(north, false)).toEqual({ state: 'read', invoices: 0, files: 1 })
     expect((await waiting()).files).toMatchObject([{ problem: null }])
+  })
+
+  it('goes on behind an invoice whose papers keep the scanner for minutes, after three tries', async () => {
+    const mailboxes = app.get(InvoiceMailboxes)
+    const papers = ['eins', 'zwei', 'drei'].map((text) => Buffer.from(text).toString('base64'))
+    let ahead = 0
+    const clock = performance.now.bind(performance)
+    const now = vi.spyOn(performance, 'now').mockImplementation(() => clock() + ahead)
+
+    await save().expect(204)
+    mails = [
+      {
+        uid: 10,
+        source: mailWith([
+          xml(
+            ublInvoice.replace(
+              /(?=<cac:AdditionalDocumentReference><cbc:ID>nur genannt)/,
+              papers
+                .map(
+                  (paper, index) =>
+                    `<cac:AdditionalDocumentReference><cbc:ID>P${String(index)}</cbc:ID><cac:Attachment>` +
+                    `<cbc:EmbeddedDocumentBinaryObject mimeCode="application/pdf" filename="P${String(index)}.pdf">${paper}` +
+                    '</cbc:EmbeddedDocumentBinaryObject></cac:Attachment></cac:AdditionalDocumentReference>',
+                )
+                .join(''),
+            ),
+          ),
+        ]),
+      },
+      { uid: 11, source: mailWith([paper()]) },
+    ]
+    // Each of them well within what one scan may take, and all of them not.
+    scan = (bytes) => {
+      if (bytes.byteLength === 4) {
+        ahead += 100_000
+      }
+
+      return { state: 'clean' }
+    }
+
+    for (let tries = 1; tries < triesPerSlowMail; tries += 1) {
+      expect(await mailboxes.pass(north, false)).toMatchObject({ state: 'failed' })
+    }
+
+    expect(await mailboxes.pass(north, false)).toMatchObject({ state: 'read' })
+    now.mockRestore()
+    expect(await pass()).toMatchObject({ state: 'read' })
+    expect((await waiting()).files.map((file) => file.fileName).sort()).toEqual([
+      'E-Mail',
+      'Rechnung 4711.pdf',
+    ])
+  })
+
+  it('leaves a mail whose many files take too long together, after three tries', async () => {
+    const mailboxes = app.get(InvoiceMailboxes)
+    let ahead = 0
+    let scanned = 0
+    const clock = performance.now.bind(performance)
+    const now = vi.spyOn(performance, 'now').mockImplementation(() => clock() + ahead)
+
+    await save().expect(204)
+    mails = [
+      {
+        uid: 10,
+        source: mailWith(
+          Array.from({ length: 20 }, (_, index) => ({
+            ...paper(`${String(index)}.pdf`),
+            bytes: Buffer.concat([pdf, Buffer.from(`% ${String(index)}`)]),
+          })),
+        ),
+      },
+    ]
+    scan = () => {
+      ahead += 100_000
+      scanned += 1
+
+      return { state: 'clean' }
+    }
+
+    expect(await mailboxes.pass(north, false)).toMatchObject({ state: 'failed' })
+    expect(scanned).toBeLessThan(5)
+    now.mockRestore()
   })
 
   it('goes on behind a mail the server lists and never hands over', async () => {

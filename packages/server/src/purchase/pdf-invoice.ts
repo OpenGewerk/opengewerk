@@ -32,7 +32,7 @@ import { largestInvoiceXmlBytes, UnreadableInvoice } from './invoice-xml.js'
 const embeddedNames = ['factur-x.xml', 'xrechnung.xml', 'zugferd-invoice.xml']
 
 /** The most everything packed may come to that the library unpacks while it opens the file. */
-const mostUnpackedBytes = 64_000_000
+export const mostUnpackedBytes = 64_000_000
 
 /** The most entries looked at among the attached papers: a tree may lead in a circle. */
 const mostEntries = 10_000
@@ -86,8 +86,10 @@ function countUnpacking(): void {
 countUnpacking()
 
 /** The XML of the invoice in a PDF, or `UnreadableInvoice` with the reason there is none. */
-export async function embeddedInvoice(pdf: Uint8Array): Promise<Uint8Array> {
-  const held: Budget = { left: mostUnpackedBytes }
+export async function embeddedInvoice(
+  pdf: Uint8Array,
+  held: Budget = { left: mostUnpackedBytes },
+): Promise<Uint8Array> {
   let looked: AttachedPapers
 
   try {
