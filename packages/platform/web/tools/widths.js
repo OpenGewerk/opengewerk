@@ -1167,17 +1167,10 @@ async function checkKind(
     // without it, which is narrow enough (opengewerk#1491). At the narrowest
     // width, where it is hardest to fit.
     if (shows !== null) {
-      await resize(page, widths[0])
+      const missing = await missingWhereNarrow(lane, kind, shows, report)
 
-      if (!(await appears(page, shows))) {
-        await photographed(widths[0])
-        found(
-          widths[0],
-          'unreachable',
-          `bei ${String(widths[0])} px ist "${openerLabel(shows)}" nicht zu sehen${noted()}`,
-        )
-
-        return failures
+      if (missing !== null) {
+        return [missing]
       }
     }
 
@@ -1253,6 +1246,32 @@ async function checkKind(
 }
 
 /**
+ * What to report where a button is not to be seen on the open page at the
+ * narrowest width, with a photograph of what stood there; null where it is.
+ */
+async function missingWhereNarrow(lane, kind, name, report) {
+  const { page, theme } = lane
+  const [width] = widths
+
+  await resize(page, width)
+
+  if (await appears(page, name)) {
+    return null
+  }
+
+  await photograph(page, fileFor(report, kind, width, theme), width)
+
+  return {
+    kind,
+    theme,
+    width,
+    what: 'unreachable',
+    line: `bei ${String(width)} px ist "${openerLabel(name)}" nicht zu sehen${troubleNote(lane.troubles, { errors: lane.errors })}`,
+    culprits: [],
+  }
+}
+
+/**
  * A page as it stands on a device somebody left running: the button is pressed
  * with the clock set back, and the page opened anew at the time it is. On a
  * lane of its own, for what the device keeps would stand on every page the
@@ -1261,17 +1280,19 @@ async function checkKind(
 async function checkLeftRunning(lane, { kind, path, press, hoursAgo, shows }, asked) {
   const { page } = lane
 
-  // Where the button is not there after all, nothing runs, and the check of
-  // the kind says that what it shows is missing.
   await openInTheme(lane, asked.address, path)
 
-  if (await appears(page, press)) {
-    // The clock the page reads and no timer of it, which go on as they were.
-    await page.clock.setFixedTime(Date.now() - hoursAgo * 3_600_000)
-    await opener(page, press).click()
-    await settle(page, 400)
-    await page.clock.setFixedTime(Date.now())
+  const missing = await missingWhereNarrow(lane, kind, press, asked.report)
+
+  if (missing !== null) {
+    return [missing]
   }
+
+  // The clock the page reads and no timer of it, which go on as they were.
+  await page.clock.setFixedTime(Date.now() - hoursAgo * 3_600_000)
+  await opener(page, press).click()
+  await settle(page, 400)
+  await page.clock.setFixedTime(Date.now())
 
   return checkKind(lane, { kind, path, press: null, shows }, asked)
 }
