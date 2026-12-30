@@ -393,10 +393,14 @@ interface ToldStatement {
 
 function statementsOf(root: Part, room: Room): ToldStatement[] {
   const within = (message: Part, name: string) => {
-    // Read once, and not for each statement of the message.
-    const sentAt = message.text('GrpHdr', 'CreDtTm')
+    // Read and worked out once, and not for each statement of the message.
+    const sentOn = dayIn(message.text('GrpHdr', 'CreDtTm'), 'moment')
 
-    return message.all(name).map((report) => ({ report, madeAt: report.text('CreDtTm') ?? sentAt }))
+    return message.all(name).map((report) => {
+      const own = report.text('CreDtTm')
+
+      return { report, madeOn: own === null ? sentOn : dayIn(own, 'moment') }
+    })
   }
   const reports = [
     ...root.all('BkToCstmrStmt').flatMap((each) => within(each, 'Stmt')),
@@ -407,7 +411,7 @@ function statementsOf(root: Part, room: Room): ToldStatement[] {
     throw new UnreadableStatement(noStatement)
   }
 
-  return reports.map(({ report, madeAt }) => {
+  return reports.map(({ report, madeOn }) => {
     const iban = plainIban(report.text('Acct', 'Id', 'IBAN'))
 
     if (!ibanIsValid(iban)) {
@@ -417,7 +421,7 @@ function statementsOf(root: Part, room: Room): ToldStatement[] {
     return {
       iban,
       bank: lineOrNull(report.text('Acct', 'Svcr', 'FinInstnId', 'Nm'), 80),
-      madeOn: dayIn(madeAt, 'moment'),
+      madeOn,
       transactions: counted(report.all('Ntry').map((entry) => entryOf(entry, room, iban))),
     }
   })

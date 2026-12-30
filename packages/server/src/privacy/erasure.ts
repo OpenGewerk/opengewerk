@@ -927,7 +927,8 @@ async function emptyMails(
  * Deletes bank statements whose years are over (#1331), as `eraseSites` does
  * sites: the line of the protocol first, which opens the locks of 0213 for
  * this one in this transaction alone, then the rows, then every value the
- * change log holds of them.
+ * change log holds of them. The links are left out: their entries hold an
+ * amount and which record it was booked as, and the books hold both.
  */
 async function eraseStatements(
   tx: TenantTransaction,
@@ -973,19 +974,16 @@ async function eraseStatements(
         // Set by `record_note_author` from the person of the transaction.
         createdBy: input.userId,
       })
+      // The application may not change a statement, and so cannot hold one: of
+      // two who delete the same one, the later waits here and gets no line.
+      .onConflictDoNothing({ target: [erasures.tenantId, erasures.kind, erasures.recordId] })
       .returning()
 
     if (line === undefined) {
-      throw new Error('The protocol of the deletion concept took no line')
+      throw new ErasureRefused('Ein ausgewählter Kontoauszug ist gerade schon gelöscht worden.')
     }
 
     const touched = await takeStatement(tx, statement.statementId)
-
-    // The application may not change a statement, and so cannot hold one: of
-    // two who delete the same one, the later finds nothing left to take.
-    if (!touched.some(({ table, ids }) => table === 'bank_statements' && ids.length === 1)) {
-      throw new ErasureRefused('Ein ausgewählter Kontoauszug ist gerade schon gelöscht worden.')
-    }
 
     const redactions = await redactRecords(tx, {
       tenantId: input.tenantId,

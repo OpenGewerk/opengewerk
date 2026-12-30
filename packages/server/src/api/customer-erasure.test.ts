@@ -1338,6 +1338,8 @@ describe('deleting a customer (#845)', () => {
       newId<'bank-transaction'>(),
     ]
 
+    // The statement in a transaction of its own: the log knows its rows by
+    // themselves then, as those read in before 0213.
     await admin.query(
       `insert into payments (id, tenant_id, customer_id, amount_cents, received_on, journal)
          values ('${payment}', '${north}', '${customer}', 5000, '2019-03-01', 'outside');
@@ -1349,6 +1351,7 @@ describe('deleting a customer (#845)', () => {
          values ('${north}', '${'b'.repeat(64)}', 10, 'application/xml') on conflict do nothing;
        insert into bank_statements (id, tenant_id, file_sha256, file_name, made_on)
          values ('${statement}', '${north}', '${'b'.repeat(64)}', 'auszug.xml', current_date);
+       commit;
        insert into bank_transactions (id, tenant_id, account_id, statement_id, key, booked_on, amount_cents, partner_name, partner_iban, purpose)
          values ('${transaction}', '${north}', '${account}', '${statement}', '${'c'.repeat(64)}', '2019-03-01', 5000, 'Karla Vossberg', 'DE89370400440532013000', 'Anzahlung Vossberg');
        insert into bank_links (tenant_id, transaction_id, amount_cents, made, payment_id)
