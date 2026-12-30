@@ -174,7 +174,8 @@ const patternInWords = (pattern: string): string =>
 
 /** The flows of documents, in the order a job takes. */
 function flows({ uses, chart, byItself }: ProcedureFacts): string[] {
-  const books = uses.has('journal') && chart !== null
+  // From the day a chart is chosen, every document is booked as it is issued.
+  const books = uses.has('journal')
   const part = (use: ProcedureUse, title: string, steps: readonly (string | false)[]): string[] =>
     uses.has(use)
       ? [
