@@ -61,6 +61,7 @@ interface DocumentRow {
   readonly kind: string
   readonly status: string
   readonly number: string | null
+  readonly issuedAt: string | null
   readonly documentDate: string
   readonly predecessorDocumentId: string | null
   readonly serviceFrom: string | null
@@ -312,8 +313,9 @@ describe('a final invoice out of a report', () => {
     })
 
     const issued = await issue(invoice.id)
+    const year = todayInGermany(new Date(issued.issuedAt ?? '')).slice(0, 4)
 
-    expect(issued.number).toMatch(new RegExp(`^RE-${todayInGermany().slice(0, 4)}-\\d{4}$`))
+    expect(issued.number).toMatch(new RegExp(`^RE-${year}-\\d{4}$`))
 
     const content = await snapshotOf(invoice.id)
 

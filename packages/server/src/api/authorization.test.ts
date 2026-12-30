@@ -432,7 +432,9 @@ describe('the number a document gets', () => {
       .set('x-test-identity', as(south.id, 'office'))
       .expect(201)
 
-    expect(issued.body.number).toBe(`RE-${todayInGermany().slice(0, 4)}-0001`)
+    const year = todayInGermany(new Date(issued.body.issuedAt)).slice(0, 4)
+
+    expect(issued.body.number).toBe(`RE-${year}-0001`)
   })
 
   it('refuses a document kind it does not know', async () => {

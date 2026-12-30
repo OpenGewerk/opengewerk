@@ -585,8 +585,9 @@ describe('a delivery note (#299)', () => {
     expect(await withdrawalsOf(note)).toEqual(booked)
 
     const issued = await send('post', `/documents/${note}/issue`, {})
+    const year = todayInGermany(new Date(String(issued['issuedAt']))).slice(0, 4)
 
-    expect(issued['number']).toMatch(new RegExp(`^LS-${todayInGermany().slice(0, 4)}-`))
+    expect(issued['number']).toMatch(new RegExp(`^LS-${year}-`))
     expect(await withdrawalsOf(note)).toEqual(booked)
   })
 
@@ -608,13 +609,19 @@ describe('a delivery note (#299)', () => {
 
     await send('post', `/documents/${note}/issue`, {})
 
-    const { rows } = await admin.query<{ number: string; content: { delivers: unknown } }>(
-      `select c.number, s.content from document_snapshots s, documents c
+    const { rows } = await admin.query<{
+      number: string
+      issued_at: Date
+      content: { delivers: unknown }
+    }>(
+      `select c.number, c.issued_at, s.content from document_snapshots s, documents c
         where s.document_id = $1 and c.id = $2`,
       [note, confirmation],
     )
 
-    expect(rows[0]?.number).toMatch(new RegExp(`^AB-${todayInGermany().slice(0, 4)}-`))
+    const year = todayInGermany(rows[0]?.issued_at).slice(0, 4)
+
+    expect(rows[0]?.number).toMatch(new RegExp(`^AB-${year}-`))
     expect(rows[0]?.content.delivers).toEqual({
       number: rows[0]?.number,
       documentDate: '2026-10-31',
