@@ -12,6 +12,7 @@ import {
   retentionKindWords,
   retentionPeriodWords,
   shippedRules,
+  statementDayWords,
 } from '@opengewerk/domain'
 import {
   Button,
@@ -144,7 +145,7 @@ export const withSite =
 
 /** What goes with a bank statement (#1331), and what stays. */
 export const withStatement =
-  'Mit einem Kontoauszug gehen seine Datei und seine Umsätze mit Name, IBAN und Verwendungszweck; die Buchungen im Journal bleiben. Kann das Finanzamt eine Steuer noch festsetzen, für die er wichtig ist, muss er bleiben (§ 147 Abs. 3 Satz 5 AO), etwa als Nachweis für eine Anschaffung, die noch abgeschrieben wird.'
+  'Mit einem Kontoauszug gehen seine Datei und seine Umsätze mit Name, IBAN und Verwendungszweck; die Buchungen im Journal bleiben, im Änderungsprotokoll auch, welcher Betrag welcher Zahlung oder Buchung zugeordnet war. Kann das Finanzamt eine Steuer noch festsetzen, für die er wichtig ist, muss er bleiben (§ 147 Abs. 3 Satz 5 AO), etwa als Nachweis für eine Anschaffung, die noch abgeschrieben wird.'
 
 /** What stays of whatever went: a line without a name. */
 const protocolSentence =
@@ -377,8 +378,7 @@ function DueTable({
   const [busy, setBusy] = useState(false)
   const [problem, setProblem] = useState<string | null>(null)
   const chosen = due.filter((entry) => !unselected.has(entry.recordId))
-  const note =
-    'Ein Lead, der nie Kunde wurde, kommt nach dem letzten Kontakt hierher, vorgegeben nach zwölf Monaten; ein Kunde, wenn mit ihm nichts mehr läuft, vorgegeben drei Jahre nach dem letzten Kontakt, oder auf seine Löschanfrage. Die Dauer steht unter Fristen bei „Lead löschen“ und „Kunde löschen“. Eine Krankheit kommt zwölf Monate nach ihrem letzten Tag, Arbeitszeiten, Rufbereitschaft und Urlaub eines Jahres acht Jahre nach dessen Ende, bei einem später erfassten oder berichtigten Eintrag oder einem, der ins nächste Jahr reicht, acht Jahre nach dem Ende dieses späteren Jahres, und die Akte einer Person drei Jahre nach dem Ende ihres Austrittsjahres, sobald ihr Zugang geendet hat und nach ihrem letzten Tag keine Arbeit mehr eingetragen ist. Das Objekt eines gelöschten Kunden kommt dreißig Jahre nach dem letzten unterschriebenen Protokoll oder Auftrag dort, je nachdem, was später kam. Ein Kontoauszug kommt acht Jahre nach dem Ende des Jahres, in dem ihn die Bank erstellt hat, mit seinen Umsätzen und seiner Datei; die Buchungen bleiben.'
+  const note = `Ein Lead, der nie Kunde wurde, kommt nach dem letzten Kontakt hierher, vorgegeben nach zwölf Monaten; ein Kunde, wenn mit ihm nichts mehr läuft, vorgegeben drei Jahre nach dem letzten Kontakt, oder auf seine Löschanfrage. Die Dauer steht unter Fristen bei „Lead löschen“ und „Kunde löschen“. Eine Krankheit kommt zwölf Monate nach ihrem letzten Tag, Arbeitszeiten, Rufbereitschaft und Urlaub eines Jahres acht Jahre nach dessen Ende, bei einem später erfassten oder berichtigten Eintrag oder einem, der ins nächste Jahr reicht, acht Jahre nach dem Ende dieses späteren Jahres, und die Akte einer Person drei Jahre nach dem Ende ihres Austrittsjahres, sobald ihr Zugang geendet hat und nach ihrem letzten Tag keine Arbeit mehr eingetragen ist. Das Objekt eines gelöschten Kunden kommt dreißig Jahre nach dem letzten unterschriebenen Protokoll oder Auftrag dort, je nachdem, was später kam. Ein Kontoauszug kommt acht Jahre nach dem Ende des Jahres, in dem ihn die Bank erstellt hat (${statementDayWords}), mit seinen Umsätzen und seiner Datei; die Buchungen bleiben.`
   const counts = Object.fromEntries(
     erasureKinds.map((kind) => [kind, chosen.filter((entry) => entry.kind === kind).length]),
   ) as Readonly<Record<ErasureKind, number>>
@@ -556,7 +556,9 @@ function DueTable({
           counts.person > 0 ? withPerson : null,
           counts.site > 0 ? withSite : null,
           counts.bank_statement > 0 ? withStatement : null,
-          protocolSentence,
+          counts.bank_statement > 0
+            ? protocolSentence.replace('Die Werte', 'Die übrigen Werte')
+            : protocolSentence,
         ]
           .filter((part) => part !== null)
           .join(' ')}
@@ -577,8 +579,7 @@ const automaticWords: Readonly<Record<ErasureKind, string>> = {
   person:
     'Eingeschaltet löscht der Lauf die Akte einer ausgetretenen Person von selbst, mit ihrer Arbeitszeit, ihren Qualifikationen und ihrem Zugang.',
   site: 'Eingeschaltet löscht der Lauf das Objekt eines gelöschten Kunden dreißig Jahre nach dem letzten unterschriebenen Protokoll oder abgeschlossenen Auftrag dort, je nachdem, was später kam, von selbst, mit seinen Anlagen, Geräten, Protokollen, Mängeln und Dateien.',
-  bank_statement:
-    'Eingeschaltet löscht der Lauf jeden Kontoauszug mit seinen Umsätzen acht Jahre nach dem Ende des Jahres, in dem ihn die Bank erstellt hat, von selbst. Ob das Finanzamt eine Steuer noch festsetzen kann, für die er wichtig ist (§ 147 Abs. 3 Satz 5 AO), weiß der Lauf nicht.',
+  bank_statement: `Eingeschaltet löscht der Lauf jeden Kontoauszug mit seinen Umsätzen acht Jahre nach dem Ende des Jahres, in dem ihn die Bank erstellt hat (${statementDayWords}), von selbst. Ob das Finanzamt eine Steuer noch festsetzen kann, für die er wichtig ist (§ 147 Abs. 3 Satz 5 AO), weiß der Lauf nicht.`,
 }
 
 /**
