@@ -442,10 +442,15 @@ function taxFindings(
       // The standard leaves a whole unit of the currency for the way it was
       // rounded, in CII that unit itself as well. The standard rate has a rule of
       // its own beside it, which stops short of the unit in both; and a rate of
-      // nothing leaves only what rounds to nothing.
+      // nothing leaves only what rounds to nothing, half a unit given back as well.
       const wholeUnit = invoice.syntax === 'cii' && rate !== 0
 
-      if (off >= (rate === 0 ? 50 : 100) && (!wholeUnit || category === 'S' || off > 100)) {
+      const wrong =
+        rate === 0
+          ? Math.round(tax.taxCents / 100) !== 0
+          : off >= 100 && (!wholeUnit || category === 'S' || off > 100)
+
+      if (wrong) {
         found(
           wholeUnit && off === 100 ? 'BR-S-09' : 'BR-CO-17',
           `${name} ergibt auf ${money(tax.taxableCents)} eine Steuer von ${money(due)}, angegeben sind ${money(tax.taxCents)}.`,
