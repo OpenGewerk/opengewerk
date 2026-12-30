@@ -319,7 +319,8 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   Breite braucht. Das Büro wählt den Anlass, also Neubau, Dachsanierung, Parkplatz oder was das Gesetz des Landes
   sonst kennt, und die Karte nennt je Nutzung, ab wann die Pflicht gilt und, wo das Gesetz es nennt, bis wann, ab
   welcher Fläche oder Zahl der Stellplätze, den Mindestanteil der Fläche, den Nachweis mit seiner Frist, wo das Gesetz
-  einen verlangt, und die Fundstelle. Als Angebot über eine PV-Anlage zählt eines, dessen Anlage eine PV-Anlage ist,
+  einen verlangt, und die Fundstelle. Ab 2027 gilt daneben in jedem Land die Solarpflicht des Bundes (§ 106 GModG); sie
+  steht als Bundesrecht dabei (#1474). Als Angebot über eine PV-Anlage zählt eines, dessen Anlage eine PV-Anlage ist,
   oder eines ohne Anlage mit einer Position zum Nullsteuersatz; eines, dessen Anlage ein Speicher ist, zählt nicht.
   Das Land ist das am Objekt eingetragene oder das seiner Postleitzahl, und das Objekt ist das des Angebots, sonst das
   seiner Anlage oder seines Auftrags. Gespeichert wird der Anlass nicht, denn die Karte ist eine Information fürs
@@ -347,8 +348,8 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   Ablehnung mit einer Zahl, stehen sie in der Akte, etwa in Baden-Württemberg der Kleinbetrieb mit Stichtag und Zählung
   der Teilzeit (#1314). Dass dort die Bewilligung ohne Antwort entfällt, wenn die Schiedsstelle
   angerufen ist, trägt das Büro am offenen Antrag ein, solange der letzte Tag für eine Antwort noch kommt: Danach gibt der
-  Lauf ihn nicht von selbst frei, und ablehnen bleibt möglich. Fachlich abgenommen ist
-  das Recht der Länder noch nicht, und die Seite sagt das.
+  Lauf ihn nicht von selbst frei, und ablehnen bleibt möglich. Ist zu einem Gesetz noch
+  eine Frage offen, sagt die Seite das.
 - Prüfpflichten des Landes und Rauchwarnmelder am Objekt (#1293). Ein Objekt kennt jetzt sein Bundesland, das die
   Postleitzahl setzt und das Büro ändern kann, und wahlweise die Gebäudeart eines Sonderbaus. Am Objekt stehen dann die
   Prüfungen, die die Prüfverordnung des Landes für diese Gebäudeart verlangt, je Anlage mit Frist, Prüfer und
@@ -362,13 +363,12 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   zählen dabei nicht, und ein Code, der über die Grenze eines Stadtstaats reicht, bleibt ebenfalls offen. Eine Pflicht
   hängt wahlweise an einer Anlage des Objekts; wird die Anlage gelöscht oder an ein anderes Objekt verschoben, erinnert
   die Pflicht ohne sie weiter. Mehrere Anlagen derselben Art haben je ihren eigenen Prüftermin (#1304), und
-  erledigt ist eine solche Frist mit dem Tag der Prüfung (#1307). Fachlich abgenommen ist das Landesrecht noch nicht, und
-  die Karte sagt das.
+  erledigt ist eine solche Frist mit dem Tag der Prüfung (#1307).
 - Das Recht der Länder für alle 16 Länder im Fundament (#1292, ADR 0018): die gesetzlichen Feiertage, die Prüfung technischer
   Anlagen nach dem Bauordnungsrecht, die Rauchwarnmelder der Landesbauordnungen, die Solarpflicht und der
   Bildungsurlaub, je Land mit Fundstelle, Gesetz und dem Tag, ab dem und bis zu dem es gilt. Bisher stand nur das
-  Feiertagsrecht für alle Länder bereit, das Bauordnungsrecht nur für Baden-Württemberg in der Haustechnik. Gelesen
-  und gegengelesen ist an der amtlichen Quelle des Landes. Ob jemand eine Angabe fachlich abgenommen hat, sagt sie selbst. Ein falscher Eintrag fällt beim Laden auf, nicht erst bei einer Frage, und dreißig Tage bevor eine Vorschrift
+  Feiertagsrecht für alle Länder bereit, das Bauordnungsrecht nur für Baden-Württemberg in der Haustechnik. Jede
+  Angabe ist an der amtlichen Quelle gelesen und ein zweites Mal dagegen geprüft; wo etwas offen blieb, sagt sie es selbst (#1296). Ein falscher Eintrag fällt beim Laden auf, nicht erst bei einer Frage, und dreißig Tage bevor eine Vorschrift
   mit festem Ende ausläuft, legt der Workflow „Regelpakete erneuern“ ein Issue an. Die Feiertage liest die
   Handwerkersoftware jetzt von dort; das übrige Recht hat einen eigenen Einstieg
   (`@opengewerk/platform-domain/state-law`), und was sie daraus macht, kommt mit #1293 bis #1295 in Phase 3.

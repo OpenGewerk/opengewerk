@@ -530,7 +530,7 @@ describe('the state a person works in', () => {
       ((year['education'] as Record<string, unknown>)['law'] as Record<string, unknown>)[
         'smallEmployer'
       ],
-    ).toContain('§§ 3 bis 5 AWbG')
+    ).toContain('§§ 3 bis 5 und 12a AWbG')
 
     await send('put', `/absences/people/${annasFile}/state`, { state: null }, office)
     // Baden-Württemberg names grounds to turn a request down, and no small employer (#1314).
@@ -607,8 +607,8 @@ describe('the state a person works in', () => {
     )
     // Hessen had a law long before the version in the package, which is why
     // the sentence says what is known and not since when there is a claim.
-    expect(await refusedFor('DE-HE', '2023-11-06', '2023-11-07')).toBe(
-      'Für Hessen kennt OpenGewerk ein Gesetz über Bildungsurlaub erst ab dem 01.01.2024.',
+    expect(await refusedFor('DE-HE', '2022-11-07', '2022-11-08')).toBe(
+      'Für Hessen kennt OpenGewerk ein Gesetz über Bildungsurlaub erst ab dem 01.01.2023.',
     )
   })
 })
