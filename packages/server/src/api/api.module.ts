@@ -40,6 +40,7 @@ import {
   VERSION,
 } from '@opengewerk/platform-server'
 
+import { bulkFirstValues } from '../audit/first-values.js'
 import { infectedFileTasks } from '../files/infected.js'
 import { access } from '../authentication/access.js'
 import { ArticleImports } from '../datanorm/imports.js'
@@ -279,7 +280,11 @@ export class ApiModule {
     // operation asks for and what a device holds are this application's.
     const syncing = syncParts({ access, routes: syncRoutes(secrets) })
     // The change log of the business, read by the foundation in the words of the office.
-    const auditing = auditLogParts({ access, vocabulary: auditVocabulary })
+    const auditing = auditLogParts({
+      access,
+      vocabulary: auditVocabulary,
+      firstValues: bulkFirstValues,
+    })
     // The bytes of the files in the records go into the store through the
     // route of the foundation, under the right of the records (#77).
     // Each through the virus scanner first, where there is one, and a file it

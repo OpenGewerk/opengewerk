@@ -8,6 +8,7 @@ import {
   erasureRequestSentence,
   type ErasureRequestView,
   type IsoDate,
+  mostErasuresAtOnce,
   retentionKinds,
   retentionKindWords,
   retentionPeriodWords,
@@ -401,18 +402,21 @@ function DueTable({
     setBusy(true)
     setProblem(null)
 
-    // The kinds that went before one was refused: each goes all or nothing,
-    // and the ones before it are gone by then.
-    const gone: ErasureKind[] = []
+    // What went before something was refused. Each request goes all or
+    // nothing, and of a kind with more than one goes what was sent before.
+    const gone = new Map<ErasureKind, number>()
 
     try {
-      // One kind after the other, each all or nothing.
+      // One kind after the other, in as many requests as the server takes at
+      // once: the bank statements of a year fall due on one day (#1331).
       for (const kind of erasureKinds) {
         const ids = chosen.filter((entry) => entry.kind === kind).map((entry) => entry.recordId)
 
-        if (ids.length > 0) {
-          await erase(kind, ids)
-          gone.push(kind)
+        for (let from = 0; from < ids.length; from += mostErasuresAtOnce) {
+          const now = ids.slice(from, from + mostErasuresAtOnce)
+
+          await erase(kind, now)
+          gone.set(kind, from + now.length)
         }
       }
 
@@ -428,15 +432,21 @@ function DueTable({
       // back, so the words neither say it went nor that it did not.
       const said = saidWhy(
         error,
-        gone.length === 0
+        gone.size === 0
           ? 'Ob das Löschen durchging, ließ sich nicht bestätigen. Die Liste zeigt, was noch da ist.'
           : 'Ob der Rest gelöscht ist, ließ sich nicht bestätigen. Die Liste zeigt, was noch da ist.',
       )
 
       setProblem(
-        gone.length === 0
+        gone.size === 0
           ? said
-          : `${said} Davor gelöscht: ${gone.map((kind) => erasureKindWords[kind].title).join('; ')}.`,
+          : `${said} Davor gelöscht: ${[...gone]
+              .map(([kind, went]) =>
+                went === counts[kind]
+                  ? erasureKindWords[kind].title
+                  : `${erasureKindWords[kind].title} (${String(went)} von ${String(counts[kind])})`,
+              )
+              .join('; ')}.`,
       )
       // The list read again, whatever went: the kinds before are gone, and
       // the server may say that whether one is still due is for the list.

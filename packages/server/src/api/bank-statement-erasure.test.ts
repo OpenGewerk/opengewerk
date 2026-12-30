@@ -1,6 +1,6 @@
 import type { INestApplication } from '@nestjs/common'
 import { Test } from '@nestjs/testing'
-import { berlinClock, type IsoDate, type TenantId } from '@opengewerk/domain'
+import { type AuditPage, berlinClock, type IsoDate, type TenantId } from '@opengewerk/domain'
 import { Database, newId } from '@opengewerk/platform-server'
 import { sql } from 'drizzle-orm'
 import type { Pool } from 'pg'
@@ -253,6 +253,30 @@ describe('a bank statement', () => {
     await pass()
     await erase([old.id]).expect(201)
     expect(await open()).toBe(0)
+  })
+
+  it('says in the change log which transaction somebody left without a booking', async () => {
+    const old = await statement(account, [`${oldYear}-11-02`])
+    const [transaction = ''] = old.transactions
+    const titles = async () => {
+      const { body } = await http()
+        .get('/audit/changes?table=bank_transactions')
+        .set('x-test-identity', owner)
+        .expect(200)
+
+      return (body as AuditPage).titles[transaction]
+    }
+
+    await admin.query(
+      `begin; set local app.user_id = 'lena'; select set_config('app.tenant_id', '${north}', true);
+       update bank_transactions set ignored = true where id = '${transaction}'; commit;`,
+    )
+    // Its own entry says only that, and the name comes from the row.
+    expect(await titles()).toMatchObject({ field: 'booked_on', title: `${oldYear}-11-02` })
+
+    await pass()
+    await erase([old.id]).expect(201)
+    expect((await titles())?.title ?? null).toBeNull()
   })
 
   it('keeps an entry of a link somebody loosens by hand', async () => {
