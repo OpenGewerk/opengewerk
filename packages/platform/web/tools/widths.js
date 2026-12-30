@@ -657,11 +657,11 @@ export async function walkThrough(
       }
     }
 
-    for (const { press, hoursAgo } of leftRunning) {
+    for (const { press, hoursAgo, shows } of leftRunning) {
       const kind = `${kindOfPath(path)} (${openerLabel(press)}, vor ${String(hoursAgo)} Stunden)`
 
       if (!kinds.has(kind) && (await reader.has(press))) {
-        kinds.set(kind, { path, press, hoursAgo })
+        kinds.set(kind, { path, press, hoursAgo, shows })
       }
     }
 
@@ -677,6 +677,16 @@ export async function walkThrough(
   if (queue.length > 0) {
     throw new Error(
       `Der Gang durch die Seiten hat an der Grenze von ${String(mostKinds)} Arten angehalten, ${String(queue.length)} Adressen blieben ungeprüft. Eine Anwendung mit mehr Arten von Seiten nennt checkWidths eine höhere Grenze (mostKinds).`,
+    )
+  }
+
+  const nowhere = leftRunning.filter(
+    (running) => ![...kinds.values()].some((kind) => kind.shows === running.shows),
+  )
+
+  if (nowhere.length > 0) {
+    throw new Error(
+      `Auf keiner Seite steht ${nowhere.map(({ press }) => `"${openerLabel(press)}"`).join(', ')}, was danach läuft, blieb ungeprüft. Heißt der Knopf anders, gehört der neue Name in leftRunning.`,
     )
   }
 
@@ -1222,15 +1232,21 @@ async function checkKind(lane, { kind, path, press }, { address, report, steps, 
  * A page as it stands on a device somebody left running: the button is pressed
  * with the clock set back, and the page opened anew at the time it is. On a
  * lane of its own, for what the device keeps would stand on every page the
- * lane measures after it (opengewerk#1491).
+ * lane measures after it. Whatever is there only while it runs has to be seen
+ * first: a start that failed would leave a page without it, which is narrow
+ * enough (opengewerk#1491).
  */
-async function checkLeftRunning(lane, { kind, path, press, hoursAgo }, asked) {
+async function checkLeftRunning(lane, { kind, path, press, hoursAgo, shows }, asked) {
   const { page, theme } = lane
 
-  await openInTheme(lane, asked.address, path)
-  await resize(page, widths[0])
+  const missing = async (name) => {
+    await openInTheme(lane, asked.address, path)
+    await resize(page, widths[0])
 
-  if (!(await appears(page, press))) {
+    if (await appears(page, name)) {
+      return null
+    }
+
     await photograph(page, fileFor(asked.report, kind, widths[0], theme), widths[0])
 
     return [
@@ -1239,10 +1255,16 @@ async function checkLeftRunning(lane, { kind, path, press, hoursAgo }, asked) {
         theme,
         width: widths[0],
         what: 'unreachable',
-        line: `bei ${String(widths[0])} px ist "${openerLabel(press)}" nicht zu sehen${troubleNote(lane.troubles, { errors: lane.errors })}`,
+        line: `bei ${String(widths[0])} px ist "${openerLabel(name)}" nicht zu sehen${troubleNote(lane.troubles, { errors: lane.errors })}`,
         culprits: [],
       },
     ]
+  }
+
+  const notStarted = await missing(press)
+
+  if (notStarted !== null) {
+    return notStarted
   }
 
   // The clock the page reads and no timer of it, which go on as they were.
@@ -1251,7 +1273,7 @@ async function checkLeftRunning(lane, { kind, path, press, hoursAgo }, asked) {
   await settle(page, 400)
   await page.clock.setFixedTime(Date.now())
 
-  return checkKind(lane, { kind, path, press: null }, asked)
+  return (await missing(shows)) ?? checkKind(lane, { kind, path, press: null }, asked)
 }
 
 /**
@@ -1314,9 +1336,11 @@ export async function measuredTwice(measure) {
  *   buttons that open a form without an address of its own, or patterns: the
  *   first button whose name matches is pressed, so that "Maria Weber
  *   bearbeiten" is found without a list of names (opengewerk#448).
- * @param {readonly { press: string | RegExp, hoursAgo: number }[]} [options.leftRunning]
- *   The buttons that start something a device goes on showing, and how long
- *   ago each was pressed: the page that has one is checked with it running.
+ * @param {readonly { press: string | RegExp, hoursAgo: number, shows: string | RegExp }[]} [options.leftRunning]
+ *   The buttons that start something a device goes on showing, how long ago
+ *   each was pressed, and a button that is there only while it runs: the page
+ *   that has the first is checked with it running. One that is on no page
+ *   fails the check.
  * @param {number} [options.mostKinds] How many kinds of page the walk may
  *   find before it stops and fails, 120 unless said.
  * @param {number} [options.lanes] How many pages measure one theme at once,

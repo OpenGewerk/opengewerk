@@ -109,5 +109,5 @@ await checkWidths({
    * the way it asks whether it was forgotten and has a third button, which
    * made every page wider than a phone (#1491).
    */
-  leftRunning: [{ press: 'Fahrt hierher beginnen', hoursAgo: 25 }],
+  leftRunning: [{ press: 'Fahrt hierher beginnen', hoursAgo: 25, shows: 'Verwerfen' }],
 })

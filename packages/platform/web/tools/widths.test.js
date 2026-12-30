@@ -241,7 +241,7 @@ describe('the walk through the pages', () => {
 
     const kinds = await walkThrough(site.reader, {
       entries: ['/'],
-      leftRunning: [{ press: 'Losfahren', hoursAgo: 25 }],
+      leftRunning: [{ press: 'Losfahren', hoursAgo: 25, shows: 'Anhalten' }],
     })
 
     expect(Object.fromEntries(kinds)).toEqual({
@@ -251,8 +251,20 @@ describe('the walk through the pages', () => {
         path: `/kunden/${id(2)}`,
         press: 'Losfahren',
         hoursAgo: 25,
+        shows: 'Anhalten',
       },
     })
+  })
+
+  it('fails where the button to leave running is on no page', async () => {
+    const site = siteOf({ '/': { buttons: ['Aufbrechen'] } })
+
+    await expect(
+      walkThrough(site.reader, {
+        entries: ['/'],
+        leftRunning: [{ press: 'Losfahren', hoursAgo: 25, shows: 'Anhalten' }],
+      }),
+    ).rejects.toThrow('"Losfahren"')
   })
 
   it('keeps two patterns of the same words apart', async () => {
