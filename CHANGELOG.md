@@ -13,7 +13,7 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   die Abdeckung wartet beim Merge niemand. Kam ihr Bericht danach, war der Zweig gelöscht, und GitHub lehnte ihn ab;
   fast jeder gemergte Pull Request sah deshalb gescheitert aus. Den Bericht zu diesem Stand liefert der Lauf auf `main`.
 - Kästchen sind überall kupfern, auch bei Abwesenheiten, Feiertagen, Wartungsverträgen und auf der Plantafel (#1482).
-  Warum: Jedes Kästchen brauchte dafür eine eigene Klasse, und an neun Bildschirmen fehlte sie; dort zeigte der Browser
+  Warum: Jedes Kästchen brauchte dafür eine eigene Klasse, und an elf Bildschirmen fehlte sie; dort zeigte der Browser
   sein Blau. Jetzt gilt die Farbe im gemeinsamen Stylesheet für alle.
 
 ## [0.12.0] - 2026-12-30
