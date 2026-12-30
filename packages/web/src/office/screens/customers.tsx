@@ -3,6 +3,8 @@ import {
   cashDiscountHundredthsFrom,
   cashDiscountProblem,
   customerKinds,
+  type CustomerTraits,
+  likelySameCustomer,
   customerStandingLabel,
   type IsoDate,
   largestCashDiscountHundredths,
@@ -1331,6 +1333,7 @@ function CustomerFormScreen({ customerId }: { readonly customerId: string | unde
   const customer = useRecord('customers', customerId)
   const tagged = useTagsBy('customer')
   const held = customerId ? (tagged.get(customerId)?.ids ?? []) : []
+  const others = useRecords('customers')
   // The fields, and how often somebody used the box of the confirmation in
   // this form: kept together, so that the end of a write can tell from the
   // same state whether the box was used while it was on its way.
@@ -1387,6 +1390,13 @@ function CustomerFormScreen({ customerId }: { readonly customerId: string | unde
   const back = () => {
     void navigate({ to: editing ? `/kunden/${customerId}` : '/' })
   }
+  // Said and never held against anybody: two families live in one house (#349).
+  const alike =
+    editing || draft.name.trim() === ''
+      ? []
+      : others
+          .filter((each) => likelySameCustomer(draft, each as unknown as CustomerTraits))
+          .slice(0, 3)
 
   async function submit(event: FormEvent) {
     event.preventDefault()
@@ -1533,6 +1543,25 @@ function CustomerFormScreen({ customerId }: { readonly customerId: string | unde
             </>
           }
         />
+        {alike.length === 0 ? null : (
+          <NoteBox tone="waiting">
+            {'Gibt es wohl schon: '}
+            {alike.map((each, index) => (
+              <span key={text(each, 'id')}>
+                {index === 0 ? '' : ', '}
+                <Link
+                  to="/kunden/$customerId"
+                  params={{ customerId: text(each, 'id') }}
+                  className="text-copper-text underline underline-offset-2"
+                >
+                  {text(each, 'name')}
+                </Link>
+              </span>
+            ))}
+            . Gleich ist die E-Mail-Adresse, die Telefonnummer oder der Name, an derselben Anschrift
+            oder ohne eine.
+          </NoteBox>
+        )}
 
         {offline ? (
           <NoteBox tone="waiting">

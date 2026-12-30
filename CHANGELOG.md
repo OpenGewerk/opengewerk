@@ -36,6 +36,13 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   Datei vorher. Im Postfach wird nichts gelöscht oder verschoben. Das Passwort liegt versiegelt in der Datenbank.
   Einschränkung: Angemeldet wird mit Benutzername und Passwort; Microsoft 365 lässt das nicht mehr zu, dort hilft eine
   Weiterleitung in ein anderes Postfach. Neu dazu kommen die Pakete `imapflow` und `postal-mime`. Migration 0217.
+- Import und Export der Stammdaten (#349). Unter „Einstellungen“, „Import und Export“ kommen Kunden, Ansprechpartner,
+  Objekte, Anlagen und Artikel aus Excel oder CSV herein. Warum: Wer von einem anderen Programm kommt, hat seine Kunden
+  und Artikel als Liste und musste bisher jeden Eintrag abtippen. Bekannte Spalten erkennt OpenGewerk selbst, und eine
+  Vorschau zeigt vorher, was neu ist, was es wohl schon gibt und welche Zeile warum nicht geht. Übernommen wird alles
+  oder nichts. Dieselben Listen gibt es zum Mitnehmen, und sie lassen sich wieder einlesen. Auch beim Anlegen eines
+  Kunden steht jetzt ein Hinweis, wenn es ihn wohl schon gibt. Einschränkung: Zwei vorhandene Kunden lassen sich nicht
+  zusammenführen.
 
 ### Behoben
 

@@ -95,6 +95,7 @@ describe('the settings', () => {
       '/einstellungen/regiebericht',
       '/einstellungen/e-mail',
       '/einstellungen/rechnungspostfach',
+      '/einstellungen/import',
       '/einstellungen/sicherung',
       '/einstellungen/zugaenge',
       '/einstellungen/datenschutz',
@@ -121,7 +122,7 @@ describe('the settings', () => {
     expect(screen.queryByRole('link', { name: /Änderungsprotokoll/ })).toBeNull()
     expect(screen.queryByRole('link', { name: /Zugriffsprotokoll/ })).toBeNull()
     // "Datenschutz" it reads; deleting there is for whoever leads (#317).
-    expect(screen.getAllByRole('link')).toHaveLength(19)
+    expect(screen.getAllByRole('link')).toHaveLength(20)
   })
 
   it('offer a technician none of them', async () => {

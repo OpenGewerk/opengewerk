@@ -1,0 +1,898 @@
+import {
+  dayOfCell,
+  type IsoDate,
+  type TableField,
+  tableNameKey,
+  type TableRecord,
+} from '@opengewerk/platform-domain'
+
+import { countryProblem } from './address.js'
+import { articleProblems } from './article.js'
+import type { Permission } from './authorization.js'
+import { type CustomerKind, customerKinds } from './customer.js'
+import { type LineUnit, lumpSumPriceBaseProblem, priceBases } from './document-line.js'
+import { type InstallationKind, installationKindLabel, installationKinds } from './installation.js'
+import { valueWords } from './value-words.js'
+
+/**
+ * Master data from a table and back into one (#349): what a list of
+ * customers, sites, installations or articles may hold, what a row of it
+ * becomes, and which of them are there already. Pure, so that the preview, the
+ * import and a form that warns of a double all ask the same question.
+ *
+ * A row refers to a customer by his name and to a site by its designation:
+ * that is what the lists people keep hold. Where a name fits two, the row is
+ * refused rather than hung on one of them.
+ */
+export const importKinds = ['customers', 'contacts', 'sites', 'installations', 'articles'] as const
+
+export type ImportKind = (typeof importKinds)[number]
+
+export const isImportKind = (value: unknown): value is ImportKind =>
+  importKinds.some((kind) => kind === value)
+
+export interface ImportKindWords {
+  readonly title: string
+  /** "3 Kunden" */
+  readonly one: string
+  readonly many: string
+  /** What somebody needs to take such a list over, and to take it away. */
+  readonly write: Permission
+  readonly read: Permission
+  readonly fields: readonly TableField[]
+}
+
+const address: readonly TableField[] = [
+  {
+    key: 'street',
+    label: 'Straße',
+    names: ['Anschrift', 'Adresse', 'Straße und Hausnummer'],
+  },
+  { key: 'houseNumber', label: 'Hausnummer', names: ['Hausnr', 'Hausnr.', 'Nr.'] },
+  { key: 'postalCode', label: 'PLZ', names: ['Postleitzahl'] },
+  { key: 'city', label: 'Ort', names: ['Stadt', 'Wohnort'] },
+  { key: 'country', label: 'Land', names: ['Ländercode', 'Länderkürzel'] },
+]
+
+const contact: readonly TableField[] = [
+  { key: 'givenName', label: 'Vorname Ansprechpartner', names: ['Vorname'] },
+  { key: 'familyName', label: 'Nachname Ansprechpartner', names: ['Nachname', 'Ansprechpartner'] },
+  { key: 'contactEmail', label: 'E-Mail Ansprechpartner' },
+  { key: 'contactPhone', label: 'Telefon Ansprechpartner' },
+]
+
+const customerName = ['Kundenname', 'Firma', 'Name des Kunden']
+
+export const importKindWords: Readonly<Record<ImportKind, ImportKindWords>> = {
+  customers: {
+    title: 'Kunden',
+    one: 'Kunde',
+    many: 'Kunden',
+    write: 'customer.create',
+    read: 'customer.read',
+    fields: [
+      { key: 'name', label: 'Name', names: [...customerName, 'Kunde'], required: true },
+      { key: 'kind', label: 'Art', names: ['Kundenart', 'Kundentyp', 'Typ'] },
+      { key: 'email', label: 'E-Mail', names: ['Mail', 'E-Mail-Adresse'] },
+      { key: 'phone', label: 'Telefon', names: ['Telefonnummer', 'Tel', 'Tel.', 'Mobil'] },
+      ...address,
+      { key: 'vatId', label: 'USt-IdNr.', names: ['USt-ID', 'UStID', 'Umsatzsteuer-ID'] },
+      { key: 'notes', label: 'Notizen', names: ['Notiz', 'Bemerkung', 'Bemerkungen'] },
+      ...contact,
+    ],
+  },
+  contacts: {
+    title: 'Ansprechpartner',
+    one: 'Ansprechpartner',
+    many: 'Ansprechpartner',
+    write: 'customer.write',
+    read: 'customer.read',
+    fields: [
+      { key: 'customer', label: 'Kunde', names: customerName, required: true },
+      { key: 'givenName', label: 'Vorname' },
+      { key: 'familyName', label: 'Nachname', names: ['Name'], required: true },
+      { key: 'contactEmail', label: 'E-Mail', names: ['Mail', 'E-Mail-Adresse'] },
+      { key: 'contactPhone', label: 'Telefon', names: ['Telefonnummer', 'Mobil'] },
+    ],
+  },
+  sites: {
+    title: 'Objekte',
+    one: 'Objekt',
+    many: 'Objekte',
+    write: 'site.write',
+    read: 'site.read',
+    fields: [
+      { key: 'customer', label: 'Kunde', names: customerName, required: true },
+      { key: 'designation', label: 'Bezeichnung', names: ['Objekt', 'Name'], required: true },
+      ...address,
+      { key: 'notes', label: 'Notizen', names: ['Notiz', 'Bemerkung', 'Bemerkungen'] },
+    ],
+  },
+  installations: {
+    title: 'Anlagen',
+    one: 'Anlage',
+    many: 'Anlagen',
+    write: 'installation.write',
+    read: 'installation.read',
+    fields: [
+      { key: 'customer', label: 'Kunde', names: customerName, required: true },
+      { key: 'site', label: 'Objekt', required: true },
+      { key: 'kind', label: 'Art', names: ['Anlagenart', 'Typ'], required: true },
+      { key: 'designation', label: 'Bezeichnung', names: ['Anlage', 'Name'], required: true },
+      { key: 'manufacturer', label: 'Hersteller' },
+      { key: 'model', label: 'Modell' },
+      { key: 'serialNumber', label: 'Seriennummer', names: ['Seriennr', 'Seriennr.'] },
+      { key: 'commissionedOn', label: 'Inbetriebnahme', names: ['Inbetriebnahme am'] },
+      { key: 'warrantyEndsOn', label: 'Gewährleistung bis' },
+      { key: 'notes', label: 'Notizen', names: ['Notiz', 'Bemerkung', 'Bemerkungen'] },
+    ],
+  },
+  articles: {
+    title: 'Artikel',
+    one: 'Artikel',
+    many: 'Artikel',
+    write: 'article.write',
+    read: 'article.read',
+    fields: [
+      {
+        key: 'number',
+        label: 'Nummer',
+        names: ['Artikelnummer', 'Artikelnr', 'Art.-Nr.'],
+        required: true,
+      },
+      {
+        key: 'designation',
+        label: 'Bezeichnung',
+        names: ['Artikel', 'Name', 'Kurztext'],
+        required: true,
+      },
+      { key: 'unit', label: 'Einheit', names: ['ME', 'Mengeneinheit'], required: true },
+      {
+        key: 'price',
+        label: 'Verkaufspreis netto',
+        names: ['Verkaufspreis', 'VK', 'Preis', 'VK netto'],
+      },
+      { key: 'priceBase', label: 'Preiseinheit', names: ['PE', 'Preis je', 'Preis pro'] },
+      { key: 'description', label: 'Beschreibung', names: ['Langtext'] },
+      { key: 'ean', label: 'EAN', names: ['GTIN'] },
+      { key: 'groupOfGoods', label: 'Warengruppe' },
+    ],
+  },
+}
+
+// --- A row as values ------------------------------------------------------------------------
+
+/** What a row becomes: the columns of its record, and a contact beside a customer. */
+export interface ImportValues {
+  readonly [column: string]: string | number | boolean | null
+}
+
+/** Why a row cannot be taken over, in a sentence for whoever keeps the list. */
+class RowProblem extends Error {}
+
+const kindWords: readonly (readonly [string, CustomerKind])[] = [
+  ['privat', 'private'],
+  ['privatkunde', 'private'],
+  ['firma', 'business'],
+  ['firmenkunde', 'business'],
+  ['geschäftskunde', 'business'],
+  ['gewerbe', 'business'],
+  ['gewerbekunde', 'business'],
+  ['unternehmen', 'business'],
+  ['hausverwaltung', 'property_management'],
+  ['generalunternehmer', 'general_contractor'],
+]
+
+/** The legal forms a name of a business ends with or holds. */
+const legalForm =
+  /(^|[\s.,&])(gmbh|ag|kg|kgaa|ohg|ug|gbr|se|eg|partg|mbb|e\.?\s?k\.?|e\.?\s?v\.?)($|[\s.,)&])/iu
+
+const unitWords: Readonly<Record<LineUnit, readonly string[]>> = {
+  piece: ['stück', 'stk', 'st', 'stck'],
+  hour: ['stunde', 'stunden', 'std', 'h'],
+  day: ['tag', 'tage'],
+  metre: ['meter', 'm', 'lfm', 'lfdm'],
+  square_metre: ['quadratmeter', 'm2', 'm²', 'qm'],
+  cubic_metre: ['kubikmeter', 'm3', 'm³', 'cbm'],
+  kilogram: ['kilogramm', 'kg'],
+  litre: ['liter', 'l', 'ltr'],
+  package: ['paket', 'pak', 'pack', 'packung', 've', 'pkg'],
+  flat_rate: ['pauschal', 'pauschale', 'psch', 'pau'],
+}
+
+const countryWords: Readonly<Record<string, string>> = {
+  deutschland: 'DE',
+  germany: 'DE',
+  d: 'DE',
+  österreich: 'AT',
+  austria: 'AT',
+  a: 'AT',
+  schweiz: 'CH',
+  switzerland: 'CH',
+}
+
+const longest = 200
+const longestNotes = 20_000
+
+/**
+ * A text of a row, or null where the cell is empty or has no column. An
+ * apostrophe in front of what reads like a formula is the protection a list
+ * goes out with as separated values ("'+49 40 123"), and no part of the text.
+ */
+function textOf(record: TableRecord, key: string, label: string, most = longest): string | null {
+  const text = (record.values[key] ?? '').trim().replace(/^'(?=[=+\-@])/, '')
+
+  if (text.length > most) {
+    throw new RowProblem(`„${label}“ hat mehr als ${most.toLocaleString('de-DE')} Zeichen.`)
+  }
+
+  return text === '' ? null : text
+}
+
+function needed(record: TableRecord, key: string, label: string): string {
+  const text = textOf(record, key, label)
+
+  if (text === null) {
+    throw new RowProblem(`„${label}“ fehlt.`)
+  }
+
+  return text
+}
+
+function emailOf(record: TableRecord, key: string): string | null {
+  const text = textOf(record, key, 'E-Mail')
+
+  if (text !== null && !/^[^\s@<>"',;]+@[^\s@<>"',;.]+(?:\.[^\s@<>"',;.]+)+$/.test(text)) {
+    throw new RowProblem(`„${text}“ ist keine E-Mail-Adresse.`)
+  }
+
+  return text
+}
+
+function dayOf(record: TableRecord, key: string, label: string): IsoDate | null {
+  const text = textOf(record, key, label)
+  const day = text === null ? null : dayOfCell(text)
+
+  if (text !== null && day === null) {
+    throw new RowProblem(`„${label}“ ist kein Tag: „${text}“. Geschrieben wird 02.10.2026.`)
+  }
+
+  return day
+}
+
+/**
+ * The address of a row. Many lists hold street and number in one column: where
+ * none is given for the number, the one at the end of the street is it.
+ */
+function addressOf(record: TableRecord): ImportValues {
+  let street = textOf(record, 'street', 'Straße')
+  let houseNumber = textOf(record, 'houseNumber', 'Hausnummer')
+  const together = /^(.*\D)\s+(\d+\s?[a-zA-Z]?(?:\s?[-/]\s?\d+\s?[a-zA-Z]?)?)$/.exec(street ?? '')
+
+  if (houseNumber === null && together !== null) {
+    street = (together[1] ?? '').trim()
+    houseNumber = together[2] ?? null
+  }
+
+  const said = textOf(record, 'country', 'Land')
+  const country = said === null ? 'DE' : (countryWords[said.toLowerCase()] ?? said.toUpperCase())
+  const problem = countryProblem(country)
+
+  if (problem !== null) {
+    throw new RowProblem(problem)
+  }
+
+  return {
+    street,
+    houseNumber,
+    postalCode: textOf(record, 'postalCode', 'PLZ'),
+    city: textOf(record, 'city', 'Ort'),
+    country,
+  }
+}
+
+function customerKindOf(record: TableRecord, name: string): CustomerKind {
+  const said = textOf(record, 'kind', 'Art')?.toLowerCase() ?? null
+
+  if (said === null) {
+    return textOf(record, 'vatId', 'USt-IdNr.') !== null || legalForm.test(name)
+      ? 'business'
+      : 'private'
+  }
+
+  const labels = valueWords['customers']?.['kind'] ?? {}
+  const found =
+    customerKinds.find((kind) => kind === said || labels[kind]?.toLowerCase() === said) ??
+    kindWords.find(([word]) => word === said)?.[1]
+
+  if (found === undefined) {
+    throw new RowProblem(
+      `Die Art „${said}“ gibt es nicht. Möglich sind Privat, Firma, Hausverwaltung und Generalunternehmer.`,
+    )
+  }
+
+  return found
+}
+
+function contactOf(record: TableRecord): ImportValues {
+  return {
+    givenName: textOf(record, 'givenName', 'Vorname'),
+    familyName: textOf(record, 'familyName', 'Nachname'),
+    contactEmail: emailOf(record, 'contactEmail'),
+    contactPhone: textOf(record, 'contactPhone', 'Telefon'),
+  }
+}
+
+/** "1.250" and "0.125": a thousand with its point, or a price with three places. */
+const twoWays = /^\d{1,3}\.\d{3}$/
+
+/**
+ * A price as a list writes it, "1.234,56", "12.5" or "12,50 €", in cents; null
+ * for one that reads two ways. Nobody sees a price a hundred times too high in
+ * a list of thousands.
+ */
+export function centsOfCell(text: string): number | null {
+  const plain = text.replace(/[\s€]|EUR/gi, '')
+  const german =
+    !twoWays.test(plain) && /^\d{1,3}(\.\d{3})+(,\d{1,2})?$|^\d+(,\d{1,2})?$/.test(plain)
+  const programmed = /^\d+\.\d{1,2}$/.test(plain)
+
+  if (!german && !programmed) {
+    return null
+  }
+
+  const [whole = '', rest = ''] = german ? plain.replaceAll('.', '').split(',') : plain.split('.')
+  const cents = Number(whole) * 100 + Number(rest.padEnd(2, '0').slice(0, 2))
+
+  return cents <= 2_000_000_000 ? cents : null
+}
+
+function articleOf(record: TableRecord): ImportValues {
+  const unitText = needed(record, 'unit', 'Einheit')
+  const unitKey = unitText.toLowerCase().replace(/\.$/, '')
+  const unit = (Object.keys(unitWords) as LineUnit[]).find(
+    (each) => each === unitKey || unitWords[each].includes(unitKey),
+  )
+
+  if (unit === undefined) {
+    throw new RowProblem(
+      `Die Einheit „${unitText}“ gibt es nicht. Möglich sind zum Beispiel Stück, Meter, Stunde und Paket.`,
+    )
+  }
+
+  const priced = textOf(record, 'price', 'Verkaufspreis netto')
+  const priceCents = priced === null ? null : centsOfCell(priced)
+
+  if (priced !== null && priceCents === null) {
+    throw new RowProblem(
+      twoWays.test(priced.replace(/[\s€]|EUR/gi, ''))
+        ? `„${priced}“ ist nicht eindeutig: Der Punkt kann Tausender oder Cent trennen. Bitte mit Komma und ohne Tausenderpunkt schreiben.`
+        : `„${priced}“ ist kein Preis.`,
+    )
+  }
+
+  const per = textOf(record, 'priceBase', 'Preiseinheit')
+  const priceBase = per === null ? 1 : priceBases.find((each) => String(each) === per)
+
+  if (priceBase === undefined) {
+    throw new RowProblem(
+      `„${per ?? ''}“ ist keine Preiseinheit. Ein Preis gilt je ${priceBases.join(', ').replace(/, (?=\d+$)/, ' oder ')}.`,
+    )
+  }
+
+  const lump = lumpSumPriceBaseProblem({ unit, priceBase })
+
+  if (lump !== null) {
+    throw new RowProblem(lump)
+  }
+
+  const article = {
+    number: needed(record, 'number', 'Nummer'),
+    designation: needed(record, 'designation', 'Bezeichnung'),
+    unit,
+    description: textOf(record, 'description', 'Beschreibung', longestNotes),
+    ean: textOf(record, 'ean', 'EAN'),
+    groupOfGoods: textOf(record, 'groupOfGoods', 'Warengruppe'),
+  }
+  const [problem] = Object.values(articleProblems(article))
+
+  if (problem !== undefined) {
+    throw new RowProblem(problem)
+  }
+
+  return { ...article, priceCents, priceBase }
+}
+
+function installationKindOf(record: TableRecord): InstallationKind {
+  const said = needed(record, 'kind', 'Art')
+  const found = installationKinds.find(
+    (kind) => kind === said || tableNameKey(installationKindLabel[kind]) === tableNameKey(said),
+  )
+
+  if (found === undefined) {
+    throw new RowProblem(
+      `Die Art „${said}“ gibt es nicht. Möglich sind ${Object.values(installationKindLabel).join(', ')}.`,
+    )
+  }
+
+  return found
+}
+
+function valuesOf(kind: ImportKind, record: TableRecord): ImportValues {
+  const notes = () => textOf(record, 'notes', 'Notizen', longestNotes)
+
+  switch (kind) {
+    case 'customers': {
+      const name = needed(record, 'name', 'Name')
+      const is = customerKindOf(record, name)
+
+      return {
+        name,
+        kind: is,
+        isBusiness: is !== 'private',
+        email: emailOf(record, 'email'),
+        phone: textOf(record, 'phone', 'Telefon'),
+        ...addressOf(record),
+        vatId: textOf(record, 'vatId', 'USt-IdNr.')?.replace(/\s/g, '') ?? null,
+        notes: notes(),
+        ...contactOf(record),
+      }
+    }
+    case 'contacts':
+      return {
+        ...contactOf(record),
+        familyName: needed(record, 'familyName', 'Nachname'),
+      }
+    case 'sites':
+      return {
+        designation: needed(record, 'designation', 'Bezeichnung'),
+        ...addressOf(record),
+        notes: notes(),
+      }
+    case 'installations':
+      return {
+        kind: installationKindOf(record),
+        designation: needed(record, 'designation', 'Bezeichnung'),
+        manufacturer: textOf(record, 'manufacturer', 'Hersteller'),
+        model: textOf(record, 'model', 'Modell'),
+        serialNumber: textOf(record, 'serialNumber', 'Seriennummer'),
+        commissionedOn: dayOf(record, 'commissionedOn', 'Inbetriebnahme'),
+        warrantyEndsOn: dayOf(record, 'warrantyEndsOn', 'Gewährleistung bis'),
+        notes: notes(),
+      }
+    case 'articles':
+      return articleOf(record)
+  }
+}
+
+// --- Doubles --------------------------------------------------------------------------------
+
+/** What a customer is recognised by, from a record, a row of a list or a form. */
+export interface CustomerTraits {
+  readonly name: string
+  readonly email?: string | null
+  readonly phone?: string | null
+  readonly street?: string | null
+  readonly houseNumber?: string | null
+  readonly postalCode?: string | null
+}
+
+/** A name without what people write now and then: the legal form, the form of address, the order of the words. */
+function nameKey(name: string): string {
+  return name
+    .toLowerCase()
+    .replace(new RegExp(legalForm.source, 'giu'), ' ')
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter(
+      (word) =>
+        word !== '' && !['familie', 'herr', 'frau', 'fam', 'und', 'co', 'mbh'].includes(word),
+    )
+    .sort()
+    .join(' ')
+}
+
+/** The digits of a number as it is dialled from here: "+49 40 123", "+49 (0)40 123" and "040 123" are one. */
+function phoneKey(phone: string | null | undefined): string {
+  const digits = (phone ?? '').replace(/[^\d+]/g, '').replace(/^(\+49|0049)0?/, '0')
+
+  return digits.length < 6 ? '' : digits
+}
+
+/** "Hafenstr. 12" and "Hafenstraße 12" at the same postal code are one place; '' where the address says too little. */
+function placeKey(traits: Pick<CustomerTraits, 'street' | 'houseNumber' | 'postalCode'>): string {
+  const street = tableNameKey(`${traits.street ?? ''} ${traits.houseNumber ?? ''}`).replace(
+    /str(?:asse|aße)/g,
+    'str',
+  )
+
+  return street === '' || (traits.postalCode ?? '') === ''
+    ? ''
+    : `${traits.postalCode ?? ''} ${street}`
+}
+
+const emailKey = (email: string | null | undefined): string => (email ?? '').trim().toLowerCase()
+
+/** What makes two customers the same, worked out once for each. */
+interface CustomerKeys {
+  readonly email: string
+  readonly phone: string
+  readonly place: string
+  readonly name: string
+  readonly words: ReadonlySet<string>
+}
+
+function customerKeys(traits: CustomerTraits): CustomerKeys {
+  const name = nameKey(traits.name)
+
+  return {
+    email: emailKey(traits.email),
+    phone: phoneKey(traits.phone),
+    place: placeKey(traits),
+    name,
+    words: new Set(name.split(' ')),
+  }
+}
+
+const within = (words: ReadonlySet<string>, others: ReadonlySet<string>): boolean =>
+  [...words].every((word) => others.has(word))
+
+/** One name that holds every word of the other: "Berg" and "Anna Berg". */
+const alikeInName = (one: CustomerKeys, other: CustomerKeys): boolean =>
+  within(one.words, other.words) || within(other.words, one.words)
+
+/**
+ * Whether two are likely the same customer (concept, section 2): the same
+ * e-mail address or telephone number, or a name that is alike at the same
+ * address, so that "Berg" and "Anna Berg" in one house are told and "Berg"
+ * across town is not. Where one of them has no address to compare, the same
+ * name is enough: nobody else could tell them apart either.
+ */
+export function likelySameCustomer(one: CustomerTraits, other: CustomerTraits): boolean {
+  const [own, theirs] = [customerKeys(one), customerKeys(other)]
+
+  return (
+    (own.email !== '' && own.email === theirs.email) ||
+    (own.phone !== '' && own.phone === theirs.phone) ||
+    (own.place === '' || theirs.place === ''
+      ? own.name !== '' && own.name === theirs.name
+      : own.place === theirs.place && alikeInName(own, theirs))
+  )
+}
+
+/** How many at one address a row is compared with by parts of their names, whatever words it has. */
+const mostNeighbours = 300
+
+interface Neighbour {
+  readonly keys: CustomerKeys
+  readonly said: string
+}
+
+/**
+ * The customers there are, by what can make a new one the same. Asked for
+ * every row of a list: a house with a thousand tenants is not compared
+ * tenant by tenant. Names that are alike share a word, so only those that do
+ * are looked at, and the same name is found among any number.
+ */
+function knownCustomers() {
+  const said = new Map<string, string>()
+  const neighbours = new Map<string, Neighbour[]>()
+  const remember = (key: string, words: string) => {
+    if (!said.has(key)) {
+      said.set(key, words)
+    }
+  }
+  /**
+   * Those at the same address with a word in common, by the rarest word
+   * first. No more of them than one word has: a name of sixty words everybody
+   * there shares would else be compared sixty times with each.
+   */
+  const nearest = (keys: CustomerKeys): readonly Neighbour[] => {
+    const near = new Set<Neighbour>()
+    const byWord = [...keys.words]
+      .map((word) => neighbours.get(`${keys.place} ${word}`) ?? [])
+      .toSorted((one, other) => one.length - other.length)
+
+    for (const there of byWord) {
+      for (const each of there) {
+        if (near.size === mostNeighbours) {
+          return [...near]
+        }
+
+        near.add(each)
+      }
+    }
+
+    return [...near]
+  }
+
+  return {
+    keep(keys: CustomerKeys, words: string): void {
+      if (keys.email !== '') {
+        remember(`e ${keys.email}`, words)
+      }
+
+      if (keys.phone !== '') {
+        remember(`p ${keys.phone}`, words)
+      }
+
+      if (keys.name !== '') {
+        remember(`n ${keys.name}`, words)
+        remember(`a ${keys.place} ${keys.name}`, words)
+      }
+
+      const neighbour = { keys, said: words }
+
+      for (const word of keys.place === '' ? [] : keys.words) {
+        const there = neighbours.get(`${keys.place} ${word}`) ?? []
+
+        if (there.length < mostNeighbours) {
+          there.push(neighbour)
+          neighbours.set(`${keys.place} ${word}`, there)
+        }
+      }
+    },
+    /** What is said about the one this is likely the same as, or null. */
+    find(keys: CustomerKeys): string | null {
+      return (
+        (keys.email === '' ? undefined : said.get(`e ${keys.email}`)) ??
+        (keys.phone === '' ? undefined : said.get(`p ${keys.phone}`)) ??
+        (keys.place === ''
+          ? said.get(`n ${keys.name}`)
+          : (said.get(`a ${keys.place} ${keys.name}`) ??
+            // One of the same name that has no address.
+            said.get(`a  ${keys.name}`) ??
+            nearest(keys).find((each) => alikeInName(keys, each.keys))?.said)) ??
+        null
+      )
+    },
+  }
+}
+
+// --- The plan -------------------------------------------------------------------------------
+
+/** What is there already, as far as rows are compared with it or hang on it. */
+export interface ImportHoldings {
+  readonly customers: readonly (CustomerTraits & { readonly id: string })[]
+  readonly contacts: readonly {
+    readonly customerId: string
+    readonly givenName: string | null
+    readonly familyName: string | null
+  }[]
+  readonly sites: readonly {
+    readonly id: string
+    readonly customerId: string
+    readonly designation: string
+  }[]
+  readonly installations: readonly {
+    readonly siteId: string
+    readonly kind: string
+    readonly designation: string
+    readonly serialNumber: string | null
+  }[]
+  readonly articles: readonly { readonly number: string; readonly designation: string }[]
+}
+
+export const noHoldings: ImportHoldings = {
+  customers: [],
+  contacts: [],
+  sites: [],
+  installations: [],
+  articles: [],
+}
+
+export interface PlannedRow {
+  readonly line: number
+  /** What the row is about, for the preview. */
+  readonly name: string
+  /**
+   * `new` is taken over. `double` is there already or stands in the file
+   * twice, and only taken over where somebody says so. `refused` never is.
+   */
+  readonly state: 'new' | 'double' | 'refused'
+  /** Why, for the two that are not simply new. */
+  readonly reason: string | null
+  /** Whether a double may be taken over all the same; a number of an article is given once. */
+  readonly mayStill: boolean
+  readonly values: ImportValues | null
+  /** The record the row hangs on. */
+  readonly parentId: string | null
+}
+
+/** Puts one more under a key, in place: copying the list each time takes as long again for every one. */
+function add<Value>(lists: Map<string, Value[]>, key: string, value: Value): void {
+  const list = lists.get(key)
+
+  if (list === undefined) {
+    lists.set(key, [value])
+  } else {
+    list.push(value)
+  }
+}
+
+/** The one record a name fits, or the sentence that says why there is none. */
+function onlyOne<Row>(found: readonly Row[], none: string, several: string): Row {
+  const [first] = found
+
+  if (first === undefined) {
+    throw new RowProblem(none)
+  }
+
+  if (found.length > 1) {
+    throw new RowProblem(several)
+  }
+
+  return first
+}
+
+/** What every row of a list becomes, in the order of the file. Writes nothing. */
+export function planImport(
+  kind: ImportKind,
+  records: readonly TableRecord[],
+  there: ImportHoldings,
+): readonly PlannedRow[] {
+  const customersByName = new Map<string, (typeof there.customers)[number][]>()
+
+  for (const customer of there.customers) {
+    add(customersByName, tableNameKey(customer.name), customer)
+  }
+
+  const sitesByName = new Map<string, (typeof there.sites)[number][]>()
+
+  for (const site of there.sites) {
+    add(sitesByName, `${site.customerId} ${tableNameKey(site.designation)}`, site)
+  }
+
+  const customerOf = (record: TableRecord) => {
+    const name = needed(record, 'customer', 'Kunde')
+
+    return onlyOne(
+      customersByName.get(tableNameKey(name)) ?? [],
+      `Den Kunden „${name}“ gibt es nicht. Zuerst die Kunden übernehmen.`,
+      `Es gibt mehrere Kunden mit dem Namen „${name}“. Dieses Blatt sagt nicht, welcher gemeint ist.`,
+    )
+  }
+  const doubles = doublesOf(kind, there)
+
+  return records.map((record): PlannedRow => {
+    const named = record.values['name'] ?? record.values['designation'] ?? ''
+    const shown = {
+      line: record.line,
+      name:
+        kind === 'contacts'
+          ? [record.values['givenName'], record.values['familyName']].filter(Boolean).join(' ')
+          : named,
+    }
+
+    try {
+      let parentId: string | null = null
+
+      if (kind === 'contacts' || kind === 'sites') {
+        parentId = customerOf(record).id
+      }
+
+      if (kind === 'installations') {
+        const customer = customerOf(record)
+        const site = needed(record, 'site', 'Objekt')
+
+        parentId = onlyOne(
+          sitesByName.get(`${customer.id} ${tableNameKey(site)}`) ?? [],
+          `Das Objekt „${site}“ gibt es bei diesem Kunden nicht. Zuerst die Objekte übernehmen.`,
+          `Bei diesem Kunden heißen mehrere Objekte „${site}“.`,
+        ).id
+      }
+
+      const values = valuesOf(kind, record)
+      const reason = doubles.seen(values, parentId, record.line)
+
+      return {
+        ...shown,
+        state: reason === null ? 'new' : 'double',
+        reason,
+        mayStill: reason !== null && kind !== 'articles',
+        values,
+        parentId,
+      }
+    } catch (error) {
+      if (!(error instanceof RowProblem)) {
+        throw error
+      }
+
+      return {
+        ...shown,
+        state: 'refused',
+        reason: error.message,
+        mayStill: false,
+        values: null,
+        parentId: null,
+      }
+    }
+  })
+}
+
+const asText = (value: ImportValues[string] | undefined): string =>
+  typeof value === 'string' ? value : ''
+
+/** Tells for each row whether it is there already or came before in the file, and remembers it. */
+function doublesOf(
+  kind: ImportKind,
+  there: ImportHoldings,
+): { seen(values: ImportValues, parentId: string | null, line: number): string | null } {
+  if (kind === 'customers') {
+    const known = knownCustomers()
+
+    for (const customer of there.customers) {
+      known.keep(customerKeys(customer), `Gibt es wohl schon: ${customer.name}.`)
+    }
+
+    return {
+      seen(values, _parent, line) {
+        const keys = customerKeys({
+          name: asText(values['name']),
+          email: asText(values['email']),
+          phone: asText(values['phone']),
+          street: asText(values['street']),
+          houseNumber: asText(values['houseNumber']),
+          postalCode: asText(values['postalCode']),
+        })
+        const like = known.find(keys)
+
+        known.keep(keys, `Steht wohl schon in Zeile ${String(line)}.`)
+
+        return like
+      },
+    }
+  }
+
+  const keys = new Map<string, string>()
+  const keyOf = (values: ImportValues, parentId: string | null): string => {
+    switch (kind) {
+      case 'contacts':
+        return `${parentId ?? ''} ${tableNameKey(`${asText(values['givenName'])} ${asText(values['familyName'])}`)}`
+      case 'sites':
+        return `${parentId ?? ''} ${tableNameKey(asText(values['designation']))}`
+      case 'installations':
+        return asText(values['serialNumber']) === ''
+          ? `${parentId ?? ''} ${asText(values['kind'])} ${tableNameKey(asText(values['designation']))}`
+          : `${parentId ?? ''} # ${tableNameKey(asText(values['serialNumber']))}`
+      default:
+        // As the index of the database compares them: "ab-1" and "AB-1" are one.
+        return asText(values['number']).trim().toLowerCase()
+    }
+  }
+  const gone = 'Gibt es schon.'
+
+  for (const each of there.contacts) {
+    if (kind === 'contacts') {
+      keys.set(keyOf({ ...each }, each.customerId), gone)
+    }
+  }
+
+  for (const each of there.sites) {
+    if (kind === 'sites') {
+      keys.set(keyOf({ ...each }, each.customerId), gone)
+    }
+  }
+
+  for (const each of there.installations) {
+    if (kind === 'installations') {
+      keys.set(keyOf({ ...each }, each.siteId), gone)
+    }
+  }
+
+  for (const each of there.articles) {
+    if (kind === 'articles') {
+      keys.set(keyOf({ ...each }, null), `Die Nummer gibt es schon: ${each.designation}.`)
+    }
+  }
+
+  return {
+    seen(values, parentId, line) {
+      const key = keyOf(values, parentId)
+      const said = keys.get(key) ?? null
+
+      keys.set(key, said ?? `Steht schon in Zeile ${String(line)}.`)
+
+      return said
+    },
+  }
+}

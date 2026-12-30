@@ -1,0 +1,419 @@
+import { UnprocessableEntityException } from '@nestjs/common'
+import {
+  type ImportHoldings,
+  type ImportKind,
+  importKindWords,
+  type ImportValues,
+  installationKindLabel,
+  type IsoDate,
+  noHoldings,
+  type PlannedRow,
+  type TenantId,
+  valueWords,
+  type PriceBase,
+  outgoingTableRows,
+} from '@opengewerk/domain'
+import {
+  type OutgoingTable,
+  type TableCell,
+  type TenantTransaction,
+} from '@opengewerk/platform-server'
+import { and, asc, eq, isNull, sql } from 'drizzle-orm'
+
+import {
+  articleMarkups,
+  articlePrices,
+  articles,
+  contacts,
+  customers,
+  installations,
+  sites,
+} from '../database/schema/index.js'
+import { notRestricted } from '../privacy/customer-erasure.js'
+
+/**
+ * Master data taken over from a table, and taken away as one (#349). What a
+ * row becomes is asked in `domain`; here is what is there already, and the
+ * writing, all rows or none.
+ */
+
+/** The customers somebody may see: one restricted on a request for deletion is in no list (#1169). */
+const inLists = and(isNull(customers.deletedAt), notRestricted(customers.id))
+
+/** What the rows of a list are compared with and hang on; only what the kind asks for is read. */
+export async function holdingsFor(
+  tx: TenantTransaction,
+  kind: ImportKind,
+): Promise<ImportHoldings> {
+  if (kind === 'articles') {
+    return {
+      ...noHoldings,
+      articles: await tx
+        .select({ number: articles.number, designation: articles.designation })
+        .from(articles)
+        .where(isNull(articles.deletedAt)),
+    }
+  }
+
+  return {
+    ...noHoldings,
+    customers: await tx
+      .select({
+        id: customers.id,
+        name: customers.name,
+        email: customers.email,
+        phone: customers.phone,
+        street: customers.street,
+        houseNumber: customers.houseNumber,
+        postalCode: customers.postalCode,
+      })
+      .from(customers)
+      .where(inLists),
+    contacts:
+      kind !== 'contacts'
+        ? []
+        : (
+            await tx
+              .select({
+                customerId: contacts.customerId,
+                givenName: contacts.givenName,
+                familyName: contacts.familyName,
+              })
+              .from(contacts)
+              .where(isNull(contacts.deletedAt))
+          ).flatMap((each) =>
+            each.customerId === null ? [] : [{ ...each, customerId: each.customerId }],
+          ),
+    sites:
+      kind !== 'sites' && kind !== 'installations'
+        ? []
+        : await tx
+            .select({
+              id: sites.id,
+              customerId: sites.customerId,
+              designation: sites.designation,
+            })
+            .from(sites)
+            .where(isNull(sites.deletedAt)),
+    installations:
+      kind !== 'installations'
+        ? []
+        : await tx
+            .select({
+              siteId: installations.siteId,
+              kind: installations.kind,
+              designation: installations.designation,
+              serialNumber: installations.serialNumber,
+            })
+            .from(installations)
+            .where(isNull(installations.deletedAt)),
+  }
+}
+
+/** One import of a business at a time, so that the second compares with what the first wrote. */
+export async function importLock(tx: TenantTransaction, tenantId: TenantId): Promise<void> {
+  await tx.execute(
+    sql`select pg_advisory_xact_lock(hashtextextended(${`data-import:${tenantId}`}, 0))`,
+  )
+}
+
+/** Rows per statement: well under the 65,535 parameters PostgreSQL takes in one. */
+const perStatement = 500
+
+function inPieces<Row>(rows: readonly Row[]): Row[][] {
+  const pieces: Row[][] = []
+
+  for (let at = 0; at < rows.length; at += perStatement) {
+    pieces.push(rows.slice(at, at + perStatement))
+  }
+
+  return pieces
+}
+
+const contactFrom = (values: ImportValues) => ({
+  givenName: values['givenName'] as string | null,
+  familyName: values['familyName'] as string,
+  email: values['contactEmail'] as string | null,
+  phone: values['contactPhone'] as string | null,
+})
+
+/** Writes the planned rows, in the transaction of the caller: all of them or none. */
+export async function writeRows(
+  tx: TenantTransaction,
+  tenantId: TenantId,
+  kind: ImportKind,
+  rows: readonly PlannedRow[],
+  today: IsoDate,
+): Promise<void> {
+  for (const piece of inPieces(rows)) {
+    const each = piece.flatMap((row) =>
+      row.values === null ? [] : [{ values: row.values, parentId: row.parentId }],
+    )
+
+    if (each.length === 0) {
+      continue
+    }
+
+    switch (kind) {
+      case 'customers': {
+        const written = await tx
+          .insert(customers)
+          .values(
+            each.map(({ values }) => {
+              const {
+                givenName: _given,
+                familyName: _family,
+                contactEmail: _email,
+                contactPhone: _phone,
+                ...own
+              } = values
+
+              return { ...own, tenantId } as unknown as typeof customers.$inferInsert
+            }),
+          )
+          .returning({ id: customers.id })
+        // Given back in the order they were handed in.
+        const people = each.flatMap(({ values }, at) => {
+          const customerId = written[at]?.id
+
+          return values['familyName'] === null || customerId === undefined
+            ? []
+            : [{ ...contactFrom(values), customerId, tenantId }]
+        })
+
+        if (people.length > 0) {
+          await tx.insert(contacts).values(people)
+        }
+
+        break
+      }
+      case 'contacts':
+        await tx.insert(contacts).values(
+          each.map(({ values, parentId }) => ({
+            ...contactFrom(values),
+            customerId: parentId as never,
+            tenantId,
+          })),
+        )
+        break
+      case 'sites':
+        await tx.insert(sites).values(
+          each.map(
+            ({ values, parentId }) =>
+              ({
+                ...values,
+                customerId: parentId,
+                tenantId,
+              }) as unknown as typeof sites.$inferInsert,
+          ),
+        )
+        break
+      case 'installations':
+        await tx.insert(installations).values(
+          each.map(
+            ({ values, parentId }) =>
+              ({
+                ...values,
+                siteId: parentId,
+                tenantId,
+              }) as unknown as typeof installations.$inferInsert,
+          ),
+        )
+        break
+      case 'articles': {
+        const written = await tx
+          .insert(articles)
+          .values(
+            each.map(({ values }) => {
+              const { priceCents: _price, priceBase: _per, ...own } = values
+
+              return { ...own, tenantId } as unknown as typeof articles.$inferInsert
+            }),
+          )
+          .returning({ id: articles.id })
+        const prices = each.flatMap(({ values }, at) => {
+          const articleId = written[at]?.id
+          const unitPriceCents = values['priceCents']
+
+          return typeof unitPriceCents !== 'number' || articleId === undefined
+            ? []
+            : [
+                {
+                  tenantId,
+                  articleId,
+                  validFrom: today,
+                  unitPriceCents,
+                  priceBase: values['priceBase'] as PriceBase,
+                },
+              ]
+        })
+
+        if (prices.length > 0) {
+          await tx.insert(articlePrices).values(prices)
+          // Typed by somebody, the price follows no markup, as one entered in the office.
+          await tx.insert(articleMarkups).values(
+            prices.map(({ articleId }) => ({
+              tenantId,
+              articleId,
+              fixed: true,
+              basisPoints: null,
+            })),
+          )
+        }
+
+        break
+      }
+    }
+  }
+}
+
+// --- Out again ------------------------------------------------------------------------------
+
+const day = (on: string | null): TableCell => (on === null ? null : { day: on as IsoDate })
+
+/** How many lines go out as separated values: a catalogue of a wholesaler has more than a workbook takes here. */
+export const mostLinesOut = 250_000
+
+/**
+ * All records of a kind as a table, under the names the import knows its
+ * fields by: what went out comes back in without choosing a column.
+ */
+export async function exportOf(
+  tx: TenantTransaction,
+  kind: ImportKind,
+  format: 'csv' | 'xlsx',
+): Promise<OutgoingTable> {
+  const { title, fields } = importKindWords[kind]
+  const rows = await cellsOf(tx, kind)
+
+  if (rows.length > (format === 'csv' ? mostLinesOut : outgoingTableRows)) {
+    throw new UnprocessableEntityException(
+      rows.length > mostLinesOut
+        ? `Das sind mehr als ${mostLinesOut.toLocaleString('de-DE')} Zeilen, so viele passen nicht in eine Datei.`
+        : `Das sind mehr als ${outgoingTableRows.toLocaleString('de-DE')} Zeilen, so viele passen nicht in eine Excel-Datei. Als CSV geht es.`,
+    )
+  }
+
+  return {
+    name: title,
+    columns: fields.map((field) => field.label),
+    rows: rows.map((row) => fields.map((field) => row[field.key] ?? null)),
+  }
+}
+
+type Cells = Readonly<Record<string, TableCell>>
+
+async function cellsOf(tx: TenantTransaction, kind: ImportKind): Promise<readonly Cells[]> {
+  switch (kind) {
+    case 'customers': {
+      const rows = await tx
+        .select()
+        .from(customers)
+        .where(inLists)
+        .orderBy(asc(customers.name), asc(customers.id))
+      const words = valueWords['customers']?.['kind'] ?? {}
+
+      // The people go out in a table of their own, since a customer can have several.
+      return rows.map((row) => ({
+        name: row.name,
+        kind: words[row.kind] ?? row.kind,
+        email: row.email,
+        phone: row.phone,
+        street: row.street,
+        houseNumber: row.houseNumber,
+        postalCode: row.postalCode,
+        city: row.city,
+        country: row.country,
+        vatId: row.vatId,
+        notes: row.notes,
+      }))
+    }
+    case 'contacts':
+      return (
+        await tx
+          .select({ contact: contacts, customer: customers.name })
+          .from(contacts)
+          .innerJoin(customers, eq(customers.id, contacts.customerId))
+          .where(and(isNull(contacts.deletedAt), inLists))
+          .orderBy(asc(customers.name), asc(contacts.familyName), asc(contacts.id))
+      ).map(({ contact, customer }) => ({
+        customer,
+        givenName: contact.givenName,
+        familyName: contact.familyName,
+        contactEmail: contact.email,
+        contactPhone: contact.phone ?? contact.mobile,
+      }))
+    case 'sites':
+      return (
+        await tx
+          .select({ site: sites, customer: customers.name })
+          .from(sites)
+          .innerJoin(customers, eq(customers.id, sites.customerId))
+          .where(and(isNull(sites.deletedAt), inLists))
+          .orderBy(asc(customers.name), asc(sites.designation), asc(sites.id))
+      ).map(({ site, customer }) => ({
+        customer,
+        designation: site.designation,
+        street: site.street,
+        houseNumber: site.houseNumber,
+        postalCode: site.postalCode,
+        city: site.city,
+        country: site.country,
+        notes: site.notes,
+      }))
+    case 'installations':
+      return (
+        await tx
+          .select({
+            installation: installations,
+            site: sites.designation,
+            customer: customers.name,
+          })
+          .from(installations)
+          .innerJoin(sites, eq(sites.id, installations.siteId))
+          .innerJoin(customers, eq(customers.id, sites.customerId))
+          .where(and(isNull(installations.deletedAt), isNull(sites.deletedAt), inLists))
+          .orderBy(asc(customers.name), asc(sites.designation), asc(installations.designation))
+      ).map(({ installation, site, customer }) => ({
+        customer,
+        site,
+        kind: installationKindLabel[installation.kind],
+        designation: installation.designation,
+        manufacturer: installation.manufacturer,
+        model: installation.model,
+        serialNumber: installation.serialNumber,
+        commissionedOn: day(installation.commissionedOn),
+        warrantyEndsOn: day(installation.warrantyEndsOn),
+        notes: installation.notes,
+      }))
+    case 'articles': {
+      const rows = await tx
+        .select({
+          article: articles,
+          // The price that applies today, with the number of units it is for:
+          // divided by it, a cable at 4.50 for 100 metres would lose its cents.
+          price: sql<{ readonly cents: number; readonly base: number } | null>`(
+            select json_build_object('cents', p.unit_price_cents, 'base', p.price_base)
+              from article_prices p
+             where p.article_id = ${sql.identifier('articles')}.${sql.identifier('id')}
+               and p.valid_from <= current_date
+             order by p.valid_from desc limit 1)`,
+        })
+        .from(articles)
+        .where(isNull(articles.deletedAt))
+        .orderBy(asc(articles.number))
+      const units = valueWords['articles']?.['unit'] ?? {}
+
+      return rows.map(({ article, price }) => ({
+        number: article.number,
+        designation: article.designation,
+        unit: units[article.unit] ?? article.unit,
+        price: price === null ? null : price.cents / 100,
+        priceBase: price === null ? null : price.base,
+        description: article.description,
+        ean: article.ean,
+        groupOfGoods: article.groupOfGoods,
+      }))
+    }
+  }
+}

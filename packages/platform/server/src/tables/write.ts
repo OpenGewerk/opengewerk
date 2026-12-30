@@ -79,14 +79,20 @@ export function refuseOverlongTable(rows: number): void {
  * and the day it was taken, "Anlagen 2026-10-11.xlsx". The route says
  * `Cache-Control: no-store`, as for every file it hands out.
  *
- * @throws UnprocessableEntityException for a list longer than a table goes out with
+ * `most` is for a route whose list may be longer as separated values, which
+ * cost a fraction of a workbook, and which says so itself.
+ *
+ * @throws UnprocessableEntityException for a list longer than that
  */
 export function tableAnswer(
   table: OutgoingTable,
   format: TableFormat,
   day: IsoDate,
+  most: number = outgoingTableRows,
 ): StreamableFile {
-  refuseOverlongTable(table.rows.length)
+  if (table.rows.length > most) {
+    throw new UnprocessableEntityException(tooLongForATable)
+  }
 
   const bytes = format === 'xlsx' ? tableAsWorkbook(table) : tableAsCsv(table)
   const type = tableMediaTypes[format]

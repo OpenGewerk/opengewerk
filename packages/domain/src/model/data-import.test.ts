@@ -1,0 +1,393 @@
+import { suggestedMapping, tableColumns, tableRecords } from '@opengewerk/platform-domain'
+import { describe, expect, it } from 'vitest'
+
+import {
+  centsOfCell,
+  type ImportHoldings,
+  type ImportKind,
+  importKinds,
+  importKindWords,
+  likelySameCustomer,
+  noHoldings,
+  planImport,
+} from './data-import.js'
+
+/** Master data from a table (#349): what a row becomes, what is refused, and what is there already. */
+
+/** A list as somebody keeps it, with the columns found by their names. */
+function plan(
+  kind: ImportKind,
+  rows: readonly (readonly string[])[],
+  there: Partial<ImportHoldings> = {},
+) {
+  const sheet = { name: '', rows }
+  const mapping = suggestedMapping(tableColumns(sheet), importKindWords[kind].fields)
+
+  return planImport(kind, tableRecords(sheet, mapping), { ...noHoldings, ...there })
+}
+
+const berg = {
+  id: 'c-1',
+  name: 'Familie Berg',
+  email: 'anna@berg.example',
+  phone: '040 123 456',
+  street: 'Hafenstraße',
+  houseNumber: '12',
+  postalCode: '20457',
+}
+
+describe('a list of customers', () => {
+  it('becomes customers, with street and number taken apart and the kind read off the name', () => {
+    const rows = plan('customers', [
+      ['Kunde', 'Straße', 'PLZ', 'Ort', 'Land', 'Mail', 'Vorname', 'Nachname'],
+      [
+        'Müller & Söhne GmbH',
+        'Am Deich 4a',
+        '21129',
+        'Hamburg',
+        'Deutschland',
+        'info@mueller.example',
+        'Ute',
+        'Müller',
+      ],
+      ['Greta Öztürk', 'Straße des 17. Juni', '10785', 'Berlin', '', '', '', ''],
+    ])
+
+    expect(rows.map((row) => row.state)).toEqual(['new', 'new'])
+    expect(rows[0]?.values).toMatchObject({
+      name: 'Müller & Söhne GmbH',
+      kind: 'business',
+      isBusiness: true,
+      street: 'Am Deich',
+      houseNumber: '4a',
+      country: 'DE',
+      familyName: 'Müller',
+    })
+    expect(rows[1]?.values).toMatchObject({
+      kind: 'private',
+      isBusiness: false,
+      street: 'Straße des 17. Juni',
+      houseNumber: null,
+      familyName: null,
+    })
+  })
+
+  it('names the line and the reason of a row it cannot take, and takes the others', () => {
+    const rows = plan('customers', [
+      ['Name', 'E-Mail', 'Art', 'Land'],
+      ['', 'ohne@name.example', '', ''],
+      ['Anna', 'keine adresse', '', ''],
+      ['Bert', '', 'Verein', ''],
+      ['Cora', '', '', 'Wunderland'],
+      ['Dora', '', 'Hausverwaltung', 'AT'],
+    ])
+
+    expect(rows.map((row) => [row.line, row.state])).toEqual([
+      [2, 'refused'],
+      [3, 'refused'],
+      [4, 'refused'],
+      [5, 'refused'],
+      [6, 'new'],
+    ])
+    expect(rows.map((row) => row.reason)).toEqual([
+      '„Name“ fehlt.',
+      '„keine adresse“ ist keine E-Mail-Adresse.',
+      expect.stringContaining('Die Art „verein“ gibt es nicht'),
+      expect.stringContaining('Das Land steht als Ländercode'),
+      null,
+    ])
+  })
+
+  it('finds one that is there by its address, its number or its name in the same house', () => {
+    const rows = plan(
+      'customers',
+      [
+        ['Name', 'E-Mail', 'Telefon', 'Straße', 'PLZ'],
+        ['A. Berg', 'Anna@Berg.example', '', '', ''],
+        ['Berg', '', '+49 40 123456', '', ''],
+        ['Anna Berg', '', '', 'Hafenstr. 12', '20457'],
+        ['Anna Berg', '', '', 'Hafenstr. 12', '99999'],
+        ['Krause', '', '', 'Hafenstr. 12', '20457'],
+        ['Krause', '', '', 'Hafenstraße 12', '20457'],
+      ],
+      { customers: [berg] },
+    )
+
+    expect(rows.map((row) => row.state)).toEqual([
+      'double',
+      'double',
+      'double',
+      'new',
+      'new',
+      'double',
+    ])
+    expect(rows[0]).toMatchObject({ reason: 'Gibt es wohl schon: Familie Berg.', mayStill: true })
+    expect(rows[5]?.reason).toBe('Steht wohl schon in Zeile 6.')
+  })
+
+  it('takes the apostrophe off that a list went out with, and no other', () => {
+    expect(
+      plan('customers', [
+        ['Name', 'Telefon', 'Notizen'],
+        ['Berg', "'+49 40 123456", "'=Summe"],
+        ['Thal', '040 1', "'s ist kalt"],
+      ]).map((row) => [row.values?.['phone'], row.values?.['notes']]),
+    ).toEqual([
+      ['+49 40 123456', '=Summe'],
+      ['040 1', "'s ist kalt"],
+    ])
+  })
+
+  it.each(['+49 (0)40 123456', '0049 40 123456', '+49 40 12 34 56', '040/123456'])(
+    'knows %s for the number it is',
+    (phone) => {
+      expect(
+        likelySameCustomer({ name: 'Berg', phone }, { name: 'Thal', phone: '040 123456' }),
+      ).toBe(true)
+    },
+  )
+
+  it('is known by its name alone where there is no address to compare', () => {
+    const list = [['Kunde'], ['Krause KG'], ['Berta Berg']]
+    const there = { customers: [{ id: 'c-1', name: 'Krause KG' }] }
+
+    expect(plan('customers', list, there).map((row) => row.state)).toEqual(['double', 'new'])
+    expect(
+      plan(
+        'customers',
+        [
+          ['Kunde', 'Straße', 'PLZ'],
+          ['Krause KG', 'Kai 1', '20457'],
+        ],
+        there,
+      )[0]?.state,
+    ).toBe('double')
+  })
+
+  it('finds the same name among any number at one address', () => {
+    const rows = plan('customers', [
+      ['Kunde', 'Straße', 'PLZ'],
+      ...Array.from({ length: 1_000 }, (_, index) => [`Mieter ${String(index)}`, 'Kai 1', '20457']),
+      ['Mieter 999', 'Kai 1', '20457'],
+    ])
+
+    expect(rows.filter((row) => row.state === 'new')).toHaveLength(1_000)
+    expect(rows.at(-1)?.reason).toBe('Steht wohl schon in Zeile 1001.')
+    // Alike and not the same, behind as many others.
+    expect(
+      plan('customers', [
+        ['Kunde', 'Straße', 'PLZ'],
+        ...Array.from({ length: 400 }, (_, index) => [`Mieter ${String(index)}`, 'Kai 1', '20457']),
+        ['Anna Berg', 'Kai 1', '20457'],
+        ['Berg', 'Kai 1', '20457'],
+      ]).at(-1)?.reason,
+    ).toBe('Steht wohl schon in Zeile 402.')
+  })
+
+  // A fraction of a second; compared word by word it was more than twenty.
+  it('compares a row with so many neighbours, whatever number of words their names share', () => {
+    const shared = Array.from({ length: 60 }, (_, index) =>
+      index.toString(36).padStart(2, 'x'),
+    ).join(' ')
+    const rows = plan('customers', [
+      ['Kunde', 'Straße', 'PLZ'],
+      ...Array.from({ length: 600 }, (_, index) => [
+        `Mieter${String(index)} ${shared}`,
+        'Kai 1',
+        '20457',
+      ]),
+      [`Mieter599 ${shared} Neu`, 'Kai 1', '20457'],
+    ])
+
+    expect(rows.filter((row) => row.state === 'new')).toHaveLength(600)
+    // By the rarest of its words, so that the one it is like is among them.
+    expect(rows.at(-1)?.reason).toBe('Steht wohl schon in Zeile 601.')
+  }, 5_000)
+
+  it('does not take two for one because both say nothing', () => {
+    expect(
+      likelySameCustomer(
+        { name: 'Berg', street: 'Kai', houseNumber: '1', postalCode: '20457' },
+        { name: 'Berg', street: 'Deich', houseNumber: '2', postalCode: '20457' },
+      ),
+    ).toBe(false)
+    expect(likelySameCustomer({ name: 'Berg', phone: '12' }, { name: 'Thal', phone: '12' })).toBe(
+      false,
+    )
+  })
+})
+
+describe('a list of what hangs on a customer', () => {
+  const site = { id: 's-1', customerId: 'c-1', designation: 'Hafenstraße 12' }
+
+  it('finds the customer and the site by their names, and refuses a name that fits none or two', () => {
+    const there = {
+      customers: [berg, { id: 'c-2', name: 'Doppelt' }, { id: 'c-3', name: 'doppelt' }],
+      sites: [site],
+    }
+
+    expect(
+      plan(
+        'sites',
+        [
+          ['Kunde', 'Bezeichnung'],
+          ['FAMILIE BERG', 'Garage'],
+          ['Niemand', 'x'],
+          ['Doppelt', 'x'],
+        ],
+        there,
+      ),
+    ).toMatchObject([
+      { state: 'new', parentId: 'c-1' },
+      { state: 'refused', reason: expect.stringContaining('gibt es nicht') },
+      { state: 'refused', reason: expect.stringContaining('mehrere Kunden') },
+    ])
+    expect(
+      plan(
+        'installations',
+        [
+          ['Kunde', 'Objekt', 'Art', 'Bezeichnung', 'Seriennummer', 'Inbetriebnahme'],
+          ['Familie Berg', 'Hafenstraße 12', 'pv-anlage', 'Dach Süd', 'SN-1', '2.10.2024'],
+          ['Familie Berg', 'Hafenstraße 12', 'Wallbox', 'Garage', 'SN 1', ''],
+          ['Familie Berg', 'Garten', 'Wallbox', 'Garage', '', ''],
+          ['Familie Berg', 'Hafenstraße 12', 'Ufo', 'Garage', '', ''],
+          ['Familie Berg', 'Hafenstraße 12', 'Wallbox', 'Garage', '', '31.02.2024'],
+        ],
+        there,
+      ),
+    ).toMatchObject([
+      {
+        state: 'new',
+        parentId: 's-1',
+        values: { kind: 'pv_system', commissionedOn: '2024-10-02' },
+      },
+      { state: 'double', reason: 'Steht schon in Zeile 2.' },
+      { state: 'refused', reason: expect.stringContaining('Das Objekt „Garten“') },
+      { state: 'refused', reason: expect.stringContaining('Die Art „Ufo“') },
+      { state: 'refused', reason: expect.stringContaining('kein Tag') },
+    ])
+  })
+
+  it('knows a site and a person that are there already', () => {
+    const there = {
+      customers: [berg],
+      sites: [site],
+      contacts: [{ customerId: 'c-1', givenName: 'Anna', familyName: 'Berg' }],
+    }
+
+    expect(
+      plan(
+        'sites',
+        [
+          ['Kunde', 'Bezeichnung'],
+          ['Familie Berg', 'Hafenstraße 12'],
+        ],
+        there,
+      ),
+    ).toMatchObject([{ state: 'double', mayStill: true }])
+    expect(
+      plan(
+        'contacts',
+        [
+          ['Kunde', 'Vorname', 'Nachname'],
+          ['Familie Berg', 'anna', 'berg'],
+          ['Familie Berg', 'Uwe', 'Berg'],
+        ],
+        there,
+      ),
+    ).toMatchObject([
+      { state: 'double', name: 'anna berg' },
+      { state: 'new', name: 'Uwe Berg' },
+    ])
+  })
+})
+
+describe('a list of articles', () => {
+  it('reads units and prices as lists write them, and gives a number once', () => {
+    const rows = plan(
+      'articles',
+      [
+        ['Artikelnummer', 'Bezeichnung', 'ME', 'VK'],
+        ['A-1', 'NYM-J 3x1,5', 'm', '1.234,50 €'],
+        ['A-1', 'Noch einmal', 'Stk.', ''],
+        ['A-2', 'Schon da', 'Stück', '1'],
+        ['A-3', 'Ohne Einheit', 'Fass', ''],
+        ['A-4', 'Ohne Preis', 'psch.', 'auf Anfrage'],
+      ],
+      { articles: [{ number: 'A-2', designation: 'Dose' }] },
+    )
+
+    expect(rows).toMatchObject([
+      { state: 'new', values: { unit: 'metre', priceCents: 123_450, priceBase: 1 } },
+      { state: 'double', reason: 'Steht schon in Zeile 2.', mayStill: false },
+      { state: 'double', reason: 'Die Nummer gibt es schon: Dose.', mayStill: false },
+      { state: 'refused', reason: expect.stringContaining('Die Einheit „Fass“') },
+      { state: 'refused', reason: '„auf Anfrage“ ist kein Preis.' },
+    ])
+  })
+
+  it('knows a number in capitals for the one it is, and gives a lump sum no unit of price', () => {
+    const rows = plan(
+      'articles',
+      [
+        ['Nummer', 'Bezeichnung', 'Einheit', 'Preis', 'PE'],
+        ['AB-1', 'Kabel', 'm', '', ''],
+        ['x-2', 'Kabel', 'm', '1.250', ''],
+        ['x-3', 'Anfahrt', 'Pauschale', '50', '100'],
+      ],
+      { articles: [{ number: 'ab-1', designation: 'Dose' }] },
+    )
+
+    expect(rows.map((row) => [row.state, row.reason])).toEqual([
+      ['double', 'Die Nummer gibt es schon: Dose.'],
+      ['refused', expect.stringContaining('nicht eindeutig')],
+      ['refused', expect.stringContaining('Pauschale')],
+    ])
+  })
+
+  it('takes a price for a hundred metres for what it is', () => {
+    const planned = plan('articles', [
+      ['Nummer', 'Bezeichnung', 'Einheit', 'Preis', 'PE'],
+      ['A-1', 'Kabel', 'm', '4,50', '100'],
+      ['A-2', 'Kabel', 'm', '4,50', '50'],
+    ])
+
+    expect(planned).toMatchObject([
+      { state: 'new', values: { priceCents: 450, priceBase: 100 } },
+      {
+        state: 'refused',
+        reason: '„50“ ist keine Preiseinheit. Ein Preis gilt je 1, 10, 100 oder 1000.',
+      },
+    ])
+  })
+
+  it('reads a price one way or not at all', () => {
+    expect(['12,5', '12.50', '1.234.567', '1.234,5', '0', '12 EUR'].map(centsOfCell)).toEqual([
+      1_250, 1_250, 123_456_700, 123_450, 0, 1_200,
+    ])
+    // A thousand with its point, or a price with three places: nobody knows.
+    expect(['1.250', '0.125', '1,234.50', '12,345', '-3', '', '1.23.4'].map(centsOfCell)).toEqual([
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+    ])
+  })
+})
+
+describe('the fields of a list', () => {
+  it('have one key each, and no column name that fits two of them', () => {
+    for (const kind of importKinds) {
+      const { fields } = importKindWords[kind]
+      const names = fields.flatMap((field) => [
+        ...new Set([field.label, ...(field.names ?? [])].map((name) => name.toLowerCase())),
+      ])
+
+      expect([kind, new Set(fields.map((field) => field.key)).size]).toEqual([kind, fields.length])
+      expect([kind, names.filter((name, at) => names.indexOf(name) !== at)]).toEqual([kind, []])
+    }
+  })
+})
