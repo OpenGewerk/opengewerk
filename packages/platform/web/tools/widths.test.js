@@ -232,6 +232,45 @@ describe('the walk through the pages', () => {
     expect(named.test('Bearbeiten')).toBe(false)
   })
 
+  it('has a page with something left running as a kind of its own, once', async () => {
+    const site = siteOf({
+      '/': { links: [`/kunden/${id(1)}`, `/kunden/${id(2)}`] },
+      [`/kunden/${id(1)}`]: { buttons: ['Bearbeiten'] },
+      [`/kunden/${id(2)}`]: { buttons: ['Losfahren'] },
+    })
+
+    const kinds = await walkThrough(site.reader, {
+      entries: ['/'],
+      leftRunning: [{ press: 'Losfahren', hoursAgo: 25, shows: 'Anhalten' }],
+    })
+
+    expect(Object.fromEntries(kinds)).toEqual({
+      '/': { path: '/', press: null },
+      '/kunden/:id': { path: `/kunden/${id(1)}`, press: null },
+      '/kunden/:id (Losfahren, vor 25 Stunden, mit Anhalten)': {
+        path: `/kunden/${id(2)}`,
+        press: 'Losfahren',
+        hoursAgo: 25,
+        shows: 'Anhalten',
+      },
+    })
+  })
+
+  it('fails where the button to leave running is on no page', async () => {
+    const site = siteOf({ '/': { buttons: ['Aufbrechen'] } })
+    const shows = 'Anhalten'
+
+    await expect(
+      walkThrough(site.reader, {
+        entries: ['/'],
+        leftRunning: [
+          { press: 'Aufbrechen', hoursAgo: 25, shows },
+          { press: 'Losfahren', hoursAgo: 25, shows },
+        ],
+      }),
+    ).rejects.toThrow('Auf keiner Seite steht "Losfahren",')
+  })
+
   it('keeps two patterns of the same words apart', async () => {
     const site = siteOf({
       '/': { buttons: ['Neu anlegen', 'Vorlage Neu'] },

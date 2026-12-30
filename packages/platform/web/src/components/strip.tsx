@@ -73,7 +73,14 @@ export function Strip({ tone, icon: Icon, children, detail, actions, urgent = fa
           {detail ? <> {detail}</> : null}
         </div>
       )}
-      {actions ? <div className="ml-auto flex shrink-0 items-center gap-2">{actions}</div> : null}
+      {actions ? (
+        // Sixteen pixels between two lines of them, twice what `stripAction`
+        // lets a tap reach past the drawn button: with less a tap at the edge
+        // of one would press the other.
+        <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-x-2 gap-y-4">
+          {actions}
+        </div>
+      ) : null}
     </div>
   )
 }

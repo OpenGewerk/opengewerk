@@ -103,4 +103,11 @@ await checkWidths({
     // Taking an inspection of the state over at a site (#1293).
     'Übernehmen',
   ],
+
+  /**
+   * The stopwatch runs in a bar across every screen on site. After a day on
+   * the way it asks whether it was forgotten and has a third button, which
+   * made every page wider than a phone (#1491).
+   */
+  leftRunning: [{ press: 'Fahrt hierher beginnen', hoursAgo: 25, shows: 'Verwerfen' }],
 })
