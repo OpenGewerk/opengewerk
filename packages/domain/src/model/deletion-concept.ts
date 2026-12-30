@@ -79,7 +79,10 @@ export function erasureWhen(kind: ErasureKind, settings: DeletionSettings): stri
     case 'site':
       return 'das Objekt eines gelöschten Kunden dreißig Jahre nach dem letzten unterschriebenen Protokoll oder abgeschlossenen Auftrag dort, je nachdem, was später kam'
     case 'bank_statement':
-      return 'ein Kontoauszug mit seiner Datei und seinen Umsätzen acht Jahre nach dem Ende des Jahres, in dem ihn die Bank erstellt hat; die Buchungen im Journal bleiben'
+      // As at a year of the staff: the engine does not know what the tax office may still assess.
+      return settings.automatic.includes('bank_statement')
+        ? 'ein Kontoauszug mit seiner Datei und seinen Umsätzen acht Jahre nach dem Ende des Jahres, in dem ihn die Bank erstellt hat; die Buchungen im Journal bleiben. Ob das Finanzamt eine Steuer noch festsetzen kann, für die er wichtig ist (§ 147 Abs. 3 Satz 5 AO), weiß der Lauf nicht; er löscht ihn trotzdem'
+        : 'ein Kontoauszug mit seiner Datei und seinen Umsätzen acht Jahre nach dem Ende des Jahres, in dem ihn die Bank erstellt hat; die Buchungen im Journal bleiben. Kann das Finanzamt eine Steuer noch festsetzen, für die er wichtig ist, bleibt er (§ 147 Abs. 3 Satz 5 AO); das prüft der Betrieb, bevor er das Löschen bestätigt'
   }
 }
 
