@@ -305,7 +305,7 @@ export async function lockVatSettings(tx: TenantTransaction, tenantId: TenantId)
 }
 
 /** What fell due in a period, and what of it is set off. */
-async function amountsIn(
+export async function amountsIn(
   tx: TenantTransaction,
   chart: Chart,
   period: VatReturnPeriod,
