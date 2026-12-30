@@ -223,6 +223,20 @@ const contributions: Readonly<Record<Chart, readonly (readonly [string, string])
   skr04: [['2180', '2199']],
 }
 
+/** Where money lies or passes through, cheques and what the owner pays privately among it. */
+const money: Readonly<Record<Chart, readonly (readonly [string, string])[]>> = {
+  skr03: [
+    ['1000', '1349'],
+    ['1360', '1369'],
+    ['1800', '1899'],
+  ],
+  skr04: [
+    ['1460', '1469'],
+    ['1550', '1895'],
+    ['2100', '2499'],
+  ],
+}
+
 interface SignedLine {
   readonly account: string
   readonly debitCents: number
@@ -233,18 +247,37 @@ interface SignedLine {
  * counts in both lines of the form, which name the tax set off beside the tax
  * paid and given back (lines 18 and 59). Moved from one of these accounts to
  * another, a debt still stands as a debt and a claim as a claim, so only what
- * is left of the booking counts, and that is nothing without money.
+ * is left of the booking counts, and that is nothing without money. Where one
+ * booking holds a payment and a refund, the money went both ways, and as much
+ * of both sides stays.
  */
-function settledVat(chart: Chart, lines: readonly SignedLine[]): readonly SignedLine[] {
+function settledVat(
+  chart: Chart,
+  lines: readonly SignedLine[],
+  others: readonly SignedLine[],
+): readonly SignedLine[] {
   const claims = lines.filter(({ account }) => rangeOf(chart, account).kind === 'asset')
   const debts = lines.filter((line) => !claims.includes(line))
   const sum = (group: readonly SignedLine[]) =>
     group.reduce((cents, { debitCents }) => cents + debitCents, 0)
   const setOff = sum(debts) > 0 && sum(claims) < 0
-
-  return (setOff ? [debts, claims] : [lines]).flatMap((group) =>
-    group.slice(0, 1).map(({ account }) => ({ account, debitCents: sum(group) })),
+  const sides = (group: readonly SignedLine[]) => [
+    sum(group.filter(({ debitCents }) => debitCents > 0)),
+    -sum(group.filter(({ debitCents }) => debitCents < 0)),
+  ]
+  const [came = 0, went = 0] = sides(
+    others.filter(({ account }) => isWithin(money[chart], account)),
   )
+
+  return (setOff ? [debts, claims] : [lines]).flatMap((group) => {
+    const [debit = 0, credit = 0] = sides(group)
+    const moved = Math.max(0, Math.min(debit, credit) - Math.min(came, went))
+
+    return group.slice(0, 1).flatMap(({ account }) => [
+      { account, debitCents: debit - moved },
+      { account, debitCents: moved - credit },
+    ])
+  })
 }
 
 /**
@@ -264,11 +297,13 @@ export function bookedMovements(
     debitCents: side === 'debit' ? amountCents : -amountCents,
   }))
   const isVat = (account: string) => placementOf(chart, account, day).euer === 'vat_paid'
+  const others = signed.filter(({ account }) => !isVat(account))
   const counted = [
-    ...signed.filter(({ account }) => !isVat(account)),
+    ...others,
     ...settledVat(
       chart,
       signed.filter(({ account }) => isVat(account)),
+      others,
     ),
   ]
 

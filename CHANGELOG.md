@@ -200,7 +200,7 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   Sonst gälte ein Antrag zu früh als bewilligt. Bisher fehlte das Gesetz, weil das
   amtliche Portal am 15.12.2026 nichts ausgeliefert hat. Wer mit Kundschaft oder Beschäftigten in Sachsen arbeitet, hat damit auch
   Prüfpflichten und Rauchwarnmelder aus dem amtlichen Text statt aus einer Abschrift; geändert hat sich an ihnen
-  nichts. Fachlich abgenommen ist das alles noch nicht (#1296).
+  nichts.
 - BWA je Monat (#343). Unter „BWA“ steht, was ein Monat gebracht und gekostet hat, vom Umsatz über den Rohertrag bis zum
   vorläufigen Ergebnis, daneben der Vormonat, derselbe Monat im Vorjahr und die Summen seit Januar, soweit es dafür
   Buchungen gibt. Banken und Steuerberatungen fragen im laufenden Jahr danach, und der Betrieb sieht, welcher Monat sich

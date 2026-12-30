@@ -390,6 +390,43 @@ describe('the statement', () => {
     ])
   })
 
+  it('keeps a payment and a refund of one booking apart, and leaves out what was only moved in it', () => {
+    const linesOf = (chart: 'skr03' | 'skr04', ...lines: readonly JournalLine[]) =>
+      incomeStatementOf(form, bookedMovements(chart, lines, day)).lines.map((each) => [
+        each.line,
+        each.cents,
+      ])
+
+    for (const [chart, vat, bank, moved] of [
+      ['skr03', '1780', '1200', '1789'],
+      ['skr04', '3820', '1800', '3840'],
+    ] as const) {
+      const paid = [line(vat, 'debit', 25_000), line(bank, 'credit', 25_000)]
+      const back = [line(bank, 'debit', 9_000), line(vat, 'credit', 9_000)]
+
+      expect(linesOf(chart, ...paid, ...back), chart).toEqual([
+        [18, 9_000],
+        [59, 25_000],
+      ])
+      // Moved to the account it is paid from, in the same booking.
+      expect(
+        linesOf(chart, line(moved, 'debit', 25_000), line(vat, 'credit', 25_000), ...paid),
+        chart,
+      ).toEqual([[59, 25_000]])
+      // Other amounts on both sides are no money.
+      expect(
+        linesOf(
+          chart,
+          line(moved, 'debit', 9_000),
+          line(vat, 'credit', 9_000),
+          line(chart === 'skr03' ? '0210' : '0440', 'debit', 9_000),
+          line(chart === 'skr03' ? '0210' : '0440', 'credit', 9_000),
+        ),
+        chart,
+      ).toEqual([])
+    }
+  })
+
   it('counts tax given back in its own line, whatever account it waited on', () => {
     for (const [chart, account, bank] of [
       ['skr03', '1545', '1200'],

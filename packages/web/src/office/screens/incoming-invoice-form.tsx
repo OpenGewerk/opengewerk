@@ -521,7 +521,7 @@ function InvoiceForm({
                     }}
                     {...(part.tax === 'import'
                       ? {
-                          hint: 'Zählt nur beim Kleinunternehmer. Sonst steht die Steuer auf dem Konto für Einfuhrumsatzsteuer.',
+                          hint: 'Nur für Kleinunternehmer, sonst ohne Wirkung.',
                         }
                       : {})}
                   />
@@ -679,7 +679,12 @@ function InvoiceForm({
           </div>
         </Panel>
         <Panel title="Pflichtangaben">
-          <p className="m-0 mb-2.5 text-[13px] leading-normal text-ink-muted">{lead}</p>
+          <p className="m-0 mb-2.5 text-[13px] leading-normal text-ink-muted">
+            {lead}
+            {parts.some((part) => part.tax === 'import')
+              ? ' Für die Einfuhrumsatzsteuer genügt der Bescheid des Zolls.'
+              : ''}
+          </p>
           <div className="grid gap-2 sm:grid-cols-2">
             {invoiceParticulars.map((each) => (
               <Tick

@@ -69,7 +69,13 @@ describe('the tax on imports in the database', () => {
   })
 
   it('is taken back where there is none, and stops where there is one', async () => {
-    await expect(run('rollback', ['import', 0, 100])).rejects.toMatchObject({ code: '23514' })
+    // Amounts the older condition takes, so that it is the tax that is refused.
+    await expect(run('rollback', ['import', 100, 0])).rejects.toMatchObject({
+      constraint: 'incoming_invoice_positions_tax_known',
+    })
+    await expect(run('rollback', ['standard', 0, 19])).rejects.toMatchObject({
+      constraint: 'incoming_invoice_positions_amounts',
+    })
     await expect(run('rollback', ['standard', 100, 19])).resolves.toBeUndefined()
     await expect(run(['import', 0, 100], 'rollback')).rejects.toThrow(
       /Rücknahme von 0212 bricht ab/,

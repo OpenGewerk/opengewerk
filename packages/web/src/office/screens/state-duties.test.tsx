@@ -301,7 +301,7 @@ describe('the inspections of the state at a site', () => {
     expect(await within(card).findByText('Elektrische Anlagen')).toBeTruthy()
     expect(within(card).getByText('14.03.2028')).toBeTruthy()
     // Checked a second time at its source, so nothing says otherwise.
-    expect(within(card).queryByText('Fachlich noch nicht abgenommen')).toBeNull()
+    expect(within(card).queryByText('Eine Frage ist noch offen')).toBeNull()
     expect(within(card).getAllByRole('button', { name: 'Übernehmen' })).toHaveLength(6)
 
     await userEvent

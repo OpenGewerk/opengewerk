@@ -114,6 +114,16 @@ describe('solarDutyFacts', () => {
     ])
   })
 
+  it('says of a renovated public roof in Berlin that it is only to be made fit', () => {
+    const roof = solarDutiesFor(solarDutiesOf('DE-BE', '2026-12-16'), 'roof_renovation').find(
+      ({ key }) => key === 'roof_public',
+    )
+
+    expect(roof && solarDutyFacts(roof)).toEqual([
+      'Das Dach ist dabei statisch und technisch für Solaranlagen vorzubereiten, mehr verlangt dieser Eintrag nicht.',
+    ])
+  })
+
   it('names area, share and proof of a duty in Rhineland-Palatinate', () => {
     const [commercial] = solarDutiesFor(solarDutiesOf('DE-RP', '2026-12-16'), 'new_building')
 

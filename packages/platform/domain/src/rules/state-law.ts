@@ -312,6 +312,8 @@ export interface StateLawSolar extends StateLawEntry<RuleScope> {
   readonly shareBasisPoints: number | null
   /** What the share is measured by, as the rest of "60 % …", where the entry says it. */
   readonly shareOf?: string
+  /** That the roof is only to be made fit for panels, and none have to go up with it. */
+  readonly roofOnly?: true
   /**
    * The parking spaces a parking duty holds above (more than this many); for
    * an extension the spaces it adds, otherwise the spaces of the car park.
@@ -731,6 +733,11 @@ export function stateLawOf(files: {
           typeof entry.shareOf === 'string' &&
           entry.shareOf.trim().length > 0),
       `Solarpflicht ${entry.key} (${entry.state}): Woran sich der Anteil misst, sagt nur ein Eintrag mit einem Anteil, und als Text.`,
+    )
+    check(
+      entry.roofOnly === undefined ||
+        ((entry.roofOnly as unknown) === true && entry.shareBasisPoints === null),
+      `Solarpflicht ${entry.key} (${entry.state}): Wo nur das Dach vorzubereiten ist, gibt es keinen Anteil.`,
     )
     wholeOrNull(
       entry.parkingSpacesOver,

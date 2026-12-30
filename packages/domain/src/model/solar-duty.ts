@@ -118,6 +118,12 @@ function percent(basisPoints: number): string {
 export function solarDutyFacts(duty: StateLawSolar): readonly string[] {
   const facts: string[] = []
 
+  if (duty.roofOnly === true) {
+    facts.push(
+      'Das Dach ist dabei statisch und technisch für Solaranlagen vorzubereiten, mehr verlangt dieser Eintrag nicht.',
+    )
+  }
+
   if (duty.area !== null) {
     const basis = duty.area.basis === 'roof' ? 'Dachfläche' : 'Nutzfläche'
     facts.push(

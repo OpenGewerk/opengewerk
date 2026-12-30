@@ -806,6 +806,9 @@ describe('a package of state law is refused when an entry is wrong', () => {
       ),
     ).toThrow(/Woran sich der Anteil misst/)
     expect(() =>
+      stateLawOf(withEntries('solar', [{ ...solar, shareBasisPoints: 6000, roofOnly: true }])),
+    ).toThrow(/nur das Dach vorzubereiten/)
+    expect(() =>
       stateLawOf(
         withEntries('smokeAlarms', [
           {

@@ -418,13 +418,18 @@ function InvoicePage({ invoice }: { readonly invoice: IncomingInvoiceView }) {
 }
 
 /** What follows from a particular that is missing, for the tax and for what to do. */
-function withoutParticulars({ state, taxWithheld }: IncomingInvoiceView): string {
+function withoutParticulars({ state, taxWithheld, positions }: IncomingInvoiceView): string {
+  // That one is deducted with the notice of the customs office (#1473).
+  const ofImports = positions.some(({ tax }) => tax === 'import')
+    ? ' Die Einfuhrumsatzsteuer zählt trotzdem.'
+    : ''
+
   if (taxWithheld && state === 'entered') {
-    return 'Ohne das erkennt das Finanzamt die Vorsteuer nicht an, deshalb bucht die Freigabe sie nicht. Besser vorher eine berichtigte Rechnung anfordern.'
+    return `Ohne das erkennt das Finanzamt die Vorsteuer nicht an, deshalb bucht die Freigabe sie nicht. Besser vorher eine berichtigte Rechnung anfordern.${ofImports}`
   }
 
   return taxWithheld && state === 'approved'
-    ? 'Ohne das erkennt das Finanzamt die Vorsteuer nicht an, deshalb ist sie nicht gebucht. Kommt die berichtigte Rechnung, diese stornieren und neu erfassen. Eine Stornorechnung des Lieferanten dazu nicht als Gutschrift erfassen.'
+    ? `Ohne das erkennt das Finanzamt die Vorsteuer nicht an, deshalb ist sie nicht gebucht. Kommt die berichtigte Rechnung, diese stornieren und neu erfassen. Eine Stornorechnung des Lieferanten dazu nicht als Gutschrift erfassen.${ofImports}`
     : 'Der Lieferant kann die Rechnung berichtigen.'
 }
 
@@ -443,7 +448,12 @@ function Positions({ invoice }: { readonly invoice: IncomingInvoiceView }) {
         key: String(index),
         title: `Konto ${position.account}`,
         sub: `${incomingTaxLabel(position.tax, rates)}${position.jobDesignation === null ? '' : `, ${position.jobDesignation}`}`,
-        right: <span className="numeric font-semibold">{euros(position.netCents)}</span>,
+        // The tax on imports has no net amount: it is all there is.
+        right: (
+          <span className="numeric font-semibold">
+            {euros(position.tax === 'import' ? position.taxCents : position.netCents)}
+          </span>
+        ),
       }))}
     >
       <thead>

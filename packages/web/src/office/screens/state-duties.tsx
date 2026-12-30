@@ -327,7 +327,7 @@ export function StateDutiesPanel({
       <div className="flex flex-wrap items-center gap-2 border-b border-line px-[14px] py-[11px]">
         <span className="text-[13px] text-ink-muted">{intro.join(' · ')}</span>
         <div className="grow" />
-        {unreviewed ? <Status tone="waiting">Fachlich noch nicht abgenommen</Status> : null}
+        {unreviewed ? <Status tone="waiting">Eine Frage ist noch offen</Status> : null}
       </div>
 
       {duties.isError ? (

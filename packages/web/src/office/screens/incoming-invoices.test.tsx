@@ -496,6 +496,7 @@ describe('entering an invoice', () => {
     await choose('import')
     expect([input(/^Netto/).value, input(/^Netto/).disabled]).toEqual(['0,00', true])
     expect([tax().value, tax().disabled]).toEqual(['', false])
+    expect(screen.getByText(/genügt der Bescheid des Zolls/)).toBeTruthy()
     await choose('standard')
     expect([input(/^Netto/).value, input(/^Netto/).disabled, tax().value]).toEqual(['', false, ''])
     await choose('import')
@@ -665,6 +666,33 @@ describe('an invoice of a supplier', () => {
     serverSays('GET', '/incoming-invoices/i-1', { ...view, ...is, openCents: 15_245 })
     shown(<IncomingInvoiceScreen />)
     expect((await screen.findByText(/Auf der Rechnung fehlt/)).textContent).toContain(says)
+  })
+
+  it('names the tax on imports on a phone, which has no net amount (#1473)', async () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: false,
+      media: query,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }))
+    const [first] = view.positions
+
+    serverSays('GET', '/incoming-invoices/i-1', {
+      ...view,
+      positions: [
+        { ...first, account: '3400', netCents: 4_000, taxCents: 760 },
+        { ...first, account: '3100', tax: 'import', netCents: 0, taxCents: 20_000 },
+      ],
+    })
+    shown(<IncomingInvoiceScreen />)
+
+    const amount = async (account: string) =>
+      said((await screen.findByText(`Konto ${account}`)).closest('li') ?? undefined)
+
+    expect(await amount('3400')).toContain('40,00 €')
+    expect(await amount('3100')).toMatch(/Einfuhrumsatzsteuer.*200,00 €/)
+    // What the carrier's own invoice lacks does not touch it.
+    expect(screen.getByText(/Die Einfuhrumsatzsteuer zählt trotzdem/)).toBeTruthy()
   })
 
   it('is turned down only with a reason', async () => {
