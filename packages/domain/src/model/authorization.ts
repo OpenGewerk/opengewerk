@@ -670,6 +670,11 @@ export const roles: Readonly<Record<RoleKey, Role>> = {
   },
 }
 
+/** The names of the roles that need a second factor, for every sentence that says so. */
+export const secondFactorRoleLabels: readonly string[] = Object.values(roles)
+  .filter((role) => role.secondFactor)
+  .map((role) => role.label)
+
 /**
  * The shipped roles as the rows a business starts with, in the order a screen
  * lists them.

@@ -3,6 +3,7 @@ import {
   businessNameProblem,
   labelCodeFromScan,
   syncEntities,
+  secondFactorRoleLabels,
 } from '@opengewerk/domain'
 import type { InterfaceApplication } from '@opengewerk/platform-web'
 import { leavePush } from '@opengewerk/platform-web/session'
@@ -13,6 +14,9 @@ import { SyncClient } from '../sync/client.js'
 import { siteTransport } from '../sync/transport.js'
 import { applicationName } from './name.js'
 import { records } from './records.js'
+
+/** Read from the roles, so that no sentence leaves out one that came later. */
+const secondFactorRoles = new Intl.ListFormat('de').format(secondFactorRoleLabels)
 
 /**
  * Over the sign in after the camera of a phone opened the address of a QR
@@ -76,12 +80,10 @@ export const application: InterfaceApplication = {
       resetSent:
         'Wenn es zu dieser Adresse einen Zugang gibt und ein Betrieb, in dem er arbeitet, E-Mails verschickt, ist ein Link zu einem neuen Passwort unterwegs.',
       resetHelp: 'Kommt keiner an, hilft der Inhaber des Betriebs weiter.',
-      secondFactor:
-        'Für die Rollen Inhaber, Buchhaltung und Steuerberater ist der zweite Faktor Pflicht, für alle anderen empfohlen.',
+      secondFactor: `Für die Rollen ${secondFactorRoles} ist der zweite Faktor Pflicht, für alle anderen empfohlen.`,
     },
     secondFactor: {
-      required:
-        'Für die Rollen Inhaber, Buchhaltung und Steuerberater ist ein zweiter Faktor Pflicht.',
+      required: `Für die Rollen ${secondFactorRoles} ist ein zweiter Faktor Pflicht.`,
       newCodes:
         'Unter "Konto" im Büro lassen sich neue erzeugen und der zweite Faktor auf einem neuen Telefon einrichten.',
     },
@@ -112,8 +114,7 @@ export const application: InterfaceApplication = {
     },
     account: {
       themeElsewhere: 'Auf dem Tablet im Keller lässt sich unabhängig davon dunkel wählen.',
-      secondFactorFor:
-        'Für die Rollen Inhaber, Buchhaltung und Steuerberater ist er Pflicht, für alle anderen empfohlen.',
+      secondFactorFor: `Für die Rollen ${secondFactorRoles} ist er Pflicht, für alle anderen empfohlen.`,
     },
     entry: {
       name: { office: 'Büro', site: 'Baustelle' },

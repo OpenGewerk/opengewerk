@@ -116,9 +116,10 @@ describe('numbers issued at the same moment', () => {
     const invoice = await createDraft('final_invoice')
     const quote = await createDraft('quote')
 
+    const at = new Date('2026-07-01T10:00:00Z')
     const numbers = await database.forTenant({ tenantId: tenant.id }, async (tx) => ({
-      invoice: await assignDocumentNumber(tx, tenant.id, invoice.kind, new Date()),
-      quote: await assignDocumentNumber(tx, tenant.id, quote.kind, new Date()),
+      invoice: await assignDocumentNumber(tx, tenant.id, invoice.kind, at),
+      quote: await assignDocumentNumber(tx, tenant.id, quote.kind, at),
     }))
 
     expect(numbers.invoice).toMatch(/^RE-\d{4}-\d{4}$/)

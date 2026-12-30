@@ -256,7 +256,7 @@ const readers: Readonly<
                              else 'Geändert durch eine Rechnungskorrektur' end as kind,
                  d.number as document, ${day(sql`d.document_date`)} as "documentDate",
                  case when a.kind = 'release' then -a.amount_cents else a.amount_cents end as amount,
-                 a.discount_cents as discount
+                 a.discount_cents as discount, ${day(sql`p.reversed_on`)} as "reversedOn"
             from payment_allocations a
             join payments p on p.tenant_id = a.tenant_id and p.id = a.payment_id
             join customers c on c.tenant_id = p.tenant_id and c.id = p.customer_id

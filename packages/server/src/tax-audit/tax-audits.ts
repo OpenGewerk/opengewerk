@@ -12,6 +12,7 @@ import {
   type AuditValue,
   auditValueWritten,
   type IsoDate,
+  taxAuditPageSize,
   taxAuditProblem,
   type TenantId,
 } from '@opengewerk/domain'
@@ -195,8 +196,6 @@ export async function auditFiles(
   }
 }
 
-export const auditPageSize = 100
-
 // One for all: `localeCompare` with options builds a new one at every call,
 // and a journal of some years has hundreds of thousands of lines to sort.
 const inWords = new Intl.Collator('de', { numeric: true })
@@ -248,7 +247,7 @@ export function auditPage(
     by === undefined ? found : [...found].sort((one, other) => inOrder(one[by.key], other[by.key]))
 
   return {
-    rows: sorted.slice(asked.page * auditPageSize, (asked.page + 1) * auditPageSize),
+    rows: sorted.slice(asked.page * taxAuditPageSize, (asked.page + 1) * taxAuditPageSize),
     total: found.length,
   }
 }

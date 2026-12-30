@@ -32,9 +32,6 @@ export interface AuditQuestion {
 export const taxAuditsKey = ['tax-audits'] as const
 export const auditDataKey = ['tax-audit-data'] as const
 
-/** How many rows a page of a table has, as the server counts them. */
-export const auditPageSize = 100
-
 export function taxAudits(): Promise<readonly TaxAudit[]> {
   return request('/tax-audits')
 }

@@ -186,7 +186,7 @@ export const auditTables: readonly AuditTable[] = [
     key: 'allocations',
     title: 'Zuordnung der Zahlungen',
     about:
-      'Wohin eine Zahlung ging: auf eine Rechnung, zurück an den Kunden oder als Guthaben weiter. Was eine Rechnungskorrektur von einer Rechnung wieder löst, trägt ein Minus. Kunde und Tage stehen dabei, weil Zahlung oder Rechnung von vor dem Zeitraum sein können.',
+      'Wohin eine Zahlung ging: auf eine Rechnung, zurück an den Kunden oder als Guthaben weiter. Was eine Rechnungskorrektur von einer Rechnung wieder löst, trägt ein Minus. Ist die Zahlung storniert, gilt ihre Zuordnung nicht mehr. Kunde und Tage stehen dabei, weil Zahlung oder Rechnung von vor dem Zeitraum sein können.',
     primaryKey: ['id'],
     columns: [
       text('id', 'Zuordnung Nr.'),
@@ -199,6 +199,7 @@ export const auditTables: readonly AuditTable[] = [
       date('documentDate', 'Rechnungsdatum'),
       amount('amount', 'Betrag'),
       amount('discount', 'Skonto'),
+      date('reversedOn', 'Zahlung storniert am'),
     ],
     references: [],
   },
@@ -360,6 +361,12 @@ export const auditFileOf = (key: AuditTableKey) => `${key}.csv`
 /** The document type of the standard `index.xml` is written after, handed over beside it. */
 export const auditDtdFile = 'gdpdu-01-09-2004.dtd'
 
+/** How many rows of a table the auditor sees at once. */
+export const taxAuditPageSize = 100
+
+/** How long a text to search for may be. */
+export const taxAuditFindLength = 200
+
 const grouped = new Intl.NumberFormat('de-DE', {
   minimumFractionDigits: 2,
   maximumFractionDigits: 2,
@@ -391,8 +398,10 @@ export function auditCsv(table: AuditTable, rows: readonly AuditRow[]): string {
     .join('')
 }
 
+/** XML 1.0 has no way to write a control character, not even escaped: a blank stands for it. */
 function escaped(value: string): string {
   return value
+    .replace(/[\p{Cc}\uFFFE\uFFFF]+/gu, ' ')
     .replaceAll('&', '&amp;')
     .replaceAll('<', '&lt;')
     .replaceAll('>', '&gt;')

@@ -82,6 +82,18 @@ describe('the description of the files', () => {
     madeOn: today,
   })
 
+  it('has no control character, which would keep it from being read', () => {
+    const named = auditIndex({
+      business: 'Elektro\u000b Nord\nGmbH',
+      place: 'Edingen\u0000',
+      period: { from: '2025-01-01' as IsoDate, until: '2025-12-31' as IsoDate },
+      madeOn: today,
+    })
+
+    expect(named).toContain('<Name>Elektro  Nord GmbH</Name>')
+    expect(named).toContain('<Location>Edingen </Location>')
+  })
+
   it('names every table once, with its days and what its columns are', () => {
     expect([...index.matchAll(/<URL>([^<]*)<\/URL>/g)].map((match) => match[1])).toEqual(
       auditTableKeys.map((key) => `${key}.csv`),
@@ -110,7 +122,27 @@ describe('the description of the files', () => {
   })
 
   it('refers only to tables and columns there are', () => {
+    const names = [...index.matchAll(/<\/URL>\s*<Name>([^<]*)<\/Name>/g)].map((match) => match[1])
+
+    expect(names).toHaveLength(auditTables.length)
+
     for (const table of auditTables) {
+      // By the names that stand in the description, not by the keys of the code.
+      const told = index.slice(index.indexOf(`<URL>${table.key}.csv</URL>`)).split('</Table>')[0]
+      const references = [
+        ...(told ?? '').matchAll(
+          /<ForeignKey><Name>([^<]*)<\/Name>\s*<References>([^<]*)<\/References><\/ForeignKey>/g,
+        ),
+      ].map((match) => [match[1], match[2], names.includes(match[2])])
+
+      expect([table.key, references]).toEqual([
+        table.key,
+        table.references.map(({ column, table: to }) => [
+          table.columns.find((each) => each.key === column)?.label,
+          auditTable(to)?.title,
+          true,
+        ]),
+      ])
       const keys = table.columns.map((column) => column.key)
 
       expect(new Set(keys).size).toBe(keys.length)
