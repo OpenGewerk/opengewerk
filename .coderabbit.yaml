@@ -3,6 +3,12 @@
 # the CLI run before a push. Everything else comes from the defaults of the
 # organization (inheritance), which both read as well.
 inheritance: true
+reviews:
+  auto_review:
+    # Version bumps of Dependabot: the checks of the repository and the security
+    # review before the merge look at them. "@coderabbitai review" still asks for one.
+    ignore_usernames:
+      - dependabot[bot]
 knowledge_base:
   linked_repositories:
     - repository: OpenGewerk/opengewerk-api-spec
