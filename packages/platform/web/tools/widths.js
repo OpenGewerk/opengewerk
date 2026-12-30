@@ -1124,7 +1124,11 @@ export function stateNote(state) {
  * it. Each finding names the width and what it is about (`what`), which is
  * how a second measurement is held against the first (`measuredTwice`).
  */
-async function checkKind(lane, { kind, path, press }, { address, report, steps, accessibility }) {
+async function checkKind(
+  lane,
+  { kind, path, press, shows = null },
+  { address, report, steps, accessibility },
+) {
   const { page, theme } = lane
   const failures = []
   const found = (width, what, line, culprits = []) => {
@@ -1154,6 +1158,21 @@ async function checkKind(lane, { kind, path, press }, { address, report, steps, 
       await resize(page, widths[0])
       await photographed(widths[0])
       found(widths[0], 'empty', `bei ${String(widths[0])} px ${notDrawn}${await emptied()}`)
+
+      return failures
+    }
+
+    // On the very page that is measured, and not on one opened before it: a
+    // start that failed, or something that comes late, would leave a page
+    // without it, which is narrow enough (opengewerk#1491).
+    if (shows !== null && !(await appears(page, shows))) {
+      await resize(page, widths[0])
+      await photographed(widths[0])
+      found(
+        widths[0],
+        'unreachable',
+        `bei ${String(widths[0])} px ist "${openerLabel(shows)}" nicht zu sehen${noted()}`,
+      )
 
       return failures
     }
@@ -1233,48 +1252,24 @@ async function checkKind(lane, { kind, path, press }, { address, report, steps, 
  * A page as it stands on a device somebody left running: the button is pressed
  * with the clock set back, and the page opened anew at the time it is. On a
  * lane of its own, for what the device keeps would stand on every page the
- * lane measures after it. Whatever is there only while it runs has to be seen
- * first: a start that failed would leave a page without it, which is narrow
- * enough (opengewerk#1491).
+ * lane measures after it (opengewerk#1491).
  */
 async function checkLeftRunning(lane, { kind, path, press, hoursAgo, shows }, asked) {
-  const { page, theme } = lane
+  const { page } = lane
 
-  const missing = async (name) => {
-    await openInTheme(lane, asked.address, path)
-    await resize(page, widths[0])
+  // Where the button is not there after all, nothing runs, and the check of
+  // the kind says that what it shows is missing.
+  await openInTheme(lane, asked.address, path)
 
-    if (await appears(page, name)) {
-      return null
-    }
-
-    await photograph(page, fileFor(asked.report, kind, widths[0], theme), widths[0])
-
-    return [
-      {
-        kind,
-        theme,
-        width: widths[0],
-        what: 'unreachable',
-        line: `bei ${String(widths[0])} px ist "${openerLabel(name)}" nicht zu sehen${troubleNote(lane.troubles, { errors: lane.errors })}`,
-        culprits: [],
-      },
-    ]
+  if (await appears(page, press)) {
+    // The clock the page reads and no timer of it, which go on as they were.
+    await page.clock.setFixedTime(Date.now() - hoursAgo * 3_600_000)
+    await opener(page, press).click()
+    await settle(page, 400)
+    await page.clock.setFixedTime(Date.now())
   }
 
-  const notStarted = await missing(press)
-
-  if (notStarted !== null) {
-    return notStarted
-  }
-
-  // The clock the page reads and no timer of it, which go on as they were.
-  await page.clock.setFixedTime(Date.now() - hoursAgo * 3_600_000)
-  await opener(page, press).click()
-  await settle(page, 400)
-  await page.clock.setFixedTime(Date.now())
-
-  return (await missing(shows)) ?? checkKind(lane, { kind, path, press: null }, asked)
+  return checkKind(lane, { kind, path, press: null, shows }, asked)
 }
 
 /**
