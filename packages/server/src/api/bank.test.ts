@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import type { INestApplication } from '@nestjs/common'
 import { Test } from '@nestjs/testing'
 import {
+  addDays,
   type BankProposal,
   missingPermission,
   mostPaidAtOnce,
@@ -396,6 +397,15 @@ describe('a statement', () => {
       )
       expect(await read([{ ...old, on: '2017-12-27' }])).toBe(today)
       expect(await read([{ ...old, on: '2017-12-26' }], '2999-01-01T06:00:00')).toBe(today)
+      // Booked a month ahead at most: further off is a mistake of the file, and in the last years
+      // of the calendar no deadline could be worked out from it.
+      expect(await read([old, { ...old, on: addDays(today, 31) }], '2017-12-30T06:00:00')).toBe(
+        addDays(today, 31),
+      )
+
+      for (const on of [addDays(today, 32), '9999-12-31']) {
+        expect(await read([old, { ...old, on }], '2017-12-30T06:00:00'), on).toBe(today)
+      }
     } finally {
       await admin.query(
         `begin; set local session_replication_role = replica;

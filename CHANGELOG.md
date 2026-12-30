@@ -15,7 +15,7 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   es nicht. Mit dem Auszug gehen seine Datei und seine Umsätze, im Änderungsprotokoll wird er geschwärzt, und die
   Buchungen im Journal bleiben. Löschkonzept und Verzeichnis der Verarbeitungstätigkeiten nennen Kontoauszüge jetzt. Bei
   einem Auszug, der schon vor dem Update eingelesen war, zählt der Tag des Einlesens. Im Änderungsprotokoll steht ein
-  neuer Auszug als ein Eintrag und nicht mehr mit jedem Wert seiner Umsätze: Die zeigt seine Datei, und Löschen hielt
+  neuer Auszug als ein Eintrag und nicht mehr mit jedem Wert seiner Umsätze: Die stehen unter „Bank“, und Löschen hielt
   sonst bei tausenden Umsätzen minutenlang alle anderen auf. Migration 0213.
 
 ### Behoben
@@ -29,6 +29,9 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   eine falsch erfasste Zeile ließ sich nicht mehr korrigieren. Eine Rückzahlung, die so stehen blieb, zählt außerdem als
   letzter Kontakt, ab dem die Löschfrist des Kunden läuft. Die Migration 0214 bringt die neue Art von Buchung; ihre
   Rücknahme hält an, solange es eine gibt.
+- Kästchen sind überall kupfern, auch bei Abwesenheiten, Feiertagen, Wartungsverträgen und auf der Plantafel (#1482).
+  Warum: Jedes Kästchen brauchte dafür eine eigene Klasse, und an elf Bildschirmen fehlte sie; dort zeigte der Browser
+  sein Blau. Jetzt gilt die Farbe im gemeinsamen Stylesheet für alle.
 
 ## [0.12.0] - 2026-12-30
 
