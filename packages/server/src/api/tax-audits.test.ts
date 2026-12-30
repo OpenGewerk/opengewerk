@@ -464,6 +464,26 @@ describe('what lessens something', () => {
     expect(await amounts('allocations')).toEqual([-23_800])
   })
 
+  it('says of money what it was for, though the invoice or the payment is of earlier days', async () => {
+    const paid = await audit('2023-03-10', '2023-03-10')
+    const allocated = await audit('2023-04-05', '2023-04-05')
+
+    expect((await table(paid, 'incoming_invoices')).rows).toEqual([])
+    expect((await table(paid, 'incoming_payments')).rows).toMatchObject([
+      { invoice: credit, number: 'GS-7', issuedOn: '2023-03-01' },
+    ])
+    expect((await table(allocated, 'payments')).rows).toEqual([])
+    expect((await table(allocated, 'allocations')).rows).toMatchObject([
+      {
+        payment,
+        receivedOn: '2023-04-01',
+        customerName: 'Familie "Berg"; Süd',
+        document: invoice,
+        documentDate: today,
+      },
+    ])
+  })
+
   it('is what a final invoice adds to its progress invoices, paid or not', async () => {
     const id = await audit('2022-01-01', '2022-12-31')
 

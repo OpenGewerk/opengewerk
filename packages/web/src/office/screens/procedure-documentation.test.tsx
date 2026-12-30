@@ -128,8 +128,29 @@ describe('the documentation of the procedures', () => {
       await screen.findByText('Seit der letzten Fassung hat sich nichts geändert.'),
     ).toBeTruthy()
     found = 3
+    kept = {
+      ...kept,
+      versions: [
+        {
+          id: 'v-3',
+          number: 3,
+          changed: ['Steuern'],
+          program: '0.12.0',
+          createdAt: '2026-12-21T10:00:00Z',
+        },
+        ...kept.versions,
+      ],
+    }
     await userEvent.click(screen.getByRole('button', { name: 'Jetzt abgleichen' }))
     expect(await screen.findByText('Fassung 3 ist da.')).toBeTruthy()
+    expect(sent().map(([method, path]) => [method, path])).toEqual([
+      ['POST', '/procedure-documentation/versions'],
+      ['POST', '/procedure-documentation/versions'],
+    ])
+    // The new one stands in the list without loading the page anew.
+    expect(
+      await screen.findByRole('button', { name: 'Fassung 3 als PDF herunterladen' }),
+    ).toBeTruthy()
   })
 
   it('keeps the texts that were typed, and names the ones that are missing', async () => {

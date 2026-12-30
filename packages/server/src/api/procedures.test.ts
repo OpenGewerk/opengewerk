@@ -391,34 +391,25 @@ describe('the rollback of 0216', () => {
     }
   }
 
-  it('takes the first version, which the next start writes again', async () => {
-    await compare()
+  it('takes the tables while nothing stands in them', async () => {
     expect(await gone()).toBe(true)
   })
 
   it.each([
     [
-      'a second one',
+      'a version, also the first of today',
       async () => {
-        await compare()
-        await term(30)
         await compare()
       },
     ],
     [
-      'one of an earlier day',
-      async () => {
-        await compare()
-        await admin.query(
-          `begin; set local session_replication_role = replica;
-           update procedure_versions set created_at = now() - interval '2 days'; commit;`,
-        )
-      },
-    ],
-    [
-      'something the business wrote',
+      'something the business wrote, though no version has it',
       async () => {
         await write({ paper: 'Ordner' }).expect(204)
+        await admin.query(
+          `begin; set local session_replication_role = replica;
+           delete from procedure_versions; commit;`,
+        )
       },
     ],
   ])('stops where there is %s', async (_what, prepare) => {

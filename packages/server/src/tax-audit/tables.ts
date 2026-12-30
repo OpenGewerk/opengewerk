@@ -33,7 +33,8 @@ import { openPayables } from '../purchase/incoming-invoices.js'
  * A booking counts by the day it is booked on, a payment by the day the
  * money moved. A document is in it by its own date and by its booking: work of
  * December invoiced in January is booked in December, and the booking names
- * an invoice that has to be there as well.
+ * an invoice that has to be there as well. Money can be for an invoice of an
+ * earlier year, which is in no table here: its row says number and day itself.
  */
 
 const day = (column: SQL) => sql`to_char(${column}, 'YYYY-MM-DD')`
@@ -243,15 +244,17 @@ const readers: Readonly<
   allocations: (tx, { from, until }) =>
     read(
       tx,
-      sql`select a.id, a.payment_id as payment, ${day(sql`a.allocated_on`)} as "allocatedOn",
+      sql`select a.id, a.payment_id as payment, ${day(sql`p.received_on`)} as "receivedOn",
+                 c.name as "customerName", ${day(sql`a.allocated_on`)} as "allocatedOn",
                  case a.kind when 'invoice' then 'Auf eine Rechnung' when 'refund' then 'Zurückgezahlt'
                              when 'claim' then 'Auf eine Forderung'
                              else 'Geändert durch eine Rechnungskorrektur' end as kind,
-                 d.number as document,
+                 d.number as document, ${day(sql`d.document_date`)} as "documentDate",
                  case when a.kind = 'release' then -a.amount_cents else a.amount_cents end as amount,
                  a.discount_cents as discount
             from payment_allocations a
             join payments p on p.tenant_id = a.tenant_id and p.id = a.payment_id
+            join customers c on c.tenant_id = p.tenant_id and c.id = p.customer_id
             left join documents d on d.tenant_id = a.tenant_id and d.id = a.document_id
            where p.received_on between ${from} and ${until} or a.allocated_on between ${from} and ${until}
            order by a.allocated_on, a.created_at, a.id`,
@@ -261,6 +264,7 @@ const readers: Readonly<
     const rows = await read(
       tx,
       sql`select p.id, ${day(sql`p.paid_on`)} as "paidOn", p.invoice_id as invoice,
+                 i.number, ${day(sql`i.issued_on`)} as "issuedOn",
                  s.name as "supplierName",
                  case when i.credit_note then -p.amount_cents else p.amount_cents end as amount,
                  case when i.credit_note then -p.discount_cents else p.discount_cents end as discount,
