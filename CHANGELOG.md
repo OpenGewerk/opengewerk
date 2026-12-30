@@ -41,8 +41,9 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   und Artikel als Liste und musste bisher jeden Eintrag abtippen. Bekannte Spalten erkennt OpenGewerk selbst, und eine
   Vorschau zeigt vorher, was neu ist, was es wohl schon gibt und welche Zeile warum nicht geht. Übernommen wird alles
   oder nichts. Dieselben Listen gibt es zum Mitnehmen, und sie lassen sich wieder einlesen. Auch beim Anlegen eines
-  Kunden steht jetzt ein Hinweis, wenn es ihn wohl schon gibt. Einschränkung: Zwei vorhandene Kunden lassen sich nicht
-  zusammenführen.
+  Kunden steht jetzt ein Hinweis, wenn es ihn wohl schon gibt. Die Vorlagen für den Proxy (`docker/proxy/apache.conf`,
+  `docker/proxy/nginx.conf`) lassen Tabellen über 2 MB durch; wer sie übernommen hat, zieht die geänderte Zeile nach.
+  Einschränkung: Zwei vorhandene Kunden lassen sich nicht zusammenführen.
 
 ### Behoben
 

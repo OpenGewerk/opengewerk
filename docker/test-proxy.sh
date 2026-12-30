@@ -66,14 +66,14 @@ check 'keine Vorlage setzt einen Header in der Antwort'
 # every such route is among them, route-coverage.test.ts of the server holds.
 if [ $# -eq 0 ]; then
   import_path='suppliers/[^/]+/imports/files/[0-9a-f]{64}$'
-  grep -A2 -F 'location ~ "^/(bank/statements|received-invoices|incoming-invoices/[^/]+/file)$" {' \
+  grep -A2 -F 'location ~ "^/(bank/statements|received-invoices|incoming-invoices/[^/]+/file|data-import(/file|/plan)?)$" {' \
     "$templates/nginx.conf" | grep -qF 'client_max_body_size 50m;' ||
-    fail 'nginx.conf lässt Kontoauszüge, E-Rechnungen und Belege nicht in ihrem Block bis 50 MB durch'
+    fail 'nginx.conf lässt Kontoauszüge, E-Rechnungen, Belege und Stammdaten nicht in ihrem Block bis 50 MB durch'
   grep -A2 -F "location ~ \"^/$import_path\" {" "$templates/nginx.conf" |
     grep -qF 'client_max_body_size 200m;' ||
     fail 'nginx.conf lässt die Dateien eines Imports nicht in ihrem Block bis 200 MB durch'
   for condition in \
-    "%{HTTP:Content-Length} -gt 2097152 && ! %{REQUEST_URI} =~ m#^/(files/|sync\$|bank/statements\$|received-invoices\$|incoming-invoices/[^/]+/file\$|$import_path)#" \
+    "%{HTTP:Content-Length} -gt 2097152 && ! %{REQUEST_URI} =~ m#^/(files/|sync\$|bank/statements\$|received-invoices\$|incoming-invoices/[^/]+/file\$|data-import(/file|/plan)?\$|$import_path)#" \
     "%{HTTP:Content-Length} -gt 52428800 && ! %{REQUEST_URI} =~ m#^/$import_path#" \
     '%{HTTP:Content-Length} -gt 209715200'; do
     grep -qF "RewriteCond expr \"$condition\"" "$templates/apache.conf" ||
