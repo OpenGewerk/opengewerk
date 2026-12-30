@@ -225,7 +225,7 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   haben, trägt der erste Start nach dem Update nach, und bis dahin sagt es ein Hinweis. Material auf Lager und Anzahlungen
   an Lieferanten zählen mit ihrer Zahlung, und eine Zahlung ohne passende Zeile steht unter „Ohne Zeile“, statt zu
   fehlen; Gewinnabführung und Verlustübernahme erscheinen auch in der BWA (#1472). Einfuhrumsatzsteuer lässt sich noch
-  nicht buchen (#1473).
+  nicht buchen (#1473). Die Zuordnung der Konten ist damit gegen Kontenrahmen und Anleitung geprüft (#1146).
 - Umsatzsteuer-Voranmeldung aus dem Journal (#342). Bisher rechnete der Betrieb sie außerhalb von OpenGewerk, obwohl
   jede Steuer schon gebucht war. Unter „Umsatzsteuer“ stehen jetzt die Voranmeldungen eines Jahres mit dem Tag, bis zu
   dem sie abzugeben sind, und jede zeigt ihre Beträge so, wie der Vordruck des Finanzamts sie ordnet: Zeile, Kennzahl,
