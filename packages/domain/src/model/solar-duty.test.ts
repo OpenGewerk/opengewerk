@@ -129,7 +129,7 @@ describe('solarDutyFacts', () => {
       return duty?.dutySince
     }
 
-    expect(since('DE-BW', 'roof_renovation', '2026-12-16')).toBe('2023-01-01')
+    expect(since('DE-NW', 'new_parking', '2026-12-16')).toBe('2024-01-01')
     expect(since('DE-NW', 'new_non_residential', '2026-12-16')).toBe('2024-01-02')
     expect(since('DE-BW', 'federal_existing_public', '2031-01-01')).toBeUndefined()
   })
@@ -141,6 +141,14 @@ describe('solarDutyFacts', () => {
 
     expect(roof && solarDutyFacts(roof)).toEqual([
       'Das Dach ist dabei statisch und technisch für Solaranlagen vorzubereiten, mehr verlangt dieser Eintrag nicht.',
+    ])
+  })
+
+  it('says of the federal duty for car parks that only roofed ones are meant', () => {
+    const federal = solarDutiesFor(solarDutiesOf('DE-TH', '2030-01-01'), 'new_parking')
+
+    expect(federal.map(solarDutyFacts)).toEqual([
+      ['Nur überdachte Parkplätze, die an ein Gebäude angrenzen.', 'Bei mehr als 2 Stellplätzen.'],
     ])
   })
 

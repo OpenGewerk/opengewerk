@@ -805,6 +805,9 @@ describe('a package of state law is refused when an entry is wrong', () => {
     expect(() =>
       stateLawOf(withEntries('solar', [{ ...solar, shareBasisPoints: 6000, roofOnly: true }])),
     ).toThrow(/nur das Dach vorzubereiten/)
+    expect(() => stateLawOf(withEntries('solar', [{ ...solar, coveredOnly: true }]))).toThrow(
+      /Überdacht ist nur ein Parkplatz/,
+    )
     for (const dutySince of [solar.validFrom, 'gestern']) {
       expect(() => stateLawOf(withEntries('solar', [{ ...solar, dutySince }]))).toThrow(
         /beginnt nicht vor dieser Fassung/,

@@ -324,6 +324,8 @@ export interface StateLawSolar extends StateLawEntry<RuleScope> {
    * an extension the spaces it adds, otherwise the spaces of the car park.
    */
   readonly parkingSpacesOver: number | null
+  /** That only a roofed car park counts which adjoins a building. */
+  readonly coveredOnly?: true
   /** The roof or usable area from which a building duty holds, where the law names one. */
   readonly area: SolarArea | null
   /** Months after completion by which the panels are to be proven, where the law asks for it. */
@@ -778,6 +780,11 @@ export function stateLawOf(files: {
         entry.trigger === 'parking_extension') ===
         (entry.parkingSpacesOver !== null),
       `Solarpflicht ${entry.key} (${entry.state}): Nur eine Pflicht für Stellplätze nennt eine Zahl von Stellplätzen, und jede nennt eine.`,
+    )
+    check(
+      entry.coveredOnly === undefined ||
+        ((entry.coveredOnly as unknown) === true && entry.parkingSpacesOver !== null),
+      `Solarpflicht ${entry.key} (${entry.state}): Überdacht ist nur ein Parkplatz.`,
     )
   }
 

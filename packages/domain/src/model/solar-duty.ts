@@ -134,6 +134,10 @@ export function solarDutyFacts(duty: StateLawSolar): readonly string[] {
     )
   }
 
+  if (duty.coveredOnly === true) {
+    facts.push('Nur überdachte Parkplätze, die an ein Gebäude angrenzen.')
+  }
+
   if (duty.parkingSpacesOver !== null) {
     facts.push(
       duty.trigger === 'parking_extension'
