@@ -299,7 +299,40 @@ describe('the ranges of a chart', () => {
       ['4969', '6859', 'waste'],
       ['4730', '6740', 'packaging_transport'],
       ['4366', '6405', 'premises_other'],
-      ['4215', '6312', 'second_household'],
+      ['4212', '6312', 'second_household'],
+      ['4215', '6315', 'rent'],
+      // Stock and what was paid ahead on it count with their payment, as do the changes of the stock.
+      ['3970', '1000', 'goods'],
+      ['3980', '1140', 'goods'],
+      ['1518', '1186', 'goods'],
+      ['3960', '5885', 'goods'],
+      ['3990', '5860', 'goods'],
+      ['4892', '6278', 'goods'],
+      ['4760', '6770', 'external_services'],
+      ['4780', '6780', 'external_services'],
+      ['4790', '6790', 'other_expenses'],
+      ['8604', '4838', 'tax_free_revenue'],
+      // Tax to and from the tax office, on whatever account it waited.
+      ['1545', '1420', 'vat_paid'],
+      ['1546', '1422', 'vat_paid'],
+      ['1539', '1425', 'vat_paid'],
+      ['1797', '3860', 'vat_paid'],
+      // The reserves of the tax law have lines of their own.
+      ['2342', '6922', 'reserves_added'],
+      ['2727', '4927', 'reserves_released'],
+      ['2729', '4929', 'reserves_released'],
+      // No money moves with a write-up, a provision let go or a doubtful claim.
+      ['2710', '4910', null],
+      ['2730', '4920', null],
+      ['2735', '4930', null],
+      ['2450', '6920', null],
+      ['2451', '6923', null],
+      // The share of a partnership stands after the sum, in line 92.
+      ['2618', '7008', null],
+      // No invoice holds the tax of an acquisition or of section 13b (guide, line 58).
+      ['1574', '1404', null],
+      ['1577', '1407', null],
+      ['1584', '1432', null],
       ['4660', '6650', 'personnel'],
       ['4654', '6644', 'entertainment_nondeductible'],
       ['4635', '6620', 'gifts_nondeductible'],
@@ -553,16 +586,31 @@ describe('the ranges of a chart', () => {
     expect(checked).toBeGreaterThan(100)
   })
 
-  it('count import VAT and the input tax on a new vehicle as input tax in the profit statement', () => {
+  it('hold a profit or loss passed on under a contract among the results, not the equity', () => {
     const day = '2026-11-28' as IsoDate
 
-    for (const [skr03, skr04] of [
-      ['1588', '1433'],
-      ['1584', '1432'],
+    for (const [chart, number, kind, bwa] of [
+      ['skr03', '2490', 'expense', 'neutral_expense'],
+      ['skr03', '2494', 'expense', 'neutral_expense'],
+      ['skr03', '2792', 'revenue', 'neutral_income'],
+      ['skr04', '7390', 'expense', 'neutral_expense'],
+      ['skr04', '7192', 'revenue', 'neutral_income'],
+      // The reserves and the profit carried forward beside them are none.
+      ['skr03', '2496', 'equity', null],
+      ['skr03', '2860', 'equity', null],
+      ['skr04', '7700', 'equity', null],
     ] as const) {
-      expect(placementOf('skr03', skr03, day).euer, skr03).toBe('input_tax')
-      expect(placementOf('skr04', skr04, day).euer, skr04).toBe('input_tax')
+      const placement = placementOf(chart, number, day)
+
+      expect([placement.kind, placement.bwa], `${chart} ${number}`).toEqual([kind, bwa])
     }
+  })
+
+  it('count import VAT as input tax in the profit statement', () => {
+    const day = '2026-11-28' as IsoDate
+
+    expect(placementOf('skr03', '1588', day).euer).toBe('input_tax')
+    expect(placementOf('skr04', '1433', day).euer).toBe('input_tax')
 
     // Beside them, what only passes through and what is deductible later keep no position.
     expect(placementOf('skr03', '1590', day).euer).toBeNull()

@@ -130,7 +130,11 @@ const form: IncomingInvoiceForm = {
     { number: '3425', name: 'Innergemeinschaftlicher Erwerb 19 %', taxes: ['eu_standard'] },
     { number: '3300', name: 'Wareneingang 7 %', taxes: ['reduced'] },
     { number: '3400', name: 'Wareneingang 19 %', taxes: ['standard'] },
-    { number: '4940', name: 'Zeitschriften, Bücher', taxes: ['standard', 'reduced', 'none'] },
+    {
+      number: '4940',
+      name: 'Zeitschriften, Bücher',
+      taxes: ['standard', 'reduced', 'import', 'none'],
+    },
   ],
   proposed: {
     standard: '3400',
@@ -140,6 +144,7 @@ const form: IncomingInvoiceForm = {
     eu_reduced: '3420',
     eu_zero: '3100',
     eu_service: '3123',
+    import: '4940',
     none: '4940',
   },
   suggestion: null,
@@ -473,6 +478,40 @@ describe('entering an invoice', () => {
     expect(address.went).toEqual([])
   })
 
+  it('takes the tax on imports alone, and a net amount again with another tax (#1473)', async () => {
+    serverSays('POST', '/incoming-invoices', { id: 'i-9' }, 201)
+    shown(<NewIncomingInvoiceScreen />)
+
+    const person = userEvent.setup()
+    const save = await screen.findByRole('button', { name: 'Erfassen' })
+    const input = (label: RegExp) =>
+      screen.getByLabelText<HTMLInputElement>(label, { selector: 'input:not([type=checkbox])' })
+    const tax = () => screen.getByLabelText<HTMLInputElement>('Steuer')
+    const choose = (value: string) =>
+      person.selectOptions(screen.getByLabelText('Umsatzsteuer'), value)
+
+    await person.selectOptions(screen.getByLabelText(/^Lieferant/), 's-2')
+    await person.type(input(/^Rechnungsnummer/), 'Z-1')
+    await person.type(input(/^Netto/), '100,00')
+    await choose('import')
+    expect([input(/^Netto/).value, input(/^Netto/).disabled]).toEqual(['0,00', true])
+    expect([tax().value, tax().disabled]).toEqual(['', false])
+    expect(screen.getByText(/genügt der Bescheid des Zolls/)).toBeTruthy()
+    await choose('standard')
+    expect([input(/^Netto/).value, input(/^Netto/).disabled, tax().value]).toEqual(['', false, ''])
+    await choose('import')
+    await person.type(tax(), '123,45')
+    // Another day proposes no other tax for it.
+    await person.type(input(/^Rechnungsdatum/), '2026-09-22')
+    expect(tax().value).toBe('123,45')
+    await person.click(save)
+    await waitFor(() =>
+      expect(sent('POST', '/incoming-invoices')).toMatchObject([
+        { positions: [{ account: '4940', tax: 'import', netCents: 0, taxCents: 12_345 }] },
+      ]),
+    )
+  })
+
   it.each([
     ['2020-12-31', '2021-01-05'],
     [null, '2020-12-31'],
@@ -627,6 +666,33 @@ describe('an invoice of a supplier', () => {
     serverSays('GET', '/incoming-invoices/i-1', { ...view, ...is, openCents: 15_245 })
     shown(<IncomingInvoiceScreen />)
     expect((await screen.findByText(/Auf der Rechnung fehlt/)).textContent).toContain(says)
+  })
+
+  it('names the tax on imports on a phone, which has no net amount (#1473)', async () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: false,
+      media: query,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }))
+    const [first] = view.positions
+
+    serverSays('GET', '/incoming-invoices/i-1', {
+      ...view,
+      positions: [
+        { ...first, account: '3400', netCents: 4_000, taxCents: 760 },
+        { ...first, account: '3100', tax: 'import', netCents: 0, taxCents: 20_000 },
+      ],
+    })
+    shown(<IncomingInvoiceScreen />)
+
+    const amount = async (account: string) =>
+      said((await screen.findByText(`Konto ${account}`)).closest('li') ?? undefined)
+
+    expect(await amount('3400')).toContain('40,00 €')
+    expect(await amount('3100')).toMatch(/Einfuhrumsatzsteuer.*200,00 €/)
+    // What the carrier's own invoice lacks does not touch it.
+    expect(screen.getByText(/Die Einfuhrumsatzsteuer zählt trotzdem/)).toBeTruthy()
   })
 
   it('is turned down only with a reason', async () => {

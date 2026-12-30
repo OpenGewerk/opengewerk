@@ -305,7 +305,7 @@ export function vatAmountsOf(
 ): VatPeriodAmounts {
   const turnover: Partial<Record<ReturnedTurnover, number>> = {}
   const unplaced: Partial<Record<VatPosition, number>> = {}
-  const sums = { output: 0, rounded: 0, input: 0, owedInput: 0, acquiredInput: 0 }
+  const sums = { output: 0, rounded: 0, input: 0, owedInput: 0, acquiredInput: 0, imported: 0 }
   // What the business owes the tax for itself, by the lines of the form.
   const owed = {
     service: { netCents: 0, taxCents: 0 },
@@ -373,6 +373,7 @@ export function vatAmountsOf(
       back * partsOf('eu_zero').reduce((sum, { netCents }) => sum + netCents, 0) || 0
     sums.acquiredInput -= movedOn(chart, booking, 'input_vat_acquisition_standard')
     sums.acquiredInput -= movedOn(chart, booking, 'input_vat_acquisition_reduced')
+    sums.imported -= movedOn(chart, booking, 'input_vat_import')
     sums.input -= movedOn(chart, booking, 'input_vat_standard')
     sums.input -= movedOn(chart, booking, 'input_vat_reduced')
     sums.owedInput -= movedOn(chart, booking, 'input_vat_reverse_charge')
@@ -402,6 +403,7 @@ export function vatAmountsOf(
     acquired: owed.acquired,
     inputTaxCents: sums.input || 0,
     acquiredInputTaxCents: sums.acquiredInput || 0,
+    importInputTaxCents: sums.imported || 0,
     recipientInputTaxCents: sums.owedInput || 0,
     specialPrepaymentCents,
     unplaced,

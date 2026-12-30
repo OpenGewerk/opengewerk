@@ -37,7 +37,7 @@ export const siteBuildingKindLabels: Readonly<Record<SiteBuildingKind, string>> 
   industrial_hall: 'Hallenbau für Gewerbe oder Industrie',
   exhibition: 'Messebau oder Abfertigungsgebäude',
   escape_stairway: 'Gebäude mit Sicherheitstreppenraum',
-  special: 'Sonstiger Sonderbau, Prüfung angeordnet',
+  special: 'Sonstiger Sonderbau',
 }
 
 /**

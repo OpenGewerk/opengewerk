@@ -493,6 +493,31 @@ describe('what a file writes that is no value', () => {
     ).toBe(read(cii).totals.taxCents)
   })
 
+  it('is asked for its currency in CII, where there is tax (#1339)', () => {
+    const cii = ciiInvoice(finalInvoice, 'en16931')
+    const [own = ''] =
+      /<ram:TaxTotalAmount currencyID="EUR">.*?<\/ram:TaxTotalAmount>/.exec(cii) ?? []
+    const unnamed = own.replace(' currencyID="EUR"', '')
+    const foreign = own.replace('EUR', 'USD')
+    const findings = (text: string) => invoiceFindings(read(text))
+    const asked = (text: string) =>
+      findings(text).filter((each) => each.text.includes('currencyID'))
+
+    expect(own).not.toBe('')
+    expect(asked(cii)).toEqual([])
+    // It adds up all the same, so nothing else is wrong with it.
+    expect(findings(cii.replace(own, unnamed))).toEqual([
+      ...findings(cii),
+      {
+        rule: 'BR-CO-15',
+        text: 'Bei der Umsatzsteuer der ganzen Rechnung fehlt die Währung. Der Rechnungssteller muss am Betrag currencyID="EUR" angeben.',
+      },
+    ])
+    expect(asked(cii.replace(own, `${unnamed}${foreign}`))).toHaveLength(1)
+    expect(asked(cii.replace(own, `${unnamed}${own}`))).toEqual([])
+    expect(asked(cii.replace(own, unnamed.replace(/>.*?</, '>0.00<')))).toEqual([])
+  })
+
   it('is counted in CII as the standard does: by its currency, and where it adds something', () => {
     const cii = ciiInvoice(finalInvoice, 'en16931')
     const [own = ''] =

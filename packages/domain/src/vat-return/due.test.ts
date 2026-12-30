@@ -515,6 +515,28 @@ describe('what the business buys in the EU (#1325)', () => {
     expect(result.unplaced).toEqual({})
   })
 
+  it('takes the tax on imports apart from that of invoices (#1473)', () => {
+    const customs = (deducts: boolean): VatBooking => ({
+      bookedOn: on,
+      lines: purchasePosting('skr03', {
+        ...options,
+        bookedOn: on,
+        documentDate: on,
+        number: 'Z-1',
+        deducts,
+        positions: [
+          { account: '3100', tax: 'import', netCents: 0, taxCents: 12_345 },
+          { account: '3400', tax: 'standard', netCents: 10_000, taxCents: 1_900 },
+        ] as never,
+      }).lines,
+      source: { kind: 'purchase', own: [] },
+      reversal: false,
+    })
+
+    expect(due(customs(true))).toMatchObject({ importInputTaxCents: 12_345, inputTaxCents: 1_900 })
+    expect(due(customs(false))).toMatchObject({ importInputTaxCents: 0, inputTaxCents: 0 })
+  })
+
   it('leaves a small business the tax, and goes back with a cancellation', () => {
     expect(due(bought(false))).toMatchObject({
       acquired: { standard: 100_050, reduced: 20_000, zero: 0 },

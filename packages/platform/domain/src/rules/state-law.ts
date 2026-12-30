@@ -1,6 +1,6 @@
 import type { IsoDate } from '../model/identifier.js'
 import { isCalendarDay } from './calendar-day.js'
-import { type FederalState, federalStates, RuleError } from './rule.js'
+import { type FederalState, federalStates, nationwide, RuleError, type RuleScope } from './rule.js'
 import educationLeave from './state-law/education-leave.json' with { type: 'json' }
 import inspections from './state-law/inspections.json' with { type: 'json' }
 import smokeAlarms from './state-law/smoke-alarms.json' with { type: 'json' }
@@ -21,9 +21,11 @@ import type { RuleRecord } from './rule.js'
  * Nothing here knows a record of an application, and no sentence in the data
  * names one.
  *
- * An entry that no expert has reviewed says so (`reviewed: false`): the
- * sources are official, read on the day in `researched`, and the reading is
- * ours until someone who practises the law has checked it.
+ * An entry whose check is still open says so (`reviewed: false`): it was read
+ * at its official source, and a question in its note or an older text nobody
+ * could read stands in the way. `reviewed: true` means that the entry was held
+ * against the source a second time and released; the note of the package says
+ * when, and it is no legal advice.
  */
 
 /** One state's package, as it sits in the repository. */
@@ -36,9 +38,10 @@ interface StateLawFile<Entry> {
 }
 
 /** What every entry carries, whatever it is about. */
-export interface StateLawEntry {
+export interface StateLawEntry<Scope extends RuleScope = FederalState> {
   readonly key: string
-  readonly state: FederalState
+  /** The state it holds in, or the whole country where a package knows such an entry. */
+  readonly state: Scope
   readonly validFrom: IsoDate
   /** Inclusive, the way a law reads; empty while it is in force. */
   readonly validUntil: IsoDate | null
@@ -46,7 +49,7 @@ export interface StateLawEntry {
   readonly source: string
   /** The law with its date and where it was announced. */
   readonly law: string
-  /** False until someone who practises the law has checked the reading. */
+  /** False until the reading has been checked a second time at its source and released. */
   readonly reviewed: boolean
   /** German, because whoever reads it is deciding whether it is right. */
   readonly note?: string
@@ -57,8 +60,9 @@ export interface StateLawEntry {
 /**
  * The kinds of building a state's inspection rules name. They follow the
  * special buildings of the model building code; a state that does not limit
- * its rules to special buildings names `any`, and one that leaves the rest to
- * an order of the authority names `special`.
+ * its rules to special buildings names `any`. `special` are the special
+ * buildings without a name of their own; when the rules reach them is in
+ * `thresholds`, since every state says it differently.
  */
 export const stateLawBuildingKinds = [
   'high_rise',
@@ -90,7 +94,7 @@ export const stateLawBuildingKindLabels: Readonly<Record<StateLawBuildingKind, s
   industrial_hall: 'Hallenbauten für Gewerbe und Industrie',
   exhibition: 'Messebauten und Abfertigungsgebäude',
   escape_stairway: 'Gebäude mit Sicherheitstreppenräumen',
-  special: 'Sonstige Sonderbauten, wenn die Bauaufsicht die Prüfung anordnet',
+  special: 'Sonstige Sonderbauten',
   any: 'Alle Gebäude, wenn die Anlage bauordnungsrechtlich gefordert ist',
 }
 
@@ -238,6 +242,8 @@ export interface StateLawSmokeAlarms extends StateLawEntry {
   readonly rooms: SmokeAlarmRooms
   /** Rooms people sleep in outside dwellings, where a state reaches past them. */
   readonly beyondDwellings: boolean
+  /** Which rooms those are, where they are not simply all of them. */
+  readonly beyondWhere?: string
   /** Who keeps the alarms working in dwellings, or everywhere where a state does not tell them apart. */
   readonly readiness: SmokeAlarmReadiness
   /** Who keeps them working outside dwellings, where a state reaches past them; none otherwise. */
@@ -293,18 +299,33 @@ export interface SolarArea {
   readonly basis: SolarAreaBasis
 }
 
-export interface StateLawSolar extends StateLawEntry {
+/**
+ * A duty of a state, or of the federation for every state (`DE`): federal law
+ * holds beside the law of the states since 2027 (section 106 GModG).
+ */
+export interface StateLawSolar extends StateLawEntry<RuleScope> {
   readonly trigger: SolarTrigger
   readonly use: SolarUse
   /** A duty, or what the law only says should happen. */
   readonly binding: boolean
+  /**
+   * The day the duty itself began, where this version only changed what it asks
+   * for and an earlier one has the duty already.
+   */
+  readonly dutySince?: IsoDate
   /** The least share of the area to cover, in basis points, where the law names one. */
   readonly shareBasisPoints: number | null
+  /** What the share is measured by, as the rest of "60 % …", where the entry says it. */
+  readonly shareOf?: string
+  /** That the roof is only to be made fit for panels, and none have to go up with it. */
+  readonly roofOnly?: true
   /**
    * The parking spaces a parking duty holds above (more than this many); for
    * an extension the spaces it adds, otherwise the spaces of the car park.
    */
   readonly parkingSpacesOver: number | null
+  /** That only a roofed car park counts which adjoins a building. */
+  readonly coveredOnly?: true
   /** The roof or usable area from which a building duty holds, where the law names one. */
   readonly area: SolarArea | null
   /** Months after completion by which the panels are to be proven, where the law asks for it. */
@@ -423,12 +444,17 @@ export interface EducationLeaveRefusal {
   /** The day of the year they are counted on, as month and day, where it names one. */
   readonly countedOn: string | null
   /** How part-timers count, by the hours of their week, where it says so. */
-  readonly partTime: readonly { readonly upToHours: number; readonly counts: number }[]
+  readonly partTime: readonly {
+    readonly upToHours: number
+    /** Where the hours themselves count in full: "less than 30" and not "up to 30". */
+    readonly below?: boolean
+    readonly counts: number
+  }[]
   /** Whether apprentices are left out of the count. */
   readonly withoutApprentices: boolean
   /**
    * Where the law lets a person take the leave of several years together and
-   * counts it with at most so many days: 10 in Brandenburg. Nothing where the
+   * counts it with at most so many days: 10 in Brandenburg and Berlin. Nothing where the
    * law names no such limit.
    */
   readonly combinedUpToDays: number | null
@@ -464,7 +490,7 @@ function check(condition: boolean, message: string): void {
   }
 }
 
-function checkEntry(entry: StateLawEntry, where: string): void {
+function checkEntry(entry: StateLawEntry<RuleScope>, where: string, federal = false): void {
   const name = `${where} ${entry.key} (${entry.state})`
 
   check(
@@ -472,7 +498,8 @@ function checkEntry(entry: StateLawEntry, where: string): void {
     `${name}: Der Schlüssel ist leer oder hat einen Punkt.`,
   )
   check(
-    (federalStates as readonly string[]).includes(entry.state),
+    (federalStates as readonly string[]).includes(entry.state) ||
+      (federal && entry.state === nationwide),
     `${name}: ${entry.state} ist kein Land.`,
   )
   check(isDay(entry.validFrom), `${name}: validFrom ist kein Tag.`)
@@ -485,7 +512,10 @@ function checkEntry(entry: StateLawEntry, where: string): void {
   check(isBoolean(entry.reviewed), `${name}: reviewed ist weder true noch false.`)
 }
 
-function overlapping<Entry extends StateLawEntry>(entries: readonly Entry[], where: string): void {
+function overlapping<Entry extends StateLawEntry<RuleScope>>(
+  entries: readonly Entry[],
+  where: string,
+): void {
   const byKey = new Map<string, Entry[]>()
 
   for (const entry of entries) {
@@ -664,6 +694,13 @@ export function stateLawOf(files: {
       entry.beyondDwellings === (entry.readinessBeyondDwellings !== null),
       `Rauchwarnmelder ${entry.key} (${entry.state}): Nur wer über Wohnungen hinausreicht, nennt, wer dort zuständig ist, und jeder solche nennt es.`,
     )
+    check(
+      entry.beyondWhere === undefined ||
+        (entry.beyondDwellings &&
+          typeof entry.beyondWhere === 'string' &&
+          entry.beyondWhere.trim().length > 0),
+      `Rauchwarnmelder ${entry.key} (${entry.state}): Welche Räume außerhalb von Wohnungen gemeint sind, sagt nur ein Eintrag, der über sie hinausreicht, und als Text.`,
+    )
     if (entry.readinessBeyondDwellings !== null) {
       oneOf(
         entry.readinessBeyondDwellings,
@@ -674,7 +711,7 @@ export function stateLawOf(files: {
   }
 
   for (const entry of files.solar.entries) {
-    checkEntry(entry, 'Solarpflicht')
+    checkEntry(entry, 'Solarpflicht', true)
     check(
       isBoolean(entry.binding),
       `Solarpflicht ${entry.key} (${entry.state}): binding ist weder true noch false.`,
@@ -695,6 +732,23 @@ export function stateLawOf(files: {
           entry.shareBasisPoints > 0 &&
           entry.shareBasisPoints <= 10000),
       `Solarpflicht ${entry.key} (${entry.state}): Der Anteil liegt nicht zwischen 0 und 100 Prozent.`,
+    )
+    check(
+      entry.shareOf === undefined ||
+        (entry.shareBasisPoints !== null &&
+          typeof entry.shareOf === 'string' &&
+          entry.shareOf.trim().length > 0),
+      `Solarpflicht ${entry.key} (${entry.state}): Woran sich der Anteil misst, sagt nur ein Eintrag mit einem Anteil, und als Text.`,
+    )
+    check(
+      entry.dutySince === undefined ||
+        (isDay(entry.dutySince) && entry.dutySince < entry.validFrom),
+      `Solarpflicht ${entry.key} (${entry.state}): Die Pflicht beginnt nicht vor dieser Fassung.`,
+    )
+    check(
+      entry.roofOnly === undefined ||
+        ((entry.roofOnly as unknown) === true && entry.shareBasisPoints === null),
+      `Solarpflicht ${entry.key} (${entry.state}): Wo nur das Dach vorzubereiten ist, gibt es keinen Anteil.`,
     )
     wholeOrNull(
       entry.parkingSpacesOver,
@@ -726,6 +780,11 @@ export function stateLawOf(files: {
         entry.trigger === 'parking_extension') ===
         (entry.parkingSpacesOver !== null),
       `Solarpflicht ${entry.key} (${entry.state}): Nur eine Pflicht für Stellplätze nennt eine Zahl von Stellplätzen, und jede nennt eine.`,
+    )
+    check(
+      entry.coveredOnly === undefined ||
+        ((entry.coveredOnly as unknown) === true && entry.parkingSpacesOver !== null),
+      `Solarpflicht ${entry.key} (${entry.state}): Überdacht ist nur ein Parkplatz.`,
     )
   }
 
@@ -848,6 +907,7 @@ function checkRefusal(refusal: EducationLeaveRefusal, where: string): void {
   )
   check(
     refusal.combinedUpToDays === null ||
+      refusal.measure === 'entitlement_share' ||
       refusal.measure === 'days_per_person' ||
       refusal.measure === 'days',
     `${where}: Eine Grenze für zusammengefasste Zeiten gibt es nur, wo Tage zählen.`,
@@ -902,6 +962,7 @@ function checkRefusal(refusal: EducationLeaveRefusal, where: string): void {
     refusal.partTime.every(
       (part, index) =>
         part.upToHours > (refusal.partTime[index - 1]?.upToHours ?? 0) &&
+        (part.below === undefined || isBoolean(part.below)) &&
         part.counts > 0 &&
         part.counts < 1,
     ),
@@ -985,9 +1046,9 @@ export function stateLawSystemName(
  * entry starts therefore means the older version is not in the package, not
  * that the state had no such rule.
  */
-export function inForce<Entry extends StateLawEntry>(
+export function inForce<Entry extends StateLawEntry<RuleScope>>(
   entries: readonly Entry[],
-  state: FederalState,
+  state: Entry['state'],
   on: IsoDate,
 ): readonly Entry[] {
   return entries.filter(

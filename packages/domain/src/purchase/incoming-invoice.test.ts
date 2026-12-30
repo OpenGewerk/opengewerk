@@ -81,6 +81,15 @@ describe('an incoming invoice', () => {
     [{ positions: [{ ...position, tax: 'eu_standard' }] }, /gehört diese Auswahl nicht dazu/],
     [{ positions: [{ ...position, tax: 'eu_zero' }] }, /Nullsteuersatz weist/],
     [{ positions: [{ ...position, tax: 'none' }] }, /steht auch keine/],
+    [{ positions: [{ ...position, tax: 'import' }] }, /gehört kein Nettobetrag/],
+    [{ positions: [{ ...position, tax: 'import', netCents: 0, taxCents: 0 }] }, /größer als null/],
+    [
+      {
+        positions: [position, { ...position, tax: 'import', netCents: 0 }],
+        discounts: [{ until: '2026-10-12', hundredths: 200, baseCents: null }],
+      },
+      /kein Skonto/,
+    ],
     [{ discounts: [{ until: '2026-10-01', hundredths: 200, baseCents: null }] }, /Skontofrist/],
     [
       { discounts: [{ until: '2026-10-12', hundredths: 1_001, baseCents: null }] },
@@ -88,6 +97,13 @@ describe('an incoming invoice', () => {
     ],
   ] as const)('is refused with %j', (change, said) => {
     expect(problem(change as Partial<IncomingInvoiceValues>)).toMatch(said)
+  })
+
+  it('takes the tax on imports alone, whatever it comes to (#1473)', () => {
+    const tax = { ...position, tax: 'import', netCents: 0, taxCents: 12_345 } as const
+
+    expect(problem({ positions: [tax], discounts: [] })).toBeNull()
+    expect(problem({ positions: [position, tax], discounts: [] })).toBeNull()
   })
 
   it('takes the cents a supplier rounds line by line', () => {
@@ -199,6 +215,8 @@ describe('the account of a part', () => {
     // At the zero rate no account reckons a tax: one for goods from the EU would book 19 %.
     expect(refused('3100', 'eu_zero')).toBeNull()
     expect(refused('3425', 'eu_zero')).toMatch(/rechnet seine Steuer selbst/)
+    expect(refused('3100', 'import')).toBeNull()
+    expect(refused('3400', 'import')).toMatch(/rechnet seine Steuer selbst/)
     expect(refused('3120', 'eu_service')).toMatch(/rechnet seine Steuer selbst/)
     expect(refused('3123', 'reverse_charge')).toMatch(/rechnet seine Steuer selbst/)
     // Both accounts for goods from the EU reckon one kind of tax, each at its own rate.
@@ -628,5 +646,13 @@ describe('the particulars of an invoice (section 14 (4) UStG)', () => {
     expect(missingParticulars(shown, 25_000, [{ tax: 'reverse_charge' }])).toHaveLength(4)
     expect(missingParticulars(shown, 25_000, [{ tax: 'eu_standard' }])).toHaveLength(4)
     expect(missingParticulars(shown, 25_000, [{ tax: 'eu_zero' }])).toHaveLength(4)
+  })
+
+  it('are asked of no notice of the customs office, but of a carrier who bills his work with it (#1473)', () => {
+    const none = new Set<never>()
+
+    expect(missingParticulars(none, 90_000, [{ tax: 'import' }, { tax: 'none' }])).toEqual([])
+    expect(missingParticulars(none, 90_000, [{ tax: 'none' }])).toHaveLength(8)
+    expect(missingParticulars(none, 90_000, [{ tax: 'import' }, position])).toHaveLength(8)
   })
 })

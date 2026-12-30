@@ -239,7 +239,8 @@ function sizeWords(refusal: EducationLeaveRefusal): string | null {
   const who = refusal.people === 'entitled' ? 'Berechtigten' : 'Beschäftigten'
 
   if (refusal.employersOver !== null && refusal.employersUpTo !== null) {
-    return `bei ${String(refusal.employersOver + 1)} bis ${String(refusal.employersUpTo)} ${who}`
+    // Part time counts in parts, so there is somebody between 25 and 26.
+    return `bei mehr als ${String(refusal.employersOver)} und höchstens ${String(refusal.employersUpTo)} ${who}`
   }
 
   if (refusal.employersUpTo !== null) {
@@ -261,7 +262,7 @@ function refusalMeasure(refusal: EducationLeaveRefusal): string {
     case 'employees':
       return `${on}weniger als ${String(refusal.count)} Personen beschäftigt sind`
     case 'entitlement_share':
-      return `im Jahr ${over} ${shareWords(refusal)} der Bildungszeit genommen oder bewilligt sind, die allen zusammen zusteht`
+      return `im Jahr ${over} ${shareWords(refusal)} der Bildungszeit genommen oder bewilligt sind, die ${on}allen zusammen zusteht`
     case 'people_share':
       return `im Jahr ${over} ${shareWords(refusal)} der ${who} Bildungsurlaub genommen haben`
     case 'claimed_share':
@@ -292,7 +293,7 @@ function refusalClause(refusal: EducationLeaveRefusal): string {
   const size = sizeWords(refusal)
   const partTime = refusal.partTime.map(
     (part) =>
-      `bis ${String(part.upToHours)} Stunden ${parts[part.counts] ?? `zu ${String(part.counts * 100)} %`}`,
+      `${part.below === true ? 'unter' : 'bis'} ${String(part.upToHours)} Stunden ${parts[part.counts] ?? `zu ${String(part.counts * 100)} %`}`,
   )
   const counting = [
     ...(refusal.withoutApprentices ? ['ohne Auszubildende'] : []),

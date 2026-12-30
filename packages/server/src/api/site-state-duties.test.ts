@@ -66,7 +66,7 @@ async function behind(pid: number): Promise<void> {
 }
 
 /** What the dialog shows for the market in Cologne, a shop in North Rhine-Westphalia. */
-const shownInCologne = { state: 'DE-NW', ruleValidFrom: '2009-12-28', buildingKind: 'retail' }
+const shownInCologne = { state: 'DE-NW', ruleValidFrom: '2019-01-01', buildingKind: 'retail' }
 /** What the dialog shows for a site in Bavaria of a kind the ordinance names. */
 const shownInBavaria = (buildingKind: string) => ({
   state: 'DE-BY',
@@ -467,7 +467,7 @@ describe('taking an inspection of a state over at a site', () => {
     const shown = {
       ...fireAlarm,
       state: 'DE-NW',
-      ruleValidFrom: '2009-12-28',
+      ruleValidFrom: '2019-01-01',
       buildingKind: 'retail',
     }
 

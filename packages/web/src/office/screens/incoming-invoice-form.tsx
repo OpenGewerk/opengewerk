@@ -136,8 +136,8 @@ const hundredthsOf = (typed: string) => scaledNumber(typed, 2)
 const rateAsInput = (hundredths: number) =>
   (hundredths / 100).toLocaleString('de-DE', { maximumFractionDigits: 2 })
 
-/** Whether the invoice shows a tax for the part: at the two rates only. */
-const shownTax = (tax: IncomingTax) => tax === 'standard' || tax === 'reduced'
+/** Whether the invoice shows a tax for the part: at the two rates, and the one on imports. */
+const shownTax = (tax: IncomingTax) => tax === 'standard' || tax === 'reduced' || tax === 'import'
 
 let drawn = 0
 /** A key for a line that has none of its own yet. */
@@ -148,7 +148,7 @@ function partsOf(start: IncomingInvoiceForm, before: IncomingInvoiceView | null)
     key: draw(),
     tax: position.tax,
     net: position.netCents === null ? '' : centsAsInput(position.netCents),
-    // Only the two rates show a tax; for every other there is none to type, also
+    // Only these show a tax; for every other there is none to type, also
     // where the suggestion leaves its amounts open, as one in another currency does.
     taxed:
       position.taxCents !== null
@@ -270,7 +270,9 @@ function InvoiceForm({
       ? cents === null || at === null
         ? ''
         : centsAsInput(Math.round((cents * at[tax]) / 10_000))
-      : centsAsInput(0)
+      : tax === 'import'
+        ? ''
+        : centsAsInput(0)
   }
   /** Another day may have another rate: what the form proposed follows, what somebody typed stays. */
   const taxFollows = (issued: string, supplied: string) => {
@@ -494,8 +496,11 @@ function InvoiceForm({
                       change(part.key, {
                         tax,
                         account: start.proposed?.[tax] ?? part.account,
-                        taxed: taxOn(part.net, tax),
-                        proposed: true,
+                        // The tax on imports stands alone, and nothing works it out.
+                        ...(tax === 'import' ? { net: centsAsInput(0) } : {}),
+                        ...(part.tax === 'import' && tax !== 'import' ? { net: '' } : {}),
+                        taxed: taxOn(part.tax === 'import' ? '' : part.net, tax),
+                        proposed: tax !== 'import',
                       })
                     }}
                   />
@@ -514,6 +519,11 @@ function InvoiceForm({
                     onChange={(account) => {
                       change(part.key, { account })
                     }}
+                    {...(part.tax === 'import'
+                      ? {
+                          hint: 'Nur für Kleinunternehmer, sonst ohne Wirkung.',
+                        }
+                      : {})}
                   />
                   <Field
                     label="Netto"
@@ -521,6 +531,7 @@ function InvoiceForm({
                     starred
                     numeric
                     inputMode="decimal"
+                    disabled={part.tax === 'import'}
                     value={part.net}
                     onChange={(event) => {
                       change(part.key, {
@@ -668,7 +679,12 @@ function InvoiceForm({
           </div>
         </Panel>
         <Panel title="Pflichtangaben">
-          <p className="m-0 mb-2.5 text-[13px] leading-normal text-ink-muted">{lead}</p>
+          <p className="m-0 mb-2.5 text-[13px] leading-normal text-ink-muted">
+            {lead}
+            {parts.some((part) => part.tax === 'import')
+              ? ' Für die Einfuhrumsatzsteuer genügt der Bescheid des Zolls.'
+              : ''}
+          </p>
           <div className="grid gap-2 sm:grid-cols-2">
             {invoiceParticulars.map((each) => (
               <Tick

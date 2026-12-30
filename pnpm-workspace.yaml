@@ -31,10 +31,12 @@ allowBuilds:
 # version that is already fixed nor touches the untouched majors (minimatch
 # 5 under filelist). Remove an entry once its parent requires a fixed version.
 overrides:
-  # GHSA-g3hv-75wg-m249, GHSA-cf2h-pxjq-68xw, GHSA-c859-jr93-m5j4 and
-  # GHSA-hqmv-qgp3-jx75, under @eslint/config-array, typescript-estree and
-  # workbox-build.
-  'minimatch@>=7.0.0 <11.0.8': 11.0.10
+  # GHSA-g3hv-75wg-m249, GHSA-cf2h-pxjq-68xw, GHSA-c859-jr93-m5j4,
+  # GHSA-hqmv-qgp3-jx75 and GHSA-p9q2-3w37-w9wr, under @eslint/config-array,
+  # typescript-estree and workbox-build. minimatch 11.0.30 loads a bundle with
+  # its dependencies built in, so an advisory in one of them needs a newer
+  # minimatch and not an override of its own.
+  'minimatch@>=7.0.0 <11.0.25': 11.0.30
   # GHSA-3g3m-2fjr-6pw4 and GHSA-qxr8-q827-836c, under workbox-build 7.4.1,
   # which still asks for ^11. glob loads a bundle with minimatch 11.0.5 built
   # in; the patch below points it at its unbundled files, which require

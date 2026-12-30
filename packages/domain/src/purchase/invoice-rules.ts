@@ -225,6 +225,13 @@ export function invoiceFindings(invoice: ReceivedInvoice): readonly InvoiceFindi
     )
   }
 
+  if (totals.taxWithoutCurrency === true) {
+    found(
+      'BR-CO-15',
+      `Bei der Umsatzsteuer der ganzen Rechnung fehlt die Währung. Der Rechnungssteller muss am Betrag currencyID="${currency}" angeben.`,
+    )
+  }
+
   if (legible('BT-110', 'BT-117')) {
     const due = sum(invoice.taxes.map((tax) => tax.taxCents))
 

@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { type FederalState, federalStates, RuleError } from './rule.js'
+import { type FederalState, federalStates, RuleError, type RuleScope } from './rule.js'
 import {
   educationLeaveWithoutClaim,
   inForce,
   shippedStateLaw,
   solarAreaApplies,
   type StateLawEducationLeave,
+  type StateLawEntry,
   type StateLawInspection,
   stateLawInstallationKindLabels,
   stateLawOf,
@@ -410,17 +411,74 @@ describe('the law of the states that ships with the foundation (ADR 0018)', () =
     expect(inForce(shippedStateLaw.educationLeave, 'DE-NI', '2027-01-01')[0]?.noticeWeeks).toBe(8)
   })
 
-  it('marks only what someone who practises the law has checked as reviewed', () => {
-    const reviewed = shippedStateLaw.inspections.filter((entry) => entry.reviewed)
+  it('marks as reviewed what was checked a second time, and names what is still open (#1296)', () => {
+    const open = (entries: readonly StateLawEntry<RuleScope>[]) =>
+      entries
+        .filter((entry) => !entry.reviewed)
+        .map((entry) => `${entry.state} ${entry.key} ${entry.validFrom}`)
 
-    // Not the places of assembly, which have a duty more since they were checked.
-    expect(reviewed.map((entry) => `${entry.state} ${entry.key}`)).toEqual([
-      'DE-BW retail',
-      'DE-BW garage',
+    expect(open(shippedStateLaw.inspections)).toEqual([])
+    expect(open(shippedStateLaw.smokeAlarms)).toEqual([
+      'DE-HH smoke_alarms 2025-01-15',
+      'DE-MV smoke_alarms 2015-10-31',
     ])
-    expect(shippedStateLaw.solar.some((entry) => entry.reviewed)).toBe(false)
-    expect(shippedStateLaw.educationLeave.some((entry) => entry.reviewed)).toBe(false)
-    expect(shippedStateLaw.smokeAlarms.some((entry) => entry.reviewed)).toBe(false)
+    expect(open(shippedStateLaw.solar)).toEqual([
+      'DE-BB roof_public 2024-06-01',
+      'DE-BB roof_commercial 2024-06-01',
+      'DE federal_existing_non_residential 2028-01-01',
+    ])
+    expect(open(shippedStateLaw.educationLeave)).toEqual([
+      'DE-HB education_leave 2017-09-29',
+      'DE-NI education_leave 1991-01-25',
+      'DE-RP education_leave 1993-03-30',
+      'DE-RP education_leave 2026-03-01',
+      'DE-SN education_leave 2027-01-01',
+    ])
+  })
+
+  it('holds the federal solar duty beside the law of the states, from 2027 on (#1474)', () => {
+    const federal = (day: string) =>
+      inForce(shippedStateLaw.solar, 'DE', day).map(
+        (entry) => `${entry.trigger} ${entry.use} ${String(entry.area?.squareMetres ?? '')}`,
+      )
+
+    expect(federal('2026-12-31')).toEqual([])
+    expect(federal('2027-01-01')).toEqual([
+      'new_building public ',
+      'new_building non_residential 250',
+    ])
+    expect(federal('2028-12-31')).toContain('existing_building public 2000')
+    expect(federal('2029-01-01')).toContain('existing_building public 750')
+    expect(federal('2031-01-01')).toContain('existing_building public 250')
+    expect(federal('2029-12-31')).not.toContain('new_building residential ')
+    expect(federal('2030-01-01')).toContain('new_building residential ')
+  })
+
+  it('names the duties for public roofs the states have beside the others (#1474)', () => {
+    const uses = (state: FederalState, day: string) =>
+      inForce(shippedStateLaw.solar, state, day)
+        .filter((entry) => entry.use === 'public' || entry.use === 'state_owned')
+        .map((entry) => entry.key)
+
+    expect(uses('DE-BE', '2021-09-10')).toEqual([])
+    expect(uses('DE-BE', '2021-09-11')).toEqual(['new_public', 'roof_public', 'existing_public'])
+    expect(uses('DE-NW', '2026-01-01')).toContain('roof_municipal')
+    expect(uses('DE-NW', '2026-01-02')).not.toContain('roof_municipal')
+    expect(uses('DE-HE', '2024-11-28')).not.toContain('state_owned')
+    expect(uses('DE-HE', '2024-11-29')).toContain('state_owned')
+  })
+
+  it('leaves out the small roofs in Bremen, and counts only new spaces in Hamburg (#1474)', () => {
+    const [bremen] = inForce(shippedStateLaw.solar, 'DE-HB', today).filter(
+      (entry) => entry.trigger === 'roof_renovation',
+    )
+    const [hamburg] = inForce(shippedStateLaw.solar, 'DE-HH', today).filter(
+      (entry) => entry.trigger === 'parking_extension',
+    )
+
+    expect(bremen && solarAreaApplies(bremen, 49)).toBe(false)
+    expect(bremen && solarAreaApplies(bremen, 50)).toBe(true)
+    expect(hamburg?.parkingSpacesOver).toBe(35)
   })
 })
 
@@ -731,6 +789,44 @@ describe('a package of state law is refused when an entry is wrong', () => {
     ).toThrow(/weather ist keine Ausnahme/)
   })
 
+  it('takes a duty for the whole country with solar panels alone', () => {
+    expect(() => stateLawOf(withEntries('solar', [{ ...parking, state: 'DE' }]))).not.toThrow()
+    expect(() => stateLawOf(withEntries('educationLeave', [{ ...leave, state: 'DE' }]))).toThrow(
+      /DE ist kein Land/,
+    )
+  })
+
+  it('refuses words for a share nobody named, and for rooms a law does not reach', () => {
+    expect(() =>
+      stateLawOf(
+        withEntries('solar', [{ ...solar, shareBasisPoints: null, shareOf: 'der Dachfläche' }]),
+      ),
+    ).toThrow(/Woran sich der Anteil misst/)
+    expect(() =>
+      stateLawOf(withEntries('solar', [{ ...solar, shareBasisPoints: 6000, roofOnly: true }])),
+    ).toThrow(/nur das Dach vorzubereiten/)
+    expect(() => stateLawOf(withEntries('solar', [{ ...solar, coveredOnly: true }]))).toThrow(
+      /Überdacht ist nur ein Parkplatz/,
+    )
+    for (const dutySince of [solar.validFrom, 'gestern']) {
+      expect(() => stateLawOf(withEntries('solar', [{ ...solar, dutySince }]))).toThrow(
+        /beginnt nicht vor dieser Fassung/,
+      )
+    }
+    expect(() =>
+      stateLawOf(
+        withEntries('smokeAlarms', [
+          {
+            ...smokeAlarm,
+            beyondDwellings: false,
+            readinessBeyondDwellings: null,
+            beyondWhere: 'Gästezimmer',
+          },
+        ]),
+      ),
+    ).toThrow(/Welche Räume außerhalb/)
+  })
+
   it('refuses a ground to turn leave down whose numbers mean nothing', () => {
     const ground = {
       effect: 'refusal',
@@ -764,6 +860,7 @@ describe('a package of state law is refused when an entry is wrong', () => {
       [{ measure: 'days', count: 5, per: 1, combinedUpToDays: 2.5 }, /zusammengefasste Zeiten/],
       [{ combinedUpToDays: undefined }, /zusammengefasste Zeiten/],
       [{ combinedUpToDays: 10 }, /nur, wo Tage zählen/],
+      [{ partTime: [{ upToHours: 30, counts: 0.75, below: 'no' }] }, /Teilzeit/],
       [{ notAgainst: ['trainers'] }, /keine Ausnahme von einem Grund/],
       [{ notAgainst: ['apprentices', 'apprentices'] }, /steht doppelt da/],
       [{ measure: 'claimed_share', count: 4, per: 3 }, /Anteil ist kleiner/],

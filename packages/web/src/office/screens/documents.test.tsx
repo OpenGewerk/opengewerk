@@ -5142,7 +5142,49 @@ describe('the solar duty beside a quote for a PV system (#1295)', () => {
     expect(screen.getByText('Pflicht')).toBeTruthy()
     expect(screen.getByText('Gilt ab dem 01.01.2023.')).toBeTruthy()
     expect(screen.getByText('Nachweis spätestens 12 Monate nach Fertigstellung.')).toBeTruthy()
-    expect(screen.getByText('§§ 23 und 35 Abs. 1 KlimaG BW')).toBeTruthy()
+    expect(screen.getByText('Mindestanteil: 60 % der geeigneten Dachflächen.')).toBeTruthy()
+    expect(screen.getByText('§§ 23 und 35 Abs. 1 KlimaG BW, §§ 4 und 6 PVPf-VO')).toBeTruthy()
+    expect(screen.queryByText('Bundesrecht')).toBeNull()
+  })
+
+  it('names the day a duty began beside the one its extent was last changed on (#1474)', async () => {
+    server.put('sites', { ...site, postalCode: '40213', city: 'Düsseldorf', federalState: 'DE-NW' })
+    await mount('/belege/d-1', {
+      documents: [document({ siteId: 's-1' })],
+      document_lines: [line('l-1', 1, { designation: 'PV-Modul 450 Wp', vatRate: 'zero' })],
+    })
+
+    await screen.findByText('Solarpflicht in Nordrhein-Westfalen')
+    await userEvent.selectOptions(screen.getByLabelText(/Anlass/), 'new_parking')
+
+    expect(
+      await screen.findByText('Gilt ab dem 01.01.2024, in diesem Umfang ab dem 19.06.2024.'),
+    ).toBeTruthy()
+    // The federal one beside it is meant for roofed car parks alone.
+    expect(
+      screen.getByText('Nur überdachte Parkplätze, die an ein Gebäude angrenzen.'),
+    ).toBeTruthy()
+  })
+
+  it('names the federal duty as one, also in a state without a duty of its own (#1474)', async () => {
+    server.put('sites', { ...site, postalCode: '99084', city: 'Erfurt' })
+    await mount('/belege/d-1', {
+      documents: [document({ siteId: 's-1' })],
+      document_lines: [line('l-1', 1, { designation: 'PV-Modul 450 Wp', vatRate: 'zero' })],
+    })
+
+    await screen.findByText('Solarpflicht in Thüringen')
+    await userEvent.selectOptions(screen.getByLabelText(/Anlass/), 'new_building')
+
+    expect(await screen.findByText('Öffentliche Gebäude')).toBeTruthy()
+    expect(screen.getByText('Bei mehr als 250 m² Nutzfläche.')).toBeTruthy()
+    expect(screen.getByText('Gilt ab dem 01.01.2030.')).toBeTruthy()
+    expect(screen.getAllByText('Bundesrecht')).toHaveLength(3)
+    expect(screen.queryByText(/eine Frage dazu ist aber noch offen/)).toBeNull()
+
+    await userEvent.selectOptions(screen.getByLabelText(/Anlass/), 'existing_building')
+
+    expect(await screen.findByText(/eine Frage dazu ist aber noch offen/)).toBeTruthy()
   })
 
   it('stands beside an issued quote as well', async () => {

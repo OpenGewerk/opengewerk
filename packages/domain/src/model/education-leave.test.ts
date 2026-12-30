@@ -201,7 +201,7 @@ describe('the terms of a request', () => {
 describe('the hint of a small employer', () => {
   it('names the size and the paragraph where the law has one', () => {
     expect(educationLeaveSmallEmployer(rule('DE-NW'))).toBe(
-      'Ein Betrieb mit weniger als 10 Beschäftigten muss keinen Bildungsurlaub geben (§§ 3 bis 5 AWbG). ' +
+      'Ein Betrieb mit weniger als 10 Beschäftigten muss keinen Bildungsurlaub geben (§§ 3 bis 5 und 12a AWbG). ' +
         'Keinen Anspruch gibt es auch, wenn bei höchstens 50 Beschäftigten im Jahr schon 10 % der Beschäftigten Bildungsurlaub genommen haben. ' +
         'Ob das hier zutrifft, entscheidet der Betrieb.',
     )
@@ -223,7 +223,7 @@ describe('the grounds to turn a request down (#1314)', () => {
   it('name the people, the day they are counted on, and how part-timers count', () => {
     expect(educationLeaveRefusals(rule('DE-BW'))).toEqual([
       'am 1. Januar weniger als 10 Personen beschäftigt sind (ohne Auszubildende; Teilzeit zählt bis 20 Stunden halb, bis 30 Stunden zu drei Vierteln)',
-      'im Jahr schon 10 % der Bildungszeit genommen oder bewilligt sind, die allen zusammen zusteht',
+      'im Jahr schon 10 % der Bildungszeit genommen oder bewilligt sind, die am 1. Januar allen zusammen zusteht',
     ])
   })
 
@@ -242,7 +242,7 @@ describe('the grounds to turn a request down (#1314)', () => {
 
   it('say for every other state what the note of its entry says', () => {
     expect(educationLeaveRefusals(rule('DE-BE'))).toEqual([
-      'bei höchstens 20 Beschäftigten im Jahr schon 10 % der Bildungszeit genommen oder bewilligt sind, die allen zusammen zusteht',
+      'bei höchstens 20 Beschäftigten im Jahr schon 10 % der Bildungszeit genommen oder bewilligt sind, die allen zusammen zusteht (aus mehreren Jahren zusammengefasste Tage zählen je Person höchstens 10)',
     ])
     expect(educationLeaveRefusals(rule('DE-MV'))).toEqual([
       'bei mehr als 20 Beschäftigten die Tage im Jahr das Zweieinhalbfache der Zahl der Beschäftigten erreichen',
@@ -266,10 +266,14 @@ describe('the grounds to turn a request down (#1314)', () => {
   })
 
   it('are in steps by the size of the employer where the law has them', () => {
+    // Thirty hours count in full there, and up to thirty hours in part in Baden-Württemberg.
+    const counting =
+      '(ohne Auszubildende; Teilzeit zählt bis 20 Stunden halb, unter 30 Stunden zu drei Vierteln)'
+
     expect(educationLeaveRefusals(rule('DE-TH'))).toEqual([
-      'bei höchstens 25 Beschäftigten im Jahr schon 5 Tage genommen oder zugesagt sind',
-      'bei 26 bis 50 Beschäftigten die Tage im Jahr die Hälfte der Zahl der am 1. Januar Beschäftigten erreichen',
-      'bei mehr als 50 Beschäftigten die Tage im Jahr die Zahl der am 1. Januar Beschäftigten erreichen',
+      `bei höchstens 25 Beschäftigten im Jahr schon 5 Tage genommen oder zugesagt sind ${counting}`,
+      `bei mehr als 25 und höchstens 50 Beschäftigten die Tage im Jahr die Hälfte der Zahl der am 1. Januar Beschäftigten erreichen ${counting}`,
+      `bei mehr als 50 Beschäftigten die Tage im Jahr die Zahl der am 1. Januar Beschäftigten erreichen ${counting}`,
     ])
   })
 

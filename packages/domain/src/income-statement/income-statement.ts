@@ -112,7 +112,37 @@ export function receivedMovements(
   ]
 }
 
-/** Where an amount on an account belongs, its usual side counted up. */
+/**
+ * What was paid or taken in for a later time. The money counts when it moves
+ * (section 11 EStG), but which line it belongs to stands on no account, so it
+ * is shown as having none. The accounts beside them that only a balance sheet
+ * knows, such as deferred taxes, stay out.
+ */
+const deferred: Readonly<Record<Chart, readonly (readonly [string, string])[]>> = {
+  skr03: [
+    ['0980', '0982'],
+    ['0986', '0986'],
+    ['0990', '0991'],
+  ],
+  skr04: [
+    ['1900', '1919'],
+    ['1940', '1949'],
+    ['3900', '3949'],
+  ],
+}
+
+/** The last account of what the business goes on using: its price comes in with the depreciation. */
+const lastFixedAsset: Readonly<Record<Chart, string>> = { skr03: '0599', skr04: '0999' }
+
+const isWithin = (ranges: readonly (readonly [string, string])[], account: string) =>
+  ranges.some(([from, to]) => from <= account && account <= to)
+
+/**
+ * Where an amount on an account belongs, its usual side counted up. Stock and
+ * what was paid ahead on it stand with the goods, as do the changes of the
+ * stock and what is written off it: buying counts, and an inventory adds up to
+ * nothing.
+ */
 function onAccount(
   chart: Chart,
   account: string,
@@ -141,7 +171,9 @@ function onAccount(
     return [{ place: euer, account, cents: income ? -debitCents : debitCents }]
   }
 
-  return up[kind] === undefined ? [] : [{ place: null, account, cents: debitCents }]
+  return up[kind] === undefined && !isWithin(deferred[chart], account)
+    ? []
+    : [{ place: null, account, cents: debitCents }]
 }
 
 /**
@@ -149,7 +181,8 @@ function onAccount(
  * it pays, on the account it was booked on, and the input tax in it. The parts
  * of several payments add up to the invoice, rounded once. Work under section
  * 13b has no tax in its invoice, so none here; without a deduction the tax
- * belongs to the cost (guide to the form, line 58).
+ * belongs to the cost (guide to the form, line 58). The tax on imports is
+ * deducted without an invoice, so it is asked by itself.
  */
 export function paidMovements(
   chart: Chart,
@@ -157,6 +190,7 @@ export function paidMovements(
     readonly positions: readonly IncomingPosition[]
     readonly creditNote: boolean
     readonly deducts: boolean
+    readonly deductsImport: boolean
   },
   payment: { readonly beforeCents: number; readonly amountCents: number; readonly paidOn: IsoDate },
 ): readonly IncomeMovement[] {
@@ -168,14 +202,15 @@ export function paidMovements(
     const netCents = part.netCents - (before[index]?.netCents ?? 0)
     const taxCents = part.taxCents - (before[index]?.taxCents ?? 0)
 
+    const deducts = part.tax === 'import' ? invoice.deductsImport : invoice.deducts
+    const cents = sign * (deducts ? netCents : netCents + taxCents)
+    const placed = onAccount(chart, part.account, payment.paidOn, cents)
+    // Paid, and neither a cost of now nor a thing to write off: said, not dropped.
+    const unsaid = placed.length === 0 && cents !== 0 && part.account > lastFixedAsset[chart]
+
     return [
-      ...onAccount(
-        chart,
-        part.account,
-        payment.paidOn,
-        sign * (invoice.deducts ? netCents : netCents + taxCents),
-      ),
-      ...(invoice.deducts && taxCents !== 0
+      ...(unsaid ? [{ place: null, account: part.account, cents }] : placed),
+      ...(deducts && taxCents !== 0
         ? [{ place: 'input_tax' as const, account: null, cents: sign * taxCents }]
         : []),
     ]
@@ -188,24 +223,103 @@ const contributions: Readonly<Record<Chart, readonly (readonly [string, string])
   skr04: [['2180', '2199']],
 }
 
+/** Where the money of the business lies or passes through, cheques among it. */
+const money: Readonly<Record<Chart, readonly (readonly [string, string])[]>> = {
+  skr03: [
+    ['1000', '1349'],
+    ['1360', '1369'],
+  ],
+  skr04: [
+    ['1460', '1469'],
+    ['1550', '1895'],
+  ],
+}
+
+interface SignedLine {
+  readonly account: string
+  readonly debitCents: number
+}
+
+/**
+ * What one booking settles with the tax office. A debt paid out of a claim
+ * counts in both lines of the form, which name the tax set off beside the tax
+ * paid and given back (lines 18 and 59). Moved from one of these accounts to
+ * another, a debt still stands as a debt and a claim as a claim, so only what
+ * is left of the booking counts, and that is nothing without money. On one
+ * account alone nothing moves: there both sides are a payment and a refund,
+ * whether the money went both ways or only the difference. So they are on more
+ * than one where money stands against the whole of either side.
+ */
+function settledVat(
+  chart: Chart,
+  lines: readonly SignedLine[],
+  others: readonly SignedLine[],
+): readonly SignedLine[] {
+  const debited = (group: readonly SignedLine[]) =>
+    group.reduce((cents, { debitCents }) => cents + Math.max(debitCents, 0), 0)
+  const credited = (group: readonly SignedLine[]) =>
+    group.reduce((cents, { debitCents }) => cents + Math.max(-debitCents, 0), 0)
+
+  if (
+    others.every(({ account }) => isWithin(money[chart], account)) &&
+    credited(others) === debited(lines) &&
+    debited(others) === credited(lines)
+  ) {
+    return lines
+  }
+
+  const claims = lines.filter(({ account }) => rangeOf(chart, account).kind === 'asset')
+  const debts = lines.filter((line) => !claims.includes(line))
+  const sum = (group: readonly SignedLine[]) =>
+    group.reduce((cents, { debitCents }) => cents + debitCents, 0)
+  const setOff = sum(debts) > 0 && sum(claims) < 0
+
+  return (setOff ? [debts, claims] : [lines]).flatMap((group) => {
+    const [first] = group
+
+    return first === undefined || group.every(({ account }) => account === first.account)
+      ? group
+      : [{ account: first.account, debitCents: sum(group) }]
+  })
+}
+
 /**
  * What a booking without an invoice brings, off its accounts: a line of the
  * cash book or one entered by hand. The money itself has no place, what it was
- * for has.
+ * for has. A small business has one line for all it takes in, interest and
+ * damages among it (guide to the form, lines 13 and 18).
  */
 export function bookedMovements(
   chart: Chart,
   lines: readonly Pick<JournalLine, 'account' | 'side' | 'amountCents'>[],
   day: IsoDate,
+  smallBusiness = false,
 ): readonly IncomeMovement[] {
-  return lines.flatMap(({ account, side, amountCents }): IncomeMovement[] => {
-    const debitCents = side === 'debit' ? amountCents : -amountCents
+  const signed = lines.map(({ account, side, amountCents }) => ({
+    account,
+    debitCents: side === 'debit' ? amountCents : -amountCents,
+  }))
+  const isVat = (account: string) => placementOf(chart, account, day).euer === 'vat_paid'
+  const others = signed.filter(({ account }) => !isVat(account))
+  const counted = [
+    ...others,
+    ...settledVat(
+      chart,
+      signed.filter(({ account }) => isVat(account)),
+      others,
+    ),
+  ]
 
+  return counted.flatMap(({ account, debitCents }): IncomeMovement[] => {
     if (rangeOf(chart, account).kind !== 'private') {
-      return onAccount(chart, account, day, debitCents)
+      return onAccount(chart, account, day, debitCents).map((each) =>
+        smallBusiness && each.place === 'tax_free_revenue'
+          ? { ...each, place: 'small_business_revenue' }
+          : each,
+      )
     }
 
-    return contributions[chart].some(([from, to]) => from <= account && account <= to)
+    return isWithin(contributions[chart], account)
       ? [{ place: 'contributions', account, cents: -debitCents }]
       : [{ place: 'withdrawals', account, cents: debitCents }]
   })

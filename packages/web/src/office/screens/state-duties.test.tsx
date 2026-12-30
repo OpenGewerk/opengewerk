@@ -57,7 +57,7 @@ const electrical = {
   installation: 'Hauptverteilung, Keller',
   state: 'DE-NW',
   ruleKey: 'technical_installations',
-  ruleValidFrom: '2009-12-28',
+  ruleValidFrom: '2019-01-01',
   buildingKind: 'retail',
   systemKind: 'electrical_installation',
   intervalMonths: 72,
@@ -300,7 +300,8 @@ describe('the inspections of the state at a site', () => {
 
     expect(await within(card).findByText('Elektrische Anlagen')).toBeTruthy()
     expect(within(card).getByText('14.03.2028')).toBeTruthy()
-    expect(within(card).getByText('Fachlich noch nicht abgenommen')).toBeTruthy()
+    // Checked a second time at its source, so nothing says otherwise.
+    expect(within(card).queryByText('Eine Frage ist noch offen')).toBeNull()
     expect(within(card).getAllByRole('button', { name: 'Übernehmen' })).toHaveLength(6)
 
     await userEvent
@@ -345,7 +346,7 @@ describe('the inspections of the state at a site', () => {
         ruleKey: 'technical_installations',
         systemKind: 'fire_alarm',
         state: 'DE-NW',
-        ruleValidFrom: '2009-12-28',
+        ruleValidFrom: '2019-01-01',
         buildingKind: 'retail',
         systemNote: null,
         installationId: 'i-1',

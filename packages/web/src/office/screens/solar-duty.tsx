@@ -1,6 +1,7 @@
 import {
   type FederalState,
   type IsoDate,
+  nationwide,
   type RecordState,
   ruleScopeNames,
 } from '@opengewerk/domain'
@@ -90,6 +91,11 @@ export function useSolarDuty(document: RecordState): SolarDuty | null {
 }
 
 function DutyEntry({ duty }: { readonly duty: StateLawSolar }) {
+  // A version that only changed how much is asked for does not begin the duty.
+  const since = date(duty.dutySince ?? duty.validFrom)
+  const extent =
+    duty.dutySince === undefined ? '' : `, in diesem Umfang ab dem ${date(duty.validFrom)}`
+
   return (
     <div className="flex flex-col gap-1 rounded-[4px] bg-surface-sunken px-3 py-2.5 text-[13px] leading-[1.45]">
       <div className="flex flex-wrap items-center gap-2">
@@ -99,11 +105,12 @@ function DutyEntry({ duty }: { readonly duty: StateLawSolar }) {
         ) : (
           <Status tone="neutral">Soll</Status>
         )}
+        {duty.state === nationwide ? <Status tone="neutral">Bundesrecht</Status> : null}
       </div>
       <div>
         {duty.validUntil === null
-          ? `Gilt ab dem ${date(duty.validFrom)}.`
-          : `Gilt vom ${date(duty.validFrom)} bis zum ${date(duty.validUntil)}.`}
+          ? `Gilt ab dem ${since}${extent}.`
+          : `Gilt vom ${since} bis zum ${date(duty.validUntil)}${extent}.`}
       </div>
       {solarDutyFacts(duty).map((fact) => (
         <div key={fact}>{fact}</div>
@@ -136,10 +143,6 @@ export function SolarDutyCard({ duty }: { readonly duty: SolarDuty }) {
           Die Solarpflicht richtet sich nach dem Land des Objekts, und das sagt seine Postleitzahl
           nicht. Am Objekt lässt sich das Land eintragen.
         </p>
-      ) : occasions.length === 0 ? (
-        <p className="m-0 mt-2 text-[13px] leading-[1.45] text-ink-muted">
-          In {stateName} gibt es keine Solarpflicht nach einem Gesetz, das OpenGewerk kennt.
-        </p>
       ) : (
         <div className="mt-2 flex flex-col gap-2.5">
           <SelectField
@@ -152,7 +155,7 @@ export function SolarDutyCard({ duty }: { readonly duty: SolarDuty }) {
                 label: solarTriggerLabels[one],
               })),
             ]}
-            hint={`Nur, wofür das Gesetz von ${stateName} eine Pflicht kennt.`}
+            hint={`Nur, wofür das Recht von ${stateName} oder des Bundes eine Pflicht kennt.`}
             onChange={setOccasion}
           />
           {chosen === null ? (
@@ -168,7 +171,7 @@ export function SolarDutyCard({ duty }: { readonly duty: SolarDuty }) {
             Ein Hinweis fürs Gespräch mit dem Kunden. Ob die Pflicht greift, entscheidet der
             Betrieb.
             {shown.some((one) => !one.reviewed)
-              ? ' Das Recht der Länder ist an der amtlichen Quelle gelesen, fachlich noch nicht abgenommen.'
+              ? ' Mindestens eine Angabe hier ist an der amtlichen Quelle gelesen, eine Frage dazu ist aber noch offen.'
               : ''}
           </p>
         </div>

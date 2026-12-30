@@ -53,6 +53,10 @@ export const incomingInvoiceStateLabels: Readonly<Record<IncomingInvoiceState, s
  *   a business that runs the system itself buys so (#1347): no tax, but the
  *   base goes into the return all the same (field 90),
  * - `eu_service`: a service from there, such as software, under section 13b (1),
+ * - `import`: the tax on goods from outside the EU, which the customs office or
+ *   the carrier who paid it asks for (section 15 (1) no. 2 UStG, #1473). The
+ *   goods stand in the invoice of their supplier, so a part with it is the tax
+ *   alone; the duty is a part of its own without a tax,
  * - `none`: nothing shown and nothing owed: a small business, a tax-free
  *   supply, the zero rate.
  */
@@ -64,6 +68,7 @@ export const incomingTaxes = [
   'eu_reduced',
   'eu_zero',
   'eu_service',
+  'import',
   'none',
 ] as const
 
@@ -94,6 +99,8 @@ export function incomingTaxLabel(tax: IncomingTax, rates: TaxRates | null): stri
       return 'EU-Einkauf 0 % (§ 12 Abs. 3 UStG)'
     case 'eu_service':
       return 'EU-Leistung, wir schulden die Steuer'
+    case 'import':
+      return 'Einfuhrumsatzsteuer'
     case 'none':
       return 'Keine Umsatzsteuer'
   }
@@ -136,7 +143,11 @@ export interface IncomingPosition {
   readonly account: string
   readonly tax: IncomingTax
   readonly netCents: number
-  /** As the invoice shows it; nothing for what the business owes itself, and for `none`. */
+  /**
+   * As the invoice shows it; nothing for what the business owes itself, and for
+   * `none`. With `import` it is all there is, and the account counts only where
+   * the business deducts no tax.
+   */
   readonly taxCents: number
   readonly jobId: string | null
 }
@@ -276,7 +287,15 @@ export function incomingInvoiceProblem(
   }
 
   for (const position of values.positions) {
-    if (
+    if (position.tax === 'import') {
+      if (position.netCents !== 0) {
+        return 'Zur Einfuhrumsatzsteuer gehört kein Nettobetrag. Die Ware steht in der Rechnung des Lieferanten, der Zoll ist ein eigener Betrag ohne Umsatzsteuer.'
+      }
+
+      if (position.taxCents === 0) {
+        return 'Die Einfuhrumsatzsteuer ist größer als null.'
+      }
+    } else if (
       !Number.isInteger(position.netCents) ||
       position.netCents <= 0 ||
       position.netCents > incomingInvoiceLimits.amountCents
@@ -319,6 +338,11 @@ export function incomingInvoiceProblem(
 
   if (values.discounts.length > incomingInvoiceLimits.discounts) {
     return `Eine Rechnung nennt höchstens ${String(incomingInvoiceLimits.discounts)} Skontofristen.`
+  }
+
+  // The customs office gives none, and a carrier only passes the tax on.
+  if (values.discounts.length > 0 && values.positions.some(({ tax }) => tax === 'import')) {
+    return 'Auf Einfuhrumsatzsteuer gibt es kein Skonto. Nennt die Rechnung eines, bitte die Einfuhrumsatzsteuer getrennt erfassen.'
   }
 
   for (const discount of values.discounts) {
@@ -368,6 +392,7 @@ const automaticFor: Readonly<Record<IncomingTax, AutomaticTax | null>> = {
   eu_reduced: 'input_acquisition',
   eu_zero: null,
   eu_service: 'input_reverse_charge',
+  import: null,
   none: null,
 }
 
@@ -459,6 +484,7 @@ export const inputVatPurposes = [
   'input_vat_reverse_charge',
   'input_vat_acquisition_reduced',
   'input_vat_acquisition_standard',
+  'input_vat_import',
 ] as const satisfies readonly AccountPurpose[]
 
 /** The account OpenGewerk proposes for a tax, where it ships one that fits. */
@@ -472,6 +498,7 @@ export function proposedAccount(chart: Chart, tax: IncomingTax, day: IsoDate): s
     // No account of the charts is for it; one without a tax of its own, as for none.
     eu_zero: 'external_services',
     eu_service: 'services_eu',
+    import: 'external_services',
     none: 'external_services',
   }
 
@@ -629,13 +656,23 @@ const neededOnSmall: ReadonlySet<InvoiceParticular> = new Set([
 
 /**
  * The particulars an invoice lacks. Where the business owes the tax itself the
- * relief for a small invoice does not hold (section 33 sentence 3 UStDV).
+ * relief for a small invoice does not hold (section 33 sentence 3 UStDV). A
+ * notice of the customs office is no invoice: its tax is deducted with it alone
+ * (section 15 (1) no. 2 UStG). What stands beside it without tax, mostly the
+ * duty, has none to lose.
  */
 export function missingParticulars(
   shown: ReadonlySet<InvoiceParticular>,
   grossCents: number,
   positions: readonly Pick<IncomingPosition, 'tax'>[],
 ): readonly InvoiceParticular[] {
+  if (
+    positions.some(({ tax }) => tax === 'import') &&
+    positions.every(({ tax }) => tax === 'import' || tax === 'none')
+  ) {
+    return []
+  }
+
   // Goods from the EU are bought there, also at the zero rate (section 33 sentence 3 UStDV).
   const small =
     grossCents <= smallInvoiceCents &&

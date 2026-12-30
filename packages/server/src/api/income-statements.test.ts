@@ -221,6 +221,41 @@ describe('the statement of a year', () => {
     expect(await statement(of, 2026)).toEqual({ profit: 0 })
   })
 
+  it('counts the tax on imports with its payment, deducted without the particulars of an invoice (#1473)', async () => {
+    const of = await business('Elektro Einfuhr GmbH')
+    const supplier = await call('post', '/suppliers', of.owner, 201, {
+      country: 'DE',
+      name: 'Spedition',
+    })
+    const entered = await call('post', '/incoming-invoices', of.owner, 201, {
+      supplierId: supplier['id'],
+      number: 'Z-1',
+      creditNote: false,
+      issuedOn: '2026-10-01',
+      suppliedOn: null,
+      receivedOn: '2026-10-01',
+      dueOn: null,
+      discounts: [],
+      particulars: [],
+      positions: [
+        { account: '3100', tax: 'import', netCents: 0, taxCents: 20_000, jobId: null },
+        { account: '3400', tax: 'standard', netCents: 1_000, taxCents: 190, jobId: null },
+      ],
+    })
+    const path = `/incoming-invoices/${String(entered['id'])}`
+
+    expect(await call('get', path, of.owner, 200)).toMatchObject({ taxWithheld: true })
+    await call('post', `${path}/approval`, of.owner, 200, { version: 1 })
+    expect(await statement(of, 2026)).toEqual({ profit: 0 })
+    await call('post', `${path}/payments`, of.owner, 201, {
+      version: 2,
+      paidOn: '2026-10-20',
+      amountCents: 21_190,
+    })
+    // The tax of the carrier waits for his full invoice, the one on imports does not.
+    expect(await statement(of, 2026)).toEqual({ 100: 1_190, 185: 20_000, profit: -21_190 })
+  })
+
   it('counts a supplier by what was paid, and bookings by hand by their accounts', async () => {
     const of = await business('Elektro Abfluss GmbH')
     const supplier = String(
@@ -343,6 +378,145 @@ describe('the statement of a year', () => {
       { bookedOn: '2026-12-30' },
     )
     expect(await statement(of, 2026)).toEqual(all)
+  })
+
+  it('counts material for the store once it is paid, and the interest of a small business in its line (#1472)', async () => {
+    const of = await business('Elektro Lager GmbH')
+
+    await admin.query(
+      `insert into own_accounts (tenant_id, chart, number, name)
+         values ($1, 'skr03', '3970', 'Material auf Lager'), ($1, 'skr03', '3960', 'Bestandsveränderung'),
+                ($1, 'skr03', '0980', 'Rechnungsabgrenzung')`,
+      [of.id],
+    )
+
+    const { id: supplier } = await call('post', '/suppliers', of.owner, 201, { name: 'Großhandel' })
+    const { id } = await call('post', '/incoming-invoices', of.owner, 201, {
+      supplierId: String(supplier),
+      number: 'L-1',
+      creditNote: false,
+      issuedOn: '2026-10-01',
+      suppliedOn: '2026-10-01',
+      receivedOn: '2026-10-01',
+      dueOn: null,
+      discounts: [],
+      particulars: [...invoiceParticulars],
+      positions: [
+        { account: '3970', tax: 'standard', netCents: 100_000, taxCents: 19_000, jobId: null },
+      ],
+    })
+
+    await call('post', `/incoming-invoices/${String(id)}/approval`, of.owner, 200, { version: 1 })
+    expect(await statement(of, 2026)).toEqual({ profit: 0 })
+    await call('post', `/incoming-invoices/${String(id)}/payments`, of.owner, 201, {
+      version: 2,
+      paidOn: '2026-10-20',
+      amountCents: 119_000,
+    })
+
+    const paid = { 100: 100_000, 185: 19_000, profit: -119_000 }
+
+    expect(await statement(of, 2026)).toEqual(paid)
+    // Half of it is still there at the end of the year: nobody paid less for it.
+    await byHand(of, '2026-12-31', '3960', '3970', 50_000)
+    expect(await statement(of, 2026)).toEqual({ ...paid, 100: 100_000 })
+
+    await byHand(of, '2026-12-01', '0980', '1200', 12_000)
+    expect(
+      (
+        (await call('get', '/income-statements/2026', of.owner, 200)) as {
+          statement: { outside: unknown }
+        }
+      ).statement.outside,
+    ).toEqual([{ account: '0980', name: 'Rechnungsabgrenzung', cents: 12_000 }])
+
+    await byHand(of, '2026-12-01', '1200', '2650', 700)
+    expect(await statement(of, 2026)).toEqual({ ...paid, 103: 700, profit: paid.profit + 700 })
+    await admin.query(
+      `insert into tenant_parameters (tenant_id, key, valid_from, unit, value)
+       values ($1, 'small_business.claimed', '2026-01-01', 'flag', 1)`,
+      [of.id],
+    )
+    expect(await statement(of, 2026)).toEqual({ ...paid, 111: 700, profit: paid.profit + 700 })
+    // No longer a small one from December on, what came in then is income like any other.
+    await admin.query(
+      `insert into tenant_parameters (tenant_id, key, valid_from, unit, value)
+       values ($1, 'small_business.claimed', '2026-12-10', 'flag', 0)`,
+      [of.id],
+    )
+    await byHand(of, '2026-12-10', '1200', '2650', 300)
+    expect(await statement(of, 2026)).toEqual({
+      ...paid,
+      103: 300,
+      111: 700,
+      profit: paid.profit + 1_000,
+    })
+  })
+
+  it('counts the interest of a reminder by what the business was on the day it was paid (#1472)', async () => {
+    const of = await business('Elektro Mahnung GmbH')
+    const on = (day: string) => {
+      vi.setSystemTime(new Date(`${day}T10:00:00Z`))
+    }
+
+    vi.useFakeTimers({ toFake: ['Date'] })
+
+    try {
+      on('2026-01-05')
+
+      const { id } = await call('post', '/documents', of.owner, 201, {
+        customerId: of.customer,
+        kind: 'final_invoice',
+        documentDate: '2026-01-05',
+        serviceFrom: '2026-01-02',
+        serviceUntil: '2026-01-02',
+        paymentTermDays: 14,
+      })
+
+      await call('post', `/documents/${String(id)}/lines`, of.owner, 201, {
+        designation: 'Arbeiten',
+        quantityMilli: 1000,
+        unit: 'flat_rate',
+        unitPriceCents: 1_000_000,
+      })
+      await call('post', `/documents/${String(id)}/issue`, of.owner, 201)
+
+      let reminder = ''
+
+      // The first only begins the default, a later one asks for the interest since.
+      for (const day of ['2026-02-02', '2026-03-02']) {
+        on(day)
+        reminder = String(
+          (await call('post', '/dunning/notices', of.owner, 201, { invoiceIds: [id] }))['id'],
+        )
+        await call('post', `/documents/${reminder}/issue`, of.owner, 201)
+      }
+
+      on('2026-05-04')
+      await call('post', '/payments', of.owner, 201, {
+        customerId: of.customer,
+        receivedOn: '2026-05-04',
+        amountCents: 100,
+        shares: [{ documentId: reminder, amountCents: 100 }],
+      })
+
+      for (const [from, claimed] of [
+        // Only the day of the money lies in it, not that of the reminder nor the end of the year.
+        ['2026-01-01', 0],
+        ['2026-04-01', 1],
+        ['2026-06-01', 0],
+      ] as const) {
+        await admin.query(
+          `insert into tenant_parameters (tenant_id, key, valid_from, unit, value)
+           values ($1, 'small_business.claimed', $2, 'flag', $3)`,
+          [of.id, from, claimed],
+        )
+      }
+
+      expect(await statement(of, 2026)).toEqual({ 111: 100, profit: 100 })
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('keeps what a correction gives back as income until the money goes', async () => {

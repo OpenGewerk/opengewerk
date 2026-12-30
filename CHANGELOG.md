@@ -39,7 +39,7 @@ Für das Update:
   noch stimmt (#1430). Ab 1.000 kg wurde daraus ein Tausendstel, und der Metallzuschlag war viel zu niedrig. Bestehende
   Werte ändert das Update nicht.
 - Jeder Betrieb bekommt die Rollen „Buchhaltung“ und „Steuerberater“. Zugang dazu hat erst, wem der Inhaber sie gibt.
-- Die Migrationen 0186 bis 0211 laufen beim Start.
+- Die Migrationen 0186 bis 0212 laufen beim Start.
 
 Der Abschnitt „Sicherheit“ schließt Lücken beim Löschen von Kunden und Leads, beim Sperren eines Zugangs und bei der
 Sicherung. Welche Fassungen betroffen waren, steht in den Advisories.
@@ -196,6 +196,9 @@ Sicherung. Welche Fassungen betroffen waren, steht in den Advisories.
   und für die Rückreise von dort nennt OpenGewerk keine Pauschale. Den Stundenlohn kennt OpenGewerk nicht, die Grenzen dafür prüft die
   Lohnabrechnung. Stellt der Betrieb das Essen, kürzt sie auch die Pauschale. Fachlich abgenommen ist das Regelpaket
   noch nicht. Die Migration 0202 bringt die Tabelle `nights_away` und läuft nach ihrer Rücknahme auch erneut.
+- Einfuhrumsatzsteuer an der Eingangsrechnung (#1473). Bisher ließ sie sich nirgends buchen und fehlte in Kennzahl 62
+  der Voranmeldung und in der EÜR. Ein Bescheid des Zolls braucht dafür keine Pflichtangaben einer Rechnung, Skonto gibt
+  es auf diese Steuer nicht. Die Rücknahme der Migration 0212 hält an, solange eine Rechnung sie enthält.
 - Einkäufe in der EU mit der Steuer, die der Betrieb selbst schuldet (#1325). Eine Eingangsrechnung kennt jetzt
   „EU-Einkauf“ zu 19 % und 7 % für Ware und „EU-Leistung“ für Software, Werbung und Ähnliches. OpenGewerk bucht die
   Steuer auf beiden Seiten, als Schuld und als Vorsteuer, und beim Kleinunternehmer als Teil des Aufwands. In der
@@ -234,7 +237,7 @@ Sicherung. Welche Fassungen betroffen waren, steht in den Advisories.
   Sonst gälte ein Antrag zu früh als bewilligt. Bisher fehlte das Gesetz, weil das
   amtliche Portal am 15.12.2026 nichts ausgeliefert hat. Wer mit Kundschaft oder Beschäftigten in Sachsen arbeitet, hat damit auch
   Prüfpflichten und Rauchwarnmelder aus dem amtlichen Text statt aus einer Abschrift; geändert hat sich an ihnen
-  nichts. Fachlich abgenommen ist das alles noch nicht (#1296).
+  nichts.
 - BWA je Monat (#343). Unter „BWA“ steht, was ein Monat gebracht und gekostet hat, vom Umsatz über den Rohertrag bis zum
   vorläufigen Ergebnis, daneben der Vormonat, derselbe Monat im Vorjahr und die Summen seit Januar, soweit es dafür
   Buchungen gibt. Banken und Steuerberatungen fragen im laufenden Jahr danach, und der Betrieb sieht, welcher Monat sich
@@ -242,24 +245,26 @@ Sicherung. Welche Fassungen betroffen waren, steht in den Advisories.
   Seite zum Weitergeben, mit denselben Vergleichen und den Beträgen, die in keine Zeile gehören. Löhne und Abschreibungen zählen nur, wenn sie von Hand gebucht sind; die Seite und das PDF sagen
   es. Sehen können sie Inhaber und Buchhaltung.
 - Einnahmenüberschussrechnung aus der Buchhaltung und Buchungen von Hand (#341). Unter „EÜR“ steht der Gewinn eines
-  Jahres in den Zeilen und Kennzahlen der Anlage EÜR, zum Übertragen in ELSTER, als CSV und als PDF. Es zählt der Tag, an dem
-  Geld fließt: eine Rechnung im Jahr ihrer Zahlung, eine Eingangsrechnung mit dem Teil, der überwiesen ist.
+  Jahres in den Zeilen und Kennzahlen der Anlage EÜR, zum Übertragen in ELSTER, als CSV und als PDF. Es zählt der Tag,
+  an dem Geld fließt: eine Rechnung im Jahr ihrer Zahlung, eine Eingangsrechnung mit dem Teil, der überwiesen ist.
   Umsatzsteuer, die in den ersten zehn Tagen eines Jahres fällig ist und bezahlt wird, zählt zum Jahr davor. Nicht
   abziehbare Beträge stehen daneben und mindern den Gewinn nicht. Was keine Rechnung hat, bucht der Betrieb jetzt im
   Journal mit „Buchung erfassen“: Löhne, Versicherungen, die Umsatzsteuer an das Finanzamt und die Abschreibungen, die
   es bis zur Anlagenbuchhaltung nur so gibt. Auf Konten mit Umsatzsteuer, auf Kasse, Forderungen und Verbindlichkeiten
   geht keine Buchung von Hand, damit Voranmeldung, Kassenbuch und offene Posten stimmen. Eine solche Buchung lässt sich
-  stornieren. Die Migration 0199 lässt die neue Art der Buchung zu; ihre Rücknahme hält an, solange es eine gibt. Der
-  Kontenrahmen ordnet seine Konten dafür feiner: Abschreibungen, Fahrzeugkosten, Bewirtung, Reparaturen, EDV und
-  Bürobedarf haben je ihre Zeile, Erlöse zu 0 % stehen bei den umsatzsteuerfreien, und die Steuer auf einen Einkauf in
-  der EU zählt nicht mehr als Einnahme. Einschränkungen: Hinterlegt ist der Vordruck für 2026. Andere Zahlungen um den
-  Jahreswechsel, die sich regelmäßig wiederholen, ordnet OpenGewerk nicht um, Guthaben von Kunden stehen erst darin,
-  wenn sie einer Rechnung zugeordnet sind, dann aber an dem Tag, an dem das Geld kam, eine Buchung von Hand zählt an
-  ihrem Tag, auch wenn das Geld erst später fließt, und die private Nutzung eines Firmenwagens lässt sich noch nicht
-  buchen. Was eine Rechnungskorrektur dem Kunden gutschreibt, bleibt Einnahme, bis es zurückgezahlt ist, und Storniertes
-  zählt in keinem Jahr. Wie die Voranmeldung trägt die EÜR „Vorschau, nicht abgabefertig“. Zahlungen, die vor dem
-  Kontenrahmen eingegangen sind, stehen nicht im Journal, zählen hier aber mit; den Teil der Rechnung, den sie bezahlt
-  haben, trägt der erste Start nach dem Update nach, und bis dahin sagt es ein Hinweis.
+  stornieren. Die Migration 0199 lässt die neue Art der Buchung zu; ihre Rücknahme hält an, solange es eine gibt.
+  Einschränkungen: Hinterlegt ist der Vordruck für 2026. Andere Zahlungen um den Jahreswechsel, die sich regelmäßig
+  wiederholen, ordnet OpenGewerk nicht um, Guthaben von Kunden stehen erst darin, wenn sie einer Rechnung zugeordnet
+  sind, dann aber an dem Tag, an dem das Geld kam, eine Buchung von Hand zählt an ihrem Tag, auch wenn das Geld erst
+  später fließt, und die private Nutzung eines Firmenwagens lässt sich noch nicht buchen. Was eine Rechnungskorrektur
+  dem Kunden gutschreibt, bleibt Einnahme, bis es zurückgezahlt ist, und Storniertes zählt in keinem Jahr. Wie die
+  Voranmeldung trägt die EÜR „Vorschau, nicht abgabefertig“. Zahlungen, die vor dem Kontenrahmen eingegangen sind,
+  stehen nicht im Journal, zählen hier aber mit; den Teil der Rechnung, den sie bezahlt haben, trägt der erste Start
+  nach dem Update nach, und bis dahin sagt es ein Hinweis. Material auf Lager und Anzahlungen an Lieferanten zählen mit
+  ihrer Zahlung, und eine Zahlung ohne passende Zeile steht unter „Ohne Zeile“, statt zu fehlen; Gewinnabführung und
+  Verlustübernahme erscheinen auch in der BWA (#1472). Umsatzsteuer, die in einer Buchung gezahlt und erstattet wird,
+  steht womöglich nur mit dem Unterschied da. Die Zuordnung der Konten ist damit gegen Kontenrahmen und Anleitung
+  geprüft (#1146).
 - Umsatzsteuer-Voranmeldung aus dem Journal (#342). Bisher rechnete der Betrieb sie außerhalb von OpenGewerk, obwohl
   jede Steuer schon gebucht war. Unter „Umsatzsteuer“ stehen jetzt die Voranmeldungen eines Jahres mit dem Tag, bis zu
   dem sie abzugeben sind, und jede zeigt ihre Beträge so, wie der Vordruck des Finanzamts sie ordnet: Zeile, Kennzahl,
@@ -316,7 +321,8 @@ Sicherung. Welche Fassungen betroffen waren, steht in den Advisories.
   Pflichtangaben, Summen und Steuern nach EN 16931 und bei einer XRechnung die deutschen Regeln, bei CII dazu das Schema.
   Jeder Befund steht mit der Nummer der Regel und einem deutschen Satz da, den das Büro dem Rechnungssteller schicken
   kann; nur was das Schema meldet, steht auf Englisch dabei. Aufbewahrt wird die Rechnung trotzdem. Damit OpenGewerk
-  nichts beanstandet, was erlaubt ist, hält ein Test diese Regeln gegen 292 amtliche Prüffälle der EN 16931 (#1339). Die
+  nichts beanstandet, was erlaubt ist, hält ein Test diese Regeln gegen 292 amtliche Prüffälle der EN 16931 (#1339). Fehlt bei CII die
+  Währung an der Umsatzsteuer, sagt OpenGewerk das jetzt auch. Die
   Datei kommt von außen: Auch ihre Anhänge gehen durch den Virenscanner, und ein PDF wird nur so weit ausgepackt, wie
   eine Rechnung groß sein kann. Dieselbe Datei wird beim zweiten Mal erkannt, und kommt dieselbe Nummer
   vom selben Rechnungssteller in einer anderen Datei, weist die Ansicht darauf hin. Sehen und aufnehmen dürfen das
@@ -356,36 +362,34 @@ Sicherung. Welche Fassungen betroffen waren, steht in den Advisories.
   Breite braucht. Das Büro wählt den Anlass, also Neubau, Dachsanierung, Parkplatz oder was das Gesetz des Landes
   sonst kennt, und die Karte nennt je Nutzung, ab wann die Pflicht gilt und, wo das Gesetz es nennt, bis wann, ab
   welcher Fläche oder Zahl der Stellplätze, den Mindestanteil der Fläche, den Nachweis mit seiner Frist, wo das Gesetz
-  einen verlangt, und die Fundstelle. Als Angebot über eine PV-Anlage zählt eines, dessen Anlage eine PV-Anlage ist,
+  einen verlangt, und die Fundstelle. Ab 2027 gilt daneben in jedem Land die Solarpflicht des Bundes (§ 106 GModG); sie
+  steht als Bundesrecht dabei (#1474). Als Angebot über eine PV-Anlage zählt eines, dessen Anlage eine PV-Anlage ist,
   oder eines ohne Anlage mit einer Position zum Nullsteuersatz; eines, dessen Anlage ein Speicher ist, zählt nicht.
   Das Land ist das am Objekt eingetragene oder das seiner Postleitzahl, und das Objekt ist das des Angebots, sonst das
   seiner Anlage oder seines Auftrags. Gespeichert wird der Anlass nicht, denn die Karte ist eine Information fürs
   Gespräch mit dem Kunden: Ob die Pflicht greift, entscheidet der Betrieb.
 - Bildungsurlaub als Art einer Abwesenheit (#1294). Neben Urlaub und Krankheit gibt es jetzt Bildungsurlaub in den
-  Ländern mit einem Gesetz; Bayern hat keines, Sachsen erst ab 2027 (#1297). Was gilt,
-  kommt aus dem Recht der Länder im Fundament: die Tage je Zeitraum, ob der Zeitraum ein oder zwei Jahre dauert und wo er
-  beginnt, die Wartezeit, wie lange vorher anzukündigen ist und bis wann das Büro ablehnen kann. Maßgeblich ist das Land,
-  in dem die Person arbeitet; vorgegeben ist das Land des Betriebs, und an den Abwesenheiten einer Person lässt sich ein
-  anderes einstellen. Beantragt wird wie Urlaub, auf der Baustelle mit der Wahl der Art. Wo das Gesetz eine Bewilligung
-  ohne Antwort kennt (nicht in Bremen, Hamburg, Mecklenburg-Vorpommern, Rheinland-Pfalz, Sachsen-Anhalt und
+  Ländern mit einem Gesetz; Bayern hat keines, Sachsen erst ab 2027 (#1297). Was gilt, kommt aus dem Recht der Länder im
+  Fundament: die Tage je Zeitraum, ob der Zeitraum ein oder zwei Jahre dauert und wo er beginnt, die Wartezeit, wie
+  lange vorher anzukündigen ist und bis wann das Büro ablehnen kann. Maßgeblich ist das Land, in dem die Person
+  arbeitet; vorgegeben ist das Land des Betriebs, und an den Abwesenheiten einer Person lässt sich ein anderes
+  einstellen. Beantragt wird wie Urlaub, auf der Baustelle mit der Wahl der Art. Wo das Gesetz eine Bewilligung ohne
+  Antwort kennt (nicht in Bremen, Hamburg, Mecklenburg-Vorpommern, Rheinland-Pfalz, Sachsen-Anhalt und
   Schleswig-Holstein), sieht das Büro bei jedem Antrag den letzten Tag für eine Ablehnung. Er wird beim Antrag
-  festgehalten, ein später geändertes Land verschiebt ihn nicht, und ein offener Antrag lässt sich deshalb nicht
-  ändern. Danach lässt sich der Antrag nicht mehr ablehnen, und
-  der Lauf jede Minute trägt ihn als freigegeben ein, weil das Gesetz ihn dann als bewilligt ansieht. Bildungsurlaub zählt nicht auf den
-  Jahresurlaub, im Zeitkonto zählt er wie Urlaub, und ein Tag, an dem jemand krank ist, zählt auch hier nicht. Wer
-  weniger als fünf Tage in der Woche arbeitet, hat anteilig weniger Tage, gerundet auf halbe. Wer in Mecklenburg-Vorpommern
-  oder Rheinland-Pfalz in einem geraden Jahr eintritt, hat in diesem Jahr die Hälfte. Wartezeit, späte
-  Ankündigung und mehr Tage als der Anspruch sind Hinweise, keine Sperre, weil ein Betrieb freiwillig mehr geben darf.
-  Ob ein Kleinbetrieb ablehnen darf, nennt die Seite als Hinweis mit Fundstelle; die Beschäftigten zählt OpenGewerk
-  nicht. Bisher musste ein Betrieb Bildungsurlaub als Urlaub oder gar nicht eintragen. Einschränkungen: Die Wartezeit
-  zählt ab dem Eintritt in diesen Betrieb, nicht ab der ersten Arbeit in dem Land. Wo der Zeitraum mit dem ersten
-  Bildungsurlaub beginnt (Brandenburg), folgen die Zeiträume danach ohne Lücke aufeinander. Ein Antrag, der erst nach
-  dem Tag gestellt wird, bis zu dem das Büro ablehnen kann, löst keine Bewilligung von selbst aus. Nennt ein Gesetz Gründe für eine
+  festgehalten, ein später geändertes Land verschiebt ihn nicht, und ein offener Antrag lässt sich deshalb nicht ändern.
+  Danach lässt sich der Antrag nicht mehr ablehnen, und der Lauf jede Minute trägt ihn als freigegeben ein, weil das
+  Gesetz ihn dann als bewilligt ansieht. Bildungsurlaub zählt nicht auf den Jahresurlaub, im Zeitkonto zählt er wie
+  Urlaub, und ein Tag, an dem jemand krank ist, zählt auch hier nicht. Wer weniger als fünf Tage in der Woche arbeitet,
+  hat anteilig weniger Tage, gerundet auf halbe. Wer in Mecklenburg-Vorpommern oder Rheinland-Pfalz in einem geraden
+  Jahr eintritt, hat in diesem Jahr die Hälfte. Wartezeit, späte Ankündigung und mehr Tage als der Anspruch sind
+  Hinweise, keine Sperre, weil ein Betrieb freiwillig mehr geben darf. Ob ein Kleinbetrieb ablehnen darf, nennt die
+  Seite als Hinweis mit Fundstelle; die Beschäftigten zählt OpenGewerk nicht. Einschränkungen: Die Wartezeit zählt ab
+  dem Eintritt in diesen Betrieb, nicht ab der ersten Arbeit in dem Land. Ein Antrag, der erst nach dem Tag gestellt
+  wird, bis zu dem das Büro ablehnen kann, löst keine Bewilligung von selbst aus. Nennt ein Gesetz Gründe für eine
   Ablehnung mit einer Zahl, stehen sie in der Akte, etwa in Baden-Württemberg der Kleinbetrieb mit Stichtag und Zählung
-  der Teilzeit (#1314). Dass dort die Bewilligung ohne Antwort entfällt, wenn die Schiedsstelle
-  angerufen ist, trägt das Büro am offenen Antrag ein, solange der letzte Tag für eine Antwort noch kommt: Danach gibt der
-  Lauf ihn nicht von selbst frei, und ablehnen bleibt möglich. Fachlich abgenommen ist
-  das Recht der Länder noch nicht, und die Seite sagt das.
+  der Teilzeit (#1314). Dass dort die Bewilligung ohne Antwort entfällt, wenn die Schiedsstelle angerufen ist, trägt das
+  Büro am offenen Antrag ein, solange der letzte Tag für eine Antwort noch kommt: Danach gibt der Lauf ihn nicht von
+  selbst frei, und ablehnen bleibt möglich. Ist zu einem Gesetz noch eine Frage offen, sagt die Seite das.
 - Prüfpflichten des Landes und Rauchwarnmelder am Objekt (#1293). Ein Objekt kennt jetzt sein Bundesland, das die
   Postleitzahl setzt und das Büro ändern kann, und wahlweise die Gebäudeart eines Sonderbaus. Am Objekt stehen dann die
   Prüfungen, die die Prüfverordnung des Landes für diese Gebäudeart verlangt, je Anlage mit Frist, Prüfer und
@@ -399,13 +403,12 @@ Sicherung. Welche Fassungen betroffen waren, steht in den Advisories.
   zählen dabei nicht, und ein Code, der über die Grenze eines Stadtstaats reicht, bleibt ebenfalls offen. Eine Pflicht
   hängt wahlweise an einer Anlage des Objekts; wird die Anlage gelöscht oder an ein anderes Objekt verschoben, erinnert
   die Pflicht ohne sie weiter. Mehrere Anlagen derselben Art haben je ihren eigenen Prüftermin (#1304), und
-  erledigt ist eine solche Frist mit dem Tag der Prüfung (#1307). Fachlich abgenommen ist das Landesrecht noch nicht, und
-  die Karte sagt das.
+  erledigt ist eine solche Frist mit dem Tag der Prüfung (#1307).
 - Das Recht der Länder für alle 16 Länder im Fundament (#1292, ADR 0018): die gesetzlichen Feiertage, die Prüfung technischer
   Anlagen nach dem Bauordnungsrecht, die Rauchwarnmelder der Landesbauordnungen, die Solarpflicht und der
   Bildungsurlaub, je Land mit Fundstelle, Gesetz und dem Tag, ab dem und bis zu dem es gilt. Bisher stand nur das
-  Feiertagsrecht für alle Länder bereit, das Bauordnungsrecht nur für Baden-Württemberg in der Haustechnik. Gelesen
-  und gegengelesen ist an der amtlichen Quelle des Landes. Ob jemand eine Angabe fachlich abgenommen hat, sagt sie selbst. Ein falscher Eintrag fällt beim Laden auf, nicht erst bei einer Frage, und dreißig Tage bevor eine Vorschrift
+  Feiertagsrecht für alle Länder bereit, das Bauordnungsrecht nur für Baden-Württemberg in der Haustechnik. Jede
+  Angabe ist an der amtlichen Quelle gelesen und ein zweites Mal dagegen geprüft; wo etwas offen blieb, sagt sie es selbst (#1296). Ein falscher Eintrag fällt beim Laden auf, nicht erst bei einer Frage, und dreißig Tage bevor eine Vorschrift
   mit festem Ende ausläuft, legt der Workflow „Regelpakete erneuern“ ein Issue an. Die Feiertage liest die
   Handwerkersoftware jetzt von dort; das übrige Recht hat einen eigenen Einstieg
   (`@opengewerk/platform-domain/state-law`), und was sie daraus macht, steht unter #1293, #1294 und #1295.
@@ -1095,8 +1098,8 @@ Sicherung. Welche Fassungen betroffen waren, steht in den Advisories.
 - Vite 8.4.4 statt 8.3.3. Bis 8.3.6 konnte eine Anfrage an den Entwicklungsserver fremden Code ausführen
   (GHSA-p4f5-76q4-ffq7), wenn jemand ihn mit `--host` oder `server.host` ins Netz gestellt hat. OpenGewerk selbst
   startet ihn nie so, und das Abbild enthält Vite nicht. Betroffen sein konnte nur, wer am Code arbeitet. Dazu `semver`
-  7.8.6 und 6.3.2 (GHSA-rfgr-cjwv-66j6), weil ein präparierter Versionsbereich die alten Fassungen lange rechnen ließ;
-  auch das steckt nur in Werkzeugen zum Bauen und Prüfen.
+  7.8.6 und 6.3.2 (GHSA-rfgr-cjwv-66j6) und `minimatch` 11.0.30 (GHSA-p9q2-3w37-w9wr), weil präparierte Eingaben die
+  alten Fassungen lange rechnen ließen; auch das steckt nur in Werkzeugen zum Bauen und Prüfen.
 - pnpm 12.30.1 statt 12.4.2 (#1376). Vor 12.10.0 konnte ein präpariertes Paket beim Installieren Dateien außerhalb
   des globalen virtuellen Stores schreiben (GHSA-jg5c-8mvg-5wph). OpenGewerk schaltet diesen Store nirgends ein, und
   das Abbild enthält pnpm nicht. Warum trotzdem: Wer ihn auf dem eigenen Rechner eingeschaltet hat, war beim Arbeiten

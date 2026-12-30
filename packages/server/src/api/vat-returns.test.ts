@@ -314,6 +314,30 @@ describe('the fields of a VAT return', () => {
     expect(await fields(of, '2026-08')).toEqual({ 84: 500, 85: 9_510, 67: 9_510, 83: 0 })
     expect(await fields(of, '2026-09')).toEqual({ 66: 19_000, 83: -19_000 })
 
+    // From outside the EU (#1473): what the customs office asks for, duty and tax.
+    await bill('Z-1', {
+      discounts: [],
+      particulars: [],
+      issuedOn: '2026-07-10',
+      suppliedOn: null,
+      receivedOn: '2026-07-10',
+      positions: [
+        { account: '3100', tax: 'none', netCents: 4_000, taxCents: 0, jobId: null },
+        { account: '3100', tax: 'import', netCents: 0, taxCents: 20_000, jobId: null },
+      ],
+    })
+    expect(await fields(of, '2026-07')).toEqual({ 62: 20_000, 83: -20_000 })
+    await bill('Z-2', {
+      creditNote: true,
+      discounts: [],
+      particulars: [],
+      issuedOn: '2026-07-20',
+      suppliedOn: null,
+      receivedOn: '2026-07-20',
+      positions: [{ account: '3100', tax: 'import', netCents: 0, taxCents: 20_000, jobId: null }],
+    })
+    expect(await fields(of, '2026-07')).toEqual({ 83: 0 })
+
     // From the EU (#1325): goods with the invoice, a service with the month it was for.
     await bill('EU-1', {
       discounts: [],
