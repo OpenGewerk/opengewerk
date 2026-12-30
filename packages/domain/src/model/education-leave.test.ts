@@ -223,7 +223,7 @@ describe('the grounds to turn a request down (#1314)', () => {
   it('name the people, the day they are counted on, and how part-timers count', () => {
     expect(educationLeaveRefusals(rule('DE-BW'))).toEqual([
       'am 1. Januar weniger als 10 Personen beschäftigt sind (ohne Auszubildende; Teilzeit zählt bis 20 Stunden halb, bis 30 Stunden zu drei Vierteln)',
-      'im Jahr schon 10 % der Bildungszeit genommen oder bewilligt sind, die allen zusammen zusteht',
+      'im Jahr schon 10 % der Bildungszeit genommen oder bewilligt sind, die am 1. Januar allen zusammen zusteht',
     ])
   })
 
@@ -272,7 +272,7 @@ describe('the grounds to turn a request down (#1314)', () => {
 
     expect(educationLeaveRefusals(rule('DE-TH'))).toEqual([
       `bei höchstens 25 Beschäftigten im Jahr schon 5 Tage genommen oder zugesagt sind ${counting}`,
-      `bei 26 bis 50 Beschäftigten die Tage im Jahr die Hälfte der Zahl der am 1. Januar Beschäftigten erreichen ${counting}`,
+      `bei mehr als 25 und höchstens 50 Beschäftigten die Tage im Jahr die Hälfte der Zahl der am 1. Januar Beschäftigten erreichen ${counting}`,
       `bei mehr als 50 Beschäftigten die Tage im Jahr die Zahl der am 1. Januar Beschäftigten erreichen ${counting}`,
     ])
   })
