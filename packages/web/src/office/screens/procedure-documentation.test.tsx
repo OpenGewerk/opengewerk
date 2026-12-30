@@ -73,6 +73,12 @@ beforeEach(() => {
       )
     }
 
+    if (method === 'PUT' && typeof init?.body === 'string') {
+      const notes = JSON.parse(init.body) as Partial<ProcedureDocumentation['notes']>
+
+      kept = { ...kept, notes: { ...kept.notes, ...notes } }
+    }
+
     const answer =
       path === '/api/auth/get-session'
         ? {
@@ -182,6 +188,11 @@ describe('the documentation of the procedures', () => {
       ])
     })
     await screen.findByText('Gespeichert.')
+    expect(
+      ['Kontrollen', 'Andere Programme', 'Betrieb des Servers'].map(
+        (label) => screen.getByLabelText<HTMLTextAreaElement>(label).value,
+      ),
+    ).toEqual(['Jeden Freitag', 'Lohn bei der Kanzlei', 'Im Büro'])
     await userEvent.type(screen.getByLabelText('Belege auf Papier'), ' 2026')
     await userEvent.click(screen.getByRole('button', { name: 'Speichern' }))
     await waitFor(() => {

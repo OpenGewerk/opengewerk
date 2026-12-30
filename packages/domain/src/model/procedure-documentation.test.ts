@@ -97,6 +97,17 @@ describe('the documentation of the procedures', () => {
     expect(text).toContain('| Buchungsbelege und Rechnungen | 8 Jahre')
   })
 
+  it('gives the extension of the returns its own day', () => {
+    const extended = describeProcedures({
+      ...facts,
+      settings: { ...facts.settings, extension: { value: 1, from: '2026-12-01' as IsoDate } },
+    })
+
+    expect(extended).toContain('| Umsatzsteuer-Voranmeldung | Jeden Monat | 01.01.2026 |')
+    expect(extended).toContain('| Dauerfristverlängerung | ja | 01.12.2026 |')
+    expect(describeProcedures(facts)).not.toContain('| Dauerfristverlängerung |')
+  })
+
   it('says where a document goes out that nobody looked at, and only there', () => {
     const unseen = /ohne dass sie jemand ansieht/g
 

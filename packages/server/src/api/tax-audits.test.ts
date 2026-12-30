@@ -550,6 +550,52 @@ describe('what lessens something', () => {
       { number: 'MA-1', name: 'Familie "Berg"; Süd' },
     ])
   })
+
+  it('is what is open on a credit note of a supplier, named by what cancelled it', async () => {
+    await admin.query(
+      `begin; set local session_replication_role = replica; set local app.user_id = 'moritz';
+       with booked as (
+         insert into journal_entries (tenant_id, year, number, kind, booked_on, document_date, text, chart, created_by)
+           values ('${north}', 2015, 1, 'regular', '2015-12-20', '2015-12-20', 'Gutschrift', 'skr03', 'moritz') returning id),
+       cancelled as (
+         insert into journal_entries (tenant_id, year, number, kind, booked_on, document_date, text, chart, created_by, reverses_id)
+           select '${north}', 2016, 1, 'reversal', '2016-01-15', '2016-01-15', 'Storno', 'skr03', 'moritz', id from booked)
+       insert into incoming_invoices (tenant_id, supplier_id, number, number_key, credit_note, issued_on, received_on,
+                                      discounts, particulars, net_cents, tax_cents, gross_cents, state,
+                                      journal_entry_id, decided_by, decided_at)
+         select '${north}', '${supplier}', 'GS-8', 'gs8', true, '2015-12-20'::date, '2015-12-21'::date, '[]'::jsonb, '{}'::text[],
+                10000, 1900, 11900, 'approved', id, 'bea', now() from booked;
+       commit;`,
+    )
+
+    // The year after: nothing but the reversal is booked in it.
+    const id = await audit('2016-01-01', '2016-12-31')
+
+    expect((await table(id, 'incoming_invoices')).rows).toMatchObject([{ number: 'GS-8' }])
+    expect((await table(id, 'open_items')).rows).toMatchObject([
+      { side: 'Lieferant', number: 'GS-8', open: -11_900 },
+    ])
+  })
+
+  it('is told of a customer restricted on a request for deletion as well', async () => {
+    await admin.query(
+      `begin; set local session_replication_role = replica;
+       insert into erasure_requests (tenant_id, customer_id, received_on, channel, status, answer_due_on, restricted_at, created_by)
+         select tenant_id, customer_id, '${today}', (enum_range(null::erasure_request_channel))[1], 'restricted', '${today}', now(), 'moritz'
+           from documents where number = '${invoice}';
+       commit;`,
+    )
+
+    const id = await audit('2023-01-01', '2023-12-31')
+
+    expect((await table(id, 'open_items')).rows).toMatchObject([
+      { number: 'MA-1', name: 'Familie "Berg"; Süd' },
+    ])
+    expect((await table(id, 'customers')).rows).toHaveLength(1)
+    await admin.query(
+      `begin; set local session_replication_role = replica; delete from erasure_requests; commit;`,
+    )
+  })
 })
 
 describe('the files handed over', () => {

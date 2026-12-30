@@ -659,7 +659,7 @@ export const roles: Readonly<Record<RoleKey, Role>> = {
     secondFactor: true,
     logged: true,
   },
-  // Sees an open audit and nothing else, not even what the business is called.
+  // Sees an open audit and nothing else of the business but its name.
   tax_auditor: {
     key: 'tax_auditor',
     label: 'Betriebsprüfung',
