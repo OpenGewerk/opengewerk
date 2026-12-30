@@ -114,6 +114,15 @@ describe('solarDutyFacts', () => {
     ])
   })
 
+  it('keeps the day a duty began where a version only changed its extent, and not where a step brings more buildings in', () => {
+    const since = (state: 'DE-BW' | 'DE-NW', key: string, day: string) =>
+      solarDutiesOf(state, day).find((duty) => duty.key === key)?.dutySince
+
+    expect(since('DE-BW', 'roof_renovation', '2026-12-16')).toBe('2023-01-01')
+    expect(since('DE-NW', 'new_non_residential', '2026-12-16')).toBe('2024-01-02')
+    expect(since('DE-BW', 'federal_existing_public', '2031-01-01')).toBeUndefined()
+  })
+
   it('says of a renovated public roof in Berlin that it is only to be made fit', () => {
     const roof = solarDutiesFor(solarDutiesOf('DE-BE', '2026-12-16'), 'roof_renovation').find(
       ({ key }) => key === 'roof_public',

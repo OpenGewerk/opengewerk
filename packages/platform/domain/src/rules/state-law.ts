@@ -308,6 +308,11 @@ export interface StateLawSolar extends StateLawEntry<RuleScope> {
   readonly use: SolarUse
   /** A duty, or what the law only says should happen. */
   readonly binding: boolean
+  /**
+   * The day the duty itself began, where this version only changed what it asks
+   * for and an earlier one has the duty already.
+   */
+  readonly dutySince?: IsoDate
   /** The least share of the area to cover, in basis points, where the law names one. */
   readonly shareBasisPoints: number | null
   /** What the share is measured by, as the rest of "60 % …", where the entry says it. */
@@ -733,6 +738,11 @@ export function stateLawOf(files: {
           typeof entry.shareOf === 'string' &&
           entry.shareOf.trim().length > 0),
       `Solarpflicht ${entry.key} (${entry.state}): Woran sich der Anteil misst, sagt nur ein Eintrag mit einem Anteil, und als Text.`,
+    )
+    check(
+      entry.dutySince === undefined ||
+        (isDay(entry.dutySince) && entry.dutySince < entry.validFrom),
+      `Solarpflicht ${entry.key} (${entry.state}): Die Pflicht beginnt nicht vor dieser Fassung.`,
     )
     check(
       entry.roofOnly === undefined ||

@@ -91,6 +91,9 @@ export function useSolarDuty(document: RecordState): SolarDuty | null {
 }
 
 function DutyEntry({ duty }: { readonly duty: StateLawSolar }) {
+  // A version that only changed how much is asked for does not begin the duty.
+  const since = date(duty.dutySince ?? duty.validFrom)
+
   return (
     <div className="flex flex-col gap-1 rounded-[4px] bg-surface-sunken px-3 py-2.5 text-[13px] leading-[1.45]">
       <div className="flex flex-wrap items-center gap-2">
@@ -104,8 +107,8 @@ function DutyEntry({ duty }: { readonly duty: StateLawSolar }) {
       </div>
       <div>
         {duty.validUntil === null
-          ? `Gilt ab dem ${date(duty.validFrom)}.`
-          : `Gilt vom ${date(duty.validFrom)} bis zum ${date(duty.validUntil)}.`}
+          ? `Gilt ab dem ${since}.`
+          : `Gilt vom ${since} bis zum ${date(duty.validUntil)}.`}
       </div>
       {solarDutyFacts(duty).map((fact) => (
         <div key={fact}>{fact}</div>
