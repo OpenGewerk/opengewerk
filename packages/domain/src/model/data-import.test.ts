@@ -135,6 +135,20 @@ describe('a list of customers', () => {
   })
 
   it.each([
+    "pat.o'\u0001connor@example.org",
+    'pat\u007f@example.org',
+    'pat@ex\u0001ample.org',
+    'pat@example.o\u0001rg',
+  ])('takes no address for e-mails with a control character: %j', (email) => {
+    expect(
+      plan('customers', [
+        ['Kunde', 'E-Mail'],
+        ['Berg', email],
+      ])[0]?.reason,
+    ).toContain('ein unsichtbares Zeichen')
+  })
+
+  it.each([
     ['Hafenstraße 4', 'Hafenstraße', '4'],
     ['Hafenstraße 12 a', 'Hafenstraße', '12 a'],
     ['Hafenstraße 12-14', 'Hafenstraße', '12-14'],

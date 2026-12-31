@@ -321,6 +321,17 @@ describe('an issued invoice', () => {
     expect(rows.map((row) => row.purpose)).toEqual(['pdf', 'zugferd'])
   })
 
+  it('goes to an address with an apostrophe, and to that one alone', async () => {
+    const id = await issuedInvoice(await customer({ ...person, email: "pat.o'connor@example.org" }))
+
+    expect((await sending(id).expect(202)).body).toMatchObject({ to: "pat.o'connor@example.org" })
+
+    const post = recording()
+
+    await cycle(post.transport)
+    expect(post.sent.map((mail) => mail.to.address)).toEqual(["pat.o'connor@example.org"])
+  })
+
   it('goes to an address given for this one message', async () => {
     const id = await issuedInvoice(await customer({ ...person, email: null }))
 

@@ -48,6 +48,8 @@ import {
   type FileScanner,
   INFECTED_FILES,
   type InfectedFileHandler,
+  isMailAddress,
+  noMailAddress,
   scanBeforeStoring,
   fileRowFor,
   type FileStorage,
@@ -256,6 +258,11 @@ function letterheadFrom(body: unknown): Record<LetterheadField, string | null> {
     throw new BadRequestException(
       'Das Land wird als Kürzel mit zwei Buchstaben angegeben, etwa DE oder AT.',
     )
+  }
+
+  // It stands on every document and takes the answers to every message.
+  if (read.email !== null && !isMailAddress(read.email)) {
+    throw new BadRequestException(noMailAddress(read.email))
   }
 
   if (read.iban !== null && !ibanIsValid(read.iban)) {

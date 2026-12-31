@@ -339,10 +339,13 @@ export async function runMailCycle<Message extends OutboxMessage>(
       }
 
       if (serverDown && refusesSender(serverDown)) {
-        // The server answered: it is the address the mails go out from.
+        // It is the address the mails go out from: the server said so, or it
+        // was never asked, since the address cannot be sent as it is.
         console.warn(
-          `Der Mailserver ${configuration.host} nimmt die Absenderadresse ${configuration.from} ` +
-            `nicht an (${serverDown.message}). Die E-Mails warten im Postausgang und gehen ` +
+          (serverDown.command === null
+            ? `Mit der Absenderadresse ${configuration.from.replace(/\p{Cc}/gu, '')} geht keine E-Mail hinaus `
+            : `Der Mailserver ${configuration.host} nimmt die Absenderadresse ${configuration.from} nicht an `) +
+            `(${serverDown.message}). Die E-Mails warten im Postausgang und gehen ` +
             'hinaus, sobald die Absenderadresse in den Einstellungen des Mailservers stimmt, ' +
             'höchstens bis zum letzten Versuch.',
         )

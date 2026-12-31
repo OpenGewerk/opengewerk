@@ -67,6 +67,12 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Behoben
 
+- Belege und Belehrungen gehen auch an E-Mail-Adressen mit Apostroph wie o'connor@example.org (#1509). Warum: Die
+  Adresse ist gültig und ließ sich beim Kunden eintragen, beim Verschicken hieß es aber, das sei keine E-Mail-Adresse.
+  Als Absender in den Einstellungen des Mailservers geht sie jetzt ebenso. Steckt in einer Adresse ein unsichtbares
+  Steuerzeichen, geht keine E-Mail mehr dorthin, auch keine, die von selbst hinausgeht, und der Import von Kunden lehnt
+  die Zeile ab. Beim Verschicken wurde daraus bisher eine andere Adresse. Der Briefkopf nimmt deshalb
+  nur noch eine gültige E-Mail-Adresse an.
 - `glob` ist auf 15.0.20 angehoben und `ws` auf 8.23.4 (#1504, #1506). Warum: Für die bisherigen Fassungen sind
   Schwachstellen gemeldet. Beide laufen nur beim Bauen und in den Tests mit, eine Instanz war nicht betroffen.
 - Drei Randfälle beim Rechnungspostfach (#1502). „Jetzt abholen“ antwortet spätestens nach 45 Sekunden. Dauert der Abruf

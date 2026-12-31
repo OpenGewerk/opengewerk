@@ -23,6 +23,7 @@ import {
   isMailAddress,
   MAIL,
   type MailContext,
+  noMailAddress,
   pick,
   encodedFileName,
 } from '@opengewerk/platform-server'
@@ -255,7 +256,7 @@ export class CallInstructionsController {
       }
 
       if (!isMailAddress(address)) {
-        throw new UnprocessableEntityException(`"${address}" ist keine E-Mail-Adresse.`)
+        throw new UnprocessableEntityException(noMailAddress(address))
       }
 
       if (await callMailWaiting(tx, call.id, address)) {

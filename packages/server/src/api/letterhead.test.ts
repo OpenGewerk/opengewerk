@@ -157,6 +157,24 @@ describe('writing the letterhead', () => {
     )
   })
 
+  it.each([
+    ['Elektro Nord <post@nord.example.de>', 'ist keine E-Mail-Adresse'],
+    ['po\u0001st@nord.example.de', 'enthält ein unsichtbares Zeichen'],
+  ])('refuses %j as the address for e-mails, and keeps what was there', async (email, reason) => {
+    const read = async () =>
+      (await http().get('/settings/letterhead').set('x-test-identity', owner()).expect(200))
+        .body as unknown
+    const before = await read()
+    const answer = await http()
+      .put('/settings/letterhead')
+      .set('x-test-identity', owner())
+      .send({ city: 'Bremen', email })
+      .expect(400)
+
+    expect((answer.body as { message: string }).message).toContain(reason)
+    expect(await read()).toEqual(before)
+  })
+
   it('refuses a country that is not a two letter code', async () => {
     await http()
       .put('/settings/letterhead')

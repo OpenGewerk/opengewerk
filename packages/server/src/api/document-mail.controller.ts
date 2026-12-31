@@ -27,6 +27,7 @@ import {
   isMailAddress,
   MAIL,
   type MailContext,
+  noMailAddress,
   pick,
 } from '@opengewerk/platform-server'
 import { and, eq, inArray, isNull } from 'drizzle-orm'
@@ -190,7 +191,7 @@ export class DocumentMailController {
       }
 
       if (!isMailAddress(address)) {
-        throw new UnprocessableEntityException(`"${address}" ist keine E-Mail-Adresse.`)
+        throw new UnprocessableEntityException(noMailAddress(address))
       }
 
       if (await stillWaiting(tx, document.id, address)) {

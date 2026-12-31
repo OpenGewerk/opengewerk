@@ -87,6 +87,19 @@ describe('a mail server', () => {
     expect(
       validMailServer({ ...base, fromAddress: 'p.ost@mail.nord.example.de' }).fromAddress,
     ).toBe('p.ost@mail.nord.example.de')
+    expect(validMailServer({ ...base, fromAddress: "o'connor@nord.example.de" }).fromAddress).toBe(
+      "o'connor@nord.example.de",
+    )
+    expect(refusal({ fromAddress: "post@o'nord.example.de" })).toContain('keine E-Mail-Adresse')
+  })
+
+  it.each([
+    "pat.o'\u0001connor@example.org",
+    'pat\u007f@example.org',
+    'pat@ex\u0001ample.org',
+    'pat@example.o\u0001rg',
+  ])('takes no address with a control character: %j', (fromAddress) => {
+    expect(refusal({ fromAddress })).toContain('ein unsichtbares Zeichen')
   })
 
   /**

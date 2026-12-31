@@ -119,6 +119,29 @@ export interface MailTransport {
   close(): void
 }
 
+/**
+ * nodemailer writes a blank for each of these, and the message would go to
+ * somebody else (opengewerk#1509). Asked here, where every message passes: what
+ * goes out by itself takes the address of a customer as it is stored.
+ */
+const changedOnTheWay = /[\p{Cc}<>]/u
+
+function holdAddresses(mail: OutgoingMail): void {
+  const sentence = (address: string) =>
+    `${address} enthält ein unsichtbares oder unerlaubtes Zeichen und muss neu eingetippt werden.`
+
+  if (changedOnTheWay.test(mail.from.address)) {
+    // About the settings, like a sender the server does not take.
+    throw new MailDeliveryError(sentence('Die Absenderadresse'), 'EENVELOPE', null, {
+      refusedSender: true,
+    })
+  }
+
+  if (changedOnTheWay.test(mail.to.address)) {
+    throw new MailDeliveryError(sentence('Die Adresse des Empfängers'), 'EENVELOPE', null)
+  }
+}
+
 /** The addresses of a message as nodemailer sends them after `MAIL FROM` and `RCPT TO`. */
 interface SentEnvelope {
   readonly from: string
@@ -316,6 +339,8 @@ export function smtpTransport(
 
   return {
     async send(mail) {
+      holdAddresses(mail)
+
       // The deadline ends the conversation with the server, not only the wait
       // for it: nodemailer drops the connection of a send that is called off,
       // and what of the message has not left this process by then never
@@ -331,6 +356,12 @@ export function smtpTransport(
         from: { name: mail.from.name, address: mail.from.address },
         to: { name: mail.to.name ?? '', address: mail.to.address },
       }
+      // An address for answers that would become another is left out, and
+      // answers go to the sender: the message itself reaches the right one.
+      const replyTo =
+        mail.replyTo && !changedOnTheWay.test(mail.replyTo)
+          ? { name: '', address: mail.replyTo }
+          : undefined
       const deadline = new AbortController()
       const timer = setTimeout(() => {
         deadline.abort()
@@ -339,7 +370,7 @@ export function smtpTransport(
       try {
         await transport.sendMail({
           from: addresses.from,
-          replyTo: mail.replyTo ? { name: '', address: mail.replyTo } : undefined,
+          replyTo,
           to: addresses.to,
           subject: mail.subject,
           text: mail.text,
