@@ -1,11 +1,13 @@
-import { UnprocessableEntityException } from '@nestjs/common'
+import { ConflictException, UnprocessableEntityException } from '@nestjs/common'
 import {
+  addressInOne,
   type ImportHoldings,
   type ImportKind,
   importKindWords,
   type ImportValues,
   installationKindLabel,
   type IsoDate,
+  lineUnitLabel,
   noHoldings,
   type PlannedRow,
   type TenantId,
@@ -14,6 +16,7 @@ import {
   outgoingTableRows,
 } from '@opengewerk/domain'
 import {
+  isUniqueViolation,
   type OutgoingTable,
   type TableCell,
   type TenantTransaction,
@@ -39,6 +42,14 @@ import { notRestricted } from '../privacy/customer-erasure.js'
 
 /** The customers somebody may see: one restricted on a request for deletion is in no list (#1169). */
 const inLists = and(isNull(customers.deletedAt), notRestricted(customers.id))
+
+/** The columns of an address, of a customer or a site. */
+const placeOf = <Table extends typeof customers | typeof sites>(table: Table) => ({
+  street: table.street,
+  houseNumber: table.houseNumber,
+  postalCode: table.postalCode,
+  city: table.city,
+})
 
 /** What the rows of a list are compared with and hang on; only what the kind asks for is read. */
 export async function holdingsFor(
@@ -66,6 +77,7 @@ export async function holdingsFor(
         street: customers.street,
         houseNumber: customers.houseNumber,
         postalCode: customers.postalCode,
+        city: customers.city,
       })
       .from(customers)
       .where(inLists),
@@ -76,22 +88,27 @@ export async function holdingsFor(
             await tx
               .select({
                 customerId: contacts.customerId,
+                siteId: contacts.siteId,
                 givenName: contacts.givenName,
                 familyName: contacts.familyName,
               })
               .from(contacts)
               .where(isNull(contacts.deletedAt))
-          ).flatMap((each) =>
-            each.customerId === null ? [] : [{ ...each, customerId: each.customerId }],
-          ),
+          ).flatMap(({ customerId, siteId, ...each }) => {
+            // The people of a supplier are in no list here.
+            const parentId = customerId ?? siteId
+
+            return parentId === null ? [] : [{ ...each, parentId }]
+          }),
     sites:
-      kind !== 'sites' && kind !== 'installations'
+      kind === 'customers'
         ? []
         : await tx
             .select({
               id: sites.id,
               customerId: sites.customerId,
               designation: sites.designation,
+              ...placeOf(sites),
             })
             .from(sites)
             .where(isNull(sites.deletedAt)),
@@ -191,7 +208,11 @@ export async function writeRows(
         await tx.insert(contacts).values(
           each.map(({ values, parentId }) => ({
             ...contactFrom(values),
-            customerId: parentId as never,
+            role: values['role'] as string | null,
+            mobile: values['contactMobile'] as string | null,
+            ...(values['atSite'] === true
+              ? { siteId: parentId as never }
+              : { customerId: parentId as never }),
             tenantId,
           })),
         )
@@ -231,6 +252,14 @@ export async function writeRows(
             }),
           )
           .returning({ id: articles.id })
+          .catch((error: unknown) => {
+            // Somebody entered one of the numbers in the office meanwhile.
+            throw isUniqueViolation(error, 'articles_number_once')
+              ? new ConflictException(
+                  'Eine der Nummern hat inzwischen ein anderer Artikel. Bitte die Vorschau neu laden.',
+                )
+              : error
+          })
         const prices = each.flatMap(({ values }, at) => {
           const articleId = written[at]?.id
           const unitPriceCents = values['priceCents']
@@ -275,22 +304,27 @@ const day = (on: string | null): TableCell => (on === null ? null : { day: on as
 export const mostLinesOut = 250_000
 
 /**
- * All records of a kind as a table, under the names the import knows its
- * fields by: what went out comes back in without choosing a column.
+ * The records of a kind as a table, under the names the import knows its
+ * fields by: what went out comes back in without choosing a column. Only the
+ * people of suppliers are left out, since suppliers have no list here. Asked
+ * for is one line more than may go out, so that a larger catalogue is refused
+ * before it is read.
  */
 export async function exportOf(
   tx: TenantTransaction,
   kind: ImportKind,
   format: 'csv' | 'xlsx',
+  today: IsoDate,
+  most = format === 'csv' ? mostLinesOut : outgoingTableRows,
 ): Promise<OutgoingTable> {
   const { title, fields } = importKindWords[kind]
-  const rows = await cellsOf(tx, kind)
+  const rows = await cellsOf(tx, kind, most + 1, today)
 
-  if (rows.length > (format === 'csv' ? mostLinesOut : outgoingTableRows)) {
+  if (rows.length > most) {
     throw new UnprocessableEntityException(
-      rows.length > mostLinesOut
-        ? `Das sind mehr als ${mostLinesOut.toLocaleString('de-DE')} Zeilen, so viele passen nicht in eine Datei.`
-        : `Das sind mehr als ${outgoingTableRows.toLocaleString('de-DE')} Zeilen, so viele passen nicht in eine Excel-Datei. Als CSV geht es.`,
+      format === 'csv'
+        ? `Das sind mehr als ${most.toLocaleString('de-DE')} Zeilen, so viele passen nicht in eine Datei.`
+        : `Das sind mehr als ${most.toLocaleString('de-DE')} Zeilen, so viele passen nicht in eine Excel-Datei. Eine CSV fasst ${mostLinesOut.toLocaleString('de-DE')}.`,
     )
   }
 
@@ -303,7 +337,12 @@ export async function exportOf(
 
 type Cells = Readonly<Record<string, TableCell>>
 
-async function cellsOf(tx: TenantTransaction, kind: ImportKind): Promise<readonly Cells[]> {
+async function cellsOf(
+  tx: TenantTransaction,
+  kind: ImportKind,
+  most: number,
+  today: IsoDate,
+): Promise<readonly Cells[]> {
   switch (kind) {
     case 'customers': {
       const rows = await tx
@@ -311,6 +350,7 @@ async function cellsOf(tx: TenantTransaction, kind: ImportKind): Promise<readonl
         .from(customers)
         .where(inLists)
         .orderBy(asc(customers.name), asc(customers.id))
+        .limit(most)
       const words = valueWords['customers']?.['kind'] ?? {}
 
       // The people go out in a table of their own, since a customer can have several.
@@ -331,28 +371,51 @@ async function cellsOf(tx: TenantTransaction, kind: ImportKind): Promise<readonl
     case 'contacts':
       return (
         await tx
-          .select({ contact: contacts, customer: customers.name })
+          .select({
+            contact: contacts,
+            customer: customers.name,
+            customerAt: placeOf(customers),
+            site: sites.designation,
+            siteAt: placeOf(sites),
+          })
           .from(contacts)
-          .innerJoin(customers, eq(customers.id, contacts.customerId))
-          .where(and(isNull(contacts.deletedAt), inLists))
-          .orderBy(asc(customers.name), asc(contacts.familyName), asc(contacts.id))
-      ).map(({ contact, customer }) => ({
+          .leftJoin(sites, eq(sites.id, contacts.siteId))
+          .innerJoin(
+            customers,
+            sql`${customers.id} = coalesce(${contacts.customerId}, ${sites.customerId})`,
+          )
+          .where(and(isNull(contacts.deletedAt), isNull(sites.deletedAt), inLists))
+          .orderBy(
+            asc(customers.name),
+            sql`${sites.designation} nulls first`,
+            asc(contacts.familyName),
+            asc(contacts.id),
+          )
+          .limit(most)
+      ).map(({ contact, customer, customerAt, site, siteAt }) => ({
         customer,
+        customerAddress: addressInOne(customerAt),
+        site,
+        siteAddress: siteAt === null ? null : addressInOne(siteAt),
         givenName: contact.givenName,
         familyName: contact.familyName,
+        role: contact.role,
         contactEmail: contact.email,
-        contactPhone: contact.phone ?? contact.mobile,
+        contactPhone: contact.phone,
+        contactMobile: contact.mobile,
       }))
     case 'sites':
       return (
         await tx
-          .select({ site: sites, customer: customers.name })
+          .select({ site: sites, customer: customers.name, customerAt: placeOf(customers) })
           .from(sites)
           .innerJoin(customers, eq(customers.id, sites.customerId))
           .where(and(isNull(sites.deletedAt), inLists))
           .orderBy(asc(customers.name), asc(sites.designation), asc(sites.id))
-      ).map(({ site, customer }) => ({
+          .limit(most)
+      ).map(({ site, customer, customerAt }) => ({
         customer,
+        customerAddress: addressInOne(customerAt),
         designation: site.designation,
         street: site.street,
         houseNumber: site.houseNumber,
@@ -367,16 +430,26 @@ async function cellsOf(tx: TenantTransaction, kind: ImportKind): Promise<readonl
           .select({
             installation: installations,
             site: sites.designation,
+            siteAt: placeOf(sites),
             customer: customers.name,
+            customerAt: placeOf(customers),
           })
           .from(installations)
           .innerJoin(sites, eq(sites.id, installations.siteId))
           .innerJoin(customers, eq(customers.id, sites.customerId))
           .where(and(isNull(installations.deletedAt), isNull(sites.deletedAt), inLists))
-          .orderBy(asc(customers.name), asc(sites.designation), asc(installations.designation))
-      ).map(({ installation, site, customer }) => ({
+          .orderBy(
+            asc(customers.name),
+            asc(sites.designation),
+            asc(installations.designation),
+            asc(installations.id),
+          )
+          .limit(most)
+      ).map(({ installation, site, siteAt, customer, customerAt }) => ({
         customer,
+        customerAddress: addressInOne(customerAt),
         site,
+        siteAddress: addressInOne(siteAt),
         kind: installationKindLabel[installation.kind],
         designation: installation.designation,
         manufacturer: installation.manufacturer,
@@ -390,24 +463,25 @@ async function cellsOf(tx: TenantTransaction, kind: ImportKind): Promise<readonl
       const rows = await tx
         .select({
           article: articles,
-          // The price that applies today, with the number of units it is for:
+          // The price that applies today, as the list of articles shows it, with the number of units it is for:
           // divided by it, a cable at 4.50 for 100 metres would lose its cents.
           price: sql<{ readonly cents: number; readonly base: number } | null>`(
             select json_build_object('cents', p.unit_price_cents, 'base', p.price_base)
               from article_prices p
              where p.article_id = ${sql.identifier('articles')}.${sql.identifier('id')}
-               and p.valid_from <= current_date
+               and p.deleted_at is null
+               and p.valid_from <= ${today}
              order by p.valid_from desc limit 1)`,
         })
         .from(articles)
         .where(isNull(articles.deletedAt))
         .orderBy(asc(articles.number))
-      const units = valueWords['articles']?.['unit'] ?? {}
+        .limit(most)
 
       return rows.map(({ article, price }) => ({
         number: article.number,
         designation: article.designation,
-        unit: units[article.unit] ?? article.unit,
+        unit: lineUnitLabel[article.unit],
         price: price === null ? null : price.cents / 100,
         priceBase: price === null ? null : price.base,
         description: article.description,

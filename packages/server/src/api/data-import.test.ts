@@ -4,6 +4,8 @@ import {
   importKinds,
   type ImportKind,
   importKindWords,
+  lineUnitLabel,
+  lineUnits,
   type RoleKey,
   suggestedMapping,
   tableBodyType,
@@ -17,7 +19,9 @@ import type { Pool } from 'pg'
 import request from 'supertest'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
+import { exportOf } from '../data-import/data-import.js'
 import { applicationDatabaseUrl, connect, resetToMigrated } from '../database/test-database.js'
+import { todayInGermany } from '../today.js'
 import { ApiModule } from './api.module.js'
 import { binary } from './test-binary.js'
 import { holdQuery, waitingForProcess } from './test-hold.js'
@@ -178,6 +182,20 @@ describe('a list that is taken over', () => {
     expect(await rowsOf('select given_name, family_name from contacts')).toEqual([
       { given_name: 'Anna', family_name: 'Berg' },
     ])
+    // Each person beside the customer of the same row, behind one without a person.
+    await take('customers', [
+      customers[0] ?? [],
+      ['Thal KG', '', '', ''],
+      ['Uhl', '', 'Uwe', 'Uhl'],
+    ])
+    expect(
+      await rowsOf(
+        'select c.name, p.family_name from contacts p join customers c on c.id = p.customer_id order by 1',
+      ),
+    ).toEqual([
+      { name: 'Familie Berg', family_name: 'Berg' },
+      { name: 'Uhl', family_name: 'Uhl' },
+    ])
     expect(await take('customers', customers.slice(0, 2))).toEqual({ taken: 0, left: 1 })
     expect(await take('customers', customers.slice(0, 2), [2])).toEqual({ taken: 1, left: 0 })
     // Asked for by its line or not, a row without a name is none.
@@ -226,6 +244,70 @@ describe('a list that is taken over', () => {
     ])
   })
 
+  it('compares with nobody who was deleted, and with nobody restricted on a request', async () => {
+    const list = customers.slice(0, 2)
+
+    await take('customers', list)
+    await admin.query(
+      `begin; set local session_replication_role = replica;
+       insert into erasure_requests (tenant_id, customer_id, received_on, channel, status, restricted_at, answer_due_on, created_by)
+         select tenant_id, id, current_date, 'letter', 'restricted', now(), current_date, 'jonas' from customers;
+       commit;`,
+    )
+
+    const planned = async () =>
+      (await send('/data-import/plan', withColumns('customers', sheetOf(list))).expect(200))
+        .body as unknown
+
+    expect(await planned()).toMatchObject([{ state: 'new', reason: null }])
+    await admin.query(
+      `begin; set local session_replication_role = replica;
+       delete from erasure_requests; update customers set deleted_at = now(); commit;`,
+    )
+    expect(await planned()).toMatchObject([{ state: 'new', reason: null }])
+    await admin.query('update customers set deleted_at = null')
+    expect(await planned()).toMatchObject([{ state: 'double' }])
+  })
+
+  it('takes a number again whose article was deleted', async () => {
+    const list = [
+      ['Nummer', 'Bezeichnung', 'Einheit'],
+      ['A-1', 'Dose', 'Stück'],
+    ]
+
+    await take('articles', list)
+    expect(await take('articles', list)).toEqual({ taken: 0, left: 1 })
+    await admin.query('update articles set deleted_at = now()')
+    expect(await take('articles', list)).toEqual({ taken: 1, left: 0 })
+  })
+
+  it('says so when somebody gave one of the numbers away meanwhile', async () => {
+    const list = withColumns(
+      'articles',
+      sheetOf([
+        ['Nummer', 'Bezeichnung', 'Einheit'],
+        ['A-1', 'Dose', 'Stück'],
+      ]),
+    )
+    const writing = holdQuery((text) => text.startsWith('insert into "articles"'))
+    const taking = send('/data-import', list).then((answer) => answer)
+
+    await writing.reached
+    await admin.query(
+      "insert into articles (tenant_id, number, designation, unit) values ($1, 'a-1', 'Andere', 'piece')",
+      [north],
+    )
+    writing.release()
+
+    const { status, body } = await taking
+
+    expect([status, (body as { message: string }).message]).toEqual([
+      409,
+      expect.stringContaining('inzwischen ein anderer Artikel'),
+    ])
+    expect(await rowsOf('select designation from articles')).toEqual([{ designation: 'Andere' }])
+  })
+
   it('brings a price for an article from today on', async () => {
     expect(
       await take('articles', [
@@ -236,13 +318,19 @@ describe('a list that is taken over', () => {
     ).toEqual({ taken: 2, left: 0 })
     expect(
       await rowsOf(
-        `select a.number, a.unit, p.unit_price_cents as cents, p.valid_from = current_date as today
+        `select a.number, a.unit, p.unit_price_cents as cents, p.valid_from::text as today
            from articles a left join article_prices p on p.article_id = a.id order by a.number`,
       ),
     ).toEqual([
-      { number: 'A-1', unit: 'metre', cents: 125, today: true },
+      { number: 'A-1', unit: 'metre', cents: 125, today: todayInGermany() },
       { number: 'A-2', unit: 'piece', cents: null, today: null },
     ])
+    // Typed by somebody: no markup moves it.
+    expect(
+      await rowsOf(
+        'select a.number, m.fixed from article_markups m join articles a on a.id = m.article_id',
+      ),
+    ).toEqual([{ number: 'A-1', fixed: true }])
   })
 })
 
@@ -262,8 +350,9 @@ describe('a list that goes out', () => {
       ],
     ],
     contacts: [
-      ['Kunde', 'Vorname', 'Nachname', 'Telefon'],
-      ['Müller; "Söhne" GmbH', 'Ute', 'Müller', '+49 40 123456'],
+      ['Kunde', 'Objekt', 'Vorname', 'Nachname', 'Funktion', 'Telefon', 'Mobil'],
+      ['Müller; "Söhne" GmbH', '', 'Ute', 'Müller', 'Einkauf', '+49 40 123456', '0170 1'],
+      ['Müller; "Söhne" GmbH', 'Lager Süd', 'Ole', 'Jensen', 'Hausmeister', '', '0170 2'],
     ],
     sites: [
       ['Kunde', 'Bezeichnung', 'Straße', 'Hausnummer', 'Land'],
@@ -281,7 +370,8 @@ describe('a list that goes out', () => {
   const columns: Readonly<Record<ImportKind, string>> = {
     customers:
       'select name, kind, email, street, house_number, postal_code, city, country, notes from customers',
-    contacts: 'select given_name, family_name, phone from contacts',
+    contacts:
+      'select c.given_name, c.family_name, c.role, c.phone, c.mobile, c.customer_id is null as at_site, s.designation from contacts c left join sites s on s.id = c.site_id order by c.given_name',
     sites: 'select designation, street, house_number, country from sites',
     installations:
       'select kind, designation, serial_number, commissioned_on::text from installations',
@@ -293,7 +383,10 @@ describe('a list that goes out', () => {
     const files = new Map<ImportKind, Buffer>()
 
     for (const kind of importKinds) {
-      expect([kind, await take(kind, lists[kind])]).toEqual([kind, { taken: 1, left: 0 }])
+      expect([kind, await take(kind, lists[kind])]).toEqual([
+        kind,
+        { taken: lists[kind].length - 1, left: 0 },
+      ])
     }
 
     for (const kind of importKinds) {
@@ -301,6 +394,27 @@ describe('a list that goes out', () => {
       files.set(kind, (await out(kind, format).expect(200)).body as Buffer)
     }
 
+    // As the lists above say it, so that nothing is lost the same way twice.
+    expect(before.get('contacts')).toEqual([
+      {
+        given_name: 'Ole',
+        family_name: 'Jensen',
+        role: 'Hausmeister',
+        phone: null,
+        mobile: '0170 2',
+        at_site: true,
+        designation: 'Lager Süd',
+      },
+      {
+        given_name: 'Ute',
+        family_name: 'Müller',
+        role: 'Einkauf',
+        phone: '+49 40 123456',
+        mobile: '0170 1',
+        at_site: false,
+        designation: null,
+      },
+    ])
     await admin.query(
       `begin; set local session_replication_role = replica;
        delete from article_prices; delete from article_markups; delete from articles; delete from installations;
@@ -315,8 +429,83 @@ describe('a list that goes out', () => {
     }
   })
 
+  it('comes back in with two customers of one name, and what hangs on each', async () => {
+    const list: Partial<Record<ImportKind, string[][]>> = {
+      customers: [
+        ['Name', 'Straße', 'PLZ', 'Ort'],
+        ['Anna Berg', 'Hafenstraße 12', '20457', 'Hamburg'],
+        ['Anna Berg', 'Am Deich 4a', '21129', 'Hamburg'],
+      ],
+      sites: [
+        ['Kunde', 'Anschrift des Kunden', 'Bezeichnung', 'Straße', 'Ort'],
+        ['Anna Berg', 'Hafenstraße 12, 20457 Hamburg', 'Haus', 'Kai 1', 'Hamburg'],
+        ['Anna Berg', 'Am Deich 4a, 21129 Hamburg', 'Haus', 'Kai 2', 'Hamburg'],
+        ['Anna Berg', 'Am Deich 4a, 21129 Hamburg', 'Haus', 'Kai 3', 'Hamburg'],
+      ],
+      contacts: [
+        ['Kunde', 'Anschrift des Kunden', 'Objekt', 'Anschrift des Objekts', 'Nachname'],
+        ['Anna Berg', 'Am Deich 4a, 21129 Hamburg', 'Haus', 'Kai 3, Hamburg', 'Jensen'],
+        ['Anna Berg', 'Hafenstraße 12, 20457 Hamburg', '', '', 'Thal'],
+      ],
+      installations: [
+        ['Kunde', 'Anschrift des Kunden', 'Objekt', 'Anschrift des Objekts', 'Art', 'Bezeichnung'],
+        ['Anna Berg', 'Am Deich 4a, 21129 Hamburg', 'Haus', 'Kai 2, Hamburg', 'Wallbox', 'Box'],
+      ],
+    }
+    const kinds = ['customers', 'sites', 'contacts', 'installations'] as const
+    const tree = () =>
+      rowsOf(
+        `select c.street as customer, s.street as site, s.house_number as at, p.family_name as person, i.designation as box
+           from customers c
+           left join sites s on s.customer_id = c.id
+           left join contacts p on p.customer_id = c.id or p.site_id = s.id
+           left join installations i on i.site_id = s.id
+          order by 1, 2, 3, 4`,
+      )
+
+    for (const kind of kinds) {
+      expect([kind, (await take(kind, list[kind] ?? [])).left]).toEqual([
+        kind,
+        // Two sites of one name at one customer are told, and wanted below.
+        kind === 'sites' ? 1 : 0,
+      ])
+
+      if (kind === 'sites') {
+        const [head = [], , , third = []] = list.sites ?? []
+
+        expect(await take('sites', [head, third], [2])).toEqual({ taken: 1, left: 0 })
+      }
+    }
+
+    const before = await tree()
+    const files = new Map<ImportKind, Buffer>()
+
+    for (const kind of kinds) {
+      files.set(kind, (await out(kind).expect(200)).body as Buffer)
+    }
+
+    await admin.query(
+      `begin; set local session_replication_role = replica;
+       delete from installations; delete from sites; delete from contacts; delete from customers; commit;`,
+    )
+
+    for (const kind of kinds) {
+      const { sheets } = await read(files.get(kind) ?? new Uint8Array(), 'liste.csv')
+      const body = withColumns(kind, sheets[0] as TableSheet)
+
+      await send('/data-import', { ...body, still: [2, 3, 4] }).expect(201)
+    }
+
+    expect(await tree()).toEqual(before)
+    expect(before.map((row) => Object.values(row))).toEqual([
+      ['Am Deich', 'Kai', '2', null, 'Box'],
+      ['Am Deich', 'Kai', '3', 'Jensen', null],
+      ['Hafenstraße', 'Kai', '1', 'Thal', null],
+    ])
+  })
+
   it('names no customer that is restricted on a request for deletion, nor what hangs on it', async () => {
-    for (const kind of ['customers', 'contacts', 'sites', 'installations'] as const) {
+    for (const kind of ['customers', 'sites', 'contacts', 'installations'] as const) {
       await take(kind, lists[kind])
     }
 
@@ -336,6 +525,107 @@ describe('a list that goes out', () => {
         1,
       ])
     }
+  })
+})
+
+describe('what a list that goes out holds', () => {
+  const lines = async (kind: ImportKind) =>
+    ((await out(kind).expect(200)).body as Buffer).toString('utf8').trim().split('\r\n').slice(1)
+
+  it('is nothing that was deleted, beside what was not', async () => {
+    const two: Readonly<Record<ImportKind, string[][]>> = {
+      customers: [['Name'], ['Bleibt'], ['Geht']],
+      sites: [
+        ['Kunde', 'Bezeichnung'],
+        ['Bleibt', 'Haus bleibt'],
+        ['Bleibt', 'Haus geht'],
+      ],
+      contacts: [
+        ['Kunde', 'Objekt', 'Nachname'],
+        ['Bleibt', '', 'Bleibt'],
+        ['Bleibt', '', 'Geht'],
+        ['Bleibt', 'Haus geht', 'Mit dem Haus'],
+      ],
+      installations: [
+        ['Kunde', 'Objekt', 'Art', 'Bezeichnung'],
+        ['Bleibt', 'Haus bleibt', 'Wallbox', 'Box bleibt'],
+        ['Bleibt', 'Haus bleibt', 'Wallbox', 'Box geht'],
+        ['Bleibt', 'Haus geht', 'Wallbox', 'Mit dem Haus'],
+      ],
+      articles: [
+        ['Nummer', 'Bezeichnung', 'Einheit'],
+        ['A-1', 'Bleibt', 'Stück'],
+        ['A-2', 'Geht', 'Stück'],
+      ],
+    }
+
+    for (const kind of importKinds) {
+      await take(kind, two[kind])
+    }
+
+    await admin.query(
+      `begin; set local session_replication_role = replica;
+       update customers set deleted_at = now() where name = 'Geht';
+       update sites set deleted_at = now() where designation = 'Haus geht';
+       update contacts set deleted_at = now() where family_name = 'Geht';
+       update installations set deleted_at = now() where designation = 'Box geht';
+       update articles set deleted_at = now() where designation = 'Geht';
+       commit;`,
+    )
+
+    for (const kind of importKinds) {
+      const text = await lines(kind)
+
+      expect([kind, text]).toEqual([kind, [expect.stringMatching(/bleibt/i)]])
+      expect([kind, text.join()]).toEqual([kind, expect.not.stringMatching(/geht|mit dem haus/i)])
+    }
+  })
+
+  it('is the price of today, as the list of articles shows it', async () => {
+    await take('articles', [
+      ['Nummer', 'Bezeichnung', 'Einheit', 'Preis'],
+      ['A-1', 'Dose', 'Stück', '1,00'],
+    ])
+    await admin.query(`update article_prices set valid_from = current_date - 10`)
+    // One entered by mistake and taken out again, and one from next month on.
+    await admin.query(
+      `insert into article_prices (tenant_id, article_id, valid_from, unit_price_cents, price_base, deleted_at)
+         select tenant_id, id, current_date - 5, 99900, 1, now() from articles
+         union all select tenant_id, id, current_date + 30, 77700, 1, null from articles`,
+    )
+    expect(await lines('articles')).toEqual([expect.stringMatching(/^A-1;Dose;Stück;1;1;/)])
+  })
+
+  it('is the word for a unit the office reads, and it is read again', async () => {
+    const list = lineUnits.map((unit, at) => [`A-${String(at)}`, 'x', lineUnitLabel[unit]])
+
+    await take('articles', [['Nummer', 'Bezeichnung', 'Einheit'], ...list])
+
+    const stored = await rowsOf('select number, unit from articles order by number')
+
+    expect((await lines('articles')).map((line) => line.split(';')[2])).toEqual(
+      lineUnits.map((unit) => lineUnitLabel[unit]),
+    )
+
+    const { sheets } = await read((await out('articles')).body as Buffer, 'artikel.csv')
+
+    await admin.query(
+      `begin; set local session_replication_role = replica; delete from articles; commit;`,
+    )
+    await send('/data-import', withColumns('articles', sheets[0] as TableSheet)).expect(201)
+    expect(await rowsOf('select number, unit from articles order by number')).toEqual(stored)
+  })
+
+  it('is no more than fits, and is refused without being read as a whole', async () => {
+    await take('customers', [['Name'], ['Anna'], ['Berta'], ['Clara']])
+
+    const reading = (most: number) =>
+      database.readingTenant({ tenantId: north, userId: 'lena' } as never, (tx) =>
+        exportOf(tx, 'customers', 'csv', '2026-12-31' as never, most),
+      )
+
+    expect((await reading(3)).rows).toHaveLength(3)
+    await expect(reading(2)).rejects.toThrow('mehr als 2 Zeilen')
   })
 })
 

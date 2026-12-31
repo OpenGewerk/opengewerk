@@ -69,7 +69,7 @@ function asked(body: unknown): Asked {
 
   if (!isImportKind(kind)) {
     throw new BadRequestException(
-      'Was übernommen wird, sind Kunden, Ansprechpartner, Objekte, Anlagen oder Artikel.',
+      'Was übernommen wird, sind Kunden, Objekte, Ansprechpartner, Anlagen oder Artikel.',
     )
   }
 
@@ -178,11 +178,14 @@ export class DataExportController {
     mayOrRefuse(identity, importKindWords[kind].read)
 
     const format = tableFormatOf(query)
-    const table = await this.database.readingTenant(identity, (tx) => exportOf(tx, kind, format))
+    const today = todayInGermany()
+    const table = await this.database.readingTenant(identity, (tx) =>
+      exportOf(tx, kind, format, today),
+    )
 
     response.setHeader('Cache-Control', 'no-store')
 
     // How many go out in this format `exportOf` has said already.
-    return tableAnswer(table, format, todayInGermany(), mostLinesOut)
+    return tableAnswer(table, format, today, mostLinesOut)
   }
 }

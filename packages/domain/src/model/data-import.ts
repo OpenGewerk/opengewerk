@@ -2,17 +2,18 @@ import {
   dayOfCell,
   type IsoDate,
   type TableField,
+  tableLimits,
   tableNameKey,
   type TableRecord,
 } from '@opengewerk/platform-domain'
 
 import { countryProblem } from './address.js'
-import { articleProblems } from './article.js'
+import { articleProblems, priceCentsMax } from './article.js'
 import type { Permission } from './authorization.js'
 import { type CustomerKind, customerKinds } from './customer.js'
 import { type LineUnit, lumpSumPriceBaseProblem, priceBases } from './document-line.js'
 import { type InstallationKind, installationKindLabel, installationKinds } from './installation.js'
-import { valueWords } from './value-words.js'
+import { lineUnitLabel, valueWords } from './value-words.js'
 
 /**
  * Master data from a table and back into one (#349): what a list of
@@ -21,10 +22,13 @@ import { valueWords } from './value-words.js'
  * import and a form that warns of a double all ask the same question.
  *
  * A row refers to a customer by his name and to a site by its designation:
- * that is what the lists people keep hold. Where a name fits two, the row is
- * refused rather than hung on one of them.
+ * that is what the lists people keep hold. Where a name fits two, the address
+ * beside it says which, as a list of our own has it, and without one the row
+ * is refused rather than hung on one of them.
+ *
+ * In the order a business moves in: what hangs on something comes behind it.
  */
-export const importKinds = ['customers', 'contacts', 'sites', 'installations', 'articles'] as const
+export const importKinds = ['customers', 'sites', 'contacts', 'installations', 'articles'] as const
 
 export type ImportKind = (typeof importKinds)[number]
 
@@ -63,6 +67,13 @@ const contact: readonly TableField[] = [
 
 const customerName = ['Kundenname', 'Firma', 'Name des Kunden']
 
+/** What a row hangs on, with the address that tells two of one name apart. */
+const ofCustomer: readonly TableField[] = [
+  { key: 'customer', label: 'Kunde', names: customerName, required: true },
+  { key: 'customerAddress', label: 'Anschrift des Kunden' },
+]
+const siteAddress: TableField = { key: 'siteAddress', label: 'Anschrift des Objekts' }
+
 export const importKindWords: Readonly<Record<ImportKind, ImportKindWords>> = {
   customers: {
     title: 'Kunden',
@@ -81,20 +92,6 @@ export const importKindWords: Readonly<Record<ImportKind, ImportKindWords>> = {
       ...contact,
     ],
   },
-  contacts: {
-    title: 'Ansprechpartner',
-    one: 'Ansprechpartner',
-    many: 'Ansprechpartner',
-    write: 'customer.write',
-    read: 'customer.read',
-    fields: [
-      { key: 'customer', label: 'Kunde', names: customerName, required: true },
-      { key: 'givenName', label: 'Vorname' },
-      { key: 'familyName', label: 'Nachname', names: ['Name'], required: true },
-      { key: 'contactEmail', label: 'E-Mail', names: ['Mail', 'E-Mail-Adresse'] },
-      { key: 'contactPhone', label: 'Telefon', names: ['Telefonnummer', 'Mobil'] },
-    ],
-  },
   sites: {
     title: 'Objekte',
     one: 'Objekt',
@@ -102,10 +99,28 @@ export const importKindWords: Readonly<Record<ImportKind, ImportKindWords>> = {
     write: 'site.write',
     read: 'site.read',
     fields: [
-      { key: 'customer', label: 'Kunde', names: customerName, required: true },
+      ...ofCustomer,
       { key: 'designation', label: 'Bezeichnung', names: ['Objekt', 'Name'], required: true },
       ...address,
       { key: 'notes', label: 'Notizen', names: ['Notiz', 'Bemerkung', 'Bemerkungen'] },
+    ],
+  },
+  contacts: {
+    title: 'Ansprechpartner',
+    one: 'Ansprechpartner',
+    many: 'Ansprechpartner',
+    write: 'customer.write',
+    read: 'customer.read',
+    fields: [
+      ...ofCustomer,
+      { key: 'site', label: 'Objekt' },
+      siteAddress,
+      { key: 'givenName', label: 'Vorname' },
+      { key: 'familyName', label: 'Nachname', names: ['Name'], required: true },
+      { key: 'role', label: 'Funktion', names: ['Position', 'Rolle'] },
+      { key: 'contactEmail', label: 'E-Mail', names: ['Mail', 'E-Mail-Adresse'] },
+      { key: 'contactPhone', label: 'Telefon', names: ['Telefonnummer', 'Festnetz'] },
+      { key: 'contactMobile', label: 'Mobil', names: ['Mobilnummer', 'Handy'] },
     ],
   },
   installations: {
@@ -115,8 +130,9 @@ export const importKindWords: Readonly<Record<ImportKind, ImportKindWords>> = {
     write: 'installation.write',
     read: 'installation.read',
     fields: [
-      { key: 'customer', label: 'Kunde', names: customerName, required: true },
+      ...ofCustomer,
       { key: 'site', label: 'Objekt', required: true },
+      siteAddress,
       { key: 'kind', label: 'Art', names: ['Anlagenart', 'Typ'], required: true },
       { key: 'designation', label: 'Bezeichnung', names: ['Anlage', 'Name'], required: true },
       { key: 'manufacturer', label: 'Hersteller' },
@@ -212,7 +228,8 @@ const countryWords: Readonly<Record<string, string>> = {
 }
 
 const longest = 200
-const longestNotes = 20_000
+/** A longer cell has lost its end before it comes here (`cellText`). */
+const longestNotes = tableLimits.cellLength
 
 /**
  * A text of a row, or null where the cell is empty or has no column. An
@@ -220,9 +237,10 @@ const longestNotes = 20_000
  * goes out with as separated values ("'+49 40 123"), and no part of the text.
  */
 function textOf(record: TableRecord, key: string, label: string, most = longest): string | null {
-  const text = (record.values[key] ?? '').trim().replace(/^'(?=[=+\-@])/, '')
+  const cell = record.values[key] ?? ''
+  const text = cell.trim().replace(/^'(?=[=+\-@])/, '')
 
-  if (text.length > most) {
+  if (text.length > most || cell.length > tableLimits.cellLength) {
     throw new RowProblem(`„${label}“ hat mehr als ${most.toLocaleString('de-DE')} Zeichen.`)
   }
 
@@ -261,6 +279,27 @@ function dayOf(record: TableRecord, key: string, label: string): IsoDate | null 
 }
 
 /**
+ * The postal code. A spreadsheet that takes it for a number drops the nought
+ * of "01067": four digits in Germany are that, and without a country they may
+ * as well be a place in Austria.
+ */
+function postalCodeOf(record: TableRecord, country: string | null): string | null {
+  const text = textOf(record, 'postalCode', 'PLZ')
+
+  if (text === null || !/^\d{4}$/.test(text) || (country !== null && country !== 'DE')) {
+    return text
+  }
+
+  if (country === null) {
+    throw new RowProblem(
+      `Die PLZ „${text}“ hat nur vier Ziffern. Vielleicht fehlt vorne die Null, sonst braucht die Tabelle eine Spalte „Land“.`,
+    )
+  }
+
+  return `0${text}`
+}
+
+/**
  * The address of a row. Many lists hold street and number in one column: where
  * none is given for the number, the one at the end of the street is it.
  */
@@ -285,7 +324,7 @@ function addressOf(record: TableRecord): ImportValues {
   return {
     street,
     houseNumber,
-    postalCode: textOf(record, 'postalCode', 'PLZ'),
+    postalCode: postalCodeOf(record, said === null ? null : country),
     city: textOf(record, 'city', 'Ort'),
     country,
   }
@@ -323,6 +362,19 @@ function contactOf(record: TableRecord): ImportValues {
   }
 }
 
+/** The person beside a customer: none, or one with a name, and never dropped without a word. */
+function personOf(record: TableRecord): ImportValues {
+  const person = contactOf(record)
+
+  if (person['familyName'] === null && Object.values(person).some((value) => value !== null)) {
+    throw new RowProblem(
+      'Beim Ansprechpartner fehlt der Nachname. Soll er nicht mit, bleiben seine Spalten auf „Nicht übernehmen“.',
+    )
+  }
+
+  return person
+}
+
 /** "1.250" and "0.125": a thousand with its point, or a price with three places. */
 const twoWays = /^\d{1,3}\.\d{3}$/
 
@@ -342,16 +394,18 @@ export function centsOfCell(text: string): number | null {
   }
 
   const [whole = '', rest = ''] = german ? plain.replaceAll('.', '').split(',') : plain.split('.')
-  const cents = Number(whole) * 100 + Number(rest.padEnd(2, '0').slice(0, 2))
 
-  return cents <= 2_000_000_000 ? cents : null
+  return Number(whole) * 100 + Number(rest.padEnd(2, '0').slice(0, 2))
 }
 
 function articleOf(record: TableRecord): ImportValues {
   const unitText = needed(record, 'unit', 'Einheit')
   const unitKey = unitText.toLowerCase().replace(/\.$/, '')
   const unit = (Object.keys(unitWords) as LineUnit[]).find(
-    (each) => each === unitKey || unitWords[each].includes(unitKey),
+    (each) =>
+      each === unitKey ||
+      lineUnitLabel[each].toLowerCase() === unitKey ||
+      unitWords[each].includes(unitKey),
   )
 
   if (unit === undefined) {
@@ -369,6 +423,10 @@ function articleOf(record: TableRecord): ImportValues {
         ? `„${priced}“ ist nicht eindeutig: Der Punkt kann Tausender oder Cent trennen. Bitte mit Komma und ohne Tausenderpunkt schreiben.`
         : `„${priced}“ ist kein Preis.`,
     )
+  }
+
+  if (priceCents !== null && priceCents > priceCentsMax) {
+    throw new RowProblem(`„${priced ?? ''}“ ist zu hoch: Ein Preis geht bis 999.999,99 €.`)
   }
 
   const per = textOf(record, 'priceBase', 'Preiseinheit')
@@ -435,13 +493,16 @@ function valuesOf(kind: ImportKind, record: TableRecord): ImportValues {
         ...addressOf(record),
         vatId: textOf(record, 'vatId', 'USt-IdNr.')?.replace(/\s/g, '') ?? null,
         notes: notes(),
-        ...contactOf(record),
+        ...personOf(record),
       }
     }
     case 'contacts':
       return {
         ...contactOf(record),
         familyName: needed(record, 'familyName', 'Nachname'),
+        role: textOf(record, 'role', 'Funktion'),
+        contactMobile: textOf(record, 'contactMobile', 'Mobil'),
+        atSite: textOf(record, 'site', 'Objekt') !== null,
       }
     case 'sites':
       return {
@@ -650,19 +711,28 @@ function knownCustomers() {
 
 // --- The plan -------------------------------------------------------------------------------
 
+/** Where a customer or a site is. */
+export interface ImportAddress {
+  readonly street?: string | null
+  readonly houseNumber?: string | null
+  readonly postalCode?: string | null
+  readonly city?: string | null
+}
+
 /** What is there already, as far as rows are compared with it or hang on it. */
 export interface ImportHoldings {
-  readonly customers: readonly (CustomerTraits & { readonly id: string })[]
+  readonly customers: readonly (CustomerTraits & ImportAddress & { readonly id: string })[]
   readonly contacts: readonly {
-    readonly customerId: string
+    /** The customer the person hangs on, or the site. */
+    readonly parentId: string
     readonly givenName: string | null
     readonly familyName: string | null
   }[]
-  readonly sites: readonly {
+  readonly sites: readonly (ImportAddress & {
     readonly id: string
     readonly customerId: string
     readonly designation: string
-  }[]
+  })[]
   readonly installations: readonly {
     readonly siteId: string
     readonly kind: string
@@ -709,6 +779,33 @@ function add<Value>(lists: Map<string, Value[]>, key: string, value: Value): voi
   }
 }
 
+/** What an address says in one cell: "Hafenstraße 12, 20457 Hamburg", or null where it says nothing. */
+export function addressInOne(address: ImportAddress): string | null {
+  const parts = [
+    [address.street, address.houseNumber],
+    [address.postalCode, address.city],
+  ].map((part) => part.filter(Boolean).join(' '))
+
+  return parts.filter((part) => part !== '').join(', ') || null
+}
+
+const addressKey = (address: string): string =>
+  tableNameKey(address).replace(/str(?:asse|aße)/g, 'str')
+
+/**
+ * Those of one name that are at the address the row gives, or all of them
+ * where it gives none. A single one that is somewhere else is not the one the
+ * row means either: the one it means was not taken over.
+ */
+function atAddress<Row extends ImportAddress>(
+  found: readonly Row[],
+  address: string | null,
+): readonly Row[] {
+  return address === null
+    ? found
+    : found.filter((each) => addressKey(addressInOne(each) ?? '') === addressKey(address))
+}
+
 /** The one record a name fits, or the sentence that says why there is none. */
 function onlyOne<Row>(found: readonly Row[], none: string, several: string): Row {
   const [first] = found
@@ -745,10 +842,34 @@ export function planImport(
   const customerOf = (record: TableRecord) => {
     const name = needed(record, 'customer', 'Kunde')
 
+    const address = textOf(
+      record,
+      'customerAddress',
+      'Anschrift des Kunden',
+      tableLimits.cellLength,
+    )
+    const named = customersByName.get(tableNameKey(name)) ?? []
+
     return onlyOne(
-      customersByName.get(tableNameKey(name)) ?? [],
-      `Den Kunden „${name}“ gibt es nicht. Zuerst die Kunden übernehmen.`,
-      `Es gibt mehrere Kunden mit dem Namen „${name}“. Dieses Blatt sagt nicht, welcher gemeint ist.`,
+      atAddress(named, address),
+      named.length === 0
+        ? `Den Kunden „${name}“ gibt es nicht. Zuerst die Kunden übernehmen.`
+        : `Den Kunden „${name}“ gibt es nicht mit der Anschrift „${address ?? ''}“.`,
+      `Es gibt mehrere Kunden mit dem Namen „${name}“. Welcher gemeint ist, sagt die Spalte „Anschrift des Kunden“.`,
+    )
+  }
+  const siteOf = (record: TableRecord, customerId: string) => {
+    const site = needed(record, 'site', 'Objekt')
+
+    const address = textOf(record, 'siteAddress', 'Anschrift des Objekts', tableLimits.cellLength)
+    const named = sitesByName.get(`${customerId} ${tableNameKey(site)}`) ?? []
+
+    return onlyOne(
+      atAddress(named, address),
+      named.length === 0
+        ? `Das Objekt „${site}“ gibt es bei diesem Kunden nicht. Zuerst die Objekte übernehmen.`
+        : `Das Objekt „${site}“ gibt es bei diesem Kunden nicht mit der Anschrift „${address ?? ''}“.`,
+      `Bei diesem Kunden heißen mehrere Objekte „${site}“. Welches gemeint ist, sagt die Spalte „Anschrift des Objekts“.`,
     )
   }
   const doubles = doublesOf(kind, there)
@@ -770,15 +891,11 @@ export function planImport(
         parentId = customerOf(record).id
       }
 
-      if (kind === 'installations') {
-        const customer = customerOf(record)
-        const site = needed(record, 'site', 'Objekt')
-
-        parentId = onlyOne(
-          sitesByName.get(`${customer.id} ${tableNameKey(site)}`) ?? [],
-          `Das Objekt „${site}“ gibt es bei diesem Kunden nicht. Zuerst die Objekte übernehmen.`,
-          `Bei diesem Kunden heißen mehrere Objekte „${site}“.`,
-        ).id
+      if (
+        kind === 'installations' ||
+        (kind === 'contacts' && textOf(record, 'site', 'Objekt') !== null)
+      ) {
+        parentId = siteOf(record, customerOf(record).id).id
       }
 
       const values = valuesOf(kind, record)
@@ -863,7 +980,7 @@ function doublesOf(
 
   for (const each of there.contacts) {
     if (kind === 'contacts') {
-      keys.set(keyOf({ ...each }, each.customerId), gone)
+      keys.set(keyOf({ ...each }, each.parentId), gone)
     }
   }
 

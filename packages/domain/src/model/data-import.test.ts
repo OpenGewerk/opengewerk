@@ -1,4 +1,4 @@
-import { suggestedMapping, tableColumns, tableRecords } from '@opengewerk/platform-domain'
+import { cellText, suggestedMapping, tableColumns, tableRecords } from '@opengewerk/platform-domain'
 import { describe, expect, it } from 'vitest'
 
 import {
@@ -11,6 +11,8 @@ import {
   noHoldings,
   planImport,
 } from './data-import.js'
+import { lineUnits } from './document-line.js'
+import { lineUnitLabel } from './value-words.js'
 
 /** Master data from a table (#349): what a row becomes, what is refused, and what is there already. */
 
@@ -147,6 +149,63 @@ describe('a list of customers', () => {
     },
   )
 
+  it('drops no person without a word because the family name is missing', () => {
+    const list = (row: string[]) =>
+      plan('customers', [
+        ['Kunde', 'Vorname', 'Nachname', 'E-Mail Ansprechpartner', 'Telefon Ansprechpartner'],
+        row,
+      ])[0]
+
+    for (const row of [
+      ['Krause KG', 'Uwe', '', '', ''],
+      ['Krause KG', '', '', 'uwe@krause.example', ''],
+      ['Krause KG', '', '', '', '040 99'],
+    ]) {
+      expect([row, list(row)?.state, list(row)?.reason]).toEqual([
+        row,
+        'refused',
+        expect.stringContaining('fehlt der Nachname'),
+      ])
+    }
+
+    expect(list(['Krause KG', '', '', '', ''])?.state).toBe('new')
+  })
+
+  it('refuses a note that lost its end when the file was read', () => {
+    const note = (text: string) =>
+      plan('customers', [
+        ['Kunde', 'Notizen'],
+        ['Krause KG', cellText(text)],
+      ])[0]
+
+    expect(note('x'.repeat(2_000))).toMatchObject({ state: 'new' })
+
+    // The apostrophe in front goes, and what is left is as long as it may be.
+    for (const text of ['x'.repeat(2_001), `'=${'x'.repeat(2_000)}`]) {
+      expect(note(text)).toMatchObject({
+        state: 'refused',
+        reason: '„Notizen“ hat mehr als 2.000 Zeichen.',
+      })
+    }
+  })
+
+  it('gives a postal code the nought back a spreadsheet took, where the country says so', () => {
+    const rows = plan('customers', [
+      ['Kunde', 'PLZ', 'Land'],
+      ['Dresden', '1067', 'Deutschland'],
+      ['Wien', '1010', 'AT'],
+      ['Nirgends', '1067', ''],
+      ['Hamburg', '20457', ''],
+    ])
+
+    expect(rows.map((row) => row.values?.['postalCode'] ?? row.reason)).toEqual([
+      '01067',
+      '1010',
+      expect.stringContaining('nur vier Ziffern'),
+      '20457',
+    ])
+  })
+
   it('is known by its name alone where there is no address to compare', () => {
     const list = [['Kunde'], ['Krause KG'], ['Berta Berg']]
     const there = { customers: [{ id: 'c-1', name: 'Krause KG' }] }
@@ -268,11 +327,123 @@ describe('a list of what hangs on a customer', () => {
     ])
   })
 
+  it('tells two of one name apart by the address beside it, and hangs nothing on the wrong one', () => {
+    const at = (id: string, street: string, houseNumber: string | null) => ({
+      id,
+      street,
+      houseNumber,
+      postalCode: '20457',
+      city: 'Hamburg',
+    })
+    const there = {
+      customers: [
+        { ...at('c-1', 'Hafenstraße', '12'), name: 'Anna Berg' },
+        { ...at('c-2', 'Am Deich', null), name: 'Anna Berg' },
+      ],
+      sites: [
+        { ...at('s-1', 'Kai', '1'), customerId: 'c-2', designation: 'Haus' },
+        { ...at('s-2', 'Kai', '2'), customerId: 'c-2', designation: 'Haus' },
+      ],
+    }
+
+    expect(
+      plan(
+        'installations',
+        [
+          [
+            'Kunde',
+            'Anschrift des Kunden',
+            'Objekt',
+            'Anschrift des Objekts',
+            'Art',
+            'Bezeichnung',
+          ],
+          [
+            'Anna Berg',
+            'Am Deich, 20457 Hamburg',
+            'Haus',
+            'Kai 2, 20457 Hamburg',
+            'Wallbox',
+            'Box',
+          ],
+          ['Anna Berg', 'Am Deich, 20457 Hamburg', 'Haus', '', 'Wallbox', 'Box'],
+          ['Anna Berg', '', 'Haus', '', 'Wallbox', 'Box'],
+        ],
+        there,
+      ),
+    ).toMatchObject([
+      { state: 'new', parentId: 's-2' },
+      { state: 'refused', reason: expect.stringContaining('mehrere Objekte') },
+      { state: 'refused', reason: expect.stringContaining('mehrere Kunden') },
+    ])
+    expect(
+      plan(
+        'sites',
+        [
+          ['Kunde', 'Anschrift des Kunden', 'Bezeichnung'],
+          ['Anna Berg', 'Hafenstr. 12, 20457 Hamburg', 'Garage'],
+          ['Anna Berg', 'Kai 9, 20457 Hamburg', 'Garage'],
+        ],
+        { customers: there.customers },
+      ),
+    ).toMatchObject([
+      { state: 'new', parentId: 'c-1' },
+      { state: 'refused', reason: expect.stringContaining('nicht mit der Anschrift') },
+    ])
+    // The only one of the name, and not the one that is meant.
+    expect(
+      plan(
+        'sites',
+        [
+          ['Kunde', 'Anschrift des Kunden', 'Bezeichnung'],
+          ['Anna Berg', 'Kai 9, 20457 Hamburg', 'Garage'],
+        ],
+        { customers: there.customers.slice(0, 1) },
+      ),
+    ).toMatchObject([{ state: 'refused' }])
+  })
+
+  it('hangs a person on the site the row names, and on the customer without one', () => {
+    const there = {
+      customers: [berg],
+      sites: [site],
+      contacts: [{ parentId: 's-1', givenName: 'Uwe', familyName: 'Thal' }],
+    }
+
+    expect(
+      plan(
+        'contacts',
+        [
+          ['Kunde', 'Objekt', 'Vorname', 'Nachname', 'Funktion', 'Telefon', 'Mobil'],
+          ['Familie Berg', 'Hafenstraße 12', 'Ole', 'Jensen', 'Hausmeister', '040 1', '0170 2'],
+          ['Familie Berg', 'hafenstraße 12', 'Uwe', 'Thal', '', '', ''],
+          ['Familie Berg', '', 'Uwe', 'Thal', '', '', ''],
+          ['Familie Berg', 'Garten', 'Uwe', 'Thal', '', '', ''],
+        ],
+        there,
+      ),
+    ).toMatchObject([
+      {
+        state: 'new',
+        parentId: 's-1',
+        values: {
+          atSite: true,
+          role: 'Hausmeister',
+          contactPhone: '040 1',
+          contactMobile: '0170 2',
+        },
+      },
+      { state: 'double', parentId: 's-1' },
+      { state: 'new', parentId: 'c-1', values: { atSite: false } },
+      { state: 'refused', reason: expect.stringContaining('Das Objekt „Garten“') },
+    ])
+  })
+
   it('knows a site and a person that are there already', () => {
     const there = {
       customers: [berg],
       sites: [site],
-      contacts: [{ customerId: 'c-1', givenName: 'Anna', familyName: 'Berg' }],
+      contacts: [{ parentId: 'c-1', givenName: 'Anna', familyName: 'Berg' }],
     }
 
     expect(
@@ -342,6 +513,30 @@ describe('a list of articles', () => {
       ['double', 'Die Nummer gibt es schon: Dose.'],
       ['refused', expect.stringContaining('nicht eindeutig')],
       ['refused', expect.stringContaining('Pauschale')],
+    ])
+  })
+
+  it('knows every unit by the word the office reads', () => {
+    expect(
+      plan('articles', [
+        ['Nummer', 'Bezeichnung', 'Einheit'],
+        ...lineUnits.map((unit) => [unit, 'x', lineUnitLabel[unit]]),
+      ]).map((row) => row.values?.['unit']),
+    ).toEqual([...lineUnits])
+  })
+
+  it('refuses a price nothing here may cost, in its row', () => {
+    expect(
+      plan('articles', [
+        ['Nummer', 'Bezeichnung', 'Einheit', 'Preis'],
+        ['A-1', 'Dose', 'Stück', '999.999,99'],
+        ['A-2', 'Halle', 'Stück', '1.000.000,00'],
+        ['A-3', 'Halle', 'Stück', '9'.repeat(199)],
+      ]),
+    ).toMatchObject([
+      { state: 'new', values: { priceCents: 99_999_999 } },
+      { state: 'refused', reason: expect.stringContaining('ist zu hoch') },
+      { state: 'refused', reason: expect.stringContaining('ist zu hoch') },
     ])
   })
 
