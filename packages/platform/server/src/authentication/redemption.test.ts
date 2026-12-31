@@ -300,8 +300,8 @@ describe('using a link', () => {
     const anonymous = await redeem(token, { password: 'ein-ganz-anderes-passwort' }).expect(401)
 
     expect(anonymous.body.message).toBe(
-      'Für diese Adresse gibt es auf dieser Instanz schon ein Konto. Melden Sie sich damit an, ' +
-        'dann können Sie beitreten.',
+      'Für diese Adresse gibt es auf dieser Instanz schon ein Konto. Melde dich damit an, ' +
+        'dann kannst du beitreten.',
     )
 
     // Nor is a session of somebody else: here the lead who made the link.
@@ -309,7 +309,7 @@ describe('using a link', () => {
     const foreign = await redeem(token, {}, lead).expect(403)
 
     expect(foreign.body.message).toBe(
-      'Diese Einladung gilt für ein anderes Konto als das, mit dem Sie angemeldet sind.',
+      'Diese Einladung gilt für ein anderes Konto als das, mit dem du angemeldet bist.',
     )
     expect(await rolesIn(south.id, 'beide@example.de')).toBeUndefined()
     expect((await http().get(`/invitation/${token}`).expect(200)).body.state).toBe('open')
@@ -471,7 +471,7 @@ describe('using a link', () => {
 
       expect(answer.status).toBe(409)
       expect(answer.body.message).toBe(
-        'Für diese Adresse ist im selben Moment ein Konto entstanden. Öffnen Sie den Link bitte noch einmal.',
+        'Für diese Adresse ist im selben Moment ein Konto entstanden. Öffne den Link bitte noch einmal.',
       )
     } finally {
       await holder.query('rollback')

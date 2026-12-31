@@ -232,7 +232,7 @@ export function probeApplication(over: Partial<InterfaceApplication> = {}): Inte
           revoked: 'Der Mandant hat ihn zurückgezogen.',
           expired: 'Er ist abgelaufen. Der Mandant erzeugt einen neuen.',
         },
-        tenantIsAdded: 'Ihr Passwort bleibt, der Mandant kommt dazu.',
+        tenantIsAdded: 'Dein Passwort bleibt, der Mandant kommt dazu.',
         join: 'Mandant übernehmen',
         newAccount: (name, email, held) => (
           <>

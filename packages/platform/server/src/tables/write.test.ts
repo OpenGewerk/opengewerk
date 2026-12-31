@@ -317,7 +317,7 @@ describe('the answer with a table', () => {
       ),
     ).toThrow(new UnprocessableEntityException(tooLongForATable))
     expect(tooLongForATable).toBe(
-      'Die Liste hat mehr als 50.000 Zeilen. Grenzen Sie sie mit dem Filter ein.',
+      'Die Liste hat mehr als 50.000 Zeilen. Grenze sie mit dem Filter ein.',
     )
     // A route that lets more out says how many, and holds to that.
     const more = { name: 'Artikel', columns: ['Nummer'], rows: rowsOf(outgoingTableRows + 1) }

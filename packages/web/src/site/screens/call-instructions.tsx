@@ -68,7 +68,7 @@ export function JobInstructionsCard({ job }: { readonly job: RecordState }) {
     <Panel title="Belehrungen">
       <div className="flex flex-col gap-2.5">
         <SiteText size={16}>
-          {`${name} ist Verbraucher. Zeigen Sie ihm Widerrufsbelehrung und Formular, wenn er den Auftrag hier erteilt oder erweitert; soll die Arbeit gleich beginnen, unterschreibt er das Verlangen auf vorzeitigen Beginn.`}
+          {`${name} ist Verbraucher. Zeig ihm Widerrufsbelehrung und Formular, wenn er den Auftrag hier erteilt oder erweitert; soll die Arbeit gleich beginnen, unterschreibt er das Verlangen auf vorzeitigen Beginn.`}
         </SiteText>
         {requests.length === 0 ? (
           <SiteText muted size={16}>

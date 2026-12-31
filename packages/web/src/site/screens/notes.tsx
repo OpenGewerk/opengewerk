@@ -147,7 +147,7 @@ export function SiteNoteScreen() {
       </form>
 
       <SiteText muted size={16}>
-        Die Notiz steht mit Ihrem Namen und der Uhrzeit am Auftrag, und so bleibt sie: ändern lässt
+        Die Notiz steht mit deinem Namen und der Uhrzeit am Auftrag, und so bleibt sie: ändern lässt
         sie sich nicht. Das Büro sieht sie, sobald das Gerät Netz hat. Was zu tun ist, schreibt
         weiter das Büro.
       </SiteText>

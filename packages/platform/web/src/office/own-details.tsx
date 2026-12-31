@@ -191,7 +191,7 @@ export function OwnDetails() {
         >
           <p className="text-[13px] leading-[1.5]">
             Diese Adresse ist noch nicht bestätigt. Mit dem Link in einer Mail an sie gilt sie als
-            Ihre, und erst dann findet eine Benennung oder eine Einladung per Link das Konto über
+            deine, und erst dann findet eine Benennung oder eine Einladung per Link das Konto über
             sie.{sent ? ' Die Mail ist unterwegs.' : ''}
           </p>
           <div>

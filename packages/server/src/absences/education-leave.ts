@@ -516,7 +516,7 @@ export async function setWorkState(
   const state = input.state ?? null
 
   if (state !== null && !isFederalState(state)) {
-    throw new AbsenceRefused('Wählen Sie ein Bundesland oder das Land des Betriebs.')
+    throw new AbsenceRefused('Wähle ein Bundesland oder das Land des Betriebs.')
   }
 
   // One after the other for the same person, so that two at once do not both find no row.

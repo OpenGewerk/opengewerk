@@ -201,7 +201,7 @@ function Person({
     <>
       <span className={`block text-[14px] font-medium max-sm:text-[15px] ${breaks}`}>
         {operator.name}
-        {you ? <span className="ml-1.5 text-[12px] font-bold text-copper-text">Sie</span> : null}
+        {you ? <span className="ml-1.5 text-[12px] font-bold text-copper-text">Du</span> : null}
       </span>
       <span className={`block text-[12px] text-ink-faint ${breaks}`}>{operator.email}</span>
     </>

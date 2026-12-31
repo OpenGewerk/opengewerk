@@ -551,7 +551,7 @@ describe('the certificate of a qualification', () => {
     )
 
     expect(refused.message).toBe(
-      'Diese Datei liegt hier nicht im Speicher. Laden Sie den Nachweis noch einmal hoch.',
+      'Diese Datei liegt hier nicht im Speicher. Lade den Nachweis noch einmal hoch.',
     )
     const changed = await send(
       'patch',
@@ -582,7 +582,7 @@ describe('the certificate of a qualification', () => {
     )
 
     expect(refused.message).toBe(
-      'Diese Datei liegt hier nicht im Speicher. Laden Sie den Nachweis noch einmal hoch.',
+      'Diese Datei liegt hier nicht im Speicher. Lade den Nachweis noch einmal hoch.',
     )
 
     const changed = await send(

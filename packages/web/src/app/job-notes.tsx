@@ -63,7 +63,7 @@ export function JobNoteList({
     const userId = note['createdBy']
 
     if (typeof userId !== 'string' || userId === me) {
-      return who.name || 'Sie'
+      return who.name || 'Du'
     }
 
     return people.find((person) => person.userId === userId)?.name ?? 'Jemand aus dem Betrieb'

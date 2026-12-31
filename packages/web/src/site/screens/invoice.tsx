@@ -125,7 +125,7 @@ export function InvoiceOnSite({ report }: { readonly report: RecordState }) {
     <Panel title="Rechnung">
       <div className="flex flex-col gap-2.5">
         <SiteText size={16}>
-          Aus dem unterschriebenen Bericht legen Sie hier den Entwurf der Rechnung an, mit den
+          Aus dem unterschriebenen Bericht legst du hier den Entwurf der Rechnung an, mit den
           Preisen von heute. Festgeschrieben und verschickt wird sie im Büro.
         </SiteText>
         {trouble ? <SiteTrouble>{trouble}</SiteTrouble> : null}

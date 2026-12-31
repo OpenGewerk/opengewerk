@@ -205,8 +205,8 @@ async function aMessageAbout(invitationId: string) {
       invitationId: invitationId as Id<'invitation'>,
       senderName: 'Mandant Nord',
       recipientAddress: 'gast@example.de',
-      subject: 'Sie sind eingeladen',
-      body: `Mit diesem Link legen Sie Ihr Passwort fest:\n${invitationLinkPlaceholder}\n`,
+      subject: 'Du bist eingeladen',
+      body: `Mit diesem Link legst du dein Passwort fest:\n${invitationLinkPlaceholder}\n`,
     }),
   )
 }
@@ -591,7 +591,7 @@ describe('a message about an invitation', () => {
 
     expect(
       text.startsWith(
-        'Mit diesem Link legen Sie Ihr Passwort fest:\nhttps://probewerk.example.de/einladung/',
+        'Mit diesem Link legst du dein Passwort fest:\nhttps://probewerk.example.de/einladung/',
       ),
     ).toBe(true)
     expect(rows[0]?.token_hash).toBe(hashToken(token))

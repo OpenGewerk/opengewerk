@@ -82,7 +82,7 @@ describe('what a person carries', () => {
     expect(personProblems({ name: 'Anna Weber', userId: 'u-1' })).toEqual({})
     expect(personProblems({ name: 'Anna Weber', userId: null })).toEqual({})
     expect(personProblems({ name: 'Anna Weber', userId: '' })).toEqual({
-      userId: 'Wählen Sie einen Zugang oder keinen.',
+      userId: 'Wähle einen Zugang oder keinen.',
     })
   })
 

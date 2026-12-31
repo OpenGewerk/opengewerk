@@ -112,7 +112,7 @@ describe('the gate of this application', () => {
     expect(screen.getByRole('complementary').textContent).toBe(
       'OpenGewerk' +
         'Kunde, Objekt, Anlage, Auftrag, Beleg. Ein Datenmodell statt sechs Programme.' +
-        'Diese Instanz läuft auf Ihrem eigenen Server. Die Daten verlassen ihn nicht, und niemand außer Ihnen kann sie abschalten.' +
+        'Diese Instanz läuft auf deinem eigenen Server. Die Daten verlassen ihn nicht, und niemand außer dir kann sie abschalten.' +
         'AGPL-3.0' +
         'Hilfe',
     )
@@ -178,7 +178,7 @@ describe('the gate of this application', () => {
 
     expect(
       screen.getByText(
-        'Für die Rollen Inhaber, Buchhaltung, Steuerberater und Betriebsprüfung ist ein zweiter Faktor Pflicht. Richten Sie ihn mit einer Authenticator-App auf dem Telefon ein.',
+        'Für die Rollen Inhaber, Buchhaltung, Steuerberater und Betriebsprüfung ist ein zweiter Faktor Pflicht. Richte ihn mit einer Authenticator-App auf dem Telefon ein.',
       ),
     ).toBeTruthy()
   })
@@ -270,7 +270,7 @@ describe('an invitation into a business', () => {
   it.each([
     [
       'redeemed',
-      'Er wurde schon benutzt. Wenn das nicht Sie waren, sagen Sie dem Betrieb bitte Bescheid.',
+      'Er wurde schon benutzt. Wenn du das nicht warst, sag dem Betrieb bitte Bescheid.',
     ],
     ['revoked', 'Der Betrieb hat ihn zurückgezogen. Bitte dort nachfragen.'],
     ['expired', 'Er ist abgelaufen. Der Betrieb kann einen neuen erzeugen.'],
@@ -288,7 +288,7 @@ describe('an invitation into a business', () => {
     render(inApplication(<InvitationScreen token={token} />))
 
     expect((await screen.findByText('Nele Neu')).parentElement?.textContent).toBe(
-      'Der Betrieb hat einen Zugang für Nele Neu angelegt, mit der Adresse neue@nord.example.de. Fehlt nur noch ein Passwort, und das wählen Sie selbst: niemand im Betrieb bekommt es zu sehen.',
+      'Der Betrieb hat einen Zugang für Nele Neu angelegt, mit der Adresse neue@nord.example.de. Fehlt nur noch ein Passwort, und das wählst du selbst: niemand im Betrieb bekommt es zu sehen.',
     )
   })
 
@@ -312,7 +312,7 @@ describe('an invitation into a business', () => {
     render(inApplication(<InvitationScreen token={token} />))
 
     expect((await screen.findByText(/Angemeldet als/)).textContent).toBe(
-      'Angemeldet als ingo@example.de. Sie behalten Ihr Passwort; der Betrieb kommt einfach dazu.',
+      'Angemeldet als ingo@example.de. Du behältst dein Passwort; der Betrieb kommt einfach dazu.',
     )
     expect(screen.getByRole('button', { name: 'Betrieb übernehmen' })).toBeTruthy()
   })

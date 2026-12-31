@@ -42,10 +42,10 @@ export function tableFileOf(bytes: Uint8Array, name: string): TableFile {
 }
 
 /** What to say about a file over the limit, here and where the limit ends the reading of a request. */
-export const tableFileTooLarge = `Die Datei hat mehr als ${Math.floor(tableLimits.fileBytes / 1_000_000)} MB. Teilen Sie die Tabelle in mehrere Dateien.`
+export const tableFileTooLarge = `Die Datei hat mehr als ${Math.floor(tableLimits.fileBytes / 1_000_000)} MB. Teile die Tabelle in mehrere Dateien.`
 
 const neither =
-  'Die Datei ist weder eine Arbeitsmappe (.xlsx) noch eine Tabelle als Text (.csv). Speichern Sie die Tabelle in einem der beiden Formate.'
+  'Die Datei ist weder eine Arbeitsmappe (.xlsx) noch eine Tabelle als Text (.csv). Speichere die Tabelle in einem der beiden Formate.'
 
 /** How the old binary format of a spreadsheet begins, and a workbook with a password, which is wrapped in it. */
 const compoundFile = [0xd0, 0xcf, 0x11, 0xe0]
@@ -53,7 +53,7 @@ const compoundFile = [0xd0, 0xcf, 0x11, 0xe0]
 function separatedValues(bytes: Uint8Array): TableSheet {
   if (compoundFile.every((byte, at) => bytes[at] === byte)) {
     throw new TableRefused(
-      'Die Datei ist im alten Format (.xls) oder mit einem Kennwort geschützt. Speichern Sie die Tabelle als .xlsx ohne Kennwort oder als .csv.',
+      'Die Datei ist im alten Format (.xls) oder mit einem Kennwort geschützt. Speichere die Tabelle als .xlsx ohne Kennwort oder als .csv.',
     )
   }
 

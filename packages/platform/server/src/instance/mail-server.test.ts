@@ -71,19 +71,19 @@ const messages: AccountMessages = {
   accountPath: '/konto',
   passwordReset: ({ name, link }) => ({
     subject: 'Ein neues Passwort',
-    body: `Hallo ${name}, hier wählen Sie es: ${link}`,
+    body: `Hallo ${name}, hier wählst du es: ${link}`,
   }),
   passkeyAdded: ({ name, passkey, link }) => ({
     subject: 'Ein neuer Passkey',
-    body: `Hallo ${name}, angelegt wurde „${passkey}“. Ihre Passkeys: ${link}`,
+    body: `Hallo ${name}, angelegt wurde „${passkey}“. Deine Passkeys: ${link}`,
   }),
   recoveryCodesRenewed: ({ name, link }) => ({
     subject: 'Neue Wiederherstellungscodes',
-    body: `Hallo ${name}, es gibt neue Codes. Ihr Konto: ${link}`,
+    body: `Hallo ${name}, es gibt neue Codes. Dein Konto: ${link}`,
   }),
   secondFactorChanged: ({ name, change, link }) => ({
     subject: change === 'app' ? 'Eine App als zweiter Faktor' : 'Der zweite Faktor ist weg',
-    body: `Hallo ${name}, Ihr zweiter Faktor hat sich geändert. Ihr Konto: ${link}`,
+    body: `Hallo ${name}, dein zweiter Faktor hat sich geändert. Dein Konto: ${link}`,
   }),
   addressConfirmation: ({ name, address, link }) => ({
     subject: 'Neue Adresse bestätigen',
@@ -91,7 +91,7 @@ const messages: AccountMessages = {
   }),
   addressChanged: ({ name, address, link }) => ({
     subject: 'Neue Adresse',
-    body: `Hallo ${name}, Ihr Konto gilt jetzt für ${address}. ${link}`,
+    body: `Hallo ${name}, dein Konto gilt jetzt für ${address}. ${link}`,
   }),
   operatorsChanged: ({ name, appointed, person, link }) => ({
     subject: 'Die Verwaltung der Instanz',

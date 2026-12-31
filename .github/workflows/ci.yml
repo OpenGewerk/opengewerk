@@ -245,6 +245,140 @@ jobs:
           print("Keine umgeschriebenen Umlaute gefunden.")
           PYTHON
 
+      # The people in a business are addressed with "du", their customers with
+      # "Sie" (#1481). Both sit in the same packages, so the texts a customer
+      # reads are listed here, and everything else is refused.
+      - name: Auf die Anrede prüfen
+        run: |
+          python3 - <<'PYTHON'
+          import re
+          import subprocess
+          import sys
+
+          # Files that hold nothing but texts for a customer, or samples of them.
+          FOR_CUSTOMERS = {
+              "packages/domain/src/model/access-request.ts",
+              "packages/domain/src/model/confirmation-mail.ts",
+              "packages/domain/src/model/customer-reminder.ts",
+              "packages/domain/src/rules/data/instructions.json",
+              "packages/server/src/documents/test-samples.ts",
+              "packages/server/src/forms/acceptance-request.ts",
+              "packages/server/src/preview/sample-data.ts",
+              "packages/server/src/privacy/access-answer.ts",
+          }
+
+          # Files that hold both: the parts of a sentence a customer reads. An
+          # entry that is in the file no more is refused as well, so that the
+          # list does not go on allowing what nobody needs.
+          SENTENCES_FOR_CUSTOMERS = {
+              "packages/domain/src/model/document.ts": (
+                  "Zahlen Sie als Verbraucher nicht, kommen Sie spätestens",
+                  "Vielen Dank für Ihre Anfrage",
+                  "Wir freuen uns auf Ihren Auftrag",
+              ),
+              "packages/domain/src/model/text-snippet.ts": (
+                  "Vielen Dank für Ihre Anfrage",
+              ),
+              "packages/server/src/dunning/dunning.ts": (
+                  "Sicher ist es Ihnen entgangen",
+                  "Bitte überweisen Sie den",
+              ),
+              "packages/server/src/notifications/templates.ts": (
+                  "erhalten Sie",
+                  "den Sie am",
+                  "finden Sie im Anhang",
+                  "Belehrungen zu Ihrem Auftrag",
+              ),
+              # The customer reads and signs these on the device of the technician.
+              "packages/web/src/site/screens/call-instructions.tsx": (
+                  "Bitte lesen Sie die Belehrung.",
+                  "unterschreiben Sie unten",
+                  "nachdem Sie im Feld unterschrieben haben. Bitte lesen Sie sie noch einmal "
+                  "und unterschreiben Sie neu.",
+              ),
+              "packages/web/src/site/screens/report.tsx": (
+                  "Bitte prüfen Sie die gelieferte Ware und unterschreiben Sie darunter.",
+                  "Bitte lesen Sie den Bericht und unterschreiben Sie darunter.",
+                  "nachdem Sie im Feld unterschrieben haben. Bitte prüfen Sie ihn noch einmal "
+                  "und unterschreiben Sie neu.",
+                  "nachdem Sie im Feld unterschrieben haben. Bitte lesen Sie ihn noch einmal "
+                  "und unterschreiben Sie neu.",
+              ),
+          }
+
+          EXTENSIONS = (".ts", ".tsx", ".js", ".mjs", ".json", ".md", ".html")
+          FORMAL = re.compile(r"\b(?:Sie|Ihnen|Ihr|Ihre|Ihrem|Ihren|Ihrer|Ihres)\b")
+          FAMILIAR = re.compile(r"\b(?:du|dir|dich|dein|deine|deinem|deinen|deiner|deines)\b", re.I)
+          # What may stand between two words of a sentence in a source: a string
+          # that goes on in the next line, a space of its own in JSX, the start
+          # of a comment line, or whitespace.
+          BETWEEN = re.compile(r"(?:['\"`]\s*\+\s*['\"`]|\{' '\}|\n\s*(?:\*|//)(?=\s)|\s)+")
+          # "Sie" after a full stop, a colon or at the start of a text may as well
+          # mean "she" or "they". Only inside a sentence the capital tells.
+          INSIDE_A_SENTENCE = re.compile(r"[\wäöüßÄÖÜ,;)“/-] $")
+
+
+          def sentences_of(content):
+              """The text as one line, and the line each character came from."""
+              text = []
+              lines = []
+              line = 1
+              position = 0
+              for gap in BETWEEN.finditer(content):
+                  piece = content[position:gap.start()]
+                  text.append(piece + " ")
+                  lines.extend([line] * (len(piece) + 1))
+                  line += gap.group(0).count("\n")
+                  position = gap.end()
+              text.append(content[position:])
+              lines.extend([line] * (len(content) - position))
+              return "".join(text), lines
+
+
+          raw = subprocess.run(
+              ["git", "ls-files", "-z", "packages"], capture_output=True, check=True
+          ).stdout
+          problems = []
+
+          for entry in raw.split(b"\0"):
+              path = entry.decode("utf-8", "surrogateescape")
+              if not path.endswith(EXTENSIONS) or ".test." in path or path.endswith("snapshot.json"):
+                  continue
+              with open(path, encoding="utf-8") as handle:
+                  text, lines = sentences_of(handle.read())
+
+              if path in FOR_CUSTOMERS:
+                  for match in FAMILIAR.finditer(text):
+                      problems.append(
+                          f"{path}:{lines[match.start()]}: „{match.group(0)}“ in einem Text für Kunden"
+                      )
+                  continue
+
+              allowed = []
+              for sentence in SENTENCES_FOR_CUSTOMERS.get(path, ()):
+                  found = [match.span() for match in re.finditer(re.escape(sentence), text)]
+                  if not found:
+                      problems.append(f"{path}: „{sentence}“ steht dort nicht mehr")
+                  allowed.extend(found)
+
+              for match in FORMAL.finditer(text):
+                  if not INSIDE_A_SENTENCE.search(text, 0, match.start()):
+                      continue
+                  if any(start <= match.start() < end for start, end in allowed):
+                      continue
+                  around = text[max(0, match.start() - 40):match.end() + 40]
+                  problems.append(f"{path}:{lines[match.start()]}: „{match.group(0)}“ in: {around}")
+
+          if problems:
+              print("Die Anrede stimmt nicht. Die Leute im Betrieb werden geduzt, Kunden")
+              print("gesiezt. Was ein Kunde liest, gehört in die Listen in diesem Job.")
+              for line in problems:
+                  print(f"  {line}")
+              sys.exit(1)
+
+          print("Im Betrieb „du“, bei Kunden „Sie“.")
+          PYTHON
+
   actions:
     name: Actions an den Commit geheftet
     runs-on: ubuntu-latest

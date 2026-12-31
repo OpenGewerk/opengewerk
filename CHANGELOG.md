@@ -61,6 +61,11 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Geändert
 
+- OpenGewerk duzt die Leute im Betrieb jetzt überall (#1481). Warum: Die meisten Texte sagten schon „du“, ein Teil der
+  Anmeldung, der Baustelle, der Hilfe und der Fehlermeldungen aber noch „Sie“. Umgestellt sind auch die E-Mails zum
+  eigenen Zugang, etwa Einladung und neues Passwort. Was ein Kunde liest, siezt weiterhin: Belege, Mahnungen, E-Mails
+  an Kunden, Auskünfte und die Seiten, die er auf dem Gerät unterschreibt. Eine Prüfung in der CI lehnt die falsche
+  Anrede ab, soweit sie sich am Satz erkennen lässt.
 - Lohnvorbereitung und Lohnabrechnung rechnen auch nach vielen Jahren mit Zeiteinträgen zügig (#1353). Warum: Für die
   Frist von drei Monaten an einem Ort lasen sie jeden Besuch, den es je gab, und gingen ihn für jeden Monat neu durch,
   den die Abrechnung nachrechnet. Jetzt zählt je Person und Ort nur, was nach der letzten Unterbrechung von mehr als

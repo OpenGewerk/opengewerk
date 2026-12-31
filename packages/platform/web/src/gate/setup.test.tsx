@@ -78,7 +78,7 @@ function firstRun(onDone: () => void = vi.fn()) {
 async function fillIn(setupCode: string): Promise<void> {
   await userEvent.type(screen.getByLabelText('Einrichtungscode'), setupCode)
   await userEvent.type(screen.getByLabelText('Mandant'), 'Probewerk Neubeginn')
-  await userEvent.type(screen.getByLabelText('Ihr Name'), 'Olga Beispiel')
+  await userEvent.type(screen.getByLabelText('Dein Name'), 'Olga Beispiel')
   await userEvent.type(screen.getByLabelText('E-Mail'), 'leitung@neubeginn.example.de')
   await userEvent.type(screen.getByLabelText('Passwort'), 'ein-langes-passwort')
   await userEvent.type(screen.getByLabelText('Passwort wiederholen'), 'ein-langes-passwort')
@@ -318,7 +318,7 @@ describe('setting up a second factor', () => {
     expect(screen.getByRole('heading', { level: 1, name: 'Zweiter Faktor' })).toBeTruthy()
     expect(
       screen.getByText(
-        'Wer einen Mandanten leitet, braucht einen zweiten Faktor. Richten Sie ihn mit einer Authenticator-App auf dem Telefon ein.',
+        'Wer einen Mandanten leitet, braucht einen zweiten Faktor. Richte ihn mit einer Authenticator-App auf dem Telefon ein.',
       ),
     ).toBeDefined()
     expect(screen.queryByRole('button', { name: 'Später' })).toBeNull()

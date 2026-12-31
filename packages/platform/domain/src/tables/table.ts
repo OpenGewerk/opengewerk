@@ -291,10 +291,10 @@ export function tableSheetProblem(sheet: unknown): string | null {
 const count = (figure: number) => figure.toLocaleString('de-DE')
 
 /** The sentences about a table that is more than is read, for whoever reads a file as well. */
-export const tooManyRows = `Die Tabelle hat mehr als ${count(tableLimits.rows)} Zeilen. Teilen Sie sie in mehrere Dateien.`
-export const tooManyColumns = `Die Tabelle hat mehr als ${count(tableLimits.columns)} Spalten. Lassen Sie weg, was nicht übernommen wird.`
+export const tooManyRows = `Die Tabelle hat mehr als ${count(tableLimits.rows)} Zeilen. Teile sie in mehrere Dateien.`
+export const tooManyColumns = `Die Tabelle hat mehr als ${count(tableLimits.columns)} Spalten. Lass weg, was nicht übernommen wird.`
 export const tooMuch =
-  'Die Tabelle hält mehr, als auf einmal gelesen wird. Teilen Sie sie in mehrere Dateien.'
+  'Die Tabelle hält mehr, als auf einmal gelesen wird. Teile sie in mehrere Dateien.'
 
 /**
  * How long a list may be to go out as a table. Its rows are read and written
@@ -306,7 +306,7 @@ export const outgoingTableRows = 50_000
 
 /** The sentence for whoever asked for a list of more than `most` rows as a table. */
 export const longerThan = (most: number): string =>
-  `Die Liste hat mehr als ${count(most)} Zeilen. Grenzen Sie sie mit dem Filter ein.`
+  `Die Liste hat mehr als ${count(most)} Zeilen. Grenze sie mit dem Filter ein.`
 
 /** The sentence for whoever asked for a longer list as a table. */
 export const tooLongForATable = longerThan(outgoingTableRows)

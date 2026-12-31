@@ -31,7 +31,7 @@ import { SiteHeader } from '../header.js'
  */
 
 const handOver =
-  'Das Geld geben Sie im Büro ab. Bis dahin steht es dort als „beim Monteur“, ins Kassenbuch kommt es mit der Übergabe.'
+  'Das Geld gibst du im Büro ab. Bis dahin steht es dort als „beim Monteur“, ins Kassenbuch kommt es mit der Übergabe.'
 
 function cashPath(jobId: string): string {
   return `/auftraege/${jobId}/barzahlung`
@@ -262,8 +262,8 @@ export function SiteCashNoteScreen() {
       </form>
 
       <SiteText muted size={16}>
-        Der Vermerk steht mit Ihrem Namen und der Uhrzeit am Auftrag. Das Büro sieht ihn, sobald das
-        Gerät Netz hat.
+        Der Vermerk steht mit deinem Namen und der Uhrzeit am Auftrag. Das Büro sieht ihn, sobald
+        das Gerät Netz hat.
       </SiteText>
       <SiteText muted size={16}>
         {handOver}

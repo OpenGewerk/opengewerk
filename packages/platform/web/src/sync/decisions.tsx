@@ -159,7 +159,7 @@ function withheld(conflict: SyncConflict): boolean {
 }
 
 const withheldText =
-  'Diesen Datensatz sehen Sie nicht mehr, deshalb wurde Ihre Änderung nicht übernommen.'
+  'Diesen Datensatz siehst du nicht mehr, deshalb wurde deine Änderung nicht übernommen.'
 
 /** The name of a field at the head of its row, as a row header. */
 function FieldName({ children }: { readonly children: string }) {

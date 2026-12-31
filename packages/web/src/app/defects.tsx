@@ -284,7 +284,7 @@ export function useAuthorName(): (userId: unknown) => string {
 
   return (userId) =>
     typeof userId !== 'string' || userId === me
-      ? who.name || 'Sie'
+      ? who.name || 'Du'
       : (people.find((person) => person.userId === userId)?.name ?? 'Jemand aus dem Betrieb')
 }
 

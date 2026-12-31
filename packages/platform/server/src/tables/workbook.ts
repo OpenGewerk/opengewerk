@@ -30,9 +30,9 @@ export function workbookSheets(bytes: Uint8Array): TableSheet[] {
 }
 
 const notAWorkbook =
-  'Die Datei ist ein ZIP-Archiv, aber keine Arbeitsmappe (.xlsx). Speichern Sie die Tabelle als .xlsx oder .csv.'
+  'Die Datei ist ein ZIP-Archiv, aber keine Arbeitsmappe (.xlsx). Speichere die Tabelle als .xlsx oder .csv.'
 
-const tooLarge = `Die Arbeitsmappe entpackt sich zu mehr als ${Math.floor(tableLimits.unpackedBytes / 1_000_000)} MB. Teilen Sie die Tabelle in mehrere Dateien.`
+const tooLarge = `Die Arbeitsmappe entpackt sich zu mehr als ${Math.floor(tableLimits.unpackedBytes / 1_000_000)} MB. Teile die Tabelle in mehrere Dateien.`
 
 const workbookPath = 'xl/workbook.xml'
 const relationsPath = 'xl/_rels/workbook.xml.rels'
@@ -55,7 +55,7 @@ function sheetsOf(bytes: Uint8Array): TableSheet[] {
 
   if (shown.length > tableLimits.sheets) {
     throw new TableRefused(
-      `Die Arbeitsmappe hat mehr als ${tableLimits.sheets} Blätter. Speichern Sie die Blätter, die übernommen werden, in eine eigene Datei.`,
+      `Die Arbeitsmappe hat mehr als ${tableLimits.sheets} Blätter. Speichere die Blätter, die übernommen werden, in eine eigene Datei.`,
     )
   }
 

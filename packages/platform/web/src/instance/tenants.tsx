@@ -152,7 +152,7 @@ export function InstanceTenantsScreen() {
   )
 }
 
-/** Whoever leads a tenant, "Sie" beside oneself, or the invitation still open. */
+/** Whoever leads a tenant, "Du" beside oneself, or the invitation still open. */
 function Leads({
   tenant,
   me,
@@ -184,7 +184,7 @@ function Leads({
           <span className={`block text-[14px] font-medium ${breaks}`}>
             {lead.name}
             {lead.email.toLowerCase() === me ? (
-              <span className="ml-1.5 text-[12px] font-bold text-copper-text">Sie</span>
+              <span className="ml-1.5 text-[12px] font-bold text-copper-text">Du</span>
             ) : null}
           </span>
           <span className={`block text-[12px] text-ink-faint ${breaks}`}>{lead.email}</span>

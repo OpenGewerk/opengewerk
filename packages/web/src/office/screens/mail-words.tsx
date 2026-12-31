@@ -66,8 +66,8 @@ function SignatureCases({ template }: { readonly template: string | null }) {
     <SignaturePreviews
       cases={[
         {
-          title: 'Von Ihnen verschickt',
-          text: renderSignature(template, { issuer, sender: account.data?.name || 'Ihr Name' }),
+          title: 'Von dir verschickt',
+          text: renderSignature(template, { issuer, sender: account.data?.name || 'Dein Name' }),
         },
         {
           title: 'Automatisch verschickt',

@@ -62,8 +62,8 @@ export function AddressScreen({ token }: { readonly token: string }) {
       <Gate title="E-Mail-Adresse bestätigt">
         <GateText muted={false}>
           {done.changed
-            ? `Ab jetzt gilt ${done.email} für Ihr Konto, und Sie melden sich mit ihr an. Die bisherige Adresse hat einen Hinweis bekommen.`
-            : `${done.email} ist als Adresse Ihres Kontos bestätigt.`}
+            ? `Ab jetzt gilt ${done.email} für dein Konto, und du meldest dich mit ihr an. Die bisherige Adresse hat einen Hinweis bekommen.`
+            : `${done.email} ist als Adresse deines Kontos bestätigt.`}
         </GateText>
         {away}
       </Gate>
@@ -90,7 +90,7 @@ export function AddressScreen({ token }: { readonly token: string }) {
   return (
     <Gate title="Neue E-Mail-Adresse">
       <GateText muted={false}>
-        {`Mit dem Knopf gilt ${offer.data.email} für Ihr Konto, und Sie melden sich ab dann mit ihr an. Die bisherige Adresse bekommt einen Hinweis.`}
+        {`Mit dem Knopf gilt ${offer.data.email} für dein Konto, und du meldest dich ab dann mit ihr an. Die bisherige Adresse bekommt einen Hinweis.`}
       </GateText>
       {trouble ? (
         <p role="alert" className="text-[13px] font-semibold text-conflict">

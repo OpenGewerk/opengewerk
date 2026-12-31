@@ -252,7 +252,7 @@ export function noticeOf(name) {
   return [
     `<div id="${noticeId}" class="${noticeId}" role="alert" hidden>`,
     `  <p>${asText(name)} ist nicht gestartet, ein Teil der Anwendung ist nicht angekommen.</p>`,
-    '  <p>Laden Sie die Seite neu. Hilft das nicht, fehlt vermutlich die Verbindung.</p>',
+    '  <p>Lade die Seite neu. Hilft das nicht, fehlt vermutlich die Verbindung.</p>',
     '  <button type="button">Neu laden</button>',
     '</div>',
   ].join('\n')

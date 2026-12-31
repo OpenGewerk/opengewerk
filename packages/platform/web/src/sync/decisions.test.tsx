@@ -1043,7 +1043,7 @@ describe('a conflict whose record the person no longer sees', () => {
     expect(screen.getByRole('heading', { name: 'Nicht mehr sichtbar' })).toBeTruthy()
     expect(
       screen.getByText(
-        'Diesen Datensatz sehen Sie nicht mehr, deshalb wurde Ihre Änderung nicht übernommen.',
+        'Diesen Datensatz siehst du nicht mehr, deshalb wurde deine Änderung nicht übernommen.',
       ),
     ).toBeTruthy()
     expect(screen.queryByText(/Bitte neu ansehen/)).toBeNull()

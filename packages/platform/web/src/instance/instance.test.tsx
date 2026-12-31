@@ -374,8 +374,8 @@ describe('the tenants on the instance', () => {
     expect(rows[1]?.textContent).toContain('Probewerk Nord')
     expect(rows[1]?.textContent).toContain('24.09.2026')
     // "du" beside oneself, whatever the address is written like.
-    expect(rows[1]?.textContent).toContain('Mia MitgliedSie')
-    expect(within(rows[1] as HTMLElement).getByText('Sie')).toBeTruthy()
+    expect(rows[1]?.textContent).toContain('Mia MitgliedDu')
+    expect(within(rows[1] as HTMLElement).getByText('Du')).toBeTruthy()
     expect(rows[2]?.textContent).toContain('Einladung offen')
     expect(rows[2]?.textContent).toContain('anna@sued.example.de')
     expect(rows[3]?.textContent).toContain('Niemand')
@@ -404,7 +404,7 @@ describe('the tenants on the instance', () => {
         'Angelegt am 24.09.2026 · 4 Zugänge · 3,2 GB belegt',
       ),
     ).toBeTruthy()
-    expect(within(boxes[0] as HTMLElement).getByText('Sie')).toBeTruthy()
+    expect(within(boxes[0] as HTMLElement).getByText('Du')).toBeTruthy()
     expect(within(boxes[1] as HTMLElement).getByText('Probewerk Süd')).toBeTruthy()
     expect(
       within(boxes[1] as HTMLElement).getByText(

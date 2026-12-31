@@ -146,7 +146,7 @@ export function SetupScreen({ onDone }: { readonly onDone: () => void }) {
           hint={sentences.tenantHint}
         />
         <Field
-          label="Ihr Name"
+          label="Dein Name"
           name="name"
           autoComplete="name"
           required
@@ -165,7 +165,7 @@ export function SetupScreen({ onDone }: { readonly onDone: () => void }) {
           onChange={(event) => {
             setEmail(event.target.value)
           }}
-          hint="Damit melden Sie sich an."
+          hint="Damit meldest du dich an."
         />
         <Field
           label="Passwort"
@@ -178,7 +178,7 @@ export function SetupScreen({ onDone }: { readonly onDone: () => void }) {
           onChange={(event) => {
             setPassword(event.target.value)
           }}
-          hint={`Mindestens ${String(shortestPassword)} Zeichen. Dieses Konto kann niemand für Sie zurücksetzen.`}
+          hint={`Mindestens ${String(shortestPassword)} Zeichen. Dieses Konto kann niemand für dich zurücksetzen.`}
         />
         <Field
           label="Passwort wiederholen"
@@ -385,7 +385,7 @@ export function SecondFactorSetupScreen({ onDone }: { readonly onDone: () => voi
   return (
     <Gate title="Zweiter Faktor" width={600}>
       <GateText>
-        {sentences.required} Richten Sie ihn mit einer Authenticator-App auf dem Telefon ein.
+        {sentences.required} Richte ihn mit einer Authenticator-App auf dem Telefon ein.
       </GateText>
       <SecondFactorSetup onDone={onDone} />
     </Gate>
@@ -405,8 +405,8 @@ export function SecondFactorSignInAgainScreen({ onDone }: { readonly onDone: () 
   return (
     <Gate title="Zweiter Faktor" width={600}>
       <GateText>
-        {sentences.required} Diese Anmeldung kam ohne ihn, obwohl das Konto schon einen hat. Melden
-        Sie sich ab und wieder an, mit dem Code aus der App oder mit einem Passkey.
+        {sentences.required} Diese Anmeldung kam ohne ihn, obwohl das Konto schon einen hat. Melde
+        dich ab und wieder an, mit dem Code aus der App oder mit einem Passkey.
       </GateText>
       <SignOutButton client={null} onSignedOut={onDone} wide primary />
     </Gate>
