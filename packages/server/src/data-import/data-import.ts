@@ -162,25 +162,23 @@ const contactFrom = (values: ImportValues) => ({
  * people with it and would miss the new ones: they would stay with nobody,
  * and no list would show them.
  */
-async function holdParents(tx: TenantTransaction, rows: readonly PlannedRow[]): Promise<void> {
-  const parents = [
-    ...new Set(rows.flatMap(({ parentId }) => (parentId === null ? [] : [parentId]))),
-  ].sort()
-  const owners: string[] = []
-
-  for (const ids of inPieces(parents)) {
-    const those = await tx
-      .select({ customerId: sites.customerId })
-      .from(sites)
-      .where(inArray(sites.id, ids as SiteId[]))
-
-    owners.push(...those.map(({ customerId }) => customerId))
-  }
-
+async function holdParents(
+  tx: TenantTransaction,
+  rows: readonly PlannedRow[],
+  planned: ImportHoldings,
+): Promise<void> {
+  const wanted = new Set<string>(
+    rows.flatMap(({ parentId }) => (parentId === null ? [] : [parentId])),
+  )
+  const parents = [...wanted].sort()
+  // As planned: a site that went to another customer since is not the one the row named.
+  const owners = new Map<string, string>(
+    planned.sites.filter(({ id }) => wanted.has(id)).map(({ id, customerId }) => [id, customerId]),
+  )
   const there = new Set<string>()
 
   // One order over all of them, so that two that hold several never wait for each other.
-  for (const ids of inPieces([...new Set([...parents, ...owners])].sort())) {
+  for (const ids of inPieces([...new Set([...parents, ...owners.values()])].sort())) {
     await tx
       .select({ id: customers.id })
       .from(customers)
@@ -206,8 +204,9 @@ async function holdParents(tx: TenantTransaction, rows: readonly PlannedRow[]): 
       .orderBy(asc(sites.id))
       .for('share')
 
-    // Not there either when it went to another customer, whom nobody holds.
-    those.filter(({ customerId }) => there.has(customerId)).forEach(({ id }) => there.add(id))
+    those
+      .filter(({ id, customerId }) => there.has(customerId) && owners.get(id) === customerId)
+      .forEach(({ id }) => there.add(id))
   }
 
   if (!parents.every((id) => there.has(id))) {
@@ -223,9 +222,10 @@ export async function writeRows(
   tenantId: TenantId,
   kind: ImportKind,
   rows: readonly PlannedRow[],
+  planned: ImportHoldings,
   today: IsoDate,
 ): Promise<void> {
-  await holdParents(tx, rows)
+  await holdParents(tx, rows, planned)
 
   for (const piece of inPieces(rows)) {
     const each = piece.flatMap((row) =>

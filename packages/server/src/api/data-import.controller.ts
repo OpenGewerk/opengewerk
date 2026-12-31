@@ -148,12 +148,13 @@ export class DataImportController {
     return this.database.forTenant(identity, async (tx) => {
       await importLock(tx, identity.tenantId)
 
-      const rows = planImport(kind, records, await holdingsFor(tx, kind))
+      const holdings = await holdingsFor(tx, kind)
+      const rows = planImport(kind, records, holdings)
       const wanted = rows.filter(
         (row) => row.state === 'new' || (row.mayStill && still.has(row.line)),
       )
 
-      await writeRows(tx, identity.tenantId, kind, wanted, todayInGermany())
+      await writeRows(tx, identity.tenantId, kind, wanted, holdings, todayInGermany())
 
       return { taken: wanted.length, left: rows.length - wanted.length }
     })

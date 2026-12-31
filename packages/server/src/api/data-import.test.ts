@@ -350,7 +350,9 @@ describe('a list that is taken over', () => {
       ['Anna Berg', 'Lager'],
     ])
 
-    const holding = holdQuery((text) => text.includes('from "sites"') && text.endsWith('for share'))
+    const holding = holdQuery(
+      (text) => text.includes('from "customers"') && text.endsWith('for share'),
+    )
     const taking = send(
       '/data-import',
       withColumns(
@@ -358,6 +360,8 @@ describe('a list that is taken over', () => {
         sheetOf([
           ['Kunde', 'Objekt', 'Nachname'],
           ['Anna Berg', 'Lager', 'Jensen'],
+          // Held as well, and still not the one the row named.
+          ['Bert Thal', '', 'Jensen'],
         ]),
       ),
     ).then((answer) => answer.status)
