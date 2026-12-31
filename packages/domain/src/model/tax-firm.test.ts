@@ -17,9 +17,11 @@ describe('the version a hub is built against', () => {
           ['2.0.0', '1.0.0'],
           ['0.8.neu', '0.8.0'],
           ['0.8', '0.8.0'],
+          ['0.8.0.1', '0.8.0'],
+          ['v0.8.0', '0.8.0'],
         ] as const
       ).map(([asked, served]) => servesContract(asked, served)),
-    ).toEqual([true, true, false, false, true, false, false, false])
+    ).toEqual([true, true, false, false, true, false, false, false, false, false])
   })
 })
 

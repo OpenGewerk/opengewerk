@@ -3,7 +3,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { HttpException, Injectable, StreamableFile } from '@nestjs/common'
 import { servesContract, taxFirmContract } from '@opengewerk/domain'
 import { Database, isUuid, type TenantTransaction } from '@opengewerk/platform-server'
-import type { Request, Response } from 'express'
+import type { NextFunction, Request, Response } from 'express'
 
 import { accessLog } from '../database/schema/index.js'
 import { type AskingFirm, askingFirm, logsStaleToken } from './connections.js'
@@ -15,7 +15,13 @@ import { type AskingFirm, askingFirm, logsStaleToken } from './connections.js'
  * contract, and so are the words of a refusal.
  */
 
-export const versionHeader = 'X-OpenGewerk-Api-Version'
+const versionHeader = 'X-OpenGewerk-Api-Version'
+
+/** Every answer under the address of the contract says which version it is by. */
+export function namesContract(_: Request, response: Response, next: NextFunction): void {
+  response.setHeader(versionHeader, taxFirmContract)
+  next()
+}
 
 /** A refusal in the form of the contract. */
 export class ContractRefusal extends Error {
@@ -120,7 +126,6 @@ export class TaxFirmDoor {
       answered = refusal(500, 'internal_error', 'Auf dieser Instanz ist ein Fehler aufgetreten.')
     }
 
-    response.setHeader(versionHeader, taxFirmContract)
     // What a firm sees stays on no way station.
     response.setHeader('Cache-Control', 'private, no-cache')
 
@@ -137,7 +142,7 @@ export class TaxFirmDoor {
       }
     }
 
-    // Every request of a firm that is known, also one refused for its token.
+    // Every request of a firm that is known; of those refused for their token, a few an hour.
     if (firm !== null) {
       await this.note(request, route, firm, answered)
     }

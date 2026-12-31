@@ -1,4 +1,9 @@
-import { type DynamicModule, Module } from '@nestjs/common'
+import {
+  type DynamicModule,
+  type MiddlewareConsumer,
+  Module,
+  type NestModule,
+} from '@nestjs/common'
 import { APP_FILTER, APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core'
 import { auditVocabulary, numberRangeKeys } from '@opengewerk/domain'
 import {
@@ -74,7 +79,7 @@ import { InvoiceMailboxController, MailboxFilesController } from './invoice-mail
 import { TaxFirmApiController } from './tax-firm-api.controller.js'
 import { TaxFirmsController } from './tax-firms.controller.js'
 import { FirmDocuments } from '../tax-firm/documents.js'
-import { TaxFirmDoor } from '../tax-firm/door.js'
+import { namesContract, TaxFirmDoor } from '../tax-firm/door.js'
 import { DataExportController, DataImportController } from './data-import.controller.js'
 import { IncomingInvoicesController } from './incoming-invoices.controller.js'
 import { IncomeStatementsController } from './income-statements.controller.js'
@@ -250,7 +255,12 @@ export interface ApiOptions {
  * waved through.
  */
 @Module({})
-export class ApiModule {
+export class ApiModule implements NestModule {
+  /** Before every guard: what a guard refuses names the contract as well. */
+  configure(consumer: MiddlewareConsumer): void {
+    consumer.apply(namesContract).forRoutes('api/kanzlei/v1/*path')
+  }
+
   static create(
     database: Database,
     identities: IdentitySource,

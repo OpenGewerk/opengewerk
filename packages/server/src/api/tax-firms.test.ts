@@ -656,6 +656,44 @@ describe('what a firm asks', () => {
     expect(await lines()).toBe(staleTokensLogged + 1)
   })
 
+  it('is by the version every answer names, also one given before anybody is asked', async () => {
+    const { pair } = await connected()
+
+    for (const [answer, status] of [
+      [await log(pair.access_token), 200],
+      [await log('x'), 401],
+      [await ask({}), 400],
+      [await http().post('/api/kanzlei/v1/token').type('json').send('{}'), 415],
+      [await http().get('/api/kanzlei/v1/nothing'), 404],
+    ] as const) {
+      expect([answer.status, answer.headers['x-opengewerk-api-version']]).toEqual([status, '0.8.0'])
+    }
+
+    expect((await http().get('/tax-firms')).headers).not.toHaveProperty('x-opengewerk-api-version')
+  })
+
+  it('leaves another firm its own ten', async () => {
+    const [first, second] = [await connected(), await connected({ name: 'Kanzlei Winter' })]
+
+    await admin.query('update tax_firm_tokens set access_until = now()')
+
+    for (let index = 0; index <= staleTokensLogged; index += 1) {
+      await log(first.pair.access_token).expect(401)
+    }
+
+    await log(second.pair.access_token).expect(401)
+    expect(
+      (await admin.query('select 1 from access_log where tax_firm_id = $1', [second.id])).rows,
+    ).toHaveLength(1)
+  })
+
+  it('has as the last access also one where nothing had changed', async () => {
+    const { pair } = await connected()
+
+    await log(pair.access_token, { 'If-None-Match': '*' }).expect(304)
+    expect(await firms()).toMatchObject([{ lastAccessAt: expect.any(String) }])
+  })
+
   it('tells a token that no longer counts nothing about the contract either', async () => {
     const { pair } = await connected()
 

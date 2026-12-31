@@ -10,7 +10,7 @@ import {
   Req,
   Res,
 } from '@nestjs/common'
-import { isCalendarDay, taxFirmContract } from '@opengewerk/domain'
+import { isCalendarDay } from '@opengewerk/domain'
 import {
   AcceptsBody,
   addressForLimits,
@@ -24,14 +24,7 @@ import type { Request, Response } from 'express'
 
 import { firmAccesses, grantToken } from '../tax-firm/connections.js'
 import { FirmDocuments } from '../tax-firm/documents.js'
-import {
-  badCursor,
-  ContractRefusal,
-  type Page,
-  pageAsked,
-  TaxFirmDoor,
-  versionHeader,
-} from '../tax-firm/door.js'
+import { badCursor, ContractRefusal, type Page, pageAsked, TaxFirmDoor } from '../tax-firm/door.js'
 import {
   accountsPage,
   balancesPage,
@@ -120,7 +113,6 @@ export class TaxFirmApiController {
     @Req() request: Request,
     @Res({ passthrough: true }) response: Response,
   ): Promise<unknown> {
-    response.setHeader(versionHeader, taxFirmContract)
     response.setHeader('Cache-Control', 'no-store')
 
     const other = TaxFirmDoor.otherContract(request)

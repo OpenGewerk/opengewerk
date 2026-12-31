@@ -33,8 +33,8 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 - Kanzlei verbinden (#351, #352). Arbeitet die Kanzlei mit OpenGewerk Kanzlei, lädt der Inhaber sie unter
   „Einstellungen“, „Steuerberater“ mit einem Code ein und legt fest, was sie sehen darf: Journal und offene Posten,
   Belege, Monate und Voranmeldung. Der Code gilt einmal und einen Tag. Geänderte Freigaben und „Trennen“ wirken sofort,
-  und jeder Abruf steht im Zugriffsprotokoll. Warum: Die Kanzlei soll direkt in der Buchhaltung des Betriebs lesen, ohne
-  dass jemand Dateien verschickt, und die Daten bleiben beim Betrieb. Grundlage ist der Vertrag aus
+  und was sie abgerufen hat, steht im Zugriffsprotokoll. Warum: Die Kanzlei soll direkt in der Buchhaltung des Betriebs
+  lesen, ohne dass jemand Dateien verschickt, und die Daten bleiben beim Betrieb. Grundlage ist der Vertrag aus
   `opengewerk-api-spec` in Fassung 0.8.0; seine Konformitätstests laufen in der CI. Einschränkung: Rückfragen und
   Buchungsvorschläge der Kanzlei kommen mit Phase 3b, und Guthaben von Kunden stehen noch nicht unter den offenen
   Posten, ebenso wenig Forderungen aus einer Rückzahlung (#1512). Migration 0219.
