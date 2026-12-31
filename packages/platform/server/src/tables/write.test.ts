@@ -332,6 +332,6 @@ describe('the answer with a table', () => {
         '2026-10-11',
         outgoingTableRows + 1,
       ),
-    ).toThrow(tooLongForATable)
+    ).toThrow('Die Liste hat mehr als 50.001 Zeilen.')
   })
 })

@@ -641,43 +641,61 @@ interface Neighbour {
   readonly said: string
 }
 
+/** Said where the names at one address are too many to be compared with all of them. */
+const tooManyAlike =
+  'An dieser Anschrift stehen sehr viele Kunden mit ähnlichem Namen. Nicht alle ließen sich vergleichen.'
+
 /**
  * The customers there are, by what can make a new one the same. Asked for
  * every row of a list: a house with a thousand tenants is not compared
  * tenant by tenant. A name that is alike is a part of the other, and the
- * parts are remembered, so that it is found among any number. Only names of
- * more than six words are looked for among those that share a word with them.
+ * parts are remembered, so that it is found among any number. Only where one
+ * of the two has more than six words are they compared, those that share a
+ * word, and where that is too many it is said.
  */
 function knownCustomers() {
   const said = new Map<string, string>()
   const neighbours = new Map<string, Neighbour[]>()
+  /** The lists that were full when one more would have been in them. */
+  const cut = new Set<string>()
   const remember = (key: string, words: string) => {
     if (!said.has(key)) {
       said.set(key, words)
     }
   }
+  /** The lists a name is looked for in: a short one only among the long ones, the parts know the rest. */
+  const listsOf = (keys: CustomerKeys): readonly string[] =>
+    [...keys.words].map(
+      (word) => `${keys.words.size > mostWords ? 'all' : 'long'} ${keys.place} ${word}`,
+    )
   /**
-   * Those at the same address with a word in common, by the rarest word
-   * first. No more of them than one word has: a name of sixty words everybody
-   * there shares would else be compared sixty times with each.
+   * What is said about one at the same address with a word in common, by the
+   * rarest word first. No more of them than one list has: a name of sixty
+   * words everybody there shares would else be compared sixty times with each.
    */
-  const nearest = (keys: CustomerKeys): readonly Neighbour[] => {
+  const amongNeighbours = (keys: CustomerKeys): string | undefined => {
+    const lists = listsOf(keys)
+    const wasCut = lists.some((list) => cut.has(list))
     const near = new Set<Neighbour>()
-    const byWord = [...keys.words]
-      .map((word) => neighbours.get(`${keys.place} ${word}`) ?? [])
+    const byWord = lists
+      .map((list) => neighbours.get(list) ?? [])
       .toSorted((one, other) => one.length - other.length)
 
     for (const there of byWord) {
       for (const each of there) {
-        if (near.size === mostNeighbours) {
-          return [...near]
+        if (near.size === mostNeighbours && (wasCut || !near.has(each))) {
+          return tooManyAlike
+        }
+
+        if (!near.has(each) && alikeInName(keys, each.keys)) {
+          return each.said
         }
 
         near.add(each)
       }
     }
 
-    return [...near]
+    return wasCut ? tooManyAlike : undefined
   }
 
   return {
@@ -706,11 +724,14 @@ function knownCustomers() {
       const neighbour = { keys, said: words }
 
       for (const word of keys.place === '' ? [] : keys.words) {
-        const there = neighbours.get(`${keys.place} ${word}`) ?? []
+        for (const among of keys.words.size > mostWords ? ['all', 'long'] : ['all']) {
+          const list = `${among} ${keys.place} ${word}`
 
-        if (there.length < mostNeighbours) {
-          there.push(neighbour)
-          neighbours.set(`${keys.place} ${word}`, there)
+          if ((neighbours.get(list)?.length ?? 0) < mostNeighbours) {
+            add(neighbours, list, neighbour)
+          } else {
+            cut.add(list)
+          }
         }
       }
     },
@@ -729,7 +750,7 @@ function knownCustomers() {
             partsOf(keys.words)
               .map((part) => said.get(`w ${keys.place} ${part}`))
               .find((words) => words !== undefined) ??
-            nearest(keys).find((each) => alikeInName(keys, each.keys))?.said)) ??
+            amongNeighbours(keys))) ??
         null
       )
     },

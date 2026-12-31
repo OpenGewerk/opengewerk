@@ -304,8 +304,12 @@ export const tooMuch =
  */
 export const outgoingTableRows = 50_000
 
+/** The sentence for whoever asked for a list of more than `most` rows as a table. */
+export const longerThan = (most: number): string =>
+  `Die Liste hat mehr als ${count(most)} Zeilen. Grenzen Sie sie mit dem Filter ein.`
+
 /** The sentence for whoever asked for a longer list as a table. */
-export const tooLongForATable = `Die Liste hat mehr als ${count(outgoingTableRows)} Zeilen. Grenzen Sie sie mit dem Filter ein.`
+export const tooLongForATable = longerThan(outgoingTableRows)
 
 /**
  * Why a choice of columns cannot be worked with, or null: what came over the

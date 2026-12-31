@@ -717,7 +717,7 @@ describe('who may', () => {
         [
           kind,
           (await send('/data-import/plan', named, who)).status,
-          (await send('/data-import', named, who)).status === 403,
+          (await send('/data-import', named, who)).status,
           (await out(kind, 'csv', who)).status,
           (await out(kind, 'xlsx', who)).status,
         ],
@@ -725,7 +725,7 @@ describe('who may', () => {
       ).toEqual([
         kind,
         may ? 200 : 403,
-        !may,
+        may ? 201 : 403,
         given.includes(kind) ? 200 : 403,
         given.includes(kind) ? 200 : 403,
       ])

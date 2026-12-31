@@ -3,6 +3,7 @@ import {
   columnLetters,
   type IsoDate,
   outgoingTableRows,
+  longerThan,
   tooLongForATable,
 } from '@opengewerk/platform-domain'
 
@@ -91,7 +92,7 @@ export function tableAnswer(
   most: number = outgoingTableRows,
 ): StreamableFile {
   if (table.rows.length > most) {
-    throw new UnprocessableEntityException(tooLongForATable)
+    throw new UnprocessableEntityException(longerThan(most))
   }
 
   const bytes = format === 'xlsx' ? tableAsWorkbook(table) : tableAsCsv(table)

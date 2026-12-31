@@ -265,6 +265,40 @@ describe('a list of customers', () => {
     expect(last('Anna Thal', 'Anna Berg')).toBeNull()
   })
 
+  it('says so where a long name has too many beside it to be compared with', () => {
+    const last = (there: readonly string[], row: string) =>
+      plan('customers', [
+        ['Kunde', 'Straße', 'PLZ'],
+        ...[...there, row].map((name) => [name, 'Kai 1', '20457']),
+      ]).at(-1)?.reason
+    const branches = (count: number) =>
+      Array.from({ length: count }, (_, index) => `Berg Filiale${String(index)}`)
+    const long = 'Berg Bau Service Nord Süd West Ost'
+
+    expect(last([...branches(299), 'Berg'], long)).toBe('Steht wohl schon in Zeile 301.')
+    expect(last(branches(300), long)).toBeNull()
+    expect(last([...branches(300), 'Berg'], long)).toContain('Nicht alle ließen sich vergleichen')
+    // A short one among them is found by its parts, and is never told that.
+    expect(last([...branches(300), long], 'Berg Thal')).toBeNull()
+    expect(last([...branches(300), long], 'Berg Bau')).toBe('Steht wohl schon in Zeile 302.')
+  })
+
+  // About a second at most, for as many rows as a file may have.
+  it('remembers the parts of ten thousand names in time', () => {
+    const rows = plan('customers', [
+      ['Kunde', 'Straße', 'PLZ'],
+      ...Array.from({ length: 10_000 }, (_, index) => [
+        Array.from({ length: 6 }, (_each, at) => `${'abcdef'.charAt(at)}${String(index)}`).join(
+          ' ',
+        ),
+        'Kai 1',
+        '20457',
+      ]),
+    ])
+
+    expect(rows.filter((row) => row.state === 'new')).toHaveLength(10_000)
+  }, 10_000)
+
   // A fraction of a second; compared word by word it was more than twenty.
   it('compares a row with so many neighbours, whatever number of words their names share', () => {
     const shared = Array.from({ length: 60 }, (_, index) =>
@@ -280,7 +314,13 @@ describe('a list of customers', () => {
       [`Mieter599 ${shared} Neu`, 'Kai 1', '20457'],
     ])
 
-    expect(rows.filter((row) => row.state === 'new')).toHaveLength(600)
+    // Those it could not compare with all say so, and none is called new.
+    expect(rows.filter((row) => row.state === 'new')).toHaveLength(301)
+    expect(rows[400]).toMatchObject({
+      state: 'double',
+      mayStill: true,
+      reason: expect.stringContaining('Nicht alle ließen sich vergleichen'),
+    })
     // By the rarest of its words, so that the one it is like is among them.
     expect(rows.at(-1)?.reason).toBe('Steht wohl schon in Zeile 601.')
   }, 5_000)
@@ -472,7 +512,9 @@ describe('a list of what hangs on a customer', () => {
     )
 
     expect(rows.filter((row) => row.state === 'new')).toHaveLength(9_000)
-    expect(rows[2_999]?.parentId).toBe('s-2999')
+    expect(rows.map((row) => row.parentId)).toEqual(
+      rows.map((_, index) => `s-${String(index % 3_000)}`),
+    )
   }, 5_000)
 
   it('hangs a person on the site the row names, and on the customer without one', () => {
