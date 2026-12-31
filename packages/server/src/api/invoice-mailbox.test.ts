@@ -411,9 +411,9 @@ describe('the settings of the mailbox', () => {
     await save().expect(204)
     opened = []
 
-    let locked = () => {}
+    let locked = (_: number) => {}
     let goOn = () => {}
-    const held = new Promise<void>((resolve) => {
+    const held = new Promise<number>((resolve) => {
       locked = resolve
     })
     const seenWaiting = new Promise<void>((resolve) => {
@@ -422,31 +422,31 @@ describe('the settings of the mailbox', () => {
     const saving = database.forTenant(
       { tenantId: north, reason: 'invoice-mailbox' },
       async (tx) => {
-        await tx.execute(
-          sql`select pg_advisory_xact_lock(hashtextextended(${`invoice-mailbox:${north}`}, 0))`,
+        const { rows } = await tx.execute<{ pid: number }>(
+          sql`select pg_backend_pid() as pid,
+                   pg_advisory_xact_lock(hashtextextended(${`invoice-mailbox:${north}`}, 0))`,
         )
-        locked()
+
+        locked(rows[0]?.pid ?? 0)
         await seenWaiting
         await keepSecret(tx, SecretKey.from('t'.repeat(64)), north, 'imap_password', 'das-neue')
         await tx.execute(sql`update invoice_mailboxes set host = 'imap.neu.example'`)
       },
     )
-
-    await held
-
+    const holder = await held
     // Begun meanwhile, the pass and the screen wait for both, server and password.
     const begun = Promise.all([pass(), view()])
+    const behind = async () =>
+      (
+        await admin.query('select 1 from pg_stat_activity where $1 = any(pg_blocking_pids(pid))', [
+          holder,
+        ])
+      ).rowCount
+    let waitingBehind = await behind()
 
-    for (let tries = 0; tries < 100; tries += 1) {
-      const { rowCount } = await admin.query(
-        "select 1 from pg_locks where locktype = 'advisory' and not granted",
-      )
-
-      if (rowCount === 2) {
-        break
-      }
-
+    for (let tries = 0; tries < 200 && waitingBehind !== 2; tries += 1) {
       await new Promise((resolve) => setTimeout(resolve, 20))
+      waitingBehind = await behind()
     }
 
     goOn()
@@ -454,6 +454,8 @@ describe('the settings of the mailbox', () => {
 
     const [, seen] = await begun
 
+    // Without both of them behind this save, the rest would show nothing.
+    expect(waitingBehind).toBe(2)
     expect(opened).toMatchObject([{ host: 'imap.neu.example', password: 'das-neue' }])
     expect(seen).toMatchObject({ mailbox: { host: 'imap.neu.example', password: 'set' } })
   })
