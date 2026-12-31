@@ -265,26 +265,40 @@ describe('a mailbox', () => {
     await session.close()
   })
 
+  it('gathers no more numbers over all parts than a folder may have', async () => {
+    const connection = await listening({ parts: 6, claims: { opened: 300_000 } })
+    const session = await imapMailbox(here, inTheClear)(connection)
+
+    await expect(session.after(10)).rejects.toThrow('unvollständig geantwortet')
+    // The second part is one too many, and no third is asked for.
+    expect(server?.commands.filter((each) => each.startsWith('UID SEARCH'))).toHaveLength(2)
+    session.end()
+  })
+
   it('takes no answer without a list for an empty folder', async () => {
     const connection = await listening({ listsNone: true })
     const session = await imapMailbox(here, inTheClear)(connection)
 
-    await expect(session.since(new Date(0))).rejects.toBeInstanceOf(Error)
+    await expect(session.since(new Date(0))).rejects.toThrow('unvollständig geantwortet')
     expect(await session.after(10)).toEqual([])
     await session.close()
   })
 
-  it('takes no mail without its text for one that is gone', async () => {
-    const connection = await listening({
-      keepsText: true,
-      mails: [{ uid: 12, arrivedAt: new Date(), source: 'x' }],
-    })
-    const session = await imapMailbox(here, inTheClear)(connection)
+  it.each(['left out', 'NIL'] as const)(
+    'takes no mail for gone whose text is %s',
+    async (keepsText) => {
+      const connection = await listening({
+        keepsText,
+        mails: [{ uid: 12, arrivedAt: new Date(), source: 'x' }],
+      })
+      const session = await imapMailbox(here, inTheClear)(connection)
 
-    expect(await session.source(11)).toBeNull()
-    await expect(session.source(12)).rejects.toBeInstanceOf(Error)
-    await session.close()
-  })
+      expect(await session.source(11)).toBeNull()
+      // Host and port are right, and the sentence does not ask about them.
+      await expect(session.source(12)).rejects.toThrow('unvollständig geantwortet')
+      await session.close()
+    },
+  )
 
   it('refuses a folder whose mails have no numbers to go on from', async () => {
     const connection = await listening({ numbersNone: true })

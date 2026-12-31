@@ -53,6 +53,9 @@ export class MailboxRefused extends Error {}
 /** Nobody answered, or not in time. The next pass tries again. */
 export class MailboxUnreachable extends Error {}
 
+/** The server answered, and left out what was asked for. */
+class HalfAnAnswer extends Error {}
+
 /** The largest mail that is fetched: a file of the largest size, as a mail writes it, and its text. */
 export const largestMailBytes = Math.ceil(largestFileBytes * 1.4) + 1_000_000
 
@@ -107,6 +110,17 @@ function problemOf(error: unknown, connection: MailboxConnection): Error {
     return error.code === 'EDNS'
       ? new MailboxUnreachable(error.message)
       : new MailboxRefused(error.message)
+  }
+
+  // Host and port are right where it answers at all: to ask about them would mislead.
+  if (
+    error instanceof HalfAnAnswer ||
+    (error as { readonly code?: string }).code === 'InvalidSearchResponse'
+  ) {
+    return new MailboxUnreachable(
+      `Der Mailserver ${server} hat unvollständig geantwortet. Der nächste Abruf versucht es ` +
+        'wieder. Bleibt es dabei, hilft der Anbieter des Postfachs weiter.',
+    )
   }
 
   const { authenticationFailed, serverResponseCode, response, mailboxMissing, code, message } =
@@ -347,10 +361,15 @@ function sessionOf(
 
       // No answer is not "none": taken for that, two weeks would be skipped.
       if (uids === undefined || uids === false) {
-        throw new Error('The server refused the search')
+        throw new HalfAnAnswer('The server refused the search')
       }
 
       all = all.concat(uids)
+
+      // Each part is no longer than the folder, and there may be thousands of parts.
+      if (all.length > mostInFolder) {
+        throw new HalfAnAnswer('The server named more mails than a folder may have')
+      }
 
       const [part] = limited
 
@@ -360,7 +379,7 @@ function sessionOf(
 
       // Those below are asked for as well: they came first, and are never named again once passed.
       if (part.uid === undefined || (below !== null && part.uid >= below)) {
-        throw new Error('The server looked at a part of the mails only')
+        throw new HalfAnAnswer('The server looked at a part of the mails only')
       }
 
       below = part.uid
@@ -398,7 +417,7 @@ function sessionOf(
     // Gone between the two questions. There may be others behind them, and
     // "none" would pass over those.
     if (mails.length === 0) {
-      throw new Error('The mails found are not there any more')
+      throw new HalfAnAnswer('The mails found are not there any more')
     }
 
     return mails
@@ -426,9 +445,9 @@ function sessionOf(
           return null
         }
 
-        // There, and not handed over: not the same as gone.
-        if (mail.source === undefined) {
-          throw new Error('The server sent the mail without its text')
+        // There, and not handed over (left out, or `NIL`): not the same as gone.
+        if (!mail.source) {
+          throw new HalfAnAnswer('The server sent the mail without its text')
         }
 
         return new Uint8Array(mail.source)
