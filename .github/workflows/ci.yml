@@ -350,13 +350,8 @@ jobs:
           QUOTED = re.compile(r"""(['"])[^'"`$\n]*\1""")
 
 
-          def without_tags(text):
-              """The text with a space for each sign of an inline tag, as long as before."""
-              return INLINE.sub(lambda tag: " " * len(tag.group(0)), text)
-
-
           def without_expressions(text):
-              """The text without inline tags and with every ${...} crossed out, as long as before.
+              """The text with every ${...} and inline tag crossed out, as long as before.
 
               What is worked out there may hold quotes and braces of its own, and
               the text goes on behind it. This counts braces and passes over short
@@ -378,19 +373,21 @@ jobs:
                   plain.append(text[position:start] + "_" * (end - start))
                   position = end
               plain = "".join(plain) + text[position:]
-              return without_tags(plain)
+              return INLINE.sub(lambda tag: "_" * len(tag.group(0)), plain)
 
 
           def familiar_in(text, plain, begin, stop):
-              """Where a text says "du". A folder called "dir" that is worked out in it is none.
+              """Where a text says "du".
 
-              Nor is an attribute of an inline tag, which nobody reads.
+              Neither a folder called "dir" that is worked out in it nor the attribute
+              of that name says so.
               """
-              for match in FAMILIAR.finditer(without_tags(text), begin, stop):
+              for match in FAMILIAR.finditer(text, begin, stop):
                   at = match.start()
                   before = text[max(0, at - 20):at].rstrip()[-1:]
                   folder = plain[at] == "_" and match.group(0) == "dir" and before in "{([.,?:=>&|+!"
-                  if not folder:
+                  attribute = match.group(0) == "dir" and text.startswith("=", match.end())
+                  if not (folder or attribute):
                       yield match
 
 
@@ -471,6 +468,7 @@ jobs:
               "<p>\n  Hier finden Sie im Anhang\n  <strong>deinen</strong> Beleg.\n</p>",
               "<p>Hier finden Sie im Anhang alles.<br />Für dich.</p>",
               "<p>Hier finden Sie im Anhang alles. <span>Das ist dein Beleg.</span></p>",
+              "<p>Hier finden Sie im Anhang <span title='Dein Beleg'>alles</span>.</p>",
               "`Hier finden Sie im Anhang ${late ? 'von dir' : ''} den Beleg.`",
               "`Hier finden Sie im Anhang ${'{'} den Beleg.`, 'Hier können Sie speichern.'",
               "<p>Hier finden Sie im Anhang alles.</p><p>Hier können Sie speichern.</p>",
