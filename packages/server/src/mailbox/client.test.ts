@@ -88,6 +88,10 @@ describe('a mailbox', () => {
     const login = await refusal(open({ ...connection, password: 'falsch' }))
     const folder = await refusal(open({ ...connection, folder: 'Rechnungen' }))
 
+    for (const wrong of [{ password: 'geheimx' }, { username: 'xrechnung@nord.example.de' }]) {
+      expect(await refusal(open({ ...connection, ...wrong }))).toBeInstanceOf(MailboxRefused)
+    }
+
     expect(login).toBeInstanceOf(MailboxRefused)
     expect(login.message).toContain('lehnt die Anmeldung ab')
     expect(login.message).not.toContain('secret words')

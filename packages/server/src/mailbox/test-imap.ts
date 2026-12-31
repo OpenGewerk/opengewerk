@@ -140,8 +140,15 @@ export async function fakeImapServer(options: FakeImapOptions = {}): Promise<Fak
     if (name.startsWith('LOGIN') && options.refusesLogin !== undefined) {
       say(`${tag} NO ${options.refusesLogin}`)
     } else if (name.startsWith('LOGIN')) {
+      // Both of them whole, in quotes or without: a part of one is another login.
+      const said = [...command.slice('LOGIN '.length).matchAll(/"((?:[^"\\]|\\.)*)"|(\S+)/g)].map(
+        ([, quoted, bare]) => quoted?.replace(/\\(.)/g, '$1') ?? bare,
+      )
+
       say(
-        command.includes(options.password ?? 'geheim')
+        said.length === 2 &&
+          said[0] === 'rechnung@nord.example.de' &&
+          said[1] === (options.password ?? 'geheim')
           ? `${tag} OK in`
           : `${tag} NO [AUTHENTICATIONFAILED] secret words of the server`,
       )

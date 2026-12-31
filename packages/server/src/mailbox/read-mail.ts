@@ -87,6 +87,11 @@ function kindOf(name: string, mimeType: string, bytes: Uint8Array): MailFile['ki
     return 'pdf'
   }
 
+  // What a Mac keeps beside a file, sent along under the name of the file.
+  if (mimeType === 'application/applefile') {
+    return null
+  }
+
   if (xmlTypes.has(mimeType) || /\.xml$/i.test(name)) {
     return 'xml'
   }

@@ -652,6 +652,12 @@ describe('a pass over the mailbox', () => {
           { ...xml(''), name: 'leer.xml' },
           { name: 'leer.pdf', type: 'application/pdf', bytes: new Uint8Array() },
           { ...paper('kaputt.pdf'), bytes: new TextEncoder().encode('kein PDF') },
+          // Sent along by a Mac, beside the file itself: nothing to tell of.
+          {
+            name: 'Rechnung.pdf',
+            type: 'application/applefile',
+            bytes: new Uint8Array([0, 5, 22, 7]),
+          },
         ]),
       },
     ]
