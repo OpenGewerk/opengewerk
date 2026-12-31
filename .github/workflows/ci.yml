@@ -325,11 +325,17 @@ jobs:
           INSIDE_A_SENTENCE = re.compile(r"[\wäöüßÄÖÜ,;)“] $")
 
 
+          # A string inside of ${...}: a brace in it opens and closes nothing.
+          QUOTED = re.compile(r"""(['"])[^'"`$\n]*\1""")
+
+
           def without_expressions(text):
               """The text with every ${...} in it crossed out, as long as before.
 
               What is worked out there may hold quotes and braces of its own, and
-              the text goes on behind it.
+              the text goes on behind it. This counts braces and passes over short
+              strings; it is no parser, and a customer's text that needs one is
+              written more simply.
               """
               plain = []
               position = 0
@@ -337,6 +343,9 @@ jobs:
                   end = start + 2
                   depth = 1
                   while depth > 0 and end < len(text):
+                      if quoted := QUOTED.match(text, end):
+                          end = quoted.end()
+                          continue
                       depth += {"{": 1, "}": -1}.get(text[end], 0)
                       end += 1
                   plain.append(text[position:start] + "_" * (end - start))
