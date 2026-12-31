@@ -1,5 +1,5 @@
 import { Copy } from 'lucide-react'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 
 import { Button, type ButtonProps } from './button.js'
 
@@ -16,18 +16,26 @@ export interface CopyButtonProps extends Omit<ButtonProps, 'icon' | 'onClick'> {
  * in a row, the row has to wrap.
  */
 export function CopyButton({ text, children, ...rest }: CopyButtonProps) {
-  const [refused, setRefused] = useState<{ readonly text: string } | null>(null)
-  const [times, setTimes] = useState(0)
+  const [refused, setRefused] = useState<{ readonly text: string; readonly press: number } | null>(
+    null,
+  )
+  const presses = useRef(0)
 
   async function copy(): Promise<void> {
+    presses.current += 1
+
+    const press = presses.current
+    let copied = true
+
     try {
       await navigator.clipboard.writeText(text)
-      // Another text may have been refused while this one was under way.
-      setRefused((before) => (before?.text === text ? null : before))
     } catch {
-      // Once more, said once more: a new element is what a screen reader reads out again.
-      setTimes((before) => before + 1)
-      setRefused({ text })
+      copied = false
+    }
+
+    // Only the newest press says how it went: one before it may end after it, with another text.
+    if (press === presses.current) {
+      setRefused(copied ? null : { text, press })
     }
   }
 
@@ -42,8 +50,13 @@ export function CopyButton({ text, children, ...rest }: CopyButtonProps) {
       >
         {children}
       </Button>
+      {/* Refused once more, said once more: a screen reader reads out a new element. */}
       {refused?.text === text ? (
-        <p key={times} role="alert" className="m-0 w-full text-body font-semibold text-conflict">
+        <p
+          key={refused.press}
+          role="alert"
+          className="m-0 w-full text-body font-semibold text-conflict"
+        >
           Kopieren ging nicht. Bitte den Text markieren und von Hand kopieren.
         </p>
       ) : null}

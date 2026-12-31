@@ -45,13 +45,20 @@ describe('a button that copies', () => {
     })
   })
 
-  it('keeps saying so of a text while the one before it goes well late', async () => {
+  it.each([
+    ['goes well', true],
+    ['is refused', false],
+  ])('keeps saying so of a text while the one before it %s late', async (_, well) => {
     let late: () => void = () => undefined
     const writeText = vi
       .fn(() => Promise.reject(new DOMException('no', 'NotAllowedError')))
       .mockReturnValueOnce(
-        new Promise<never>((resolve) => {
-          late = resolve as () => void
+        new Promise<never>((resolve, reject) => {
+          late = well
+            ? (resolve as () => void)
+            : () => {
+                reject(new DOMException('no', 'NotAllowedError'))
+              }
         }),
       )
     const { rerender } = press({ writeText })
