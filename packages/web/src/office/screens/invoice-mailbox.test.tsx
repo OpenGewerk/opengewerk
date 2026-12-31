@@ -421,13 +421,17 @@ describe('what came by mail', () => {
       expect(await screen.findByText(/wird gerade gelesen/)).toBeTruthy()
       expect(locked()).toBe(true)
       files = [waiting]
-      await act(() => vi.advanceTimersByTimeAsync(5_000))
-      expect(await screen.findByRole('button', { name: /4711.pdf weglegen/ })).toBeTruthy()
 
-      // Read to the end: the list says what it always says, and those of the
-      // e-invoices are asked for anew.
+      // The e-invoices come one by one as well, and not all at the end.
       const invoices = vi.spyOn(queries, 'invalidateQueries')
 
+      await act(() => vi.advanceTimersByTimeAsync(5_000))
+      expect(await screen.findByRole('button', { name: /4711.pdf weglegen/ })).toBeTruthy()
+      expect(invoices).toHaveBeenCalledWith({ queryKey: receivedInvoicesKey })
+
+      // Read to the end: the list says what it always says, and those of the
+      // e-invoices are asked for a last time.
+      invoices.mockClear()
       reading = false
       await act(() => vi.advanceTimersByTimeAsync(5_000))
       await waitFor(() => {
@@ -440,6 +444,33 @@ describe('what came by mail', () => {
 
       await act(() => vi.advanceTimersByTimeAsync(20_000))
       expect(calls).toHaveLength(asked)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('does not ask again and again for whoever only looks, and says so', async () => {
+    role = 'tax_adviser'
+    files = [waiting]
+    reading = true
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+
+    try {
+      open(
+        <>
+          <MailboxFiles />
+          <RightsAreThere />
+        </>,
+      )
+      expect(await screen.findByText('Rechte geladen')).toBeTruthy()
+      expect(await screen.findByText(/steht nach dem Neuladen hier/)).toBeTruthy()
+
+      const looked = () => calls.filter((each) => each.path === '/mailbox-files').length
+      const before = looked()
+
+      expect(before).toBeGreaterThan(0)
+      await act(() => vi.advanceTimersByTimeAsync(20_000))
+      expect(looked()).toBe(before)
     } finally {
       vi.useRealTimers()
     }

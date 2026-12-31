@@ -38,6 +38,7 @@ import {
   INVOICE_MAILBOX,
   type InvoiceMailboxContext,
   InvoiceMailboxes,
+  startInvoiceMailboxWorker,
   mostFilesPerMail,
   triesPerMail,
   triesPerSlowMail,
@@ -568,6 +569,39 @@ describe('a pass over the mailbox', () => {
     )
     await mailboxes.passOverAll()
     expect(await count('select 1 from received_invoices')).toBe(0)
+  })
+
+  it('is waited for by the worker that stops, also where nobody asks any more', async () => {
+    const mailboxes = new InvoiceMailboxes(app.get(Database), app.get(IncomingFiles), {
+      ...app.get<object>(INVOICE_MAILBOX),
+      answerWithinMs: 50,
+    } as never)
+    const worker = startInvoiceMailboxWorker(mailboxes)
+    let goOn = () => {}
+    const held = new Promise<void>((resolve) => {
+      goOn = resolve
+    })
+    let stopping: Promise<void> | undefined
+    let stopped = false
+
+    await save().expect(204)
+    mails = [{ uid: 10, source: mailWith([paper()]) }]
+    meanwhile = () => held
+
+    try {
+      expect(await mailboxes.passFor(north)).toEqual({ state: 'running' })
+      stopping = worker.stop().then(() => {
+        stopped = true
+      })
+      await new Promise((resolve) => setTimeout(resolve, 50))
+      expect(stopped).toBe(false)
+      goOn()
+      await stopping
+      expect(mailboxes.reads(north)).toBe(false)
+    } finally {
+      goOn()
+      await (stopping ?? worker.stop())
+    }
   })
 
   it('looks at a thousand parts of a mail and no more, also across the mails inside it', async () => {
@@ -1422,12 +1456,11 @@ describe('a pass over the mailbox', () => {
     const dealtWith: Mail[] = [
       { uid: 10, source: mailWith([broken]), arrivedAt: at(1) },
       { uid: 11, source: mailWith([paper('weg.pdf')]), arrivedAt: at(2) },
-      { uid: 12, source: '', size: largestMailBytes + 1, arrivedAt: at(3) },
     ]
 
     await save().expect(204)
     mails = dealtWith
-    expect(await pass()).toEqual({ state: 'read', invoices: 0, files: 1, refused: 2 })
+    expect(await pass()).toEqual({ state: 'read', invoices: 0, files: 1, refused: 1 })
 
     const before = (await waiting()).files
     const away = before.find((file) => file.fileName === 'weg.pdf')
@@ -1447,31 +1480,18 @@ describe('a pass over the mailbox', () => {
       ...before.filter((file) => file !== away).map((file) => file.fileName),
     ])
     // Passed over, and not left standing in front of it.
-    expect(await lastUid()).toBe('4')
+    expect(await lastUid()).toBe('3')
   })
 
-  it('passes over a mail the server never handed out before, without an hour of tries once more', async () => {
+  it('tells once more of a mail it never had, rather than take another one for it', async () => {
     const at = new Date(Date.now() - 86_400_000)
 
     await save().expect(204)
-    mails = [
-      { uid: 10, source: mailWith([paper('nie.pdf')]), arrivedAt: at },
-      { uid: 11, source: mailWith([xml()]) },
-    ]
-    withheld = 10
-
-    for (let times = 0; times < triesPerMail; times += 1) {
-      await app.get(InvoiceMailboxes).passOverAll()
-    }
-
-    expect((await waiting()).files).toHaveLength(1)
+    mails = [{ uid: 10, source: '', size: largestMailBytes + 1, arrivedAt: at }]
+    expect(await pass()).toEqual({ state: 'read', invoices: 0, files: 0, refused: 1 })
+    expect(await count('select 1 from mailbox_mails')).toBe(0)
     numberAnew('8', mails)
-    withheld = 1
-    fetched = []
-    expect(await pass()).toEqual({ state: 'read', invoices: 0, files: 0, refused: 0 })
-    expect(fetched).toEqual([1, 2])
-    // Behind both of them, and not in front of them again the next time.
-    expect(await lastUid()).toBe('2')
+    expect(await pass()).toEqual({ state: 'read', invoices: 0, files: 0, refused: 1 })
   })
 
   it('reads a mail again that somebody lays into the folder once more', async () => {
@@ -1503,9 +1523,12 @@ describe('a pass over the mailbox', () => {
       await app.get(InvoiceMailboxes).passOverAll()
     }
 
-    // The other one came between the last pass and the new numbers.
-    numberAnew('8', [...mails, { uid: 0, source: invoice, size: 5_000, arrivedAt: at }])
+    // The other one came between the last pass and the new numbers, and the
+    // server does not hand it over at once either.
+    numberAnew('8', [{ uid: 0, source: invoice, size: 5_000, arrivedAt: at }])
     withheld = 1
+    expect(await pass()).toMatchObject({ state: 'failed' })
+    withheld = null
     expect(await pass()).toEqual({ state: 'read', invoices: 0, files: 1, refused: 0 })
   })
 
@@ -1590,6 +1613,90 @@ describe('a pass over the mailbox', () => {
     expect(await remembered()).toBe(1)
     await http().delete('/settings/invoice-mailbox').set('x-test-identity', owner).expect(204)
     expect(await remembered()).toBe(0)
+  })
+
+  it('says of a pass that ends meanwhile that it still goes on, so that somebody asks again', async () => {
+    const context = app.get<{ answerWithinMs?: number }>(INVOICE_MAILBOX)
+    const mailboxes = app.get(InvoiceMailboxes)
+    const database = app.get(Database)
+    const reading = database.readingTenant.bind(database)
+    let goOn = () => {}
+    const held = new Promise<void>((resolve) => {
+      goOn = resolve
+    })
+
+    await save().expect(204)
+    mails = [{ uid: 10, source: mailWith([paper()]) }]
+    meanwhile = () => held
+    context.answerWithinMs = 50
+
+    const asked = vi.spyOn(database, 'readingTenant')
+
+    try {
+      expect(await pass()).toEqual({ state: 'running' })
+      // Through between the question whether it goes on and the files.
+      asked.mockImplementationOnce(async (identity, work) => {
+        goOn()
+        await mailboxes.settled()
+
+        return reading(identity, work)
+      })
+      expect((await waiting()).mailbox?.reading).toBe(true)
+
+      const list = await waiting()
+
+      expect(list.mailbox?.reading).toBe(false)
+      expect(list.files).toHaveLength(1)
+    } finally {
+      asked.mockRestore()
+      goOn()
+      await mailboxes.settled()
+      delete context.answerWithinMs
+    }
+  })
+
+  it('keeps nothing in mind of a mail that is taken in while the mailbox is removed', async () => {
+    const taking = await admin.connect()
+
+    try {
+      await save().expect(204)
+      await taking.query('begin')
+
+      const { rows } = await taking.query<{ pid: number }>('select pg_backend_pid() as pid')
+
+      // What a pass does with a mail: it is remembered, and the mailbox moves on.
+      await taking.query('insert into mailbox_mails (tenant_id, mail_sha256) values ($1, $2)', [
+        north,
+        'a'.repeat(64),
+      ])
+      await taking.query('update invoice_mailboxes set last_uid = 10 where tenant_id = $1', [north])
+
+      const removed = http()
+        .delete('/settings/invoice-mailbox')
+        .set('x-test-identity', owner)
+        .then(({ status }) => status)
+      const behind = async () =>
+        (
+          await admin.query(
+            'select 1 from pg_stat_activity where $1 = any(pg_blocking_pids(pid))',
+            [rows[0]?.pid],
+          )
+        ).rowCount
+      let waitingBehind = await behind()
+
+      for (let tries = 0; tries < 200 && waitingBehind !== 1; tries += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 20))
+        waitingBehind = await behind()
+      }
+
+      await taking.query('commit')
+      expect(await removed).toBe(204)
+      expect(waitingBehind).toBe(1)
+      expect(await count('select 1 from mailbox_mails')).toBe(0)
+    } finally {
+      await taking.query('rollback')
+      taking.release()
+    }
   })
 
   it('answers whoever asked while a long pass goes on, and says so until it is through', async () => {

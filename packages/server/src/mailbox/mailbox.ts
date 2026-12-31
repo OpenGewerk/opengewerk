@@ -466,13 +466,6 @@ export class InvoiceMailboxes {
     givenUp: string | null,
     fetched: Fetched,
   ): Promise<Counts> {
-    // Only what is read again: a mail somebody laid into the folder once more
-    // is one they want to have read.
-    const passedOver = async (sha256: string) =>
-      mail.again && (await this.passedOver(tenantId, row, session, mail, sha256))
-    const nothing = { invoices: 0, files: 0, refused: 0 }
-    let toldBefore = false
-
     const taken: Taken[] = []
     let problem =
       givenUp ??
@@ -481,32 +474,22 @@ export class InvoiceMailboxes {
         : null)
     const source =
       problem === null
-        ? await session.source(mail.uid).catch(async (error: unknown) => {
-            // Told before that the server does not hand it over: no hour of tries once more.
-            if (error instanceof MailboxUnreachable && (await passedOver(checksumOf(mail, null)))) {
-              toldBefore = true
-
-              return null
-            }
-
+        ? await session.source(mail.uid).catch((error: unknown) => {
             throw error instanceof MailboxUnreachable ? new MailNotHandedOver(error.message) : error
           })
         : null
 
-    if (toldBefore) {
-      return nothing
-    }
-
+    // Known by its bytes alone, whatever number it has. A program may write the
+    // same Message-ID into each of its mails, and two of them may well have the
+    // same size and the same moment, one of them an invoice nobody saw yet.
     if (source !== null) {
-      fetched.sha256 = checksumOf(mail, source)
-    }
+      fetched.sha256 = createHash('sha256').update(source).digest('hex')
 
-    // By its bytes wherever there are any: two mails may well have the same
-    // size and the same moment, and one of them an invoice nobody saw yet.
-    const sha256 = fetched.sha256 ?? checksumOf(mail, null)
-
-    if (givenUp === null && (await passedOver(sha256))) {
-      return nothing
+      // Only what is read again: a mail somebody laid into the folder once
+      // more is one they want to have read.
+      if (mail.again && (await this.passedOver(tenantId, row, session, mail, fetched.sha256))) {
+        return { invoices: 0, files: 0, refused: 0 }
+      }
     }
 
     const read =
@@ -603,8 +586,8 @@ export class InvoiceMailboxes {
         files += await this.keepForSomebody(tx, tenantId, each, invoiceId, said)
       }
 
-      if (taken.length > 0) {
-        await remember(tx, tenantId, sha256)
+      if (taken.length > 0 && fetched.sha256 !== null) {
+        await remember(tx, tenantId, fetched.sha256)
       }
 
       await moveOn(tx, row, session, mail)
@@ -850,17 +833,6 @@ async function moveOn(
   if (marked.length === 0) {
     throw new MailboxChanged()
   }
-}
-
-/**
- * What a mail is known by whatever number it has: all of its bytes, and not
- * the Message-ID, which a program may write the same into each of its mails.
- * One that was not fetched has its size and the moment it came.
- */
-function checksumOf(mail: FoundMail, source: Uint8Array | null): string {
-  return createHash('sha256')
-    .update(source ?? `not fetched:${String(mail.size)}:${mail.arrivedAt.toISOString()}`)
-    .digest('hex')
 }
 
 /** Remembers a mail as dealt with, and forgets those too old to be read again. */

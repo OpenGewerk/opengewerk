@@ -70,8 +70,9 @@ export function MailboxFiles() {
   const asked = useQuery({
     queryKey: mailboxFilesKey,
     queryFn: mailboxFiles,
+    // Not for the tax adviser, who only looks: each time would be a line in the access log.
     refetchInterval: ({ state }) =>
-      state.data?.mailbox?.reading === true ? whileReadingMs : false,
+      mayWrite && state.data?.mailbox?.reading === true ? whileReadingMs : false,
   })
   const reading = asked.data?.mailbox?.reading === true
   const [busy, setBusy] = useState(false)
@@ -81,7 +82,7 @@ export function MailboxFiles() {
   // Those that stood there when somebody asked: the list may grow behind the question.
   const [noticesAway, setNoticesAway] = useState<readonly string[] | null>(null)
 
-  // The list below is of the same mails, and stands once they are read.
+  // The list below is of the same mails: it is asked for anew with each answer, and once at the end.
   useEffect(
     () =>
       reading
@@ -89,7 +90,7 @@ export function MailboxFiles() {
             void queries.invalidateQueries({ queryKey: receivedInvoicesKey })
           }
         : undefined,
-    [reading, queries],
+    [reading, asked.dataUpdatedAt, queries],
   )
 
   if (asked.data === undefined ? asked.isError : missing(asked)) {
@@ -256,7 +257,9 @@ export function MailboxFiles() {
         note={
           <span role="status" className="block">
             {reading
-              ? 'Das Postfach wird gerade gelesen. Was ankommt, erscheint hier von selbst.'
+              ? mayWrite
+                ? 'Das Postfach wird gerade gelesen. Was ankommt, erscheint hier von selbst.'
+                : 'Das Postfach wird gerade gelesen. Was ankommt, steht nach dem Neuladen hier.'
               : (told ??
                 (files.length === 0
                   ? 'Keine Datei wartet. E-Rechnungen aus dem Postfach stehen unten in der Liste.'

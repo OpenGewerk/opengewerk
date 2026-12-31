@@ -301,12 +301,13 @@ export async function keepMailbox(
 export async function removeMailbox(tx: TenantTransaction, tenantId: TenantId): Promise<boolean> {
   await settingsLock(tx, tenantId)
   await forgetSecret(tx, tenantId, 'imap_password')
-  await tx.delete(mailboxMails).where(eq(mailboxMails.tenantId, tenantId))
-
   const gone = await tx
     .delete(invoiceMailboxes)
     .where(eq(invoiceMailboxes.tenantId, tenantId))
     .returning({ id: invoiceMailboxes.id })
+
+  // Behind the mailbox: a pass that is just taking a mail in is through by then.
+  await tx.delete(mailboxMails).where(eq(mailboxMails.tenantId, tenantId))
 
   return gone.length > 0
 }

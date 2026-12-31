@@ -1,4 +1,4 @@
-import { useContext, useEffect, useId, useRef } from 'react'
+import { useContext, useEffect, useEffectEvent, useId, useRef } from 'react'
 import type { ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 
@@ -62,6 +62,10 @@ export function Confirm({
   const form = useContext(HeldFormContext)
   const beside = form?.beside ?? null
 
+  // Whoever draws the screen behind it anew hands in another function each time,
+  // and that must not take the focus back to the way out.
+  const leave = useEffectEvent(onCancel)
+
   useEffect(() => {
     if (!open) {
       return
@@ -71,7 +75,7 @@ export function Confirm({
 
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
-        onCancel()
+        leave()
       }
     }
 
@@ -81,7 +85,7 @@ export function Confirm({
       document.removeEventListener('keydown', onKey)
     }
     // Drawn anew where its place beside the form is there only now.
-  }, [open, onCancel, beside])
+  }, [open, beside])
 
   if (!open) {
     return null
