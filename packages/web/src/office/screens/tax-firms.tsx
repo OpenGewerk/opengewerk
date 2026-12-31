@@ -103,8 +103,9 @@ export function TaxFirmsScreen() {
           <SettingsText muted>
             {asked.isError ? sentenceOf(asked.error) : 'Wird geladen.'}
           </SettingsText>
-          {asked.isError && !isRefusedForGood(asked.error) ? (
-            <Button size="small" disabled={asked.isFetching} onClick={() => void asked.refetch()}>
+          {/* It stays while it asks again: whoever goes by the keyboard is still on it. */}
+          {asked.errorUpdateCount > 0 && !isRefusedForGood(asked.error) ? (
+            <Button size="small" onClick={() => void asked.refetch()}>
               Noch einmal laden
             </Button>
           ) : null}

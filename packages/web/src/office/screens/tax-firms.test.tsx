@@ -27,6 +27,7 @@ let firms: readonly TaxFirm[]
 let refused: string | null
 /** With what the server answers a question for the firms instead of its content. */
 let failing: number | null
+let waiting: Promise<void> | null
 let queries: QueryClient
 let calls: { readonly method: string; readonly path: string; readonly body: unknown }[]
 
@@ -46,9 +47,10 @@ beforeEach(() => {
   firms = [connected]
   refused = null
   failing = null
+  waiting = null
   queries = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   calls = []
-  vi.stubGlobal('fetch', (path: string, init?: RequestInit) => {
+  vi.stubGlobal('fetch', async (path: string, init?: RequestInit) => {
     const method = init?.method ?? 'GET'
 
     calls.push({
@@ -56,6 +58,10 @@ beforeEach(() => {
       path,
       body: typeof init?.body === 'string' ? (JSON.parse(init.body) as unknown) : null,
     })
+
+    if (waiting !== null && method === 'GET' && path === '/tax-firms') {
+      await waiting
+    }
 
     if (failing !== null && method === 'GET' && path === '/tax-firms') {
       return Promise.resolve(
@@ -192,6 +198,19 @@ describe('the tax firms of a business', () => {
 
 describe('the firms read anew and not answered', () => {
   const again = 'Noch einmal laden'
+  /** Holds the answers from now on until what it gives back is called. */
+  const held = () => {
+    let free = () => undefined as void
+
+    waiting = new Promise<void>((resolve) => {
+      free = resolve
+    })
+
+    return () => {
+      waiting = null
+      free()
+    }
+  }
 
   it('are left as they were read, and asked for once more', async () => {
     open()
@@ -220,12 +239,27 @@ describe('the firms read anew and not answered', () => {
   })
 
   it('are asked for once more also where they never came', async () => {
+    const answer = held()
+
     failing = 500
     open()
-    await userEvent.click(await screen.findByRole('button', { name: again }))
+    // Nothing has failed yet.
+    await waitFor(() => {
+      expect(calls.map((each) => each.path)).toContain('/tax-firms')
+    })
+    expect(screen.getByText('Wird geladen.')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: again })).toBeNull()
+    answer()
     expect(await screen.findByText('Das geht gerade nicht.')).toBeTruthy()
+
+    const answerAnew = held()
+
+    await userEvent.click(screen.getByRole('button', { name: again }))
+    expect(await screen.findByText('Wird geladen.')).toBeTruthy()
+    // Whoever came by the keyboard is still on it.
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: again }))
     failing = null
-    await userEvent.click(await screen.findByRole('button', { name: again }))
+    answerAnew()
     expect(await screen.findByText('Verbunden')).toBeTruthy()
     expect(screen.queryByRole('button', { name: again })).toBeNull()
   })
