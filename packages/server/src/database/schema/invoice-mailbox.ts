@@ -115,11 +115,11 @@ export const mailboxMails = pgTable(
   {
     id: primaryId<'mailbox-mail'>(),
     ...tenantColumn,
-    mailSha256: text('mail_sha256').notNull(),
+    mailChecksum: text('mail_checksum').notNull(),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
     tenantIsolation(table.tenantId),
-    unique('mailbox_mails_once').on(table.tenantId, table.mailSha256),
+    unique('mailbox_mails_once').on(table.tenantId, table.mailChecksum),
   ],
 )

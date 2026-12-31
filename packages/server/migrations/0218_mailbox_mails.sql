@@ -8,9 +8,9 @@
 CREATE TABLE "mailbox_mails" (
 	"id" uuid PRIMARY KEY DEFAULT uuidv7() NOT NULL,
 	"tenant_id" uuid NOT NULL,
-	"mail_sha256" text NOT NULL,
+	"mail_checksum" text NOT NULL,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
-	CONSTRAINT "mailbox_mails_once" UNIQUE("tenant_id","mail_sha256")
+	CONSTRAINT "mailbox_mails_once" UNIQUE("tenant_id","mail_checksum")
 );
 --> statement-breakpoint
 ALTER TABLE "mailbox_mails" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint

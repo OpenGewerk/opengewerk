@@ -1665,7 +1665,7 @@ describe('a pass over the mailbox', () => {
       const { rows } = await taking.query<{ pid: number }>('select pg_backend_pid() as pid')
 
       // What a pass does with a mail: it is remembered, and the mailbox moves on.
-      await taking.query('insert into mailbox_mails (tenant_id, mail_sha256) values ($1, $2)', [
+      await taking.query('insert into mailbox_mails (tenant_id, mail_checksum) values ($1, $2)', [
         north,
         'a'.repeat(64),
       ])

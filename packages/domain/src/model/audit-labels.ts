@@ -185,7 +185,7 @@ export const auditTables: Readonly<Record<string, AuditTableWords>> = {
   },
   mailbox_mails: {
     label: 'Gelesene E-Mail aus dem Rechnungspostfach',
-    fields: { mail_sha256: 'Prüfsumme der E-Mail' },
+    fields: { mail_checksum: 'Prüfsumme der E-Mail' },
   },
   // An e-invoice received (#337), written once.
   received_invoices: {

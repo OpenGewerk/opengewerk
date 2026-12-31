@@ -617,7 +617,7 @@ export class InvoiceMailboxes {
       const [known] = await tx
         .select({ id: mailboxMails.id })
         .from(mailboxMails)
-        .where(eq(mailboxMails.mailSha256, sha256))
+        .where(eq(mailboxMails.mailChecksum, sha256))
 
       if (known !== undefined) {
         await moveOn(tx, row, session, mail)
@@ -847,8 +847,8 @@ async function remember(tx: TenantTransaction, tenantId: TenantId, sha256: strin
   // old as the last time.
   await tx
     .delete(mailboxMails)
-    .where(or(lt(mailboxMails.createdAt, before), eq(mailboxMails.mailSha256, sha256)))
-  await tx.insert(mailboxMails).values({ tenantId, mailSha256: sha256 })
+    .where(or(lt(mailboxMails.createdAt, before), eq(mailboxMails.mailChecksum, sha256)))
+  await tx.insert(mailboxMails).values({ tenantId, mailChecksum: sha256 })
 }
 
 /**

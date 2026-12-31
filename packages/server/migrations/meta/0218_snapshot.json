@@ -24999,8 +24999,8 @@
           "primaryKey": false,
           "notNull": true
         },
-        "mail_sha256": {
-          "name": "mail_sha256",
+        "mail_checksum": {
+          "name": "mail_checksum",
           "type": "text",
           "primaryKey": false,
           "notNull": true
@@ -25036,7 +25036,7 @@
           "nullsNotDistinct": false,
           "columns": [
             "tenant_id",
-            "mail_sha256"
+            "mail_checksum"
           ]
         }
       },
