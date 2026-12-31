@@ -77,8 +77,12 @@ export function taxFirmState(firm: TaxFirmMoments, now: Date): TaxFirmState {
 
 /** What is wrong with the name and the scopes of an invitation, or null. */
 export function taxFirmProblem(name: string, scopes: readonly string[]): string | null {
-  if (name.trim() === '' || name.length > 200) {
+  if (name.trim() === '') {
     return 'Der Name der Kanzlei fehlt.'
+  }
+
+  if (name.trim().length > 200) {
+    return 'Der Name der Kanzlei hat höchstens 200 Zeichen.'
   }
 
   if (scopes.some((scope) => !(taxFirmScopes as readonly string[]).includes(scope))) {

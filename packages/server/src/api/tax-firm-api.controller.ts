@@ -10,7 +10,7 @@ import {
   Req,
   Res,
 } from '@nestjs/common'
-import { taxFirmContract } from '@opengewerk/domain'
+import { isCalendarDay, taxFirmContract } from '@opengewerk/domain'
 import {
   AcceptsBody,
   addressForLimits,
@@ -62,6 +62,7 @@ function placeOf(cursor: string | null): { readonly at: string; readonly id: str
 
   if (
     !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}Z$/.test(at) ||
+    !isCalendarDay(at.slice(0, 10)) ||
     Number.isNaN(Date.parse(at)) ||
     !isUuid(id)
   ) {

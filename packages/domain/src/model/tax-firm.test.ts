@@ -48,7 +48,9 @@ describe('where a connection stands', () => {
 describe('an invitation', () => {
   it('has a name and at least one scope there is', () => {
     expect(taxFirmProblem('Kanzlei Sommer', ['read:ledger'])).toBeNull()
-    expect(taxFirmProblem(' ', ['read:ledger'])).toContain('Name')
+    expect(taxFirmProblem(' ', ['read:ledger'])).toContain('fehlt')
+    expect(taxFirmProblem('K'.repeat(200), ['read:ledger'])).toBeNull()
+    expect(taxFirmProblem('K'.repeat(201), ['read:ledger'])).toContain('höchstens 200')
     expect(taxFirmProblem('Kanzlei Sommer', [])).toContain('Mindestens eine')
     expect(taxFirmProblem('Kanzlei Sommer', ['write:closing'])).toContain('gibt es nicht')
   })

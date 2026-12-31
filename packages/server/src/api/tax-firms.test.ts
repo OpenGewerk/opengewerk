@@ -453,9 +453,11 @@ describe('what a firm asks', () => {
     })
     await log(pair.access_token, {}, '?cursor=x').expect(400)
 
-    const noMonth = Buffer.from(`2026-13-01T00:00:00.000000Z ${newId()}`).toString('base64url')
+    for (const moment of ['2026-13-01T00:00:00', '2027-02-30T00:00:00', '0000-01-01T00:00:00']) {
+      const none = Buffer.from(`${moment}.000000Z ${newId()}`).toString('base64url')
 
-    await log(pair.access_token, {}, `?cursor=${noMonth}`).expect(400)
+      await log(pair.access_token, {}, `?cursor=${none}`).expect(400)
+    }
   })
 
   it('is of its own business and its own connection alone', async () => {
