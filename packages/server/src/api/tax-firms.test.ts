@@ -270,6 +270,31 @@ describe('a token', () => {
     expect(await firms()).toMatchObject([{ state: 'ended' }])
   })
 
+  it('that is spent locks the connection however old it is', async () => {
+    const { pair } = await connected()
+    const next = (await renew(pair).expect(200)).body as Pair
+
+    expect(await works(next)).toBe(200)
+    await admin.query(
+      `update tax_firm_tokens set created_at = now() - interval '${String(renewalDays + 1)} days' where generation = 1`,
+    )
+    await renew(pair).expect(400)
+    expect(await firms()).toMatchObject([{ state: 'ended', endedBecause: 'copied' }])
+  })
+
+  it('that ran out unused ends no pair before it', async () => {
+    const { pair } = await connected()
+
+    expect(await works(pair)).toBe(200)
+
+    const lost = (await renew(pair).expect(200)).body as Pair
+
+    await admin.query('update tax_firm_tokens set access_until = now() where generation = 2')
+    expect(await works(lost)).toBe(401)
+    await renew(pair).expect(200)
+    expect(await firms()).toMatchObject([{ state: 'connected' }])
+  })
+
   it('is good for an hour, and its renewal for ninety days', async () => {
     const { pair } = await connected()
     const { rows } = await admin.query<{ minutes: string }>(

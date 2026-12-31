@@ -410,7 +410,7 @@ Gegenstück zum separaten **Kanzlei-Hub**: Die Kanzlei arbeitet aus ihrem eigene
 **API-Endpunkte (`opengewerk-api-spec`)**
 - `/periods`, `/journal`, `/accounts`, `/balances`, `/open-items`, `/documents/{id}` (Belegbild + E-Rechnungs-XML), `/inquiries`, `/proposals`, `/coa-profile`, `/audit-export` (Z1-Z3), `/access-log`
 - Token rotierbar, Ablauf bei Inaktivität; kryptografische Bindung an die Hub-Instanz (mTLS oder DPoP) nach der ersten Fassung, siehe ADR 0006 ⚖
-- Lesend antworten heute `/periods`, `/journal`, `/accounts`, `/balances`, `/open-items`, `/documents/{id}` und `/access-log`: das Journal als Paare aus Soll- und Habenkonto, offene Posten zu jedem Stichtag, Belege mit Adressen ihrer Dateien. Kunden, die nach einer Löschanfrage gesperrt sind, kommen darin nicht vor. Alle übrigen Endpunkte antworten, dass der Scope fehlt
+- Lesend antworten heute `/periods`, `/journal`, `/accounts`, `/balances`, `/open-items`, `/documents/{id}` und `/access-log`: das Journal als Paare aus Soll- und Habenkonto, offene Posten zu jedem Stichtag, Belege mit Adressen ihrer Dateien. Von Kunden, die nach einer Löschanfrage gesperrt sind, kommen weder Belege noch offene Posten; ihre Buchungen bleiben im Journal. Alle übrigen Endpunkte antworten, dass der Scope fehlt
 - ETags/Paginierung für effizienten Sync, Idempotenz-Keys bei schreibenden Aufrufen; Beträge als Integer-Cent, Steuerschlüssel nach DATEV-Konvention
 
 **Webhooks an die Kanzlei**

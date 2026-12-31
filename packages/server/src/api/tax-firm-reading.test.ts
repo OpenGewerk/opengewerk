@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -8,7 +8,13 @@ import { promisify } from 'node:util'
 
 import { HttpException, type INestApplication } from '@nestjs/common'
 import { Test } from '@nestjs/testing'
-import { berlinClock, type IsoDate, type RoleKey, type TenantId } from '@opengewerk/domain'
+import {
+  berlinClock,
+  type DocumentId,
+  type IsoDate,
+  type RoleKey,
+  type TenantId,
+} from '@opengewerk/domain'
 import { invoiceParticulars } from '@opengewerk/domain/incoming-invoice'
 import { Database, FileStore, newId, type Renderer } from '@opengewerk/platform-server'
 import type { Pool } from 'pg'
@@ -19,6 +25,7 @@ import { applicationDatabaseUrl, connect, resetToMigrated } from '../database/te
 import { FirmDocuments } from '../tax-firm/documents.js'
 import { periodsPage } from '../tax-firm/reading.js'
 import { ApiModule } from './api.module.js'
+import { DocumentFiles } from './document-files.js'
 import { testIdentities as identities } from './test-identity.js'
 import { invoiceable, readyToInvoice } from './test-invoice.js'
 
@@ -35,6 +42,8 @@ vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-06-17T10:00:00Z') })
 
 const north = newId<'tenant'>() as TenantId
 const south = newId<'tenant'>() as TenantId
+/** Buys in the EU and pays suppliers, apart from what the others count. */
+const west = newId<'tenant'>() as TenantId
 const somebody = (tenantId: TenantId, userId: string, ...roles: RoleKey[]) =>
   JSON.stringify({ userId, tenantId, roles })
 const owner = somebody(north, 'moritz', 'owner')
@@ -80,23 +89,35 @@ async function call(
 }
 
 /** A final invoice of a thousand euros net of today, issued. */
-async function issued(customerId: string): Promise<{ id: string; number: string }> {
-  const { id } = await call('post', '/documents', 201, {
-    customerId,
-    kind: 'final_invoice',
-    documentDate: today,
-    serviceFrom: today,
-    serviceUntil: today,
-  })
+async function issued(customerId: string, who = office): Promise<{ id: string; number: string }> {
+  const { id } = await call(
+    'post',
+    '/documents',
+    201,
+    {
+      customerId,
+      kind: 'final_invoice',
+      documentDate: today,
+      serviceFrom: today,
+      serviceUntil: today,
+    },
+    who,
+  )
 
-  await call('post', `/documents/${String(id)}/lines`, 201, {
-    designation: 'Zählerschrank setzen',
-    quantityMilli: 1000,
-    unit: 'flat_rate',
-    unitPriceCents: 100_000,
-  })
+  await call(
+    'post',
+    `/documents/${String(id)}/lines`,
+    201,
+    {
+      designation: 'Zählerschrank setzen',
+      quantityMilli: 1000,
+      unit: 'flat_rate',
+      unitPriceCents: 100_000,
+    },
+    who,
+  )
 
-  const { number } = await call('post', `/documents/${String(id)}/issue`, 201)
+  const { number } = await call('post', `/documents/${String(id)}/issue`, 201, {}, who)
 
   return { id: String(id), number: String(number) }
 }
@@ -154,6 +175,7 @@ beforeAll(async () => {
   for (const [id, name] of [
     [north, 'Elektro Nord GmbH'],
     [south, 'Elektro Süd GmbH'],
+    [west, 'Elektro West GmbH'],
   ] as const) {
     await admin.query('insert into tenants (id, name) values ($1, $2)', [id, name])
     await readyToInvoice(admin, id)
@@ -489,7 +511,8 @@ describe('what is open for a tax firm', () => {
       (await page(`/open-items?as_of=${day}`)).items
         .filter((item) => String(item['document_number']).startsWith('ALT-'))
         .map((item) => [item['document_number'], item['open_amount_cents']])
-    const [partial, whole, cancellation] = [
+    const [partial, whole, correction, cancellation] = [
+      newId<'document'>(),
       newId<'document'>(),
       newId<'document'>(),
       newId<'document'>(),
@@ -497,7 +520,7 @@ describe('what is open for a tax firm', () => {
     const planted = (id: string, number: string, kind: string, on: string, content: string) =>
       `create temp table moved on commit drop as select * from documents where id = '${final.id}';
        update moved set id = '${id}', number = '${number}', kind = '${kind}', document_date = '${on}',
-                        predecessor_document_id = ${kind === 'cancellation_invoice' ? `'${whole}'` : 'null'};
+                        predecessor_document_id = ${['cancellation_invoice', 'credit_note'].includes(kind) ? `'${whole}'` : 'null'};
        insert into documents select * from moved; drop table moved;
        insert into document_snapshots (tenant_id, document_id, content)
          select tenant_id, '${id}', ${content} from document_snapshots where document_id = '${final.id}';`
@@ -515,23 +538,31 @@ describe('what is open for a tax firm', () => {
         '2025-05-10',
         `jsonb_set(content, '{deductions}', '[{"number": "ALT-1"}]')`,
       ),
+      planted(
+        correction,
+        'GS-1',
+        'credit_note',
+        '2025-05-15',
+        "jsonb_set(content, '{billed,grossCents}', '-19000')",
+      ),
     )
 
     try {
       expect(await at('2025-05-05')).toEqual([['ALT-1', 119_000]])
-      expect(await at('2025-05-20')).toEqual([['ALT-2', 119_000]])
+      expect(await at('2025-05-14')).toEqual([['ALT-2', 119_000]])
+      expect(await at('2025-05-20')).toEqual([['ALT-2', 100_000]])
 
       await plant(
         planted(cancellation, 'ALT-3', 'cancellation_invoice', '2025-06-10', 'content'),
         `update documents set status = 'cancelled' where id = '${whole}';`,
       )
       // The twentieth of May stays what it was, and from the tenth of June on the first is open again.
-      expect(await at('2025-05-20')).toEqual([['ALT-2', 119_000]])
+      expect(await at('2025-05-20')).toEqual([['ALT-2', 100_000]])
       expect(await at('2025-06-20')).toEqual([['ALT-1', 119_000]])
     } finally {
       await plant(
-        `delete from document_snapshots where document_id in ('${partial}', '${whole}', '${cancellation}');
-         delete from documents where id in ('${partial}', '${whole}', '${cancellation}');`,
+        `delete from document_snapshots where document_id in ('${partial}', '${whole}', '${correction}', '${cancellation}');
+         delete from documents where id in ('${partial}', '${whole}', '${correction}', '${cancellation}');`,
       )
     }
   })
@@ -695,6 +726,175 @@ describe('the months for a tax firm', () => {
   })
 })
 
+describe('what a business buys, for a tax firm', () => {
+  const boss = somebody(west, 'moritz', 'owner')
+  let supplier: string
+  let firm: string
+
+  const bill = async (number: string, body: Body, approved = true): Promise<string> => {
+    const { id } = await call(
+      'post',
+      '/incoming-invoices',
+      201,
+      {
+        supplierId: supplier,
+        number,
+        creditNote: false,
+        issuedOn: '2026-05-04',
+        suppliedOn: '2026-05-04',
+        receivedOn: '2026-05-04',
+        dueOn: null,
+        discounts: [],
+        particulars: [...invoiceParticulars],
+        positions: [
+          { account: '3400', tax: 'standard', netCents: 10_000, taxCents: 1_900, jobId: null },
+        ],
+        ...body,
+      },
+      boss,
+    )
+
+    if (approved) {
+      await call('post', `/incoming-invoices/${String(id)}/approval`, 200, { version: 1 }, boss)
+    }
+
+    return String(id)
+  }
+  const openOn = async (day: string, id: string) =>
+    (await page(`/open-items?as_of=${day}`, firm)).items.find((item) => item['id'] === id)?.[
+      'open_amount_cents'
+    ]
+  const planted = (...statements: string[]) =>
+    admin.query(
+      `begin; set local session_replication_role = replica; ${statements.join('; ')}; commit;`,
+    )
+
+  beforeAll(async () => {
+    supplier = String(
+      (
+        await admin.query<{ id: string }>(
+          "insert into suppliers (tenant_id, name) values ($1, 'Grossiste') returning id",
+          [west],
+        )
+      ).rows[0]?.id,
+    )
+    firm = await connected(everything, boss)
+  })
+
+  it('was open until the day it was cancelled, and not until it was approved', async () => {
+    const id = await bill('W-1', {})
+
+    await call(
+      'post',
+      `/incoming-invoices/${id}/cancellation`,
+      200,
+      { version: 2, reason: 'Doppelt' },
+      boss,
+    )
+    await planted(
+      `update journal_entries set created_at = '2026-06-20T10:00:00Z'
+        where reverses_id = (select journal_entry_id from incoming_invoices where id = '${id}')`,
+    )
+    expect([
+      await openOn('2026-05-03', id),
+      await openOn('2026-05-04', id),
+      await openOn('2026-06-19', id),
+      await openOn('2026-06-20', id),
+    ]).toEqual([undefined, 11_900, 11_900, undefined])
+  })
+
+  it('was paid until the day the payment was cancelled', async () => {
+    const id = await bill('W-2', {})
+    const { id: payment } = await call(
+      'post',
+      `/incoming-invoices/${id}/payments`,
+      201,
+      { version: 2, paidOn: '2026-06-10', amountCents: 11_900, discountCents: 0 },
+      boss,
+    )
+
+    await call(
+      'post',
+      `/incoming-invoices/${id}/payments/${String(payment)}/cancellation`,
+      200,
+      {},
+      boss,
+    )
+    await planted(
+      `update incoming_payments set cancelled_at = '2026-06-20T10:00:00Z' where id = '${String(payment)}'`,
+    )
+    expect([
+      await openOn('2026-06-09', id),
+      await openOn('2026-06-10', id),
+      await openOn('2026-06-19', id),
+      await openOn('2026-06-20', id),
+    ]).toEqual([11_900, undefined, undefined, 11_900])
+  })
+
+  it('names the invoice at every booking of it, those of the taxes it owes itself as well', async () => {
+    const position = (account: string, tax: string) => ({
+      account,
+      tax,
+      netCents: 10_000,
+      taxCents: 0,
+      jobId: null,
+    })
+    const id = await bill('W-3', {
+      suppliedOn: '2026-03-20',
+      issuedOn: '2026-04-10',
+      positions: [position('3123', 'eu_service'), position('3425', 'eu_standard')],
+    })
+    const { items } = await page(`/journal?${all}`, firm)
+    const its = items.filter((item) => String(item['text']).includes('W-3'))
+    const { body } = (await ask(`/documents/${id}`, firm).expect(200)) as { body: Body }
+
+    // The service in its month, the goods in the one of the invoice, and the invoice when it came.
+    expect(new Set(its.map((item) => item['booking_date'])).size).toBe(3)
+    expect(new Set(its.map((item) => item['document_id']))).toEqual(new Set([id]))
+    expect(new Set(its.map((item) => item['document_number']))).toEqual(new Set(['W-3']))
+    expect(new Set(body['journal_entry_ids'] as string[])).toEqual(
+      new Set(its.map((item) => item['id'])),
+    )
+  })
+
+  it('is there once it is in the books, and neither before nor when it was refused', async () => {
+    const id = await bill('W-4', {}, false)
+
+    await ask(`/documents/${id}`, firm).expect(404)
+    await call(
+      'post',
+      `/incoming-invoices/${id}/rejection`,
+      200,
+      { version: 1, reason: 'Nicht bestellt' },
+      boss,
+    )
+    await ask(`/documents/${id}`, firm).expect(404)
+  })
+
+  it('stands in a month that says it is closed, and since when', async () => {
+    await admin.query(
+      `insert into journal_periods (tenant_id, year, month, locked_at)
+         values ($1, 2026, 3, now())`,
+      [west],
+    )
+
+    const { rows } = await admin.query<{ since: Date }>(
+      'select locked_at as since from journal_periods where tenant_id = $1',
+      [west],
+    )
+
+    const { items } = await page('/periods?year=2026', firm)
+    const month = (name: string) => items.find((item) => item['identifier'] === name)
+
+    expect(month('2026-03')).toMatchObject({
+      is_locked: true,
+      locked_at: `${rows[0]?.since.toISOString().slice(0, 19) ?? ''}Z`,
+    })
+    expect(month('2026-04')).toMatchObject({ is_locked: false })
+    expect(month('2026-04')).not.toHaveProperty('locked_at')
+  })
+})
+
 describe('a document for a tax firm', () => {
   it.each([429, 503, 507])(
     'is asked for again later where nothing can be drawn now (%i)',
@@ -741,6 +941,80 @@ describe('a document for a tax firm', () => {
     expect(answer.headers['content-disposition']).toBe('attachment')
     await ask(path.replace(/[0-9a-f]{8}$/, '00000000')).expect(404)
     await ask(path, await connected(['read:ledger'])).expect(403)
+  })
+
+  it('gives out each of its files, also where the one beside it is damaged', async () => {
+    const boss = somebody(west, 'moritz', 'owner')
+
+    await admin.query(
+      `begin; set local session_replication_role = replica;
+       update letterheads set iban = 'DE02120300000000202051', vat_id = 'DE123456789' where tenant_id = '${west}';
+       commit;`,
+    )
+
+    const { id: company } = await call(
+      'post',
+      '/customers',
+      201,
+      {
+        kind: 'business',
+        name: 'Hausverwaltung Kramer GmbH',
+        ...invoiceable,
+        isBusiness: true,
+        email: 'buchhaltung@kramer-hv.example',
+        vatId: 'DE987654321',
+        buyerReference: 'KST-4711',
+      },
+      boss,
+    )
+    const { id } = await issued(String(company), boss)
+    const firm = await connected(everything, boss)
+    const { body } = (await ask(`/documents/${id}`, firm).expect(200)) as { body: Body }
+    const files = body['files'] as { role: string; sha256: string; download_url: string }[]
+
+    expect(files.map((file) => file.role)).toEqual(['pdf', 'einvoice_xml'])
+
+    for (const damaged of files) {
+      const { sha256 } = damaged
+      const place = join(storageRoot, sha256.slice(0, 2), sha256.slice(2, 4), sha256)
+      const whole = readFileSync(place)
+
+      writeFileSync(place, 'damaged')
+
+      for (const file of files) {
+        const answer = await ask(file.download_url.slice(`${origin}/api/kanzlei/v1`.length), firm)
+
+        expect([file.role, answer.status]).toEqual([file.role, file === damaged ? 500 : 200])
+      }
+
+      writeFileSync(place, whole)
+    }
+
+    // Sent as ZUGFeRD, it is that PDF the firm gets, and an address from before still counts.
+    const sent = new TextEncoder().encode('%PDF-1.7 mit Rechnung')
+
+    await app
+      .get(DocumentFiles)
+      .keep(
+        { tenantId: west, reason: 'tax-firm' },
+        id as DocumentId,
+        'zugferd',
+        sent,
+        'application/pdf',
+      )
+
+    const again = (await ask(`/documents/${id}`, firm).expect(200)).body as {
+      files: typeof files
+    }
+
+    expect(again.files.map((file) => [file.role, file.sha256])).toEqual([
+      ['pdf', createHash('sha256').update(sent).digest('hex')],
+      ['einvoice_xml', files[1]?.sha256],
+    ])
+
+    for (const file of [...files, ...again.files]) {
+      await ask(file.download_url.slice(`${origin}/api/kanzlei/v1`.length), firm).expect(200)
+    }
   })
 
   it('of a supplier comes without a file where somebody only typed it in', async () => {
@@ -862,7 +1136,7 @@ describe('the contract', () => {
       await app.listen(0, '127.0.0.1')
 
       const { port } = app.getHttpServer().address() as AddressInfo
-      const { stdout } = await promisify(execFile)(
+      const { stdout, failed } = await promisify(execFile)(
         process.execPath,
         ['--test', '--test-reporter=tap', 'conformance/live.test.mjs'],
         {
@@ -880,9 +1154,16 @@ describe('the contract', () => {
             ].join(','),
           },
         },
-      ).catch((error: { readonly stdout: string }) => error)
+      ).then(
+        (run) => ({ stdout: run.stdout, failed: null }),
+        (error: { readonly stdout: string; readonly message: string }) => ({
+          stdout: error.stdout,
+          failed: error.message,
+        }),
+      )
 
       expect(stdout.match(/^not ok[^]*?^ {2}\.\.\.$/gm) ?? []).toEqual([])
+      expect(failed).toBeNull()
       expect(stdout).toMatch(/^# pass 1\d$/m)
       // What writes is the one thing it cannot try here.
       expect(stdout).toMatch(/^# skipped 1$/m)

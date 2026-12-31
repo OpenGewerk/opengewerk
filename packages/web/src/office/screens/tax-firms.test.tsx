@@ -168,7 +168,12 @@ describe('the tax firms of a business', () => {
   it('are not asked for by anybody but the owner', async () => {
     role = 'office'
     open()
-    expect(await screen.findByText('Kanzleien verbindet der Inhaber.')).toBeTruthy()
+    // The sentence stands there before the rights are known as well.
+    await waitFor(() => {
+      expect(calls.map((each) => each.path)).toContain('/auth/tenants')
+      expect(queries.isFetching()).toBe(0)
+    })
+    expect(screen.getByText('Kanzleien verbindet der Inhaber.')).toBeTruthy()
     expect(calls.map((each) => each.path)).not.toContain('/tax-firms')
   })
 })

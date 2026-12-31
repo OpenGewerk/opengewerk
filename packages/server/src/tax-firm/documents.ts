@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 
 import { HttpException, Injectable } from '@nestjs/common'
-import { invoiceKinds } from '@opengewerk/domain'
+import { type DocumentId, invoiceKinds } from '@opengewerk/domain'
 import { type Actor, Database, isUuid, type TenantTransaction } from '@opengewerk/platform-server'
 import { sql } from 'drizzle-orm'
 
@@ -23,8 +23,15 @@ interface Paper {
   readonly mediaType: string
   readonly sha256: string
   readonly sizeBytes: number
-  readonly bytes: () => Promise<Uint8Array>
 }
+
+/** The files an issued document can keep, with what each of them is. */
+const issuedPapers = {
+  pdf: { role: 'pdf', mediaType: 'application/pdf' },
+  zugferd: { role: 'pdf', mediaType: 'application/pdf' },
+  xrechnung: { role: 'einvoice_xml', mediaType: 'application/xml' },
+} as const
+const purposes = ['pdf', 'zugferd', 'xrechnung'] as const
 
 interface Found {
   readonly id: string
@@ -81,7 +88,7 @@ export class FirmDocuments {
       total_net_cents: Number(found.net),
       currency: 'EUR',
       // Issued, or approved and booked: from then on it stays as it is.
-      is_locked: found.outgoing || found.entries.length > 0,
+      is_locked: true,
       journal_entry_ids: entries,
       files: papers.map((paper) => ({
         role: paper.role,
@@ -97,16 +104,36 @@ export class FirmDocuments {
     }
   }
 
-  /** One file of a document, by its hash, and only of one that document has. */
+  /**
+   * One file of a document, by its hash, and only of one that document has.
+   * Read alone: another one of it that is damaged keeps nobody from this one.
+   */
   async file(firm: AskingFirm, id: string, sha256: string): Promise<ContractFile> {
     const found = await this.found(firm, id)
-    const paper = (await this.papersOf(firm, found)).find((each) => each.sha256 === sha256)
+    const mediaType = found.outgoing
+      ? await this.issuedTypeOf(firm, id, sha256)
+      : found.sha256 === sha256
+        ? found.mediaType
+        : null
 
-    if (paper === undefined) {
+    if (mediaType === null) {
       throw new ContractRefusal(404, 'not_found', 'Diese Datei gibt es an dem Beleg nicht.')
     }
 
-    return new ContractFile(await paper.bytes(), paper.mediaType, paper.sha256)
+    return new ContractFile(await this.files.read(sha256), mediaType, sha256)
+  }
+
+  /** What an issued document keeps under a hash, or null. Its address is given out once it is kept. */
+  private issuedTypeOf(firm: AskingFirm, id: string, sha256: string): Promise<string | null> {
+    return this.database.readingTenant(actorOf(firm), async (tx) => {
+      for (const purpose of purposes) {
+        if ((await this.files.stored(tx, id as DocumentId, purpose)) === sha256) {
+          return issuedPapers[purpose].mediaType
+        }
+      }
+
+      return null
+    })
   }
 
   private async found(firm: AskingFirm, id: string): Promise<Found> {
@@ -142,31 +169,29 @@ export class FirmDocuments {
               mediaType,
               sha256,
               sizeBytes: Number(found.sizeBytes),
-              bytes: () => this.files.read(sha256),
             },
           ]
     }
 
     const papers: Paper[] = []
+    // The customer who got a ZUGFeRD PDF got this page with the invoice in it, and so does the firm.
+    const zugferd = await this.database.readingTenant(actorOf(firm), (tx) =>
+      this.files.stored(tx, found.id as DocumentId, 'zugferd'),
+    )
 
-    for (const [purpose, role, mediaType] of [
-      ['pdf', 'pdf', 'application/pdf'],
-      ['xrechnung', 'einvoice_xml', 'application/xml'],
-    ] as const) {
+    for (const purpose of [zugferd === null ? 'pdf' : 'zugferd', 'xrechnung'] as const) {
       try {
         const { bytes } = await this.files.issued(actorOf(firm), found.id, purpose)
 
         papers.push({
-          role,
-          mediaType,
+          ...issuedPapers[purpose],
           sha256: createHash('sha256').update(bytes).digest('hex'),
           sizeBytes: bytes.byteLength,
-          bytes: () => Promise.resolve(bytes),
         })
       } catch (error) {
         // Not every invoice can be an e-invoice, and then it has no XML.
         if (
-          purpose === 'pdf' ||
+          purpose !== 'xrechnung' ||
           !(error instanceof HttpException) ||
           ![409, 422].includes(error.getStatus())
         ) {
@@ -211,14 +236,14 @@ async function incoming(tx: TenantTransaction, id: string): Promise<Found | null
            i.net_cents as net, i.gross_cents as gross,
            array(select e.id::text from journal_entries e
                   where e.tenant_id = i.tenant_id
-                    and coalesce(e.reverses_id, e.id) in (i.journal_entry_id, i.own_tax_entry_id)
+                    and coalesce(e.reverses_id, e.id) in (i.journal_entry_id, i.own_tax_entry_id, i.service_tax_entry_id)
                   order by e.year, e.number) as entries,
            f.sha256, f.media_type as "mediaType", f.size_bytes as "sizeBytes"
       from incoming_invoices i
       join suppliers s on s.tenant_id = i.tenant_id and s.id = i.supplier_id
       left join received_invoices r on r.tenant_id = i.tenant_id and r.id = i.received_invoice_id
       left join files f on f.tenant_id = i.tenant_id and f.sha256 = coalesce(r.file_sha256, i.file_sha256)
-     where i.id = ${id}::uuid`)
+     where i.id = ${id}::uuid and i.state in ('approved', 'cancelled')`)
 
   return (rows[0] as unknown as Found | undefined) ?? null
 }

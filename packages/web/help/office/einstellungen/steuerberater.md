@@ -12,7 +12,7 @@ Arbeitet die Kanzlei mit OpenGewerk Kanzlei, liest sie Buchungen und Belege dire
 ## Gut zu wissen
 
 - Ein Code gilt einmal und einen Tag lang. Danach einfach einen neuen erzeugen.
-- Die Kanzlei liest nur. Sie kann hier nichts ändern, buchen oder löschen. Von Kunden, die nach einer Löschanfrage gesperrt sind, sieht sie weder Belege noch offene Posten; ihre Buchungen stehen ohne Namen im Journal.
+- Die Kanzlei liest nur. Sie kann hier nichts ändern, buchen oder löschen. Von Kunden, die nach einer Löschanfrage gesperrt sind, sieht sie weder Belege noch offene Posten. Ihre Buchungen bleiben im Journal, auch mit einem Text, den jemand von Hand dazu geschrieben hat.
 - Was sie abgerufen hat, steht im [Zugriffsprotokoll](/einstellungen/zugriffe), auch mit der Kennung des Mitarbeiters, wenn die Kanzlei sie mitschickt.
 - Geänderte Freigaben gelten sofort, und nach „Trennen“ sieht die Kanzlei sofort nichts mehr.
 - Meldet sich das Programm der Kanzlei 90 Tage lang nicht, läuft die Verbindung von selbst aus.

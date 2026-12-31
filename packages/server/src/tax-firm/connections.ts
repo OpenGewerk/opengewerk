@@ -298,19 +298,19 @@ async function renew(
   const firm = await heldFirm(tx, id)
   const [pair] = await tx.select().from(taxFirmTokens).where(eq(taxFirmTokens.refreshHash, hash))
 
-  if (
-    firm === null ||
-    firm.endedAt !== null ||
-    pair === undefined ||
-    now.getTime() - pair.createdAt.getTime() > renewalDays * 86_400_000
-  ) {
+  if (firm === null || firm.endedAt !== null || pair === undefined) {
     return refused('invalid_grant')
   }
 
+  // Before its age: a copy says as much after ninety days as after one.
   if (await outdated(tx, firm.id, pair)) {
     // Two have a pair of this connection, and nobody can say which of them is the firm.
     await cutFirm(tx, firm.id, 'copied', now)
 
+    return refused('invalid_grant')
+  }
+
+  if (now.getTime() - pair.createdAt.getTime() > renewalDays * 86_400_000) {
     return refused('invalid_grant')
   }
 
@@ -388,8 +388,9 @@ export async function askingFirm(
     }
     let pair = await read()
 
-    if (pair !== undefined && pair.usedAt === null) {
-      // The first use ends the pair before it, and a renewal may be under way.
+    if (pair !== undefined && pair.usedAt === null && pair.accessUntil > now) {
+      // The first use ends the pair before it, and a renewal may be under way. One that is
+      // refused for its age is no use: the answer it came with may have been lost.
       await heldFirm(tx, found.firmId)
       pair = await read()
 

@@ -37,7 +37,7 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   dass jemand Dateien verschickt, und die Daten bleiben beim Betrieb. Grundlage ist der Vertrag aus
   `opengewerk-api-spec` in Fassung 0.8.0; seine Konformitätstests laufen in der CI. Einschränkung: Rückfragen und
   Buchungsvorschläge der Kanzlei kommen mit Phase 3b, und Guthaben von Kunden stehen noch nicht unter den offenen
-  Posten. Migration 0219.
+  Posten, ebenso wenig Forderungen aus einer Rückzahlung (#1512). Migration 0219.
 - Import und Export der Stammdaten (#349). Unter „Einstellungen“, „Import und Export“ kommen Kunden, Objekte,
   Ansprechpartner, Anlagen und Artikel aus Excel oder CSV herein. Warum: Wer von einem anderen Programm kommt, hat
   seine Kunden und Artikel als Liste und musste bisher jeden Eintrag abtippen. Bekannte Spalten erkennt OpenGewerk

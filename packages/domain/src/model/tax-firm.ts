@@ -32,7 +32,7 @@ export const taxFirmScopeWords: Readonly<
 > = {
   'read:ledger': {
     label: 'Journal und offene Posten',
-    about: 'Buchungen, Konten, Salden und was Kunden und Lieferanten noch zahlen müssen.',
+    about: 'Buchungen, Konten, Salden und was Kunden noch schulden oder Lieferanten noch bekommen.',
   },
   'read:documents': {
     label: 'Belege',

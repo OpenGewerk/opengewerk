@@ -150,7 +150,7 @@ function entriesWhere(
           left join lateral (
             select i.id, i.number from incoming_invoices i
              where i.tenant_id = e.tenant_id
-               and coalesce(e.reverses_id, e.id) in (i.journal_entry_id, i.own_tax_entry_id)
+               and coalesce(e.reverses_id, e.id) in (i.journal_entry_id, i.own_tax_entry_id, i.service_tax_entry_id)
              limit 1) i on true
           left join journal_periods p
             on p.tenant_id = e.tenant_id and p.year = extract(year from e.booked_on)
@@ -431,8 +431,11 @@ export async function openItemsPage(tx: TenantTransaction, on: IsoDate, page: Pa
           join suppliers s on s.tenant_id = i.tenant_id and s.id = i.supplier_id
          where i.issued_on <= ${on}
            and (i.state = 'approved'
-                or (i.state = 'cancelled' and i.journal_entry_id is not null
-                    and (i.decided_at at time zone 'Europe/Berlin')::date > ${on}))`,
+                -- The day it was cancelled is the one its booking was reversed at.
+                or (i.state = 'cancelled'
+                    and exists (select 1 from journal_entries r
+                                 where r.tenant_id = i.tenant_id and r.reverses_id = i.journal_entry_id
+                                   and (r.created_at at time zone 'Europe/Berlin')::date > ${on})))`,
   )
 
   return pageOf(
