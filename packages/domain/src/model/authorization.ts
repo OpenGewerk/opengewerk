@@ -296,6 +296,11 @@ export const permissions = [
    */
   'tax_audit.read',
   /**
+   * Connecting a tax firm and taking the connection away (#351): whoever
+   * invites one lets somebody outside read the books. Only the owner has it.
+   */
+  'tax_firm.manage',
+  /**
    * Giving somebody access to what the business holds about them (#318,
    * Art. 15 and 20 DSGVO): recording the request, drawing the ZIP with
    * everything about a customer, a contact, a lead or somebody of the staff,
@@ -398,6 +403,7 @@ export const permissionLabel: Readonly<Record<Permission, string>> = {
   'inquiry.write': 'Rückfragen zu Belegen stellen und beantworten',
   'tax_audit.manage': 'Betriebsprüfungen anlegen und Daten übergeben',
   'tax_audit.read': 'Die Daten einer offenen Betriebsprüfung ansehen',
+  'tax_firm.manage': 'Kanzleien verbinden und trennen',
   'privacy.access': 'Auskünfte über Personen geben',
   'tenant.create': 'Weitere Betriebe anlegen',
   'push.write': 'Push-Nachrichten auf eigenen Geräten einschalten',

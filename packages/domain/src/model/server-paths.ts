@@ -49,6 +49,8 @@ export const serverPaths = [
   'mailbox-files',
   // Master data from a table and into one (#349).
   'data-import',
+  // The tax firms that are connected (#351); what they ask comes in under /api.
+  'tax-firms',
   'data-export',
   'incoming-invoices',
   'income-statements',

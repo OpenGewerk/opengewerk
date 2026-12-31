@@ -19,6 +19,7 @@ import {
   FileSpreadsheet,
   FileOutput,
   HandCoins,
+  Handshake,
   History,
   Inbox,
   List,
@@ -205,6 +206,14 @@ const settings = [
     about: 'Wer in diesem Betrieb arbeitet, mit welchen Rollen, und die Einladungen.',
     icon: Users,
     right: 'membership.read',
+  },
+  {
+    key: 'steuerberater',
+    to: '/einstellungen/steuerberater',
+    title: 'Steuerberater',
+    about: 'Kanzleien, die mit OpenGewerk Kanzlei die Buchhaltung lesen, und was sie sehen dürfen.',
+    icon: Handshake,
+    right: 'tax_firm.manage',
   },
   {
     key: 'datenschutz',

@@ -25,7 +25,8 @@
       "dependsOn": ["^build"]
     },
     "@opengewerk/server#test": {
-      "dependsOn": ["^build", "build", "@opengewerk/platform-server#test"]
+      "dependsOn": ["^build", "build", "@opengewerk/platform-server#test"],
+      "env": ["CONTRACT_DIRECTORY", "DATABASE_URL"]
     }
   }
 }

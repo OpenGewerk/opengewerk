@@ -259,7 +259,14 @@ export const personalDataCatalogue: Readonly<Record<string, PersonalData>> = {
     columns: ['document_id', 'incoming_invoice_id', 'body', 'created_by'],
   },
   inquiry_answers: { about: ['customer', 'person'], columns: ['inquiry_id', 'body', 'created_by'] },
-  access_log: ofPerson('user_id', 'occurred_at', 'path', 'resource_id'),
+  // A firm names whoever of its people asked by a number of its own (#351).
+  access_log: {
+    ...ofPerson('user_id', 'occurred_at', 'path', 'resource_id'),
+    notPersonal: ['user_reference'],
+  },
+  // The firm is a business; who invited it is somebody.
+  tax_firms: { ...ofPerson('created_by'), notPersonal: ['name'] },
+  tax_firm_tokens: none,
   // Who set an audit of the tax office up and handed the files over (#345).
   tax_audits: ofPerson('created_by', 'exported_by', 'exported_at'),
   // The cash book of #336: what a customer paid in cash at a job and who

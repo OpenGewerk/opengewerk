@@ -407,6 +407,8 @@ describe('the tables', () => {
       name === 'tax_audits' ||
       // The mailbox for invoices and what came with a mail (#339), read at its routes.
       name === 'invoice_mailboxes' ||
+      // The connected tax firms and their tokens (#351).
+      name.startsWith('tax_firm') ||
       name === 'mailbox_files' ||
       name === 'mailbox_mails' ||
       // The documentation of the procedures (#346), read at its route.

@@ -99,6 +99,7 @@ const screens = {
   mailSettings: () => import('./screens/mail-settings.js'),
   invoiceMailbox: () => import('./screens/invoice-mailbox.js'),
   dataImport: () => import('./screens/data-import.js'),
+  taxFirms: () => import('./screens/tax-firms.js'),
   taxes: () => import('./screens/taxes.js'),
   textSnippets: () => import('./screens/text-snippets.js'),
   gridOperators: () => import('./screens/grid-operators.js'),
@@ -181,6 +182,7 @@ const ProcessingRecordScreen = lazyRouteComponent(
 const MailSettingsScreen = lazyRouteComponent(screens.mailSettings, 'MailSettingsScreen')
 const InvoiceMailboxScreen = lazyRouteComponent(screens.invoiceMailbox, 'InvoiceMailboxScreen')
 const DataImportScreen = lazyRouteComponent(screens.dataImport, 'DataImportScreen')
+const TaxFirmsScreen = lazyRouteComponent(screens.taxFirms, 'TaxFirmsScreen')
 const TaxScreen = lazyRouteComponent(screens.taxes, 'TaxScreen')
 const ChartScreen = lazyRouteComponent(screens.chart, 'ChartScreen')
 const JournalScreen = lazyRouteComponent(screens.journal, 'JournalScreen')
@@ -466,6 +468,11 @@ const routes = [
     getParentRoute: () => office,
     path: '/pruefungsdaten',
     component: AuditDataScreen,
+  }),
+  createRoute({
+    getParentRoute: () => office,
+    path: '/einstellungen/steuerberater',
+    component: TaxFirmsScreen,
   }),
   createRoute({
     getParentRoute: () => office,

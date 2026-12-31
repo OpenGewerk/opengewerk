@@ -461,9 +461,27 @@ jobs:
       - name: Bauen
         run: pnpm run build
 
+      # The contract with the hub of a tax firm (#352, ADR 0001), at the version
+      # this application answers to: its own suite runs against the application.
+      # In every part of the server, for which one has that file is up to Vitest.
+      - name: Vertrag der Kanzlei-API holen
+        if: matrix.packages == 'server'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: OpenGewerk/opengewerk-api-spec
+          ref: 1b61ec34a6cc9cb2f3b1df985de893ea7db37fbc # v0.8.0
+          path: contract
+          persist-credentials: false
+
+      - name: Abhängigkeiten des Vertrags installieren
+        if: matrix.packages == 'server'
+        working-directory: contract
+        run: npm ci --ignore-scripts
+
       - name: Tests
         env:
           DATABASE_URL: postgres://opengewerk:opengewerk@127.0.0.1:5433/opengewerk_test
+          CONTRACT_DIRECTORY: ${{ matrix.packages == 'server' && format('{0}/contract', github.workspace) || '' }}
           PACKAGES: ${{ matrix.packages }}
           SHARD: ${{ matrix.shard }}
         run: |

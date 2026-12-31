@@ -21,6 +21,7 @@ import {
 
 import { documents } from './documents.js'
 import { incomingInvoices } from './incoming-invoices.js'
+import { taxFirms } from './tax-firms.js'
 
 /**
  * A question about a document of the books (#326): an invoice of the
@@ -95,14 +96,21 @@ export const inquiryAnswers = pgTable(
 /**
  * What somebody from outside was shown (#326, Feature-Gliederung 4.13): who,
  * when, which answer of the server and about which record, in the fields of
- * the contract with the hub. Written with the answer and never changed.
+ * the contract with the hub. Written with the answer and never changed. It is
+ * somebody with an account here, or a connected firm (#351), which names
+ * whoever of its people asked by a number of its own.
  */
 export const accessLog = pgTable(
   'access_log',
   {
     id: primaryId<'access-log-entry'>(),
     ...tenantColumn,
-    userId: text('user_id').notNull(),
+    userId: text('user_id'),
+    taxFirmId: reference<'tax-firm'>('tax_firm_id'),
+    userReference: text('user_reference'),
+    requestId: text('request_id'),
+    scope: text('scope'),
+    missingScope: text('missing_scope'),
     occurredAt: timestamp('occurred_at', { withTimezone: true }).notNull().defaultNow(),
     method: text('method').notNull(),
     path: text('path').notNull(),
@@ -113,6 +121,13 @@ export const accessLog = pgTable(
   (table) => [
     tenantIsolation(table.tenantId),
     index('access_log_moment_idx').on(table.tenantId, table.occurredAt, table.id),
+    index('access_log_firm_idx').on(table.tenantId, table.taxFirmId, table.occurredAt, table.id),
+    foreignKey({
+      columns: [table.tenantId, table.taxFirmId],
+      foreignColumns: [taxFirms.tenantId, taxFirms.id],
+      name: 'access_log_firm_in_tenant',
+    }).onDelete('restrict'),
     check('access_log_path_fits', sql`char_length(${table.path}) <= 500`),
+    check('access_log_one_reader', sql`(${table.userId} is null) <> (${table.taxFirmId} is null)`),
   ],
 )

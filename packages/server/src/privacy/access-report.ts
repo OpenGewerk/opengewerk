@@ -157,6 +157,7 @@ export const withheldColumns: Readonly<Record<string, readonly string[]>> = {
   member_passkeys: ['passkey_id'],
   push_subscriptions: ['session_id', 'endpoint', 'p256dh', 'auth'],
   secrets: ['sealed'],
+  tax_firms: ['invitation_hash'],
   tenant_sessions: ['session_id'],
 }
 

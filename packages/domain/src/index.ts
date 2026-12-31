@@ -83,6 +83,7 @@ export * from './model/payroll-files.js'
 export * from './model/bank.js'
 export * from './model/inquiry.js'
 export * from './model/tax-audit.js'
+export * from './model/tax-firm.js'
 export * from './model/time-entry.js'
 export * from './model/job-note.js'
 export * from './model/defect.js'
@@ -124,6 +125,7 @@ export { type FormValue, type FormValues, type GroupBlock, readFormValues } from
 // falls due. The kinds are data, from the core and from the trade packages.
 export * from './chart/chart.js'
 // The journal of #321, booked on the accounts of that chart.
+export * from './journal/booking-pairs.js'
 export * from './journal/journal.js'
 // What an issued document books into it (#322).
 export * from './journal/document-posting.js'

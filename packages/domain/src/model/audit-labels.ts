@@ -171,6 +171,20 @@ export const auditTables: Readonly<Record<string, AuditTableWords>> = {
       revision: 'Stand der Angaben',
     },
   },
+  // A connected tax firm (#351). Its tokens change every hour and stand in no log.
+  tax_firms: {
+    label: 'Verbundene Kanzlei',
+    fields: {
+      name: 'Name',
+      scopes: 'Freigaben',
+      invitation_hash: 'Einladungscode',
+      invited_until: 'Einladung gilt bis',
+      connected_at: 'Verbunden am',
+      ended_at: 'Beendet am',
+      ended_because: 'Warum beendet',
+      created_by: 'Eingeladen von',
+    },
+  },
   mailbox_files: {
     label: 'Datei aus dem Rechnungspostfach',
     fields: {

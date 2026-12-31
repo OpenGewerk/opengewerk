@@ -167,6 +167,8 @@ describe('the tables', () => {
         'only the deletion of a supplier itself says that it is under way, the application has no right to (#1443)',
       'supplier_deletion_ends()':
         'takes back what supplier_deletion_begins() said, at the end of the same statement (#1443)',
+      'tax_firm_for(hash text)':
+        'a tax firm asks without a session, and only its code or token names the tenant (#351)',
       'calendar_feed_for(hash text)':
         'a calendar asks without a session, and only the token in its address names the tenant (#291)',
       'document_file_takes_its_file()':
@@ -1542,6 +1544,16 @@ const crossings: readonly {
       sql`insert into nights_away (tenant_id, person_id, night_of) values (${own.tenant}, ${other.person}, '2026-09-01')`,
   },
   {
+    key: 'tax_firm_tokens_firm_in_tenant',
+    write: (own, other) =>
+      sql`insert into tax_firm_tokens (tenant_id, tax_firm_id, generation, access_hash, refresh_hash, access_until) values (${own.tenant}, ${other.taxFirm}, 1, 'a', 'b', now())`,
+  },
+  {
+    key: 'access_log_firm_in_tenant',
+    write: (own, other) =>
+      sql`insert into access_log (tenant_id, tax_firm_id, method, path, status_code, resource_type) values (${own.tenant}, ${other.taxFirm}, 'GET', '/', 200, 'journal')`,
+  },
+  {
     key: 'mailbox_files_file_in_tenant',
     write: (own, other) =>
       sql`insert into mailbox_files (tenant_id, file_sha256, file_name, received_on) values (${own.tenant}, ${other.fileHash}, 'rechnung.pdf', '2026-12-20')`,
@@ -2105,6 +2117,8 @@ interface Planted {
   readonly cashEntry: string
   /** An e-invoice received (#337), and two invoices entered: one waits, one is approved (#338). */
   readonly receivedInvoice: string
+  /** A tax firm that was invited (#351). */
+  readonly taxFirm: string
   readonly incomingInvoice: string
   readonly inquiry: string
   readonly approvedInvoice: string
@@ -2412,6 +2426,11 @@ async function plant(tenant: TenantId, slug: string): Promise<Planted> {
     payment,
     cashNote,
     cashEntry,
+    taxFirm: await one(
+      `insert into tax_firms (tenant_id, name, scopes, invitation_hash, invited_until, created_by)
+         values ($1, 'Kanzlei', '{read:ledger}', encode(sha256(convert_to($3, 'UTF8')), 'hex'), now(), $2)`,
+      [tenant, user, tenant],
+    ),
     receivedInvoice: await one(
       `insert into received_invoices (tenant_id, file_sha256, file_name, container, syntax, findings)
          values ($1, $2, 'Rechnung.xml', 'xml', 'ubl', '[]')`,

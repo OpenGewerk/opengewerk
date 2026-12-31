@@ -51,6 +51,8 @@ const outsideTheLog = {
     'access_log',
     // There only while a supplier is being deleted, which the log gets itself (#1443).
     'supplier_deletions',
+    // The tokens of a tax firm (#351): a new pair every hour, and only hashes.
+    'tax_firm_tokens',
   ],
 }
 

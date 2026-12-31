@@ -216,9 +216,15 @@ export class AccessLogController {
 
     return {
       more,
-      entries: entries.map((entry) => ({
+      entries: entries.map(({ entry, firm }) => ({
         id: entry.id,
-        who: name(entry.userId),
+        // A firm names whoever asked by a number of its own (#351).
+        who:
+          entry.userId !== null
+            ? name(entry.userId)
+            : entry.userReference === null
+              ? (firm ?? '')
+              : `${firm ?? ''}, Kennung ${entry.userReference}`,
         at: entry.occurredAt.toISOString(),
         method: entry.method,
         path: entry.path,

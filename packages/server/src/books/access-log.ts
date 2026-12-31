@@ -9,13 +9,13 @@ import {
 import { Reflector } from '@nestjs/core'
 import { roles } from '@opengewerk/domain'
 import { Database, isUuid, type TenantTransaction } from '@opengewerk/platform-server'
-import { desc } from 'drizzle-orm'
+import { desc, eq } from 'drizzle-orm'
 import type { Request, Response } from 'express'
 import { catchError, from, mergeMap, type Observable, throwError } from 'rxjs'
 
 import { PERMISSION_METADATA } from '../api/authorization.js'
 import { identityProperty, type RequestWithIdentity } from '../api/identity.js'
-import { accessLog } from '../database/schema/index.js'
+import { accessLog, taxFirms } from '../database/schema/index.js'
 
 /**
  * What somebody from outside was shown (#326, Feature-Gliederung 4.13): each
@@ -113,8 +113,9 @@ export const accessLogPageSize = 100
 /** The lines of the log, the newest first. */
 export async function accessLogOf(tx: TenantTransaction, page: number) {
   const rows = await tx
-    .select()
+    .select({ entry: accessLog, firm: taxFirms.name })
     .from(accessLog)
+    .leftJoin(taxFirms, eq(taxFirms.id, accessLog.taxFirmId))
     .orderBy(desc(accessLog.occurredAt), desc(accessLog.id))
     .limit(accessLogPageSize + 1)
     .offset(page * accessLogPageSize)

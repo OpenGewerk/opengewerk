@@ -62,22 +62,37 @@ describe('every route', () => {
    * the one worth counting: adding one turns this test red, which makes it a
    * decision instead of a line in a diff nobody looked at twice.
    */
-  it('that answers without an identity is the health check, the setup, a link, a calendar or the legal texts', () => {
+  it('that answers without an identity is the health check, the setup, a link, a calendar, the hub of a tax firm or the legal texts', () => {
     const publicRoutes = routesOf(controllers)
       .filter((route) => route.isPublic)
       .map((route) => route.name)
       .sort()
 
     expect(publicRoutes).toEqual([
+      'GET /api/kanzlei/v1/access-log',
+      'GET /api/kanzlei/v1/accounts',
+      'GET /api/kanzlei/v1/balances',
+      'GET /api/kanzlei/v1/documents/:id',
+      'GET /api/kanzlei/v1/documents/:id/files/:sha256',
+      'GET /api/kanzlei/v1/inquiries',
+      'GET /api/kanzlei/v1/journal',
+      'GET /api/kanzlei/v1/open-items',
+      'GET /api/kanzlei/v1/periods',
+      'GET /api/kanzlei/v1/proposals',
       'GET /auth/address/:token',
       'GET /calendar/:file',
       'GET /health',
       'GET /invitation/:token',
       'GET /legal-texts',
       'GET /setup',
+      'POST /api/kanzlei/v1/audit-export',
+      'POST /api/kanzlei/v1/inquiries',
+      'POST /api/kanzlei/v1/proposals',
+      'POST /api/kanzlei/v1/token',
       'POST /auth/address/:token',
       'POST /invitation/:token',
       'POST /setup',
+      'PUT /api/kanzlei/v1/coa-profile',
     ])
   })
 
@@ -109,7 +124,13 @@ describe('every route', () => {
    * else, good once and for a day; that the mail arrived is the very thing it
    * proves.
    *
-   * A fourth entry here would be a public route that writes for some other
+   * The fourth since #351 is the hub of a tax firm, a program and nobody who
+   * could sign in. It trades the code of an invitation, 140 random bits the
+   * owner made and good once and for a day, for a token, and writes nothing
+   * but that token. The four beside it write nothing: they say which scope is
+   * missing, until phase 3b brings what they are for (#352).
+   *
+   * A fifth entry here would be a public route that writes for some other
    * reason, and there is no other reason.
    */
   it('that answers without an identity writes only where there is nobody to ask yet', () => {
@@ -119,9 +140,14 @@ describe('every route', () => {
       .sort()
 
     expect(writingAndPublic).toEqual([
+      'POST /api/kanzlei/v1/audit-export',
+      'POST /api/kanzlei/v1/inquiries',
+      'POST /api/kanzlei/v1/proposals',
+      'POST /api/kanzlei/v1/token',
       'POST /auth/address/:token',
       'POST /invitation/:token',
       'POST /setup',
+      'PUT /api/kanzlei/v1/coa-profile',
     ])
   })
 
@@ -228,13 +254,16 @@ describe('every route', () => {
    * paths they name, so a route that takes a file and is not named there gets
    * a 413 without a sentence for whatever is larger (#1155, #1385). Only the
    * logo of the letterhead and its letter paper (#1411, 2,000,000 bytes at
-   * most) stay below, which alone come as pictures.
+   * most) stay below, which alone come as pictures, and the form a tax firm
+   * asks its tokens with (#351, 4 kB).
    */
   it('that takes a file is let through by both templates for a proxy, beyond their 2 MB', () => {
     const template = (name: string) =>
       readFileSync(new URL(`../../../../docker/proxy/${name}`, import.meta.url), 'utf8')
     const paths = routesOf(controllers)
-      .filter((route) => route.takes.some((type) => !type.startsWith('image/')))
+      .filter((route) =>
+        route.takes.some((type) => !type.startsWith('image/') && !type.endsWith('form-urlencoded')),
+      )
       .map((route) =>
         route.name
           .replace(/^\w+ /, '')

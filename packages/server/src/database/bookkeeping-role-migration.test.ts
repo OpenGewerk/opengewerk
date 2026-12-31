@@ -132,7 +132,8 @@ describe('the businesses from before 0187', () => {
     const rows = await rolesOf(withRoles)
     // 0196 gives the invoices others write to whoever handles them (#337), and
     // 0197 their approval to the owner (#338); 0207 the questions about a
-    // document to whoever works with the books (#326).
+    // document to whoever works with the books (#326), and 0219 the tax firm to
+    // the owner (#351).
     const incoming = ['incoming_invoice.read', 'incoming_invoice.write']
 
     expect(rows.slice(0, 3).map(({ key, rights }) => ({ key, rights }))).toEqual([
@@ -145,6 +146,7 @@ describe('the businesses from before 0187', () => {
           'inquiry.write',
           'tax_audit.manage',
           'tax_audit.read',
+          'tax_firm.manage',
         ],
       },
       { key: 'office', rights: ['payment.read', ...incoming, 'inquiry.write'] },

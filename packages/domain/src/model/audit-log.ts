@@ -42,6 +42,7 @@ const reasonWords: Readonly<Record<string, string>> = {
   'procedures.compared': 'Verfahrensdokumentation abgeglichen',
   // What came by mail, taken in by itself (#339).
   'invoice-mailbox': 'Rechnungspostfach gelesen',
+  'tax-firm': 'Durch die Kanzlei',
 }
 
 /**
@@ -332,6 +333,7 @@ const titleFieldsByTable: Readonly<Record<string, readonly string[]>> = {
   invoice_mailboxes: ['username'],
   mailbox_files: ['file_name'],
   mailbox_mails: ['mail_checksum'],
+  tax_firms: ['name'],
   // What the business owes (#338): the invoice by its number, a part by its
   // account, a payment by its day.
   incoming_invoices: ['number'],
@@ -434,7 +436,7 @@ export const auditVocabulary: AuditVocabulary = {
   },
   // What a calendar is recognised by: a hash, which opens nothing, and
   // still nothing to spell out to everybody who reads the log (#291).
-  secretFields: { calendar_feeds: ['token_hash'] },
+  secretFields: { calendar_feeds: ['token_hash'], tax_firms: ['invitation_hash'] },
   parts: auditParts,
   records: auditRecordTables,
   references: auditReferences,

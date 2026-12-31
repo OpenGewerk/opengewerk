@@ -98,6 +98,8 @@ describe('the settings', () => {
       '/einstellungen/import',
       '/einstellungen/sicherung',
       '/einstellungen/zugaenge',
+      // Whom the owner lets read along from outside (#351), the owner's alone.
+      '/einstellungen/steuerberater',
       '/einstellungen/datenschutz',
       '/einstellungen/verfahrensdokumentation',
       '/einstellungen/protokoll',
@@ -119,6 +121,7 @@ describe('the settings', () => {
     await screen.findByRole('link', { name: /Nummernkreise/ })
 
     expect(screen.queryByRole('link', { name: /Zugänge/ })).toBeNull()
+    expect(screen.queryByRole('link', { name: /Steuerberater/ })).toBeNull()
     expect(screen.queryByRole('link', { name: /Änderungsprotokoll/ })).toBeNull()
     expect(screen.queryByRole('link', { name: /Zugriffsprotokoll/ })).toBeNull()
     // "Datenschutz" it reads; deleting there is for whoever leads (#317).

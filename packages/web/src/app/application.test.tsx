@@ -365,6 +365,7 @@ describe('what each entry hands to the foundation', () => {
       'import',
       'sicherung',
       'zugaenge',
+      'steuerberater',
       'datenschutz',
       'verfahrensdokumentation',
       'protokoll',

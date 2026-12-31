@@ -71,6 +71,10 @@ import { DunningController } from './dunning.controller.js'
 import { CashBookController, CashNotesController } from './cash-book.controller.js'
 import { IncomingFiles } from './incoming-file.js'
 import { InvoiceMailboxController, MailboxFilesController } from './invoice-mailbox.controller.js'
+import { TaxFirmApiController } from './tax-firm-api.controller.js'
+import { TaxFirmsController } from './tax-firms.controller.js'
+import { FirmDocuments } from '../tax-firm/documents.js'
+import { TaxFirmDoor } from '../tax-firm/door.js'
 import { DataExportController, DataImportController } from './data-import.controller.js'
 import { IncomingInvoicesController } from './incoming-invoices.controller.js'
 import { IncomeStatementsController } from './income-statements.controller.js'
@@ -431,6 +435,8 @@ export class ApiModule {
         CashNotesController,
         // The e-invoices others write to the business (#337).
         ReceivedInvoicesController,
+        TaxFirmsController,
+        TaxFirmApiController,
         InvoiceMailboxController,
         MailboxFilesController,
         DataImportController,
@@ -505,6 +511,8 @@ export class ApiModule {
         { provide: APP_INTERCEPTOR, useClass: WriteLimitInterceptor },
         // What somebody from outside is shown is written down (#326), before it leaves.
         { provide: APP_INTERCEPTOR, useClass: AccessLogInterceptor },
+        TaxFirmDoor,
+        FirmDocuments,
         // No answer says who changed a record last, from which device and
         // when; the change log keeps it for the owner.
         { provide: APP_INTERCEPTOR, useClass: StampInterceptor },

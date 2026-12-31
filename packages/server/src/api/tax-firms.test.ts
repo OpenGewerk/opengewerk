@@ -1,0 +1,558 @@
+import { once } from 'node:events'
+import { readFileSync } from 'node:fs'
+import { type AddressInfo, connect as dial } from 'node:net'
+import { join } from 'node:path'
+
+import type { INestApplication } from '@nestjs/common'
+import { Test } from '@nestjs/testing'
+import { renewalDays, roleKeys, type TenantId } from '@opengewerk/domain'
+import { Database, newId } from '@opengewerk/platform-server'
+import type { Pool } from 'pg'
+import request from 'supertest'
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+
+import { migrationsFolder } from '../database/migrations.js'
+import {
+  applicationDatabaseUrl,
+  connect,
+  resetToMigrated,
+  shipRoles,
+} from '../database/test-database.js'
+import { ApiModule } from './api.module.js'
+import { TaxFirmApiController } from './tax-firm-api.controller.js'
+import { as, testIdentities as identities } from './test-identity.js'
+
+/**
+ * The connection of a tax firm (#351), through HTTP: an invitation, the
+ * tokens a hub trades it for, what they open, and the end.
+ */
+
+const north = newId<'tenant'>() as TenantId
+const south = newId<'tenant'>() as TenantId
+const owner = as(north, 'owner')
+const origin = 'https://nord.example.de'
+
+interface Pair {
+  readonly access_token: string
+  readonly refresh_token: string
+  readonly scope: string
+}
+
+interface Firm {
+  readonly id: string
+  readonly name: string
+  readonly state: string
+  readonly scopes: readonly string[]
+  readonly endedBecause: string | null
+  readonly lastAccessAt: string | null
+}
+
+let admin: Pool
+let database: Database
+let app: INestApplication
+
+const http = () => request(app.getHttpServer())
+const invite = (body: object = {}, who = owner) =>
+  http()
+    .post('/tax-firms')
+    .set('x-test-identity', who)
+    .send({ name: 'Kanzlei Sommer', scopes: ['read:ledger', 'read:periods'], ...body })
+const invited = async (body: object = {}, who = owner) =>
+  (await invite(body, who).expect(201)).body as {
+    id: string
+    code: string
+    address: string
+    until: string
+  }
+const firms = async (who = owner) =>
+  (await http().get('/tax-firms').set('x-test-identity', who).expect(200)).body as Firm[]
+const ask = (form: Record<string, string>) =>
+  http().post('/api/kanzlei/v1/token').type('form').send(form)
+const redeem = (code: string) => ask({ grant_type: 'authorization_code', code })
+const renew = (pair: Pair) =>
+  ask({ grant_type: 'refresh_token', refresh_token: pair.refresh_token })
+const refusedGrant = { error: 'invalid_grant', error_description: expect.any(String) }
+const log = (token: string, headers: Record<string, string> = {}, query = '') =>
+  http()
+    .get(`/api/kanzlei/v1/access-log${query}`)
+    .set({ authorization: `Bearer ${token}`, ...headers })
+const works = async (pair: Pair) => (await log(pair.access_token)).status
+
+/** A firm that is connected, with its first pair. */
+async function connected(body: object = {}, who = owner): Promise<{ id: string; pair: Pair }> {
+  const { id, code } = await invited(body, who)
+
+  return { id, pair: (await redeem(code).expect(200)).body as Pair }
+}
+
+beforeAll(async () => {
+  admin = await connect()
+  await resetToMigrated()
+  database = Database.connect(applicationDatabaseUrl())
+  await admin.query('insert into tenants (id, name) values ($1, $2), ($3, $4)', [
+    north,
+    'Elektro Nord GmbH',
+    south,
+    'Elektro Süd GmbH',
+  ])
+
+  const built = await Test.createTestingModule({
+    imports: [ApiModule.create(database, identities, { trustedOrigins: [origin] })],
+  }).compile()
+
+  app = built.createNestApplication({ bodyParser: false })
+  app.use('/tax-firms', (await import('express')).default.json())
+  await app.init()
+})
+
+beforeEach(async () => {
+  await admin.query('truncate access_log, tax_firm_tokens, tax_firms')
+  ;(app.get(TaxFirmApiController) as unknown as { tries: Map<string, number[]> }).tries.clear()
+})
+
+afterAll(async () => {
+  await app.close()
+  await database.close()
+  await admin.end()
+})
+
+describe('an invitation', () => {
+  it('shows its code once, and is good once and for a day', async () => {
+    const { code, address, until } = await invited()
+
+    expect(code).toMatch(/^([0-9A-Z]{4}-){6}[0-9A-Z]{4}$/)
+    expect(address).toBe(origin)
+    expect((new Date(until).getTime() - Date.now()) / 3_600_000).toBeCloseTo(24, 1)
+    expect(JSON.stringify(await firms())).not.toContain(code)
+    expect(await firms()).toMatchObject([{ name: 'Kanzlei Sommer', state: 'invited' }])
+
+    // Typed by hand, with small letters and spaces.
+    const first = await redeem(` ${code.toLowerCase().replaceAll('-', ' ')} `).expect(200)
+
+    expect(first.headers['cache-control']).toBe('no-store')
+    expect(first.body).toEqual({
+      access_token: expect.stringMatching(/^[\w-]{43}$/),
+      refresh_token: expect.stringMatching(/^[\w-]{43}$/),
+      token_type: 'Bearer',
+      expires_in: 3600,
+      scope: 'read:ledger read:periods',
+    })
+    expect(await firms()).toMatchObject([{ state: 'connected' }])
+    // A second time within its day, two know it: what came of it is locked.
+    expect((await redeem(code).expect(400)).body).toEqual(refusedGrant)
+    expect(await works(first.body as Pair)).toBe(401)
+    expect(await firms()).toMatchObject([{ state: 'ended', endedBecause: 'copied' }])
+
+    // Found later, a used code does nothing to anybody.
+    const old = await invited()
+    const pair = (await redeem(old.code).expect(200)).body as Pair
+
+    await admin.query('update tax_firms set invited_until = now() where id = $1', [old.id])
+    await redeem(old.code).expect(400)
+    expect(await works(pair)).toBe(200)
+
+    const late = await invited()
+
+    await admin.query('update tax_firms set invited_until = now() where id = $1', [late.id])
+    await redeem(late.code).expect(400)
+    expect((await firms()).find((firm) => firm.id === late.id)?.state).toBe('lapsed')
+  })
+
+  it('is taken back before anybody used it', async () => {
+    const { id, code } = await invited()
+
+    await http().delete(`/tax-firms/${id}`).set('x-test-identity', owner).expect(204)
+    expect((await redeem(code).expect(400)).body).toEqual(refusedGrant)
+  })
+
+  it('leaves neither its code nor a token in the database or the change log', async () => {
+    const { code } = await invited()
+    const pair = (await redeem(code).expect(200)).body as Pair
+
+    for (const table of ['tax_firms', 'tax_firm_tokens', 'audit_entries', 'access_log']) {
+      const { rows } = await admin.query<{ said: string }>(
+        `select coalesce(string_agg(t::text, ' '), '') as said from ${table} t`,
+      )
+
+      for (const secret of [
+        code,
+        code.replaceAll('-', ''),
+        pair.access_token,
+        pair.refresh_token,
+      ]) {
+        expect([table, rows[0]?.said.includes(secret)]).toEqual([table, false])
+      }
+    }
+  })
+
+  it('is the owner’s to give, in the own business, with scopes there are', async () => {
+    const { id } = await invited()
+
+    for (const role of roleKeys.filter((key) => key !== 'owner')) {
+      const who = as(north, role)
+
+      await invite({}, who).expect(403)
+      await http().get('/tax-firms').set('x-test-identity', who).expect(403)
+      await http()
+        .put(`/tax-firms/${id}/scopes`)
+        .set('x-test-identity', who)
+        .send({ scopes: ['read:documents'] })
+        .expect(403)
+      await http().delete(`/tax-firms/${id}`).set('x-test-identity', who).expect(403)
+    }
+
+    await invite({ name: ' ' }).expect(400)
+    await invite({ scopes: [] }).expect(400)
+    await invite({ scopes: ['write:closing'] }).expect(400)
+
+    expect(await firms(as(south, 'owner'))).toEqual([])
+    await http().delete(`/tax-firms/${id}`).set('x-test-identity', as(south, 'owner')).expect(404)
+    await http()
+      .put(`/tax-firms/${id}/scopes`)
+      .set('x-test-identity', as(south, 'owner'))
+      .send({ scopes: ['read:documents'] })
+      .expect(404)
+    expect(await firms()).toMatchObject([
+      { state: 'invited', scopes: ['read:ledger', 'read:periods'] },
+    ])
+  })
+})
+
+describe('a token', () => {
+  it('is renewed, and an answer that got lost costs nothing', async () => {
+    const { pair } = await connected()
+
+    expect(await works(pair)).toBe(200)
+
+    const lost = (await renew(pair).expect(200)).body as Pair
+
+    expect(await works(pair)).toBe(200)
+
+    const next = (await renew(pair).expect(200)).body as Pair
+
+    expect(await works(lost)).toBe(401)
+    expect(await works(next)).toBe(200)
+    expect(await works(pair)).toBe(401)
+  })
+
+  it('that is spent and comes back locks the connection: somebody has a copy', async () => {
+    const { pair } = await connected()
+    const next = (await renew(pair).expect(200)).body as Pair
+
+    expect(await works(next)).toBe(200)
+    expect((await renew(pair).expect(400)).body).toEqual(refusedGrant)
+    expect(await works(next)).toBe(401)
+    expect((await renew(next).expect(400)).body).toEqual(refusedGrant)
+    expect(await firms()).toMatchObject([{ state: 'ended', endedBecause: 'copied' }])
+  })
+
+  it('that was replaced before its first use locks the connection as well', async () => {
+    const { pair } = await connected()
+    const hub = (await renew(pair).expect(200)).body as Pair
+    // Somebody with a copy of the first pair renews it too, and goes on with that.
+    const thief = (await renew(pair).expect(200)).body as Pair
+
+    expect(await works(thief)).toBe(200)
+    expect(await works(hub)).toBe(401)
+    expect((await renew(hub).expect(400)).body).toEqual(refusedGrant)
+    expect(await works(thief)).toBe(401)
+    await renew(thief).expect(400)
+    expect(await firms()).toMatchObject([{ state: 'ended', endedBecause: 'copied' }])
+  })
+
+  it('is spent by a renewal of the pair after it as well as by its use', async () => {
+    const { pair } = await connected()
+    const second = (await renew(pair).expect(200)).body as Pair
+
+    await renew(second).expect(200)
+    expect(await works(pair)).toBe(401)
+    expect((await renew(pair).expect(400)).body).toEqual(refusedGrant)
+    expect(await firms()).toMatchObject([{ state: 'ended' }])
+  })
+
+  it('is good for an hour, and its renewal for ninety days', async () => {
+    const { pair } = await connected()
+    const { rows } = await admin.query<{ minutes: string }>(
+      'select extract(epoch from access_until - created_at) / 60 as minutes from tax_firm_tokens',
+    )
+
+    expect(Number(rows[0]?.minutes)).toBe(60)
+    expect(renewalDays).toBe(90)
+    await admin.query('update tax_firm_tokens set access_until = now()')
+    expect(await works(pair)).toBe(401)
+
+    const next = (await renew(pair).expect(200)).body as Pair
+
+    await admin.query(
+      `update tax_firm_tokens set created_at = now() - interval '${String(renewalDays)} days 1 minute'`,
+    )
+    expect(await firms()).toMatchObject([{ state: 'idle' }])
+    await renew(next).expect(400)
+  })
+
+  it('opens nothing the moment the business cuts the connection', async () => {
+    const { id, pair } = await connected()
+
+    expect(await works(pair)).toBe(200)
+    await http().delete(`/tax-firms/${id}`).set('x-test-identity', owner).expect(204)
+    expect(await works(pair)).toBe(401)
+    await renew(pair).expect(400)
+    await http().delete(`/tax-firms/${id}`).set('x-test-identity', owner).expect(404)
+    expect(await firms()).toMatchObject([{ state: 'ended', endedBecause: 'cut' }])
+  })
+
+  it('is asked for as OAuth 2.0 does it, ten refusals in ten minutes at the most', async () => {
+    expect((await ask({}).expect(400)).body).toMatchObject({ error: 'invalid_request' })
+    expect((await ask({ grant_type: 'password' }).expect(400)).body).toMatchObject({
+      error: 'unsupported_grant_type',
+    })
+    expect((await ask({ grant_type: 'authorization_code' }).expect(400)).body).toMatchObject({
+      error: 'invalid_request',
+    })
+    await http()
+      .post('/api/kanzlei/v1/token')
+      .type('json')
+      .send('{"grant_type":"authorization_code"}')
+      .expect(415)
+
+    const { code } = await invited()
+
+    for (let tries = 3; tries < 10; tries += 1) {
+      await redeem('0000-0000').expect(400)
+    }
+
+    const held = await redeem(code).expect(429)
+
+    expect(Number(held.headers['retry-after'])).toBeGreaterThan(590)
+    expect(held.body).toMatchObject({ code: 'too_many_attempts' })
+  })
+
+  it('is counted for a whole network of an address of version 6', async () => {
+    for (let index = 1; index <= 11; index += 1) {
+      const { status } = await redeem('0000-0000').set(
+        'x-forwarded-for',
+        `2001:db8:1:2::${String(index)}`,
+      )
+
+      expect([index, status]).toEqual([index, index <= 10 ? 400 : 429])
+    }
+
+    await redeem('0000-0000').set('x-forwarded-for', '2001:db8:1:3::1').expect(400)
+  })
+
+  it('is asked for by others while one of them breaks off in the middle', async () => {
+    const { pair } = await connected()
+
+    await app.listen(0, '127.0.0.1')
+
+    const socket = dial((app.getHttpServer().address() as AddressInfo).port, '127.0.0.1')
+
+    await once(socket, 'connect')
+    socket.write(
+      'POST /api/kanzlei/v1/token HTTP/1.1\r\nHost: nord\r\nX-Forwarded-For: 198.51.100.66\r\n' +
+        'Content-Type: application/x-www-form-urlencoded\r\nContent-Length: 100\r\n\r\ngrant',
+    )
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    socket.destroy()
+    await new Promise((resolve) => setTimeout(resolve, 100))
+
+    const again = await renew(pair).set('x-forwarded-for', '198.51.100.66')
+
+    expect([again.status, again.body, again.headers['retry-after']]).toEqual([
+      429,
+      { code: 'too_many_attempts', message: expect.any(String) },
+      '120',
+    ])
+    await renew(pair).set('x-forwarded-for', '203.0.113.9').expect(200)
+  })
+
+  it('is not guessed faster by guessing at the same moment, and a good code costs no try', async () => {
+    const { code } = await invited()
+
+    await redeem(code).expect(200)
+
+    const answers = await Promise.all(Array.from({ length: 20 }, () => redeem('0000-0000')))
+
+    expect(answers.filter(({ status }) => status === 400)).toHaveLength(10)
+    expect(answers.filter(({ status }) => status === 429)).toHaveLength(10)
+  })
+})
+
+describe('what a firm asks', () => {
+  it('stands in the log of both sides, with who asked by the number of the hub', async () => {
+    const { pair } = await connected()
+
+    await log(pair.access_token, {
+      'X-Request-Id': 'hub-000001',
+      'X-OpenGewerk-User': 'user-17',
+    }).expect(200)
+    await log(pair.access_token, {
+      'X-Request-Id': 'a b',
+      'X-OpenGewerk-User': 'Anna Weber',
+    }).expect(200)
+
+    const { body } = await log(pair.access_token, {}, '?limit=2').expect(200)
+
+    expect(body).toEqual({
+      items: [
+        {
+          id: expect.any(String),
+          occurred_at: expect.stringMatching(/^[\d-]+T[\d:.]+Z$/),
+          method: 'GET',
+          path: '/api/kanzlei/v1/access-log',
+          status_code: 200,
+          resource_type: 'access-log',
+          firm_name: 'Kanzlei Sommer',
+          request_id: expect.stringMatching(/^[0-9a-f-]{36}$/),
+        },
+        expect.objectContaining({ request_id: 'hub-000001', user_reference: 'user-17' }),
+      ],
+      next_cursor: null,
+    })
+
+    const office = (await http().get('/access-log').set('x-test-identity', owner).expect(200))
+      .body as { entries: { who: string; path: string }[] }
+
+    expect(office.entries.map((entry) => entry.who)).toEqual([
+      'Kanzlei Sommer',
+      'Kanzlei Sommer',
+      'Kanzlei Sommer, Kennung user-17',
+    ])
+    expect((await firms())[0]?.lastAccessAt).not.toBeNull()
+  })
+
+  it('comes page by page, without a line twice or left out', async () => {
+    const { pair } = await connected()
+
+    for (let times = 0; times < 5; times += 1) {
+      await log(pair.access_token).expect(200)
+    }
+
+    const seen: string[] = []
+    let cursor = ''
+
+    for (let pages = 0; pages < 4; pages += 1) {
+      const { body } = (await log(pair.access_token, {}, `?limit=2${cursor}`).expect(200)) as {
+        body: { items: { id: string }[]; next_cursor: string | null }
+      }
+
+      seen.push(...body.items.map((item) => item.id))
+
+      if (body.next_cursor === null) {
+        break
+      }
+
+      cursor = `&cursor=${body.next_cursor}`
+    }
+
+    expect(seen).toHaveLength(5)
+    expect(new Set(seen).size).toBe(5)
+    expect((await log(pair.access_token, {}, '?limit=0').expect(400)).body).toMatchObject({
+      code: 'parameter_invalid',
+      parameter: 'limit',
+    })
+    await log(pair.access_token, {}, '?cursor=x').expect(400)
+
+    const noMonth = Buffer.from(`2026-13-01T00:00:00.000000Z ${newId()}`).toString('base64url')
+
+    await log(pair.access_token, {}, `?cursor=${noMonth}`).expect(400)
+  })
+
+  it('is of its own business and its own connection alone', async () => {
+    const one = await connected()
+    const other = await connected({ name: 'Kanzlei Winter' })
+    const elsewhere = await connected({ name: 'Kanzlei Süd' }, as(south, 'owner'))
+
+    for (const { pair } of [one, other, elsewhere]) {
+      await log(pair.access_token).expect(200)
+    }
+
+    const { body } = (await log(one.pair.access_token).expect(200)) as {
+      body: { items: { firm_name: string }[] }
+    }
+
+    expect(body.items.map((item) => item.firm_name)).toEqual(['Kanzlei Sommer'])
+  })
+
+  it('is refused to a hub of another contract, and without a token that counts', async () => {
+    const { pair } = await connected()
+
+    for (const token of ['', 'x', pair.refresh_token]) {
+      expect((await log(token).expect(401)).body).toMatchObject({ code: 'unauthenticated' })
+    }
+
+    const other = await log(pair.access_token, { 'X-OpenGewerk-Api-Version': '0.7.0' }).expect(409)
+
+    expect(other.headers['x-opengewerk-api-version']).toBe('0.8.0')
+    await ask({ grant_type: 'refresh_token' }).set('X-OpenGewerk-Api-Version', '9.0.0').expect(409)
+    // The refusal of a firm that is known stands in the log as well.
+    expect((await log(pair.access_token).expect(200)).body as { items: object[] }).toMatchObject({
+      items: [{ status_code: 409 }],
+    })
+  })
+
+  it('is not sent again where nothing changed', async () => {
+    const { pair } = await connected()
+
+    const first = await log(pair.access_token, {}, '?limit=1').expect(200)
+
+    const etag = String(first.headers['etag'])
+
+    for (const known of [etag, `W/${etag}`, `"x", ${etag}`, '*']) {
+      await admin.query('truncate access_log')
+      await log(
+        pair.access_token,
+        // As `fetch` sends it beside a condition.
+        { 'If-None-Match': known, 'Cache-Control': 'no-cache' },
+        '?limit=1',
+      ).expect(304)
+    }
+
+    expect((await admin.query('select status_code from access_log')).rows).toEqual([
+      { status_code: 304 },
+    ])
+  })
+
+  it('goes nowhere when its line cannot be written', async () => {
+    const { pair } = await connected()
+
+    await admin.query('revoke insert on access_log from opengewerk_app')
+
+    try {
+      const { status, body } = await log(pair.access_token)
+
+      expect(status).toBeGreaterThanOrEqual(400)
+      expect(body).not.toHaveProperty('items')
+    } finally {
+      await admin.query('grant insert on access_log to opengewerk_app')
+    }
+  })
+})
+
+describe('the rollback of 0219', () => {
+  const rollback = readFileSync(join(migrationsFolder, 'down', '0219_tax_firms.sql'), 'utf8')
+  const gone = async () => {
+    const client = await admin.connect()
+
+    try {
+      await client.query('begin; set local role opengewerk_owner')
+      await client.query(rollback)
+
+      const { rows } = await client.query<{ rights: string[] }>(
+        "select rights from tenant_roles where 'tax_firm.manage' = any (rights)",
+      )
+
+      return rows.length === 0
+    } finally {
+      await client.query('rollback')
+      client.release()
+    }
+  }
+
+  it('takes everything back, and stops once a firm was invited', async () => {
+    await shipRoles(admin, north)
+    expect(await gone()).toBe(true)
+    await invited()
+    await expect(gone()).rejects.toThrow(/die Rücknahme von 0219 bricht ab/)
+  })
+})

@@ -252,6 +252,8 @@ export function BookDocumentScreen() {
 
 /** What somebody looked at, by the first part of the address they asked. */
 const places: Readonly<Record<string, string>> = {
+  accounts: 'Konten',
+  balances: 'Salden',
   bank: 'Bank',
   books: 'Belege',
   'cash-book': 'Kassenbuch',
@@ -261,8 +263,13 @@ const places: Readonly<Record<string, string>> = {
   'incoming-invoices': 'Eingangsrechnungen',
   inquiries: 'Rückfragen',
   journal: 'Journal',
+  'access-log': 'Zugriffsprotokoll',
   'mailbox-files': 'Dateien aus dem Rechnungspostfach',
   'monthly-analyses': 'BWA',
+  // What the hub of a tax firm asks for has names of its own (#352).
+  document: 'Belege',
+  'open-items': 'Offene Posten',
+  periods: 'Monate und Voranmeldung',
   payments: 'Zahlungen und offene Posten',
   'tax-audit-data': 'Prüfungsdaten',
   'received-invoices': 'E-Rechnungen von Lieferanten',
