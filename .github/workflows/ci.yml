@@ -267,9 +267,10 @@ jobs:
               "packages/server/src/privacy/access-answer.ts",
           }
 
-          # Files that hold both: the parts of a sentence a customer reads. An
-          # entry that is in the file no more is refused as well, so that the
-          # list does not go on allowing what nobody needs.
+          # Files that hold both: a part of each text a customer reads, which
+          # stands for all of that text. An entry that is in the file no more is
+          # refused as well, so that the list does not go on allowing what nobody
+          # needs.
           SENTENCES_FOR_CUSTOMERS = {
               "packages/domain/src/model/document.ts": (
                   "Zahlen Sie als Verbraucher nicht, kommen Sie spätestens",
@@ -315,11 +316,23 @@ jobs:
           # that goes on in the next one, a space of its own in JSX, the start of
           # a comment line, or whitespace.
           BETWEEN = re.compile(r"(?:['\"`]\s*\+\s*['\"`]|\{' '\}|\n\s*(?:\*|//)(?=\s)|\s)+")
-          # Where a sentence in a source ends at the latest.
-          ENDS = ".!?\n'\"`"
+          # What a text in a source ends with: its quote, a tag beside it, or an
+          # empty line. Not a full stop: "z. B." has two of them.
+          ENDS = "\n'\"`<>"
+          # What is worked out inside a text. It may hold quotes of its own, and
+          # the text goes on behind it.
+          EXPRESSION = re.compile(r"\$\{[^{}]*\}")
           # "Sie" after a full stop, a colon or at the start of a text may as well
           # mean "she" or "they". Only inside a sentence the capital tells.
           INSIDE_A_SENTENCE = re.compile(r"[\wäöüßÄÖÜ,;)“] $")
+
+
+          def without_expressions(text):
+              """The text with what is worked out inside it crossed out, as long as before."""
+              found = 1
+              while found:
+                  text, found = EXPRESSION.subn(lambda each: "_" * len(each.group(0)), text)
+              return text
 
 
           def sentences_of(content):
@@ -366,18 +379,19 @@ jobs:
                   continue
 
               allowed = []
+              plain = without_expressions(text) if path in SENTENCES_FOR_CUSTOMERS else text
               for sentence in SENTENCES_FOR_CUSTOMERS.get(path, ()):
                   found = [match.span() for match in re.finditer(re.escape(sentence), text)]
                   if not found:
                       problems.append(f"{path}: „{sentence}“ steht dort nicht mehr")
-                  allowed.extend(found)
                   for start, end in found:
-                      # The rest of that sentence is for the customer as well.
-                      begin = max(text.rfind(mark, 0, start) for mark in ENDS) + 1
+                      # The rest of the text it stands in is for the customer as well.
+                      begin = max(plain.rfind(mark, 0, start) for mark in ENDS) + 1
                       stop = min(
-                          (at for at in (text.find(mark, end) for mark in ENDS) if at >= 0),
-                          default=len(text),
+                          (at for at in (plain.find(mark, end) for mark in ENDS) if at >= 0),
+                          default=len(plain),
                       )
+                      allowed.append((begin, stop))
                       for match in FAMILIAR.finditer(text, begin, stop):
                           problems.append(
                               f"{path}:{lines[match.start()]}: „{match.group(0)}“ "
@@ -395,7 +409,7 @@ jobs:
           if problems:
               print("Die Anrede stimmt nicht. Die Leute im Betrieb werden geduzt, Kunden")
               print("gesiezt. Was ein Kunde liest, gehört in die Listen in diesem Job.")
-              for line in problems:
+              for line in dict.fromkeys(problems):
                   print(f"  {line}")
               sys.exit(1)
 
