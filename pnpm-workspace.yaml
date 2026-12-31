@@ -33,15 +33,17 @@ allowBuilds:
 overrides:
   # GHSA-g3hv-75wg-m249, GHSA-cf2h-pxjq-68xw, GHSA-c859-jr93-m5j4,
   # GHSA-hqmv-qgp3-jx75 and GHSA-p9q2-3w37-w9wr, under @eslint/config-array,
-  # typescript-estree and workbox-build. minimatch 11.0.30 loads a bundle with
+  # typescript-estree and workbox-build. minimatch 11.0.31 loads a bundle with
   # its dependencies built in, so an advisory in one of them needs a newer
   # minimatch and not an override of its own.
-  'minimatch@>=7.0.0 <11.0.25': 11.0.30
-  # GHSA-3g3m-2fjr-6pw4 and GHSA-qxr8-q827-836c, under workbox-build 7.4.1,
-  # which still asks for ^11. glob loads a bundle with minimatch 11.0.5 built
-  # in; the patch below points it at its unbundled files, which require
-  # minimatch, so that the override above reaches workbox-build too.
-  'glob@>=9.0.0 <14.0.6': 15.0.0
+  'minimatch@>=7.0.0 <11.0.25': 11.0.31
+  # GHSA-3g3m-2fjr-6pw4, GHSA-qxr8-q827-836c, GHSA-hp5p-9wvv-f553,
+  # GHSA-c2rc-mfgr-7g6v, GHSA-ph72-6qx5-m2gq and GHSA-w4g8-mp59-hhc3, under
+  # workbox-build 7.4.1, which still asks for ^11. glob loads a bundle with
+  # its own minimatch built in; the patch below points it at its unbundled
+  # files, which require minimatch, so that the override above reaches
+  # workbox-build too.
+  'glob@>=9.0.0 <15.0.14': 15.0.20
   # GHSA-67mh-4wv8-2f99, under @esbuild-kit/core-utils of drizzle-kit. 0.25 is
   # the line drizzle-kit itself requires, so both resolve to one esbuild.
   'esbuild@<0.25.0': 0.25.12
@@ -56,4 +58,4 @@ overrides:
 
 patchedDependencies:
   '@rollup/plugin-node-resolve@16.0.3': patches/@rollup__plugin-node-resolve@16.0.3.patch
-  glob@15.0.0: patches/glob@15.0.0.patch
+  glob@15.0.20: patches/glob@15.0.20.patch
