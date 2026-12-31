@@ -19,7 +19,7 @@ import { Download } from 'lucide-react'
 import { useState } from 'react'
 
 import { berlinMoment } from '../../app/appointments.js'
-import { byAuthor, useAuthorName } from '../../app/defects.js'
+import { useAuthorName } from '../../app/defects.js'
 import { useMay } from '../../app/queries.js'
 import { saveFile } from '../../app/save-file.js'
 import { sentenceOf } from '../../app/sentence-of.js'
@@ -272,7 +272,7 @@ function InvoicePage({ view }: { readonly view: ReceivedInvoiceView }) {
           )}
           <Fact label="Format">{`${formatOf(view)}, ${invoiceSyntaxLabels[invoice.syntax]}`}</Fact>
           <Fact label="Datei">
-            {`${view.fileName}, empfangen am ${received}, ${byAuthor(author(view.createdBy))}`}
+            {`${view.fileName}, empfangen am ${received}, ${author(view.createdBy, 'von')}`}
           </Fact>
           <Fact label="SHA-256">{view.fileSha256}</Fact>
         </Facts>

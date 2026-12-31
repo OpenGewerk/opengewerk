@@ -42,7 +42,7 @@ import { Link } from '@tanstack/react-router'
 import { Lock, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 
-import { byAuthor, useAuthorName } from '../../app/defects.js'
+import { useAuthorName } from '../../app/defects.js'
 import {
   erase,
   finishErasures,
@@ -856,7 +856,7 @@ function AutomaticSection({ overview }: { readonly overview: PrivacyOverview }) 
               </div>
               {automation ? (
                 <SettingsText small>
-                  Eingeschaltet {byAuthor(nameOf(automation.enabledBy))} am{' '}
+                  Eingeschaltet {nameOf(automation.enabledBy, 'von')} am{' '}
                   {date(automation.enabledAt)}.
                 </SettingsText>
               ) : null}
@@ -881,7 +881,7 @@ function ErasedSection({ erasures }: { readonly erasures: readonly Erasure[] }) 
   const note =
     'Eine Zeile hier nennt keinen Namen. Die Werte im Änderungsprotokoll sind geschwärzt, die Kette bleibt ganz.'
   const by = (entry: Erasure) =>
-    entry.automatic ? `Von selbst, für ${nameOf(entry.erasedBy)}` : nameOf(entry.erasedBy)
+    entry.automatic ? `Von selbst, ${nameOf(entry.erasedBy, 'für')}` : nameOf(entry.erasedBy)
 
   if (erasures.length === 0) {
     return (

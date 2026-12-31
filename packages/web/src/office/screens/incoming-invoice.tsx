@@ -28,7 +28,7 @@ import { Check, Download, TriangleAlert } from 'lucide-react'
 import { type FormEvent, useRef, useState } from 'react'
 
 import { berlinMoment } from '../../app/appointments.js'
-import { byAuthor, useAuthorName } from '../../app/defects.js'
+import { useAuthorName } from '../../app/defects.js'
 import { useMay } from '../../app/queries.js'
 import { saveFile } from '../../app/save-file.js'
 import { sentenceOf } from '../../app/sentence-of.js'
@@ -324,11 +324,11 @@ function InvoicePage({ invoice }: { readonly invoice: IncomingInvoiceView }) {
             )}
           </Fact>
           <Fact label="Erfasst">
-            {`${berlinMoment(invoice.createdAt)}, ${byAuthor(author(invoice.createdBy))}`}
+            {`${berlinMoment(invoice.createdAt)}, ${author(invoice.createdBy, 'von')}`}
           </Fact>
           {invoice.decidedAt === null ? null : (
             <Fact label={invoice.state === 'rejected' ? 'Abgelehnt' : 'Freigegeben'}>
-              {`${berlinMoment(invoice.decidedAt)}, ${byAuthor(author(invoice.decidedBy))}`}
+              {`${berlinMoment(invoice.decidedAt)}, ${author(invoice.decidedBy, 'von')}`}
             </Fact>
           )}
         </Facts>

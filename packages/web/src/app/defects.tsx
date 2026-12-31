@@ -277,27 +277,38 @@ export function defectReportAddress(jobId: string): string {
   return linkTo(`/jobs/${encodeURIComponent(jobId)}/defect-report`)
 }
 
-const oneself = 'Du'
-const somebody = 'Jemand aus dem Betrieb'
+/** What stands in for a name nobody has, alone and after the two words that bend it. */
+const withoutName = {
+  oneself: { alone: 'Du', von: 'von dir', für: 'für dich' },
+  somebody: {
+    alone: 'Jemand aus dem Betrieb',
+    von: 'von jemandem aus dem Betrieb',
+    für: 'für jemanden aus dem Betrieb',
+  },
+} as const
 
-/** A name of `useAuthorName` after "von", which the two words standing in for a name bend with. */
-export function byAuthor(name: string): string {
-  if (name === oneself) {
-    return 'von dir'
+/** A name as a sentence takes it, with the word before it where there is one. */
+export function authorNamed(
+  name: string | undefined,
+  who: keyof typeof withoutName,
+  after?: 'von' | 'für',
+): string {
+  if (name) {
+    return after ? `${after} ${name}` : name
   }
 
-  return name === somebody ? 'von jemandem aus dem Betrieb' : `von ${name}`
+  return withoutName[who][after ?? 'alone']
 }
 
 /** Who a person of the business is, by the id the server wrote; the person looking for one not sent yet. */
-export function useAuthorName(): (userId: unknown) => string {
+export function useAuthorName(): (userId: unknown, after?: 'von' | 'für') => string {
   const { me, people } = usePeople()
   const who = useWho()
 
-  return (userId) =>
+  return (userId, after) =>
     typeof userId !== 'string' || userId === me
-      ? who.name || oneself
-      : (people.find((person) => person.userId === userId)?.name ?? somebody)
+      ? authorNamed(who.name, 'oneself', after)
+      : authorNamed(people.find((person) => person.userId === userId)?.name, 'somebody', after)
 }
 
 /**

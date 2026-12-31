@@ -309,13 +309,15 @@ jobs:
           EXTENSIONS = (".ts", ".tsx", ".js", ".mjs", ".json", ".md", ".html")
           FORMAL = re.compile(r"\b(?:Sie|Ihnen|Ihr|Ihre|Ihrem|Ihren|Ihrer|Ihres)\b")
           FAMILIAR = re.compile(r"\b(?:du|dir|dich|dein|deine|deinem|deinen|deiner|deines)\b", re.I)
+          # Two strings put together, one ending and the next beginning.
+          JOINED = re.compile(r"['\"`]\s*\+\s*['\"`]")
           # What may stand between two words of a sentence in a source: a string
-          # that goes on in the next line, a space of its own in JSX, the start
-          # of a comment line, or whitespace.
+          # that goes on in the next one, a space of its own in JSX, the start of
+          # a comment line, or whitespace.
           BETWEEN = re.compile(r"(?:['\"`]\s*\+\s*['\"`]|\{' '\}|\n\s*(?:\*|//)(?=\s)|\s)+")
           # "Sie" after a full stop, a colon or at the start of a text may as well
           # mean "she" or "they". Only inside a sentence the capital tells.
-          INSIDE_A_SENTENCE = re.compile(r"[\wäöüßÄÖÜ,;)“/-] $")
+          INSIDE_A_SENTENCE = re.compile(r"[\wäöüßÄÖÜ,;)“] $")
 
 
           def sentences_of(content):
@@ -325,9 +327,13 @@ jobs:
               line = 1
               position = 0
               for gap in BETWEEN.finditer(content):
-                  piece = content[position:gap.start()]
-                  text.append(piece + " ")
-                  lines.extend([line] * (len(piece) + 1))
+                  # Two strings joined need no space between them, and an empty
+                  # line ends the sentence before it, with a full stop or without.
+                  space = JOINED.sub("", gap.group(0))
+                  between = "\n" if re.search(r"\n\s*\n", space) else " " if space else ""
+                  piece = content[position:gap.start()] + between
+                  text.append(piece)
+                  lines.extend([line] * len(piece))
                   line += gap.group(0).count("\n")
                   position = gap.end()
               text.append(content[position:])
@@ -369,7 +375,7 @@ jobs:
                       continue
                   if any(start <= match.start() < end for start, end in allowed):
                       continue
-                  around = text[max(0, match.start() - 40):match.end() + 40]
+                  around = text[max(0, match.start() - 40):match.end() + 40].replace("\n", " ")
                   problems.append(f"{path}:{lines[match.start()]}: „{match.group(0)}“ in: {around}")
 
           if problems:
