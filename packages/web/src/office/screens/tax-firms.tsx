@@ -366,7 +366,7 @@ function Shown({ label, value }: { readonly label: string; readonly value: strin
   return (
     <div className="flex flex-col gap-1.5">
       <span className="text-[13px] font-semibold">{label}</span>
-      <span className="flex flex-wrap items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         <output
           aria-label={label}
           className="grow rounded-[6px] border border-line bg-surface-sunken px-3 py-2 font-mono text-[14px] [overflow-wrap:anywhere]"
@@ -376,7 +376,7 @@ function Shown({ label, value }: { readonly label: string; readonly value: strin
         <CopyButton size="small" text={value} aria-label={`${label} kopieren`}>
           Kopieren
         </CopyButton>
-      </span>
+      </div>
     </div>
   )
 }

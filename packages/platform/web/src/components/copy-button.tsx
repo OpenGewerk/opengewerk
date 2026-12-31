@@ -16,14 +16,18 @@ export interface CopyButtonProps extends Omit<ButtonProps, 'icon' | 'onClick'> {
  * in a row, the row has to wrap.
  */
 export function CopyButton({ text, children, ...rest }: CopyButtonProps) {
-  const [refused, setRefused] = useState<string | null>(null)
+  const [refused, setRefused] = useState<{ readonly text: string } | null>(null)
+  const [times, setTimes] = useState(0)
 
   async function copy(): Promise<void> {
     try {
       await navigator.clipboard.writeText(text)
-      setRefused(null)
+      // Another text may have been refused while this one was under way.
+      setRefused((before) => (before?.text === text ? null : before))
     } catch {
-      setRefused(text)
+      // Once more, said once more: a new element is what a screen reader reads out again.
+      setTimes((before) => before + 1)
+      setRefused({ text })
     }
   }
 
@@ -38,8 +42,8 @@ export function CopyButton({ text, children, ...rest }: CopyButtonProps) {
       >
         {children}
       </Button>
-      {refused === text ? (
-        <p role="alert" className="m-0 w-full text-body font-semibold text-conflict">
+      {refused?.text === text ? (
+        <p key={times} role="alert" className="m-0 w-full text-body font-semibold text-conflict">
           Kopieren ging nicht. Bitte den Text markieren und von Hand kopieren.
         </p>
       ) : null}
