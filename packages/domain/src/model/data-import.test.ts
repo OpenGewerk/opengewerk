@@ -382,12 +382,12 @@ describe('a list of customers', () => {
     ).join(' ')
     const rows = plan('customers', [
       ['Kunde', 'Straße', 'PLZ'],
-      ...Array.from({ length: 600 }, (_, index) => [
+      ...Array.from({ length: 5_000 }, (_, index) => [
         `Mieter${String(index)} ${shared}`,
         'Kai 1',
         '20457',
       ]),
-      [`Mieter599 ${shared} Neu`, 'Kai 1', '20457'],
+      [`Mieter4999 ${shared} Neu`, 'Kai 1', '20457'],
     ])
 
     // Those it could not compare with all say so, and none is called new.
@@ -398,7 +398,7 @@ describe('a list of customers', () => {
       reason: expect.stringContaining('Nicht alle ließen sich vergleichen'),
     })
     // By the rarest of its words, so that the one it is like is among them.
-    expect(rows.at(-1)?.reason).toBe('Steht wohl schon in Zeile 601.')
+    expect(rows.at(-1)?.reason).toBe('Steht wohl schon in Zeile 5001.')
   }, 10_000)
 
   it('finds the same form of address at the same place, as the form for a customer does', () => {
