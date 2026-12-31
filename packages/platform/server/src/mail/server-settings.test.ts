@@ -93,6 +93,15 @@ describe('a mail server', () => {
     expect(refusal({ fromAddress: "post@o'nord.example.de" })).toContain('keine E-Mail-Adresse')
   })
 
+  it.each([
+    "pat.o'\u0001connor@example.org",
+    'pat\u007f@example.org',
+    'pat@ex\u0001ample.org',
+    'pat@example.o\u0001rg',
+  ])('takes no address with a control character: %j', (fromAddress) => {
+    expect(refusal({ fromAddress })).toContain('keine E-Mail-Adresse')
+  })
+
   /**
    * The text CodeQL built to show the old check could be held up: a domain of
    * endless dots with nothing valid at its end. Checked in far less than the

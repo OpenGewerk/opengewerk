@@ -26,14 +26,15 @@ export interface MailConfiguration {
  * and a domain of labels joined by dots. Deliberately loose; the server is the
  * judge of the rest, and a check that is stricter than the servers refuses
  * real addresses. An apostrophe before the at sign is one of those
- * (o'connor@example.org); in a domain there is none.
+ * (o'connor@example.org); in a domain there is none. A control character is not:
+ * sent as a blank, it would make the address of somebody else.
  *
  * The labels of the domain carry no dot themselves, and that is what keeps the
  * check linear. With a dot allowed inside them, as before, every dot of a text
  * like "a@b.c.c.c.c..." was a place to split at, and a long enough text of that
  * kind held the process for seconds. Every address reaches here from a form.
  */
-const address = /^[^\s@<>",;]+@[^\s@<>"',;.]+(?:\.[^\s@<>"',;.]+)+$/
+const address = /^[^\s\p{Cc}@<>",;]+@[^\s\p{Cc}@<>"',;.]+(?:\.[^\s\p{Cc}@<>"',;.]+)+$/u
 
 /** The longest address a mail server takes, RFC 5321 section 4.5.3.1.3. */
 const longestAddress = 254
