@@ -115,7 +115,7 @@ function Export({ kinds }: { readonly kinds: readonly ImportKind[] }) {
 }
 
 const unsure =
-  'Vom Server kam keine Antwort. Vielleicht ist alles schon übernommen: Eine neue Vorschau zeigt, was schon da ist.'
+  'Der Server hat nicht bestätigt, dass etwas gespeichert ist. Vielleicht ist alles schon übernommen: Eine neue Vorschau zeigt, was schon da ist.'
 
 function Import({ kinds }: { readonly kinds: readonly ImportKind[] }) {
   const client = useSync()

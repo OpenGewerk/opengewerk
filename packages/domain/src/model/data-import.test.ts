@@ -283,6 +283,64 @@ describe('a list of customers', () => {
     expect(last([...branches(300), long], 'Berg Bau')).toBe('Steht wohl schon in Zeile 302.')
   })
 
+  // A fraction of a second; by the whole of each text it was more than ten.
+  it('looks at no more of a text from elsewhere than the import takes', () => {
+    // As long as each other and alike to the last letters: the dearest to tell apart.
+    const long = (first: string, index: number) =>
+      `${first} ${'abcde'.replace(/./g, (letter) => `${letter.repeat(19_000)}${String(index).padStart(4, '0')} `)}`
+    const endless = (index: number) => `${'x'.repeat(95_000)}${String(index).padStart(4, '0')}`
+    const numbers = Array.from({ length: 1_000 }, (_, index) => index)
+    const customers = [
+      { id: 'c-0', name: 'Thal' },
+      ...numbers.slice(0, 300).map((index) => ({
+        id: `c-${String(index + 1)}`,
+        name: long('Berg', index),
+        street: 'Kai',
+        houseNumber: '1',
+        postalCode: '20457',
+      })),
+    ]
+    const sites = [
+      { id: 's-0', customerId: 'c-0', designation: 'Haus' },
+      ...numbers.map((index) => ({
+        id: `s-${String(index + 1)}`,
+        customerId: 'c-0',
+        designation: endless(index),
+      })),
+    ]
+
+    expect(
+      plan(
+        'customers',
+        [
+          ['Kunde', 'Straße', 'PLZ'],
+          ['Berg', 'Kai 1', '20457'],
+          ['Jensen', 'Kai 1', '20457'],
+        ],
+        { customers },
+      ).map((row) => row.reason),
+    ).toEqual([expect.stringContaining('Gibt es wohl schon: Berg aaa'), null])
+    expect(
+      plan(
+        'installations',
+        [
+          ['Kunde', 'Objekt', 'Art', 'Bezeichnung'],
+          ['Thal', 'Haus', 'Wallbox', 'Box'],
+        ],
+        {
+          customers,
+          sites,
+          installations: numbers.map((index) => ({
+            siteId: 's-0',
+            kind: 'wallbox',
+            designation: endless(index),
+            serialNumber: null,
+          })),
+        },
+      ),
+    ).toMatchObject([{ state: 'new', parentId: 's-0' }])
+  }, 3_000)
+
   // About a second at most, for as many rows as a file may have.
   it('remembers the parts of ten thousand names in time', () => {
     const rows = plan('customers', [

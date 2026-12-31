@@ -582,13 +582,24 @@ interface CustomerKeys {
   readonly words: ReadonlySet<string>
 }
 
+/** As much of a text as the import takes of one. */
+const startOf = (text: string | null | undefined): string => (text ?? '').slice(0, longest)
+
+/**
+ * By the start of each text: one entered elsewhere may have a hundred
+ * thousand characters, and to look a few hundred of those up stops the server.
+ */
 function customerKeys(traits: CustomerTraits): CustomerKeys {
-  const name = nameKey(traits.name)
+  const name = nameKey(startOf(traits.name))
 
   return {
-    email: emailKey(traits.email),
-    phone: phoneKey(traits.phone),
-    place: placeKey(traits),
+    email: emailKey(startOf(traits.email)),
+    phone: phoneKey(startOf(traits.phone)),
+    place: placeKey({
+      street: startOf(traits.street),
+      houseNumber: startOf(traits.houseNumber),
+      postalCode: startOf(traits.postalCode),
+    }),
     name,
     words: new Set(name.split(' ')),
   }
@@ -623,14 +634,16 @@ export function likelySameCustomer(one: CustomerTraits, other: CustomerTraits): 
 /** How many at one address a row is compared with by parts of their names, whatever words it has. */
 const mostNeighbours = 300
 
-/** The longest name whose parts are all remembered: 63 of them, and nobody's name has more words. */
+/** The most words of a name whose parts are all remembered: 63 of them. */
 const mostWords = 6
 
-/** Every choice among the words of a name, in their order, with the whole of it; none for a longer one. */
-function partsOf(words: ReadonlySet<string>): readonly string[] {
-  return words.size > mostWords
+const isLong = ({ words }: CustomerKeys): boolean => words.size > mostWords
+
+/** Every choice among the words of a name, in their order, with the whole of it; none for a long one. */
+function partsOf(keys: CustomerKeys): readonly string[] {
+  return isLong(keys)
     ? []
-    : [...words].reduce<string[]>(
+    : [...keys.words].reduce<string[]>(
         (parts, word) => [...parts, word, ...parts.map((part) => `${part} ${word}`)],
         [],
       )
@@ -650,7 +663,7 @@ const tooManyAlike =
  * every row of a list: a house with a thousand tenants is not compared
  * tenant by tenant. A name that is alike is a part of the other, and the
  * parts are remembered, so that it is found among any number. Only where one
- * of the two has more than six words are they compared, those that share a
+ * of the two is a long name are they compared, those that share a
  * word, and where that is too many it is said.
  */
 function knownCustomers() {
@@ -665,9 +678,7 @@ function knownCustomers() {
   }
   /** The lists a name is looked for in: a short one only among the long ones, the parts know the rest. */
   const listsOf = (keys: CustomerKeys): readonly string[] =>
-    [...keys.words].map(
-      (word) => `${keys.words.size > mostWords ? 'all' : 'long'} ${keys.place} ${word}`,
-    )
+    [...keys.words].map((word) => `${isLong(keys) ? 'all' : 'long'} ${keys.place} ${word}`)
   /**
    * What is said about one at the same address with a word in common, by the
    * rarest word first. No more of them than one list has: a name of sixty
@@ -716,7 +727,7 @@ function knownCustomers() {
       if (keys.place !== '' && keys.name !== '') {
         remember(`w ${keys.place} ${[...keys.words].join(' ')}`, words)
 
-        for (const part of partsOf(keys.words)) {
+        for (const part of partsOf(keys)) {
           remember(`o ${keys.place} ${part}`, words)
         }
       }
@@ -724,7 +735,7 @@ function knownCustomers() {
       const neighbour = { keys, said: words }
 
       for (const word of keys.place === '' ? [] : keys.words) {
-        for (const among of keys.words.size > mostWords ? ['all', 'long'] : ['all']) {
+        for (const among of isLong(keys) ? ['all', 'long'] : ['all']) {
           const list = `${among} ${keys.place} ${word}`
 
           if ((neighbours.get(list)?.length ?? 0) < mostNeighbours) {
@@ -747,7 +758,7 @@ function knownCustomers() {
             said.get(`a  ${keys.name}`) ??
             // One whose name holds all of this one, or is a part of it.
             said.get(`o ${keys.place} ${[...keys.words].join(' ')}`) ??
-            partsOf(keys.words)
+            partsOf(keys)
               .map((part) => said.get(`w ${keys.place} ${part}`))
               .find((words) => words !== undefined) ??
             amongNeighbours(keys))) ??
@@ -827,6 +838,14 @@ function add<Value>(lists: Map<string, Value[]>, key: string, value: Value): voi
   }
 }
 
+/**
+ * Longer than what any row is looked up by, which is two texts of the import
+ * and an id. A record with a longer one, entered elsewhere, is one no row can
+ * mean, and hundreds of a hundred thousand characters each would be dear to
+ * tell apart.
+ */
+const longestKey = 1_000
+
 /** What an address says in one cell: "Hafenstraße 12, 20457 Hamburg", or null where it says nothing. */
 export function addressInOne(address: ImportAddress): string | null {
   const parts = [
@@ -857,8 +876,16 @@ function byName<Row extends ImportAddress>(rows: readonly Row[], nameOf: (row: R
   const placeKey = (name: string, address: string) => `${name}\n${addressKey(address)}`
 
   for (const row of rows) {
-    add(named, nameOf(row), row)
-    add(placed, placeKey(nameOf(row), addressInOne(row) ?? ''), row)
+    const name = nameOf(row)
+    const address = addressInOne(row) ?? ''
+
+    if (name.length <= longestKey) {
+      add(named, name, row)
+
+      if (address.length <= tableLimits.cellLength) {
+        add(placed, placeKey(name, address), row)
+      }
+    }
   }
 
   return (name: string, address: string | null) => ({
@@ -1032,28 +1059,35 @@ function doublesOf(
     }
   }
   const gone = 'Gibt es schon.'
+  const keep = (values: ImportValues, parentId: string | null, words: string) => {
+    const key = keyOf(values, parentId)
+
+    if (key.length <= longestKey) {
+      keys.set(key, words)
+    }
+  }
 
   for (const each of there.contacts) {
     if (kind === 'contacts') {
-      keys.set(keyOf({ ...each }, each.parentId), gone)
+      keep({ ...each }, each.parentId, gone)
     }
   }
 
   for (const each of there.sites) {
     if (kind === 'sites') {
-      keys.set(keyOf({ ...each }, each.customerId), gone)
+      keep({ ...each }, each.customerId, gone)
     }
   }
 
   for (const each of there.installations) {
     if (kind === 'installations') {
-      keys.set(keyOf({ ...each }, each.siteId), gone)
+      keep({ ...each }, each.siteId, gone)
     }
   }
 
   for (const each of there.articles) {
     if (kind === 'articles') {
-      keys.set(keyOf({ ...each }, null), `Die Nummer gibt es schon: ${each.designation}.`)
+      keep({ ...each }, null, `Die Nummer gibt es schon: ${each.designation}.`)
     }
   }
 
