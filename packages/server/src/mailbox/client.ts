@@ -5,7 +5,7 @@ import {
   type PortRule,
 } from '@opengewerk/platform-server'
 import { largestFileBytes } from '@opengewerk/domain'
-import { ImapFlow, type ImapFlowOptions } from 'imapflow'
+import { ImapFlow, type ImapFlowOptions, type FetchMessageObject } from 'imapflow'
 
 import type { MailboxSecurity } from './settings.js'
 
@@ -118,8 +118,8 @@ function problemOf(error: unknown, connection: MailboxConnection): Error {
     (error as { readonly code?: string }).code === 'InvalidSearchResponse'
   ) {
     return new MailboxUnreachable(
-      `Der Mailserver ${server} hat unvollständig geantwortet. Der nächste Abruf versucht es ` +
-        'wieder. Bleibt es dabei, hilft der Anbieter des Postfachs weiter.',
+      `Der Mailserver ${server} hat unvollständig geantwortet. Bleibt es ` +
+        'dabei, hilft der Anbieter des Postfachs weiter.',
     )
   }
 
@@ -187,8 +187,8 @@ function problemOf(error: unknown, connection: MailboxConnection): Error {
  * goes to the address that was checked (`destinationOf`). A server that keeps
  * saying something without ever answering is left after `limits`: the next
  * business waits behind it. Only the time counts in which it is asked: over the
- * files of a mail the line may be quiet for minutes, and is kept open meanwhile. `over` is for a test against a server without a
- * certificate.
+ * files of a mail the line may be quiet for minutes, and is kept open
+ * meanwhile. `over` is for a test against a server without a certificate.
  */
 export function imapMailbox(
   reach: MailReach,
@@ -395,24 +395,30 @@ function sessionOf(
     behind = 0,
     strict = false,
   ): Promise<readonly FoundMail[]> => {
-    const first = new Set(
-      (await numbers(wanted, behind, strict))
-        .filter((uid) => uid > behind)
-        .sort((one, other) => one - other)
-        .slice(0, Math.min(mostListed, client.messageLimit || mostListed)),
-    )
+    const first = [...new Set(await numbers(wanted, behind, strict))]
+      .filter((uid) => uid > behind)
+      .sort((one, other) => one - other)
+      .slice(0, mostListed)
 
-    if (first.size === 0) {
+    if (first.length === 0) {
       return []
     }
 
-    const mails = (
-      await client.fetchAll(
-        [...first].join(','),
+    const mails: FetchMessageObject[] = []
+    // No more at a time than the server hands over, and still all of them: one
+    // that is never handed over is passed only where another behind it is.
+    const together = client.messageLimit || mostListed
+
+    for (let from = 0; from < first.length; from += together) {
+      const part = first.slice(from, from + together)
+      const handed = await client.fetchAll(
+        part.join(','),
         { uid: true, size: true, internalDate: true },
         { uid: true },
       )
-    ).filter((mail) => first.has(mail.uid))
+
+      mails.push(...handed.filter((mail) => part.includes(mail.uid)))
+    }
 
     // Gone between the two questions. There may be others behind them, and
     // "none" would pass over those.
@@ -445,8 +451,8 @@ function sessionOf(
           return null
         }
 
-        // There, and not handed over (left out, or `NIL`): not the same as gone.
-        if (!mail.source) {
+        // There, and not handed over (left out, `NIL` or empty): not the same as gone.
+        if (!mail.source || mail.source.length === 0) {
           throw new HalfAnAnswer('The server sent the mail without its text')
         }
 

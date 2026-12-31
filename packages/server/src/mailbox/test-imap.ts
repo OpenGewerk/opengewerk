@@ -27,7 +27,7 @@ export interface FakeImapOptions {
   /** Answers a search without the line that lists. */
   readonly listsNone?: boolean
   /** Names a mail that is asked for and leaves its text out, or says that there is none. */
-  readonly keepsText?: 'left out' | 'NIL'
+  readonly keepsText?: 'left out' | 'NIL' | 'empty'
   /** Names a part as long as the folder to every search, for so many of them. */
   readonly parts?: number
   /** Does not say which number the next mail gets. */
@@ -124,7 +124,9 @@ export async function fakeImapServer(options: FakeImapOptions = {}): Promise<Fak
       ? ''
       : options.keepsText === 'NIL'
         ? ' BODY[] NIL'
-        : ` BODY[] {${String(Buffer.byteLength(source))}}\r\n${source}`
+        : options.keepsText === 'empty'
+          ? ' BODY[] ""'
+          : ` BODY[] {${String(Buffer.byteLength(source))}}\r\n${source}`
 
   const answer = (socket: Socket, line: string): void => {
     const [, tag = '', command = ''] = /^(\S+) (.*)$/s.exec(line) ?? []
@@ -224,10 +226,13 @@ export async function fakeImapServer(options: FakeImapOptions = {}): Promise<Fak
       )
       say(`${tag} OK done`)
     } else if (name.startsWith('UID FETCH')) {
+      // The newest of those asked for, as with a search.
       const wanted = inSet(
         command.split(' ')[2] ?? '',
         mails.map((mail) => mail.uid),
       )
+        .sort((one, other) => one - other)
+        .slice(-(options.looksAt ?? mails.length))
 
       for (const [index, mail] of mails.entries()) {
         if (wanted.includes(mail.uid) && options.forgets !== true) {

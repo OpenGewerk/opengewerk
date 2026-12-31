@@ -244,9 +244,9 @@ describe('a mailbox', () => {
     session.end()
   })
 
-  it('asks on where the server looks at the newest mails only', async () => {
+  it.each([1, 2])('asks on where the server looks at the newest %i only', async (looksAt) => {
     const connection = await listening({
-      looksAt: 2,
+      looksAt,
       mails: [11, 12, 13, 14, 15].map((uid) => ({
         uid,
         arrivedAt: new Date(uid === 11 ? '2026-11-01T10:00:00Z' : '2026-12-01T10:00:00Z'),
@@ -255,12 +255,13 @@ describe('a mailbox', () => {
     })
     const session = await imapMailbox(here, inTheClear)(connection)
 
-    // The first of them and no more than it hands over at a time; the others come next.
-    expect((await session.after(10)).map((mail) => mail.uid)).toEqual([11, 12])
-    expect((await session.after(12)).map((mail) => mail.uid)).toEqual([13, 14])
+    // All of them, and in their order: the pass goes on behind one that is
+    // never handed over only where it knows of another.
+    expect((await session.after(10)).map((mail) => mail.uid)).toEqual([11, 12, 13, 14, 15])
+    expect((await session.after(12)).map((mail) => mail.uid)).toEqual([13, 14, 15])
     // The day holds for each of the questions, not for the first alone.
     expect((await session.since(new Date('2026-11-20T00:00:00Z'))).map((mail) => mail.uid)).toEqual(
-      [12, 13],
+      [12, 13, 14, 15],
     )
     await session.close()
   })
@@ -284,7 +285,7 @@ describe('a mailbox', () => {
     await session.close()
   })
 
-  it.each(['left out', 'NIL'] as const)(
+  it.each(['left out', 'NIL', 'empty'] as const)(
     'takes no mail for gone whose text is %s',
     async (keepsText) => {
       const connection = await listening({
