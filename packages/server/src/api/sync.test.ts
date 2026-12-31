@@ -408,6 +408,7 @@ describe('the tables', () => {
       // The mailbox for invoices and what came with a mail (#339), read at its routes.
       name === 'invoice_mailboxes' ||
       name === 'mailbox_files' ||
+      name === 'mailbox_mails' ||
       // The documentation of the procedures (#346), read at its route.
       name.startsWith('procedure_') ||
       name === 'payroll_exports' ||

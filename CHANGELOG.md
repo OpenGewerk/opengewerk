@@ -56,6 +56,15 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Behoben
 
+- `glob` ist auf 15.0.20 angehoben und `ws` auf 8.23.4 (#1504, #1506). Warum: Für die bisherigen Fassungen sind
+  Schwachstellen gemeldet. Beide laufen nur beim Bauen und in den Tests mit, eine Instanz war nicht betroffen.
+- Drei Randfälle beim Rechnungspostfach (#1502). „Jetzt abholen“ antwortet spätestens nach 45 Sekunden. Dauert der Abruf
+  länger, läuft er weiter, und die Liste füllt sich von selbst. Bisher konnte der Proxy vorher aufgeben, und das Büro
+  sah einen Fehler, obwohl alles ankam. Nummeriert der Mailserver seine E-Mails neu, bringt eine schon übernommene
+  keinen zweiten Hinweis, und was sie gebracht hat und weggelegt ist, bleibt weg. Das gilt, solange die E-Mail beim
+  Umzug unverändert blieb; eine, die sich nie holen ließ, meldet OpenGewerk noch einmal. Unter „Aus dem Postfach“ stehen
+  wartende Dateien vor den Hinweisen, und alle gezeigten Hinweise lassen sich auf einmal weglegen. Eine Rückfrage behält
+  den Fokus, wenn sich der Bildschirm dahinter erneuert. Migration 0218.
 - In den Dokumenten zum Datenschutz bleibt ein eingetragener Text, der mit einem Strich oder einer Nummer beginnt, Text
   und wird keine Liste mehr (#346). Warum: Aus „- Büro“ wurde im PDF sonst ein Listenpunkt, aus „---“ eine Linie.
 - „Codeabdeckung an GitHub melden“ wird nicht mehr rot, wenn der Pull Request schon geschlossen ist (#1479). Warum: Auf

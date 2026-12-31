@@ -1527,6 +1527,13 @@
       "when": 1798633413263,
       "tag": "0217_invoice_mailbox",
       "breakpoints": true
+    },
+    {
+      "idx": 218,
+      "version": "7",
+      "when": 1798693781368,
+      "tag": "0218_mailbox_mails",
+      "breakpoints": true
     }
   ]
 }

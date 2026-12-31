@@ -4,7 +4,7 @@ import { FromBefore, missing, NoteBox } from '@opengewerk/platform-web/office'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { Download, Inbox, Pencil, Trash2, TriangleAlert } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 
 import { sentenceOf } from '../../app/sentence-of.js'
 import { useMay } from '../../app/queries.js'
@@ -16,6 +16,7 @@ import {
   mailboxFilesKey,
   type MailboxPass,
   putMailboxFileAway,
+  putMailboxNoticesAway,
   readMailboxNow,
 } from '../../session/invoice-mailbox.js'
 import { receivedInvoicesKey } from '../../session/received-invoices.js'
@@ -29,7 +30,10 @@ import { receivedInvoicesKey } from '../../session/received-invoices.js'
 const counted = (count: number, one: string, many: string) =>
   count === 1 ? one : `${String(count)} ${many}`
 
-function wordsOf(pass: MailboxPass): string {
+/** How often the list is asked for anew while the mailbox is being read. */
+const whileReadingMs = 5_000
+
+function wordsOf(pass: MailboxPass): string | null {
   switch (pass.state) {
     case 'read': {
       const taken = [
@@ -46,7 +50,10 @@ function wordsOf(pass: MailboxPass): string {
         : `Übernommen: ${taken}. Nicht alles ließ sich übernehmen, der Grund steht in der Liste.`
     }
     case 'busy':
-      return 'Das Postfach wird gerade schon gelesen.'
+      return 'Gerade lief schon ein Abruf.'
+    // The list says so itself, for as long as it is true.
+    case 'running':
+      return null
     case 'failed':
       return pass.problem
     case 'stopped':
@@ -60,11 +67,31 @@ export function MailboxFiles() {
   const mayWrite = useMay('incoming_invoice.write')
   const queries = useQueryClient()
   const look = useButtonLook('secondary', 'small')
-  const asked = useQuery({ queryKey: mailboxFilesKey, queryFn: mailboxFiles })
+  const asked = useQuery({
+    queryKey: mailboxFilesKey,
+    queryFn: mailboxFiles,
+    // Not for the tax adviser, who only looks: each time would be a line in the access log.
+    refetchInterval: ({ state }) =>
+      mayWrite && state.data?.mailbox?.reading === true ? whileReadingMs : false,
+  })
+  const reading = asked.data?.mailbox?.reading === true
   const [busy, setBusy] = useState(false)
   const [told, setTold] = useState<string | null>(null)
   const [problem, setProblem] = useState<string | null>(null)
   const [away, setAway] = useState<MailboxFile | null>(null)
+  // Those that stood there when somebody asked: the list may grow behind the question.
+  const [noticesAway, setNoticesAway] = useState<readonly string[] | null>(null)
+
+  // The list below is of the same mails: it is asked for anew with each answer, and once at the end.
+  useEffect(
+    () =>
+      reading
+        ? () => {
+            void queries.invalidateQueries({ queryKey: receivedInvoicesKey })
+          }
+        : undefined,
+    [reading, asked.dataUpdatedAt, queries],
+  )
 
   if (asked.data === undefined ? asked.isError : missing(asked)) {
     return (
@@ -93,6 +120,7 @@ export function MailboxFiles() {
   }
 
   const { mailbox, files, more } = asked.data
+  const notices = files.filter((file) => file.problem !== null)
 
   async function step(run: () => Promise<string | null>): Promise<void> {
     setBusy(true)
@@ -106,10 +134,11 @@ export function MailboxFiles() {
     } finally {
       setBusy(false)
       setAway(null)
-      await Promise.all([
-        queries.invalidateQueries({ queryKey: mailboxFilesKey }),
-        queries.invalidateQueries({ queryKey: receivedInvoicesKey }),
-      ])
+      setNoticesAway(null)
+      // One after the other: where this says that nothing is being read any more,
+      // the list below has to be from after that.
+      await queries.invalidateQueries({ queryKey: mailboxFilesKey })
+      await queries.invalidateQueries({ queryKey: receivedInvoicesKey })
     }
   }
 
@@ -196,28 +225,50 @@ export function MailboxFiles() {
         title="Aus dem Postfach"
         caption="Dateien aus dem Rechnungspostfach"
         action={
-          mayWrite && mailbox !== null ? (
-            <Button
-              size="small"
-              icon={Inbox}
-              disabled={busy}
-              onClick={() => {
-                void step(async () => wordsOf(await readMailboxNow()))
-              }}
-            >
-              Jetzt abholen
-            </Button>
+          mayWrite && (mailbox !== null || notices.length > 1) ? (
+            <span className="flex flex-wrap justify-end gap-2">
+              {notices.length > 1 ? (
+                <Button
+                  size="small"
+                  icon={Trash2}
+                  disabled={busy}
+                  onClick={() => {
+                    setNoticesAway(notices.map((file) => file.id))
+                  }}
+                >
+                  Hinweise weglegen
+                </Button>
+              ) : null}
+              {mailbox === null ? null : (
+                <Button
+                  size="small"
+                  icon={Inbox}
+                  disabled={busy || reading}
+                  onClick={() => {
+                    void step(async () => wordsOf(await readMailboxNow()))
+                  }}
+                >
+                  Jetzt abholen
+                </Button>
+              )}
+            </span>
           ) : null
         }
         note={
           <span role="status" className="block">
-            {told ??
-              (files.length === 0
-                ? 'Keine Datei wartet. E-Rechnungen aus dem Postfach stehen unten in der Liste.'
-                : files.every((file) => file.problem === null)
-                  ? 'Diese Dateien kamen per E-Mail und sind keine E-Rechnung. Erfassen oder weglegen.'
-                  : 'Das kam per E-Mail und braucht noch jemanden. Wo etwas nicht übernommen wurde, steht der Grund dabei.')}
-            {more ? ` Gezeigt sind die neuesten ${String(files.length)}, weitere warten.` : ''}
+            {reading
+              ? mayWrite
+                ? 'Das Postfach wird gerade gelesen. Was ankommt, erscheint hier von selbst.'
+                : 'Das Postfach wird gerade gelesen. Was ankommt, steht nach dem Neuladen hier.'
+              : (told ??
+                (files.length === 0
+                  ? 'Keine Datei wartet. E-Rechnungen aus dem Postfach stehen unten in der Liste.'
+                  : notices.length === 0
+                    ? 'Diese Dateien kamen per E-Mail und sind keine E-Rechnung. Erfassen oder weglegen.'
+                    : 'Das kam per E-Mail und braucht noch jemanden. Wo etwas nicht übernommen wurde, steht der Grund dabei.'))}
+            {more
+              ? ` Die Liste zeigt ${String(files.length)} Einträge, zuerst die wartenden Dateien. Dahinter kommen noch mehr.`
+              : ''}
           </span>
         }
         cards={files.map((file) => ({
@@ -293,6 +344,26 @@ export function MailboxFiles() {
         {away?.problem === null
           ? `„${away.fileName}“ wird in OpenGewerk gelöscht. Das ist richtig, wenn es keine Rechnung ist. Die E-Mail bleibt im Postfach.`
           : 'Der Hinweis verschwindet. Die E-Mail bleibt im Postfach.'}
+      </Confirm>
+      <Confirm
+        open={noticesAway !== null}
+        title="Hinweise weglegen?"
+        confirm="Weglegen"
+        busy={busy}
+        onCancel={() => {
+          setNoticesAway(null)
+        }}
+        onConfirm={() => {
+          if (noticesAway !== null) {
+            void step(async () => {
+              await putMailboxNoticesAway(noticesAway)
+
+              return null
+            })
+          }
+        }}
+      >
+        {`${String(noticesAway?.length ?? 0)} Hinweise verschwinden. Wartende Dateien bleiben stehen, die E-Mails bleiben im Postfach.`}
       </Confirm>
     </>
   )

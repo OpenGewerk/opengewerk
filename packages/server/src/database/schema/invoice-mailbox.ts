@@ -39,6 +39,11 @@ export const invoiceMailboxes = pgTable(
     uidValidity: text('uid_validity'),
     /** The last mail that was looked at. */
     lastUid: bigint('last_uid', { mode: 'number' }).notNull().default(0),
+    /**
+     * The last mail that was there already when the server numbered its mails
+     * anew (#1502): up to it, one that was dealt with before is passed over.
+     */
+    againTo: bigint('again_to', { mode: 'number' }).notNull().default(0),
     /** What went wrong the last time, or null. */
     problem: text('problem'),
     /**
@@ -96,5 +101,26 @@ export const mailboxFiles = pgTable(
       'mailbox_files_kept_or_told',
       sql`(${table.fileSha256} is null) <> (${table.problem} is null)`,
     ),
+  ],
+)
+
+/**
+ * The mails something was taken from or told of (#1502), by a checksum and
+ * nothing that says whose they were. Read again after the server numbered its
+ * mails anew, none of them is told twice, and what was put away stays away.
+ * Once no mail of that age is read again, they go with the next one something
+ * is taken from.
+ */
+export const mailboxMails = pgTable(
+  'mailbox_mails',
+  {
+    id: primaryId<'mailbox-mail'>(),
+    ...tenantColumn,
+    mailChecksum: text('mail_checksum').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    tenantIsolation(table.tenantId),
+    unique('mailbox_mails_once').on(table.tenantId, table.mailChecksum),
   ],
 )
