@@ -356,9 +356,9 @@ jobs:
               return INLINE.sub(lambda tag: "_" * len(tag.group(0)), plain)
 
 
-          def familiar_in(text, plain, begin=0, stop=None):
+          def familiar_in(text, plain, begin, stop):
               """Where a text says "du". A folder called "dir" that is worked out in it is none."""
-              for match in FAMILIAR.finditer(text, begin, len(text) if stop is None else stop):
+              for match in FAMILIAR.finditer(text, begin, stop):
                   at = match.start()
                   folder = plain[at] == "_" and match.group(0) == "dir" and text[at - 1] in "{(."
                   if not folder:
@@ -386,6 +386,80 @@ jobs:
               return "".join(text), lines
 
 
+          def problems_of(path, content, for_customers, sentences):
+              """What is wrong in one file: all of it for customers, or the texts with these sentences."""
+              text, lines = sentences_of(content)
+              plain = without_expressions(text) if for_customers or sentences else text
+              problems = []
+              allowed = []
+
+              def refuse_familiar(begin, stop):
+                  for match in familiar_in(text, plain, begin, stop):
+                      problems.append(
+                          f"{path}:{lines[match.start()]}: „{match.group(0)}“ in einem Text für Kunden"
+                      )
+
+              if for_customers:
+                  refuse_familiar(0, len(text))
+                  return problems
+
+              for sentence in sentences:
+                  found = [match.span() for match in re.finditer(re.escape(sentence), text)]
+                  if not found:
+                      problems.append(f"{path}: „{sentence}“ steht dort nicht mehr")
+                  for start, end in found:
+                      # The rest of the text it stands in is for the customer as well.
+                      begin = max((mark.end() for mark in ENDS.finditer(plain, 0, start)), default=0)
+                      last = ENDS.search(plain, end)
+                      stop = last.start() if last else len(plain)
+                      allowed.append((begin, stop))
+                      refuse_familiar(begin, stop)
+
+              for match in FORMAL.finditer(text):
+                  if not INSIDE_A_SENTENCE.search(text, 0, match.start()):
+                      continue
+                  if any(start <= match.start() < end for start, end in allowed):
+                      continue
+                  around = text[max(0, match.start() - 40):match.end() + 40].replace("\n", " ")
+                  problems.append(f"{path}:{lines[match.start()]}: „{match.group(0)}“ in: {around}")
+
+              return problems
+
+
+          # The check tries itself first: texts it has to refuse, and texts it has to
+          # let through. In each of them ANCHOR is the sentence for a customer.
+          ANCHOR = "finden Sie im Anhang"
+          REFUSED = (
+              "`Hier finden Sie im Anhang ${day(facts.on)} deinen Beleg.`",
+              "`Hier finden Sie im Anhang z. B. deinen Beleg.`",
+              "`Hier finden Sie im Anhang (dir bekannt) den Beleg.`",
+              "`Hier finden Sie im Anhang ${none ? `ohne ${count}` : ''} deinen Beleg.`",
+              "`Hier finden Sie im Anhang ${day({ on: facts.on })} deinen Beleg.`",
+              "`Hier finden Sie im Anhang ${late ? '}' : '{'} deinen Beleg.`",
+              "`Von dir, ${'}'} Frau O'Connor, finden Sie im Anhang den Beleg.`",
+              "'Hier finden Sie im Anhang ' +\n  'deinen Beleg.'",
+              "<p>\n  Hier finden Sie im Anhang\n  <strong>deinen</strong> Beleg.\n</p>",
+              "<p>Hier finden Sie im Anhang alles.<br />Für dich.</p>",
+              "`Hier finden Sie im Anhang ${'{'} den Beleg.`, 'Hier können Sie speichern.'",
+              "<p>Hier finden Sie im Anhang alles.</p><p>Hier können Sie speichern.</p>",
+              "'Hier können Sie speichern.'",
+          )
+          LET_THROUGH = (
+              "`Hier finden Sie im Anhang ${join(dir, path.dir)} den Beleg, den Sie brauchen.`",
+              "`Hier finden Sie im Anhang, Frau O'Connor, was Sie brauchen.`",
+              "<p>Hier finden Sie im Anhang, was <em>Sie</em> brauchen.</p><p>Das gehört dir.</p>",
+              "'Hier finden Sie im Anhang alles.', 'Hier kannst du speichern.'",
+          )
+          for example in REFUSED + LET_THROUGH:
+              # One that lacks the sentence is refused for that alone, so it goes without.
+              sentences = (ANCHOR,) if ANCHOR in example else ()
+              if bool(problems_of("", example, False, sentences)) != (example in REFUSED):
+                  sys.exit(f"Die Prüfung der Anrede erkennt ihr eigenes Beispiel nicht: {example}")
+          if not problems_of("", "'Alles gut.'", False, (ANCHOR,)):
+              sys.exit("Die Prüfung der Anrede meldet einen Satz nicht, den es nicht mehr gibt.")
+          if not problems_of("", "'Was du brauchst.'", True, ()):
+              sys.exit("Die Prüfung der Anrede übersieht ein „du“ in einer Datei für Kunden.")
+
           raw = subprocess.run(
               ["git", "ls-files", "-z", "packages"], capture_output=True, check=True
           ).stdout
@@ -399,40 +473,10 @@ jobs:
               if not path.endswith(EXTENSIONS) or ".test." in path or path.endswith("snapshot.json"):
                   continue
               with open(path, encoding="utf-8") as handle:
-                  text, lines = sentences_of(handle.read())
-
-              if path in FOR_CUSTOMERS:
-                  for match in familiar_in(text, without_expressions(text)):
-                      problems.append(
-                          f"{path}:{lines[match.start()]}: „{match.group(0)}“ in einem Text für Kunden"
-                      )
-                  continue
-
-              allowed = []
-              plain = without_expressions(text) if path in SENTENCES_FOR_CUSTOMERS else text
-              for sentence in SENTENCES_FOR_CUSTOMERS.get(path, ()):
-                  found = [match.span() for match in re.finditer(re.escape(sentence), text)]
-                  if not found:
-                      problems.append(f"{path}: „{sentence}“ steht dort nicht mehr")
-                  for start, end in found:
-                      # The rest of the text it stands in is for the customer as well.
-                      begin = max((mark.end() for mark in ENDS.finditer(plain, 0, start)), default=0)
-                      last = ENDS.search(plain, end)
-                      stop = last.start() if last else len(plain)
-                      allowed.append((begin, stop))
-                      for match in familiar_in(text, plain, begin, stop):
-                          problems.append(
-                              f"{path}:{lines[match.start()]}: „{match.group(0)}“ "
-                              "in einem Text für Kunden"
-                          )
-
-              for match in FORMAL.finditer(text):
-                  if not INSIDE_A_SENTENCE.search(text, 0, match.start()):
-                      continue
-                  if any(start <= match.start() < end for start, end in allowed):
-                      continue
-                  around = text[max(0, match.start() - 40):match.end() + 40].replace("\n", " ")
-                  problems.append(f"{path}:{lines[match.start()]}: „{match.group(0)}“ in: {around}")
+                  content = handle.read()
+              problems += problems_of(
+                  path, content, path in FOR_CUSTOMERS, SENTENCES_FOR_CUSTOMERS.get(path, ())
+              )
 
           if problems:
               print("Die Anrede stimmt nicht. Die Leute im Betrieb werden geduzt, Kunden")
