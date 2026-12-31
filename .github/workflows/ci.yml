@@ -309,10 +309,7 @@ jobs:
 
           EXTENSIONS = (".ts", ".tsx", ".js", ".mjs", ".json", ".md", ".html")
           FORMAL = re.compile(r"\b(?:Sie|Ihnen|Ihr|Ihre|Ihrem|Ihren|Ihrer|Ihres)\b")
-          # "dir" is a folder in English, too: worked out in a text, it is none of these.
-          FAMILIAR = re.compile(
-              r"\b(?:du|(?<![{(.])dir|dich|dein|deine|deinem|deinen|deiner|deines)\b", re.I
-          )
+          FAMILIAR = re.compile(r"\b(?:du|dir|dich|dein|deine|deinem|deinen|deiner|deines)\b", re.I)
           # Two strings put together, one ending and the next beginning.
           JOINED = re.compile(r"['\"`]\s*\+\s*['\"`]")
           # What may stand between two words of a sentence in a source: a string
@@ -345,6 +342,15 @@ jobs:
                   plain.append(text[position:start] + "_" * (end - start))
                   position = end
               return "".join(plain) + text[position:]
+
+
+          def familiar_in(text, plain, begin=0, stop=None):
+              """Where a text says "du". A folder called "dir" that is worked out in it is none."""
+              for match in FAMILIAR.finditer(text, begin, len(text) if stop is None else stop):
+                  at = match.start()
+                  folder = plain[at] == "_" and match.group(0) == "dir" and text[at - 1] in "{(."
+                  if not folder:
+                      yield match
 
 
           def sentences_of(content):
@@ -384,7 +390,7 @@ jobs:
                   text, lines = sentences_of(handle.read())
 
               if path in FOR_CUSTOMERS:
-                  for match in FAMILIAR.finditer(text):
+                  for match in familiar_in(text, without_expressions(text)):
                       problems.append(
                           f"{path}:{lines[match.start()]}: „{match.group(0)}“ in einem Text für Kunden"
                       )
@@ -402,7 +408,7 @@ jobs:
                       last = ENDS.search(plain, end)
                       stop = last.start() if last else len(plain)
                       allowed.append((begin, stop))
-                      for match in FAMILIAR.finditer(text, begin, stop):
+                      for match in familiar_in(text, plain, begin, stop):
                           problems.append(
                               f"{path}:{lines[match.start()]}: „{match.group(0)}“ "
                               "in einem Text für Kunden"
