@@ -108,12 +108,13 @@ export class TaxFirmDoor {
     route: ContractRoute<Result>,
   ): Promise<unknown> {
     const token = /^Bearer (\S{1,200})$/i.exec(request.header('authorization') ?? '')?.[1]
-    const firm = token === undefined ? null : await askingFirm(this.database, token, new Date())
+    const known = token === undefined ? null : await askingFirm(this.database, token, new Date())
+    const firm = known?.firm ?? null
     let answered: Answer
     let failed: unknown
 
     try {
-      answered = await this.decide(request, route, firm)
+      answered = await this.decide(request, route, known?.counts === true ? firm : null)
     } catch (error) {
       failed = error
       answered = refusal(500, 'internal_error', 'Auf dieser Instanz ist ein Fehler aufgetreten.')
@@ -136,6 +137,7 @@ export class TaxFirmDoor {
       }
     }
 
+    // Every request of a firm that is known, also one refused for its token.
     if (firm !== null) {
       await this.note(request, route, firm, answered)
     }

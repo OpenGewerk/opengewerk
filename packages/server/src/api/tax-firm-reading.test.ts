@@ -74,6 +74,7 @@ let storageRoot: string
 let token: string
 let final: { id: string; number: string }
 let bought: string
+let cancelled: string
 let customer: string
 
 async function call(
@@ -205,6 +206,8 @@ beforeAll(async () => {
     )['id'],
   )
   final = await issued(customer)
+  cancelled = (await issued(customer)).id
+  await call('post', `/documents/${cancelled}/cancellation`, 201)
   await call('post', `/documents/${final.id}/payments`, 201, {
     amountCents: 19_000,
     receivedOn: today,
@@ -318,14 +321,11 @@ describe('the journal for a tax firm', () => {
   })
 
   it('names the pair a reversal cancels, and the other way round', async () => {
-    const cancelled = await issued(customer)
-
-    await call('post', `/documents/${cancelled.id}/cancellation`, 201)
-
     const { items } = await page(`/journal?${all}`)
     const reversed = items.filter((item) => item['reversed_by_entry_id'] !== undefined)
 
     expect(reversed.length).toBeGreaterThan(0)
+    expect(new Set(reversed.map((item) => item['document_id']))).toEqual(new Set([cancelled]))
 
     for (const item of reversed) {
       const by = items.find((each) => each['id'] === item['reversed_by_entry_id'])
@@ -396,15 +396,16 @@ describe('accounts and balances for a tax firm', () => {
     expect(items.every((item) => typeof item['account_name'] === 'string')).toBe(true)
   })
 
-  it('open a year with what an account carried over, and a revenue with nothing', async () => {
+  it('open a year with what an account carried over, and what makes the profit with nothing', async () => {
     await admin.query(
       `begin; set local app.user_id = 'moritz'; set local session_replication_role = replica;
        with entry as (
          insert into journal_entries (tenant_id, year, number, kind, booked_on, document_date, text, chart, created_by)
-           values ('${north}', 2024, 1, 'manual', '2024-05-02', '2024-05-02', 'Bar verkauft', 'skr03', 'moritz') returning id)
+           values ('${north}', 2024, 1, 'manual', '2024-01-01', '2024-01-01', 'Bar verkauft', 'skr03', 'moritz') returning id)
        insert into journal_lines (tenant_id, entry_id, position, account, side, amount_cents)
-         select '${north}', id, position, account, side, 50000
-           from entry, (values (1, '1000', 'debit'), (2, '8400', 'credit')) as lines (position, account, side);
+         select '${north}', id, position, account, side, cents
+           from entry, (values (1, '1000', 'debit', 90000), (2, '1800', 'debit', 20000), (3, '3400', 'debit', 10000),
+                               (4, '8400', 'credit', 120000)) as lines (position, account, side, cents);
        commit;`,
     )
 
@@ -415,23 +416,55 @@ describe('accounts and balances for a tax firm', () => {
 
     expect(await on('2024-12-31', '1000')).toMatchObject({
       opening_balance_cents: 0,
-      debit_total_cents: 50_000,
-      balance_cents: 50_000,
+      debit_total_cents: 90_000,
+      balance_cents: 90_000,
     })
     expect(await on('2025-01-31', '1000')).toMatchObject({
-      opening_balance_cents: 50_000,
+      opening_balance_cents: 90_000,
       debit_total_cents: 0,
-      balance_cents: 50_000,
+      balance_cents: 90_000,
     })
-    expect(await on('2025-01-31', '8400')).toMatchObject({
-      opening_balance_cents: 0,
-      balance_cents: 0,
-    })
+
+    // A withdrawal, goods and a revenue.
+    for (const account of ['1800', '3400', '8400']) {
+      expect(await on('2025-01-31', account)).toMatchObject({
+        opening_balance_cents: 0,
+        debit_total_cents: 0,
+        credit_total_cents: 0,
+        balance_cents: 0,
+      })
+    }
+
     await admin.query(
       `begin; set local session_replication_role = replica;
        delete from journal_lines where entry_id in (select id from journal_entries where year = 2024);
        delete from journal_entries where year = 2024; commit;`,
     )
+  })
+
+  it.each([
+    ['/accounts', '?', 15],
+    ['/balances', `?as_of=${today}&`, 2],
+    ['/open-items', `?as_of=${today}&`, 1],
+  ])('come page by page, without one twice or left out (%s)', async (list, query, limit) => {
+    const whole = (await page(`${list}${query}limit=500`)).items
+    const seen: Body[] = []
+    let cursor = ''
+
+    for (let left = 20; left > 0; left -= 1) {
+      const part = await page(`${list}${query}limit=${String(limit)}${cursor}`)
+
+      seen.push(...part.items)
+
+      if (part.next_cursor === null) {
+        break
+      }
+
+      cursor = `&cursor=${encodeURIComponent(part.next_cursor)}`
+    }
+
+    expect(whole.length).toBeGreaterThan(limit)
+    expect(seen).toEqual(whole)
   })
 
   it('name every account once, with what it is', async () => {
@@ -446,6 +479,9 @@ describe('accounts and balances for a tax firm', () => {
     })
     expect(items.find((item) => item['number'] === '1400')).toMatchObject({
       account_type: 'receivable',
+    })
+    expect(items.find((item) => item['number'] === '1600')).toMatchObject({
+      account_type: 'payable',
     })
     expect(items.find((item) => item['number'] === '1776')).toMatchObject({ account_type: 'tax' })
   })
@@ -712,6 +748,9 @@ describe('the months for a tax firm', () => {
         permanent_extension: false,
       },
     })
+    // From the month of the first booking on, and none before it.
+    expect(items.map((item) => item['identifier'])).toEqual([today.slice(0, 7)])
+    expect((await page('/periods')).items).toEqual(items)
     expect((await page('/periods?year=2020')).items).toEqual([])
 
     // By the quarter, on a day in its first one: the three to come are not there yet.
@@ -813,10 +852,18 @@ describe('what a business buys, for a tax firm', () => {
       await openOn('2026-06-19', id),
       await openOn('2026-06-20', id),
     ]).toEqual([undefined, 11_900, 11_900, undefined])
+    // It was in the books, and so was its cancellation.
+    expect((await ask(`/documents/${id}`, firm).expect(200)).body).toMatchObject({
+      document_number: 'W-1',
+      journal_entry_ids: { length: 4 },
+    })
   })
 
   it('was paid until the day the payment was cancelled', async () => {
-    const id = await bill('W-2', { discounts: [{ until: '2026-06-30', hundredths: 200 }] })
+    const id = await bill('W-2', {
+      dueOn: '2026-07-03',
+      discounts: [{ until: '2026-06-30', hundredths: 200 }],
+    })
     const { id: payment } = await call(
       'post',
       `/incoming-invoices/${id}/payments`,
@@ -841,6 +888,9 @@ describe('what a business buys, for a tax firm', () => {
       await openOn('2026-06-19', id),
       await openOn('2026-06-20', id),
     ]).toEqual([11_900, undefined, undefined, 11_900])
+    expect(
+      (await page('/open-items?as_of=2026-06-20', firm)).items.find((item) => item['id'] === id),
+    ).toMatchObject({ document_date: '2026-05-04', due_date: '2026-07-03' })
   })
 
   it('names the invoice at every booking of it, those of the taxes it owes itself as well', async () => {
@@ -876,10 +926,23 @@ describe('what a business buys, for a tax firm', () => {
     )
   })
 
-  it('is open the other way round where the supplier owes it', async () => {
+  it('is open the other way round where the supplier owes it, until it was paid back', async () => {
     const id = await bill('W-7', { creditNote: true })
 
-    expect(await openOn('2026-06-10', id)).toBe(-11_900)
+    await call(
+      'post',
+      `/incoming-invoices/${id}/payments`,
+      201,
+      { version: 2, paidOn: '2026-06-10', amountCents: 11_900, discountCents: 0 },
+      boss,
+    )
+    expect([await openOn('2026-06-09', id), await openOn('2026-06-10', id)]).toEqual([
+      -11_900,
+      undefined,
+    ])
+    expect((await ask(`/documents/${id}`, firm).expect(200)).body).toMatchObject({
+      document_type: 'credit_note',
+    })
   })
 
   it('may be booked on an account of its own, with the name it gave it', async () => {
@@ -950,6 +1013,24 @@ describe('what a business buys, for a tax firm', () => {
       },
     ])
 
+    // Its kind tells what it is; the format of an e-invoice of somebody else is not known here.
+    for (const [mediaType, role] of [
+      ['image/jpeg', 'image'],
+      ['application/xml', 'einvoice_xml'],
+      ['text/plain', 'attachment'],
+      ['application/pdf', 'pdf'],
+    ] as const) {
+      await planted(`update files set media_type = '${mediaType}' where sha256 = '${sha256}'`)
+
+      const { files } = (await ask(`/documents/${id}`, firm).expect(200)).body as {
+        files: Body[]
+      }
+
+      expect(files.map((file) => [file['role'], file['einvoice_format']])).toEqual([
+        [role, undefined],
+      ])
+    }
+
     const answer = await ask(`/documents/${id}/files/${sha256}`, firm).expect(200)
 
     expect(Buffer.compare(answer.body as Buffer, paper)).toBe(0)
@@ -985,7 +1066,24 @@ describe('what a business buys, for a tax firm', () => {
       'select locked_at as since from journal_periods where tenant_id = $1',
       [west],
     )
+    // What is sold at seven per cent is turnover too, and what is bought in the EU is none.
+    const sold = newId<'journal-entry'>()
+
+    await planted(
+      `insert into journal_entries (id, tenant_id, year, number, kind, booked_on, document_date, text, chart, created_by)
+         values ('${sold}', '${west}', 2026, 900, 'manual', '2026-05-20', '2026-05-20', 'Holz', 'skr03', 'moritz')`,
+      `insert into journal_lines (tenant_id, entry_id, position, account, side, amount_cents)
+         values ('${west}', '${sold}', 1, '1000', 'debit', 10700), ('${west}', '${sold}', 2, '8300', 'credit', 10000),
+                ('${west}', '${sold}', 3, '1771', 'credit', 700)`,
+    )
+
     const { items } = await page('/periods?year=2026', firm)
+
+    await planted(
+      `delete from journal_lines where entry_id = '${sold}'`,
+      `delete from journal_entries where id = '${sold}'`,
+    )
+
     const month = (name: string) => items.find((item) => item['identifier'] === name)
 
     expect(month('2026-03')).toMatchObject({
@@ -996,8 +1094,10 @@ describe('what a business buys, for a tax firm', () => {
         is_preview: false,
         submitted_at: '2026-04-12T00:00:00Z',
         permanent_extension: false,
+        net_sales_cents: 0,
       },
     })
+    expect(month('2026-05')).toMatchObject({ vat_return: { net_sales_cents: 10_000 } })
     expect(month('2026-04')).toMatchObject({
       is_locked: false,
       vat_return: { status: 'draft', permanent_extension: true },
@@ -1123,9 +1223,17 @@ describe('a document for a tax firm', () => {
     const { id } = await issued(String(company), boss)
     const firm = await connected(everything, boss)
     const { body } = (await ask(`/documents/${id}`, firm).expect(200)) as { body: Body }
-    const files = body['files'] as { role: string; sha256: string; download_url: string }[]
+    const files = body['files'] as {
+      role: string
+      sha256: string
+      download_url: string
+      einvoice_format?: string
+    }[]
 
-    expect(files.map((file) => file.role)).toEqual(['pdf', 'einvoice_xml'])
+    expect(files.map((file) => [file.role, file.einvoice_format])).toEqual([
+      ['pdf', undefined],
+      ['einvoice_xml', 'xrechnung'],
+    ])
 
     for (const damaged of files) {
       const { sha256 } = damaged
@@ -1169,6 +1277,54 @@ describe('a document for a tax firm', () => {
 
     for (const file of [...files, ...again.files]) {
       await ask(file.download_url.slice(`${origin}/api/kanzlei/v1`.length), firm).expect(200)
+    }
+  })
+
+  it('says what corrects or cancels an invoice', async () => {
+    const invoice = await issued(customer)
+    const { id: correction } = await call('post', `/documents/${invoice.id}/corrections`, 201)
+
+    await call('post', `/documents/${String(correction)}/lines`, 201, {
+      designation: 'Nachlass',
+      quantityMilli: 1000,
+      unit: 'flat_rate',
+      unitPriceCents: -20_000,
+    })
+    await call('post', `/documents/${String(correction)}/issue`, 201)
+
+    const { id: cancellation } = await call(
+      'post',
+      `/documents/${(await issued(customer)).id}/cancellation`,
+      201,
+    )
+
+    for (const [id, cents] of [
+      [correction, -23_800],
+      [cancellation, -119_000],
+    ]) {
+      expect((await ask(`/documents/${String(id)}`).expect(200)).body).toMatchObject({
+        document_type: 'credit_note',
+        total_gross_cents: cents,
+      })
+    }
+  })
+
+  it('does not hide an e-invoice that only could not be made now', async () => {
+    const { id } = await issued(customer)
+    const files = app.get(DocumentFiles)
+    const issuing = files.issued.bind(files)
+    const spy = vi
+      .spyOn(files, 'issued')
+      .mockImplementation((actor, document, purpose, ...rest) =>
+        purpose === 'xrechnung'
+          ? Promise.reject(new HttpException('Gerade nicht.', 503))
+          : issuing(actor, document, purpose, ...rest),
+      )
+
+    try {
+      await ask(`/documents/${id}`).expect(503)
+    } finally {
+      spy.mockRestore()
     }
   })
 
@@ -1275,6 +1431,31 @@ describe('a scope', () => {
         }
       }
     }
+  })
+
+  it('that is missing stands in the log, with the document that was asked for', async () => {
+    const own = await connected(['read:periods'])
+
+    await ask(`/documents/${final.id}`, own).expect(403)
+    await request(app.getHttpServer())
+      .head('/api/kanzlei/v1/periods')
+      .set('authorization', `Bearer ${own}`)
+      .expect(200)
+
+    const { items } = await page('/access-log', own)
+
+    // The contract knows GET alone, and a HEAD reads the same.
+    expect(items).toMatchObject([
+      { method: 'GET', status_code: 200, scope: 'read:periods' },
+      {
+        method: 'GET',
+        status_code: 403,
+        scope: 'read:documents',
+        missing_scope: 'read:documents',
+        resource_id: final.id,
+      },
+    ])
+    expect(items[0]).not.toHaveProperty('missing_scope')
   })
 
   it('nobody can give yet is named, where the contract writes', async () => {

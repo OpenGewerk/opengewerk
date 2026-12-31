@@ -84,10 +84,12 @@ export async function firmsOf(tx: TenantTransaction, now: Date) {
       renewedAt: sql<string | null>`(
         select max(t.created_at) from tax_firm_tokens t
          where t.tax_firm_id = ${sql.identifier('tax_firms')}.${sql.identifier('id')})`,
+      // Whoever knocks with a token that no longer counts was shown nothing.
       lastAccess: sql<string | null>`(
         select max(l.occurred_at) from access_log l
          where l.tenant_id = ${sql.identifier('tax_firms')}.${sql.identifier('tenant_id')}
-           and l.tax_firm_id = ${sql.identifier('tax_firms')}.${sql.identifier('id')})`,
+           and l.tax_firm_id = ${sql.identifier('tax_firms')}.${sql.identifier('id')}
+           and l.status_code <> 401)`,
     })
     .from(taxFirms)
     .orderBy(desc(isNull(taxFirms.endedAt)), desc(taxFirms.createdAt), desc(taxFirms.id))
@@ -367,12 +369,18 @@ export interface AskingFirm {
   readonly scopes: readonly TaxFirmScope[]
 }
 
-/** The firm behind an access token, or null where it counts for nothing. */
+/** The firm behind an access token, and whether the token still counts. */
+export interface FirmOfToken {
+  readonly firm: AskingFirm
+  readonly counts: boolean
+}
+
+/** The firm behind an access token, or null where nobody was given it. */
 export async function askingFirm(
   database: Database,
   token: string,
   now: Date,
-): Promise<AskingFirm | null> {
+): Promise<FirmOfToken | null> {
   const hash = hashToken(token)
   const found = await firmFor(database, hash)
 
@@ -404,13 +412,15 @@ export async function askingFirm(
       .from(taxFirms)
       .where(eq(taxFirms.id, found.firmId as never))
 
-    return firm === undefined ||
-      firm.endedAt !== null ||
-      pair === undefined ||
-      pair.accessUntil <= now ||
-      (await outdated(tx, firm.id, pair))
-      ? null
-      : { tenantId: found.tenantId, id: firm.id, name: firm.name, scopes: firm.scopes }
+    if (firm === undefined || pair === undefined) {
+      return null
+    }
+
+    return {
+      firm: { tenantId: found.tenantId, id: firm.id, name: firm.name, scopes: firm.scopes },
+      counts:
+        firm.endedAt === null && pair.accessUntil > now && !(await outdated(tx, firm.id, pair)),
+    }
   })
 }
 

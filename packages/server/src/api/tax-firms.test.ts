@@ -406,6 +406,36 @@ describe('a token', () => {
     lookups.mockRestore()
   })
 
+  it('is waited for by its own address alone, and by nobody after it failed', async () => {
+    const controller = app.get(TaxFirmApiController) as unknown as { turns: Map<string, unknown> }
+    const other = () => redeem('0000-0000').set('x-forwarded-for', '203.0.113.9')
+    let fail: (reason: Error) => void = () => undefined
+    const lookups = vi.spyOn(database, 'forInstance').mockReturnValueOnce(
+      new Promise((_, reject) => {
+        fail = reject
+      }),
+    )
+    const answers: string[] = []
+    const noted = async (name: string, sent: Promise<{ status: number }>) => {
+      answers.push(`${name} ${String((await sent).status)}`)
+    }
+    const hanging = noted('hanging', Promise.resolve(redeem('0000-0000')))
+
+    await vi.waitFor(() => {
+      expect(lookups).toHaveBeenCalledTimes(1)
+    })
+
+    const next = noted('next', Promise.resolve(redeem('0000-0000')))
+
+    await noted('other', Promise.resolve(other()))
+    expect(answers).toEqual(['other 400'])
+    fail(new Error('The database is away.'))
+    await Promise.all([hanging, next])
+    expect(answers.toSorted()).toEqual(['hanging 500', 'next 400', 'other 400'])
+    expect(controller.turns.size).toBe(0)
+    lookups.mockRestore()
+  })
+
   it('is handed to every firm of an address that asks at the same moment', async () => {
     const pairs = []
 
@@ -459,7 +489,7 @@ describe('what a firm asks', () => {
       'Kanzlei Sommer',
       'Kanzlei Sommer, Kennung user-17',
     ])
-    expect((await firms())[0]?.lastAccessAt).not.toBeNull()
+    expect(await firms()).toMatchObject([{ lastAccessAt: expect.any(String) }])
   })
 
   it('comes page by page, without a line twice or left out', async () => {
@@ -532,6 +562,45 @@ describe('what a firm asks', () => {
     expect((await log(pair.access_token).expect(200)).body as { items: object[] }).toMatchObject({
       items: [{ status_code: 409 }],
     })
+  })
+
+  it('has every request with a token that was given out, also one that no longer counts', async () => {
+    const { id, pair } = await connected()
+    const lines = async () =>
+      (
+        await admin.query<{ line: string }>(
+          `select concat_ws(' ', status_code, tax_firm_id = $1, request_id) as line
+             from access_log order by occurred_at, id`,
+          [id],
+        )
+      ).rows.map(({ line }) => line)
+
+    await admin.query('update tax_firm_tokens set access_until = now()')
+
+    const { body } = await log(pair.access_token, { 'X-Request-Id': 'hub-000001' }).expect(401)
+
+    // Told no more than whoever makes one up, and it is no access of the firm.
+    expect(body).toEqual((await log('x').expect(401)).body)
+    expect(await lines()).toEqual(['401 t hub-000001'])
+    expect(await firms()).toMatchObject([{ lastAccessAt: null }])
+
+    const next = (await renew(pair).expect(200)).body as Pair
+
+    await log(next.access_token, { 'X-Request-Id': 'hub-000002' }).expect(200)
+
+    const [seen] = await firms()
+
+    // A copy of the first pair, before the connection is locked for it and after.
+    await log(pair.access_token, { 'X-Request-Id': 'copy-00001' }).expect(401)
+    await renew(pair).expect(400)
+    await log(next.access_token, { 'X-Request-Id': 'hub-000003' }).expect(401)
+    expect(await lines()).toEqual([
+      '401 t hub-000001',
+      '200 t hub-000002',
+      '401 t copy-00001',
+      '401 t hub-000003',
+    ])
+    expect((await firms())[0]?.lastAccessAt).toBe(seen?.lastAccessAt)
   })
 
   it('is not sent again where nothing changed', async () => {
