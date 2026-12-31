@@ -15,6 +15,7 @@ import {
   SecretKey,
   UploadLimits,
 } from '@opengewerk/platform-server'
+import { sql } from 'drizzle-orm'
 import type { Pool } from 'pg'
 import request from 'supertest'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -41,6 +42,7 @@ import {
   triesPerSlowMail,
 } from '../mailbox/mailbox.js'
 import { ublInvoice } from '../purchase/test-received.js'
+import { keepSecret } from '../secrets/store.js'
 import { ApiModule } from './api.module.js'
 import { IncomingFiles } from './incoming-file.js'
 import { InvoiceMailboxController } from './invoice-mailbox.controller.js'
@@ -409,26 +411,51 @@ describe('the settings of the mailbox', () => {
     await save().expect(204)
     opened = []
 
-    const saving = await admin.connect()
+    let locked = () => {}
+    let goOn = () => {}
+    const held = new Promise<void>((resolve) => {
+      locked = resolve
+    })
+    const seenWaiting = new Promise<void>((resolve) => {
+      goOn = resolve
+    })
+    const saving = database.forTenant(
+      { tenantId: north, reason: 'invoice-mailbox' },
+      async (tx) => {
+        await tx.execute(
+          sql`select pg_advisory_xact_lock(hashtextextended(${`invoice-mailbox:${north}`}, 0))`,
+        )
+        locked()
+        await seenWaiting
+        await keepSecret(tx, SecretKey.from('t'.repeat(64)), north, 'imap_password', 'das-neue')
+        await tx.execute(sql`update invoice_mailboxes set host = 'imap.neu.example'`)
+      },
+    )
 
-    try {
-      await saving.query('begin')
-      await saving.query('select pg_advisory_xact_lock(hashtextextended($1, 0))', [
-        `invoice-mailbox:${north}`,
-      ])
+    await held
 
-      // Begun meanwhile, the pass and the screen wait for both, server and password.
-      const [read, seen] = [pass(), view()]
+    // Begun meanwhile, the pass and the screen wait for both, server and password.
+    const begun = Promise.all([pass(), view()])
 
-      await new Promise((resolve) => setTimeout(resolve, 300))
-      await saving.query("update invoice_mailboxes set host = 'imap.neu.example'")
-      await saving.query('commit')
-      await read
-      expect(opened).toMatchObject([{ host: 'imap.neu.example' }])
-      expect((await seen).mailbox).toMatchObject({ host: 'imap.neu.example' })
-    } finally {
-      saving.release()
+    for (let tries = 0; tries < 100; tries += 1) {
+      const { rowCount } = await admin.query(
+        "select 1 from pg_locks where locktype = 'advisory' and not granted",
+      )
+
+      if (rowCount === 2) {
+        break
+      }
+
+      await new Promise((resolve) => setTimeout(resolve, 20))
     }
+
+    goOn()
+    await saving
+
+    const [, seen] = await begun
+
+    expect(opened).toMatchObject([{ host: 'imap.neu.example', password: 'das-neue' }])
+    expect(seen).toMatchObject({ mailbox: { host: 'imap.neu.example', password: 'set' } })
   })
 
   it('are for whoever keeps the mail settings, in the own business', async () => {
