@@ -221,7 +221,10 @@ export async function fakeImapServer(options: FakeImapOptions = {}): Promise<Fak
     }
 
     if (options.hangsUp) {
-      socket.once('data', () => socket.end())
+      socket.once('data', () => {
+        commands.push('(first bytes of a handshake)')
+        socket.end()
+      })
       return
     }
 

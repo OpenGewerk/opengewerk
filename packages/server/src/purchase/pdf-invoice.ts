@@ -22,7 +22,7 @@ import { largestInvoiceXmlBytes, UnreadableInvoice } from './invoice-xml.js'
  * Half a megabyte of PDF can hold half a gigabyte of nothing: what is packed
  * in it is unpacked within a budget, and of the papers attached only the one
  * that is the invoice. How long that takes is up to the file, so it is done
- * in a thread that can be ended (`read-received.ts`), and only there.
+ * in a process that can be ended (`read-received.ts`), and only there.
  */
 
 /**

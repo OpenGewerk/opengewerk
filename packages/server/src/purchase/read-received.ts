@@ -1,31 +1,21 @@
-import { fileURLToPath } from 'node:url'
-import { Worker } from 'node:worker_threads'
-
 import type { InvoiceFinding, ReceivedInvoice } from '@opengewerk/domain/received-invoice'
 
 import type { receivedInvoices } from '../database/schema/received-invoices.js'
-import { answerOf, ThreadTooLarge, ThreadTooSlow, turns } from '../threads.js'
+import { askApart, ReaderFellOver, ReaderTooSlow, turns } from '../apart.js'
 import { invoiceTags, mostText, UnreadableInvoice, type XmlBudget } from './invoice-xml.js'
-import type { FileToRead, ReadAnswer } from './read-received-worker.js'
+import type { FileToRead, ReadAnswer } from './read-received-child.js'
 
 /**
- * An e-invoice somebody else made, read in a thread of its own
- * (`read-received-worker.ts`), the PDF as well as the XML. There are files of a
- * few kilobytes over which a library sits for hours, or which fill the memory,
- * and anybody can send one by mail: the thread ends after a while, and nobody
- * else waits for it. Nothing of the server reads such a file but this.
- *
- * The thread runs the built file in `dist`, from the sources as from the
- * build; the tests of the server build first.
+ * An e-invoice somebody else made, read in a process of its own
+ * (`read-received-child.ts`), the PDF as well as the XML: anybody can send one
+ * by mail. Nothing of the server reads such a file but this.
  */
-const workerFile = fileURLToPath(
-  new URL('../../dist/purchase/read-received-worker.js', import.meta.url),
-)
+const reader = 'purchase/read-received-child.js'
 
 /** The most everything packed in a PDF may come to that is unpacked while it is read. */
 export const mostUnpackedBytes = 64_000_000
 
-/** How long one file is read, and how much memory its thread may take. */
+/** How long one file is read, and how much memory its reader may take. */
 const limits = { ms: 10_000, heapMb: 512 }
 
 /** How many are read at once; the others wait, so that they do not take the memory together. */
@@ -54,7 +44,7 @@ export interface ReadFile {
 }
 
 /**
- * What the database keeps of an invoice. All else of it stays in the thread:
+ * What the database keeps of an invoice. All else of it stays with the reader:
  * those of one mail wait for each other, and whole they would fill the memory.
  */
 export type InvoiceToKeep = Pick<
@@ -87,15 +77,15 @@ export const readReceived = (
   file: Uint8Array,
   place: number | null = null,
   budget: ReadingBudget = readingBudget(),
-): Promise<ReadFile> => inThread<ReadFile>(file, place, budget)
+): Promise<ReadFile> => apart<ReadFile>(file, place, budget)
 
 /** The same for a file that is being taken in. */
 export const readToKeep = (
   file: Uint8Array,
   budget: ReadingBudget = readingBudget(),
-): Promise<AcceptedFile> => inThread<AcceptedFile>(file, 'keep', budget)
+): Promise<AcceptedFile> => apart<AcceptedFile>(file, 'keep', budget)
 
-function inThread<Read extends ReadFile | AcceptedFile>(
+function apart<Read extends ReadFile | AcceptedFile>(
   file: Uint8Array,
   wanted: FileToRead['wanted'],
   budget: ReadingBudget,
@@ -105,23 +95,17 @@ function inThread<Read extends ReadFile | AcceptedFile>(
 
     try {
       if (budget.ms <= 0) {
-        throw new ThreadTooSlow('Nothing is left of the time.')
+        throw new ReaderTooSlow('Nothing is left of the time.')
       }
 
-      // A copy of these bytes alone, and handed over: a view would bring all
-      // of the memory along that it lies in.
-      const own = new Uint8Array(file)
-      const answer = await answerOf<ReadAnswer<Read>>(
-        new Worker(workerFile, {
-          workerData: {
-            file: own,
-            wanted,
-            budget: { tags: budget.tags, text: budget.text, left: budget.left },
-          } satisfies FileToRead,
-          transferList: [own.buffer],
-          resourceLimits: { maxOldGenerationSizeMb: limits.heapMb },
-        }),
-        Math.min(limits.ms, budget.ms),
+      const answer = await askApart<ReadAnswer<Read>>(
+        reader,
+        {
+          file,
+          wanted,
+          budget: { tags: budget.tags, text: budget.text, left: budget.left },
+        } satisfies FileToRead,
+        { ms: Math.min(limits.ms, budget.ms), heapMb: limits.heapMb },
       )
 
       Object.assign(budget, answer.budget)
@@ -132,13 +116,13 @@ function inThread<Read extends ReadFile | AcceptedFile>(
 
       return answer.read
     } catch (error) {
-      if (error instanceof ThreadTooSlow) {
+      if (error instanceof ReaderTooSlow) {
         throw new UnreadableInvoice(
           'Diese E-Rechnung zu lesen dauert zu lange. Bitte beim Lieferanten eine andere Datei anfordern.',
         )
       }
 
-      if (error instanceof ThreadTooLarge) {
+      if (error instanceof ReaderFellOver) {
         throw new UnreadableInvoice(
           'Diese E-Rechnung braucht zu viel Speicher und wird nicht gelesen. Bitte beim Lieferanten eine andere Datei anfordern.',
         )

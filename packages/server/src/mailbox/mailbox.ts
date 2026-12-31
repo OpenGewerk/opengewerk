@@ -58,7 +58,7 @@ export const triesPerMail = 12
 /** The same for one whose files keep the scanner for minutes: nobody else of the business gets to it then. */
 export const triesPerSlowMail = 3
 
-/** How many of the mails behind one are asked for before the server is taken for the one that fails. */
+/** How many of the mails behind one are asked for in a pass before the server is taken for the one that fails. */
 const mostAskedInstead = 3
 
 /** How long the files of one mail are read: fifty honest ones take a while on a small server. */
@@ -252,9 +252,13 @@ export class InvoiceMailboxes {
         break
       }
 
-      const taken = await this.takeInTime(tenantId, row, session, mail, asked, () =>
-        handsOverAny(openAnew, mails.slice(place + 1, place + 1 + mostAskedInstead)),
-      )
+      const behind = mails.slice(place + 1)
+      const taken = await this.takeInTime(tenantId, row, session, mail, asked, (round) => {
+        // The next ones each time: those right behind it may be as broken.
+        const from = (round * mostAskedInstead) % Math.max(1, behind.length)
+
+        return handsOverAny(openAnew, behind.slice(from, from + mostAskedInstead))
+      })
 
       invoices += taken.invoices
       files += taken.files
@@ -316,7 +320,7 @@ export class InvoiceMailboxes {
     session: MailboxSession,
     mail: FoundMail,
     asked: boolean,
-    othersCome: () => Promise<boolean>,
+    othersCome: (round: number) => Promise<boolean>,
   ): Promise<{ readonly invoices: number; readonly files: number }> {
     const key = `${row.id}:${String(row.revision)}:${session.uidValidity}:${String(mail.uid)}`
 
@@ -337,7 +341,7 @@ export class InvoiceMailboxes {
         times < (error instanceof SlowMail ? triesPerSlowMail : triesPerMail) ||
         // A server that hands over none is the one that fails, and where no
         // other mail waits nothing is held up.
-        (error instanceof MailNotHandedOver && !(await othersCome()))
+        (error instanceof MailNotHandedOver && !(await othersCome(times - triesPerMail)))
       ) {
         this.failures.set(key, times)
 

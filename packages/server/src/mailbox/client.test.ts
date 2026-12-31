@@ -144,9 +144,10 @@ describe('a mailbox', () => {
 
   it('comes again to a server that hangs up in the middle of the handshake', async () => {
     const connection = await listening({ hangsUp: true })
-    const error = await refusal(imapMailbox(here, { secure: true })({ ...connection }))
+    const error = await refusal(imapMailbox(here)({ ...connection, security: 'tls' }))
 
     expect(error).toBeInstanceOf(MailboxUnreachable)
+    expect(server?.commands).not.toEqual([])
   })
 
   it.each([

@@ -70,7 +70,7 @@ let failing: Error | null
 let opened: MailboxConnection[]
 let read: number[]
 let fetched: number[]
-let withheld: number | 'all' | null
+let withheld: number | readonly number[] | 'all' | null
 /** What goes wrong the next time a mailbox is closed, once. */
 let closing: Error | null
 /** Runs once while the server is being opened. */
@@ -103,7 +103,7 @@ const open: OpenMailbox = async (connection) => {
     source: (uid) => {
       fetched.push(uid)
 
-      if (withheld === 'all' || uid === withheld) {
+      if (withheld === 'all' || [withheld].flat().includes(uid)) {
         return Promise.reject(new MailboxUnreachable('Der Server antwortet nicht.'))
       }
 
@@ -839,6 +839,25 @@ describe('a pass over the mailbox', () => {
     expect((await waiting()).files).toMatchObject([{ fileName: 'E-Mail' }])
   })
 
+  it('goes on behind several the server never hands over, however many stand together', async () => {
+    const mailboxes = app.get(InvoiceMailboxes)
+
+    await save().expect(204)
+    withheld = [10, 11, 12, 13, 14]
+    mails = [
+      ...withheld.map((uid) => ({ uid, source: mailWith([paper()]) })),
+      { uid: 15, source: mailWith([xml()]) },
+    ]
+
+    for (let tries = 0; tries <= triesPerMail; tries += 1) {
+      await mailboxes.pass(north, false)
+    }
+
+    // The first is told and passed; the next one has its own tries before it.
+    expect((await waiting()).files).toMatchObject([{ fileName: 'E-Mail' }])
+    expect(fetched).toContain(15)
+  })
+
   it('holds nobody up while it reads a mail of nothing but signs, however it is written', async () => {
     const signs = Buffer.from('<'.repeat(12_000_000)).toString('base64').replace(/.{76}/g, '$&\r\n')
 
@@ -1075,6 +1094,13 @@ describe('a pass over the mailbox', () => {
         ['Zweimal darin.pdf', null],
       ]),
     )
+  })
+
+  it('takes a PDF that is called like a mail for the PDF it is', async () => {
+    await save().expect(204)
+    mails = [{ uid: 10, source: mailWith([paper('Rechnung.eml')]) }]
+    await pass()
+    expect((await waiting()).files).toMatchObject([{ fileName: 'Rechnung.eml', problem: null }])
   })
 
   it('says so where a mail is too deep in others, and takes what stands beside it', async () => {

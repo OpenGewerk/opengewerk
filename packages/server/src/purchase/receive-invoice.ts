@@ -17,7 +17,7 @@ import { readUbl } from './read-ubl.js'
 
 /**
  * Reading the e-invoice somebody else made. How long that takes is up to the
- * file, so all of this runs in a thread that can be ended, and only there:
+ * file, so all of this runs in a process that can be ended, and only there:
  * whoever wants to read one asks `readReceived` (`read-received.ts`).
  */
 
@@ -157,7 +157,7 @@ export const invoiceToKeep = ({ container, xml, invoice }: InvoiceOfFile): Invoi
  * `attachments`, taken out of their Base64 for the virus scanner: it sees the
  * file as it came and not what is written in it as text.
  */
-export function readInvoiceAttachments(xml: Uint8Array): readonly Uint8Array<ArrayBuffer>[] {
+export function readInvoiceAttachments(xml: Uint8Array): readonly Uint8Array[] {
   return withInvoiceXml(xml, (root) => papersOf(root).map(taken))
 }
 
@@ -165,10 +165,7 @@ export function readInvoiceAttachments(xml: Uint8Array): readonly Uint8Array<Arr
  * One of them by its place, or null where there is none. Read out only when
  * somebody opens it: a delivery note can weigh more than everything around it.
  */
-export function readInvoiceAttachment(
-  xml: Uint8Array,
-  place: number,
-): Uint8Array<ArrayBuffer> | null {
+export function readInvoiceAttachment(xml: Uint8Array, place: number): Uint8Array | null {
   return withInvoiceXml(xml, (root) => {
     const content = papersOf(root)[place]
 

@@ -1,7 +1,8 @@
 import { readdirSync, readFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import type { Worker } from 'node:worker_threads'
+import type { ChildProcess } from 'node:child_process'
+import { subscribe, unsubscribe } from 'node:diagnostics_channel'
 import { constants, deflateRawSync, deflateSync } from 'node:zlib'
 
 import {
@@ -883,19 +884,41 @@ describe('a file', () => {
     )
   })
 
+  it('gives up a PDF that fills the memory, and lives on', async () => {
+    // Twenty megabytes of names in a dictionary, unpacked within every measure.
+    const names = Array.from({ length: 2_200_000 }, (_, at) => `/${at.toString(36)} 1`).join('')
+    const packed = deflateSync(`5 0 <<${names}>>`)
+    const file = Buffer.concat([
+      Buffer.from(
+        '%PDF-1.7\n1 0 obj\n<</Type/Catalog>>\nendobj\n2 0 obj\n<</Type/ObjStm/N 1/First 4' +
+          `/Filter/FlateDecode/Length ${String(packed.byteLength)}>>\nstream\n`,
+      ),
+      packed,
+      Buffer.from('\nendstream\nendobj\ntrailer\n<</Root 1 0 R>>\n%%EOF\n'),
+    ])
+
+    // In a thread of this process, this would have been the end of all of it.
+    await expect(readReceived(file, null, readingBudget(60_000))).rejects.toThrow(
+      /zu viel Speicher|dauert zu lange/,
+    )
+    await expect(readReceived(await rawPdf([packedInvoice()]))).resolves.toBeDefined()
+  })
+
   it('reads a few at once, and lets the others wait for a place', async () => {
     const file = await rawPdf([packedInvoice()])
     const order: string[] = []
     let [alive, most] = [0, 0]
-    const started = (worker: Worker) => {
+    const started = (message: unknown) => {
+      const { process: child } = message as { process: ChildProcess }
+
       alive += 1
       most = Math.max(most, alive)
-      worker.once('exit', () => {
+      child.once('exit', () => {
         alive -= 1
       })
     }
 
-    process.on('worker', started)
+    subscribe('child_process', started)
 
     const slow = Array.from({ length: 3 }, () =>
       readReceived(endless, null, readingBudget(1_500)).catch(() => {
@@ -908,7 +931,7 @@ describe('a file', () => {
     })
 
     await Promise.all([...slow, ...others])
-    process.off('worker', started)
+    unsubscribe('child_process', started)
     expect([alive, most]).toEqual([0, 3])
     // None of them before a place was free, and each of them in the end.
     expect(order[0]).toBe('slow')
@@ -1085,7 +1108,7 @@ describe('a file', () => {
     await expect(readToKeep(file)).resolves.toBeDefined()
   })
 
-  it('is read by nothing of the server but the thread', () => {
+  it('is read by nothing of the server but the reader', () => {
     const source = fileURLToPath(new URL('..', import.meta.url))
     const files = readdirSync(source, { recursive: true, encoding: 'utf8' })
       .filter((path) => path.endsWith('.ts') && !path.endsWith('.test.ts'))
@@ -1096,8 +1119,8 @@ describe('a file', () => {
         .map(({ name }) => name)
         .sort()
 
-    expect(naming(/'[^']*\/(?:receive-invoice|pdf-invoice|read-ubl|read-cii)\.js'/)).toEqual([
-      'read-received-worker.ts',
+    expect(naming(/\/(?:receive-invoice|pdf-invoice|read-ubl|read-cii)\.js\b/)).toEqual([
+      'read-received-child.ts',
       'receive-invoice.ts',
     ])
     // The way to the elements of a file; a statement of the bank takes it as well.

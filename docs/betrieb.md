@@ -523,6 +523,13 @@ OPENGEWERK_MEMORY_LIMIT=2g
 Eine DATANORM-Lieferung dieser Größe lässt sich dann nicht mehr einlesen,
 kleinere schon. Der Heap folgt der Grenze von selbst.
 
+E-Rechnungen und die E-Mails des Rechnungspostfachs liest seit #339 je ein
+eigener Prozess im selben Container, höchstens drei von jeder Art zugleich.
+Eine gewöhnliche Rechnung merkt man dem Speicher nicht an; bei einer
+präparierten endet er für eine Rechnung bei 512 MB Heap und für eine E-Mail
+bei 1 GB. Wird der Container dabei voll, beendet der Kernel zuerst einen
+dieser Prozesse und nicht die Anwendung.
+
 Gelesen und verglichen wird eine Lieferung seit #297 in einem eigenen Thread,
 damit die Anwendung währenddessen weiter antwortet. Er bekommt die Hälfte des
 Heaps der Anwendung; reicht sie für eine Lieferung nicht, endet nur dieser

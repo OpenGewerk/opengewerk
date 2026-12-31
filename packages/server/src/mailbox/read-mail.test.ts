@@ -1,4 +1,5 @@
-import type { Worker } from 'node:worker_threads'
+import type { ChildProcess } from 'node:child_process'
+import { subscribe, unsubscribe } from 'node:diagnostics_channel'
 
 import { describe, expect, it, vi } from 'vitest'
 
@@ -12,19 +13,21 @@ const found: FoundMail = { uid: 11, size: 10, arrivedAt: new Date() }
 describe('the mails of several businesses at once (#339)', () => {
   it('are read a few at a time, as each may take a gigabyte', async () => {
     let [alive, most] = [0, 0]
-    const started = (worker: Worker) => {
+    const started = (message: unknown) => {
+      const { process: child } = message as { process: ChildProcess }
+
       alive += 1
       most = Math.max(most, alive)
-      worker.once('exit', () => {
+      child.once('exit', () => {
         alive -= 1
       })
     }
 
-    process.on('worker', started)
+    subscribe('child_process', started)
 
     const read = await Promise.all(Array.from({ length: 8 }, () => readMail(mail)))
 
-    process.off('worker', started)
+    unsubscribe('child_process', started)
     expect(read.map((each) => each.subject)).toEqual(Array.from({ length: 8 }, () => 'Rechnung'))
     expect([alive, most]).toEqual([0, 3])
   })
