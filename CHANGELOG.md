@@ -48,8 +48,8 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Behoben
 
-- `glob` ist auf 15.0.20 angehoben und `ws` auf 8.23.4 (#1506). Warum: Für die bisherigen Fassungen sind Schwachstellen
-  gemeldet. Beide laufen nur beim Bauen und in den Tests mit, eine Instanz war nicht betroffen.
+- `glob` ist auf 15.0.20 angehoben und `ws` auf 8.23.4 (#1504, #1506). Warum: Für die bisherigen Fassungen sind
+  Schwachstellen gemeldet. Beide laufen nur beim Bauen und in den Tests mit, eine Instanz war nicht betroffen.
 - Drei Randfälle beim Rechnungspostfach (#1502). „Jetzt abholen“ antwortet spätestens nach 45 Sekunden. Dauert der Abruf
   länger, läuft er weiter, und die Liste füllt sich von selbst. Bisher konnte der Proxy vorher aufgeben, und das Büro
   sah einen Fehler, obwohl alles ankam. Nummeriert der Mailserver seine E-Mails neu, bringt eine schon übernommene
