@@ -12,6 +12,7 @@ import { packedOf, type ProbeZipEntry, zipOf } from '../files/probe-zip.js'
 import { TableRefused } from './limits.js'
 import { tableFileOf, tableFileTooLarge } from './read.js'
 import { kindOfFormat } from './workbook.js'
+import { tableAsCsv } from './write.js'
 
 /**
  * A file somebody chose, read as the table it is. The workbooks are written
@@ -1084,6 +1085,16 @@ describe('a file that is no table', () => {
 })
 
 describe('a file of separated values', () => {
+  it('gives back what a list went out with, without the apostrophe in front of a formula', () => {
+    const full = `-${'x'.repeat(tableLimits.cellLength - 1)}`
+    const values = ['=1+1', '+49 621 000', '-5 Grad', '@SUMME(A1)', full, "'n Abend", 'Berg']
+    const table = { name: 'Liste', columns: ['Wert'], rows: values.map((value) => [value]) }
+
+    expect(tableFileOf(tableAsCsv(table), 'liste.csv').sheets[0]?.rows).toEqual(
+      ['Wert', ...values].map((value) => [value]),
+    )
+  })
+
   const list = 'Raum;Größe;Preis\n101;12,5 m²;40 €\n'
   const rows = [
     ['Raum', 'Größe', 'Preis'],

@@ -69,10 +69,19 @@ function separatedValues(bytes: Uint8Array): TableSheet {
   // A value at a time, so that the limits are asked while the file is read
   // and not after every row of it was held in memory.
   readCsv(text, (line, column, cell) => {
-    sheet.put(line, column, cell)
+    sheet.put(line, column, withoutProtection(cell))
   })
 
   return { name: '', rows: sheet.rows }
+}
+
+/**
+ * A value without the apostrophe `tableAsCsv` puts in front of what begins
+ * like a formula. It is taken off here and not by whoever reads the row: a
+ * text as long as a cell may be would be too long by that one character.
+ */
+function withoutProtection(cell: string): string {
+  return /^'[=+\-@\t\r]/.test(cell) ? cell.slice(1) : cell
 }
 
 /**

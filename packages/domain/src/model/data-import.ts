@@ -233,8 +233,10 @@ const longestNotes = tableLimits.cellLength
 
 /**
  * A text of a row, or null where the cell is empty or has no column. An
- * apostrophe in front of what reads like a formula is the protection a list
- * goes out with as separated values ("'+49 40 123"), and no part of the text.
+ * apostrophe in front of what reads like a formula ("'+49 40 123") is the
+ * protection a list goes out with as separated values, and no part of the
+ * text. It is still there in a workbook: Excel keeps it as a character when
+ * somebody opens our file and saves it as one.
  */
 function textOf(record: TableRecord, key: string, label: string, most = longest): string | null {
   const cell = record.values[key] ?? ''
@@ -620,8 +622,26 @@ const alikeInName = (one: CustomerKeys, other: CustomerKeys): boolean =>
  * name is enough: nobody else could tell them apart either.
  */
 export function likelySameCustomer(one: CustomerTraits, other: CustomerTraits): boolean {
-  const [own, theirs] = [customerKeys(one), customerKeys(other)]
+  return likelySame(customerKeys(one), customerKeys(other))
+}
 
+/**
+ * Finds those of many customers one is likely the same as. For a form that
+ * asks with every letter: what the others are compared by is worked out once.
+ */
+export function likelyAmong<Row extends CustomerTraits>(
+  customers: readonly Row[],
+): (one: CustomerTraits) => readonly Row[] {
+  const known = customers.map((row) => ({ row, keys: customerKeys(row) }))
+
+  return (one) => {
+    const own = customerKeys(one)
+
+    return known.filter(({ keys }) => likelySame(own, keys)).map(({ row }) => row)
+  }
+}
+
+function likelySame(own: CustomerKeys, theirs: CustomerKeys): boolean {
   return (
     (own.email !== '' && own.email === theirs.email) ||
     (own.phone !== '' && own.phone === theirs.phone) ||

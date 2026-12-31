@@ -13,6 +13,7 @@ import {
   type ImportKind,
   importKinds,
   importKindWords,
+  likelyAmong,
   likelySameCustomer,
   noHoldings,
   planImport,
@@ -466,6 +467,30 @@ describe('a list of customers', () => {
         { customers },
       )[0]?.state,
     ).toBe(state)
+  })
+
+  it('finds the same among many as one by one', () => {
+    const many = [
+      { name: 'Berg', phone: '040 123456' },
+      { name: 'Anna Thal', street: 'Kai', houseNumber: '1', postalCode: '20457' },
+      { name: 'Thal', street: 'Kai', houseNumber: '2', postalCode: '20457' },
+      { name: 'Jensen', email: 'post@berg.example' },
+    ]
+    const among = likelyAmong(many)
+
+    for (const one of [
+      { name: 'Thal', street: 'Kai', houseNumber: '1', postalCode: '20457' },
+      { name: 'Uhl', phone: '+49 40 123456', email: 'POST@berg.example' },
+      { name: 'Berg' },
+      { name: 'Uhl' },
+    ]) {
+      expect(among(one)).toEqual(many.filter((each) => likelySameCustomer(one, each)))
+    }
+
+    expect(among({ name: 'Uhl', phone: '+49 40 123456', email: 'POST@berg.example' })).toEqual([
+      many[0],
+      many[3],
+    ])
   })
 
   it('keeps two numbers of an address apart', () => {

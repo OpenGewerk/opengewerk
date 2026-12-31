@@ -39,7 +39,8 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   Hinweis, wenn es ihn wohl schon gibt. Die Vorlagen für den Proxy (`docker/proxy/apache.conf`,
   `docker/proxy/nginx.conf`) lassen Tabellen über 2 MB durch; wer sie übernommen hat, zieht die geänderte Zeile nach.
   Einschränkung: Zwei vorhandene Kunden lassen sich nicht zusammenführen, und eine Zeile mit mehr als 2.000 Zeichen in
-  den Notizen wird abgelehnt.
+  den Notizen wird abgelehnt. Eine Datei fasst beim Einlesen 10.000 Zeilen; eine längere Liste muss vorher geteilt
+  werden.
 - Kontoauszüge löschen, sobald sie nicht mehr aufzubewahren sind (#1331). Acht Jahre nach dem Ende des Jahres, in dem
   die Bank sie erstellt hat, stehen sie unter „Einstellungen“, „Datenschutz“ zum Löschen, auf Wunsch gehen sie von
   selbst. Warum: Auf einem Kontoauszug stehen Namen, Kontonummern, Löhne und Privates, und einen Weg, das wieder
