@@ -2691,6 +2691,7 @@ describe('money that came in for a reminder', () => {
       )
       const invoiceIds = [await owed(String(bakery), 100_000), await owed(String(bakery), 20_000)]
       const later = await owed(String(bakery), 30_000)
+      const alike = [await owed(String(bakery), 40_000), await owed(String(bakery), 40_000)]
 
       // The first one begins the default and asks for nothing on top; the second one does.
       day('2027-01-05')
@@ -2734,10 +2735,13 @@ describe('money that came in for a reminder', () => {
       )
       expect(await theirs(number)).toMatchObject({ openCents: 0, proposals: [] })
 
-      // Nothing of it is open any more, only the invoice nobody reminded them of.
+      // Nothing of it is open any more, only the invoices nobody reminded them of.
       const items = await call('get', '/payments/open-items', 200, {}, elsewhere)
+      const open = items['invoices'] as { documentId: string; openCents: number }[]
 
-      expect(items['invoices']).toMatchObject([{ documentId: later, openCents: 35_700 }])
+      expect(new Map(open.map((item) => [item.documentId, item.openCents]))).toEqual(
+        new Map([[later, 35_700], ...alike.map((id) => [id, 47_600] as const)]),
+      )
 
       // Another one, whose payment somebody entered by hand before the bank told of it: by
       // the number of the reminder it is that payment, although that one is for the invoice.
@@ -2757,6 +2761,22 @@ describe('money that came in for a reminder', () => {
         kind: 'recorded',
         exact: true,
       })
+
+      // Of two alike on one reminder the one is paid, and the money may be for the other.
+      const { number: third } = await reminded(alike)
+
+      await call(
+        'post',
+        `/documents/${alike[0] ?? ''}/payments`,
+        201,
+        { amountCents: 47_600, receivedOn: '2027-02-20' },
+        elsewhere,
+      )
+      await send([{ on: '2027-02-20', cents: 47_600, purpose: third }], elsewhere)
+      expect((await theirs(third))?.proposals).toMatchObject([
+        { kind: 'recorded', exact: false },
+        { kind: 'receivables', exact: true, shares: [{ documentId: alike[1] }] },
+      ])
     } finally {
       day('2026-11-25')
     }

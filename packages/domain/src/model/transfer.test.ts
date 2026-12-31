@@ -41,7 +41,7 @@ describe('what to transfer', () => {
       'Bitte geben Sie bei der Überweisung die Rechnungsnummer RE-2026-0042 an.',
     )
     expect(transferText('dunning_notice', { ...transfer, reference: 'MA-2026-0007' })).toBe(
-      'Bitte geben Sie bei der Überweisung die Mahnungsnummer MA-2026-0007 an. ' +
+      'Bitte geben Sie bei der Überweisung die Nummer MA-2026-0007 an. ' +
         'Zahlen Sie nur eine einzelne Rechnung, geben Sie deren Nummer an.',
     )
   })

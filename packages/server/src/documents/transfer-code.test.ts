@@ -266,7 +266,7 @@ describe('what a customer transfers the money by', () => {
     const page = html(reminder())
 
     expect(page).toContain(
-      'Bitte geben Sie bei der Überweisung die Mahnungsnummer MA-2026-0007 an. ' +
+      'Bitte geben Sie bei der Überweisung die Nummer MA-2026-0007 an. ' +
         'Zahlen Sie nur eine einzelne Rechnung, geben Sie deren Nummer an.',
     )
     expect(codeInPage(page)).toBe(said('Elektro Müller & Söhne', '1191.61', 'MA-2026-0007'))

@@ -451,10 +451,10 @@ async function recordedSince(
       partnerName: usableName,
       numbers: sql<string[]>`array(
         select d.number from payment_allocations a join documents d on d.id = a.document_id
-         where a.payment_id = ${payments.id} and a.kind = 'invoice' and d.number is not null
-        union
-        -- Who pays a reminder names that one, and its payment is for its invoices (#1466).
-        select n.number from payment_allocations a
+         where a.payment_id = ${payments.id} and a.kind = 'invoice' and d.number is not null)`,
+      // Who pays a reminder names that one, and its payment is for its invoices (#1466).
+      remindedBy: sql<string[]>`array(
+        select distinct n.number from payment_allocations a
           join dunning_notice_invoices i on i.invoice_id = a.document_id
           join documents n on n.id = i.document_id
          where a.payment_id = ${payments.id} and a.kind = 'invoice' and n.number is not null)`,
@@ -552,6 +552,7 @@ async function recordedSince(
       partner: row.partner,
       partnerName: row.partnerName,
       numbers: row.numbers,
+      remindedBy: row.remindedBy,
     })),
     ...refunds.map((row) => ({
       kind: 'refund' as const,

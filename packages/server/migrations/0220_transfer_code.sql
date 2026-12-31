@@ -5,4 +5,4 @@
 --
 -- Documents fixed before keep the content they have, and their paper stays as
 -- it went out.
-ALTER TYPE "public"."tenant_parameter_key" ADD VALUE 'invoice.transfer_code' BEFORE 'e_invoice.transition_claimed';
+ALTER TYPE "public"."tenant_parameter_key" ADD VALUE IF NOT EXISTS 'invoice.transfer_code' BEFORE 'e_invoice.transition_claimed';

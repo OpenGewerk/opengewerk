@@ -147,6 +147,11 @@ describe('the QR code for the transfer (#1468)', () => {
     await userEvent.setup().click(screen.getByRole('button', { name: 'Einschalten' }))
 
     expect(await screen.findByText('An ab dem 23.09.2026.')).toBeTruthy()
+    expect(calls.find((call) => call.method === 'POST')?.body).toMatchObject({
+      key: 'invoice.transfer_code',
+      from: '2026-09-23',
+      value: 1,
+    })
   })
 
   it('is switched on again, and only by the owner', async () => {

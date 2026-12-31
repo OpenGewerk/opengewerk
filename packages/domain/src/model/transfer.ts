@@ -35,7 +35,8 @@ export function transferOf(
 /** The sentence under the payment term, which the customer reads. */
 export function transferText(kind: DocumentKind, transfer: TransferContent): string {
   return kind === 'dunning_notice'
-    ? `Bitte geben Sie bei der Überweisung die Mahnungsnummer ${transfer.reference} an. ` +
+    ? // The business names its steps itself, and one may be called a payment reminder.
+      `Bitte geben Sie bei der Überweisung die Nummer ${transfer.reference} an. ` +
         'Zahlen Sie nur eine einzelne Rechnung, geben Sie deren Nummer an.'
     : `Bitte geben Sie bei der Überweisung die Rechnungsnummer ${transfer.reference} an.`
 }
