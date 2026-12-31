@@ -307,7 +307,8 @@ function postalCodeOf(record: TableRecord, country: string | null): string | nul
 function addressOf(record: TableRecord): ImportValues {
   let street = textOf(record, 'street', 'Straße')
   let houseNumber = textOf(record, 'houseNumber', 'Hausnummer')
-  const together = /^(.*\D)\s+(\d+\s?[a-zA-Z]?(?:\s?[-/]\s?\d+\s?[a-zA-Z]?)?)$/.exec(street ?? '')
+  // As little street as leaves a number behind, or "Kai 12 / 14" would end in the 14 alone.
+  const together = /^(.*?\D)\s+(\d+\s?[a-zA-Z]?(?:\s?[-/]\s?\d+\s?[a-zA-Z]?)?)$/.exec(street ?? '')
 
   if (houseNumber === null && together !== null) {
     street = (together[1] ?? '').trim()

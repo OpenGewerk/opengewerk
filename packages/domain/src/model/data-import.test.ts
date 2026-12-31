@@ -134,6 +134,25 @@ describe('a list of customers', () => {
     expect(rows[5]?.reason).toBe('Steht wohl schon in Zeile 6.')
   })
 
+  it.each([
+    ['Hafenstraße 4', 'Hafenstraße', '4'],
+    ['Hafenstraße 12 a', 'Hafenstraße', '12 a'],
+    ['Hafenstraße 12-14', 'Hafenstraße', '12-14'],
+    ['Hafenstraße 12 / 14', 'Hafenstraße', '12 / 14'],
+    ['Hafenstraße 12 a - 14 b', 'Hafenstraße', '12 a - 14 b'],
+    ['Straße des 17. Juni 135', 'Straße des 17. Juni', '135'],
+    ['Platz der 3 Linden 7 / 9', 'Platz der 3 Linden', '7 / 9'],
+    ['Hafenstraße', 'Hafenstraße', null],
+    ['Am Kai 5 links', 'Am Kai 5 links', null],
+  ])('takes the number off the end of the street: %s', (written, street, houseNumber) => {
+    expect(
+      plan('customers', [
+        ['Kunde', 'Straße'],
+        ['Berg', written],
+      ])[0]?.values,
+    ).toMatchObject({ street, houseNumber })
+  })
+
   it('keeps an apostrophe, since the reader took off the one a list went out with', () => {
     expect(
       plan('customers', [
