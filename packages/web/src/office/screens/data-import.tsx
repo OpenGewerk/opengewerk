@@ -48,7 +48,9 @@ const counted = (count: number, kind: ImportKind) =>
 export function DataImportScreen() {
   const rights = useRights()
   const readable = importKinds.filter((kind) => rights.includes(importKindWords[kind].read))
-  const writable = importKinds.filter((kind) => rights.includes(importKindWords[kind].write))
+  const writable = importKinds.filter((kind) =>
+    importKindWords[kind].write.every((right) => rights.includes(right)),
+  )
 
   return (
     <SettingsPage

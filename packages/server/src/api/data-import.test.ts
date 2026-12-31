@@ -271,6 +271,7 @@ describe('a list that is taken over', () => {
 
   it.each([
     ['customers', ['Kunde', 'Nachname'], ['Anna Berg', 'Jensen']],
+    ['customers', ['Kunde', 'Objekt', 'Nachname'], ['Anna Berg', 'Lager', 'Jensen']],
     ['sites', ['Kunde', 'Objekt', 'Nachname'], ['Anna Berg', 'Lager', 'Jensen']],
   ])('hangs nobody on one of the %s deleted meanwhile', async (parents, head, row) => {
     await take('customers', [['Kunde'], ['Anna Berg']])
@@ -300,36 +301,74 @@ describe('a list that is taken over', () => {
     expect((await send('/data-import', list).expect(201)).body).toEqual({ taken: 0, left: 1 })
   })
 
-  it('hangs nobody on a customer restricted while the import waited for it', async () => {
-    await take('customers', [['Kunde'], ['Anna Berg']])
+  it.each([
+    [
+      ['Kunde', 'Nachname'],
+      ['Anna Berg', 'Jensen'],
+    ],
+    [
+      ['Kunde', 'Objekt', 'Nachname'],
+      ['Anna Berg', 'Lager', 'Jensen'],
+    ],
+  ])(
+    'hangs nobody on a customer restricted while the import waited for it: %s',
+    async (...rows) => {
+      await take('customers', [['Kunde'], ['Anna Berg']])
+      await take('sites', [
+        ['Kunde', 'Objekt'],
+        ['Anna Berg', 'Lager'],
+      ])
 
-    const list = withColumns(
-      'contacts',
-      sheetOf([
-        ['Kunde', 'Nachname'],
-        ['Anna Berg', 'Jensen'],
-      ]),
-    )
-    const office = await admin.connect()
+      const list = withColumns('contacts', sheetOf(rows))
+      const office = await admin.connect()
 
-    try {
-      await office.query('begin; set local session_replication_role = replica')
-      await office.query('select id from customers for no key update')
-      await office.query(
-        `insert into erasure_requests (tenant_id, customer_id, received_on, channel, status, restricted_at, answer_due_on, created_by)
+      try {
+        await office.query('begin; set local session_replication_role = replica')
+        await office.query('select id from customers for no key update')
+        await office.query(
+          `insert into erasure_requests (tenant_id, customer_id, received_on, channel, status, restricted_at, answer_due_on, created_by)
            select tenant_id, id, current_date, 'letter', 'restricted', now(), current_date, 'jonas' from customers`,
-      )
+        )
 
-      const taking = send('/data-import', list).then((answer) => answer.status)
+        const taking = send('/data-import', list).then((answer) => answer.status)
 
-      await waitingFor(admin, office, taking)
-      await office.query('commit')
-      expect(await taking).toBe(409)
-      expect(await rowsOf('select id from contacts')).toEqual([])
-    } finally {
-      await office.query('rollback')
-      office.release()
-    }
+        await waitingFor(admin, office, taking)
+        await office.query('commit')
+        expect(await taking).toBe(409)
+        expect(await rowsOf('select id from contacts')).toEqual([])
+      } finally {
+        await office.query('rollback')
+        office.release()
+      }
+    },
+  )
+
+  it('hangs nobody on a site that went to another customer meanwhile', async () => {
+    await take('customers', [['Kunde'], ['Anna Berg'], ['Bert Thal']])
+    await take('sites', [
+      ['Kunde', 'Objekt'],
+      ['Anna Berg', 'Lager'],
+    ])
+
+    const holding = holdQuery((text) => text.includes('from "sites"') && text.endsWith('for share'))
+    const taking = send(
+      '/data-import',
+      withColumns(
+        'contacts',
+        sheetOf([
+          ['Kunde', 'Objekt', 'Nachname'],
+          ['Anna Berg', 'Lager', 'Jensen'],
+        ]),
+      ),
+    ).then((answer) => answer.status)
+
+    await holding.reached
+    await admin.query(
+      "update sites set customer_id = (select id from customers where name = 'Bert Thal')",
+    )
+    holding.release()
+    expect(await taking).toBe(409)
+    expect(await rowsOf('select id from contacts')).toEqual([])
   })
 
   it('goes with a customer somebody deletes while the row is written', async () => {
@@ -817,18 +856,23 @@ describe('who may', () => {
     }
   })
 
-  // One right at a time, which no role of the business has: two kinds with
-  // their rights exchanged look the same to everybody who has both.
-  it.each<[ImportKind, string, string]>([
-    ['customers', 'customer.create', 'customer.read'],
-    ['sites', 'site.write', 'site.read'],
-    ['contacts', 'customer.write', 'customer.read'],
-    ['installations', 'installation.write', 'installation.read'],
-    ['articles', 'article.write', 'article.read'],
-  ])('asks for the right of the kind and for no other: %s', async (kind, write, read) => {
+  // Rights as no role of the business has them: two kinds with their rights
+  // exchanged look the same to everybody who has both. The preview names what
+  // is there already, so taking a list over asks for the reading as well.
+  it.each<[ImportKind, string[], string]>([
+    ['customers', ['customer.create', 'customer.read'], 'customer.read'],
+    ['sites', ['site.write', 'site.read', 'customer.read'], 'site.read'],
+    ['contacts', ['customer.write', 'customer.read', 'site.read'], 'customer.read'],
+    [
+      'installations',
+      ['installation.write', 'installation.read', 'site.read', 'customer.read'],
+      'installation.read',
+    ],
+    ['articles', ['article.write', 'article.read'], 'article.read'],
+  ])('asks for the rights of the kind and for no other: %s', async (kind, write, read) => {
     const every = [
       ...new Set(
-        importKinds.flatMap((each) => [importKindWords[each].write, importKindWords[each].read]),
+        importKinds.flatMap((each) => [...importKindWords[each].write, importKindWords[each].read]),
       ),
     ]
     const holding = (rights: readonly string[]) =>
@@ -848,13 +892,17 @@ describe('who may', () => {
       (await out(kind, 'csv', who)).status,
     ]
 
-    expect(every).toEqual(expect.arrayContaining([write, read]))
-    expect(await answers(holding([write]))).toEqual([200, 201, 403])
+    expect(every).toEqual(expect.arrayContaining([...write, read]))
+    expect(await answers(holding(write))).toEqual([200, 201, 200])
     expect(await answers(holding([read]))).toEqual([403, 403, 200])
-    expect(await answers(holding(every.filter((right) => right !== write)))).toEqual([
-      403, 403, 200,
-    ])
-    expect(await answers(holding(every.filter((right) => right !== read)))).toEqual([200, 201, 403])
+    expect((await answers(holding(every.filter((right) => right !== read)))).at(-1)).toBe(403)
+
+    for (const missing of write) {
+      expect([
+        missing,
+        ...(await answers(holding(every.filter((right) => right !== missing)))).slice(0, 2),
+      ]).toEqual([missing, 403, 403])
+    }
   })
 
   it('reads no file for somebody on site or an auditor', async () => {

@@ -40,8 +40,13 @@ export interface ImportKindWords {
   /** "3 Kunden" */
   readonly one: string
   readonly many: string
-  /** What somebody needs to take such a list over, and to take it away. */
-  readonly write: Permission
+  /**
+   * What somebody needs to take such a list over, all of them: beside the
+   * writing also the reading of what a row is compared with and hangs on,
+   * since the preview says what is there already, by its name.
+   */
+  readonly write: readonly Permission[]
+  /** And to take it away. */
   readonly read: Permission
   readonly fields: readonly TableField[]
 }
@@ -79,7 +84,7 @@ export const importKindWords: Readonly<Record<ImportKind, ImportKindWords>> = {
     title: 'Kunden',
     one: 'Kunde',
     many: 'Kunden',
-    write: 'customer.create',
+    write: ['customer.create', 'customer.read'],
     read: 'customer.read',
     fields: [
       { key: 'name', label: 'Name', names: [...customerName, 'Kunde'], required: true },
@@ -96,7 +101,7 @@ export const importKindWords: Readonly<Record<ImportKind, ImportKindWords>> = {
     title: 'Objekte',
     one: 'Objekt',
     many: 'Objekte',
-    write: 'site.write',
+    write: ['site.write', 'site.read', 'customer.read'],
     read: 'site.read',
     fields: [
       ...ofCustomer,
@@ -109,7 +114,7 @@ export const importKindWords: Readonly<Record<ImportKind, ImportKindWords>> = {
     title: 'Ansprechpartner',
     one: 'Ansprechpartner',
     many: 'Ansprechpartner',
-    write: 'customer.write',
+    write: ['customer.write', 'customer.read', 'site.read'],
     read: 'customer.read',
     fields: [
       ...ofCustomer,
@@ -127,7 +132,7 @@ export const importKindWords: Readonly<Record<ImportKind, ImportKindWords>> = {
     title: 'Anlagen',
     one: 'Anlage',
     many: 'Anlagen',
-    write: 'installation.write',
+    write: ['installation.write', 'installation.read', 'site.read', 'customer.read'],
     read: 'installation.read',
     fields: [
       ...ofCustomer,
@@ -147,7 +152,7 @@ export const importKindWords: Readonly<Record<ImportKind, ImportKindWords>> = {
     title: 'Artikel',
     one: 'Artikel',
     many: 'Artikel',
-    write: 'article.write',
+    write: ['article.write', 'article.read'],
     read: 'article.read',
     fields: [
       {

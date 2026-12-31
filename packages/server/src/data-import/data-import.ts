@@ -157,18 +157,30 @@ const contactFrom = (values: ImportValues) => ({
 })
 
 /**
- * Holds the customers and sites the rows hang on until they are written. One
- * deleted meanwhile takes its people with it and would miss the new ones:
- * they would stay with nobody, and no list would show them.
+ * Holds the customers and sites the rows hang on until they are written, and
+ * with a site the customer it belongs to. One deleted meanwhile takes its
+ * people with it and would miss the new ones: they would stay with nobody,
+ * and no list would show them.
  */
 async function holdParents(tx: TenantTransaction, rows: readonly PlannedRow[]): Promise<void> {
-  // One order over all of them, so that two that hold several never wait for each other.
   const parents = [
     ...new Set(rows.flatMap(({ parentId }) => (parentId === null ? [] : [parentId]))),
   ].sort()
-  let held = 0
+  const owners: string[] = []
 
   for (const ids of inPieces(parents)) {
+    const those = await tx
+      .select({ customerId: sites.customerId })
+      .from(sites)
+      .where(inArray(sites.id, ids as SiteId[]))
+
+    owners.push(...those.map(({ customerId }) => customerId))
+  }
+
+  const there = new Set<string>()
+
+  // One order over all of them, so that two that hold several never wait for each other.
+  for (const ids of inPieces([...new Set([...parents, ...owners])].sort())) {
     await tx
       .select({ id: customers.id })
       .from(customers)
@@ -183,21 +195,22 @@ async function holdParents(tx: TenantTransaction, rows: readonly PlannedRow[]): 
       .from(customers)
       .where(and(inArray(customers.id, ids as CustomerId[]), inLists))
 
-    held += those.length
+    those.forEach(({ id }) => there.add(id))
   }
 
   for (const ids of inPieces(parents)) {
     const those = await tx
-      .select({ id: sites.id })
+      .select({ id: sites.id, customerId: sites.customerId })
       .from(sites)
       .where(and(inArray(sites.id, ids as SiteId[]), isNull(sites.deletedAt)))
       .orderBy(asc(sites.id))
       .for('share')
 
-    held += those.length
+    // Not there either when it went to another customer, whom nobody holds.
+    those.filter(({ customerId }) => there.has(customerId)).forEach(({ id }) => there.add(id))
   }
 
-  if (held < parents.length) {
+  if (!parents.every((id) => there.has(id))) {
     throw new ConflictException(
       'Einen Kunden oder ein Objekt aus der Liste gibt es inzwischen nicht mehr. Übernommen wurde nichts. Beim nächsten Versuch bleibt die Zeile außen vor.',
     )

@@ -49,10 +49,12 @@ import { todayInGermany } from '../today.js'
 import { RequiresPermission } from './authorization.js'
 import { CurrentIdentity, type RequestIdentity } from './identity.js'
 
-/** Asks for the right of the kind, which the route cannot name beforehand. */
-function mayOrRefuse(identity: RequestIdentity, right: Permission): void {
-  if (!isAllowed(identity, right)) {
-    throw new ForbiddenException(missingPermission(right))
+/** Asks for the rights of the kind, which the route cannot name beforehand. */
+function mayOrRefuse(identity: RequestIdentity, ...rights: readonly Permission[]): void {
+  for (const right of rights) {
+    if (!isAllowed(identity, right)) {
+      throw new ForbiddenException(missingPermission(right))
+    }
   }
 }
 
@@ -119,7 +121,7 @@ export class DataImportController {
   async plan(@CurrentIdentity() identity: RequestIdentity, @Req() request: Request) {
     const { kind, records } = asked(await tableBodyOf(request))
 
-    mayOrRefuse(identity, importKindWords[kind].write)
+    mayOrRefuse(identity, ...importKindWords[kind].write)
 
     const rows = await this.database.readingTenant(identity, async (tx) =>
       planImport(kind, records, await holdingsFor(tx, kind)),
@@ -141,7 +143,7 @@ export class DataImportController {
   async take(@CurrentIdentity() identity: RequestIdentity, @Req() request: Request) {
     const { kind, records, still } = asked(await tableBodyOf(request))
 
-    mayOrRefuse(identity, importKindWords[kind].write)
+    mayOrRefuse(identity, ...importKindWords[kind].write)
 
     return this.database.forTenant(identity, async (tx) => {
       await importLock(tx, identity.tenantId)
