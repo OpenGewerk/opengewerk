@@ -17,7 +17,7 @@ import {
   UnprocessableEntityException,
 } from '@nestjs/common'
 import { Database, isUuid, storedMediaType } from '@opengewerk/platform-server'
-import { desc, eq } from 'drizzle-orm'
+import { and, desc, eq, inArray, isNotNull } from 'drizzle-orm'
 
 import { mailboxFiles, receivedInvoices } from '../database/schema/index.js'
 import { MailboxRefused, MailboxUnreachable } from '../mailbox/client.js'
@@ -138,14 +138,14 @@ export class InvoiceMailboxController {
     }
   }
 
-  /** Reads the mailbox now and not in five minutes. */
+  /** Reads the mailbox now and not in five minutes, and says after a while that it still does. */
   @Post('pass')
   @HttpCode(200)
   @RequiresPermission('incoming_invoice.write')
   pass(@CurrentIdentity() identity: RequestIdentity): Promise<MailboxPass> {
     this.ready()
 
-    return this.mailboxes.pass(identity.tenantId, true)
+    return this.mailboxes.passFor(identity.tenantId)
   }
 
   private ready(): InvoiceMailboxContext {
@@ -179,8 +179,8 @@ export class InvoiceMailboxController {
   }
 }
 
-/** How many of the files that wait are listed, the newest first. */
-const filesShown = 200
+/** How many are listed: the files that wait before what is only told, and of each the newest first. */
+export const filesShown = 200
 
 /** What came by mail and waits for somebody (#339), for whoever takes invoices in. */
 @Controller('mailbox-files')
@@ -188,11 +188,16 @@ export class MailboxFilesController {
   constructor(
     private readonly database: Database,
     private readonly files: IncomingFiles,
+    private readonly mailboxes: InvoiceMailboxes,
   ) {}
 
   @Get()
   @RequiresPermission('incoming_invoice.read')
   list(@CurrentIdentity() identity: RequestIdentity) {
+    // Before the files: a pass that ends in between may have brought one more,
+    // and whoever looks on asks once again.
+    const reading = this.mailboxes.reads(identity.tenantId)
+
     return this.database.readingTenant(identity, async (tx) => {
       const row = await mailboxRow(tx)
       const files = await tx
@@ -208,12 +213,23 @@ export class MailboxFilesController {
         })
         .from(mailboxFiles)
         .leftJoin(receivedInvoices, eq(receivedInvoices.id, mailboxFiles.receivedInvoiceId))
-        .orderBy(desc(mailboxFiles.createdAt), desc(mailboxFiles.id))
+        .orderBy(
+          isNotNull(mailboxFiles.problem),
+          desc(mailboxFiles.createdAt),
+          desc(mailboxFiles.id),
+        )
         .limit(filesShown + 1)
 
       return {
-        // Whether there is a mailbox, and what is wrong with it.
-        mailbox: row === null ? null : { problem: row.problem, stopped: row.stopped },
+        // Whether there is a mailbox, what is wrong with it, and whether it is being read.
+        mailbox:
+          row === null
+            ? null
+            : {
+                problem: row.problem,
+                stopped: row.stopped,
+                reading,
+              },
         files: files.slice(0, filesShown),
         more: files.length > filesShown,
       }
@@ -240,6 +256,32 @@ export class MailboxFilesController {
     const bytes = await this.files.original(row.fileSha256)
 
     return served(bytes, storedMediaType(bytes, 'application/octet-stream'), row.fileName)
+  }
+
+  /**
+   * Puts away what was only told (#1502), of those somebody saw: what came
+   * since stays, and so does a file that waits, whatever is asked.
+   */
+  @Post('notices/put-away')
+  @HttpCode(204)
+  @RequiresPermission('incoming_invoice.write')
+  async putNoticesAway(
+    @CurrentIdentity() identity: RequestIdentity,
+    @Body() body: unknown,
+  ): Promise<void> {
+    const ids = (body as { ids?: unknown } | null)?.ids
+
+    if (!Array.isArray(ids) || ids.length === 0 || ids.length > filesShown || !ids.every(isUuid)) {
+      throw new BadRequestException(
+        `Es braucht die Kennungen von einem bis ${String(filesShown)} Hinweisen.`,
+      )
+    }
+
+    await this.database.forTenant(identity, (tx) =>
+      tx
+        .delete(mailboxFiles)
+        .where(and(inArray(mailboxFiles.id, ids as never[]), isNotNull(mailboxFiles.problem))),
+    )
   }
 
   /** Puts a file away that is no invoice. It goes for good. */

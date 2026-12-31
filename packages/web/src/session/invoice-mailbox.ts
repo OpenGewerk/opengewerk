@@ -40,7 +40,8 @@ export type MailboxPass =
       /** How often something was left out, with the reason in the list. */
       readonly refused: number
     }
-  | { readonly state: 'none' | 'busy' | 'stopped' }
+  /** `running` where it goes on longer than anybody waits for the answer. */
+  | { readonly state: 'none' | 'busy' | 'stopped' | 'running' }
   | { readonly state: 'failed'; readonly problem: string }
 
 export const invoiceMailboxKey = ['invoice-mailbox'] as const
@@ -72,9 +73,14 @@ export function readMailboxNow(): Promise<MailboxPass> {
 }
 
 export function mailboxFiles(): Promise<{
-  readonly mailbox: { readonly problem: string | null; readonly stopped: boolean } | null
+  readonly mailbox: {
+    readonly problem: string | null
+    readonly stopped: boolean
+    /** Whether it is being read right now. */
+    readonly reading: boolean
+  } | null
   readonly files: readonly MailboxFile[]
-  /** Whether older ones wait behind these. */
+  /** Whether others wait behind these. */
   readonly more: boolean
 }> {
   return request('/mailbox-files')
@@ -86,4 +92,12 @@ export function mailboxFileOf(id: string): Promise<RequestedFile> {
 
 export function putMailboxFileAway(id: string): Promise<unknown> {
   return request(`/mailbox-files/${encodeURIComponent(id)}`, { method: 'DELETE' })
+}
+
+/** Puts away what was only told, of those that are named. */
+export function putMailboxNoticesAway(ids: readonly string[]): Promise<unknown> {
+  return request('/mailbox-files/notices/put-away', {
+    method: 'POST',
+    body: JSON.stringify({ ids }),
+  })
 }

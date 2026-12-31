@@ -331,6 +331,7 @@ const titleFieldsByTable: Readonly<Record<string, readonly string[]>> = {
   // The mailbox invoices come to (#339) by its login, a file of a mail by its name.
   invoice_mailboxes: ['username'],
   mailbox_files: ['file_name'],
+  mailbox_mails: ['mail_checksum'],
   // What the business owes (#338): the invoice by its number, a part by its
   // account, a payment by its day.
   incoming_invoices: ['number'],

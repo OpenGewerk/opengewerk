@@ -165,6 +165,7 @@ export const auditTables: Readonly<Record<string, AuditTableWords>> = {
       password_set_at: 'Passwort gesetzt am',
       uid_validity: 'Zählung des Servers',
       last_uid: 'Zuletzt gelesene E-Mail',
+      again_to: 'Nach neuer Zählung noch einmal gelesen bis',
       problem: 'Störung',
       stopped: 'Angehalten',
       revision: 'Stand der Angaben',
@@ -181,6 +182,10 @@ export const auditTables: Readonly<Record<string, AuditTableWords>> = {
       received_on: 'Eingegangen am',
       received_invoice_id: 'E-Rechnung',
     },
+  },
+  mailbox_mails: {
+    label: 'Gelesene E-Mail aus dem Rechnungspostfach',
+    fields: { mail_checksum: 'Prüfsumme der E-Mail' },
   },
   // An e-invoice received (#337), written once.
   received_invoices: {

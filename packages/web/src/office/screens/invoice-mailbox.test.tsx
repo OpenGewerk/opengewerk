@@ -13,6 +13,7 @@ import {
   type MailboxFile,
   type MailboxView,
 } from '../../session/invoice-mailbox.js'
+import { receivedInvoicesKey } from '../../session/received-invoices.js'
 import { aTenantChoice } from '../../session/test-tenants.js'
 import { InvoiceMailboxScreen } from './invoice-mailbox.js'
 import { MailboxFiles } from './mailbox-files.js'
@@ -47,6 +48,9 @@ let mailbox: MailboxView | null
 let files: readonly MailboxFile[]
 /** Whether more wait than the server lists. */
 let more: boolean
+/** Whether the mailbox is being read right now. */
+let reading: boolean
+let held: Promise<void> | null
 let pass: unknown
 let refused: string | null
 let broken: boolean
@@ -76,9 +80,11 @@ beforeEach(() => {
   mailbox = kept
   files = [waiting]
   more = false
+  reading = false
   pass = { state: 'read', invoices: 0, files: 0, refused: 0 }
   refused = null
   broken = false
+  held = null
   failing = null
   calls = []
   vi.stubGlobal('fetch', (path: string, init?: RequestInit) => {
@@ -114,7 +120,13 @@ beforeEach(() => {
       files = files.filter((each) => path !== `/mailbox-files/${each.id}`)
     }
 
-    if (method === 'PUT' || method === 'DELETE') {
+    if (path === '/mailbox-files/notices/put-away') {
+      const { ids } = JSON.parse(String(init?.body)) as { ids: string[] }
+
+      files = files.filter((each) => !ids.includes(each.id))
+    }
+
+    if (method === 'PUT' || method === 'DELETE' || path.endsWith('/put-away')) {
       return Promise.resolve(new Response(null, { status: 204 }))
     }
 
@@ -127,13 +139,18 @@ beforeEach(() => {
       '/settings/invoice-mailbox': { mailbox, lookedAt: '2026-12-20T05:00:00Z' },
       '/settings/invoice-mailbox/pass': pass,
       '/mailbox-files': {
-        mailbox: mailbox === null ? null : { problem: mailbox.problem, stopped: mailbox.stopped },
+        mailbox:
+          mailbox === null ? null : { problem: mailbox.problem, stopped: mailbox.stopped, reading },
         files,
         more,
       },
     }
 
-    return Promise.resolve(new Response(JSON.stringify(answers[path] ?? {}), { status: 200 }))
+    const answer = new Response(JSON.stringify(answers[path] ?? {}), { status: 200 })
+
+    return held !== null && path === '/mailbox-files'
+      ? held.then(() => answer)
+      : Promise.resolve(answer)
   })
 })
 
@@ -344,10 +361,14 @@ describe('what came by mail', () => {
     files = [waiting, { ...waiting, id: 'f-2' }]
     open(<MailboxFiles />)
     expect(await screen.findAllByRole('button', { name: /weglegen/ })).toHaveLength(2)
-    expect(screen.queryByText(/weitere warten/)).toBeNull()
+    expect(screen.queryByText(/kommen noch mehr/)).toBeNull()
     more = true
     await queries.invalidateQueries()
-    expect(await screen.findByText(/Gezeigt sind die neuesten 2, weitere warten/)).toBeTruthy()
+    expect(
+      await screen.findByText(
+        /Die Liste zeigt 2 Einträge, zuerst die wartenden Dateien. Dahinter kommen noch mehr/,
+      ),
+    ).toBeTruthy()
   })
 
   it('says why a file was not kept, and offers nothing to open of it', async () => {
@@ -387,6 +408,134 @@ describe('what came by mail', () => {
         'Übernommen: eine E-Rechnung. Nicht alles ließ sich übernehmen, der Grund steht in der Liste.',
       ),
     ).toBeTruthy()
+  })
+
+  it('says that the mailbox is still being read, and shows by itself what came', async () => {
+    files = []
+    pass = { state: 'running' }
+    open(<MailboxFiles />)
+
+    const now = await screen.findByRole('button', { name: 'Jetzt abholen' })
+    // Locked under the focus, it keeps it and says so instead.
+    const locked = () => now.matches(':disabled, [aria-disabled="true"]')
+
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+
+    try {
+      reading = true
+      await userEvent.click(now)
+      expect(await screen.findByText(/wird gerade gelesen/)).toBeTruthy()
+      expect(locked()).toBe(true)
+      files = [waiting]
+
+      // The e-invoices come one by one as well, and not all at the end.
+      const invoices = vi.spyOn(queries, 'invalidateQueries')
+
+      await act(() => vi.advanceTimersByTimeAsync(5_000))
+      expect(await screen.findByRole('button', { name: /4711.pdf weglegen/ })).toBeTruthy()
+      expect(invoices).toHaveBeenCalledWith({ queryKey: receivedInvoicesKey })
+
+      // Read to the end: the list says what it always says, and those of the
+      // e-invoices are asked for a last time.
+      invoices.mockClear()
+      reading = false
+      await act(() => vi.advanceTimersByTimeAsync(5_000))
+      await waitFor(() => {
+        expect(screen.queryByText(/wird gerade gelesen/)).toBeNull()
+      })
+      expect(locked()).toBe(false)
+      expect(invoices).toHaveBeenCalledWith({ queryKey: receivedInvoicesKey })
+
+      const asked = calls.length
+
+      await act(() => vi.advanceTimersByTimeAsync(20_000))
+      expect(calls).toHaveLength(asked)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('asks for the e-invoices only once it knows whether the mailbox is still being read', async () => {
+    let goOn = () => {}
+
+    pass = { state: 'running' }
+    open(<MailboxFiles />)
+
+    const now = await screen.findByRole('button', { name: 'Jetzt abholen' })
+    const looked = () => calls.filter((each) => each.path === '/mailbox-files').length
+    const before = looked()
+    const invoices = vi.spyOn(queries, 'invalidateQueries')
+
+    held = new Promise((resolve) => {
+      goOn = resolve
+    })
+    await userEvent.click(now)
+    await waitFor(() => {
+      expect(looked()).toBe(before + 1)
+    })
+    // The pass may end while this answer is on its way.
+    expect(invoices).not.toHaveBeenCalledWith({ queryKey: receivedInvoicesKey })
+    goOn()
+    await waitFor(() => {
+      expect(invoices).toHaveBeenCalledWith({ queryKey: receivedInvoicesKey })
+    })
+  })
+
+  it('does not ask again and again for whoever only looks, and says so', async () => {
+    role = 'tax_adviser'
+    files = [waiting]
+    reading = true
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+
+    try {
+      open(
+        <>
+          <MailboxFiles />
+          <RightsAreThere />
+        </>,
+      )
+      expect(await screen.findByText('Rechte geladen')).toBeTruthy()
+      expect(await screen.findByText(/steht nach dem Neuladen hier/)).toBeTruthy()
+
+      const looked = () => calls.filter((each) => each.path === '/mailbox-files').length
+      const before = looked()
+
+      expect(before).toBeGreaterThan(0)
+      await act(() => vi.advanceTimersByTimeAsync(20_000))
+      expect(looked()).toBe(before)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('puts all it only tells away at once, after a question, and no file that waits', async () => {
+    const told = (id: string) => ({ ...waiting, id, fileName: `${id}.pdf`, problem: 'Leer.' })
+
+    files = [waiting, told('n-1')]
+    open(<MailboxFiles />)
+    expect(await screen.findByRole('button', { name: 'n-1.pdf weglegen' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Hinweise weglegen' })).toBeNull()
+    files = [waiting, told('n-1'), told('n-2')]
+    await act(() => queries.invalidateQueries({ queryKey: mailboxFilesKey }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Hinweise weglegen' }))
+
+    // One more comes behind the question: it was not seen, and is not meant.
+    files = [...files, told('n-3')]
+    await act(() => queries.invalidateQueries({ queryKey: mailboxFilesKey }))
+
+    const question = await screen.findByRole('alertdialog')
+
+    expect(question.textContent).toContain('2 Hinweise verschwinden')
+    expect(sent()).toEqual([])
+    await userEvent.click(within(question).getByRole('button', { name: 'Weglegen' }))
+    await waitFor(() => {
+      expect(sent()).toEqual([['POST', '/mailbox-files/notices/put-away', { ids: ['n-1', 'n-2'] }]])
+    })
+    await waitFor(() => {
+      expect(screen.queryByRole('button', { name: 'n-1.pdf weglegen' })).toBeNull()
+    })
+    expect(screen.getByRole('button', { name: 'n-3.pdf weglegen' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Rechnung 4711.pdf weglegen' })).toBeTruthy()
   })
 
   it('says that the list did not load, and loads it again', async () => {

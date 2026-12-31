@@ -649,6 +649,31 @@ describe('a question before something that cannot be taken back', () => {
     expect(answers).toEqual(['abbrechen', 'abbrechen', 'sperren'])
   })
 
+  it('leaves the focus where it is when the screen behind it is drawn anew', async () => {
+    const answers: string[] = []
+    const asked = (round: string) => (
+      <Confirm
+        open
+        title="Hinweise weglegen?"
+        confirm="Weglegen"
+        onConfirm={() => {}}
+        onCancel={() => answers.push(round)}
+      >
+        Die Hinweise verschwinden.
+      </Confirm>
+    )
+    const { rerender } = render(asked('erste'))
+    const action = screen.getByRole('button', { name: 'Weglegen' })
+
+    action.focus()
+    rerender(asked('zweite'))
+    expect(document.activeElement).toBe(action)
+
+    // And the way out is the one that was handed in last.
+    await userEvent.keyboard('{Escape}')
+    expect(answers).toEqual(['zweite'])
+  })
+
   it('is not there while it is not asked', () => {
     render(
       <Confirm
