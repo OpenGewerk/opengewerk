@@ -339,7 +339,9 @@ jobs:
 
 
           # What only sets a word apart: the sentence goes on inside and behind it.
-          INLINE = re.compile(r"</?(?:strong|em|b|i|br)\b[^<>]*>")
+          INLINE = re.compile(
+              r"</?(?:a|abbr|b|br|code|em|i|mark|small|span|strong|sub|sup|u)\b[^<>]*>"
+          )
           # A string inside of ${...}: a brace in it opens and closes nothing.
           QUOTED = re.compile(r"""(['"])[^'"`$\n]*\1""")
 
@@ -381,7 +383,8 @@ jobs:
               """
               for match in FAMILIAR.finditer(without_tags(text), begin, stop):
                   at = match.start()
-                  folder = plain[at] == "_" and match.group(0) == "dir" and text[at - 1] in "{(."
+                  before = text[max(0, at - 20):at].rstrip()[-1:]
+                  folder = plain[at] == "_" and match.group(0) == "dir" and before in "{(.,?:=&|+"
                   if not folder:
                       yield match
 
@@ -461,12 +464,15 @@ jobs:
               "'Hier finden Sie im Anhang ' +\n  'deinen Beleg.'",
               "<p>\n  Hier finden Sie im Anhang\n  <strong>deinen</strong> Beleg.\n</p>",
               "<p>Hier finden Sie im Anhang alles.<br />Für dich.</p>",
+              "<p>Hier finden Sie im Anhang alles. <span>Das ist dein Beleg.</span></p>",
+              "`Hier finden Sie im Anhang ${late ? 'von dir' : ''} den Beleg.`",
               "`Hier finden Sie im Anhang ${'{'} den Beleg.`, 'Hier können Sie speichern.'",
               "<p>Hier finden Sie im Anhang alles.</p><p>Hier können Sie speichern.</p>",
               "'Hier können Sie speichern.'",
           )
           LET_THROUGH = (
               "`Hier finden Sie im Anhang ${join(dir, path.dir)} den Beleg, den Sie brauchen.`",
+              "`Hier finden Sie im Anhang ${join(root, dir)} und ${late ? dir : root}.`",
               "`Hier finden Sie im Anhang, Frau O'Connor, was Sie brauchen.`",
               "<p>Hier finden Sie im Anhang, was <em>Sie</em> brauchen.</p><p>Das gehört dir.</p>",
               "<p>Hier finden Sie im Anhang <em dir='auto'>alles</em>.</p>",
