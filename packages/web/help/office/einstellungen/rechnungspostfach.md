@@ -11,7 +11,7 @@ Viele Lieferanten schicken ihre Rechnung per E-Mail. Hat der Betrieb dafür ein 
 
 ## Gut zu wissen
 
-- Alle fünf Minuten sieht OpenGewerk nach. Wer nicht warten will, drückt unter [E-Rechnungen](/e-rechnungen) „Jetzt abholen“. Dauert es länger, läuft der Abruf von selbst weiter, und die Liste füllt sich nach und nach.
+- Alle fünf Minuten sieht OpenGewerk nach. Wer nicht warten will, drückt unter [E-Rechnungen](/e-rechnungen) „Jetzt abholen“. Dauert es länger, läuft der Abruf von selbst weiter, und die Liste füllt sich nach und nach. Wer Eingangsrechnungen nur ansehen darf, etwa die Steuerberatung, lädt dafür die Seite neu.
 - Geholt wird, was nach dem Einrichten ankommt. Ältere E-Mails bleiben, wie sie sind. Eine Ausnahme: Nummeriert der Anbieter das Postfach neu, etwa nach einem Umzug, sieht OpenGewerk einmal die letzten zwei Wochen durch. Dabei können auch Rechnungen von vor dem Einrichten kommen; eine schon erfasste kommt nicht doppelt, und was weggelegt ist, bleibt in der Regel weg. Noch einmal erscheint es, wenn der Umzug die E-Mail verändert hat. Auch der Hinweis zu einer E-Mail, die sich nicht holen ließ, etwa weil sie zu groß ist, kommt dann wieder.
 - Eine XRechnung oder ein ZUGFeRD-PDF kommt zu den [E-Rechnungen](/e-rechnungen) und wird dort geprüft. Ein einfaches PDF wartet dort unter „Aus dem Postfach“, bis es jemand erfasst oder weglegt.
 - Das gilt auch für eine Rechnung in einer weitergeleiteten E-Mail. Steckt sie in mehr als zwei E-Mails ineinander, kommt sie nicht mit, und unter „Aus dem Postfach“ steht ein Hinweis.
