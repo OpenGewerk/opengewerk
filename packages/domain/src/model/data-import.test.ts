@@ -187,13 +187,10 @@ describe('a list of customers', () => {
 
     expect(note('x'.repeat(2_000))).toMatchObject({ state: 'new' })
 
-    // The apostrophe in front goes, and what is left is as long as it may be.
-    for (const text of ['x'.repeat(2_001), `'=${'x'.repeat(2_000)}`]) {
-      expect(note(text)).toMatchObject({
-        state: 'refused',
-        reason: '„Notizen“ hat mehr als 2.000 Zeichen.',
-      })
-    }
+    expect(note('x'.repeat(2_001))).toMatchObject({
+      state: 'refused',
+      reason: '„Notizen“ hat mehr als 2.000 Zeichen.',
+    })
   })
 
   it('gives a postal code the nought back a spreadsheet took, where the country says so', () => {

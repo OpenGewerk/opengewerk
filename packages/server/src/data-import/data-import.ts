@@ -1,6 +1,7 @@
 import { ConflictException, UnprocessableEntityException } from '@nestjs/common'
 import {
   addressInOne,
+  type CustomerId,
   type ImportHoldings,
   type ImportKind,
   importKindWords,
@@ -10,6 +11,7 @@ import {
   lineUnitLabel,
   noHoldings,
   type PlannedRow,
+  type SiteId,
   type TenantId,
   valueWords,
   type PriceBase,
@@ -21,7 +23,7 @@ import {
   type TableCell,
   type TenantTransaction,
 } from '@opengewerk/platform-server'
-import { and, asc, eq, isNull, sql } from 'drizzle-orm'
+import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm'
 
 import {
   articleMarkups,
@@ -154,6 +156,46 @@ const contactFrom = (values: ImportValues) => ({
   phone: values['contactPhone'] as string | null,
 })
 
+/**
+ * Holds the customers and sites the rows hang on until they are written. One
+ * deleted meanwhile takes its people with it and would miss the new ones:
+ * they would stay with nobody, and no list would show them.
+ */
+async function holdParents(tx: TenantTransaction, rows: readonly PlannedRow[]): Promise<void> {
+  const parents = [
+    ...new Set(rows.flatMap(({ parentId }) => (parentId === null ? [] : [parentId]))),
+  ]
+  let held = 0
+
+  for (const ids of inPieces(parents)) {
+    const those = await tx
+      .select({ id: customers.id })
+      .from(customers)
+      .where(and(inArray(customers.id, ids as CustomerId[]), inLists))
+      .orderBy(asc(customers.id))
+      .for('share')
+
+    held += those.length
+  }
+
+  for (const ids of inPieces(parents)) {
+    const those = await tx
+      .select({ id: sites.id })
+      .from(sites)
+      .where(and(inArray(sites.id, ids as SiteId[]), isNull(sites.deletedAt)))
+      .orderBy(asc(sites.id))
+      .for('share')
+
+    held += those.length
+  }
+
+  if (held < parents.length) {
+    throw new ConflictException(
+      'Ein Kunde oder ein Objekt aus der Liste wurde inzwischen gelöscht. Übernommen wurde nichts. Beim nächsten Versuch bleibt die Zeile außen vor.',
+    )
+  }
+}
+
 /** Writes the planned rows, in the transaction of the caller: all of them or none. */
 export async function writeRows(
   tx: TenantTransaction,
@@ -162,6 +204,8 @@ export async function writeRows(
   rows: readonly PlannedRow[],
   today: IsoDate,
 ): Promise<void> {
+  await holdParents(tx, rows)
+
   for (const piece of inPieces(rows)) {
     const each = piece.flatMap((row) =>
       row.values === null ? [] : [{ values: row.values, parentId: row.parentId }],

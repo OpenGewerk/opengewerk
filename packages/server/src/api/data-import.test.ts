@@ -269,6 +269,58 @@ describe('a list that is taken over', () => {
     expect(await planned()).toMatchObject([{ state: 'double' }])
   })
 
+  it.each([
+    ['customers', ['Kunde', 'Nachname'], ['Anna Berg', 'Jensen']],
+    ['sites', ['Kunde', 'Objekt', 'Nachname'], ['Anna Berg', 'Lager', 'Jensen']],
+  ])('hangs nobody on one of the %s deleted meanwhile', async (parents, head, row) => {
+    await take('customers', [['Kunde'], ['Anna Berg']])
+    await take('sites', [
+      ['Kunde', 'Objekt'],
+      ['Anna Berg', 'Lager'],
+    ])
+
+    const list = withColumns('contacts', sheetOf([head, row]))
+    const holding = holdQuery(
+      (text) => text.includes(`from "${parents}"`) && text.endsWith('for share'),
+    )
+    const taking = send('/data-import', list).then((answer) => answer)
+
+    await holding.reached
+    await admin.query(`update ${parents} set deleted_at = now()`)
+    holding.release()
+
+    const { status, body } = await taking
+
+    expect([status, (body as { message: string }).message]).toEqual([
+      409,
+      expect.stringContaining('Übernommen wurde nichts. Beim nächsten Versuch bleibt'),
+    ])
+    expect(await rowsOf('select id from contacts')).toEqual([])
+    // As the sentence says: the next attempt leaves the row out.
+    expect((await send('/data-import', list).expect(201)).body).toEqual({ taken: 0, left: 1 })
+  })
+
+  it('goes with a customer somebody deletes while the row is written', async () => {
+    await take('customers', [['Kunde'], ['Anna Berg']])
+
+    const writing = holdQuery((text) => text.startsWith('insert into "contacts"'))
+    const taking = take('contacts', [
+      ['Kunde', 'Nachname'],
+      ['Anna Berg', 'Jensen'],
+    ])
+
+    await writing.reached
+
+    const deleting = admin.query('update customers set deleted_at = now()')
+
+    await waitingForProcess(admin, writing.holder(), deleting)
+    writing.release()
+    expect(await taking).toEqual({ taken: 1, left: 0 })
+    await deleting
+    expect(await rowsOf('select id from contacts where deleted_at is null')).toEqual([])
+    expect(await rowsOf('select family_name from contacts')).toEqual([{ family_name: 'Jensen' }])
+  })
+
   it('takes a number again whose article was deleted', async () => {
     const list = [
       ['Nummer', 'Bezeichnung', 'Einheit'],
@@ -397,6 +449,7 @@ describe('a list that goes out', () => {
     }
 
     // As the lists above say it, so that nothing is lost the same way twice.
+    expect(before.get('articles')).toMatchObject([{ number: 'A-1', price: '123455 je 1000' }])
     expect(before.get('contacts')).toEqual([
       {
         given_name: 'Ole',
