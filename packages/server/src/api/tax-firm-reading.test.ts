@@ -1079,8 +1079,8 @@ describe('what a business buys, for a tax firm', () => {
       `insert into journal_entries (id, tenant_id, year, number, kind, booked_on, document_date, text, chart, created_by)
          values ('${sold}', '${west}', 2026, 900, 'manual', '2026-05-20', '2026-05-20', 'Holz', 'skr03', 'moritz')`,
       `insert into journal_lines (tenant_id, entry_id, position, account, side, amount_cents)
-         values ('${west}', '${sold}', 1, '1000', 'debit', 10700), ('${west}', '${sold}', 2, '8300', 'credit', 10000),
-                ('${west}', '${sold}', 3, '1771', 'credit', 700)`,
+         values ('${west}', '${sold}', 1, '1000', 'debit', 10805), ('${west}', '${sold}', 2, '8300', 'credit', 10098),
+                ('${west}', '${sold}', 3, '1771', 'credit', 707)`,
     )
 
     const { items } = await page('/periods?year=2026', firm)
@@ -1103,7 +1103,10 @@ describe('what a business buys, for a tax firm', () => {
         net_sales_cents: 0,
       },
     })
-    expect(month('2026-05')).toMatchObject({ vat_return: { net_sales_cents: 10_000 } })
+    // In whole euros, as the form has it, and the tax out of these.
+    expect(month('2026-05')).toMatchObject({
+      vat_return: { net_sales_cents: 10_000, output_tax_cents: 700 },
+    })
     expect(month('2026-04')).toMatchObject({
       is_locked: false,
       vat_return: { status: 'draft', permanent_extension: true },

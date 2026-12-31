@@ -600,6 +600,8 @@ async function vatOf(
     ...(figures === null
       ? {}
       : {
+          // As the return says it, in whole euros, and not as the journal does: the tax beside it
+          // is worked out of these.
           net_sales_cents: figures.lines.reduce(
             (sum, line) =>
               sum + (turnoverFields.has(line.baseField ?? '') ? (line.baseEuros ?? 0) * 100 : 0),

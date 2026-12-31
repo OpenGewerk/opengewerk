@@ -62,5 +62,8 @@ describe('an invitation', () => {
     expect(taxFirmProblem('K'.repeat(201), ['read:ledger'])).toContain('höchstens 200')
     expect(taxFirmProblem('Kanzlei Sommer', [])).toContain('Mindestens eine')
     expect(taxFirmProblem('Kanzlei Sommer', ['write:closing'])).toContain('gibt es nicht')
+    expect(taxFirmProblem('Kanzlei Sommer', ['read:ledger', 'write:closing'])).toContain(
+      'gibt es nicht',
+    )
   })
 })

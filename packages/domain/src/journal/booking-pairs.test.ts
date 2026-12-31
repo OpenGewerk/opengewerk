@@ -35,6 +35,14 @@ describe('a booking as pairs', () => {
         line('8400', 'credit', 11_900, '3'),
       ]).map((pair) => pair.taxKey),
     ).toEqual(['3', '3'])
+    // What is bought names it on the side of the debit.
+    expect(
+      bookingPairs([
+        line('3400', 'debit', 10_000, '9'),
+        line('1576', 'debit', 1_900),
+        line('1600', 'credit', 11_900),
+      ]).map((pair) => pair.taxKey),
+    ).toEqual(['9', null])
   })
 
   it('moves on every account what the lines of the booking move', () => {
