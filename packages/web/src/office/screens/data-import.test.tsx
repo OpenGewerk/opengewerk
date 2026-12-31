@@ -44,6 +44,7 @@ let role: string
 let refused: string | null
 let plan: readonly ShownRow[]
 let held: Promise<void> | null
+let heldAt: string
 let calls: { readonly method: string; readonly path: string; readonly body: unknown }[]
 
 const open = () =>
@@ -73,6 +74,7 @@ beforeEach(() => {
   refused = null
   plan = planned
   held = null
+  heldAt = '/data-import/plan'
   calls = []
   vi.stubGlobal('fetch', async (path: string, init?: RequestInit) => {
     const method = init?.method ?? 'GET'
@@ -93,7 +95,7 @@ beforeEach(() => {
       })
     }
 
-    if (path === '/data-import/plan') {
+    if (path === heldAt) {
       await held
     }
 
@@ -211,6 +213,34 @@ describe('taking a list over', () => {
     await userEvent.click(screen.getByRole('checkbox', { name: /Zeile 202\)/ }))
     expect(screen.getByRole('button', { name: '1 Kunde übernehmen' })).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Weitere zeigen' })).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: '1 Kunde übernehmen' }))
+    await screen.findByText(/übernommen\./)
+    expect(sent('/data-import')).toMatchObject([{ still: [202] }])
+  })
+
+  it('keeps the choice while the rows are written, and says what became of them', async () => {
+    let answer = () => undefined as void
+
+    held = new Promise((resolve) => {
+      answer = resolve
+    })
+    heldAt = '/data-import'
+    open()
+    await choose()
+    await userEvent.click(screen.getByRole('button', { name: 'Vorschau' }))
+    await userEvent.click(await screen.findByRole('button', { name: '1 Kunde übernehmen' }))
+
+    for (const name of ['Was steht in der Tabelle?', 'Blatt', 'Feld für Firma']) {
+      expect([name, (screen.getByLabelText(name) as HTMLSelectElement).disabled]).toEqual([
+        name,
+        true,
+      ])
+    }
+
+    answer()
+    expect(await screen.findByText(/2 Kunden übernommen/)).toBeTruthy()
+    // Written: another sheet of the same file may follow.
+    expect((screen.getByLabelText('Blatt') as HTMLSelectElement).disabled).toBe(false)
   })
 })
 

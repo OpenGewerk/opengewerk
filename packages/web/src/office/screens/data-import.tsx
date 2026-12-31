@@ -124,6 +124,8 @@ function Import({ kinds }: { readonly kinds: readonly ImportKind[] }) {
   const [still, setStill] = useState<ReadonlySet<number>>(new Set())
   const [done, setDone] = useState<{ readonly taken: number; readonly left: number } | null>(null)
   const [busy, setBusy] = useState(false)
+  // While the rows are being written, the choice stays the one they are written by.
+  const [writing, setWriting] = useState(false)
   const [problem, setProblem] = useState<string | null>(null)
   // Counts what was chosen, so that an answer to the choice before is told from one to this.
   const choice = useRef(0)
@@ -182,7 +184,7 @@ function Import({ kinds }: { readonly kinds: readonly ImportKind[] }) {
         <div className="flex flex-col gap-3">
           <SettingsText>
             Die erste Zeile der Tabelle nennt die Spalten. Bei einem Umzug in dieser Reihenfolge:
-            Kunden, Ansprechpartner, Objekte, Anlagen. Vor dem Übernehmen zeigt eine Vorschau, was
+            Kunden, Objekte, Ansprechpartner, Anlagen. Vor dem Übernehmen zeigt eine Vorschau, was
             aus jeder Zeile wird.
           </SettingsText>
           <div className="max-w-[320px]">
@@ -202,6 +204,7 @@ function Import({ kinds }: { readonly kinds: readonly ImportKind[] }) {
         file={file}
         sheet={at}
         busy={busy}
+        locked={writing}
         problem={file === null ? problem : null}
         onSheet={(index) => {
           begin({ at: index })
@@ -213,7 +216,13 @@ function Import({ kinds }: { readonly kinds: readonly ImportKind[] }) {
         }}
       />
       {sheet === undefined ? null : (
-        <ColumnsPanel sheet={sheet} fields={fields} mapping={mapping} onChange={choose} />
+        <ColumnsPanel
+          sheet={sheet}
+          fields={fields}
+          mapping={mapping}
+          onChange={choose}
+          locked={writing}
+        />
       )}
       {sheet === undefined || rows !== null ? null : (
         <div className="flex justify-end">
@@ -271,16 +280,13 @@ function Import({ kinds }: { readonly kinds: readonly ImportKind[] }) {
             icon={Check}
             disabled={busy || count === 0}
             onClick={() => {
+              setWriting(true)
               void step(async () => {
-                const asked = choice.current
-                const written = await takeDataImport({ kind, sheet, mapping, still: [...still] })
-
-                if (asked === choice.current) {
-                  setDone(written)
-                }
-
+                setDone(await takeDataImport({ kind, sheet, mapping, still: [...still] }))
                 // The lists of the office are read from this device.
                 void client.synchronise().catch(() => undefined)
+              }).finally(() => {
+                setWriting(false)
               })
             }}
           >
