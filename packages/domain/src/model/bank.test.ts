@@ -421,6 +421,34 @@ describe('money that came in', () => {
     ])
   })
 
+  it('is not certain of an invoice of the reminder where the bank names one that is paid', () => {
+    const remindedBy = ['MA-2026-0007']
+    const told = (purpose: string) =>
+      bankProposals(came(119_000, purpose), {
+        ...nothing,
+        recorded: [
+          recorded('p-1', {
+            amountCents: 119_000,
+            on: day('2026-11-20'),
+            numbers: ['RE-2026-0042'],
+            remindedBy,
+          }),
+        ],
+        receivables: [receivable('RE-2026-0043', 119_000, { remindedBy })],
+      }).map(({ kind, exact, reason }) => [kind, exact, reason.split(', ').slice(-2).join(', ')])
+
+    expect(told('RE-2026-0042 MA-2026-0007')).toEqual([
+      ['recorded', true, 'Schon gebucht, Betrag und Tag passen'],
+      ['receivables', false, 'aber die Bank nennt eine andere Rechnung, bitte prüfen'],
+    ])
+    // With both of them named it may be the open one.
+    expect(told('RE-2026-0042 RE-2026-0043 MA-2026-0007')).toContainEqual([
+      'receivables',
+      true,
+      expect.stringContaining('der Betrag stimmt'),
+    ])
+  })
+
   it('goes to the invoices of a reminder before its fee, in whatever order they come', () => {
     const remindedBy = ['MA-2026-0007']
     const receivables = [
@@ -496,6 +524,26 @@ describe('money that came in', () => {
         ],
       }),
     ).toMatchObject([{ shares: [{ number: 'RE-2026-0102' }], exact: true }])
+    // One may be paid less its discount, and another one in full.
+    expect(told(19_800, [10_000, 10_000], 0, 'MA-2026-0007', discount)).toEqual([
+      [['RE-2026-0101', 'RE-2026-0102'], false, 'der Betrag passt mehrfach'],
+    ])
+    expect(told(14_800, [10_000, 5_000], 0, 'MA-2026-0007', discount)[0]?.[1]).toBe(false)
+    // All of so many less the discounts may be some of them as well.
+    expect(
+      bankProposals(came(11_100, 'MA-2026-0007'), {
+        ...nothing,
+        receivables: [
+          ...Array.from({ length: 12 }, (_, at) =>
+            receivable(`RE-2026-02${String(at + 10)}`, 100, { remindedBy }),
+          ),
+          receivable('RE-2026-0230', 10_000, {
+            remindedBy,
+            discount: { ...discount, amountCents: 100 },
+          }),
+        ],
+      }),
+    ).toMatchObject([{ exact: false }])
     // One with nothing left but its discount takes no money.
     expect(told(9_800, [200, 10_000], 0, 'MA-2026-0007', discount)).toEqual([
       [['RE-2026-0102'], true, 'der Betrag stimmt abzüglich Skonto'],
