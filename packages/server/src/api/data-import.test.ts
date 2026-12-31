@@ -24,7 +24,7 @@ import { applicationDatabaseUrl, connect, resetToMigrated } from '../database/te
 import { todayInGermany } from '../today.js'
 import { ApiModule } from './api.module.js'
 import { binary } from './test-binary.js'
-import { holdQuery, waitingForProcess } from './test-hold.js'
+import { holdQuery, waitingFor, waitingForProcess } from './test-hold.js'
 import { as, testIdentities as identities } from './test-identity.js'
 
 /**
@@ -298,6 +298,38 @@ describe('a list that is taken over', () => {
     expect(await rowsOf('select id from contacts')).toEqual([])
     // As the sentence says: the next attempt leaves the row out.
     expect((await send('/data-import', list).expect(201)).body).toEqual({ taken: 0, left: 1 })
+  })
+
+  it('hangs nobody on a customer restricted while the import waited for it', async () => {
+    await take('customers', [['Kunde'], ['Anna Berg']])
+
+    const list = withColumns(
+      'contacts',
+      sheetOf([
+        ['Kunde', 'Nachname'],
+        ['Anna Berg', 'Jensen'],
+      ]),
+    )
+    const office = await admin.connect()
+
+    try {
+      await office.query('begin; set local session_replication_role = replica')
+      await office.query('select id from customers for no key update')
+      await office.query(
+        `insert into erasure_requests (tenant_id, customer_id, received_on, channel, status, restricted_at, answer_due_on, created_by)
+           select tenant_id, id, current_date, 'letter', 'restricted', now(), current_date, 'jonas' from customers`,
+      )
+
+      const taking = send('/data-import', list).then((answer) => answer.status)
+
+      await waitingFor(admin, office, taking)
+      await office.query('commit')
+      expect(await taking).toBe(409)
+      expect(await rowsOf('select id from contacts')).toEqual([])
+    } finally {
+      await office.query('rollback')
+      office.release()
+    }
   })
 
   it('goes with a customer somebody deletes while the row is written', async () => {

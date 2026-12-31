@@ -162,18 +162,26 @@ const contactFrom = (values: ImportValues) => ({
  * they would stay with nobody, and no list would show them.
  */
 async function holdParents(tx: TenantTransaction, rows: readonly PlannedRow[]): Promise<void> {
+  // One order over all of them, so that two that hold several never wait for each other.
   const parents = [
     ...new Set(rows.flatMap(({ parentId }) => (parentId === null ? [] : [parentId]))),
-  ]
+  ].sort()
   let held = 0
 
   for (const ids of inPieces(parents)) {
+    await tx
+      .select({ id: customers.id })
+      .from(customers)
+      .where(inArray(customers.id, ids as CustomerId[]))
+      .orderBy(asc(customers.id))
+      .for('share')
+
+    // Asked in a statement of its own: the one that waited for somebody who
+    // restricted a customer still sees the requests of before.
     const those = await tx
       .select({ id: customers.id })
       .from(customers)
       .where(and(inArray(customers.id, ids as CustomerId[]), inLists))
-      .orderBy(asc(customers.id))
-      .for('share')
 
     held += those.length
   }
@@ -191,7 +199,7 @@ async function holdParents(tx: TenantTransaction, rows: readonly PlannedRow[]): 
 
   if (held < parents.length) {
     throw new ConflictException(
-      'Ein Kunde oder ein Objekt aus der Liste wurde inzwischen gelöscht. Übernommen wurde nichts. Beim nächsten Versuch bleibt die Zeile außen vor.',
+      'Einen Kunden oder ein Objekt aus der Liste gibt es inzwischen nicht mehr. Übernommen wurde nichts. Beim nächsten Versuch bleibt die Zeile außen vor.',
     )
   }
 }

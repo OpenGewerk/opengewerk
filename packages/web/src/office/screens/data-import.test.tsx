@@ -316,7 +316,17 @@ describe('taking a list away', () => {
       expect(calls.at(-1)?.path).toBe(`/data-export/customers?format=${format}`)
     }
 
-    expect(screen.queryByRole('button', { name: /^Anlagen als/ })).toBeNull()
+    // All it may read and nothing beside: no sites, nothing at one and no articles.
+    expect(
+      screen
+        .getAllByRole('button', { name: / herunterladen$/ })
+        .map((button) => button.getAttribute('aria-label')),
+    ).toEqual(
+      ['Kunden', 'Ansprechpartner'].flatMap((list) => [
+        `${list} als Excel-Datei herunterladen`,
+        `${list} als CSV herunterladen`,
+      ]),
+    )
     // It creates no customer, and so takes none over.
     expect(screen.queryByText('Was steht in der Tabelle?')).toBeNull()
   })
