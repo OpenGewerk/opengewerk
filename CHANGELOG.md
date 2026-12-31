@@ -48,11 +48,11 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Behoben
 
-- Drei Randfälle beim Rechnungspostfach (#1502). „Jetzt abholen“ antwortet spätestens nach 45 Sekunden. Dauert der
-  Abruf länger, läuft er weiter, und die Liste füllt sich von selbst. Bisher konnte der Proxy vorher aufgeben, und das
-  Büro sah einen Fehler, obwohl alles ankam. Nummeriert der Mailserver seine E-Mails neu, bringt eine schon gelesene
-  keinen zweiten Hinweis, und was sie gebracht hat und weggelegt ist, bleibt weg. Unter „Aus dem Postfach“ stehen wartende Dateien vor den
-  Hinweisen, und alle gezeigten Hinweise lassen sich auf einmal weglegen. Eine Rückfrage behält den
+- Drei Randfälle beim Rechnungspostfach (#1502). „Jetzt abholen“ antwortet spätestens nach 45 Sekunden. Dauert der Abruf
+  länger, läuft er weiter, und die Liste füllt sich von selbst. Bisher konnte der Proxy vorher aufgeben, und das Büro
+  sah einen Fehler, obwohl alles ankam. Nummeriert der Mailserver seine E-Mails neu, bringt eine schon gelesene keinen
+  zweiten Hinweis, und was sie gebracht hat und weggelegt ist, bleibt weg. Unter „Aus dem Postfach“ stehen wartende
+  Dateien vor den Hinweisen, und alle gezeigten Hinweise lassen sich auf einmal weglegen. Eine Rückfrage behält den
   Fokus, wenn sich der Bildschirm dahinter erneuert. Migration 0218.
 - In den Dokumenten zum Datenschutz bleibt ein eingetragener Text, der mit einem Strich oder einer Nummer beginnt, Text
   und wird keine Liste mehr (#346). Warum: Aus „- Büro“ wurde im PDF sonst ein Listenpunkt, aus „---“ eine Linie.

@@ -1699,6 +1699,54 @@ describe('a pass over the mailbox', () => {
     }
   })
 
+  it('does not lock itself and a removal of the mailbox out over a mail that came before', async () => {
+    const removing = await admin.connect()
+
+    try {
+      await save().expect(204)
+      mails = [{ uid: 10, source: mailWith([paper()]) }]
+      await pass()
+      // The same one once more, and the mailbox goes while it is taken in.
+      mails = [{ uid: 11, source: mailWith([paper()]) }]
+      scan = async () => {
+        // Of the two, this one is to be given up where they wait for each other.
+        await removing.query("begin; set local deadlock_timeout = '10ms'")
+        await removing.query('select 1 from invoice_mailboxes where tenant_id = $1 for update', [
+          north,
+        ])
+
+        return { state: 'clean' }
+      }
+
+      const { rows } = await removing.query<{ pid: number }>('select pg_backend_pid() as pid')
+      const begun = pass()
+      const behind = async () =>
+        (
+          await admin.query(
+            'select 1 from pg_stat_activity where $1 = any(pg_blocking_pids(pid))',
+            [rows[0]?.pid],
+          )
+        ).rowCount
+      let waitingBehind = await behind()
+
+      for (let tries = 0; tries < 200 && waitingBehind !== 1; tries += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 20))
+        waitingBehind = await behind()
+      }
+
+      expect(waitingBehind).toBe(1)
+      // Each of them writes to the change log as well.
+      await removing.query('delete from invoice_mailboxes where tenant_id = $1', [north])
+      await removing.query('delete from mailbox_mails where tenant_id = $1', [north])
+      await removing.query('commit')
+      expect(await begun).toEqual({ state: 'busy' })
+      expect(await count('select 1 from mailbox_mails')).toBe(0)
+    } finally {
+      await removing.query('rollback')
+      removing.release()
+    }
+  })
+
   it('answers whoever asked while a long pass goes on, and says so until it is through', async () => {
     const context = app.get<{ answerWithinMs?: number }>(INVOICE_MAILBOX)
     let goOn = () => {}

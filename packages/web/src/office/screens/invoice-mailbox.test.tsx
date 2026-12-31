@@ -50,6 +50,7 @@ let files: readonly MailboxFile[]
 let more: boolean
 /** Whether the mailbox is being read right now. */
 let reading: boolean
+let held: Promise<void> | null
 let pass: unknown
 let refused: string | null
 let broken: boolean
@@ -83,6 +84,7 @@ beforeEach(() => {
   pass = { state: 'read', invoices: 0, files: 0, refused: 0 }
   refused = null
   broken = false
+  held = null
   failing = null
   calls = []
   vi.stubGlobal('fetch', (path: string, init?: RequestInit) => {
@@ -144,7 +146,11 @@ beforeEach(() => {
       },
     }
 
-    return Promise.resolve(new Response(JSON.stringify(answers[path] ?? {}), { status: 200 }))
+    const answer = new Response(JSON.stringify(answers[path] ?? {}), { status: 200 })
+
+    return held !== null && path === '/mailbox-files'
+      ? held.then(() => answer)
+      : Promise.resolve(answer)
   })
 })
 
@@ -447,6 +453,32 @@ describe('what came by mail', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  it('asks for the e-invoices only once it knows whether the mailbox is still being read', async () => {
+    let goOn = () => {}
+
+    pass = { state: 'running' }
+    open(<MailboxFiles />)
+
+    const now = await screen.findByRole('button', { name: 'Jetzt abholen' })
+    const looked = () => calls.filter((each) => each.path === '/mailbox-files').length
+    const before = looked()
+    const invoices = vi.spyOn(queries, 'invalidateQueries')
+
+    held = new Promise((resolve) => {
+      goOn = resolve
+    })
+    await userEvent.click(now)
+    await waitFor(() => {
+      expect(looked()).toBe(before + 1)
+    })
+    // The pass may end while this answer is on its way.
+    expect(invoices).not.toHaveBeenCalledWith({ queryKey: receivedInvoicesKey })
+    goOn()
+    await waitFor(() => {
+      expect(invoices).toHaveBeenCalledWith({ queryKey: receivedInvoicesKey })
+    })
   })
 
   it('does not ask again and again for whoever only looks, and says so', async () => {

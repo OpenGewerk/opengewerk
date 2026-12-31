@@ -135,10 +135,10 @@ export function MailboxFiles() {
       setBusy(false)
       setAway(null)
       setNoticesAway(null)
-      await Promise.all([
-        queries.invalidateQueries({ queryKey: mailboxFilesKey }),
-        queries.invalidateQueries({ queryKey: receivedInvoicesKey }),
-      ])
+      // One after the other: where this says that nothing is being read any more,
+      // the list below has to be from after that.
+      await queries.invalidateQueries({ queryKey: mailboxFilesKey })
+      await queries.invalidateQueries({ queryKey: receivedInvoicesKey })
     }
   }
 

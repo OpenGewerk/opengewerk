@@ -568,6 +568,10 @@ export class InvoiceMailboxes {
       receivedOn: todayInGermany(mail.arrivedAt),
     }
     const counts = await this.inTenant(tenantId, async (tx) => {
+      // The mailbox first, as whoever removes it does: the change log and the
+      // checksums come behind it, and neither waits for the other.
+      await moveOn(tx, row, session, mail)
+
       let invoiceId: string | null = null
       let [invoices, files] = [0, 0]
 
@@ -589,8 +593,6 @@ export class InvoiceMailboxes {
       if (taken.length > 0 && fetched.sha256 !== null) {
         await remember(tx, tenantId, fetched.sha256)
       }
-
-      await moveOn(tx, row, session, mail)
 
       return { invoices, files, refused: taken.filter(({ kind }) => kind === 'refused').length }
     })
