@@ -721,6 +721,10 @@ function knownCustomers() {
 
       if (keys.name !== '') {
         remember(`n ${keys.name}`, words)
+      }
+
+      // Also a name that is a form of address alone, "Familie", beside another.
+      if (keys.place !== '' || keys.name !== '') {
         remember(`a ${keys.place} ${keys.name}`, words)
       }
 
@@ -1020,7 +1024,7 @@ function doublesOf(
     const known = knownCustomers()
 
     for (const customer of there.customers) {
-      known.keep(customerKeys(customer), `Gibt es wohl schon: ${customer.name}.`)
+      known.keep(customerKeys(customer), `Gibt es wohl schon: ${startOf(customer.name)}.`)
     }
 
     return {
@@ -1087,7 +1091,7 @@ function doublesOf(
 
   for (const each of there.articles) {
     if (kind === 'articles') {
-      keep({ ...each }, null, `Die Nummer gibt es schon: ${each.designation}.`)
+      keep({ ...each }, null, `Die Nummer gibt es schon: ${startOf(each.designation)}.`)
     }
   }
 

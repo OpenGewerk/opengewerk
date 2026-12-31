@@ -134,7 +134,9 @@ describe('taking a list over', () => {
     expect((screen.getByLabelText('Feld für Firma') as HTMLSelectElement).value).toBe('name')
     expect((screen.getByLabelText('Feld für Umsatz') as HTMLSelectElement).value).toBe('')
     await userEvent.click(screen.getByRole('button', { name: 'Vorschau' }))
-    expect(await screen.findByText('Neu: 1 Kunde. Schon da: 1. Nicht übernehmbar: 1.')).toBeTruthy()
+    expect(
+      await screen.findByText('Neu: 1 Kunde. Wohl schon da: 1. Nicht übernehmbar: 1.'),
+    ).toBeTruthy()
     expect(sent('/data-import')).toEqual([])
     expect(screen.getByRole('button', { name: '1 Kunde übernehmen' })).toBeTruthy()
     await userEvent.click(screen.getByRole('checkbox', { name: /Zeile 3/ }))

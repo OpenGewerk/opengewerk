@@ -362,7 +362,7 @@ function Preview({
       caption="Zeilen, die nicht einfach übernommen werden"
       note={
         <span role="status">
-          {`Neu: ${counted(rows.length - told.length, kind)}. Schon da: ${String(doubles)}. Nicht übernehmbar: ${String(told.length - doubles)}.`}
+          {`Neu: ${counted(rows.length - told.length, kind)}. Wohl schon da: ${String(doubles)}. Nicht übernehmbar: ${String(told.length - doubles)}.`}
           {told.length > shown.length
             ? ` Gezeigt sind die ersten ${String(shown.length)} Zeilen mit einem Hinweis.`
             : ''}

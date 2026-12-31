@@ -383,6 +383,57 @@ describe('a list of customers', () => {
     expect(rows.at(-1)?.reason).toBe('Steht wohl schon in Zeile 601.')
   }, 5_000)
 
+  it('finds the same form of address at the same place, as the form for a customer does', () => {
+    const at = (houseNumber: string) => ({
+      name: 'Familie',
+      street: 'Kai',
+      houseNumber,
+      postalCode: '20457',
+    })
+
+    expect(likelySameCustomer(at('1'), at('1'))).toBe(true)
+    expect(
+      plan('customers', [
+        ['Kunde', 'Straße', 'PLZ'],
+        ['Familie', 'Kai 1', '20457'],
+        ['Familie', 'Kai 1', '20457'],
+        ['Familie', 'Kai 2', '20457'],
+        ['Familie', '', ''],
+        ['GmbH', '', ''],
+        ['Familie', 'Kai 3', '20457'],
+      ]).map((row) => row.state),
+    ).toEqual(['new', 'double', 'new', 'new', 'new', 'new'])
+  })
+
+  it('names what is there by the start of an endless text, in every row anew', () => {
+    const endless = 'Berg '.repeat(20_000)
+
+    expect(
+      plan(
+        'customers',
+        [
+          ['Kunde', 'Telefon'],
+          ['Thal', '040 123456'],
+        ],
+        {
+          customers: [{ id: 'c-1', name: endless, phone: '040 123456' }],
+        },
+      )[0]?.reason?.length,
+    ).toBeLessThan(250)
+    expect(
+      plan(
+        'articles',
+        [
+          ['Nummer', 'Bezeichnung', 'Einheit'],
+          ['A-1', 'Dose', 'Stück'],
+        ],
+        {
+          articles: [{ number: 'A-1', designation: endless }],
+        },
+      )[0]?.reason?.length,
+    ).toBeLessThan(250)
+  })
+
   it('does not take two for one because both say nothing', () => {
     expect(
       likelySameCustomer(
