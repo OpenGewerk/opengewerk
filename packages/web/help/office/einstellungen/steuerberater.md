@@ -7,7 +7,7 @@ Arbeitet die Kanzlei mit OpenGewerk Kanzlei, liest sie Buchungen und Belege dire
 1. Auf „Kanzlei einladen“ klicken, den Namen eintragen und auswählen, was die Kanzlei sehen darf.
 2. Auf „Code erzeugen“ klicken. Code und Adresse werden nur dieses eine Mal angezeigt.
 3. Beides an die Kanzlei weitergeben, am besten am Telefon oder persönlich.
-4. Sobald die Kanzlei den Code eingegeben hat, steht hier „Verbunden“.
+4. Hat die Kanzlei den Code eingegeben, die Seite neu laden. Dann steht hier „Verbunden“.
 
 ## Gut zu wissen
 
