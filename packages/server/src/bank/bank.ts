@@ -49,6 +49,7 @@ import {
   cashEntries,
   customers,
   documents,
+  dunningNoticeInvoices,
   incomingInvoices,
   incomingPayments,
   journalEntries,
@@ -406,6 +407,26 @@ async function numbersIn(
   ]
 }
 
+/**
+ * The numbers of the reminders that ask for each invoice (#1466). Also of one
+ * cancelled since: the customer has its paper and pays by the number on it.
+ */
+async function remindersByInvoice(
+  tx: TenantTransaction,
+): Promise<ReadonlyMap<string, readonly string[]>> {
+  const rows = await tx
+    .select({
+      invoiceId: sql<string>`${dunningNoticeInvoices.invoiceId}`,
+      numbers: sql<string[]>`array_agg(${documents.number} order by ${documents.number})`,
+    })
+    .from(dunningNoticeInvoices)
+    .innerJoin(documents, eq(documents.id, dunningNoticeInvoices.documentId))
+    .where(isNotNull(documents.number))
+    .groupBy(dunningNoticeInvoices.invoiceId)
+
+  return new Map(rows.map((row) => [row.invoiceId, row.numbers]))
+}
+
 /** What was booked on the bank by hand since a day, and belongs to no transaction yet. */
 async function recordedSince(
   tx: TenantTransaction,
@@ -430,7 +451,13 @@ async function recordedSince(
       partnerName: usableName,
       numbers: sql<string[]>`array(
         select d.number from payment_allocations a join documents d on d.id = a.document_id
-         where a.payment_id = ${payments.id} and a.kind = 'invoice' and d.number is not null)`,
+         where a.payment_id = ${payments.id} and a.kind = 'invoice' and d.number is not null
+        union
+        -- Who pays a reminder names that one, and its payment is for its invoices (#1466).
+        select n.number from payment_allocations a
+          join dunning_notice_invoices i on i.invoice_id = a.document_id
+          join documents n on n.id = i.document_id
+         where a.payment_id = ${payments.id} and a.kind = 'invoice' and n.number is not null)`,
     })
     .from(payments)
     .innerJoin(customers, eq(customers.id, payments.customerId))
@@ -717,6 +744,7 @@ export async function bankView(
   const numbers = everyNumber.map(({ number }) => number)
   const namesHidden = (purpose: string) =>
     everyNumber.some(({ number, hidden }) => hidden && namesNumber(purpose, number, numbers))
+  const reminders = proposing ? await remindersByInvoice(tx) : new Map<string, readonly string[]>()
   const known =
     chart === null || oldest === undefined || !proposing
       ? null
@@ -732,6 +760,8 @@ export async function bankView(
                     customerName: each.customerName,
                     openCents: each.openCents,
                     discount: each.cashDiscount,
+                    reminder: each.kind === 'dunning_notice',
+                    remindedBy: reminders.get(each.documentId) ?? [],
                   },
                 ],
           ),

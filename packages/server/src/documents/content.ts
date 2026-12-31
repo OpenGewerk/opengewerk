@@ -505,6 +505,11 @@ export async function paymentTermDaysOf(
   return setting?.value ?? defaultPaymentTermDays
 }
 
+/** Whether the documents of a day carry the QR code for the transfer (#1468): unless it is switched off. */
+export async function printsTransferCode(tx: TenantTransaction, on: string): Promise<boolean> {
+  return (await parameterAt(tx, 'invoice.transfer_code', on))?.value !== 0
+}
+
 /**
  * What an issued document froze when it got its number, in the shape of
  * today, or null for one issued before 0013, which froze nothing.

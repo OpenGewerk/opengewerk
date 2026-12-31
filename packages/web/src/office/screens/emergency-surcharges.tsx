@@ -18,6 +18,7 @@ import { Check } from 'lucide-react'
 import { useState } from 'react'
 
 import { useMay } from '../../app/queries.js'
+import { useToday } from '../../app/today.js'
 import {
   keptAllTheSame,
   latestPeriod,
@@ -26,6 +27,7 @@ import {
   type ParameterPeriod,
   setParametersTogether,
 } from '../../session/parameters.js'
+import { appliesSince } from './applies-since.js'
 import { proposedFrom } from './taxes.js'
 
 /**
@@ -119,11 +121,12 @@ function KindSection({
       [flat, percent, ...(night ? [fromPeriod, untilPeriod] : [])].map((period) => period?.id),
     ),
   )
+  const now = useToday()
   const standing =
     standingMode === 'percent' && percent
-      ? `${markupLabel(percent.value)} auf die Arbeitszeit seit dem ${date(percent.validFrom)}.`
+      ? `${markupLabel(percent.value)} auf die Arbeitszeit ${appliesSince(percent, now)}.`
       : flat && flat.value > 0
-        ? `${euros(flat.value)} je Einsatz seit dem ${date(flat.validFrom)}.`
+        ? `${euros(flat.value)} je Einsatz ${appliesSince(flat, now)}.`
         : 'Noch kein Zuschlag eingestellt.'
 
   async function save() {

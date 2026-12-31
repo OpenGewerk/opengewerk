@@ -25,6 +25,7 @@ import {
   readWhereChanged,
   setParameter,
 } from '../../session/parameters.js'
+import { appliesSince } from './applies-since.js'
 import { useSettingSave } from './setting-save.js'
 import { History, proposedFrom } from './taxes.js'
 
@@ -107,7 +108,8 @@ function MarkupSection({
   })
   const [trouble, setTrouble] = useState<string | null>(null)
 
-  const from = proposedFrom(periods, useToday())
+  const now = useToday()
+  const from = proposedFrom(periods, now)
   const read = basisPointsFrom(typed)
   const problem = typed.trim() === '' || 'basisPoints' in read ? null : read.problem
   const unchanged = 'basisPoints' in read && read.basisPoints === standing?.value
@@ -151,7 +153,7 @@ function MarkupSection({
         <SettingsState>
           {standing === null
             ? 'Noch kein Aufschlag eingestellt.'
-            : `${markupLabel(standing.value)} seit dem ${date(standing.validFrom)}.`}
+            : `${markupLabel(standing.value)} ${appliesSince(standing, now)}.`}
         </SettingsState>
 
         {periods.length > 0 ? (
@@ -245,7 +247,8 @@ function MetalSection({
 }) {
   const standing = latestPeriod(periods)
   const on = standing?.value === 1
-  const from = proposedFrom(periods, useToday())
+  const now = useToday()
+  const from = proposedFrom(periods, now)
 
   const {
     save: change,
@@ -265,7 +268,7 @@ function MetalSection({
 
         <SettingsState>
           {on && standing !== null
-            ? `An seit dem ${date(standing.validFrom)}: auch auf den Metallzuschlag kommt der Aufschlag.`
+            ? `An ${appliesSince(standing, now)}: auch auf den Metallzuschlag kommt der Aufschlag.`
             : 'Aus: der Metallzuschlag geht ohne Aufschlag in den Einzelpreis.'}
         </SettingsState>
 

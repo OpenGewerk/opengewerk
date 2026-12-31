@@ -32,6 +32,12 @@ export const tenantParameterKeys = [
   /** The payment term the business puts on its invoices, in days. */
   'invoice.payment_term_days',
   /**
+   * Whether an invoice and a reminder carry the QR code that fills in the
+   * transfer (#1468). On unless the business switches it off: it needs
+   * nothing but the account of the letterhead. Read on the document's date.
+   */
+  'invoice.transfer_code',
+  /**
    * Whether the business claims the transition of section 27 (38) sentence 1
    * number 2 UStG: its total turnover of the year before was not above the
    * limit in the rule package, so for a supply of 2027 it may still send an
@@ -164,6 +170,7 @@ export type TenantParameterKey = (typeof tenantParameterKeys)[number]
 export const tenantParameterNames: Readonly<Record<TenantParameterKey, string>> = {
   'small_business.claimed': 'die Kleinunternehmerregelung',
   'invoice.payment_term_days': 'das Zahlungsziel',
+  'invoice.transfer_code': 'den QR-Code zum Überweisen',
   'e_invoice.transition_claimed': 'den Übergang zur E-Rechnung',
   'cash_accounting.permitted': 'die Ist-Versteuerung',
   'vat_return.months': 'den Voranmeldungszeitraum',
@@ -201,6 +208,7 @@ export const tenantParameterNames: Readonly<Record<TenantParameterKey, string>> 
 export const tenantParameterUnits: Readonly<Record<TenantParameterKey, RuleUnit>> = {
   'small_business.claimed': 'flag',
   'invoice.payment_term_days': 'days',
+  'invoice.transfer_code': 'flag',
   'e_invoice.transition_claimed': 'flag',
   'cash_accounting.permitted': 'flag',
   'vat_return.months': 'months',

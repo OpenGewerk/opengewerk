@@ -213,6 +213,125 @@ describe('money that came in', () => {
     expect(proposed(120_000)).toMatchObject([{ restCents: 1_000, exact: false }])
   })
 
+  it('goes to the invoices of a reminder and to its fee by the number of the reminder (#1466)', () => {
+    const remindedBy = ['MA-2026-0007']
+    const open = [
+      receivable('RE-2026-0042', 119_000, { remindedBy }),
+      receivable('RE-2026-0043', 23_800, { remindedBy }),
+      // Of the same customer, and nobody reminded them of it.
+      receivable('RE-2026-0050', 5_000),
+      receivable('MA-2026-0007', 1_250, { reminder: true }),
+    ]
+    const proposed = (amount: number, purpose = 'Mahnung MA-2026-0007') =>
+      bankProposals(came(amount, purpose), { ...nothing, receivables: open })
+    const sharesOf = (amount: number, purpose?: string) =>
+      proposed(amount, purpose).map((each) =>
+        each.kind === 'receivables'
+          ? {
+              shares: each.shares.map(({ number, amountCents }) => [number, amountCents]),
+              reason: each.reason,
+              exact: each.exact,
+              rest: each.restCents,
+            }
+          : each,
+      )
+
+    // All it asks for: the invoices, and the fee and the interest on top.
+    expect(sharesOf(144_050)).toEqual([
+      {
+        shares: [
+          ['RE-2026-0042', 119_000],
+          ['RE-2026-0043', 23_800],
+          ['MA-2026-0007', 1_250],
+        ],
+        reason: 'Mahnung MA-2026-0007 im Verwendungszweck, der Betrag stimmt',
+        exact: true,
+        rest: 0,
+      },
+    ])
+    // Without the fee, which many leave out.
+    expect(sharesOf(142_800)).toEqual([
+      {
+        shares: [
+          ['RE-2026-0042', 119_000],
+          ['RE-2026-0043', 23_800],
+        ],
+        reason:
+          'Mahnung MA-2026-0007 im Verwendungszweck, der Betrag stimmt ohne Gebühr und Zinsen',
+        exact: true,
+        rest: 0,
+      },
+    ])
+    // The fee alone, sent after the rest.
+    expect(sharesOf(1_250)).toEqual([
+      {
+        shares: [['MA-2026-0007', 1_250]],
+        reason: 'Mahnung MA-2026-0007 im Verwendungszweck, der Betrag stimmt',
+        exact: true,
+        rest: 0,
+      },
+    ])
+    // One of the two, named beside the reminder.
+    expect(sharesOf(25_050, 'MA-2026-0007 RE-2026-0043')).toEqual([
+      {
+        shares: [
+          ['RE-2026-0043', 23_800],
+          ['MA-2026-0007', 1_250],
+        ],
+        reason:
+          'Mahnung MA-2026-0007 und Rechnung RE-2026-0043 im Verwendungszweck, der Betrag stimmt',
+        exact: true,
+        rest: 0,
+      },
+    ])
+    // And one paid by its own number has nothing to do with the other.
+    expect(sharesOf(23_800, 'RE-2026-0043')).toMatchObject([
+      { shares: [['RE-2026-0043', 23_800]], exact: true },
+    ])
+    // Less than all of it goes on the invoices first, and asks for a look.
+    expect(sharesOf(120_000)).toMatchObject([
+      {
+        shares: [
+          ['RE-2026-0042', 119_000],
+          ['RE-2026-0043', 1_000],
+        ],
+        exact: false,
+        rest: 0,
+      },
+    ])
+  })
+
+  it('goes to the invoices of a reminder that asks for nothing on top, or whose fee is paid', () => {
+    const open = [
+      receivable('RE-2026-0042', 119_000, { remindedBy: ['MA-2026-0007', 'MA-2026-0011'] }),
+    ]
+
+    for (const number of ['MA-2026-0007', 'MA-2026-0011']) {
+      expect(
+        bankProposals(came(119_000, `Mahnung ${number}`), { ...nothing, receivables: open }),
+      ).toMatchObject([
+        {
+          shares: [{ number: 'RE-2026-0042' }],
+          reason: `Mahnung ${number} im Verwendungszweck, der Betrag stimmt`,
+          exact: true,
+        },
+      ])
+    }
+  })
+
+  it('takes a number a supplier has as well for that of a reminder only with a look', () => {
+    const known = {
+      ...nothing,
+      receivables: [receivable('RE-2026-0042', 119_000, { remindedBy: ['MA-2026-0007'] })],
+      payables: [payable('MA-2026-0007', 119_000, { creditNote: true })],
+    }
+
+    expect(bankProposals(came(119_000, 'MA-2026-0007'), known)).toMatchObject([
+      { kind: 'receivables', exact: false },
+      { kind: 'payables', exact: false },
+    ])
+  })
+
   it('leaves nothing over to one of the payers of a batch', () => {
     const known = { ...nothing, receivables: [receivable('RE-2026-0042', 11_900)] }
     const text = 'RE-2026-0042; RE-2026-0043'

@@ -1,0 +1,431 @@
+import { decodePDFRawStream, PDFArray, PDFDocument, PDFRawStream } from '@cantoo/pdf-lib'
+import {
+  type DocumentContent,
+  type IssuerContent,
+  numberedContent,
+  reminderCancellationOf,
+  transferText,
+} from '@opengewerk/domain'
+import { readRendererConfiguration, rendererFor } from '@opengewerk/platform-server'
+import {
+  BinaryBitmap,
+  DecodeHintType,
+  HybridBinarizer,
+  QRCodeReader,
+  ResultMetadataType,
+  RGBLuminanceSource,
+} from '@zxing/library'
+import { describe, expect, it } from 'vitest'
+
+import { ciiInvoice } from './cii.js'
+import { printJob } from './template.js'
+import {
+  cancellation,
+  cashDiscount,
+  content,
+  correction,
+  finalInvoice,
+  issuer,
+  item,
+  partlyPaid,
+} from './test-samples.js'
+
+/**
+ * The sentence, the e-invoice and the QR code a customer transfers the money
+ * by (#1466, #1468): that all three say the same, and that a reader finds in
+ * the code what the document froze. The last part reads it out of the
+ * finished PDF and runs against the real renderer, where one is set up, as in
+ * the CI job "E-Rechnung gegen KoSIT und Mustang".
+ */
+
+const html = (record: DocumentContent) =>
+  printJob(record, { logo: null, durabilityLabel: null }).html
+
+/** A picture in shades of grey, a byte for each of its points. */
+interface Picture {
+  readonly width: number
+  readonly height: number
+  readonly points: Uint8ClampedArray
+}
+
+/** A white picture with black rectangles on it, given in its points. */
+function drawn(
+  width: number,
+  height: number,
+  squares: readonly {
+    readonly x: number
+    readonly y: number
+    readonly wide: number
+    readonly high: number
+  }[],
+): Picture {
+  const points = new Uint8ClampedArray(width * height).fill(255)
+
+  for (const { x, y, wide, high } of squares) {
+    for (
+      let row = Math.max(0, Math.round(y));
+      row < Math.min(height, Math.round(y + high));
+      row += 1
+    ) {
+      points.fill(
+        0,
+        row * width + Math.max(0, Math.round(x)),
+        row * width + Math.max(0, Math.min(width, Math.round(x + wide))),
+      )
+    }
+  }
+
+  return { width, height, points }
+}
+
+/** What a reader finds in the QR code of a picture and how much of it may go missing, or null where there is none. */
+function read({
+  width,
+  height,
+  points,
+}: Picture): { readonly said: string; readonly level: unknown } | null {
+  const source = new RGBLuminanceSource(points, width, height)
+
+  try {
+    const result = new QRCodeReader().decode(
+      new BinaryBitmap(new HybridBinarizer(source)),
+      new Map([[DecodeHintType.TRY_HARDER, true]]),
+    )
+
+    return {
+      said: result.getText(),
+      level: result.getResultMetadata().get(ResultMetadataType.ERROR_CORRECTION_LEVEL),
+    }
+  } catch {
+    return null
+  }
+}
+
+/** The code in the page before it is printed, or null where it has none. */
+function readInPage(page: string) {
+  const svg = /<div class="transfer"><svg [^>]*viewBox="0 0 (\d+) \1".*?<path d="([^"]+)"/su.exec(
+    page,
+  )
+
+  if (svg === null) {
+    return null
+  }
+
+  const scale = 4
+  const size = Number(svg[1]) * scale
+
+  return read(
+    drawn(
+      size,
+      size,
+      [...(svg[2] ?? '').matchAll(/M(\d+) (\d+)h1v1h-1z/g)].map(([, x, y]) => ({
+        x: Number(x) * scale,
+        y: Number(y) * scale,
+        wide: scale,
+        high: scale,
+      })),
+    ),
+  )
+}
+
+const readCode = (picture: Picture) => read(picture)?.said ?? null
+const codeInPage = (page: string) => readInPage(page)?.said ?? null
+
+const said = (name: string, amount: string, reference: string, bic = '') =>
+  [
+    'BCD',
+    '002',
+    '1',
+    'SCT',
+    bic,
+    name,
+    'DE89370400440532013000',
+    `EUR${amount}`,
+    '',
+    '',
+    reference,
+  ].join('\n')
+
+const payee: IssuerContent = {
+  ...issuer,
+  name: 'Elektro Müller & Söhne',
+  iban: 'DE89 3704 0044 0532 0130 00',
+  bic: null,
+}
+
+/** An invoice of 45,51 € with the QR code, of a business with umlauts and without a BIC. */
+function invoice(change: Partial<DocumentContent> = {}): DocumentContent {
+  const record = content(
+    { number: null },
+    { lines: [item('Steckdose tauschen', 1000, 3_824)], issuer: payee },
+  )
+
+  return { ...numberedContent(record, 'RE-2026-0042', true), ...change }
+}
+
+/** The same document of a business that has the QR code switched on. */
+const withCode = (record: DocumentContent): DocumentContent =>
+  numberedContent(record, String(record.number), true)
+
+/** A reminder of 1.142,00 € that asks for 49,61 € on top. */
+function reminder(): DocumentContent {
+  const claim = { netCents: 4_961, taxCents: 0, grossCents: 4_961, byRate: [] }
+  const record = content({ kind: 'dunning_notice', number: null }, { lines: [] })
+
+  const asked: DocumentContent = {
+    ...record,
+    issuer: payee,
+    billed: claim,
+    totals: { ...record.totals, ...claim },
+    dunning: {
+      levelPosition: 2,
+      levelName: '1. Mahnung',
+      payUntil: '2026-10-16',
+      invoices: [
+        {
+          number: 'RE-2026-0219',
+          documentDate: '2026-09-05',
+          dueOn: '2026-09-19',
+          openCents: 114_200,
+          defaultSince: '2026-09-25',
+          defaultBy: 'reminder',
+          interestDays: 14,
+          basisPoints: 1_052,
+          interestCents: 461,
+          flatSumCents: 4_000,
+        },
+      ],
+      feeCents: 500,
+      interestCents: 461,
+      flatSumCents: 4_000,
+      openCents: 119_161,
+    },
+  }
+
+  return numberedContent(asked, 'MA-2026-0007', true)
+}
+
+describe('what a customer transfers the money by', () => {
+  it('is the same number in the sentence, in the e-invoice and in the QR code', () => {
+    const record = invoice()
+    const page = html(record)
+
+    expect(record.billed.grossCents).toBe(4_551)
+    expect(page).toContain(
+      'Bitte geben Sie bei der Überweisung die Rechnungsnummer RE-2026-0042 an.',
+    )
+    expect(ciiInvoice(record, 'en16931')).toContain(
+      '<ram:PaymentReference>RE-2026-0042</ram:PaymentReference>',
+    )
+    expect(codeInPage(page)).toBe(said('Elektro Müller & Söhne', '45.51', 'RE-2026-0042'))
+    // At the level the guideline names, also where a better one had room.
+    expect(readInPage(page)?.level).toBe('M')
+    // And the one that was frozen, whatever else says a number by then.
+    const frozen = invoice({ transfer: { reference: 'RE-1', amountCents: 100, code: true } })
+
+    expect(html(frozen)).toContain('die Rechnungsnummer RE-1 an.')
+    expect(ciiInvoice(frozen, 'en16931')).toContain('>RE-1</ram:PaymentReference>')
+    expect(codeInPage(html(frozen))).toBe(said('Elektro Müller & Söhne', '1.00', 'RE-1'))
+  })
+
+  it('names what a final invoice still asks for, and its own number', () => {
+    // 10.000,00 € net of work, of which the progress invoices took some off.
+    const rest = content(
+      { number: 'RE-2026-0077' },
+      { lines: [item('Elektroinstallation', 1000, 1_000_000)], deductions: partlyPaid.deductions },
+    )
+    const { grossCents } = rest.billed
+
+    expect(rest.deductions.length).toBeGreaterThan(0)
+    expect(grossCents).toBeGreaterThan(0)
+    expect(grossCents).toBeLessThan(1_190_000)
+    expect(rest.transfer).toEqual({
+      reference: 'RE-2026-0077',
+      amountCents: grossCents,
+      code: false,
+    })
+    expect(
+      codeInPage(html(withCode(rest)))
+        ?.split('\n')
+        .slice(7),
+    ).toEqual([`EUR${(grossCents / 100).toFixed(2)}`, '', '', 'RE-2026-0077'])
+    expect(ciiInvoice(rest, 'xrechnung')).toContain(
+      '<ram:PaymentReference>RE-2026-0077</ram:PaymentReference>',
+    )
+  })
+
+  it('names the whole amount beside a cash discount, and says what to do about it', () => {
+    const page = html(withCode(cashDiscount))
+
+    expect(codeInPage(page)).toContain('\nEUR1475.60\n')
+    expect(page).toContain('Wenn Sie Skonto abziehen, ändern Sie dort den Betrag.')
+    expect(html(invoice())).not.toContain('Skonto')
+  })
+
+  it('names all a reminder asks for with its own number, and says how to pay only one invoice', () => {
+    const page = html(reminder())
+
+    expect(page).toContain(
+      'Bitte geben Sie bei der Überweisung die Mahnungsnummer MA-2026-0007 an. ' +
+        'Zahlen Sie nur eine einzelne Rechnung, geben Sie deren Nummer an.',
+    )
+    expect(codeInPage(page)).toBe(said('Elektro Müller & Söhne', '1191.61', 'MA-2026-0007'))
+  })
+
+  it('is on nothing that asks for no money', () => {
+    const { bic: _, ...rest } = payee
+    const cancelled = reminderCancellationOf(reminder(), {
+      number: 'MA-2026-0009',
+      documentDate: '2026-10-12',
+      issuer: { ...rest, bic: null },
+    })
+    const draft = content({ number: null }, { lines: [item('Steckdose', 1000, 3_824)] })
+    const quote = content(
+      { kind: 'quote', number: 'AN-2026-0001' },
+      { lines: [item('Steckdose', 1000, 3_824)] },
+    )
+
+    // The final invoice of the samples gives money back.
+    for (const without of [finalInvoice, cancellation, correction, cancelled, draft, quote]) {
+      const page = html(without)
+
+      expect(without.transfer).toBeNull()
+      expect(page).not.toContain('bei der Überweisung')
+      expect(codeInPage(page)).toBeNull()
+      expect(page).not.toContain('class="transfer"')
+    }
+  })
+
+  it('has the sentence and no code where the business wants none or has no IBAN', () => {
+    const off = invoice({
+      transfer: { reference: 'RE-2026-0042', amountCents: 4_551, code: false },
+    })
+    const withoutAccount = invoice({ issuer: { ...payee, iban: null } })
+
+    for (const record of [off, withoutAccount]) {
+      const page = html(record)
+
+      expect(page).toContain(
+        transferText(record.kind, record.transfer as NonNullable<typeof record.transfer>),
+      )
+      expect(page).not.toContain('class="transfer"')
+    }
+  })
+})
+
+type Matrix = readonly [number, number, number, number, number, number]
+
+/** One transformation after another, as a PDF has them. */
+const after = (one: Matrix, other: Matrix): Matrix => [
+  one[0] * other[0] + one[1] * other[2],
+  one[0] * other[1] + one[1] * other[3],
+  one[2] * other[0] + one[3] * other[2],
+  one[2] * other[1] + one[3] * other[3],
+  one[4] * other[0] + one[5] * other[2] + other[4],
+  one[4] * other[1] + one[5] * other[3] + other[5],
+]
+
+/**
+ * The black rectangles of a page as a picture, twenty points a millimetre: what
+ * a QR code is made of. Reads the operators that fill a shape, and nothing
+ * else of a PDF.
+ */
+function pictureOf(document: PDFDocument, index: number): Picture {
+  const page = document.getPage(index)
+  const contents = page.node.Contents()
+  const words = (contents instanceof PDFArray ? contents.asArray() : [contents])
+    .map((entry) => document.context.lookup(entry) as PDFRawStream)
+    .map((stream) => Buffer.from(decodePDFRawStream(stream).decode()).toString('latin1'))
+    .join('\n')
+    .split(/\s+/)
+  const scale = (20 * 25.4) / 72
+  const kept: { matrix: Matrix; dark: boolean }[] = []
+  const squares: { x: number; y: number; wide: number; high: number }[] = []
+  let state: { matrix: Matrix; dark: boolean } = { matrix: [1, 0, 0, 1, 0, 0], dark: true }
+  let operands: number[] = []
+  let shapes: [number, number][][] = []
+
+  for (const word of words) {
+    const value = Number(word)
+
+    if (word !== '' && Number.isFinite(value)) {
+      operands.push(value)
+      continue
+    }
+
+    const [a = 0, b = 0, c = 0, d = 0, e = 0, f = 0] = operands
+
+    if (word === 'q') {
+      kept.push(state)
+    } else if (word === 'Q') {
+      state = kept.pop() ?? state
+    } else if (word === 'cm') {
+      state = { ...state, matrix: after([a, b, c, d, e, f], state.matrix) }
+    } else if (word === 'rg') {
+      state = { ...state, dark: a + b + c < 1.5 }
+    } else if (word === 'g') {
+      state = { ...state, dark: a < 0.5 }
+    } else if (word === 'm') {
+      shapes.push([[a, b]])
+    } else if (word === 'l') {
+      shapes.at(-1)?.push([a, b])
+    } else if (word === 're') {
+      shapes.push([
+        [a, b],
+        [a + c, b + d],
+      ])
+    } else if (['f', 'f*', 'n', 'S', 's', 'B'].includes(word)) {
+      for (const shape of word.startsWith('f') && state.dark ? shapes : []) {
+        const placed = shape.map(([x, y]) => after([1, 0, 0, 1, x, y], state.matrix))
+        const across = placed.map((each) => each[4] * scale)
+        const down = placed.map((each) => (page.getHeight() - each[5]) * scale)
+        const [x, y] = [Math.min(...across), Math.min(...down)]
+
+        squares.push({ x, y, wide: Math.max(...across) - x, high: Math.max(...down) - y })
+      }
+
+      shapes = []
+    }
+
+    operands = []
+  }
+
+  return drawn(Math.round(page.getWidth() * scale), Math.round(page.getHeight() * scale), squares)
+}
+
+describe.runIf(process.env['RENDERER_URL'])('the QR code in the finished PDF', () => {
+  const render = rendererFor(readRendererConfiguration())
+
+  it.each([
+    ['of an invoice', invoice()],
+    ['of a reminder', reminder()],
+    ['with a BIC', invoice({ issuer: { ...payee, bic: 'COBADEFFXXX' } })],
+    [
+      // The most the guideline allows, whose squares are the smallest, beside a
+      // number no line has room for: it must not push the code off the page.
+      'with as much as goes in',
+      invoice({
+        issuer: { ...payee, name: 'ü'.repeat(70) },
+        transfer: { reference: 'R'.repeat(140), amountCents: 14_550, code: true },
+      }),
+    ],
+  ])('says what was frozen, %s', async (_, record) => {
+    const pdf = await PDFDocument.load(
+      await render(printJob(record, { logo: null, durabilityLabel: null })),
+    )
+    const found = pdf
+      .getPages()
+      .map((_page, index) => readCode(pictureOf(pdf, index)))
+      .filter((code) => code !== null)
+    const { reference, amountCents } = record.transfer as NonNullable<typeof record.transfer>
+
+    expect(found).toEqual([
+      said(
+        record.issuer.name,
+        (amountCents / 100).toFixed(2),
+        reference,
+        record.issuer.bic ?? undefined,
+      ),
+    ])
+  })
+})

@@ -5,6 +5,7 @@ import {
   type DeductionContent,
   type DocumentContent,
   documentContent,
+  numberedContent,
   type EInvoiceProfile,
   type IssuerContent,
   type IsoDate,
@@ -151,7 +152,7 @@ export function content(
     readonly corrects?: ContentSources['corrects']
   },
 ): DocumentContent {
-  return documentContent(shippedRules, {
+  const drafted = documentContent(shippedRules, {
     document: {
       kind: 'final_invoice',
       number: 'RE-2026-0001',
@@ -176,6 +177,10 @@ export function content(
     instructions: [],
     corrects: parts.corrects ?? null,
   })
+
+  // As it is issued, with what to state on the transfer; without the QR code,
+  // which the samples of the e-invoice have no use for.
+  return drafted.number === null ? drafted : numberedContent(drafted, drafted.number, false)
 }
 
 /** What an issued invoice deducts later on, out of what it froze. */

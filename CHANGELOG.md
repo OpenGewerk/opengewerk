@@ -9,6 +9,13 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Hinzugefügt
 
+- Rechnungen und Mahnungen sagen, welche Nummer der Kunde bei der Überweisung angeben soll (#1466), und tragen einen
+  QR-Code dafür (#1468). Scannt der Kunde ihn mit der App seiner Bank, sind Empfänger, IBAN, Betrag und Nummer schon
+  eingetragen. Die E-Rechnung nennt dieselbe Nummer im Feld für den Verwendungszweck (BT-83). Warum: Steht die Nummer
+  im Verwendungszweck, findet der Bankabgleich die Zahlung, und bisher sagte die Rechnung nur, bis wann zu zahlen ist.
+  Zur Nummer einer Mahnung schlägt er jetzt ihre Rechnungen vor, mit Gebühr und Zinsen. Den QR-Code gibt es nur mit
+  einer IBAN im Briefkopf; ausschalten lässt er sich unter „Einstellungen“, „Zahlungsziel“. Schon festgeschriebene
+  Belege ändern sich nicht. Migration 0220.
 - Datenzugriff für die Betriebsprüfung (#345). Unter „Buchhaltung“, „Betriebsprüfung“ legen Inhaber oder Buchhaltung den
   Prüfungszeitraum an und laden die steuerlichen Daten dieser Tage als ZIP-Datei herunter: Journal, Konten, Rechnungen,
   Mahnungen, Zahlungen, Kassenbuch, offene Posten, Kunden und Lieferanten, mit einer Beschreibung nach dem Standard der
@@ -72,6 +79,9 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Behoben
 
+- Wird eine Einstellung zweimal am selben Tag geändert, steht jetzt „ab dem“ und der nächste Tag dabei (#1466). Warum:
+  Die zweite Änderung gilt erst am Tag darauf, und bisher stand dort „seit dem“ mit einem Tag, der noch nicht da war.
+  Betroffen waren Zahlungsziel, Aufschlag auf Material, Notdienstzuschläge und die E-Mail nach dem Unterschreiben.
 - Ein Tag, an dem nur eine Pause ein Objekt im Ausland nennt, zählt in der Lohnvorbereitung jetzt immer als Ausland
   (#1515). Warum: Dort gilt die Verpflegungspauschale für Deutschland nicht. War die Person noch nie zum Arbeiten an dem
   Objekt, ging die Auslöse bisher steuerfrei hinaus. Betrifft das einen Monat, der schon übergeben ist, kommt der

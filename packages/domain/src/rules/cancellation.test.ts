@@ -9,7 +9,7 @@ import type {
   LineContent,
 } from '../model/document-content.js'
 import { cancellationOf, reminderCancellationOf } from './cancellation.js'
-import { documentContent } from './document-content.js'
+import { documentContent, numberedContent } from './document-content.js'
 import { dunningClaimOf } from './dunning.js'
 import { deductedPart } from './invoice.js'
 import { missingDetails } from './mandatory-details.js'
@@ -163,6 +163,11 @@ describe('a cancellation', () => {
     // and it does not carry the invoice's due date along as if it did.
     expect(original.paymentTerm).toEqual({ days: 14, dueOn: '2026-10-02', cashDiscounts: [] })
     expect(storno.paymentTerm).toBeNull()
+    // Nothing to transfer either: it gives back (#1466).
+    const issued = numberedContent(original, 'RE-2026-0042', true)
+
+    expect(issued.transfer?.reference).toBe('RE-2026-0042')
+    expect(cancellationOf(issued, today).transfer).toBeNull()
   })
 
   it('gives back the cash discount granted on a progress invoice with it (#1226)', () => {
@@ -314,6 +319,13 @@ describe('the cancellation of a reminder (#1261)', () => {
       openCents: -4461,
     })
     expect(cancellation.paymentTerm).toBeNull()
+
+    // The reminder was paid by its number, for the invoice and what it asked for on top (#1466);
+    // its cancellation asks for no money.
+    const issued = numberedContent(original, 'MA-2026-0007', true)
+
+    expect(issued.transfer).toEqual({ reference: 'MA-2026-0007', amountCents: 118661, code: true })
+    expect(reminderCancellationOf(issued, later).transfer).toBeNull()
   })
 
   it('gives back nothing of what the invoices still asked for', () => {

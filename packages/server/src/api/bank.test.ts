@@ -2635,3 +2635,130 @@ describe('who may', () => {
     expect(await send([fee], elsewhere)).toEqual({ added: 1, known: 0 })
   })
 })
+
+/** The number of a reminder in the text of the bank (#1466), in a business of its own. */
+describe('money that came in for a reminder', () => {
+  it('goes to its invoices and to what it asks for on top, and is known where it is booked', async () => {
+    const day = (on: string) => vi.setSystemTime(new Date(`${on}T10:00:00Z`))
+    const owed = async (customerId: string, netCents: number) => {
+      const { id } = await call(
+        'post',
+        '/documents',
+        201,
+        {
+          customerId,
+          kind: 'final_invoice',
+          documentDate: '2026-11-25',
+          serviceFrom: '2026-11-01',
+          serviceUntil: '2026-11-20',
+          paymentTermDays: 14,
+        },
+        elsewhere,
+      )
+
+      await call(
+        'post',
+        `/documents/${String(id)}/lines`,
+        201,
+        {
+          designation: 'Zählerschrank setzen',
+          quantityMilli: 1000,
+          unit: 'flat_rate',
+          unitPriceCents: netCents,
+        },
+        elsewhere,
+      )
+      await call('post', `/documents/${String(id)}/issue`, 201, {}, elsewhere)
+
+      return String(id)
+    }
+    const reminded = async (invoiceIds: readonly string[]) => {
+      const { id } = await call('post', '/dunning/notices', 201, { invoiceIds }, elsewhere)
+      const { number } = await call('post', `/documents/${String(id)}/issue`, 201, {}, elsewhere)
+
+      return { id: String(id), number: String(number) }
+    }
+    const theirs = async (text: string) =>
+      (await bank('all', elsewhere)).transactions.find((each) => each.purpose.includes(text))
+
+    try {
+      const { id: bakery } = await call(
+        'post',
+        '/customers',
+        201,
+        { kind: 'business', name: 'Bäckerei Hoffmann e.K.', isBusiness: true, ...invoiceable },
+        elsewhere,
+      )
+      const invoiceIds = [await owed(String(bakery), 100_000), await owed(String(bakery), 20_000)]
+      const later = await owed(String(bakery), 30_000)
+
+      // The first one begins the default and asks for nothing on top; the second one does.
+      day('2027-01-05')
+      await reminded(invoiceIds)
+      day('2027-01-20')
+
+      const { id: notice, number } = await reminded(invoiceIds)
+      const { rows } = await admin.query<{ cents: number; claim: number }>(
+        `select (content #>> '{transfer,amountCents}')::int as cents,
+                (content #>> '{billed,grossCents}')::int as claim
+           from document_snapshots where document_id = $1`,
+        [notice],
+      )
+      const { cents, claim } = rows[0] ?? { cents: 0, claim: 0 }
+
+      expect(claim).toBeGreaterThan(0)
+      expect(cents).toBe(142_800 + claim)
+
+      day('2027-01-25')
+      await send([{ on: '2027-01-22', cents, purpose: `Mahnung ${number}` }], elsewhere)
+
+      const row = await theirs(number)
+      const [proposal] = row?.proposals ?? []
+
+      expect(proposal).toMatchObject({
+        kind: 'receivables',
+        customerId: bakery,
+        exact: true,
+        reason: `Mahnung ${number} im Verwendungszweck, der Betrag stimmt`,
+      })
+      expect(
+        proposal?.kind === 'receivables' &&
+          new Set(proposal.shares.map((share) => share.documentId)),
+      ).toEqual(new Set([...invoiceIds, notice]))
+      await call(
+        'post',
+        `/bank/transactions/${row?.id ?? ''}/receivables`,
+        204,
+        proposal as never,
+        elsewhere,
+      )
+      expect(await theirs(number)).toMatchObject({ openCents: 0, proposals: [] })
+
+      // Nothing of it is open any more, only the invoice nobody reminded them of.
+      const items = await call('get', '/payments/open-items', 200, {}, elsewhere)
+
+      expect(items['invoices']).toMatchObject([{ documentId: later, openCents: 35_700 }])
+
+      // Another one, whose payment somebody entered by hand before the bank told of it: by
+      // the number of the reminder it is that payment, although that one is for the invoice.
+      day('2027-02-20')
+
+      const { number: second } = await reminded([later])
+
+      await call(
+        'post',
+        `/documents/${later}/payments`,
+        201,
+        { amountCents: 35_700, receivedOn: '2027-02-20' },
+        elsewhere,
+      )
+      await send([{ on: '2027-02-20', cents: 35_700, purpose: second }], elsewhere)
+      expect((await theirs(second))?.proposals[0]).toMatchObject({
+        kind: 'recorded',
+        exact: true,
+      })
+    } finally {
+      day('2026-11-25')
+    }
+  })
+})

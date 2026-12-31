@@ -32,6 +32,7 @@ import type {
   DocumentContentV17,
   DocumentContentV18,
   DocumentContentV19,
+  DocumentContentV20,
   DurabilityContent,
   InstructionContent,
   IssuerContent,
@@ -47,6 +48,7 @@ import { documentContentVersion } from '../model/document-content.js'
 import type { DocumentLine } from '../model/document-line.js'
 import { billedAfter, billedOf, correctionTotals, type RateLeft, totalsFor } from './invoice.js'
 import type { CashDiscountTerm } from '../model/payment-term.js'
+import { transferOf } from '../model/transfer.js'
 import { paymentTermOf } from './payment.js'
 import type { IsoDate, RuleSet } from '@opengewerk/platform-domain'
 
@@ -328,6 +330,8 @@ export function documentContent(rules: RuleSet, sources: ContentSources): Docume
     jobNumber: sources.jobNumber ?? null,
     reportFields: sources.reportFields ?? [],
     delivers: sources.delivers ?? null,
+    // Only the issuing has a number to state, see `numberedContent`.
+    transfer: null,
   }
 }
 
@@ -345,9 +349,8 @@ export function documentContent(rules: RuleSet, sources: ContentSources): Docume
  * job number; a record from version 9 took off what its progress invoices
  * billed; a report from version 10 had no fields of the business; a delivery
  * note from version 13 named no order confirmation; a payment term from
- * version 16 offered no cash discount. That is exactly what each
- * of them
- * said when it was printed. The figures, the addresses and the notes are
+ * version 16 offered no cash discount; a record from version 20 said nothing
+ * about the transfer. That is exactly what each of them said when it was printed. The figures, the addresses and the notes are
  * carried over as they are.
  *
  * Version 5 is lifted with empty values and not with those of the customer
@@ -361,12 +364,17 @@ export function currentContent(stored: StoredDocumentContent): DocumentContent {
   switch (stored.version) {
     case documentContentVersion:
       return stored
-    case 19:
-      return {
+    case 20:
+      return { ...stored, version: documentContentVersion, transfer: null }
+    case 19: {
+      const twentieth: DocumentContentV20 = {
         ...stored,
-        version: documentContentVersion,
+        version: 20,
         issuer: { ...stored.issuer, paper: null },
       }
+
+      return currentContent(twentieth)
+    }
     case 18: {
       const nineteenth: DocumentContentV19 = { ...stored, version: 19, dunning: null }
 
@@ -501,5 +509,28 @@ export function currentContent(stored: StoredDocumentContent): DocumentContent {
 
       return currentContent(second)
     }
+  }
+}
+
+/**
+ * The content of a document as it is issued: with its number, and with what
+ * the customer states when they transfer the money (#1466), which needs that
+ * number. A reminder asks for the invoices it names as well as for its own
+ * claim, and is paid by its number for all of it.
+ */
+export function numberedContent(
+  content: DocumentContent,
+  number: string,
+  /** Whether the business prints the QR code (#1468) on the documents of that day. */
+  transferCode: boolean,
+): DocumentContent {
+  return {
+    ...content,
+    number,
+    transfer: transferOf(
+      { kind: content.kind, number },
+      content.dunning?.openCents ?? content.billed.grossCents,
+      transferCode,
+    ),
   }
 }

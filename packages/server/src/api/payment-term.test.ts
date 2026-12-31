@@ -179,6 +179,56 @@ describe('the setting', () => {
   })
 })
 
+describe('what to state when the money is transferred (#1466, #1468)', () => {
+  const frozenTransfer = async (documentId: string) => {
+    const { rows } = await admin.query<{ transfer: unknown }>(
+      `select content -> 'transfer' as transfer from document_snapshots where document_id = $1`,
+      [documentId],
+    )
+
+    return rows[0]?.transfer
+  }
+  const switched = (value: number, from: string, who = owner()) =>
+    http()
+      .post('/settings/parameters')
+      .set('x-test-identity', who)
+      .send({ key: 'invoice.transfer_code', from, value })
+
+  it('is frozen with the number and the amount, and with the code unless it is switched off', async () => {
+    const before = await issuableDraft(app, office(), customerId, { documentDate: '2026-10-19' })
+
+    await issueOn('2026-10-19', before)
+
+    const { rows } = await admin.query<{ number: string; gross: number }>(
+      `select d.number, (s.content #>> '{billed,grossCents}')::int as gross
+         from document_snapshots s join documents d on d.id = s.document_id
+        where s.document_id = $1`,
+      [before],
+    )
+    const stated = { reference: rows[0]?.number, amountCents: rows[0]?.gross, code: true }
+
+    expect(stated.reference).toMatch(/^RE-/)
+    expect(await frozenTransfer(before)).toEqual(stated)
+
+    await switched(0, '2026-10-20', office()).expect(403)
+    await switched(0, '2026-10-20').expect(201)
+
+    const after = await issuableDraft(app, office(), customerId, { documentDate: '2026-10-20' })
+
+    await issueOn('2026-10-20', after)
+    expect(await frozenTransfer(after)).toMatchObject({ code: false })
+    // What went out before stays as it went out, however often it is asked for.
+    expect(await frozenTransfer(before)).toEqual(stated)
+  })
+
+  it('is nothing on a quote', async () => {
+    const draft = await quote()
+
+    await issue(draft)
+    expect(await frozenTransfer(draft)).toBeNull()
+  })
+})
+
 describe('a term of the document itself', () => {
   it('takes the place of the setting, and null hands the document back to it', async () => {
     const invoice = await issuableDraft(app, office(), customerId, {

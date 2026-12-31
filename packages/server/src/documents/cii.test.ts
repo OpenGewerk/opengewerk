@@ -17,6 +17,7 @@ import {
   content,
   correction,
   finalInvoice,
+  firstProgress,
   item,
   perHundred,
   photovoltaics,
@@ -508,6 +509,19 @@ describe('an e-invoice', () => {
     expect(lines).toHaveLength(1)
     expect(lines.every((line) => skonto.test(line.trim()))).toBe(true)
     expect((description ?? '').split(/#.+#/u).at(-1)).toMatch(/^\s*\n/u)
+  })
+
+  it('states the number to pay by, BT-83, as the paper does (#1466)', () => {
+    const reference = `${settlement}/ram:PaymentReference`
+
+    expect(read(ciiInvoice(secondProgress, 'xrechnung'), reference)).toEqual([
+      secondProgress.number,
+    ])
+    expect(read(ciiInvoice(firstProgress, 'en16931'), reference)).toEqual([firstProgress.number])
+    // Nothing owed, nothing to state; nor in a document from before it was frozen.
+    for (const without of [finalInvoice, cancellation, { ...secondProgress, transfer: null }]) {
+      expect(read(ciiInvoice(without, 'xrechnung'), reference)).toEqual([])
+    }
   })
 
   it('asks nothing of the customer where nothing is owed', () => {

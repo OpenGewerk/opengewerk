@@ -36,6 +36,7 @@ import {
   lineLimits,
   type MissingDetail,
   missingDetails,
+  numberedContent,
   noInstructionChoices,
   numberFromPattern,
   numberRangeOf,
@@ -76,7 +77,12 @@ import {
   payments,
 } from '../database/schema/index.js'
 import { articlePricesOn, type PriceOfDay, pricedFromArticle } from '../documents/article-prices.js'
-import { contentAndGapsOf, issuerOf, withStoredPictures } from '../documents/content.js'
+import {
+  contentAndGapsOf,
+  issuerOf,
+  printsTransferCode,
+  withStoredPictures,
+} from '../documents/content.js'
 import {
   type AfterEndLine,
   afterEndLinesFor,
@@ -2565,14 +2571,20 @@ export async function issueWith(
     throw new NotFoundException()
   }
 
+  const numbered = numberedContent(
+    content,
+    number,
+    await printsTransferCode(tx, content.documentDate),
+  )
+
   await tx.insert(documentSnapshots).values({
     tenantId: identity.tenantId,
     documentId: issued.id,
-    content: await withStoredPictures(tx, identity.tenantId, { ...content, number }),
+    content: await withStoredPictures(tx, identity.tenantId, numbered),
   })
 
   await booked('Der Beleg lässt sich nicht verbuchen und bleibt deshalb ein Entwurf', () =>
-    bookDocument(tx, identity.tenantId, issued.id, { ...content, number }),
+    bookDocument(tx, identity.tenantId, issued.id, numbered),
   )
 
   return withIssuedTotals(tx, issued)

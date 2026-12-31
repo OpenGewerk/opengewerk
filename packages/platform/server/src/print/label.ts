@@ -56,12 +56,16 @@ const sizes: Readonly<Record<LabelFormat, readonly [number, number, number, numb
 const padding: Readonly<Record<LabelFormat, number>> = { roll: 2, sheet: 3 }
 
 /**
- * The QR code as an SVG in the given size, black on white with its quiet zone
- * of four modules. Correction level Q, a quarter of the code may go missing:
- * a label gets dusty and scratched over ten years.
+ * A QR code as an SVG in the given size, black on white with its quiet zone
+ * of four modules. Correction level Q unless told otherwise, a quarter of the
+ * code may go missing: a label gets dusty and scratched over ten years. A
+ * standard that names its own level gets that one and no better.
  */
-export function qrSvg(address: string, sizeMm: number): string {
-  const { data, size } = encode(address, { ecc: 'Q', border: 4 })
+export function qrSvg(said: string, sizeMm: number, level?: 'M' | 'Q'): string {
+  const { data, size } = encode(
+    said,
+    level === undefined ? { ecc: 'Q', border: 4 } : { ecc: level, border: 4, boostEcc: false },
+  )
   let path = ''
 
   data.forEach((row, y) => {

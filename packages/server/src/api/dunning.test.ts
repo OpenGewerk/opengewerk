@@ -272,6 +272,12 @@ describe('the Mahnwesen (#328)', () => {
       flatSumCents: 4_000,
       openCents: 119_000 + 480 + 4_000,
     })
+    // The customer pays all of it by the number of the reminder (#1466).
+    expect(second.content?.transfer).toEqual({
+      reference: 'MA-2026-0002',
+      amountCents: 119_000 + 480 + 4_000,
+      code: true,
+    })
     expect(second.content?.dunning?.invoices[0]).toMatchObject({
       number: issued.number,
       defaultSince: '2026-09-25',

@@ -21,6 +21,7 @@ import {
   parameterHistory,
   type ParameterPeriod,
 } from '../../session/parameters.js'
+import { appliesSince } from './applies-since.js'
 import { mailServerWords, mailStatusWords } from './mail-words.js'
 import { useSettingSave } from './setting-save.js'
 import { History, proposedFrom } from './taxes.js'
@@ -178,7 +179,8 @@ function SignedSection({
 }) {
   const standing = latestPeriod(periods)
   const on = standing?.value === 1
-  const from = proposedFrom(periods, useToday())
+  const now = useToday()
+  const from = proposedFrom(periods, now)
 
   const {
     save: change,
@@ -196,8 +198,8 @@ function SignedSection({
           {standing === null
             ? `Aus: ${words.off}`
             : on
-              ? `An seit dem ${date(standing.validFrom)}: ${words.on}`
-              : `Aus seit dem ${date(standing.validFrom)}: ${words.off}`}
+              ? `An ${appliesSince(standing, now)}: ${words.on}`
+              : `Aus ${appliesSince(standing, now)}: ${words.off}`}
         </SettingsState>
 
         <History periods={periods} stated="an" notStated="aus" />

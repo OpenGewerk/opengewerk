@@ -27,6 +27,10 @@ export interface OpenReceivable {
   readonly openCents: number
   /** The cash discount it still offers, with its last day. */
   readonly discount: { readonly amountCents: number; readonly lastDay: IsoDate } | null
+  /** Whether it is a reminder itself, open with its fee, its interest and its flat sum. */
+  readonly reminder?: boolean
+  /** The numbers of the reminders that ask for it: who pays one of them pays this as well (#1466). */
+  readonly remindedBy?: readonly string[]
 }
 
 /** An approved invoice of a supplier that is still open, or a credit note of theirs. */
@@ -60,7 +64,7 @@ export interface RecordedOnBank {
   readonly partner: string | null
   /** Their name, or null where it is not to be used. */
   readonly partnerName: string | null
-  /** The invoices it pays. */
+  /** The invoices it pays, and the reminders that ask for them. */
   readonly numbers: readonly string[]
   /** A booking by hand that has all of its money in transit, as cash on its way to the bank does. */
   readonly inTransit?: boolean
@@ -544,12 +548,14 @@ interface Open {
   readonly partnerName: string
   readonly openCents: number
   readonly discountCents: number
+  /** Whether it is a reminder of the business itself. */
+  readonly reminder: boolean
+  /** The numbers of the reminders that ask for it. */
+  readonly remindedBy: readonly string[]
 }
 
 const sumOf = (items: readonly Open[], of: (item: Open) => number) =>
   items.reduce((sum, item) => sum + of(item), 0)
-
-const named = (items: readonly Open[]) => items.map((item) => item.number).join(', ')
 
 /** The open items of one partner a transaction may be for. */
 interface Candidate {
@@ -557,6 +563,8 @@ interface Candidate {
   readonly reason: string
   /** Whether the text of the bank names their numbers. */
   readonly byNumber: boolean
+  /** The numbers it names them by: their own, or those of the reminders that ask for them. */
+  readonly numbers: readonly string[]
 }
 
 /** Whose a number is the bank names, and what else speaks for them. */
@@ -638,6 +646,59 @@ function spreadOver(items: readonly Open[], amount: number): Spread {
   }
 }
 
+/** What the text of the bank names of some items: "Mahnung MA-1 und Rechnungen RE-1, RE-2". */
+function namedAs(items: readonly Open[], meant: ReadonlySet<string>): string {
+  const reminders = new Set(
+    items.flatMap((item) =>
+      item.reminder ? [item.number] : item.remindedBy.filter((number) => meant.has(number)),
+    ),
+  )
+  const invoices = items.filter((item) => !item.reminder && meant.has(item.number))
+  const some = (one: string, more: string, numbers: readonly string[]) =>
+    numbers.length === 0 ? [] : [`${numbers.length === 1 ? one : more} ${numbers.join(', ')}`]
+
+  return [
+    ...some('Mahnung', 'Mahnungen', [...reminders]),
+    ...some(
+      'Rechnung',
+      'Rechnungen',
+      invoices.map((item) => item.number),
+    ),
+  ].join(' und ')
+}
+
+/**
+ * An amount on the open items of one partner the text names. The number of a
+ * reminder stands for its fee and its interest and for the invoices it asks
+ * for (#1466). Who pays it may leave out the fee, or name it beside the one
+ * invoice they pay: what is right to the cent goes first, and where nothing
+ * is, all of it.
+ */
+function spreadOverNamed(
+  items: readonly Open[],
+  meant: ReadonlySet<string>,
+  amount: number,
+): { readonly spread: Spread; readonly how: string } {
+  const all = spreadOver(items, amount)
+  const others = [
+    {
+      items: items.filter((item) => !item.reminder),
+      how: 'der Betrag stimmt ohne Gebühr und Zinsen',
+    },
+    { items: items.filter((item) => meant.has(item.number)), how: null },
+  ]
+
+  for (const other of all.exact ? [] : others) {
+    const spread = spreadOver(other.items, amount)
+
+    if (spread.exact) {
+      return { spread, how: other.how ?? spread.how }
+    }
+  }
+
+  return { spread: all, how: all.how }
+}
+
 /**
  * The open items a transaction may be for, each with its reason: those whose
  * number the text names, else those of the one with its name whose amount
@@ -656,20 +717,26 @@ function candidates(
   const text = transaction.purpose
   const meant = meantIn(
     text,
-    items.map((item) => ({ number: item.number, own })),
+    items.flatMap((item) => [item.number, ...item.remindedBy].map((number) => ({ number, own }))),
     known,
   )
-  const all = items.filter((item) => meant.has(item.number))
+  const all = items.filter((item) =>
+    [item.number, ...item.remindedBy].some((number) => meant.has(number)),
+  )
 
   if (all.length > 0) {
     return [...new Set(all.map((item) => item.partner))].map((partner) => {
-      const own = all.filter((item) => item.partner === partner)
-      const spread = spreadOver(own, amount)
+      const theirs = all.filter((item) => item.partner === partner)
+      const { spread, how } = spreadOverNamed(theirs, meant, amount)
+      const those = spread.exact ? spread.items : theirs
 
       return {
         spread,
-        reason: `${own.length === 1 ? 'Rechnung' : 'Rechnungen'} ${named(own)} im Verwendungszweck, ${spread.how}`,
+        reason: `${namedAs(those, meant)} im Verwendungszweck, ${how}`,
         byNumber: true,
+        numbers: spread.items.flatMap((item) =>
+          [item.number, ...item.remindedBy].filter((number) => meant.has(number)),
+        ),
       }
     })
   }
@@ -684,7 +751,7 @@ function candidates(
     return right.map((item) => {
       const spread = spreadOver([item], amount)
 
-      return { spread, reason: `Name passt, ${spread.how}`, byNumber: false }
+      return { spread, reason: `Name passt, ${spread.how}`, byNumber: false, numbers: [] }
     })
   }
 
@@ -700,6 +767,7 @@ function candidates(
           spread,
           reason: `Name passt, der Betrag stimmt mit allem, was offen ist${less ? ', abzüglich Skonto' : ''}`,
           byNumber: false,
+          numbers: [],
         },
       ]
     }
@@ -713,6 +781,7 @@ function candidates(
           spread: { ...spreadOver(alone, amount), exact: false },
           reason: 'Nur der Betrag passt, bitte prüfen',
           byNumber: false,
+          numbers: [],
         },
       ]
     : []
@@ -721,7 +790,7 @@ function candidates(
 /** What a candidate claims by its numbers: nothing where the bank names none. */
 function claimsOf(
   transaction: BankTransaction,
-  { spread, byNumber }: Candidate,
+  { spread, byNumber, numbers }: Candidate,
 ): (Claim & { readonly partner: string })[] {
   const [first] = spread.items
 
@@ -729,7 +798,7 @@ function claimsOf(
     ? []
     : [
         {
-          numbers: spread.items.map((item) => item.number),
+          numbers,
           partner: first.partner,
           byName: sameName(transaction.name, first.partnerName),
           fits: spread.exact,
@@ -972,8 +1041,9 @@ function recordedFor(
     text,
     [
       ...near.flatMap(numbersOf),
-      ...invoices.flatMap(({ byNumber, spread, own }) =>
-        byNumber && spread.exact ? spread.items.map((item) => ({ number: item.number, own })) : [],
+      // By no number there are none of them.
+      ...invoices.flatMap(({ spread, own, numbers: theirs }) =>
+        spread.exact ? theirs.map((number) => ({ number, own })) : [],
       ),
     ],
     numbers,
@@ -985,12 +1055,8 @@ function recordedFor(
    * first then, as it does beside money for another invoice.
    */
   const isOpenToo = (each: RecordedOnBank) =>
-    invoices.some(
-      ({ byNumber, spread }) =>
-        byNumber &&
-        spread.items.some((item) =>
-          each.numbers.some((number) => letters(number) === letters(item.number)),
-        ),
+    invoices.some(({ numbers: open }) =>
+      open.some((other) => each.numbers.some((number) => letters(number) === letters(other))),
     )
   /**
    * Not sure beside others the bank names by their numbers, of whatever day,
@@ -1210,6 +1276,8 @@ export function bankProposals(
         item.discount !== null && bookedOn <= item.discount.lastDay
           ? Math.min(item.discount.amountCents, item.openCents)
           : 0,
+      reminder: item.reminder ?? false,
+      remindedBy: item.remindedBy ?? [],
     }))
 
     for (const candidate of candidates(transaction, open, true, numbers)) {
@@ -1254,6 +1322,8 @@ export function bankProposals(
       partnerName: item.supplierName,
       openCents: item.openCents,
       discountCents: inflow ? 0 : item.discountOn(bookedOn),
+      reminder: false,
+      remindedBy: [],
     }))
 
   for (const candidate of candidates(transaction, owed, false, numbers)) {

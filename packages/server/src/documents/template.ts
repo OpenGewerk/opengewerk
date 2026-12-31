@@ -15,6 +15,8 @@ import {
   outlineRows,
   type RecipientContent,
   paymentTermText,
+  transferCodeOf,
+  transferText,
   quantityFactor,
   showsPrices,
   signatureBox,
@@ -27,6 +29,7 @@ import {
   type PageMargin,
   present,
   type PrintJob,
+  qrSvg,
   text,
   typeface,
 } from '@opengewerk/platform-server'
@@ -62,6 +65,12 @@ import {
  * which is all a template string needs to be safe. Every value that came from
  * a person goes through `text`.
  */
+
+/**
+ * How wide the QR code for the transfer is, its quiet zone included. The
+ * longest one still has squares of 0,38 mm, which a phone reads off paper.
+ */
+const transferCodeMm = 29
 
 /** What the page is printed on, measured from the edges of an A4 sheet. */
 const margin = {
@@ -690,8 +699,12 @@ const pageStyle = `
   .signature-line {
     border-top: 0.6pt solid #1b2430; padding-top: 1.2mm; font-size: 8.5pt; color: #5b6573;
   }
-  .notes { margin-top: 8mm; break-inside: avoid; }
+  .notes { margin-top: 8mm; break-inside: avoid; display: flex; justify-content: space-between; gap: 8mm; }
+  .transfer { flex: none; width: ${String(transferCodeMm)}mm; }
+  .transfer svg { display: block; }
+  .transfer p { margin: 1mm 0 0; font-size: 7pt; line-height: 1.35; }
   .notes p { margin: 0 0 2mm; }
+  .notes > div:first-child { min-width: 0; overflow-wrap: anywhere; }
   .text { white-space: pre-line; }
   .intro { margin: 0 0 4mm; }
   .report-fields { border-collapse: collapse; margin: 0 0 4mm; }
@@ -1014,6 +1027,29 @@ function issuerFooter(issuer: IssuerContent): string {
 }
 
 /**
+ * The QR code beside the payment term (#1468), which the app of a bank reads
+ * into a transfer, with a line on what it does. It says the same number and
+ * the same amount as the sentences next to it. A cash discount has no field
+ * in it: the code asks for the whole amount, which holds after the last day
+ * of the discount as well, and the line says what to do before that.
+ */
+function transferCode(content: DocumentContent): string {
+  const said = content.transfer === null ? null : transferCodeOf(content.transfer, content.issuer)
+
+  if (said === null) {
+    return ''
+  }
+
+  const discount = (content.paymentTerm?.cashDiscounts.length ?? 0) > 0
+
+  return (
+    `<div class="transfer">${qrSvg(said, transferCodeMm, 'M')}` +
+    `<p>Überweisen per QR-Code: mit der App Ihrer Bank scannen und prüfen.` +
+    `${discount ? ' Wenn Sie Skonto abziehen, ändern Sie dort den Betrag.' : ''}</p></div>`
+  )
+}
+
+/**
  * The print job for a document: the page, its footer and its margins.
  *
  * A draft is marked as one, in the title and across every page, and gets no
@@ -1043,9 +1079,10 @@ export function printJob(
   const sentences = [
     ...content.notes,
     ...(content.paymentTerm ? [paymentTermText(content.paymentTerm)] : []),
+    ...(content.transfer ? [transferText(content.kind, content.transfer)] : []),
   ]
   const notes = sentences.length
-    ? `<div class="notes">${sentences.map((note) => `<p>${text(note)}</p>`).join('')}</div>`
+    ? `<div class="notes"><div>${sentences.map((note) => `<p>${text(note)}</p>`).join('')}</div>${transferCode(content)}</div>`
     : ''
   // Above the lines and below everything else, the way a letter reads: the
   // greeting and the reason for writing first, the legal notes where the

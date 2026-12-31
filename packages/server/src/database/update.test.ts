@@ -2294,6 +2294,7 @@ const contentVersions: readonly { readonly version: number; readonly tag: string
   { version: 18, tag: '0184_progress_cash_discount' },
   { version: 19, tag: '0185_dunning' },
   { version: 20, tag: '0211_letter_paper' },
+  { version: 21, tag: '0220_transfer_code' },
 ]
 
 /**

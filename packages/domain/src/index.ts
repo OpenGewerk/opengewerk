@@ -67,6 +67,7 @@ export * from './model/payment.js'
 // The cash book of #336.
 export * from './model/cash-book.js'
 export * from './model/payment-term.js'
+export * from './model/transfer.js'
 export * from './model/person.js'
 export * from './model/installation-label.js'
 export * from './model/pv-system.js'

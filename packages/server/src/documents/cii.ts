@@ -819,6 +819,8 @@ export function ciiInvoice(frozen: DocumentContent, profile: EInvoiceProfile): s
     '</ram:ApplicableHeaderTradeAgreement>' +
     delivery(content) +
     '<ram:ApplicableHeaderTradeSettlement>' +
+    // BT-83, what the customer states when they transfer the money (#1466).
+    element('ram:PaymentReference', content.transfer?.reference ?? null) +
     '<ram:InvoiceCurrencyCode>EUR</ram:InvoiceCurrencyCode>' +
     paymentMeans(content) +
     groups.map((group) => headerTax(group, content)).join('') +

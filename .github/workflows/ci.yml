@@ -860,7 +860,7 @@ jobs:
         run: >-
           pnpm --filter @opengewerk/server exec vitest run
           src/documents/cii.test.ts src/documents/zugferd.test.ts
-          src/documents/letter-paper.test.ts
+          src/documents/letter-paper.test.ts src/documents/transfer-code.test.ts
         env:
           CII_SAMPLES_DIR: ${{ env.SAMPLES }}
           ZUGFERD_SAMPLES_DIR: ${{ env.SAMPLES }}/zugferd

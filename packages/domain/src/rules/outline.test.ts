@@ -10,6 +10,7 @@ import {
   type DocumentContentV16,
   type DocumentContentV17,
   type DocumentContentV19,
+  type DocumentContentV20,
   documentContentVersion,
   type LineContent,
 } from '../model/document-content.js'
@@ -374,6 +375,18 @@ describe('a snapshot written in the first shape', () => {
     expect(currentContent(seventeenth).deductions).toEqual([
       { ...seventeenth.deductions[0], discounted: null },
     ])
+
+    // Before version 21 nothing was said about the transfer (#1466), and a
+    // document from then says nothing about it today either.
+    const { transfer: _unsaid, ...saidThen } = read
+    const twentieth = { ...saidThen, version: 20 as const } satisfies DocumentContentV20
+
+    expect(currentContent(twentieth)).toEqual({
+      ...saidThen,
+      version: documentContentVersion,
+      transfer: null,
+    })
+    expect(currentContent(seventeenth).transfer).toBeNull()
 
     // Before version 20 no business had a letter paper (#1411): a document
     // from then goes on with the name and the logo it was issued with.

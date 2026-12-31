@@ -7,6 +7,7 @@ import type { FileId, IsoDate, TenantId } from '@opengewerk/platform-domain'
 import type { DocumentId, DocumentSnapshotId } from './identifier.js'
 import type { InstructionTemplate, WithdrawalVariant } from './instruction.js'
 import type { LetterPaperLayout } from './letterhead.js'
+import type { TransferContent } from './transfer.js'
 
 /**
  * Everything a document says, in one record, as it stood when it was issued.
@@ -42,9 +43,10 @@ import type { LetterPaperLayout } from './letterhead.js'
  * the cash discount of the payment term (#329), version 18 the cash discount
  * granted on a progress invoice that a final invoice takes off (#1226),
  * version 19 a reminder of the Mahnwesen with what it asks for (#328), version
- * 20 the letter paper it is printed on (#1411).
+ * 20 the letter paper it is printed on (#1411), version 21 what to state when
+ * the money is transferred (#1466).
  */
-export const documentContentVersion = 20
+export const documentContentVersion = 21
 
 export interface LogoContent {
   readonly fileId: FileId
@@ -409,6 +411,12 @@ export interface DocumentContent {
    * kind and for every document issued before version 19.
    */
   readonly dunning: DunningContent | null
+  /**
+   * What to state when the money is transferred (#1466). Null for a document
+   * that asks for none, for a draft and for every document issued before
+   * version 21, whose paper said nothing about it.
+   */
+  readonly transfer: TransferContent | null
 }
 
 /** One invoice a reminder asks for, with what its default costs (#328). */
@@ -451,8 +459,13 @@ export interface ReportFieldContent {
   readonly text: string
 }
 
+/** The twentieth shape, from #1411: the letter paper, and nothing about the transfer yet. */
+export interface DocumentContentV20 extends Omit<DocumentContent, 'version' | 'transfer'> {
+  readonly version: 20
+}
+
 /** The nineteenth shape, from #328: reminders of the Mahnwesen, and no letter paper yet. */
-export interface DocumentContentV19 extends Omit<DocumentContent, 'version' | 'issuer'> {
+export interface DocumentContentV19 extends Omit<DocumentContentV20, 'version' | 'issuer'> {
   readonly version: 19
   readonly issuer: IssuerContentV19
 }
@@ -569,6 +582,7 @@ export interface DocumentContentV1 extends Omit<
 export type StoredDocumentContent =
   | DocumentContent
   | DocumentContentV19
+  | DocumentContentV20
   | DocumentContentV18
   | DocumentContentV17
   | DocumentContentV16

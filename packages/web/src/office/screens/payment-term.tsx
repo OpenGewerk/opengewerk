@@ -30,7 +30,9 @@ import {
   readWhereChanged,
   setParameter,
 } from '../../session/parameters.js'
+import { appliesSince } from './applies-since.js'
 import { proposedFrom } from './taxes.js'
+import { TransferCodeSection, transferCodeSetting } from './transfer-code-setting.js'
 
 /** The setting this screen changes: the payment term of every document without its own. */
 export const paymentTermSetting = 'invoice.payment_term_days'
@@ -91,10 +93,16 @@ export function PaymentTermScreen() {
     >
       <AsRead asked={history} otherwise="Die Einstellungen kamen nicht an." locked={mayWrite}>
         {(periods) => (
-          <PaymentTermSection
-            periods={periods.filter((period) => period.key === paymentTermSetting)}
-            mayWrite={mayWrite}
-          />
+          <>
+            <PaymentTermSection
+              periods={periods.filter((period) => period.key === paymentTermSetting)}
+              mayWrite={mayWrite}
+            />
+            <TransferCodeSection
+              periods={periods.filter((period) => period.key === transferCodeSetting)}
+              mayWrite={mayWrite}
+            />
+          </>
         )}
       </AsRead>
     </SettingsPage>
@@ -115,7 +123,8 @@ function PaymentTermSection({
   const [{ typed }, setDraft, kept, saved, lost] = useFollowingDraft({ typed: String(current) })
   const [trouble, setTrouble] = useState<string | null>(null)
 
-  const from = proposedFrom(periods, useToday())
+  const now = useToday()
+  const from = proposedFrom(periods, now)
   const read = daysFrom(typed)
   const problem = 'problem' in read ? read.problem : null
   const unchanged = 'days' in read && read.days === current
@@ -160,7 +169,7 @@ function PaymentTermSection({
         <SettingsState>
           {standing === null
             ? `${paymentTermLabel(current)}, die Vorgabe von OpenGewerk.`
-            : `${paymentTermLabel(current)} seit dem ${date(standing.validFrom)}.`}
+            : `${paymentTermLabel(current)} ${appliesSince(standing, now)}.`}
         </SettingsState>
 
         <SettingsHistory
