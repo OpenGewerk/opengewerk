@@ -298,6 +298,7 @@ jobs:
                   "den Sie am",
                   "finden Sie im Anhang",
                   "Belehrungen zu Ihrem Auftrag",
+                  "Ihrem Auftrag „",
                   "Sie ist eine E-Rechnung im Format",
                   "Dazu das Verlangen auf vorzeitigen Leistungsbeginn",
                   "Für den Einsatz im Notdienst kommt dieser Zuschlag dazu",
@@ -388,7 +389,7 @@ jobs:
               for match in FAMILIAR.finditer(without_tags(text), begin, stop):
                   at = match.start()
                   before = text[max(0, at - 20):at].rstrip()[-1:]
-                  folder = plain[at] == "_" and match.group(0) == "dir" and before in "{(.,?:=&|+"
+                  folder = plain[at] == "_" and match.group(0) == "dir" and before in "{([.,?:=>&|+!"
                   if not folder:
                       yield match
 
@@ -477,7 +478,7 @@ jobs:
           )
           LET_THROUGH = (
               "`Hier finden Sie im Anhang ${join(dir, path.dir)} den Beleg, den Sie brauchen.`",
-              "`Hier finden Sie im Anhang ${join(root, dir)} und ${late ? dir : root}.`",
+              "`Hier finden Sie im Anhang ${join(root, dir)} und ${late ? [dir] : !dir}.`",
               "`Hier finden Sie im Anhang, Frau O'Connor, was Sie brauchen.`",
               "<p>Hier finden Sie im Anhang, was <em>Sie</em> brauchen.</p><p>Das gehört dir.</p>",
               "<p>Hier finden Sie im Anhang <em dir='auto'>alles</em>.</p>",
