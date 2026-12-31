@@ -267,13 +267,22 @@ jobs:
               "packages/server/src/privacy/access-answer.ts",
           }
 
-          # Files that hold both: a part of each text a customer reads, which
-          # stands for all of that text. An entry that is in the file no more is
+          # Files that hold both: a part of each text a customer reads, also of one
+          # that addresses nobody. It stands for all of that text. An entry that is in the file no more is
           # refused as well, so that the list does not go on allowing what nobody
           # needs.
           SENTENCES_FOR_CUSTOMERS = {
               "packages/domain/src/model/document.ts": (
                   "Zahlen Sie als Verbraucher nicht, kommen Sie spätestens",
+                  "Für diese Leistungen gilt die Steuerbefreiung",
+                  "Steuerschuldnerschaft des Leistungsempfängers",
+                  "Wer diese Leistung als Privatperson bezieht",
+                  "Versteuerung nach vereinnahmten Entgelten.",
+                  "sie sich entweder auf oder in der Nähe einer Wohnung",
+                  "dass er Betreiber der Photovoltaikanlage ist, zu der die Positionen mit",
+                  "Mit der Annahme dieses Angebots erklärt der Kunde",
+                  "Mit seinem Auftrag erklärt der Kunde",
+                  "Mit seiner Unterschrift erklärt der Kunde",
                   "Vielen Dank für Ihre Anfrage",
                   "Wir freuen uns auf Ihren Auftrag",
               ),
@@ -289,6 +298,9 @@ jobs:
                   "den Sie am",
                   "finden Sie im Anhang",
                   "Belehrungen zu Ihrem Auftrag",
+                  "Sie ist eine E-Rechnung im Format",
+                  "Dazu das Verlangen auf vorzeitigen Leistungsbeginn",
+                  "Für den Einsatz im Notdienst kommt dieser Zuschlag dazu",
               ),
               # The customer reads and signs these on the device of the technician.
               "packages/web/src/site/screens/call-instructions.tsx": (
@@ -300,6 +312,7 @@ jobs:
               "packages/web/src/site/screens/report.tsx": (
                   "Bitte prüfen Sie die gelieferte Ware und unterschreiben Sie darunter.",
                   "Bitte lesen Sie den Bericht und unterschreiben Sie darunter.",
+                  "Steht hier, weil der Auftrag die Photovoltaikanlage betrifft.",
                   "nachdem Sie im Feld unterschrieben haben. Bitte prüfen Sie ihn noch einmal "
                   "und unterschreiben Sie neu.",
                   "nachdem Sie im Feld unterschrieben haben. Bitte lesen Sie ihn noch einmal "
@@ -331,8 +344,13 @@ jobs:
           QUOTED = re.compile(r"""(['"])[^'"`$\n]*\1""")
 
 
+          def without_tags(text):
+              """The text with a space for each sign of an inline tag, as long as before."""
+              return INLINE.sub(lambda tag: " " * len(tag.group(0)), text)
+
+
           def without_expressions(text):
-              """The text with every ${...} and inline tag crossed out, as long as before.
+              """The text without inline tags and with every ${...} crossed out, as long as before.
 
               What is worked out there may hold quotes and braces of its own, and
               the text goes on behind it. This counts braces and passes over short
@@ -353,12 +371,15 @@ jobs:
                   plain.append(text[position:start] + "_" * (end - start))
                   position = end
               plain = "".join(plain) + text[position:]
-              return INLINE.sub(lambda tag: "_" * len(tag.group(0)), plain)
+              return without_tags(plain)
 
 
           def familiar_in(text, plain, begin, stop):
-              """Where a text says "du". A folder called "dir" that is worked out in it is none."""
-              for match in FAMILIAR.finditer(text, begin, stop):
+              """Where a text says "du". A folder called "dir" that is worked out in it is none.
+
+              Nor is an attribute of an inline tag, which nobody reads.
+              """
+              for match in FAMILIAR.finditer(without_tags(text), begin, stop):
                   at = match.start()
                   folder = plain[at] == "_" and match.group(0) == "dir" and text[at - 1] in "{(."
                   if not folder:
@@ -448,6 +469,7 @@ jobs:
               "`Hier finden Sie im Anhang ${join(dir, path.dir)} den Beleg, den Sie brauchen.`",
               "`Hier finden Sie im Anhang, Frau O'Connor, was Sie brauchen.`",
               "<p>Hier finden Sie im Anhang, was <em>Sie</em> brauchen.</p><p>Das gehört dir.</p>",
+              "<p>Hier finden Sie im Anhang <em dir='auto'>alles</em>.</p>",
               "'Hier finden Sie im Anhang alles.', 'Hier kannst du speichern.'",
           )
           for example in REFUSED + LET_THROUGH:
