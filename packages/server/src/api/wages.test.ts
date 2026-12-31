@@ -1,11 +1,13 @@
 import type { INestApplication } from '@nestjs/common'
 import { Test } from '@nestjs/testing'
+import type { IsoDate, TenantId } from '@opengewerk/domain'
 import { Database, newId } from '@opengewerk/platform-server'
 import type { Pool } from 'pg'
 import request from 'supertest'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { applicationDatabaseUrl, connect, resetToMigrated } from '../database/test-database.js'
+import { wageVisits } from '../wages/wages.js'
 import { ApiModule } from './api.module.js'
 import { as, testIdentities as identities } from './test-identity.js'
 
@@ -70,6 +72,7 @@ async function recorded(
     readonly kind?: string
     readonly corrects?: string
     readonly withdrawn?: boolean
+    readonly deleted?: boolean
   } = {},
 ): Promise<string> {
   const client = await admin.connect()
@@ -79,8 +82,8 @@ async function recorded(
     await client.query("select set_config('app.user_id', $1, true)", [userId])
 
     const { rows } = await client.query<{ id: string }>(
-      `insert into time_entries (tenant_id, user_id, kind, job_id, started_at, ended_at, corrects_entry_id, withdrawn)
-         values ($1, $2, $3, $4, $5::timestamp at time zone 'Europe/Berlin', $6::timestamp at time zone 'Europe/Berlin', $7, $8)
+      `insert into time_entries (tenant_id, user_id, kind, job_id, started_at, ended_at, corrects_entry_id, withdrawn, deleted_at)
+         values ($1, $2, $3, $4, $5::timestamp at time zone 'Europe/Berlin', $6::timestamp at time zone 'Europe/Berlin', $7, $8, $9)
        returning id`,
       [
         north.id,
@@ -91,6 +94,7 @@ async function recorded(
         until,
         change.corrects ?? null,
         change.withdrawn ?? false,
+        change.deleted === true ? new Date() : null,
       ],
     )
 
@@ -842,6 +846,53 @@ describe('a holiday', () => {
     ])
   })
 
+  it('begin the three months anew after more than four weeks away, not after four weeks', async () => {
+    const works = async (name: string) =>
+      planted(
+        `with site as (insert into sites (tenant_id, customer_id, designation)
+             select tenant_id, id, $2 from customers where tenant_id = $1 limit 1
+             returning tenant_id, customer_id, id)
+           insert into jobs (tenant_id, customer_id, site_id, kind, designation)
+             select tenant_id, customer_id, id, 'project', 'Zähler tauschen' from site`,
+        [north.id, name],
+      )
+    const dayOf = (days: number) => new Date(Date.UTC(2023, 0, 2 + days)).toISOString().slice(0, 10)
+    // Three days in the first week, a last day before the time away, and the day after it.
+    const [exactly, longer] = [await works('Schule West'), await works('Schule Ost')]
+
+    for (const [jobId, days] of [
+      [exactly, [0, 1, 2, 30, 58, 86, 114]],
+      [longer, [7, 8, 9, 37, 66, 94, 122]],
+    ] as const) {
+      for (const on of days) {
+        await recorded('jonas', `${dayOf(on)} 07:00`, `${dayOf(on)} 16:30`, { jobId })
+      }
+    }
+
+    const limited = async (on: string) =>
+      (await month(on.slice(0, 7))).person?.daysAway.find((each) => each.on === on)
+
+    // Never more than 28 days between two of them: the first week still counts.
+    expect(await limited(dayOf(114))).toMatchObject({ limited: true })
+    // 29 days once, and no week with three days since.
+    expect(await limited(dayOf(122))).toMatchObject({ limited: false })
+
+    // The 24 hours over the night the clocks go forward are on three days: with the Monday,
+    // which has half an hour of them, there are three in its week.
+    const spring = await works('Schule Süd')
+
+    for (const [from, until] of [
+      ['2025-03-29 23:30', '2025-03-31 00:30'],
+      ...['2025-04-01', '2025-04-02', '2025-04-28', '2025-05-26', '2025-06-23', '2025-07-21'].map(
+        (on) => [`${on} 07:00`, `${on} 16:30`] as const,
+      ),
+    ] as const) {
+      await recorded('jonas', from, until, { jobId: spring })
+    }
+
+    expect(await limited('2025-07-21')).toMatchObject({ limited: true })
+  })
+
   it('count a shift past midnight for both of its days at a place, for the three months there', async () => {
     const site = await planted(
       `insert into sites (tenant_id, customer_id, designation)
@@ -941,6 +992,149 @@ describe('a holiday', () => {
       ['holiday', 120],
       ['high_holiday', 240],
     ])
+  })
+})
+
+describe('the visits the months look at', () => {
+  /** A site of its own with a job there, in Germany where nothing else is said. */
+  async function placed(name: string, country = 'DE') {
+    const site = await planted(
+      `insert into sites (tenant_id, customer_id, designation, country)
+         select tenant_id, id, $2, $3 from customers where tenant_id = $1 limit 1`,
+      [north.id, name, country],
+    )
+    const jobId = await planted(
+      `insert into jobs (tenant_id, customer_id, site_id, kind, designation)
+         select tenant_id, customer_id, id, 'project', 'Zähler tauschen' from sites where id = $1`,
+      [site],
+    )
+
+    return { site, jobId }
+  }
+
+  /** What is read for March of 2026, by who was where: the day, whether abroad, and until when. */
+  async function read() {
+    const found = await database.forTenant(
+      { tenantId: north.id as TenantId, userId: 'test' },
+      (tx) => wageVisits(tx, '2026-03-01' as IsoDate, '2026-03-31' as IsoDate),
+    )
+
+    return (userId: string, site: string) =>
+      (found.get(userId) ?? [])
+        .filter((each) => each.siteId === site)
+        .toSorted((left, right) => (left.on < right.on ? -1 : 1))
+        .map((each) => [
+          each.on,
+          each.abroad,
+          new Date((each.until ?? 0) * 1000).toISOString().slice(0, 16),
+        ])
+  }
+
+  const daysAt = (visits: unknown[][]) => visits.map(([on]) => on)
+
+  it('are the days of work and of journeys that count, by the clock of Germany', async () => {
+    const [berg, wien] = [await placed('Haus Nord'), await placed('Haus Wien', 'AT')]
+    const at = { jobId: berg.jobId }
+
+    // Twice on a day, the later one first: it ends with the last of them.
+    await recorded('jonas', '2026-03-02 13:00', '2026-03-02 17:00', at)
+    await recorded('jonas', '2026-03-02 07:00', '2026-03-02 12:00', at)
+    // A journey counts, a break does not.
+    await recorded('jonas', '2026-03-03 07:00', '2026-03-03 08:00', { ...at, kind: 'travel' })
+    await recorded('jonas', '2026-03-04 12:00', '2026-03-04 12:30', { ...at, kind: 'break' })
+    // Put right to another day, taken out, and deleted.
+    const wrong = await recorded('jonas', '2026-03-05 07:00', '2026-03-05 16:00', at)
+    const never = await recorded('jonas', '2026-03-07 07:00', '2026-03-07 16:00', at)
+
+    await recorded('jonas', '2026-03-08 07:00', '2026-03-08 16:00', { ...at, deleted: true })
+    await recorded('jonas', '2026-03-06 07:00', '2026-03-06 16:00', { ...at, corrects: wrong })
+    await recorded('jonas', '2026-03-07 07:00', '2026-03-07 16:00', {
+      ...at,
+      corrects: never,
+      withdrawn: true,
+    })
+    // Past midnight on both days, up to midnight on the one, and from after it on the other.
+    await recorded('jonas', '2026-03-10 22:00', '2026-03-11 02:00', at)
+    await recorded('jonas', '2026-03-13 18:00', '2026-03-14 00:00', at)
+    await recorded('jonas', '2026-03-17 00:15', '2026-03-17 00:45', at)
+    // The week the month ends in is read to its end, and not the one after it.
+    await recorded('jonas', '2026-04-05 07:00', '2026-04-05 16:00', at)
+    await recorded('jonas', '2026-04-09 07:00', '2026-04-09 16:00', at)
+    await recorded('jonas', '2026-03-20 07:00', '2026-03-20 16:00', { jobId: wien.jobId })
+
+    const visits = await read()
+
+    expect(visits('jonas', berg.site)).toEqual([
+      ['2026-03-02', false, '2026-03-02T16:00'],
+      ['2026-03-03', false, '2026-03-03T07:00'],
+      ['2026-03-06', false, '2026-03-06T15:00'],
+      ['2026-03-10', false, '2026-03-11T01:00'],
+      ['2026-03-11', false, '2026-03-11T01:00'],
+      ['2026-03-13', false, '2026-03-13T23:00'],
+      ['2026-03-17', false, '2026-03-16T23:45'],
+      ['2026-04-05', false, '2026-04-05T14:00'],
+    ])
+    expect(visits('jonas', wien.site)).toEqual([['2026-03-20', true, '2026-03-20T15:00']])
+  })
+
+  it('go back to the last longer time without the place, for each person and place', async () => {
+    await planted(
+      "insert into people (tenant_id, name, user_id) values ($1, 'Petra Prüfer', 'test')",
+      [north.id],
+    )
+
+    const [school, hall, mill, tower] = [
+      await placed('Schule'),
+      await placed('Halle'),
+      await placed('Mühle'),
+      await placed('Turm'),
+    ]
+    const was = async (userId: string, { jobId }: { jobId: string }, days: readonly string[]) => {
+      for (const on of days) {
+        await recorded(userId, `${on} 07:00`, `${on} 16:00`, { jobId })
+      }
+    }
+
+    // Read from the 20th of January on, 40 days before the month, and further back from there:
+    // the 29 days in October end what was before, 28 days do not.
+    const since = [
+      '2025-10-31',
+      '2025-11-28',
+      '2025-12-26',
+      '2026-01-18',
+      '2026-01-28',
+      '2026-03-02',
+    ]
+
+    await was('jonas', school, ['2025-10-01', '2025-10-02', ...since])
+    // Away for long only since then: the month may still look at what was before.
+    await was('jonas', hall, ['2026-01-10', '2026-02-15', '2026-03-05'])
+    // Left on that very day, and between it and the month.
+    await was('jonas', mill, ['2026-01-20'])
+    await was('jonas', tower, ['2026-01-25'])
+
+    // Nobody was there since, and it is not where they were last.
+    const early = await placed('Garage')
+
+    await was('jonas', early, ['2025-10-15', '2026-01-19'])
+    // The other person was at the same places on other days, and somewhere last, long ago.
+    await was('test', school, ['2025-10-15'])
+    await was('test', mill, ['2025-11-02'])
+    await was('test', early, ['2025-11-03'])
+    await was('test', hall, ['2026-03-04'])
+
+    const visits = await read()
+
+    expect(daysAt(visits('jonas', school.site))).toEqual(since)
+    expect(daysAt(visits('jonas', hall.site))).toEqual(['2026-01-10', '2026-02-15', '2026-03-05'])
+    expect(daysAt(visits('jonas', mill.site))).toEqual(['2026-01-20'])
+    expect(daysAt(visits('jonas', tower.site))).toEqual(['2026-01-25'])
+    expect(visits('jonas', early.site)).toEqual([])
+    expect(visits('test', school.site)).toEqual([])
+    expect(visits('test', mill.site)).toEqual([])
+    // Whoever stays there overnight is there still, however long ago they came.
+    expect(daysAt(visits('test', early.site))).toEqual(['2025-11-03'])
+    expect(daysAt(visits('test', hall.site))).toEqual(['2026-03-04'])
   })
 })
 

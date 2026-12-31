@@ -820,7 +820,7 @@ async function workedOut(tx: TenantTransaction, month: string, today: IsoDate): 
     .where(gte(overtimePayouts.month, earliest))
   const wages = new Map<string, Awaited<ReturnType<typeof wageMonth>>>()
   // The visits once for all the months, each a month looks at only up to its own days.
-  const visits = await wageVisits(tx, days.to)
+  const visits = await wageVisits(tx, earliest, days.to)
 
   for (const each of [...before, month]) {
     wages.set(each, await wageMonth(tx, each, visits))

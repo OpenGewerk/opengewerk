@@ -143,7 +143,7 @@ async function policiesOf(tx: TenantTransaction): Promise<(on: IsoDate) => WageP
 async function visitsOf(
   tx: TenantTransaction,
   userIds: readonly string[],
-  until: IsoDate,
+  days: { readonly from: IsoDate; readonly to: IsoDate },
 ): Promise<ReadonlyMap<string, readonly SiteVisit[]>> {
   // Also for who was nowhere, so that a later month does not read them again.
   const found = new Map<string, SiteVisit[]>(userIds.map((id) => [id, []]))
@@ -152,6 +152,13 @@ async function visitsOf(
     return found
   }
 
+  // Well before the first of the days, and over the turn of a week in any case.
+  const looked = addDays(days.from, -40)
+  const restart = Math.max(
+    ...[days.from, days.to].map((on) =>
+      Number(shippedRules.valueAt('wage.meal_restart', 'days', on)),
+    ),
+  )
   const { rows } = await tx.execute<{
     user_id: string
     site_id: string
@@ -159,31 +166,55 @@ async function visitsOf(
     abroad: boolean
     until: number
   }>(sql`
-    select t.user_id, j.site_id, d."on" as "on", s.country <> 'DE' as abroad,
-           extract(epoch from max(coalesce(t.ended_at, t.started_at)))::float8 as until
-      from time_entries t
-      join jobs j on j.tenant_id = t.tenant_id and j.id = t.job_id
-      join sites s on s.tenant_id = j.tenant_id and s.id = j.site_id
-      -- Every day somebody worked there, a shift past midnight on both of its
-      -- days: the three days in a week count the days of work at the place.
-      cross join lateral (
-        select g::date::text as "on"
-          from generate_series(
-            (t.started_at at time zone 'Europe/Berlin')::date,
-            (coalesce(t.ended_at - interval '1 microsecond', t.started_at) at time zone 'Europe/Berlin')::date,
-            interval '1 day'
-          ) g
-      ) d
-     where t.user_id in (${sql.join(
-       userIds.map((id) => sql`${id}`),
-       sql`, `,
-     )})
-       and j.site_id is not null and not t.withdrawn and t.deleted_at is null and t.kind <> 'break'
-       -- To the end of the week the month ends in: its days there count together.
-       and t.started_at < ${until}::date + 8
-       and not exists (select 1 from time_entries c
-                        where c.tenant_id = t.tenant_id and c.corrects_entry_id = t.id)
-     group by t.user_id, j.site_id, d."on", s.country`)
+    with worked as (
+      select t.user_id, j.site_id, s.country <> 'DE' as abroad,
+             t.ended_at as until,
+             (t.started_at at time zone 'Europe/Berlin')::date as first,
+             ((t.ended_at - interval '1 microsecond') at time zone 'Europe/Berlin')::date as last
+        from time_entries t
+        join jobs j on j.tenant_id = t.tenant_id and j.id = t.job_id
+        join sites s on s.tenant_id = j.tenant_id and s.id = j.site_id
+       where t.user_id in (${sql.join(
+         userIds.map((id) => sql`${id}`),
+         sql`, `,
+       )})
+         and not t.withdrawn and t.deleted_at is null
+         -- Not "no break": of that the planner expects a single row where only work was recorded,
+         -- and then goes through all the jobs and sites for each entry.
+         and t.kind in ('work', 'travel')
+         -- To the end of the week the last month ends in: its days there count together.
+         and t.started_at < ${days.to}::date + 8
+         and not exists (select 1 from time_entries c
+                          where c.tenant_id = t.tenant_id and c.corrects_entry_id = t.id)
+       -- The days are worked out once for an entry, not again wherever they are asked for.
+       offset 0
+    ), visits as (
+      -- Every day somebody worked there, a shift past midnight on both of its days: the three
+      -- days in a week count the days of work at the place. An entry has 24 hours at most, and
+      -- with those of the spring change it is on three days; \`generate_series\` took most of
+      -- the time over the entries of years.
+      select user_id, site_id, abroad, first + n as "on",
+             extract(epoch from max(until))::float8 as until
+        from worked
+        join (values (0), (1), (2)) as days (n) on first + n <= last
+       group by user_id, site_id, abroad, first + n
+    ), gaps as (
+      select *, "on" - lag("on") over (partition by user_id, site_id order by "on") as gap
+        from visits
+    ), runs as (
+      -- What counts for the three months begins after the last longer time without the place
+      -- (section 9 (4a) sentence 7 EStG), or with the first day there where there was none; a
+      -- place nobody was at since is not asked about.
+      select *, max("on") over at_site as left_on,
+             max("on") filter (where "on" <= ${looked}::date and gap > ${restart}) over at_site as begun,
+             -- Over nights entered somebody stays where they were last, however long ago that is.
+             max("on") filter (where "on" <= ${looked}::date) over (partition by user_id) as last_before
+        from gaps
+      window at_site as (partition by user_id, site_id)
+    )
+    select user_id, site_id, "on"::text as "on", abroad, until
+      from runs
+     where left_on >= least(last_before, ${looked}::date) and (begun is null or "on" >= begun)`)
 
   for (const row of rows) {
     const visits = found.get(row.user_id) ?? []
@@ -192,7 +223,7 @@ async function visitsOf(
     found.set(row.user_id, visits)
   }
 
-  for (const [userId, entries] of await entriesWithoutFirstWorkplace(tx, userIds, until)) {
+  for (const [userId, entries] of await entriesWithoutFirstWorkplace(tx, userIds, days.to)) {
     found.set(userId, [...(found.get(userId) ?? []), ...businessVisitsOf(entries)])
   }
 
@@ -259,11 +290,15 @@ async function entriesWithoutFirstWorkplace(
   return found
 }
 
-/** The visits of everybody to the sites, read once for many months: up to a day, all of them before it. */
+/** The visits of everybody to the sites, read once for many months. */
 export type WageVisits = ReadonlyMap<string, readonly SiteVisit[]>
 
-/** The visits up to the end of the week a day is in, for every month up to it. */
-export async function wageVisits(tx: TenantTransaction, until: IsoDate): Promise<WageVisits> {
+/** All the visits the months between two days look at. */
+export async function wageVisits(
+  tx: TenantTransaction,
+  from: IsoDate,
+  to: IsoDate,
+): Promise<WageVisits> {
   const accounts = await tx
     .select({ userId: people.userId })
     .from(people)
@@ -272,7 +307,7 @@ export async function wageVisits(tx: TenantTransaction, until: IsoDate): Promise
   return visitsOf(
     tx,
     accounts.flatMap((each) => (each.userId === null ? [] : [each.userId])),
-    until,
+    { from, to },
   )
 }
 
@@ -430,7 +465,7 @@ export async function wageMonth(
   const missing = known === undefined ? userIds : userIds.filter((each) => !known.has(each))
   const visits = new Map([
     ...(known ?? []),
-    ...(missing.length === 0 ? [] : await visitsOf(tx, missing, days.to)),
+    ...(missing.length === 0 ? [] : await visitsOf(tx, missing, days)),
   ])
   const nights = await nightsOf(
     tx,

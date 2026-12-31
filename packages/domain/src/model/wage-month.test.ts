@@ -1562,6 +1562,15 @@ describe('the days away', () => {
     expect(over([...there('2026-04-06', 20, 5), ...there('2026-10-05', 1, 5)], '2026-10-09')).toBe(
       false,
     )
+    // 28 days from one day there to the next are less than four weeks without it, 29 are not.
+    const fourWeeks = there('2026-04-06', 1, 3)
+    const every28 = [
+      ...fourWeeks,
+      ...['2026-05-06', '2026-06-03', '2026-07-01'].flatMap((on) => there(on, 1, 1)),
+    ]
+
+    expect(over([...every28, ...there('2026-07-29', 1, 1)], '2026-07-29')).toBe(true)
+    expect(over([...every28, ...there('2026-07-30', 1, 1)], '2026-07-30')).toBe(false)
     // Also before the first day back there, which a night there may be alone.
     expect(over(there('2026-04-06', 20, 5), '2026-09-18')).toBe(true)
     expect(over(there('2026-04-06', 20, 5), '2026-09-19')).toBe(false)

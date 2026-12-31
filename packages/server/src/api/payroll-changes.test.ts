@@ -436,6 +436,77 @@ describe('a change to how somebody is paid', () => {
     expect((await of.month('2026-10')).person?.businessIsFirstWorkplace).toBe(true)
   })
 
+  it('that went out keeps the three months at a place nobody has been at since', async () => {
+    const of = await business()
+    const planted = async (statement: string, values: unknown[]) =>
+      String((await admin.query<{ id: string }>(`${statement} returning id`, values)).rows[0]?.id)
+    const customer = await planted(
+      "insert into customers (tenant_id, kind, name) values ($1, 'private', 'Familie Berg')",
+      [of.id],
+    )
+    // Ten hours on every weekday between two days, at a site of their own.
+    const at = async (name: string, first: string, last: string) => {
+      const site = await planted(
+        'insert into sites (tenant_id, customer_id, designation) values ($1, $2, $3)',
+        [of.id, customer, name],
+      )
+      const job = await planted(
+        `insert into jobs (tenant_id, customer_id, site_id, kind, designation)
+           values ($1, $2, $3, 'project', 'Zählerschrank erneuern')`,
+        [of.id, customer, site],
+      )
+
+      for (
+        let on = new Date(first);
+        on <= new Date(last);
+        on = new Date(on.getTime() + 86_400_000)
+      ) {
+        if (on.getUTCDay() % 6 !== 0) {
+          const day = on.toISOString().slice(0, 10)
+
+          await of.worked(`${day} 07:00`, `${day} 17:00`, job)
+        }
+      }
+    }
+
+    await of.call('post', '/settings/parameters', 201, {
+      key: 'wage.away_day_cents',
+      from: '2025-01-01',
+      value: 1_400,
+    })
+    await of.call('put', '/payroll/settings', 204, {
+      ...numbers,
+      wageTypes: { ...numbers.wageTypes, allowance_free: 460, allowance_taxed: 461 },
+    })
+    // Over since the 4th of August, and since the 10th of November.
+    await at('Haus Berg', '2026-05-04', '2026-08-07')
+    await at('Haus Tal', '2026-08-10', '2026-11-30')
+
+    const allowances = async (month: string) =>
+      (await of.month(month)).person?.lines.flatMap(({ kind, cents }) =>
+        kind.startsWith('allowance') ? [[kind, cents]] : [],
+      )
+
+    // Free of tax are the 3rd and the sixteen days from the 10th on, and not the four between.
+    expect(await allowances('2026-08')).toEqual([
+      ['allowance_free', 17 * 1_400],
+      ['allowance_taxed', 4 * 1_400],
+    ])
+
+    // No month tells one before it anew, whether or not somebody was at its place since.
+    for (const month of ['2026-08', '2026-09', '2026-10']) {
+      expect([month, (await of.month(month)).person?.corrections]).toEqual([month, []])
+      await of.out(month)
+    }
+
+    // The six days up to the 9th.
+    expect(await allowances('2026-11')).toEqual([
+      ['allowance_free', 6 * 1_400],
+      ['allowance_taxed', 15 * 1_400],
+    ])
+    expect((await of.month('2026-11')).person?.corrections).toEqual([])
+  })
+
   it('that went out stays in the database too: no line and no month goes but with the last', async () => {
     const of = await business()
 

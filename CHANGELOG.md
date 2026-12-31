@@ -61,6 +61,11 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Geändert
 
+- Lohnvorbereitung und Lohnabrechnung rechnen auch nach vielen Jahren mit Zeiteinträgen zügig (#1353). Warum: Für die
+  Frist von drei Monaten an einem Ort lasen sie jeden Besuch, den es je gab, und gingen ihn für jeden Monat neu durch,
+  den die Abrechnung nachrechnet. Jetzt zählt je Person und Ort nur, was nach der letzten Unterbrechung von mehr als
+  vier Wochen kam, denn damit beginnt die Frist neu. An den Beträgen ändert sich nichts. Bei zehn Personen und acht
+  Jahren ging die Zeit für einen Monat von 0,6 auf 0,3 Sekunden zurück, für 13 Monate von gut 2 auf 1,1.
 - CodeRabbit prüft Pull Requests von Dependabot nicht mehr von selbst (`.coderabbit.yaml`). Warum: Ein Versionssprung
   bringt ihm nichts zu prüfen und belegt nur sein Kontingent; bisher hat es Bots von sich aus ausgelassen, seit Ende
   Dezember nicht mehr. Die CI und das Security-Review vor dem Merge bleiben.
