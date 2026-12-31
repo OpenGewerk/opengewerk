@@ -79,7 +79,6 @@ const askedAgainMs = 300_000
 /** How far back a folder is read whose mails the server numbered anew. */
 const daysReadAgain = 14
 
-/** What somebody who asked for a pass is told. */
 /** What a pass took in, and how often it left something out and says why. */
 interface Counts {
   readonly invoices: number
@@ -87,6 +86,7 @@ interface Counts {
   readonly refused: number
 }
 
+/** What somebody who asked for a pass is told. */
 export type MailboxPass =
   | ({ readonly state: 'read' } & Counts)
   | { readonly state: 'none' | 'busy' | 'stopped' }

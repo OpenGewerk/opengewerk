@@ -87,6 +87,7 @@ describe('the answer of a reader', () => {
 describe('how many read at once', () => {
   it.each([
     [2, 1],
+    [3, 1],
     [4, 2],
     [10, 3],
     [64, 3],
