@@ -279,11 +279,11 @@ export function defectReportAddress(jobId: string): string {
 
 /** What stands in for a name nobody has, alone and after the two words that bend it. */
 const withoutName = {
-  oneself: { alone: 'Du', von: 'von dir', für: 'für dich' },
+  oneself: { alone: 'Du', by: 'von dir', for: 'für dich' },
   somebody: {
     alone: 'Jemand aus dem Betrieb',
-    von: 'von jemandem aus dem Betrieb',
-    für: 'für jemanden aus dem Betrieb',
+    by: 'von jemandem aus dem Betrieb',
+    for: 'für jemanden aus dem Betrieb',
   },
 } as const
 
@@ -291,17 +291,17 @@ const withoutName = {
 export function authorNamed(
   name: string | undefined,
   who: keyof typeof withoutName,
-  after?: 'von' | 'für',
+  after?: 'by' | 'for',
 ): string {
   if (name) {
-    return after ? `${after} ${name}` : name
+    return after ? `${after === 'by' ? 'von' : 'für'} ${name}` : name
   }
 
   return withoutName[who][after ?? 'alone']
 }
 
 /** Who a person of the business is, by the id the server wrote; the person looking for one not sent yet. */
-export function useAuthorName(): (userId: unknown, after?: 'von' | 'für') => string {
+export function useAuthorName(): (userId: unknown, after?: 'by' | 'for') => string {
   const { me, people } = usePeople()
   const who = useWho()
 

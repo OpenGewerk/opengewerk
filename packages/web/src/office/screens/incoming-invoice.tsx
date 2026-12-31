@@ -324,11 +324,11 @@ function InvoicePage({ invoice }: { readonly invoice: IncomingInvoiceView }) {
             )}
           </Fact>
           <Fact label="Erfasst">
-            {`${berlinMoment(invoice.createdAt)}, ${author(invoice.createdBy, 'von')}`}
+            {`${berlinMoment(invoice.createdAt)}, ${author(invoice.createdBy, 'by')}`}
           </Fact>
           {invoice.decidedAt === null ? null : (
             <Fact label={invoice.state === 'rejected' ? 'Abgelehnt' : 'Freigegeben'}>
-              {`${berlinMoment(invoice.decidedAt)}, ${author(invoice.decidedBy, 'von')}`}
+              {`${berlinMoment(invoice.decidedAt)}, ${author(invoice.decidedBy, 'by')}`}
             </Fact>
           )}
         </Facts>
