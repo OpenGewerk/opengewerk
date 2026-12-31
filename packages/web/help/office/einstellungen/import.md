@@ -16,6 +16,7 @@ Wer von einem anderen Programm kommt, hat seine Kunden und Artikel meist schon a
 - Auch doppelte Zeilen innerhalb der Datei fallen auf. Bei Artikeln zählt die Nummer, und die gibt es nur einmal.
 - Nicht übernommene Zeilen in der Datei berichtigen und die Datei noch einmal einlesen. Was schon da ist, wird erkannt.
 - Objekte, Ansprechpartner und Anlagen finden ihren Kunden über den Namen. Heißen zwei Kunden gleich, entscheidet die Spalte „Anschrift des Kunden“, bei zwei gleichnamigen Objekten „Anschrift des Objekts“. In den Listen aus OpenGewerk stehen beide schon drin. Passt keiner oder sagt die Zeile nicht, welcher gemeint ist, bleibt sie außen vor. Nennt die Zeile eines Ansprechpartners ein Objekt, gehört er zu diesem Objekt, sonst zum Kunden.
+- Eine Anlage erkennt OpenGewerk an der Seriennummer. Fehlt sie in der Datei oder in OpenGewerk, zählen Art und Bezeichnung am selben Objekt. Gibt es dort schon eine „Wallbox“ ohne Nummer, bleibt jede weitere mit diesem Namen außen vor, bis jemand „Trotzdem übernehmen“ ankreuzt.
 - Steht die Hausnummer mit in der Spalte der Straße, trennt OpenGewerk beides. Fehlt bei Kunden die Spalte „Art“, entscheidet die Rechtsform im Namen, ob es eine Firma ist.
 - Umlaute stimmen, egal ob Excel die CSV als Windows-1252 oder als UTF-8 gespeichert hat. Eine Datei darf 10 MB und 10.000 Zeilen haben.
 - Ein Feld fasst 200 Zeichen, Notizen und Beschreibungen 2.000. Eine Zeile mit längerem Text bleibt außen vor, auch wenn sie aus OpenGewerk selbst kommt. Aus Zeilenumbrüchen in Notizen werden Leerzeichen.

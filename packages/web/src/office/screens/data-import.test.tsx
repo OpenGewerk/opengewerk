@@ -137,6 +137,10 @@ describe('taking a list over', () => {
     expect(
       await screen.findByText('Neu: 1 Kunde. Wohl schon da: 1. Nicht übernehmbar: 1.'),
     ).toBeTruthy()
+    // Shown by the same columns it is written by below.
+    expect(sent('/data-import/plan')).toEqual([
+      { kind: 'customers', sheet: file.sheets[0], mapping: { name: 0, email: 1 } },
+    ])
     expect(sent('/data-import')).toEqual([])
     expect(screen.getByRole('button', { name: '1 Kunde übernehmen' })).toBeTruthy()
     await userEvent.click(screen.getByRole('checkbox', { name: /Zeile 3/ }))

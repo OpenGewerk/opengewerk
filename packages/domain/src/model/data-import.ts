@@ -543,7 +543,7 @@ export interface CustomerTraits {
  * address, the order of the words. One that is nothing else stays as it is.
  */
 function nameKey(name: string): string {
-  const own = name
+  const words = name
     .toLowerCase()
     .replace(new RegExp(legalForm.source, 'giu'), ' ')
     .split(/[^\p{L}\p{N}]+/u)
@@ -551,10 +551,8 @@ function nameKey(name: string): string {
       (word) =>
         word !== '' && !['familie', 'herr', 'frau', 'fam', 'und', 'co', 'mbh'].includes(word),
     )
-    .sort()
-    .join(' ')
 
-  return own === '' ? name.trim().toLowerCase() : own
+  return (words.length === 0 ? name.trim().toLowerCase().split(/\s+/) : words).sort().join(' ')
 }
 
 /** The digits of a number as it is dialled from here: "+49 40 123", "+49 (0)40 123" and "040 123" are one. */
@@ -566,10 +564,7 @@ function phoneKey(phone: string | null | undefined): string {
 
 /** "Hafenstr. 12" and "Hafenstraße 12" at the same postal code are one place; '' where the address says too little. */
 function placeKey(traits: Pick<CustomerTraits, 'street' | 'houseNumber' | 'postalCode'>): string {
-  const street = tableNameKey(`${traits.street ?? ''} ${traits.houseNumber ?? ''}`).replace(
-    /str(?:asse|aße)/g,
-    'str',
-  )
+  const street = addressKey(`${traits.street ?? ''} ${traits.houseNumber ?? ''}`)
 
   return street === '' || (traits.postalCode ?? '') === ''
     ? ''

@@ -392,6 +392,14 @@ describe('a list of customers', () => {
     })
 
     expect(likelySameCustomer(at('1'), at('1'))).toBe(true)
+    // In any order, as every name.
+    expect(
+      plan('customers', [
+        ['Kunde', 'Straße', 'PLZ'],
+        ['Familie GmbH', 'Kai 1', '20457'],
+        ['GmbH Familie', 'Kai 1', '20457'],
+      ]).map((row) => row.state),
+    ).toEqual(['new', 'double'])
     expect(
       plan('customers', [
         ['Kunde', 'Straße', 'PLZ'],
@@ -419,8 +427,8 @@ describe('a list of customers', () => {
         {
           customers: [{ id: 'c-1', name: endless, phone: '040 123456' }],
         },
-      )[0]?.reason?.length,
-    ).toBeLessThan(250)
+      )[0]?.reason,
+    ).toMatch(/^Gibt es wohl schon: Berg .{190,220}$/)
     expect(
       plan(
         'articles',
@@ -431,8 +439,20 @@ describe('a list of customers', () => {
         {
           articles: [{ number: 'A-1', designation: endless }],
         },
-      )[0]?.reason?.length,
-    ).toBeLessThan(250)
+      )[0]?.reason,
+    ).toMatch(/^Die Nummer gibt es schon: Berg .{190,220}$/)
+  })
+
+  it('keeps two numbers of an address apart', () => {
+    const at = (street: string, houseNumber: string) => ({
+      name: 'Berg',
+      street,
+      houseNumber,
+      postalCode: '68159',
+    })
+
+    expect(likelySameCustomer(at('Straße 1', '23'), at('Straße 12', '3'))).toBe(false)
+    expect(likelySameCustomer(at('Hafenstraße', '12 a'), at('Hafenstr.', '12a'))).toBe(true)
   })
 
   it('does not take two for one because both say nothing', () => {
