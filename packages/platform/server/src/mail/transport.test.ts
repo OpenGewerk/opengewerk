@@ -284,7 +284,6 @@ describe('a message', () => {
     ['recipient', { to: { name: null, address: 'ber\u0001g@example.de' } }, 'Empfängers', true],
     ['recipient', { to: { name: null, address: 'ber<g@example.de' } }, 'Empfängers', true],
     ['recipient', { to: { name: null, address: 'ber>g@example.de' } }, 'Empfängers', true],
-    ['address for answers', { replyTo: 'bue\u0001ro@nord.example.de' }, 'Antworten', true],
     // Tried again once the settings are right.
     [
       'sender',
@@ -304,6 +303,21 @@ describe('a message', () => {
       expect(server.received).toEqual([])
       expect(failure.message).toContain(named)
       expect(failure).toMatchObject({ permanent, refusedSender: !permanent })
+    },
+  )
+
+  it.each(['bue\u0001ro@nord.example.de', 'Elektro Nord <buero@nord.example.de>'])(
+    'goes out without an address for answers that nodemailer would change: %j (opengewerk#1509)',
+    async (replyTo) => {
+      server = await fakeSmtpServer()
+      const transport = smtpTransport(settings(server.port), short)
+
+      await transport.send({ ...letter, replyTo })
+      transport.close()
+
+      expect(server.received).toHaveLength(1)
+      expect(server.received[0]?.to).toEqual(['berg@example.de'])
+      expect(server.received[0]?.data).not.toMatch(/^Reply-To:/im)
     },
   )
 

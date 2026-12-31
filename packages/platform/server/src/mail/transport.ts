@@ -124,24 +124,21 @@ export interface MailTransport {
  * somebody else (opengewerk#1509). Asked here, where every message passes: what
  * goes out by itself takes the address of a customer as it is stored.
  */
+const changedOnTheWay = /[\p{Cc}<>]/u
+
 function holdAddresses(mail: OutgoingMail): void {
-  const changed = /[\p{Cc}<>]/u
   const sentence = (address: string) =>
     `${address} enthält ein unsichtbares oder unerlaubtes Zeichen und muss neu eingetippt werden.`
 
-  if (changed.test(mail.from.address)) {
+  if (changedOnTheWay.test(mail.from.address)) {
     // About the settings, like a sender the server does not take.
     throw new MailDeliveryError(sentence('Die Absenderadresse'), 'EENVELOPE', null, {
       refusedSender: true,
     })
   }
 
-  if (changed.test(mail.to.address)) {
+  if (changedOnTheWay.test(mail.to.address)) {
     throw new MailDeliveryError(sentence('Die Adresse des Empfängers'), 'EENVELOPE', null)
-  }
-
-  if (mail.replyTo !== null && changed.test(mail.replyTo)) {
-    throw new MailDeliveryError(sentence('Die Adresse für Antworten'), 'EENVELOPE', null)
   }
 }
 
@@ -359,6 +356,12 @@ export function smtpTransport(
         from: { name: mail.from.name, address: mail.from.address },
         to: { name: mail.to.name ?? '', address: mail.to.address },
       }
+      // An address for answers that would become another is left out, and
+      // answers go to the sender: the message itself reaches the right one.
+      const replyTo =
+        mail.replyTo && !changedOnTheWay.test(mail.replyTo)
+          ? { name: '', address: mail.replyTo }
+          : undefined
       const deadline = new AbortController()
       const timer = setTimeout(() => {
         deadline.abort()
@@ -367,7 +370,7 @@ export function smtpTransport(
       try {
         await transport.sendMail({
           from: addresses.from,
-          replyTo: mail.replyTo ? { name: '', address: mail.replyTo } : undefined,
+          replyTo,
           to: addresses.to,
           subject: mail.subject,
           text: mail.text,
