@@ -338,10 +338,13 @@ jobs:
           raw = subprocess.run(
               ["git", "ls-files", "-z", "packages"], capture_output=True, check=True
           ).stdout
-          problems = []
+          paths = [entry.decode("utf-8", "surrogateescape") for entry in raw.split(b"\0")]
+          problems = [
+              f"{path}: steht in den Listen, aber die Datei gibt es nicht mehr"
+              for path in sorted((FOR_CUSTOMERS | set(SENTENCES_FOR_CUSTOMERS)) - set(paths))
+          ]
 
-          for entry in raw.split(b"\0"):
-              path = entry.decode("utf-8", "surrogateescape")
+          for path in paths:
               if not path.endswith(EXTENSIONS) or ".test." in path or path.endswith("snapshot.json"):
                   continue
               with open(path, encoding="utf-8") as handle:

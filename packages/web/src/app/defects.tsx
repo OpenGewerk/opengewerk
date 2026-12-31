@@ -277,6 +277,18 @@ export function defectReportAddress(jobId: string): string {
   return linkTo(`/jobs/${encodeURIComponent(jobId)}/defect-report`)
 }
 
+const oneself = 'Du'
+const somebody = 'Jemand aus dem Betrieb'
+
+/** A name of `useAuthorName` after "von", which the two words standing in for a name bend with. */
+export function byAuthor(name: string): string {
+  if (name === oneself) {
+    return 'von dir'
+  }
+
+  return name === somebody ? 'von jemandem aus dem Betrieb' : `von ${name}`
+}
+
 /** Who a person of the business is, by the id the server wrote; the person looking for one not sent yet. */
 export function useAuthorName(): (userId: unknown) => string {
   const { me, people } = usePeople()
@@ -284,8 +296,8 @@ export function useAuthorName(): (userId: unknown) => string {
 
   return (userId) =>
     typeof userId !== 'string' || userId === me
-      ? who.name || 'Du'
-      : (people.find((person) => person.userId === userId)?.name ?? 'Jemand aus dem Betrieb')
+      ? who.name || oneself
+      : (people.find((person) => person.userId === userId)?.name ?? somebody)
 }
 
 /**

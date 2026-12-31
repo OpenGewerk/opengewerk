@@ -28,7 +28,7 @@ import { Check, Plus } from 'lucide-react'
 import { type FormEvent, useState } from 'react'
 
 import { berlinMoment } from '../../app/appointments.js'
-import { useAuthorName } from '../../app/defects.js'
+import { byAuthor, useAuthorName } from '../../app/defects.js'
 import { useMay } from '../../app/queries.js'
 import { answeredNo, problemOf, sentenceFor, useMoneyRequest } from '../../app/money-request.js'
 import {
@@ -344,7 +344,7 @@ function NoteRow({
       <span className="flex min-w-0 flex-col gap-0.5 text-[14px]">
         <span>
           <b className="numeric">{euros(note.amountCents)}</b>
-          {` bar erhalten am ${noted(note)}, von ${author(note.createdBy)}`}
+          {` bar erhalten am ${noted(note)}, ${byAuthor(author(note.createdBy))}`}
         </span>
         <span className="text-[13px] text-ink-faint">
           <JobLink id={note.jobId} className="text-ink-faint">

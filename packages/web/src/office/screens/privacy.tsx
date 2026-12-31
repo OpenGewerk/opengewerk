@@ -42,7 +42,7 @@ import { Link } from '@tanstack/react-router'
 import { Lock, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 
-import { useAuthorName } from '../../app/defects.js'
+import { byAuthor, useAuthorName } from '../../app/defects.js'
 import {
   erase,
   finishErasures,
@@ -856,7 +856,8 @@ function AutomaticSection({ overview }: { readonly overview: PrivacyOverview }) 
               </div>
               {automation ? (
                 <SettingsText small>
-                  Eingeschaltet von {nameOf(automation.enabledBy)} am {date(automation.enabledAt)}.
+                  Eingeschaltet {byAuthor(nameOf(automation.enabledBy))} am{' '}
+                  {date(automation.enabledAt)}.
                 </SettingsText>
               ) : null}
               <SettingsText muted small>

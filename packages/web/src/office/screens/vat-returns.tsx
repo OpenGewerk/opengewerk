@@ -18,7 +18,7 @@ import { Link, useParams } from '@tanstack/react-router'
 import { Check, ChevronLeft, ChevronRight, Download, TriangleAlert } from 'lucide-react'
 import { type FormEvent, type ReactNode, useState } from 'react'
 
-import { useAuthorName } from '../../app/defects.js'
+import { byAuthor, useAuthorName } from '../../app/defects.js'
 import { csvFile, inCsv } from '../../app/csv.js'
 import { useMay } from '../../app/queries.js'
 import { saveFile } from '../../app/save-file.js'
@@ -389,7 +389,7 @@ function OneReturn({ view }: { readonly view: VatReturnView }) {
             ) : null}
             <Fact label="Journal">
               {view.filed !== null
-                ? `festgeschrieben, abgegeben am ${date(view.filed.on)}${view.filed.by === null ? '' : `, vermerkt von ${authorOf(view.filed.by)}`}`
+                ? `festgeschrieben, abgegeben am ${date(view.filed.on)}${view.filed.by === null ? '' : `, vermerkt ${byAuthor(authorOf(view.filed.by))}`}`
                 : view.monthsToClose.length === 0
                   ? 'festgeschrieben'
                   : 'noch nicht festgeschrieben'}
