@@ -139,10 +139,8 @@ export class FirmDocuments {
         .where(eq(documentFiles.documentId, id as DocumentId))
 
       return new Map(
-        rows.flatMap(({ purpose, ...file }) =>
-          purpose in issuedPapers
-            ? [[purpose as Purpose, { ...issuedPapers[purpose as Purpose], ...file }] as const]
-            : [],
+        rows.map(
+          ({ purpose, ...file }) => [purpose, { ...issuedPapers[purpose], ...file }] as const,
         ),
       )
     })
@@ -226,10 +224,8 @@ async function outgoing(tx: TenantTransaction, id: string): Promise<Found | null
     select d.id, true as outgoing, d.number, d.kind,
            to_char(d.document_date, 'YYYY-MM-DD') as "documentDate",
            coalesce(s.content -> 'recipient' ->> 'name', '') as partner,
-           coalesce((s.content -> 'totals' ->> 'netCents')::bigint,
-                    (s.content -> 'billed' ->> 'netCents')::bigint, 0) as net,
-           coalesce((s.content -> 'totals' ->> 'grossCents')::bigint,
-                    (s.content -> 'billed' ->> 'grossCents')::bigint, 0) as gross,
+           (s.content -> 'totals' ->> 'netCents')::bigint as net,
+           (s.content -> 'totals' ->> 'grossCents')::bigint as gross,
            array(select e.id::text from journal_entries e
                   where e.tenant_id = d.tenant_id and e.document_id = d.id order by e.year, e.number) as entries,
            null as sha256, null as "mediaType", null as "sizeBytes"

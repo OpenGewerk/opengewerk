@@ -13,6 +13,7 @@ import {
   payableKinds,
   rangeOf,
   shippedAccountOn,
+  type VatReturnLine,
 } from '@opengewerk/domain'
 import { isUuid, type TenantTransaction } from '@opengewerk/platform-server'
 import { type SQL, sql } from 'drizzle-orm'
@@ -265,9 +266,7 @@ export async function accountsPage(tx: TenantTransaction, today: IsoDate, page: 
   }
 
   const shipped = chartData(chart).accounts.filter(
-    (account, index, all) =>
-      shippedAccountOn(chart, account.number, today) !== undefined &&
-      all.findIndex((each) => each.number === account.number) === index,
+    ({ number }) => shippedAccountOn(chart, number, today) !== undefined,
   )
   const items = [
     ...shipped.map(({ number }) => {
@@ -486,8 +485,12 @@ const lastDay = (year: number, month: number) =>
   new Date(Date.UTC(year, month, 0)).toISOString().slice(0, 10)
 const two = (value: number) => String(value).padStart(2, '0')
 
-/** The fields of the return that hold taxed turnover. */
-const turnoverFields = new Set(['81', '86', '35'])
+/**
+ * Whether a line of the return holds turnover that is taxable: at whatever
+ * rate, nothing (section 12 (3) UStG) among them, and what the customer owes
+ * the tax for (section 13b, field 60).
+ */
+const holdsTurnover = (line: VatReturnLine) => line.section === 'taxable' || line.baseField === '60'
 
 /**
  * The months since the first booking with whether they are closed, and the
@@ -603,8 +606,7 @@ async function vatOf(
           // As the return says it, in whole euros, and not as the journal does: the tax beside it
           // is worked out of these.
           net_sales_cents: figures.lines.reduce(
-            (sum, line) =>
-              sum + (turnoverFields.has(line.baseField ?? '') ? (line.baseEuros ?? 0) * 100 : 0),
+            (sum, line) => sum + (holdsTurnover(line) ? (line.baseEuros ?? 0) * 100 : 0),
             0,
           ),
           output_tax_cents: figures.outputTaxCents,

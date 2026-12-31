@@ -964,6 +964,8 @@ describe('the rollback of 0219', () => {
          union all select tablename from pg_tables
           where schemaname = 'public' and tablename like 'tax_firm%'
          union all select proname::text from pg_proc where proname = 'tax_firm_for'
+         union all select relname::text from pg_class
+          where relname = 'tenant_roles' and not relforcerowsecurity
          union all select column_name::text from information_schema.columns
           where table_name = 'access_log'
             and (column_name in ('tax_firm_id', 'user_reference', 'request_id', 'scope', 'missing_scope')
