@@ -142,6 +142,8 @@ describe('the file a table is taken from', () => {
       </>,
     )
 
+    expect(screen.getByRole<HTMLSelectElement>('combobox', { name: 'Blatt' }).disabled).toBe(true)
+
     const choices = screen.getAllByRole<HTMLSelectElement>('combobox')
 
     expect(choices.length).toBeGreaterThan(1)

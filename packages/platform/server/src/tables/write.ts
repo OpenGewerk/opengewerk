@@ -184,8 +184,9 @@ function csvValue(cell: TableCell): string {
 }
 
 function textValue(text: string): string {
-  // The apostrophe tells a spreadsheet that what follows is text.
-  const safe = readAsFormula(text) ? `'${text}` : text
+  // The apostrophe tells a spreadsheet that what follows is text. One that
+  // stands there already gets a second, since the reader takes one off.
+  const safe = readAsFormula(text.replace(/^'+/, '')) ? `'${text}` : text
 
   // In quotes as well where a comma or a tab stands in it, not only the
   // semicolon this file is separated by: a program that takes the comma or
