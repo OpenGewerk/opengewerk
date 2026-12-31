@@ -236,10 +236,18 @@ function Import({ kinds }: { readonly kinds: readonly ImportKind[] }) {
             onClick={() => {
               void step(async () => {
                 const asked = choice.current
-                const planned = await planDataImport({ kind, sheet, mapping })
 
-                if (asked === choice.current) {
-                  setRows(planned)
+                try {
+                  const planned = await planDataImport({ kind, sheet, mapping })
+
+                  if (asked === choice.current) {
+                    setRows(planned)
+                  }
+                } catch (error) {
+                  // Neither rows nor a refusal of what is not chosen any more.
+                  if (asked === choice.current) {
+                    throw error
+                  }
                 }
               })
             }}

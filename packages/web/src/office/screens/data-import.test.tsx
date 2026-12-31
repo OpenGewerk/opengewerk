@@ -43,6 +43,7 @@ const planned: readonly ShownRow[] = [
 let role: string
 let refused: string | null
 let refusedAs: number
+let refusedAt: string
 let plan: readonly ShownRow[]
 let held: Promise<void> | null
 let heldAt: string
@@ -74,6 +75,7 @@ beforeEach(() => {
   role = 'owner'
   refused = null
   refusedAs = 422
+  refusedAt = '/data-import'
   plan = planned
   held = null
   heldAt = '/data-import/plan'
@@ -101,7 +103,7 @@ beforeEach(() => {
       await held
     }
 
-    if (path === '/data-import' && refused !== null) {
+    if (path === refusedAt && refused !== null) {
       return new Response(JSON.stringify({ message: refused }), { status: refusedAs })
     }
 
@@ -213,6 +215,28 @@ describe('taking a list over', () => {
       expect(screen.getByRole('button', { name: 'Vorschau' }).hasAttribute('disabled')).toBe(false)
     })
     expect(screen.queryByRole('table', { name: /nicht einfach übernommen/ })).toBeNull()
+  })
+
+  it('says nothing of a refusal of columns that were chosen differently meanwhile', async () => {
+    let answer = () => undefined as void
+
+    held = new Promise((resolve) => {
+      answer = resolve
+    })
+    refused = 'Diese Spalten gehen nicht.'
+    refusedAt = '/data-import/plan'
+    open()
+    await choose()
+    await userEvent.click(screen.getByRole('button', { name: 'Vorschau' }))
+    await userEvent.selectOptions(screen.getByLabelText('Feld für Umsatz'), 'notes')
+    answer()
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Vorschau' }).hasAttribute('disabled')).toBe(false)
+    })
+    expect(screen.queryByText(refused)).toBeNull()
+    // The same answer to what is chosen now is said.
+    await userEvent.click(screen.getByRole('button', { name: 'Vorschau' }))
+    expect(await screen.findByText(refused)).toBeTruthy()
   })
 
   it('lets every double be wanted, also behind the first ones it shows', async () => {

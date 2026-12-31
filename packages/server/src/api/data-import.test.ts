@@ -732,6 +732,46 @@ describe('who may', () => {
     }
   })
 
+  // One right at a time, which no role of the business has: two kinds with
+  // their rights exchanged look the same to everybody who has both.
+  it.each<[ImportKind, string, string]>([
+    ['customers', 'customer.create', 'customer.read'],
+    ['sites', 'site.write', 'site.read'],
+    ['contacts', 'customer.write', 'customer.read'],
+    ['installations', 'installation.write', 'installation.read'],
+    ['articles', 'article.write', 'article.read'],
+  ])('asks for the right of the kind and for no other: %s', async (kind, write, read) => {
+    const every = [
+      ...new Set(
+        importKinds.flatMap((each) => [importKindWords[each].write, importKindWords[each].read]),
+      ),
+    ]
+    const holding = (rights: readonly string[]) =>
+      JSON.stringify({
+        userId: 'test',
+        tenantId: north,
+        roles: [],
+        rights: ['settings.read', ...rights],
+      })
+    const empty = withColumns(
+      kind,
+      sheetOf([importKindWords[kind].fields.map((field) => field.label)]),
+    )
+    const answers = async (who: string) => [
+      (await send('/data-import/plan', empty, who)).status,
+      (await send('/data-import', empty, who)).status,
+      (await out(kind, 'csv', who)).status,
+    ]
+
+    expect(every).toEqual(expect.arrayContaining([write, read]))
+    expect(await answers(holding([write]))).toEqual([200, 201, 403])
+    expect(await answers(holding([read]))).toEqual([403, 403, 200])
+    expect(await answers(holding(every.filter((right) => right !== write)))).toEqual([
+      403, 403, 200,
+    ])
+    expect(await answers(holding(every.filter((right) => right !== read)))).toEqual([200, 201, 403])
+  })
+
   it('reads no file for somebody on site or an auditor', async () => {
     const file = new TextEncoder().encode('Name\r\nAnna\r\n')
 
