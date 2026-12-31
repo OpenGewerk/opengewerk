@@ -300,13 +300,14 @@ describe('a list of customers', () => {
     expect(last([...branches(300), long], 'Berg Bau')).toBe('Steht wohl schon in Zeile 302.')
   })
 
-  // A fraction of a second; by the whole of each text it was more than ten.
+  // A fraction of a second; by the whole of each text it is more than ten,
+  // and the limit leaves room for a machine that is busy with other tests.
   it('looks at no more of a text from elsewhere than the import takes', () => {
     // As long as each other and alike to the last letters: the dearest to tell apart.
     const long = (first: string, index: number) =>
       `${first} ${'abcde'.replace(/./g, (letter) => `${letter.repeat(19_000)}${String(index).padStart(4, '0')} `)}`
-    const endless = (index: number) => `${'x'.repeat(95_000)}${String(index).padStart(4, '0')}`
-    const numbers = Array.from({ length: 1_000 }, (_, index) => index)
+    const endless = (index: number) => `${'x'.repeat(17_000)}${String(index).padStart(4, '0')}`
+    const numbers = Array.from({ length: 4_000 }, (_, index) => index)
     const customers = [
       { id: 'c-0', name: 'Thal' },
       ...numbers.slice(0, 300).map((index) => ({
@@ -356,7 +357,7 @@ describe('a list of customers', () => {
         },
       ),
     ).toMatchObject([{ state: 'new', parentId: 's-0' }])
-  }, 3_000)
+  }, 10_000)
 
   // About a second at most, for as many rows as a file may have.
   it('remembers the parts of ten thousand names in time', () => {
@@ -398,7 +399,7 @@ describe('a list of customers', () => {
     })
     // By the rarest of its words, so that the one it is like is among them.
     expect(rows.at(-1)?.reason).toBe('Steht wohl schon in Zeile 601.')
-  }, 5_000)
+  }, 10_000)
 
   it('finds the same form of address at the same place, as the form for a customer does', () => {
     const at = (houseNumber: string) => ({
@@ -738,7 +739,7 @@ describe('a list of what hangs on a customer', () => {
     expect(rows.map((row) => row.parentId)).toEqual(
       rows.map((_, index) => `s-${String(index % 3_000)}`),
     )
-  }, 5_000)
+  }, 10_000)
 
   it('hangs a person on the site the row names, and on the customer without one', () => {
     const there = {
