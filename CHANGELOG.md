@@ -48,8 +48,8 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Behoben
 
-- `glob` ist auf 15.0.20 angehoben (#1506). Warum: Für die bisherige Fassung sind vier Schwachstellen gemeldet. Es läuft
-  nur beim Bauen der Oberfläche mit, eine Instanz war nicht betroffen.
+- `glob` ist auf 15.0.20 angehoben und `ws` auf 8.23.4 (#1506). Warum: Für die bisherigen Fassungen sind Schwachstellen
+  gemeldet. Beide laufen nur beim Bauen und in den Tests mit, eine Instanz war nicht betroffen.
 - In den Dokumenten zum Datenschutz bleibt ein eingetragener Text, der mit einem Strich oder einer Nummer beginnt, Text
   und wird keine Liste mehr (#346). Warum: Aus „- Büro“ wurde im PDF sonst ein Listenpunkt, aus „---“ eine Linie.
 - „Codeabdeckung an GitHub melden“ wird nicht mehr rot, wenn der Pull Request schon geschlossen ist (#1479). Warum: Auf
