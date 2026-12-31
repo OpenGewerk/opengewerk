@@ -270,7 +270,7 @@ describe('a token', () => {
     expect(await firms()).toMatchObject([{ state: 'ended' }])
   })
 
-  it('that is spent locks the connection however old it is', async () => {
+  it('that is spent locks the connection also once it is too old to be renewed', async () => {
     const { pair } = await connected()
     const next = (await renew(pair).expect(200)).body as Pair
 

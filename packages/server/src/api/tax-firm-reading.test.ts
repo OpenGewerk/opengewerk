@@ -781,9 +781,11 @@ describe('what a business buys, for a tax firm', () => {
     firm = await connected(everything, boss)
   })
 
-  it('was open until the day it was cancelled, and not until it was approved', async () => {
-    const id = await bill('W-1', {})
+  it('is open once it was approved, and was so until the day it was cancelled', async () => {
+    const id = await bill('W-1', {}, false)
 
+    expect(await openOn('2026-06-19', id)).toBeUndefined()
+    await call('post', `/incoming-invoices/${id}/approval`, 200, { version: 1 }, boss)
     await call(
       'post',
       `/incoming-invoices/${id}/cancellation`,
@@ -869,6 +871,48 @@ describe('what a business buys, for a tax firm', () => {
       boss,
     )
     await ask(`/documents/${id}`, firm).expect(404)
+  })
+
+  it('gives out the file of its own invoice, and no other one of the store', async () => {
+    const paper = Buffer.from('%PDF-1.7 Rechnung vom Grossisten')
+    const id = await bill('W-5', {}, false)
+
+    await request(app.getHttpServer())
+      .post(`/incoming-invoices/${id}/file?version=1`)
+      .set('x-test-identity', boss)
+      .set('content-type', 'application/octet-stream')
+      .set('x-file-name', 'W-5.pdf')
+      .send(paper)
+      .expect(201)
+    await call('post', `/incoming-invoices/${id}/approval`, 200, { version: 2 }, boss)
+
+    const { body } = (await ask(`/documents/${id}`, firm).expect(200)) as { body: Body }
+    const sha256 = createHash('sha256').update(paper).digest('hex')
+
+    expect(body['files']).toEqual([
+      {
+        role: 'pdf',
+        content_type: 'application/pdf',
+        sha256,
+        size_bytes: paper.byteLength,
+        download_url: `${origin}/api/kanzlei/v1/documents/${id}/files/${sha256}`,
+      },
+    ])
+
+    const answer = await ask(`/documents/${id}/files/${sha256}`, firm).expect(200)
+
+    expect(Buffer.compare(answer.body as Buffer, paper)).toBe(0)
+    expect(answer.headers['content-disposition']).toBe('attachment')
+
+    // Another business has this one in the same store, and another invoice of this one the first.
+    const theirs = (await ask(`/documents/${final.id}`).expect(200)).body as {
+      files: { sha256: string }[]
+    }
+    const other = await bill('W-6', {})
+
+    expect(theirs.files).not.toEqual([])
+    await ask(`/documents/${id}/files/${theirs.files[0]?.sha256 ?? ''}`, firm).expect(404)
+    await ask(`/documents/${other}/files/${sha256}`, firm).expect(404)
   })
 
   it('stands in a month that says it is closed, and since when', async () => {
@@ -980,6 +1024,8 @@ describe('a document for a tax firm', () => {
       const whole = readFileSync(place)
 
       writeFileSync(place, 'damaged')
+      // What the document has is known without reading any of it.
+      expect((await ask(`/documents/${id}`, firm).expect(200)).body).toEqual(body)
 
       for (const file of files) {
         const answer = await ask(file.download_url.slice(`${origin}/api/kanzlei/v1`.length), firm)

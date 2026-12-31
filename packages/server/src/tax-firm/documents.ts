@@ -3,9 +3,10 @@ import { createHash } from 'node:crypto'
 import { HttpException, Injectable } from '@nestjs/common'
 import { type DocumentId, invoiceKinds } from '@opengewerk/domain'
 import { type Actor, Database, isUuid, type TenantTransaction } from '@opengewerk/platform-server'
-import { sql } from 'drizzle-orm'
+import { eq, sql } from 'drizzle-orm'
 
 import { DocumentFiles } from '../api/document-files.js'
+import { documentFiles, files } from '../database/schema/index.js'
 import { notRestricted } from '../privacy/customer-erasure.js'
 import type { AskingFirm } from './connections.js'
 import { ContractFile, ContractRefusal } from './door.js'
@@ -31,7 +32,7 @@ const issuedPapers = {
   zugferd: { role: 'pdf', mediaType: 'application/pdf' },
   xrechnung: { role: 'einvoice_xml', mediaType: 'application/xml' },
 } as const
-const purposes = ['pdf', 'zugferd', 'xrechnung'] as const
+type Purpose = keyof typeof issuedPapers
 
 interface Found {
   readonly id: string
@@ -110,29 +111,40 @@ export class FirmDocuments {
    */
   async file(firm: AskingFirm, id: string, sha256: string): Promise<ContractFile> {
     const found = await this.found(firm, id)
-    const mediaType = found.outgoing
-      ? await this.issuedTypeOf(firm, id, sha256)
-      : found.sha256 === sha256
-        ? found.mediaType
-        : null
+    // The address of a file is given out once it is kept, so none is made here.
+    const papers = found.outgoing
+      ? [...(await this.kept(firm, id)).values()]
+      : await this.papersOf(firm, found)
+    // The store knows no business: this is what keeps the files of the others apart.
+    const paper = papers.find((each) => each.sha256 === sha256)
 
-    if (mediaType === null) {
+    if (paper === undefined) {
       throw new ContractRefusal(404, 'not_found', 'Diese Datei gibt es an dem Beleg nicht.')
     }
 
-    return new ContractFile(await this.files.read(sha256), mediaType, sha256)
+    return new ContractFile(await this.files.read(sha256), paper.mediaType, sha256)
   }
 
-  /** What an issued document keeps under a hash, or null. Its address is given out once it is kept. */
-  private issuedTypeOf(firm: AskingFirm, id: string, sha256: string): Promise<string | null> {
+  /** The files an issued document keeps by now, read off their rows and not off the store. */
+  private kept(firm: AskingFirm, id: string): Promise<ReadonlyMap<Purpose, Paper>> {
     return this.database.readingTenant(actorOf(firm), async (tx) => {
-      for (const purpose of purposes) {
-        if ((await this.files.stored(tx, id as DocumentId, purpose)) === sha256) {
-          return issuedPapers[purpose].mediaType
-        }
-      }
+      const rows = await tx
+        .select({
+          purpose: documentFiles.purpose,
+          sha256: files.sha256,
+          sizeBytes: files.sizeBytes,
+        })
+        .from(documentFiles)
+        .innerJoin(files, eq(files.id, documentFiles.fileId))
+        .where(eq(documentFiles.documentId, id as DocumentId))
 
-      return null
+      return new Map(
+        rows.flatMap(({ purpose, ...file }) =>
+          purpose in issuedPapers
+            ? [[purpose as Purpose, { ...issuedPapers[purpose as Purpose], ...file }] as const]
+            : [],
+        ),
+      )
     })
   }
 
@@ -174,12 +186,17 @@ export class FirmDocuments {
     }
 
     const papers: Paper[] = []
-    // The customer who got a ZUGFeRD PDF got this page with the invoice in it, and so does the firm.
-    const zugferd = await this.database.readingTenant(actorOf(firm), (tx) =>
-      this.files.stored(tx, found.id as DocumentId, 'zugferd'),
-    )
+    const kept = await this.kept(firm, found.id)
 
-    for (const purpose of [zugferd === null ? 'pdf' : 'zugferd', 'xrechnung'] as const) {
+    // The ZUGFeRD PDF is the same page with the invoice in it: where there is one, the firm gets that.
+    for (const purpose of [kept.has('zugferd') ? 'zugferd' : 'pdf', 'xrechnung'] as const) {
+      const before = kept.get(purpose)
+
+      if (before !== undefined) {
+        papers.push(before)
+        continue
+      }
+
       try {
         const { bytes } = await this.files.issued(actorOf(firm), found.id, purpose)
 
