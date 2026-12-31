@@ -1119,11 +1119,35 @@ describe('a pass over the mailbox', () => {
     )
   })
 
+  it('gives a file the ending of what it is, and never that of a program', async () => {
+    const script = { ...paper('Rechnung.js'), bytes: Buffer.from('//%PDF-1.4\nWScript.Echo(1)') }
+
+    await save().expect(204)
+    mails = [
+      { uid: 10, source: mailWith([script, { ...xml(), name: 'Rechnung.hta' }, paper('R.PDF')]) },
+    ]
+    await pass()
+    expect((await waiting()).files.map(({ fileName }) => fileName).sort()).toEqual([
+      'R.PDF',
+      'Rechnung.js.pdf',
+    ])
+
+    const { rows } = await admin.query<{ file_name: string }>(
+      'select file_name from received_invoices where tenant_id = $1',
+      [north],
+    )
+
+    expect(rows).toEqual([{ file_name: 'Rechnung.hta.xml' }])
+  })
+
   it('takes a PDF that is called like a mail for the PDF it is', async () => {
     await save().expect(204)
-    mails = [{ uid: 10, source: mailWith([paper('Rechnung.eml')]) }]
+    // With a few bytes before its mark, as some programs write it.
+    const marked = { ...paper('Rechnung.eml'), bytes: Buffer.concat([Buffer.from('\ufeff'), pdf]) }
+
+    mails = [{ uid: 10, source: mailWith([marked]) }]
     await pass()
-    expect((await waiting()).files).toMatchObject([{ fileName: 'Rechnung.eml', problem: null }])
+    expect((await waiting()).files).toMatchObject([{ fileName: 'Rechnung.eml.pdf', problem: null }])
   })
 
   it('says so where a mail is too deep in others, and takes what stands beside it', async () => {

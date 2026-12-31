@@ -731,11 +731,9 @@ async function askedForAny(
     } catch {
       // Asked for the next one, which is as good a proof.
     } finally {
-      if (late.aborted) {
-        session?.end()
-      } else {
-        await session?.close().catch(() => undefined)
-      }
+      // Without taking leave: a server that does not answer that would keep the
+      // answer back until it is too late for it.
+      session?.end()
     }
   }
 

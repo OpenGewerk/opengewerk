@@ -1,6 +1,6 @@
-import { plainFileName } from '../api/incoming-file.js'
 import { isPdf } from '../purchase/is-pdf.js'
 import { askApart, inTurn, ReaderFailed, ReaderFellOver, ReaderTooSlow } from '../apart.js'
+import { endingIn } from '../files/file-name.js'
 
 /** A file a mail brought along. */
 export interface MailFile {
@@ -98,8 +98,9 @@ export async function readMail(source: Uint8Array, tenantId: string): Promise<Re
           ? address
           : `${name} <${address}>`,
     ),
-    // In quotes, the part before the @ may be a sentence as well.
-    address: /[\s"]/.test(plain(address) ?? '') ? null : plain(address),
+    // In quotes, the part before the @ may be a sentence as well, and so it may
+    // with what only looks like a space.
+    address: /^[!#-~]{1,254}$/.test(address ?? '') ? (address ?? null) : null,
     subject: plain(mail.subject),
     leftOut: mail.leftOut,
     tooMany: mail.tooMany,
@@ -110,7 +111,7 @@ export async function readMail(source: Uint8Array, tenantId: string): Promise<Re
 
       return kind === null || bytes.byteLength === 0
         ? []
-        : [{ name: plainFileName(filename ?? `Anhang.${kind}`), bytes, kind }]
+        : [{ name: endingIn(filename ?? 'Anhang', [kind]), bytes, kind }]
     }),
   }
 }

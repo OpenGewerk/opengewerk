@@ -12,6 +12,10 @@
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
+    "./media-type": {
+      "types": "./dist/files/media-type.d.ts",
+      "default": "./dist/files/media-type.js"
+    },
     "./migration": {
       "types": "./dist/migration.d.ts",
       "default": "./dist/migration.js"

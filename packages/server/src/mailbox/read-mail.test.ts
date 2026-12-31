@@ -3,6 +3,7 @@ import { subscribe, unsubscribe } from 'node:diagnostics_channel'
 
 import { describe, expect, it, vi } from 'vitest'
 
+import { atOnce } from '../apart.js'
 import type { FoundMail, MailboxSession } from './client.js'
 import { handsOverAny } from './mailbox.js'
 import { readMail } from './read-mail.js'
@@ -15,8 +16,14 @@ describe('the address of a sender', () => {
     (await readMail(new TextEncoder().encode(`From: ${from}\r\nSubject: x\r\n\r\nx\r\n`), 'north'))
       .address
 
+  it('is none that was cut: it would be the address of somebody else', async () => {
+    expect(await addressOf(`<${'a'.repeat(190)}@gh.example>`)).toHaveLength(201)
+    expect(await addressOf(`<${'a'.repeat(300)}@gh.example>`)).toBeNull()
+  })
+
   it('is the address alone, and none where a sentence takes its place', async () => {
     expect(await addressOf('Bitte 0800 anrufen <rechnung@gh.example>')).toBe('rechnung@gh.example')
+    expect(await addressOf('bitte\u2800sofort\u2800anrufen@gh.example')).toBeNull()
     expect(await addressOf('"Bitte neu anmelden auf https://boese.example"@gh.example')).toBeNull()
   })
 })
@@ -42,7 +49,7 @@ describe('the mails of several businesses at once (#339)', () => {
 
     unsubscribe('child_process', started)
     expect(read.map((each) => each.subject)).toEqual(Array.from({ length: 8 }, () => 'Rechnung'))
-    expect([alive, most]).toEqual([0, 3])
+    expect([alive, most]).toEqual([0, atOnce])
   })
 
   it('do not wait for a server that lets one ask for its mails and gives none', async () => {
@@ -103,10 +110,11 @@ describe('the mails of several businesses at once (#339)', () => {
   it('go on where the server hands over another one', async () => {
     const session = {
       source: () => Promise.resolve(mail),
-      close: () => Promise.resolve(),
+      // A server that does not answer to that.
+      close: () => new Promise<never>(() => undefined),
       end: () => undefined,
     } as unknown as MailboxSession
 
-    expect(await handsOverAny(() => Promise.resolve(session), [found], 1_000)).toBe(true)
+    expect(await handsOverAny(() => Promise.resolve(session), [found], 200)).toBe(true)
   })
 })

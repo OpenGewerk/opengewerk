@@ -240,6 +240,15 @@ export function imapMailbox(
         )
       }
 
+      // The library passes on what the server leaves out, whatever its types say.
+      const { uidNext, uidValidity } = folder as Partial<typeof folder>
+
+      if (uidNext === undefined || uidValidity === undefined) {
+        throw new MailboxRefused(
+          'Der Mailserver nummeriert die E-Mails nicht so, wie OpenGewerk es zum Abrufen braucht. Bitte ein Postfach bei einem anderen Anbieter nehmen.',
+        )
+      }
+
       // Told anew at any time, also in the middle of an answer.
       client.on('exists', ({ count }: { count: number }) => {
         if (count > mostInFolder) {
@@ -267,8 +276,8 @@ export function imapMailbox(
 
       return sessionOf(
         client,
-        folder.uidValidity.toString(),
-        folder.uidNext,
+        uidValidity.toString(),
+        uidNext,
         (error) => problemOf(error, connection),
         (bytes) => {
           allowed = (client?.stats().received ?? 0) + bytes

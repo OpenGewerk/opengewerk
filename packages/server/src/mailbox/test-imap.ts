@@ -22,6 +22,8 @@ export interface FakeImapOptions {
   readonly floods?: 'mail' | 'list' | 'search'
   /** How many mails it says the folder has, when it is opened and once more before a search. */
   readonly claims?: { readonly opened?: number; readonly searched?: number }
+  /** Does not say which number the next mail gets. */
+  readonly numbersNone?: boolean
   /** Names mails in a search that are gone when they are asked for. */
   readonly forgets?: boolean
   /** The day every mail came, as written, instead of its own. */
@@ -130,7 +132,11 @@ export async function fakeImapServer(options: FakeImapOptions = {}): Promise<Fak
       say('* FLAGS (\\Seen)')
       say(`* ${String(options.claims?.opened ?? mails.length)} EXISTS`)
       say(`* OK [UIDVALIDITY ${String(options.uidValidity ?? 7)}] valid`)
-      say(`* OK [UIDNEXT ${String(Math.max(0, ...mails.map((mail) => mail.uid)) + 1)}] next`)
+
+      if (options.numbersNone !== true) {
+        say(`* OK [UIDNEXT ${String(Math.max(0, ...mails.map((mail) => mail.uid)) + 1)}] next`)
+      }
+
       say(`${tag} OK [READ-WRITE] open`)
     } else if (name.startsWith('UID SEARCH') && options.refusesSearch) {
       say(`${tag} NO [UNAVAILABLE] try later`)

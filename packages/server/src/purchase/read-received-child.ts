@@ -24,6 +24,8 @@ export type ReadAnswer<Read = ReadFile | AcceptedFile> = {
 
 answering(async ({ file, wanted, budget }: FileToRead): Promise<ReadAnswer> => {
   try {
+    // Counts the text of the papers as well. To take them out afterwards writes
+    // the same text once more and never another: what was let through bounds it.
     const found = await readInvoiceFile(file, budget)
 
     return {

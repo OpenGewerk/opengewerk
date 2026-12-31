@@ -212,6 +212,5 @@ export function fairTurns(
 }
 
 /** One queue for whatever is read apart, an invoice as well as a mail, by the business it is for. */
-export const inTurn = fairTurns(
-  readersAtOnce(Math.min(process.constrainedMemory() || totalmem(), totalmem())),
-)
+export const atOnce = readersAtOnce(Math.min(process.constrainedMemory() || totalmem(), totalmem()))
+export const inTurn = fairTurns(atOnce)

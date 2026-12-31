@@ -3,7 +3,7 @@
 -- somebody.
 --
 -- **A file that is put away goes**, with the row, unless another record names
--- it: the trigger deletes the line of the file as 0207 does for a bank
+-- it: the trigger deletes the line of the file as 0213 does for a bank
 -- statement, and the sweep of the store its bytes.
 --
 -- **Fits the version before it**, which knows neither table nor purpose.

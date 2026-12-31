@@ -22,7 +22,10 @@ it('says that there is no reader where the system has no file left for its line'
 
     return child
   })
-  await expect(askApart('test-reader.js', {}, 1_000)).rejects.toMatchObject({ cause })
+  const unavailable = await askApart('test-reader.js', {}, 1_000).catch((error: unknown) => error)
+
+  expect(unavailable).toBeInstanceOf(ReaderUnavailable)
+  expect(unavailable).toMatchObject({ cause })
 
   fork.mockImplementationOnce(() => {
     throw cause

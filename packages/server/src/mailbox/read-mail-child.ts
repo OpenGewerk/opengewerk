@@ -1,6 +1,7 @@
 import PostalMime from 'postal-mime'
 
 import { answering } from '../apart-child.js'
+import { isPdf } from '../purchase/is-pdf.js'
 import type { ParsedMail } from './read-mail.js'
 
 /**
@@ -38,11 +39,15 @@ const reports = new Set([
   'message/feedback-report',
 ])
 
+/** The first line of a mail, as of any header. */
+const header = /^[!-9;-~]+:/
+
 /** Whether a file is a mail; by its name alone, as some programs attach one, a PDF may be called so as well. */
 const isMail = (filename: string | null, mimeType: string, content: Uint8Array) =>
   mimeType === 'message/rfc822' ||
   (/\.eml$/i.test(filename ?? '') &&
-    !/^\s*%PDF-/.test(new TextDecoder('latin1').decode(content.subarray(0, 1_024))))
+    // A mail may write of a PDF at its beginning and is none.
+    (!isPdf(content) || header.test(new TextDecoder('latin1').decode(content.subarray(0, 100)))))
 
 async function read(source: Uint8Array, depth: number): Promise<Omit<ParsedMail, 'tooMany'>> {
   const mail = await PostalMime.parse(source, {

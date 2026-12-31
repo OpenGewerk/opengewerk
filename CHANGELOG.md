@@ -90,6 +90,9 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
   beschäftigte den Server lange oder brauchte mehrere Gigabyte, und solange bekam niemand eine Antwort, auch kein
   anderer Betrieb. Es brauchte dazu einen Zugang mit dem Recht, Eingangsrechnungen zu erfassen. Betroffen ist 0.12.0.
   Eine Datei, die länger braucht, lehnt OpenGewerk ab; ein PDF aus dem Rechnungspostfach wartet dann als einfaches PDF.
+- Ein Anhang in einer E-Rechnung endet jetzt auf das, was er ist (#339): Aus `Lieferschein.exe` wird
+  `Lieferschein.exe.bin`, bei einem PDF `Lieferschein.exe.pdf`. Warum: Den Namen schreibt der Aussteller der Rechnung,
+  und ein Programm ließ sich so unter den Anhängen speichern und starten. Betroffen ist 0.12.0.
 
 ## [0.12.0] - 2026-12-30
 

@@ -20,6 +20,7 @@ import { invoiceFindings, isCreditNote } from '@opengewerk/domain/received-invoi
 import { xmlRegisterInputProvider } from 'libxml2-wasm'
 import { describe, expect, it } from 'vitest'
 
+import { atOnce } from '../apart.js'
 import { ciiInvoice } from '../documents/cii.js'
 import {
   cancellation,
@@ -29,7 +30,7 @@ import {
   samples,
 } from '../documents/test-samples.js'
 import { zugferdPdf } from '../documents/zugferd.js'
-import { invoiceTags, largestInvoiceXmlBytes } from './invoice-xml.js'
+import { invoiceTags, largestInvoiceXmlBytes, mostText } from './invoice-xml.js'
 import { invoiceInPdf } from './pdf-invoice.js'
 import { mostUnpackedBytes, readingBudget, readReceived, readToKeep } from './read-received.js'
 import {
@@ -759,16 +760,16 @@ describe('a file', () => {
     }
 
     // Broken into lines, as many programs write it, and without its padding.
-    for (const [content, text] of [
-      ['JVBE\n   Ri0x\nLjcK', '%PDF-1.7\n'],
-      ['YWI=', 'ab'],
-      ['YWI', 'ab'],
+    for (const [content, text, name] of [
+      ['JVBE\n   Ri0x\nLjcK', '%PDF-1.7\n', 'lieferschein-5512.pdf'],
+      ['YWI=', 'ab', 'lieferschein-5512.pdf.bin'],
+      ['YWI', 'ab', 'lieferschein-5512.pdf.bin'],
     ] as const) {
       const [paper] = readInvoiceAttachments(withContent(content))
 
       expect(Buffer.from(paper ?? []).toString()).toBe(text)
       expect(read(Buffer.from(withContent(content)).toString('utf8')).attachments).toEqual([
-        { name: 'lieferschein-5512.pdf', mediaType: 'application/pdf', sizeBytes: text.length },
+        { name, mediaType: 'application/pdf', sizeBytes: text.length },
       ])
     }
   })
@@ -922,7 +923,7 @@ describe('a file', () => {
 
     subscribe('child_process', started)
 
-    const slow = Array.from({ length: 3 }, (_, at) =>
+    const slow = Array.from({ length: atOnce }, (_, at) =>
       readReceived(endless, `slow ${String(at)}`, null, readingBudget(1_500)).catch(() => {
         order.push('slow')
       }),
@@ -934,7 +935,7 @@ describe('a file', () => {
 
     await Promise.all([...slow, ...others])
     unsubscribe('child_process', started)
-    expect([alive, most]).toEqual([0, 3])
+    expect([alive, most]).toEqual([0, atOnce])
     // None of them before a place was free, and each of them in the end.
     expect(order[0]).toBe('slow')
     expect(order.filter((each) => each === 'read')).toHaveLength(4)
@@ -1108,6 +1109,27 @@ describe('a file', () => {
     await expect(readToKeep(file, north, budget)).resolves.toBeDefined()
     await expect(readToKeep(file, north, budget)).rejects.toThrow(/mehr Text/)
     await expect(readToKeep(file, north)).resolves.toBeDefined()
+  })
+
+  it('names a paper by what it is, whatever the invoice calls it', () => {
+    const named = ublInvoice.replaceAll('lieferschein-5512.pdf', 'lieferschein.exe')
+    const program = named.replace(/(<cbc:EmbeddedDocumentBinaryObject[^>]*>)[^<]*/, '$1TVqQAAMA')
+
+    expect(read(named).attachments.map(({ name }) => name)).toEqual(['lieferschein.exe.pdf'])
+    expect(read(program).attachments.map(({ name }) => name)).toEqual(['lieferschein.exe.bin'])
+  })
+
+  it('counts the papers of an invoice as well', async () => {
+    const file = bytes(
+      ublInvoice.replace(
+        /(<cbc:EmbeddedDocumentBinaryObject[^>]*>)[^<]*/,
+        `$1${'A'.repeat(1_000_000)}`,
+      ),
+    )
+    const budget = readingBudget(60_000)
+
+    await readReceived(file, north, null, budget)
+    expect(mostText - budget.text).toBeGreaterThan(1_000_000)
   })
 
   it('is read by nothing of the server but the reader', () => {

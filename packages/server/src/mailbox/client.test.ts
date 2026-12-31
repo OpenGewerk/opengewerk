@@ -244,6 +244,14 @@ describe('a mailbox', () => {
     session.end()
   })
 
+  it('refuses a folder whose mails have no numbers to go on from', async () => {
+    const connection = await listening({ numbersNone: true })
+
+    await expect(imapMailbox(here, inTheClear)(connection)).rejects.toThrow(
+      /nummeriert die E-Mails nicht/,
+    )
+  })
+
   it('keeps a line that is quiet for longer than a server may be', async () => {
     const connection = await listening({
       mails: [{ uid: 12, arrivedAt: new Date('2026-12-19T06:00:00Z'), source: 'x\r\n' }],

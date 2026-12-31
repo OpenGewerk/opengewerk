@@ -186,6 +186,8 @@ describe('the settings of the mailbox', () => {
     expect(await screen.findByText(refused)).toBeTruthy()
     expect(sent()).toMatchObject([['PUT', expect.any(String), { password: 'falsch' }]])
     expect((screen.getByLabelText('Passwort') as HTMLInputElement).value).toBe('falsch')
+    await userEvent.type(screen.getByLabelText('Passwort'), 'es')
+    expect(screen.queryByText(refused)).toBeNull()
   })
 
   it('keep what somebody types when only the last pass changed, and no password once saved', async () => {
