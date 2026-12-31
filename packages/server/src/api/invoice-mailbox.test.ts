@@ -20,7 +20,12 @@ import request from 'supertest'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { migrationsFolder } from '../database/migrations.js'
-import { applicationDatabaseUrl, connect, resetToMigrated } from '../database/test-database.js'
+import {
+  applicationDatabaseUrl,
+  connect,
+  resetToMigrated,
+  shipRoles,
+} from '../database/test-database.js'
 import {
   type MailboxConnection,
   largestMailBytes,
@@ -553,7 +558,15 @@ describe('a pass over the mailbox', () => {
     mails = [{ uid: 10, source: mailWith([paper()], 'Bitte 0800 anrufen <rechnung@gh.example>') }]
 
     const put = vi.spyOn(FileStore.prototype, 'put')
-    const taken = vi.spyOn(IncomingFiles.prototype, 'fromMail')
+
+    await admin.query(
+      "insert into auth_users (id, name, email) values ('chefin', 'Christa Chefin', 'chefin@example.de')",
+    )
+    await admin.query(
+      "insert into memberships (tenant_id, user_id, roles) values ($1, 'chefin', '{owner}')",
+      [north],
+    )
+    await shipRoles(admin, north)
 
     await pass()
     // Nor on the disk, where no row would tell of it.
@@ -566,12 +579,18 @@ describe('a pass over the mailbox', () => {
     expect(read).toEqual([])
 
     // The notice to the owner names the address, and not what stands beside it.
-    expect(taken).toHaveBeenCalledWith(
-      expect.anything(),
-      expect.objectContaining({ sender: 'E-Mail von rechnung@gh.example' }),
-      expect.anything(),
+    const { rows: told } = await admin.query<{ notes: string }>(
+      "select notes from tasks where tenant_id = $1 and assignee_user_id = 'chefin'",
+      [north],
     )
-    taken.mockRestore()
+
+    await admin.query("delete from tasks where assignee_user_id = 'chefin'")
+    await admin.query("delete from memberships where user_id = 'chefin'")
+    await admin.query("delete from auth_users where id = 'chefin'")
+    await admin.query('delete from tenant_roles where tenant_id = $1', [north])
+    expect(told).toHaveLength(1)
+    expect(told[0]?.notes).toContain('- E-Mail von rechnung@gh.example: Eicar-Test')
+    expect(told[0]?.notes).not.toContain('0800')
   })
 
   it('tries a mail again while the scanner does not answer, and goes on after it', async () => {

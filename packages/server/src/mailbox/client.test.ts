@@ -244,6 +244,41 @@ describe('a mailbox', () => {
     session.end()
   })
 
+  it('asks on where the server looks at the newest mails only', async () => {
+    const connection = await listening({
+      looksAt: 2,
+      mails: [11, 12, 13, 14, 15].map((uid) => ({ uid, arrivedAt: new Date(), source: 'x' })),
+    })
+    const session = await imapMailbox(here, inTheClear)(connection)
+
+    // The first of them and no more than it hands over at a time; the others come next.
+    expect((await session.after(10)).map((mail) => mail.uid)).toEqual([11, 12])
+    expect((await session.after(12)).map((mail) => mail.uid)).toEqual([13, 14])
+    expect((await session.since(new Date(0))).map((mail) => mail.uid)).toEqual([11, 12])
+    await session.close()
+  })
+
+  it('takes no answer without a list for an empty folder', async () => {
+    const connection = await listening({ listsNone: true })
+    const session = await imapMailbox(here, inTheClear)(connection)
+
+    await expect(session.since(new Date(0))).rejects.toBeInstanceOf(Error)
+    expect(await session.after(10)).toEqual([])
+    await session.close()
+  })
+
+  it('takes no mail without its text for one that is gone', async () => {
+    const connection = await listening({
+      keepsText: true,
+      mails: [{ uid: 12, arrivedAt: new Date(), source: 'x' }],
+    })
+    const session = await imapMailbox(here, inTheClear)(connection)
+
+    expect(await session.source(11)).toBeNull()
+    await expect(session.source(12)).rejects.toBeInstanceOf(Error)
+    await session.close()
+  })
+
   it('refuses a folder whose mails have no numbers to go on from', async () => {
     const connection = await listening({ numbersNone: true })
 

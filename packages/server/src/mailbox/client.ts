@@ -321,23 +321,66 @@ function sessionOf(
 
     return Number.isNaN(at.getTime()) ? new Date() : at
   }
+  /** The numbers a search names, also where the server looks at the newest mails only (RFC 9738). */
+  const numbers = async (
+    wanted: Exclude<Parameters<ImapFlow['search']>[0], string>,
+    behind: number,
+    strict: boolean,
+  ): Promise<readonly number[]> => {
+    let all: number[] = []
+    let below: number | null = null
+
+    for (;;) {
+      const limited: { uid?: number | undefined }[] = []
+      const note = (event: { uid?: number | undefined }) => limited.push(event)
+
+      client.on('messageLimit', note)
+
+      const uids = await client
+        .search(
+          below === null
+            ? wanted
+            : { ...wanted, uid: `${String(behind + 1)}:${String(below - 1)}` },
+          { uid: true, strict },
+        )
+        .finally(() => client.off('messageLimit', note))
+
+      // No answer is not "none": taken for that, two weeks would be skipped.
+      if (uids === undefined || uids === false) {
+        throw new Error('The server refused the search')
+      }
+
+      all = all.concat(uids)
+
+      const [part] = limited
+
+      if (part === undefined) {
+        return all
+      }
+
+      // Those below are asked for as well: they came first, and are never named again once passed.
+      if (part.uid === undefined || (below !== null && part.uid >= below)) {
+        throw new Error('The server looked at a part of the mails only')
+      }
+
+      below = part.uid
+
+      if (below <= behind + 1) {
+        return all
+      }
+    }
+  }
   /** The first mails of those a search names: their numbers alone are a short line. */
   const found = async (
-    wanted: Parameters<ImapFlow['search']>[0],
+    wanted: Exclude<Parameters<ImapFlow['search']>[0], string>,
     behind = 0,
+    strict = false,
   ): Promise<readonly FoundMail[]> => {
-    const uids = await client.search(wanted, { uid: true })
-
-    // No answer is not "none": taken for that, two weeks would be skipped.
-    if (uids === undefined || uids === false) {
-      throw new Error('The server refused the search')
-    }
-
     const first = new Set(
-      uids
+      (await numbers(wanted, behind, strict))
         .filter((uid) => uid > behind)
         .sort((one, other) => one - other)
-        .slice(0, mostListed),
+        .slice(0, Math.min(mostListed, client.messageLimit || mostListed)),
     )
 
     if (first.size === 0) {
@@ -372,12 +415,23 @@ function sessionOf(
     uidNext,
     // A range up to `*` holds the newest mail also where its number is smaller.
     after: (uid) => asked(() => found({ uid: `${String(uid + 1)}:*` }, uid)),
-    since: (day) => asked(() => found({ since: day })),
+    // An answer without a list is no empty one here. After a number it is let
+    // through: some servers leave the list out where nothing came.
+    since: (day) => asked(() => found({ since: day }, 0, true)),
     source: (uid) =>
       asked(async () => {
         const mail = await client.fetchOne(String(uid), { source: true }, { uid: true })
 
-        return mail === false || mail.source === undefined ? null : new Uint8Array(mail.source)
+        if (mail === false) {
+          return null
+        }
+
+        // There, and not handed over: not the same as gone.
+        if (mail.source === undefined) {
+          throw new Error('The server sent the mail without its text')
+        }
+
+        return new Uint8Array(mail.source)
       }, mostBytes.mail),
     markRead: (uid) =>
       asked(async () => {

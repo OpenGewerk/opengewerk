@@ -14,7 +14,7 @@ import {
 import { Database, FileStore, newId, type Renderer } from '@opengewerk/platform-server'
 import type { Pool, PoolClient } from 'pg'
 import request from 'supertest'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest'
 
 import { applicationDatabaseUrl, connect, resetToMigrated } from '../database/test-database.js'
 import { refreshSurchargeLine } from '../service-calls/on-call.js'
@@ -3180,6 +3180,12 @@ describe('the tariffs of an emergency call (#1024)', () => {
       on: from,
       until: addDays(from, 28),
       surcharges: { night: { flatCents: 4500, basisPoints: 0 } },
+    })
+
+    // Noon of that day, so that a midnight between two questions moves nothing.
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date(`${today}T11:00:00Z`) })
+    onTestFinished(() => {
+      vi.useRealTimers()
     })
 
     // The days themselves, and no first of January: how far that is depends on today (#1501).

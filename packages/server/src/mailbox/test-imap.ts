@@ -22,6 +22,12 @@ export interface FakeImapOptions {
   readonly floods?: 'mail' | 'list' | 'search'
   /** How many mails it says the folder has, when it is opened and once more before a search. */
   readonly claims?: { readonly opened?: number; readonly searched?: number }
+  /** Looks at so many of the newest mails only, and says so (RFC 9738). */
+  readonly looksAt?: number
+  /** Answers a search without the line that lists. */
+  readonly listsNone?: boolean
+  /** Names a mail that is asked for and leaves its text out. */
+  readonly keepsText?: boolean
   /** Does not say which number the next mail gets. */
   readonly numbersNone?: boolean
   /** Names mails in a search that are gone when they are asked for. */
@@ -98,6 +104,9 @@ export async function fakeImapServer(options: FakeImapOptions = {}): Promise<Fak
   const flooded = { bytes: 0 }
   const sockets = new Set<Socket>()
   const mails = options.mails ?? []
+  const capability =
+    'CAPABILITY IMAP4rev1' +
+    (options.looksAt === undefined ? '' : ` MESSAGELIMIT=${String(options.looksAt)}`)
 
   const answer = (socket: Socket, line: string): void => {
     const [, tag = '', command = ''] = /^(\S+) (.*)$/s.exec(line) ?? []
@@ -115,7 +124,7 @@ export async function fakeImapServer(options: FakeImapOptions = {}): Promise<Fak
           : `${tag} NO [AUTHENTICATIONFAILED] secret words of the server`,
       )
     } else if (name.startsWith('CAPABILITY')) {
-      say('* CAPABILITY IMAP4rev1')
+      say(`* ${capability}`)
       say(`${tag} OK done`)
     } else if (name.startsWith('LIST')) {
       if (command.includes(options.folder ?? 'INBOX')) {
@@ -159,6 +168,22 @@ export async function fakeImapServer(options: FakeImapOptions = {}): Promise<Fak
     } else if (options.floods === 'mail' && name.includes('BODY')) {
       socket.write('* 1 FETCH (UID 12 RFC822.SIZE 10 BODY[] {943718400}\r\n')
       flood(socket, () => 'x'.repeat(60_000))
+    } else if (name.startsWith('UID SEARCH') && options.listsNone) {
+      say(`${tag} OK done`)
+    } else if (name.startsWith('UID SEARCH') && options.looksAt !== undefined) {
+      const set = /\bUID ([\d:*,]+)/.exec(command.slice('UID SEARCH'.length))?.[1] ?? '1:*'
+      const asked = inSet(
+        set,
+        mails.map((mail) => mail.uid),
+      ).sort((one, other) => one - other)
+      const seen = asked.slice(-options.looksAt)
+
+      say(`* SEARCH ${seen.join(' ')}`.trimEnd())
+      say(
+        seen.length < asked.length
+          ? `${tag} OK [MESSAGELIMIT ${String(options.looksAt)} ${String(seen[0])}] a part`
+          : `${tag} OK done`,
+      )
     } else if (/^UID SEARCH .*\bUID /.test(name)) {
       const set = /\bUID ([\d:*,]+)/.exec(command.slice('UID SEARCH'.length))?.[1] ?? ''
 
@@ -193,7 +218,9 @@ export async function fakeImapServer(options: FakeImapOptions = {}): Promise<Fak
           socket.write(
             `* ${String(index + 1)} FETCH (UID ${String(mail.uid)} RFC822.SIZE ${String(size)} ` +
               `INTERNALDATE "${options.internalDate ?? imapDate(mail.arrivedAt)}"` +
-              (name.includes('BODY') ? ` BODY[] {${String(size)}}\r\n${mail.source}` : '') +
+              (name.includes('BODY') && options.keepsText !== true
+                ? ` BODY[] {${String(size)}}\r\n${mail.source}`
+                : '') +
               ')\r\n',
           )
         }
@@ -234,7 +261,7 @@ export async function fakeImapServer(options: FakeImapOptions = {}): Promise<Fak
       return
     }
 
-    socket.write('* OK [CAPABILITY IMAP4rev1] ready\r\n')
+    socket.write(`* OK [${capability}] ready\r\n`)
     socket.on('data', (piece) => {
       waiting += piece.toString('utf8')
 
