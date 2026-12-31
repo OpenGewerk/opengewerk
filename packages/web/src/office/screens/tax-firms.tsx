@@ -21,6 +21,7 @@ import {
   SettingsPage,
   SettingsText,
 } from '@opengewerk/platform-web/office'
+import { isRefusedForGood } from '@opengewerk/platform-web/sync'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { Pencil, Plus, Unplug } from 'lucide-react'
@@ -98,9 +99,16 @@ export function TaxFirmsScreen() {
       {!may ? (
         <SettingsText muted>Kanzleien verbindet der Inhaber.</SettingsText>
       ) : asked.data === undefined || missing(asked) ? (
-        <SettingsText muted>
-          {asked.isError ? sentenceOf(asked.error) : 'Wird geladen.'}
-        </SettingsText>
+        <div className="flex flex-col items-start gap-3">
+          <SettingsText muted>
+            {asked.isError ? sentenceOf(asked.error) : 'Wird geladen.'}
+          </SettingsText>
+          {asked.isError && !isRefusedForGood(asked.error) ? (
+            <Button size="small" disabled={asked.isFetching} onClick={() => void asked.refetch()}>
+              Noch einmal laden
+            </Button>
+          ) : null}
+        </div>
       ) : (
         <>
           <FromBefore asked={asked} />

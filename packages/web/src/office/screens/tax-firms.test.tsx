@@ -216,5 +216,17 @@ describe('the firms read anew and not answered', () => {
     await act(() => queries.invalidateQueries({ queryKey: taxFirmsKey }))
     expect(await screen.findByText('Das geht gerade nicht.')).toBeTruthy()
     expect(screen.queryByText('Verbunden')).toBeNull()
+    expect(screen.queryByRole('button', { name: again })).toBeNull()
+  })
+
+  it('are asked for once more also where they never came', async () => {
+    failing = 500
+    open()
+    await userEvent.click(await screen.findByRole('button', { name: again }))
+    expect(await screen.findByText('Das geht gerade nicht.')).toBeTruthy()
+    failing = null
+    await userEvent.click(await screen.findByRole('button', { name: again }))
+    expect(await screen.findByText('Verbunden')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: again })).toBeNull()
   })
 })

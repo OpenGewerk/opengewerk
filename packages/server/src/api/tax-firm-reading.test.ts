@@ -326,8 +326,9 @@ describe('the journal for a tax firm', () => {
     const { items } = await page(`/journal?${all}`)
     const reversed = items.filter((item) => item['reversed_by_entry_id'] !== undefined)
 
-    expect(reversed.length).toBeGreaterThan(0)
-    expect(new Set(reversed.map((item) => item['document_id']))).toEqual(new Set([cancelled]))
+    // Every pair of the invoice that was cancelled, the one of the tax as well, and no other.
+    expect(reversed).toHaveLength(2)
+    expect(reversed).toEqual(items.filter((item) => item['document_id'] === cancelled))
 
     for (const item of reversed) {
       const by = items.find((each) => each['id'] === item['reversed_by_entry_id'])
@@ -1328,8 +1329,12 @@ describe('what a business buys, for a tax firm', () => {
          values ('${west}', 2026, 5, '2026-06-10T08:30:00Z')`,
     )
 
+    const closed = await journal()
+
+    expect(closed.map((item) => item['id'])).toEqual(before.map((item) => item['id']))
+
     // Closed, a booking has its number.
-    for (const item of await journal()) {
+    for (const item of closed) {
       expect(item).toMatchObject({
         is_locked: true,
         locked_at: '2026-06-10T08:30:00Z',
