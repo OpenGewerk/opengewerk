@@ -218,6 +218,10 @@ const received = async () =>
   ).invoices
 const count = async (statement: string) => (await admin.query(statement)).rowCount
 
+// Many of these read dozens of files, each in a process of its own, and one that
+// is cut off goes on behind the next ones and takes their mailbox.
+vi.setConfig({ testTimeout: 120_000 })
+
 beforeAll(async () => {
   admin = await connect()
   await resetToMigrated()
@@ -1229,6 +1233,9 @@ describe('a pass over the mailbox', () => {
       },
     ]
     await pass()
+    // Fifty files are read one after the other: a slow machine takes longer
+    // than the answer waits.
+    await app.get(InvoiceMailboxes).settled()
     // Five of them by name, the others of the fifty as a number.
     expect((await waiting()).files).toHaveLength(7)
     expect((await waiting()).files).toEqual(
