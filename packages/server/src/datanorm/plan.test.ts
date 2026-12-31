@@ -243,7 +243,7 @@ describe('an article the supplier does not sell yet', () => {
         file: 'DATANORM.001',
         line: 2,
         reason:
-          'KB-200 hat bei Ihnen die Einheit Pakete, der Katalog verkauft den Artikel in Stück. ' +
+          'KB-200 hat bei dir die Einheit Pakete, der Katalog verkauft den Artikel in Stück. ' +
           'Seine Preise und Metallangaben bleiben, wie sie sind.',
       },
     ])
@@ -861,7 +861,7 @@ describe('what the plan cannot take', () => {
         file: 'DATPREIS.001',
         line: 2,
         reason:
-          'Für 4711 kommt ein Preis, aber den Artikel führt der Lieferant bei Ihnen noch nicht.',
+          'Für 4711 kommt ein Preis, aber den Artikel führt der Lieferant bei dir noch nicht.',
       },
     ])
     expect(plan.listPrices).toEqual([])

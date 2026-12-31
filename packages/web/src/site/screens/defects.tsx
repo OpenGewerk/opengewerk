@@ -354,7 +354,7 @@ export function SiteNewDefectScreen() {
       </Panel>
 
       <SiteText muted size={16}>
-        Der Mangel steht mit Ihrem Namen und der Uhrzeit am Auftrag. Das Büro sieht ihn, sobald das
+        Der Mangel steht mit deinem Namen und der Uhrzeit am Auftrag. Das Büro sieht ihn, sobald das
         Gerät Netz hat.
       </SiteText>
 

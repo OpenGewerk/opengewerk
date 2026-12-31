@@ -195,7 +195,7 @@ describe('an invitation by mail', () => {
     expect(mail?.to).toEqual({ name: 'Nele Neu', address: 'nele@nord.example.de' })
     expect(mail?.from.name).toBe('Elektro Nord GmbH')
     expect(mail?.subject).toBe('Einladung zu OpenGewerk von Elektro Nord GmbH')
-    expect(mail?.text).toContain('Christa Chefin hat Sie eingeladen, bei Elektro Nord GmbH')
+    expect(mail?.text).toContain('Christa Chefin hat dich eingeladen, bei Elektro Nord GmbH')
     expect(mail?.text).toContain(`${origin}/einladung/`)
     expect(mail?.text).not.toContain('{{link}}')
 

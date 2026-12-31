@@ -389,7 +389,7 @@ function OneReturn({ view }: { readonly view: VatReturnView }) {
             ) : null}
             <Fact label="Journal">
               {view.filed !== null
-                ? `festgeschrieben, abgegeben am ${date(view.filed.on)}${view.filed.by === null ? '' : `, vermerkt von ${authorOf(view.filed.by)}`}`
+                ? `festgeschrieben, abgegeben am ${date(view.filed.on)}${view.filed.by === null ? '' : `, vermerkt ${authorOf(view.filed.by, 'by')}`}`
                 : view.monthsToClose.length === 0
                   ? 'festgeschrieben'
                   : 'noch nicht festgeschrieben'}

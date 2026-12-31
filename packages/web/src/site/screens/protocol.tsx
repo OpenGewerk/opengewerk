@@ -1418,8 +1418,8 @@ function SigningStep({
     <>
       <p className="text-[17px] leading-[1.45] font-semibold">
         {definition?.purpose === 'commissioning'
-          ? 'Mit den Unterschriften bestätigen Sie die Inbetriebsetzung, wie sie im Protokoll steht. Danach ändert sich daran nichts mehr.'
-          : 'Mit der Unterschrift bestätigen Sie die Prüfung, wie sie im Protokoll steht. Danach ändert sich daran nichts mehr.'}
+          ? 'Die Unterschriften bestätigen die Inbetriebsetzung, wie sie im Protokoll steht. Danach ändert sich daran nichts mehr.'
+          : 'Die Unterschrift bestätigt die Prüfung, wie sie im Protokoll steht. Danach ändert sich daran nichts mehr.'}
       </p>
 
       <form

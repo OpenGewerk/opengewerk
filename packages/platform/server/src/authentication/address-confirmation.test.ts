@@ -69,7 +69,7 @@ const messages: AccountMessages = {
   }),
   addressChanged: ({ address }) => ({
     subject: 'Neue Adresse gilt',
-    body: `Ihr Konto gilt jetzt für ${address}.`,
+    body: `dein Konto gilt jetzt für ${address}.`,
   }),
 }
 

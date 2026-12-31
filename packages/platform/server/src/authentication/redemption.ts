@@ -178,8 +178,8 @@ async function offeredIn(
 
 /** What somebody is told whose address has an account they did not sign in with. */
 const signInFirst =
-  'Für diese Adresse gibt es auf dieser Instanz schon ein Konto. Melden Sie sich damit an, ' +
-  'dann können Sie beitreten.'
+  'Für diese Adresse gibt es auf dieser Instanz schon ein Konto. Melde dich damit an, ' +
+  'dann kannst du beitreten.'
 
 /**
  * Turns a link into a way in.
@@ -241,7 +241,7 @@ export async function redeemInvitation(
 
     if (signedIn !== accountId) {
       throw new ForbiddenException(
-        'Diese Einladung gilt für ein anderes Konto als das, mit dem Sie angemeldet sind.',
+        'Diese Einladung gilt für ein anderes Konto als das, mit dem du angemeldet bist.',
       )
     }
   } else if (typeof password !== 'string' || password.length < shortestPassword) {
@@ -376,7 +376,7 @@ async function redeemedOnce<Result>(
 
     throw new ConflictException(
       found !== null && stateOf(found.row) === 'open'
-        ? 'Für diese Adresse ist im selben Moment ein Konto entstanden. Öffnen Sie den Link bitte noch einmal.'
+        ? 'Für diese Adresse ist im selben Moment ein Konto entstanden. Öffne den Link bitte noch einmal.'
         : 'Dieser Link wurde gerade eben schon benutzt.',
     )
   }

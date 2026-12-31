@@ -732,7 +732,7 @@ describe('the staff screen on a phone', () => {
     // Whoever is looking is marked and cannot block themselves, in a box as in a row.
     const leaBox = await boxOf('Lea Leitung')
 
-    expect(leaBox.textContent).toContain('Sie')
+    expect(leaBox.textContent).toContain('Du')
     expect(leaBox.textContent).toContain('Aktiv, zweiter Faktor eingerichtet')
     expect(within(leaBox).queryByRole('button', { name: /sperren$/ })).toBeNull()
 

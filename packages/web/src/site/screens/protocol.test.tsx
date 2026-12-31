@@ -1535,9 +1535,7 @@ describe('the commissioning protocol after VDE-AR-N 4105 on site (#304)', () => 
     )
 
     await user.click(screen.getByRole('button', { name: 'Unterschreiben' }))
-    expect(
-      screen.getByText(/^Mit den Unterschriften bestätigen Sie die Inbetriebsetzung/),
-    ).toBeTruthy()
+    expect(screen.getByText(/^Die Unterschriften bestätigen die Inbetriebsetzung/)).toBeTruthy()
 
     // The operator first, named from the protocol, then the business.
     const [operator, business] = screen.getAllByLabelText('Name')

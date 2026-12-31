@@ -40,7 +40,7 @@ class Server extends TestServer {
 }
 
 const rules = syncRules({ ...probePolicies, tasks: { create: true, change: 'merge' } })
-const words = { you: 'Sie' }
+const words = { you: 'du' }
 const people: readonly TaskPerson[] = [
   { userId: 'ana', name: 'Ana Albers' },
   { userId: 'ben', name: 'Ben Berg' },
@@ -129,9 +129,9 @@ describe('a list of tasks', () => {
 
     await waitFor(() => {
       expect(rows()).toEqual([
-        'Längst fälligFällig am 01.01.2020, überfällig, verantwortlich: SieErledigt',
+        'Längst fälligFällig am 01.01.2020, überfällig, verantwortlich: duErledigt',
         'BaldFällig am 02.01.2099, verantwortlich: jemand anderesErledigt',
-        'SpäterFällig am 01.03.2099, verantwortlich: SieErledigt',
+        'SpäterFällig am 01.03.2099, verantwortlich: duErledigt',
         'Erledigt schonFällig am 01.01.2099, verantwortlich: Ben Berg, erledigtWieder öffnen',
       ])
     })
@@ -173,7 +173,7 @@ describe('a list of tasks', () => {
 
     await waitFor(() => {
       expect(rows()).toEqual([
-        'Regal räumenFällig am 01.01.2099, verantwortlich: Sie, erledigt, noch nicht übertragenWieder öffnen',
+        'Regal räumenFällig am 01.01.2099, verantwortlich: du, erledigt, noch nicht übertragenWieder öffnen',
       ])
     })
   })
@@ -251,7 +251,7 @@ describe('a new task', () => {
       Array.from((screen.getByLabelText(/Verantwortlich/) as HTMLSelectElement).options).map(
         (option) => option.text,
       ),
-    ).toEqual(['Ana Albers (Sie)'])
+    ).toEqual(['Ana Albers (du)'])
     await userEvent.click(screen.getByRole('button', { name: 'Aufgabe anlegen' }))
     await client.synchronise()
 
@@ -279,9 +279,9 @@ describe('a new task', () => {
     const choices = () => Array.from(responsible().options).map((option) => option.text)
 
     await userEvent.type(await screen.findByLabelText(/Was zu tun ist/), 'Regal prüfen')
-    expect(choices()).toEqual(['Ana Albers (Sie)'])
+    expect(choices()).toEqual(['Ana Albers (du)'])
     await userEvent.selectOptions(screen.getByLabelText(/Woran/), 's-1')
-    expect(choices()).toEqual(['Ana Albers (Sie)', 'Ben Berg'])
+    expect(choices()).toEqual(['Ana Albers (du)', 'Ben Berg'])
     await userEvent.selectOptions(responsible(), 'ben')
     await userEvent.click(screen.getByRole('button', { name: 'Aufgabe anlegen' }))
     await client.synchronise()

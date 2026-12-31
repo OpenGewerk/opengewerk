@@ -344,7 +344,7 @@ function NoteRow({
       <span className="flex min-w-0 flex-col gap-0.5 text-[14px]">
         <span>
           <b className="numeric">{euros(note.amountCents)}</b>
-          {` bar erhalten am ${noted(note)}, von ${author(note.createdBy)}`}
+          {` bar erhalten am ${noted(note)}, ${author(note.createdBy, 'by')}`}
         </span>
         <span className="text-[13px] text-ink-faint">
           <JobLink id={note.jobId} className="text-ink-faint">

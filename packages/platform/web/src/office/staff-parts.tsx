@@ -27,7 +27,7 @@ export function saidWhy(error: unknown, fallback: string): string {
 }
 
 /**
- * Name and address of a person, `who()` of the board, with "Sie" for the one
+ * Name and address of a person, `who()` of the board, with "Du" for the one
  * looking. In the table on one line each, as the board has them: an address
  * broken in the middle reads as two, and a table too narrow for it scrolls in
  * its frame (#218). In a box on a phone it breaks where it has to.
@@ -59,7 +59,7 @@ export function Who({
         title={cut ? name : undefined}
       >
         {name}
-        {you ? <span className="ml-1.5 text-[12px] font-bold text-copper-text">Sie</span> : null}
+        {you ? <span className="ml-1.5 text-[12px] font-bold text-copper-text">Du</span> : null}
       </span>
       <span
         className={clsx('block text-[13px] text-ink-faint', breaks)}

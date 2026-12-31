@@ -891,7 +891,7 @@ function RedactDialog({
         starred
         maxLength={auditRedactionReasonLength.max}
         value={reason}
-        hint="Steht mit Ihrem Namen und dem Zeitpunkt am Wert und im Änderungsprotokoll. Höchstens 500 Zeichen."
+        hint="Steht mit deinem Namen und dem Zeitpunkt am Wert und im Änderungsprotokoll. Höchstens 500 Zeichen."
         {...(problem === null ? {} : { problem })}
         onChange={(event) => {
           setReason(event.target.value)

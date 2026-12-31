@@ -360,7 +360,7 @@ export function planImport(
     problems.push({
       ...where,
       reason:
-        `${article.number} hat bei Ihnen die Einheit ${unitWords[article.unit]}, der Katalog ` +
+        `${article.number} hat bei dir die Einheit ${unitWords[article.unit]}, der Katalog ` +
         `verkauft den Artikel in ${unitWords[unit]}. Seine Preise und Metallangaben bleiben, ` +
         'wie sie sind.',
     })
@@ -633,7 +633,7 @@ export function planImport(
       problems.push({
         ...where,
         reason:
-          `${entry.number} ist bei Ihnen schon vergeben, und mit dem Kürzel wäre die Nummer ` +
+          `${entry.number} ist bei dir schon vergeben, und mit dem Kürzel wäre die Nummer ` +
           `länger als ${String(articleLimits.number)} Zeichen.`,
       })
       continue
@@ -700,7 +700,7 @@ export function planImport(
     if (link === undefined || held === undefined) {
       problems.push({
         ...where,
-        reason: `Für ${number} kommt ein Preis, aber den Artikel führt der Lieferant bei Ihnen noch nicht.`,
+        reason: `Für ${number} kommt ein Preis, aber den Artikel führt der Lieferant bei dir noch nicht.`,
       })
       continue
     }

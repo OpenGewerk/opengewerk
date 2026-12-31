@@ -804,7 +804,7 @@ describe('the sheets of a workbook', () => {
 
     expect(read(many(tableLimits.sheets, 5)).sheets).toHaveLength(tableLimits.sheets)
     expect(refusalOf(() => read(many(tableLimits.sheets + 1, 0)))).toBe(
-      'Die Arbeitsmappe hat mehr als 50 Blätter. Speichern Sie die Blätter, die übernommen werden, in eine eigene Datei.',
+      'Die Arbeitsmappe hat mehr als 50 Blätter. Speichere die Blätter, die übernommen werden, in eine eigene Datei.',
     )
   })
 })
@@ -911,7 +911,7 @@ describe('how much of a workbook is read', () => {
 
     expect(bomb.length).toBeLessThan(megabyte)
     expect(refusalOf(() => tableFileOf(bomb, 'Liste.xlsx'))).toBe(
-      'Die Arbeitsmappe entpackt sich zu mehr als 60 MB. Teilen Sie die Tabelle in mehrere Dateien.',
+      'Die Arbeitsmappe entpackt sich zu mehr als 60 MB. Teile die Tabelle in mehrere Dateien.',
     )
     expect(performance.now() - started).toBeLessThan(1000)
   })
@@ -932,7 +932,7 @@ describe('how much of a workbook is read', () => {
         }),
       ),
     ).toBe(
-      'Die Arbeitsmappe entpackt sich zu mehr als 60 MB. Teilen Sie die Tabelle in mehrere Dateien.',
+      'Die Arbeitsmappe entpackt sich zu mehr als 60 MB. Teile die Tabelle in mehrere Dateien.',
     )
   })
 
@@ -971,7 +971,7 @@ describe('how much of a workbook is read', () => {
 describe('a file that is no table', () => {
   it('is an archive that is no workbook', () => {
     const notAWorkbook =
-      'Die Datei ist ein ZIP-Archiv, aber keine Arbeitsmappe (.xlsx). Speichern Sie die Tabelle als .xlsx oder .csv.'
+      'Die Datei ist ein ZIP-Archiv, aber keine Arbeitsmappe (.xlsx). Speichere die Tabelle als .xlsx oder .csv.'
 
     expect(
       refusalOf(() =>
@@ -1003,13 +1003,13 @@ describe('a file that is no table', () => {
     old.set([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1])
 
     expect(refusalOf(() => tableFileOf(old, 'Liste.xlsx'))).toBe(
-      'Die Datei ist im alten Format (.xls) oder mit einem Kennwort geschützt. Speichern Sie die Tabelle als .xlsx ohne Kennwort oder als .csv.',
+      'Die Datei ist im alten Format (.xls) oder mit einem Kennwort geschützt. Speichere die Tabelle als .xlsx ohne Kennwort oder als .csv.',
     )
   })
 
   it('is a picture, a PDF and any other file that is not text', () => {
     const neither =
-      'Die Datei ist weder eine Arbeitsmappe (.xlsx) noch eine Tabelle als Text (.csv). Speichern Sie die Tabelle in einem der beiden Formate.'
+      'Die Datei ist weder eine Arbeitsmappe (.xlsx) noch eine Tabelle als Text (.csv). Speichere die Tabelle in einem der beiden Formate.'
     const png = Buffer.from(
       'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==',
       'base64',
@@ -1066,10 +1066,10 @@ describe('a file that is no table', () => {
     over.set(bytesOf('Raum;Etage\n101;1\n'))
 
     expect(refusalOf(() => tableFileOf(over, 'Liste.csv'))).toBe(
-      'Die Datei hat mehr als 10 MB. Teilen Sie die Tabelle in mehrere Dateien.',
+      'Die Datei hat mehr als 10 MB. Teile die Tabelle in mehrere Dateien.',
     )
     expect(tableFileTooLarge).toBe(
-      'Die Datei hat mehr als 10 MB. Teilen Sie die Tabelle in mehrere Dateien.',
+      'Die Datei hat mehr als 10 MB. Teile die Tabelle in mehrere Dateien.',
     )
   })
 

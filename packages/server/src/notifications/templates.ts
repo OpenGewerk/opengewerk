@@ -452,13 +452,13 @@ export function invitationMessage(facts: {
   const body = [
     `Hallo ${facts.name},`,
     '',
-    `${facts.inviter ?? 'Jemand'} hat Sie eingeladen, bei ${facts.issuer.name} mit OpenGewerk ` +
-      'zu arbeiten. Über diesen Link legen Sie Ihr Passwort fest und sind danach angemeldet:',
+    `${facts.inviter ?? 'Jemand'} hat dich eingeladen, bei ${facts.issuer.name} mit OpenGewerk ` +
+      'zu arbeiten. Über diesen Link legst du dein Passwort fest und bist danach angemeldet:',
     '',
     invitationLink,
     '',
-    `Der Link gilt bis zum ${until} und funktioniert genau einmal. Wenn Sie mit dieser ` +
-      'Einladung nichts anfangen können, ignorieren Sie sie einfach.',
+    `Der Link gilt bis zum ${until} und funktioniert genau einmal. Wenn du mit dieser ` +
+      'Einladung nichts anfangen kannst, ignoriere sie einfach.',
     '',
     '-- ',
     facts.signature,
@@ -486,14 +486,14 @@ export function passwordResetMessage(facts: {
   const body = [
     facts.name ? `Hallo ${facts.name},` : 'Hallo,',
     '',
-    'für Ihren Zugang zu OpenGewerk wurde ein neues Passwort angefordert. Über diesen Link ' +
-      'wählen Sie es:',
+    'für deinen Zugang zu OpenGewerk wurde ein neues Passwort angefordert. Über diesen Link ' +
+      'wählst du es:',
     '',
     facts.link,
     '',
     'Der Link gilt eine Stunde und funktioniert genau einmal. Danach sind alle Geräte ' +
-      'abgemeldet, auf denen Sie angemeldet waren. Wenn Sie kein neues Passwort angefordert ' +
-      'haben, müssen Sie nichts tun: das alte gilt weiter.',
+      'abgemeldet, auf denen du angemeldet warst. Wenn du kein neues Passwort angefordert ' +
+      'hast, musst du nichts tun: das alte gilt weiter.',
     '',
     '-- ',
     'OpenGewerk',
@@ -530,16 +530,16 @@ export function passkeyAddedMessage(facts: {
   const body = [
     facts.name ? `Hallo ${facts.name},` : 'Hallo,',
     '',
-    `für Ihren Zugang zu OpenGewerk wurde am ${when} Uhr ein neuer Passkey angelegt: ` +
-      `„${facts.passkey}“. Mit ihm melden Sie sich ohne Passwort an, bestätigt mit ` +
+    `für deinen Zugang zu OpenGewerk wurde am ${when} Uhr ein neuer Passkey angelegt: ` +
+      `„${facts.passkey}“. Mit ihm meldest du dich ohne Passwort an, bestätigt mit ` +
       'Fingerabdruck, Gesicht oder PIN am Gerät.',
     '',
-    'Ihre Passkeys sehen Sie unter „Konto“:',
+    'Deine Passkeys siehst du unter „Konto“:',
     '',
     facts.link,
     '',
-    'Wenn Sie diesen Passkey nicht selbst angelegt haben, löschen Sie ihn dort, ändern Sie Ihr ' +
-      'Passwort und sagen Sie dem Inhaber Ihres Betriebs Bescheid.',
+    'Wenn du diesen Passkey nicht selbst angelegt hast, lösche ihn dort, ändere dein ' +
+      'Passwort und sag dem Inhaber deines Betriebs Bescheid.',
     '',
     '-- ',
     'OpenGewerk',
@@ -576,15 +576,15 @@ export function recoveryCodesRenewedMessage(facts: {
   const body = [
     facts.name ? `Hallo ${facts.name},` : 'Hallo,',
     '',
-    `für Ihren Zugang zu OpenGewerk wurden am ${momentOf(facts.renewedAt)} Uhr neue ` +
+    `für deinen Zugang zu OpenGewerk wurden am ${momentOf(facts.renewedAt)} Uhr neue ` +
       'Wiederherstellungscodes erzeugt. Die bisherigen gelten seitdem nicht mehr.',
     '',
-    'Ihren Zugang sehen Sie unter „Konto“:',
+    'Deinen Zugang siehst du unter „Konto“:',
     '',
     facts.link,
     '',
-    'Wenn Sie die Codes nicht selbst erzeugt haben, ändern Sie Ihr Passwort, erzeugen Sie dort ' +
-      'neue Codes und sagen Sie dem Inhaber Ihres Betriebs Bescheid.',
+    'Wenn du die Codes nicht selbst erzeugt hast, ändere dein Passwort, erzeuge dort ' +
+      'neue Codes und sag dem Inhaber deines Betriebs Bescheid.',
     '',
     '-- ',
     'OpenGewerk',
@@ -611,18 +611,18 @@ export function secondFactorChangedMessage(facts: {
         'Faktor eingerichtet.'
       : `wurde am ${momentOf(facts.changedAt)} Uhr der zweite Faktor zurückgesetzt: die ` +
         'Authenticator-App und alle Passkeys sind entfernt, und alle Geräte sind abgemeldet. ' +
-        'Bei der nächsten Anmeldung richten Sie einen neuen ein.'
+        'Bei der nächsten Anmeldung richtest du einen neuen ein.'
   const yourself =
     facts.change === 'app'
-      ? 'Wenn Sie die App nicht selbst eingerichtet haben, ändern Sie Ihr Passwort und sagen ' +
-        'Sie dem Inhaber Ihres Betriebs Bescheid.'
-      : 'Wenn Sie das nicht erwartet haben, sagen Sie dem Inhaber Ihres Betriebs Bescheid.'
+      ? 'Wenn du die App nicht selbst eingerichtet hast, ändere dein Passwort und sag ' +
+        'dem Inhaber deines Betriebs Bescheid.'
+      : 'Wenn du das nicht erwartet hast, sag dem Inhaber deines Betriebs Bescheid.'
   const body = [
     facts.name ? `Hallo ${facts.name},` : 'Hallo,',
     '',
-    `für Ihren Zugang zu OpenGewerk ${what}`,
+    `für deinen Zugang zu OpenGewerk ${what}`,
     '',
-    'Ihren Zugang sehen Sie unter „Konto“:',
+    'Deinen Zugang siehst du unter „Konto“:',
     '',
     facts.link,
     '',
@@ -658,16 +658,16 @@ export function addressConfirmationMessage(facts: {
     facts.name ? `Hallo ${facts.name},` : 'Hallo,',
     '',
     facts.change
-      ? `für Ihren Zugang zu OpenGewerk soll ab jetzt ${facts.address} gelten. Sie gilt, ` +
-        'sobald Sie den Link öffnen und dort bestätigen; bis dahin gilt die bisherige Adresse.'
-      : `bestätigen Sie bitte, dass ${facts.address} die Adresse Ihres Zugangs zu OpenGewerk ` +
+      ? `für deinen Zugang zu OpenGewerk soll ab jetzt ${facts.address} gelten. Sie gilt, ` +
+        'sobald du den Link öffnest und dort bestätigst; bis dahin gilt die bisherige Adresse.'
+      : `bestätige bitte, dass ${facts.address} die Adresse deines Zugangs zu OpenGewerk ` +
         'ist. Dafür den Link öffnen und dort bestätigen.',
     '',
     facts.link,
     '',
     `Der Link gilt bis ${momentOf(facts.expiresAt)} Uhr und einmal.`,
     '',
-    'Wenn Sie das nicht erwartet haben, öffnen Sie den Link nicht. Es ändert sich dann nichts.',
+    'Wenn du das nicht erwartet hast, öffne den Link nicht. Es ändert sich dann nichts.',
     '',
     '-- ',
     'OpenGewerk',
@@ -694,14 +694,14 @@ export function addressChangedMessage(facts: {
   const body = [
     facts.name ? `Hallo ${facts.name},` : 'Hallo,',
     '',
-    `für Ihren Zugang zu OpenGewerk gilt seit ${momentOf(facts.changedAt)} Uhr die Adresse ` +
-      `${facts.address}. An diese Adresse geht keine Mail mehr zu Ihrem Zugang.`,
+    `für deinen Zugang zu OpenGewerk gilt seit ${momentOf(facts.changedAt)} Uhr die Adresse ` +
+      `${facts.address}. An diese Adresse geht keine Mail mehr zu deinem Zugang.`,
     '',
-    'Ihren Zugang sehen Sie unter „Konto“:',
+    'Deinen Zugang siehst du unter „Konto“:',
     '',
     facts.link,
     '',
-    'Wenn Sie das nicht selbst veranlasst haben, sagen Sie dem Inhaber Ihres Betriebs Bescheid.',
+    'Wenn du das nicht selbst veranlasst hast, sag dem Inhaber deines Betriebs Bescheid.',
     '',
     '-- ',
     'OpenGewerk',
@@ -728,8 +728,8 @@ export function operatorsChangedMessage(facts: {
 }): MessageText {
   const who = facts.person ? `${facts.person} (${facts.personEmail})` : facts.personEmail
   const what = facts.appointed
-    ? `wurde ${who} zum Betreiber Ihrer OpenGewerk-Instanz benannt.`
-    : `wurde ${who} als Betreiber Ihrer OpenGewerk-Instanz entfernt.`
+    ? `wurde ${who} zum Betreiber deiner OpenGewerk-Instanz benannt.`
+    : `wurde ${who} als Betreiber deiner OpenGewerk-Instanz entfernt.`
 
   const body = [
     facts.name ? `Hallo ${facts.name},` : 'Hallo,',
@@ -742,14 +742,13 @@ export function operatorsChangedMessage(facts: {
     '',
     facts.link,
     '',
-    'Wenn Ihnen niemand diese Änderung angekündigt hat, fragen Sie bei den anderen Betreibern ' +
-      'nach.',
+    'Wenn dir niemand diese Änderung angekündigt hat, frag bei den anderen Betreibern nach.',
     '',
     '-- ',
     'OpenGewerk',
   ].join('\n')
 
-  return { subject: 'Die Betreiber Ihrer OpenGewerk-Instanz haben sich geändert', body }
+  return { subject: 'Die Betreiber deiner OpenGewerk-Instanz haben sich geändert', body }
 }
 
 /** Where an update stopped, for the mail: in which step, and what that left behind. */
@@ -830,12 +829,12 @@ export function instanceUpdatedMessage(facts: {
         : stoppedIn[facts.step]
   const what = facts.succeeded
     ? [
-        `die Aktualisierung Ihrer OpenGewerk-Instanz auf Fassung ${facts.version}, am ` +
+        `die Aktualisierung deiner OpenGewerk-Instanz auf Fassung ${facts.version}, am ` +
           `${momentOf(facts.startedAt)} Uhr${asked} angestoßen, ist durch. Die Instanz läuft ` +
           `jetzt mit ${facts.version}, vorher mit ${before}.`,
       ]
     : [
-        `die Aktualisierung Ihrer OpenGewerk-Instanz auf Fassung ${facts.version}, am ` +
+        `die Aktualisierung deiner OpenGewerk-Instanz auf Fassung ${facts.version}, am ` +
           `${momentOf(facts.startedAt)} Uhr${asked} angestoßen, ist ${stopped.where} abgebrochen.`,
         '',
         stopped.left(before),
@@ -900,20 +899,20 @@ export function mailServerChangedMessage(facts: {
     '',
     `${what} Diese Nachricht kommt noch über den Mailserver von vorher.`,
     '',
-    'Die Änderung steht im Änderungsprotokoll Ihres Betriebs, ebenso jedes Passwort, das ' +
-      'jemand in Ihrem Betrieb zurücksetzt:',
+    'Die Änderung steht im Änderungsprotokoll deines Betriebs, ebenso jedes Passwort, das ' +
+      'jemand in deinem Betrieb zurücksetzt:',
     '',
     facts.link,
     '',
-    'Wenn der Betreiber der Instanz Ihnen diese Änderung nicht angekündigt hat, fragen Sie ' +
-      'nach und sehen Sie im Änderungsprotokoll nach, ob ein Passwort zurückgesetzt wurde, ' +
-      'das niemand von Ihnen zurückgesetzt hat.',
+    'Wenn der Betreiber der Instanz dir diese Änderung nicht angekündigt hat, frag ' +
+      'nach und sieh im Änderungsprotokoll nach, ob ein Passwort zurückgesetzt wurde, ' +
+      'das niemand in deinem Betrieb zurückgesetzt hat.',
     '',
     '-- ',
     'OpenGewerk',
   ].join('\n')
 
-  return { subject: 'Der Mailserver Ihrer OpenGewerk-Instanz wurde geändert', body }
+  return { subject: 'Der Mailserver deiner OpenGewerk-Instanz wurde geändert', body }
 }
 
 /**

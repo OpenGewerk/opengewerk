@@ -68,8 +68,7 @@ const hasBegun =
 const notBefore = 'Eine Arbeitszeit gilt ab heute oder später.'
 const kindHeld = 'Diese Art hält noch jemand. Erst die Qualifikationen ändern.'
 const noCertificate = 'Zu dieser Qualifikation gibt es keinen Nachweis.'
-const notStored =
-  'Diese Datei liegt hier nicht im Speicher. Laden Sie den Nachweis noch einmal hoch.'
+const notStored = 'Diese Datei liegt hier nicht im Speicher. Lade den Nachweis noch einmal hoch.'
 
 /** The tables of the people and their qualifications, as an application binds them. */
 // The routes need no earlier certificates: the application keeps them by a

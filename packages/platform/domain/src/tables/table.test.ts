@@ -401,13 +401,13 @@ describe('a sheet that came over the wire', () => {
 
   it('says each limit in words, with its figure', () => {
     expect(tooManyRows).toBe(
-      'Die Tabelle hat mehr als 10.000 Zeilen. Teilen Sie sie in mehrere Dateien.',
+      'Die Tabelle hat mehr als 10.000 Zeilen. Teile sie in mehrere Dateien.',
     )
     expect(tooManyColumns).toBe(
-      'Die Tabelle hat mehr als 100 Spalten. Lassen Sie weg, was nicht übernommen wird.',
+      'Die Tabelle hat mehr als 100 Spalten. Lass weg, was nicht übernommen wird.',
     )
     expect(tooMuch).toBe(
-      'Die Tabelle hält mehr, als auf einmal gelesen wird. Teilen Sie sie in mehrere Dateien.',
+      'Die Tabelle hält mehr, als auf einmal gelesen wird. Teile sie in mehrere Dateien.',
     )
   })
 })

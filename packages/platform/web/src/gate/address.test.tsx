@@ -98,7 +98,7 @@ describe('the link to an address', () => {
 
     expect(
       await screen.findByText(
-        'Mit dem Knopf gilt mia.neu@nord.example.de für Ihr Konto, und Sie melden sich ab dann mit ihr an. Die bisherige Adresse bekommt einen Hinweis.',
+        'Mit dem Knopf gilt mia.neu@nord.example.de für dein Konto, und du meldest dich ab dann mit ihr an. Die bisherige Adresse bekommt einen Hinweis.',
       ),
     ).toBeTruthy()
     expect(calls.filter((call) => call.method === 'POST')).toEqual([])

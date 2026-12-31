@@ -183,7 +183,7 @@ export function qualificationProblems(
   const personId = qualification['personId']
 
   if (typeof personId !== 'string' || personId.trim() === '') {
-    problems['personId'] = 'Wählen Sie die Person.'
+    problems['personId'] = 'Wähle die Person.'
   }
 
   const kindKey = qualification['kindKey'] ?? null
@@ -195,7 +195,7 @@ export function qualificationProblems(
     !named.every((each) => typeof each === 'string' && each !== '') ||
     (typeof kindKey === 'string' && kindKey.length > qualificationLimits.kindKey)
   ) {
-    problems['kind'] = 'Wählen Sie die Art der Qualifikation.'
+    problems['kind'] = 'Wähle die Art der Qualifikation.'
   }
 
   const validUntil = qualification['validUntil'] ?? null

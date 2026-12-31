@@ -113,13 +113,13 @@ describe('a qualification', () => {
         note: 'x'.repeat(qualificationLimits.note + 1),
       }),
     ).toEqual({
-      personId: 'Wählen Sie die Person.',
-      kind: 'Wählen Sie die Art der Qualifikation.',
+      personId: 'Wähle die Person.',
+      kind: 'Wähle die Art der Qualifikation.',
       validUntil: 'Gültig bis ist ein Tag, geschrieben 2026-10-03, oder leer.',
       note: `Höchstens ${String(qualificationLimits.note)} Zeichen.`,
     })
     expect(qualificationProblems({ personId: 'u-1' })).toEqual({
-      kind: 'Wählen Sie die Art der Qualifikation.',
+      kind: 'Wähle die Art der Qualifikation.',
     })
     expect(
       qualificationProblems({ personId: 'u-1', kindKey: 'x', validUntil: '2026-02-30' }),

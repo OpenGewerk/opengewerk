@@ -55,8 +55,8 @@ export function InvitationScreen({ token }: { readonly token: string }) {
     return (
       <Gate title="Dieser Link führt nirgendwohin">
         <GateText muted={false}>
-          {saidWhy(offer.error, 'Diesen Link gibt es nicht.')} Wer Ihnen den Link geschickt hat,
-          kann einen neuen erzeugen.
+          {saidWhy(offer.error, 'Diesen Link gibt es nicht.')} Wer dir den Link geschickt hat, kann
+          einen neuen erzeugen.
         </GateText>
         <Button tone="secondary" wide onClick={startOver}>
           Zur Anmeldung
@@ -266,8 +266,8 @@ function JoinAsAccount({
         email={offer.email}
         intro={
           <>
-            Für <strong>{offer.email}</strong> gibt es auf dieser Instanz schon ein Konto. Melden
-            Sie sich damit an, dann können Sie {offer.company} beitreten.
+            Für <strong>{offer.email}</strong> gibt es auf dieser Instanz schon ein Konto. Melde
+            dich damit an, dann kannst du {offer.company} beitreten.
           </>
         }
         onSignedIn={askAgain}
@@ -282,9 +282,9 @@ function JoinAsAccount({
     return (
       <Gate title={`Beitreten zu ${offer.company}`}>
         <GateText muted={false}>
-          Diese Einladung gilt für <strong>{offer.email}</strong>, angemeldet sind Sie als{' '}
-          <strong>{signedIn.email}</strong>. Melden Sie sich in der Anwendung ab und öffnen Sie den
-          Link danach noch einmal.
+          Diese Einladung gilt für <strong>{offer.email}</strong>, angemeldet bist du als{' '}
+          <strong>{signedIn.email}</strong>. Melde dich in der Anwendung ab und öffne den Link
+          danach noch einmal.
         </GateText>
         <Button tone="secondary" wide onClick={startOver}>
           Zur Anwendung

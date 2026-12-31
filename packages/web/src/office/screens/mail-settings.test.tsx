@@ -263,7 +263,7 @@ describe('the mail server, as the owner sets it up', () => {
     serverSays('GET', '/settings/mail/server', { server: stored })
     render(inQueries(<MailSettingsScreen />))
 
-    const byHand = await screen.findByText('Von Ihnen verschickt')
+    const byHand = await screen.findByText('Von dir verschickt')
     const byItself = screen.getByText('Automatisch verschickt')
 
     await waitFor(() => {
@@ -287,7 +287,7 @@ describe('the mail server, as the owner sets it up', () => {
       'Amtsgericht Hamburg, HRB 12345',
       'Geschäftsführer: Max Nord',
     ].join('\n')
-    const byHand = await screen.findByText('Von Ihnen verschickt')
+    const byHand = await screen.findByText('Von dir verschickt')
     const byItself = screen.getByText('Automatisch verschickt')
 
     await waitFor(() => {

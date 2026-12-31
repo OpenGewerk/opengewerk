@@ -145,7 +145,7 @@ export function absenceProblems(absence: Readonly<Record<string, unknown>>): Rea
   const lastDay = absence['lastDay']
 
   if (kind !== undefined && !(absenceKinds as readonly unknown[]).includes(kind)) {
-    problems['kind'] = 'Wählen Sie Urlaub, Krankheit oder Bildungsurlaub.'
+    problems['kind'] = 'Wähle Urlaub, Krankheit oder Bildungsurlaub.'
   }
 
   if (!isCalendarDay(firstDay)) {

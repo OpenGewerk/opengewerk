@@ -747,7 +747,7 @@ export async function enter(
   now: Date,
 ): Promise<Row> {
   if (!(absenceKinds as readonly unknown[]).includes(input.kind)) {
-    throw new AbsenceRefused('Wählen Sie Urlaub, Krankheit oder Bildungsurlaub.')
+    throw new AbsenceRefused('Wähle Urlaub, Krankheit oder Bildungsurlaub.')
   }
 
   const values = checked(input, input.kind as AbsenceKind)
@@ -820,7 +820,7 @@ export async function change(tx: TenantTransaction, id: string, input: AbsenceIn
     // decides it, and the person asks again for other days.
     if (row.state === 'requested') {
       throw new AbsenceRefused(
-        'Ein offener Antrag auf Bildungsurlaub lässt sich nicht ändern. Geben Sie ihn frei oder lehnen Sie ihn ab; für andere Tage beantragt die Person neu.',
+        'Ein offener Antrag auf Bildungsurlaub lässt sich nicht ändern. Gib ihn frei oder lehne ihn ab; für andere Tage beantragt die Person neu.',
       )
     }
 
@@ -1189,7 +1189,7 @@ export async function setHolidays(
   input: { readonly state?: unknown; readonly local?: unknown },
 ): Promise<HolidaySetting> {
   if (!isFederalState(input.state)) {
-    throw new AbsenceRefused('Wählen Sie ein Bundesland.')
+    throw new AbsenceRefused('Wähle ein Bundesland.')
   }
 
   const offered = new Set(localHolidaysOf(shippedRules, input.state).map((holiday) => holiday.key))

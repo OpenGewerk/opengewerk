@@ -856,7 +856,8 @@ function AutomaticSection({ overview }: { readonly overview: PrivacyOverview }) 
               </div>
               {automation ? (
                 <SettingsText small>
-                  Eingeschaltet von {nameOf(automation.enabledBy)} am {date(automation.enabledAt)}.
+                  Eingeschaltet {nameOf(automation.enabledBy, 'by')} am {date(automation.enabledAt)}
+                  .
                 </SettingsText>
               ) : null}
               <SettingsText muted small>
@@ -880,7 +881,7 @@ function ErasedSection({ erasures }: { readonly erasures: readonly Erasure[] }) 
   const note =
     'Eine Zeile hier nennt keinen Namen. Die Werte im Änderungsprotokoll sind geschwärzt, die Kette bleibt ganz.'
   const by = (entry: Erasure) =>
-    entry.automatic ? `Von selbst, für ${nameOf(entry.erasedBy)}` : nameOf(entry.erasedBy)
+    entry.automatic ? `Von selbst, ${nameOf(entry.erasedBy, 'for')}` : nameOf(entry.erasedBy)
 
   if (erasures.length === 0) {
     return (

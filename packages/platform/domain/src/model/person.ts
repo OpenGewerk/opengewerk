@@ -167,7 +167,7 @@ export function personProblems(person: Readonly<Record<string, unknown>>): Reado
   const userId = person['userId'] ?? null
 
   if (userId !== null && (typeof userId !== 'string' || userId.trim() === '')) {
-    problems['userId'] = 'Wählen Sie einen Zugang oder keinen.'
+    problems['userId'] = 'Wähle einen Zugang oder keinen.'
   }
 
   const joinedOn = person['joinedOn'] ?? null

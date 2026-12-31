@@ -245,6 +245,286 @@ jobs:
           print("Keine umgeschriebenen Umlaute gefunden.")
           PYTHON
 
+      # The people in a business are addressed with "du", their customers with
+      # "Sie" (#1481). Both sit in the same packages, so the texts a customer
+      # reads are listed here, and everything else is refused.
+      - name: Auf die Anrede prüfen
+        run: |
+          python3 - <<'PYTHON'
+          import re
+          import subprocess
+          import sys
+
+          # Files that hold nothing but texts for a customer, or samples of them.
+          FOR_CUSTOMERS = {
+              "packages/domain/src/model/access-request.ts",
+              "packages/domain/src/model/confirmation-mail.ts",
+              "packages/domain/src/model/customer-reminder.ts",
+              "packages/domain/src/model/transfer.ts",
+              "packages/domain/src/rules/data/instructions.json",
+              "packages/server/src/documents/test-samples.ts",
+              "packages/server/src/forms/acceptance-request.ts",
+              "packages/server/src/preview/sample-data.ts",
+              "packages/server/src/privacy/access-answer.ts",
+          }
+
+          # Files that hold both: a part of each text a customer reads, also of one
+          # that addresses nobody. It stands for all of that text. An entry that is in the file no more is
+          # refused as well, so that the list does not go on allowing what nobody
+          # needs.
+          SENTENCES_FOR_CUSTOMERS = {
+              "packages/domain/src/model/document.ts": (
+                  "Zahlen Sie als Verbraucher nicht, kommen Sie spätestens",
+                  "Für diese Leistungen gilt die Steuerbefreiung",
+                  "Steuerschuldnerschaft des Leistungsempfängers",
+                  "Wer diese Leistung als Privatperson bezieht",
+                  "Versteuerung nach vereinnahmten Entgelten.",
+                  "sie sich entweder auf oder in der Nähe einer Wohnung",
+                  "dass er Betreiber der Photovoltaikanlage ist, zu der die Positionen mit",
+                  "Mit der Annahme dieses Angebots erklärt der Kunde",
+                  "Mit seinem Auftrag erklärt der Kunde",
+                  "Mit seiner Unterschrift erklärt der Kunde",
+                  "Vielen Dank für Ihre Anfrage",
+                  "Wir freuen uns auf Ihren Auftrag",
+              ),
+              "packages/domain/src/model/text-snippet.ts": (
+                  "Vielen Dank für Ihre Anfrage",
+              ),
+              "packages/server/src/documents/template.ts": (
+                  "mit der App Ihrer Bank scannen und prüfen.",
+                  "Wenn Sie Skonto abziehen, ändern Sie dort den Betrag.",
+              ),
+              "packages/server/src/dunning/dunning.ts": (
+                  "Sicher ist es Ihnen entgangen",
+                  "Bitte überweisen Sie den",
+              ),
+              "packages/server/src/notifications/templates.ts": (
+                  "erhalten Sie",
+                  "den Sie am",
+                  "finden Sie im Anhang",
+                  "Belehrungen zu Ihrem Auftrag",
+                  "Ihrem Auftrag „",
+                  "Sie ist eine E-Rechnung im Format",
+                  "Dazu das Verlangen auf vorzeitigen Leistungsbeginn",
+                  "Für den Einsatz im Notdienst kommt dieser Zuschlag dazu",
+              ),
+              # The customer reads and signs these on the device of the technician.
+              "packages/web/src/site/screens/call-instructions.tsx": (
+                  "Bitte lesen Sie die Belehrung.",
+                  "unterschreiben Sie unten",
+                  "nachdem Sie im Feld unterschrieben haben. Bitte lesen Sie sie noch einmal "
+                  "und unterschreiben Sie neu.",
+              ),
+              "packages/web/src/site/screens/report.tsx": (
+                  "Bitte prüfen Sie die gelieferte Ware und unterschreiben Sie darunter.",
+                  "Bitte lesen Sie den Bericht und unterschreiben Sie darunter.",
+                  "Steht hier, weil der Auftrag die Photovoltaikanlage betrifft.",
+                  "nachdem Sie im Feld unterschrieben haben. Bitte prüfen Sie ihn noch einmal "
+                  "und unterschreiben Sie neu.",
+                  "nachdem Sie im Feld unterschrieben haben. Bitte lesen Sie ihn noch einmal "
+                  "und unterschreiben Sie neu.",
+              ),
+          }
+
+          EXTENSIONS = (".ts", ".tsx", ".js", ".mjs", ".json", ".md", ".html")
+          FORMAL = re.compile(r"\b(?:Sie|Ihnen|Ihr|Ihre|Ihrem|Ihren|Ihrer|Ihres)\b")
+          # Not "ihr", which may as well mean "her".
+          FAMILIAR = re.compile(
+              r"\b(?:du|dir|dich|dein(?:e|em|en|er|es|s)?|euch|euer|eure(?:m|n|r|s)?)\b", re.I
+          )
+          # Two strings put together, one ending and the next beginning.
+          JOINED = re.compile(r"['\"`]\s*\+\s*['\"`]")
+          # What may stand between two words of a sentence in a source: a string
+          # that goes on in the next one, a space of its own in JSX, the start of
+          # a comment line, or whitespace.
+          BETWEEN = re.compile(r"(?:['\"`]\s*\+\s*['\"`]|\{' '\}|\n\s*(?:\*|//)(?=\s)|\s)+")
+          # What a text in a source ends with: its quote, a tag beside it, or an
+          # empty line. Not a full stop: "z. B." has two of them. Nor a quote behind
+          # a backslash, or the apostrophe inside a name.
+          ENDS = re.compile(r"[\n<>]|(?<!\\)[\"`]|(?<![\\\w])'|(?<!\\)'(?!\w)")
+          # "Sie" after a full stop, a colon or at the start of a text may as well
+          # mean "she" or "they". Only inside a sentence the capital tells.
+          INSIDE_A_SENTENCE = re.compile(r"[\wäöüßÄÖÜ,;)“] $")
+
+
+          # What only sets a word apart: the sentence goes on inside and behind it.
+          INLINE = re.compile(
+              r"</?(?:a|abbr|b|br|code|em|i|mark|small|span|strong|sub|sup|u)\b[^<>]*>"
+          )
+          # A string inside of ${...}: a brace in it opens and closes nothing.
+          QUOTED = re.compile(r"""(['"])[^'"`$\n]*\1""")
+
+
+          def without_expressions(text):
+              """The text with every ${...} and inline tag crossed out, as long as before.
+
+              What is worked out there may hold quotes and braces of its own, and
+              the text goes on behind it. This counts braces and passes over short
+              strings; it is no parser. A customer's text that needs one, such as
+              one put together in the braces of JSX, is written more simply or has
+              each of its parts in the list.
+              """
+              plain = []
+              position = 0
+              while (start := text.find("${", position)) >= 0:
+                  end = start + 2
+                  depth = 1
+                  while depth > 0 and end < len(text):
+                      if quoted := QUOTED.match(text, end):
+                          end = quoted.end()
+                          continue
+                      depth += {"{": 1, "}": -1}.get(text[end], 0)
+                      end += 1
+                  plain.append(text[position:start] + "_" * (end - start))
+                  position = end
+              plain = "".join(plain) + text[position:]
+              return INLINE.sub(lambda tag: "_" * len(tag.group(0)), plain)
+
+
+          def familiar_in(text, plain, begin, stop):
+              """Where a text says "du".
+
+              Neither a folder called "dir" that is worked out in it nor the attribute
+              of that name says so.
+              """
+              for match in FAMILIAR.finditer(text, begin, stop):
+                  at = match.start()
+                  before = text[max(0, at - 20):at].rstrip()[-1:]
+                  folder = plain[at] == "_" and match.group(0) == "dir" and before in "{([.,?:=>&|+!"
+                  attribute = match.group(0) == "dir" and text.startswith("=", match.end())
+                  if not (folder or attribute):
+                      yield match
+
+
+          def sentences_of(content):
+              """The text as one line, and the line each character came from."""
+              text = []
+              lines = []
+              line = 1
+              position = 0
+              for gap in BETWEEN.finditer(content):
+                  # Two strings joined need no space between them, and an empty
+                  # line ends the sentence before it, with a full stop or without.
+                  space = JOINED.sub("", gap.group(0))
+                  between = "\n" if re.search(r"\n\s*\n", space) else " " if space else ""
+                  piece = content[position:gap.start()] + between
+                  text.append(piece)
+                  lines.extend([line] * len(piece))
+                  line += gap.group(0).count("\n")
+                  position = gap.end()
+              text.append(content[position:])
+              lines.extend([line] * (len(content) - position))
+              return "".join(text), lines
+
+
+          def problems_of(path, content, for_customers, sentences):
+              """What is wrong in one file: all of it for customers, or the texts with these sentences."""
+              text, lines = sentences_of(content)
+              plain = without_expressions(text) if for_customers or sentences else text
+              problems = []
+              allowed = []
+
+              def refuse_familiar(begin, stop):
+                  for match in familiar_in(text, plain, begin, stop):
+                      problems.append(
+                          f"{path}:{lines[match.start()]}: „{match.group(0)}“ in einem Text für Kunden"
+                      )
+
+              if for_customers:
+                  refuse_familiar(0, len(text))
+                  return problems
+
+              for sentence in sentences:
+                  found = [match.span() for match in re.finditer(re.escape(sentence), text)]
+                  if not found:
+                      problems.append(f"{path}: „{sentence}“ steht dort nicht mehr")
+                  for start, end in found:
+                      # The rest of the text it stands in is for the customer as well.
+                      begin = max((mark.end() for mark in ENDS.finditer(plain, 0, start)), default=0)
+                      last = ENDS.search(plain, end)
+                      stop = last.start() if last else len(plain)
+                      allowed.append((begin, stop))
+                      refuse_familiar(begin, stop)
+
+              for match in FORMAL.finditer(text):
+                  if not INSIDE_A_SENTENCE.search(text, 0, match.start()):
+                      continue
+                  if any(start <= match.start() < end for start, end in allowed):
+                      continue
+                  around = text[max(0, match.start() - 40):match.end() + 40].replace("\n", " ")
+                  problems.append(f"{path}:{lines[match.start()]}: „{match.group(0)}“ in: {around}")
+
+              return problems
+
+
+          # The check tries itself first: texts it has to refuse, and texts it has to
+          # let through. In each of them ANCHOR is the sentence for a customer.
+          ANCHOR = "finden Sie im Anhang"
+          REFUSED = (
+              "`Hier finden Sie im Anhang ${day(facts.on)} deinen Beleg.`",
+              "`Hier finden Sie im Anhang z. B. deinen Beleg.`",
+              "`Hier finden Sie im Anhang den Beleg für euch und eure Kunden.`",
+              "`Hier finden Sie im Anhang (dir bekannt) den Beleg.`",
+              "`Hier finden Sie im Anhang ${none ? `ohne ${count}` : ''} deinen Beleg.`",
+              "`Hier finden Sie im Anhang ${day({ on: facts.on })} deinen Beleg.`",
+              "`Hier finden Sie im Anhang ${late ? '}' : '{'} deinen Beleg.`",
+              "`Von dir, ${'}'} Frau O'Connor, finden Sie im Anhang den Beleg.`",
+              "'Hier finden Sie im Anhang ' +\n  'deinen Beleg.'",
+              "<p>\n  Hier finden Sie im Anhang\n  <strong>deinen</strong> Beleg.\n</p>",
+              "<p>Hier finden Sie im Anhang alles.<br />Für dich.</p>",
+              "<p>Hier finden Sie im Anhang alles. <span>Das ist dein Beleg.</span></p>",
+              "<p>Hier finden Sie im Anhang <span title='Dein Beleg'>alles</span>.</p>",
+              "`Hier finden Sie im Anhang ${late ? 'von dir' : ''} den Beleg.`",
+              "`Hier finden Sie im Anhang ${'{'} den Beleg.`, 'Hier können Sie speichern.'",
+              "<p>Hier finden Sie im Anhang alles.</p><p>Hier können Sie speichern.</p>",
+              "'Hier können Sie speichern.'",
+          )
+          LET_THROUGH = (
+              "`Hier finden Sie im Anhang ${join(dir, path.dir)} den Beleg, den Sie brauchen.`",
+              "`Hier finden Sie im Anhang ${join(root, dir)} und ${late ? [dir] : !dir}.`",
+              "`Hier finden Sie im Anhang, Frau O'Connor, was Sie brauchen.`",
+              "<p>Hier finden Sie im Anhang, was <em>Sie</em> brauchen.</p><p>Das gehört dir.</p>",
+              "<p>Hier finden Sie im Anhang <em dir='auto'>alles</em>.</p>",
+              "'Hier finden Sie im Anhang alles.', 'Hier kannst du speichern.'",
+          )
+          for example in REFUSED + LET_THROUGH:
+              # One that lacks the sentence is refused for that alone, so it goes without.
+              sentences = (ANCHOR,) if ANCHOR in example else ()
+              if bool(problems_of("", example, False, sentences)) != (example in REFUSED):
+                  sys.exit(f"Die Prüfung der Anrede erkennt ihr eigenes Beispiel nicht: {example}")
+          if not problems_of("", "'Alles gut.'", False, (ANCHOR,)):
+              sys.exit("Die Prüfung der Anrede meldet einen Satz nicht, den es nicht mehr gibt.")
+          if not problems_of("", "'Was du brauchst.'", True, ()):
+              sys.exit("Die Prüfung der Anrede übersieht ein „du“ in einer Datei für Kunden.")
+
+          raw = subprocess.run(
+              ["git", "ls-files", "-z", "packages"], capture_output=True, check=True
+          ).stdout
+          paths = [entry.decode("utf-8", "surrogateescape") for entry in raw.split(b"\0")]
+          problems = [
+              f"{path}: steht in den Listen, aber die Datei gibt es nicht mehr"
+              for path in sorted((FOR_CUSTOMERS | set(SENTENCES_FOR_CUSTOMERS)) - set(paths))
+          ]
+
+          for path in paths:
+              if not path.endswith(EXTENSIONS) or ".test." in path or path.endswith("snapshot.json"):
+                  continue
+              with open(path, encoding="utf-8") as handle:
+                  content = handle.read()
+              problems += problems_of(
+                  path, content, path in FOR_CUSTOMERS, SENTENCES_FOR_CUSTOMERS.get(path, ())
+              )
+
+          if problems:
+              print("Die Anrede stimmt nicht. Die Leute im Betrieb werden geduzt, Kunden")
+              print("gesiezt. Was ein Kunde liest, gehört in die Listen in diesem Job.")
+              for line in dict.fromkeys(problems):
+                  print(f"  {line}")
+              sys.exit(1)
+
+          print("Im Betrieb „du“, bei Kunden „Sie“.")
+          PYTHON
+
   actions:
     name: Actions an den Commit geheftet
     runs-on: ubuntu-latest

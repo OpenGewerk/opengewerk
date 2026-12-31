@@ -354,7 +354,7 @@ describe('the file of a table', () => {
     expect(answer.status).toBe(413)
     expect(answer.body.message).toBe(tableFileTooLarge)
     expect(tableFileTooLarge).toBe(
-      'Die Datei hat mehr als 10 MB. Teilen Sie die Tabelle in mehrere Dateien.',
+      'Die Datei hat mehr als 10 MB. Teile die Tabelle in mehrere Dateien.',
     )
   })
 
@@ -366,15 +366,15 @@ describe('the file of a table', () => {
     const sentences: readonly (readonly [Buffer, string])[] = [
       [
         png,
-        'Die Datei ist weder eine Arbeitsmappe (.xlsx) noch eine Tabelle als Text (.csv). Speichern Sie die Tabelle in einem der beiden Formate.',
+        'Die Datei ist weder eine Arbeitsmappe (.xlsx) noch eine Tabelle als Text (.csv). Speichere die Tabelle in einem der beiden Formate.',
       ],
       [
         Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1, 0, 0, 0, 0]),
-        'Die Datei ist im alten Format (.xls) oder mit einem Kennwort geschützt. Speichern Sie die Tabelle als .xlsx ohne Kennwort oder als .csv.',
+        'Die Datei ist im alten Format (.xls) oder mit einem Kennwort geschützt. Speichere die Tabelle als .xlsx ohne Kennwort oder als .csv.',
       ],
       [
         Buffer.from(zipOf([{ path: 'Liste.csv', bytes: list }])),
-        'Die Datei ist ein ZIP-Archiv, aber keine Arbeitsmappe (.xlsx). Speichern Sie die Tabelle als .xlsx oder .csv.',
+        'Die Datei ist ein ZIP-Archiv, aber keine Arbeitsmappe (.xlsx). Speichere die Tabelle als .xlsx oder .csv.',
       ],
       [Buffer.from(' ;\r\n;\r\n'), 'In der Datei steht keine Zeile.'],
     ]

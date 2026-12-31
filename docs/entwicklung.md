@@ -523,6 +523,8 @@ Davon getrennt stehen die **mandantenbezogenen Parameter**: ob ein Betrieb die K
 
 ## Oberfläche
 
+**Die Leute im Betrieb werden geduzt, Kunden gesiezt.** Das gilt für Oberfläche, Hilfe, Meldungen des Servers und E-Mails. Was ein Kunde liest, etwa ein Beleg, eine Mahnung oder der Text über seiner Unterschrift, steht mit seiner Datei oder seinem Satz in den Listen im Job „Schreibweise“ der CI (`.github/workflows/ci.yml`). Alles andere lehnt der Job ab, wenn dort „Sie“ oder „Ihr“ mitten im Satz steht. Am Satzanfang, nach einem Platzhalter und nach einer Auszeichnung kann beides auch „die Rechnung“ oder „die Leute“ meinen, deshalb prüft er diese Stellen nicht.
+
 Eine Codebasis, zwei Einstiege, wie ADR 0004 es festlegt. `/` ist das Büro, `/m` ist die Baustelle. Sie teilen sich das Domänenpaket, den Abgleich-Client, die Anmeldung und jede einzelne Komponente; verschieden sind Dichte, Navigation und der Zuschnitt der Bildschirme.
 
 **Die beiden Einstiege sind nicht zwei Bildschirmbreiten, sondern zwei Eingabegeräte.** Das Büro bekommt 34 Pixel hohe Bedienelemente und dichte Tabellen, die Baustelle 60 Pixel und eine Hauptaktion je Bildschirm. Gesteuert wird das über ein Attribut an der Wurzel und nicht über eine Medienabfrage, denn ein breites Tablet auf dem Dach ist immer noch eine Baustelle. Beim ersten Start schlägt die Anwendung den passenden Einstieg vor und merkt sich, was jemand wählt, auch das Bleiben: ein Vorschlag, der jeden Morgen wiederkommt, ist einer, den man wegklickt, ohne ihn zu lesen.

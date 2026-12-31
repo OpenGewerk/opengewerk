@@ -272,7 +272,7 @@ function InvoicePage({ view }: { readonly view: ReceivedInvoiceView }) {
           )}
           <Fact label="Format">{`${formatOf(view)}, ${invoiceSyntaxLabels[invoice.syntax]}`}</Fact>
           <Fact label="Datei">
-            {`${view.fileName}, empfangen am ${received}, von ${author(view.createdBy)}`}
+            {`${view.fileName}, empfangen am ${received}, ${author(view.createdBy, 'by')}`}
           </Fact>
           <Fact label="SHA-256">{view.fileSha256}</Fact>
         </Facts>

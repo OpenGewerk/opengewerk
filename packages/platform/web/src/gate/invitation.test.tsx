@@ -238,8 +238,8 @@ describe('a link for an address that already has an account', () => {
 
     expect(await screen.findByRole('heading', { level: 1, name: 'Anmelden' })).toBeTruthy()
     expect(screen.getByText('lea@example.de').parentElement?.textContent).toBe(
-      'Für lea@example.de gibt es auf dieser Instanz schon ein Konto. Melden Sie sich damit an, ' +
-        'dann können Sie Probewerk Nord beitreten.',
+      'Für lea@example.de gibt es auf dieser Instanz schon ein Konto. Melde dich damit an, ' +
+        'dann kannst du Probewerk Nord beitreten.',
     )
     expect((screen.getByLabelText('E-Mail') as HTMLInputElement).value).toBe(lea.email)
     expect(screen.queryByRole('button', { name: 'Mandant übernehmen' })).toBeNull()
@@ -259,7 +259,7 @@ describe('a link for an address that already has an account', () => {
 
     // Then the step that joins, as the account itself, with no password.
     expect((await screen.findByText(/Angemeldet als/)).textContent).toBe(
-      'Angemeldet als lea@example.de. Ihr Passwort bleibt, der Mandant kommt dazu.',
+      'Angemeldet als lea@example.de. Dein Passwort bleibt, der Mandant kommt dazu.',
     )
     await person.click(await screen.findByRole('button', { name: 'Mandant übernehmen' }))
 
@@ -314,8 +314,8 @@ describe('a link for an address that already has an account', () => {
       await screen.findByRole('heading', { level: 1, name: 'Beitreten zu Probewerk Nord' }),
     ).toBeTruthy()
     expect(screen.getByText('otto@example.de').parentElement?.textContent).toBe(
-      'Diese Einladung gilt für lea@example.de, angemeldet sind Sie als otto@example.de. ' +
-        'Melden Sie sich in der Anwendung ab und öffnen Sie den Link danach noch einmal.',
+      'Diese Einladung gilt für lea@example.de, angemeldet bist du als otto@example.de. ' +
+        'Melde dich in der Anwendung ab und öffne den Link danach noch einmal.',
     )
     expect(screen.queryByRole('button', { name: 'Mandant übernehmen' })).toBeNull()
     expect(calls.filter((call) => call.method === 'POST')).toEqual([])

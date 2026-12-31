@@ -266,7 +266,7 @@ function pushController<Right extends string>(rights: PushRights<Right>): Type<u
         if ((held?.devices ?? 0) >= mostPushDevices) {
           throw new ConflictException(
             `Für Push sind höchstens ${String(mostPushDevices)} Geräte je Person angemeldet. ` +
-              'Melden Sie zuerst ein Gerät ab, das nicht mehr gebraucht wird.',
+              'Melde zuerst ein Gerät ab, das nicht mehr gebraucht wird.',
           )
         }
 

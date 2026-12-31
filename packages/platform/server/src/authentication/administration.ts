@@ -818,7 +818,7 @@ export async function resetSecondFactorOf(
 
   if (userId === identity.userId) {
     throw new BadRequestException(
-      'Den eigenen zweiten Faktor setzt niemand hier zurück. Einen Passkey löschen Sie unter ' +
+      'Den eigenen zweiten Faktor setzt niemand hier zurück. Einen Passkey löschst du unter ' +
         '"Konto".',
     )
   }

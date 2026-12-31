@@ -65,7 +65,7 @@ export const application: InterfaceApplication = {
   name: applicationName,
   claim: 'Kunde, Objekt, Anlage, Auftrag, Beleg. Ein Datenmodell statt sechs Programme.',
   hosting:
-    'Diese Instanz läuft auf Ihrem eigenen Server. Die Daten verlassen ihn nicht, und niemand außer Ihnen kann sie abschalten.',
+    'Diese Instanz läuft auf deinem eigenen Server. Die Daten verlassen ihn nicht, und niemand außer dir kann sie abschalten.',
   licence: 'AGPL-3.0',
   // The quick guides and the manual on the website, from the same texts as in
   // the application (#269).
@@ -130,16 +130,16 @@ export const application: InterfaceApplication = {
     invitation: {
       spent: {
         redeemed:
-          'Er wurde schon benutzt. Wenn das nicht Sie waren, sagen Sie dem Betrieb bitte Bescheid.',
+          'Er wurde schon benutzt. Wenn du das nicht warst, sag dem Betrieb bitte Bescheid.',
         revoked: 'Der Betrieb hat ihn zurückgezogen. Bitte dort nachfragen.',
         expired: 'Er ist abgelaufen. Der Betrieb kann einen neuen erzeugen.',
       },
-      tenantIsAdded: 'Sie behalten Ihr Passwort; der Betrieb kommt einfach dazu.',
+      tenantIsAdded: 'Du behältst dein Passwort; der Betrieb kommt einfach dazu.',
       join: 'Betrieb übernehmen',
       newAccount: (name, email) => (
         <>
           Der Betrieb hat einen Zugang für {name} angelegt, mit der Adresse {email}. Fehlt nur noch
-          ein Passwort, und das wählen Sie selbst: niemand im Betrieb bekommt es zu sehen.
+          ein Passwort, und das wählst du selbst: niemand im Betrieb bekommt es zu sehen.
         </>
       ),
     },
