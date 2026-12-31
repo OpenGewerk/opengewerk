@@ -309,7 +309,10 @@ jobs:
 
           EXTENSIONS = (".ts", ".tsx", ".js", ".mjs", ".json", ".md", ".html")
           FORMAL = re.compile(r"\b(?:Sie|Ihnen|Ihr|Ihre|Ihrem|Ihren|Ihrer|Ihres)\b")
-          FAMILIAR = re.compile(r"\b(?:du|dir|dich|dein|deine|deinem|deinen|deiner|deines)\b", re.I)
+          # "dir" is a folder in English, too: worked out in a text, it is none of these.
+          FAMILIAR = re.compile(
+              r"\b(?:du|(?<![{(.])dir|dich|dein|deine|deinem|deinen|deiner|deines)\b", re.I
+          )
           # Two strings put together, one ending and the next beginning.
           JOINED = re.compile(r"['\"`]\s*\+\s*['\"`]")
           # What may stand between two words of a sentence in a source: a string
@@ -317,22 +320,31 @@ jobs:
           # a comment line, or whitespace.
           BETWEEN = re.compile(r"(?:['\"`]\s*\+\s*['\"`]|\{' '\}|\n\s*(?:\*|//)(?=\s)|\s)+")
           # What a text in a source ends with: its quote, a tag beside it, or an
-          # empty line. Not a full stop: "z. B." has two of them.
-          ENDS = "\n'\"`<>"
-          # What is worked out inside a text. It may hold quotes of its own, and
-          # the text goes on behind it.
-          EXPRESSION = re.compile(r"\$\{[^{}]*\}")
+          # empty line. Not a full stop: "z. B." has two of them. Nor a quote behind
+          # a backslash, or the apostrophe inside a name.
+          ENDS = re.compile(r"[\n<>]|(?<!\\)[\"`]|(?<![\\\w])'|(?<!\\)'(?!\w)")
           # "Sie" after a full stop, a colon or at the start of a text may as well
           # mean "she" or "they". Only inside a sentence the capital tells.
           INSIDE_A_SENTENCE = re.compile(r"[\wäöüßÄÖÜ,;)“] $")
 
 
           def without_expressions(text):
-              """The text with what is worked out inside it crossed out, as long as before."""
-              found = 1
-              while found:
-                  text, found = EXPRESSION.subn(lambda each: "_" * len(each.group(0)), text)
-              return text
+              """The text with every ${...} in it crossed out, as long as before.
+
+              What is worked out there may hold quotes and braces of its own, and
+              the text goes on behind it.
+              """
+              plain = []
+              position = 0
+              while (start := text.find("${", position)) >= 0:
+                  end = start + 2
+                  depth = 1
+                  while depth > 0 and end < len(text):
+                      depth += {"{": 1, "}": -1}.get(text[end], 0)
+                      end += 1
+                  plain.append(text[position:start] + "_" * (end - start))
+                  position = end
+              return "".join(plain) + text[position:]
 
 
           def sentences_of(content):
@@ -386,11 +398,9 @@ jobs:
                       problems.append(f"{path}: „{sentence}“ steht dort nicht mehr")
                   for start, end in found:
                       # The rest of the text it stands in is for the customer as well.
-                      begin = max(plain.rfind(mark, 0, start) for mark in ENDS) + 1
-                      stop = min(
-                          (at for at in (plain.find(mark, end) for mark in ENDS) if at >= 0),
-                          default=len(plain),
-                      )
+                      begin = max((mark.end() for mark in ENDS.finditer(plain, 0, start)), default=0)
+                      last = ENDS.search(plain, end)
+                      stop = last.start() if last else len(plain)
                       allowed.append((begin, stop))
                       for match in FAMILIAR.finditer(text, begin, stop):
                           problems.append(
