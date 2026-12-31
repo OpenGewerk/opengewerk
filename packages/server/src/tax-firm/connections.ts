@@ -313,7 +313,13 @@ async function renew(
     return refused('invalid_grant')
   }
 
-  if (now.getTime() - pair.createdAt.getTime() > renewalDays * 86_400_000) {
+  // Since the last renewal, and not since this pair: the answer to that one may have been lost.
+  const [newest] = await tx
+    .select({ at: max(taxFirmTokens.createdAt) })
+    .from(taxFirmTokens)
+    .where(eq(taxFirmTokens.taxFirmId, firm.id))
+
+  if (now.getTime() - (newest?.at ?? pair.createdAt).getTime() > renewalDays * 86_400_000) {
     return refused('invalid_grant')
   }
 

@@ -296,6 +296,19 @@ describe('a token', () => {
     expect(await firms()).toMatchObject([{ state: 'connected' }])
   })
 
+  it('can be renewed again where the answer was lost, however old the pair is', async () => {
+    const { pair } = await connected()
+
+    await renew(pair).expect(200)
+    await admin.query(
+      `update tax_firm_tokens set created_at = now() - interval '${String(renewalDays + 1)} days' where generation = 1`,
+    )
+
+    const again = (await renew(pair).expect(200)).body as Pair
+
+    expect(await works(again)).toBe(200)
+  })
+
   it('is good for an hour, and its renewal for ninety days', async () => {
     const { pair } = await connected()
     const { rows } = await admin.query<{ minutes: string }>(
@@ -644,7 +657,7 @@ describe('what a firm asks', () => {
     }
 
     await copies(15)
-    expect(await lines()).toBe(staleTokensLogged)
+    expect(await lines()).toBe(10)
 
     // The hub itself has every line, and an hour later there is room again.
     await log(next.access_token, { 'X-Request-Id': 'hub-000001' }).expect(200)

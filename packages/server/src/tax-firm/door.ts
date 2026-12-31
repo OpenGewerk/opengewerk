@@ -17,7 +17,7 @@ import { type AskingFirm, askingFirm, logsStaleToken } from './connections.js'
 
 const versionHeader = 'X-OpenGewerk-Api-Version'
 
-/** Every answer under the address of the contract says which version it is by. */
+/** What the routes of the contract and the guards before them answer says which version it is by. */
 export function namesContract(_: Request, response: Response, next: NextFunction): void {
   response.setHeader(versionHeader, taxFirmContract)
   next()
@@ -126,7 +126,8 @@ export class TaxFirmDoor {
       answered = refusal(500, 'internal_error', 'Auf dieser Instanz ist ein Fehler aufgetreten.')
     }
 
-    // What a firm sees stays on no way station.
+    // What a firm sees stays on no way station. The hub keeps it and asks with the ETag whether it
+    // still holds, as the contract has it, so this is no `no-store`.
     response.setHeader('Cache-Control', 'private, no-cache')
 
     if (answered.status === 200) {

@@ -771,7 +771,13 @@ describe('the months for a tax firm', () => {
       `${next}-Q1`,
       `${next}-02`,
     ])
-    expect((await ask('/periods?year=20').expect(400)).body).toMatchObject({ parameter: 'year' })
+    expect((await page('/periods?year=2100')).items).toEqual([])
+
+    for (const wrong of ['20', '1999', '20260', '2026a']) {
+      expect((await ask(`/periods?year=${wrong}`).expect(400)).body).toMatchObject({
+        parameter: 'year',
+      })
+    }
   })
 })
 

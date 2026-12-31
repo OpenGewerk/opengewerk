@@ -76,7 +76,7 @@ type Asked = Readonly<Record<string, unknown>>
 function yearAsked(query: Asked): number | null {
   const year = query['year'] ?? null
 
-  if (year !== null && !(typeof year === 'string' && /^20\d\d$/.test(year))) {
+  if (year !== null && !(typeof year === 'string' && /^[2-9]\d{3}$/.test(year))) {
     throw new ContractRefusal(400, 'parameter_invalid', 'year ist ein Jahr wie 2027.', 'year')
   }
 

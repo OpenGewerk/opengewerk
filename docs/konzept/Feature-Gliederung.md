@@ -404,7 +404,7 @@ Gegenstück zum separaten **Kanzlei-Hub**: Die Kanzlei arbeitet aus ihrem eigene
 **Einstellungsseite "Steuerberater"**
 - Einladungscode erzeugen (einmalig, 24 h gültig); Verbindung wird immer vom Mandanten aus initiiert, nie von der Kanzlei
 - Scope-Auswahl beim Einladen (lesen: Journal, Belege, Perioden; schreiben: Kommentare/Rückfragen, Buchungsvorschläge, Kontenrahmen-Profil, Abschlussbuchungen; Audit-Export), jeder Scope einzeln, jederzeit änderbar. Angeboten wird ein Scope, sobald die Instanz den Endpunkt dazu hat
-- Übersicht verbundener Kanzleien mit Scopes, letztem Zugriff und **Trennen**-Button (sofortige Token-Sperre). Von selbst endet eine Verbindung nach 90 Tagen ohne Abruf, und kommt ein verbrauchter Token noch einmal, sperrt die Instanz sie
+- Übersicht verbundener Kanzleien mit Scopes, letztem Zugriff und **Trennen**-Button (sofortige Token-Sperre). Von selbst endet eine Verbindung nach 90 Tagen ohne Erneuerung ihres Tokens, und kommt ein verbrauchter Token noch einmal, sperrt die Instanz sie
 - Zugriffslog: jeder Kanzleizugriff (wer, wann, welcher Beleg/Report) wird hier protokolliert und ist für den Mandanten einsehbar ⚖
 
 **API-Endpunkte (`opengewerk-api-spec`)**
