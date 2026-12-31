@@ -591,7 +591,7 @@ export class InvoiceMailboxes {
       }
 
       if (taken.length > 0 && fetched.sha256 !== null) {
-        await remember(tx, tenantId, fetched.sha256)
+        await remember(tx, tenantId, fetched.sha256, mail.again)
       }
 
       return { invoices, files, refused: taken.filter(({ kind }) => kind === 'refused').length }
@@ -838,16 +838,26 @@ async function moveOn(
 }
 
 /** Remembers a mail as dealt with, and forgets those too old to be read again. */
-async function remember(tx: TenantTransaction, tenantId: TenantId, sha256: string): Promise<void> {
+async function remember(
+  tx: TenantTransaction,
+  tenantId: TenantId,
+  sha256: string,
+  reading: boolean,
+): Promise<void> {
   const before = new Date()
 
   before.setUTCDate(before.getUTCDate() - daysRemembered)
 
   // With the mail itself, if it was laid into the folder once more: it is as
-  // old as the last time.
+  // old as the last time. None that is old goes while mails are read again: that
+  // may stand still for days, and those behind this one are still to be known.
   await tx
     .delete(mailboxMails)
-    .where(or(lt(mailboxMails.createdAt, before), eq(mailboxMails.mailChecksum, sha256)))
+    .where(
+      reading
+        ? eq(mailboxMails.mailChecksum, sha256)
+        : or(lt(mailboxMails.createdAt, before), eq(mailboxMails.mailChecksum, sha256)),
+    )
   await tx.insert(mailboxMails).values({ tenantId, mailChecksum: sha256 })
 }
 

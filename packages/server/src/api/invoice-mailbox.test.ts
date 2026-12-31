@@ -1501,6 +1501,22 @@ describe('a pass over the mailbox', () => {
     expect(await pass()).toEqual({ state: 'read', invoices: 0, files: 0, refused: 1 })
   })
 
+  it('forgets no mail that is still to be read again, however long that takes', async () => {
+    const told = { uid: 10, source: mailWith([{ ...paper('leer.pdf'), bytes: new Uint8Array() }]) }
+
+    await save().expect(204)
+    mails = [told]
+    expect(await pass()).toEqual({ state: 'read', invoices: 0, files: 0, refused: 1 })
+    // Numbered anew, and then the server was away: what it was told of is old by now.
+    await admin.query(
+      `begin; set local session_replication_role = replica;
+       update mailbox_mails set created_at = now() - interval '17 days'; commit;`,
+    )
+    numberAnew('8', [{ uid: 0, source: mailWith([paper()]) }, told])
+    expect(await pass()).toEqual({ state: 'read', invoices: 0, files: 1, refused: 0 })
+    expect((await waiting()).files).toHaveLength(2)
+  })
+
   it('reads a mail again that somebody lays into the folder once more', async () => {
     const mail = { source: mailWith([{ ...paper('leer.pdf'), bytes: new Uint8Array() }]) }
 
