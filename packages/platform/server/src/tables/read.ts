@@ -7,7 +7,7 @@ import {
 } from '@opengewerk/platform-domain'
 
 import { isZip } from '../files/zip.js'
-import { SheetRows, tableBudget, TableRefused } from './limits.js'
+import { SheetRows, tableBudget, TableRefused, withoutProtection } from './limits.js'
 import { workbookSheets } from './workbook.js'
 
 /**
@@ -73,15 +73,6 @@ function separatedValues(bytes: Uint8Array): TableSheet {
   })
 
   return { name: '', rows: sheet.rows }
-}
-
-/**
- * A value without the apostrophe `tableAsCsv` puts in front of what begins
- * like a formula, or like one behind apostrophes of its own. It is taken off here and not by whoever reads the row: a
- * text as long as a cell may be would be too long by that one character.
- */
-function withoutProtection(cell: string): string {
-  return /^'+[=+\-@\t\r]/.test(cell) ? cell.slice(1) : cell
 }
 
 /**

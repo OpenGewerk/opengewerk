@@ -10,6 +10,17 @@ import {
 export class TableRefused extends Error {}
 
 /**
+ * A value without the apostrophe `tableAsCsv` puts in front of what begins
+ * like a formula, or like one behind apostrophes of its own. In a workbook it
+ * stands as a character once somebody opened such a file in Excel and saved
+ * it as one, so it goes there as well. Taken off before the text is cut: one
+ * as long as a cell may be would be too long by that character.
+ */
+export function withoutProtection(cell: string): string {
+  return /^'+[=+\-@\t\r]/.test(cell) ? cell.slice(1) : cell
+}
+
+/**
  * The rows of one sheet while they are read, and what all sheets of a file
  * may hold together.
  *

@@ -134,7 +134,7 @@ describe('a list of customers', () => {
     expect(rows[5]?.reason).toBe('Steht wohl schon in Zeile 6.')
   })
 
-  it('takes the apostrophe off that a list went out with, and no other', () => {
+  it('keeps an apostrophe, since the reader took off the one a list went out with', () => {
     expect(
       plan('customers', [
         ['Name', 'Telefon', 'Notizen'],
@@ -142,7 +142,7 @@ describe('a list of customers', () => {
         ['Thal', '040 1', "'s ist kalt"],
       ]).map((row) => [row.values?.['phone'], row.values?.['notes']]),
     ).toEqual([
-      ['+49 40 123456', '=Summe'],
+      ["'+49 40 123456", "'=Summe"],
       ['040 1', "'s ist kalt"],
     ])
   })

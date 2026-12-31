@@ -231,16 +231,10 @@ const longest = 200
 /** A longer cell has lost its end before it comes here (`cellText`). */
 const longestNotes = tableLimits.cellLength
 
-/**
- * A text of a row, or null where the cell is empty or has no column. An
- * apostrophe in front of what reads like a formula ("'+49 40 123") is the
- * protection a list goes out with as separated values, and no part of the
- * text. It is still there in a workbook: Excel keeps it as a character when
- * somebody opens our file and saves it as one.
- */
+/** A text of a row, or null where the cell is empty or has no column. */
 function textOf(record: TableRecord, key: string, label: string, most = longest): string | null {
   const cell = record.values[key] ?? ''
-  const text = cell.trim().replace(/^'(?=[=+\-@])/, '')
+  const text = cell.trim()
 
   if (text.length > most || cell.length > tableLimits.cellLength) {
     throw new RowProblem(`„${label}“ hat mehr als ${most.toLocaleString('de-DE')} Zeichen.`)

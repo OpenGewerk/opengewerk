@@ -287,6 +287,18 @@ describe('a text in a cell of a workbook', () => {
     ).toEqual(['Büro Nord'])
   })
 
+  it('is without the apostrophe of a list that was opened and saved as a workbook', () => {
+    const full = `-${'x'.repeat(tableLimits.cellLength - 1)}`
+
+    expect(
+      cellsOf(
+        '<c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>1</v></c><c r="C1" t="s"><v>2</v></c>' +
+          `<c r="D1" t="inlineStr"><is><t>'@SUMME</t></is></c><c r="E1" t="str"><v>'=1</v></c>`,
+        { strings: ["<t>'+49 621 000</t>", `<t>'${full}</t>`, "<t>'n Abend</t>"] },
+      ),
+    ).toEqual(['+49 621 000', full, "'n Abend", '@SUMME', '=1'])
+  })
+
   it('is without the reading aid a string carries beside itself', () => {
     expect(
       cellsOf('<c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>1</v></c>', {
