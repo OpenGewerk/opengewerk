@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import type { INestApplication } from '@nestjs/common'
 import { Test } from '@nestjs/testing'
 import { renewalDays, roleKeys, type TenantId } from '@opengewerk/domain'
-import { Database, newId } from '@opengewerk/platform-server'
+import { Database, hashToken, newId } from '@opengewerk/platform-server'
 import type { Pool } from 'pg'
 import request from 'supertest'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -20,7 +20,9 @@ import {
 } from '../database/test-database.js'
 import { staleTokensLogged } from '../tax-firm/connections.js'
 import { ApiModule } from './api.module.js'
+import type { RequestIdentity } from './identity.js'
 import { TaxFirmApiController } from './tax-firm-api.controller.js'
+import { TaxFirmsController } from './tax-firms.controller.js'
 import { as, testIdentities as identities } from './test-identity.js'
 
 /**
@@ -157,6 +159,30 @@ describe('an invitation', () => {
     await admin.query('update tax_firms set invited_until = now() where id = $1', [late.id])
     await redeem(late.code).expect(400)
     expect((await firms()).find((firm) => firm.id === late.id)?.state).toBe('lapsed')
+  })
+
+  it('is read as somebody reads it out, with the letters that look like a digit', async () => {
+    const { id, code } = await invited()
+
+    // Every one of them stands in it at least once.
+    await admin.query('update tax_firms set invitation_hash = $2 where id = $1', [
+      id,
+      hashToken('0011ABCDEFGHJKMNPQRSTVWXYZ23'),
+    ])
+    await redeem(code).expect(400)
+    await redeem('Ooil-ABCD-EFGH-JKMN-PQRS-TVWX-YZ23').expect(200)
+  })
+
+  it('is not given out where the instance does not know its address', async () => {
+    const nowhere = new TaxFirmsController(database, [])
+
+    await expect(
+      nowhere.invite(JSON.parse(owner) as RequestIdentity, {
+        name: 'Kanzlei Sommer',
+        scopes: ['read:ledger'],
+      }),
+    ).rejects.toMatchObject({ status: 503 })
+    expect(await firms()).toEqual([])
   })
 
   it('is taken back before anybody used it', async () => {
@@ -482,6 +508,111 @@ describe('a token', () => {
   })
 })
 
+describe('two firms of one business', () => {
+  /** Ages the pairs of a firm, or one of them. */
+  const aged = (id: string, days: number, generation: number | null = null) =>
+    admin.query(
+      `update tax_firm_tokens set created_at = created_at - make_interval(days => $2)
+        where tax_firm_id = $1 and generation = coalesce($3, generation)`,
+      [id, days, generation],
+    )
+  const both = async () => [await connected(), await connected({ name: 'Kanzlei Winter' })] as const
+  const stateOf = async (id: string) => (await firms()).find((firm) => firm.id === id)
+
+  it('are invited, changed and cut one by one', async () => {
+    const waiting = await invited({
+      name: ' Kanzlei Herbst ',
+      scopes: ['read:periods', 'read:periods'],
+    })
+    const [one, other] = await both()
+
+    expect(await stateOf(waiting.id)).toMatchObject({
+      name: 'Kanzlei Herbst',
+      scopes: ['read:periods'],
+      state: 'invited',
+    })
+    await http().delete('/tax-firms/keine').set('x-test-identity', owner).expect(404)
+    await http()
+      .put(`/tax-firms/${one.id}/scopes`)
+      .set('x-test-identity', owner)
+      .send({ scopes: ['read:documents', 'read:documents'] })
+      .expect(204)
+    expect(await stateOf(one.id)).toMatchObject({ scopes: ['read:documents'] })
+    expect(await stateOf(other.id)).toMatchObject({ scopes: ['read:ledger', 'read:periods'] })
+
+    await http().delete(`/tax-firms/${one.id}`).set('x-test-identity', owner).expect(204)
+    expect(await works(one.pair)).toBe(401)
+    expect(await works(other.pair)).toBe(200)
+    await renew(other.pair).expect(200)
+    // Those that see something first, and the newest of them before the rest.
+    expect((await firms()).map((firm) => [firm.id, firm.state])).toEqual([
+      [other.id, 'connected'],
+      [waiting.id, 'invited'],
+      [one.id, 'ended'],
+    ])
+    await http()
+      .put(`/tax-firms/${one.id}/scopes`)
+      .set('x-test-identity', owner)
+      .send({ scopes: ['read:ledger'] })
+      .expect(404)
+  })
+
+  it('end each by itself, whatever the other does', async () => {
+    const [one, other] = await both()
+
+    await aged(one.id, renewalDays + 1)
+    expect(await works(other.pair)).toBe(200)
+    await renew(other.pair).expect(200)
+    expect(await stateOf(one.id)).toMatchObject({ state: 'idle', lastAccessAt: null })
+    expect(await stateOf(other.id)).toMatchObject({ state: 'connected' })
+    expect((await renew(one.pair).expect(400)).body).toEqual(refusedGrant)
+  })
+
+  it('use their pairs each for itself, and forget only their own', async () => {
+    const [one, other] = await both()
+
+    await renew(other.pair).expect(200)
+    // The new pair of the other is not used by this, so its old one still counts.
+    expect(await works(one.pair)).toBe(200)
+    const next = (await renew(one.pair).expect(200)).body as Pair
+    expect(await works(other.pair)).toBe(200)
+
+    // A renewal forgets what is older than any copy matters, and not what the other firm has.
+    const later = (await renew(other.pair).expect(200)).body as Pair
+
+    expect(await works(later)).toBe(200)
+    await aged(other.id, 2 * renewalDays + 1, 1)
+
+    const third = (await renew(next).expect(200)).body as Pair
+
+    await aged(one.id, 2 * renewalDays + 1, 1)
+    await aged(one.id, 2 * renewalDays - 1, 2)
+    await renew(third).expect(200)
+    expect(
+      (
+        await admin.query(
+          'select generation from tax_firm_tokens where tax_firm_id = $1 order by generation',
+          [one.id],
+        )
+      ).rows,
+    ).toEqual([2, 3, 4].map((generation) => ({ generation })))
+    await renew(other.pair).expect(400)
+    expect(await stateOf(other.id)).toMatchObject({ state: 'ended', endedBecause: 'copied' })
+    expect(await stateOf(one.id)).toMatchObject({ state: 'connected' })
+  })
+
+  it('can come back with the pair they have for as long as the answers are lost', async () => {
+    const { id, pair } = await connected()
+
+    for (let lost = 0; lost < 4; lost += 1) {
+      await renew(pair).expect(200)
+      await aged(id, 80)
+    }
+
+    expect(await works((await renew(pair).expect(200)).body as Pair)).toBe(200)
+  })
+})
+
 describe('what a firm asks', () => {
   it('stands in the log of both sides, with who asked by the number of the hub', async () => {
     const { pair } = await connected()
@@ -532,6 +663,10 @@ describe('what a firm asks', () => {
       await log(pair.access_token).expect(200)
     }
 
+    // All at one moment, so that only their names tell them apart.
+    const { rows } = await admin.query<{ id: string }>(
+      "update access_log set occurred_at = now() - interval '1 minute' returning id",
+    )
     const seen: string[] = []
     let cursor = ''
 
@@ -550,7 +685,12 @@ describe('what a firm asks', () => {
     }
 
     expect(seen).toHaveLength(5)
-    expect(new Set(seen).size).toBe(5)
+    expect(seen).toEqual(
+      rows
+        .map(({ id }) => id)
+        .toSorted()
+        .toReversed(),
+    )
     expect((await log(pair.access_token, {}, '?limit=0').expect(400)).body).toMatchObject({
       code: 'parameter_invalid',
       parameter: 'limit',

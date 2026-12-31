@@ -61,6 +61,11 @@ export interface TaxFirmMoments {
   readonly endedAt: Date | null
 }
 
+/** Whether a connection last renewed then is over for want of it. */
+export function renewalOverdue(renewedAt: Date, now: Date): boolean {
+  return now.getTime() - renewedAt.getTime() >= renewalDays * 86_400_000
+}
+
 export function taxFirmState(firm: TaxFirmMoments, now: Date): TaxFirmState {
   if (firm.endedAt !== null) {
     return 'ended'
@@ -70,9 +75,7 @@ export function taxFirmState(firm: TaxFirmMoments, now: Date): TaxFirmState {
     return firm.invitedUntil > now ? 'invited' : 'lapsed'
   }
 
-  const renewed = firm.renewedAt ?? firm.connectedAt
-
-  return now.getTime() - renewed.getTime() > renewalDays * 86_400_000 ? 'idle' : 'connected'
+  return renewalOverdue(firm.renewedAt ?? firm.connectedAt, now) ? 'idle' : 'connected'
 }
 
 /** What is wrong with the name and the scopes of an invitation, or null. */

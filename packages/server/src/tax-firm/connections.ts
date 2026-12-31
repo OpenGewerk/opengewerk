@@ -3,6 +3,7 @@ import { randomBytes } from 'node:crypto'
 import {
   invitationHours,
   renewalDays,
+  renewalOverdue,
   type TaxFirmScope,
   taxFirmState,
   type TenantId,
@@ -13,7 +14,7 @@ import {
   mintToken,
   type TenantTransaction,
 } from '@opengewerk/platform-server'
-import { and, desc, eq, gt, isNotNull, isNull, lt, max, sql } from 'drizzle-orm'
+import { and, desc, eq, gt, isNotNull, isNull, lt, max, ne, sql } from 'drizzle-orm'
 
 import { accessLog, taxFirms, taxFirmTokens } from '../database/schema/index.js'
 
@@ -200,20 +201,22 @@ async function heldFirm(tx: TenantTransaction, id: string): Promise<Firm | null>
 }
 
 /** Writes the newest pair and hands it out. One that was never used gives way to it (`outdated`). */
-async function nextPair(tx: TenantTransaction, firm: Firm, now: Date) {
+async function nextPair(tx: TenantTransaction, firm: Firm, now: Date, shownId: string | null) {
   const [access, refresh] = [mintToken(), mintToken()]
   const [newest] = await tx
     .select({ generation: max(taxFirmTokens.generation) })
     .from(taxFirmTokens)
     .where(eq(taxFirmTokens.taxFirmId, firm.id))
 
-  // Kept as long as a copy of one could still be shown.
+  // Kept as long as a copy of one could still be shown, and the one shown now in any case: should
+  // this answer be lost as well, it is the one the hub comes back with.
   await tx
     .delete(taxFirmTokens)
     .where(
       and(
         eq(taxFirmTokens.taxFirmId, firm.id),
         lt(taxFirmTokens.createdAt, new Date(now.getTime() - 2 * renewalDays * 86_400_000)),
+        shownId === null ? undefined : ne(taxFirmTokens.id, shownId as never),
       ),
     )
   await tx.insert(taxFirmTokens).values({
@@ -289,7 +292,7 @@ async function redeem(
     .set({ connectedAt: now, updatedAt: now })
     .where(eq(taxFirms.id, firm.id))
 
-  return nextPair(tx, firm, now)
+  return nextPair(tx, firm, now, null)
 }
 
 async function renew(
@@ -319,7 +322,7 @@ async function renew(
     .from(taxFirmTokens)
     .where(eq(taxFirmTokens.taxFirmId, firm.id))
 
-  if (now.getTime() - (newest?.at ?? pair.createdAt).getTime() > renewalDays * 86_400_000) {
+  if (renewalOverdue(newest?.at ?? pair.createdAt, now)) {
     return refused('invalid_grant')
   }
 
@@ -329,7 +332,7 @@ async function renew(
     .set({ usedAt: now })
     .where(and(eq(taxFirmTokens.id, pair.id), isNull(taxFirmTokens.usedAt)))
 
-  return nextPair(tx, firm, now)
+  return nextPair(tx, firm, now, pair.id)
 }
 
 /** Trades a code or a refresh token for a new pair. */

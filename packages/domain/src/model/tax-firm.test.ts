@@ -39,10 +39,10 @@ describe('where a connection stands', () => {
     expect(taxFirmState(firm, now)).toBe('invited')
     expect(taxFirmState({ ...firm, invitedUntil: now }, now)).toBe('lapsed')
     expect(
-      taxFirmState({ ...firm, connectedAt, renewedAt: new Date('2026-09-21T10:00:00Z') }, now),
+      taxFirmState({ ...firm, connectedAt, renewedAt: new Date('2026-09-21T10:00:01Z') }, now),
     ).toBe('connected')
     expect(
-      taxFirmState({ ...firm, connectedAt, renewedAt: new Date('2026-09-21T09:59:59Z') }, now),
+      taxFirmState({ ...firm, connectedAt, renewedAt: new Date('2026-09-21T10:00:00Z') }, now),
     ).toBe('idle')
     // Never renewed, it counts from the day it was connected.
     expect(taxFirmState({ ...firm, connectedAt: new Date('2026-12-01T10:00:00Z') }, now)).toBe(
