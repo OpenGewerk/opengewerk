@@ -11,7 +11,12 @@ import type { Actor, Database, TenantTransaction } from '../database/database.js
 import { mailSettings } from '../database/schema/mail-settings.js'
 import type { SecretKey } from '../secrets/key.js'
 import type { SecretStore, StoredSecret } from '../secrets/store.js'
-import { isHostName, isMailAddress, type MailConfiguration } from './configuration.js'
+import {
+  isHostName,
+  isMailAddress,
+  type MailConfiguration,
+  noMailAddress,
+} from './configuration.js'
 
 /**
  * The mail server of a tenant as a settings screen sees it, and never with
@@ -292,8 +297,7 @@ export function validMailConnection(
 
   if (!isMailAddress(fromAddress)) {
     throw new BadRequestException(
-      `"${fromAddress}" ist keine E-Mail-Adresse. Als Absender steht hier nur die Adresse. ` +
-        senderName,
+      `${noMailAddress(fromAddress)} Als Absender steht hier nur die Adresse. ` + senderName,
     )
   }
 

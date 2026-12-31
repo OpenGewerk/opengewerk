@@ -145,7 +145,7 @@ describe('a list of customers', () => {
         ['Kunde', 'E-Mail'],
         ['Berg', email],
       ])[0]?.reason,
-    ).toContain('keine E-Mail-Adresse')
+    ).toContain('ein unsichtbares Zeichen')
   })
 
   it.each([

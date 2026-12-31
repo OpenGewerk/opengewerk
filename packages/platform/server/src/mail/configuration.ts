@@ -44,6 +44,13 @@ export function isMailAddress(text: string): boolean {
   return text.length <= longestAddress && address.test(text)
 }
 
+/** Says that a text is no address; the character nobody sees in it is named. */
+export function noMailAddress(text: string): string {
+  return /\p{Cc}/u.test(text)
+    ? `"${text.replace(/\p{Cc}/gu, '')}" enthält ein unsichtbares Zeichen und muss neu eingetippt werden.`
+    : `"${text}" ist keine E-Mail-Adresse.`
+}
+
 /**
  * A host name or an address a connection can be opened to, and nothing that
  * would turn into something else on the way: no scheme, no path, no port, no

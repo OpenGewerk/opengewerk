@@ -99,7 +99,7 @@ describe('a mail server', () => {
     'pat@ex\u0001ample.org',
     'pat@example.o\u0001rg',
   ])('takes no address with a control character: %j', (fromAddress) => {
-    expect(refusal({ fromAddress })).toContain('keine E-Mail-Adresse')
+    expect(refusal({ fromAddress })).toContain('ein unsichtbares Zeichen')
   })
 
   /**

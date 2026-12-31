@@ -202,8 +202,8 @@ describe('a message', () => {
   })
 
   it('stays a refusal of a recipient that went out as the address of the sender (opengewerk#1102)', async () => {
-    // nodemailer drops the control character and sends both as "a(b)"@...
-    const recipient = `${String.fromCharCode(1)}a(b)@nord.example.de`
+    // One stored with the quotes, one without: nodemailer sends both as "a(b)"@...
+    const recipient = '"a(b)"@nord.example.de'
     server = await fakeSmtpServer({ refuse: ['"a(b)"@nord.example.de'] })
     const transport = smtpTransport(settings(server.port), short)
 
@@ -279,6 +279,33 @@ describe('a message', () => {
     expect(without?.to).toEqual(withName?.to)
     expect(without?.to).toEqual(['"a(b)"@example.de'])
   })
+
+  it.each([
+    ['recipient', { to: { name: null, address: 'ber\u0001g@example.de' } }, 'Empfängers', true],
+    ['recipient', { to: { name: null, address: 'ber<g@example.de' } }, 'Empfängers', true],
+    ['recipient', { to: { name: null, address: 'ber>g@example.de' } }, 'Empfängers', true],
+    ['address for answers', { replyTo: 'bue\u0001ro@nord.example.de' }, 'Antworten', true],
+    // Tried again once the settings are right.
+    [
+      'sender',
+      { from: { name: 'Nord', address: 'rech\u0001nung@nord.example.de' } },
+      'Absender',
+      false,
+    ],
+  ])(
+    'stays here when nodemailer would change the %s: %j (opengewerk#1509)',
+    async (_which, over, named, permanent) => {
+      server = await fakeSmtpServer()
+      const transport = smtpTransport(settings(server.port), short)
+      const failure = await failureOf(transport.send({ ...letter, ...over }))
+
+      transport.close()
+
+      expect(server.received).toEqual([])
+      expect(failure.message).toContain(named)
+      expect(failure).toMatchObject({ permanent, refusedSender: !permanent })
+    },
+  )
 
   it('is refused for now when the server turns a recipient down for now (opengewerk#1103)', async () => {
     server = await fakeSmtpServer({ defer: ['berg@example.de'] })

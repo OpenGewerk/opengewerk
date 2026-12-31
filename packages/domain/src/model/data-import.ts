@@ -265,7 +265,11 @@ function emailOf(record: TableRecord, key: string): string | null {
     text !== null &&
     !/^[^\s\p{Cc}@<>",;]+@[^\s\p{Cc}@<>"',;.]+(?:\.[^\s\p{Cc}@<>"',;.]+)+$/u.test(text)
   ) {
-    throw new RowProblem(`„${text}“ ist keine E-Mail-Adresse.`)
+    throw new RowProblem(
+      /\p{Cc}/u.test(text)
+        ? `„${text.replace(/\p{Cc}/gu, '')}“ enthält ein unsichtbares Zeichen und muss neu eingetippt werden.`
+        : `„${text}“ ist keine E-Mail-Adresse.`,
+    )
   }
 
   return text
