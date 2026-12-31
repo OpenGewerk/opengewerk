@@ -260,7 +260,7 @@ function needed(record: TableRecord, key: string, label: string): string {
 function emailOf(record: TableRecord, key: string): string | null {
   const text = textOf(record, key, 'E-Mail')
 
-  if (text !== null && !/^[^\s@<>"',;]+@[^\s@<>"',;.]+(?:\.[^\s@<>"',;.]+)+$/.test(text)) {
+  if (text !== null && !/^[^\s@<>",;]+@[^\s@<>"',;.]+(?:\.[^\s@<>"',;.]+)+$/.test(text)) {
     throw new RowProblem(`„${text}“ ist keine E-Mail-Adresse.`)
   }
 

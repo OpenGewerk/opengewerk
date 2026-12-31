@@ -443,6 +443,31 @@ describe('a list of customers', () => {
     ).toMatch(/^Die Nummer gibt es schon: Berg .{190,220}$/)
   })
 
+  it.each<[string, string]>([
+    ["o'connor@berg.example", 'new'],
+    ["anna@o'berg.example", 'refused'],
+    ['anna@berg.example, bernd@berg.example', 'refused'],
+  ])('reads %s as an address of a customer and of a person: %s', (email, state) => {
+    const customers = [{ id: 'c-1', name: 'Berg' }]
+
+    expect(
+      plan('customers', [
+        ['Kunde', 'E-Mail'],
+        ['Thal', email],
+      ])[0]?.state,
+    ).toBe(state)
+    expect(
+      plan(
+        'contacts',
+        [
+          ['Kunde', 'Nachname', 'E-Mail'],
+          ['Berg', 'Thal', email],
+        ],
+        { customers },
+      )[0]?.state,
+    ).toBe(state)
+  })
+
   it('keeps two numbers of an address apart', () => {
     const at = (street: string, houseNumber: string) => ({
       name: 'Berg',
