@@ -64,7 +64,7 @@ export interface RecordedOnBank {
   readonly partner: string | null
   /** Their name, or null where it is not to be used. */
   readonly partnerName: string | null
-  /** The invoices it pays. */
+  /** The invoices it pays, and the reminder whose fee it pays. */
   readonly numbers: readonly string[]
   /** The numbers of the reminders that ask for them. They tell which payment it is, and are no invoice of it. */
   readonly remindedBy?: readonly string[]
@@ -669,39 +669,63 @@ function namedAs(items: readonly Open[], meant: ReadonlySet<string>): string {
   ].join(' und ')
 }
 
+/** Every choice of some open items that is an amount to the cent, or one of them less its discount. */
+const partsOf = (items: readonly Open[], amount: number): readonly (readonly Open[])[] => [
+  ...waysTo(
+    amount,
+    items.slice(0, mostPutTogether).map((item) => ({ amountCents: item.openCents, item })),
+  ).map((way) => way.map(({ item }) => item)),
+  ...items
+    .filter((item) => item.discountCents > 0 && item.openCents - item.discountCents === amount)
+    .map((item) => [item]),
+]
+
 /**
  * An amount on the open items of one partner the text names. The number of a
  * reminder stands for its fee and its interest and for the invoices it asks
  * for (#1466). Who pays it may leave out the fee, or name it beside the one
- * invoice they pay: what is right to the cent goes first, and where nothing
- * is, all of it, beginning with the invoices it names themselves.
+ * invoice they pay: what is right to the cent goes first, also some of what
+ * the reminder asks for where no invoice is named itself. Where nothing is
+ * right, all of it, beginning with the invoices the text names.
  */
 function spreadOverNamed(
   items: readonly Open[],
   meant: ReadonlySet<string>,
   amount: number,
 ): { readonly spread: Spread; readonly how: string } {
-  const all = spreadOver(items, amount)
   const isNamed = (item: Open) => !item.reminder && meant.has(item.number)
-  const withoutFee = items.some((item) => item.reminder)
-    ? 'der Betrag stimmt ohne Gebühr und Zinsen'
-    : null
-  const others = [
-    { items: items.filter((item) => !item.reminder), how: withoutFee },
-    { items: items.filter(isNamed), how: withoutFee },
+  const withoutFee = 'der Betrag stimmt ohne Gebühr und Zinsen'
+  const right = [
+    { items, how: null },
     { items: items.filter((item) => meant.has(item.number)), how: null },
-  ]
+    { items: items.filter(isNamed), how: withoutFee },
+    { items: items.filter((item) => !item.reminder), how: withoutFee },
+  ].flatMap(({ items: some, how }) => {
+    const spread = spreadOver(some, amount)
 
-  for (const other of all.exact ? [] : others) {
-    const spread = spreadOver(other.items, amount)
+    return spread.exact
+      ? [{ spread, how: how ?? spread.how, of: spread.items.map((item) => item.key).join(' ') }]
+      : []
+  })
+  const [first] = right
 
-    if (spread.exact) {
-      return { spread, how: other.how ?? spread.how }
-    }
+  if (first !== undefined) {
+    // A fee as large as one of the invoices: the money may be for either.
+    return right.every(({ of }) => of === first.of)
+      ? first
+      : { spread: { ...first.spread, exact: false }, how: 'der Betrag passt mehrfach' }
   }
 
-  if (all.exact) {
-    return { spread: all, how: all.how }
+  const ways = items.some(isNamed) ? [] : partsOf(items, amount)
+  const [fewest] = ways.toSorted((left, right) => left.length - right.length)
+
+  if (fewest !== undefined) {
+    const spread = spreadOver(fewest, amount)
+
+    // Of more than are put together in every way nobody knows whether it is the only one.
+    return ways.length === 1 && items.length <= mostPutTogether
+      ? { spread, how: spread.how }
+      : { spread: { ...spread, exact: false }, how: 'der Betrag passt mehrfach' }
   }
 
   // An invoice named itself goes before those only its reminder asks for, and the fee last.
@@ -886,13 +910,26 @@ const mostWays = 100
 /** And so many are shown. */
 const mostWaysShown = 5
 
+/** What some of the amounts are together, in every way there is. */
+function sumsOf(amounts: readonly number[]): ReadonlySet<number> {
+  const sums = new Set<number>()
+
+  for (const amount of amounts.slice(0, mostPutTogether)) {
+    for (const sum of [0, ...sums]) {
+      sums.add(sum + amount)
+    }
+  }
+
+  return sums
+}
+
 /** The ways to take some of the bookings that are together an amount to the cent. */
-function waysTo(
+function waysTo<Each extends { readonly amountCents: number }>(
   amountCents: number,
-  bookings: readonly RecordedOnBank[],
-): readonly (readonly RecordedOnBank[])[] {
-  const ways: (readonly RecordedOnBank[])[] = []
-  const take = (from: number, sum: number, taken: readonly RecordedOnBank[]) => {
+  bookings: readonly Each[],
+): readonly (readonly Each[])[] {
+  const ways: (readonly Each[])[] = []
+  const take = (from: number, sum: number, taken: readonly Each[]) => {
     if (taken.length > 0 && sum === amountCents) {
       ways.push(taken)
 
@@ -1031,6 +1068,8 @@ function recordedFor(
   called: ReadonlySet<string>,
   /** The invoices of the business the bank names itself, open or paid by what is booked here. */
   told: ReadonlySet<string>,
+  /** The numbers of reminders, which stand among those of a payment where it paid their fee. */
+  reminders: ReadonlySet<string>,
   open: readonly OpenReceivable[],
   ofSeveral: boolean,
 ) {
@@ -1075,13 +1114,15 @@ function recordedFor(
     numbers,
   )
   /** Whether the bank names an invoice it pays, and not only a reminder that asks for it. */
-  const isNamed = (each: RecordedOnBank) => each.numbers.some((number) => meant.has(number))
+  const isNamed = (each: RecordedOnBank) =>
+    each.numbers.some((number) => meant.has(number) && !reminders.has(number))
   const isMeant = (each: RecordedOnBank) => knownBy(each).some((number) => meant.has(number))
   /**
    * Whether it names an invoice this is not for. A reminder beside that one
-   * says nothing then about the others it asks for.
+   * says nothing then about the others it asks for, and still tells of its fee.
    */
   const namesOther = (each: RecordedOnBank) =>
+    !each.numbers.every((number) => reminders.has(number)) &&
     [...told].some((number) => !each.numbers.includes(number))
   /**
    * Whether one with the very number of what it paid is open: beside that one,
@@ -1093,22 +1134,28 @@ function recordedFor(
       open.some((other) => knownBy(each).some((number) => letters(number) === letters(other))),
     )
   /**
-   * Whether an invoice the same reminder asks for is open with this very
-   * amount, or with that of one of the parts, where the bank names only the
-   * reminder: of two alike, the money may be for the one not paid yet (#1466).
+   * Whether what is open of the same reminder is this amount as well, where the
+   * bank names only the reminder: of two alike, the money may be for the one
+   * not paid yet (#1466). Some of the open invoices together may as well stand
+   * for some of the parts.
    */
-  const isAskedForToo = (each: Booked) =>
-    each.parts.some((part) => {
-      const its = (part.remindedBy ?? []).filter((number) => meant.has(number))
-      const isOfIts = (numbers: readonly string[] = []) =>
-        numbers.some((number) => its.includes(number))
+  const isAskedForToo = (each: Booked) => {
+    const parts = each.parts.filter((part) => !isNamed(part))
+    const its = parts
+      .flatMap(({ remindedBy = [] }) => remindedBy)
+      .filter((number) => meant.has(number))
+    const isOfIts = (numbers: readonly string[] = []) =>
+      numbers.some((number) => its.includes(number))
+    const left = open.filter((item) => isOfIts(item.remindedBy)).map((item) => item.openCents)
+    const sums = sumsOf(left)
 
-      return (
-        !isNamed(part) &&
-        (invoices.some(({ spread, numbers: theirs }) => spread.exact && isOfIts(theirs)) ||
-          open.some((item) => item.openCents === part.amountCents && isOfIts(item.remindedBy)))
-      )
-    })
+    return (
+      invoices.some(({ spread, numbers: theirs }) => spread.exact && isOfIts(theirs)) ||
+      // Of more than are put together in every way nobody knows.
+      (left.length > 0 && Math.max(left.length, parts.length) > mostPutTogether) ||
+      [...sumsOf(parts.map((part) => part.amountCents))].some((sum) => sums.has(sum))
+    )
+  }
   /**
    * Not sure beside others the bank names by their numbers, of whatever day,
    * nor by its name beside others of the same partner, unless the day tells.
@@ -1302,12 +1349,16 @@ export function bankProposals(
     heard.flatMap(({ number, partner }) => (said.has(number) ? [partner] : [])),
   )
   const isPaidFor = (each: RecordedOnBank) => knownBy(each).some((number) => paidFor.has(number))
+  const reminders = new Set([
+    ...known.receivables.flatMap((item) => (item.reminder === true ? [item.number] : [])),
+    ...[...known.receivables, ...paid].flatMap(({ remindedBy = [] }) => remindedBy),
+  ])
   const told = meantOfEither(
     [
-      ...known.receivables.flatMap((item) => (item.reminder === true ? [] : [item.number])),
+      ...known.receivables.map((item) => item.number),
       ...paid.flatMap((each) => (each.kind === 'incoming_payment' ? [] : each.numbers)),
     ]
-      .filter((number) => run.includes(letters(number)))
+      .filter((number) => run.includes(letters(number)) && !reminders.has(number))
       .map((number) => ({ number, own: true })),
   )
   const near = [
@@ -1315,7 +1366,7 @@ export function bankProposals(
     ...recordedTogether(
       transaction,
       known.recorded,
-      (each) => each.numbers.some((number) => paidFor.has(number)),
+      (each) => each.numbers.some((number) => paidFor.has(number) && !reminders.has(number)),
       isPaidFor,
       (each) =>
         isPaidFor(each) ||
@@ -1531,6 +1582,7 @@ export function bankProposals(
     whose,
     called,
     told,
+    reminders,
     inflow ? known.receivables : [],
     ofSeveral,
   )

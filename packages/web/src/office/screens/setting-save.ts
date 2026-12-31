@@ -51,7 +51,8 @@ export function useSettingSave(
   return {
     save,
     saved: saved !== null,
-    trouble,
+    // Of the attempt before, which the new one may not have.
+    trouble: save.isPending ? null : trouble,
     /** Something else is typed or pressed: what was said is not of that. */
     unsay: () => {
       say(null)

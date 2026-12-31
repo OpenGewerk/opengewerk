@@ -1,4 +1,12 @@
-import { decodePDFRawStream, PDFArray, PDFDocument, PDFRawStream, rgb } from '@cantoo/pdf-lib'
+import {
+  decodePDFRawStream,
+  PDFArray,
+  PDFDocument,
+  PDFName,
+  type PDFObject,
+  PDFRawStream,
+  rgb,
+} from '@cantoo/pdf-lib'
 import {
   type DocumentContent,
   type IssuerContent,
@@ -326,10 +334,33 @@ const after = (one: Matrix, other: Matrix): Matrix => [
   one[4] * other[1] + one[5] * other[3] + other[5],
 ]
 
+/** The rectangle around something, in points of the picture. */
+interface Box {
+  readonly left: number
+  readonly top: number
+  readonly right: number
+  readonly bottom: number
+}
+
+/** What a PDF keeps with `q`: how it places and fills, and what of it is seen. */
+interface State {
+  readonly matrix: Matrix
+  readonly dark: boolean
+  readonly seen: Box
+}
+
+/** What two rectangles have in common: nothing where the one ends before the other begins. */
+const within = (one: Box, other: Box): Box => ({
+  left: Math.max(one.left, other.left),
+  top: Math.max(one.top, other.top),
+  right: Math.min(one.right, other.right),
+  bottom: Math.min(one.bottom, other.bottom),
+})
+
 /**
  * The filled rectangles of a page as a picture, twenty points a millimetre: what
  * a QR code is made of, and what may lie over it. Reads the operators that fill
- * a shape, and nothing else of a PDF.
+ * a shape or clip to one, and nothing else of a PDF.
  */
 function pictureOf(document: PDFDocument, index: number): Picture {
   const page = document.getPage(index)
@@ -340,9 +371,14 @@ function pictureOf(document: PDFDocument, index: number): Picture {
     .join('\n')
     .split(/\s+/)
   const scale = (20 * 25.4) / 72
-  const kept: { matrix: Matrix; dark: boolean }[] = []
+  const kept: State[] = []
   const squares: { x: number; y: number; wide: number; high: number; dark: boolean }[] = []
-  let state: { matrix: Matrix; dark: boolean } = { matrix: [1, 0, 0, 1, 0, 0], dark: true }
+  let state: State = {
+    matrix: [1, 0, 0, 1, 0, 0],
+    dark: true,
+    seen: { left: 0, top: 0, right: Infinity, bottom: Infinity },
+  }
+  let isClip = false
   let operands: number[] = []
   let shapes: [number, number][][] = []
 
@@ -375,20 +411,47 @@ function pictureOf(document: PDFDocument, index: number): Picture {
         [a, b],
         [a + c, b + d],
       ])
+    } else if (word === 'W' || word === 'W*') {
+      isClip = true
     } else if (['f', 'f*', 'n', 'S', 's', 'B'].includes(word)) {
-      for (const shape of word.startsWith('f') ? shapes : []) {
+      const boxes = shapes.map((shape): Box => {
         const placed = shape.map(([x, y]) => after([1, 0, 0, 1, x, y], state.matrix))
         const across = placed.map((each) => each[4] * scale)
         const down = placed.map((each) => (page.getHeight() - each[5]) * scale)
-        const [x, y] = [Math.min(...across), Math.min(...down)]
 
-        squares.push({
-          x,
-          y,
-          wide: Math.max(...across) - x,
-          high: Math.max(...down) - y,
-          dark: state.dark,
-        })
+        return {
+          left: Math.min(...across),
+          top: Math.min(...down),
+          right: Math.max(...across),
+          bottom: Math.max(...down),
+        }
+      })
+
+      for (const box of word.startsWith('f') ? boxes : []) {
+        const { left, top, right, bottom } = within(box, state.seen)
+
+        if (right > left && bottom > top) {
+          squares.push({
+            x: left,
+            y: top,
+            wide: right - left,
+            high: bottom - top,
+            dark: state.dark,
+          })
+        }
+      }
+
+      // Clips to the rectangle around all of the shapes: Chromium clips to rectangles.
+      if (isClip) {
+        const around: Box = {
+          left: Math.min(...boxes.map((box) => box.left)),
+          top: Math.min(...boxes.map((box) => box.top)),
+          right: Math.max(...boxes.map((box) => box.right)),
+          bottom: Math.max(...boxes.map((box) => box.bottom)),
+        }
+
+        state = { ...state, seen: within(state.seen, around) }
+        isClip = false
       }
 
       shapes = []
@@ -434,6 +497,27 @@ describe.runIf(process.env['RENDERER_URL'])('the QR code in the finished PDF', (
         record.issuer.bic ?? undefined,
       ),
     ])
+  })
+
+  it('is not read where the page is clipped to nothing', async () => {
+    const pdf = await PDFDocument.load(
+      await render(printJob(invoice(), { logo: null, durabilityLabel: null })),
+    )
+    const { node } = pdf.getPage(0)
+    const contents = node.Contents()
+    const clip = pdf.context.register(pdf.context.flateStream('0 0 0 0 re W n '))
+
+    expect(contents).toBeDefined()
+    node.set(
+      PDFName.of('Contents'),
+      pdf.context.obj([
+        clip,
+        ...(contents instanceof PDFArray
+          ? contents.asArray()
+          : [node.get(PDFName.of('Contents')) as PDFObject]),
+      ]),
+    )
+    expect(readCode(pictureOf(pdf, 0))).toBeNull()
   })
 
   it('is not read where something lies over it', async () => {

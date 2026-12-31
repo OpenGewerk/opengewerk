@@ -154,6 +154,25 @@ describe('the QR code for the transfer (#1468)', () => {
     })
   })
 
+  it('says why the server refused it only until the next attempt', async () => {
+    signedInAs('owner')
+    serverSays('POST', '/settings/parameters', { message: 'Das geht heute nicht.' }, 400)
+    render(inQueries(<PaymentTermScreen />))
+
+    await userEvent.setup().click(await screen.findByRole('button', { name: 'Ausschalten' }))
+    expect(await screen.findByText('Das geht heute nicht.')).toBeTruthy()
+
+    // The next one is on its way, and nobody knows yet how it ends.
+    const answered = globalThis.fetch
+
+    vi.stubGlobal('fetch', (input: RequestInfo, init?: RequestInit) =>
+      init?.method === 'POST' ? new Promise<Response>(() => undefined) : answered(input, init),
+    )
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Ausschalten' }))
+    expect(await screen.findByRole('button', { name: 'Einen Moment' })).toBeTruthy()
+    expect(screen.queryByText('Das geht heute nicht.')).toBeNull()
+  })
+
   it('is switched on again, and only by the owner', async () => {
     signedInAs('owner')
     serverSays('GET', '/settings/parameters', [codeSince('2026-09-01', 0)])
