@@ -368,7 +368,7 @@ describe('the settings of the mailbox', () => {
     uidNext = 20
     await save({ ...settings, port: 143, security: 'starttls' }).expect(204)
     mails.push({ uid: 15, source: mailWith([xml()]) })
-    expect(await pass()).toEqual({ state: 'read', invoices: 1, files: 0 })
+    expect(await pass()).toEqual({ state: 'read', invoices: 1, files: 0, refused: 0 })
     uidNext = 5
     await save().expect(204)
     mails = [{ uid: 5, source: mailWith([paper('neu.pdf')]) }]
@@ -422,12 +422,12 @@ describe('a pass over the mailbox', () => {
     mails = [{ uid: 9, source: mailWith([paper('alt.pdf')]) }]
     await save().expect(204)
     mails.push({ uid: 10, source: mailWith([xml()]) })
-    expect(await pass()).toEqual({ state: 'read', invoices: 1, files: 0 })
+    expect(await pass()).toEqual({ state: 'read', invoices: 1, files: 0, refused: 0 })
     expect(await received()).toHaveLength(1)
     expect((await waiting()).files).toEqual([])
     expect(read).toEqual([10])
     // Once and not again.
-    expect(await pass()).toEqual({ state: 'read', invoices: 0, files: 0 })
+    expect(await pass()).toEqual({ state: 'read', invoices: 0, files: 0, refused: 0 })
     expect(await received()).toHaveLength(1)
     expect((await view()).lookedAt).not.toBeNull()
   })
@@ -509,7 +509,7 @@ describe('a pass over the mailbox', () => {
         ]),
       },
     ]
-    expect(await pass()).toMatchObject({ files: 2 })
+    expect(await pass()).toMatchObject({ files: 1, refused: 1 })
     expect((await waiting()).files.map((file) => file.fileName).sort()).toEqual([
       'Rechnung 4711.pdf',
       'Weitere Anhänge',
@@ -525,7 +525,7 @@ describe('a pass over the mailbox', () => {
         source: mailWith([{ name: 'logo.png', type: 'image/png', bytes: pdf.slice(40) }]),
       },
     ]
-    expect(await pass()).toEqual({ state: 'read', invoices: 0, files: 1 })
+    expect(await pass()).toEqual({ state: 'read', invoices: 0, files: 1, refused: 0 })
     expect((await waiting()).files).toMatchObject([
       {
         fileName: 'Rechnung 4711.pdf',
@@ -581,7 +581,7 @@ describe('a pass over the mailbox', () => {
     expect(await pass()).toMatchObject({ state: 'failed' })
     expect((await waiting()).mailbox?.problem).toContain('Virenscanner')
     scan = () => ({ state: 'clean' })
-    expect(await pass()).toEqual({ state: 'read', invoices: 0, files: 1 })
+    expect(await pass()).toEqual({ state: 'read', invoices: 0, files: 1, refused: 0 })
     expect((await waiting()).mailbox).toEqual({ problem: null, stopped: false })
   })
 
@@ -625,7 +625,7 @@ describe('a pass over the mailbox', () => {
       { uid: 10, source: crafted() },
       { uid: 11, source: mailWith([xml()]) },
     ]
-    expect(await pass()).toEqual({ state: 'read', invoices: 1, files: 1 })
+    expect(await pass()).toEqual({ state: 'read', invoices: 1, files: 0, refused: 1 })
     expect((await waiting()).files).toMatchObject([{ problem: expect.stringContaining(problem) }])
   })
 
@@ -647,7 +647,12 @@ describe('a pass over the mailbox', () => {
     }
 
     expect(await received()).toEqual([])
-    expect(await mailboxes.pass(north, false)).toEqual({ state: 'read', invoices: 1, files: 1 })
+    expect(await mailboxes.pass(north, false)).toEqual({
+      state: 'read',
+      invoices: 1,
+      files: 0,
+      refused: 1,
+    })
     expect((await waiting()).files).toMatchObject([
       { fileName: 'E-Mail', problem: expect.stringContaining('nach mehreren Versuchen') },
     ])
@@ -676,7 +681,12 @@ describe('a pass over the mailbox', () => {
     put.mockRestore()
     said.mockRestore()
     expect((await waiting()).files).toEqual([])
-    expect(await mailboxes.pass(north, false)).toEqual({ state: 'read', invoices: 0, files: 1 })
+    expect(await mailboxes.pass(north, false)).toEqual({
+      state: 'read',
+      invoices: 0,
+      files: 1,
+      refused: 0,
+    })
     expect((await waiting()).files).toMatchObject([{ problem: null }])
   })
 
@@ -699,7 +709,12 @@ describe('a pass over the mailbox', () => {
     }
 
     expect((await waiting()).files).toEqual([])
-    expect(await mailboxes.pass(north, false)).toEqual({ state: 'read', invoices: 1, files: 0 })
+    expect(await mailboxes.pass(north, false)).toEqual({
+      state: 'read',
+      invoices: 1,
+      files: 0,
+      refused: 0,
+    })
   })
 
   it('goes on behind an invoice whose papers keep the scanner for minutes, after three tries', async () => {
@@ -788,7 +803,11 @@ describe('a pass over the mailbox', () => {
     }
 
     // The hint takes no time, and the mail behind it has the pass to itself.
-    expect(await mailboxes.pass(north, false)).toMatchObject({ state: 'read', files: 1 })
+    expect(await mailboxes.pass(north, false)).toMatchObject({
+      state: 'read',
+      files: 0,
+      refused: 1,
+    })
     now.mockRestore()
     await pass()
     expect(await received()).toHaveLength(1)
@@ -817,7 +836,7 @@ describe('a pass over the mailbox', () => {
 
     now.mockRestore()
     scan = () => ({ state: 'clean' })
-    expect(await pass()).toEqual({ state: 'read', invoices: 0, files: 1 })
+    expect(await pass()).toEqual({ state: 'read', invoices: 0, files: 1, refused: 0 })
     expect((await waiting()).files).toMatchObject([{ problem: null }])
   })
 
@@ -839,7 +858,7 @@ describe('a pass over the mailbox', () => {
     }
 
     withheld = null
-    expect(await pass()).toEqual({ state: 'read', invoices: several ? 1 : 0, files: 1 })
+    expect(await pass()).toEqual({ state: 'read', invoices: several ? 1 : 0, files: 1, refused: 0 })
     expect((await waiting()).files).toMatchObject([{ problem: null }])
   })
 
@@ -857,7 +876,12 @@ describe('a pass over the mailbox', () => {
       expect(await mailboxes.pass(north, false)).toMatchObject({ state: 'failed' })
     }
 
-    expect(await mailboxes.pass(north, false)).toEqual({ state: 'read', invoices: 1, files: 1 })
+    expect(await mailboxes.pass(north, false)).toEqual({
+      state: 'read',
+      invoices: 1,
+      files: 0,
+      refused: 1,
+    })
     expect((await waiting()).files).toMatchObject([{ fileName: 'E-Mail' }])
   })
 
@@ -918,7 +942,7 @@ describe('a pass over the mailbox', () => {
       { uid: 10, source: mailWith([endless]) },
       { uid: 11, source: mailWith([xml()]) },
     ]
-    expect(await pass()).toEqual({ state: 'read', invoices: 1, files: 1 })
+    expect(await pass()).toEqual({ state: 'read', invoices: 1, files: 1, refused: 0 })
     expect((await waiting()).files).toMatchObject([{ fileName: 'Endlos.pdf', problem: null }])
   }, 30_000)
 
@@ -962,7 +986,7 @@ describe('a pass over the mailbox', () => {
         ]),
       },
     ]
-    expect(await pass()).toEqual({ state: 'read', invoices: 0, files: 5 })
+    expect(await pass()).toEqual({ state: 'read', invoices: 0, files: 1, refused: 4 })
     expect((await waiting()).files.map((file) => file.fileName).sort()).toEqual([
       'Rechnung 4711.pdf',
       'Verpackter Anhang',
@@ -985,7 +1009,7 @@ describe('a pass over the mailbox', () => {
         ),
       },
     ]
-    expect(await pass()).toMatchObject({ files: 6 })
+    expect(await pass()).toMatchObject({ files: 0, refused: 6 })
 
     const { files } = await waiting()
 
@@ -1020,7 +1044,7 @@ describe('a pass over the mailbox', () => {
 
     await save().expect(204)
     mails = [{ uid: 10, source: mailWith([xml(filled(1)), xml(filled(2))]) }]
-    expect(await pass()).toEqual({ state: 'read', invoices: 1, files: 1 })
+    expect(await pass()).toEqual({ state: 'read', invoices: 1, files: 0, refused: 1 })
     expect((await waiting()).files).toMatchObject([
       { problem: expect.stringContaining('mehr Elemente') },
     ])
@@ -1067,7 +1091,7 @@ describe('a pass over the mailbox', () => {
         source: mailWith([{ ...paper(), bytes: Buffer.concat([Buffer.from('\r\n'), pdf]) }]),
       },
     ]
-    expect(await pass()).toEqual({ state: 'read', invoices: 0, files: 1 })
+    expect(await pass()).toEqual({ state: 'read', invoices: 0, files: 1, refused: 0 })
     expect((await waiting()).files).toMatchObject([{ problem: null }])
     expect((await admin.query('select media_type from files')).rows).toEqual([
       // No PDF by its first bytes: handed out as a download, never shown in place.
@@ -1108,7 +1132,7 @@ describe('a pass over the mailbox', () => {
       { uid: 13, source: forwarding(forwarding(mailWith([other('Zweimal.pdf')]))) },
       { uid: 14, source: inline(inline(mailWith([other('Zweimal darin.pdf')]))) },
     ]
-    expect(await pass()).toEqual({ state: 'read', invoices: 1, files: 4 })
+    expect(await pass()).toEqual({ state: 'read', invoices: 1, files: 4, refused: 0 })
     expect((await waiting()).files.map((file) => [file.fileName, file.problem])).toEqual(
       expect.arrayContaining([
         ['Darin.pdf', null],
@@ -1160,7 +1184,7 @@ describe('a pass over the mailbox', () => {
       { uid: 11, source: inline(inline(inline(mailWith([paper('Auch tief.pdf')])))) },
       { uid: 12, source: mailWith([xml()]) },
     ]
-    expect(await pass()).toEqual({ state: 'read', invoices: 1, files: 2 })
+    expect(await pass()).toEqual({ state: 'read', invoices: 1, files: 0, refused: 2 })
     expect((await waiting()).files).toMatchObject(
       Array.from({ length: 2 }, () => ({
         fileName: 'Weitergeleitete E-Mail',
@@ -1184,7 +1208,7 @@ describe('a pass over the mailbox', () => {
       // A part of another mail, whose head says nothing of a report.
       { uid: 12, source: bounce.replace('multipart/report', 'multipart/mixed') },
     ]
-    expect(await pass()).toEqual({ state: 'read', invoices: 0, files: 0 })
+    expect(await pass()).toEqual({ state: 'read', invoices: 0, files: 0, refused: 0 })
     expect((await waiting()).files).toEqual([])
   })
 
@@ -1229,7 +1253,7 @@ describe('a pass over the mailbox', () => {
     expect(opened).toHaveLength(1)
     failing = null
     await save().expect(204)
-    expect(await pass()).toEqual({ state: 'read', invoices: 0, files: 0 })
+    expect(await pass()).toEqual({ state: 'read', invoices: 0, files: 0, refused: 0 })
     expect((await waiting()).mailbox).toEqual({ problem: null, stopped: false })
   })
 
@@ -1247,7 +1271,7 @@ describe('a pass over the mailbox', () => {
       { uid: 2, source: mailWith([xml()]) },
       { uid: 3, source: mailWith([paper()]) },
     ]
-    expect(await pass()).toEqual({ state: 'read', invoices: 0, files: 1 })
+    expect(await pass()).toEqual({ state: 'read', invoices: 0, files: 1, refused: 0 })
     expect(await received()).toHaveLength(1)
     expect((await waiting()).files.map((file) => file.fileName)).toEqual(['Rechnung 4711.pdf'])
   })
@@ -1258,7 +1282,7 @@ describe('a pass over the mailbox', () => {
     uidNext = 4
     mails = [{ uid: 3, source: mailWith([paper()]) }]
     await save({ ...settings, password: 'ein-neues' }).expect(204)
-    expect(await pass()).toEqual({ state: 'read', invoices: 0, files: 1 })
+    expect(await pass()).toEqual({ state: 'read', invoices: 0, files: 1, refused: 0 })
   })
 
   // Another server with the same folder and the same numbering: the numbers of
@@ -1357,7 +1381,7 @@ describe('a file that waits', () => {
     await enter(invoiceFrom(file?.id ?? '', 'GH-4712')).expect(422)
     // The same file once more, from another mail: it is entered already.
     mails.push({ uid: 11, source: mailWith([paper()]) })
-    expect(await pass()).toEqual({ state: 'read', invoices: 0, files: 0 })
+    expect(await pass()).toEqual({ state: 'read', invoices: 0, files: 0, refused: 0 })
 
     // Turned down, that invoice is over, and the file is somebody's to look at.
     await http()
@@ -1366,7 +1390,7 @@ describe('a file that waits', () => {
       .send({ version: 1, reason: 'Falsch' })
       .expect(200)
     mails.push({ uid: 12, source: mailWith([paper()]) })
-    expect(await pass()).toEqual({ state: 'read', invoices: 0, files: 1 })
+    expect(await pass()).toEqual({ state: 'read', invoices: 0, files: 1, refused: 0 })
   })
 
   it('is entered or put away, where two do both at once', async () => {

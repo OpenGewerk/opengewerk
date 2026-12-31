@@ -31,21 +31,26 @@ const counted = (count: number, one: string, many: string) =>
 
 function wordsOf(pass: MailboxPass): string {
   switch (pass.state) {
-    case 'read':
-      return pass.invoices + pass.files === 0
-        ? 'Keine neue Rechnung im Postfach.'
-        : `Übernommen: ${[
-            ...(pass.invoices > 0
-              ? [counted(pass.invoices, 'eine E-Rechnung', 'E-Rechnungen')]
-              : []),
-            ...(pass.files > 0 ? [counted(pass.files, 'eine Datei', 'Dateien')] : []),
-          ].join(' und ')}.`
+    case 'read': {
+      const taken = [
+        ...(pass.invoices > 0 ? [counted(pass.invoices, 'eine E-Rechnung', 'E-Rechnungen')] : []),
+        ...(pass.files > 0 ? [counted(pass.files, 'eine Datei', 'Dateien')] : []),
+      ].join(' und ')
+
+      if (pass.refused === 0) {
+        return taken === '' ? 'Keine neue Rechnung im Postfach.' : `Übernommen: ${taken}.`
+      }
+
+      return taken === ''
+        ? 'Übernommen wurde nichts. Der Grund steht in der Liste.'
+        : `Übernommen: ${taken}. Nicht alles ließ sich übernehmen, der Grund steht in der Liste.`
+    }
     case 'busy':
       return 'Das Postfach wird gerade schon gelesen.'
     case 'failed':
       return pass.problem
     case 'stopped':
-      return 'Die Anmeldung wurde eben erst abgelehnt. In fünf Minuten lässt sich ein neuer Versuch starten.'
+      return 'Das Postfach ist angehalten, und der letzte Versuch ist noch keine fünf Minuten her. Danach lässt sich ein neuer starten.'
     case 'none':
       return 'Das Postfach ist nicht eingerichtet.'
   }
@@ -209,7 +214,9 @@ export function MailboxFiles() {
             {told ??
               (files.length === 0
                 ? 'Keine Datei wartet. E-Rechnungen aus dem Postfach stehen unten in der Liste.'
-                : 'Diese Dateien kamen per E-Mail und sind keine E-Rechnung. Erfassen oder weglegen.')}
+                : files.every((file) => file.problem === null)
+                  ? 'Diese Dateien kamen per E-Mail und sind keine E-Rechnung. Erfassen oder weglegen.'
+                  : 'Das kam per E-Mail und braucht noch jemanden. Wo etwas nicht übernommen wurde, steht der Grund dabei.')}
             {more ? ` Gezeigt sind die neuesten ${String(files.length)}, weitere warten.` : ''}
           </span>
         }

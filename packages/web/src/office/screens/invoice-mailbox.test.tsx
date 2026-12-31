@@ -76,7 +76,7 @@ beforeEach(() => {
   mailbox = kept
   files = [waiting]
   more = false
-  pass = { state: 'read', invoices: 0, files: 0 }
+  pass = { state: 'read', invoices: 0, files: 0, refused: 0 }
   refused = null
   broken = false
   failing = null
@@ -349,16 +349,36 @@ describe('what came by mail', () => {
     expect(screen.queryByRole('button', { name: /öffnen/ })).toBeNull()
     expect(screen.queryByRole('link', { name: /erfassen/ })).toBeNull()
     expect(screen.getByRole('button', { name: 'Rechnung 4711.pdf weglegen' })).toBeTruthy()
+    expect(screen.getByRole('status').textContent).toContain('steht der Grund dabei')
   })
 
   it('is fetched at once where somebody asks, and says what came of it', async () => {
-    pass = { state: 'read', invoices: 1, files: 2 }
+    pass = { state: 'read', invoices: 1, files: 2, refused: 0 }
     open(<MailboxFiles />)
     await userEvent.click(await screen.findByRole('button', { name: 'Jetzt abholen' }))
     expect(await screen.findByText('Übernommen: eine E-Rechnung und 2 Dateien.')).toBeTruthy()
     expect(sent().map(([method, path]) => [method, path])).toEqual([
       ['POST', '/settings/invoice-mailbox/pass'],
     ])
+  })
+
+  it('does not call taken in what was left out', async () => {
+    pass = { state: 'read', invoices: 0, files: 0, refused: 1 }
+    open(<MailboxFiles />)
+
+    const now = await screen.findByRole('button', { name: 'Jetzt abholen' })
+
+    await userEvent.click(now)
+    expect(
+      await screen.findByText('Übernommen wurde nichts. Der Grund steht in der Liste.'),
+    ).toBeTruthy()
+    pass = { state: 'read', invoices: 1, files: 0, refused: 2 }
+    await userEvent.click(now)
+    expect(
+      await screen.findByText(
+        'Übernommen: eine E-Rechnung. Nicht alles ließ sich übernehmen, der Grund steht in der Liste.',
+      ),
+    ).toBeTruthy()
   })
 
   it('says that the list did not load, and loads it again', async () => {

@@ -80,8 +80,15 @@ const askedAgainMs = 300_000
 const daysReadAgain = 14
 
 /** What somebody who asked for a pass is told. */
+/** What a pass took in, and how often it left something out and says why. */
+interface Counts {
+  readonly invoices: number
+  readonly files: number
+  readonly refused: number
+}
+
 export type MailboxPass =
-  | { readonly state: 'read'; readonly invoices: number; readonly files: number }
+  | ({ readonly state: 'read' } & Counts)
   | { readonly state: 'none' | 'busy' | 'stopped' }
   | { readonly state: 'failed'; readonly problem: string }
 
@@ -237,12 +244,12 @@ export class InvoiceMailboxes {
     session: MailboxSession,
     asked: boolean,
     openAnew: () => Promise<MailboxSession>,
-  ): Promise<{ readonly invoices: number; readonly files: number }> {
+  ): Promise<Counts> {
     const last =
       row.uidValidity === session.uidValidity
         ? row.lastUid
         : await this.beginAnew(tenantId, row, session)
-    let [invoices, files] = [0, 0]
+    let [invoices, files, refused] = [0, 0, 0]
     const until = performance.now() + passMs
 
     const mails = await session.after(last)
@@ -262,6 +269,7 @@ export class InvoiceMailboxes {
 
       invoices += taken.invoices
       files += taken.files
+      refused += taken.refused
     }
 
     if (row.problem !== null) {
@@ -273,7 +281,7 @@ export class InvoiceMailboxes {
       )
     }
 
-    return { invoices, files }
+    return { invoices, files, refused }
   }
 
   /**
@@ -321,7 +329,7 @@ export class InvoiceMailboxes {
     mail: FoundMail,
     asked: boolean,
     othersCome: (round: number) => Promise<boolean>,
-  ): Promise<{ readonly invoices: number; readonly files: number }> {
+  ): Promise<Counts> {
     const key = `${row.id}:${String(row.revision)}:${session.uidValidity}:${String(mail.uid)}`
 
     try {
@@ -372,7 +380,7 @@ export class InvoiceMailboxes {
     session: MailboxSession,
     mail: FoundMail,
     givenUp: string | null,
-  ): Promise<{ readonly invoices: number; readonly files: number }> {
+  ): Promise<Counts> {
     const taken: Taken[] = []
     let problem =
       givenUp ??
@@ -491,7 +499,7 @@ export class InvoiceMailboxes {
         throw new MailboxChanged()
       }
 
-      return { invoices, files }
+      return { invoices, files, refused: taken.filter(({ kind }) => kind === 'refused').length }
     })
 
     if (taken.some((each) => each.kind === 'kept')) {
@@ -502,7 +510,10 @@ export class InvoiceMailboxes {
     return counts
   }
 
-  /** Writes what somebody has to look at: a PDF to enter, or why a file was not kept. */
+  /**
+   * Writes what somebody has to look at: a PDF to enter, or why a file was not
+   * kept. Answers how many files wait to be entered now.
+   */
   private async keepForSomebody(
     tx: TenantTransaction,
     tenantId: TenantId,
@@ -519,7 +530,7 @@ export class InvoiceMailboxes {
         .insert(mailboxFiles)
         .values({ tenantId, fileName: taken.name, problem: taken.problem, ...said })
 
-      return 1
+      return 0
     }
 
     if (taken.read !== null || (await enteredAlready(tx, taken.sha256))) {

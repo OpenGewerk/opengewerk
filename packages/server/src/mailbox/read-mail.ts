@@ -50,7 +50,10 @@ async function parsed(source: Uint8Array, tenantId: string): Promise<ParsedMail>
       askApart<ParsedMail>('mailbox/read-mail-child.js', { source }, mostMs),
     )
   } catch (error) {
-    // What the machine did to the reader is not the doing of the mail.
+    // What the machine did to the reader is not the doing of the mail. Too slow
+    // and too much are, at once and without another try: the largest honest mail
+    // takes well under a second, and trying again holds up the mails behind it,
+    // which a sender could then do for as long as they like. A notice names it.
     if (
       error instanceof ReaderTooSlow ||
       error instanceof ReaderFellOver ||

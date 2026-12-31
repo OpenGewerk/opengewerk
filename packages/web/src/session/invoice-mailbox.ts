@@ -33,7 +33,13 @@ export interface MailboxFile {
 }
 
 export type MailboxPass =
-  | { readonly state: 'read'; readonly invoices: number; readonly files: number }
+  | {
+      readonly state: 'read'
+      readonly invoices: number
+      readonly files: number
+      /** How often something was left out, with the reason in the list. */
+      readonly refused: number
+    }
   | { readonly state: 'none' | 'busy' | 'stopped' }
   | { readonly state: 'failed'; readonly problem: string }
 
