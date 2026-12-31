@@ -325,12 +325,14 @@ jobs:
           INSIDE_A_SENTENCE = re.compile(r"[\wäöüßÄÖÜ,;)“] $")
 
 
+          # What only sets a word apart: the sentence goes on inside and behind it.
+          INLINE = re.compile(r"</?(?:strong|em|b|i|br)\b[^<>]*>")
           # A string inside of ${...}: a brace in it opens and closes nothing.
           QUOTED = re.compile(r"""(['"])[^'"`$\n]*\1""")
 
 
           def without_expressions(text):
-              """The text with every ${...} in it crossed out, as long as before.
+              """The text with every ${...} and inline tag crossed out, as long as before.
 
               What is worked out there may hold quotes and braces of its own, and
               the text goes on behind it. This counts braces and passes over short
@@ -350,7 +352,8 @@ jobs:
                       end += 1
                   plain.append(text[position:start] + "_" * (end - start))
                   position = end
-              return "".join(plain) + text[position:]
+              plain = "".join(plain) + text[position:]
+              return INLINE.sub(lambda tag: "_" * len(tag.group(0)), plain)
 
 
           def familiar_in(text, plain, begin=0, stop=None):
