@@ -538,9 +538,12 @@ export interface CustomerTraits {
   readonly postalCode?: string | null
 }
 
-/** A name without what people write now and then: the legal form, the form of address, the order of the words. */
+/**
+ * A name without what people write now and then: the legal form, the form of
+ * address, the order of the words. One that is nothing else stays as it is.
+ */
 function nameKey(name: string): string {
-  return name
+  const own = name
     .toLowerCase()
     .replace(new RegExp(legalForm.source, 'giu'), ' ')
     .split(/[^\p{L}\p{N}]+/u)
@@ -550,6 +553,8 @@ function nameKey(name: string): string {
     )
     .sort()
     .join(' ')
+
+  return own === '' ? name.trim().toLowerCase() : own
 }
 
 /** The digits of a number as it is dialled from here: "+49 40 123", "+49 (0)40 123" and "040 123" are one. */
@@ -721,10 +726,6 @@ function knownCustomers() {
 
       if (keys.name !== '') {
         remember(`n ${keys.name}`, words)
-      }
-
-      // Also a name that is a form of address alone, "Familie", beside another.
-      if (keys.place !== '' || keys.name !== '') {
         remember(`a ${keys.place} ${keys.name}`, words)
       }
 
@@ -1047,27 +1048,45 @@ function doublesOf(
   }
 
   const keys = new Map<string, string>()
-  const keyOf = (values: ImportValues, parentId: string | null): string => {
+  /** What a record is found by later, and what a row is looked up by. */
+  const keysOf = (
+    values: ImportValues,
+    parentId: string | null,
+  ): { readonly kept: readonly string[]; readonly asked: readonly string[] } => {
+    const parent = parentId ?? ''
+    const same = (key: string) => ({ kept: [key], asked: [key] })
+
     switch (kind) {
       case 'contacts':
-        return `${parentId ?? ''} ${tableNameKey(`${asText(values['givenName'])} ${asText(values['familyName'])}`)}`
+        return same(
+          `${parent} ${tableNameKey(`${asText(values['givenName'])} ${asText(values['familyName'])}`)}`,
+        )
       case 'sites':
-        return `${parentId ?? ''} ${tableNameKey(asText(values['designation']))}`
-      case 'installations':
-        return asText(values['serialNumber']) === ''
-          ? `${parentId ?? ''} ${asText(values['kind'])} ${tableNameKey(asText(values['designation']))}`
-          : `${parentId ?? ''} # ${tableNameKey(asText(values['serialNumber']))}`
+        return same(`${parent} ${tableNameKey(asText(values['designation']))}`)
+      case 'installations': {
+        const named = `${parent} ${asText(values['kind'])} ${tableNameKey(asText(values['designation']))}`
+        const serial = tableNameKey(asText(values['serialNumber']))
+
+        // Two numbers are two installations. Where one of the two has none, it
+        // may have been entered since, and the name tells.
+        return serial === ''
+          ? { kept: [`any ${named}`, `bare ${named}`], asked: [`any ${named}`] }
+          : {
+              kept: [`any ${named}`, `# ${parent} ${serial}`],
+              asked: [`# ${parent} ${serial}`, `bare ${named}`],
+            }
+      }
       default:
         // As the index of the database compares them: "ab-1" and "AB-1" are one.
-        return asText(values['number']).trim().toLowerCase()
+        return same(asText(values['number']).trim().toLowerCase())
     }
   }
   const gone = 'Gibt es schon.'
   const keep = (values: ImportValues, parentId: string | null, words: string) => {
-    const key = keyOf(values, parentId)
-
-    if (key.length <= longestKey) {
-      keys.set(key, words)
+    for (const key of keysOf(values, parentId).kept) {
+      if (key.length <= longestKey && !keys.has(key)) {
+        keys.set(key, words)
+      }
     }
   }
 
@@ -1097,12 +1116,13 @@ function doublesOf(
 
   return {
     seen(values, parentId, line) {
-      const key = keyOf(values, parentId)
-      const said = keys.get(key) ?? null
+      const said = keysOf(values, parentId)
+        .asked.map((key) => keys.get(key))
+        .find((words) => words !== undefined)
 
-      keys.set(key, said ?? `Steht schon in Zeile ${String(line)}.`)
+      keep(values, parentId, `Steht schon in Zeile ${String(line)}.`)
 
-      return said
+      return said ?? null
     },
   }
 }

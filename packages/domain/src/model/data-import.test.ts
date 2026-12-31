@@ -401,8 +401,9 @@ describe('a list of customers', () => {
         ['Familie', '', ''],
         ['GmbH', '', ''],
         ['Familie', 'Kai 3', '20457'],
+        ['Familie Berg', 'Kai 1', '20457'],
       ]).map((row) => row.state),
-    ).toEqual(['new', 'double', 'new', 'new', 'new', 'new'])
+    ).toEqual(['new', 'double', 'new', 'double', 'new', 'double', 'new'])
   })
 
   it('names what is there by the start of an endless text, in every row anew', () => {
@@ -495,6 +496,33 @@ describe('a list of what hangs on a customer', () => {
       { state: 'refused', reason: expect.stringContaining('Das Objekt „Garten“') },
       { state: 'refused', reason: expect.stringContaining('Die Art „Ufo“') },
       { state: 'refused', reason: expect.stringContaining('kein Tag') },
+    ])
+  })
+
+  it('knows an installation again whose serial number was entered since, or is not in the list', () => {
+    const states = (serial: string | null, rows: readonly string[]) =>
+      plan(
+        'installations',
+        [
+          ['Kunde', 'Objekt', 'Art', 'Bezeichnung', 'Seriennummer'],
+          ...rows.map((each) => ['Berg', 'Haus', 'Wallbox', 'Box', each]),
+        ],
+        {
+          customers: [{ id: 'c-1', name: 'Berg' }],
+          sites: [{ id: 's-1', customerId: 'c-1', designation: 'Haus' }],
+          installations: [
+            { siteId: 's-1', kind: 'wallbox', designation: 'Box', serialNumber: serial },
+          ],
+        },
+      ).map((row) => row.state)
+
+    expect(states('SN-1', [''])).toEqual(['double'])
+    expect(states(null, ['SN-1'])).toEqual(['double'])
+    expect(states('SN-1', ['sn 1', 'SN-2', 'SN-3', 'SN-2'])).toEqual([
+      'double',
+      'new',
+      'new',
+      'double',
     ])
   })
 
