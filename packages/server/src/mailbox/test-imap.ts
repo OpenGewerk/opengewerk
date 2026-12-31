@@ -26,6 +26,8 @@ export interface FakeImapOptions {
   readonly looksAt?: number
   /** Answers a search without the line that lists. */
   readonly listsNone?: boolean
+  /** Names each mail a second time, as where somebody marks it meanwhile. */
+  readonly namesAgain?: boolean
   /** Names a mail that is asked for and leaves its text out, or says that there is none. */
   readonly keepsText?: 'left out' | 'NIL' | 'empty'
   /** Names a part as long as the folder to every search, for so many of them. */
@@ -244,6 +246,10 @@ export async function fakeImapServer(options: FakeImapOptions = {}): Promise<Fak
               (name.includes('BODY') ? body(mail.source) : '') +
               ')\r\n',
           )
+
+          if (options.namesAgain === true) {
+            say(`* ${String(index + 1)} FETCH (UID ${String(mail.uid)} FLAGS (\\Seen))`)
+          }
         }
       }
 

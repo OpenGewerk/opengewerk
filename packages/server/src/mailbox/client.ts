@@ -404,7 +404,8 @@ function sessionOf(
       return []
     }
 
-    const mails: FetchMessageObject[] = []
+    // By its number: a mail that is named twice is one mail.
+    const mails = new Map<number, FetchMessageObject>()
     // No more at a time than the server hands over, and still all of them: one
     // that is never handed over is passed only where another behind it is.
     const together = client.messageLimit || mostListed
@@ -417,16 +418,22 @@ function sessionOf(
         { uid: true },
       )
 
-      mails.push(...handed.filter((mail) => part.includes(mail.uid)))
+      for (const mail of handed) {
+        const { size, internalDate } = { ...mails.get(mail.uid), ...mail }
+
+        if (part.includes(mail.uid)) {
+          mails.set(mail.uid, { ...mail, size, internalDate })
+        }
+      }
     }
 
     // Gone between the two questions. There may be others behind them, and
     // "none" would pass over those.
-    if (mails.length === 0) {
+    if (mails.size === 0) {
       throw new HalfAnAnswer('The mails found are not there any more')
     }
 
-    return mails
+    return [...mails.values()]
       .map(({ uid, size, internalDate }) => ({
         uid,
         size: size ?? 0,

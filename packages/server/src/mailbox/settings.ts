@@ -50,11 +50,14 @@ function textIn(values: Readonly<Record<string, unknown>>, key: string): string 
 export function mailboxInput(body: unknown): MailboxInput {
   const values = (typeof body === 'object' && body !== null ? body : {}) as Record<string, unknown>
   const security = mailboxSecurities.find((each) => each === values['security'])
-  const [host, username, folder] = [
+  const [host, username, named] = [
     textIn(values, 'host'),
     textIn(values, 'username'),
     textIn(values, 'folder') || 'INBOX',
   ]
+  // The one name that is the same in any case (RFC 9051, section 5.1): kept in
+  // one, or reading would begin anew and pass over what still waits.
+  const folder = named.toUpperCase() === 'INBOX' ? 'INBOX' : named
   const password = values['password']
 
   if (security === undefined) {

@@ -266,6 +266,18 @@ describe('a mailbox', () => {
     await session.close()
   })
 
+  it('takes a mail named twice for one, with the size and the day it was named with', async () => {
+    const arrivedAt = new Date('2026-12-01T10:00:00Z')
+    const connection = await listening({
+      namesAgain: true,
+      mails: [{ uid: 12, arrivedAt, source: 'x' }],
+    })
+    const session = await imapMailbox(here, inTheClear)(connection)
+
+    expect(await session.after(10)).toEqual([{ uid: 12, size: 1, arrivedAt }])
+    await session.close()
+  })
+
   it('gathers no more numbers over all parts than a folder may have', async () => {
     const connection = await listening({ parts: 6, claims: { opened: 300_000 } })
     const session = await imapMailbox(here, inTheClear)(connection)

@@ -97,7 +97,7 @@ const open: OpenMailbox = async (connection) => {
     mails.map((mail) => ({
       uid: mail.uid,
       size: mail.size ?? mail.source.length,
-      arrivedAt: mail.arrivedAt ?? new Date(),
+      arrivedAt: mail.arrivedAt ?? new Date(`${today}T10:00:00Z`),
     }))
 
   return {
@@ -371,7 +371,8 @@ describe('the settings of the mailbox', () => {
     mails = [{ uid: 10, source: mailWith([paper()]) }]
     await pass()
     uidNext = 20
-    await save({ ...settings, port: 143, security: 'starttls' }).expect(204)
+    // The inbox is the same however its name is written.
+    await save({ ...settings, port: 143, security: 'starttls', folder: 'inbox' }).expect(204)
     mails.push({ uid: 15, source: mailWith([xml()]) })
     expect(await pass()).toEqual({ state: 'read', invoices: 1, files: 0, refused: 0 })
     uidNext = 5
