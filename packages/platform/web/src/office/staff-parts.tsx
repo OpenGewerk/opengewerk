@@ -7,10 +7,10 @@ import {
   staffStateWords,
 } from '@opengewerk/platform-domain'
 import clsx from 'clsx'
-import { Copy } from 'lucide-react'
 
 import { useStaffSentences } from '../application.js'
 import { Button } from '../components/button.js'
+import { CopyButton } from '../components/copy-button.js'
 import { Field } from '../components/field.js'
 import { Panel } from '../components/panel.js'
 import { moment } from '../format.js'
@@ -133,15 +133,8 @@ export function NewLink({ link, onDone }: { readonly link: string; readonly onDo
             event.target.select()
           }}
         />
-        <div>
-          <Button
-            icon={Copy}
-            onClick={() => {
-              void navigator.clipboard?.writeText(link)
-            }}
-          >
-            Kopieren
-          </Button>
+        <div className="flex flex-wrap gap-2">
+          <CopyButton text={link}>Kopieren</CopyButton>
         </div>
       </div>
     </Panel>

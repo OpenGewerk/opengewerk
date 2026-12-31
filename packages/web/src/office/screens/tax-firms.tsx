@@ -7,6 +7,7 @@ import {
 import {
   Button,
   Confirm,
+  CopyButton,
   Dialog,
   DialogActions,
   Field,
@@ -22,7 +23,7 @@ import {
 } from '@opengewerk/platform-web/office'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
-import { Copy, Pencil, Plus, Unplug } from 'lucide-react'
+import { Pencil, Plus, Unplug } from 'lucide-react'
 import { type FormEvent, useState } from 'react'
 
 import { berlinMoment } from '../../app/appointments.js'
@@ -372,16 +373,9 @@ function Shown({ label, value }: { readonly label: string; readonly value: strin
         >
           {value}
         </output>
-        <Button
-          size="small"
-          icon={Copy}
-          aria-label={`${label} kopieren`}
-          onClick={() => {
-            void navigator.clipboard?.writeText(value)
-          }}
-        >
+        <CopyButton size="small" text={value} aria-label={`${label} kopieren`}>
           Kopieren
-        </Button>
+        </CopyButton>
       </span>
     </div>
   )

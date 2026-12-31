@@ -115,6 +115,18 @@ describe('the tax firms of a business', () => {
     expect(sent()).toEqual([
       ['POST', '/tax-firms', { name: 'Kanzlei Winter', scopes: ['read:ledger', 'read:periods'] }],
     ])
+
+    // A code that is shown once and was not copied is gone, so the screen says so.
+    const copy = screen.getByRole('button', { name: 'Einladungscode kopieren' })
+    const write = vi.spyOn(navigator.clipboard, 'writeText').mockRejectedValueOnce(new Error('no'))
+
+    await userEvent.click(copy)
+    expect((await screen.findByRole('alert')).textContent).toContain('von Hand kopieren')
+    await userEvent.click(copy)
+    await waitFor(() => {
+      expect(screen.queryByRole('alert')).toBeNull()
+    })
+    expect(write).toHaveBeenLastCalledWith('ABCD-EFGH-JKMN-PQRS-TVWX-YZ01-2345')
   })
 
   it('are cut only after a question', async () => {

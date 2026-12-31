@@ -1,10 +1,11 @@
 import type { InstanceTenantView } from '@opengewerk/platform-domain'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Check, Copy, Plus } from 'lucide-react'
+import { Check, Plus } from 'lucide-react'
 import { type FormEvent, useState } from 'react'
 
 import { useApplication, useInstanceSentences } from '../application.js'
 import { Button } from '../components/button.js'
+import { CopyButton } from '../components/copy-button.js'
 import { Field } from '../components/field.js'
 import { Panel, TablePanel } from '../components/panel.js'
 import type { TableCard } from '../components/panel.js'
@@ -337,8 +338,8 @@ function MadeLink({ made, onDone }: { readonly made: Made; readonly onDone: () =
           <SettingsText small>
             {`Diesen Link an ${made.lead} geben. Er ist nur jetzt zu sehen, gilt einmal und sieben Tage lang; ${sentences.linkMakes}`}
           </SettingsText>
-          <div className="flex items-end gap-2">
-            <div className="min-w-0 grow">
+          <div className="flex flex-wrap items-end gap-2">
+            <div className="min-w-0 grow basis-0">
               <Field
                 label="Einladungslink"
                 hideLabel
@@ -349,14 +350,7 @@ function MadeLink({ made, onDone }: { readonly made: Made; readonly onDone: () =
                 }}
               />
             </div>
-            <Button
-              icon={Copy}
-              onClick={() => {
-                void navigator.clipboard?.writeText(made.link)
-              }}
-            >
-              Kopieren
-            </Button>
+            <CopyButton text={made.link}>Kopieren</CopyButton>
           </div>
         </div>
         <div className="flex">

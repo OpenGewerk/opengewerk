@@ -67,6 +67,9 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Behoben
 
+- Kopieren, das nicht geht, sagt es jetzt (#1513). Lehnt der Browser ab oder läuft OpenGewerk ohne Zertifikat, tat der
+  Knopf bei Einladungslinks und der Kalenderadresse nichts. Jetzt steht dort, dass der Text von Hand zu kopieren ist.
+  Warum: Ein Einladungslink wird nur einmal angezeigt, und wer ihn nicht kopiert hat, merkte es erst beim Einfügen.
 - Belege und Belehrungen gehen auch an E-Mail-Adressen mit Apostroph wie o'connor@example.org (#1509). Warum: Die
   Adresse ist gültig und ließ sich beim Kunden eintragen, beim Verschicken hieß es aber, das sei keine E-Mail-Adresse.
   Als Absender in den Einstellungen des Mailservers geht sie jetzt ebenso. Steckt in einer Adresse ein unsichtbares

@@ -1,7 +1,7 @@
-import { Button, ButtonLink, Confirm, Panel, Status } from '@opengewerk/platform-web'
+import { Button, ButtonLink, Confirm, CopyButton, Panel, Status } from '@opengewerk/platform-web'
 import { date } from '@opengewerk/platform-web/format'
 import { NoteBox, SettingsText } from '@opengewerk/platform-web/office'
-import { Calendar, Check, Copy, RefreshCw } from 'lucide-react'
+import { Calendar, Check, RefreshCw } from 'lucide-react'
 
 import {
   calendarHow,
@@ -80,15 +80,9 @@ export function CalendarPanel() {
                 {feed.address}
               </output>
               <div className="flex flex-wrap gap-2">
-                <Button
-                  tone="primary"
-                  icon={Copy}
-                  onClick={() => {
-                    void navigator.clipboard?.writeText(feed.address ?? '')
-                  }}
-                >
+                <CopyButton tone="primary" text={feed.address}>
                   Adresse kopieren
-                </Button>
+                </CopyButton>
                 <ButtonLink icon={Calendar} href={subscriptionOf(feed.address)}>
                   Im Kalender öffnen
                 </ButtonLink>

@@ -1,8 +1,8 @@
-import { Button, ButtonLink, Confirm, Panel, Status } from '@opengewerk/platform-web'
+import { Button, ButtonLink, Confirm, CopyButton, Panel, Status } from '@opengewerk/platform-web'
 import { date } from '@opengewerk/platform-web/format'
 import { NoteBox } from '@opengewerk/platform-web/office'
 import { SiteText } from '@opengewerk/platform-web/site'
-import { Calendar, Check, Copy, RefreshCw } from 'lucide-react'
+import { Calendar, Check, RefreshCw } from 'lucide-react'
 
 import { calendarWords as words, subscriptionOf, useCalendarFeed } from '../../app/calendar-feed.js'
 
@@ -61,16 +61,9 @@ export function SiteCalendarPanel() {
             >
               Im Kalender öffnen
             </ButtonLink>
-            <Button
-              wide
-              height={52}
-              icon={Copy}
-              onClick={() => {
-                void navigator.clipboard?.writeText(feed.address ?? '')
-              }}
-            >
+            <CopyButton wide height={52} text={feed.address}>
               Adresse kopieren
-            </Button>
+            </CopyButton>
             <NoteBox tone="waiting">{words.once}</NoteBox>
             <SiteText muted size={15}>
               {words.android}

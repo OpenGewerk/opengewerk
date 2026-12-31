@@ -1,5 +1,7 @@
 export { Button, ButtonLink, IconButton, useButtonLook } from './button.js'
 export { Confirm } from './confirm.js'
+export { CopyButton } from './copy-button.js'
+export type { CopyButtonProps } from './copy-button.js'
 export type { ConfirmProps } from './confirm.js'
 export { Dialog, DialogActions } from './dialog.js'
 export type { DialogProps } from './dialog.js'
