@@ -350,8 +350,9 @@ export function documentContent(rules: RuleSet, sources: ContentSources): Docume
  * billed; a report from version 10 had no fields of the business; a delivery
  * note from version 13 named no order confirmation; a payment term from
  * version 16 offered no cash discount; a record from version 20 said nothing
- * about the transfer. That is exactly what each of them said when it was printed. The figures, the addresses and the notes are
- * carried over as they are.
+ * about the transfer. That is exactly what each of them said when it was
+ * printed. The figures, the addresses and the notes are carried over as they
+ * are.
  *
  * Version 5 is lifted with empty values and not with those of the customer
  * today. An e-invoice made out of such a record lacks them and says so, which
