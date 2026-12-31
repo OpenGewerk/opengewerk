@@ -122,7 +122,8 @@ export class FirmDocuments {
       throw new ContractRefusal(404, 'not_found', 'Diese Datei gibt es an dem Beleg nicht.')
     }
 
-    return new ContractFile(await this.files.read(sha256), paper.mediaType, sha256)
+    // By the hash the document has, so that nothing of the request reaches the store.
+    return new ContractFile(await this.files.read(paper.sha256), paper.mediaType, paper.sha256)
   }
 
   /** The files an issued document keeps by now, read off their rows and not off the store. */
