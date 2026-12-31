@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import {
   imapMailbox,
@@ -248,6 +248,9 @@ describe('a mailbox', () => {
     const session = await imapMailbox(here, inTheClear)(connection)
     const asked = session.source(12)
 
+    await vi.waitFor(() => {
+      expect(server?.commands.join('\n')).toContain('UID FETCH')
+    })
     session.end()
     await expect(asked).rejects.toBeInstanceOf(MailboxUnreachable)
   })

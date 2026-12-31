@@ -195,7 +195,10 @@ export async function fakeImapServer(options: FakeImapOptions = {}): Promise<Fak
 
       say(`${tag} OK done`)
     } else if (name.startsWith('UID STORE')) {
-      read.add(Number(command.split(' ')[2]))
+      if (/ \+FLAGS\S* \(\\Seen\)/i.test(command)) {
+        read.add(Number(command.split(' ')[2]))
+      }
+
       say(`${tag} OK done`)
     } else if (name.startsWith('LOGOUT')) {
       say('* BYE')

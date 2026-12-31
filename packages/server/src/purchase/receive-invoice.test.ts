@@ -1087,17 +1087,25 @@ describe('a file', () => {
 
   it('is read by nothing of the server but the thread', () => {
     const source = fileURLToPath(new URL('..', import.meta.url))
-    const readers = readdirSync(source, { recursive: true, encoding: 'utf8' })
+    const files = readdirSync(source, { recursive: true, encoding: 'utf8' })
       .filter((path) => path.endsWith('.ts') && !path.endsWith('.test.ts'))
-      .filter((path) =>
-        /'[^']*\/(?:receive-invoice|pdf-invoice|read-ubl|read-cii)\.js'/.test(
-          readFileSync(join(source, path), 'utf8'),
-        ),
-      )
-      .map((path) => basename(path))
-      .sort()
+      .map((path) => ({ name: basename(path), code: readFileSync(join(source, path), 'utf8') }))
+    const naming = (what: RegExp) =>
+      files
+        .filter(({ code }) => what.test(code))
+        .map(({ name }) => name)
+        .sort()
 
-    expect(readers).toEqual(['read-received-worker.ts', 'receive-invoice.ts'])
+    expect(naming(/'[^']*\/(?:receive-invoice|pdf-invoice|read-ubl|read-cii)\.js'/)).toEqual([
+      'read-received-worker.ts',
+      'receive-invoice.ts',
+    ])
+    // The way to the elements of a file; a statement of the bank takes it as well.
+    expect(naming(/\bwithInvoiceXml\b/)).toEqual([
+      'invoice-xml.ts',
+      'read-camt.ts',
+      'receive-invoice.ts',
+    ])
   })
 
   it('counts attributes as well, which take their time like elements', () => {

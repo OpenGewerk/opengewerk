@@ -46,35 +46,41 @@ export function turns(most: number): <Result>(work: () => Promise<Result>) => Pr
  */
 export function answerOf<Answer>(worker: Worker, ms: number): Promise<Answer> {
   return new Promise((resolve, reject) => {
-    let tell = () => {
-      reject(new Error('The thread ended without an answer.'))
+    // The first thing that happens is what is told: an answer on its way when
+    // the time was up comes in before the thread is gone, and too late.
+    let tell: (() => void) | null = null
+    const decide = (told: () => void) => {
+      tell ??= told
     }
     const late = setTimeout(() => {
-      tell = () => {
+      decide(() => {
         reject(new ThreadTooSlow('The thread took too long.'))
-      }
+      })
       void worker.terminate()
     }, ms)
 
     worker.once('message', (answer: Answer) => {
       clearTimeout(late)
-      tell = () => {
+      decide(() => {
         resolve(answer)
-      }
+      })
       void worker.terminate()
     })
     worker.once('error', (error: Error & { code?: string }) => {
-      tell = () => {
+      decide(() => {
         reject(
           error.code === 'ERR_WORKER_OUT_OF_MEMORY'
             ? new ThreadTooLarge('The thread took too much memory.', { cause: error })
             : error,
         )
-      }
+      })
     })
     worker.once('exit', () => {
       clearTimeout(late)
-      tell()
+      decide(() => {
+        reject(new Error('The thread ended without an answer.'))
+      })
+      tell?.()
     })
   })
 }
