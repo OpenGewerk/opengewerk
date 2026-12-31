@@ -3,8 +3,9 @@ import { Worker } from 'node:worker_threads'
 
 import type { InvoiceFinding, ReceivedInvoice } from '@opengewerk/domain/received-invoice'
 
+import type { receivedInvoices } from '../database/schema/received-invoices.js'
 import { answerOf, ThreadTooLarge, ThreadTooSlow, turns } from '../threads.js'
-import { invoiceTags, UnreadableInvoice } from './invoice-xml.js'
+import { invoiceTags, mostText, UnreadableInvoice, type XmlBudget } from './invoice-xml.js'
 import type { FileToRead, ReadAnswer } from './read-received-worker.js'
 
 /**
@@ -31,9 +32,7 @@ const limits = { ms: 10_000, heapMb: 512 }
 const inTurn = turns(3)
 
 /** What the files that come together may take together. */
-export interface ReadingBudget {
-  /** Of elements and attributes. */
-  tags: number
+export interface ReadingBudget extends XmlBudget {
   /** Of unpacking, in bytes. */
   left: number
   /** Of time, in milliseconds. */
@@ -42,32 +41,65 @@ export interface ReadingBudget {
 
 export const readingBudget = (ms = limits.ms): ReadingBudget => ({
   tags: invoiceTags,
+  text: mostText,
   left: mostUnpackedBytes,
   ms,
 })
 
-/** What came out of a file. */
+/** An invoice as somebody looks at it, with the paper that was asked for. */
 export interface ReadFile {
-  readonly container: 'xml' | 'pdf'
   readonly invoice: ReceivedInvoice
-  /** What the rules and the schema say against it, where all of it was asked for. */
-  readonly findings: readonly InvoiceFinding[]
-  /** The papers inside it that were asked for. */
-  readonly papers: readonly Uint8Array[]
+  /** The paper at the place that was asked for, or null. */
+  readonly paper: Uint8Array | null
 }
 
 /**
- * What is asked for beside the invoice: `all` its papers and what is wrong
- * with it, as when it is taken in, or the one paper at a place.
+ * What the database keeps of an invoice. All else of it stays in the thread:
+ * those of one mail wait for each other, and whole they would fill the memory.
  */
-export type Beside = 'all' | number | null
+export type InvoiceToKeep = Pick<
+  typeof receivedInvoices.$inferInsert,
+  | 'type'
+  | 'number'
+  | 'numberKey'
+  | 'sellerName'
+  | 'sellerKey'
+  | 'issuedOn'
+  | 'dueOn'
+  | 'currency'
+  | 'grossCents'
+  | 'payableCents'
+> & {
+  readonly container: 'xml' | 'pdf'
+  readonly syntax: ReceivedInvoice['syntax']
+  /** What the rules and the schema say against it. */
+  readonly findings: readonly InvoiceFinding[]
+}
+
+/** An invoice that is being taken in, with the papers inside it for the scanner. */
+export interface AcceptedFile {
+  readonly keep: InvoiceToKeep
+  readonly papers: readonly Uint8Array[]
+}
 
 /** The invoice in a file, or `UnreadableInvoice` with the sentence why there is none. */
-export function readReceived(
+export const readReceived = (
   file: Uint8Array,
-  beside: Beside = null,
+  place: number | null = null,
   budget: ReadingBudget = readingBudget(),
-): Promise<ReadFile> {
+): Promise<ReadFile> => inThread<ReadFile>(file, place, budget)
+
+/** The same for a file that is being taken in. */
+export const readToKeep = (
+  file: Uint8Array,
+  budget: ReadingBudget = readingBudget(),
+): Promise<AcceptedFile> => inThread<AcceptedFile>(file, 'keep', budget)
+
+function inThread<Read extends ReadFile | AcceptedFile>(
+  file: Uint8Array,
+  wanted: FileToRead['wanted'],
+  budget: ReadingBudget,
+): Promise<Read> {
   return inTurn(async () => {
     const begun = performance.now()
 
@@ -79,13 +111,12 @@ export function readReceived(
       // A copy of these bytes alone, and handed over: a view would bring all
       // of the memory along that it lies in.
       const own = new Uint8Array(file)
-      const answer = await answerOf<ReadAnswer>(
+      const answer = await answerOf<ReadAnswer<Read>>(
         new Worker(workerFile, {
           workerData: {
             file: own,
-            beside,
-            tags: budget.tags,
-            left: budget.left,
+            wanted,
+            budget: { tags: budget.tags, text: budget.text, left: budget.left },
           } satisfies FileToRead,
           transferList: [own.buffer],
           resourceLimits: { maxOldGenerationSizeMb: limits.heapMb },
@@ -93,8 +124,7 @@ export function readReceived(
         Math.min(limits.ms, budget.ms),
       )
 
-      budget.tags = answer.tags
-      budget.left = answer.left
+      Object.assign(budget, answer.budget)
 
       if ('refused' in answer) {
         throw new UnreadableInvoice(answer.refused)

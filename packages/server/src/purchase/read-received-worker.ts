@@ -1,9 +1,9 @@
 import { parentPort, workerData } from 'node:worker_threads'
 
 import { UnreadableInvoice } from './invoice-xml.js'
-import type { Beside, ReadFile } from './read-received.js'
+import type { AcceptedFile, ReadFile, ReadingBudget } from './read-received.js'
 import {
-  findingsOf,
+  invoiceToKeep,
   readInvoiceAttachment,
   readInvoiceAttachments,
   readInvoiceFile,
@@ -13,48 +13,40 @@ import {
 
 export interface FileToRead {
   readonly file: Uint8Array
-  readonly beside: Beside
-  /** What may still be read of elements and attributes. */
-  readonly tags: number
-  /** What may still be unpacked, in bytes. */
-  readonly left: number
+  /** What the database keeps of it and all of its papers, or the invoice with the paper at a place. */
+  readonly wanted: 'keep' | number | null
+  /** What may still be taken; the time is held by whoever waits. */
+  readonly budget: Omit<ReadingBudget, 'ms'>
 }
 
-export type ReadAnswer = { readonly tags: number; readonly left: number } & (
-  { readonly read: ReadFile } | { readonly refused: string }
-)
+export type ReadAnswer<Read = ReadFile | AcceptedFile> = {
+  readonly budget: FileToRead['budget']
+} & ({ readonly read: Read } | { readonly refused: string })
 
-const { file, beside, tags, left } = workerData as FileToRead
-const budget = { tags, left }
-
-function papersOf(xml: Uint8Array): readonly Uint8Array<ArrayBuffer>[] {
-  if (beside === 'all') {
-    return readInvoiceAttachments(xml)
-  }
-
-  const paper = beside === null ? null : readInvoiceAttachment(xml, beside)
-
-  return paper === null ? [] : [paper]
-}
+const { file, wanted, budget } = workerData as FileToRead
 
 try {
-  const { container, xml, invoice } = await readInvoiceFile(file, budget)
-  const papers = papersOf(xml)
-  const read = {
-    container,
-    invoice,
-    findings: beside === 'all' ? findingsOf(xml, invoice) : [],
-    papers,
-  }
+  const found = await readInvoiceFile(file, budget)
 
-  parentPort?.postMessage(
-    { read, ...budget } satisfies ReadAnswer,
-    papers.map((each) => each.buffer),
-  )
+  if (wanted === 'keep') {
+    const papers = readInvoiceAttachments(found.xml)
+
+    parentPort?.postMessage(
+      { read: { keep: invoiceToKeep(found), papers }, budget } satisfies ReadAnswer,
+      papers.map((each) => each.buffer),
+    )
+  } else {
+    const paper = wanted === null ? null : readInvoiceAttachment(found.xml, wanted)
+
+    parentPort?.postMessage(
+      { read: { invoice: found.invoice, paper }, budget } satisfies ReadAnswer,
+      paper === null ? [] : [paper.buffer],
+    )
+  }
 } catch (error) {
   if (!(error instanceof UnreadableInvoice)) {
     throw error
   }
 
-  parentPort?.postMessage({ refused: error.message, ...budget } satisfies ReadAnswer)
+  parentPort?.postMessage({ refused: error.message, budget } satisfies ReadAnswer)
 }

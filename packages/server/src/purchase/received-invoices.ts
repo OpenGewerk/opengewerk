@@ -1,11 +1,11 @@
-import { type InvoiceFinding, numberKeyOf, sellerKeyOf } from '@opengewerk/domain/received-invoice'
+import type { InvoiceFinding } from '@opengewerk/domain/received-invoice'
 import { isUuid, type TenantTransaction } from '@opengewerk/platform-server'
 import type { TenantId } from '@opengewerk/domain'
 import { and, desc, eq, inArray, ne, sql } from 'drizzle-orm'
 
 import { incomingInvoices } from '../database/schema/incoming-invoices.js'
 import { receivedInvoices } from '../database/schema/received-invoices.js'
-import type { ReadFile } from './read-received.js'
+import type { InvoiceToKeep } from './read-received.js'
 
 type Row = typeof receivedInvoices.$inferSelect
 
@@ -62,10 +62,6 @@ const listed = {
 /** How many invoices a page of the list holds. */
 export const receivedInvoicesPerPage = 50
 
-/** A value for a column, shortened where a file writes more than anybody reads. */
-const within = (text: string | null, most: number): string | null =>
-  text === null ? null : [...text].slice(0, most).join('')
-
 /**
  * Takes an invoice in. The same file a second time finds the first, which says
  * so; the unique key over the file makes that hold for two uploads at once.
@@ -74,28 +70,15 @@ export async function keepReceivedInvoice(
   tx: TenantTransaction,
   tenantId: TenantId,
   file: { readonly sha256: string; readonly name: string },
-  read: ReadFile,
+  read: InvoiceToKeep,
 ): Promise<{ readonly id: string; readonly already: boolean }> {
-  const { invoice } = read
   const [written] = await tx
     .insert(receivedInvoices)
     .values({
       tenantId,
       fileSha256: file.sha256,
       fileName: file.name,
-      container: read.container,
-      syntax: invoice.syntax,
-      type: within(invoice.type, 20),
-      number: within(invoice.number, 200),
-      numberKey: within(numberKeyOf(invoice.number), 200),
-      sellerName: within(invoice.seller.name, 300),
-      sellerKey: within(sellerKeyOf(invoice.seller), 300),
-      issuedOn: invoice.issuedOn,
-      dueOn: invoice.dueOn,
-      currency: within(invoice.currency, 20),
-      grossCents: invoice.totals.grossCents,
-      payableCents: invoice.totals.payableCents,
-      findings: read.findings,
+      ...read,
     })
     .onConflictDoNothing({ target: [receivedInvoices.tenantId, receivedInvoices.fileSha256] })
     .returning({ id: receivedInvoices.id })

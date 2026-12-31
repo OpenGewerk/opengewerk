@@ -1,14 +1,17 @@
 import {
   invoiceFindings,
   type InvoiceFinding,
+  numberKeyOf,
   type ReceivedInvoice,
+  sellerKeyOf,
 } from '@opengewerk/domain/received-invoice'
 
 import { ciiSchemaFaults } from '../documents/cii-schema.js'
 import { papersOf } from './invoice-papers.js'
-import { type TagBudget, UnreadableInvoice, withInvoiceXml } from './invoice-xml.js'
+import { UnreadableInvoice, withInvoiceXml, type XmlBudget } from './invoice-xml.js'
 import { isPdf } from './is-pdf.js'
 import { invoiceInPdf } from './pdf-invoice.js'
+import type { InvoiceToKeep } from './read-received.js'
 import { readCii } from './read-cii.js'
 import { readUbl } from './read-ubl.js'
 
@@ -42,7 +45,7 @@ export const mostInvoiceAttachments = 50
  */
 export async function readInvoiceFile(
   bytes: Uint8Array,
-  budget: TagBudget & { left: number },
+  budget: XmlBudget & { left: number },
 ): Promise<InvoiceOfFile> {
   if (isPdf(bytes)) {
     const xml = await invoiceInPdf(bytes, budget)
@@ -53,7 +56,7 @@ export async function readInvoiceFile(
   return { container: 'xml', xml: bytes, invoice: readInvoiceXml(bytes, budget) }
 }
 
-export function readInvoiceXml(xml: Uint8Array, budget?: TagBudget): ReceivedInvoice {
+export function readInvoiceXml(xml: Uint8Array, budget?: XmlBudget): ReceivedInvoice {
   const invoice = withInvoiceXml(
     xml,
     (root) => {
@@ -113,7 +116,7 @@ export function schemaFindings(
 export const mostFindings = 100
 
 /** What the schema and the rules say against an invoice, as many of it as anybody reads. */
-export function findingsOf(xml: Uint8Array, invoice: ReceivedInvoice): readonly InvoiceFinding[] {
+function findingsOf(xml: Uint8Array, invoice: ReceivedInvoice): readonly InvoiceFinding[] {
   const findings = [...schemaFindings(xml, invoice.specification), ...invoiceFindings(invoice)]
 
   return findings.length <= mostFindings
@@ -127,6 +130,27 @@ export function findingsOf(xml: Uint8Array, invoice: ReceivedInvoice): readonly 
         },
       ]
 }
+
+/** A value for a column, shortened where a file writes more than anybody reads. */
+const within = (text: string | null, most: number): string | null =>
+  text === null ? null : [...text.slice(0, 2 * most)].slice(0, most).join('')
+
+/** What is kept of an invoice that is taken in: what the list and the search need. */
+export const invoiceToKeep = ({ container, xml, invoice }: InvoiceOfFile): InvoiceToKeep => ({
+  container,
+  syntax: invoice.syntax,
+  type: within(invoice.type, 20),
+  number: within(invoice.number, 200),
+  numberKey: within(numberKeyOf(invoice.number), 200),
+  sellerName: within(invoice.seller.name, 300),
+  sellerKey: within(sellerKeyOf(invoice.seller), 300),
+  issuedOn: invoice.issuedOn,
+  dueOn: invoice.dueOn,
+  currency: within(invoice.currency, 20),
+  grossCents: invoice.totals.grossCents,
+  payableCents: invoice.totals.payableCents,
+  findings: findingsOf(xml, invoice),
+})
 
 /**
  * The papers that came inside the invoice (BG-24), in the order of

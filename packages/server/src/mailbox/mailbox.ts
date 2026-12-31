@@ -17,7 +17,7 @@ import { IncomingFiles } from '../api/incoming-file.js'
 import { acceptInvoice } from '../api/read-or-refuse.js'
 import { incomingInvoices, invoiceMailboxes, mailboxFiles } from '../database/schema/index.js'
 import { UnreadableInvoice } from '../purchase/invoice-xml.js'
-import { type ReadFile, type ReadingBudget, readingBudget } from '../purchase/read-received.js'
+import { type InvoiceToKeep, type ReadingBudget, readingBudget } from '../purchase/read-received.js'
 import { keepReceivedInvoice } from '../purchase/received-invoices.js'
 import { todayInGermany } from '../today.js'
 import {
@@ -96,7 +96,7 @@ type Taken =
       readonly sha256: string
       readonly blob: KeptFile['blob']
       /** The e-invoice in it, or null for a PDF somebody enters by hand. */
-      readonly read: ReadFile | null
+      readonly read: InvoiceToKeep | null
     }
   | { readonly kind: 'refused'; readonly name: string; readonly problem: string }
 
@@ -403,7 +403,7 @@ export class InvoiceMailboxes {
         throw new SlowMail('Die Dateien einer E-Mail zu prüfen dauert zu lange.')
       }
 
-      taken.push(await this.takeFile(tenantId, file, read?.sender ?? 'unbekannt', budget))
+      taken.push(await this.takeFile(tenantId, file, read?.address ?? 'unbekannt', budget))
     }
 
     const refusals = taken.filter((each) => each.kind === 'refused')
@@ -568,7 +568,7 @@ export class InvoiceMailboxes {
           mediaType: file.kind === 'pdf' ? 'application/pdf' : 'application/xml',
           sender: `E-Mail von ${sender}`,
         },
-        async ({ bytes }, scanToo): Promise<ReadFile | null> => {
+        async ({ bytes }, scanToo): Promise<InvoiceToKeep | null> => {
           scanned = true
 
           try {
@@ -675,7 +675,7 @@ function stillThe(row: MailboxRow) {
 /**
  * Whether the server hands over any of these mails, on a line of its own: the
  * one before may be broken. One that lets everybody wait does not: the
- * businesses behind this one wait as well, and the line ends by itself.
+ * businesses behind this one wait as well, and its line is ended.
  */
 export async function handsOverAny(
   open: () => Promise<MailboxSession>,
@@ -715,14 +715,23 @@ async function askedForAny(
 
     try {
       session = await open()
+      late.addEventListener('abort', session.end)
 
-      if (mail.size <= largestMailBytes && (await session.source(mail.uid)) !== null) {
+      if (
+        !late.aborted &&
+        mail.size <= largestMailBytes &&
+        (await session.source(mail.uid)) !== null
+      ) {
         return true
       }
     } catch {
       // Asked for the next one, which is as good a proof.
     } finally {
-      await session?.close().catch(() => undefined)
+      if (late.aborted) {
+        session?.end()
+      } else {
+        await session?.close().catch(() => undefined)
+      }
     }
   }
 

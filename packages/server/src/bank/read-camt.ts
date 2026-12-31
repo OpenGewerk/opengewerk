@@ -13,7 +13,8 @@ import { isZip, unzip, ZipRefused } from '@opengewerk/platform-server'
 import {
   OversizedInvoice,
   Part,
-  type TagBudget,
+  mostText,
+  type XmlBudget,
   UnreadableInvoice,
   withInvoiceXml,
 } from '../purchase/invoice-xml.js'
@@ -430,7 +431,7 @@ function statementsOf(root: Part, room: Room): ToldStatement[] {
   })
 }
 
-function readXml(bytes: Uint8Array, budget: TagBudget, room: Room): ToldStatement[] {
+function readXml(bytes: Uint8Array, budget: XmlBudget, room: Room): ToldStatement[] {
   try {
     return withInvoiceXml(
       bytes,
@@ -490,7 +491,7 @@ export function readStatements(bytes: Uint8Array): readonly ReadStatement[] {
     string,
     { bank: string | null; madeOn: IsoDate | null; transactions: ReadTransaction[] }
   >()
-  const budget: TagBudget = { tags: mostTags }
+  const budget: XmlBudget = { tags: mostTags, text: mostText }
   const room: Room = { transactions: mostTransactions }
   let read = 0
 

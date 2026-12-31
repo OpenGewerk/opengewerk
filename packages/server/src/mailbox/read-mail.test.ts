@@ -1,6 +1,6 @@
 import type { Worker } from 'node:worker_threads'
 
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import type { FoundMail, MailboxSession } from './client.js'
 import { handsOverAny } from './mailbox.js'
@@ -30,27 +30,65 @@ describe('the mails of several businesses at once (#339)', () => {
   })
 
   it('do not wait for a server that lets one ask for its mails and gives none', async () => {
-    const never = new Promise<never>(() => undefined)
     let opened = 0
+    let fail: (reason: Error) => void = () => undefined
+    const end = vi.fn(() => {
+      fail(new Error('The line was ended'))
+    })
+    const session = {
+      source: () =>
+        new Promise<never>((_, reject) => {
+          fail = reject
+        }),
+      close: () => Promise.resolve(),
+      end,
+    } as unknown as MailboxSession
 
     expect(
       await handsOverAny(
         () => {
           opened += 1
 
-          return never
+          return Promise.resolve(session)
         },
         [found, found],
         50,
       ),
     ).toBe(false)
+    // Its line is gone as well, and none is opened for the next mail.
+    expect(end).toHaveBeenCalled()
+    await new Promise((resolve) => setTimeout(resolve, 20))
     expect(opened).toBe(1)
+  })
+
+  it('ask nothing over a line that opened too late', async () => {
+    const source = vi.fn(() => Promise.resolve(mail))
+    const end = vi.fn()
+    const session = { source, close: () => Promise.resolve(), end } as unknown as MailboxSession
+    let opens: (session: MailboxSession) => void = () => undefined
+
+    expect(
+      await handsOverAny(
+        () =>
+          new Promise((resolve) => {
+            opens = resolve
+          }),
+        [found],
+        20,
+      ),
+    ).toBe(false)
+    opens(session)
+    await vi.waitFor(() => {
+      expect(end).toHaveBeenCalled()
+    })
+    expect(source).not.toHaveBeenCalled()
   })
 
   it('go on where the server hands over another one', async () => {
     const session = {
       source: () => Promise.resolve(mail),
       close: () => Promise.resolve(),
+      end: () => undefined,
     } as unknown as MailboxSession
 
     expect(await handsOverAny(() => Promise.resolve(session), [found], 1_000)).toBe(true)

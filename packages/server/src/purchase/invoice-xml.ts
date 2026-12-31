@@ -32,19 +32,21 @@ export const largestInvoiceXmlBytes = 10_000_000
  * ones have many times as many as any invoice of that size. Whoever reads several files in
  * one go hands in one budget for all of them: packed, fifty fit into a mail.
  */
-export interface TagBudget {
+export interface XmlBudget {
   tags: number
+  /** How much text may still be read out of them, in characters. */
+  text: number
 }
 
 /** Enough for an invoice with thousands of lines. */
 export const invoiceTags = 500_000
 
 /**
- * How much text may be read out of one file, in characters. A value of
+ * How much text may be read out of an invoice, in characters. A value of
  * megabytes that is read again with every one of thousands of entries comes to
  * gigabytes, however small the file is; an invoice is read through a few times.
  */
-const mostText = 4 * largestInvoiceXmlBytes
+export const mostText = 4 * largestInvoiceXmlBytes
 
 /** What is left of it for the file that is open. One is read from beginning to end before the next. */
 let textLeft = 0
@@ -75,7 +77,7 @@ function tagsIn(bytes: Uint8Array, most: number): number {
 export function withInvoiceXml<Result>(
   bytes: Uint8Array,
   read: (root: XmlElement) => Result,
-  budget: TagBudget = { tags: invoiceTags },
+  budget: XmlBudget = { tags: invoiceTags, text: mostText },
 ): Result {
   if (bytes.byteLength > largestInvoiceXmlBytes) {
     throw new OversizedInvoice('Die XML-Datei ist größer als 10 MB und wird nicht gelesen.')
@@ -113,9 +115,13 @@ export function withInvoiceXml<Result>(
       )
     }
 
-    textLeft = mostText
+    textLeft = budget.text
 
-    return read(document.root)
+    try {
+      return read(document.root)
+    } finally {
+      budget.text = textLeft
+    }
   } finally {
     document.dispose()
   }

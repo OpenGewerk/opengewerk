@@ -123,6 +123,7 @@ const open: OpenMailbox = async (connection) => {
 
       return error === null ? Promise.resolve() : Promise.reject(error)
     },
+    end: () => undefined,
   }
 }
 
@@ -549,9 +550,10 @@ describe('a pass over the mailbox', () => {
   it('keeps nothing of a file the scanner refuses, and says so', async () => {
     await save().expect(204)
     scan = () => ({ state: 'infected', signature: 'Eicar-Test' })
-    mails = [{ uid: 10, source: mailWith([paper()]) }]
+    mails = [{ uid: 10, source: mailWith([paper()], 'Bitte 0800 anrufen <rechnung@gh.example>') }]
 
     const put = vi.spyOn(FileStore.prototype, 'put')
+    const taken = vi.spyOn(IncomingFiles.prototype, 'fromMail')
 
     await pass()
     // Nor on the disk, where no row would tell of it.
@@ -562,6 +564,14 @@ describe('a pass over the mailbox', () => {
     ])
     expect(await count('select 1 from files')).toBe(0)
     expect(read).toEqual([])
+
+    // The notice to the owner names the address, and not what stands beside it.
+    expect(taken).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ sender: 'E-Mail von rechnung@gh.example' }),
+      expect.anything(),
+    )
+    taken.mockRestore()
   })
 
   it('tries a mail again while the scanner does not answer, and goes on after it', async () => {

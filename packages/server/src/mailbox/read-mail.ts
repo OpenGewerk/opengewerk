@@ -14,6 +14,8 @@ export interface MailFile {
 export interface ReadMail {
   /** "Elektro-Großhandel <rechnung@gh.example>", as the mail says it: anybody can write anything there. */
   readonly sender: string | null
+  /** The address alone, for a notice that goes out: the name beside it could be a sentence. */
+  readonly address: string | null
   readonly subject: string | null
   readonly files: readonly MailFile[]
   /** Whether a mail attached to it was not read: damaged, or too deep inside others. */
@@ -176,6 +178,7 @@ export async function readMail(source: Uint8Array): Promise<ReadMail> {
           ? address
           : `${name} <${address}>`,
     ),
+    address: plain(address),
     subject: plain(mail.subject),
     leftOut: mail.leftOut,
     tooMany: mail.tooMany,

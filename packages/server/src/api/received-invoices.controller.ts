@@ -116,18 +116,17 @@ export class ReceivedInvoicesController {
   ) {
     const row = await this.rowOf(identity, invoiceId)
     const at = /^\d{1,4}$/.test(place) ? Number(place) : null
-    const { invoice, papers } = await readOrRefuse(await this.files.original(row.fileSha256), at)
+    const { invoice, paper } = await readOrRefuse(await this.files.original(row.fileSha256), at)
     const named = at === null ? undefined : invoice.attachments[at]
-    const [bytes] = papers
 
-    if (named === undefined || bytes === undefined) {
+    if (named === undefined || paper === null) {
       throw new NotFoundException('Diesen Anhang gibt es nicht.')
     }
 
     // What it is, from its bytes and not from what the invoice says of it.
     return served(
-      bytes,
-      storedMediaType(bytes, 'application/octet-stream'),
+      paper,
+      storedMediaType(paper, 'application/octet-stream'),
       receivedFileName(named.name ?? undefined),
     )
   }

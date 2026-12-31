@@ -41,6 +41,8 @@ export interface MailboxSession {
   source(uid: number): Promise<Uint8Array | null>
   markRead(uid: number): Promise<void>
   close(): Promise<void>
+  /** Ends the line at once, also in the middle of an answer that does not come. */
+  end(): void
 }
 
 export type OpenMailbox = (connection: MailboxConnection) => Promise<MailboxSession>
@@ -53,6 +55,13 @@ export class MailboxUnreachable extends Error {}
 
 /** The largest mail that is fetched: a file of the largest size, as a mail writes it, and its text. */
 export const largestMailBytes = Math.ceil(largestFileBytes * 1.4) + 1_000_000
+
+/**
+ * The most mails a folder may say it has. The library writes the numbers a
+ * search finds into a list, as many as the folder has: a range over all of
+ * them is forty bytes on the line and would be hundreds of megabytes here.
+ */
+const mostInFolder = 500_000
 
 /**
  * The most a server may send in answer to one command. Whose mailbox it is
@@ -85,6 +94,10 @@ const brokenLine = new Set(['ECONNRESET', 'ECONNREFUSED', 'EPIPE', 'ETIMEDOUT'])
  * (GHSA-5664-h6fc-v729).
  */
 function problemOf(error: unknown, connection: MailboxConnection): Error {
+  if (error instanceof MailboxRefused) {
+    return error
+  }
+
   const server = `${connection.host}:${String(connection.port)}`
 
   if (error instanceof MailDeliveryError) {
@@ -217,6 +230,19 @@ export function imapMailbox(
 
       const folder = await client.mailboxOpen(connection.folder)
 
+      if (folder.exists > mostInFolder) {
+        throw new MailboxRefused(
+          `Der Ordner „${connection.folder}“ hat zu viele E-Mails. Bitte einen eigenen Ordner für Rechnungen nehmen.`,
+        )
+      }
+
+      // Told anew at any time, also in the middle of an answer.
+      client.on('exists', ({ count }: { count: number }) => {
+        if (count > mostInFolder) {
+          client?.close()
+        }
+      })
+
       leaveAfter(limits.wholeMs)
 
       return sessionOf(
@@ -330,6 +356,10 @@ function sessionOf(
       await client.logout().catch(() => {
         client.close()
       })
+      ended()
+    },
+    end() {
+      client.close()
       ended()
     },
   }

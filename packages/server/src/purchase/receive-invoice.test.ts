@@ -30,7 +30,7 @@ import {
 import { zugferdPdf } from '../documents/zugferd.js'
 import { invoiceTags, largestInvoiceXmlBytes } from './invoice-xml.js'
 import { invoiceInPdf } from './pdf-invoice.js'
-import { mostUnpackedBytes, readingBudget, readReceived } from './read-received.js'
+import { mostUnpackedBytes, readingBudget, readReceived, readToKeep } from './read-received.js'
 import {
   mostInvoiceAttachments,
   readInvoiceAttachments,
@@ -1029,21 +1029,60 @@ describe('a file', () => {
     }, 10)
     // Nearly as many elements as an invoice may have.
     const large = ublInvoice.replace('</Invoice>', `${'<a/>'.repeat(490_000)}</Invoice>`)
-    const file = await readReceived(bytes(large), 'all')
+    const file = await readToKeep(bytes(large))
+    const unnumbered = ublInvoice.replace('<cbc:ID>RG-88123</cbc:ID>', '')
 
     clearInterval(beat)
     longest = Math.max(longest, performance.now() - last)
     expect(longest).toBeLessThan(400)
-    expect(file.container).toBe('xml')
-    expect(file.invoice.number).toBe('RG-88123')
+    expect(file.keep).toMatchObject({ container: 'xml', syntax: 'ubl', number: 'RG-88123' })
     expect(file.papers.map((each) => Buffer.from(each))).toEqual([Buffer.from('%PDF-1.7\n')])
-    // Asked for alone: the paper at its place, or none.
-    await expect(readReceived(bytes(ublInvoice), 0)).resolves.toMatchObject({
-      findings: [],
-      papers: [expect.any(Uint8Array)],
-    })
-    await expect(readReceived(bytes(ublInvoice), 7)).resolves.toMatchObject({ papers: [] })
-    await expect(readReceived(bytes(ublInvoice))).resolves.toMatchObject({ papers: [] })
+    expect((await readToKeep(bytes(unnumbered))).keep.findings).toContainEqual(
+      expect.objectContaining({ rule: 'BR-02' }),
+    )
+
+    // To look at: the invoice, and the paper at a place or none.
+    const looked = await readReceived(bytes(ublInvoice), 0)
+
+    expect(looked.invoice.number).toBe('RG-88123')
+    expect(Buffer.from(looked.paper ?? [])).toEqual(Buffer.from('%PDF-1.7\n'))
+    expect((await readReceived(bytes(ublInvoice), 7)).paper).toBeNull()
+    expect((await readReceived(bytes(ublInvoice))).paper).toBeNull()
+  })
+
+  it('hands on no more of an invoice than is kept, however much stands in it', async () => {
+    const long = ublInvoice
+      .replaceAll('RG-88123', 'R'.repeat(3_000_000))
+      .replace(
+        /<cbc:DocumentCurrencyCode>[^<]*/,
+        `<cbc:DocumentCurrencyCode>${'€'.repeat(100_000)}`,
+      )
+    const { keep } = await readToKeep(bytes(long))
+
+    expect(keep.number).toHaveLength(200)
+    expect(JSON.stringify(keep).length).toBeLessThan(20_000)
+  })
+
+  it('shares what may be read out of them among the files that come together', async () => {
+    const [sample] = samples
+
+    if (sample === undefined) {
+      throw new Error('There is no sample to write an invoice from.')
+    }
+
+    // One megabyte, asked for by thirty payments: every file for itself is one that may be read.
+    const file = bytes(
+      ciiInvoice(sample.content, sample.profile).replace(
+        /<ram:ApplicableHeaderTradeSettlement>/,
+        `$&<ram:PaymentReference>${'€'.repeat(1_000_000)}</ram:PaymentReference>` +
+          '<ram:SpecifiedTradeSettlementPaymentMeans/>'.repeat(30),
+      ),
+    )
+    const budget = readingBudget(60_000)
+
+    await expect(readToKeep(file, budget)).resolves.toBeDefined()
+    await expect(readToKeep(file, budget)).rejects.toThrow(/mehr Text/)
+    await expect(readToKeep(file)).resolves.toBeDefined()
   })
 
   it('is read by nothing of the server but the thread', () => {

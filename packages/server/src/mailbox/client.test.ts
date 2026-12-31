@@ -227,6 +227,31 @@ describe('a mailbox', () => {
     await session.close()
   })
 
+  it('writes no list of millions for a folder that says it has them', async () => {
+    const opened = await listening({ claims: { opened: 20_000_000 } })
+
+    expect(await refusal(imapMailbox(here, inTheClear)(opened))).toBeInstanceOf(MailboxRefused)
+    await server?.close()
+
+    const later = await listening({ claims: { searched: 20_000_000 } })
+    const session = await imapMailbox(here, inTheClear)(later)
+
+    await expect(session.after(9)).rejects.toBeInstanceOf(MailboxUnreachable)
+    // The line ended there: with the list written, its first mails would be asked for.
+    expect(server?.commands.join('\n')).toContain('UID SEARCH')
+    expect(server?.commands.join('\n')).not.toContain('UID FETCH')
+    session.end()
+  })
+
+  it('is ended in the middle of an answer that does not come', async () => {
+    const connection = await listening({ drips: true })
+    const session = await imapMailbox(here, inTheClear)(connection)
+    const asked = session.source(12)
+
+    session.end()
+    await expect(asked).rejects.toBeInstanceOf(MailboxUnreachable)
+  })
+
   it('comes again for a name that does not resolve: the resolver may be away', async () => {
     const connection = await listening()
     const error = await refusal(

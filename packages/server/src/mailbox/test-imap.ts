@@ -20,6 +20,8 @@ export interface FakeImapOptions {
   readonly refusesLogin?: string
   /** Sends a mail without end, whatever size it names, or goes on listing or counting mails. */
   readonly floods?: 'mail' | 'list' | 'search'
+  /** How many mails it says the folder has, when it is opened and once more before a search. */
+  readonly claims?: { readonly opened?: number; readonly searched?: number }
   /** Names mails in a search that are gone when they are asked for. */
   readonly forgets?: boolean
   /** The day every mail came, as written, instead of its own. */
@@ -126,7 +128,7 @@ export async function fakeImapServer(options: FakeImapOptions = {}): Promise<Fak
       }
 
       say('* FLAGS (\\Seen)')
-      say(`* ${String(mails.length)} EXISTS`)
+      say(`* ${String(options.claims?.opened ?? mails.length)} EXISTS`)
       say(`* OK [UIDVALIDITY ${String(options.uidValidity ?? 7)}] valid`)
       say(`* OK [UIDNEXT ${String(Math.max(0, ...mails.map((mail) => mail.uid)) + 1)}] next`)
       say(`${tag} OK [READ-WRITE] open`)
@@ -138,6 +140,10 @@ export async function fakeImapServer(options: FakeImapOptions = {}): Promise<Fak
       socket.on('close', () => {
         clearInterval(drip)
       })
+    } else if (options.claims?.searched !== undefined && name.startsWith('UID SEARCH')) {
+      say(`* ${String(options.claims.searched)} EXISTS`)
+      say(`* ESEARCH (TAG "${tag}") UID ALL 10:4294967295`)
+      say(`${tag} OK done`)
     } else if (options.floods === 'search' && name.startsWith('UID SEARCH')) {
       flood(socket, () => `* SEARCH ${'123456789 '.repeat(6_000)}\r\n`)
     } else if (options.floods === 'list' && name.startsWith('UID FETCH')) {
