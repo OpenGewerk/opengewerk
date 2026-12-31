@@ -411,6 +411,17 @@ describe('a token', () => {
     await redeem(code).expect(200)
   })
 
+  it('is not read further than a code or a token is long', async () => {
+    const { code } = await invited()
+
+    await http()
+      .post('/api/kanzlei/v1/token')
+      .type('form')
+      .send(`grant_type=authorization_code&code=${code}&x=${'y'.repeat(4096)}`)
+      .expect(400)
+    await redeem(code).expect(200)
+  })
+
   it('is counted for a whole network of an address of version 6', async () => {
     for (let index = 1; index <= 11; index += 1) {
       const { status } = await redeem('0000-0000').set(
@@ -697,11 +708,32 @@ describe('what a firm asks', () => {
     })
     await log(pair.access_token, {}, '?cursor=x').expect(400)
 
-    for (const moment of ['2026-13-01T00:00:00', '2027-02-30T00:00:00', '0000-01-01T00:00:00']) {
-      const none = Buffer.from(`${moment}.000000Z ${newId()}`).toString('base64url')
+    for (const place of [
+      ...[
+        '2026-13-01T00:00:00',
+        '2027-02-30T00:00:00',
+        '0000-01-01T00:00:00',
+        '2026-12-01T25:00:00',
+      ].map((moment) => `${moment}.000000Z ${newId()}`),
+      `2026-12-01 ${newId()}`,
+      '2026-12-01T10:00:00.000000Z',
+      '2026-12-01T10:00:00.000000Z niemand',
+    ]) {
+      const none = Buffer.from(place).toString('base64url')
 
-      await log(pair.access_token, {}, `?cursor=${none}`).expect(400)
+      expect((await log(pair.access_token, {}, `?cursor=${none}`)).body).toMatchObject({
+        code: 'parameter_invalid',
+        parameter: 'cursor',
+      })
     }
+
+    for (const wrong of ['501', '-1', '1.5', 'zehn', '1000']) {
+      await log(pair.access_token, {}, `?limit=${wrong}`).expect(400)
+    }
+
+    await log(pair.access_token, {}, '?limit=500').expect(200)
+    await log(pair.access_token, {}, '?limit=1&limit=2').expect(400)
+    await log(pair.access_token, {}, '?cursor=a&cursor=b').expect(400)
   })
 
   it('is of its own business and its own connection alone', async () => {
@@ -888,6 +920,19 @@ describe('what a firm asks', () => {
     await log(pair.access_token, { 'If-None-Match': etag }, '?limit=1').expect(200)
   })
 
+  it('stays on no way station, and a long address is cut in the log', async () => {
+    const { pair } = await connected()
+    const answer = await log(pair.access_token, {}, `?x=${'y'.repeat(600)}`).expect(200)
+
+    expect(answer.headers['cache-control']).toBe('private, no-cache')
+
+    const { rows } = await admin.query<{ length: number }>(
+      'select length(path)::int as length from access_log',
+    )
+
+    expect(rows).toEqual([{ length: 500 }])
+  })
+
   it('goes nowhere when its line cannot be written', async () => {
     const { pair } = await connected()
 
@@ -906,18 +951,26 @@ describe('what a firm asks', () => {
 
 describe('the rollback of 0219', () => {
   const rollback = readFileSync(join(migrationsFolder, 'down', '0219_tax_firms.sql'), 'utf8')
-  const gone = async () => {
+  const leftAfter = async () => {
     const client = await admin.connect()
 
     try {
       await client.query('begin; set local role opengewerk_owner')
       await client.query(rollback)
 
-      const { rows } = await client.query<{ rights: string[] }>(
-        "select rights from tenant_roles where 'tax_firm.manage' = any (rights)",
+      // Whatever of it is still there, by name.
+      const { rows } = await client.query<{ left: string }>(
+        `select 'right' as left from tenant_roles where 'tax_firm.manage' = any (rights)
+         union all select tablename from pg_tables
+          where schemaname = 'public' and tablename like 'tax_firm%'
+         union all select proname::text from pg_proc where proname = 'tax_firm_for'
+         union all select column_name::text from information_schema.columns
+          where table_name = 'access_log'
+            and (column_name in ('tax_firm_id', 'user_reference', 'request_id', 'scope', 'missing_scope')
+              or (column_name = 'user_id' and is_nullable = 'YES'))`,
       )
 
-      return rows.length === 0
+      return rows.map(({ left }) => left)
     } finally {
       await client.query('rollback')
       client.release()
@@ -926,8 +979,8 @@ describe('the rollback of 0219', () => {
 
   it('takes everything back, and stops once a firm was invited', async () => {
     await shipRoles(admin, north)
-    expect(await gone()).toBe(true)
+    expect(await leftAfter()).toEqual([])
     await invited()
-    await expect(gone()).rejects.toThrow(/die Rücknahme von 0219 bricht ab/)
+    await expect(leftAfter()).rejects.toThrow(/die Rücknahme von 0219 bricht ab/)
   })
 })
