@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto'
+
 import { HttpException, Inject, Injectable, ServiceUnavailableException } from '@nestjs/common'
 import { fileNotChecked, largestFileBytes, type TenantId } from '@opengewerk/domain'
 import {
@@ -10,12 +12,17 @@ import {
   startRepeating,
   type TenantTransaction,
 } from '@opengewerk/platform-server'
-import { and, eq, inArray } from 'drizzle-orm'
+import { and, eq, inArray, lt } from 'drizzle-orm'
 
 import type { RequestIdentity } from '../api/identity.js'
 import { IncomingFiles } from '../api/incoming-file.js'
 import { acceptInvoice } from '../api/read-or-refuse.js'
-import { incomingInvoices, invoiceMailboxes, mailboxFiles } from '../database/schema/index.js'
+import {
+  incomingInvoices,
+  invoiceMailboxes,
+  mailboxFiles,
+  mailboxMails,
+} from '../database/schema/index.js'
 import { isPdf } from '../purchase/is-pdf.js'
 import { UnreadableInvoice } from '../purchase/invoice-xml.js'
 import { type InvoiceToKeep, type ReadingBudget, readingBudget } from '../purchase/read-received.js'
@@ -36,6 +43,8 @@ import { keptConnection, type MailboxRow } from './settings.js'
 export interface InvoiceMailboxContext {
   readonly key: SecretKey
   readonly open: OpenMailbox
+  /** Shorter in a test. */
+  readonly answerWithinMs?: number
 }
 
 /** The context under which a module hands it in, null on an instance that fetches nothing. */
@@ -80,6 +89,15 @@ const askedAgainMs = 300_000
 /** How far back a folder is read whose mails the server numbered anew. */
 const daysReadAgain = 14
 
+/**
+ * How long a mail is remembered as dealt with. One of the days read again
+ * came before it was, and the day begins elsewhere at some servers.
+ */
+const daysRemembered = daysReadAgain + 2
+
+/** How long somebody who asked for a pass waits for its end: many a proxy gives up after a minute. */
+const answerWithinMs = 45_000
+
 /** What a pass took in, and how often it left something out and says why. */
 interface Counts {
   readonly invoices: number
@@ -90,8 +108,11 @@ interface Counts {
 /** What somebody who asked for a pass is told. */
 export type MailboxPass =
   | ({ readonly state: 'read' } & Counts)
-  | { readonly state: 'none' | 'busy' | 'stopped' }
+  | { readonly state: 'none' | 'busy' | 'stopped' | 'running' }
   | { readonly state: 'failed'; readonly problem: string }
+
+/** A mail of a pass, and whether it was there when the server numbered its mails anew. */
+type MailToTake = FoundMail & { readonly again: boolean }
 
 type KeptFile = Awaited<ReturnType<IncomingFiles['fromMail']>>
 
@@ -129,6 +150,7 @@ export class InvoiceMailboxes {
   private readonly looked = new Map<TenantId, Date>()
   private readonly failures = new Map<string, number>()
   private readonly retried = new Map<TenantId, number>()
+  private readonly begun = new Set<Promise<unknown>>()
   private ending = false
 
   constructor(
@@ -148,6 +170,55 @@ export class InvoiceMailboxes {
    */
   end(): void {
     this.ending = true
+  }
+
+  /** Once the passes somebody asked for are through, also those nobody waits for any more. */
+  async settled(): Promise<void> {
+    await Promise.allSettled(this.begun)
+  }
+
+  /** Whether the mailbox of a business is being read right now. */
+  reads(tenantId: TenantId): boolean {
+    return this.busy.has(tenantId)
+  }
+
+  /**
+   * A pass for somebody who waits for it, and not for longer than a proxy
+   * does (#1502): it goes on by itself then, and what it takes in stands in
+   * the list as with any other.
+   */
+  async passFor(tenantId: TenantId): Promise<MailboxPass> {
+    const pass = this.pass(tenantId, true)
+    const ended = pass.then(
+      () => undefined,
+      () => undefined,
+    )
+
+    this.begun.add(ended)
+    void ended.then(() => this.begun.delete(ended))
+
+    let timer: NodeJS.Timeout | undefined
+    let left = false
+
+    pass.catch((error: unknown) => {
+      if (left) {
+        console.error(`Das Rechnungspostfach des Betriebs ${tenantId} ist nicht gelesen.`, error)
+      }
+    })
+
+    try {
+      return await Promise.race([
+        pass,
+        new Promise<MailboxPass>((resolve) => {
+          timer = setTimeout(() => {
+            left = true
+            resolve({ state: 'running' })
+          }, this.context?.answerWithinMs ?? answerWithinMs)
+        }),
+      ])
+    } finally {
+      clearTimeout(timer)
+    }
   }
 
   /** One pass over every business; one whose mailbox fails holds up no other. */
@@ -246,14 +317,17 @@ export class InvoiceMailboxes {
     asked: boolean,
     openAnew: () => Promise<MailboxSession>,
   ): Promise<Counts> {
-    const last =
+    const { last, againTo } =
       row.uidValidity === session.uidValidity
-        ? row.lastUid
+        ? { last: row.lastUid, againTo: row.againTo }
         : await this.beginAnew(tenantId, row, session)
     let [invoices, files, refused] = [0, 0, 0]
     const until = performance.now() + passMs
 
-    const mails = await session.after(last)
+    const mails = (await session.after(last)).map((mail) => ({
+      ...mail,
+      again: mail.uid <= againTo,
+    }))
 
     for (const [place, mail] of mails.slice(0, mostMailsPerPass).entries()) {
       if (this.ending || performance.now() > until) {
@@ -288,25 +362,26 @@ export class InvoiceMailboxes {
   /**
    * Where to go on once the server numbered the mails anew, as after a move
    * to another one: the numbers kept say nothing any more. The mails of the
-   * last two weeks are read again, and a file that is there already is not
-   * taken twice.
+   * last two weeks are read again, and those among them that were dealt with
+   * before are passed over.
    */
   private async beginAnew(
     tenantId: TenantId,
     row: MailboxRow,
     session: MailboxSession,
-  ): Promise<number> {
+  ): Promise<{ readonly last: number; readonly againTo: number }> {
     const day = new Date()
 
     day.setUTCDate(day.getUTCDate() - daysReadAgain)
 
     const [first] = await session.since(day)
+    const againTo = session.uidNext - 1
     const last = (first?.uid ?? session.uidNext) - 1
 
     const marked = await this.inTenant(tenantId, (tx) =>
       tx
         .update(invoiceMailboxes)
-        .set({ uidValidity: session.uidValidity, lastUid: last, updatedAt: new Date() })
+        .set({ uidValidity: session.uidValidity, lastUid: last, againTo, updatedAt: new Date() })
         .where(stillThe(row))
         .returning({ id: invoiceMailboxes.id }),
     )
@@ -315,7 +390,7 @@ export class InvoiceMailboxes {
       throw new MailboxChanged()
     }
 
-    return last
+    return { last, againTo }
   }
 
   /**
@@ -327,7 +402,7 @@ export class InvoiceMailboxes {
     tenantId: TenantId,
     row: MailboxRow,
     session: MailboxSession,
-    mail: FoundMail,
+    mail: MailToTake,
     asked: boolean,
     othersCome: (round: number) => Promise<boolean>,
   ): Promise<Counts> {
@@ -379,9 +454,19 @@ export class InvoiceMailboxes {
     tenantId: TenantId,
     row: MailboxRow,
     session: MailboxSession,
-    mail: FoundMail,
+    mail: MailToTake,
     givenUp: string | null,
   ): Promise<Counts> {
+    // Only what is read again: a mail somebody laid into the folder once more
+    // is one they want to have read.
+    const passedOver = async (sha256: string) =>
+      mail.again && (await this.passedOver(tenantId, row, session, mail, sha256))
+    const nothing = { invoices: 0, files: 0, refused: 0 }
+
+    if (await passedOver(checksumOf(mail, null))) {
+      return nothing
+    }
+
     const taken: Taken[] = []
     let problem =
       givenUp ??
@@ -394,6 +479,12 @@ export class InvoiceMailboxes {
             throw error instanceof MailboxUnreachable ? new MailNotHandedOver(error.message) : error
           })
         : null
+    const sha256 = checksumOf(mail, source)
+
+    if (source !== null && (await passedOver(sha256))) {
+      return nothing
+    }
+
     const read =
       source === null
         ? null
@@ -488,17 +579,11 @@ export class InvoiceMailboxes {
         files += await this.keepForSomebody(tx, tenantId, each, invoiceId, said)
       }
 
-      // Only while the mailbox is the one that was opened: saved anew
-      // meanwhile, its numbers are of another folder.
-      const marked = await tx
-        .update(invoiceMailboxes)
-        .set({ lastUid: mail.uid, updatedAt: new Date() })
-        .where(and(stillThe(row), eq(invoiceMailboxes.uidValidity, session.uidValidity)))
-        .returning({ id: invoiceMailboxes.id })
-
-      if (marked.length === 0) {
-        throw new MailboxChanged()
+      if (taken.length > 0) {
+        await remember(tx, tenantId, sha256)
       }
+
+      await moveOn(tx, row, session, mail)
 
       return { invoices, files, refused: taken.filter(({ kind }) => kind === 'refused').length }
     })
@@ -509,6 +594,28 @@ export class InvoiceMailboxes {
     }
 
     return counts
+  }
+
+  /** Goes on behind a mail that was dealt with before the server numbered it anew, if it was. */
+  private passedOver(
+    tenantId: TenantId,
+    row: MailboxRow,
+    session: MailboxSession,
+    mail: FoundMail,
+    sha256: string,
+  ): Promise<boolean> {
+    return this.inTenant(tenantId, async (tx) => {
+      const [known] = await tx
+        .select({ id: mailboxMails.id })
+        .from(mailboxMails)
+        .where(eq(mailboxMails.mailSha256, sha256))
+
+      if (known !== undefined) {
+        await moveOn(tx, row, session, mail)
+      }
+
+      return known !== undefined
+    })
   }
 
   /**
@@ -701,6 +808,48 @@ function stillThe(row: MailboxRow) {
 }
 
 /**
+ * Marks a mail as read. Only while the mailbox is the one that was opened:
+ * saved anew meanwhile, its numbers are of another folder.
+ */
+async function moveOn(
+  tx: TenantTransaction,
+  row: MailboxRow,
+  session: MailboxSession,
+  mail: FoundMail,
+): Promise<void> {
+  const marked = await tx
+    .update(invoiceMailboxes)
+    .set({ lastUid: mail.uid, updatedAt: new Date() })
+    .where(and(stillThe(row), eq(invoiceMailboxes.uidValidity, session.uidValidity)))
+    .returning({ id: invoiceMailboxes.id })
+
+  if (marked.length === 0) {
+    throw new MailboxChanged()
+  }
+}
+
+/**
+ * What a mail is known by whatever number it has: all of its bytes, and not
+ * the Message-ID, which a program may write the same into each of its mails.
+ * One that was not fetched has its size and the moment it came.
+ */
+function checksumOf(mail: FoundMail, source: Uint8Array | null): string {
+  return createHash('sha256')
+    .update(source ?? `not fetched:${String(mail.size)}:${mail.arrivedAt.toISOString()}`)
+    .digest('hex')
+}
+
+/** Remembers a mail as dealt with, and forgets those too old to be read again. */
+async function remember(tx: TenantTransaction, tenantId: TenantId, sha256: string): Promise<void> {
+  const before = new Date()
+
+  before.setUTCDate(before.getUTCDate() - daysRemembered)
+
+  await tx.delete(mailboxMails).where(lt(mailboxMails.createdAt, before))
+  await tx.insert(mailboxMails).values({ tenantId, mailSha256: sha256 }).onConflictDoNothing()
+}
+
+/**
  * Whether the server hands over any of these mails, on a line of its own: the
  * one before may be broken. One that lets everybody wait does not: the
  * businesses behind this one wait as well, and its line is ended.
@@ -858,10 +1007,9 @@ export function startInvoiceMailboxWorker(
   })
 
   return {
-    stop: () => {
+    stop: async () => {
       mailboxes.end()
-
-      return job.stop()
+      await Promise.all([job.stop(), mailboxes.settled()])
     },
   }
 }

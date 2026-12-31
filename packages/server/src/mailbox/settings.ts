@@ -2,7 +2,7 @@ import type { TenantId } from '@opengewerk/domain'
 import { isHostName, type SecretKey, type TenantTransaction } from '@opengewerk/platform-server'
 import { eq, sql } from 'drizzle-orm'
 
-import { invoiceMailboxes } from '../database/schema/index.js'
+import { invoiceMailboxes, mailboxMails } from '../database/schema/index.js'
 import { forgetSecret, keepSecret, readSecret } from '../secrets/store.js'
 import type { MailboxConnection } from './client.js'
 
@@ -277,6 +277,7 @@ export async function keepMailbox(
     ...settings,
     uidValidity: goesOn ? row.uidValidity : opened.uidValidity,
     lastUid: goesOn ? row.lastUid : opened.uidNext - 1,
+    againTo: goesOn ? row.againTo : 0,
     problem: null,
     stopped: false,
     revision: (row?.revision ?? 0) + 1,
@@ -300,6 +301,7 @@ export async function keepMailbox(
 export async function removeMailbox(tx: TenantTransaction, tenantId: TenantId): Promise<boolean> {
   await settingsLock(tx, tenantId)
   await forgetSecret(tx, tenantId, 'imap_password')
+  await tx.delete(mailboxMails).where(eq(mailboxMails.tenantId, tenantId))
 
   const gone = await tx
     .delete(invoiceMailboxes)
