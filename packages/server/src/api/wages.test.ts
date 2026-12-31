@@ -624,6 +624,39 @@ describe('a holiday', () => {
     }
   })
 
+  it('are abroad where only a break names the site there, however long ago somebody was', async () => {
+    const site = await planted(
+      `insert into sites (tenant_id, customer_id, designation, country)
+         select tenant_id, id, 'Werk Linz', 'AT' from customers where tenant_id = $1 limit 1`,
+      [north.id],
+    )
+    const linz = await planted(
+      `insert into jobs (tenant_id, customer_id, site_id, kind, designation)
+         select tenant_id, customer_id, id, 'project', 'Anlage prüfen' from sites where id = $1`,
+      [site],
+    )
+    const journeyTo = async (on: string, jobId: string) => {
+      await recorded('jonas', `${on} 06:00`, `${on} 11:00`, { jobId: null, kind: 'travel' })
+      await recorded('jonas', `${on} 11:00`, `${on} 12:00`, { jobId, kind: 'break' })
+      await recorded('jonas', `${on} 12:00`, `${on} 17:00`, { jobId: null, kind: 'travel' })
+    }
+    const away = async (of: string) =>
+      (await month(of)).person?.daysAway.map((each) => [each.on, each.allowanceCents])
+
+    // Never there before, and there once, with another place since.
+    await journeyTo('2026-01-07', linz)
+    await recorded('jonas', '2026-01-13 07:00', '2026-01-13 12:00', { jobId: linz })
+    await recorded('jonas', '2026-02-10 07:00', '2026-02-10 12:00')
+    await journeyTo('2026-05-06', linz)
+    await journeyTo('2026-05-07', job)
+
+    expect(await away('2026-01')).toEqual([['2026-01-07', 0]])
+    expect(await away('2026-05')).toEqual([
+      ['2026-05-06', 0],
+      ['2026-05-07', 1_400],
+    ])
+  })
+
   it('count the time at the business as none away, where it is the first place of work of the person', async () => {
     await recorded('jonas', '2026-04-14 06:00', '2026-04-14 10:00', { jobId: null })
     await recorded('jonas', '2026-04-14 10:00', '2026-04-14 15:00')

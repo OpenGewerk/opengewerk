@@ -129,6 +129,8 @@ export interface WageEntry {
   readonly jobId: string | null
   /** Where the job is, for the three months at one place. */
   readonly siteId: string | null
+  /** Whether that is abroad: a break says so as well, which is no visit there. */
+  readonly abroad?: boolean
   /** Whether the job was an emergency call (#293). */
   readonly emergency: boolean
 }
@@ -998,7 +1000,10 @@ export function awayDaysOf(
   runsKept.set(visits, runs)
 
   const over = (siteId: string, on: IsoDate) => mealLimitOver(visits, siteId, on, rules, runs)
-  const abroad = new Set(visits.filter((each) => each.abroad).map((each) => each.siteId))
+  // Of the entries for the days that have some, of the visits for where somebody still is.
+  const abroad = new Set(
+    [...entries, ...visits].flatMap((each) => (each.abroad ? [each.siteId] : [])),
+  )
   const parts: AwayPart[] = []
 
   for (const stretch of stretchesOf(entries)) {

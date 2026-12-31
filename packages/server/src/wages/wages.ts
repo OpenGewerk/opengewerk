@@ -152,13 +152,14 @@ async function visitsOf(
     return found
   }
 
-  // Well before the first of the days, and over the turn of a week in any case.
-  const looked = addDays(days.from, -40)
   const restart = Math.max(
     ...[days.from, days.to].map((on) =>
       Number(shippedRules.valueAt('wage.meal_restart', 'days', on)),
     ),
   )
+  // Whoever was at a place that long before one of the days is still in its three months. The
+  // days themselves begin up to a week before the first, with its nights and entries.
+  const looked = addDays(days.from, -(restart + 12))
   const { rows } = await tx.execute<{
     user_id: string
     site_id: string
@@ -456,7 +457,11 @@ export async function wageMonth(
     if (!corrected) {
       const own = entries.get(userId) ?? []
 
-      own.push({ ...entry, emergency: emergencyAt !== null })
+      own.push({
+        ...entry,
+        abroad: country !== null && country !== 'DE',
+        emergency: emergencyAt !== null,
+      })
       entries.set(userId, own)
     }
   }

@@ -72,6 +72,10 @@ die Versionsnummern folgen der [Semantischen Versionierung](https://semver.org/l
 
 ### Behoben
 
+- Ein Tag, an dem nur eine Pause ein Objekt im Ausland nennt, zählt in der Lohnvorbereitung jetzt immer als Ausland
+  (#1515). Warum: Dort gilt die Verpflegungspauschale für Deutschland nicht. War die Person noch nie zum Arbeiten an dem
+  Objekt, ging die Auslöse bisher steuerfrei hinaus. Betrifft das einen Monat, der schon übergeben ist, kommt der
+  Unterschied als Nachtrag mit dem nächsten.
 - Kopieren, das nicht geht, sagt es jetzt (#1513). Lehnt der Browser ab oder läuft OpenGewerk ohne Zertifikat, tat der
   Knopf bei Einladungslinks und der Kalenderadresse nichts. Jetzt steht dort, dass der Text von Hand zu kopieren ist.
   Warum: Ein Einladungslink wird nur einmal angezeigt, und wer ihn nicht kopiert hat, merkte es erst beim Einfügen.

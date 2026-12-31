@@ -1198,6 +1198,24 @@ describe('the days away', () => {
     ])
   })
 
+  it('are abroad where only a break says so, with no visit there before', () => {
+    const journey = { kind: 'travel', jobId: null, siteId: null } as const
+    const day6 = (change: Partial<WageEntry>) =>
+      away(
+        [
+          work(['2026-10-06', '06:00'], ['2026-10-06', '11:00'], journey),
+          work(['2026-10-06', '11:00'], ['2026-10-06', '12:00'], { kind: 'break', ...change }),
+          work(['2026-10-06', '12:00'], ['2026-10-06', '17:00'], journey),
+        ],
+        [],
+        { awayDayCents: 1_400 },
+        [],
+      ).map((each) => [each.on, each.abroad, each.allowanceCents, each.taxFreeCents])
+
+    expect(day6({ siteId: 's-9', abroad: true })).toEqual([['2026-10-06', true, 0, 0]])
+    expect(day6({ siteId: 's-9', abroad: false })).toEqual([['2026-10-06', false, 1_400, 1_400]])
+  })
+
   it('see work abroad on a day beside a night away, though it counts for the day beside it', () => {
     // Another day's visit abroad would tell where the night was, and there is none.
     const eighth = (night: string, ...entries: Parameters<typeof away>[0]) =>
