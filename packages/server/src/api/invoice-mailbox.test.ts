@@ -1568,7 +1568,9 @@ describe('a pass over the mailbox', () => {
       expect(list.mailbox?.reading).toBe(false)
       expect(list.files).toHaveLength(1)
     } finally {
+      // Also where something failed above: the next test clears the tables.
       goOn()
+      await app.get(InvoiceMailboxes).settled()
       delete context.answerWithinMs
     }
   })
@@ -1594,7 +1596,9 @@ describe('a pass over the mailbox', () => {
       await app.get(InvoiceMailboxes).settled()
       expect(said).toHaveBeenCalledTimes(1)
     } finally {
+      // Also where something failed above: the next test clears the tables.
       goOn()
+      await app.get(InvoiceMailboxes).settled()
       delete context.answerWithinMs
       said.mockRestore()
     }
@@ -1858,11 +1862,12 @@ describe('a file that waits', () => {
 describe('the rollback of 0218', () => {
   it('takes what is remembered of the mails, and can be made again', async () => {
     const text = (...path: string[]) => readFileSync(join(migrationsFolder, ...path), 'utf8')
-    const client = await admin.connect()
 
     await save().expect(204)
     mails = [{ uid: 10, source: mailWith([paper()]) }]
     await pass()
+
+    const client = await admin.connect()
 
     try {
       await client.query('begin; set local role opengewerk_owner')

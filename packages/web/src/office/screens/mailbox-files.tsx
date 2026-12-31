@@ -264,7 +264,7 @@ export function MailboxFiles() {
                     ? 'Diese Dateien kamen per E-Mail und sind keine E-Rechnung. Erfassen oder weglegen.'
                     : 'Das kam per E-Mail und braucht noch jemanden. Wo etwas nicht übernommen wurde, steht der Grund dabei.'))}
             {more
-              ? ` Gezeigt sind ${String(files.length)}, Dateien vor Hinweisen. Weitere warten.`
+              ? ` Die Liste zeigt ${String(files.length)} Einträge, zuerst die wartenden Dateien. Dahinter kommen noch mehr.`
               : ''}
           </span>
         }

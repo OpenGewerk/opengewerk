@@ -353,11 +353,13 @@ describe('what came by mail', () => {
     files = [waiting, { ...waiting, id: 'f-2' }]
     open(<MailboxFiles />)
     expect(await screen.findAllByRole('button', { name: /weglegen/ })).toHaveLength(2)
-    expect(screen.queryByText(/weitere warten/)).toBeNull()
+    expect(screen.queryByText(/kommen noch mehr/)).toBeNull()
     more = true
     await queries.invalidateQueries()
     expect(
-      await screen.findByText(/Gezeigt sind 2, Dateien vor Hinweisen. Weitere warten/),
+      await screen.findByText(
+        /Die Liste zeigt 2 Einträge, zuerst die wartenden Dateien. Dahinter kommen noch mehr/,
+      ),
     ).toBeTruthy()
   })
 
