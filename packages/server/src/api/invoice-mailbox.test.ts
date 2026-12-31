@@ -382,6 +382,29 @@ describe('the settings of the mailbox', () => {
     expect(fetched).toEqual([10, 15, 5])
   })
 
+  it('do not go back behind a pass that ran while they were tried', async () => {
+    await save().expect(204)
+    uidNext = 11
+    meanwhile = async () => {
+      mails = [{ uid: 11, source: mailWith([paper()]) }]
+      expect(await pass()).toMatchObject({ state: 'read', files: 1 })
+    }
+    await save().expect(204)
+    await pass()
+    expect(fetched).toEqual([11])
+
+    // Nor behind one that went on in the new numbering.
+    uidNext = 3
+    meanwhile = async () => {
+      uidValidity = '8'
+      mails = [{ uid: 3, source: mailWith([paper('neu.pdf')]) }]
+      expect(await pass()).toMatchObject({ state: 'read' })
+    }
+    await save().expect(204)
+    await pass()
+    expect(fetched).toEqual([11, 3])
+  })
+
   it('are for whoever keeps the mail settings, in the own business', async () => {
     await save(settings, office).expect(403)
     await save(settings, technician).expect(403)

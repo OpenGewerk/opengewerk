@@ -195,11 +195,11 @@ export async function connectionToTry(
   tenantId: TenantId,
   key: SecretKey,
   wanted: MailboxInput,
-): Promise<{ readonly connection: MailboxConnection; readonly before: string | null }> {
+): Promise<{ readonly connection: MailboxConnection; readonly before: MailboxRow | null }> {
   const { password, ...settings } = wanted
 
   if (password !== null) {
-    return { connection: { ...settings, password }, before: stateOf(await mailboxRow(tx)) }
+    return { connection: { ...settings, password }, before: await mailboxRow(tx) }
   }
 
   const kept = await keptConnection(tx, tenantId, key)
@@ -212,7 +212,7 @@ export async function connectionToTry(
 
   return {
     connection: { ...settings, password: kept.connection.password },
-    before: stateOf(kept.row),
+    before: kept.row,
   }
 }
 
@@ -233,14 +233,14 @@ export async function keepMailbox(
   key: SecretKey,
   wanted: MailboxInput,
   opened: { readonly uidValidity: string; readonly uidNext: number },
-  before: string | null,
+  before: MailboxRow | null,
 ): Promise<void> {
   await settingsLock(tx, tenantId)
 
   // Held, so that no pass that runs meanwhile moves on the number kept here.
   const [row = null] = await tx.select().from(invoiceMailboxes).for('update')
 
-  if (stateOf(row) !== before) {
+  if (stateOf(row) !== stateOf(before)) {
     throw new MailboxSavedMeanwhile(
       'Das Rechnungspostfach wurde inzwischen geändert. Bitte die Seite neu laden.',
     )
@@ -252,8 +252,12 @@ export async function keepMailbox(
     row.host.toLowerCase() === wanted.host.toLowerCase() &&
     row.username === wanted.username &&
     row.folder === wanted.folder &&
-    // A number that was not given out yet is of another mailbox.
-    (row.uidValidity !== opened.uidValidity || row.lastUid < opened.uidNext)
+    // A number that was not given out yet is of another mailbox. The one from
+    // before the server was asked: a pass that ran since may be further on by
+    // now, in this mailbox or in its new numbering.
+    (row.uidValidity !== opened.uidValidity ||
+      row.uidValidity !== before?.uidValidity ||
+      before.lastUid < opened.uidNext)
   const values = {
     ...settings,
     uidValidity: goesOn ? row.uidValidity : opened.uidValidity,
